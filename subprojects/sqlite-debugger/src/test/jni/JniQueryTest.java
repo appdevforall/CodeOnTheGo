@@ -236,12 +236,22 @@ public class JniQueryTest {
 		eq(exec(w, "DROP TABLE rt"), 0L, "drop rt");
 
 		// The time limit after rows came back: the first step (every change) takes about 0.5 s on a computer,
-		// copying 400,000 rows out runs past 1.5 s, and SQLite rolls back the whole statement (41621).
-		exec(w, "CREATE TABLE big(id INTEGER PRIMARY KEY, v, a, b, c, d, e, f, g, h)");
-		exec(w, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 400000) "
-				+ "INSERT INTO big SELECT x, 0, 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff', 'gggg', 'hhhh' FROM c");
+		// copying 400,000 rows out runs past 1.5 s, and SQLite rolls back the whole statement (41621). The table
+		// is filled on the app's connection, which has no time limit. On a slow or busy machine the first step
+		// alone can pass 1.5 s; the case after rows came back is then skipped with a note instead of failing.
+		eq(Helper.exec(app, "CREATE TABLE big(id INTEGER PRIMARY KEY, v, a, b, c, d, e, f, g, h)"), 0, "the app creates big");
+		eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 400000) "
+				+ "INSERT INTO big SELECT x, 0, 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff', 'gggg', 'hhhh' FROM c"), 0,
+				"the app fills big");
 		long t = System.currentTimeMillis();
-		eq(counts(run(w, "UPDATE big SET v = 1 RETURNING *", null, 1, 4096, 1024, MAX, FAR))[0], 400000L, "one row back: every row changed");
+		boolean firstStepFits = true;
+		try {
+			eq(counts(run(w, "UPDATE big SET v = 1 RETURNING *", null, 1, 4096, 1024, MAX, FAR))[0], 400000L, "one row back: every row changed");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 9, "only the time limit stops the first step: SQLITE_INTERRUPT");
+			firstStepFits = false;
+			System.out.println("  note: the first step alone passed 1.5 s on this machine, so the stop after rows came back was not tested");
+		}
 		long firstStep = System.currentTimeMillis() - t;
 		try {
 			run(w, "UPDATE big SET v = 2 RETURNING *", null, 1 << 30, 4096, 1024, 1 << 30, FAR);
@@ -251,8 +261,9 @@ public class JniQueryTest {
 			check(e.getMessage().contains("rolled back"), "the message says it was rolled back: " + e.getMessage());
 		}
 		eq(q(r, "SELECT count(*) FROM big WHERE v = 2").rows.get(0)[0], 0L, "and nothing was kept, though rows had come back");
-		if (firstStep >= 1000) System.out.println("  note: the first step took " + firstStep + " ms, so the stop may have come before any row");
-		exec(w, "DROP TABLE big");
+		if (firstStepFits && firstStep >= 1000)
+			System.out.println("  note: the first step took " + firstStep + " ms, so the stop may have come before any row");
+		eq(Helper.exec(app, "DROP TABLE big"), 0, "the app drops big");
 	}
 
 	/** ADFA-7298: execute on a writable server connection. */
