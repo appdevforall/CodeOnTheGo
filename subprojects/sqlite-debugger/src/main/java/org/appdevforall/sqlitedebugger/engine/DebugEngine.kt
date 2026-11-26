@@ -91,7 +91,8 @@ interface ServerConnection : Closeable {
 	 * however many rows are returned ([ExecuteResult.rows] has hasMore). Needs a connection opened with
 	 * `writable = true`. The statement is stopped and rolled back once [deadlineMillis] has passed, or after
 	 * SQLITEDBG_SERVER_NON_WAL_MS (1.5 s) whichever is first: it holds the write lock, which the app's own
-	 * writes wait for. A statement that fails, even after rows came back, keeps nothing and returns no rows.
+	 * writes wait for. A statement that fails, even after rows came back, returns no rows and is rolled back,
+	 * except that FAIL conflict resolution keeps the rows changed before the failing one; the error counts them.
 	 *
 	 * @throws DebugEngineException as [query] does, and for a statement that does not write
 	 *   (`sqlite3_stmt_readonly`), a transaction statement, a refused PRAGMA, or a failed commit.

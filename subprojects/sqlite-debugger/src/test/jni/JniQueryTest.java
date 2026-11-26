@@ -235,6 +235,28 @@ public class JniQueryTest {
 		eq(exec(w, "UPDATE rt SET v = 7 WHERE id = 1"), 1L, "the writable connection still writes");
 		eq(exec(w, "DROP TABLE rt"), 0L, "drop rt");
 
+		// FAIL conflict resolution keeps the rows changed before the failing one, and the error counts them;
+		// ABORT, the default, keeps none.
+		exec(w, "CREATE TABLE fr(id INTEGER PRIMARY KEY, u UNIQUE)");
+		exec(w, "INSERT INTO fr VALUES(1, 10)");
+		try {
+			run(w, "INSERT OR FAIL INTO fr(id, u) VALUES(2, 20), (3, 30), (4, 10) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "an OR FAIL write that failed returned rows");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "OR FAIL on a duplicate: SQLITE_CONSTRAINT");
+			check(e.getMessage().contains("The 2 rows it changed before the failure were kept"), "the error counts what was kept: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 3L, "and those 2 rows are committed");
+		try {
+			run(w, "INSERT INTO fr(id, u) VALUES(5, 50), (6, 10) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "an ABORT write that failed returned rows");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "ABORT on a duplicate: SQLITE_CONSTRAINT");
+			check(!e.getMessage().contains("kept"), "ABORT keeps nothing, and the error claims nothing was kept: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 3L, "and nothing of the ABORT write was kept");
+		eq(exec(w, "DROP TABLE fr"), 0L, "drop fr");
+
 		// The time limit after rows came back: the first step (every change) takes about 0.5 s on a computer,
 		// copying 400,000 rows out runs past 1.5 s, and SQLite rolls back the whole statement (41621). The table
 		// is filled on the app's connection, which has no time limit. On a slow or busy machine the first step

@@ -373,7 +373,9 @@ class DatabaseTools internal constructor(
 					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cells. Every change is committed whatever is returned: " +
 					"has_more true means RETURNING produced more rows than came back, and they cannot be paged (that " +
 					"would write again); read them with query. SQLite makes every change before the first row comes back, " +
-					"so the time limit covers the whole write. A statement that fails returns no rows and keeps nothing. " +
+					"so the time limit covers the whole write. A statement that fails returns no rows, and SQLite rolls back " +
+					"its changes, except that FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows " +
+					"changed before the failing one; the error then says how many were kept. " +
 					"Foreign keys are enforced here whatever the app's own connections do: ON DELETE and ON UPDATE actions " +
 					"run, and a write the app could make with foreign keys off may be refused. " +
 					"Also refused: ATTACH, every PRAGMA that takes a value except user_version (no setting can be " +
