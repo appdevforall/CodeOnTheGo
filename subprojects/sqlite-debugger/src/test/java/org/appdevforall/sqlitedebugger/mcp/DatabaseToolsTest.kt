@@ -1420,7 +1420,13 @@ class DatabaseToolsTest {
 		assertEquals(mapOf("a" to "x", "@b" to 2L), engine.lastArgNames!!.zip(got).toMap())
 		ok("execute", db().put("sql", "update t set a = ?").put("args", JSONArray().put(1)))
 		assertEquals("an array binds by position", null, engine.lastArgNames)
-		val schema = tools.tools().single { it.name == "execute" }.inputSchema.getJSONObject("properties").getJSONObject("args")
+		val schema =
+			tools
+				.tools()
+				.single { it.name == "execute" }
+				.inputSchema
+				.getJSONObject("properties")
+				.getJSONObject("args")
 		assertEquals(listOf("array", "object"), schema.getJSONArray("type").let { a -> (0 until a.length()).map { a.getString(it) } })
 	}
 
@@ -1446,7 +1452,14 @@ class DatabaseToolsTest {
 		assertEquals(listOf("id", "b"), r.getJSONArray("columns").let { a -> (0 until a.length()).map { a.getString(it) } })
 		assertEquals("INTEGER", r.getJSONArray("column_types").getString(0))
 		assertEquals(2, r.getInt("row_count"))
-		assertEquals("01", r.getJSONArray("rows").getJSONArray(0).getJSONObject(1).getString("hex"))
+		assertEquals(
+			"01",
+			r
+				.getJSONArray("rows")
+				.getJSONArray(0)
+				.getJSONObject(1)
+				.getString("hex"),
+		)
 		assertEquals("ib", r.getJSONArray("storage_classes").getString(0))
 		assertTrue(r.getBoolean("has_more"))
 		assertEquals(1, r.getInt("truncated_cells"))
