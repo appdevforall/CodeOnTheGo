@@ -289,6 +289,15 @@ class SqlTemplateRendererTest {
 		assertThat(render("\${{ (l | join(\"\")) | length }}", mapOf("l" to items))).isEqualTo(most.toString())
 	}
 
+	// An array is a list too: Pebble's split returns one.
+	@Test
+	fun `a set of a split into more than the entry limit fails, and a normal split works`() {
+		val big = "x".repeat(2 * 1024 * 1024)
+		assertThat(failure("\${% set p = s | split('') %}", mapOf("s" to big))).contains("is too long: the most is 1000000")
+		val text = "\${% set p = s | split(',') %}\${{ p | length }}\${{ p | join('-') }}"
+		assertThat(render(text, mapOf("s" to "a,b,c"))).isEqualTo("3a-b-c")
+	}
+
 	@Test
 	fun `normal concatenation, set, replace and join still work`() {
 		assertThat(render("\${% set s = \"a\" ~ \"b\" ~ 1 ~ null %}\${{ s }}")).isEqualTo("ab1")
