@@ -119,6 +119,15 @@ class DatabaseTools internal constructor(
 				"included (best effort; a wait of up to 3 s for the app's lock before that is not counted), in every journal " +
 				"mode, so a long write does not make the app's own writes fail; change fewer rows per call."
 
+		/**
+		 * Said by execute: the rollbacks above are SQLite's and the limits are best effort, so an error is not always a
+		 * proof that nothing changed.
+		 */
+		const val COMMIT_UNCERTAIN_NOTE =
+			"Limits are best effort: a write cut at the row or size limit is committed in full, and an out-of-memory " +
+				"failure while building the result after the write finished can leave it committed, in which case the error " +
+				"says so; if an error does not say the write was rolled back, check the data before repeating it."
+
 		/** Said by execute's description: the first write to a Room database is refused until acknowledged (ADFA-7299). */
 		const val ROOM_DESCRIPTION =
 			"The first write to a Room database (one with room_master_table) is refused with a warning until it is sent again " +
@@ -373,11 +382,12 @@ class DatabaseTools internal constructor(
 					"them (columns, column_types, rows, storage_classes, has_more, truncated_cells, truncated_cell_indexes), at " +
 					"most max_rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS) and about " +
 					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cells; $CUT_CELLS_NOTE Every change is committed whatever is returned: " +
-					"has_more true means RETURNING produced more rows than came back, and they cannot be paged (that " +
-					"would write again); read them with query. SQLite makes every change before the first row comes back, " +
+					"has_more true means RETURNING produced more rows than came back, and the omitted rows cannot be " +
+					"recovered from this result or paged (that would write again); a follow-up query returns them only if the " +
+					"data still exists, which it does not after a DELETE. SQLite makes every change before the first row comes back, " +
 					"so the time limit covers the whole write. A statement that fails returns no rows, and SQLite rolls back " +
 					"its changes, except that FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows " +
-					"changed before the failing one; the error then says how many were kept. " +
+					"changed before the failing one; the error then says how many were kept. $COMMIT_UNCERTAIN_NOTE " +
 					"Foreign keys are enforced here whatever the app's own connections do: ON DELETE and ON UPDATE actions " +
 					"run, and a write the app could make with foreign keys off may be refused. " +
 					"Also refused: ATTACH, every PRAGMA that takes a value except user_version (no setting can be " +

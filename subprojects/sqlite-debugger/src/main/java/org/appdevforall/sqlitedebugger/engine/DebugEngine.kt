@@ -89,11 +89,14 @@ interface ServerConnection : Closeable {
 	 * [argNames] is not null), and returns the rows it returns (RETURNING) within [limits] as [query] does,
 	 * from the first row, with no offset: paging would run the write again. Every change is committed
 	 * however many rows are returned ([ExecuteResult.rows] has hasMore). Needs a connection opened with
-	 * `writable = true`. The statement is stopped and rolled back once [deadlineMillis] has passed, or once it
-	 * has held the write lock for SQLITEDBG_SERVER_NON_WAL_MS (1.5 s), waiting to commit included, whichever
-	 * is first: the app's own writes wait for that lock. A deadline that passes while the statement is prepared
-	 * stops it before it starts. A statement that fails, even after rows came back, returns no rows and is rolled back,
-	 * except that FAIL conflict resolution keeps the rows changed before the failing one; the error counts them.
+	 * `writable = true`. The statement is stopped, and SQLite rolls it back, once [deadlineMillis] has passed,
+	 * or once it has held the write lock for SQLITEDBG_SERVER_NON_WAL_MS (1.5 s), waiting to commit included,
+	 * whichever is first: the app's own writes wait for that lock. The limits are best effort, though: a write
+	 * cut at the row or size limit is committed in full. A deadline that passes while the statement is prepared
+	 * stops it before it starts. A statement that fails, even after rows came back, returns no rows and SQLite
+	 * rolls it back, except that FAIL conflict resolution keeps the rows changed before the failing one; the
+	 * error counts them. A failure building the result after the write finished (an allocation failure) can leave
+	 * the write committed, so a failed call is not always safe to retry; that error says the write was committed.
 	 *
 	 * @throws DebugEngineException as [query] does, and for a statement that does not write
 	 *   (`sqlite3_stmt_readonly`), a transaction statement, a refused PRAGMA, or a failed commit.
