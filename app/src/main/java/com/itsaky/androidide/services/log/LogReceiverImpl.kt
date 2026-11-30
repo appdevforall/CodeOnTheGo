@@ -37,8 +37,7 @@ import kotlin.concurrent.withLock
 internal fun <T> lockedConsumer(
 	lock: ReentrantLock,
 	current: () -> ((T) -> Unit)?,
-): (T) -> Unit =
-	{ line -> lock.withLock { current()?.invoke(line) } }
+): (T) -> Unit = { line -> lock.withLock { current()?.invoke(line) } }
 
 /**
  * Handles IPC connections from other processes.
@@ -56,6 +55,8 @@ class LogReceiverImpl(
 
 	internal var connectionObserver: ((ConnectionObserverParams) -> Unit)? = null
 
+	// Volatile: the reader threads read it through the wrapper, and must see it cleared.
+	@Volatile
 	internal var consumer: ((LogLine) -> Unit)? = consumer
 		set(value) {
 			field = value
