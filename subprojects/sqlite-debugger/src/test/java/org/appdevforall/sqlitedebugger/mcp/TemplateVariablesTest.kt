@@ -247,6 +247,36 @@ class TemplateVariablesTest {
 		assertTrue(error.getString("error"), error.getString("error").contains("malformed"))
 	}
 
+	// F04: a virtual table whose module the server connection lacks fails pragma_table_xinfo ("no such module").
+	@Test fun aTableThatCannotBeReadLosesOnlyItsOwnListsAndSaysWhy() {
+		engine.answer = { path, w, sql, a ->
+			val bulk = sql.startsWith("SELECT t.name, c.name") && !sql.contains("AND t.name = ")
+			val forBad = sql.startsWith("SELECT t.name, c.name") && sql.contains("AND t.name = 'f'")
+			if (path == "/data/app.db" && (bulk || forBad)) throw DebugEngineException(1, "no such module: fts4")
+			if (path == "/data/app.db" && sql.startsWith("SELECT t.name, c.name")) {
+				val table = Regex("AND t.name = '([^']*)'").find(sql)!!.groupValues[1]
+				QueryResult(
+					List(7) { "c$it" },
+					roomSchema(path, w, "SELECT t.name, c.name", a).rows.filter { it[0] == table },
+					0,
+					false,
+				)
+			} else {
+				roomSchema(path, w, sql, a)
+			}
+		}
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		assertEquals(0, out.getJSONArray("errors").length())
+		val tables = out.getJSONArray("databases").getJSONObject(0).getJSONArray("tables").objects().associateBy { it.getString("name") }
+		val bad = tables.getValue("f")
+		assertEquals(0, bad.getJSONArray("columns").length())
+		assertTrue(bad.getString("error"), bad.getString("error").contains("no such module"))
+		val good = tables.getValue("p")
+		assertTrue(good.isNull("error"))
+		assertEquals(listOf("id", "name", "g"), good.getJSONArray("columns").objects().map { it.getString("name") })
+		assertEquals(listOf("a", "b", "pid"), tables.getValue("c").getJSONArray("columns").objects().map { it.getString("name") })
+	}
+
 	@Test fun aListPastTheLimitIsCutAndSaysSo() {
 		val many = (0..DatabaseTools.MAX_TEMPLATE_ROWS).map { listOf("t%05d".format(it), "table", 0L) }
 		engine.answer = { path, w, sql, a ->

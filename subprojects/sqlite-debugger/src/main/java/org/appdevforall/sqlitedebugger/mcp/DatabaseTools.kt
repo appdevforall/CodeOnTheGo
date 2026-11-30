@@ -421,14 +421,17 @@ class DatabaseTools internal constructor(
 					"not_null, default as SQL text, primary_key: its position in the key from 1, else 0, generated), " +
 					"primary_key (column names), indexes (name, unique, origin: c CREATE INDEX, u UNIQUE, pk PRIMARY KEY; " +
 					"partial; columns, null for an expression) and foreign_keys (table, from, to: null names the parent's " +
-					"primary key, on_update, on_delete); views and triggers (name, table); fts_tables (virtual tables using " +
+					"primary key, on_update, on_delete) and error (null, or why this table's columns, indexes or foreign keys could not " +
+					"be read, as for a virtual table whose module the server lacks; those lists are then empty); views (name) and triggers (name, table); fts_tables (virtual tables using " +
 					"fts3, fts4 or fts5); has_sqlite_sequence; and room, null unless the database has room_master_table: " +
 					"schema_version (user_version), identity_hash, own_tables (room_master_table and room_table_modification_log, " +
 					"when present) and fts_sync_triggers " +
 					"(room_fts_content_sync_ triggers). sqlite_ tables are left out. A database that cannot be read is in " +
 					"errors with the message, and so is each database left unread because the call's time limit passed " +
 					"(\"not read: ...\"). truncated is true when a list stopped at $MAX_TEMPLATE_ROWS rows. Row counts " +
-					"and other reads of the data are not here: a template calls them as functions. $NON_WAL_NOTE",
+					"and other reads of the data are not here: a template calls them as functions. The lists are read in separate " +
+					"queries, so they are not one snapshot: if the app changes its schema during the call, a list can miss a row or " +
+					"repeat one, or disagree with another list. $NON_WAL_NOTE",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)
@@ -980,6 +983,34 @@ class DatabaseTools internal constructor(
 			}
 		}
 
+		/**
+		 * Reads one list that joins `pragma_table_list` to a per-table pragma, handing each row to [onRow]. [sql] takes an
+		 * extra condition on `t.name` (empty for every table). A table the pragma cannot read (a virtual table whose module
+		 * this connection lacks fails with "no such module") would fail the whole join and blank the database, so when the
+		 * join fails each table is read alone and only the one that fails loses this list, with the message in its `error`.
+		 * Nothing from a failed attempt is handed over: [rows] returns only a whole list.
+		 */
+		private fun readPerTable(
+			tables: Map<String, TemplateTable>,
+			sql: (String) -> String,
+			onRow: (List<Any?>) -> Unit,
+		) {
+			try {
+				rows(sql("")).forEach(onRow)
+			} catch (e: McpToolError) {
+				// Past the time limit every read fails the same way: that is the call's error, not one table's.
+				if (clock() >= call.deadline) throw e
+				for (table in tables.values) {
+					try {
+						rows(sql(" AND t.name = '${table.name.replace("'", "''")}'")).forEach(onRow)
+					} catch (inner: McpToolError) {
+						if (clock() >= call.deadline) throw inner
+						if (table.error == null) table.error = inner.message ?: "could not be read"
+					}
+				}
+			}
+		}
+
 		private fun pragma(name: String) = runChecked(call, path, "PRAGMA $name", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull()
 
 		fun read(): JSONObject {
@@ -1002,14 +1033,17 @@ class DatabaseTools internal constructor(
 				if (isInternal(name)) continue
 				tables[name] = TemplateTable(name, row[1] as String, row[2] == 1L)
 			}
-			for (row in rows(
-				"SELECT t.name, c.name, c.type, c.\"notnull\", c.dflt_value, c.pk, c.hidden FROM pragma_table_list AS t, " +
-					"pragma_table_xinfo(t.name, t.schema) AS c WHERE t.schema = 'main' AND t.type <> 'view' ORDER BY t.name, c.cid",
-			)) {
-				val table = tables[row[0] as String] ?: continue
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, c.name, c.type, c.\"notnull\", c.dflt_value, c.pk, c.hidden FROM pragma_table_list AS t, " +
+						"pragma_table_xinfo(t.name, t.schema) AS c WHERE t.schema = 'main' AND t.type <> 'view'$only ORDER BY t.name, c.cid"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
 				// hidden 1 is a virtual table's hidden column (such as FTS's own); 2 and 3 are generated columns.
 				val hidden = row[6] as Long
-				if (hidden == 1L) continue
+				if (hidden == 1L) return@readPerTable
 				table.columns +=
 					JSONObject()
 						.put("name", row[1])
@@ -1021,12 +1055,15 @@ class DatabaseTools internal constructor(
 				val pk = row[5] as Long
 				if (pk > 0) table.primaryKey += (pk to row[1] as String)
 			}
-			for (row in rows(
-				"SELECT t.name, il.name, il.\"unique\", il.origin, il.partial, ii.name FROM pragma_table_list AS t, " +
-					"pragma_index_list(t.name, t.schema) AS il, pragma_index_xinfo(il.name, t.schema) AS ii " +
-					"WHERE t.schema = 'main' AND t.type = 'table' AND ii.key = 1 ORDER BY t.name, il.name, ii.seqno",
-			)) {
-				val table = tables[row[0] as String] ?: continue
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, il.name, il.\"unique\", il.origin, il.partial, ii.name FROM pragma_table_list AS t, " +
+						"pragma_index_list(t.name, t.schema) AS il, pragma_index_xinfo(il.name, t.schema) AS ii " +
+						"WHERE t.schema = 'main' AND t.type = 'table' AND ii.key = 1$only ORDER BY t.name, il.name, ii.seqno"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
 				val name = row[1] as String
 				val index =
 					table.indexes.getOrPut(name) {
@@ -1039,12 +1076,15 @@ class DatabaseTools internal constructor(
 					}
 				index.getJSONArray("columns").put(row[5] ?: JSONObject.NULL)
 			}
-			for (row in rows(
-				"SELECT t.name, f.id, f.\"table\", f.\"from\", f.\"to\", f.on_update, f.on_delete FROM pragma_table_list AS t, " +
-					"pragma_foreign_key_list(t.name, t.schema) AS f WHERE t.schema = 'main' AND t.type = 'table' " +
-					"ORDER BY t.name, f.id, f.seq",
-			)) {
-				val table = tables[row[0] as String] ?: continue
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, f.id, f.\"table\", f.\"from\", f.\"to\", f.on_update, f.on_delete FROM pragma_table_list AS t, " +
+						"pragma_foreign_key_list(t.name, t.schema) AS f WHERE t.schema = 'main' AND t.type = 'table'$only " +
+						"ORDER BY t.name, f.id, f.seq"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
 				val key =
 					table.foreignKeys.getOrPut(row[1] as Long) {
 						JSONObject()
@@ -1123,6 +1163,9 @@ class DatabaseTools internal constructor(
 		val indexes = LinkedHashMap<String, JSONObject>()
 		val foreignKeys = LinkedHashMap<Long, JSONObject>()
 
+		/** Why a list of this table could not be read (a virtual table whose module is missing, say), else null. */
+		var error: String? = null
+
 		fun toJson(): JSONObject =
 			JSONObject()
 				.put("name", name)
@@ -1133,6 +1176,7 @@ class DatabaseTools internal constructor(
 				.put("primary_key", JSONArray(primaryKey.sortedBy { it.first }.map { it.second }))
 				.put("indexes", JSONArray(indexes.values))
 				.put("foreign_keys", JSONArray(foreignKeys.values))
+				.put("error", error ?: JSONObject.NULL)
 	}
 
 	/** The module of a CREATE VIRTUAL TABLE statement: the word after USING. */
