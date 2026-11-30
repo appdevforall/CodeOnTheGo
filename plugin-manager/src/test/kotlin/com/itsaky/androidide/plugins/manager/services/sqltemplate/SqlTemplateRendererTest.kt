@@ -293,9 +293,25 @@ class SqlTemplateRendererTest {
 	@Test
 	fun `a set of a split into more than the entry limit fails, and a normal split works`() {
 		val big = "x".repeat(2 * 1024 * 1024)
-		assertThat(failure("\${% set p = s | split('') %}", mapOf("s" to big))).contains("is too long: the most is 1000000")
+		assertThat(failure("\${% set p = s | split('') %}", mapOf("s" to big))).contains("split would make a list of more than 1000000")
 		val text = "\${% set p = s | split(',') %}\${{ p | length }}\${{ p | join('-') }}"
 		assertThat(render(text, mapOf("s" to "a,b,c"))).isEqualTo("3a-b-c")
+	}
+
+	@Test
+	fun `split refuses too many pieces before building them, and keeps Pebble's regex and limit behaviour`() {
+		val big = "x".repeat(4 * 1024 * 1024)
+		// Not stored by set, so only the filter's own check can fail it.
+		assertThat(failure("\${{ (s | split('')) | length }}", mapOf("s" to big))).contains("split would make a list of more than 1000000")
+		assertThat(failure("\${{ (s | split('x')) | length }}", mapOf("s" to big))).contains("split would make a list of more than 1000000")
+		assertThat(failure("\${{ (s | split('x', -1)) | length }}", mapOf("s" to big))).contains("split would make")
+		// A limit within the cap is Pebble's own: at most that many pieces.
+		assertThat(render("\${{ (s | split('', 3)) | length }}", mapOf("s" to big))).isEqualTo("3")
+		assertThat(render("\${{ (s | split('[,;] *')) | join('|') }}", mapOf("s" to "a, b;c,d"))).isEqualTo("a|b|c|d")
+		assertThat(render("\${{ (s | split(',')) | join('|') }}", mapOf("s" to "a,b,,"))).isEqualTo("a|b")
+		assertThat(render("\${{ (s | split(',', -1)) | length }}", mapOf("s" to "a,b,,"))).isEqualTo("4")
+		assertThat(render("\${{ (s | split('')) | join('-') }}", mapOf("s" to "abc"))).isEqualTo("a-b-c")
+		assertThat(render("\${{ (s | split(',')) | length }}", mapOf("s" to ""))).isEqualTo("1")
 	}
 
 	@Test

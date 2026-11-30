@@ -3,6 +3,7 @@ package com.itsaky.androidide.plugins.manager.services.sqltemplate
 import io.pebbletemplates.pebble.error.PebbleException
 import io.pebbletemplates.pebble.extension.Filter
 import io.pebbletemplates.pebble.extension.NodeVisitor
+import io.pebbletemplates.pebble.extension.core.SplitFilter
 import io.pebbletemplates.pebble.lexer.Token
 import io.pebbletemplates.pebble.node.RenderableNode
 import io.pebbletemplates.pebble.node.SetNode
@@ -19,6 +20,7 @@ import io.pebbletemplates.pebble.template.EvaluationContextImpl
 import io.pebbletemplates.pebble.template.PebbleTemplate
 import io.pebbletemplates.pebble.template.PebbleTemplateImpl
 import io.pebbletemplates.pebble.tokenParser.TokenParser
+import java.util.regex.Pattern
 
 /**
  * The memory bounds of an SQL-template render (ADFA-7302). The output cap only counts what a template prints, so a
@@ -282,4 +284,50 @@ internal object BoundedJoinFilter : Filter {
 	}
 
 	private const val MAX_DEPTH = 64
+}
+
+/**
+ * Pebble's `split` filter (its delimiter is a regular expression, as `String.split` takes), but it refuses a result of more
+ * than [SqlLimits.MAX_ENTRIES] pieces before building them: `s | split('')` on a 4 Mi string would build 4 million
+ * Strings, well over 100 MB, before any check of the stored value could run. An empty delimiter is counted without
+ * allocating (one piece per character); any other delimiter is split with a limit of MAX_ENTRIES + 2, so at most that many
+ * pieces are built, and fails when more than MAX_ENTRIES come back. With a limit of 0 Java drops trailing empty pieces, so
+ * a string whose pieces pass the limit only through trailing empty ones is refused too. Everything else is Pebble's own.
+ */
+internal object BoundedSplitFilter : Filter {
+	private val core = SplitFilter()
+
+	override fun getArgumentNames(): List<String> = core.argumentNames
+
+	override fun apply(
+		input: Any?,
+		args: Map<String, Any?>,
+		self: PebbleTemplate?,
+		context: EvaluationContext?,
+		lineNumber: Int,
+	): Any? {
+		val delimiter = args["delimiter"] as? String
+		val limit = (args["limit"] as? Number)?.toInt()
+		// Up to MAX_ENTRIES + 1 pieces cannot pass the limit by more than the one the check below allows for.
+		val unbounded = limit == null || limit <= 0 || limit > SqlLimits.MAX_ENTRIES + 1
+		if (input is String && delimiter != null && unbounded) {
+			val most = SqlLimits.MAX_ENTRIES
+			if (delimiter.isEmpty()) {
+				if (input.length > most) tooMany(lineNumber, self)
+			} else if (Pattern.compile(delimiter).split(input, most + 2).size > most) {
+				tooMany(lineNumber, self)
+			}
+		}
+		return core.apply(input, args, self, context, lineNumber)
+	}
+
+	private fun tooMany(
+		lineNumber: Int,
+		self: PebbleTemplate?,
+	): Nothing =
+		SqlLimits.fail(
+			"split would make a list of more than ${SqlLimits.MAX_ENTRIES} entries: the most is ${SqlLimits.MAX_ENTRIES}",
+			lineNumber,
+			self,
+		)
 }
