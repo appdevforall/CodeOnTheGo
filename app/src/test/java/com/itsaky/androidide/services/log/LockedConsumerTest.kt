@@ -1,6 +1,8 @@
 package com.itsaky.androidide.services.log
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.locks.ReentrantLock
 
@@ -16,6 +18,19 @@ class LockedConsumerTest {
 		wrapper("b")
 
 		assertEquals(listOf("a"), received)
+	}
+
+	@Test
+	fun `delivers while holding the lock, and releases it afterwards`() {
+		val lock = ReentrantLock()
+		var heldDuringDelivery = false
+		val consumer: (String) -> Unit = { heldDuringDelivery = lock.isHeldByCurrentThread }
+		val wrapper = lockedConsumer(lock) { consumer }
+
+		wrapper("a")
+
+		assertTrue("the consumer ran without the lock", heldDuringDelivery)
+		assertFalse("the lock stayed held after delivery", lock.isLocked)
 	}
 
 	/**
