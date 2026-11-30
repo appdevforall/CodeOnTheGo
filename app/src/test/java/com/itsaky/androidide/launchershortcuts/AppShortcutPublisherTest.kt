@@ -315,6 +315,36 @@ class AppShortcutPublisherTest {
 		assertThat(labels).containsExactly("New name")
 	}
 
+	private fun spiedPublisher(refuse: Boolean = false): Pair<ShortcutManager, AppShortcutPublisher> {
+		val spied = spyk(manager())
+		if (refuse) every { spied.setDynamicShortcuts(any()) } returns false
+		val spiedContext =
+			object : ContextWrapper(context) {
+				override fun getSystemService(name: String): Any? {
+					if (name == Context.SHORTCUT_SERVICE) return spied
+					return super.getSystemService(name)
+				}
+			}
+		return spied to AppShortcutPublisher(spiedContext, repository, scope)
+	}
+
+	@Test
+	fun `an update that changes nothing does not touch the launcher`() {
+		val (spied, spiedPublisher) = spiedPublisher()
+		runBlocking {
+			spiedPublisher.reconcile(listOf(project("c", 3), project("b", 2), project("a", 1)))
+			spiedPublisher.reconcile(listOf(project("c", 3), project("b", 2), project("a", 1)))
+		}
+		verify(exactly = 1) { spied.setDynamicShortcuts(any()) }
+	}
+
+	@Test
+	fun `a new order of the same projects is published`() {
+		reconcile(project("c", 3), project("b", 2), project("a", 1))
+		reconcile(project("b", 4), project("c", 3), project("a", 1))
+		assertThat(dynamicIds()).containsExactly("recent:/p/b", "recent:/p/c", "recent:/p/a").inOrder()
+	}
+
 	@Test
 	fun `a failure of the recent projects flow is swallowed`() {
 		val errors = mutableListOf<Throwable>()

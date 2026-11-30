@@ -116,13 +116,15 @@ class AppShortcutPublisher(
 
 		// The dynamic list is replaced in one call, with the other dynamic shortcuts of this app kept, so
 		// a launcher that rate-limits an app in the background (the call then returns false) leaves the
-		// earlier menu as it was instead of a half-updated one. Skipped when no id, label or rank would change.
+		// earlier menu as it was instead of a half-updated one. Skipped when no id, label or order would change.
+		// Id and label in rank order, not the ranks: the launcher may renumber ranks when this app has
+		// other dynamic shortcuts, and the rank here is only the position.
 		val current =
 			manager.dynamicShortcuts
 				.filter { it.id.startsWith(ID_PREFIX) }
 				.sortedBy { it.rank }
-				.map { Triple(it.id, it.shortLabel?.toString(), it.rank) }
-		val desired = wanted.mapIndexed { rank, project -> Triple(idOf(project.location), labelOf(project), rank) }
+				.map { it.id to it.shortLabel?.toString() }
+		val desired = wanted.map { idOf(it.location) to labelOf(it) }
 		if (current != desired) {
 			val others = manager.dynamicShortcuts.filter { !it.id.startsWith(ID_PREFIX) }
 			val shortcuts = wanted.mapIndexed { rank, project -> shortcutFor(project, rank).toShortcutInfo() }
