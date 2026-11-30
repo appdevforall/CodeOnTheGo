@@ -20,7 +20,9 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
+import com.google.android.material.color.MaterialColors
 import com.itsaky.androidide.common.R
 import com.itsaky.androidide.tasks.cancelIfActive
 import com.itsaky.androidide.ui.themes.IThemeManager
@@ -58,6 +60,12 @@ abstract class BaseIDEActivity : AppCompatActivity() {
 		super.onCreate(savedInstanceState)
 		preSetContentLayout()
 		setContentView(bindLayout())
+		if (enableSystemBarTheming) {
+			WindowCompat.getInsetsController(window, window.decorView).apply {
+				isAppearanceLightStatusBars = MaterialColors.isColorLight(window.statusBarColor)
+				isAppearanceLightNavigationBars = MaterialColors.isColorLight(window.navigationBarColor)
+			}
+		}
 		OrientationUtilities.setOrientation {
 			OrientationUtilities.setAdaptiveOrientation { requestedOrientation = it }
 		}
