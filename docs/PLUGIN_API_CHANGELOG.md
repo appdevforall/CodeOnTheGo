@@ -35,6 +35,43 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
+### YY.WW — unreleased (the release that ships ADFA-174)
+- **breaking — The plugin API moves to `org.appdevforall.codeonthego.plugins`** _(ADFA-174)_ **[verified]**
+  Every type in `com.itsaky.androidide.plugins` and its subpackages (`ai`, `ai.prompt`,
+  `ai.ui`, `api`, `base`, `extensions`, `net`, `security`, `services`, `templates`) moves to
+  the same name under `org.appdevforall.codeonthego.plugins`, for example
+  `com.itsaky.androidide.plugins.IPlugin` becomes `org.appdevforall.codeonthego.plugins.IPlugin`.
+  Type names, members and signatures do not change: the ABI dump is identical apart from the
+  package. The build tooling moves with it:
+  - Gradle plugin id: `com.itsaky.androidide.plugins.build` becomes
+    `org.appdevforall.codeonthego.plugins.build`.
+  - Library coordinate: `com.itsaky.androidide:plugin-api` becomes
+    `org.appdevforall.codeonthego:plugin-api`.
+  - `IdeUIService.ACTION_OPEN_PLUGIN_SCREEN` is now
+    `"org.appdevforall.codeonthego.plugins.OPEN_PLUGIN_SCREEN"`. Code that uses the constant
+    only needs a recompile; code that spells out the old string must change it.
+
+  **What breaks:** a plugin built for an earlier IDE refers to classes that no longer exist and
+  fails to load on this IDE, and a plugin built for this IDE fails to load on an earlier one.
+  There is no compatibility shim, so every plugin needs a rebuild.
+
+  **What to do:**
+  1. In imports, ProGuard rules and the `plugins { id(...) }` block, replace the
+     `com.itsaky.androidide.plugins` prefix with `org.appdevforall.codeonthego.plugins`.
+     Your plugin's own package does not have to change, even if it sits under
+     `com.itsaky.androidide.plugins`. In that case, keep the old `-keep ... com.itsaky.androidide.plugins.**`
+     rule and add an `org.appdevforall.codeonthego.plugins.**` rule next to it, because
+     the old rule is what keeps your own classes.
+  2. Rebuild against the new `plugin-api.jar` and `gradle-plugin.jar`.
+  3. Set `plugin.min_ide_version` to this release, and increment the plugin's MAJOR version.
+
+  Unchanged: the manifest `plugin.*` meta-data keys, permission keys, the `.cgp` format, and
+  `ServiceRegistry` lookups (they go by class, so a recompile fixes them). The IDE's own
+  modules that some plugins compile against outside the API (`common`, `eventbus-events`,
+  `idetooltips`) are renamed in the same change. For example,
+  `com.itsaky.androidide.eventbus.events` becomes `org.appdevforall.codeonthego.eventbus.events`,
+  so a plugin that imports them must be updated and rebuilt the same way.
+
 ### 26.41 — unreleased
 - **added — Terminal readiness and visible terminal commands** _(ADFA-6373, ADFA-6385)_ **[verified]**
   `IdeTerminalService.isTerminalReady()` reports whether the terminal environment is installed
@@ -139,10 +176,10 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
     that does not implement it reads as `AVAILABLE`. `isAvailable()` still means only "set up"; a
     configured OpenAI-compatible server that is not running is `DEGRADED`. Same cheap,
     non-blocking rule and unknown-constant reading as for a tool source.
-  - `org.appdevforall.codeonthego.plugins.services.CapabilityStatus` (new top-level enum) is the one
+  - `com.itsaky.androidide.plugins.services.CapabilityStatus` (new top-level enum) is the one
     status both contracts return, so a consumer showing backends and tool sources side by side
     maps one vocabulary, not two identical enums.
-  - `org.appdevforall.codeonthego.plugins.ai.LlmBackendRegistration` keeps a backend plugin's
+  - `com.itsaky.androidide.plugins.ai.LlmBackendRegistration` keeps a backend plugin's
     `LlmBackend` registered with the router: `start(backend)` from `activate`, `stop()` from
     `deactivate` and `dispose`. It re-registers when AI Core restarts, and calls
     `notifyBackendChanged` when one of the `watchedKeys` in the plugin's settings changes, so
@@ -176,7 +213,7 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   config, and the credential screens their own copy of the reveal toggle and pane
   styling, so a fix had to be repeated per plugin and a missed copy made the plugins
   drift. The host now ships one copy.
-  `org.appdevforall.codeonthego.plugins.ai.prompt`: `PromptTemplateEngine` and `PromptText`
+  `com.itsaky.androidide.plugins.ai.prompt`: `PromptTemplateEngine` and `PromptText`
   (the `{{NAME}}` / `{{#NAME}}` / `{{^NAME}}` renderer; names may be in any case and hold
   dots, e.g. `{{fileName}}` or `{{item.name}}`, `{{{{` writes a literal `{{`, and config text keeps its whitespace as YAML
   parsed it); `PromptConfigLoader.load(source,
@@ -189,7 +226,7 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   `val shared = PromptConfigStore(MyParser)`, and calls `shared.reload(source, onLoaded, onFailed)`
   from `activate()` and `shared.clear()` from `deactivate()`. The YAML library (snakeyaml-engine 2.10)
   is on the host side, so a plugin using the loader no longer bundles it.
-  `org.appdevforall.codeonthego.plugins.ai.ui`: `SecretRevealController`, whose two states are
+  `com.itsaky.androidide.plugins.ai.ui`: `SecretRevealController`, whose two states are
   each a `RevealToggle` (icon and content description), and
   `View.applyPaneStyling(PaneStyle, outlinedButtonIds)`, with `PaneStyle` grouping a
   `ButtonColors` per emphasis and a `FieldColors`. Both take the plugin's own resource ids
@@ -468,8 +505,8 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   The plugin API and the builder Gradle plugin are injected into the on-device
   local Maven repository at onboarding, so a plugin resolves them by coordinate,
   offline, without committing `libs/*.jar`:
-  `compileOnly("org.appdevforall.codeonthego:plugin-api:1.0.0")` and
-  `plugins { id("org.appdevforall.codeonthego.plugins.build") version "1.0.0" }`.
+  `compileOnly("com.itsaky.androidide:plugin-api:1.0.0")` and
+  `plugins { id("com.itsaky.androidide.plugins.build") version "1.0.0" }`.
   `plugin-api:1.0.0` bundles `:plugin-api` + `common` + `eventbus-events` +
   `idetooltips`. (No-`libs/` project detection lands separately in ADFA-4913.)
 
