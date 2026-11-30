@@ -2953,7 +2953,14 @@ open class EditorHandlerActivity :
 					// The existing project-switch path: asks with the close-project dialog, which also
 					// deals with unsaved files, and does nothing when that project is already open.
 					is ShortcutRequest.OpenRecent -> {
-						switchToProject(request.location, null)
+						// Compared against the project that stays open: while a switch awaits its confirmation the
+						// global path already names the project being switched to, and the captured path is the
+						// one that is still open.
+						switchToProject(
+							request.location,
+							null,
+							previousProjectPath = stayingProjectPathBeforeSwitch ?: IProjectManager.getInstance().projectDirPath,
+						)
 					}
 
 					// These leave the project, so the user is asked first. The screen opens once this

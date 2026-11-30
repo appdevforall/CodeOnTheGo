@@ -324,6 +324,9 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		// The newest request wins. A deep link still resolving must not navigate or ask over this one,
 		// the startup scan for the last project must not open it over this screen, and a confirmation
 		// that is already showing is answered by this newer request.
+		// Recorded as consumed too: a launch link still resolving would otherwise be retried from the
+		// original launch Intent after a process death, and open its project over this screen.
+		consumedDeepLinkRequests.add(latestDeepLinkRequest)
 		latestDeepLinkRequest = null
 		autoOpenSuperseded = true
 		if (activeOpenPermissionDialog?.isShowing == true) {
