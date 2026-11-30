@@ -293,38 +293,62 @@ public class JniQueryTest {
 
 		// The time limit after rows came back: the first step (every change) must finish within 1.5 s, and
 		// copying every row out must run past it, and SQLite rolls back the whole statement (41621). The table
-		// is filled on the app's connection, which has no time limit. The first step is timed first, with a
-		// statement that stops after one row, and the table is halved while that takes over 1 s, so a slow
-		// machine still gets a first step that fits; if it cannot, or the copy then finishes in time, the test
-		// fails rather than pass without reaching the path.
+		// is filled on the app's connection, which has no time limit, and sized to this machine: halved while
+		// the first step (timed with a statement that stops after one row) takes over 1 s, and doubled while
+		// copying every row out finishes within the limit. Each try that finishes commits, so every try writes
+		// a value of its own and the final check counts only that value. If no size fits, the test fails
+		// rather than pass without reaching the path.
 		eq(Helper.exec(app, "CREATE TABLE big(id INTEGER PRIMARY KEY, v, a, b, c, d, e, f, g, h)"), 0, "the app creates big");
-		eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 400000) "
-				+ "INSERT INTO big SELECT x, 0, 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff', 'gggg', 'hhhh' FROM c"), 0,
-				"the app fills big");
-		long bigRows = 400000;
-		long firstStep = Long.MAX_VALUE;
-		for (;; bigRows /= 2) {
+		long bigRows = 0;
+		long target = 400000;
+		long value = 0;
+		long firstStep = -1;
+		long fastCopy = -1;
+		boolean shrunk = false;
+		boolean reached = false;
+		for (int tries = 0; tries < 12 && !reached; tries++) {
+			if (target > bigRows) {
+				eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT " + (bigRows + 1) + " UNION ALL SELECT x + 1 FROM c WHERE x < " + target + ") "
+						+ "INSERT INTO big SELECT x, 0, 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff', 'gggg', 'hhhh' FROM c"), 0,
+						"the app fills big to " + target + " rows");
+			} else if (target < bigRows) {
+				eq(Helper.exec(app, "DELETE FROM big WHERE id > " + target), 0, "the app shrinks big to " + target + " rows");
+			}
+			bigRows = target;
 			long t = System.currentTimeMillis();
 			try {
-				eq(counts(run(w, "UPDATE big SET v = 1 RETURNING *", null, 1, 4096, 1024, MAX, FAR))[0], bigRows, "one row back: every row changed");
+				eq(counts(run(w, "UPDATE big SET v = " + (++value) + " RETURNING *", null, 1, 4096, 1024, MAX, FAR))[0], bigRows, "one row back: every row changed");
 				firstStep = System.currentTimeMillis() - t;
 			} catch (DebugEngineException e) {
 				// the first step alone passed the limit (a busy machine): too slow, so halve the table
 				eq(e.sqliteCode, 9, "only the time limit stops the first step: SQLITE_INTERRUPT");
 				firstStep = Long.MAX_VALUE;
 			}
-			if (firstStep <= 1000 || bigRows < 25000) break;
-			eq(Helper.exec(app, "DELETE FROM big WHERE id > " + (bigRows / 2)), 0, "halve big");
+			if (firstStep > 1000) {
+				if (bigRows < 25000) break;
+				target = bigRows / 2;
+				shrunk = true;
+				continue;
+			}
+			long copyValue = ++value;
+			t = System.currentTimeMillis();
+			try {
+				run(w, "UPDATE big SET v = " + copyValue + " RETURNING *", null, 1 << 30, 4096, 1024, 1 << 30, FAR);
+				// copying finished within the limit (a fast machine): double the table, unless that size was
+				// already too slow for the first step
+				fastCopy = System.currentTimeMillis() - t;
+				if (shrunk || bigRows >= 3200000) break;
+				target = bigRows * 2;
+			} catch (DebugEngineException e) {
+				eq(e.sqliteCode, 9, "stopped while its rows came back: SQLITE_INTERRUPT");
+				check(e.getMessage().contains("rolled back"), "the message says it was rolled back: " + e.getMessage());
+				eq(q(r, "SELECT count(*) FROM big WHERE v = " + copyValue).rows.get(0)[0], 0L, "and nothing was kept, though rows had come back");
+				reached = true;
+			}
 		}
-		check(firstStep <= 1000, "the first step took " + firstStep + " ms for " + bigRows + " rows: it fits within the limit, so rows come back before it strikes");
-		try {
-			run(w, "UPDATE big SET v = 2 RETURNING *", null, 1 << 30, 4096, 1024, 1 << 30, FAR);
-			check(false, "copying " + bigRows + " rows out finished within the time limit: the case was not reached");
-		} catch (DebugEngineException e) {
-			eq(e.sqliteCode, 9, "stopped while its rows came back: SQLITE_INTERRUPT");
-			check(e.getMessage().contains("rolled back"), "the message says it was rolled back: " + e.getMessage());
-		}
-		eq(q(r, "SELECT count(*) FROM big WHERE v = 2").rows.get(0)[0], 0L, "and nothing was kept, though rows had come back");
+		check(reached, "the time limit struck while rows came back: big has " + bigRows + " rows, the first step took " + firstStep
+				+ " ms, and copying every row out last finished in " + fastCopy + " ms");
+		System.out.println("RETURNING time limit: " + bigRows + " rows, first step " + firstStep + " ms");
 		eq(Helper.exec(app, "DROP TABLE big"), 0, "the app drops big");
 	}
 
