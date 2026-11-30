@@ -1464,6 +1464,7 @@ class DatabaseToolsTest {
 		assertTrue(r.getBoolean("has_more"))
 		assertEquals(1, r.getInt("truncated_cells"))
 		assertEquals(0, r.getJSONArray("truncated_cell_indexes").getJSONArray(0).getInt(0))
+		assertEquals(1, r.getJSONArray("truncated_cell_indexes").getJSONArray(0).getInt(1))
 		assertFalse("no paging: running the write again would write again", r.has("offset") || r.has("next_offset"))
 		assertEquals(2, engine.lastExecuteLimits!!.maxRows)
 		assertEquals(DatabaseTools.MAX_TOTAL_BYTES, engine.lastExecuteLimits!!.maxTotalBytes)
@@ -1532,6 +1533,7 @@ class DatabaseToolsTest {
 			"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused",
 			"does not write is refused: use query",
 			"Rows from RETURNING come back as query returns them",
+			"truncated_cell_indexes lists each as [row, column]",
 			"cannot be paged",
 			"A statement that fails returns no rows",
 			"FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows",

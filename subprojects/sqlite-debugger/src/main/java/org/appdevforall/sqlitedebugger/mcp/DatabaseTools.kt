@@ -372,7 +372,7 @@ class DatabaseTools internal constructor(
 					"A statement that does not write is refused: use query. Rows from RETURNING come back as query returns " +
 					"them (columns, column_types, rows, storage_classes, has_more, truncated_cells, truncated_cell_indexes), at " +
 					"most max_rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS) and about " +
-					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cells. Every change is committed whatever is returned: " +
+					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cells; $CUT_CELLS_NOTE Every change is committed whatever is returned: " +
 					"has_more true means RETURNING produced more rows than came back, and they cannot be paged (that " +
 					"would write again); read them with query. SQLite makes every change before the first row comes back, " +
 					"so the time limit covers the whole write. A statement that fails returns no rows, and SQLite rolls back " +
