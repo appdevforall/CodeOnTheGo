@@ -103,9 +103,6 @@ class AppShortcutPublisher(
 			val stillListed = recentProjects.listedLocations(dropped.map(::locationOf)).map(::idOf).toSet()
 			val gone = dropped.filter { it !in stillListed }
 			relisted = dropped.filter { it in stillListed }
-			// Every dropped id leaves the menu. The disable call is for pinned copies, and is not relied
-			// on to remove a dynamic one.
-			ShortcutManagerCompat.removeDynamicShortcuts(context, dropped)
 			if (gone.isNotEmpty()) {
 				ShortcutManagerCompat.disableShortcuts(context, gone, context.getString(string.msg_shortcut_project_missing))
 			}
@@ -116,12 +113,20 @@ class AppShortcutPublisher(
 		val reenable = wantedIds + relisted
 		if (reenable.isNotEmpty()) manager.enableShortcuts(reenable)
 
-		if (wanted.isNotEmpty()) {
-			val shortcuts = wanted.mapIndexed { rank, project -> shortcutFor(project, rank) }
-			val added = ShortcutManagerCompat.addDynamicShortcuts(context, shortcuts)
-			// False when the launcher rate-limits an app that is not in the foreground. The menu then stays
-			// as it was until the table next changes.
-			if (!added) logger.warn("The launcher did not accept the shortcuts; the menu keeps its earlier entries")
+		// The dynamic list is replaced in one call, with the other dynamic shortcuts of this app kept, so
+		// a launcher that rate-limits an app in the background (the call then returns false) leaves the
+		// earlier menu as it was instead of a half-updated one. Skipped when nothing would change.
+		val currentIds =
+			manager.dynamicShortcuts
+				.filter { it.id.startsWith(ID_PREFIX) }
+				.sortedBy { it.rank }
+				.map { it.id }
+		if (currentIds != wantedIds) {
+			val others = manager.dynamicShortcuts.filter { !it.id.startsWith(ID_PREFIX) }
+			val shortcuts = wanted.mapIndexed { rank, project -> shortcutFor(project, rank).toShortcutInfo() }
+			if (!manager.setDynamicShortcuts(others + shortcuts)) {
+				logger.warn("The launcher did not accept the shortcuts; the menu keeps its earlier entries")
+			}
 		}
 	}
 

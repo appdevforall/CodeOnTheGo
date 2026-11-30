@@ -483,4 +483,10 @@ data class DeepLinkOpenRequest(
 	 * switch as a same-project no-op.
 	 */
 	val previousProjectPath: String? = null,
+	/**
+	 * Set when this hand-off is a launcher shortcut that leaves the project (Create project, Open
+	 * project) rather than a project to open: [projectRoot] is then empty and, once the editor is
+	 * destroyed, MainActivity is started with this request (ADFA-3010).
+	 */
+	val shortcut: ShortcutRequest? = null,
 ) : Parcelable

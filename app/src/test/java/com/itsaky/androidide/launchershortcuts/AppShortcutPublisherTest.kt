@@ -31,6 +31,8 @@ import com.itsaky.androidide.repositories.RecentProjectRepositoryImpl
 import com.itsaky.androidide.roomData.recentproject.RecentProject
 import com.itsaky.androidide.roomData.recentproject.RecentProjectDao
 import com.itsaky.androidide.roomData.recentproject.RecentProjectRoomDatabase
+import io.mockk.every
+import io.mockk.spyk
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -282,6 +284,25 @@ class AppShortcutPublisherTest {
 		runBlocking { dao.deleteByLocation("/p/old") }
 		waitUntil { "recent:/p/old" in disabledPinnedIds() }
 		assertThat(disabledPinnedIds()).contains("recent:/p/old")
+	}
+
+	@Test
+	fun `a launcher that refuses the new list leaves the earlier menu as it was`() {
+		for (i in 1..4) runBlocking { dao.insert(project("p$i", i.toLong())) }
+		reconcile(project("p3", 3), project("p2", 2), project("p1", 1))
+		val refusing = spyk(manager())
+		every { refusing.setDynamicShortcuts(any()) } returns false
+		every { refusing.addDynamicShortcuts(any()) } returns false
+		val refusingContext =
+			object : ContextWrapper(context) {
+				override fun getSystemService(name: String): Any? {
+					if (name == Context.SHORTCUT_SERVICE) return refusing
+					return super.getSystemService(name)
+				}
+			}
+		val refusingPublisher = AppShortcutPublisher(refusingContext, repository, scope)
+		runBlocking { refusingPublisher.reconcile(listOf(project("p4", 4), project("p2", 2), project("p1", 1))) }
+		assertThat(dynamicIds()).containsExactly("recent:/p/p3", "recent:/p/p2", "recent:/p/p1")
 	}
 
 	@Test

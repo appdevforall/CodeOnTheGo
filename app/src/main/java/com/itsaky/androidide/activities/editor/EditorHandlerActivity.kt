@@ -452,6 +452,19 @@ open class EditorHandlerActivity :
 	// hand-off waits until here) and confirmProjectClose's "Save and close" completion (the race
 	// case -- see there for why that path can't always rely on onDestroy() running afterward).
 	private fun performPendingDeepLinkOpen(pending: DeepLinkOpenRequest) {
+		// A launcher shortcut that leaves the project: nothing to open here, only the screen to show.
+		// Started now, with this activity gone, so MainActivity is the top of the task and receives the
+		// request in onNewIntent. Started any earlier, Android only brings the task forward and the
+		// request is lost.
+		pending.shortcut?.let { request ->
+			applicationContext.startActivity(
+				Intent(applicationContext, MainActivity::class.java).apply {
+					putExtra(ShortcutRequest.EXTRA_KEY, request)
+					addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+				},
+			)
+			return
+		}
 		val root = File(pending.projectRoot)
 		val ctx = applicationContext
 		// The value carried on the request, NOT the live global. Reading the global here was wrong on
@@ -2930,6 +2943,9 @@ open class EditorHandlerActivity :
 		IntentCompat
 			.getParcelableExtra(intent, ShortcutRequest.EXTRA_KEY, ShortcutRequest::class.java)
 			?.let { request ->
+				// The newest request wins: a deep link still resolving must not replace this one's close
+				// callback when its lookup finishes (see the identity checks in the deep-link path).
+				latestDeepLinkRequest = null
 				when (request) {
 					// The existing project-switch path: asks with the close-project dialog, which also
 					// deals with unsaved files, and does nothing when that project is already open.
@@ -2937,22 +2953,23 @@ open class EditorHandlerActivity :
 						switchToProject(request.location, null)
 					}
 
-					// These leave the project, so the user is asked first, and the screen opens only
-					// once the close has happened.
+					// These leave the project, so the user is asked first. The screen opens once this
+					// activity is destroyed, through the same hand-off as a project switch.
 					ShortcutRequest.CreateProject, ShortcutRequest.OpenProjectList -> {
-						// No CLEAR_TOP, for the reason DeepLinkActivity gives: it would destroy this
-						// activity before its floating tabs are closed.
-						val openScreen = {
-							startActivity(
-								Intent(this, MainActivity::class.java).apply {
-									putExtra(ShortcutRequest.EXTRA_KEY, request)
-									addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-								},
+						val handOff = {
+							pendingDeepLinkOpen.arm(
+								handoffOwner,
+								DeepLinkOpenRequest(projectRoot = "", fileRequest = null, shortcut = request),
 							)
 						}
 						// With no content left there is no dialog to show, and confirmProjectClose would
-						// silently do nothing, so the screen is opened straight away.
-						if (contentOrNull == null) openScreen() else confirmProjectClose(openScreen)
+						// silently do nothing, so the hand-off is armed and this activity finishes.
+						if (contentOrNull == null) {
+							handOff()
+							finish()
+						} else {
+							confirmProjectClose(handOff)
+						}
 					}
 				}
 				return

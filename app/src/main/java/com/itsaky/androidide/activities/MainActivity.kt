@@ -317,6 +317,8 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	}
 
 	private fun handleShortcutRequest(request: ShortcutRequest) {
+		// The newest request wins: a deep link still resolving must not navigate or ask over this one.
+		latestDeepLinkRequest = null
 		when (request) {
 			ShortcutRequest.CreateProject -> showCreateProject()
 
