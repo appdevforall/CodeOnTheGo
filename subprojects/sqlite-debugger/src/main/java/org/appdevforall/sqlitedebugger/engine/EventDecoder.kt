@@ -28,8 +28,8 @@ internal object EventDecoder {
 	private const val FLAG_EXPANDED = 2
 	private const val FLAG_ROWS_CUT = 4
 
-	private const val ROW_HEADER_BYTES = 8
-	private const val ROW_VALUE_BYTES = 12
+	internal const val ROW_HEADER_BYTES = 8
+	internal const val ROW_VALUE_BYTES = 12
 
 	// SQLite's fundamental types, as sqlite3_column_type returns them.
 	private const val SQLITE_INTEGER = 1
@@ -100,6 +100,11 @@ internal object EventDecoder {
 		val columns = buffer.getInt(start)
 		val kept = buffer.getInt(start + 4)
 		require(columns >= 0 && kept in 0..columns) { "row at $start has columns=$columns kept=$kept" }
+		// Each value takes at least ROW_VALUE_BYTES. Checked before ArrayList(kept) allocates: a count near
+		// Int.MAX_VALUE throws OutOfMemoryError there, before any value's own check runs.
+		require(kept <= (length - ROW_HEADER_BYTES) / ROW_VALUE_BYTES) {
+			"row at $start has kept=$kept, more values than its $length bytes hold"
+		}
 		val values = ArrayList<Any?>(kept)
 		val cut = HashSet<Int>()
 		var pos = start + ROW_HEADER_BYTES
