@@ -457,12 +457,14 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
 
   Because an older IDE's `IdeEditorService` has no `saveFile` at all, calling it
   there fails with `NoSuchMethodError` at the call site — floor
-  `plugin.min_ide_version` at `26.36` if you call it. The Kotlin `default` body is
-  not a Java default method: `plugin-api` sets no `-Xjvm-default`, so the compiler
-  emits an abstract interface method plus a `DefaultImpls` static (both visible in
-  the ABI dump). It therefore rescues neither a caller nor an implementer compiled
-  against an older `plugin-api` — the latter gets `AbstractMethodError`. Only the
-  host's own implementers benefit, and they are recompiled with it.
+  `plugin.min_ide_version` at `26.36` if you call it. Until 26.44 the Kotlin
+  `default` body was not a Java default method: `plugin-api` set no `-Xjvm-default`,
+  so the compiler emitted an abstract interface method plus a `DefaultImpls` static
+  (both visible in the ABI dump). It therefore rescued neither a caller nor an
+  implementer compiled against an older `plugin-api` — the latter got
+  `AbstractMethodError`. Only the host's own implementers benefited, and they are
+  recompiled with it. Since 26.44 the body is a Java default method (see that
+  entry); it still does nothing for a caller on an IDE without `saveFile`.
 
 - **added — Keystore-backed secret storage for plugins** _(ADFA-5269)_ **[verified]**
   A plugin that stores a credential can encrypt it with AES/GCM under a hardware-backed
