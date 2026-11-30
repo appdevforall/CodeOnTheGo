@@ -33,6 +33,7 @@ import com.itsaky.androidide.roomData.recentproject.RecentProjectDao
 import com.itsaky.androidide.roomData.recentproject.RecentProjectRoomDatabase
 import io.mockk.every
 import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -292,7 +293,6 @@ class AppShortcutPublisherTest {
 		reconcile(project("p3", 3), project("p2", 2), project("p1", 1))
 		val refusing = spyk(manager())
 		every { refusing.setDynamicShortcuts(any()) } returns false
-		every { refusing.addDynamicShortcuts(any()) } returns false
 		val refusingContext =
 			object : ContextWrapper(context) {
 				override fun getSystemService(name: String): Any? {
@@ -302,7 +302,17 @@ class AppShortcutPublisherTest {
 			}
 		val refusingPublisher = AppShortcutPublisher(refusingContext, repository, scope)
 		runBlocking { refusingPublisher.reconcile(listOf(project("p4", 4), project("p2", 2), project("p1", 1))) }
+		verify { refusing.setDynamicShortcuts(match { list -> list.size == 3 }) }
 		assertThat(dynamicIds()).containsExactly("recent:/p/p3", "recent:/p/p2", "recent:/p/p1")
+	}
+
+	@Test
+	fun `a changed name at the same location updates the label and keeps the shortcut`() {
+		val before = RecentProject(name = "Old name", createdAt = "1", location = "/p/same", lastModified = "1")
+		reconcile(before)
+		reconcile(before.copy(name = "New name"))
+		val labels = manager().dynamicShortcuts.filter { it.id == "recent:/p/same" }.map { it.shortLabel.toString() }
+		assertThat(labels).containsExactly("New name")
 	}
 
 	@Test

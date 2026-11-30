@@ -43,8 +43,9 @@ import java.io.File
  * (about ten), so a new writer cannot forget to update the menu. Every failure, from the table or
  * from the shortcut API, is logged and swallowed: a launcher problem must never stop the app.
  *
- * Only shortcuts with ids starting [ID_PREFIX] are touched, so other dynamic shortcuts of this app
- * (LeakCanary publishes one in debug builds) are left alone and count against the launcher's limit.
+ * Only shortcuts with ids starting [ID_PREFIX] are changed. Other dynamic shortcuts of this app
+ * (LeakCanary publishes one in debug builds) are kept and re-submitted unchanged with every update, and
+ * count against the launcher's limit.
  */
 class AppShortcutPublisher(
 	private val context: Context,
@@ -115,13 +116,14 @@ class AppShortcutPublisher(
 
 		// The dynamic list is replaced in one call, with the other dynamic shortcuts of this app kept, so
 		// a launcher that rate-limits an app in the background (the call then returns false) leaves the
-		// earlier menu as it was instead of a half-updated one. Skipped when nothing would change.
-		val currentIds =
+		// earlier menu as it was instead of a half-updated one. Skipped when no id, label or rank would change.
+		val current =
 			manager.dynamicShortcuts
 				.filter { it.id.startsWith(ID_PREFIX) }
 				.sortedBy { it.rank }
-				.map { it.id }
-		if (currentIds != wantedIds) {
+				.map { Triple(it.id, it.shortLabel?.toString(), it.rank) }
+		val desired = wanted.mapIndexed { rank, project -> Triple(idOf(project.location), labelOf(project), rank) }
+		if (current != desired) {
 			val others = manager.dynamicShortcuts.filter { !it.id.startsWith(ID_PREFIX) }
 			val shortcuts = wanted.mapIndexed { rank, project -> shortcutFor(project, rank).toShortcutInfo() }
 			if (!manager.setDynamicShortcuts(others + shortcuts)) {
@@ -134,7 +136,7 @@ class AppShortcutPublisher(
 		project: RecentProject,
 		rank: Int,
 	): ShortcutInfoCompat {
-		val label = project.name.ifBlank { File(project.location).name }.ifBlank { project.location }
+		val label = labelOf(project)
 		return ShortcutInfoCompat
 			.Builder(context, idOf(project.location))
 			.setShortLabel(label)
@@ -147,6 +149,8 @@ class AppShortcutPublisher(
 					.putExtra(ShortcutRequest.EXTRA_LOCATION, project.location),
 			).build()
 	}
+
+	private fun labelOf(project: RecentProject) = project.name.ifBlank { File(project.location).name }.ifBlank { project.location }
 
 	companion object {
 		private val logger = LoggerFactory.getLogger(AppShortcutPublisher::class.java)

@@ -2946,6 +2946,9 @@ open class EditorHandlerActivity :
 				// The newest request wins: a deep link still resolving must not replace this one's close
 				// callback when its lookup finishes (see the identity checks in the deep-link path).
 				latestDeepLinkRequest = null
+				// As the wildcard path does: roll back what a named link still resolving had captured, unless
+				// a close dialog is up, which then owns the capture.
+				if (!confirmCloseInProgress) restoreIntentToStayingProject()
 				when (request) {
 					// The existing project-switch path: asks with the close-project dialog, which also
 					// deals with unsaved files, and does nothing when that project is already open.

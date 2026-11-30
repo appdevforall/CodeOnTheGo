@@ -457,7 +457,8 @@ data class DeepLinkRequest(
 /**
  * The resolved-path counterpart to [DeepLinkRequest], used once the project name has been resolved to
  * an absolute directory -- e.g. when handing a pending "close current project, then open this one" off
- * across activities via [com.itsaky.androidide.deeplink.PendingDeepLinkOpen].
+ * across activities via [com.itsaky.androidide.deeplink.PendingDeepLinkOpen]. When [DeepLinkOpenRequest.shortcut]
+ * is set, [projectRoot] is empty and there is no project to open, only a screen to show.
  */
 @Parcelize
 data class DeepLinkOpenRequest(

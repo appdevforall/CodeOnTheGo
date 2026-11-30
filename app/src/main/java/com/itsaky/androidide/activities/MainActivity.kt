@@ -135,6 +135,10 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	// deep link arrives) can tell it's been superseded -- see handleDeepLinkRequest.
 	private var latestDeepLinkRequest: DeepLinkRequest? = null
 
+	// Set when a launcher shortcut arrives, so the startup scan for the last project, which may still
+	// be running, does not open that project over the shortcut's screen (ADFA-3010).
+	private var autoOpenSuperseded = false
+
 	// The last deep-link request actually opened (or, if GeneralPreferences.confirmProjectOpen is on,
 	// actually confirmed) -- see handleOpenProject/askProjectOpenPermission. Persisted via
 	// onSaveInstanceState rather than signalled by removing the Intent's own extra: a genuine process
@@ -317,8 +321,15 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	}
 
 	private fun handleShortcutRequest(request: ShortcutRequest) {
-		// The newest request wins: a deep link still resolving must not navigate or ask over this one.
+		// The newest request wins. A deep link still resolving must not navigate or ask over this one,
+		// the startup scan for the last project must not open it over this screen, and a confirmation
+		// that is already showing is answered by this newer request.
 		latestDeepLinkRequest = null
+		autoOpenSuperseded = true
+		if (activeOpenPermissionDialog?.isShowing == true) {
+			consumedDeepLinkRequests.add(activeOpenPermissionDialogRequest)
+			activeOpenPermissionDialog?.dismiss()
+		}
 		when (request) {
 			ShortcutRequest.CreateProject -> showCreateProject()
 
@@ -572,6 +583,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 					?: validProjects.maxByOrNull { it.lastModified() }
 
 			withContext(Dispatchers.Main) {
+				if (autoOpenSuperseded) return@withContext
 				when {
 					projectToOpen != null -> {
 						handleOpenProject(projectToOpen)
