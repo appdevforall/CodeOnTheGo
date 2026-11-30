@@ -98,7 +98,8 @@ internal fun hasSignatureData(file: File): Boolean? =
 
 /**
  * Null when no end of central directory record ends the file (its comment length must reach the
- * last byte, so a record-like run inside a comment is skipped), or it names a ZIP64 offset.
+ * last byte, so a record-like run inside a comment is skipped), when the central directory it
+ * names doesn't end where the record starts, or when it names a ZIP64 offset.
  */
 private fun hasApkSigningBlock(file: File): Boolean? =
 	RandomAccessFile(file, "r").use { raf ->
@@ -116,7 +117,10 @@ private fun hasApkSigningBlock(file: File): Boolean? =
 		}
 		if (eocd < 0) return null
 		val centralDirectory = littleEndianInt(tail, eocd + 16).toLong() and 0xffffffffL
-		if (centralDirectory == 0xffffffffL || centralDirectory > tailStart + eocd) return null
+		val centralDirectorySize = littleEndianInt(tail, eocd + 12).toLong() and 0xffffffffL
+		// As Android requires: the central directory ends where the end record starts. A wrong offset
+		// that ZipFile reads past (it locates entries by the size) is not taken for "no block".
+		if (centralDirectory == 0xffffffffL || centralDirectory + centralDirectorySize != tailStart + eocd) return null
 		if (centralDirectory < APK_SIG_BLOCK_MAGIC.size) return false
 		val magic = ByteArray(APK_SIG_BLOCK_MAGIC.size)
 		raf.seek(centralDirectory - magic.size)

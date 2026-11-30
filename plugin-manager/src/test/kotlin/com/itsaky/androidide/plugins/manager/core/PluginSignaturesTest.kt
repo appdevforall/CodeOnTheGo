@@ -122,6 +122,27 @@ class PluginSignaturesTest {
 	}
 
 	@Test
+	fun aWrongCentralDirectoryOffsetIsUnreadable() {
+		// ZipFile still lists the entries (it finds the directory by its size), but the offset no
+		// longer ends at the end record, which Android rejects (CodeRabbit on #2336).
+		val file = zipFile("offset.cgp", "AndroidManifest.xml", "classes.dex")
+		val bytes = file.readBytes()
+		val eocd = endRecord(bytes)
+		for (i in 16 until 20) bytes[eocd + i] = 0
+		file.writeBytes(bytes)
+		assertThat(hasSignatureData(file)).isNull()
+		assertThat(readSignature(null, file)).isEqualTo(SignatureRead.Unreadable)
+	}
+
+	@Test
+	fun anEmptyArchiveIsUnsigned() {
+		// Only an end record: offset 0 and size 0 end where it starts.
+		val file = tmp.newFile("empty.cgp").apply { writeBytes(byteArrayOf(0x50, 0x4b, 0x05, 0x06) + ByteArray(18)) }
+		assertThat(hasSignatureData(file)).isFalse()
+		assertThat(readSignature(null, file)).isEqualTo(SignatureRead.Unsigned)
+	}
+
+	@Test
 	fun aSigningBlockNotRightBeforeTheCentralDirectoryIsNotOne() {
 		// Android looks for the block only just before the central directory, so neither does this.
 		val file = withSigningBlock(zipFile("gap.cgp", "AndroidManifest.xml"), gap = 8)
