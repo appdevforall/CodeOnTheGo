@@ -94,7 +94,7 @@ sealed class CommandSpec {
 	 * refused. Keep the timeout no longer than the task needs. A cancel or timeout asks Gradle to
 	 * stop and completes once it has.
 	 *
-	 * Before 26.41 this ran `./gradlew` as a separate process.
+	 * Before 26.42 this ran `./gradlew` as a separate process.
 	 */
 	data class GradleTask(
 		val taskPath: String,

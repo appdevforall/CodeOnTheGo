@@ -448,7 +448,7 @@ interface IdeBuildService {
 
 	/**
 	 * Executes the given Gradle task paths (e.g. ":app:assembleDebug") and completes with
-	 * true on success, false on failure/cancellation. Since 26.41, no tasks, or a task name
+	 * true on success, false on failure/cancellation. Since 26.42, no tasks, or a task name
 	 * starting with `-`, completes with false without building.
 	 *
 	 * Default completes with false so this addition is binary-compatible: hosts that predate
@@ -471,8 +471,8 @@ interface IdeBuildService {
 	 * Non-empty [arguments] need the `system.commands` permission (`--init-script` runs any code
 	 * in the IDE's Gradle daemon); without it this throws [SecurityException].
 	 *
-	 * The default body is not a compatibility shim: an IDE older than 26.41 has no such method
-	 * and the call fails with `NoSuchMethodError`. Floor `plugin.min_ide_version` at 26.41 to use
+	 * The default body is not a compatibility shim: an IDE older than 26.42 has no such method
+	 * and the call fails with `NoSuchMethodError`. Floor `plugin.min_ide_version` at 26.42 to use
 	 * it.
 	 */
 	fun executeTasks(
@@ -487,7 +487,7 @@ interface IdeBuildService {
 	 * down. The cancelled run's own future then completes with [GradleTaskResult.Cancelled].
 	 * Needs the `system.commands` permission; without it this throws [SecurityException].
 	 *
-	 * Floor `plugin.min_ide_version` at 26.41 to use it (see [executeTasks]).
+	 * Floor `plugin.min_ide_version` at 26.42 to use it (see [executeTasks]).
 	 */
 	fun cancelBuild(): CompletableFuture<Boolean> = CompletableFuture.completedFuture(false)
 
@@ -518,7 +518,7 @@ interface IdeBuildService {
 	 * reported them at the last sync. Empty when no project is open or it has not synced. A task
 	 * added to a build script since then appears only after the next sync.
 	 *
-	 * Floor `plugin.min_ide_version` at 26.41 to use it (see [executeTasks]).
+	 * Floor `plugin.min_ide_version` at 26.42 to use it (see [executeTasks]).
 	 */
 	fun getTasks(): List<GradleTaskInfo> = emptyList()
 
@@ -526,7 +526,7 @@ interface IdeBuildService {
 	 * Whether [startQuickBuild] can run for the open project, and if not, why. Needs no permission.
 	 *
 	 * The default body is not a compatibility shim (see [executeTasks]): floor
-	 * `plugin.min_ide_version` at 26.42 to use the Quick Build methods.
+	 * `plugin.min_ide_version` at 26.43 to use the Quick Build methods.
 	 */
 	fun getQuickBuildAvailability(): QuickBuildAvailability =
 		QuickBuildAvailability.Unavailable(QuickBuildUnavailableReason.NOT_SUPPORTED, "Quick Build is not supported")
