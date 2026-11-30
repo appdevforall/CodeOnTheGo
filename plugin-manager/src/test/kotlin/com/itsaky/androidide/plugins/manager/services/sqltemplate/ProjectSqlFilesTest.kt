@@ -178,7 +178,8 @@ class ProjectSqlFilesTest {
 					// Read through the link, so it holds what 1.json holds.
 					"1 app/schemas/com.example.AppDatabase/2.json",
 				).inOrder()
-			assertThat(notes).containsExactly("app/schemas/com.example.AppDatabase/9.json was skipped: it is a link to a file outside the project")
+			assertThat(notes)
+				.containsExactly("app/schemas/com.example.AppDatabase/9.json was skipped: it is a link to a file outside the project")
 
 			notes.clear()
 			assertThat(ProjectSqlFiles.templates(real) { notes += it }).containsExactly("sql/inside.sql.peb", "sql/real.sql.peb").inOrder()

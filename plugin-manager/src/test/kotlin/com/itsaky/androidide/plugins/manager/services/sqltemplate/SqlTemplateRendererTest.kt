@@ -274,8 +274,8 @@ class SqlTemplateRendererTest {
 	fun `doubling a list or growing a string by replace or join fails with a limit message`() {
 		assertThat(failure("\${% set l = [1] %}\${% for i in range(1, 40) %}\${% set l = l | merge(l) %}\${% endfor %}"))
 			.contains("is too long")
-		assertThat(failure("\${% set s = \"xxxxxxxx\" %}\${% for i in range(1, 40) %}\${% set s = s | replace({\"x\": s}) %}\${% endfor %}"))
-			.contains("the most is 4194304")
+		val grow = "\${% set s = s | replace({\"x\": s}) %}"
+		assertThat(failure("\${% set s = \"xxxxxxxx\" %}\${% for i in range(1, 40) %}$grow\${% endfor %}")).contains("the most is 4194304")
 		assertThat(failure("\${{ s | replace({\"x\": s}) }}", mapOf("s" to "x".repeat(3_000)))).contains("replace would make a string")
 		assertThat(failure("\${{ l | join(s) }}", mapOf("l" to List(100) { "a" }, "s" to "x".repeat(100_000)))).contains("join would make")
 	}

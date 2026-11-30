@@ -422,7 +422,8 @@ class DatabaseTools internal constructor(
 					"primary_key (column names), indexes (name, unique, origin: c CREATE INDEX, u UNIQUE, pk PRIMARY KEY; " +
 					"partial; columns, null for an expression) and foreign_keys (table, from, to: null names the parent's " +
 					"primary key, on_update, on_delete) and error (null, or why this table's columns, indexes or foreign keys could not " +
-					"be read, as for a virtual table whose module the server lacks; those lists are then empty); views (name) and triggers (name, table); fts_tables (virtual tables using " +
+					"be read, as for a virtual table whose module the server lacks; those lists are then empty); views (name) and " +
+					"triggers (name, table); fts_tables (virtual tables using " +
 					"fts3, fts4 or fts5); has_sqlite_sequence; and room, null unless the database has room_master_table: " +
 					"schema_version (user_version), identity_hash, own_tables (room_master_table and room_table_modification_log, " +
 					"when present) and fts_sync_triggers " +

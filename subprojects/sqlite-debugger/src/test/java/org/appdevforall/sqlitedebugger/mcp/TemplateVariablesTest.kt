@@ -267,14 +267,27 @@ class TemplateVariablesTest {
 		}
 		val out = call(JSONObject().put("database", "/data/app.db"))
 		assertEquals(0, out.getJSONArray("errors").length())
-		val tables = out.getJSONArray("databases").getJSONObject(0).getJSONArray("tables").objects().associateBy { it.getString("name") }
+		val tables =
+			out
+				.getJSONArray("databases")
+				.getJSONObject(0)
+				.getJSONArray("tables")
+				.objects()
+				.associateBy { it.getString("name") }
 		val bad = tables.getValue("f")
 		assertEquals(0, bad.getJSONArray("columns").length())
 		assertTrue(bad.getString("error"), bad.getString("error").contains("no such module"))
 		val good = tables.getValue("p")
 		assertTrue(good.isNull("error"))
 		assertEquals(listOf("id", "name", "g"), good.getJSONArray("columns").objects().map { it.getString("name") })
-		assertEquals(listOf("a", "b", "pid"), tables.getValue("c").getJSONArray("columns").objects().map { it.getString("name") })
+		assertEquals(
+			listOf("a", "b", "pid"),
+			tables
+				.getValue("c")
+				.getJSONArray("columns")
+				.objects()
+				.map { it.getString("name") },
+		)
 	}
 
 	@Test fun aListPastTheLimitIsCutAndSaysSo() {

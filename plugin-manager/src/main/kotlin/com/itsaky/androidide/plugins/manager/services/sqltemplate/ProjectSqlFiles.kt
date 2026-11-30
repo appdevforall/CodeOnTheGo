@@ -45,8 +45,7 @@ internal object ProjectSqlFiles {
 	fun templates(
 		root: File,
 		onSkipped: (String) -> Unit = {},
-	): List<String> =
-		walk(root, onSkipped) { it.name.endsWith(TEMPLATE_SUFFIX) }.map { relative(root, it) }.sorted().take(MAX_MATCHES)
+	): List<String> = walk(root, onSkipped) { it.name.endsWith(TEMPLATE_SUFFIX) }.map { relative(root, it) }.sorted().take(MAX_MATCHES)
 
 	/**
 	 * Every schema Room exported under [root], by class and version, at most [MAX_MATCHES] (the first in that order).

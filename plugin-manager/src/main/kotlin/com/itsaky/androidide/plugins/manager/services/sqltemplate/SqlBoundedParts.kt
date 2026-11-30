@@ -2,13 +2,13 @@ package com.itsaky.androidide.plugins.manager.services.sqltemplate
 
 import io.pebbletemplates.pebble.error.PebbleException
 import io.pebbletemplates.pebble.extension.Filter
+import io.pebbletemplates.pebble.extension.NodeVisitor
 import io.pebbletemplates.pebble.lexer.Token
 import io.pebbletemplates.pebble.node.RenderableNode
 import io.pebbletemplates.pebble.node.SetNode
 import io.pebbletemplates.pebble.node.expression.AddExpression
 import io.pebbletemplates.pebble.node.expression.ConcatenateExpression
 import io.pebbletemplates.pebble.node.expression.Expression
-import io.pebbletemplates.pebble.extension.NodeVisitor
 import io.pebbletemplates.pebble.operator.Associativity
 import io.pebbletemplates.pebble.operator.BinaryOperator
 import io.pebbletemplates.pebble.operator.BinaryOperatorImpl
@@ -28,7 +28,8 @@ import io.pebbletemplates.pebble.tokenParser.TokenParser
  *
  * Not covered: a list nested in itself through literals (`[l, l]` again and again) shares its parts, so it is small until
  * it is printed; a filter that grows its input by a constant factor (`nl2br`, `urlencode`, `base64`) can make a string up to
- * about six times the limit for one step, as does a string with several `#{...}` interpolations, and `block()` or `parent()` used directly in an argument is not checked.
+ * about six times the limit for one step, as does a string with several `#{...}` interpolations, and `block()` or `parent()`
+ * used directly in an argument is not checked.
  */
 internal object SqlLimits {
 	/** The longest string a template may build; the same as the output cap. */
@@ -57,11 +58,15 @@ internal object SqlLimits {
 			}
 
 			is Collection<*> -> {
-				if (value.size > MAX_ENTRIES) fail("a list of ${value.size} entries is too long: the most is $MAX_ENTRIES", lineNumber, self)
+				if (value.size > MAX_ENTRIES) {
+					fail("a list of ${value.size} entries is too long: the most is $MAX_ENTRIES", lineNumber, self)
+				}
 			}
 
 			is Map<*, *> -> {
-				if (value.size > MAX_ENTRIES) fail("a map of ${value.size} entries is too long: the most is $MAX_ENTRIES", lineNumber, self)
+				if (value.size > MAX_ENTRIES) {
+					fail("a map of ${value.size} entries is too long: the most is $MAX_ENTRIES", lineNumber, self)
+				}
 			}
 		}
 		return value
@@ -138,7 +143,9 @@ internal object BoundedReplaceFilter : Filter {
 		lineNumber: Int,
 	): Any? {
 		if (input == null) return null
-		val pairs = args["replace_pairs"] ?: throw PebbleException(null, "The argument 'replace_pairs' is required.", lineNumber, self?.name)
+		val pairs =
+			args["replace_pairs"]
+				?: throw PebbleException(null, "The argument 'replace_pairs' is required.", lineNumber, self?.name)
 		var data = input.toString()
 		for ((k, v) in pairs as Map<*, *>) {
 			val target = k.toString()
@@ -155,7 +162,8 @@ internal object BoundedReplaceFilter : Filter {
 			}
 			val size = data.length + count * (replacement.length - target.length)
 			if (size > SqlLimits.MAX_STRING_CHARS) {
-				SqlLimits.fail("replace would make a string of $size characters: the most is ${SqlLimits.MAX_STRING_CHARS}", lineNumber, self)
+				val most = SqlLimits.MAX_STRING_CHARS
+				SqlLimits.fail("replace would make a string of $size characters: the most is $most", lineNumber, self)
 			}
 			data = data.replace(target, replacement)
 		}
@@ -183,14 +191,28 @@ internal object BoundedJoinFilter : Filter {
 		val glue = args["separator"] as String?
 		val items: Iterable<*> =
 			when {
-				input.javaClass.isArray -> List(java.lang.reflect.Array.getLength(input)) { java.lang.reflect.Array.get(input, it) }
-				input is Collection<*> -> input
-				else -> throw PebbleException(
-					null,
-					"The 'join' filter expects that the input is either a collection or an array.",
-					lineNumber,
-					self?.name,
-				)
+				input.javaClass.isArray -> {
+					List(
+						java.lang.reflect.Array
+							.getLength(input),
+					) {
+						java.lang.reflect.Array
+							.get(input, it)
+					}
+				}
+
+				input is Collection<*> -> {
+					input
+				}
+
+				else -> {
+					throw PebbleException(
+						null,
+						"The 'join' filter expects that the input is either a collection or an array.",
+						lineNumber,
+						self?.name,
+					)
+				}
 			}
 		val out = StringBuilder()
 		var first = true
