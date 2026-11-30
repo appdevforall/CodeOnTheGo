@@ -735,6 +735,26 @@ static int throw_if_stopped(JNIEnv *env, const deadline *dl, int rc) {
 	return 1;
 }
 
+// Replaces the exception pending from a failed allocation while execute built its result, for one that also
+// says what became of the write, so a caller can tell whether a retry repeats it. The statement had run, and
+// finalize (finalize_rc) commits what an unfinished one changed. The pending exception is kept when the
+// replacement cannot be built.
+static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
+	char msg[256];
+	if (finalize_rc == SQLITE_OK)
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; the write was committed, so do not repeat it");
+	else
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; finishing the write failed (%.100s), "
+		         "so it may not have been committed",
+		         sqlite3_errstr(finalize_rc));
+	jthrowable pending = (*env)->ExceptionOccurred(env);
+	(*env)->ExceptionClear(env);
+	throw_engine(env, finalize_rc == SQLITE_OK ? SQLITE_NOMEM : finalize_rc, msg);
+	if (pending && !(*env)->ExceptionCheck(env)) (*env)->Throw(env, pending);
+}
+
 // Runs one statement that writes on a writable server connection (ADFA-7298), and returns the rows it
 // returns (RETURNING) as read_rows does, within the same limits (ADFA-7304): [columns, rows, counts,
 // decltypes, {changes, last_insert_rowid}]. changes is the rows the statement itself inserted, updated or
@@ -758,6 +778,7 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 	jobjectArray result = NULL;
 	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
 	int handler_set = 0;
+	int report_write_outcome = 0;  // building the result failed with an exception pending: say what became of the write
 	int rc, has_more;
 
 	if (now_ms() >= dl.at_ms) {
@@ -790,7 +811,10 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 	// report the rowid of an earlier execute's INSERT. Not 0, SQLite's own "none": 0 is a valid rowid.
 	sqlite3_set_last_insert_rowid(db, INT64_MIN);
 	jobjectArray rows = read_rows(env, st, 0, max_rows, max_text, max_blob, max_total, &rc, &has_more);
-	if (!rows) goto done;
+	if (!rows) {
+		report_write_outcome = 1;
+		goto done;
+	}
 	if (has_more) {
 		// Commits every change, not only those of the rows read; the commit itself can fail.
 		rc = sqlite3_reset(st);
@@ -822,7 +846,10 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 	out[1] = (jlong)sqlite3_last_insert_rowid(db);
 	jlongArray counts = (*env)->NewLongArray(env, 2);
 	result = counts ? (*env)->NewObjectArray(env, 5, g_object, NULL) : NULL;
-	if (!result) goto done;
+	if (!result) {
+		report_write_outcome = 1;
+		goto done;
+	}
 	(*env)->SetLongArrayRegion(env, counts, 0, 2, out);
 	for (int i = 0; i < 4; i++) {
 		jobject part = (*env)->GetObjectArrayElement(env, rows, i);
@@ -836,8 +863,11 @@ done:
 	// unfinished (a JNI or SQLite allocation failed while rows were read), and busy_cb, still set, bounds
 	// that commit's wait; only then is the connection's busy timeout restored, as sqlitedbg_open_server set it.
 	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
-	sqlite3_finalize(st);
+	// A statement that ran and was left unfinished is committed by finalize, whose result says whether it was.
+	int ran = st && sqlite3_stmt_status(st, SQLITE_STMTSTATUS_RUN, 0) > 0;
+	int finalize_rc = sqlite3_finalize(st);
 	if (handler_set) sqlite3_busy_timeout(db, SQLITEDBG_SERVER_BUSY_MS);
+	if (report_write_outcome && ran) report_unfinished_write(env, finalize_rc);
 	if (!end_transaction_backstop(env, db)) result = NULL;
 	return result;
 }
