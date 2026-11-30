@@ -32,7 +32,7 @@ The surface a plugin binds to is broader than one module. All of the following a
 
 That is **not** license to break plugins casually. The rule for now:
 
-> Every change to the surface above must be **deliberate, documented, and justified.** Know when you're changing the contract, say so in the PR (what breaks, who's affected, why it's worth it), and record it here or in a changelog. Prefer **additive** changes; gate behavior with `plugin.min_ide_version` / `plugin.max_ide_version` where it helps.
+> Every change to the surface above must be **deliberate, documented, and justified.** Know when you're changing the contract, say so in the PR (what breaks, who's affected, why it's worth it), and record it here or in a changelog. Prefer **additive** changes; gate behavior with `plugin.min_ide_version` / `plugin.max_ide_version` where it helps. Neither is enforced at install today (see [PLUGIN_API_CHANGELOG.md](PLUGIN_API_CHANGELOG.md#how-to-use-this)), so a gate only records the requirement.
 
 When the API is later frozen, this doc gains a formal compatibility guarantee and (ideally) automated enforcement — see Follow-ups.
 
