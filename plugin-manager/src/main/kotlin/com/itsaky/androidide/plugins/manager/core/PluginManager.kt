@@ -996,14 +996,15 @@ class PluginManager private constructor(
 			logger.warn("No installed file found for $existingPluginId; treating as mismatch")
 			return false
 		}
-		val incomingSig = PluginLoader(context, incomingFile).getSignatureHash()
-		val existingSig = PluginLoader(context, existingFile).getSignatureHash()
+		val incomingSig = readSignature(PluginLoader(context, incomingFile).getSignatureHash(), incomingFile)
+		val existingSig = readSignature(PluginLoader(context, existingFile).getSignatureHash(), existingFile)
 		val comparison = compareSignatures(incomingSig, existingSig)
 		when (comparison) {
 			SignatureComparison.SAME -> Unit
 			SignatureComparison.BOTH_UNSIGNED -> logger.info("Both files of $existingPluginId are unsigned; allowing the replacement")
 			SignatureComparison.ONE_UNSIGNED -> logger.warn("Only one file of $existingPluginId is signed; treating as mismatch")
 			SignatureComparison.DIFFERENT -> logger.warn("Signatures of $existingPluginId differ; treating as mismatch")
+			SignatureComparison.UNREADABLE -> logger.warn("A signature of $existingPluginId could not be read; treating as mismatch")
 		}
 		return comparison.allowsReplace
 	}
