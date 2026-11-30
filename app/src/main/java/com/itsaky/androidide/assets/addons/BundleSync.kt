@@ -1,6 +1,8 @@
 package com.itsaky.androidide.assets.addons
 
+import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
 import java.io.File
+import java.io.IOException
 
 /**
  * Applies the build's bundle to an installation that already has one (ADFA-7239): after an update
@@ -11,7 +13,8 @@ import java.io.File
  * plugin with the same ID if it is signed with the same key (one signed with another key stays, and
  * the bundled plugin is reported instead) and a user's template with the same name, and bringing back
  * one the user removed. A recorded add-on the new bundle lacks is removed, so a thin APK removes them all. Other
- * user add-ons are left alone.
+ * user add-ons are left alone. One that can't be removed fails the sync. One that is not removed
+ * because of a rejected copy stays in the record, for a later sync to remove.
  *
  * A bundled plugin whose build is already the only one installed for its ID is copied over in
  * place and keeps its state (enabled or not, crash count); only a real change of build goes
@@ -63,26 +66,33 @@ class BundleSync(
 		val pluginIds = installed.mapNotNull { it.pluginId }.toSet()
 		val templateFiles = installed.filter { it.kind == BundledAddonKind.TEMPLATE }.mapNotNull { it.file?.name }.toSet()
 
-		// A rejected copy is not known by ID, so it may be a recorded add-on the new bundle still has:
-		// removing by the old record would then delete a working build. Keep the old ones instead.
-		if (installed.none { it.failure != null }) {
-			old
-				?.pluginIds
-				.orEmpty()
-				.filterNot { it in pluginIds }
-				.forEach(uninstallPlugin)
-			old
-				?.templateFiles
-				.orEmpty()
-				.filterNot { it in templateFiles }
-				.forEach { name -> File(templatesDir, name).takeIf { it.parentFile == templatesDir }?.delete() }
-		}
+		val rejected = installed.filter { it.failure != null }
+		val droppedPlugins = old?.pluginIds.orEmpty().filterNot { it in pluginIds }
+		val droppedTemplates = old?.templateFiles.orEmpty().filterNot { it in templateFiles }
+
+		// A plugin rejected before its ID was read may be a recorded one the new bundle still has, and
+		// removing by the old record would then delete its working build. Its dropped IDs stay recorded
+		// instead, so the first sync without such a rejection removes them.
+		val keptPlugins =
+			if (rejected.any { it.kind == BundledAddonKind.PLUGIN && it.rejectedPluginId == null }) {
+				droppedPlugins
+			} else {
+				droppedPlugins.filter { id -> rejected.any { it.rejectedPluginId == id } }
+			}
+		// A rejected template is known by name, and only its own installed copy is kept.
+		val keptTemplates =
+			droppedTemplates.filter { name ->
+				rejected.any { it.kind == BundledAddonKind.TEMPLATE && it.sourceName == name }
+			}
+
+		(droppedPlugins - keptPlugins.toSet()).forEach(::removePlugin)
+		(droppedTemplates - keptTemplates.toSet()).forEach(::removeTemplate)
 
 		val state =
 			BundledAddonsState(
 				fingerprint = BundledAddons.fingerprint(entries),
-				pluginIds = pluginIds.sorted(),
-				templateFiles = templateFiles.sorted(),
+				pluginIds = (pluginIds + keptPlugins).sorted(),
+				templateFiles = (templateFiles + keptTemplates).sorted(),
 				// The old bundle's failures went with it; these are the new one's rejected copies.
 				failures =
 					installed
@@ -91,5 +101,28 @@ class BundleSync(
 			)
 		record.write(state)
 		return state
+	}
+
+	/** Uninstalls a plugin the new bundle drops. Throws if a build stays, so the sync runs again. */
+	private fun removePlugin(pluginId: String) {
+		uninstallPlugin(pluginId)
+		val left =
+			pluginsDir
+				.listFiles { file ->
+					file.isFile &&
+						file.name.endsWith(".$PLUGIN_ARCHIVE_EXTENSION", ignoreCase = true) &&
+						runCatching { readPluginId(file) }.getOrNull() == pluginId
+				}.orEmpty()
+		if (left.isNotEmpty()) {
+			throw IOException("Could not remove $pluginId, which the new bundle drops: ${left.joinToString { it.name }}")
+		}
+	}
+
+	/** Deletes a template the new bundle drops. Throws if it stays, so the sync runs again. */
+	private fun removeTemplate(name: String) {
+		val file = File(templatesDir, name).takeIf { it.parentFile == templatesDir } ?: return
+		if (!file.delete() && file.exists()) {
+			throw IOException("Could not remove the template $name, which the new bundle drops")
+		}
 	}
 }

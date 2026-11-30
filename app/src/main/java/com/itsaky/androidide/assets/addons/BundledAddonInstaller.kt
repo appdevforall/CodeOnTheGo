@@ -13,7 +13,8 @@ import java.security.MessageDigest
  * A bundled add-on after installation. [pluginId] is set for a plugin that reached its folder. A
  * plugin whose manifest names no valid ID, or an add-on whose content differs from the bundle
  * index, has no [file] and carries a [failure] instead, with the bundled file name in
- * [sourceName]: it is reported to the user, and must not fail the setup.
+ * [sourceName]: it is reported to the user, and must not fail the setup. A plugin rejected after its
+ * ID was read (signature, ID too long) names it in [rejectedPluginId].
  */
 data class InstalledAddon(
 	val kind: BundledAddonKind,
@@ -21,6 +22,7 @@ data class InstalledAddon(
 	val pluginId: String?,
 	val failure: String? = null,
 	val sourceName: String? = null,
+	val rejectedPluginId: String? = null,
 )
 
 /**
@@ -96,6 +98,7 @@ class BundledAddonInstaller(
 		checkContent: () -> Unit,
 	): InstalledAddon {
 		var pluginId: String? = null
+		var readId: String? = null
 		val file =
 			try {
 				AtomicFiles.writeInto(
@@ -110,6 +113,7 @@ class BundledAddonInstaller(
 								null
 							} ?: throw RejectedAddonException(UNREADABLE_MANIFEST)
 						checkPluginId(id).onFailure { throw RejectedAddonException(it.message ?: "invalid plugin ID") }
+						readId = id
 						val name = "${PluginBuildFiles.fileStem(id, copy)}.$PLUGIN_ARCHIVE_EXTENSION"
 						// 255 bytes is the longest file name the file system takes.
 						if (name.toByteArray(Charsets.UTF_8).size > MAX_FILE_NAME_BYTES) {
@@ -122,7 +126,14 @@ class BundledAddonInstaller(
 				)
 			} catch (e: RejectedAddonException) {
 				// writeInto has deleted the scratch copy. A write error (disk full) still propagates.
-				return InstalledAddon(BundledAddonKind.PLUGIN, null, null, failure = e.message, sourceName = fileName)
+				return InstalledAddon(
+					BundledAddonKind.PLUGIN,
+					null,
+					null,
+					failure = e.message,
+					sourceName = fileName,
+					rejectedPluginId = readId,
+				)
 			}
 		return InstalledAddon(BundledAddonKind.PLUGIN, file, pluginId)
 	}

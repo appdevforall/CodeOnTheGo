@@ -339,15 +339,72 @@ class BundleSyncTest {
 	}
 
 	@Test
-	fun `a rejected copy keeps the old bundled add-ons instead of removing them`() {
+	fun `a plugin rejected before its ID is read keeps the old bundled plugins, and a later sync removes them`() {
 		run(bundleA)
 		val corrupted = FakeSource(plugins = mapOf("p1.cgp" to "no id here", "p2.cgp" to plugin("com.p2")), templates = mapOf())
 
 		val state = run(corrupted)
 
 		assertThat(installedPluginIds()).containsExactly("com.p1", "com.p2")
-		assertThat(templateNames()).containsExactly("t1.cgt")
 		assertThat(state.failures.map { it.pluginId }).containsExactly("p1.cgp")
+		// The plugin it kept stays recorded. A template is known by name, so the plugin did not hold it back.
+		assertThat(state.pluginIds).containsExactly("com.p1", "com.p2")
+		assertThat(templateNames()).isEmpty()
+
+		val thin = run(FakeSource())
+
+		assertThat(installedPluginIds()).isEmpty()
+		assertThat(thin.pluginIds).isEmpty()
+	}
+
+	@Test
+	fun `a plugin rejected for its signature does not hold back the other removals`() {
+		run(bundleA)
+		userPlugin("com.p3", "theirs")
+
+		val state = run(bundleB)
+
+		assertThat(state.failures.map { it.pluginId }).containsExactly("p3.cgp")
+		assertThat(installedPluginIds()).containsExactly("com.p2", "com.p3")
+		assertThat(uninstalled).contains("com.p1")
+		assertThat(state.pluginIds).containsExactly("com.p2")
+	}
+
+	@Test
+	fun `a template that does not match the index keeps its installed copy and the record of it`() {
+		run(bundleA)
+		val source = FakeSource(plugins = bundleA.plugins, templates = mapOf("t1.cgt" to "t1 changed"))
+		val entries = BundledAddons.list(source).map { if (it.fileName == "t1.cgt") it.copy(sha256 = "0".repeat(64)) else it }
+
+		val state = sync().sync(source, entries)
+
+		assertThat(File(templatesDir, "t1.cgt").readText()).isEqualTo("t1")
+		assertThat(state.templateFiles).containsExactly("t1.cgt")
+	}
+
+	@Test
+	fun `a dropped plugin that cannot be removed fails the sync and keeps the old record`() {
+		val before = run(bundleA)
+		undeletable += "com.p1"
+
+		assertThrows(IOException::class.java) { run(bundleB) }
+
+		assertThat(record.read()).isEqualTo(before)
+	}
+
+	@Test
+	fun `a dropped template that cannot be removed fails the sync and keeps the old record`() {
+		val before = run(bundleA)
+		// A non-empty directory in its place can't be deleted, as a file can't when storage refuses.
+		File(templatesDir, "t1.cgt").apply {
+			delete()
+			mkdir()
+			File(this, "inside").writeText("x")
+		}
+
+		assertThrows(IOException::class.java) { run(bundleB) }
+
+		assertThat(record.read()).isEqualTo(before)
 	}
 
 	@Test
