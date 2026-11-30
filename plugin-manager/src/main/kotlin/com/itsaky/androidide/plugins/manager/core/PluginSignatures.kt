@@ -74,7 +74,7 @@ private const val EOCD_MIN_SIZE = 22
 private const val ZIP_MAX_COMMENT = 0xffff
 
 /**
- * Whether [file] carries APK signature data: a v1 (JAR) signature file under `META-INF/`, or an
+ * Whether [file] carries APK signature data: a v1 (JAR) signature file anywhere under `META-INF/`, or an
  * APK Signing Block (v2 and later) just before the ZIP central directory. Null when the file
  * can't be read as a ZIP, or its central directory can't be found (ZIP64 included).
  */
@@ -83,10 +83,10 @@ internal fun hasSignatureData(file: File): Boolean? =
 		val v1 =
 			ZipFile(file).use { zip ->
 				zip.entries().asSequence().any { entry ->
-					// Android's v1 verifier reads signature files directly under META-INF/ only.
+					// Any depth: Android's v1 verifier (StrictJarFile/StrictJarVerifier) also reads nested
+					// signature files, and counting more files as signed can only make a file Unreadable.
 					val name = entry.name.uppercase()
-					name.startsWith("META-INF/") && name.indexOf('/', "META-INF/".length) < 0 &&
-						V1_SIGNATURE_SUFFIXES.any(name::endsWith)
+					name.startsWith("META-INF/") && V1_SIGNATURE_SUFFIXES.any(name::endsWith)
 				}
 			}
 		if (v1) true else hasApkSigningBlock(file)

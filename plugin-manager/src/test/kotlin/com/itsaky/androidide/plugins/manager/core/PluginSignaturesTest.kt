@@ -85,6 +85,14 @@ class PluginSignaturesTest {
 	}
 
 	@Test
+	fun aNullHashForAFileWithANestedV1SignatureIsUnreadable() {
+		// Android's v1 verifier also reads META-INF/x/CERT.SF with META-INF/x/CERT.RSA (review on #2336).
+		val file = zipFile("nested.cgp", "AndroidManifest.xml", "META-INF/sub/CERT.SF", "META-INF/sub/CERT.RSA")
+		assertThat(hasSignatureData(file)).isTrue()
+		assertThat(readSignature(null, file)).isEqualTo(SignatureRead.Unreadable)
+	}
+
+	@Test
 	fun aNullHashForAFileWithAnApkSigningBlockIsUnreadable() {
 		val file = withSigningBlock(zipFile("v2.cgp", "AndroidManifest.xml", "classes.dex"))
 		assertThat(hasSignatureData(file)).isTrue()
