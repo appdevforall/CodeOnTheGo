@@ -93,7 +93,8 @@ class McpProtocol(
 		const val MAX_BATCH_REPLY_CHARS = 8 * 1024 * 1024
 		const val INSTRUCTIONS =
 			"Inspects and queries the SQLite databases of the app this server runs in, a debug " +
-				"build made with Code on the Go. Every tool is read-only."
+				"build made with Code on the Go. Every tool is read-only except execute, which runs one statement " +
+				"that writes, committed at once."
 	}
 
 	/** What to send back: an HTTP status, a JSON body (or none), and extra headers. */
