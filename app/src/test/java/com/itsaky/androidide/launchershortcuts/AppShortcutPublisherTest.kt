@@ -34,7 +34,9 @@ import com.itsaky.androidide.roomData.recentproject.RecentProjectRoomDatabase
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -54,6 +56,7 @@ class AppShortcutPublisherTest {
 	private lateinit var db: RecentProjectRoomDatabase
 	private lateinit var dao: RecentProjectDao
 	private lateinit var repository: RecentProjectRepository
+	private lateinit var scope: CoroutineScope
 	private lateinit var publisher: AppShortcutPublisher
 
 	@Before
@@ -62,11 +65,14 @@ class AppShortcutPublisherTest {
 		db = Room.inMemoryDatabaseBuilder(context, RecentProjectRoomDatabase::class.java).allowMainThreadQueries().build()
 		dao = db.recentProjectDao()
 		repository = RecentProjectRepositoryImpl(dao)
-		publisher = AppShortcutPublisher(context, repository, CoroutineScope(Dispatchers.IO))
+		scope = CoroutineScope(Dispatchers.IO)
+		publisher = AppShortcutPublisher(context, repository, scope)
 	}
 
 	@After
 	fun tearDown() {
+		// The publisher's collector would otherwise outlive the test and touch a closed database.
+		runBlocking { (scope.coroutineContext[Job] as Job).cancelAndJoin() }
 		db.close()
 	}
 
@@ -207,6 +213,13 @@ class AppShortcutPublisherTest {
 			.getField<Map<String, ShortcutInfo>>(shadowOf(manager()), "disabledPinnedShortcuts")
 			.keys
 
+	// The publisher runs on another thread and Robolectric's shortcut shadow is not known to be thread-safe,
+	// so a failed read just means "not yet".
+	private fun waitUntil(condition: () -> Boolean) {
+		val deadline = System.currentTimeMillis() + 5_000
+		while (!runCatching(condition).getOrDefault(false) && System.currentTimeMillis() < deadline) Thread.sleep(25)
+	}
+
 	@Test
 	fun `a pinned copy of a project that left the newest three but is still listed keeps working`() {
 		for (i in 1..4) runBlocking { dao.insert(project("p$i", i.toLong())) }
@@ -269,11 +282,6 @@ class AppShortcutPublisherTest {
 		runBlocking { dao.deleteByLocation("/p/old") }
 		waitUntil { "recent:/p/old" in disabledPinnedIds() }
 		assertThat(disabledPinnedIds()).contains("recent:/p/old")
-	}
-
-	private fun waitUntil(condition: () -> Boolean) {
-		val deadline = System.currentTimeMillis() + 5_000
-		while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(25)
 	}
 
 	@Test
