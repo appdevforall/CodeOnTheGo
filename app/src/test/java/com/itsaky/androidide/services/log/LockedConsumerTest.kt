@@ -25,10 +25,11 @@ class LockedConsumerTest {
 	@Test
 	fun `looks the consumer up on every call instead of keeping it`() {
 		var lookups = 0
-		val wrapper = lockedConsumer<String>(ReentrantLock()) {
-			lookups++
-			null
-		}
+		val wrapper =
+			lockedConsumer<String>(ReentrantLock()) {
+				lookups++
+				null
+			}
 		assertEquals("the wrapper looked the consumer up before being called", 0, lookups)
 
 		wrapper("a")
