@@ -998,11 +998,14 @@ class PluginManager private constructor(
 		}
 		val incomingSig = PluginLoader(context, incomingFile).getSignatureHash()
 		val existingSig = PluginLoader(context, existingFile).getSignatureHash()
-		if (incomingSig == null || existingSig == null) {
-			logger.warn("Could not extract signatures for $existingPluginId; treating as mismatch")
-			return false
+		val comparison = compareSignatures(incomingSig, existingSig)
+		when (comparison) {
+			SignatureComparison.SAME -> Unit
+			SignatureComparison.BOTH_UNSIGNED -> logger.info("Both files of $existingPluginId are unsigned; allowing the replacement")
+			SignatureComparison.ONE_UNSIGNED -> logger.warn("Only one file of $existingPluginId is signed; treating as mismatch")
+			SignatureComparison.DIFFERENT -> logger.warn("Signatures of $existingPluginId differ; treating as mismatch")
 		}
-		return incomingSig.contentEquals(existingSig)
+		return comparison.allowsReplace
 	}
 
 	fun uninstallPlugin(pluginId: String): Boolean {
