@@ -153,4 +153,46 @@ class ProjectSqlFilesTest {
 		val over = write("over.txt", "a".repeat(ProjectSqlFiles.MAX_FILE_BYTES.toInt() + 1))
 		assertThrows(ProjectSqlFiles.TooLarge::class.java) { ProjectSqlFiles.readBounded(over) }
 	}
+
+	// F03: one rule for a file that is a link, for listing and for reading.
+	@Test
+	fun `a schema or template that is a link inside the project is listed and read, one that leads outside is skipped with a note`() {
+		val real = root.canonicalFile
+		val outside = Files.createTempDirectory("outside").toFile()
+		try {
+			File(outside, "9.json").writeText(schema(9, "out"))
+			File(outside, "o.sql.peb").writeText("SELECT 1")
+			write("app/schemas/com.example.AppDatabase/1.json", schema(1, "h1"))
+			write("sql/real.sql.peb", "SELECT 1")
+			val schemaDir = File(real, "app/schemas/com.example.AppDatabase")
+			Files.createSymbolicLink(File(schemaDir, "2.json").toPath(), File(schemaDir, "1.json").toPath())
+			Files.createSymbolicLink(File(schemaDir, "9.json").toPath(), File(outside, "9.json").toPath())
+			Files.createSymbolicLink(File(real, "sql/inside.sql.peb").toPath(), File(real, "sql/real.sql.peb").toPath())
+			Files.createSymbolicLink(File(real, "sql/outside.sql.peb").toPath(), File(outside, "o.sql.peb").toPath())
+
+			val notes = ArrayList<String>()
+			val found = ProjectSqlFiles.roomSchemas(real) { notes += it }
+			assertThat(found.map { "${it.version} ${it.path}" })
+				.containsExactly(
+					"1 app/schemas/com.example.AppDatabase/1.json",
+					// Read through the link, so it holds what 1.json holds.
+					"1 app/schemas/com.example.AppDatabase/2.json",
+				).inOrder()
+			assertThat(notes).containsExactly("app/schemas/com.example.AppDatabase/9.json was skipped: it is a link to a file outside the project")
+
+			notes.clear()
+			assertThat(ProjectSqlFiles.templates(real) { notes += it }).containsExactly("sql/inside.sql.peb", "sql/real.sql.peb").inOrder()
+			assertThat(notes).containsExactly("sql/outside.sql.peb was skipped: it is a link to a file outside the project")
+		} finally {
+			outside.deleteRecursively()
+		}
+	}
+
+	@Test
+	fun `a schema that cannot be read is reported to the caller, not dropped silently`() {
+		write("app/schemas/com.example.AppDatabase/1.json", "a".repeat(ProjectSqlFiles.MAX_FILE_BYTES.toInt() + 1))
+		val notes = ArrayList<String>()
+		assertThat(ProjectSqlFiles.roomSchemas(root.canonicalFile) { notes += it }).isEmpty()
+		assertThat(notes.single()).startsWith("app/schemas/com.example.AppDatabase/1.json was skipped: larger than")
+	}
 }

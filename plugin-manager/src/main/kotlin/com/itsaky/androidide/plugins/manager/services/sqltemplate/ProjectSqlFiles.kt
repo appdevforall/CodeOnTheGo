@@ -42,24 +42,35 @@ internal object ProjectSqlFiles {
 	private val CLASS_NAME = Regex("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*")
 
 	/** The project's `*.sql.peb` files, relative to [root], sorted. */
-	fun templates(root: File): List<String> =
-		walk(root) { it.name.endsWith(TEMPLATE_SUFFIX) }.map { relative(root, it) }.sorted().take(MAX_MATCHES)
+	fun templates(
+		root: File,
+		onSkipped: (String) -> Unit = {},
+	): List<String> =
+		walk(root, onSkipped) { it.name.endsWith(TEMPLATE_SUFFIX) }.map { relative(root, it) }.sorted().take(MAX_MATCHES)
 
 	/**
 	 * Every schema Room exported under [root], by class and version, at most [MAX_MATCHES] (the first in that order).
-	 * A file that is not Room's, is unreadable or cannot be parsed (JSON nested too deeply, say) is skipped.
+	 * A file that is not Room's, is unreadable or cannot be parsed (JSON nested too deeply, say) is skipped, and one
+	 * that is unreadable or too large is reported to [onSkipped], as is a link that leads out of the project (see [walk]).
 	 */
-	fun roomSchemas(root: File): List<RoomSchema> =
-		walk(root) { VERSION_FILE.matches(it.name) && CLASS_NAME.matches(it.parentFile?.name ?: "") }
+	fun roomSchemas(
+		root: File,
+		onSkipped: (String) -> Unit = {},
+	): List<RoomSchema> =
+		walk(root, onSkipped) { VERSION_FILE.matches(it.name) && CLASS_NAME.matches(it.parentFile?.name ?: "") }
 			.sortedWith(compareBy<File>({ it.parentFile!!.name }, { versionOf(it) }, { relative(root, it) }))
 			.take(MAX_MATCHES)
 			.mapNotNull { file ->
+				val path = relative(root, file)
 				try {
-					parseRoomSchema(readBounded(file), file.parentFile!!.name, relative(root, file))
+					// walk has checked that a link resolves inside the project, so the file is read by its resolved path.
+					parseRoomSchema(readBounded(file.canonicalFile), file.parentFile!!.name, path)
 				} catch (e: Exception) {
+					onSkipped("$path was skipped: ${e.message ?: e.javaClass.simpleName}")
 					null
 				} catch (e: StackOverflowError) {
 					// Backstop for the depth limit below, as toValue recurses once per level of nesting.
+					onSkipped("$path was skipped: JSON nested too deeply")
 					null
 				}
 			}
@@ -183,11 +194,17 @@ internal object ProjectSqlFiles {
 	/**
 	 * Files under [root] that [accept] takes, depth first, skipping build output and hidden folders. Checks for an
 	 * interrupt between folders, so a cancelled call stops.
+	 *
+	 * One rule for a file that is a link: it counts if it resolves to a file inside [root] (then it is read by its
+	 * resolved path, as `render` reads a template), and is left out, with a note to [onSkipped], if it resolves outside
+	 * [root] or cannot be resolved. Folders that are links are never entered.
 	 */
 	fun walk(
 		root: File,
+		onSkipped: (String) -> Unit = {},
 		accept: (File) -> Boolean,
 	): List<File> {
+		val canonicalRoot = runCatching { root.canonicalFile }.getOrDefault(root.absoluteFile)
 		val found = ArrayList<File>()
 		val stack = ArrayDeque<Pair<File, Int>>()
 		stack.addLast(root to 0)
@@ -201,6 +218,13 @@ internal object ProjectSqlFiles {
 				if (child.isDirectory) {
 					if (depth < MAX_DEPTH && child.name !in SKIPPED && !isLink(child)) stack.addLast(child to depth + 1)
 				} else if (child.isFile && accept(child)) {
+					if (isLink(child)) {
+						val target = runCatching { child.canonicalFile }.getOrNull()
+						if (target == null || !target.path.startsWith(canonicalRoot.path + File.separator)) {
+							onSkipped("${relative(root, child)} was skipped: it is a link to a file outside the project")
+							continue
+						}
+					}
 					found += child
 					if (found.size >= MAX_CANDIDATES) break
 				}

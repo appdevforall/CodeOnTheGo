@@ -41,7 +41,7 @@ internal class SqlTemplateServiceImpl(
 	override fun getRoomSchemas(): List<RoomSchema> {
 		checkCaller("getRoomSchemas")
 		val root = projectRoot() ?: return emptyList()
-		val found = ProjectSqlFiles.roomSchemas(root)
+		val found = ProjectSqlFiles.roomSchemas(root) { log.warn("getRoomSchemas for plugin {}: {}", pluginId, it) }
 		requireOpen()
 		if (found.size >= ProjectSqlFiles.MAX_MATCHES) log.warn("getRoomSchemas for plugin {} stopped at {} schemas", pluginId, found.size)
 		return Collections.unmodifiableList(found)
@@ -51,7 +51,7 @@ internal class SqlTemplateServiceImpl(
 	override fun listTemplates(): List<String> {
 		checkCaller("listTemplates")
 		val root = projectRoot() ?: return emptyList()
-		val found = ProjectSqlFiles.templates(root)
+		val found = ProjectSqlFiles.templates(root) { log.warn("listTemplates for plugin {}: {}", pluginId, it) }
 		requireOpen()
 		if (found.size >= ProjectSqlFiles.MAX_MATCHES) log.warn("listTemplates for plugin {} stopped at {} templates", pluginId, found.size)
 		return Collections.unmodifiableList(found)
