@@ -1,0 +1,68 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package com.itsaky.androidide.models
+
+import android.os.Parcelable
+import kotlinx.parcelize.Parcelize
+
+/**
+ * What a launcher shortcut (a long-press on the app icon) asks for (ADFA-3010). [ShortcutActivity]
+ * turns the shortcut's intent action into one of these and hands it to [MainActivity], or to the
+ * live editor, which asks before leaving the open project.
+ *
+ * Parsing takes the action string alone, with no Android UI involved, so it can be unit tested.
+ */
+sealed interface ShortcutRequest : Parcelable {
+	/** Show the new-project templates. */
+	@Parcelize
+	data object CreateProject : ShortcutRequest
+
+	/** Show the saved projects list. */
+	@Parcelize
+	data object OpenProjectList : ShortcutRequest
+
+	/** Open the project at [location], through the same path as choosing it in the app. */
+	@Parcelize
+	data class OpenRecent(
+		val location: String,
+	) : ShortcutRequest
+
+	companion object {
+		const val EXTRA_KEY = "com.itsaky.androidide.SHORTCUT_REQUEST"
+
+		const val ACTION_CREATE_PROJECT = "com.itsaky.androidide.shortcut.CREATE_PROJECT"
+		const val ACTION_OPEN_PROJECT = "com.itsaky.androidide.shortcut.OPEN_PROJECT"
+		const val ACTION_OPEN_RECENT = "com.itsaky.androidide.shortcut.OPEN_RECENT"
+		const val EXTRA_LOCATION = "com.itsaky.androidide.shortcut.LOCATION"
+
+		/**
+		 * The request for an intent action, or null for any action this app did not define, or for
+		 * [ACTION_OPEN_RECENT] without a [location].
+		 */
+		fun parse(
+			action: String?,
+			location: String? = null,
+		): ShortcutRequest? =
+			when (action) {
+				ACTION_CREATE_PROJECT -> CreateProject
+				ACTION_OPEN_PROJECT -> OpenProjectList
+				ACTION_OPEN_RECENT -> location?.takeIf { it.isNotBlank() }?.let { OpenRecent(it) }
+				else -> null
+			}
+	}
+}

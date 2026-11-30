@@ -53,6 +53,7 @@ import com.itsaky.androidide.actions.ActionsRegistry.Companion.getInstance
 import com.itsaky.androidide.actions.build.QuickBuildAction
 import com.itsaky.androidide.actions.build.QuickRunAction
 import com.itsaky.androidide.actions.internal.DefaultActionsRegistry
+import com.itsaky.androidide.activities.MainActivity
 import com.itsaky.androidide.activities.PluginManagerActivity
 import com.itsaky.androidide.activities.projectsRoot
 import com.itsaky.androidide.analytics.DeepLinkMetric
@@ -101,6 +102,7 @@ import com.itsaky.androidide.models.PendingFileRequest
 import com.itsaky.androidide.models.Position
 import com.itsaky.androidide.models.Range
 import com.itsaky.androidide.models.SaveResult
+import com.itsaky.androidide.models.ShortcutRequest
 import com.itsaky.androidide.plugins.manager.build.PluginBuildActionManager
 import com.itsaky.androidide.plugins.manager.fragment.PluginFragmentFactory
 import com.itsaky.androidide.plugins.manager.ui.PluginDrawableResolver
@@ -2920,6 +2922,41 @@ open class EditorHandlerActivity :
 
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
+
+		// A launcher shortcut (ADFA-3010) arrives here when a project is open, because starting
+		// MainActivity does nothing then: it is the root of this task, so Android only brings the task
+		// forward. Returned before the project-switch bookkeeping below, and setIntent() is deliberately
+		// not called, so a No leaves this activity's own intent exactly as it was.
+		IntentCompat
+			.getParcelableExtra(intent, ShortcutRequest.EXTRA_KEY, ShortcutRequest::class.java)
+			?.let { request ->
+				when (request) {
+					// The existing project-switch path: asks with the close-project dialog, which also
+					// deals with unsaved files, and does nothing when that project is already open.
+					is ShortcutRequest.OpenRecent -> {
+						switchToProject(request.location, null)
+					}
+
+					// These leave the project, so the user is asked first, and the screen opens only
+					// once the close has happened.
+					ShortcutRequest.CreateProject, ShortcutRequest.OpenProjectList -> {
+						// No CLEAR_TOP, for the reason DeepLinkActivity gives: it would destroy this
+						// activity before its floating tabs are closed.
+						val openScreen = {
+							startActivity(
+								Intent(this, MainActivity::class.java).apply {
+									putExtra(ShortcutRequest.EXTRA_KEY, request)
+									addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+								},
+							)
+						}
+						// With no content left there is no dialog to show, and confirmProjectClose would
+						// silently do nothing, so the screen is opened straight away.
+						if (contentOrNull == null) openScreen() else confirmProjectClose(openScreen)
+					}
+				}
+				return
+			}
 
 		val deepLinkRequest =
 			IntentCompat.getParcelableExtra(intent, DeepLinkRequest.EXTRA_KEY, DeepLinkRequest::class.java)

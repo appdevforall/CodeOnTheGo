@@ -18,6 +18,7 @@
 package com.itsaky.androidide.repositories
 
 import com.itsaky.androidide.roomData.recentproject.RecentProject
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Repository for recording a project's presence in Recents -- keeps [RecentProjectDao] (a Room
@@ -33,4 +34,13 @@ interface RecentProjectRepository {
 		location: String,
 		language: String,
 	)
+
+	/** Whether Recents has a row for [location]. */
+	suspend fun isListed(location: String): Boolean
+
+	/** The subset of [locations] that Recents has a row for. */
+	suspend fun listedLocations(locations: List<String>): Set<String>
+
+	/** The newest [limit] projects, in the same order as the saved-projects list, again after every change to Recents. */
+	fun observeNewest(limit: Int): Flow<List<RecentProject>>
 }
