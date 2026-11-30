@@ -257,6 +257,7 @@ internal object SqlTemplateRenderer {
 				LITERAL_FILTER to LiteralFilter,
 				"replace" to BoundedReplaceFilter,
 				"join" to BoundedJoinFilter,
+				"split" to BoundedSplitFilter,
 			)
 
 		override fun getBinaryOperators(): List<BinaryOperator> = SqlLimits.binaryOperators

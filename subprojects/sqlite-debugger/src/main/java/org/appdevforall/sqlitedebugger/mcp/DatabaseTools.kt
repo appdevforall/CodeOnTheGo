@@ -1004,11 +1004,28 @@ class DatabaseTools internal constructor(
 				if (clock() >= call.deadline || !isPerTableFailure(e)) throw e
 				var failed = 0
 				var first: McpToolError? = null
+				// The row cap is for the list, not for each table: what the tables read so far counts.
+				var total = 0
 				for (table in tables.values) {
+					val remaining = MAX_TEMPLATE_ROWS - total
+					if (remaining <= 0) {
+						truncated = true
+						break
+					}
 					try {
-						rows(sql(" AND t.name = '${table.name.replace("'", "''")}'")).forEach(onRow)
+						val got = rows(sql(" AND t.name = '${table.name.replace("'", "''")}'"))
+						val use =
+							if (got.size > remaining) {
+								truncated = true
+								got.subList(0, remaining)
+							} else {
+								got
+							}
+						use.forEach(onRow)
+						total += use.size
 					} catch (inner: McpToolError) {
-						if (clock() >= call.deadline) throw inner
+						// A lock, corruption or the time limit is the database's failure, as for the all-tables query.
+						if (clock() >= call.deadline || !isPerTableFailure(inner)) throw inner
 						failed++
 						if (first == null) first = inner
 						if (table.error == null) table.error = inner.message ?: "could not be read"

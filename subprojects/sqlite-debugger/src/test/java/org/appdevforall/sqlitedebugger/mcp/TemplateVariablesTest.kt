@@ -326,6 +326,49 @@ class TemplateVariablesTest {
 		)
 	}
 
+	// F3/F4: in the one-table-at-a-time read a database-wide error is the database's, not that table's.
+	@Test fun aLockOnOneTableInTheFallbackPutsTheDatabaseInErrors() {
+		engine.answer = { path, w, sql, a ->
+			val q = sql.startsWith("SELECT t.name, c.name") && path == "/data/app.db"
+			when {
+				q && !sql.contains("AND t.name = ") -> throw DebugEngineException(1, "no such module: fts4")
+				q && sql.contains("AND t.name = 'f'") -> throw DebugEngineException(1, "no such module: fts4")
+				q && sql.contains("AND t.name = 'p'") -> throw DebugEngineException(5, "database is locked")
+				q -> QueryResult(List(7) { "c$it" }, emptyList(), 0, false)
+				else -> roomSchema(path, w, sql, a)
+			}
+		}
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		assertEquals(0, out.getJSONArray("databases").length())
+		assertTrue(
+			out
+				.getJSONArray("errors")
+				.getJSONObject(0)
+				.getString("error")
+				.contains("database is locked"),
+		)
+	}
+
+	// F5: the row cap is for the whole list, not each table read alone.
+	@Test fun theRowCapCountsAllTablesTogetherInTheFallback() {
+		engine.answer = { path, w, sql, a ->
+			val q = sql.startsWith("SELECT t.name, c.name") && path == "/data/app.db"
+			if (q && !sql.contains("AND t.name = ")) throw DebugEngineException(1, "no such module: fts4")
+			if (q) {
+				val table = Regex("AND t.name = '([^']*)'").find(sql)!!.groupValues[1]
+				val n = if (table == "c" || table == "p") 12_000 else 0
+				QueryResult(List(7) { "c$it" }, List(n) { listOf(table, "col$it", "INT", 0L, null, 0L, 0L) }, 0, false)
+			} else {
+				roomSchema(path, w, sql, a)
+			}
+		}
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		val db = out.getJSONArray("databases").getJSONObject(0)
+		val columns = db.getJSONArray("tables").objects().sumOf { it.getJSONArray("columns").length() }
+		assertEquals(DatabaseTools.MAX_TEMPLATE_ROWS, columns)
+		assertTrue(out.getBoolean("truncated"))
+	}
+
 	@Test fun aListPastTheLimitIsCutAndSaysSo() {
 		val many = (0..DatabaseTools.MAX_TEMPLATE_ROWS).map { listOf("t%05d".format(it), "table", 0L) }
 		engine.answer = { path, w, sql, a ->

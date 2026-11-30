@@ -3,6 +3,7 @@ package com.itsaky.androidide.plugins.manager.services.sqltemplate
 import io.pebbletemplates.pebble.error.PebbleException
 import io.pebbletemplates.pebble.extension.Filter
 import io.pebbletemplates.pebble.extension.NodeVisitor
+import io.pebbletemplates.pebble.extension.core.SplitFilter
 import io.pebbletemplates.pebble.lexer.Token
 import io.pebbletemplates.pebble.node.RenderableNode
 import io.pebbletemplates.pebble.node.SetNode
@@ -19,6 +20,7 @@ import io.pebbletemplates.pebble.template.EvaluationContextImpl
 import io.pebbletemplates.pebble.template.PebbleTemplate
 import io.pebbletemplates.pebble.template.PebbleTemplateImpl
 import io.pebbletemplates.pebble.tokenParser.TokenParser
+import java.util.regex.Pattern
 
 /**
  * The memory bounds of an SQL-template render (ADFA-7302). The output cap only counts what a template prints, so a
@@ -26,10 +28,12 @@ import io.pebbletemplates.pebble.tokenParser.TokenParser
  * hundreds of MB in milliseconds) and take down the IDE's process. In this engine every value a template builds by `~`,
  * `+`, `{% set %}`, `replace` or `join` is checked against these limits, and the render fails with a message.
  *
- * Not covered: a list nested in itself through literals (`[l, l]` again and again) shares its parts, so it is small until
- * it is printed; a filter that grows its input by a constant factor (`nl2br`, `urlencode`, `base64`) can make a string up to
- * about six times the limit for one step, as does a string with several `#{...}` interpolations, and `block()` or `parent()`
- * used directly in an argument is not checked.
+ * Not covered, so a template can still run the app out of memory by: chaining filters in one expression (nothing is checked
+ * between them, so `|base64encode` repeated 20 times on a 2 Mi string exhausts the heap, and `|urlencode` repeated 200 times
+ * takes seconds to do so); nesting a list in itself through literals (`[l, l]` again and again), which exhausts the heap when
+ * it is printed or joined (`{{ l }}`, `l ~ ''`); a filter that grows its input by a constant factor (`nl2br`, `urlencode`,
+ * `base64`) making a string up to about six times the limit for one step, as does a string with several `#{...}`
+ * interpolations; and `block()` or `parent()` used directly in an argument.
  */
 internal object SqlLimits {
 	/** The longest string a template may build; the same as the output cap. */
@@ -44,7 +48,7 @@ internal object SqlLimits {
 		self: PebbleTemplate?,
 	): Nothing = throw PebbleException(null, message, lineNumber, self?.name)
 
-	/** Fails when [value] is a string, list or map past the limits; returns it otherwise. */
+	/** Fails when [value] is a string, list, array or map past the limits; returns it otherwise. */
 	fun <T> check(
 		value: T,
 		lineNumber: Int,
@@ -61,6 +65,16 @@ internal object SqlLimits {
 				if (value.size > MAX_ENTRIES) {
 					fail("a list of ${value.size} entries is too long: the most is $MAX_ENTRIES", lineNumber, self)
 				}
+			}
+
+			// Pebble's `split` returns an array; its slices and merges can too.
+			is Array<*>, is IntArray, is LongArray, is ByteArray, is ShortArray,
+			is CharArray, is BooleanArray, is FloatArray, is DoubleArray,
+			-> {
+				val size =
+					java.lang.reflect.Array
+						.getLength(value)
+				if (size > MAX_ENTRIES) fail("a list of $size entries is too long: the most is $MAX_ENTRIES", lineNumber, self)
 			}
 
 			is Map<*, *> -> {
@@ -270,4 +284,50 @@ internal object BoundedJoinFilter : Filter {
 	}
 
 	private const val MAX_DEPTH = 64
+}
+
+/**
+ * Pebble's `split` filter (its delimiter is a regular expression, as `String.split` takes), but it refuses a result of more
+ * than [SqlLimits.MAX_ENTRIES] pieces before building them: `s | split('')` on a 4 Mi string would build 4 million
+ * Strings, well over 100 MB, before any check of the stored value could run. An empty delimiter is counted without
+ * allocating (one piece per character); any other delimiter is split with a limit of MAX_ENTRIES + 2, so at most that many
+ * pieces are built, and fails when more than MAX_ENTRIES come back. With a limit of 0 Java drops trailing empty pieces, so
+ * a string whose pieces pass the limit only through trailing empty ones is refused too. Everything else is Pebble's own.
+ */
+internal object BoundedSplitFilter : Filter {
+	private val core = SplitFilter()
+
+	override fun getArgumentNames(): List<String> = core.argumentNames
+
+	override fun apply(
+		input: Any?,
+		args: Map<String, Any?>,
+		self: PebbleTemplate?,
+		context: EvaluationContext?,
+		lineNumber: Int,
+	): Any? {
+		val delimiter = args["delimiter"] as? String
+		val limit = (args["limit"] as? Number)?.toInt()
+		// Up to MAX_ENTRIES + 1 pieces cannot pass the limit by more than the one the check below allows for.
+		val unbounded = limit == null || limit <= 0 || limit > SqlLimits.MAX_ENTRIES + 1
+		if (input is String && delimiter != null && unbounded) {
+			val most = SqlLimits.MAX_ENTRIES
+			if (delimiter.isEmpty()) {
+				if (input.length > most) tooMany(lineNumber, self)
+			} else if (Pattern.compile(delimiter).split(input, most + 2).size > most) {
+				tooMany(lineNumber, self)
+			}
+		}
+		return core.apply(input, args, self, context, lineNumber)
+	}
+
+	private fun tooMany(
+		lineNumber: Int,
+		self: PebbleTemplate?,
+	): Nothing =
+		SqlLimits.fail(
+			"split would make a list of more than ${SqlLimits.MAX_ENTRIES} entries: the most is ${SqlLimits.MAX_ENTRIES}",
+			lineNumber,
+			self,
+		)
 }
