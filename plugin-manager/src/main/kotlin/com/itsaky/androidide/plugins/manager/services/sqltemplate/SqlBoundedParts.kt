@@ -220,6 +220,10 @@ internal object BoundedJoinFilter : Filter {
 			if (!first && glue != null) out.append(glue)
 			first = false
 			append(out, item, 0, lineNumber, self)
+			// After each item, so the last one counts too.
+			if (out.length > SqlLimits.MAX_STRING_CHARS) {
+				SqlLimits.fail("join would make a string past ${SqlLimits.MAX_STRING_CHARS} characters", lineNumber, self)
+			}
 		}
 		return out.toString()
 	}

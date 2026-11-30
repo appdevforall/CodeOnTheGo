@@ -49,7 +49,8 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   own under one time limit (at most `MAX_TIMEOUT_MILLIS`, 120 s); when it passes, the thread is interrupted (a function
   that ignores that keeps running). A function that fails, or a template error, throws the checked
   `SqlTemplateException` with a message to show as it is. Pebble's `range` is limited to 100,000 values here (more fails
-  the render), and a `for` loop, a macro and an include end when the render is stopped. `listTemplates()` lists the
+  the render), so is a string a template builds past 4 MiB (4,194,304 characters) or a list or map past 1,000,000
+  entries (the render fails with "is too long"), and a `for` loop, a macro and an include end when the render is stopped. `listTemplates()` lists the
   project's `*.sql.peb` files, and `getRoomSchemas()` the schemas Room exported (`RoomSchema`: class name from the
   folder, version, identity hash, path, entities and views with Room's JSON keys, `indices`, `foreignKeys` and `views`
   present even where Room left them out). Both skip build output and hidden folders. Every call needs

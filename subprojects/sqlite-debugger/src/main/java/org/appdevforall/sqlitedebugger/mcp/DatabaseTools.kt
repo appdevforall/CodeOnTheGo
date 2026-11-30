@@ -999,18 +999,33 @@ class DatabaseTools internal constructor(
 			try {
 				rows(sql("")).forEach(onRow)
 			} catch (e: McpToolError) {
-				// Past the time limit every read fails the same way: that is the call's error, not one table's.
-				if (clock() >= call.deadline) throw e
+				// Past the time limit, or for a failure no single table caused (a dropped connection, an unknown database,
+				// corruption), the database is in errors as before: reading each table would only repeat the failure.
+				if (clock() >= call.deadline || !isPerTableFailure(e)) throw e
+				var failed = 0
+				var first: McpToolError? = null
 				for (table in tables.values) {
 					try {
 						rows(sql(" AND t.name = '${table.name.replace("'", "''")}'")).forEach(onRow)
 					} catch (inner: McpToolError) {
 						if (clock() >= call.deadline) throw inner
+						failed++
+						if (first == null) first = inner
 						if (table.error == null) table.error = inner.message ?: "could not be read"
 					}
 				}
+				// Every table failing is a failure of the database, not of some tables.
+				if (failed > 0 && failed == tables.size) throw first!!
 			}
 		}
+
+		/**
+		 * True for what one table's pragma can raise alone: SQLite's generic error (code 1) for a virtual table whose module
+		 * this connection lacks ("no such module: fts4") or whose constructor fails ("vtable constructor failed").
+		 */
+		private fun isPerTableFailure(e: McpToolError): Boolean =
+			e.details?.optInt("sqlite_code") == 1 &&
+				Regex("no such module|vtable constructor|virtual table", RegexOption.IGNORE_CASE).containsMatchIn(e.message ?: "")
 
 		private fun pragma(name: String) = runChecked(call, path, "PRAGMA $name", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull()
 

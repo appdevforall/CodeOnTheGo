@@ -115,7 +115,10 @@ internal class SqlTemplateServiceImpl(
 	 * The template, which must name a `.peb` file inside [root] once links are resolved. The file is then read by this
 	 * resolved path, without following a link at its last step and only if it is a regular file, so a template that is a
 	 * FIFO or a link cannot block or redirect the read. A swap of a folder on the path between this check and the read
-	 * needs write access to the project, which already lets a plugin write a template, so it is not guarded against.
+	 * needs write access to the project, which already lets a plugin write a template, so it is not guarded against. The
+	 * same gap holds for a Room schema that is a link: [ProjectSqlFiles.roomSchemas] checks that it resolves inside the
+	 * project when it lists it, then reads it by its resolved path without checking again, so a link swapped between the
+	 * two steps would be followed.
 	 */
 	private fun templateFile(
 		root: File,

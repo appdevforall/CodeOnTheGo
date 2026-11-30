@@ -280,6 +280,15 @@ class SqlTemplateRendererTest {
 		assertThat(failure("\${{ l | join(s) }}", mapOf("l" to List(100) { "a" }, "s" to "x".repeat(100_000)))).contains("join would make")
 	}
 
+	// F09: the last item and its separator count toward the limit too.
+	@Test
+	fun `join fails when the last item and separator take it one past the limit`() {
+		val most = SqlLimits.MAX_STRING_CHARS
+		val items = listOf("x".repeat(most - 1), "y")
+		assertThat(failure("\${{ (l | join(\"z\")) | length }}", mapOf("l" to items))).contains("join would make")
+		assertThat(render("\${{ (l | join(\"\")) | length }}", mapOf("l" to items))).isEqualTo(most.toString())
+	}
+
 	@Test
 	fun `normal concatenation, set, replace and join still work`() {
 		assertThat(render("\${% set s = \"a\" ~ \"b\" ~ 1 ~ null %}\${{ s }}")).isEqualTo("ab1")

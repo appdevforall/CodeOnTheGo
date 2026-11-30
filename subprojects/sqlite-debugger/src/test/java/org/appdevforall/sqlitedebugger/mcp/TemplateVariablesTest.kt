@@ -290,6 +290,42 @@ class TemplateVariablesTest {
 		)
 	}
 
+	private fun failColumnsWith(error: DebugEngineException) {
+		engine.answer = { path, w, sql, a ->
+			if (path == "/data/app.db" && sql.startsWith("SELECT t.name, c.name")) throw error
+			roomSchema(path, w, sql, a)
+		}
+	}
+
+	// F08: only the per-table kind of failure falls back to reading each table alone.
+	@Test fun aFailureNoSingleTableCausedPutsTheDatabaseInErrors() {
+		for (error in listOf(
+			DebugEngineException(14, "unable to open database file"),
+			DebugEngineException(11, "database disk image is malformed"),
+			DebugEngineException(1, "near \"FROM\": syntax error"),
+		)) {
+			failColumnsWith(error)
+			val out = call(JSONObject().put("database", "/data/app.db"))
+			assertEquals(0, out.getJSONArray("databases").length())
+			val e = out.getJSONArray("errors").getJSONObject(0)
+			assertEquals("/data/app.db", e.getString("database"))
+			assertTrue(e.getString("error"), e.getString("error").contains(error.message!!))
+		}
+	}
+
+	@Test fun everyTableFailingPutsTheDatabaseInErrorsNotSuccess() {
+		failColumnsWith(DebugEngineException(1, "no such module: fts4"))
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		assertEquals(0, out.getJSONArray("databases").length())
+		assertTrue(
+			out
+				.getJSONArray("errors")
+				.getJSONObject(0)
+				.getString("error")
+				.contains("no such module"),
+		)
+	}
+
 	@Test fun aListPastTheLimitIsCutAndSaysSo() {
 		val many = (0..DatabaseTools.MAX_TEMPLATE_ROWS).map { listOf("t%05d".format(it), "table", 0L) }
 		engine.answer = { path, w, sql, a ->
