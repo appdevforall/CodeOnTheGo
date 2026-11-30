@@ -300,21 +300,71 @@ jobs:
         run: |
           command -v advzip || { sudo apt-get update && sudo apt-get install -y advancecomp; }
 
+      # For "Assemble Universal APK", which polls the checks job, and for the publish steps.
+      - name: Install jq
+        run: command -v jq || { sudo apt-get update && sudo apt-get install -y jq; }
+
+      # The checks job starts with this one and normally ends within minutes. If it fails, this build
+      # can no longer be published, so it is stopped instead of holding a self-hosted runner for the
+      # rest of its ten minutes (ADFA-6958). "Wait for the checks to pass" below still decides whether
+      # to publish when the build finishes first.
       - name: Assemble Universal APK
+        env:
+          CHECKS_JOB: Run checks (API, unit tests, Spotless)
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail
           # advzip (in recompressApk) only for stage, the debug builds most testers install. Elsewhere
           # it costs 200-300 s to save about 3.7% of the APK (ADFA-6957).
           advzip=()
           if [ "$GITHUB_REF_NAME" = stage ]; then advzip=(-Padvzip); fi
-          flox activate -d flox/base -- ./gradlew :app:assembleV8Debug --no-daemon "${advzip[@]}" 2>&1 | tee "$RUNNER_TEMP/assemble.log"
+
+          # Stops a process and everything below it. Gradle's single-use daemon is a child of its
+          # client, so this reaches it too; it ends within seconds of its client (tested, Gradle 8.14).
+          kill_tree() {
+            local child
+            for child in $(pgrep -P "$1"); do kill_tree "$child"; done
+            kill -TERM "$1" 2>/dev/null || true
+          }
+
+          (
+            set -o pipefail
+            flox activate -d flox/base -- ./gradlew :app:assembleV8Debug --no-daemon "${advzip[@]}" 2>&1 | tee "$RUNNER_TEMP/assemble.log"
+          ) &
+          build=$!
+          # A cancelled or timed-out job must not leave the build running.
+          trap 'kill_tree "$build"' EXIT INT TERM
+
+          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
+          watching=true
+          while kill -0 "$build" 2>/dev/null; do
+            if $watching; then
+              # filter=latest: after "Re-run failed jobs", the newest attempt of the checks job counts.
+              state=$(curl -fsS --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$url" \
+                | jq -r --arg name "$CHECKS_JOB" '.jobs[] | select(.name == $name) | "\(.status) \(.conclusion)"') || state=""
+              case "$state" in
+                "completed success") watching=false ;;
+                completed\ *)
+                  echo "::error::The job '$CHECKS_JOB' ended with '${state#completed }' while this build was still running, so the build was stopped and nothing will be published. Its log shows which check failed. To retry, use \"Re-run failed jobs\"."
+                  kill_tree "$build"
+                  wait "$build" 2>/dev/null || true
+                  exit 1
+                  ;;
+              esac
+            fi
+            # Look again in 30 s, but notice the build ending within a second.
+            for _ in $(seq 30); do kill -0 "$build" 2>/dev/null || break; sleep 1; done
+          done
+          status=0
+          wait "$build" || status=$?
+          trap - EXIT INT TERM
+          [ "$status" -eq 0 ] || exit "$status"
+
           # D8 logs this (non-fatal) once per class when the pinned R8 is older than the Kotlin
           # metadata version, burying every real diagnostic. See the `r8` pin in libs.versions.toml.
           if grep -q "Unexpected error during rewriting of Kotlin metadata" "$RUNNER_TEMP/assemble.log"; then
             echo "::error::D8 could not rewrite Kotlin metadata. Most likely the R8 pinned in gradle/libs.versions.toml is older than the Kotlin metadata version (bump 'r8'), or the pin no longer takes effect on the build classpath. See ADFA-6822."
             exit 1
           fi
-
 
       - name: Find APK file
         id: find_apk
@@ -336,9 +386,6 @@ jobs:
           fi
           echo "BUILD_TYPE=$BUILD_TYPE" >> $GITHUB_ENV
 
-      - name: Install jq
-        run: command -v jq || { sudo apt-get update && sudo apt-get install -y jq; }
-    
       - name: Get PR and Commit Information
         id: pr_info
         run: |
