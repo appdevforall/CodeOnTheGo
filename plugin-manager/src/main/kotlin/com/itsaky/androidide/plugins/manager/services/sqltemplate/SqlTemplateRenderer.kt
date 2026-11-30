@@ -10,6 +10,7 @@ import io.pebbletemplates.pebble.extension.AbstractExtension
 import io.pebbletemplates.pebble.extension.Filter
 import io.pebbletemplates.pebble.extension.Function
 import io.pebbletemplates.pebble.extension.NodeVisitorFactory
+import io.pebbletemplates.pebble.operator.BinaryOperator
 import io.pebbletemplates.pebble.template.EvaluationContext
 import io.pebbletemplates.pebble.template.PebbleTemplate
 import io.pebbletemplates.pebble.tokenParser.TokenParser
@@ -28,7 +29,8 @@ import java.util.function.Supplier
  *
  * Pebble never looks at the interrupt flag, so in this engine only every body of a template checks for an interrupt
  * when it starts ([InterruptCheckVisitorFactory]: a loop's pass, a macro call, an include), `for` checks on every pass,
- * and `range` refuses more than [CappedRangeFunction.MAX_ELEMENTS] values.
+ * and `range` refuses more than [CappedRangeFunction.MAX_ELEMENTS] values. The strings and lists a template builds without
+ * printing them are bounded too (see [SqlLimits]).
  */
 internal object SqlTemplateRenderer {
 	/** The most characters a render writes, as the documentation pages' renderer allows. */
@@ -77,6 +79,8 @@ internal object SqlTemplateRenderer {
 				.autoEscaping(false)
 				.cacheActive(false)
 				.maxRenderedSize(MAX_RENDERED_CHARS)
+				// Lets SqlExtension replace `+` and `~` with the checked ones (SqlLimits).
+				.allowOverrideCoreOperators(true)
 				.extension(SqlExtension(functions))
 				.build()
 		val task =
@@ -247,10 +251,18 @@ internal object SqlTemplateRenderer {
 	private class SqlExtension(
 		private val callerFunctions: Map<String, SqlTemplateFunction>,
 	) : AbstractExtension() {
-		override fun getFilters(): Map<String, Filter> = mapOf(IDENT_FILTER to IdentFilter, LITERAL_FILTER to LiteralFilter)
+		override fun getFilters(): Map<String, Filter> =
+			mapOf(
+				IDENT_FILTER to IdentFilter,
+				LITERAL_FILTER to LiteralFilter,
+				"replace" to BoundedReplaceFilter,
+				"join" to BoundedJoinFilter,
+			)
+
+		override fun getBinaryOperators(): List<BinaryOperator> = SqlLimits.binaryOperators
 
 		// An extension's tag and function replace Pebble's core ones of the same name (ExtensionRegistry.put).
-		override fun getTokenParsers(): List<TokenParser> = listOf(InterruptibleForTokenParser())
+		override fun getTokenParsers(): List<TokenParser> = listOf(InterruptibleForTokenParser(), BoundedSetTokenParser())
 
 		override fun getNodeVisitors(): List<NodeVisitorFactory> = listOf(InterruptCheckVisitorFactory)
 

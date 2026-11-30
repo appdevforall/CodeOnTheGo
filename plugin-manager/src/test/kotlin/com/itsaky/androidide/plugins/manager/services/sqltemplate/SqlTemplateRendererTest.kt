@@ -255,6 +255,43 @@ class SqlTemplateRendererTest {
 		assertThat(failure("\${% for i in range(-9223372036854775807, 9223372036854775807) %}\${% endfor %}")).contains("the most is")
 	}
 
+	// F01: strings a template builds without printing them must not exhaust memory.
+	@Test
+	fun `doubling a string by concatenation fails promptly with the limit message`() {
+		val started = System.nanoTime()
+		val message = failure("\${% set s = \"x\" %}\${% for i in range(1, 40) %}\${% set s = s ~ s %}\${% endfor %}")
+		assertThat(message).contains("is too long: the most is 4194304")
+		assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(3_000)
+		assertThat(failure("\${% set s = \"x\" %}\${% for i in range(1, 40) %}\${% set s = s + s %}\${% endfor %}"))
+			.contains("is too long")
+		// Not stored by set: passed on to an include.
+		val big = mapOf("s" to "x".repeat(3_000_000), "t" to "")
+		assertThat(failure("\${% include t with {\"s\": s ~ s} %}", big)).contains("is too long")
+		assertThat(failure("\${{ f(s ~ s) }}", big, mapOf("f" to SqlTemplateFunction { "" }))).contains("is too long")
+	}
+
+	@Test
+	fun `doubling a list or growing a string by replace or join fails with a limit message`() {
+		assertThat(failure("\${% set l = [1] %}\${% for i in range(1, 40) %}\${% set l = l | merge(l) %}\${% endfor %}"))
+			.contains("is too long")
+		assertThat(failure("\${% set s = \"xxxxxxxx\" %}\${% for i in range(1, 40) %}\${% set s = s | replace({\"x\": s}) %}\${% endfor %}"))
+			.contains("the most is 4194304")
+		assertThat(failure("\${{ s | replace({\"x\": s}) }}", mapOf("s" to "x".repeat(3_000)))).contains("replace would make a string")
+		assertThat(failure("\${{ l | join(s) }}", mapOf("l" to List(100) { "a" }, "s" to "x".repeat(100_000)))).contains("join would make")
+	}
+
+	@Test
+	fun `normal concatenation, set, replace and join still work`() {
+		assertThat(render("\${% set s = \"a\" ~ \"b\" ~ 1 ~ null %}\${{ s }}")).isEqualTo("ab1")
+		assertThat(render("\${{ 1 + 2 }},\${{ \"a\" + \"b\" }}")).isEqualTo("3,ab")
+		assertThat(render("\${% set s = \"x\" %}\${% for i in range(1, 20) %}\${% set s = s ~ s %}\${% endfor %}\${{ s | length }}"))
+			.isEqualTo("1048576")
+		assertThat(render("\${{ \"a-b-c\" | replace({\"-\": \"+\", \"c\": \"dd\"}) }}")).isEqualTo("a+b+dd")
+		assertThat(render("\${{ \"abc\" | replace({\"\": \".\"}) }}")).isEqualTo(".a.b.c.")
+		assertThat(render("\${{ l | join(\", \") }}|\${{ l | join }}", mapOf("l" to listOf("a", 2L, null)))).isEqualTo("a, 2, null|a2null")
+		assertThat(render("\${{ l | join(\";\") }}", mapOf("l" to listOf(listOf(1L, 2L), mapOf("k" to "v"))))).isEqualTo("[1, 2];{k=v}")
+	}
+
 	@Test
 	fun `a negative number is in parentheses, so a minus before it cannot make a comment`() {
 		assertThat(render("1-\${{ x | sql_literal }}", mapOf("x" to -5L))).isEqualTo("1-(-5)")
