@@ -114,10 +114,13 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   stays for plugins built since May. A plugin that implements an interface now inherits the body
   of a method added after it was built instead of failing with `AbstractMethodError`.
 
-  A plugin built against this `plugin-api` calls those bodies on the interface, and an IDE built
-  between ADFA-4058 and 26.43 has none: there, any interface method the plugin does not override
-  fails with `AbstractMethodError`. Floor `plugin.min_ide_version` at `26.44`, or override every
-  method of the interfaces you implement.
+  A plugin built against this `plugin-api` calls those bodies, and the `$default` helpers, on the
+  interface, and an IDE built between ADFA-4058 and 26.43 has neither: there, any interface method
+  the plugin does not override fails with `AbstractMethodError`, and a call that omits a defaulted
+  argument of an interface method (such as `IdeArchiveService.extract` or
+  `IdeCommandService.executeCommand`) fails with `NoSuchMethodError`. Floor
+  `plugin.min_ide_version` at `26.44`, or override every method of the interfaces you implement and
+  pass every argument when you call an interface method.
 
 ### 26.43 — 2026-10-20
 - **added — Tell whether a server is on this device, the local network or the internet** _(ADFA-6536)_ **[verified]**
