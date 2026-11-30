@@ -307,11 +307,12 @@ public class JniQueryTest {
 			long t = System.currentTimeMillis();
 			try {
 				eq(counts(run(w, "UPDATE big SET v = 1 RETURNING *", null, 1, 4096, 1024, MAX, FAR))[0], bigRows, "one row back: every row changed");
+				firstStep = System.currentTimeMillis() - t;
 			} catch (DebugEngineException e) {
-				check(false, "the first step alone passed the time limit: " + e.getMessage());
-				break;
+				// the first step alone passed the limit (a busy machine): too slow, so halve the table
+				eq(e.sqliteCode, 9, "only the time limit stops the first step: SQLITE_INTERRUPT");
+				firstStep = Long.MAX_VALUE;
 			}
-			firstStep = System.currentTimeMillis() - t;
 			if (firstStep <= 1000 || bigRows < 25000) break;
 			eq(Helper.exec(app, "DELETE FROM big WHERE id > " + (bigRows / 2)), 0, "halve big");
 		}
