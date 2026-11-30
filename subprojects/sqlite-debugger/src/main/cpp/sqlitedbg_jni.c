@@ -710,6 +710,31 @@ done:
 	return result;
 }
 
+// Reports a statement that the time limit or the cap stopped, as execute's error, and returns 1; returns 0
+// when rc is not that, for the caller to report. Used for a failed step and for a failed commit at reset.
+static int throw_if_stopped(JNIEnv *env, const deadline *dl, int rc) {
+	// busy_cb giving up makes the step or the commit fail with SQLITE_BUSY; SQLite then rolls back
+	if (dl->busy_hit && rc == SQLITE_BUSY && dl->capped) {
+		char msg[320];
+		snprintf(msg, sizeof msg,
+		         "the statement was stopped after %.1f s and rolled back: it was waiting for another connection to finish "
+		         "reading the database, and a write holds the database's write lock, so waiting longer would make the "
+		         "app's own writes fail. Try it again",
+		         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+		throw_engine(env, SQLITE_INTERRUPT, msg);
+	} else if (dl->hit && rc == SQLITE_INTERRUPT && dl->capped) {
+		char msg[256];
+		snprintf(msg, sizeof msg,
+		         "the statement was stopped after %.1f s and rolled back: a write holds the database's write lock, so a "
+		         "longer one would make the app's own writes fail. Change fewer rows per call",
+		         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+		throw_engine(env, SQLITE_INTERRUPT, msg);
+	} else if (dl->hit && (rc == SQLITE_INTERRUPT || rc == SQLITE_BUSY)) {
+		throw_engine(env, SQLITE_INTERRUPT, "the statement ran past its time limit");
+	} else return 0;
+	return 1;
+}
+
 // Runs one statement that writes on a writable server connection (ADFA-7298), and returns the rows it
 // returns (RETURNING) as read_rows does, within the same limits (ADFA-7304): [columns, rows, counts,
 // decltypes, {changes, last_insert_rowid}]. changes is the rows the statement itself inserted, updated or
@@ -770,6 +795,7 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 		// Commits every change, not only those of the rows read; the commit itself can fail.
 		rc = sqlite3_reset(st);
 		if (rc != SQLITE_OK) {
+			if (throw_if_stopped(env, &dl, rc)) goto done;
 			char msg[256];
 			snprintf(msg, sizeof msg, "the statement could not be committed, and nothing it changed was kept: %s",
 			         sqlite3_errmsg(db));
@@ -777,24 +803,8 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 			goto done;
 		}
 	} else if (rc != SQLITE_DONE) {
-		// busy_cb giving up makes the step fail with SQLITE_BUSY; at the commit SQLite then rolls back
-		if (dl.busy_hit && rc == SQLITE_BUSY && dl.capped) {
-			char msg[320];
-			snprintf(msg, sizeof msg,
-			         "the statement was stopped after %.1f s and rolled back: it was waiting for another connection to finish "
-			         "reading the database, and a write holds the database's write lock, so waiting longer would make the "
-			         "app's own writes fail. Try it again",
-			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
-			throw_engine(env, SQLITE_INTERRUPT, msg);
-		} else if (dl.hit && rc == SQLITE_INTERRUPT && dl.capped) {
-			char msg[256];
-			snprintf(msg, sizeof msg,
-			         "the statement was stopped after %.1f s and rolled back: a write holds the database's write lock, so a "
-			         "longer one would make the app's own writes fail. Change fewer rows per call",
-			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
-			throw_engine(env, SQLITE_INTERRUPT, msg);
-		} else if (dl.hit && (rc == SQLITE_INTERRUPT || rc == SQLITE_BUSY)) {
-			throw_engine(env, SQLITE_INTERRUPT, "the statement ran past its time limit");
+		if (throw_if_stopped(env, &dl, rc)) {
+			// reported
 		} else if (sqlite3_total_changes64(db) != total_before) {
 			// FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps, and in autocommit
 			// commits, the rows changed before the failing one; ABORT and ROLLBACK keep none, and leave the
@@ -822,11 +832,12 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 	(*env)->SetObjectArrayElement(env, result, 4, counts);
 
 done:
-	if (handler_set) {
-		sqlite3_progress_handler(db, 0, NULL, NULL);
-		sqlite3_busy_timeout(db, SQLITEDBG_SERVER_BUSY_MS);  // as sqlitedbg_open_server set it; dl is gone
-	}
+	// The progress handler goes first, as it can no longer matter. Finalizing commits a statement that is
+	// unfinished (a JNI or SQLite allocation failed while rows were read), and busy_cb, still set, bounds
+	// that commit's wait; only then is the connection's busy timeout restored, as sqlitedbg_open_server set it.
+	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
 	sqlite3_finalize(st);
+	if (handler_set) sqlite3_busy_timeout(db, SQLITEDBG_SERVER_BUSY_MS);
 	if (!end_transaction_backstop(env, db)) result = NULL;
 	return result;
 }
