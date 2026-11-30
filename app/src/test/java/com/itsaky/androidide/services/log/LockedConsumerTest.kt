@@ -2,6 +2,7 @@ package com.itsaky.androidide.services.log
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.lang.ref.WeakReference
 import java.util.concurrent.locks.ReentrantLock
@@ -28,13 +29,17 @@ class LockedConsumerTest {
 		val wrapper = lockedConsumer(ReentrantLock()) { current }
 
 		current = null
+		// Held by nothing at all, so it is cleared by any collection that would clear an unheld owner.
+		val control = WeakReference(Any())
 
 		// The wrapper stays strongly reachable, as it does in a log reader blocked on its next line.
-		repeat(10) {
-			if (owner.get() == null) return@repeat
+		for (attempt in 1..20) {
+			if (control.get() == null) break
 			System.gc()
 			Thread.sleep(50)
 		}
+		// No collection ran, so the test can't tell whether the owner is held: skip rather than fail.
+		assumeTrue("no garbage collection happened during the test", control.get() == null)
 		assertNull("the wrapper still holds the cleared consumer's owner", owner.get())
 		wrapper("ignored")
 	}
