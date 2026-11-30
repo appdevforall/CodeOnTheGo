@@ -99,6 +99,37 @@ class PluginSignaturesTest {
 	}
 
 	@Test
+	fun aRecordLikeRunInAZipCommentIsSkipped() {
+		// The comment holds a fake end record naming a ZIP64 offset, then 4 more bytes, so only the
+		// real record's comment length reaches the end of the file.
+		val fake = ByteArray(22)
+		byteArrayOf(0x50, 0x4b, 0x05, 0x06).copyInto(fake)
+		for (i in 16 until 20) fake[i] = 0xff.toByte()
+		val file = withComment(zipFile("comment.cgp", "AndroidManifest.xml"), fake + "tail".toByteArray())
+		assertThat(hasSignatureData(file)).isFalse()
+		assertThat(readSignature(null, file)).isEqualTo(SignatureRead.Unsigned)
+	}
+
+	@Test
+	fun aZip64OffsetIsUnreadable() {
+		val file = zipFile("zip64.cgp", "AndroidManifest.xml")
+		val bytes = file.readBytes()
+		val eocd = endRecord(bytes)
+		for (i in 16 until 20) bytes[eocd + i] = 0xff.toByte()
+		file.writeBytes(bytes)
+		assertThat(hasSignatureData(file)).isNull()
+		assertThat(readSignature(null, file)).isEqualTo(SignatureRead.Unreadable)
+	}
+
+	@Test
+	fun aSigningBlockNotRightBeforeTheCentralDirectoryIsNotOne() {
+		// Android looks for the block only just before the central directory, so neither does this.
+		val file = withSigningBlock(zipFile("gap.cgp", "AndroidManifest.xml"), gap = 8)
+		assertThat(hasSignatureData(file)).isFalse()
+		assertThat(readSignature(null, file)).isEqualTo(SignatureRead.Unsigned)
+	}
+
+	@Test
 	fun aHashIsSignedWhateverTheFileHolds() {
 		val file = zipFile("signed.cgp", "AndroidManifest.xml")
 		val read = readSignature(byteArrayOf(9), file)
@@ -125,16 +156,19 @@ class PluginSignaturesTest {
 	 * Inserts a block ending in the APK Signing Block magic just before the central directory, and
 	 * moves the end record's central directory offset past it, as an APK signer does.
 	 */
-	private fun withSigningBlock(file: File): File {
+	private fun withSigningBlock(
+		file: File,
+		gap: Int = 0,
+	): File {
 		val bytes = file.readBytes()
-		var eocd = bytes.size - 22
-		while (le32(bytes, eocd) != 0x06054b50) eocd--
+		val eocd = endRecord(bytes)
 		val centralDirectory = le32(bytes, eocd + 16)
 		val block =
 			ByteArrayOutputStream()
 				.apply {
 					write(ByteArray(16))
 					write("APK Sig Block 42".toByteArray(Charsets.US_ASCII))
+					write(ByteArray(gap))
 				}.toByteArray()
 		val out = ByteArrayOutputStream()
 		out.write(bytes, 0, centralDirectory)
@@ -146,6 +180,25 @@ class PluginSignaturesTest {
 		for (i in 0 until 4) result[newEocd + 16 + i] = (moved shr (8 * i)).toByte()
 		file.writeBytes(result)
 		return file
+	}
+
+	/** Replaces the (empty) archive comment with [comment], as a ZIP writer would store it. */
+	private fun withComment(
+		file: File,
+		comment: ByteArray,
+	): File {
+		val bytes = file.readBytes()
+		val eocd = endRecord(bytes)
+		bytes[eocd + 20] = comment.size.toByte()
+		bytes[eocd + 21] = (comment.size shr 8).toByte()
+		file.writeBytes(bytes + comment)
+		return file
+	}
+
+	private fun endRecord(bytes: ByteArray): Int {
+		var eocd = bytes.size - 22
+		while (le32(bytes, eocd) != 0x06054b50) eocd--
+		return eocd
 	}
 
 	private fun le32(

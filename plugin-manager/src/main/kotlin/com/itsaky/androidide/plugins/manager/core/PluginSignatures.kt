@@ -1,7 +1,6 @@
 package com.itsaky.androidide.plugins.manager.core
 
 import java.io.File
-import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.zip.ZipFile
 
@@ -84,17 +83,23 @@ internal fun hasSignatureData(file: File): Boolean? =
 		val v1 =
 			ZipFile(file).use { zip ->
 				zip.entries().asSequence().any { entry ->
+					// Android's v1 verifier reads signature files directly under META-INF/ only.
 					val name = entry.name.uppercase()
 					name.startsWith("META-INF/") && name.indexOf('/', "META-INF/".length) < 0 &&
 						V1_SIGNATURE_SUFFIXES.any(name::endsWith)
 				}
 			}
 		if (v1) true else hasApkSigningBlock(file)
-	} catch (e: IOException) {
+	} catch (e: Exception) {
+		// IOException for most damage, but Android's ZipFile also throws IllegalArgumentException
+		// for a malformed entry name: whatever stops the check leaves the file Unreadable.
 		null
 	}
 
-/** Null when the end of central directory record is missing or names a ZIP64 offset. */
+/**
+ * Null when no end of central directory record ends the file (its comment length must reach the
+ * last byte, so a record-like run inside a comment is skipped), or it names a ZIP64 offset.
+ */
 private fun hasApkSigningBlock(file: File): Boolean? =
 	RandomAccessFile(file, "r").use { raf ->
 		val length = raf.length()
@@ -104,7 +109,11 @@ private fun hasApkSigningBlock(file: File): Boolean? =
 		raf.seek(tailStart)
 		raf.readFully(tail)
 		var eocd = tail.size - EOCD_MIN_SIZE
-		while (eocd >= 0 && littleEndianInt(tail, eocd) != EOCD_SIGNATURE) eocd--
+		while (eocd >= 0 &&
+			(littleEndianInt(tail, eocd) != EOCD_SIGNATURE || eocd + EOCD_MIN_SIZE + littleEndianShort(tail, eocd + 20) != tail.size)
+		) {
+			eocd--
+		}
 		if (eocd < 0) return null
 		val centralDirectory = littleEndianInt(tail, eocd + 16).toLong() and 0xffffffffL
 		if (centralDirectory == 0xffffffffL || centralDirectory > tailStart + eocd) return null
@@ -114,6 +123,11 @@ private fun hasApkSigningBlock(file: File): Boolean? =
 		raf.readFully(magic)
 		magic.contentEquals(APK_SIG_BLOCK_MAGIC)
 	}
+
+private fun littleEndianShort(
+	bytes: ByteArray,
+	at: Int,
+): Int = (bytes[at].toInt() and 0xff) or ((bytes[at + 1].toInt() and 0xff) shl 8)
 
 private fun littleEndianInt(
 	bytes: ByteArray,
