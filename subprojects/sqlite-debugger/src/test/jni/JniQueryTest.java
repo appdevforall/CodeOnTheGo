@@ -220,14 +220,20 @@ public class JniQueryTest {
 		eq(counts(ret)[0], 10L, "10 deleted");
 		eq(q(r, "SELECT count(*) FROM rt WHERE id > 40").rows.get(0)[0], 0L, "all 10 gone");
 
-		// the commit at the reset can fail: the app holds a read transaction, so the write cannot take the lock
+		// The commit at the reset can fail: the app holds a read transaction (SHARED, rollback journal), so the
+		// write waits to commit until busy_cb gives up at the 1.5 s cap. That is classified as a stalled step is
+		// (SQLITE_INTERRUPT, "Try it again"), and still says that nothing was kept.
 		eq(Helper.exec(app, "BEGIN; SELECT count(*) FROM rt"), 0, "the app opens a read transaction");
+		long stalled = System.currentTimeMillis();
 		try {
 			NativeBridge.execute(w, "UPDATE rt SET v = 100 RETURNING id", new Object[0], null, 1, 4096, 1024, MAX, FAR);
 			check(false, "a write whose commit failed returned rows");
 		} catch (DebugEngineException e) {
-			eq(e.sqliteCode, 5, "the failed commit is the call's error: SQLITE_BUSY");
-			check(e.getMessage().contains("could not be committed"), "and says so: " + e.getMessage());
+			long ms = System.currentTimeMillis() - stalled;
+			eq(e.sqliteCode, 9, "the failed commit stopped at the cap: SQLITE_INTERRUPT, as a stalled step is");
+			check(e.getMessage().contains("rolled back") && e.getMessage().contains("Try it again"),
+					"and gives the advice: " + e.getMessage());
+			check(ms >= 1400 && ms < 2400, "after " + ms + " ms, near the 1500 ms cap");
 		}
 		eq(Helper.exec(app, "COMMIT"), 0, "the app ends its transaction");
 		eq(Helper.autocommit(app), 1, "the app's connection is in autocommit");
@@ -255,36 +261,69 @@ public class JniQueryTest {
 			check(!e.getMessage().contains("kept"), "ABORT keeps nothing, and the error claims nothing was kept: " + e.getMessage());
 		}
 		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 3L, "and nothing of the ABORT write was kept");
+
+		// ROLLBACK resolution fails the statement and keeps nothing (no claim of kept rows, unlike FAIL)
+		try {
+			run(w, "INSERT OR ROLLBACK INTO fr(id, u) VALUES(7, 70), (8, 10) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "an OR ROLLBACK write that failed returned rows");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "OR ROLLBACK on a duplicate: SQLITE_CONSTRAINT");
+			check(!e.getMessage().contains("kept"), "OR ROLLBACK keeps nothing, and the error claims nothing was kept: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 3L, "and nothing of the OR ROLLBACK write was kept");
+		eq(Helper.autocommit(app), 1, "the app's connection is in autocommit");
+		eq(exec(w, "UPDATE fr SET u = u WHERE id = 1"), 1L, "the writable connection still writes");
+
+		// IGNORE skips the duplicate: the other rows come back and are counted
+		Object[] ign = run(w, "INSERT OR IGNORE INTO fr(id, u) VALUES(9, 90), (10, 10), (11, 110) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+		eq(rowsOf(ign).rows.size(), 2, "OR IGNORE returns the 2 rows it inserted");
+		eq(rowsOf(ign).rows.get(0)[0], 9L, "the first");
+		eq(rowsOf(ign).rows.get(1)[0], 11L, "and the last, the duplicate skipped");
+		eq(counts(ign)[0], 2L, "changes counts the 2 inserted");
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 5L, "and the table has them");
+
+		// REPLACE deletes the conflicting row and inserts the new one
+		Object[] rep = run(w, "INSERT OR REPLACE INTO fr(id, u) VALUES(12, 10) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+		eq(rowsOf(rep).rows.size(), 1, "OR REPLACE returns its row");
+		eq(rowsOf(rep).rows.get(0)[0], 12L, "the new row");
+		eq(counts(rep)[0], 1L, "changes counts the insert, not the replaced row");
+		eq(q(r, "SELECT count(*) FROM fr WHERE id = 1").rows.get(0)[0], 0L, "the conflicting row is gone");
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 5L, "one in, one out");
 		eq(exec(w, "DROP TABLE fr"), 0L, "drop fr");
 
-		// The time limit after rows came back: the first step (every change) takes about 0.5 s on a computer,
-		// copying 400,000 rows out runs past 1.5 s, and SQLite rolls back the whole statement (41621). The table
-		// is filled on the app's connection, which has no time limit. On a slow or busy machine the first step
-		// alone can pass 1.5 s; the case after rows came back is then skipped with a note instead of failing.
+		// The time limit after rows came back: the first step (every change) must finish within 1.5 s, and
+		// copying every row out must run past it, and SQLite rolls back the whole statement (41621). The table
+		// is filled on the app's connection, which has no time limit. The first step is timed first, with a
+		// statement that stops after one row, and the table is halved while that takes over 1 s, so a slow
+		// machine still gets a first step that fits; if it cannot, or the copy then finishes in time, the test
+		// fails rather than pass without reaching the path.
 		eq(Helper.exec(app, "CREATE TABLE big(id INTEGER PRIMARY KEY, v, a, b, c, d, e, f, g, h)"), 0, "the app creates big");
 		eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 400000) "
 				+ "INSERT INTO big SELECT x, 0, 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff', 'gggg', 'hhhh' FROM c"), 0,
 				"the app fills big");
-		long t = System.currentTimeMillis();
-		boolean firstStepFits = true;
-		try {
-			eq(counts(run(w, "UPDATE big SET v = 1 RETURNING *", null, 1, 4096, 1024, MAX, FAR))[0], 400000L, "one row back: every row changed");
-		} catch (DebugEngineException e) {
-			eq(e.sqliteCode, 9, "only the time limit stops the first step: SQLITE_INTERRUPT");
-			firstStepFits = false;
-			System.out.println("  note: the first step alone passed 1.5 s on this machine, so the stop after rows came back was not tested");
+		long bigRows = 400000;
+		long firstStep = Long.MAX_VALUE;
+		for (;; bigRows /= 2) {
+			long t = System.currentTimeMillis();
+			try {
+				eq(counts(run(w, "UPDATE big SET v = 1 RETURNING *", null, 1, 4096, 1024, MAX, FAR))[0], bigRows, "one row back: every row changed");
+			} catch (DebugEngineException e) {
+				check(false, "the first step alone passed the time limit: " + e.getMessage());
+				break;
+			}
+			firstStep = System.currentTimeMillis() - t;
+			if (firstStep <= 1000 || bigRows < 25000) break;
+			eq(Helper.exec(app, "DELETE FROM big WHERE id > " + (bigRows / 2)), 0, "halve big");
 		}
-		long firstStep = System.currentTimeMillis() - t;
+		check(firstStep <= 1000, "the first step took " + firstStep + " ms for " + bigRows + " rows: it fits within the limit, so rows come back before it strikes");
 		try {
 			run(w, "UPDATE big SET v = 2 RETURNING *", null, 1 << 30, 4096, 1024, 1 << 30, FAR);
-			check(false, "every row of a write past the time limit came back");
+			check(false, "copying " + bigRows + " rows out finished within the time limit: the case was not reached");
 		} catch (DebugEngineException e) {
 			eq(e.sqliteCode, 9, "stopped while its rows came back: SQLITE_INTERRUPT");
 			check(e.getMessage().contains("rolled back"), "the message says it was rolled back: " + e.getMessage());
 		}
 		eq(q(r, "SELECT count(*) FROM big WHERE v = 2").rows.get(0)[0], 0L, "and nothing was kept, though rows had come back");
-		if (firstStepFits && firstStep >= 1000)
-			System.out.println("  note: the first step took " + firstStep + " ms, so the stop may have come before any row");
 		eq(Helper.exec(app, "DROP TABLE big"), 0, "the app drops big");
 	}
 
