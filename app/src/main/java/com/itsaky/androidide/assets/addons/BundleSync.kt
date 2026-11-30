@@ -106,13 +106,16 @@ class BundleSync(
 	/** Uninstalls a plugin the new bundle drops. Throws if a build stays, so the sync runs again. */
 	private fun removePlugin(pluginId: String) {
 		uninstallPlugin(pluginId)
+		// listFiles() is null both for a missing folder, which holds no build, and for an I/O error.
+		val files =
+			pluginsDir.listFiles()
+				?: if (pluginsDir.exists()) throw IOException("Could not list $pluginsDir to check that $pluginId was removed") else return
 		val left =
-			pluginsDir
-				.listFiles { file ->
-					file.isFile &&
-						file.name.endsWith(".$PLUGIN_ARCHIVE_EXTENSION", ignoreCase = true) &&
-						runCatching { readPluginId(file) }.getOrNull() == pluginId
-				}.orEmpty()
+			files.filter { file ->
+				file.isFile &&
+					file.name.endsWith(".$PLUGIN_ARCHIVE_EXTENSION", ignoreCase = true) &&
+					runCatching { readPluginId(file) }.getOrNull() == pluginId
+			}
 		if (left.isNotEmpty()) {
 			throw IOException("Could not remove $pluginId, which the new bundle drops: ${left.joinToString { it.name }}")
 		}

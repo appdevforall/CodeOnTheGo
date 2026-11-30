@@ -393,6 +393,18 @@ class BundleSyncTest {
 	}
 
 	@Test
+	fun `a plugins folder that cannot be listed fails the sync instead of counting as empty`() {
+		val before = run(bundleA)
+		// A file in the folder's place exists but lists as null, as a folder does after an I/O error.
+		pluginsDir.deleteRecursively()
+		pluginsDir.writeText("not a folder")
+
+		assertThrows(IOException::class.java) { run(FakeSource(templates = bundleA.templates)) }
+
+		assertThat(record.read()).isEqualTo(before)
+	}
+
+	@Test
 	fun `a dropped template that cannot be removed fails the sync and keeps the old record`() {
 		val before = run(bundleA)
 		// A non-empty directory in its place can't be deleted, as a file can't when storage refuses.
