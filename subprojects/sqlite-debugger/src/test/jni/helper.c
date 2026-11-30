@@ -67,3 +67,31 @@ JNIEXPORT jint JNICALL Java_Helper_autocommit(JNIEnv *e, jclass c, jlong db) {
 	(void)c;
 	return sqlite3_get_autocommit((sqlite3 *)(intptr_t)db);
 }
+
+static volatile long traced_rows;
+
+static int count_rows(unsigned type, void *c, void *p, void *x) {
+	(void)c;
+	(void)p;
+	(void)x;
+	if (type == SQLITE_TRACE_ROW) traced_rows++;
+	return 0;
+}
+
+// Counts the rows sqlite3_step hands out on db from now on (SQLITE_TRACE_ROW), starting at 0, or stops counting (on
+// false). Only for a server connection, which the extension does not trace; an app connection's own trace would be
+// replaced.
+JNIEXPORT jint JNICALL Java_Helper_traceRows(JNIEnv *e, jclass c, jlong db, jboolean on) {
+	(void)e;
+	(void)c;
+	traced_rows = 0;
+	return sqlite3_trace_v2((sqlite3 *)(intptr_t)db, on ? SQLITE_TRACE_ROW : 0, on ? count_rows : 0, 0);
+}
+
+// The rows counted since traceRows(db, true): rows SQLite returned, so 0 means the statement never got past its
+// first step.
+JNIEXPORT jlong JNICALL Java_Helper_tracedRows(JNIEnv *e, jclass c) {
+	(void)e;
+	(void)c;
+	return traced_rows;
+}

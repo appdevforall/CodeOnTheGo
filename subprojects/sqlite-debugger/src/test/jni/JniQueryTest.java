@@ -293,19 +293,24 @@ public class JniQueryTest {
 
 		// The time limit after rows came back: the first step (every change) must finish within 1.5 s, and
 		// copying every row out must run past it, and SQLite rolls back the whole statement (41621). The table
-		// is filled on the app's connection, which has no time limit, and sized to this machine: halved while
-		// the first step (timed with a statement that stops after one row) takes over 1 s, and doubled while
-		// copying every row out finishes within the limit. Each try that finishes commits, so every try writes
-		// a value of its own and the final check counts only that value. If no size fits, the test fails
-		// rather than pass without reaching the path.
+		// is filled on the app's connection, which has no time limit, and sized to this machine by bisection
+		// between lo, the largest size whose copy finished within the limit, and hi, the smallest size whose
+		// first step was too slow: halved while the first step (timed with a statement that stops after one row)
+		// takes over 1 s, doubled while copying every row out finishes within the limit, and the middle once both
+		// bounds are known. Each try that finishes commits, so every try writes a value of its own and the final
+		// check counts only that value. The limit must strike while rows are being copied: a trace on the server connection
+		// (Helper.traceRows) counts the rows SQLite handed out, and 0 means the first step was cut instead (too
+		// slow: that size is a new hi). If no size fits, the test fails rather than pass without reaching the path.
 		eq(Helper.exec(app, "CREATE TABLE big(id INTEGER PRIMARY KEY, v, a, b, c, d, e, f, g, h)"), 0, "the app creates big");
 		long bigRows = 0;
 		long target = 400000;
 		long value = 0;
 		long firstStep = -1;
 		long fastCopy = -1;
-		boolean shrunk = false;
+		long lo = 0;
+		long hi = Long.MAX_VALUE;
 		boolean reached = false;
+		StringBuilder sizes = new StringBuilder();
 		for (int tries = 0; tries < 12 && !reached; tries++) {
 			if (target > bigRows) {
 				eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT " + (bigRows + 1) + " UNION ALL SELECT x + 1 FROM c WHERE x < " + target + ") "
@@ -324,30 +329,48 @@ public class JniQueryTest {
 				eq(e.sqliteCode, 9, "only the time limit stops the first step: SQLITE_INTERRUPT");
 				firstStep = Long.MAX_VALUE;
 			}
+			sizes.append(bigRows).append(" rows: first step ").append(firstStep == Long.MAX_VALUE ? "cut" : firstStep + " ms");
 			if (firstStep > 1000) {
+				hi = bigRows;
 				if (bigRows < 25000) break;
-				target = bigRows / 2;
-				shrunk = true;
+				target = lo > 0 ? (lo + hi) / 2 : bigRows / 2;
+				if (target <= lo) break;  // lo and hi are next to each other: no size between them
+				sizes.append("; ");
 				continue;
 			}
 			long copyValue = ++value;
 			t = System.currentTimeMillis();
+			Helper.traceRows(w, true);
 			try {
 				run(w, "UPDATE big SET v = " + copyValue + " RETURNING *", null, 1 << 30, 4096, 1024, 1 << 30, FAR);
-				// copying finished within the limit (a fast machine): double the table, unless that size was
+				// copying finished within the limit (a fast machine): grow the table, up to a size that was
 				// already too slow for the first step
 				fastCopy = System.currentTimeMillis() - t;
-				if (shrunk || bigRows >= 3200000) break;
-				target = bigRows * 2;
+				sizes.append(", copy ").append(fastCopy).append(" ms; ");
+				lo = bigRows;
+				if (bigRows >= 3200000) break;
+				target = hi == Long.MAX_VALUE ? bigRows * 2 : (lo + hi) / 2;
+				if (target <= lo) break;
 			} catch (DebugEngineException e) {
 				eq(e.sqliteCode, 9, "stopped while its rows came back: SQLITE_INTERRUPT");
 				check(e.getMessage().contains("rolled back"), "the message says it was rolled back: " + e.getMessage());
 				eq(q(r, "SELECT count(*) FROM big WHERE v = " + copyValue).rows.get(0)[0], 0L, "and nothing was kept, though rows had come back");
-				reached = true;
+				long copied = Helper.tracedRows();
+				if (copied > 0) {
+					check(copied < bigRows, "the limit struck before every row came back: " + copied + " of " + bigRows);
+					reached = true;
+				} else {
+					// no row came back: the first step was cut, so this size is too slow for it
+					sizes.append(", cut in its first step; ");
+					hi = bigRows;
+					if (bigRows < 25000) break;
+					target = lo > 0 ? (lo + hi) / 2 : bigRows / 2;
+					if (target <= lo) break;
+				}
 			}
 		}
-		check(reached, "the time limit struck while rows came back: big has " + bigRows + " rows, the first step took " + firstStep
-				+ " ms, and copying every row out last finished in " + fastCopy + " ms");
+		check(reached, "the time limit struck while rows came back: tried " + sizes + " (lo " + lo + ", hi " + (hi == Long.MAX_VALUE ? "none" : hi)
+				+ "); copying every row out last finished in " + fastCopy + " ms");
 		System.out.println("RETURNING time limit: " + bigRows + " rows, first step " + firstStep + " ms");
 		eq(Helper.exec(app, "DROP TABLE big"), 0, "the app drops big");
 	}
