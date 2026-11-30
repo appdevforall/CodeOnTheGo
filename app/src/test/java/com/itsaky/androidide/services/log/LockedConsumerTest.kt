@@ -1,10 +1,7 @@
 package com.itsaky.androidide.services.log
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assume.assumeTrue
 import org.junit.Test
-import java.lang.ref.WeakReference
 import java.util.concurrent.locks.ReentrantLock
 
 class LockedConsumerTest {
@@ -21,33 +18,22 @@ class LockedConsumerTest {
 		assertEquals(listOf("a"), received)
 	}
 
+	/**
+	 * A log reader keeps the wrapper it last called while it waits for the next line. The wrapper must
+	 * hold no consumer of its own, only a way to look it up, or a cleared consumer stays reachable.
+	 */
 	@Test
-	fun `a cleared consumer is not kept reachable by the wrapper`() {
-		var current: ((String) -> Unit)? = null
-		val owner = installConsumer { current = it }
-		// Made while the consumer is set, as LogReceiverImpl makes it when a consumer arrives.
-		val wrapper = lockedConsumer(ReentrantLock()) { current }
-
-		current = null
-		// Held by nothing at all, so it is cleared by any collection that would clear an unheld owner.
-		val control = WeakReference(Any())
-
-		// The wrapper stays strongly reachable, as it does in a log reader blocked on its next line.
-		for (attempt in 1..20) {
-			if (control.get() == null) break
-			System.gc()
-			Thread.sleep(50)
+	fun `looks the consumer up on every call instead of keeping it`() {
+		var lookups = 0
+		val wrapper = lockedConsumer<String>(ReentrantLock()) {
+			lookups++
+			null
 		}
-		// No collection ran, so the test can't tell whether the owner is held: skip rather than fail.
-		assumeTrue("no garbage collection happened during the test", control.get() == null)
-		assertNull("the wrapper still holds the cleared consumer's owner", owner.get())
-		wrapper("ignored")
-	}
+		assertEquals("the wrapper looked the consumer up before being called", 0, lookups)
 
-	/** Installs a consumer that captures a new owner, standing in for the editor's view model. */
-	private fun installConsumer(install: ((String) -> Unit) -> Unit): WeakReference<Any> {
-		val owner = Any()
-		install { line -> owner.hashCode() + line.length }
-		return WeakReference(owner)
+		wrapper("a")
+		wrapper("b")
+
+		assertEquals(2, lookups)
 	}
 }
