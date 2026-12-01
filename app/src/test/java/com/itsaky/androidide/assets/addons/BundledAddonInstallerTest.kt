@@ -12,6 +12,10 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class BundledAddonInstallerTest {
 	@get:Rule
@@ -316,5 +320,33 @@ class BundledAddonInstallerTest {
 		assertThat(installed.failure).isNull()
 		assertThat(old.exists()).isFalse()
 		assertThat(pluginsDir.list()!!.toList()).containsExactly(installed.file!!.name)
+	}
+
+	@Test
+	fun `two bundled plugins of one ID installed at once leave one build`() {
+		// Each install's first manifest read waits for the other one to reach the same point, up to a limit,
+		// so without serialisation both scan for other builds before either has moved in.
+		val bothReading = CountDownLatch(2)
+		val waited = ThreadLocal.withInitial { false }
+		val readPluginId: (File) -> String? = {
+			if (!waited.get()) {
+				waited.set(true)
+				bothReading.countDown()
+				bothReading.await(500, TimeUnit.MILLISECONDS)
+			}
+			"com.example.plugin"
+		}
+		val failures = CopyOnWriteArrayList<Throwable>()
+		val threads =
+			listOf("first build", "second build").map { text ->
+				thread {
+					runCatching { installer(readPluginId).install(BundledAddonKind.PLUGIN, "$text.cgp", bytes(text)) }
+						.onFailure { failures += it }
+				}
+			}
+		threads.forEach { it.join() }
+
+		assertThat(failures).isEmpty()
+		assertThat(pluginsDir.listFiles { f -> f.name.endsWith(".cgp") }!!.map { it.readText() }).hasSize(1)
 	}
 }
