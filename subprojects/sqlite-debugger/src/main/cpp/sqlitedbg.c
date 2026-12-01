@@ -53,6 +53,8 @@ typedef struct stmt_slot {
 	sqlite3_int64 total_changes;  // sqlite3_total_changes64 when it started
 	uint64_t last_use;            // for evicting the least recently used slot
 	uint64_t exec_id;             // seq of the STATEMENT record that started this run
+	int ended;                    // a PROFILE with no rows and not busy: kept in case of a SQLITE_SCHEMA rerun
+	int reprepares;               // SQLITE_STMTSTATUS_REPREPARE at claim
 } stmt_slot;
 
 typedef struct conn_state {
@@ -209,11 +211,13 @@ static stmt_slot *find_slot(conn_state *cs, sqlite3_stmt *stmt) {
 	return NULL;
 }
 
-// The slot for a statement that starts: its old one if it is restarting, else a free one, else the
-// least recently used.
+// The slot for a statement that starts: its old one if it is restarting, else a free one, else an
+// ended one, else the least recently used.
 static stmt_slot *claim_slot(conn_state *cs, sqlite3_stmt *stmt) {
 	stmt_slot *slot = find_slot(cs, stmt);
 	if (!slot) slot = find_slot(cs, NULL);
+	for (int i = 0; !slot && i < SQLITEDBG_STATEMENT_SLOTS; i++)
+		if (cs->slots[i].ended) slot = &cs->slots[i];
 	if (!slot) {
 		slot = &cs->slots[0];
 		for (int i = 1; i < SQLITEDBG_STATEMENT_SLOTS; i++)
@@ -222,6 +226,9 @@ static stmt_slot *claim_slot(conn_state *cs, sqlite3_stmt *stmt) {
 	memset(slot, 0, sizeof *slot);
 	slot->stmt = stmt;
 	slot->last_use = ++cs->use_clock;
+	// Counted from here. An app that calls sqlite3_stmt_status(..., REPREPARE, 1) mid-run resets the
+	// count, and the rerun after SQLITE_SCHEMA then loses its rows (they never get a wrong id).
+	slot->reprepares = sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_REPREPARE, 0);
 	return slot;
 }
 
@@ -349,6 +356,15 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 					memset(slot, 0, sizeof *slot);
 					slot = NULL;
 				}
+				// A slot that ended is this run's again only if SQLite re-prepared the statement since.
+				if (slot && slot->ended) {
+					if (sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_REPREPARE, 0) > slot->reprepares) {
+						slot->ended = 0;
+					} else {
+						memset(slot, 0, sizeof *slot);
+						slot = NULL;
+					}
+				}
 				// Still busy: the statement did not finish, because it was reset or finalized before its
 				// last step, or its step returned SQLITE_BUSY.
 				int unfinished = sqlite3_stmt_busy(stmt);
@@ -370,7 +386,10 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 					// fires no other for the execution that resumes when the lock is free: keep the slot, so
 					// its rows are still counted and recorded. A statement that went on to finish leaves it
 					// until the statement starts again (claim_slot reuses it) or is evicted.
-					if (!(unfinished && slot->rows == 0)) memset(slot, 0, sizeof *slot);
+					// With no rows and not busy it may still be rerun after SQLITE_SCHEMA, with no STATEMENT:
+					// the slot is kept, marked ended.
+					if (slot->rows > 0) memset(slot, 0, sizeof *slot);
+					else if (!unfinished) slot->ended = 1;
 				}
 			}
 			uint32_t kind = is_stmt ? SQLITEDBG_EVENT_STATEMENT : SQLITEDBG_EVENT_PROFILE;
@@ -386,6 +405,13 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 			if (!sqlite3_sql(stmt)) break;
 			stmt_slot *slot = find_slot(cs, stmt);
 			if (!slot) break;
+			if (slot->ended) {
+				if (sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_REPREPARE, 0) <= slot->reprepares) {
+					memset(slot, 0, sizeof *slot);
+					break;
+				}
+				slot->ended = 0;
+			}
 			slot->rows++;
 			slot->last_use = ++cs->use_clock;
 			uint32_t max_rows = __atomic_load_n(&g_max_rows, __ATOMIC_RELAXED);
