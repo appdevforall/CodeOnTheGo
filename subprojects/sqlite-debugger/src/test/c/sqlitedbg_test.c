@@ -19,6 +19,9 @@
 #include "sqlite3.h"
 #include "sqlitedbg.h"
 
+_Static_assert(offsetof(sqlitedbg_event_record, execution_id) == 72, "execution_id offset");
+_Static_assert(sizeof(sqlitedbg_event_record) == 80, "event record size");
+
 static int g_failures;
 static int g_checks;
 
@@ -74,6 +77,7 @@ typedef struct ev {
 	uint32_t kind, flags;
 	uint64_t seq, conn;
 	int64_t tid, time_ns, duration_ns, rows, changes;
+	uint64_t exec_id;
 	char sql[MAX_ROW_DATA + 8];  // SQL text, or a row's data for SQLITEDBG_EVENT_ROW
 	uint32_t data_bytes;
 } ev;
@@ -122,6 +126,7 @@ static void read_all(uint64_t after, batch *b) {
 		e->duration_ns = rec->duration_ns;
 		e->rows = rec->rows;
 		e->changes = rec->changes;
+		e->exec_id = rec->execution_id;
 		e->data_bytes = rec->data_bytes;
 		memcpy(e->sql, (const char *)buf + off + sizeof *rec, rec->data_bytes);
 		e->sql[rec->data_bytes] = 0;
@@ -462,6 +467,32 @@ static size_t count_kind(const batch *b, uint32_t kind) {
 	return n;
 }
 
+// The n-th (from 0) event of `kind` whose SQL is `sql`, or NULL.
+static const ev *nth_event(const batch *b, uint32_t kind, const char *sql, size_t n) {
+	for (size_t i = 0; i < b->count; i++)
+		if (b->events[i].kind == kind && strcmp(b->events[i].sql, sql) == 0 && n-- == 0) return &b->events[i];
+	return NULL;
+}
+
+// For statements that ran one after another (no nesting, no trigger): each STATEMENT's execution id
+// is its own seq, and each PROFILE and ROW carries that of the STATEMENT before it. Returns the
+// number of STATEMENTs.
+static size_t check_runs(const batch *b) {
+	uint64_t run = 0;
+	size_t n = 0;
+	for (size_t i = 0; i < b->count; i++) {
+		const ev *e = &b->events[i];
+		if (e->kind == SQLITEDBG_EVENT_STATEMENT) {
+			CHECK_EQ(e->exec_id, e->seq);
+			run = e->seq;
+			n++;
+		} else if (e->kind == SQLITEDBG_EVENT_PROFILE || e->kind == SQLITEDBG_EVENT_ROW) {
+			CHECK_EQ(e->exec_id, run);
+		}
+	}
+	return n;
+}
+
 static void test_rows(void) {
 	exec_ok(g_main, "CREATE TABLE r(i INTEGER, f REAL, s TEXT, b BLOB, n)");
 	// row 2's text is 20 two-byte characters (40 bytes) and its blob 40 bytes, both over the 15-byte
@@ -658,6 +689,12 @@ static void test_interleaved_rows(void) {
 	read_all(cur, &b);
 	int64_t want_rows[] = {1, 1, 2, 2, 3};
 	int64_t want_first[] = {10, 'x', 20, 'y', 'z'};
+	// the execution id tells which statement a row belongs to: a, s, a, s, s
+	const ev *sa = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT 10 UNION ALL SELECT 20");
+	const ev *ss = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT 'x' UNION ALL SELECT 'y' UNION ALL SELECT 'z'");
+	CHECK(sa != NULL && ss != NULL);
+	CHECK_EQ(b.dropped, 0);
+	if (sa && ss) CHECK(sa->seq != ss->seq);
 	size_t k = 0;
 	for (size_t i = 0; i < b.count; i++) {
 		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
@@ -667,6 +704,7 @@ static void test_interleaved_rows(void) {
 			CHECK_EQ(b.events[i].rows, want_rows[k]);
 			CHECK_EQ(first, want_first[k]);
 			CHECK_EQ(type, k == 0 || k == 2 ? SQLITE_INTEGER : SQLITE_TEXT);
+			if (sa && ss) CHECK_EQ(b.events[i].exec_id, (k == 0 || k == 2 ? sa : ss)->seq);
 		}
 		k++;
 	}
@@ -677,6 +715,8 @@ static void test_interleaved_rows(void) {
 	CHECK(ps != NULL);
 	if (pa) CHECK_EQ(pa->rows, 2);
 	if (ps) CHECK_EQ(ps->rows, 3);
+	if (pa && sa) CHECK_EQ(pa->exec_id, sa->seq);
+	if (ps && ss) CHECK_EQ(ps->exec_id, ss->seq);
 	batch_free(&b);
 
 	// one statement more than there are slots, each started in turn: the oldest loses its slot, so its
@@ -706,6 +746,14 @@ static void test_interleaved_rows(void) {
 	if (p0) CHECK_EQ(p0->rows, -1);
 	if (p0) CHECK_EQ(p0->changes, -1);
 	if (p1) CHECK_EQ(p1->rows, 2);
+	// the evicted statement keeps its id on its STATEMENT only; its PROFILE says none
+	const ev *s0 = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT 0 UNION ALL SELECT 0");
+	const ev *s1 = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT 1 UNION ALL SELECT 1");
+	CHECK(s0 && s1);
+	CHECK_EQ(b.dropped, 0);
+	if (s0) CHECK_EQ(s0->exec_id, s0->seq);
+	if (p0) CHECK_EQ(p0->exec_id, 0);
+	if (s1 && p1) CHECK_EQ(p1->exec_id, s1->seq);
 	batch_free(&b);
 }
 
@@ -877,6 +925,12 @@ static void test_review_fixes(void) {
 	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT a FROM bq");
 	CHECK(e != NULL);
 	if (e) CHECK_EQ(e->rows, 0);
+	// the rows after the BUSY profile keep the execution id
+	const ev *bs = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT a FROM bq");
+	CHECK(bs != NULL);
+	if (e && bs) CHECK_EQ(e->exec_id, bs->seq);
+	for (size_t i = 0; bs && i < b.count; i++)
+		if (b.events[i].kind == SQLITEDBG_EVENT_ROW) CHECK_EQ(b.events[i].exec_id, bs->seq);
 	batch_free(&b);
 
 	// F06: a row limit below a row header records nothing, and the profile says rows were left out
@@ -893,6 +947,478 @@ static void test_review_fixes(void) {
 	if (e) {
 		CHECK_EQ(e->rows, 1);
 		CHECK(e->flags & SQLITEDBG_EVENT_ROWS_CUT);
+	}
+	batch_free(&b);
+}
+
+// A statement run by an app function, on the connection that called it.
+static sqlite3_stmt *g_inner;
+
+static void nested_fn(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
+	(void)argc;
+	(void)argv;
+	int n = 0;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 100 UNION ALL SELECT 200 /* nested */", -1, &g_inner, NULL), SQLITE_OK);
+	while (sqlite3_step(g_inner) == SQLITE_ROW) n++;
+	sqlite3_finalize(g_inner);
+	sqlite3_result_int(ctx, n);
+}
+
+// Leaves a slot behind at the address of a finalized statement: a first step that returns SQLITE_BUSY
+// (rows 0, so the slot is kept) and a resumed run to the end, which fires no PROFILE. The address is
+// returned so a test can make another statement land on it.
+static sqlite3_stmt *leave_stale_slot(sqlite3 *other, const char *sql) {
+	sqlite3_stmt *st;
+	exec_ok(other, "BEGIN EXCLUSIVE");
+	CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(st), SQLITE_BUSY);
+	exec_ok(other, "COMMIT");
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(st);
+	return st;
+}
+
+static void test_execution_id(void) {
+	batch b;
+	uint64_t cur;
+	sqlite3_stmt *st;
+	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);
+	sqlitedbg_set_client_connected(1);
+	exec_ok(g_main, "CREATE TABLE xe(a); INSERT INTO xe VALUES(1),(2)");
+
+	// the STATEMENT's execution id is its own seq, and its PROFILE carries it
+	cur = cursor_now();
+	exec_ok(g_main, "SELECT 1 /* own id */");
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	CHECK_EQ(b.count, 3);
+	CHECK_EQ(check_runs(&b), 1);
+	const ev *e = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT 1 /* own id */");
+	if (e) CHECK(e->exec_id != 0);
+	batch_free(&b);
+
+	// runs of one statement get their own ids: after reset, after stepping past DONE, and after a
+	// finalize and a prepare of the same text (often at the same address)
+	cur = cursor_now();
+	const char *again = "SELECT a FROM xe /* again */";
+	CHECK_EQ(sqlite3_prepare_v2(g_main, again, -1, &st, NULL), SQLITE_OK);
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);  // a new run, started by stepping past DONE
+	CHECK_EQ(sqlite3_reset(st), SQLITE_OK);
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(st);
+	CHECK_EQ(sqlite3_prepare_v2(g_main, again, -1, &st, NULL), SQLITE_OK);
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	CHECK_EQ(check_runs(&b), 4);
+	for (size_t i = 0; i < 4; i++)
+		for (size_t j = i + 1; j < 4; j++) {
+			const ev *x = nth_event(&b, SQLITEDBG_EVENT_STATEMENT, again, i);
+			const ev *y = nth_event(&b, SQLITEDBG_EVENT_STATEMENT, again, j);
+			CHECK(x && y && x->exec_id != y->exec_id);
+		}
+	batch_free(&b);
+
+	// a trigger's statements carry no id; a statement an app function runs carries none either, and its
+	// rows are not recorded (a slot left at its address is not its)
+	exec_ok(g_main, "CREATE TABLE xt(a); CREATE TABLE xlog(a)");
+	exec_ok(g_main, "CREATE TRIGGER xtrg AFTER INSERT ON xt BEGIN INSERT INTO xlog VALUES(new.a); END");
+	cur = cursor_now();
+	exec_ok(g_main, "INSERT INTO xt VALUES(1)");
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	size_t outer = 0;
+	for (size_t i = 0; i < b.count; i++) {
+		if (b.events[i].kind != SQLITEDBG_EVENT_STATEMENT) continue;
+		if (!strncmp(b.events[i].sql, "-- ", 3)) CHECK_EQ(b.events[i].exec_id, 0);
+		else {
+			CHECK_EQ(b.events[i].exec_id, b.events[i].seq);
+			outer++;
+		}
+	}
+	CHECK_EQ(outer, 1);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "INSERT INTO xt VALUES(1)");
+	const ev *os = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "INSERT INTO xt VALUES(1)");
+	CHECK(e && os);
+	if (e && os) CHECK_EQ(e->exec_id, os->seq);
+	batch_free(&b);
+
+	// RETURNING from a statement that fires a trigger: the row keeps the outer id
+	cur = cursor_now();
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "INSERT INTO xt VALUES(2) RETURNING a", -1, &st, NULL), SQLITE_OK);
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	os = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "INSERT INTO xt VALUES(2) RETURNING a");
+	CHECK(os != NULL);
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 1);
+	for (size_t i = 0; os && i < b.count; i++) {
+		if (b.events[i].kind == SQLITEDBG_EVENT_ROW) CHECK_EQ(b.events[i].exec_id, os->seq);
+		if (b.events[i].kind == SQLITEDBG_EVENT_STATEMENT && !strncmp(b.events[i].sql, "-- ", 3))
+			CHECK_EQ(b.events[i].exec_id, 0);
+	}
+	batch_free(&b);
+
+	exec_ok(g_main, "CREATE TABLE xb(a); INSERT INTO xb VALUES(1),(2),(3)");
+	sqlite3 *other = open_app(g_db_path);
+	sqlite3_create_function(g_main, "nested_fn", 0, SQLITE_UTF8, NULL, nested_fn, NULL, NULL);
+
+	// a statement run inside an app function, at the address of a stale slot
+	cur = cursor_now();
+	sqlite3_stmt *stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 1 */");
+	sqlite3_stmt *filler, *outerst;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 0 /* filler */", -1, &filler, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT nested_fn()", -1, &outerst, NULL), SQLITE_OK);
+	sqlite3_finalize(filler);  // the stale address is free again, for the statement the function prepares
+	while (sqlite3_step(outerst) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(outerst);
+	CHECK(g_inner == stale);  // else this checks nothing
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	os = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT nested_fn()");
+	CHECK(os != NULL);
+	e = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "-- SELECT 100 UNION ALL SELECT 200 /* nested */");
+	CHECK(e != NULL);
+	if (e) CHECK_EQ(e->exec_id, 0);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 100 UNION ALL SELECT 200 /* nested */");
+	CHECK(e != NULL);
+	if (e) {
+		CHECK_EQ(e->exec_id, 0);
+		CHECK_EQ(e->rows, -1);
+	}
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT nested_fn()");
+	CHECK(e != NULL);
+	if (e && os) CHECK_EQ(e->exec_id, os->seq);
+	// the three rows of the stale statement, one of the outer statement, none of the nested one
+	size_t outer_rows = 0;
+	for (size_t i = 0; os && i < b.count; i++)
+		if (b.events[i].kind == SQLITEDBG_EVENT_ROW && b.events[i].exec_id == os->seq) outer_rows++;
+	CHECK_EQ(outer_rows, 1);
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 4);
+	batch_free(&b);
+
+	// an EXPLAIN is traced with no STATEMENT: at the address of a stale slot it is not that statement
+	cur = cursor_now();
+	stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 2 */");
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "EXPLAIN SELECT 1", -1, &st, NULL), SQLITE_OK);
+	CHECK(st == stale);  // else this checks nothing
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "EXPLAIN SELECT 1");
+	CHECK(e != NULL);
+	if (e) {
+		CHECK_EQ(e->exec_id, 0);
+		CHECK_EQ(e->rows, -1);
+	}
+	batch_free(&b);
+
+	// a schema read (traced as ROW only, sqlite3_sql NULL) after another connection's DDL, with a
+	// stale slot about: the stale statement keeps just its own three rows. Not known to fail without
+	// the guard; kept as a regression test.
+	cur = cursor_now();
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM xb WHERE a = 2 /* kept */", -1, &st, NULL), SQLITE_OK);
+	stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 3 */");
+	exec_ok(other, "CREATE TABLE xother(y)");
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	os = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT a FROM xb /* stale 3 */");
+	CHECK(os != NULL);
+	size_t stale_rows = 0;
+	for (size_t i = 0; os && i < b.count; i++)
+		if (b.events[i].kind == SQLITEDBG_EVENT_ROW && b.events[i].exec_id == os->seq) stale_rows++;
+	CHECK_EQ(stale_rows, 3);
+	batch_free(&b);
+	sqlite3_close(other);
+
+	// a client that connects mid-run: the row recorded after it keeps the STATEMENT's id, though the
+	// STATEMENT was recorded with no client
+	sqlitedbg_set_client_connected(0);
+	cur = cursor_now();
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM xe /* late client */", -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	sqlitedbg_set_client_connected(1);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 1);
+	os = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT a FROM xe /* late client */");
+	CHECK(os != NULL);
+	for (size_t i = 0; os && i < b.count; i++)
+		if (b.events[i].kind == SQLITEDBG_EVENT_ROW) {
+			CHECK_EQ(b.events[i].rows, 2);
+			CHECK_EQ(b.events[i].exec_id, os->seq);
+		}
+	batch_free(&b);
+
+	// CLOSE has no id
+	cur = cursor_now();
+	sqlite3 *c = open_app(":memory:");
+	exec_ok(c, "SELECT 1");
+	CHECK_EQ(sqlite3_close(c), SQLITE_OK);
+	read_all(cur, &b);
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_CLOSE), 1);
+	for (size_t i = 0; i < b.count; i++)
+		if (b.events[i].kind == SQLITEDBG_EVENT_CLOSE) CHECK_EQ(b.events[i].exec_id, 0);
+	batch_free(&b);
+
+	sqlitedbg_set_client_connected(0);
+	sqlitedbg_set_row_capture(0, 0, 0);
+}
+
+static void step_to_done(sqlite3_stmt *st) {
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+}
+
+// The events of one statement text, after the run: how many STATEMENTs, PROFILEs and ROWs there are,
+// and that each carries the STATEMENT's id. Rows are the only ROW events in the batch.
+typedef struct retry_events {
+	const ev *stmt;
+	const ev *first_profile, *last_profile;
+	size_t statements, profiles, rows;
+} retry_events;
+
+static retry_events check_retry(const batch *b, const char *sql) {
+	retry_events r = {0};
+	for (size_t i = 0; i < b->count; i++) {
+		const ev *e = &b->events[i];
+		if (e->kind == SQLITEDBG_EVENT_ROW) r.rows++;
+		if (strcmp(e->sql, sql) != 0) continue;
+		if (e->kind == SQLITEDBG_EVENT_STATEMENT) {
+			r.statements++;
+			r.stmt = e;
+		}
+		if (e->kind == SQLITEDBG_EVENT_PROFILE) {
+			r.profiles++;
+			if (!r.first_profile) r.first_profile = e;
+			r.last_profile = e;
+		}
+	}
+	CHECK(r.stmt != NULL);
+	for (size_t i = 0; r.stmt && i < b->count; i++) {
+		const ev *e = &b->events[i];
+		if (e->kind == SQLITEDBG_EVENT_ROW || (e->kind == SQLITEDBG_EVENT_PROFILE && strcmp(e->sql, sql) == 0))
+			CHECK_EQ(e->exec_id, r.stmt->seq);
+	}
+	return r;
+}
+
+// A statement that is run again by SQLite after SQLITE_SCHEMA fires no second STATEMENT: the rerun's
+// rows and PROFILE keep the id of the one that started it (option b of ADFA-7379).
+static void test_schema_retry(void) {
+	batch b;
+	uint64_t cur;
+	sqlite3_stmt *st;
+	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);
+	sqlitedbg_set_client_connected(1);
+	exec_ok(g_main, "CREATE TABLE sr(a); INSERT INTO sr VALUES(1),(2)");
+	sqlite3 *other = open_app(g_db_path);
+
+	// a SELECT, after another connection's DDL and after a CREATE TABLE on its own connection
+	for (int same = 0; same < 2; same++) {
+		const char *sql = same ? "SELECT a FROM sr /* retry same */" : "SELECT a FROM sr /* retry other */";
+		CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &st, NULL), SQLITE_OK);
+		cur = cursor_now();
+		exec_ok(same ? g_main : other, same ? "CREATE TABLE sr_same(y)" : "CREATE TABLE sr_other(y)");
+		step_to_done(st);
+		CHECK_EQ(sqlite3_stmt_status(st, SQLITE_STMTSTATUS_REPREPARE, 0), 1);  // else this checks nothing
+		sqlite3_finalize(st);
+		read_all(cur, &b);
+		CHECK_EQ(b.dropped, 0);
+		retry_events r = check_retry(&b, sql);
+		CHECK_EQ(r.statements, 1);
+		CHECK_EQ(r.profiles, 2);
+		CHECK_EQ(r.rows, 2);
+		if (r.first_profile) CHECK_EQ(r.first_profile->rows, 0);
+		if (r.last_profile) CHECK_EQ(r.last_profile->rows, 2);
+		batch_free(&b);
+	}
+
+	// control: CREATE INDEX on the same connection expires the statement before it runs: one STATEMENT
+	// and one PROFILE
+	const char *sql = "SELECT a FROM sr /* control */";
+	CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &st, NULL), SQLITE_OK);
+	cur = cursor_now();
+	exec_ok(g_main, "CREATE INDEX sr_i ON sr(a)");
+	step_to_done(st);
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	retry_events r = check_retry(&b, sql);
+	CHECK_EQ(r.statements, 1);
+	CHECK_EQ(r.profiles, 1);
+	CHECK_EQ(r.rows, 2);
+	if (r.last_profile) CHECK_EQ(r.last_profile->rows, 2);
+	batch_free(&b);
+
+	// a write with no rows: both PROFILEs carry the id, and the second has the change
+	sql = "INSERT INTO sr VALUES(7) /* retry write */";
+	CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &st, NULL), SQLITE_OK);
+	cur = cursor_now();
+	exec_ok(other, "CREATE TABLE sr_w(y)");
+	step_to_done(st);
+	CHECK_EQ(sqlite3_stmt_status(st, SQLITE_STMTSTATUS_REPREPARE, 0), 1);
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	r = check_retry(&b, sql);
+	CHECK_EQ(r.statements, 1);
+	CHECK_EQ(r.profiles, 2);
+	if (r.last_profile) CHECK_EQ(r.last_profile->changes, 1);
+	batch_free(&b);
+
+	// BUSY on the first step, and the lock holder's DDL makes the resumed step hit SQLITE_SCHEMA
+	sql = "SELECT a FROM sr /* busy then schema */";
+	CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &st, NULL), SQLITE_OK);
+	cur = cursor_now();
+	exec_ok(other, "BEGIN EXCLUSIVE; CREATE TABLE sr_b(y)");
+	CHECK_EQ(sqlite3_step(st), SQLITE_BUSY);
+	exec_ok(other, "COMMIT");
+	step_to_done(st);
+	CHECK_EQ(sqlite3_stmt_status(st, SQLITE_STMTSTATUS_REPREPARE, 0), 1);
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	r = check_retry(&b, sql);
+	CHECK_EQ(r.statements, 1);
+	CHECK_EQ(r.profiles, 2);
+	CHECK_EQ(r.rows, 3);
+	if (r.last_profile) CHECK_EQ(r.last_profile->rows, 3);
+	batch_free(&b);
+
+	sqlite3_close(other);
+	sqlitedbg_set_client_connected(0);
+	sqlitedbg_set_row_capture(0, 0, 0);
+}
+
+// A slot that ended (a finalized statement that returned no rows) stays until its address is used
+// again, so an event with no STATEMENT at that address must not be taken for that statement's. The
+// REPREPARE check that guards this is defence in depth: the EXPLAIN and nested-statement guards catch
+// every such event first, and no event is known to reach it, so a mutation of the check does not fail
+// this test; it covers those two guards against ended slots.
+static void test_ended_slot(void) {
+	batch b;
+	uint64_t cur;
+	sqlite3_stmt *st, *zero;
+	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);
+	sqlitedbg_set_client_connected(1);
+	exec_ok(g_main, "CREATE TABLE ez(a)");
+
+	cur = cursor_now();
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM ez /* ended 1 */", -1, &zero, NULL), SQLITE_OK);
+	step_to_done(zero);
+	sqlite3_finalize(zero);
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "EXPLAIN SELECT 1", -1, &st, NULL), SQLITE_OK);
+	CHECK(st == zero);  // else this checks nothing
+	step_to_done(st);
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	const ev *e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "EXPLAIN SELECT 1");
+	CHECK(e != NULL);
+	if (e) {
+		CHECK_EQ(e->exec_id, 0);
+		CHECK_EQ(e->rows, -1);
+	}
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 0);
+	batch_free(&b);
+
+	// a statement an app function runs, at that address
+	sqlite3_create_function(g_main, "nested_fn", 0, SQLITE_UTF8, NULL, nested_fn, NULL, NULL);
+	exec_ok(g_main, "INSERT INTO ez VALUES(1)");
+	cur = cursor_now();
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM ez WHERE a < 0 /* ended 2 */", -1, &zero, NULL), SQLITE_OK);
+	step_to_done(zero);
+	sqlite3_finalize(zero);
+	sqlite3_stmt *filler, *outerst;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 0 /* filler */", -1, &filler, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT nested_fn()", -1, &outerst, NULL), SQLITE_OK);
+	sqlite3_finalize(filler);
+	step_to_done(outerst);
+	sqlite3_finalize(outerst);
+	CHECK(g_inner == zero);  // else this checks nothing
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 100 UNION ALL SELECT 200 /* nested */");
+	CHECK(e != NULL);
+	if (e) {
+		CHECK_EQ(e->exec_id, 0);
+		CHECK_EQ(e->rows, -1);
+	}
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 1);  // the outer statement's only
+	batch_free(&b);
+
+	sqlitedbg_set_client_connected(0);
+	sqlitedbg_set_row_capture(0, 0, 0);
+}
+
+// Finished 0-row statements leave ended slots; they are reused before a live cursor's slot is evicted.
+static void test_slot_pressure(void) {
+	enum { CURSORS = SQLITEDBG_STATEMENT_SLOTS - 1, INSERTS = 40 };
+	batch b;
+	sqlite3_stmt *cur_st[CURSORS], *ins[INSERTS];
+	char sql[64];
+	exec_ok(g_main, "CREATE TABLE sp(a)");
+	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);
+	sqlitedbg_set_client_connected(0);
+	uint64_t cur = cursor_now();
+	for (int i = 0; i < CURSORS; i++) {
+		snprintf(sql, sizeof sql, "SELECT %d UNION ALL SELECT %d", i, i + 100);
+		CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &cur_st[i], NULL), SQLITE_OK);
+		CHECK_EQ(sqlite3_step(cur_st[i]), SQLITE_ROW);
+	}
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_STATEMENT), CURSORS);
+	uint64_t stmt_id[CURSORS] = {0};
+	for (int i = 0; i < CURSORS; i++) {
+		snprintf(sql, sizeof sql, "SELECT %d UNION ALL SELECT %d", i, i + 100);
+		const ev *s = find_event(&b, SQLITEDBG_EVENT_STATEMENT, sql);
+		CHECK(s != NULL);
+		if (s) stmt_id[i] = s->seq;
+	}
+	batch_free(&b);
+
+	// all 40 are prepared before any is finalized, so they are 40 different statements
+	for (int i = 0; i < INSERTS; i++) {
+		snprintf(sql, sizeof sql, "INSERT INTO sp VALUES(%d)", i);
+		CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &ins[i], NULL), SQLITE_OK);
+		CHECK_EQ(sqlite3_step(ins[i]), SQLITE_DONE);
+	}
+	for (int i = 0; i < INSERTS; i++) sqlite3_finalize(ins[i]);
+
+	sqlitedbg_set_client_connected(1);
+	cur = cursor_now();
+	for (int i = 0; i < CURSORS; i++) CHECK_EQ(sqlite3_step(cur_st[i]), SQLITE_ROW);
+	for (int i = 0; i < CURSORS; i++) sqlite3_finalize(cur_st[i]);
+	sqlitedbg_set_client_connected(0);
+	sqlitedbg_set_row_capture(0, 0, 0);
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	// every cursor's second row is recorded, with its own statement's id
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), CURSORS);
+	int k = 0;
+	for (size_t i = 0; i < b.count; i++) {
+		if (b.events[i].kind != SQLITEDBG_EVENT_ROW || k >= CURSORS) continue;
+		CHECK_EQ(b.events[i].rows, 2);
+		CHECK_EQ(b.events[i].exec_id, stmt_id[k]);
+		k++;
 	}
 	batch_free(&b);
 }
@@ -1371,6 +1897,7 @@ static void *worker_main(void *arg) {
 
 typedef struct reader {
 	atomic_int *stop;
+	uint64_t first;  // read from here: the earlier tests' events have triggers and nested statements
 	int failed;
 	long long reads;
 } reader;
@@ -1380,13 +1907,23 @@ static void list_noop(void *context, const sqlitedbg_connection *c) {
 	if (c->id == 0 || !c->path) *(int *)context = 1;
 }
 
+// The last STATEMENT's execution id seen on each connection (by id modulo the table size), to check
+// that every ROW and PROFILE carries its connection's current one.
+#define RUNS 256
+typedef struct run_table {
+	uint64_t conn[RUNS], run[RUNS];
+} run_table;
+
 static void *reader_main(void *arg) {
 	reader *r = arg;
 	static unsigned char buf[2048];
-	uint64_t after = 0;
+	uint64_t after = r->first;
+	run_table runs;
+	memset(&runs, 0, sizeof runs);
 	while (!atomic_load(r->stop)) {
 		sqlitedbg_read_result res;
 		sqlitedbg_read_events(after, buf, sizeof buf, &res);
+		if (res.dropped) memset(&runs, 0, sizeof runs);
 		size_t off = 0;
 		uint64_t prev = after;
 		for (size_t i = 0; i < res.count; i++) {
@@ -1394,6 +1931,20 @@ static void *reader_main(void *arg) {
 			if (rec->seq <= prev || rec->record_bytes % 8 || rec->kind < 1 || rec->kind > 4 ||
 			    rec->record_bytes < sizeof *rec + rec->data_bytes)
 				r->failed = 1;
+			// The workers run statements one at a time on each connection, so a STATEMENT's id is its
+			// seq, later than the connection's last, and its ROWs and PROFILE carry it. Events dropped
+			// before this read can have taken the STATEMENT, so the table is only trusted after it.
+			uint64_t slot = rec->connection_id % RUNS;
+			if (rec->kind == SQLITEDBG_EVENT_STATEMENT) {
+				if (rec->execution_id != rec->seq) r->failed = 1;
+				if (runs.conn[slot] == rec->connection_id && runs.run[slot] >= rec->execution_id) r->failed = 1;
+				runs.conn[slot] = rec->connection_id;
+				runs.run[slot] = rec->execution_id;
+			} else if (rec->kind == SQLITEDBG_EVENT_CLOSE) {
+				if (rec->execution_id != 0) r->failed = 1;
+			} else if (runs.conn[slot] == rec->connection_id && rec->execution_id != runs.run[slot]) {
+				r->failed = 1;
+			}
 			prev = rec->seq;
 			off += rec->record_bytes;
 		}
@@ -1423,6 +1974,7 @@ static void test_threads(void) {
 	memset(w, 0, sizeof w);
 	memset(&rd, 0, sizeof rd);
 	rd.stop = &stop;
+	rd.first = cur;
 	pthread_create(&rt, NULL, reader_main, &rd);
 	for (int i = 0; i < N; i++) {
 		w[i].index = i;
@@ -1495,11 +2047,12 @@ static int write_row_data(FILE *f, const unsigned char *d, size_t n) {
 	return off == n;
 }
 
-// seq, kind, connection, thread, time, duration, flags, rows, changes, then the SQL or the row data.
+// seq, kind, connection, thread, time, duration, flags, rows, changes, execution id, then the SQL or the row data.
 static int write_tsv_row(FILE *f, const sqlitedbg_event_record *r, const char *data) {
-	fprintf(f, "%llu\t%u\t%llu\t%lld\t%lld\t%lld\t%u\t%lld\t%lld\t", (unsigned long long)r->seq, r->kind,
+	fprintf(f, "%llu\t%u\t%llu\t%lld\t%lld\t%lld\t%u\t%lld\t%lld\t%llu\t", (unsigned long long)r->seq, r->kind,
 	        (unsigned long long)r->connection_id, (long long)r->thread_id, (long long)r->time_ns,
-	        (long long)r->duration_ns, r->flags, (long long)r->rows, (long long)r->changes);
+	        (long long)r->duration_ns, r->flags, (long long)r->rows, (long long)r->changes,
+	        (unsigned long long)r->execution_id);
 	int ok = 1;
 	if (r->kind == SQLITEDBG_EVENT_ROW) ok = write_row_data(f, (const unsigned char *)data, r->data_bytes);
 	else fprintf(f, "%.*s", (int)r->data_bytes, data);
@@ -1650,6 +2203,10 @@ int main(int argc, char **argv) {
 		test_interleaved_rows();
 		test_row_limits();
 		test_review_fixes();
+		test_execution_id();
+		test_schema_retry();
+		test_ended_slot();
+		test_slot_pressure();
 		printf("# burst\n");
 		test_burst();
 		printf("# cursor reset\n");
