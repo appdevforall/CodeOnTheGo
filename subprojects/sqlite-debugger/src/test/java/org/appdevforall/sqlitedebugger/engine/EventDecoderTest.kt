@@ -9,13 +9,13 @@ import java.nio.ByteOrder
 class EventDecoderTest {
 	// events.bin is what sqlitedbg_read_events copied out in sqlitedbg_test.c (test.sh --update-fixture);
 	// events.tsv is the same records as the C struct reads them: seq, kind, connection, thread, time,
-	// duration, flags, rows, changes, then the SQL or, for a row, its values (see write_row_data there).
+	// duration, flags, rows, changes, execution id, then the SQL or, for a row, its values (see write_row_data there).
 	private val bytes = resource("events.bin")
 	private val table =
 		String(resource("events.tsv"), Charsets.UTF_8)
 			.trimEnd('\n')
 			.split('\n')
-			.map { it.split('\t', limit = 10) }
+			.map { it.split('\t', limit = 11) }
 
 	private fun resource(name: String): ByteArray =
 		checkNotNull(javaClass.getResourceAsStream(name)) { "missing fixture $name" }.use { it.readBytes() }
@@ -37,12 +37,13 @@ class EventDecoderTest {
 			assertThat(event.rowsCut).isEqualTo(row[6].toInt() and 4 != 0)
 			assertThat(event.rows).isEqualTo(row[7].toLong().takeIf { it >= 0 })
 			assertThat(event.changes).isEqualTo(row[8].toLong().takeIf { it >= 0 })
+			assertThat(event.executionId).isEqualTo(row[9].toLong().takeIf { it != 0L && event.kind != EventKind.CLOSE })
 			if (event.kind == EventKind.ROW) {
 				assertThat(event.sql).isEmpty()
-				assertRow(event.row, row[9])
+				assertRow(event.row, row[10])
 			} else {
 				assertThat(event.row).isNull()
-				assertThat(event.sql).isEqualTo(row[9])
+				assertThat(event.sql).isEqualTo(row[10])
 			}
 		}
 	}
@@ -97,6 +98,74 @@ class EventDecoderTest {
 		// multi-byte text survives, including a character outside the BMP
 		assertThat(events.any { it.sql.contains("héllo € 😀") }).isTrue()
 		assertThat(events.map { it.seq }).isInOrder()
+	}
+
+	@Test
+	fun `the header is 80 bytes and the execution id sits at offset 72`() {
+		assertThat(EventDecoder.HEADER_BYTES).isEqualTo(80)
+		val copy = bytes.copyOf()
+		ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putLong(72, 77)
+		assertThat(EventDecoder.decode(copy, copy.size).first().executionId).isEqualTo(77)
+	}
+
+	@Test
+	fun `the fixture's ROW and PROFILE events carry their STATEMENT's id`() {
+		val events = EventDecoder.decode(bytes, bytes.size)
+
+		var run: Long? = null
+		for (event in events) {
+			when {
+				event.kind == EventKind.STATEMENT && event.sql.startsWith("-- ") -> {
+					assertThat(event.executionId).isNull()
+				}
+
+				event.kind == EventKind.STATEMENT -> {
+					assertThat(event.executionId).isEqualTo(event.seq)
+					run = event.seq
+				}
+
+				event.kind == EventKind.CLOSE -> {
+					assertThat(event.executionId).isNull()
+				}
+
+				else -> {
+					assertThat(event.executionId).isEqualTo(run)
+				}
+			}
+		}
+		assertThat(events.single { it.kind == EventKind.ROW }.executionId).isNotNull()
+	}
+
+	@Test
+	fun `ROW records decode their own execution ids`() {
+		fun rowRecord(
+			seq: Long,
+			executionId: Long,
+		): ByteArray {
+			// the header, then an empty row: columns 0, kept 0
+			val record = ByteBuffer.allocate(EventDecoder.HEADER_BYTES + EventDecoder.ROW_HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+			record.putInt(0, record.capacity())
+			record.putInt(4, EventKind.ROW.nativeValue)
+			record.putLong(8, seq)
+			record.putInt(52, EventDecoder.ROW_HEADER_BYTES)
+			record.putLong(56, 1)
+			record.putLong(64, -1)
+			record.putLong(72, executionId)
+			return record.array()
+		}
+		val both = rowRecord(5, 77) + rowRecord(6, 91) + rowRecord(7, 0)
+
+		assertThat(EventDecoder.decode(both, both.size).map { it.executionId }).containsExactly(77L, 91L, null).inOrder()
+	}
+
+	@Test
+	fun `a record with a 72-byte header is refused`() {
+		// a producer built before interface version 4: header 72 bytes, no data
+		val old = ByteBuffer.allocate(72).order(ByteOrder.LITTLE_ENDIAN)
+		old.putInt(0, 72)
+		old.putInt(4, EventKind.CLOSE.nativeValue)
+
+		assertThrows(IllegalArgumentException::class.java) { EventDecoder.decode(old.array(), 72) }
 	}
 
 	@Test
