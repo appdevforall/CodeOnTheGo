@@ -115,13 +115,22 @@ class EventDecoderTest {
 		var run: Long? = null
 		for (event in events) {
 			when {
-				event.kind == EventKind.STATEMENT && event.sql.startsWith("-- ") -> assertThat(event.executionId).isNull()
+				event.kind == EventKind.STATEMENT && event.sql.startsWith("-- ") -> {
+					assertThat(event.executionId).isNull()
+				}
+
 				event.kind == EventKind.STATEMENT -> {
 					assertThat(event.executionId).isEqualTo(event.seq)
 					run = event.seq
 				}
-				event.kind == EventKind.CLOSE -> assertThat(event.executionId).isNull()
-				else -> assertThat(event.executionId).isEqualTo(run)
+
+				event.kind == EventKind.CLOSE -> {
+					assertThat(event.executionId).isNull()
+				}
+
+				else -> {
+					assertThat(event.executionId).isEqualTo(run)
+				}
 			}
 		}
 		assertThat(events.single { it.kind == EventKind.ROW }.executionId).isNotNull()
