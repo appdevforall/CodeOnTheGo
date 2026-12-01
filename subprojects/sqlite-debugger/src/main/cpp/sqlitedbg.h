@@ -124,8 +124,10 @@ typedef struct sqlitedbg_event_record {
     int64_t rows;
     // SQLITEDBG_EVENT_PROFILE of a statement that may write (sqlite3_stmt_readonly false): the rows
     // it changed itself, as sqlite3_changes64 counts them (not those changed by triggers or foreign
-    // key actions); 0 when it changed none, as a CREATE TABLE. -1 for a read-only statement, for the
-    // other kinds, and when rows is -1.
+    // key actions); 0 when it changed none, as a CREATE TABLE. -1 (unknown) for a read-only
+    // statement, for the other kinds, when rows is -1, and when the statement had not finished when
+    // the event fired (reset or finalized part way, as an INSERT ... RETURNING stepped once, or a step
+    // that returned SQLITE_BUSY): its count is then partial or not yet set.
     int64_t changes;
 } sqlitedbg_event_record;       // 72 bytes; the data follows
 
@@ -148,6 +150,7 @@ typedef struct sqlitedbg_row_value {
     uint32_t stored_bytes;      // bytes that follow: 8 for INTEGER (int64) and FLOAT (IEEE double),
                                 // 0 for NULL, UTF-8 for TEXT (cut at a character boundary), BLOB bytes
     uint32_t full_bytes;        // the value's whole size (sqlite3_column_bytes for TEXT and BLOB)
+                                // A value over 1 MiB that does not fit the limits is not read: stored_bytes 0, cut 1.
 } sqlitedbg_row_value;          // 12 bytes
 
 typedef struct sqlitedbg_read_result {
