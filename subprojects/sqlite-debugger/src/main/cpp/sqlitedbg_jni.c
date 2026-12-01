@@ -769,6 +769,14 @@ static int throw_if_stopped(JNIEnv *env, const deadline *dl, int rc) {
 	return 1;
 }
 
+// Whether SQLite rolled back a writing statement whose commit failed with rc: it does for a lock, a
+// constraint, a full disk or an interrupt; after an I/O error or corruption it cannot say what reached the file.
+static int commit_failure_rolled_back(int rc) {
+	int primary = rc & 0xff;
+	return primary == SQLITE_BUSY || primary == SQLITE_LOCKED || primary == SQLITE_CONSTRAINT || primary == SQLITE_FULL ||
+	       primary == SQLITE_INTERRUPT;
+}
+
 // Replaces the exception pending from a failed allocation while execute built its result, for one that also
 // says what became of the write, so a caller can tell whether a retry repeats it. The statement had run, and
 // finalize (finalize_rc) commits what an unfinished one changed: execute runs only in autocommit, so a
@@ -779,6 +787,11 @@ static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 	if (finalize_rc == SQLITE_OK)
 		snprintf(msg, sizeof msg,
 		         "out of memory while reading the rows the statement returned; the write was committed, so do not repeat it");
+	else if (commit_failure_rolled_back(finalize_rc))
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; committing the write failed (%.100s), "
+		         "and nothing it changed was kept",
+		         sqlite3_errstr(finalize_rc));
 	else
 		snprintf(msg, sizeof msg,
 		         "out of memory while reading the rows the statement returned; finishing the write failed (%.100s), "
@@ -863,11 +876,7 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 		rc = sqlite3_reset(st);
 		if (rc != SQLITE_OK) {
 			if (throw_if_stopped(env, &dl, rc)) goto done;
-			// SQLite rolls back a commit that fails for a lock, a constraint, a full disk or an interrupt;
-			// after an I/O error or corruption it cannot say what reached the file.
-			int primary = rc & 0xff;
-			int rolled_back = primary == SQLITE_BUSY || primary == SQLITE_LOCKED || primary == SQLITE_CONSTRAINT ||
-			                  primary == SQLITE_FULL || primary == SQLITE_INTERRUPT;
+			int rolled_back = commit_failure_rolled_back(rc);
 			char msg[256];
 			snprintf(msg, sizeof msg, "the statement could not be committed, and %s: %s",
 			         rolled_back ? "nothing it changed was kept" : "what it changed may not have been kept",

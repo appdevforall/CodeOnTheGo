@@ -718,8 +718,8 @@ public class JniQueryTest {
 		eq(Helper.exec(a, "SELECT count(*) FROM u"), 0, "unfinished: and holds SHARED");
 		String locked = execRefusal(w, "INSERT INTO u(id) VALUES(5) RETURNING id, 0 AS sqlitedbg_test_oom_row");
 		eq(Helper.exec(a, "COMMIT"), 0, "unfinished: the app ends its read");
-		check(locked != null && locked.startsWith("7 ") && locked.contains("may not have been committed")
-				&& locked.contains("database is locked"), "unfinished: a failed commit says the write may not be committed: " + locked);
+		check(locked != null && locked.startsWith("7 ") && locked.contains("nothing it changed was kept")
+				&& locked.contains("database is locked"), "unfinished: a commit failed for a lock says nothing was kept: " + locked);
 		eq(Helper.autocommit(w), 1, "unfinished: no transaction is left open");
 		eq(q(r, "SELECT count(*) FROM u WHERE id = 5").rows.get(0)[0], 0L, "unfinished: SQLite rolled that write back");
 		eq(exec(w, "INSERT INTO u(id) VALUES(6)"), 1L, "unfinished: the next execute writes");
