@@ -404,6 +404,7 @@ internal object CredentialProtectedApplicationLoader :
 						// Under the load lock, as Add-ons Manager installs are: the sync replaces plugin files.
 						val synced =
 							manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
+						BundleSyncAtStart.loading()
 						manager.loadPlugins()
 						if (synced) {
 							// Plugins are loaded already; this only records the bundled ones that failed.

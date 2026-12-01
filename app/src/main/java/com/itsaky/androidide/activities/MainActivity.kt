@@ -50,9 +50,11 @@ import com.itsaky.androidide.analytics.selector
 import com.itsaky.androidide.app.EdgeToEdgeIDEActivity
 import com.itsaky.androidide.assets.addons.BundleSyncAtStart
 import com.itsaky.androidide.assets.addons.BundledAddonsRecord
+import com.itsaky.androidide.assets.addons.awaitBundleSync
 import com.itsaky.androidide.assets.addons.reportFailures
 import com.itsaky.androidide.databinding.ActivityMainBinding
 import com.itsaky.androidide.deeplink.ConsumedRequests
+import com.itsaky.androidide.flashbar.Flashbar
 import com.itsaky.androidide.fragments.MainFragment
 import com.itsaky.androidide.fragments.PackageNameChangeDialogFragment
 import com.itsaky.androidide.fragments.RecentProjectsFragment
@@ -100,10 +102,8 @@ import com.itsaky.androidide.viewmodel.MainViewModel.Companion.SCREEN_TEMPLATE_L
 import com.itsaky.androidide.viewmodel.MainViewModel.Companion.TOOLTIPS_WEB_VIEW
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.slf4j.LoggerFactory
@@ -406,19 +406,16 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	}
 
 	private suspend fun awaitBundleSync() {
-		val syncState = BundleSyncAtStart.state
 		// The screen can resume before the plugin system starts. If it never does (a failed
 		// start-up that is retried later), stop waiting and report what is recorded.
-		withTimeoutOrNull(BUNDLE_SYNC_START_TIMEOUT_MS) {
-			syncState.first { it != BundleSyncAtStart.State.NOT_STARTED && it != BundleSyncAtStart.State.CHECKING }
-		} ?: return
-		if (syncState.value != BundleSyncAtStart.State.SYNCING) return
-		val bar = this@MainActivity.flashProgress { message(getString(string.msg_updating_bundled_addons)) }
-		try {
-			syncState.first { it == BundleSyncAtStart.State.IDLE }
-		} finally {
-			withContext(NonCancellable + Dispatchers.Main) { bar.dismiss() }
-		}
+		var bar: Flashbar? = null
+		awaitBundleSync(
+			state = BundleSyncAtStart.state,
+			startTimeoutMs = BUNDLE_SYNC_START_TIMEOUT_MS,
+			loadTimeoutMs = BUNDLE_LOAD_TIMEOUT_MS,
+			showProgress = { bar = this@MainActivity.flashProgress { message(getString(string.msg_updating_bundled_addons)) } },
+			hideProgress = { withContext(NonCancellable + Dispatchers.Main) { bar?.dismiss() } },
+		)
 	}
 
 	override fun onPause() {
@@ -896,5 +893,9 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 
 		/** How long the main screen waits for the plugin system to begin its bundle check. */
 		private const val BUNDLE_SYNC_START_TIMEOUT_MS = 30_000L
+
+		// Loading plugins after a sync can hang in a plugin's own start-up; the failures recorded by
+		// then are reported anyway.
+		private const val BUNDLE_LOAD_TIMEOUT_MS = 60_000L
 	}
 }

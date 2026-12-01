@@ -1,0 +1,83 @@
+package com.itsaky.androidide.assets.addons
+
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.Test
+
+class BundleSyncWaitTest {
+	private val state = MutableStateFlow(BundleSyncState.CHECKING)
+	private val events = mutableListOf<String>()
+
+	private suspend fun await(
+		startTimeoutMs: Long = 1_000,
+		loadTimeoutMs: Long = 1_000,
+	) = awaitBundleSync(state, startTimeoutMs, loadTimeoutMs, { events += "show" }, { events += "hide" })
+
+	/** Lets the waiting coroutine run until it suspends again. */
+	private suspend fun settle() = repeat(10) { yield() }
+
+	@Test
+	fun `a sync shows the bar while it installs and ends the wait once plugins have loaded`() =
+		runBlocking {
+			val waiting = async { await() }
+			state.value = BundleSyncState.SYNCING
+			settle()
+			assertThat(events).containsExactly("show")
+
+			state.value = BundleSyncState.LOADING
+			settle()
+			assertThat(events).containsExactly("show", "hide").inOrder()
+			assertThat(waiting.isCompleted).isFalse()
+
+			state.value = BundleSyncState.IDLE
+			withTimeout(1_000) { waiting.await() }
+		}
+
+	@Test
+	fun `plugins that never finish loading take the bar down and stop the wait after its limit`() =
+		runBlocking {
+			val waiting = async { await(loadTimeoutMs = 100) }
+			state.value = BundleSyncState.SYNCING
+			settle()
+			state.value = BundleSyncState.LOADING
+
+			// Never IDLE, as when a plugin hangs in its own start-up.
+			withTimeout(2_000) { waiting.await() }
+			assertThat(events).containsExactly("show", "hide").inOrder()
+		}
+
+	@Test
+	fun `no sync means no bar and no wait`() =
+		runBlocking {
+			state.value = BundleSyncState.IDLE
+
+			withTimeout(1_000) { await() }
+			assertThat(events).isEmpty()
+		}
+
+	@Test
+	fun `a sync already over when the screen looks shows no bar but waits for loading`() =
+		runBlocking {
+			state.value = BundleSyncState.LOADING
+			val waiting = async { await() }
+			settle()
+			assertThat(waiting.isCompleted).isFalse()
+
+			state.value = BundleSyncState.IDLE
+			withTimeout(1_000) { waiting.await() }
+			assertThat(events).isEmpty()
+		}
+
+	@Test
+	fun `a plugin system that never starts is not waited for past its limit`() =
+		runBlocking {
+			state.value = BundleSyncState.NOT_STARTED
+
+			withTimeout(2_000) { await(startTimeoutMs = 100) }
+			assertThat(events).isEmpty()
+		}
+}

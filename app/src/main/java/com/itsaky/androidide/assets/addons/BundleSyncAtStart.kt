@@ -22,43 +22,34 @@ import kotlin.coroutines.cancellation.CancellationException
  * and when the bundle's failures are recorded.
  */
 object BundleSyncAtStart {
-	enum class State {
-		/** The plugin system has not started yet; the main screen waits, up to a limit. */
-		NOT_STARTED,
-
-		/** Comparing the build's bundle with the record. */
-		CHECKING,
-
-		/** Installing the build's bundle; ends once its plugins have loaded and failures are recorded. */
-		SYNCING,
-
-		/** Start-up is over, or the plugin system will not start. */
-		IDLE,
-	}
-
 	/** Failure key for a sync that did not finish; the error bar lists it like a plugin. */
 	const val SYNC_FAILURE_KEY = "bundled add-ons"
 
 	private val logger = LoggerFactory.getLogger(BundleSyncAtStart::class.java)
-	private val mutableState = MutableStateFlow(State.NOT_STARTED)
+	private val mutableState = MutableStateFlow(BundleSyncState.NOT_STARTED)
 	private val claimed = AtomicBoolean(false)
-	val state: StateFlow<State> = mutableState.asStateFlow()
+	val state: StateFlow<BundleSyncState> = mutableState.asStateFlow()
 
 	/** Call before launching the start-up coroutine. */
 	fun begin() {
-		mutableState.value = State.CHECKING
+		mutableState.value = BundleSyncState.CHECKING
+	}
+
+	/** Call once the sync is over and plugins start to load: the main screen takes its progress bar down. */
+	fun loading() {
+		mutableState.compareAndSet(BundleSyncState.SYNCING, BundleSyncState.LOADING)
 	}
 
 	/** Call when start-up is over, or when the plugin system fails to start, whatever happened. */
 	fun end() {
-		mutableState.value = State.IDLE
+		mutableState.value = BundleSyncState.IDLE
 	}
 
 	/**
 	 * Syncs the build's bundle when it is not the recorded one. True when it synced. Never throws
 	 * but for cancellation: on an error the old record stays, so the sync runs again next start,
-	 * and the error is recorded for the error bar. Leaves [state] at [State.SYNCING] after a sync,
-	 * for [end] to clear once failures are recorded.
+	 * and the error is recorded for the error bar. Leaves [state] at [BundleSyncState.SYNCING] after a sync,
+	 * for [loading] and then [end] to move on.
 	 */
 	fun run(
 		context: Context,
@@ -85,7 +76,7 @@ object BundleSyncAtStart {
 			runCatching { record.recordFailures(mapOf(SYNC_FAILURE_KEY to (e.message ?: e.toString()))) }
 			false
 		} finally {
-			if (mutableState.value == State.CHECKING) end()
+			if (mutableState.value == BundleSyncState.CHECKING) end()
 		}
 	}
 
@@ -106,7 +97,7 @@ object BundleSyncAtStart {
 			)
 		val entries = BundledAddons.list(source)
 		if (!sync.isNeeded(entries)) return false
-		mutableState.value = State.SYNCING
+		mutableState.value = BundleSyncState.SYNCING
 		val state = sync.sync(source, entries)
 		logger.info("Applied the bundled add-ons: {} plugins, {} templates", state.pluginIds.size, state.templateFiles.size)
 		return true
