@@ -3,6 +3,7 @@ package com.itsaky.androidide.assets.addons
 import com.itsaky.androidide.plugins.manager.core.PluginBuildFiles
 import com.itsaky.androidide.plugins.manager.core.checkPluginId
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -101,29 +102,34 @@ class BundledAddonInstaller(
 		var readId: String? = null
 		val file =
 			try {
-				AtomicFiles.writeInto(
-					pluginsDir,
-					{ input.copyToFile(it) },
-					{ copy ->
-						checkContent()
-						val id =
-							try {
-								readPluginId(copy)
-							} catch (e: Exception) {
-								null
-							} ?: throw RejectedAddonException(UNREADABLE_MANIFEST)
-						checkPluginId(id).onFailure { throw RejectedAddonException(it.message ?: "invalid plugin ID") }
-						readId = id
-						val name = "${PluginBuildFiles.fileStem(id, copy)}.$PLUGIN_ARCHIVE_EXTENSION"
-						// 255 bytes is the longest file name the file system takes.
-						if (name.toByteArray(Charsets.UTF_8).size > MAX_FILE_NAME_BYTES) {
-							throw RejectedAddonException("its plugin ID is too long")
-						}
-						replaceOtherBuilds(id, name, copy)
-						pluginId = id
-						name
-					},
-				)
+				// The scan for other builds of the ID and the move into place must not interleave with another
+				// plugin's: setup installs add-ons in parallel, and two bundled plugins of one ID would both land.
+				synchronized(pluginInstallLock) {
+					AtomicFiles.writeInto(
+						pluginsDir,
+						{ input.copyToFile(it) },
+						{ copy ->
+							checkContent()
+							val id =
+								try {
+									readPluginId(copy)
+								} catch (e: Exception) {
+									logger.warn("Could not read the manifest of bundled plugin {}", fileName, e)
+									null
+								} ?: throw RejectedAddonException(UNREADABLE_MANIFEST)
+							checkPluginId(id).onFailure { throw RejectedAddonException(it.message ?: "invalid plugin ID") }
+							readId = id
+							val name = "${PluginBuildFiles.fileStem(id, copy)}.$PLUGIN_ARCHIVE_EXTENSION"
+							// 255 bytes is the longest file name the file system takes.
+							if (name.toByteArray(Charsets.UTF_8).size > MAX_FILE_NAME_BYTES) {
+								throw RejectedAddonException("its plugin ID is too long")
+							}
+							replaceOtherBuilds(id, name, copy)
+							pluginId = id
+							name
+						},
+					)
+				}
 			} catch (e: RejectedAddonException) {
 				// writeInto has deleted the scratch copy. A write error (disk full) still propagates.
 				return InstalledAddon(
@@ -189,6 +195,11 @@ class BundledAddonInstaller(
 
 	internal companion object {
 		private const val MAX_FILE_NAME_BYTES = 255
+
+		private val logger = LoggerFactory.getLogger(BundledAddonInstaller::class.java)
+
+		// One lock for every instance: setup creates an installer per add-on.
+		private val pluginInstallLock = Any()
 
 		const val SIGNED_BY_ANOTHER_KEY = "a plugin with its ID is already installed, signed with a different key"
 
