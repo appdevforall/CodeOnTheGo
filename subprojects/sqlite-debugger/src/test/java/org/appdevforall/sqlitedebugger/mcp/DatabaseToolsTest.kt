@@ -1269,6 +1269,7 @@ class DatabaseToolsTest {
 		val bytes = checkNotNull(EventDecoder::class.java.getResourceAsStream("events.bin")).use { it.readBytes() }
 		val decoded = EventDecoder.decode(bytes, bytes.size)
 		assertTrue("the fixture has row events", decoded.any { it.kind == EventKind.ROW })
+		assertTrue("and execution ids", decoded.any { it.kind == EventKind.ROW && it.executionId != null })
 		assertTrue("and a change count", decoded.any { it.changes != null })
 		decoded.forEach { e -> engine.addEvent { e.copy(seq = it) } }
 		val events = ok("get_events").getJSONArray("events")
@@ -1276,6 +1277,8 @@ class DatabaseToolsTest {
 		decoded.forEachIndexed { i, e ->
 			val json = events.getJSONObject(i)
 			assertEquals(e.kind.name.lowercase(), json.getString("kind"))
+			assertTrue("execution_id is always present", json.has("execution_id"))
+			assertEquals(e.executionId, if (json.isNull("execution_id")) null else json.getLong("execution_id"))
 			when (e.kind) {
 				EventKind.ROW -> {
 					val row = e.row!!

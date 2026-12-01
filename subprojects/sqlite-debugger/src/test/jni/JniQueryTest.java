@@ -102,6 +102,25 @@ public class JniQueryTest {
 		return rows;
 	}
 
+	/**
+	 * ADFA-7379: whether the newest row event names a statement event in the buffer by its execution_id (offset 72),
+	 * which is that statement event's seq (offset 8).
+	 */
+	static boolean newestRowNamesItsStatement() {
+		byte[] buf = new byte[1 << 20];
+		long[] out = new long[4];
+		NativeBridge.readEvents(0, buf, out);
+		java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		Set<Long> statements = new HashSet<>();
+		long exec = 0;
+		for (int at = 0; at < out[2]; at += b.getInt(at)) {
+			int kind = b.getInt(at + 4);
+			if (kind == 1) statements.add(b.getLong(at + 8));
+			if (kind == 4) exec = b.getLong(at + 72);
+		}
+		return exec != 0 && statements.contains(exec);
+	}
+
 	/** "code message" of a refused query with args bound by name, or null when it ran. */
 	static String namedRefusal(long h, String sql, Object[] args, String[] names) {
 		try {
@@ -241,6 +260,7 @@ public class JniQueryTest {
 		NativeBridge.setRowCapture(1, 0, 0);
 		eq(Helper.exec(app, "SELECT id FROM t WHERE id < 3"), 0, "read with row recording on");
 		eq(rowEvents(), rowsBefore + 1, "one row event: one row per statement");
+		eq(newestRowNamesItsStatement(), true, "the row event names its statement event (ADFA-7379)");
 		NativeBridge.setRowCapture(0, 0, 0);
 		eq(Helper.exec(app, "SELECT id FROM t WHERE id < 3"), 0, "read with row recording off again");
 		eq(rowEvents(), rowsBefore + 1, "off again");
