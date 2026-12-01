@@ -318,12 +318,29 @@ jobs:
           advzip=()
           if [ "$GITHUB_REF_NAME" = stage ]; then advzip=(-Padvzip); fi
 
-          # Stops a process and everything below it. Gradle's single-use daemon is a child of its
-          # client, so this reaches it too; it ends within seconds of its client (tested, Gradle 8.14).
-          kill_tree() {
+          # Stops a process and everything below it, and returns only when they have exited (KILL
+          # after 30 s), so the step never ends with Gradle still running. Gradle's single-use daemon
+          # is a child of its client, so this reaches it too. A zombie counts as gone.
+          descendants() {
             local child
-            for child in $(pgrep -P "$1"); do kill_tree "$child"; done
-            kill -TERM "$1" 2>/dev/null || true
+            for child in $(pgrep -P "$1"); do echo "$child"; descendants "$child"; done
+          }
+          running() {
+            local state
+            state=$(ps -o stat= -p "$1" 2>/dev/null) || return 1
+            [ -n "$state" ] && [ "${state#Z}" = "$state" ]
+          }
+          kill_tree() {
+            local pids p i alive
+            pids="$1 $(descendants "$1")"
+            for p in $pids; do kill -TERM "$p" 2>/dev/null || true; done
+            for i in $(seq 30); do
+              alive=false
+              for p in $pids; do if running "$p"; then alive=true; fi; done
+              $alive || return 0
+              sleep 1
+            done
+            for p in $pids; do kill -KILL "$p" 2>/dev/null || true; done
           }
 
           (
