@@ -25,6 +25,8 @@ SQLITE_EXTENSION_INIT1
 #define DEFAULT_MAX_VALUE_BYTES 256u
 #define DEFAULT_MAX_ROW_BYTES 4096u
 #define RECORD_HEADER_BYTES 80u
+// add_record: the record's own seq is its execution id.
+#define EXEC_SELF UINT64_MAX
 #define ROW_HEADER_BYTES 8u
 #define ROW_VALUE_BYTES 12u
 // A TEXT or BLOB value larger than this, and larger than what the row can keep, is not read at all:
@@ -50,6 +52,7 @@ typedef struct stmt_slot {
 	int rows_cut;                 // a row went unrecorded because of the per-statement limit
 	sqlite3_int64 total_changes;  // sqlite3_total_changes64 when it started
 	uint64_t last_use;            // for evicting the least recently used slot
+	uint64_t exec_id;             // seq of the STATEMENT record that started this run
 } stmt_slot;
 
 typedef struct conn_state {
@@ -182,7 +185,7 @@ static uint64_t add_record(uint32_t kind, uint64_t connection_id, int64_t durati
 		r->data_bytes = (uint32_t)len;
 		r->rows = rows;
 		r->changes = changes;
-		r->execution_id = exec_id;
+		r->execution_id = exec_id == EXEC_SELF ? seq : exec_id;
 		memcpy((unsigned char *)r + RECORD_HEADER_BYTES, data, len);
 		memset((unsigned char *)r + RECORD_HEADER_BYTES + len, 0, need - RECORD_HEADER_BYTES - len);
 		g_head += need;
@@ -322,17 +325,36 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 			}
 			int64_t duration = is_stmt ? -1 : *(sqlite3_int64 *)x;
 			int64_t rows = -1, changes = -1;
+			uint64_t exec_id = 0;
+			stmt_slot *claimed = NULL;
 			if (is_stmt) {
-				// SQLite's own nested statements (the schema read a CREATE TABLE runs, for one) are traced
-				// with "--" text like a trigger, so they get no slot and their rows are never recorded.
-				if (!is_trigger) claim_slot(cs, stmt)->total_changes = sqlite3_total_changes64(sqlite3_db_handle(stmt));
+				// A trigger's statements are traced with "-- " text and P the outer statement, so they get no
+				// slot. A schema read sends no STATEMENT at all, and an app statement run inside a callback is
+				// handled below.
+				const char *own = sqlite3_sql(stmt);
+				// A statement the app runs inside a callback is traced as "-- " + its own text, with P the
+				// statement itself: it claims no slot, and one left at this address is not its.
+				if (own && !strncmp(sql, "-- ", 3) && !strcmp(sql + 3, own)) {
+					stmt_slot *old = find_slot(cs, stmt);
+					if (old) memset(old, 0, sizeof *old);
+				}
+				if (!is_trigger) {
+					claimed = claim_slot(cs, stmt);
+					claimed->total_changes = sqlite3_total_changes64(sqlite3_db_handle(stmt));
+				}
 			} else {
 				stmt_slot *slot = find_slot(cs, stmt);
+				// An EXPLAIN is traced with no STATEMENT: a slot at its address is another statement's.
+				if (slot && sqlite3_stmt_isexplain(stmt)) {
+					memset(slot, 0, sizeof *slot);
+					slot = NULL;
+				}
 				// Still busy: the statement did not finish, because it was reset or finalized before its
 				// last step, or its step returned SQLITE_BUSY.
 				int unfinished = sqlite3_stmt_busy(stmt);
 				if (slot) {
 					rows = slot->rows;
+					exec_id = slot->exec_id;
 					if (slot->rows_cut) flags |= SQLITEDBG_EVENT_ROWS_CUT;
 					if (!sqlite3_stmt_readonly(stmt)) {
 						// sqlite3_changes64 is this statement's count once it has run, but only INSERT, UPDATE
@@ -351,13 +373,17 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 					if (!(unfinished && slot->rows == 0)) memset(slot, 0, sizeof *slot);
 				}
 			}
-			add_event(is_stmt ? SQLITEDBG_EVENT_STATEMENT : SQLITEDBG_EVENT_PROFILE, cs->id, duration, rows, changes,
-			          flags, sql, strlen(sql), 0);
+			uint32_t kind = is_stmt ? SQLITEDBG_EVENT_STATEMENT : SQLITEDBG_EVENT_PROFILE;
+			uint64_t seq = add_event(kind, cs->id, duration, rows, changes, flags, sql, strlen(sql),
+			                         claimed ? EXEC_SELF : exec_id);
+			if (claimed) claimed->exec_id = seq;
 			if (expanded) sqlite3_free(expanded);
 			break;
 		}
 		case SQLITE_TRACE_ROW: {
 			sqlite3_stmt *stmt = (sqlite3_stmt *)p;
+			// A schema read (sqlite3_sql NULL) sends only ROW traces: no slot is theirs.
+			if (!sqlite3_sql(stmt)) break;
 			stmt_slot *slot = find_slot(cs, stmt);
 			if (!slot) break;
 			slot->rows++;
@@ -369,7 +395,7 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 				break;
 			}
 			// Counted only if a ROW event was added; otherwise the cut is flagged, as for the limit.
-			if (record_row(cs, stmt, slot->rows, 0)) slot->recorded++;
+			if (record_row(cs, stmt, slot->rows, slot->exec_id)) slot->recorded++;
 			else slot->rows_cut = 1;
 			break;
 		}

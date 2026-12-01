@@ -130,7 +130,11 @@ typedef struct sqlitedbg_event_record {
     // the event fired (reset or finalized part way, as an INSERT ... RETURNING stepped once, or a step
     // that returned SQLITE_BUSY): its count is then partial or not yet set.
     int64_t changes;
-    // The run of a statement this event belongs to (see the README); 0: none or unknown.
+    // The run of a statement this event belongs to: the seq of its STATEMENT record, on that record
+    // and on the PROFILE and ROW records of the run. 0: none or unknown (a trigger's STATEMENT, a
+    // statement nested in a callback, an EXPLAIN, a CLOSE, or a statement the extension did not see
+    // start). A statement evicted from its slot keeps its id on the STATEMENT only. Not contiguous,
+    // and restarting with the process like seq.
     uint64_t execution_id;
 } sqlitedbg_event_record;       // 80 bytes; the data follows
 
