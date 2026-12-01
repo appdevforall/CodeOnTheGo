@@ -563,6 +563,25 @@ static jobject cell_value(JNIEnv *env, sqlite3_stmt *st, int col, jint max_text,
 // sqlite3_step result and *has_more set when rows were left unread. When *has_more is 0 and *rc is not
 // SQLITE_DONE the statement failed: the caller reports it and drops the result. NULL with an exception
 // pending when a JNI allocation failed.
+#ifdef SQLITEDBG_TEST
+enum { TEST_FAIL_NONE, TEST_FAIL_NAMES, TEST_FAIL_ROW, TEST_FAIL_RESULT };
+// Host tests: a column named sqlitedbg_test_oom_names, _row or _result makes read_rows fail as a JNI
+// allocation would: before the first step, at the first row it keeps, or after the last step.
+static int test_fail_point(sqlite3_stmt *st) {
+	static const char *const names[] = {"sqlitedbg_test_oom_names", "sqlitedbg_test_oom_row",
+	                                    "sqlitedbg_test_oom_result"};
+	for (int c = 0; c < sqlite3_column_count(st); c++) {
+		const char *name = sqlite3_column_name(st, c);
+		for (int i = 0; name && i < 3; i++)
+			if (strcmp(name, names[i]) == 0) return i + 1;
+	}
+	return TEST_FAIL_NONE;
+}
+#define TEST_FAILS_AT(point) (fail_at == (point))
+#else
+#define TEST_FAILS_AT(point) 0
+#endif
+
 static jobjectArray read_rows(JNIEnv *env, sqlite3_stmt *st, jlong offset, jint max_rows, jint max_text, jint max_blob,
                               jint max_total, int *rc, int *has_more) {
 	jobjectArray result = NULL;
@@ -570,6 +589,13 @@ static jobjectArray read_rows(JNIEnv *env, sqlite3_stmt *st, jlong offset, jint 
 	size_t cut_n = 0, cut_cap = 0;
 	*rc = SQLITE_OK;
 	*has_more = 0;
+#ifdef SQLITEDBG_TEST
+	int fail_at = test_fail_point(st);
+	if (TEST_FAILS_AT(TEST_FAIL_NAMES)) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		return NULL;
+	}
+#endif
 
 	int ncols = sqlite3_column_count(st);
 	jobjectArray columns = (*env)->NewObjectArray(env, ncols, g_string, NULL);
@@ -603,6 +629,10 @@ static jobjectArray read_rows(JNIEnv *env, sqlite3_stmt *st, jlong offset, jint 
 		if (row_count >= max_rows) {
 			*has_more = 1;
 			break;
+		}
+		if (TEST_FAILS_AT(TEST_FAIL_ROW)) {
+			throw_engine(env, SQLITE_NOMEM, "out of memory");
+			goto done;
 		}
 		jobjectArray row = (*env)->NewObjectArray(env, ncols, g_object, NULL);
 		if (!row) goto done;
@@ -644,6 +674,10 @@ static jobjectArray read_rows(JNIEnv *env, sqlite3_stmt *st, jlong offset, jint 
 		row_count++;
 	}
 
+	if (TEST_FAILS_AT(TEST_FAIL_RESULT)) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		goto done;
+	}
 	// {cut cell count, hasMore, then the index of each cut cell}
 	jlongArray counts = (*env)->NewLongArray(env, (jsize)(2 + cut_n));
 	result = counts ? (*env)->NewObjectArray(env, 4, g_object, NULL) : NULL;
@@ -737,8 +771,9 @@ static int throw_if_stopped(JNIEnv *env, const deadline *dl, int rc) {
 
 // Replaces the exception pending from a failed allocation while execute built its result, for one that also
 // says what became of the write, so a caller can tell whether a retry repeats it. The statement had run, and
-// finalize (finalize_rc) commits what an unfinished one changed. The pending exception is kept when the
-// replacement cannot be built.
+// finalize (finalize_rc) commits what an unfinished one changed: execute runs only in autocommit, so a
+// finalize that succeeds has committed it. The code stays SQLITE_NOMEM, so no caller takes finalize_rc (an
+// interrupt, say) for the cause. The pending exception is kept when the replacement cannot be built.
 static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 	char msg[256];
 	if (finalize_rc == SQLITE_OK)
@@ -751,7 +786,7 @@ static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 		         sqlite3_errstr(finalize_rc));
 	jthrowable pending = (*env)->ExceptionOccurred(env);
 	(*env)->ExceptionClear(env);
-	throw_engine(env, finalize_rc == SQLITE_OK ? SQLITE_NOMEM : finalize_rc, msg);
+	throw_engine(env, SQLITE_NOMEM, msg);
 	if (pending && !(*env)->ExceptionCheck(env)) (*env)->Throw(env, pending);
 }
 
@@ -785,6 +820,9 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the statement started");
 		goto done;
 	}
+	// A transaction left open (a way past the authorizer, then a refused rollback) would hold this write
+	// uncommitted until the backstop below rolled it back, after the call reported it as written.
+	if (!end_transaction_backstop(env, db)) goto done;
 	if (!prepare_bound(env, db, sql, args, names, &st)) goto done;
 	// Preparing can wait on the app's lock to read the schema. A short write would then run to its
 	// commit before the progress handler's first callback, so check again before it starts.
@@ -812,16 +850,27 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 	sqlite3_set_last_insert_rowid(db, INT64_MIN);
 	jobjectArray rows = read_rows(env, st, 0, max_rows, max_text, max_blob, max_total, &rc, &has_more);
 	if (!rows) {
-		report_write_outcome = 1;
-		goto done;
+		if (rc == SQLITE_OK || rc == SQLITE_ROW || rc == SQLITE_DONE) {
+			report_write_outcome = 1;
+			goto done;
+		}
+		// The statement failed before its result was built: that failure, and what SQLite kept of the
+		// write, are the outcome, not the allocation.
+		(*env)->ExceptionClear(env);
 	}
-	if (has_more) {
+	if (rows && has_more) {
 		// Commits every change, not only those of the rows read; the commit itself can fail.
 		rc = sqlite3_reset(st);
 		if (rc != SQLITE_OK) {
 			if (throw_if_stopped(env, &dl, rc)) goto done;
+			// SQLite rolls back a commit that fails for a lock, a constraint, a full disk or an interrupt;
+			// after an I/O error or corruption it cannot say what reached the file.
+			int primary = rc & 0xff;
+			int rolled_back = primary == SQLITE_BUSY || primary == SQLITE_LOCKED || primary == SQLITE_CONSTRAINT ||
+			                  primary == SQLITE_FULL || primary == SQLITE_INTERRUPT;
 			char msg[256];
-			snprintf(msg, sizeof msg, "the statement could not be committed, and nothing it changed was kept: %s",
+			snprintf(msg, sizeof msg, "the statement could not be committed, and %s: %s",
+			         rolled_back ? "nothing it changed was kept" : "what it changed may not have been kept",
 			         sqlite3_errmsg(db));
 			throw_engine(env, rc, msg);
 			goto done;

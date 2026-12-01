@@ -681,6 +681,53 @@ public class JniQueryTest {
 		eq(Helper.close(a), 0, "waits: close the app connection");
 	}
 
+	static final String COMMITTED = "7 out of memory while reading the rows the statement returned; the write was committed, so do "
+			+ "not repeat it";
+
+	/**
+	 * #2332 review: what execute says of a write when building its result fails as a JNI allocation would.
+	 * The test build's seam (SQLITEDBG_TEST) fails it on a column named sqlitedbg_test_oom_names, _row or _result.
+	 */
+	static void unfinishedWrites(Path dir) throws Exception {
+		String p = dir.resolve("unfinished.db").toString();
+		byte[] bytes = p.getBytes(StandardCharsets.UTF_8);
+		long a = Helper.open(p);
+		eq(Helper.exec(a, "CREATE TABLE u(id INTEGER PRIMARY KEY)"), 0, "unfinished: create");
+		long w = NativeBridge.openServer(bytes, true);
+		long r = NativeBridge.openServer(bytes, false);
+
+		// at a row: finalize commits the write, and the error says so
+		eq(execRefusal(w, "INSERT INTO u(id) VALUES(1), (2) RETURNING id, 0 AS sqlitedbg_test_oom_row"), COMMITTED,
+				"unfinished: failing at a row, the write was committed");
+		eq(q(r, "SELECT count(*) FROM u").rows.get(0)[0], 2L, "unfinished: and both rows are there");
+		// after the last step
+		eq(execRefusal(w, "INSERT INTO u(id) VALUES(3) RETURNING 0 AS sqlitedbg_test_oom_result"), COMMITTED,
+				"unfinished: failing after the last step, the write was committed");
+		eq(q(r, "SELECT count(*) FROM u").rows.get(0)[0], 3L, "unfinished: and its row is there");
+		// before the first step the statement had not run: no claim about a write
+		eq(execRefusal(w, "INSERT INTO u(id) VALUES(4) RETURNING 0 AS sqlitedbg_test_oom_names"), "7 out of memory",
+				"unfinished: failing before the first step, nothing is claimed");
+		eq(q(r, "SELECT count(*) FROM u WHERE id = 4").rows.get(0)[0], 0L, "unfinished: and nothing was written");
+		// the statement failed, then its result could not be built: the statement's error is the outcome
+		String failed = execRefusal(w, "INSERT INTO u(id) VALUES(3) RETURNING 0 AS sqlitedbg_test_oom_result");
+		check(failed != null && failed.startsWith("19 ") && failed.contains("UNIQUE constraint failed") && !failed.contains("memory"),
+				"unfinished: a failed statement reports its own error: " + failed);
+
+		// the commit at finalize fails: an app reader holds SHARED past the 1.5 s cap
+		eq(Helper.exec(a, "BEGIN"), 0, "unfinished: the app opens a read");
+		eq(Helper.exec(a, "SELECT count(*) FROM u"), 0, "unfinished: and holds SHARED");
+		String locked = execRefusal(w, "INSERT INTO u(id) VALUES(5) RETURNING id, 0 AS sqlitedbg_test_oom_row");
+		eq(Helper.exec(a, "COMMIT"), 0, "unfinished: the app ends its read");
+		check(locked != null && locked.startsWith("7 ") && locked.contains("may not have been committed")
+				&& locked.contains("database is locked"), "unfinished: a failed commit says the write may not be committed: " + locked);
+		eq(Helper.autocommit(w), 1, "unfinished: no transaction is left open");
+		eq(q(r, "SELECT count(*) FROM u WHERE id = 5").rows.get(0)[0], 0L, "unfinished: SQLite rolled that write back");
+		eq(exec(w, "INSERT INTO u(id) VALUES(6)"), 1L, "unfinished: the next execute writes");
+		NativeBridge.close(r);
+		NativeBridge.close(w);
+		eq(Helper.close(a), 0, "unfinished: close the app connection");
+	}
+
 	/** Reads t four times over: far longer than the cap, and it holds the lock from its first step. */
 	static final String LONG_READ = "SELECT count(*) FROM t a, t b, t c, t d WHERE a.id + b.id + c.id + d.id < 0";
 
@@ -1031,6 +1078,15 @@ public class JniQueryTest {
 		eq(Helper.exec(w, "BEGIN IMMEDIATE"), 0, "a transaction opened outside the execute path");
 		eq(execCode(w, "UPDATE t SET id = id WHERE id = -1; SELECT 1", new Object[0], FAR), 1, "execute's own error is kept");
 		eq(Helper.autocommit(w), 1, "rolled back after a failed execute");
+		// #2332 review: a write is not run inside a transaction left open, which the backstop after it would
+		// roll back once the call had reported the write; that transaction is rolled back first
+		eq(Helper.exec(w, "BEGIN IMMEDIATE"), 0, "a transaction opened outside the execute path, before a write");
+		eq(execRefusal(w, "INSERT INTO t(id) VALUES(4247)"), null, "execute writes");
+		eq(Helper.autocommit(w), 1, "closed after the write");
+		long seen = NativeBridge.openServer(bytes, false);
+		eq(q(seen, "SELECT count(*) FROM t WHERE id = 4247").rows.get(0)[0], 1L, "and the write was committed, as reported");
+		NativeBridge.close(seen);
+		Helper.exec(app, "DELETE FROM t WHERE id = 4247");
 		eq(Helper.exec(w, "BEGIN IMMEDIATE"), 0, "a transaction opened outside the execute path, rollback to be refused");
 		eq(Helper.denyTransactions(w, true), 0, "an authorizer that refuses ROLLBACK, for execute");
 		eq(execRefusal(w, "DELETE FROM t WHERE id = -1"), "23 a transaction was left open and rolling it back failed: not authorized",
@@ -1044,6 +1100,7 @@ public class JniQueryTest {
 		execute(dir, path, app);
 
 		lockWaits(dir);
+		unfinishedWrites(dir);
 
 		nonWalCap(dir, path);
 

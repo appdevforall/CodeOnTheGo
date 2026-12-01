@@ -96,7 +96,8 @@ interface ServerConnection : Closeable {
 	 * stops it before it starts. A statement that fails, even after rows came back, returns no rows and SQLite
 	 * rolls it back, except that FAIL conflict resolution keeps the rows changed before the failing one; the
 	 * error counts them. A failure building the result after the write finished (an allocation failure) can leave
-	 * the write committed, so a failed call is not always safe to retry; that error says the write was committed.
+	 * the write committed, so a failed call is not always safe to retry; that error says whether the write was
+	 * committed or may not have been. A transaction left open on the connection is rolled back before the statement runs.
 	 *
 	 * @throws DebugEngineException as [query] does, and for a statement that does not write
 	 *   (`sqlite3_stmt_readonly`), a transaction statement, a refused PRAGMA, or a failed commit.

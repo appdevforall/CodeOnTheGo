@@ -126,7 +126,7 @@ class DatabaseTools internal constructor(
 		const val COMMIT_UNCERTAIN_NOTE =
 			"Limits are best effort: a write cut at the row or size limit is committed in full, and an out-of-memory " +
 				"failure while building the result after the write finished can leave it committed, in which case the error " +
-				"says so; if an error does not say the write was rolled back, check the data before repeating it."
+				"says whether it was; if an error does not say the write was rolled back, check the data before repeating it."
 
 		/** Said by execute's description: the first write to a Room database is refused until acknowledged (ADFA-7299). */
 		const val ROOM_DESCRIPTION =
