@@ -155,8 +155,8 @@
 	<!-- Alert Dialog -->
 
 	<!-- Widget.Material3.Button.TextButton.Dialog and .Flush without their single-line limit, so a long label wraps instead
-		of ending in an ellipsis at large font scales. The parent skips .Dialog because a child style cannot unset its android:lines.
-		64dp and 8dp copy Material's private dimens; DialogButtonWrapTest compares them with Material's styles. -->
+		of ending in an ellipsis at large font scales. Parented on TextButton, not .Dialog, so there is no inherited single-line
+		limit to undo. 64dp and 8dp copy Material's private dimens; DialogButtonWrapTest compares them with Material's styles. -->
 	<style
 		name="Widget.AndroidIDE.Button.TextButton.Dialog"
 		parent="Widget.Material3.Button.TextButton">
