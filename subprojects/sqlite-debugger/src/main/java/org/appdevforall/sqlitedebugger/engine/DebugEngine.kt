@@ -121,7 +121,8 @@ data class Event(
 	/**
 	 * [EventKind.PROFILE] of a statement that may write: the rows it changed itself, as
 	 * `sqlite3_changes64` counts them (not those changed by triggers); 0 when it changed none. Null for a
-	 * read-only statement and for the other kinds.
+	 * read-only statement, for the other kinds, and when the statement had not finished (reset or finalized
+	 * part way, or its step returned `SQLITE_BUSY`), as the count is then unknown.
 	 */
 	val changes: Long? = null,
 	/** [EventKind.PROFILE]: rows went unrecorded because the statement returned more than the per-statement limit. */
