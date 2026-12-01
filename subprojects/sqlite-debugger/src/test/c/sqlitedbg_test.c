@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
@@ -557,9 +558,15 @@ static void test_rows(void) {
 	sqlitedbg_set_client_connected(0);
 	read_all(cur, &b);
 	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 0);
-	CHECK_EQ(find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT i FROM r")->rows, 5);
-	CHECK_EQ(find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT i FROM r")->flags, 0);
-	CHECK_EQ(find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT i FROM r WHERE i < 3")->rows, 2);
+	const ev *all = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT i FROM r");
+	const ev *some = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT i FROM r WHERE i < 3");
+	CHECK(all != NULL);
+	CHECK(some != NULL);
+	if (all) {
+		CHECK_EQ(all->rows, 5);
+		CHECK_EQ(all->flags, 0);
+	}
+	if (some) CHECK_EQ(some->rows, 2);
 	batch_free(&b);
 }
 
@@ -664,8 +671,12 @@ static void test_interleaved_rows(void) {
 		k++;
 	}
 	CHECK_EQ(k, 5);
-	CHECK_EQ(find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 10 UNION ALL SELECT 20")->rows, 2);
-	CHECK_EQ(find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 'x' UNION ALL SELECT 'y' UNION ALL SELECT 'z'")->rows, 3);
+	const ev *pa = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 10 UNION ALL SELECT 20");
+	const ev *ps = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 'x' UNION ALL SELECT 'y' UNION ALL SELECT 'z'");
+	CHECK(pa != NULL);
+	CHECK(ps != NULL);
+	if (pa) CHECK_EQ(pa->rows, 2);
+	if (ps) CHECK_EQ(ps->rows, 3);
 	batch_free(&b);
 
 	// one statement more than there are slots, each started in turn: the oldest loses its slot, so its
@@ -747,6 +758,143 @@ static void test_row_limits(void) {
 	CHECK_EQ(sqlitedbg_test_max_row_bytes(), 1000);
 	sqlitedbg_set_row_capture(0, 0, 0);
 	CHECK_EQ(sqlitedbg_test_max_row_bytes(), 4096);
+}
+
+// Peak resident set size in KiB.
+static long peak_rss_kb(void) {
+	struct rusage u;
+	getrusage(RUSAGE_SELF, &u);
+	return u.ru_maxrss;
+}
+
+// The CodeRabbit findings on #2332 (ADFA-7296)
+static void test_review_fixes(void) {
+	batch b;
+	uint64_t cur;
+	const ev *e;
+	uint32_t columns;
+	rv v[2];
+
+	// F02: a BLOB too big to keep is not read, so the app's statement does not materialize it. A bound
+	// zeroblob is virtual until sqlite3_column_blob; the app only asks for the size.
+	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);
+	sqlitedbg_set_client_connected(1);
+	cur = cursor_now();
+	sqlite3_stmt *st;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT ?1 /* big blob */", -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_bind_zeroblob64(st, 1, 200u << 20), SQLITE_OK);
+	long before = peak_rss_kb();
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	CHECK_EQ(sqlite3_column_type(st, 0), SQLITE_BLOB);
+	CHECK_EQ(sqlite3_column_bytes(st, 0), 200 << 20);
+	long grew = peak_rss_kb() - before;
+	if (grew > 50 * 1024) fprintf(stderr, "  peak RSS grew %ld KiB\n", grew);
+	CHECK(grew < 50 * 1024);
+	sqlite3_finalize(st);
+	// the same size as TEXT
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT CAST(zeroblob(2000000) AS TEXT) /* big text */", -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	sqlite3_finalize(st);
+	// and a value of exactly 1 MiB is still read, for its prefix up to the 256-byte default limit
+	exec_ok(g_main, "SELECT zeroblob(1048576) /* 1 MiB blob */");
+	sqlitedbg_set_client_connected(0);
+	sqlitedbg_set_row_capture(0, 0, 0);
+	read_all(cur, &b);
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 3);
+	size_t k = 0;
+	for (size_t i = 0; i < b.count; i++) {
+		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
+		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
+		CHECK(b.events[i].flags & SQLITEDBG_EVENT_TRUNCATED);
+		CHECK_EQ(v[0].type, k == 1 ? SQLITE_TEXT : SQLITE_BLOB);
+		CHECK_EQ(v[0].cut, 1);
+		CHECK_EQ(v[0].full, k == 0 ? 200u << 20 : k == 1 ? 2000000u : 1048576u);
+		CHECK_EQ(v[0].stored, k == 2 ? 256 : 0);
+		k++;
+	}
+	batch_free(&b);
+
+	// F04: an INSERT ... RETURNING stepped once and reset has inserted both rows, but its count is
+	// not known yet; run to the end it is exact
+	exec_ok(g_main, "CREATE TABLE rt(a)");
+	cur = cursor_now();
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "INSERT INTO rt VALUES(1),(2) RETURNING a", -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	CHECK_EQ(sqlite3_reset(st), SQLITE_OK);
+	CHECK_EQ(sqlite3_finalize(st), SQLITE_OK);
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "INSERT INTO rt VALUES(3),(4) RETURNING a", -1, &st, NULL), SQLITE_OK);
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(st);
+	exec_ok(g_main, "SELECT count(*) FROM rt /* four */");
+	read_all(cur, &b);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "INSERT INTO rt VALUES(1),(2) RETURNING a");
+	CHECK(e != NULL);
+	if (e) {
+		CHECK_EQ(e->changes, -1);
+		CHECK_EQ(e->rows, 1);
+	}
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "INSERT INTO rt VALUES(3),(4) RETURNING a");
+	CHECK(e != NULL);
+	if (e) {
+		CHECK_EQ(e->changes, 2);
+		CHECK_EQ(e->rows, 2);
+	}
+	batch_free(&b);
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT count(*) FROM rt", -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	CHECK_EQ(sqlite3_column_int(st, 0), 4);
+	sqlite3_finalize(st);
+
+	// F05: a first step that returns SQLITE_BUSY ends in a PROFILE event; when the lock is gone the
+	// same execution goes on, and its rows are still numbered and recorded
+	exec_ok(g_main, "CREATE TABLE bq(a); INSERT INTO bq VALUES(1),(2),(3)");
+	sqlite3 *other = open_app(g_db_path);
+	exec_ok(other, "BEGIN EXCLUSIVE");
+	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);
+	sqlitedbg_set_client_connected(1);
+	cur = cursor_now();
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM bq", -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(st), SQLITE_BUSY);
+	exec_ok(other, "COMMIT");
+	int n = 0;
+	while (sqlite3_step(st) == SQLITE_ROW) n++;
+	CHECK_EQ(n, 3);
+	sqlite3_finalize(st);
+	sqlitedbg_set_client_connected(0);
+	sqlitedbg_set_row_capture(0, 0, 0);
+	sqlite3_close(other);
+	read_all(cur, &b);
+	size_t rows_seen = 0;
+	for (size_t i = 0; i < b.count; i++) {
+		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
+		rows_seen++;
+		CHECK_EQ(b.events[i].rows, (int64_t)rows_seen);
+		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
+		CHECK_EQ(rv_int(&v[0]), (int64_t)rows_seen);
+	}
+	CHECK_EQ(rows_seen, 3);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT a FROM bq");
+	CHECK(e != NULL);
+	if (e) CHECK_EQ(e->rows, 0);
+	batch_free(&b);
+
+	// F06: a row limit below a row header records nothing, and the profile says rows were left out
+	sqlitedbg_set_row_capture(1, 0, 7);
+	sqlitedbg_set_client_connected(1);
+	cur = cursor_now();
+	exec_ok(g_main, "SELECT 1 /* no room */");
+	sqlitedbg_set_client_connected(0);
+	sqlitedbg_set_row_capture(0, 0, 0);
+	read_all(cur, &b);
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 0);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 1 /* no room */");
+	CHECK(e != NULL);
+	if (e) {
+		CHECK_EQ(e->rows, 1);
+		CHECK(e->flags & SQLITEDBG_EVENT_ROWS_CUT);
+	}
+	batch_free(&b);
 }
 
 static void test_burst(void) {
@@ -1656,6 +1804,7 @@ int main(int argc, char **argv) {
 		test_changes();
 		test_interleaved_rows();
 		test_row_limits();
+		test_review_fixes();
 		printf("# burst\n");
 		test_burst();
 		printf("# cursor reset\n");

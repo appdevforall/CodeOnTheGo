@@ -27,6 +27,10 @@ SQLITE_EXTENSION_INIT1
 #define RECORD_HEADER_BYTES 72u
 #define ROW_HEADER_BYTES 8u
 #define ROW_VALUE_BYTES 12u
+// A TEXT or BLOB value larger than this, and larger than what the row can keep, is not read at all:
+// sqlite3_column_blob/text can materialize it (a zeroblob is virtual until read) on the app's own
+// statement, with a copy of its size and an allocation that could fail there.
+#define ROW_READ_MAX_BYTES ((size_t)1 << 20)
 
 _Static_assert(sizeof(sqlitedbg_event_record) == RECORD_HEADER_BYTES, "event record layout");
 _Static_assert(sizeof(sqlitedbg_row_header) == ROW_HEADER_BYTES, "row header layout");
@@ -221,17 +225,18 @@ static size_t put_value(unsigned char *out, uint8_t type, uint8_t cut, uint32_t 
 	return sizeof v;
 }
 
-// Records the row the statement is on. Each column is read with the accessor of its own type, so
-// nothing is converted and the app's later sqlite3_column_type and values are unchanged.
-static void record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number) {
+// Records the row the statement is on; returns 1 if a ROW event was added, 0 if not (the byte limit
+// is below a row header, or an allocation failed). Each column is read with the accessor of its own
+// type, so nothing is converted and the app's later sqlite3_column_type and values are unchanged.
+static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number) {
 	uint32_t max_value = __atomic_load_n(&g_max_value, __ATOMIC_RELAXED);
 	size_t budget = __atomic_load_n(&g_max_row, __ATOMIC_RELAXED);
 	// A record must fit beside a pad in the ring (see sqlitedbg_install).
 	size_t ring_max = g_cap / 2 > RECORD_HEADER_BYTES ? g_cap / 2 - RECORD_HEADER_BYTES : 0;
 	if (budget > ring_max) budget = ring_max;
-	if (budget < ROW_HEADER_BYTES) return;
+	if (budget < ROW_HEADER_BYTES) return 0;
 	unsigned char *data = (unsigned char *)malloc(budget);
-	if (!data) return;
+	if (!data) return 0;
 	int columns = sqlite3_column_count(stmt);
 	size_t len = ROW_HEADER_BYTES;
 	uint32_t kept = 0;
@@ -252,11 +257,15 @@ static void record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number) {
 			}
 			len += put_value(v, (uint8_t)type, 0, 8, 8) + 8;
 		} else if (type == SQLITE_TEXT || type == SQLITE_BLOB) {
-			// For TEXT, sqlite3_column_text first and then sqlite3_column_bytes, as SQLite advises.
-			const void *p = type == SQLITE_TEXT ? (const void *)sqlite3_column_text(stmt, i) : sqlite3_column_blob(stmt, i);
+			// The size first: sqlite3_column_bytes does not copy a stored value, and it is how a huge
+			// one is recognised before anything reads it (see ROW_READ_MAX_BYTES). The pointer
+			// accessor then asks for the type the value already has, so nothing is converted.
 			size_t full = (size_t)sqlite3_column_bytes(stmt, i);
 			size_t limit = room < max_value ? room : max_value;
-			// p is NULL when SQLite is out of memory; utf8_cut would read through it.
+			const void *p = NULL;
+			if (full <= limit || full <= ROW_READ_MAX_BYTES)
+				p = type == SQLITE_TEXT ? (const void *)sqlite3_column_text(stmt, i) : sqlite3_column_blob(stmt, i);
+			// p is NULL for a value left unread and when SQLite is out of memory; utf8_cut would read through it.
 			size_t stored = !p ? 0 : type == SQLITE_TEXT ? utf8_cut((const char *)p, full, limit) : (full < limit ? full : limit);
 			uint8_t cut = stored < full;
 			if (cut) flags |= SQLITEDBG_EVENT_TRUNCATED;
@@ -272,6 +281,7 @@ static void record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number) {
 	memcpy(data, &h, sizeof h);
 	add_record(SQLITEDBG_EVENT_ROW, cs->id, -1, number, -1, flags, data, len);
 	free(data);
+	return 1;
 }
 
 // sqlite3_trace_v2 callback. C is the connection's conn_state, which lives until SQLite frees the
@@ -315,6 +325,9 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 				if (!is_trigger) claim_slot(cs, stmt)->total_changes = sqlite3_total_changes64(sqlite3_db_handle(stmt));
 			} else {
 				stmt_slot *slot = find_slot(cs, stmt);
+				// Still busy: the statement did not finish, because it was reset or finalized before its
+				// last step, or its step returned SQLITE_BUSY.
+				int unfinished = sqlite3_stmt_busy(stmt);
 				if (slot) {
 					rows = slot->rows;
 					if (slot->rows_cut) flags |= SQLITEDBG_EVENT_ROWS_CUT;
@@ -323,9 +336,16 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 						// and DELETE set it: after a CREATE TABLE it still holds the last write's. A total that
 						// did not move means the statement changed nothing.
 						sqlite3 *db = sqlite3_db_handle(stmt);
-						changes = sqlite3_total_changes64(db) == slot->total_changes ? 0 : sqlite3_changes64(db);
+						// A statement stopped part way (an INSERT ... RETURNING stepped once) has made only part
+						// of its changes, or all of them without sqlite3_changes64 knowing: unknown.
+						if (unfinished) changes = -1;
+						else changes = sqlite3_total_changes64(db) == slot->total_changes ? 0 : sqlite3_changes64(db);
 					}
-					memset(slot, 0, sizeof *slot);
+					// A step that returned SQLITE_BUSY before any row also ends in this event, and SQLite
+					// fires no other for the execution that resumes when the lock is free: keep the slot, so
+					// its rows are still counted and recorded. A statement that went on to finish leaves it
+					// until the statement starts again (claim_slot reuses it) or is evicted.
+					if (!(unfinished && slot->rows == 0)) memset(slot, 0, sizeof *slot);
 				}
 			}
 			add_event(is_stmt ? SQLITEDBG_EVENT_STATEMENT : SQLITEDBG_EVENT_PROFILE, cs->id, duration, rows, changes,
@@ -345,8 +365,9 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 				slot->rows_cut = 1;
 				break;
 			}
-			slot->recorded++;
-			record_row(cs, stmt, slot->rows);
+			// Counted only if a ROW event was added; otherwise the cut is flagged, as for the limit.
+			if (record_row(cs, stmt, slot->rows)) slot->recorded++;
+			else slot->rows_cut = 1;
 			break;
 		}
 		case SQLITE_TRACE_CLOSE:
