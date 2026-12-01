@@ -56,6 +56,9 @@
 		<item name="textAppearanceBodySmall">@style/TextAppearance.AndroidIDE.BodySmall</item>
 		<item name="colorSuccess">@color/green_500</item>
 		<item name="materialButtonOutlinedStyle">@style/Widget.AndroidIDE.Button.OutlinedButton</item>
+		<!-- For dialogs built with a plain MaterialAlertDialogBuilder(context); newMaterialDialogBuilder() uses
+			AppTheme.MaterialAlertDialog, which extends the same overlay. -->
+		<item name="materialAlertDialogTheme">@style/ThemeOverlay.AndroidIDE.MaterialAlertDialog</item>
 	</style>
 
 	<style
@@ -150,9 +153,36 @@
 	</style>
 
 	<!-- Alert Dialog -->
+
+	<!-- Material's dialog buttons are single-line with an ellipsis, so at font scale 2.0 a stacked label such as "Save
+		files and close project" was cut off (ADFA-7374). These let a label wider than the dialog wrap instead. The button
+		bar still decides on its own when to stack the buttons. Otherwise the same as Widget.Material3.Button.TextButton.Dialog
+		and its .Flush variant in Material 1.12. -->
+	<style
+		name="Widget.AndroidIDE.Button.TextButton.Dialog"
+		parent="Widget.Material3.Button.TextButton">
+		<item name="android:minWidth">64dp</item>
+		<item name="android:layout_marginStart">8dp</item>
+		<item name="android:layout_marginLeft">8dp</item>
+	</style>
+
+	<style name="Widget.AndroidIDE.Button.TextButton.Dialog.Flush">
+		<item name="android:layout_marginStart">0dp</item>
+		<item name="android:layout_marginLeft">0dp</item>
+	</style>
+
+	<style
+		name="ThemeOverlay.AndroidIDE.MaterialAlertDialog"
+		parent="@style/ThemeOverlay.Material3.MaterialAlertDialog">
+		<item name="buttonBarButtonStyle">@style/Widget.AndroidIDE.Button.TextButton.Dialog</item>
+		<item name="buttonBarPositiveButtonStyle">@style/Widget.AndroidIDE.Button.TextButton.Dialog</item>
+		<item name="buttonBarNegativeButtonStyle">@style/Widget.AndroidIDE.Button.TextButton.Dialog</item>
+		<item name="buttonBarNeutralButtonStyle">@style/Widget.AndroidIDE.Button.TextButton.Dialog.Flush</item>
+	</style>
+
 	<style
 		name="AppTheme.MaterialAlertDialog"
-		parent="@style/ThemeOverlay.Material3.MaterialAlertDialog">
+		parent="@style/ThemeOverlay.AndroidIDE.MaterialAlertDialog">
 		<item name="shapeAppearanceOverlay">@style/MaterialDialog.ShapeAppearance</item>
 		<item name="android:windowEnterAnimation">@animator/dialog_in</item>
 		<item name="android:windowExitAnimation">@animator/dialog_out</item>
