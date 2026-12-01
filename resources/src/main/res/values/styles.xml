@@ -56,8 +56,8 @@
 		<item name="textAppearanceBodySmall">@style/TextAppearance.AndroidIDE.BodySmall</item>
 		<item name="colorSuccess">@color/green_500</item>
 		<item name="materialButtonOutlinedStyle">@style/Widget.AndroidIDE.Button.OutlinedButton</item>
-		<!-- For dialogs built with a plain MaterialAlertDialogBuilder(context); newMaterialDialogBuilder() uses
-			AppTheme.MaterialAlertDialog, which extends the same overlay. -->
+		<!-- For a plain MaterialAlertDialogBuilder(context). newMaterialDialogBuilder() uses AppTheme.MaterialAlertDialog,
+			which extends the same overlay. -->
 		<item name="materialAlertDialogTheme">@style/ThemeOverlay.AndroidIDE.MaterialAlertDialog</item>
 	</style>
 
@@ -154,10 +154,9 @@
 
 	<!-- Alert Dialog -->
 
-	<!-- Material's dialog buttons are single-line with an ellipsis, so at font scale 2.0 a stacked label such as "Save
-		files and close project" was cut off (ADFA-7374). These let a label wider than the dialog wrap instead. The button
-		bar still decides on its own when to stack the buttons. Otherwise the same as Widget.Material3.Button.TextButton.Dialog
-		and its .Flush variant in Material 1.12. -->
+	<!-- Widget.Material3.Button.TextButton.Dialog and .Flush without their single-line limit, so a long label wraps instead
+		of ending in an ellipsis at large font scales. The parent skips .Dialog because a child style cannot unset its android:lines.
+		64dp and 8dp copy Material's private dimens; DialogButtonWrapTest compares them with Material's styles. -->
 	<style
 		name="Widget.AndroidIDE.Button.TextButton.Dialog"
 		parent="Widget.Material3.Button.TextButton">
