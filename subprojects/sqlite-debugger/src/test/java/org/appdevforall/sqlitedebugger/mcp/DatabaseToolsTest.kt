@@ -322,7 +322,6 @@ class DatabaseToolsTest {
 		assertTrue(r.getBoolean("has_more"))
 		assertEquals(3, r.getInt("next_offset"))
 		assertTrue(r.getString("note").contains("re-runs"))
-		assertFalse("omitted rows are not recoverable with query: $d", d.contains("read them with query"))
 		assertTrue(
 			tools
 				.tools()
@@ -1535,7 +1534,7 @@ class DatabaseToolsTest {
 			"does not write is refused: use query",
 			"Rows from RETURNING come back as query returns them",
 			"truncated_cell_indexes lists each as [row, column]",
-			"cannot be paged",
+			"or paged (that would write again)",
 			"A statement that fails returns no rows",
 			"FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows",
 			"stopped and rolled back after 1.5 s",
@@ -1549,6 +1548,7 @@ class DatabaseToolsTest {
 		)) {
 			assertTrue("$text: $d", d.contains(text))
 		}
+		assertFalse("omitted rows are not recoverable with query: $d", d.contains("read them with query"))
 		assertTrue(
 			tools
 				.tools()
