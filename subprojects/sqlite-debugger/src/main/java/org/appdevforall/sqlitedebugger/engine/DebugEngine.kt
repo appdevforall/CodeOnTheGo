@@ -190,6 +190,12 @@ data class Event(
 	val rowsCut: Boolean = false,
 	/** [EventKind.ROW] only: the row's values. */
 	val row: RowValues? = null,
+	/**
+	 * The run of a statement this event belongs to: the [seq] of its [EventKind.STATEMENT] event, on that
+	 * event and on the [EventKind.PROFILE] and [EventKind.ROW] events of the run. Null when there is none or
+	 * it is unknown, and for [EventKind.CLOSE].
+	 */
+	val executionId: Long? = null,
 )
 
 data class RowValues(

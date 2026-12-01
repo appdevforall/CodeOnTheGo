@@ -451,7 +451,11 @@ class DatabaseTools internal constructor(
 					"watching. " +
 					"kind is statement (one starts; a trigger's SQL starts with --), profile (one finished: duration_nanos; rows, the " +
 					"rows it returned; changes, the rows it changed itself, not through triggers, null for a read; null when the " +
-					"statement's start was not seen), close, or row. With include_rows true (the default), the app's statements " +
+					"statement's start was not seen), close, or row. execution_id names one run of a statement: a statement event's " +
+					"own seq, and on that run's profile and row events the same number, so rows of statements stepped in turn " +
+					"are told apart by it; null for a trigger's statements, close, and a statement whose start was not seen. A run can " +
+					"have more than one profile (a retry after a schema change), or none at its end. " +
+					"With include_rows true (the default), the app's statements " +
 					"after the call also record their first $EVENT_ROWS_PER_STATEMENT rows as row events: row_number (from 1), " +
 					"column_count, values, storage_classes and cut_values (indexes of TEXT and BLOB values cut at " +
 					"$EVENT_VALUE_BYTES bytes); a row's data stops at ${EVENT_ROW_BYTES / 1024} KiB, and then values holds fewer " +
@@ -789,6 +793,7 @@ class DatabaseTools internal constructor(
 				.put("seq", encodeLong(e.seq))
 				.put("kind", e.kind.name.lowercase())
 				.put("connection_id", encodeLong(e.connectionId))
+				.put("execution_id", e.executionId?.let { encodeLong(it) } ?: JSONObject.NULL)
 				.put("thread_id", encodeLong(e.threadId))
 				.put("time_epoch_nanos", encodeLong(e.timeEpochNanos))
 				.put("duration_nanos", e.durationNanos?.let { encodeLong(it) } ?: JSONObject.NULL)
