@@ -204,6 +204,13 @@ jobs:
         run: |
           flox activate -d flox/base -- ./gradlew :plugin-api:testDebugUnitTest --no-daemon
 
+      # The SQLite debugger's Kotlin tests (EventDecoder, McpProtocol, McpHttp, DatabaseTools). Its own
+      # workflow, test-sqlite-debugger.yml, runs only test.sh (the C and JNI tests) on ubuntu-latest. Like
+      # :plugin-api it has no product flavors, so the task is testDebugUnitTest.
+      - name: Run sqlite-debugger unit tests
+        run: |
+          flox activate -d flox/base -- ./gradlew :subprojects:sqlite-debugger:testDebugUnitTest --no-daemon
+
       # Combined with a compile task on purpose: spotlessCheck alone never pulls a
       # source-tree-writing task into the graph, so the implicit-dependency failure ADFA-5244 fixed
       # cannot reproduce in a standalone run. Without this step a regression of that exclude is
@@ -221,14 +228,20 @@ jobs:
             exit "$status"
           fi
 
+      # advzip runs only for stage builds; see the assemble step.
       - name: Install advancecomp (advzip, used by recompressApk)
+        if: github.ref_name == 'stage'
         run: |
           command -v advzip || { sudo apt-get update && sudo apt-get install -y advancecomp; }
 
       - name: Assemble Universal APK
         run: |
           set -o pipefail
-          flox activate -d flox/base -- ./gradlew :app:assembleV8Debug --no-daemon 2>&1 | tee "$RUNNER_TEMP/assemble.log"
+          # advzip (in recompressApk) only for stage, the debug builds most testers install. Elsewhere
+          # it costs 200-300 s to save about 3.7% of the APK (ADFA-6957).
+          advzip=()
+          if [ "$GITHUB_REF_NAME" = stage ]; then advzip=(-Padvzip); fi
+          flox activate -d flox/base -- ./gradlew :app:assembleV8Debug --no-daemon "${advzip[@]}" 2>&1 | tee "$RUNNER_TEMP/assemble.log"
           # D8 logs this (non-fatal) once per class when the pinned R8 is older than the Kotlin
           # metadata version, burying every real diagnostic. See the `r8` pin in libs.versions.toml.
           if grep -q "Unexpected error during rewriting of Kotlin metadata" "$RUNNER_TEMP/assemble.log"; then
