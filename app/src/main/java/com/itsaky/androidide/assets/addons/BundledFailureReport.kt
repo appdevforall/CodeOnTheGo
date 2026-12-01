@@ -18,14 +18,27 @@ import kotlin.coroutines.CoroutineContext
  * dismiss callback, so only the user ends the wait. A failure recorded while the bar is up is not
  * marked: it was not on the bar.
  */
-suspend fun BundledAddonsRecord.reportFailures(
+suspend fun FailureLog.reportFailures(
+	io: CoroutineContext = Dispatchers.IO,
+	show: (List<BundledPluginFailure>) -> TrackedFlashbar?,
+) = listOf(this).reportFailures(io, show)
+
+/**
+ * As the single-log [reportFailures], for the failures of every log on one bar. A failure in two logs
+ * (a bundled plugin that failed to load is in both) is listed once and marked in both.
+ */
+suspend fun List<FailureLog>.reportFailures(
 	io: CoroutineContext = Dispatchers.IO,
 	show: (List<BundledPluginFailure>) -> TrackedFlashbar?,
 ) {
-	val failures = withContext(io) { runCatching { unreportedFailures() }.getOrDefault(emptyList()) }
+	val failures =
+		withContext(io) {
+			flatMap { log -> runCatching { log.unreportedFailures() }.getOrDefault(emptyList()) }
+				.distinctBy { it.pluginId to it.message }
+		}
 	if (failures.isEmpty()) return
 	val bar = show(failures) ?: return
 	if (!bar.awaitDismissed()) return
 	// The user dismissed the bar: record that even if the screen goes away now.
-	withContext(NonCancellable + io) { runCatching { markReported(failures) } }
+	withContext(NonCancellable + io) { forEach { log -> runCatching { log.markReported(failures) } } }
 }

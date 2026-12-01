@@ -9,6 +9,7 @@ import com.itsaky.androidide.app.configuration.IJdkDistributionProvider
 import com.itsaky.androidide.assets.AssetsInstallationHelper
 import com.itsaky.androidide.assets.addons.BundledAddonsRecord
 import com.itsaky.androidide.assets.addons.BundledPluginStartup
+import com.itsaky.androidide.assets.addons.recordLoadFailures
 import com.itsaky.androidide.events.InstallationEvent
 import com.itsaky.androidide.models.StorageInfo
 import com.itsaky.androidide.plugins.manager.core.PluginManager
@@ -199,4 +200,6 @@ private suspend fun startBundledPluginsWithManager(context: Context) {
 		reloadPlugins = { manager.loadPlugins() },
 		loadError = manager::getLoadError,
 	).start()
+	// The same failures in the start-up's list, so dismissing them once covers the next start too.
+	recordLoadFailures(context, manager)
 }

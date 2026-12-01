@@ -80,4 +80,12 @@ class BundleSyncWaitTest {
 			withTimeout(2_000) { await(startTimeoutMs = 100) }
 			assertThat(events).isEmpty()
 		}
+
+	@Test
+	fun `loading starts after a check or a sync, and leaves any other state alone`() {
+		assertThat(BundleSyncState.CHECKING.afterSync()).isEqualTo(BundleSyncState.LOADING)
+		assertThat(BundleSyncState.SYNCING.afterSync()).isEqualTo(BundleSyncState.LOADING)
+		assertThat(BundleSyncState.NOT_STARTED.afterSync()).isEqualTo(BundleSyncState.NOT_STARTED)
+		assertThat(BundleSyncState.IDLE.afterSync()).isEqualTo(BundleSyncState.IDLE)
+	}
 }

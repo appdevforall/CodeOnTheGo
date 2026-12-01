@@ -130,4 +130,23 @@ class BundledFailureReportTest {
 			assertThat(bars).isEmpty()
 			assertThat(report.isCompleted).isTrue()
 		}
+
+	@Test
+	fun `a failure in both logs is listed once, and dismissing the bar marks it in both`() =
+		runTest {
+			val loads = PluginLoadFailureRecord(File(tempFolder.root, "plugin_load_failures.properties"))
+			loads.update(mapOf("com.example.one" to "boom", "com.example.user" to "bad dex"))
+
+			val report = launch { listOf(loads, record).reportFailures(EmptyCoroutineContext) { FakeBar(it).also(bars::add) } }
+			runCurrent()
+			assertThat(bars.single().failures)
+				.containsExactly(BundledPluginFailure("com.example.one", "boom"), BundledPluginFailure("com.example.user", "bad dex"))
+
+			bars.single().dismissed.complete(true)
+			runCurrent()
+
+			assertThat(report.isCompleted).isTrue()
+			assertThat(loads.unreportedFailures()).isEmpty()
+			assertThat(record.unreportedFailures()).isEmpty()
+		}
 }

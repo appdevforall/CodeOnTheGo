@@ -50,6 +50,7 @@ import com.itsaky.androidide.analytics.selector
 import com.itsaky.androidide.app.EdgeToEdgeIDEActivity
 import com.itsaky.androidide.assets.addons.BundleSyncAtStart
 import com.itsaky.androidide.assets.addons.BundledAddonsRecord
+import com.itsaky.androidide.assets.addons.PluginLoadFailureRecord
 import com.itsaky.androidide.assets.addons.awaitBundleSync
 import com.itsaky.androidide.assets.addons.reportFailures
 import com.itsaky.androidide.databinding.ActivityMainBinding
@@ -120,7 +121,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	private val analyticsManager: IAnalyticsManager by inject()
 	private val recentProjectRepository: RecentProjectRepository by inject()
 	private var feedbackButtonManager: FeedbackButtonManager? = null
-	private var reportingBundledFailures = false
+	private var reportingAddonFailures = false
 
 	// Where the current touch on the toolbar began; null outside a touch (e.g. a TalkBack
 	// long-press), which counts as the app name.
@@ -370,37 +371,41 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onResume()
 		MainScreenActions.register(this)
 		feedbackButtonManager?.loadFabPosition()
-		reportBundledPluginFailures()
+		reportAddonFailures()
 	}
 
 	/**
-	 * Tells the user once which plugins bundled with the build did not start. The failures are
+	 * Tells the user once which plugins did not load at start-up, bundled or not (ADFA-7383), and which
+	 * bundled add-ons could not be installed. The failures are
 	 * marked reported only when the user taps the bar's Dismiss button ([reportFailures]); a screen that goes
 	 * away first, as a font scale change recreates it, shows them again next time. The report runs
-	 * until the dismissal, and [reportingBundledFailures] keeps a resume during the report from
+	 * until the dismissal, and [reportingAddonFailures] keeps a resume during the report from
 	 * starting a second one.
 	 *
-	 * Waits for the start-up bundle check first, showing a progress bar while it installs a new
-	 * bundle (ADFA-7239), so the failures of that bundle are recorded before they are read.
+	 * Waits for the start-up first, showing a progress bar while it installs a new bundle (ADFA-7239),
+	 * so the failures of this start's load are recorded before they are read.
 	 */
-	private fun reportBundledPluginFailures() {
-		if (reportingBundledFailures) return
-		reportingBundledFailures = true
+	private fun reportAddonFailures() {
+		if (reportingAddonFailures) return
+		reportingAddonFailures = true
 		lifecycleScope.launch {
 			try {
 				awaitBundleSync()
 				// inFilesDir resolves a canonical path, a disk read that stays off the main thread.
-				val record = withContext(Dispatchers.IO) { BundledAddonsRecord.inFilesDir(filesDir) }
-				record.reportFailures { failures ->
+				val logs =
+					withContext(Dispatchers.IO) {
+						listOf(PluginLoadFailureRecord.inFilesDir(filesDir), BundledAddonsRecord.inFilesDir(filesDir))
+					}
+				logs.reportFailures { failures ->
 					flashErrorTracked(
 						getString(
-							string.msg_bundled_plugins_failed,
+							string.msg_addons_failed,
 							failures.joinToString("\n") { "${it.pluginId}: ${it.message}" },
 						),
 					)
 				}
 			} finally {
-				reportingBundledFailures = false
+				reportingAddonFailures = false
 			}
 		}
 	}

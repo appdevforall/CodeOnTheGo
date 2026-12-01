@@ -17,6 +17,7 @@ import com.itsaky.androidide.api.LogsProvider
 import com.itsaky.androidide.assets.addons.BundleSyncAtStart
 import com.itsaky.androidide.assets.addons.BundledAddonsRecord
 import com.itsaky.androidide.assets.addons.BundledPluginStartup
+import com.itsaky.androidide.assets.addons.recordLoadFailures
 import com.itsaky.androidide.editor.schemes.IDEColorSchemeProvider
 import com.itsaky.androidide.eventbus.events.plugin.PluginCrashedEvent
 import com.itsaky.androidide.eventbus.events.preferences.PreferenceChangeEvent
@@ -414,6 +415,8 @@ internal object CredentialProtectedApplicationLoader :
 								loadError = manager::getLoadError,
 							).start()
 						}
+						// Every plugin that failed, bundled or not, for the main screen's error bar (ADFA-7383).
+						recordLoadFailures(context, manager)
 					}
 					EditorDecorationBridge.init()
 					logger.info("Plugin system initialized successfully")

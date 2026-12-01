@@ -32,7 +32,7 @@ data class BundledAddonsState(
  */
 class BundledAddonsRecord(
 	private val file: File,
-) {
+) : FailureLog {
 	@Synchronized
 	fun read(): BundledAddonsState? {
 		if (!file.isFile) return null
@@ -89,16 +89,15 @@ class BundledAddonsRecord(
 		write(state.copy(failures = kept + failures.map { (id, message) -> BundledPluginFailure(id, message) }))
 	}
 
-	/** The failures the user has not been told about, in the order recorded. */
 	@Synchronized
-	fun unreportedFailures(): List<BundledPluginFailure> = read()?.failures.orEmpty().filterNot { it.reported }
+	override fun unreportedFailures(): List<BundledPluginFailure> = read()?.failures.orEmpty().filterNot { it.reported }
 
 	/**
 	 * Marks [told] as told, and returns those that were not before. A failure recorded since [told]
 	 * was read, or recorded again with another message, stays unreported.
 	 */
 	@Synchronized
-	fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure> {
+	override fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure> {
 		val state = read() ?: return emptyList()
 		val keys = told.mapTo(HashSet()) { it.pluginId to it.message }
 		val pending = state.failures.filter { !it.reported && (it.pluginId to it.message) in keys }

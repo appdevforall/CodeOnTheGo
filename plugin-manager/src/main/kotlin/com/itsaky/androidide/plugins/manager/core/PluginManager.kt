@@ -1049,6 +1049,9 @@ class PluginManager private constructor(
 
 	fun getLoadError(pluginId: String): String? = loadFailures[pluginId]
 
+	/** Every plugin that failed to load or activate, by plugin ID (or file name, when its manifest can't be read). */
+	fun getLoadFailures(): Map<String, String> = HashMap(loadFailures)
+
 	private fun recordLoadFailure(
 		pluginFile: File,
 		error: Throwable,
