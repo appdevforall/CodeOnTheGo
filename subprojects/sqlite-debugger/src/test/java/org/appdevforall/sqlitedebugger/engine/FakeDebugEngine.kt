@@ -44,9 +44,12 @@ class FakeDebugEngine(
 		sql: String,
 		connectionId: Long = 1,
 		durationNanos: Long? = null,
+		executionId: Long? = null,
 	) {
 		lastSeq++
-		buffered.addLast(Event(lastSeq, kind, connectionId, 1, lastSeq, durationNanos, sql, false, clientConnected))
+		buffered.addLast(
+			Event(lastSeq, kind, connectionId, 1, lastSeq, durationNanos, sql, false, clientConnected, executionId = executionId),
+		)
 	}
 
 	/** Adds [event] as the next one, numbered after the events before it whatever its own [Event.seq]. */

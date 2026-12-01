@@ -10,7 +10,7 @@ import java.nio.ByteOrder
  */
 internal object EventDecoder {
 	/** `sizeof(sqlitedbg_event_record)`. */
-	const val HEADER_BYTES = 72
+	const val HEADER_BYTES = 80
 
 	private const val OFFSET_RECORD_BYTES = 0
 	private const val OFFSET_KIND = 4
@@ -23,6 +23,7 @@ internal object EventDecoder {
 	private const val OFFSET_DATA_BYTES = 52
 	private const val OFFSET_ROWS = 56
 	private const val OFFSET_CHANGES = 64
+	private const val OFFSET_EXECUTION_ID = 72
 
 	private const val FLAG_TRUNCATED = 1
 	private const val FLAG_EXPANDED = 2
@@ -68,6 +69,8 @@ internal object EventDecoder {
 			// -1 in the record: does not apply, or the extension did not see the statement start
 			val rows = buffer.getLong(offset + OFFSET_ROWS).takeIf { it >= 0 && (kind == EventKind.PROFILE || kind == EventKind.ROW) }
 			val changes = buffer.getLong(offset + OFFSET_CHANGES).takeIf { it >= 0 && kind == EventKind.PROFILE }
+			// 0 in the record: none or unknown; CLOSE never has one
+			val executionId = buffer.getLong(offset + OFFSET_EXECUTION_ID).takeIf { it != 0L && kind != EventKind.CLOSE }
 			events +=
 				Event(
 					seq = buffer.getLong(offset + OFFSET_SEQ),
@@ -83,6 +86,7 @@ internal object EventDecoder {
 					changes = changes,
 					rowsCut = kind == EventKind.PROFILE && flags and FLAG_ROWS_CUT != 0,
 					row = if (kind == EventKind.ROW) decodeRow(bytes, buffer, dataStart, dataBytes) else null,
+					executionId = executionId,
 				)
 			offset += recordBytes
 		}

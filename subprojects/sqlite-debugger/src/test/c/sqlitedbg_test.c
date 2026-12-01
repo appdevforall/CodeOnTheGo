@@ -19,6 +19,9 @@
 #include "sqlite3.h"
 #include "sqlitedbg.h"
 
+_Static_assert(offsetof(sqlitedbg_event_record, execution_id) == 72, "execution_id offset");
+_Static_assert(sizeof(sqlitedbg_event_record) == 80, "event record size");
+
 static int g_failures;
 static int g_checks;
 
@@ -74,6 +77,7 @@ typedef struct ev {
 	uint32_t kind, flags;
 	uint64_t seq, conn;
 	int64_t tid, time_ns, duration_ns, rows, changes;
+	uint64_t exec_id;
 	char sql[MAX_ROW_DATA + 8];  // SQL text, or a row's data for SQLITEDBG_EVENT_ROW
 	uint32_t data_bytes;
 } ev;
@@ -122,6 +126,7 @@ static void read_all(uint64_t after, batch *b) {
 		e->duration_ns = rec->duration_ns;
 		e->rows = rec->rows;
 		e->changes = rec->changes;
+		e->exec_id = rec->execution_id;
 		e->data_bytes = rec->data_bytes;
 		memcpy(e->sql, (const char *)buf + off + sizeof *rec, rec->data_bytes);
 		e->sql[rec->data_bytes] = 0;
@@ -1495,11 +1500,12 @@ static int write_row_data(FILE *f, const unsigned char *d, size_t n) {
 	return off == n;
 }
 
-// seq, kind, connection, thread, time, duration, flags, rows, changes, then the SQL or the row data.
+// seq, kind, connection, thread, time, duration, flags, rows, changes, execution id, then the SQL or the row data.
 static int write_tsv_row(FILE *f, const sqlitedbg_event_record *r, const char *data) {
-	fprintf(f, "%llu\t%u\t%llu\t%lld\t%lld\t%lld\t%u\t%lld\t%lld\t", (unsigned long long)r->seq, r->kind,
+	fprintf(f, "%llu\t%u\t%llu\t%lld\t%lld\t%lld\t%u\t%lld\t%lld\t%llu\t", (unsigned long long)r->seq, r->kind,
 	        (unsigned long long)r->connection_id, (long long)r->thread_id, (long long)r->time_ns,
-	        (long long)r->duration_ns, r->flags, (long long)r->rows, (long long)r->changes);
+	        (long long)r->duration_ns, r->flags, (long long)r->rows, (long long)r->changes,
+	        (unsigned long long)r->execution_id);
 	int ok = 1;
 	if (r->kind == SQLITEDBG_EVENT_ROW) ok = write_row_data(f, (const unsigned char *)data, r->data_bytes);
 	else fprintf(f, "%.*s", (int)r->data_bytes, data);

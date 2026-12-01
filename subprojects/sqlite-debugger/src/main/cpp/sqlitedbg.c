@@ -24,7 +24,7 @@ SQLITE_EXTENSION_INIT1
 #define DEFAULT_MAX_SQL_BYTES 4096u
 #define DEFAULT_MAX_VALUE_BYTES 256u
 #define DEFAULT_MAX_ROW_BYTES 4096u
-#define RECORD_HEADER_BYTES 72u
+#define RECORD_HEADER_BYTES 80u
 #define ROW_HEADER_BYTES 8u
 #define ROW_VALUE_BYTES 12u
 // A TEXT or BLOB value larger than this, and larger than what the row can keep, is not read at all:
@@ -33,6 +33,7 @@ SQLITE_EXTENSION_INIT1
 #define ROW_READ_MAX_BYTES ((size_t)1 << 20)
 
 _Static_assert(sizeof(sqlitedbg_event_record) == RECORD_HEADER_BYTES, "event record layout");
+_Static_assert(offsetof(sqlitedbg_event_record, execution_id) == 72, "execution_id offset");
 _Static_assert(sizeof(sqlitedbg_row_header) == ROW_HEADER_BYTES, "row header layout");
 _Static_assert(sizeof(sqlitedbg_row_value) == ROW_VALUE_BYTES, "row value layout");
 
@@ -159,8 +160,8 @@ static size_t utf8_cut(const char *sql, size_t len, size_t max) {
 }
 
 // Adds one record with `len` bytes of data, already within the limits.
-static void add_record(uint32_t kind, uint64_t connection_id, int64_t duration_ns, int64_t rows, int64_t changes,
-                       uint32_t flags, const void *data, size_t len) {
+static uint64_t add_record(uint32_t kind, uint64_t connection_id, int64_t duration_ns, int64_t rows, int64_t changes,
+                           uint32_t flags, const void *data, size_t len, uint64_t exec_id) {
 	int64_t time = now_ns();
 	int64_t tid = this_thread_id();
 	size_t need = (RECORD_HEADER_BYTES + len + 7) & ~(size_t)7;
@@ -181,6 +182,7 @@ static void add_record(uint32_t kind, uint64_t connection_id, int64_t duration_n
 		r->data_bytes = (uint32_t)len;
 		r->rows = rows;
 		r->changes = changes;
+		r->execution_id = exec_id;
 		memcpy((unsigned char *)r + RECORD_HEADER_BYTES, data, len);
 		memset((unsigned char *)r + RECORD_HEADER_BYTES + len, 0, need - RECORD_HEADER_BYTES - len);
 		g_head += need;
@@ -188,13 +190,14 @@ static void add_record(uint32_t kind, uint64_t connection_id, int64_t duration_n
 		if (g_head >= g_cap) g_head = 0;
 	}
 	pthread_mutex_unlock(&g_lock);
+	return seq;
 }
 
-static void add_event(uint32_t kind, uint64_t connection_id, int64_t duration_ns, int64_t rows, int64_t changes,
-                      uint32_t flags, const char *sql, size_t sql_len) {
+static uint64_t add_event(uint32_t kind, uint64_t connection_id, int64_t duration_ns, int64_t rows, int64_t changes,
+                      uint32_t flags, const char *sql, size_t sql_len, uint64_t exec_id) {
 	size_t kept = utf8_cut(sql, sql_len, g_max_sql);
 	if (kept < sql_len) flags |= SQLITEDBG_EVENT_TRUNCATED;
-	add_record(kind, connection_id, duration_ns, rows, changes, flags, sql, kept);
+	return add_record(kind, connection_id, duration_ns, rows, changes, flags, sql, kept, exec_id);
 }
 
 static stmt_slot *find_slot(conn_state *cs, sqlite3_stmt *stmt) {
@@ -228,7 +231,7 @@ static size_t put_value(unsigned char *out, uint8_t type, uint8_t cut, uint32_t 
 // Records the row the statement is on; returns 1 if a ROW event was added, 0 if not (the byte limit
 // is below a row header, or an allocation failed). Each column is read with the accessor of its own
 // type, so nothing is converted and the app's later sqlite3_column_type and values are unchanged.
-static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number) {
+static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64_t exec_id) {
 	uint32_t max_value = __atomic_load_n(&g_max_value, __ATOMIC_RELAXED);
 	size_t budget = __atomic_load_n(&g_max_row, __ATOMIC_RELAXED);
 	// A record must fit beside a pad in the ring (see sqlitedbg_install).
@@ -279,7 +282,7 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number) {
 	if (kept < (uint32_t)columns) flags |= SQLITEDBG_EVENT_TRUNCATED;
 	sqlitedbg_row_header h = {(uint32_t)columns, kept};
 	memcpy(data, &h, sizeof h);
-	add_record(SQLITEDBG_EVENT_ROW, cs->id, -1, number, -1, flags, data, len);
+	add_record(SQLITEDBG_EVENT_ROW, cs->id, -1, number, -1, flags, data, len, exec_id);
 	free(data);
 	return 1;
 }
@@ -349,7 +352,7 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 				}
 			}
 			add_event(is_stmt ? SQLITEDBG_EVENT_STATEMENT : SQLITEDBG_EVENT_PROFILE, cs->id, duration, rows, changes,
-			          flags, sql, strlen(sql));
+			          flags, sql, strlen(sql), 0);
 			if (expanded) sqlite3_free(expanded);
 			break;
 		}
@@ -366,14 +369,14 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 				break;
 			}
 			// Counted only if a ROW event was added; otherwise the cut is flagged, as for the limit.
-			if (record_row(cs, stmt, slot->rows)) slot->recorded++;
+			if (record_row(cs, stmt, slot->rows, 0)) slot->recorded++;
 			else slot->rows_cut = 1;
 			break;
 		}
 		case SQLITE_TRACE_CLOSE:
 			// The close can still fail or leave a zombie, so only mark it: xDestroy frees.
 			__atomic_store_n(&cs->closing, 1, __ATOMIC_RELAXED);
-			add_event(SQLITEDBG_EVENT_CLOSE, cs->id, -1, -1, -1, 0, "", 0);
+			add_event(SQLITEDBG_EVENT_CLOSE, cs->id, -1, -1, -1, 0, "", 0, 0);
 			break;
 	}
 	return 0;

@@ -23,7 +23,8 @@ extern "C" {
 #endif
 
 // The interface version. Raise it when anything below changes shape.
-#define SQLITEDBG_INTERFACE_VERSION 3
+// 4: the event record has execution_id (72 to 80 bytes).
+#define SQLITEDBG_INTERFACE_VERSION 4
 
 // sqlite3_auto_extension's type. On a device the JNI layer looks it up in libsqlite3x.so with
 // dlsym (requery exports every sqlite3_ function); host tests pass SQLite's own.
@@ -129,7 +130,9 @@ typedef struct sqlitedbg_event_record {
     // the event fired (reset or finalized part way, as an INSERT ... RETURNING stepped once, or a step
     // that returned SQLITE_BUSY): its count is then partial or not yet set.
     int64_t changes;
-} sqlitedbg_event_record;       // 72 bytes; the data follows
+    // The run of a statement this event belongs to (see the README); 0: none or unknown.
+    uint64_t execution_id;
+} sqlitedbg_event_record;       // 80 bytes; the data follows
 
 // How many statements per connection the extension follows at once, to number their rows and count
 // their changes. A connection that steps more statements in turn than this loses the oldest:
