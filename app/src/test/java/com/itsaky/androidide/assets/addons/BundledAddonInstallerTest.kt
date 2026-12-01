@@ -12,6 +12,10 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class BundledAddonInstallerTest {
 	@get:Rule
@@ -316,5 +320,40 @@ class BundledAddonInstallerTest {
 		assertThat(installed.failure).isNull()
 		assertThat(old.exists()).isFalse()
 		assertThat(pluginsDir.list()!!.toList()).containsExactly(installed.file!!.name)
+	}
+
+	@Test
+	fun `two bundled plugins of one ID installed at once leave one build`() {
+		// Every scan for other builds reads this plugin of another ID. That read waits for the other install's
+		// scan to reach it too, up to a limit, so without serialisation both scans finish before either move.
+		pluginsDir.mkdirs()
+		File(pluginsDir, "other.cgp").writeText("other plugin")
+		val bothScanning = CountDownLatch(2)
+		val waited = ThreadLocal.withInitial { false }
+		val readPluginId: (File) -> String? = { file ->
+			if (file.name == "other.cgp") {
+				if (!waited.get()) {
+					waited.set(true)
+					bothScanning.countDown()
+					bothScanning.await(500, TimeUnit.MILLISECONDS)
+				}
+				"com.example.other"
+			} else {
+				"com.example.plugin"
+			}
+		}
+		val failures = CopyOnWriteArrayList<Throwable>()
+		val threads =
+			listOf("first build", "second build").map { text ->
+				thread {
+					runCatching { installer(readPluginId).install(BundledAddonKind.PLUGIN, "$text.cgp", bytes(text)) }
+						.onFailure { failures += it }
+				}
+			}
+		threads.forEach { it.join() }
+
+		assertThat(failures).isEmpty()
+		val builds = pluginsDir.listFiles { f -> f.name.endsWith(".cgp") && f.name != "other.cgp" }!!
+		assertThat(builds.map { it.readText() }).hasSize(1)
 	}
 }
