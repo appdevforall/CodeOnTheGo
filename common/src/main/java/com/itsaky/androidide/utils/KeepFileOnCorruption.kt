@@ -1,0 +1,32 @@
+package com.itsaky.androidide.utils
+
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
+import org.slf4j.LoggerFactory
+
+/**
+ * A [DatabaseErrorHandler] that leaves the database's file in place (ADFA-7399).
+ *
+ * `SQLiteDatabase.openDatabase(path, factory, flags)` installs Android's `DefaultDatabaseErrorHandler`,
+ * which closes the database and deletes its file when a query reports corruption. None of the files
+ * the app opens this way are the app's to delete on a failed read: documentation.db is written by the
+ * asset installers, in place, so a read during a copy can see a page not yet written and report it as
+ * corruption; a debug database on the sdcard is the developer's; a project database is the user's. The
+ * query still fails with the corruption error, and the caller reports it as before.
+ */
+object KeepFileOnCorruption : DatabaseErrorHandler {
+	private val log = LoggerFactory.getLogger(KeepFileOnCorruption::class.java)
+
+	override fun onCorruption(dbObj: SQLiteDatabase) {
+		log.warn("SQLite reported corruption in '{}'; leaving the file in place", dbObj.path)
+	}
+}
+
+/**
+ * Opens [path] as `SQLiteDatabase.openDatabase(path, null, flags)` does, but a corruption error
+ * leaves the file in place: see [KeepFileOnCorruption].
+ */
+fun openDatabaseKeepingFile(
+	path: String,
+	flags: Int,
+): SQLiteDatabase = SQLiteDatabase.openDatabase(path, null, flags, KeepFileOnCorruption)

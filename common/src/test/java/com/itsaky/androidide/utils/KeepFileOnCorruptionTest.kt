@@ -1,0 +1,73 @@
+package com.itsaky.androidide.utils
+
+import android.database.DefaultDatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
+import com.google.common.truth.Truth.assertThat
+import org.junit.Assert.assertThrows
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+import java.io.RandomAccessFile
+
+@RunWith(RobolectricTestRunner::class)
+class KeepFileOnCorruptionTest {
+	@get:Rule
+	val folder = TemporaryFolder()
+
+	// Android's default handler deletes the file; this one is passed wherever the app opens a file
+	// it does not own (ADFA-7399). The default's deletion is the control: it shows the check can fail.
+	@Test
+	fun `the handler leaves the file in place, where Android's default deletes it`() {
+		val kept = database("kept.db")
+		val deleted = database("deleted.db")
+
+		openDatabaseKeepingFile(kept.absolutePath, SQLiteDatabase.OPEN_READONLY).use { KeepFileOnCorruption.onCorruption(it) }
+		// Not in use {}: the default handler closes the database itself.
+		DefaultDatabaseErrorHandler().onCorruption(
+			SQLiteDatabase.openDatabase(deleted.absolutePath, null, SQLiteDatabase.OPEN_READONLY),
+		)
+
+		assertThat(kept.exists()).isTrue()
+		assertThat(deleted.exists()).isFalse()
+	}
+
+	// A read of documentation.db while an installer rewrites it in place can reach pages not yet
+	// written. The read fails, and the file stays for the installer to finish.
+	@Test
+	fun `a read of a damaged file fails and leaves the file in place`() {
+		val file = database("documentation.db")
+		zeroPagesAfterTheSecond(file)
+
+		openDatabaseKeepingFile(file.absolutePath, SQLiteDatabase.OPEN_READONLY).use { database ->
+			assertThrows(SQLiteException::class.java) {
+				database.rawQuery("SELECT sum(length(data)) FROM t", null).use { it.moveToFirst() }
+			}
+		}
+
+		assertThat(file.exists()).isTrue()
+	}
+
+	/** A database whose table `t` spans many pages: 50 rows of 4,000 random bytes. */
+	private fun database(name: String): File {
+		val file = File(folder.root, name)
+		SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+			db.execSQL("CREATE TABLE t (data BLOB)")
+			repeat(50) { db.execSQL("INSERT INTO t VALUES (randomblob(4000))") }
+		}
+		return file
+	}
+
+	private fun zeroPagesAfterTheSecond(file: File) {
+		RandomAccessFile(file, "rw").use { raf ->
+			raf.seek(16)
+			val pageSize = raf.readUnsignedShort().let { if (it == 1) 65_536 else it }
+			val from = 2L * pageSize
+			raf.seek(from)
+			raf.write(ByteArray((raf.length() - from).toInt()))
+		}
+	}
+}

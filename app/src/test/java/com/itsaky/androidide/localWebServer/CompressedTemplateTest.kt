@@ -6,6 +6,7 @@ import com.itsaky.androidide.documentation.DocumentationContentSource
 import com.itsaky.androidide.documentation.DocumentationLookup
 import com.itsaky.androidide.logging.provider.IdeLogRouter
 import com.itsaky.androidide.utils.BrotliDictionaryCodec
+import com.itsaky.androidide.utils.KeepFileOnCorruption
 import com.itsaky.androidide.utils.toDirectByteBuffer
 import io.mockk.every
 import io.mockk.mockk
@@ -54,7 +55,7 @@ class CompressedTemplateTest {
 	@Test
 	fun `a template compressed against the database's dictionary renders`() {
 		val dictionary = dictionary("kotlin")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to stored(page("kotlin"), dictionary))
 
 		assertEquals(page("kotlin").replace("{{ who }}", "Kotlin"), render(source()))
@@ -66,7 +67,7 @@ class CompressedTemplateTest {
 	fun `a compressed template's non-ASCII text renders as UTF-8`() {
 		val dictionary = dictionary("kotlin")
 		val template = "$NON_ASCII ${page("kotlin")}"
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to stored(template, dictionary))
 
 		assertArrayEquals(template.replace("{{ who }}", "Kotlin").toByteArray(Charsets.UTF_8), renderedBytes(source()))
@@ -76,7 +77,7 @@ class CompressedTemplateTest {
 	fun `a version 2 database's plain non-ASCII template renders as UTF-8`() {
 		val dictionary = dictionary("kotlin")
 		val template = "$NON_ASCII ${page("kotlin")}"
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to template.toByteArray(Charsets.UTF_8), declaredMajorVersion = 2)
 
 		assertArrayEquals(template.replace("{{ who }}", "Kotlin").toByteArray(Charsets.UTF_8), renderedBytes(source()))
@@ -85,7 +86,7 @@ class CompressedTemplateTest {
 	@Test
 	fun `an included template is decoded too`() {
 		val dictionary = dictionary("kotlin")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			database(
 				dictionary,
 				"page.peb" to stored("""{% include "nav.peb" %}|${page("kotlin")}""", dictionary),
@@ -100,7 +101,7 @@ class CompressedTemplateTest {
 	@Test
 	fun `a version 2 database's plain template renders`() {
 		val dictionary = dictionary("kotlin")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to page("kotlin").toByteArray(), declaredMajorVersion = 2)
 
 		assertEquals(page("kotlin").replace("{{ who }}", "Kotlin"), render(source()))
@@ -112,7 +113,7 @@ class CompressedTemplateTest {
 	@Test
 	fun `a version 3 template that does not decode fails its page and is logged`() {
 		val dictionary = dictionary("kotlin")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to page("kotlin").toByteArray())
 		val errors = mutableListOf<String>()
 		val sink = IdeLogRouter.ExternalSink { level, _, message, _ -> if (level == Level.ERROR) errors += message }
@@ -137,9 +138,9 @@ class CompressedTemplateTest {
 	fun `after a swap, templates are decoded with the new database's dictionary`() {
 		val installedDictionary = dictionary("kotlin")
 		val debugDictionary = dictionary("scalax")
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns
 			database(installedDictionary, "page.peb" to stored(page("kotlin"), installedDictionary))
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns
 			database(debugDictionary, "page.peb" to stored(page("scalax"), debugDictionary))
 		val source = source()
 
@@ -153,9 +154,9 @@ class CompressedTemplateTest {
 	@Test
 	fun `a swap from a version 2 file to a version 3 file renders both`() {
 		val dictionary = dictionary("kotlin")
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to page("kotlin").toByteArray(), declaredMajorVersion = 2)
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to stored(page("scalax"), dictionary))
 		val source = source()
 
@@ -169,9 +170,9 @@ class CompressedTemplateTest {
 	@Test
 	fun `a swap from a version 3 file to a version 2 file renders both`() {
 		val dictionary = dictionary("kotlin")
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to stored(page("kotlin"), dictionary))
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns
 			database(dictionary, "page.peb" to page("scalax").toByteArray(), declaredMajorVersion = 2)
 		val source = source()
 

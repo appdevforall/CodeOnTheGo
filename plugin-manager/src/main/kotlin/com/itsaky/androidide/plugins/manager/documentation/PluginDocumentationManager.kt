@@ -13,6 +13,7 @@ import com.itsaky.androidide.resources.R
 import com.itsaky.androidide.utils.BrotliDictionaryCodec
 import com.itsaky.androidide.utils.expectsCompressionDictionary
 import com.itsaky.androidide.utils.loadCompressionDictionary
+import com.itsaky.androidide.utils.openDatabaseKeepingFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -54,7 +55,7 @@ class PluginDocumentationManager(
 					Log.w(TAG, "documentation.db not yet available at: ${dbFile.absolutePath}")
 					return@withContext null
 				}
-				SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+				openDatabaseKeepingFile(dbFile.absolutePath, SQLiteDatabase.OPEN_READWRITE)
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to open documentation.db for plugin writes", e)

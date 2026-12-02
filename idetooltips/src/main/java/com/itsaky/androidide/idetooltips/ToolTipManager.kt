@@ -37,6 +37,7 @@ import com.itsaky.androidide.utils.Environment
 import com.itsaky.androidide.utils.FeedbackManager
 import com.itsaky.androidide.utils.UrlManager
 import com.itsaky.androidide.utils.isSystemInDarkMode
+import com.itsaky.androidide.utils.openDatabaseKeepingFile
 import com.itsaky.androidide.utils.toCssHex
 import com.itsaky.androidide.resources.R as ResR
 import kotlinx.coroutines.CancellationException
@@ -76,7 +77,7 @@ object TooltipManager {
 			}
 
 			try {
-				SQLiteDatabase.openDatabase(dbPath, null, SQLiteDatabase.OPEN_READONLY).use { database ->
+				openDatabaseKeepingFile(dbPath, SQLiteDatabase.OPEN_READONLY).use { database ->
 					val lastChange = try {
 						DatabaseVersionResolver.resolveDatabaseVersion(database)
 					} catch (e: Exception) {
