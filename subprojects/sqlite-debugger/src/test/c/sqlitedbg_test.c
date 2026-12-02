@@ -632,8 +632,8 @@ static void test_changes(void) {
 	exec_ok(g_main, "UPDATE c SET a = a WHERE 0");
 	// t's trigger inserts into log too: only the insert's own row counts
 	exec_ok(g_main, "INSERT INTO t VALUES(5)");
-	// a WITH ... INSERT is DML and keeps its count
-	exec_ok(g_main, "/* lead */ WITH w(x) AS (SELECT 1 UNION ALL SELECT 2) INSERT INTO c SELECT x FROM w");
+	// a WITH ... INSERT is DML and keeps its count after a comment
+	exec_ok(g_main, "/*c*/ WITH w(x) AS (VALUES(1),(2)) INSERT INTO c SELECT x FROM w");
 	// a PRAGMA stepped once, a 3-row INSERT, then the PRAGMA finished: sqlite3_changes64 holds the
 	// INSERT's 3 at the PRAGMA's PROFILE, which is not the PRAGMA's
 	exec_ok(g_main, "BEGIN");
@@ -661,7 +661,7 @@ static void test_changes(void) {
 	    {"CREATE TABLE c2(a)", 0, 0},
 	    {"UPDATE c SET a = a WHERE 0", 0, 0},
 	    {"INSERT INTO t VALUES(5)", 1, 0},
-	    {"/* lead */ WITH w(x) AS (SELECT 1 UNION ALL SELECT 2) INSERT INTO c SELECT x FROM w", 2, 0},
+	    {"/*c*/ WITH w(x) AS (VALUES(1),(2)) INSERT INTO c SELECT x FROM w", 2, 0},
 	    {"INSERT INTO c VALUES(1),(2),(3)", 3, 0},
 	};
 	for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
