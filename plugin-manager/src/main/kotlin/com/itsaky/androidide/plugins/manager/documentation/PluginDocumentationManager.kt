@@ -424,7 +424,12 @@ class PluginDocumentationManager(
 				Log.d(TAG, "documentation.db not available yet for Tier 3 verify of $pluginId")
 				return@withContext false
 			}
-			if (isPluginTier3DocumentationInstalled(pluginId) && installedGeneration(pluginId) == TIER3_COMPRESSION_GENERATION) {
+			val installed = pluginTier3State(pluginId)
+			if (installed == null) {
+				Log.w(TAG, "Cannot check Tier 3 docs for $pluginId; not writing to documentation.db now")
+				return@withContext false
+			}
+			if (installed && installedGeneration(pluginId) == TIER3_COMPRESSION_GENERATION) {
 				Log.d(TAG, "Tier 3 docs already present for $pluginId")
 				return@withContext true
 			}
@@ -467,11 +472,15 @@ class PluginDocumentationManager(
 	private fun tier3Preferences(): SharedPreferences = context.getSharedPreferences(TIER3_PREFS, Context.MODE_PRIVATE)
 
 	/**
-	 * Check if any Tier 3 content rows exist for this plugin.
+	 * Check if any Tier 3 content rows exist for this plugin. False too when the check cannot tell:
+	 * see [pluginTier3State].
 	 */
-	suspend fun isPluginTier3DocumentationInstalled(pluginId: String): Boolean =
+	suspend fun isPluginTier3DocumentationInstalled(pluginId: String): Boolean = pluginTier3State(pluginId) == true
+
+	/** As [pluginDocumentationState], for [pluginId]'s Tier 3 rows. */
+	private suspend fun pluginTier3State(pluginId: String): Boolean? =
 		withContext(Dispatchers.IO) {
-			val db = getPluginDatabase() ?: return@withContext false
+			val db = getPluginDatabase() ?: return@withContext null
 			try {
 				val prefix = "plugin/$pluginId"
 				db
@@ -482,7 +491,7 @@ class PluginDocumentationManager(
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to probe Tier 3 installation for $pluginId", e)
-				false
+				null
 			} finally {
 				db.close()
 			}
@@ -608,11 +617,20 @@ class PluginDocumentationManager(
 		}
 
 	/**
-	 * Check if documentation for a specific plugin exists in documentation.db.
+	 * Check if documentation for a specific plugin exists in documentation.db. False too when the
+	 * check cannot tell: see [pluginDocumentationState].
 	 */
-	suspend fun isPluginDocumentationInstalled(pluginId: String): Boolean =
+	suspend fun isPluginDocumentationInstalled(pluginId: String): Boolean = pluginDocumentationState(pluginId) == true
+
+	/**
+	 * Whether [pluginId]'s tooltips are in documentation.db, or null when the file cannot be opened or
+	 * the check fails. An installer rewriting the file in place is the likely cause (ADFA-7399), so the
+	 * verify calls write nothing then: rows written into a file mid-copy could leave the new one
+	 * damaged. The next verify, after the copy, installs them.
+	 */
+	private suspend fun pluginDocumentationState(pluginId: String): Boolean? =
 		withContext(Dispatchers.IO) {
-			val db = getPluginDatabase() ?: return@withContext false
+			val db = getPluginDatabase() ?: return@withContext null
 
 			try {
 				val cursor =
@@ -626,7 +644,7 @@ class PluginDocumentationManager(
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to check plugin documentation for $pluginId", e)
-				false
+				null
 			} finally {
 				db.close()
 			}
@@ -645,9 +663,18 @@ class PluginDocumentationManager(
 				return@withContext false
 			}
 
-			if (!isPluginDocumentationInstalled(pluginId)) {
-				Log.d(TAG, "Plugin documentation missing for $pluginId, recreating...")
-				return@withContext installPluginDocumentation(pluginId, plugin)
+			when (pluginDocumentationState(pluginId)) {
+				null -> {
+					Log.w(TAG, "Cannot check plugin documentation for $pluginId; not writing to documentation.db now")
+					return@withContext false
+				}
+
+				false -> {
+					Log.d(TAG, "Plugin documentation missing for $pluginId, recreating...")
+					return@withContext installPluginDocumentation(pluginId, plugin)
+				}
+
+				true -> {}
 			}
 
 			Log.d(TAG, "Plugin documentation already exists for $pluginId")
@@ -670,11 +697,19 @@ class PluginDocumentationManager(
 
 			for ((pluginId, plugin) in plugins) {
 				try {
-					if (!isPluginDocumentationInstalled(pluginId)) {
-						Log.d(TAG, "Recreating missing documentation for plugin: $pluginId")
-						if (installPluginDocumentation(pluginId, plugin)) {
-							recreatedCount++
+					when (pluginDocumentationState(pluginId)) {
+						null -> {
+							Log.w(TAG, "Cannot check documentation for plugin $pluginId; not writing to documentation.db now")
 						}
+
+						false -> {
+							Log.d(TAG, "Recreating missing documentation for plugin: $pluginId")
+							if (installPluginDocumentation(pluginId, plugin)) {
+								recreatedCount++
+							}
+						}
+
+						true -> {}
 					}
 				} catch (e: Throwable) {
 					if (e is CancellationException) throw e

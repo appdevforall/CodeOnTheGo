@@ -2,6 +2,9 @@ package com.itsaky.androidide.plugins.manager.documentation
 
 import android.database.sqlite.SQLiteDatabase
 import com.google.common.truth.Truth.assertThat
+import com.itsaky.androidide.plugins.PluginContext
+import com.itsaky.androidide.plugins.extensions.DocumentationExtension
+import com.itsaky.androidide.plugins.extensions.PluginTooltipEntry
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,21 +17,17 @@ import java.io.RandomAccessFile
 /**
  * The plugin manager's read of documentation.db that hits SQLite's corruption error, as one during
  * an installer's rewrite of the file in place can, fails without deleting the file (ADFA-7399).
- * Android's default error handler would delete it.
+ * Android's default error handler would delete it. Nor does a check that fails lead to a write into
+ * the file: mid-copy, that could leave the new file damaged.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
 class PluginDocumentationCorruptionTest {
+	private val context = RuntimeEnvironment.getApplication()
+
 	@Test
 	fun `a check of a damaged documentation database leaves the file in place`() {
-		val context = RuntimeEnvironment.getApplication()
-		val file = context.getDatabasePath("documentation.db").apply { parentFile?.mkdirs() }
-		// The check scans TooltipCategories, one row a page.
-		SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
-			db.execSQL("CREATE TABLE TooltipCategories (id INTEGER PRIMARY KEY, category TEXT)")
-			repeat(50) { db.execSQL("INSERT INTO TooltipCategories (category) VALUES (hex(randomblob(2000)))") }
-		}
-		zeroPagesAfterTheSecond(file)
+		val file = damagedTooltipDatabase()
 
 		val installed = runBlocking { PluginDocumentationManager(context).isPluginDocumentationInstalled("example") }
 
@@ -36,13 +35,89 @@ class PluginDocumentationCorruptionTest {
 		assertThat(file.exists()).isTrue()
 	}
 
-	private fun zeroPagesAfterTheSecond(file: File) {
+	// A failed check is not "missing": the tooltips are not reinstalled into the damaged file.
+	@Test
+	fun `a verify whose check fails writes nothing to the file`() {
+		damagedTooltipDatabase()
+		val plugin = FakeDocumentationPlugin()
+
+		val verified = runBlocking { PluginDocumentationManager(context).verifyAndRecreateDocumentation("example", plugin) }
+
+		assertThat(verified).isFalse()
+		assertThat(plugin.installsOffered).isEqualTo(0)
+	}
+
+	// The same for Tier 3: the install would ask for the asset path a second time.
+	@Test
+	fun `a Tier 3 verify whose check fails writes nothing to the file`() {
+		damagedDatabase(
+			"CREATE TABLE Content (id INTEGER PRIMARY KEY, path TEXT)",
+			"INSERT INTO Content (path) VALUES (hex(randomblob(2000)))",
+		)
+		val plugin = FakeDocumentationPlugin(tier3AssetPath = "docs")
+
+		val verified =
+			runBlocking {
+				PluginDocumentationManager(context).verifyAndRecreateTier3Documentation("example", plugin, "/nonexistent.apk")
+			}
+
+		assertThat(verified).isFalse()
+		assertThat(plugin.tier3PathReads).isEqualTo(1)
+	}
+
+	// The check scans TooltipCategories, one row a page.
+	private fun damagedTooltipDatabase(): File =
+		damagedDatabase(
+			"CREATE TABLE TooltipCategories (id INTEGER PRIMARY KEY, category TEXT)",
+			"INSERT INTO TooltipCategories (category) VALUES (hex(randomblob(2000)))",
+		)
+
+	/** documentation.db with one table of 50 rows, [insert] each, and every page after the second zeroed. */
+	private fun damagedDatabase(
+		create: String,
+		insert: String,
+	): File {
+		val file = context.getDatabasePath("documentation.db").apply { parentFile?.mkdirs() }
+		SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+			db.execSQL(create)
+			repeat(50) { db.execSQL(insert) }
+		}
 		RandomAccessFile(file, "rw").use { raf ->
 			raf.seek(16)
 			val pageSize = raf.readUnsignedShort().let { if (it == 1) 65_536 else it }
 			val from = 2L * pageSize
 			raf.seek(from)
 			raf.write(ByteArray((raf.length() - from).toInt()))
+		}
+		return file
+	}
+
+	private class FakeDocumentationPlugin(
+		private val tier3AssetPath: String? = null,
+	) : DocumentationExtension {
+		var installsOffered = 0
+		var tier3PathReads = 0
+
+		override fun initialize(context: PluginContext) = true
+
+		override fun activate() = true
+
+		override fun deactivate() = true
+
+		override fun dispose() {}
+
+		override fun getTooltipCategory() = "example"
+
+		override fun getTooltipEntries() = listOf(PluginTooltipEntry(tag = "example.help", summary = "Help"))
+
+		override fun onDocumentationInstall(): Boolean {
+			installsOffered++
+			return true
+		}
+
+		override fun getTier3DocsAssetPath(): String? {
+			tier3PathReads++
+			return tier3AssetPath
 		}
 	}
 }

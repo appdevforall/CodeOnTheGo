@@ -351,13 +351,8 @@ class WebServerTest {
 		}
 	}
 
-	// ADFA-5179 rewrote the bookshelf query: the old JSON1/group_concat version turned an empty join
-	// into a 500 (group_concat over no rows is NULL, and reading that as a blob threw). The contract
-	// now is a normal page -- 200, rendered from the empty-shelf {"result":[]} payload. The sibling
-	// Bookshelf*Tests pin readBookshelf/bookshelfJson directly; this one proves the HTTP layer, where
-	// the blank-context render guard sits outside realHandleBsEndpoint's try/catch and would 500.
-	// The project database is the user's: a corruption error while /pr/pr reads it must not let
-	// Android's default error handler delete it (ADFA-7399).
+	// The recent-projects database holds the user's list: a corruption error while /pr/pr reads it
+	// must not let Android's default error handler delete it (ADFA-7399).
 	@Test
 	fun `the project database is opened with the handler that keeps the file`() {
 		val port = freePort()
@@ -385,6 +380,11 @@ class WebServerTest {
 		}
 	}
 
+	// ADFA-5179 rewrote the bookshelf query: the old JSON1/group_concat version turned an empty join
+	// into a 500 (group_concat over no rows is NULL, and reading that as a blob threw). The contract
+	// now is a normal page -- 200, rendered from the empty-shelf {"result":[]} payload. The sibling
+	// Bookshelf*Tests pin readBookshelf/bookshelfJson directly; this one proves the HTTP layer, where
+	// the blank-context render guard sits outside realHandleBsEndpoint's try/catch and would 500.
 	@Test
 	fun `an empty bookshelf join answers 200 with an empty shelf`() {
 		val port = freePort()

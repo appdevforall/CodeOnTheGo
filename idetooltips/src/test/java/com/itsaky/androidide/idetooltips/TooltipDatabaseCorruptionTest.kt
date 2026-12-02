@@ -3,6 +3,7 @@ package com.itsaky.androidide.idetooltips
 import android.database.sqlite.SQLiteDatabase
 import com.itsaky.androidide.utils.Environment
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -25,6 +26,14 @@ import java.io.RandomAccessFile
 class TooltipDatabaseCorruptionTest {
 	@get:Rule
 	val folder = TemporaryFolder()
+
+	// A global the test sets: put back for the tests that run after it.
+	private val docDbBefore: File? = Environment.DOC_DB
+
+	@After
+	fun restoreDocDb() {
+		Environment.DOC_DB = docDbBefore
+	}
 
 	@Test
 	fun `a tooltip read from a damaged documentation database leaves the file in place`() {

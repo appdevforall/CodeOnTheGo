@@ -11,8 +11,9 @@ import org.slf4j.LoggerFactory
  * which closes the database and deletes its file when a query reports corruption. None of the files
  * the app opens this way are the app's to delete on a failed read: documentation.db is written by the
  * asset installers, in place, so a read during a copy can see a page not yet written and report it as
- * corruption; a debug database on the sdcard is the developer's; a project database is the user's. The
- * query still fails with the corruption error, and the caller reports it as before.
+ * corruption; a debug database on the sdcard is the developer's; and the recent-projects database that
+ * `WebServer`'s /pr/pr debug page reads is Room's, holding the user's list, which a debug page must not
+ * delete. The query still fails with the corruption error, and the caller reports it as before.
  */
 object KeepFileOnCorruption : DatabaseErrorHandler {
 	private val log = LoggerFactory.getLogger(KeepFileOnCorruption::class.java)

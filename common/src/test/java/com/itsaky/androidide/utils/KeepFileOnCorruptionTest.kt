@@ -2,7 +2,7 @@ package com.itsaky.androidide.utils
 
 import android.database.DefaultDatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import com.google.common.truth.Truth.assertThat
 import org.junit.Assert.assertThrows
 import org.junit.Rule
@@ -36,19 +36,36 @@ class KeepFileOnCorruptionTest {
 	}
 
 	// A read of documentation.db while an installer rewrites it in place can reach pages not yet
-	// written. The read fails, and the file stays for the installer to finish.
+	// written. The read fails, and the file stays for the installer to finish. The corruption
+	// exception is the one SQLiteQuery hands to the error handler.
 	@Test
 	fun `a read of a damaged file fails and leaves the file in place`() {
 		val file = database("documentation.db")
 		zeroPagesAfterTheSecond(file)
 
 		openDatabaseKeepingFile(file.absolutePath, SQLiteDatabase.OPEN_READONLY).use { database ->
-			assertThrows(SQLiteException::class.java) {
-				database.rawQuery("SELECT sum(length(data)) FROM t", null).use { it.moveToFirst() }
-			}
+			assertThrows(SQLiteDatabaseCorruptException::class.java) { readAll(database) }
 		}
 
 		assertThat(file.exists()).isTrue()
+	}
+
+	// The control for the test above: the same read of the same damaged file, opened as the app
+	// opened it before, deletes the file. So that read does reach the error handler.
+	@Test
+	fun `the same read through Android's default handler deletes the file`() {
+		val file = database("documentation.db")
+		zeroPagesAfterTheSecond(file)
+
+		// Not in use {}: the default handler closes the database itself.
+		val database = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+		assertThrows(SQLiteDatabaseCorruptException::class.java) { readAll(database) }
+
+		assertThat(file.exists()).isFalse()
+	}
+
+	private fun readAll(database: SQLiteDatabase) {
+		database.rawQuery("SELECT sum(length(data)) FROM t", null).use { it.moveToFirst() }
 	}
 
 	/** A database whose table `t` spans many pages: 50 rows of 4,000 random bytes. */
