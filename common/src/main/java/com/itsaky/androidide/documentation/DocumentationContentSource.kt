@@ -1320,7 +1320,7 @@ class DocumentationContentSource internal constructor(
 		// attempt. Not in a file in WAL mode, as the plugin manager's read-write open leaves it on
 		// Android 9 until ADFA-7399 (a file switched before then can stay so): a commit there may
 		// reach only the -wal file, leaving the length and modification time as they were. Until
-		// ADFA-7399, that open can also write android_metadata, in a transaction of its own.
+		// ADFA-7399, that open can also write android_metadata, in transactions of its own.
 		private const val READ_ATTEMPTS = 3
 		private const val READ_AGAIN_DELAY_MS = 50L
 
