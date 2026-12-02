@@ -176,9 +176,9 @@ data class RequestLookup(
  *
  * Thread-safe: [lookup] holds a read lock for each attempt at a read, and [withDatabase] for its
  * block, and the swap takes the write lock, since swapping closes the handle a reader could be
- * using. Readers share the read lock and wait only briefly: for the write lock, which the first
- * open, a swap or reopen, [close] and [clearTemplateCache] take (a page read again calls the
- * last), and for the codec's and the block cache's own locks. A block is decoded and
+ * using. Readers share the read lock. The write lock is taken by an open while no handle is open,
+ * a swap or reopen, [close], and [clearTemplateCache], which a page read again calls. A block is
+ * decoded and
  * cached under the read lock, and a swap clears the cache under the write lock, so a block decoded
  * from one database is never served from another. A file rewritten in place before the swap check
  * notices is caught by keying on the file's state: each cached block (see [decodedBlock]), and
