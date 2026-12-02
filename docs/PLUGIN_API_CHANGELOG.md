@@ -42,7 +42,7 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
-### 26.49 — unreleased
+### 26.49 — 2026-12-01
 - **added — Show the IDE's own documentation from a plugin** _(ADFA-7134)_
   `IdeTooltipService.showTooltip(anchorView, category, tag)` now reads the IDE's documentation
   when `category` is `ide`, `java`, `kotlin` or `xml`, for example
