@@ -55,7 +55,10 @@ class FakeDebugEngine(
 	/** Adds [event] as the next one, numbered after the events before it whatever its own [Event.seq]. */
 	fun addEvent(event: Event) {
 		lastSeq++
-		buffered.addLast(event.copy(seq = lastSeq))
+		// A native STATEMENT's execution id is its own seq: keep it so when the seq changes. Null ids, and the
+		// parent ids of ROW and PROFILE events, stay as given.
+		val own = event.kind == EventKind.STATEMENT && event.executionId == event.seq
+		buffered.addLast(event.copy(seq = lastSeq, executionId = if (own) lastSeq else event.executionId))
 	}
 
 	/** Drops the [count] oldest buffered events, as a full native buffer would. */
