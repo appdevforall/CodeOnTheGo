@@ -126,6 +126,8 @@ internal object EventDecoder {
 				when (type) {
 					SQLITE_INTEGER, SQLITE_FLOAT -> {
 						require(stored == 8) { "row at $start: number $i is $stored bytes" }
+						// The producer never cuts a number: full_bytes is the stored 8.
+						require(full == stored) { "row at $start: number $i has stored_bytes=$stored full_bytes=$full" }
 						if (type == SQLITE_INTEGER) buffer.getLong(pos) else buffer.getDouble(pos)
 					}
 
@@ -139,6 +141,7 @@ internal object EventDecoder {
 
 					SQLITE_NULL -> {
 						require(stored == 0) { "row at $start: null $i has $stored bytes" }
+						require(full == 0) { "row at $start: null $i has full_bytes=$full" }
 						null
 					}
 
