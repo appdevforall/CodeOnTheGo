@@ -436,6 +436,23 @@ public class JniQueryTest {
 				"25 parameter 2 has no name (a ? or a gap in the ?NNN numbers): pass args as an array instead", "named: an anonymous ?");
 		eq(namedRefusal(srv, "SELECT ?2", new Object[] {1L}, new String[] {"?2"}),
 				"25 parameter 1 has no name (a ? or a gap in the ?NNN numbers): pass args as an array instead", "named: a gap in ?NNN");
+		eq(namedRefusal(srv, "SELECT ?1, ?3", new Object[] {1L, 3L}, new String[] {"?1", "?3"}),
+				"25 parameter 2 has no name (a ? or a gap in the ?NNN numbers): pass args as an array instead",
+				"named: a gap in the middle of ?NNN");
+		// one bare key binds every prefix of that name
+		r = named(srv, "SELECT :id, @id", new Object[] {7L}, new String[] {"id"}, 0, 10, 4096, 1024, MAX, FAR);
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList(7L, 7L), "named: a bare key binds :id and @id");
+		// an unknown key over 100 bytes is shown cut on a whole character, never mid-character
+		for (String unit : new String[] {"\u65e5", "x\u00e9"}) {
+			String key = unit.repeat(80);
+			String got = namedRefusal(srv, "SELECT :a", new Object[] {1L, 2L}, new String[] {"a", key});
+			String head = "25 the statement has no parameter named ";
+			check(got != null && got.startsWith(head), "named: long key refused: " + got);
+			String shown = got.substring(head.length());
+			check(shown.indexOf('\uFFFD') < 0, "named: long key shown without U+FFFD: " + shown);
+			check(key.startsWith(shown) && shown.length() > 0 && shown.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 100,
+					"named: long key shown as a whole-character prefix of at most 100 bytes: " + shown);
+		}
 		eq(namedRefusal(srv, "SELECT :a", new Object[] {1L}, new String[] {":b"}),
 				"25 the statement has no parameter named :b, and no value was given for parameter :a",
 				"named: a prefixed key matches only that prefix");
