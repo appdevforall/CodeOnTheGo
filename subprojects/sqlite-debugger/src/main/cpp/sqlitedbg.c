@@ -8,9 +8,11 @@
 #define _GNU_SOURCE
 #endif
 
+#include <ctype.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/syscall.h>
@@ -301,6 +303,30 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64
 	return 1;
 }
 
+// Whether sql starts with INSERT, UPDATE, DELETE or REPLACE (a leading WITH counts), after whitespace and
+// comments: the statements that set sqlite3_changes64.
+static int is_dml_sql(const char *sql) {
+	if (!sql) return 0;
+	for (;;) {
+		while (*sql == ' ' || *sql == '\t' || *sql == '\n' || *sql == '\r' || *sql == '\f') sql++;
+		if (sql[0] == '-' && sql[1] == '-') {
+			while (*sql && *sql != '\n') sql++;
+		} else if (sql[0] == '/' && sql[1] == '*') {
+			sql += 2;
+			while (*sql && !(sql[0] == '*' && sql[1] == '/')) sql++;
+			if (*sql) sql += 2;
+		} else {
+			break;
+		}
+	}
+	static const char *const words[] = {"INSERT", "UPDATE", "DELETE", "REPLACE", "WITH"};
+	for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
+		size_t n = strlen(words[i]);
+		if (!strncasecmp(sql, words[i], n) && !isalnum((unsigned char)sql[n]) && sql[n] != '_') return 1;
+	}
+	return 0;
+}
+
 // sqlite3_trace_v2 callback. C is the connection's conn_state, which lives until SQLite frees the
 // connection, so it outlives every callback.
 static int trace_cb(unsigned type, void *c, void *p, void *x) {
@@ -384,12 +410,15 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 					if (!sqlite3_stmt_readonly(stmt)) {
 						// sqlite3_changes64 is this statement's count once it has run, but only INSERT, UPDATE
 						// and DELETE set it: after a CREATE TABLE it still holds the last write's. A total that
-						// did not move means the statement changed nothing.
+						// did not move means the statement changed nothing. If it moved and the statement is not
+						// one of those (a PRAGMA stepped across another statement's INSERT), the count is
+						// another statement's: unknown.
 						sqlite3 *db = sqlite3_db_handle(stmt);
 						// A statement stopped part way (an INSERT ... RETURNING stepped once) has made only part
 						// of its changes, or all of them without sqlite3_changes64 knowing: unknown.
 						if (unfinished) changes = -1;
-						else changes = sqlite3_total_changes64(db) == slot->total_changes ? 0 : sqlite3_changes64(db);
+						else if (sqlite3_total_changes64(db) == slot->total_changes) changes = 0;
+						else changes = is_dml_sql(sqlite3_sql(stmt)) ? sqlite3_changes64(db) : -1;
 					}
 					// A step that returned SQLITE_BUSY before any row also ends in this event, and SQLite
 					// fires no other for the execution that resumes when the lock is free: keep the slot, so

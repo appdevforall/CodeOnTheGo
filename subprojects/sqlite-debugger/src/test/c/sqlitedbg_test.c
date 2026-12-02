@@ -632,8 +632,24 @@ static void test_changes(void) {
 	exec_ok(g_main, "UPDATE c SET a = a WHERE 0");
 	// t's trigger inserts into log too: only the insert's own row counts
 	exec_ok(g_main, "INSERT INTO t VALUES(5)");
+	// a WITH ... INSERT is DML and keeps its count
+	exec_ok(g_main, "/* lead */ WITH w(x) AS (SELECT 1 UNION ALL SELECT 2) INSERT INTO c SELECT x FROM w");
+	// a PRAGMA stepped once, a 3-row INSERT, then the PRAGMA finished: sqlite3_changes64 holds the
+	// INSERT's 3 at the PRAGMA's PROFILE, which is not the PRAGMA's
+	exec_ok(g_main, "BEGIN");
+	sqlite3_stmt *pragma;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "PRAGMA main.journal_mode", -1, &pragma, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(pragma), SQLITE_ROW);
+	exec_ok(g_main, "INSERT INTO c VALUES(1),(2),(3)");
+	while (sqlite3_step(pragma) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(pragma);
+	exec_ok(g_main, "COMMIT");
 	batch b;
 	read_all(cur, &b);
+	const ev *pe = find_event(&b, SQLITEDBG_EVENT_PROFILE, "PRAGMA main.journal_mode");
+	CHECK(pe != NULL);
+	if (pe) CHECK_EQ(pe->changes, -1);
 	struct {
 		const char *sql;
 		int64_t changes, rows;
@@ -645,6 +661,8 @@ static void test_changes(void) {
 	    {"CREATE TABLE c2(a)", 0, 0},
 	    {"UPDATE c SET a = a WHERE 0", 0, 0},
 	    {"INSERT INTO t VALUES(5)", 1, 0},
+	    {"/* lead */ WITH w(x) AS (SELECT 1 UNION ALL SELECT 2) INSERT INTO c SELECT x FROM w", 2, 0},
+	    {"INSERT INTO c VALUES(1),(2),(3)", 3, 0},
 	};
 	for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
 		const ev *e = find_event(&b, SQLITEDBG_EVENT_PROFILE, want[i].sql);

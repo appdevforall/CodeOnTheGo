@@ -128,7 +128,10 @@ typedef struct sqlitedbg_event_record {
     // key actions); 0 when it changed none, as a CREATE TABLE. -1 (unknown) for a read-only
     // statement, for the other kinds, when rows is -1, and when the statement had not finished when
     // the event fired (reset or finalized part way, as an INSERT ... RETURNING stepped once, or a step
-    // that returned SQLITE_BUSY): its count is then partial or not yet set.
+    // that returned SQLITE_BUSY): its count is then partial or not yet set. Also -1 when the
+    // connection's total changed while the statement ran and it is not an INSERT, UPDATE, DELETE or
+    // REPLACE (a leading WITH counts), as a PRAGMA stepped across another statement's INSERT: the
+    // count sqlite3_changes64 holds is then that statement's.
     int64_t changes;
     // The run of a statement this event belongs to: the seq of its STATEMENT record, on that record
     // and on the PROFILE and ROW records of the run. 0: none or unknown (a trigger's STATEMENT, a
