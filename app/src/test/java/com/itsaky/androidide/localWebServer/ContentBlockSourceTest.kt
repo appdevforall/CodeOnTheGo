@@ -276,6 +276,42 @@ class ContentBlockSourceTest {
 		assertEquals("Content row 'j/x.html' has a ContentBlockItems row in block 1 and content of its own", cause.message)
 	}
 
+	// A NULL own content is not the empty one version 4 writes either.
+	@Test
+	fun `a row with an item and NULL content of its own in a version 4 database fails the page`() {
+		opens(database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>Block</p>", nullRow = true)))))
+
+		val cause = failure("j/x.html")
+
+		assertTrue(cause.toString(), cause is IllegalStateException)
+		assertEquals("Content row 'j/x.html' has a ContentBlockItems row in block 1 and content of its own", cause.message)
+	}
+
+	// Every blocked row is Brotli: an uncompressed row with an item is not what the file declares.
+	@Test
+	fun `an uncompressed row with an item in a version 4 database fails the page`() {
+		opens(database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>Block</p>", compression = "none")))))
+
+		val cause = failure("j/x.html")
+
+		assertTrue(cause.toString(), cause is IllegalStateException)
+		assertEquals("Content row 'j/x.html' has a ContentBlockItems row in block 1 and is not Brotli", cause.message)
+	}
+
+	// Read with getLong, an offset of 1.5 would be 1, and serve a slice one byte off.
+	@Test
+	fun `an item whose offset is not an integer fails the page rather than serving a slice of the wrong bytes`() {
+		opens(database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>X</p>", realOffset = true)))))
+
+		val cause = failure("j/x.html")
+
+		assertTrue(cause.toString(), cause is IllegalStateException)
+		assertEquals(
+			"ContentBlockItems row for 'j/x.html' in block 1 has a block id, offset or length that is not an integer",
+			cause.message,
+		)
+	}
+
 	// Every gate is a floor: a later major is read as 4, blocks and all.
 	@Test
 	fun `a version 5 database serves its pages from their blocks`() {
@@ -331,7 +367,25 @@ class ContentBlockSourceTest {
 
 		assertEquals("<p>After</p>", text(found("j/x.html", source)))
 		verify(exactly = 2) { new.rawQuery(match { it.contains("FROM ContentBlocks") }, any()) }
-		// The new file's block alone: the first attempt cached nothing.
+		assertEquals("<p>After</p><p>Y</p>".length.toLong(), source.cachedBlockBytes())
+		verify(exactly = 2) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+	}
+
+	// The same, but the reopen fails, as it can mid-copy, so the cache is not cleared before the
+	// second attempt: holding the new file's block alone shows the first attempt cached nothing.
+	@Test
+	fun `a block read across a rewrite in place is not cached, even when the reopen after fails`() {
+		val new = database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>After</p>"), Item("j/y.html", "<p>Y</p>"))))
+		RewrittenInPlace(
+			database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>Before</p>")))),
+			new,
+			rewriteOnBlockRead = true,
+			reopenFails = true,
+		)
+		val source = DocumentationContentSource(installedFile, debugFile, 60_000)
+
+		assertEquals("<p>After</p>", text(found("j/x.html", source)))
+		verify(exactly = 2) { new.rawQuery(match { it.contains("FROM ContentBlocks") }, any()) }
 		assertEquals("<p>After</p><p>Y</p>".length.toLong(), source.cachedBlockBytes())
 		verify(exactly = 2) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
 	}
@@ -530,12 +584,16 @@ class ContentBlockSourceTest {
 			// Until it is parked on the swap's write lock; without the lock, until it is done.
 			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
 			while (reader.isAlive && reader.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(1)
+			assertTrue("the reader neither waited nor finished", !reader.isAlive || reader.state == Thread.State.WAITING)
 			release.countDown()
 
 			assertEquals("<p>Old</p>", first.get(10, TimeUnit.SECONDS))
 			reader.join(10_000)
 			assertEquals("<p>New</p>", second)
 			assertEquals("<p>New</p>", text(found("j/x.html", source)))
+			// The new block alone. The old one, cached after the swap, would be another entry under the
+			// old file's state, which the lookups above would not have read.
+			assertEquals("<p>New</p>".length.toLong(), source.cachedBlockBytes())
 		} finally {
 			release.countDown()
 			pool.shutdownNow()
@@ -574,8 +632,14 @@ class ContentBlockSourceTest {
 		val length: Long? = null,
 		// A NULL length, which the schema rules out and a debug database could still hold.
 		val nullLength: Boolean = false,
+		// An offset stored as a REAL, which an INTEGER column keeps when the value is not whole.
+		val realOffset: Boolean = false,
 		// The row's own content, Brotli-compressed; by default empty, as a blocked row's is.
 		val rowText: String? = null,
+		// The row's own content as NULL, which the schema rules out and a debug database could hold.
+		val nullRow: Boolean = false,
+		// The row's compression, by its content type. Every blocked row is Brotli.
+		val compression: String = "brotli",
 	)
 
 	private fun page(
@@ -644,12 +708,14 @@ class ContentBlockSourceTest {
 	/**
 	 * The installed file's one handle, reading [before] until [rewrite] and [after] from then on, as
 	 * SQLite's handle does when an installer truncates and rewrites the file under it. With
-	 * [rewriteOnBlockRead], the first block read rewrites the file just before it is answered.
+	 * [rewriteOnBlockRead], the first block read rewrites the file just before it is answered. With
+	 * [reopenFails], every open after the first throws, as one mid-copy can.
 	 */
 	private inner class RewrittenInPlace(
 		before: SQLiteDatabase,
 		private val after: SQLiteDatabase,
 		rewriteOnBlockRead: Boolean = false,
+		reopenFails: Boolean = false,
 	) {
 		private var current = before
 
@@ -662,7 +728,12 @@ class ContentBlockSourceTest {
 						current.rawQuery(sql, secondArg<Array<String>?>())
 					}
 				}
-			opens(handle)
+			if (reopenFails) {
+				every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns handle andThenThrows
+					IllegalStateException("mid-copy")
+			} else {
+				opens(handle)
+			}
 		}
 
 		fun rewrite() {
@@ -728,12 +799,15 @@ class ContentBlockSourceTest {
 					val rowContent = item.rowText?.let { codec.compress(it.toByteArray()) } ?: ByteArray(0)
 					if (hasBlockTables) {
 						every { rawQuery(match(blockedQuery), arrayOf(item.path)) } answers {
-							contentCursor(rowContent, item.templateId) {
+							contentCursor(if (item.nullRow) null else rowContent, item.templateId, item.compression) {
 								every { isNull(4) } returns false
 								every { getLong(4) } returns blockId
+								every { getType(4) } returns Cursor.FIELD_TYPE_INTEGER
 								every { getLong(5) } returns itemOffset
+								every { getType(5) } returns if (item.realOffset) Cursor.FIELD_TYPE_FLOAT else Cursor.FIELD_TYPE_INTEGER
 								every { isNull(6) } returns item.nullLength
 								every { getLong(6) } returns if (item.nullLength) 0 else itemLength
+								every { getType(6) } returns if (item.nullLength) Cursor.FIELD_TYPE_NULL else Cursor.FIELD_TYPE_INTEGER
 							}
 						}
 					}
@@ -820,13 +894,14 @@ class ContentBlockSourceTest {
 	}
 
 	private fun contentCursor(
-		bytes: ByteArray,
+		bytes: ByteArray?,
 		templateId: Int,
+		compression: String = "brotli",
 		columns: Cursor.() -> Unit,
 	) = cursor {
 		every { getBlob(0) } returns bytes
 		every { getString(1) } returns "text/html"
-		every { getString(2) } returns "brotli"
+		every { getString(2) } returns compression
 		every { getInt(3) } returns templateId
 		columns()
 	}

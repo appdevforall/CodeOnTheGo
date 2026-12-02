@@ -1162,6 +1162,80 @@ class DocumentationContentSourceTest {
 		verify(exactly = 2) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
 	}
 
+	// The reopen before the second attempt fails, mid-copy, so it reads the old handle, which now
+	// reads a file it was not opened on. The copy pauses, so the file does not move during that
+	// attempt, and its read fails: that is the change's doing too, and the page is read again.
+	@Test
+	fun `a read that fails on the old handle after the reopen failed is read again rather than failed`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					throw IllegalStateException("database disk image is malformed")
+				}
+
+				else -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database andThenThrows
+			IllegalStateException("mid-copy")
+
+		assertThat(text(source(debugCheckIntervalMs = 60_000).lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(3)
+	}
+
+	// The same for a miss: the old handle may not find a row the new file has.
+	@Test
+	fun `a miss on the old handle after the reopen failed is read again rather than answered not found`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					contentCursor(rowCount = 0)
+				}
+
+				else -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database andThenThrows
+			IllegalStateException("mid-copy")
+
+		assertThat(text(source(debugCheckIntervalMs = 60_000).lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(3)
+	}
+
+	// Only after a change in the same read: a miss on a handle the file moved under before the read
+	// is a miss, as before. The next swap check reopens it.
+	@Test
+	fun `a miss on a handle the file moved under before the read is answered not found`() {
+		val database = database(contentCursor(rowCount = 0))
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database andThenThrows
+			IllegalStateException("mid-copy")
+		val source = source(debugCheckIntervalMs = 60_000)
+		assertThat(source.lookup("a/page.html")).isEqualTo(DocumentationLookup.NotFound)
+
+		rewriteInstalledFile()
+
+		assertThat(source.lookup("a/page.html")).isEqualTo(DocumentationLookup.NotFound)
+		verify(exactly = 2) { database.rawQuery(match { it.contains("FROM   Content") }, any()) }
+	}
+
 	// An installer's copy moves the file with every write until it ends. A page whose every attempt
 	// spans a move fails, naming the page, after three attempts.
 	@Test
