@@ -94,9 +94,9 @@ plugins {
 }
 ```
 
-CoGo injects `LogSenderPlugin` (via its build init script) into every module; that
-plugin references AGP's `ApplicationVariant` and is loaded from the root buildscript
-classpath, so a root without AGP fails configuration with
+CoGo injects `LogSenderPlugin` (via its build init script) into every Android application
+module; that plugin references AGP's `ApplicationVariant` and is loaded from the root
+buildscript classpath, so a root without AGP fails configuration with
 `NoClassDefFoundError: com/android/build/api/variant/ApplicationVariant`.
 
 > The in-app plugin-project detector still recognizes a project by a
@@ -343,6 +343,11 @@ Defined by `PluginPermission` in `plugin-api/src/main/kotlin/com/itsaky/androidi
 | `project.structure`      | Modify project structure                                                        |
 | `native.code`            | Execute native machine code                                                     |
 | `ide.environment.write`  | Write to IDE-managed directories (Android SDK, NDK, cache)                      |
+| `debugger.endpoints`     | Read the port and token of the open project's SQLite debugger servers, and so query the apps' databases (read-only for now) |
+
+Plugins run in Code on the Go's process. A permission declares what a plugin means to do, and the
+services check it on every call, but it cannot stop a plugin that reaches into the host by
+reflection.
 
 ## Contributing a language
 
