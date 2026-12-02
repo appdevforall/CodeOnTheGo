@@ -317,22 +317,52 @@ class ContentBlockSourceTest {
 	}
 
 	// The rewrite lands between a row and its block, so the row is the old file's and the block the
-	// new one's: the page fails rather than serving a slice of the wrong block, which is not cached.
+	// new one's: no slice of the wrong block is served or cached. The page is read again, after a
+	// reopen, and served from the new file.
 	@Test
-	fun `a file rewritten in place between a row and its block fails the page`() {
+	fun `a file rewritten in place between a row and its block is read again from the new file`() {
+		val new = database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>After</p>"), Item("j/y.html", "<p>Y</p>"))))
 		RewrittenInPlace(
 			database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>Before</p>")))),
-			database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>After</p>"), Item("j/y.html", "<p>Y</p>")))),
+			new,
 			rewriteOnBlockRead = true,
 		)
 		val source = DocumentationContentSource(installedFile, debugFile, 60_000)
 
-		val cause = failure("j/x.html", source)
-
-		assertTrue(cause.toString(), cause is IllegalStateException)
-		assertEquals("The documentation database changed while 'j/x.html' was read", cause.message)
-		assertEquals(0L, source.cachedBlockBytes())
 		assertEquals("<p>After</p>", text(found("j/x.html", source)))
+		verify(exactly = 2) { new.rawQuery(match { it.contains("FROM ContentBlocks") }, any()) }
+		// The new file's block alone: the first attempt cached nothing.
+		assertEquals("<p>After</p><p>Y</p>".length.toLong(), source.cachedBlockBytes())
+		verify(exactly = 2) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+	}
+
+	// The same, but the new file has a dictionary the old one lacks: decoded with the old file's
+	// codec, its block fails to decode. That is the rewrite, not a broken block, so the page is read
+	// again, and nothing is logged as an error.
+	@Test
+	fun `a block that fails to decode because the file was rewritten in place is read again from the new file`() {
+		val after = "<li>$SHARED</li>".repeat(3)
+		RewrittenInPlace(
+			database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>Before</p>")))),
+			database(
+				blocks = mapOf(1L to listOf(Item("j/x.html", after))),
+				dictionary = "$SHARED sealed class data object val ".repeat(400),
+			),
+			rewriteOnBlockRead = true,
+		)
+		val source = DocumentationContentSource(installedFile, debugFile, 60_000)
+		val errors = mutableListOf<String>()
+		val sink = IdeLogRouter.ExternalSink { level, _, message, _ -> if (level == Level.ERROR) errors += message }
+		IdeLogRouter.addSink(sink)
+		val served =
+			try {
+				text(found("j/x.html", source))
+			} finally {
+				IdeLogRouter.removeSink(sink)
+			}
+
+		assertEquals(after, served)
+		assertEquals(emptyList<String>(), errors)
 	}
 
 	// What the old file's version said is not the new file's either. Read as version 3, the new

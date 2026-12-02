@@ -62,6 +62,8 @@ class DatabaseTemplateLoaderTest {
 		val thrown = assertThrows(LoaderException::class.java) { loader.getReader("nav.peb") }
 
 		assertThat(thrown.pebbleMessage).isEqualTo("The documentation database changed while template 'nav.peb' was read")
+		// What the content source reads the page again on, rather than failing it as a broken template.
+		assertThat(thrown.cause).isInstanceOf(DocumentationDatabaseChangedException::class.java)
 	}
 
 	// Before the query, so a rewrite between the row and the state is not missed; after the decode,
@@ -129,6 +131,30 @@ class DatabaseTemplateLoaderTest {
 
 		// pebbleMessage, not message: the content source passes that on, without the "(?:?)" suffix.
 		assertThat(thrown.pebbleMessage).isEqualTo("Cannot decode template 'nav.peb'")
+	}
+
+	// Decoded with the old file's dictionary, the new file's template can fail to decode: that is the
+	// change, not a broken template, so it is neither reported nor logged as one.
+	@Test
+	fun `a decode that fails while the database changes fails as the change, not as a broken template`() {
+		val database = database("nav.peb" to "[nav]")
+		val decodeFailure = IOException("Brotli decoder failed")
+		val states = ArrayDeque(listOf("before", "after"))
+		val errors = mutableListOf<String>()
+		val sink = IdeLogRouter.ExternalSink { level, _, message, _ -> if (level == Level.ERROR) errors += message }
+		IdeLogRouter.addSink(sink)
+		val thrown =
+			try {
+				val loader = DatabaseTemplateLoader({ database }, { states.removeFirst() }) { _, _, _ -> throw decodeFailure }
+				assertThrows(LoaderException::class.java) { loader.getReader("nav.peb") }
+			} finally {
+				IdeLogRouter.removeSink(sink)
+			}
+
+		assertThat(thrown.pebbleMessage).isEqualTo("The documentation database changed while template 'nav.peb' was read")
+		assertThat(thrown.cause).isInstanceOf(DocumentationDatabaseChangedException::class.java)
+		assertThat(thrown.cause?.cause).isSameInstanceAs(decodeFailure)
+		assertThat(errors).isEmpty()
 	}
 
 	// The exception's message reaches HTTP responses, so it names no file; the log line is where the

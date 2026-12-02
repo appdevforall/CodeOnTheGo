@@ -39,8 +39,9 @@ internal fun sliceBlockItem(
 	check(offset >= 0 && length >= 0 && offset <= block.size - length) {
 		"Item [$offset, +$length) is outside content block $blockId, which decodes to ${block.size} bytes"
 	}
-	// Sliced, it would be served as an empty page with a 200. Every blocked row is Brotli, and an
-	// empty Brotli row fails too (see DocumentationContentSource.rowBytes).
+	// The blocks step leaves a row that decodes to nothing as a row (OfflineDocumentationTools #58,
+	// ADFA-7289), so no item in a file it built is empty, and one that is means the file is
+	// corrupt. Sliced, it would be served as an empty page with a 200.
 	check(length > 0) { "Item [$offset, +0) in content block $blockId is empty" }
 	return block.copyOfRange(offset.toInt(), (offset + length).toInt())
 }

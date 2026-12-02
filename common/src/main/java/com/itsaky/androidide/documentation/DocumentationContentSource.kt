@@ -133,6 +133,17 @@ class TemplateRenderException(
 ) : IllegalStateException(message, cause)
 
 /**
+ * The documentation database's file changed while a page or a template was read from it, so what
+ * was read may come from two files. [DocumentationContentSource] reads the page again; this reaches
+ * a caller only when the file changed during every attempt. Its cause, when it has one, is the
+ * failure the read ended in, which the change may explain.
+ */
+internal class DocumentationDatabaseChangedException(
+	message: String,
+	cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+/**
  * What [DocumentationContentSource.lookupRequestPath] found, plus the path form that produced it --
  * so a transport reporting a miss or a corrupt row can quote the string that was actually queried.
  */
@@ -158,18 +169,25 @@ data class RequestLookup(
  * From documentation version 4 (ADFA-6683) some pages are stored up to 64 to a Brotli block: such a
  * row's own content is empty, and its bytes are a slice of the decoded block, which is then served
  * exactly as a decoded row would be. A block that is missing or does not decode, or an item outside
- * its block or of zero length, fails the page. Below 4 every row holds its own content, whatever tables the file has.
+ * its block or of zero length, fails the page. Below 4 every row holds its own content, whatever
+ * tables the file has.
  *
- * Thread-safe: [lookup] and [withDatabase] hold a read lock for the whole read, and the swap takes
- * the write lock, since swapping closes the handle a reader could be using. Readers never block
- * each other. A block is decoded and cached under the read lock, and a swap clears the cache under
- * the write lock, so a block decoded from one database is never served from another. A file
- * rewritten in place before the swap check notices is caught by keying on the file's state: each
- * cached block (see [decodedBlock]), and what the file's version and dictionary said (see
- * [FileBound]). A row, a block or a template whose read spans a rewrite fails, rather than being
- * decoded by what the other file said, and so does a page whose render spans one. Compiled templates and template names are not keyed so, as
- * that would mean clearing the engine's caches under the read lock or keying them in the loader;
- * until the swap check reopens the file, they are the old file's.
+ * Thread-safe: [lookup] holds a read lock for each attempt at a read, and [withDatabase] for its
+ * block, and the swap takes the write lock, since swapping closes the handle a reader could be
+ * using. Readers never block each other. A block is decoded and cached under the read lock, and a
+ * swap clears the cache under the write lock, so a block decoded from one database is never served
+ * from another. A file rewritten in place before the swap check notices is caught by keying on the
+ * file's state: each cached block (see [decodedBlock]), and what the file's version and dictionary
+ * said (see [FileBound]). Nothing decoded from a row, a block or a template whose read spans a
+ * rewrite is served or cached, and a page whose render spans one is never served. Such a page is
+ * read again from the start, after the swap check, up to [READ_ATTEMPTS] times in all, and fails
+ * only if the file changed during every attempt; so is a page whose read failed, or found no row or
+ * more than one, while the file changed, since the change may be why. The check sees the file's
+ * length and modification time, so a consistent SQLite write moves them too -- the plugin
+ * manager's inserts, say -- and a read spanning one is read again rather than failed. Compiled
+ * templates and template names are not keyed so, as that would mean clearing the engine's caches
+ * under the read lock or keying them in the loader; they are dropped before a page is read again,
+ * and otherwise are the old file's until the swap check reopens the file.
  *
  * @param decodeTemplate Turns a `Templates` row's bytes into the template's text, given the codec
  * for the database it came from. A seam for `:common`'s tests only, which have no brotli4j desktop
@@ -331,19 +349,79 @@ class DocumentationContentSource internal constructor(
 		path: String,
 		block: (SQLiteDatabase) -> DocumentationLookup,
 	): DocumentationLookup {
-		// Both of these take the write lock when they act, so they run before the read lock below:
-		// a ReentrantReadWriteLock does not upgrade.
+		// The open and the swap check take the write lock when they act, so they run outside the
+		// read lock below: a ReentrantReadWriteLock does not upgrade.
 		if (!openIfNeeded()) return DocumentationLookup.NotFound
-		swapDatabaseIfChanged()
 
-		return databaseLock.read {
-			val database = database ?: return@read DocumentationLookup.NotFound
+		return try {
+			readingAgainIfChanged(path) {
+				swapDatabaseIfChanged()
+				databaseLock.read {
+					val database = database ?: return@read DocumentationLookup.NotFound
+					val before = activeFileState()
 
+					try {
+						block(database).also { result ->
+							// A miss, or a duplicate, can be the change's doing too: the old file's row
+							// not yet in the new one.
+							if (result !is DocumentationLookup.Found) checkFileUnchanged(before, path)
+						}
+					} catch (e: DocumentationDatabaseChangedException) {
+						throw e
+					} catch (e: Exception) {
+						// A read the file changed under can fail for that alone: a row decoded with
+						// the other file's dictionary, a block id the new file does not have.
+						checkFileUnchanged(before, path, e)
+						log.error("Cannot read '{}'", path, e)
+						DocumentationLookup.Failed(e)
+					}
+				}
+			}
+		} catch (e: DocumentationDatabaseChangedException) {
+			log.error("Cannot read '{}'", path, e)
+			DocumentationLookup.Failed(e)
+		}
+	}
+
+	/**
+	 * [read], run again from the start when the file changed during it, up to [READ_ATTEMPTS] times
+	 * in all. Each attempt takes the file's state afresh, so it is decoded by what the file says
+	 * then. Before each attempt after the first the swap check runs whatever its interval, so a file
+	 * rewritten in place is reopened, and the compiled templates and names read from the old file are
+	 * dropped with it rather than rendering the new file's rows. When it does not reopen -- the reopen
+	 * failed mid-copy, say -- they are dropped anyway. Called outside the read lock, which the swap's
+	 * write lock cannot be taken under.
+	 *
+	 * @throws DocumentationDatabaseChangedException When the file changed during every attempt.
+	 */
+	private inline fun <T> readingAgainIfChanged(
+		path: String,
+		read: () -> T,
+	): T {
+		var attempt = 1
+		while (true) {
 			try {
-				block(database)
-			} catch (e: Exception) {
-				log.error("Cannot read '{}'", path, e)
-				DocumentationLookup.Failed(e)
+				return read()
+			} catch (e: DocumentationDatabaseChangedException) {
+				if (attempt >= READ_ATTEMPTS) throw e
+				log.info(
+					"The documentation database changed while '{}' was read (attempt {} of {}); reading it again",
+					path,
+					attempt,
+					READ_ATTEMPTS,
+				)
+				try {
+					Thread.sleep(READ_AGAIN_DELAY_MS * attempt)
+				} catch (interrupted: InterruptedException) {
+					Thread.currentThread().interrupt()
+					throw e
+				}
+				if (!closed) {
+					val generationBefore = generation
+					swapDatabaseIfChanged(force = true)
+					if (generation == generationBefore) clearTemplateCache()
+				}
+				attempt++
 			}
 		}
 	}
@@ -426,6 +504,9 @@ class DocumentationContentSource internal constructor(
 	 * For a caller that knows a well-known template by name -- the bookshelf, say -- rather than
 	 * through a `Content` row's `templateId`.
 	 *
+	 * [contextJson] may run up to [READ_ATTEMPTS] times: a payload built while the file changed is
+	 * built again, with the page.
+	 *
 	 * [contextJson] builds the payload from the same database the template is then loaded from,
 	 * under one acquisition. Building it through a separate [withDatabase] and passing the bytes in
 	 * would let a debug-database swap land between the two, rendering the new database's template
@@ -436,15 +517,26 @@ class DocumentationContentSource internal constructor(
 	 * @param path The path associated with the rendering request for diagnostics.
 	 * @param contextJson Builds the JSON object used as the template context.
 	 * @return The rendered content encoded as UTF-8 bytes.
+	 * @throws IllegalStateException When the file changed during every attempt: see [readingAgainIfChanged].
 	 */
 	fun renderNamedTemplate(
 		name: String,
 		path: String,
 		contextJson: (SQLiteDatabase) -> ByteArray,
 	): ByteArray =
-		withDatabase { database ->
-			val file = activeFileState()
-			renderNamed(database, name, contextJson(database), path, file)
+		readingAgainIfChanged(path) {
+			withDatabase { database ->
+				val file = activeFileState()
+				try {
+					renderNamed(database, name, contextJson(database), path, file)
+				} catch (e: DocumentationDatabaseChangedException) {
+					throw e
+				} catch (e: Exception) {
+					// As in readLocked: a failure the file changed under is read again.
+					checkFileUnchanged(file, path, e)
+					throw e
+				}
+			}
 		}
 
 	/**
@@ -632,7 +724,8 @@ class DocumentationContentSource internal constructor(
 	 * file in place, under the open handle, which then reads the new file's rows until the rewrite
 	 * check reopens it, up to a check interval later. A block cached from the old file is under the
 	 * old state, so it is never sliced for a row of the new one; and a rewrite that lands between the
-	 * row and its block fails the read, since the two may come from different files.
+	 * row and its block fails the attempt, since the two may come from different files, and the
+	 * page is read again (see [readingAgainIfChanged]).
 	 *
 	 * @param path The page being served, for the failure and the log line.
 	 * @throws IllegalStateException When the database has no such block, or it has no data, or the
@@ -659,6 +752,8 @@ class DocumentationContentSource internal constructor(
 			try {
 				codec.decompress(chunksAsStream(compressed))
 			} catch (e: Exception) {
+				// The new file's block decoded with the old file's dictionary, not a broken block.
+				checkFileUnchanged(fileBefore, path, e)
 				// Logged with the database, as a template that does not decode is: the message leaves
 				// it out, and a debug database on the sdcard is the usual suspect.
 				log.error("Content block {} in '{}' does not decode; page '{}' fails", blockId, database.path, path, e)
@@ -688,11 +783,21 @@ class DocumentationContentSource internal constructor(
 		return FileState(file.length(), file.lastModified())
 	}
 
-	/** Fails the read when the active file is no longer in [before]: see [decodedBlock]. */
+	/**
+	 * Fails the read when the active file is no longer in [before]: see [decodedBlock]. The page is
+	 * then read again (see [readingAgainIfChanged]).
+	 *
+	 * @param cause The failure the read ended in, when it did, which the change may explain.
+	 */
 	private fun checkFileUnchanged(
 		before: FileState,
 		path: String,
-	) = check(activeFileState() == before) { "The documentation database changed while '$path' was read" }
+		cause: Throwable? = null,
+	) {
+		if (activeFileState() != before) {
+			throw DocumentationDatabaseChangedException("The documentation database changed while '$path' was read", cause)
+		}
+	}
 
 	/** The decoded bytes the block cache holds now. */
 	@VisibleForTesting
@@ -814,6 +919,11 @@ class DocumentationContentSource internal constructor(
 			checkFileUnchanged(file, path)
 			rendered
 		} catch (e: PebbleException) {
+			// The loader's own change check, passed on as itself so the page is read again.
+			generateSequence<Throwable>(e) { it.cause }
+				.filterIsInstance<DocumentationDatabaseChangedException>()
+				.firstOrNull()
+				?.let { throw it }
 			// PebbleException formats getMessage() as "<text> (<file>:<line>)". When it carries
 			// neither -- the loader's throws, and the rendered-size limit -- that suffix is a bare
 			// "(?:?)" in the response body; when it carries both, as a parse error in a template
@@ -958,10 +1068,13 @@ class DocumentationContentSource internal constructor(
 	 * Applies a pending database replacement when the active database file is stale.
 	 *
 	 * Checks for a newer debug database before checking whether the installed database was rewritten.
-	 * Change detection is rate-limited, and this method must not be called while holding the read lock.
+	 * Change detection is rate-limited unless [force]d, and this method must not be called while
+	 * holding the read lock.
+	 *
+	 * @param force Check now: a read has just seen the file change (see [readingAgainIfChanged]).
 	 */
-	private fun swapDatabaseIfChanged() {
-		if (!swapCheckDue()) return
+	private fun swapDatabaseIfChanged(force: Boolean = false) {
+		if (!force && !swapCheckDue()) return
 		if (swapDebugDatabaseIfNewer()) return
 		reopenInstalledDatabaseIfRewritten()
 	}
@@ -1137,6 +1250,15 @@ class DocumentationContentSource internal constructor(
 		// Untemplated content is irrelevant to it. render() runs only for templateId > 0, so the
 		// multi-megabyte rows readChunks exists for -- the bundled PDFs -- never reach the writer.
 		private const val MAX_RENDERED_CHARS = 4 * 1024 * 1024
+
+		// A read the file changed during is read again, up to this many times in all. A plugin
+		// installing its documentation writes in one short burst, so an attempt that starts after
+		// it succeeds. An installer rewriting the file in place moves it with every write
+		// until the copy ends, so an attempt during the copy fails again, and one after it reads the
+		// new file whole. The wait grows per attempt (50, then 100 ms) so a write still in progress
+		// can finish.
+		private const val READ_ATTEMPTS = 3
+		private const val READ_AGAIN_DELAY_MS = 50L
 
 		private const val CONTENT_QUERY = """
 			SELECT C.content, CT.value, CT.compression, C.templateId
