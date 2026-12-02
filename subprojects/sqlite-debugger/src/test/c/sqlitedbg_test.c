@@ -1067,6 +1067,27 @@ static void test_execution_id(void) {
 	}
 	batch_free(&b);
 
+	// a trigger whose step has the same text as the statement that fires it: the step is traced as
+	// "-- UPDATE tr SET b=1" with P the running statement, which is not a nested statement. The live slot
+	// stays, so the PROFILE keeps the id and the counts.
+	exec_ok(g_main, "CREATE TABLE tr(a, b); INSERT INTO tr VALUES(1, 0)");
+	exec_ok(g_main, "CREATE TRIGGER trs AFTER UPDATE ON tr BEGIN UPDATE tr SET b=1; END");
+	cur = cursor_now();
+	exec_ok(g_main, "UPDATE tr SET b=1");
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	os = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "UPDATE tr SET b=1");
+	CHECK(os != NULL);
+	CHECK(find_event(&b, SQLITEDBG_EVENT_STATEMENT, "-- UPDATE tr SET b=1") != NULL);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "UPDATE tr SET b=1");
+	CHECK(e != NULL);
+	if (e && os) {
+		CHECK_EQ(e->exec_id, os->seq);
+		CHECK_EQ(e->rows, 0);
+		CHECK_EQ(e->changes, 1);
+	}
+	batch_free(&b);
+
 	exec_ok(g_main, "CREATE TABLE xb(a); INSERT INTO xb VALUES(1),(2),(3)");
 	sqlite3 *other = open_app(g_db_path);
 	sqlite3_create_function(g_main, "nested_fn", 0, SQLITE_UTF8, NULL, nested_fn, NULL, NULL);

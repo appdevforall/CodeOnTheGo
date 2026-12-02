@@ -69,6 +69,10 @@ typedef struct conn_state {
 	// SQLITE_THREADSAFE=2 means one thread at a time, so these need no lock.
 	stmt_slot slots[SQLITEDBG_STATEMENT_SLOTS];
 	uint64_t use_clock;
+	// The statement whose trigger was traced last ("-- TRIGGER name", P the outer statement), until
+	// that statement's PROFILE: its trigger's steps are traced as "-- " + step text, the same shape as a
+	// statement an app runs in a callback, and must not be taken for one.
+	sqlite3_stmt *trigger_owner;
 } conn_state;
 
 // Taken only for the fields below; never while SQLite runs.
@@ -330,6 +334,7 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 					flags |= SQLITEDBG_EVENT_EXPANDED;
 				}
 			}
+			if (is_stmt && is_trigger && !strncmp(sql, "-- TRIGGER ", 11)) cs->trigger_owner = stmt;
 			int64_t duration = is_stmt ? -1 : *(sqlite3_int64 *)x;
 			int64_t rows = -1, changes = -1;
 			uint64_t exec_id = 0;
@@ -340,16 +345,20 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 				// handled below.
 				const char *own = sqlite3_sql(stmt);
 				// A statement the app runs inside a callback is traced as "-- " + its own text, with P the
-				// statement itself: it claims no slot, and one left at this address is not its.
-				if (own && !strncmp(sql, "-- ", 3) && !strcmp(sql + 3, own)) {
+				// statement itself: it claims no slot, and one left at this address is not its. Not so for a
+				// step of the running statement's own trigger, whose text may equal the statement's: P is
+				// then the running statement, and its live slot stays.
+				if (own && stmt != cs->trigger_owner && !strncmp(sql, "-- ", 3) && !strcmp(sql + 3, own)) {
 					stmt_slot *old = find_slot(cs, stmt);
 					if (old) memset(old, 0, sizeof *old);
 				}
 				if (!is_trigger) {
+					if (cs->trigger_owner == stmt) cs->trigger_owner = NULL;
 					claimed = claim_slot(cs, stmt);
 					claimed->total_changes = sqlite3_total_changes64(sqlite3_db_handle(stmt));
 				}
 			} else {
+				if (cs->trigger_owner == stmt) cs->trigger_owner = NULL;
 				stmt_slot *slot = find_slot(cs, stmt);
 				// An EXPLAIN is traced with no STATEMENT: a slot at its address is another statement's.
 				if (slot && sqlite3_stmt_isexplain(stmt)) {
