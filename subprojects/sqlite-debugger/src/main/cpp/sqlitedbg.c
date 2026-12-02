@@ -8,9 +8,11 @@
 #define _GNU_SOURCE
 #endif
 
+#include <ctype.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/syscall.h>
@@ -69,6 +71,10 @@ typedef struct conn_state {
 	// SQLITE_THREADSAFE=2 means one thread at a time, so these need no lock.
 	stmt_slot slots[SQLITEDBG_STATEMENT_SLOTS];
 	uint64_t use_clock;
+	// The statement whose trigger was traced last ("-- TRIGGER name", P the outer statement), until
+	// that statement's PROFILE: its trigger's steps are traced as "-- " + step text, the same shape as a
+	// statement an app runs in a callback, and must not be taken for one.
+	sqlite3_stmt *trigger_owner;
 } conn_state;
 
 // Taken only for the fields below; never while SQLite runs.
@@ -270,9 +276,11 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64
 			}
 			len += put_value(v, (uint8_t)type, 0, 8, 8) + 8;
 		} else if (type == SQLITE_TEXT || type == SQLITE_BLOB) {
-			// The size first: sqlite3_column_bytes does not copy a stored value, and it is how a huge
-			// one is recognised before anything reads it (see ROW_READ_MAX_BYTES). The pointer
-			// accessor then asks for the type the value already has, so nothing is converted.
+			// The size first: in a UTF-8 database sqlite3_column_bytes does not copy a stored value, and it
+			// is how a huge one is recognised before anything reads it (see ROW_READ_MAX_BYTES). In a
+			// UTF-16 database it converts a whole TEXT value to UTF-8 first (a transient copy and the time
+			// to make it, whatever the guard), which this does not avoid yet. The pointer accessor then
+			// asks for the type the value already has, so nothing more is converted.
 			size_t full = (size_t)sqlite3_column_bytes(stmt, i);
 			size_t limit = room < max_value ? room : max_value;
 			const void *p = NULL;
@@ -295,6 +303,30 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64
 	add_record(SQLITEDBG_EVENT_ROW, cs->id, -1, number, -1, flags, data, len, exec_id);
 	free(data);
 	return 1;
+}
+
+// Whether sql starts with INSERT, UPDATE, DELETE or REPLACE (a leading WITH counts), after whitespace and
+// comments: the statements that set sqlite3_changes64.
+static int is_dml_sql(const char *sql) {
+	if (!sql) return 0;
+	for (;;) {
+		while (*sql == ' ' || *sql == '\t' || *sql == '\n' || *sql == '\r' || *sql == '\f') sql++;
+		if (sql[0] == '-' && sql[1] == '-') {
+			while (*sql && *sql != '\n') sql++;
+		} else if (sql[0] == '/' && sql[1] == '*') {
+			sql += 2;
+			while (*sql && !(sql[0] == '*' && sql[1] == '/')) sql++;
+			if (*sql) sql += 2;
+		} else {
+			break;
+		}
+	}
+	static const char *const words[] = {"INSERT", "UPDATE", "DELETE", "REPLACE", "WITH"};
+	for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
+		size_t n = strlen(words[i]);
+		if (!strncasecmp(sql, words[i], n) && !isalnum((unsigned char)sql[n]) && sql[n] != '_') return 1;
+	}
+	return 0;
 }
 
 // sqlite3_trace_v2 callback. C is the connection's conn_state, which lives until SQLite frees the
@@ -330,6 +362,7 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 					flags |= SQLITEDBG_EVENT_EXPANDED;
 				}
 			}
+			if (is_stmt && is_trigger && !strncmp(sql, "-- TRIGGER ", 11)) cs->trigger_owner = stmt;
 			int64_t duration = is_stmt ? -1 : *(sqlite3_int64 *)x;
 			int64_t rows = -1, changes = -1;
 			uint64_t exec_id = 0;
@@ -340,16 +373,20 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 				// handled below.
 				const char *own = sqlite3_sql(stmt);
 				// A statement the app runs inside a callback is traced as "-- " + its own text, with P the
-				// statement itself: it claims no slot, and one left at this address is not its.
-				if (own && !strncmp(sql, "-- ", 3) && !strcmp(sql + 3, own)) {
+				// statement itself: it claims no slot, and one left at this address is not its. Not so for a
+				// step of the running statement's own trigger, whose text may equal the statement's: P is
+				// then the running statement, and its live slot stays.
+				if (own && stmt != cs->trigger_owner && !strncmp(sql, "-- ", 3) && !strcmp(sql + 3, own)) {
 					stmt_slot *old = find_slot(cs, stmt);
 					if (old) memset(old, 0, sizeof *old);
 				}
 				if (!is_trigger) {
+					if (cs->trigger_owner == stmt) cs->trigger_owner = NULL;
 					claimed = claim_slot(cs, stmt);
 					claimed->total_changes = sqlite3_total_changes64(sqlite3_db_handle(stmt));
 				}
 			} else {
+				if (cs->trigger_owner == stmt) cs->trigger_owner = NULL;
 				stmt_slot *slot = find_slot(cs, stmt);
 				// An EXPLAIN is traced with no STATEMENT: a slot at its address is another statement's.
 				if (slot && sqlite3_stmt_isexplain(stmt)) {
@@ -375,12 +412,15 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 					if (!sqlite3_stmt_readonly(stmt)) {
 						// sqlite3_changes64 is this statement's count once it has run, but only INSERT, UPDATE
 						// and DELETE set it: after a CREATE TABLE it still holds the last write's. A total that
-						// did not move means the statement changed nothing.
+						// did not move means the statement changed nothing. If it moved and the statement is not
+						// one of those (a PRAGMA stepped across another statement's INSERT), the count is
+						// another statement's: unknown.
 						sqlite3 *db = sqlite3_db_handle(stmt);
 						// A statement stopped part way (an INSERT ... RETURNING stepped once) has made only part
 						// of its changes, or all of them without sqlite3_changes64 knowing: unknown.
 						if (unfinished) changes = -1;
-						else changes = sqlite3_total_changes64(db) == slot->total_changes ? 0 : sqlite3_changes64(db);
+						else if (sqlite3_total_changes64(db) == slot->total_changes) changes = 0;
+						else changes = is_dml_sql(sqlite3_sql(stmt)) ? sqlite3_changes64(db) : -1;
 					}
 					// A step that returned SQLITE_BUSY before any row also ends in this event, and SQLite
 					// fires no other for the execution that resumes when the lock is free: keep the slot, so

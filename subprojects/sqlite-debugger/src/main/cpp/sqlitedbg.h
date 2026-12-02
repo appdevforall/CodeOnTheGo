@@ -98,8 +98,9 @@ enum {
     // sql has its bound values written in (sqlite3_expanded_sql). Only while a client is
     // connected (sqlitedbg_set_client_connected): expanding a 1 MB value costs 2 MB on every run.
     SQLITEDBG_EVENT_EXPANDED = 1u << 1,
-    // SQLITEDBG_EVENT_PROFILE only: rows were left unrecorded because the statement returned more than
-    // the per-statement limit while row recording was on.
+    // SQLITEDBG_EVENT_PROFILE only: rows were left unrecorded while row recording was on, because the
+    // statement returned more than the per-statement limit, or because the producer could not record
+    // a row (the byte budget is below a row header, or an allocation failed).
     SQLITEDBG_EVENT_ROWS_CUT = 1u << 2,
 };
 
@@ -128,12 +129,16 @@ typedef struct sqlitedbg_event_record {
     // key actions); 0 when it changed none, as a CREATE TABLE. -1 (unknown) for a read-only
     // statement, for the other kinds, when rows is -1, and when the statement had not finished when
     // the event fired (reset or finalized part way, as an INSERT ... RETURNING stepped once, or a step
-    // that returned SQLITE_BUSY): its count is then partial or not yet set.
+    // that returned SQLITE_BUSY): its count is then partial or not yet set. Also -1 when the
+    // connection's total changed while the statement ran and it is not an INSERT, UPDATE, DELETE or
+    // REPLACE (a leading WITH counts), as a PRAGMA stepped across another statement's INSERT: the
+    // count sqlite3_changes64 holds is then that statement's.
     int64_t changes;
     // The run of a statement this event belongs to: the seq of its STATEMENT record, on that record
     // and on the PROFILE and ROW records of the run. 0: none or unknown (a trigger's STATEMENT, a
     // statement nested in a callback, an EXPLAIN, a CLOSE, or a statement the extension did not see
-    // start). A statement evicted from its slot keeps its id on the STATEMENT only. Not contiguous,
+    // start). A statement evicted from its slot keeps its id on its STATEMENT and on the ROW events
+    // recorded before the eviction; its later rows are not recorded, and its PROFILE has 0. Not contiguous,
     // and restarting with the process like seq.
     uint64_t execution_id;
 } sqlitedbg_event_record;       // 80 bytes; the data follows

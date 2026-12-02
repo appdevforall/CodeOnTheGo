@@ -632,8 +632,24 @@ static void test_changes(void) {
 	exec_ok(g_main, "UPDATE c SET a = a WHERE 0");
 	// t's trigger inserts into log too: only the insert's own row counts
 	exec_ok(g_main, "INSERT INTO t VALUES(5)");
+	// a WITH ... INSERT is DML and keeps its count after a comment
+	exec_ok(g_main, "/*c*/ WITH w(x) AS (VALUES(1),(2)) INSERT INTO c SELECT x FROM w");
+	// a PRAGMA stepped once, a 3-row INSERT, then the PRAGMA finished: sqlite3_changes64 holds the
+	// INSERT's 3 at the PRAGMA's PROFILE, which is not the PRAGMA's
+	exec_ok(g_main, "BEGIN");
+	sqlite3_stmt *pragma;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "PRAGMA main.journal_mode", -1, &pragma, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(pragma), SQLITE_ROW);
+	exec_ok(g_main, "INSERT INTO c VALUES(1),(2),(3)");
+	while (sqlite3_step(pragma) == SQLITE_ROW) {
+	}
+	sqlite3_finalize(pragma);
+	exec_ok(g_main, "COMMIT");
 	batch b;
 	read_all(cur, &b);
+	const ev *pe = find_event(&b, SQLITEDBG_EVENT_PROFILE, "PRAGMA main.journal_mode");
+	CHECK(pe != NULL);
+	if (pe) CHECK_EQ(pe->changes, -1);
 	struct {
 		const char *sql;
 		int64_t changes, rows;
@@ -645,6 +661,8 @@ static void test_changes(void) {
 	    {"CREATE TABLE c2(a)", 0, 0},
 	    {"UPDATE c SET a = a WHERE 0", 0, 0},
 	    {"INSERT INTO t VALUES(5)", 1, 0},
+	    {"/*c*/ WITH w(x) AS (VALUES(1),(2)) INSERT INTO c SELECT x FROM w", 2, 0},
+	    {"INSERT INTO c VALUES(1),(2),(3)", 3, 0},
 	};
 	for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
 		const ev *e = find_event(&b, SQLITEDBG_EVENT_PROFILE, want[i].sql);
@@ -738,7 +756,8 @@ static void test_interleaved_rows(void) {
 	sqlitedbg_set_client_connected(0);
 	sqlitedbg_set_row_capture(0, 0, 0);
 	read_all(cur, &b);
-	// one row each, plus statement 1's second row; statement 0's second row had no slot
+	// one row each, plus statement 1's second row; statement 0's first row was recorded before its slot
+	// was evicted, and its second row found no slot and was not recorded
 	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), N + 1);
 	const ev *p0 = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 0 UNION ALL SELECT 0");
 	const ev *p1 = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 1 UNION ALL SELECT 1");
@@ -746,12 +765,17 @@ static void test_interleaved_rows(void) {
 	if (p0) CHECK_EQ(p0->rows, -1);
 	if (p0) CHECK_EQ(p0->changes, -1);
 	if (p1) CHECK_EQ(p1->rows, 2);
-	// the evicted statement keeps its id on its STATEMENT only; its PROFILE says none
+	// the evicted statement keeps its id on its STATEMENT and on the ROW recorded before the eviction; its
+	// later rows are not recorded, and its PROFILE says none
 	const ev *s0 = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT 0 UNION ALL SELECT 0");
 	const ev *s1 = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "SELECT 1 UNION ALL SELECT 1");
 	CHECK(s0 && s1);
 	CHECK_EQ(b.dropped, 0);
 	if (s0) CHECK_EQ(s0->exec_id, s0->seq);
+	size_t s0_rows = 0;
+	for (size_t i = 0; s0 && i < b.count; i++)
+		if (b.events[i].kind == SQLITEDBG_EVENT_ROW && b.events[i].exec_id == s0->seq) s0_rows++;
+	CHECK_EQ(s0_rows, 1);
 	if (p0) CHECK_EQ(p0->exec_id, 0);
 	if (s1 && p1) CHECK_EQ(p1->exec_id, s1->seq);
 	batch_free(&b);
@@ -1064,6 +1088,27 @@ static void test_execution_id(void) {
 		if (b.events[i].kind == SQLITEDBG_EVENT_ROW) CHECK_EQ(b.events[i].exec_id, os->seq);
 		if (b.events[i].kind == SQLITEDBG_EVENT_STATEMENT && !strncmp(b.events[i].sql, "-- ", 3))
 			CHECK_EQ(b.events[i].exec_id, 0);
+	}
+	batch_free(&b);
+
+	// a trigger whose step has the same text as the statement that fires it: the step is traced as
+	// "-- UPDATE tr SET b=1" with P the running statement, which is not a nested statement. The live slot
+	// stays, so the PROFILE keeps the id and the counts.
+	exec_ok(g_main, "CREATE TABLE tr(a, b); INSERT INTO tr VALUES(1, 0)");
+	exec_ok(g_main, "CREATE TRIGGER trs AFTER UPDATE ON tr BEGIN UPDATE tr SET b=1; END");
+	cur = cursor_now();
+	exec_ok(g_main, "UPDATE tr SET b=1");
+	read_all(cur, &b);
+	CHECK_EQ(b.dropped, 0);
+	os = find_event(&b, SQLITEDBG_EVENT_STATEMENT, "UPDATE tr SET b=1");
+	CHECK(os != NULL);
+	CHECK(find_event(&b, SQLITEDBG_EVENT_STATEMENT, "-- UPDATE tr SET b=1") != NULL);
+	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "UPDATE tr SET b=1");
+	CHECK(e != NULL);
+	if (e && os) {
+		CHECK_EQ(e->exec_id, os->seq);
+		CHECK_EQ(e->rows, 0);
+		CHECK_EQ(e->changes, 1);
 	}
 	batch_free(&b);
 
