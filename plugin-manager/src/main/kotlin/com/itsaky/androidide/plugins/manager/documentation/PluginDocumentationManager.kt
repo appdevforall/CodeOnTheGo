@@ -55,10 +55,17 @@ class PluginDocumentationManager(
 					Log.w(TAG, "documentation.db not yet available at: ${dbFile.absolutePath}")
 					return@withContext null
 				}
-				// Without NO_LOCALIZED_COLLATORS, a read-write open creates android_metadata, which the
-				// shipped file lacks, and writes the locale into it: a write before any check, into a
-				// file an installer may be copying. documentation.db uses no localized collation.
-				openDatabaseKeepingFile(dbFile.absolutePath, SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+				// Two writes before any check, into a file an installer may be copying, unless asked
+				// not to. Without NO_LOCALIZED_COLLATORS, a read-write open creates android_metadata,
+				// which the shipped file lacks, and writes the locale into it; documentation.db uses no
+				// localized collation. Without a journal mode, Android 9 switches the shipped file's
+				// rollback journal to WAL. TRUNCATE is AOSP's default, which Android 10 and later use here.
+				// Read-write, not read-only, so a check can roll back a hot journal.
+				openDatabaseKeepingFile(
+					dbFile.absolutePath,
+					SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+					journalMode = "TRUNCATE",
+				)
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to open documentation.db for plugin writes", e)
@@ -632,14 +639,15 @@ class PluginDocumentationManager(
 	 * damaged. The next verify, at the next app start or plugin activation, installs them. This
 	 * narrows the window rather than closing it: a check can also succeed on a part-copied file and
 	 * answer missing, and a removal writes with no check. Replacing the file atomically instead of
-	 * rewriting it in place (ADFA-7288) closes it.
+	 * rewriting it in place (ADFA-7288) closes it, if it also clears a leftover -journal or -wal,
+	 * which SQLite pairs with whatever file then has the name.
 	 */
 	private suspend fun pluginDocumentationState(pluginId: String): Boolean? =
 		withContext(Dispatchers.IO) {
 			val db = getPluginDatabase() ?: return@withContext null
 
 			try {
-				// Closed on a failure too, which a check mid-copy expects.
+				// use closes the cursor when the query throws too, as one mid-copy can.
 				db
 					.rawQuery(
 						"SELECT COUNT(*) FROM TooltipCategories WHERE category = ?",

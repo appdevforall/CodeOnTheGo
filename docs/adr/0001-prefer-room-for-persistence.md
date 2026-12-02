@@ -38,7 +38,7 @@ If none of these hold, use Room. "It's a small table" or "I already know SQL" ar
 
 The tooltips and in-app/plugin-help rows, plus the local web server's Tier 3 serving, all read `documentation.db` — see [docs/documentation-database.md](../documentation-database.md) for its schema and consumers.
 
-Where code calls `SQLiteDatabase.openDatabase` itself, use `openDatabaseKeepingFile` in `:common` instead of the three-argument `openDatabase(path, null, flags)`. That call installs Android's `DefaultDatabaseErrorHandler`, which deletes the file when an open or a query reports corruption, and a read of `documentation.db` while an installer rewrites it in place can report that (ADFA-7399). A file the app builds and can rebuild through an open helper, as `SQLiteIndex` does, keeps the helper's default.
+Where code calls `SQLiteDatabase.openDatabase` itself, use `openDatabaseKeepingFile` in `:common` instead of the three-argument `openDatabase(path, null, flags)`. That call installs Android's `DefaultDatabaseErrorHandler`, which deletes the file when an open or any statement reports corruption, and a read of `documentation.db` while an installer rewrites it in place can report that (ADFA-7399). A file the app builds and can rebuild through an open helper, as `SQLiteIndex` does, keeps the helper's default.
 
 The **Recent Projects** feature (`app/.../roomData/recentproject/`, `RecentProjectRoomDatabase`, `@Database version = 6`, which also holds `debugger_endpoint_table`, keyed by application ID with a foreign key to `recent_project_table.location`) is **not** an exception — it uses Room and is the reference example of the default. Extend it (and add new persistence) the same way.
 

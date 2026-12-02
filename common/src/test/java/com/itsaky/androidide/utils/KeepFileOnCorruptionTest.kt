@@ -64,6 +64,21 @@ class KeepFileOnCorruptionTest {
 		assertThat(file.exists()).isFalse()
 	}
 
+	// The first read with a journal mode, which opens through OpenParams. The open may report the
+	// corruption itself, so both are inside the assertion.
+	@Test
+	fun `a read-write open with a journal mode of a damaged file fails and leaves the file in place`() {
+		val file = database("documentation.db")
+		zeroPagesAfterTheSecond(file)
+		val flags = SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+
+		assertThrows(SQLiteDatabaseCorruptException::class.java) {
+			openDatabaseKeepingFile(file.absolutePath, flags, journalMode = "TRUNCATE").use { readAll(it) }
+		}
+
+		assertThat(file.exists()).isTrue()
+	}
+
 	private fun readAll(database: SQLiteDatabase) {
 		database.rawQuery("SELECT sum(length(data)) FROM t", null).use { it.moveToFirst() }
 	}

@@ -5,6 +5,7 @@ import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.plugins.PluginContext
 import com.itsaky.androidide.plugins.extensions.DocumentationExtension
 import com.itsaky.androidide.plugins.extensions.PluginTooltipEntry
+import com.itsaky.androidide.plugins.manager.pluginCategory
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,21 +66,37 @@ class PluginDocumentationCorruptionTest {
 		assertThat(plugin.tier3PathReads).isEqualTo(1)
 	}
 
-	// The shipped file has no android_metadata. A read-write open would create it and write the
-	// locale: a write before any check, into a file an installer may still be copying.
+	// The shipped file has no android_metadata and keeps a rollback journal. Android's read-write
+	// open would add the table and write the locale into it, and on Android 9 (this test's SDK)
+	// switch the file to WAL: writes before any check, into a file an installer may be copying.
 	@Test
-	fun `a check writes nothing to a file without android_metadata`() {
+	fun `a check of a file like the shipped one writes nothing to it`() {
 		val file = context.getDatabasePath("documentation.db").apply { parentFile?.mkdirs() }
-		val flags = SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
-		SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { db ->
+		val params =
+			SQLiteDatabase.OpenParams
+				.Builder()
+				.setOpenFlags(SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+				.setJournalMode("DELETE")
+				.build()
+		SQLiteDatabase.openDatabase(file, params).use { db ->
 			db.execSQL("CREATE TABLE TooltipCategories (id INTEGER PRIMARY KEY, category TEXT)")
+			db.execSQL("INSERT INTO TooltipCategories (category) VALUES ('${pluginCategory("example")}')")
 		}
 		val before = file.readBytes()
+		// The header's file format bytes: 1 for a rollback journal, 2 for WAL.
+		assertThat(listOf(before[18], before[19])).containsExactly(1.toByte(), 1.toByte())
 
 		val installed = runBlocking { PluginDocumentationManager(context).isPluginDocumentationInstalled("example") }
 
-		assertThat(installed).isFalse()
+		// Found, so the check did open and read the file.
+		assertThat(installed).isTrue()
 		assertThat(file.readBytes()).isEqualTo(before)
+		assertThat(
+			file.parentFile
+				?.list()
+				.orEmpty()
+				.filter { it.startsWith("documentation.db-") },
+		).isEmpty()
 	}
 
 	// The check scans TooltipCategories, one row a page.
