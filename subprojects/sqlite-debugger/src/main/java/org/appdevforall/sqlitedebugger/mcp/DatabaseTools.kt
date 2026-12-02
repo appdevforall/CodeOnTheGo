@@ -515,8 +515,12 @@ class DatabaseTools internal constructor(
 					"rows it returned; changes, the rows it changed itself, not through triggers, null for a read; null when the " +
 					"statement's start was not seen), close, or row. execution_id names one run of a statement: a statement event's " +
 					"own seq, and on that run's profile and row events the same number, so rows of statements stepped in turn " +
-					"are told apart by it; null for a trigger's statements, close, and a statement whose start was not seen. A run can " +
-					"have more than one profile (a retry after a schema change), or none at its end. " +
+					"are told apart by it. It is null for close, a trigger's statements, a statement an app function runs inside a " +
+					"callback (its SQL also starts with --), an EXPLAIN's profile, and a statement whose start was not seen; a " +
+					"statement pushed out after more than 16 were stepped in turn keeps its id on its statement event, but its " +
+					"later profile and row events have null. A run can have more than one profile (a retry after a schema " +
+					"change, or a profile with rows 0 from a step that met a busy lock, before the run's rows), or none at its " +
+					"end. " +
 					"With include_rows true (the default), the app's statements " +
 					"after the call also record their first $EVENT_ROWS_PER_STATEMENT rows as row events: row_number (from 1), " +
 					"column_count, values, storage_classes and cut_values (indexes of TEXT and BLOB values cut at " +

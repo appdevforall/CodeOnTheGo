@@ -33,4 +33,27 @@ class FakeDebugEngineTest {
 			assertThat(engine.readEvents(0, upTo - 1).events).hasSize(i)
 		}
 	}
+
+	/**
+	 * The native STATEMENT's execution id is its own seq, so the fake's renumbering moves it along. Null ids
+	 * and the parent ids of other kinds are left as given.
+	 */
+	@Test
+	fun `renumbering a STATEMENT keeps its execution id equal to its seq`() {
+		val engine = FakeDebugEngine()
+
+		fun event(
+			kind: EventKind,
+			seq: Long,
+			executionId: Long?,
+		) = Event(seq, kind, 1, 1, seq, null, "SELECT 1", false, false, executionId = executionId)
+		engine.addEvent(event(EventKind.STATEMENT, 77, 77))
+		engine.addEvent(event(EventKind.ROW, 78, 77))
+		engine.addEvent(event(EventKind.STATEMENT, 79, null))
+		engine.addEvent(event(EventKind.STATEMENT, 80, 77))
+
+		val events = engine.readEvents(0, Int.MAX_VALUE).events
+		assertThat(events.map { it.seq }).containsExactly(1L, 2L, 3L, 4L).inOrder()
+		assertThat(events.map { it.executionId }).containsExactly(1L, 77L, null, 77L).inOrder()
+	}
 }
