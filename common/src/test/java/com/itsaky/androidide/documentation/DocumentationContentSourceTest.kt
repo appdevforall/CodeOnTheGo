@@ -1016,8 +1016,8 @@ class DocumentationContentSourceTest {
 	// come out as other bytes without failing (see BrotliDictionaryCodec.decompress), so that decode
 	// must not be served: the page is read again from the new state. The rewrite check is a minute
 	// off, but a read that saw the file change runs it before reading again, so the handle is
-	// reopened in between. A plugin's SQLite insert moves the file the same way, once, and is read
-	// again the same way.
+	// reopened in between. In a rollback-journal file, a plugin's commit moves the file the same way
+	// and is read again the same way.
 	@Test
 	fun `a brotli row read across a rewrite in place is read again rather than decoded with the old file's dictionary`() {
 		assertBrotliRowReadAcrossRewrite(declaredMajorVersion = 3)

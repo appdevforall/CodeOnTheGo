@@ -191,11 +191,11 @@ data class RequestLookup(
  * answer stands unless the file changed during it as well (see [Attempt.mayBeMidCopy]). The check
  * sees the file's length and modification time, so a consistent SQLite write moves them too -- the
  * plugin manager's inserts, say -- and a read spanning one is read again rather than failed. Not in
- * a file in WAL mode, as Android 9's plugin open left it before ADFA-7399: a commit there may reach
- * only the -wal file. Compiled templates and template names are not keyed so, as that would mean
- * clearing the engine's caches under the read lock or keying them in the loader; they are dropped
- * before a page is read again, and otherwise are the old file's until the swap check reopens the
- * file.
+ * a file in WAL mode, as the plugin manager's read-write open leaves it on Android 9 until
+ * ADFA-7399 (a file switched before then can stay so): a commit there may reach only the -wal file.
+ * Compiled templates and template names are not keyed so, as that would mean clearing the engine's
+ * caches under the read lock or keying them in the loader; they are dropped before a page is read
+ * again, and otherwise are the old file's until the swap check reopens the file.
  *
  * @param decodeTemplate Turns a `Templates` row's bytes into the template's text, given the codec
  * for the database it came from. A seam for `:common`'s tests only, which have no brotli4j desktop
@@ -1317,8 +1317,10 @@ class DocumentationContentSource internal constructor(
 		// documentation calls writes in one transaction: up to two for a plugin's install or removal,
 		// tooltips then Tier 3, and one per plugin whose documentation the startup check finds
 		// missing. A read spanning one is read again, and fails only if another lands in its last
-		// attempt. Not in a file in WAL mode, as Android 9's plugin open left it before ADFA-7399: a
-		// commit there may reach only the -wal file, leaving the length and modification time as they were.
+		// attempt. Not in a file in WAL mode, as the plugin manager's read-write open leaves it on
+		// Android 9 until ADFA-7399 (a file switched before then can stay so): a commit there may
+		// reach only the -wal file, leaving the length and modification time as they were. Until
+		// ADFA-7399, that open can also write android_metadata, in a transaction of its own.
 		private const val READ_ATTEMPTS = 3
 		private const val READ_AGAIN_DELAY_MS = 50L
 
