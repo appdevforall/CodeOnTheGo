@@ -55,7 +55,10 @@ class PluginDocumentationManager(
 					Log.w(TAG, "documentation.db not yet available at: ${dbFile.absolutePath}")
 					return@withContext null
 				}
-				openDatabaseKeepingFile(dbFile.absolutePath, SQLiteDatabase.OPEN_READWRITE)
+				// Without NO_LOCALIZED_COLLATORS, a read-write open creates android_metadata, which the
+				// shipped file lacks, and writes the locale into it: a write before any check, into a
+				// file an installer may be copying. documentation.db uses no localized collation.
+				openDatabaseKeepingFile(dbFile.absolutePath, SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to open documentation.db for plugin writes", e)
@@ -626,21 +629,22 @@ class PluginDocumentationManager(
 	 * Whether [pluginId]'s tooltips are in documentation.db, or null when the file cannot be opened or
 	 * the check fails. An installer rewriting the file in place is the likely cause (ADFA-7399), so the
 	 * verify calls write nothing then: rows written into a file mid-copy could leave the new one
-	 * damaged. The next verify, after the copy, installs them.
+	 * damaged. The next verify, at the next app start or plugin activation, installs them. This
+	 * narrows the window rather than closing it: a check can also succeed on a part-copied file and
+	 * answer missing, and a removal writes with no check. Replacing the file atomically instead of
+	 * rewriting it in place (ADFA-7288) closes it.
 	 */
 	private suspend fun pluginDocumentationState(pluginId: String): Boolean? =
 		withContext(Dispatchers.IO) {
 			val db = getPluginDatabase() ?: return@withContext null
 
 			try {
-				val cursor =
-					db.rawQuery(
+				// Closed on a failure too, which a check mid-copy expects.
+				db
+					.rawQuery(
 						"SELECT COUNT(*) FROM TooltipCategories WHERE category = ?",
 						arrayOf(pluginCategory(pluginId)),
-					)
-				val installed = cursor.moveToFirst() && cursor.getInt(0) > 0
-				cursor.close()
-				installed
+					).use { cursor -> cursor.moveToFirst() && cursor.getInt(0) > 0 }
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to check plugin documentation for $pluginId", e)

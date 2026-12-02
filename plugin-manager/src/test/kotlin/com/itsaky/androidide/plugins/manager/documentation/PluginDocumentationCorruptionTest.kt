@@ -65,6 +65,23 @@ class PluginDocumentationCorruptionTest {
 		assertThat(plugin.tier3PathReads).isEqualTo(1)
 	}
 
+	// The shipped file has no android_metadata. A read-write open would create it and write the
+	// locale: a write before any check, into a file an installer may still be copying.
+	@Test
+	fun `a check writes nothing to a file without android_metadata`() {
+		val file = context.getDatabasePath("documentation.db").apply { parentFile?.mkdirs() }
+		val flags = SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+		SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { db ->
+			db.execSQL("CREATE TABLE TooltipCategories (id INTEGER PRIMARY KEY, category TEXT)")
+		}
+		val before = file.readBytes()
+
+		val installed = runBlocking { PluginDocumentationManager(context).isPluginDocumentationInstalled("example") }
+
+		assertThat(installed).isFalse()
+		assertThat(file.readBytes()).isEqualTo(before)
+	}
+
 	// The check scans TooltipCategories, one row a page.
 	private fun damagedTooltipDatabase(): File =
 		damagedDatabase(
