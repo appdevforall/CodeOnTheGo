@@ -60,7 +60,7 @@ class PluginDocumentationManager(
 				// which the shipped file lacks, and writes the locale into it; documentation.db uses no
 				// localized collation. Without a journal mode, Android 9 switches the shipped file from
 				// its rollback journal to WAL. TRUNCATE is AOSP's default, which stock Android 10 and later
-				// use here; set, so a device whose default or WAL flags differ opens the same way. A file
+				// use here. Setting it keeps a device with another default or WAL flags the same. A file
 				// an earlier build left in WAL is switched back by the first open with no other connection.
 				// Read-write, not read-only, so a check can roll back a hot journal.
 				openDatabaseKeepingFile(

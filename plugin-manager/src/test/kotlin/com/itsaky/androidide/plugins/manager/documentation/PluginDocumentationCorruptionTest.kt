@@ -49,6 +49,18 @@ class PluginDocumentationCorruptionTest {
 		assertThat(plugin.installsOffered).isEqualTo(0)
 	}
 
+	// The same for the verify of every plugin, at load.
+	@Test
+	fun `a verify of every plugin whose check fails writes nothing to the file`() {
+		damagedTooltipDatabase()
+		val plugin = FakeDocumentationPlugin()
+
+		val recreated = runBlocking { PluginDocumentationManager(context).verifyAllPluginDocumentation(mapOf("example" to plugin)) }
+
+		assertThat(recreated).isEqualTo(0)
+		assertThat(plugin.installsOffered).isEqualTo(0)
+	}
+
 	// The same for Tier 3: the install would ask for the asset path a second time.
 	@Test
 	fun `a Tier 3 verify whose check fails writes nothing to the file`() {

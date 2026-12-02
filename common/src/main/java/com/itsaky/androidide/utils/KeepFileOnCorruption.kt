@@ -29,6 +29,8 @@ object KeepFileOnCorruption : DatabaseErrorHandler {
  * Opens [path] as `SQLiteDatabase.openDatabase(path, null, flags)` does, but a corruption error
  * leaves the file in place: see [KeepFileOnCorruption].
  *
+ * @param flags For a read-write open of a file the app doesn't own, include `NO_LOCALIZED_COLLATORS`:
+ * without it, Android adds its `android_metadata` table to the file.
  * @param journalMode The journal mode for a read-write open. Without one, Android 9 opens it in
  * compatibility WAL, which switches a rollback-journal file to WAL by rewriting its header.
  */

@@ -65,7 +65,7 @@ class KeepFileOnCorruptionTest {
 	}
 
 	// An open with a journal mode, as the plugin manager's is, goes through OpenParams. SQLite may
-	// report the damage while the open reads the schema, so the open and the read are both asserted.
+	// report the damage while the open reads the schema, so one assertion covers both.
 	@Test
 	fun `a read-write open with a journal mode of a damaged file fails and leaves the file in place`() {
 		val file = database("documentation.db")
