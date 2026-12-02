@@ -314,11 +314,12 @@ class ContentBlockSourceTest {
 			)
 
 			val cause = failure("j/x.html")
-			val message = cause.message.orEmpty()
+			// The block as read: for a REAL block id, the truncated one.
+			val block = if (column == 4) 2 else 1
+			val expected = "ContentBlockItems row for 'j/x.html' in block $block has a block id, offset or length that is not an integer"
 
 			assertTrue("column $column: $cause", cause is IllegalStateException)
-			assertTrue("column $column: $message", message.startsWith("ContentBlockItems row for 'j/x.html' in block "))
-			assertTrue("column $column: $message", message.endsWith(" has a block id, offset or length that is not an integer"))
+			assertEquals("column $column", expected, cause.message)
 		}
 	}
 
@@ -643,7 +644,8 @@ class ContentBlockSourceTest {
 		// A NULL length, which the schema rules out and a debug database could still hold.
 		val nullLength: Boolean = false,
 		// The item's block id (4), offset (5) or length (6) stored as a REAL, which an INTEGER column
-		// keeps when the value is not whole; getLong reads it truncated, here one more than stored.
+		// keeps when the value is not whole. getLong truncates it, here to one more than the value
+		// the writer meant: the next block, a slice one byte on, or one byte too long.
 		val realColumn: Int? = null,
 		// The row's own content, Brotli-compressed; by default empty, as a blocked row's is.
 		val rowText: String? = null,

@@ -68,7 +68,7 @@ class DocumentationContentSourceTest {
 
 	/** A Content row as the source's query sees it. */
 	private fun contentCursor(
-		bytes: ByteArray = "hello".toByteArray(),
+		bytes: ByteArray? = "hello".toByteArray(),
 		mimeType: String = "text/plain",
 		compression: String = "none",
 		templateId: Int = 0,
@@ -298,6 +298,19 @@ class DocumentationContentSourceTest {
 		assertThat(lookup).isInstanceOf(DocumentationLookup.Failed::class.java)
 		assertThat((lookup as DocumentationLookup.Failed).cause).hasMessageThat().isEqualTo("boom")
 		verify(exactly = 1) { database.rawQuery(match { it.contains("FROM   Content") }, any()) }
+	}
+
+	// NOT NULL in the schema, but a debug database can hold one: the page fails, naming the row.
+	@Test
+	fun `a row with NULL content fails the page, naming the row`() {
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database(contentCursor(bytes = null))
+
+		val lookup = source().lookup("a/page.html")
+
+		assertThat(lookup).isInstanceOf(DocumentationLookup.Failed::class.java)
+		assertThat((lookup as DocumentationLookup.Failed).cause)
+			.hasMessageThat()
+			.isEqualTo("Content row 'a/page.html' has NULL content")
 	}
 
 	// Stored Content.path rows in the shipped database are percent-encoded (e.g.

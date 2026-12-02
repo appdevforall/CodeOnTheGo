@@ -176,8 +176,9 @@ data class RequestLookup(
  *
  * Thread-safe: [lookup] holds a read lock for each attempt at a read, and [withDatabase] for its
  * block, and the swap takes the write lock, since swapping closes the handle a reader could be
- * using. Readers do not block each other; only a swap or reopen, and the drop of the compiled
- * templates before a page is read again, take the write lock, briefly. A block is decoded and
+ * using. Readers share the read lock and wait only briefly: for the write lock, which the first
+ * open, a swap or reopen, [close] and [clearTemplateCache] take (a page read again calls the
+ * last), and for the codec's and the block cache's own locks. A block is decoded and
  * cached under the read lock, and a swap clears the cache under the write lock, so a block decoded
  * from one database is never served from another. A file rewritten in place before the swap check
  * notices is caught by keying on the file's state: each cached block (see [decodedBlock]), and
@@ -726,7 +727,8 @@ class DocumentationContentSource internal constructor(
 		blocked: Boolean,
 	): ByteArray {
 		if (!blocked || cursor.isNull(BLOCK_ID_COLUMN)) {
-			val content = cursor.getBlob(0)
+			// NOT NULL in the schema, but a debug database can hold one.
+			val content = checkNotNull(cursor.getBlob(0)) { "Content row '$path' has NULL content" }
 			val compression = cursor.getString(2)
 			// A blocked row's own content is empty, and every blocked row is Brotli. Such a row with
 			// no item has lost its way to its bytes; an empty Brotli row is never valid anyway, so the
@@ -1306,13 +1308,15 @@ class DocumentationContentSource internal constructor(
 		// multi-megabyte rows readChunks exists for -- the bundled PDFs -- never reach the writer.
 		private const val MAX_RENDERED_CHARS = 4 * 1024 * 1024
 
-		// A read the file changed during is read again, up to this many times in all. Each of the
-		// plugin manager's documentation calls writes in one transaction: up to two for a plugin's
-		// install or removal, tooltips then Tier 3, and one per plugin whose documentation the
-		// startup check finds missing. An installer rewriting the file in place moves it with every
-		// write until the copy ends, so an attempt during the copy, or a pause in it, fails again,
-		// and one after it reads the new file whole. The wait grows per attempt (50, then 100 ms) so
-		// a write still in progress can finish.
+		// A read the file changed during is read again, up to this many times in all, 50 then 100 ms
+		// apart so a write still in progress can finish. An installer rewriting the file in place
+		// moves it with every write until the copy ends, and an attempt after the copy reads the new
+		// file whole. In attempt 2 a miss or a failure is read again even if the copy has paused (see
+		// [Attempt.mayBeMidCopy]); the last attempt's answer stands. Each of the plugin manager's
+		// documentation calls writes in one transaction: up to two for a plugin's install or removal,
+		// tooltips then Tier 3, and one per plugin whose documentation the startup check finds
+		// missing. A read spanning one is read again, and fails only if another lands in its last
+		// attempt.
 		private const val READ_ATTEMPTS = 3
 		private const val READ_AGAIN_DELAY_MS = 50L
 
