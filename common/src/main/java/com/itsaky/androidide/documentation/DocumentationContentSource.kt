@@ -176,25 +176,26 @@ data class RequestLookup(
  *
  * Thread-safe: [lookup] holds a read lock for each attempt at a read, and [withDatabase] for its
  * block, and the swap takes the write lock, since swapping closes the handle a reader could be
- * using. Readers share the read lock. The write lock is taken by an open while no handle is open,
- * a swap or reopen, [close], and [clearTemplateCache], which a page read again calls. A block is
- * decoded and
- * cached under the read lock, and a swap clears the cache under the write lock, so a block decoded
- * from one database is never served from another. A file rewritten in place before the swap check
- * notices is caught by keying on the file's state: each cached block (see [decodedBlock]), and
- * what the file's version and dictionary said (see [FileBound]). Nothing decoded from a row, a
- * block or a template whose read spans a rewrite is served or cached, and a page whose render
- * spans one is never served. Such a page is read again from the start, after the swap check, up to
- * [READ_ATTEMPTS] times in all; so is a page whose read failed, or found no row or more than one,
- * while the file changed, since the change may be why. Once the file has changed during a read, a
- * later attempt that fails or finds no single row is read again too, even if the file holds still
- * meanwhile, since an installer's copy may have paused partway; the last attempt's answer stands
- * unless the file changed during it as well (see [Attempt.mayBeMidCopy]). The check sees the
- * file's length and modification time, so a consistent SQLite write moves them too -- the plugin
- * manager's inserts, say -- and a read spanning one is read again rather than failed. Compiled
- * templates and template names are not keyed so, as that would mean clearing the engine's caches
- * under the read lock or keying them in the loader; they are dropped before a page is read again,
- * and otherwise are the old file's until the swap check reopens the file.
+ * using. Readers share the read lock. The write lock is taken by an open while no handle is open, a
+ * swap or reopen, [close], and [clearTemplateCache], which a page read again calls. A block is
+ * decoded and cached under the read lock, and a swap clears the cache under the write lock, so a
+ * block decoded from one database is never served from another. A file rewritten in place before
+ * the swap check notices is caught by keying on the file's state: each cached block (see
+ * [decodedBlock]), and what the file's version and dictionary said (see [FileBound]). Nothing
+ * decoded from a row, a block or a template whose read spans a rewrite is served or cached, and a
+ * page whose render spans one is never served. Such a page is read again from the start, after the
+ * swap check, up to [READ_ATTEMPTS] times in all; so is a page whose read failed, or found no row
+ * or more than one, while the file changed, since the change may be why. Once the file has changed
+ * during a read, a later attempt that fails or finds no single row is read again too, even if the
+ * file holds still meanwhile, since an installer's copy may have paused partway; the last attempt's
+ * answer stands unless the file changed during it as well (see [Attempt.mayBeMidCopy]). The check
+ * sees the file's length and modification time, so a consistent SQLite write moves them too -- the
+ * plugin manager's inserts, say -- and a read spanning one is read again rather than failed. Not in
+ * a file in WAL mode, as Android 9's plugin open left it before ADFA-7399: a commit there may reach
+ * only the -wal file. Compiled templates and template names are not keyed so, as that would mean
+ * clearing the engine's caches under the read lock or keying them in the loader; they are dropped
+ * before a page is read again, and otherwise are the old file's until the swap check reopens the
+ * file.
  *
  * @param decodeTemplate Turns a `Templates` row's bytes into the template's text, given the codec
  * for the database it came from. A seam for `:common`'s tests only, which have no brotli4j desktop
@@ -1316,7 +1317,8 @@ class DocumentationContentSource internal constructor(
 		// documentation calls writes in one transaction: up to two for a plugin's install or removal,
 		// tooltips then Tier 3, and one per plugin whose documentation the startup check finds
 		// missing. A read spanning one is read again, and fails only if another lands in its last
-		// attempt.
+		// attempt. Not in a file in WAL mode, as Android 9's plugin open left it before ADFA-7399: a
+		// commit there may reach only the -wal file, leaving the length and modification time as they were.
 		private const val READ_ATTEMPTS = 3
 		private const val READ_AGAIN_DELAY_MS = 50L
 
