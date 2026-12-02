@@ -276,9 +276,11 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64
 			}
 			len += put_value(v, (uint8_t)type, 0, 8, 8) + 8;
 		} else if (type == SQLITE_TEXT || type == SQLITE_BLOB) {
-			// The size first: sqlite3_column_bytes does not copy a stored value, and it is how a huge
-			// one is recognised before anything reads it (see ROW_READ_MAX_BYTES). The pointer
-			// accessor then asks for the type the value already has, so nothing is converted.
+			// The size first: in a UTF-8 database sqlite3_column_bytes does not copy a stored value, and it
+			// is how a huge one is recognised before anything reads it (see ROW_READ_MAX_BYTES). In a
+			// UTF-16 database it converts a whole TEXT value to UTF-8 first (a transient copy and the time
+			// to make it, whatever the guard), which this does not avoid yet. The pointer accessor then
+			// asks for the type the value already has, so nothing more is converted.
 			size_t full = (size_t)sqlite3_column_bytes(stmt, i);
 			size_t limit = room < max_value ? room : max_value;
 			const void *p = NULL;

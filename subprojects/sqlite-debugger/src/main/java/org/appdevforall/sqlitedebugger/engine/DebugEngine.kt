@@ -125,7 +125,11 @@ data class Event(
 	 * part way, or its step returned `SQLITE_BUSY`), as the count is then unknown.
 	 */
 	val changes: Long? = null,
-	/** [EventKind.PROFILE]: rows went unrecorded because the statement returned more than the per-statement limit. */
+	/**
+	 * [EventKind.PROFILE]: rows went unrecorded while row recording was on, because the statement returned
+	 * more than the per-statement limit, or because the producer could not record a row (the byte budget
+	 * was below a row header, or an allocation failed).
+	 */
 	val rowsCut: Boolean = false,
 	/** [EventKind.ROW] only: the row's values. */
 	val row: RowValues? = null,
