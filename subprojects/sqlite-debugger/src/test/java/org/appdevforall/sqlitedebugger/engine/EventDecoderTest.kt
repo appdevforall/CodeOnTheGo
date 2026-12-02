@@ -240,6 +240,56 @@ class EventDecoderTest {
 	}
 
 	@Test
+	fun `a number or null that claims to be cut is refused`() {
+		// One ROW record: the 80-byte header, the row header (1 column, 1 value kept), one value header,
+		// then 8 bytes of value data (none for NULL), padded to a multiple of 8.
+		fun rowWithValue(
+			type: Int,
+			stored: Int,
+			full: Int,
+		): ByteArray {
+			val data = EventDecoder.ROW_HEADER_BYTES + EventDecoder.ROW_VALUE_BYTES + stored
+			val record = ByteBuffer.allocate((EventDecoder.HEADER_BYTES + data + 7) and 7.inv()).order(ByteOrder.LITTLE_ENDIAN)
+			record.putInt(0, record.capacity())
+			record.putInt(4, EventKind.ROW.nativeValue)
+			record.putLong(8, 1)
+			record.putInt(52, data)
+			record.putLong(56, 1)
+			record.putLong(64, -1)
+			val row = EventDecoder.HEADER_BYTES
+			record.putInt(row, 1)
+			record.putInt(row + 4, 1)
+			val value = row + EventDecoder.ROW_HEADER_BYTES
+			record.put(value, type.toByte())
+			record.put(value + 1, if (full > stored) 1 else 0)
+			record.putInt(value + 4, stored)
+			record.putInt(value + 8, full)
+			return record.array()
+		}
+		// whole values decode, so the refusals below are down to full_bytes
+		val integer = rowWithValue(1, 8, 8)
+		assertThat(
+			EventDecoder
+				.decode(integer, integer.size)
+				.single()
+				.row!!
+				.values,
+		).containsExactly(0L)
+		val nothing = rowWithValue(5, 0, 0)
+		assertThat(
+			EventDecoder
+				.decode(nothing, nothing.size)
+				.single()
+				.row!!
+				.values,
+		).containsExactly(null)
+		// INTEGER and FLOAT with 8 stored of 9, and NULL with 0 stored of 1, each flagged cut
+		for (broken in listOf(rowWithValue(1, 8, 9), rowWithValue(2, 8, 9), rowWithValue(5, 0, 1))) {
+			assertThrows(IllegalArgumentException::class.java) { EventDecoder.decode(broken, broken.size) }
+		}
+	}
+
+	@Test
 	fun `a row with more values than its bytes hold is refused before they are read`() {
 		val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
 		var offset = 0
