@@ -348,6 +348,13 @@ static int key_matches(const char *param, const bind_key *key) {
 	return strchr(":@$", param[0]) && plen - 1 == key->len && memcmp(param + 1, key->name, key->len) == 0;
 }
 
+// A UTF-8 prefix of at most max bytes ending on a character boundary.
+static int utf8_prefix(const unsigned char *s, int len, int max) {
+	if (len <= max) return len;
+	while (max > 0 && (s[max] & 0xC0) == 0x80) max--;
+	return max;
+}
+
 // Binds args by name: names[i] (UTF-8) names the parameter args[i] goes to. Every parameter must
 // get exactly one value and every name must be used, so a misspelt name fails instead of leaving a
 // NULL. The error names a name that matches no parameter even when a parameter also has no value,
@@ -394,7 +401,8 @@ static int bind_named(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, jobjectArray a
 		for (jsize i = 0; i < n; i++) {
 			if (!key_matches(param, &keys[i])) continue;
 			if (found >= 0) {
-				snprintf(msg, sizeof msg, "parameter %.100s is given more than once", param);
+				snprintf(msg, sizeof msg, "parameter %.*s is given more than once",
+				         utf8_prefix((const unsigned char *)param, (int)strlen(param), 100), param);
 				throw_engine(env, SQLITE_RANGE, msg);
 				rc = SQLITE_RANGE;
 				break;
@@ -416,30 +424,25 @@ static int bind_named(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, jobjectArray a
 		if (!keys[i].used) unused = i;
 	}
 	if (rc == SQLITE_OK && unused >= 0) {
-		int shown = keys[unused].len > 100 ? 100 : (int)keys[unused].len;
+		int shown = utf8_prefix((const unsigned char *)keys[unused].name, (int)keys[unused].len, 100);
+		int shown_missing = missing ? utf8_prefix((const unsigned char *)missing, (int)strlen(missing), 100) : 0;
 		if (missing) {
-			snprintf(msg, sizeof msg, "the statement has no parameter named %.*s, and no value was given for parameter %.100s",
-			         shown, keys[unused].name, missing);
+			snprintf(msg, sizeof msg, "the statement has no parameter named %.*s, and no value was given for parameter %.*s",
+			         shown, keys[unused].name, shown_missing, missing);
 		} else {
 			snprintf(msg, sizeof msg, "the statement has no parameter named %.*s", shown, keys[unused].name);
 		}
 		throw_engine(env, SQLITE_RANGE, msg);
 		rc = SQLITE_RANGE;
 	} else if (rc == SQLITE_OK && missing) {
-		snprintf(msg, sizeof msg, "no value was given for parameter %.100s", missing);
+		snprintf(msg, sizeof msg, "no value was given for parameter %.*s",
+		         utf8_prefix((const unsigned char *)missing, (int)strlen(missing), 100), missing);
 		throw_engine(env, SQLITE_RANGE, msg);
 		rc = SQLITE_RANGE;
 	}
 	for (jsize i = 0; i < n; i++) free(keys[i].name);
 	free(keys);
 	return rc;
-}
-
-// A UTF-8 prefix of at most max bytes ending on a character boundary.
-static int utf8_prefix(const unsigned char *s, int len, int max) {
-	if (len <= max) return len;
-	while (max > 0 && (s[max] & 0xC0) == 0x80) max--;
-	return max;
 }
 
 // Prepares sql, which must hold exactly one statement: SQLite compiles only the first statement of a

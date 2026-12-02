@@ -87,7 +87,7 @@ class DatabaseTools internal constructor(
 
 		const val PAGING_NOTE = "Paging re-runs the query for each page, so a later page can differ if the data changed."
 
-		/** How a cell is written, said by every tool that returns cells. */
+		/** How a cell is written, said by the two tools that use it, query and get_events. */
 		const val VALUES_NOTE =
 			"A NULL is JSON null; a BLOB is {hex, bytes, truncated}; an integer beyond 2^53 is a decimal string, and a " +
 				"NaN or infinite REAL is the string \"NaN\", \"Infinity\" or \"-Infinity\". storage_classes gives each row's " +
