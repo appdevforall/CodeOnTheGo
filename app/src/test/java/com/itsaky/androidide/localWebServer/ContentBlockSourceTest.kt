@@ -284,7 +284,7 @@ class ContentBlockSourceTest {
 		val cause = failure("j/x.html")
 
 		assertTrue(cause.toString(), cause is IllegalStateException)
-		assertEquals("Content row 'j/x.html' has a ContentBlockItems row in block 1 and content of its own", cause.message)
+		assertEquals("Content row 'j/x.html' has a ContentBlockItems row in block 1 and NULL content", cause.message)
 	}
 
 	// Every blocked row is Brotli: an uncompressed row with an item is not what the file declares.
@@ -298,18 +298,28 @@ class ContentBlockSourceTest {
 		assertEquals("Content row 'j/x.html' has a ContentBlockItems row in block 1 and is not Brotli", cause.message)
 	}
 
-	// Read with getLong, an offset of 1.5 would be 1, and serve a slice one byte off.
+	// SQLite keeps a value an INTEGER column cannot hold exactly, and getLong truncates it. Here that
+	// reads the next block, a slice one byte on, or one byte too long: the wrong bytes, served.
 	@Test
-	fun `an item whose offset is not an integer fails the page rather than serving a slice of the wrong bytes`() {
-		opens(database(blocks = mapOf(1L to listOf(Item("j/x.html", "<p>X</p>", realOffset = true)))))
+	fun `an item whose block id, offset or length is not an integer fails the page rather than serving the wrong bytes`() {
+		for (column in 4..6) {
+			opens(
+				database(
+					blocks =
+						mapOf(
+							1L to listOf(Item("j/x.html", "<p>X</p>", realColumn = column), Item("j/y.html", "<p>Y</p>")),
+							2L to listOf(Item("j/z.html", "<p>Z</p>")),
+						),
+				),
+			)
 
-		val cause = failure("j/x.html")
+			val cause = failure("j/x.html")
+			val message = cause.message.orEmpty()
 
-		assertTrue(cause.toString(), cause is IllegalStateException)
-		assertEquals(
-			"ContentBlockItems row for 'j/x.html' in block 1 has a block id, offset or length that is not an integer",
-			cause.message,
-		)
+			assertTrue("column $column: $cause", cause is IllegalStateException)
+			assertTrue("column $column: $message", message.startsWith("ContentBlockItems row for 'j/x.html' in block "))
+			assertTrue("column $column: $message", message.endsWith(" has a block id, offset or length that is not an integer"))
+		}
 	}
 
 	// Every gate is a floor: a later major is read as 4, blocks and all.
@@ -632,8 +642,9 @@ class ContentBlockSourceTest {
 		val length: Long? = null,
 		// A NULL length, which the schema rules out and a debug database could still hold.
 		val nullLength: Boolean = false,
-		// An offset stored as a REAL, which an INTEGER column keeps when the value is not whole.
-		val realOffset: Boolean = false,
+		// The item's block id (4), offset (5) or length (6) stored as a REAL, which an INTEGER column
+		// keeps when the value is not whole; getLong reads it truncated, here one more than stored.
+		val realColumn: Int? = null,
 		// The row's own content, Brotli-compressed; by default empty, as a blocked row's is.
 		val rowText: String? = null,
 		// The row's own content as NULL, which the schema rules out and a debug database could hold.
@@ -801,13 +812,17 @@ class ContentBlockSourceTest {
 						every { rawQuery(match(blockedQuery), arrayOf(item.path)) } answers {
 							contentCursor(if (item.nullRow) null else rowContent, item.templateId, item.compression) {
 								every { isNull(4) } returns false
-								every { getLong(4) } returns blockId
-								every { getType(4) } returns Cursor.FIELD_TYPE_INTEGER
-								every { getLong(5) } returns itemOffset
-								every { getType(5) } returns if (item.realOffset) Cursor.FIELD_TYPE_FLOAT else Cursor.FIELD_TYPE_INTEGER
+
+								fun real(column: Int) = if (item.realColumn == column) 1 else 0
+
+								fun type(column: Int) = if (real(column) == 1) Cursor.FIELD_TYPE_FLOAT else Cursor.FIELD_TYPE_INTEGER
+								every { getLong(4) } returns blockId + real(4)
+								every { getType(4) } returns type(4)
+								every { getLong(5) } returns itemOffset + real(5)
+								every { getType(5) } returns type(5)
 								every { isNull(6) } returns item.nullLength
-								every { getLong(6) } returns if (item.nullLength) 0 else itemLength
-								every { getType(6) } returns if (item.nullLength) Cursor.FIELD_TYPE_NULL else Cursor.FIELD_TYPE_INTEGER
+								every { getLong(6) } returns if (item.nullLength) 0 else itemLength + real(6)
+								every { getType(6) } returns if (item.nullLength) Cursor.FIELD_TYPE_NULL else type(6)
 							}
 						}
 					}

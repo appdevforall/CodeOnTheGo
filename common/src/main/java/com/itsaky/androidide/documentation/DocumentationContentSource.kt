@@ -135,9 +135,9 @@ class TemplateRenderException(
 /**
  * The documentation database's file changed while a page or a template was read from it, so what
  * was read may come from two files. [DocumentationContentSource] reads the page again; this reaches
- * a caller only when the file changed during every attempt, or the wait before an attempt was
- * interrupted. Its cause, when it has one, is the failure the read ended in, which the change may
- * explain.
+ * a caller only when the file changed during the last attempt as well as the first, or the wait
+ * before an attempt was interrupted. Its cause, when it has one, is the failure the read ended in,
+ * which the change may explain.
  */
 internal class DocumentationDatabaseChangedException(
 	message: String,
@@ -176,19 +176,20 @@ data class RequestLookup(
  *
  * Thread-safe: [lookup] holds a read lock for each attempt at a read, and [withDatabase] for its
  * block, and the swap takes the write lock, since swapping closes the handle a reader could be
- * using. Readers do not block each other, except that a read the file changed during takes the
- * write lock briefly before it is read again, to reopen the file. A block is decoded and cached
- * under the read lock, and a
- * swap clears the cache under the write lock, so a block decoded from one database is never served
- * from another. A file rewritten in place before the swap check notices is caught by keying on the
- * file's state: each cached block (see [decodedBlock]), and what the file's version and dictionary
- * said (see [FileBound]). Nothing decoded from a row, a block or a template whose read spans a
- * rewrite is served or cached, and a page whose render spans one is never served. Such a page is
- * read again from the start, after the swap check, up to [READ_ATTEMPTS] times in all, and fails
- * only if the file changed during every attempt; so is a page whose read failed, or found no row or
- * more than one, while the file changed, since the change may be why, or on the old handle after
- * the reopen failed, since that handle reads a file it was not opened on. The check sees the file's
- * length and modification time, so a consistent SQLite write moves them too -- the plugin
+ * using. Readers do not block each other; only a swap or reopen, and the drop of the compiled
+ * templates before a page is read again, take the write lock, briefly. A block is decoded and
+ * cached under the read lock, and a swap clears the cache under the write lock, so a block decoded
+ * from one database is never served from another. A file rewritten in place before the swap check
+ * notices is caught by keying on the file's state: each cached block (see [decodedBlock]), and
+ * what the file's version and dictionary said (see [FileBound]). Nothing decoded from a row, a
+ * block or a template whose read spans a rewrite is served or cached, and a page whose render
+ * spans one is never served. Such a page is read again from the start, after the swap check, up to
+ * [READ_ATTEMPTS] times in all; so is a page whose read failed, or found no row or more than one,
+ * while the file changed, since the change may be why. Once the file has changed during a read, a
+ * later attempt that fails or finds no single row is read again too, even if the file holds still
+ * meanwhile, since an installer's copy may have paused partway; the last attempt's answer stands
+ * unless the file changed during it as well (see [Attempt.mayBeMidCopy]). The check sees the
+ * file's length and modification time, so a consistent SQLite write moves them too -- the plugin
  * manager's inserts, say -- and a read spanning one is read again rather than failed. Compiled
  * templates and template names are not keyed so, as that would mean clearing the engine's caches
  * under the read lock or keying them in the loader; they are dropped before a page is read again,
@@ -233,8 +234,8 @@ class DocumentationContentSource internal constructor(
 
 	/**
 	 * Bumped on every swap. A read the file changed during compares it across the reopen before it
-	 * is read again, to tell a reopen that failed (see [readingAgainIfChanged]). Public for tests
-	 * only, which assert a swap happened on it.
+	 * is read again, to tell whether the reopen replaced the handle it read (see
+	 * [readingAgainIfChanged]). Public for tests only, which assert a swap happened on it.
 	 */
 	@VisibleForTesting
 	@Volatile
@@ -371,7 +372,7 @@ class DocumentationContentSource internal constructor(
 							// A miss, or a duplicate, can be the change's doing too: the old file's row
 							// not yet in the new one.
 							if (result !is DocumentationLookup.Found) {
-								checkFileUnchanged(before, path, onOldHandle = attempt.onOldHandle)
+								checkFileUnchanged(before, path, mayBeMidCopy = attempt.mayBeMidCopy)
 							}
 						}
 					} catch (e: DocumentationDatabaseChangedException) {
@@ -379,7 +380,7 @@ class DocumentationContentSource internal constructor(
 					} catch (e: Exception) {
 						// A read the file changed under can fail for that alone: a row decoded with
 						// the other file's dictionary, a block id the new file does not have.
-						checkFileUnchanged(before, path, e, attempt.onOldHandle)
+						checkFileUnchanged(before, path, e, attempt.mayBeMidCopy)
 						log.error("Cannot read '{}'", path, e)
 						DocumentationLookup.Failed(e)
 					}
@@ -397,13 +398,14 @@ class DocumentationContentSource internal constructor(
 	 * then. Before each attempt after the first the swap check runs whatever its interval, so a file
 	 * rewritten in place is reopened, and the compiled templates and names read from the old file are
 	 * dropped with it rather than rendering the new file's rows. When the handle the attempt read is
-	 * not replaced -- the reopen failed mid-copy, say -- they are dropped anyway, and a later attempt
-	 * on that handle that fails or finds no single row is read again too (see [Attempt.onOldHandle]).
-	 * Called outside the read lock, which the swap's write lock cannot be taken under.
+	 * not replaced -- the file has not moved since, or the reopen failed -- they are dropped anyway.
+	 * In an attempt after the first, a failure or a miss is read again too, except in the last (see
+	 * [Attempt.mayBeMidCopy]). Called outside the read lock, which the swap's write lock cannot be
+	 * taken under.
 	 *
 	 * @param read One attempt, which sets [Attempt.generation] under the read lock.
-	 * @throws DocumentationDatabaseChangedException When the file changed during every attempt, or
-	 * the wait before an attempt was interrupted.
+	 * @throws DocumentationDatabaseChangedException When the file changed during the last attempt as
+	 * well as the first, or the wait before an attempt was interrupted.
 	 */
 	private inline fun <T> readingAgainIfChanged(
 		path: String,
@@ -416,7 +418,7 @@ class DocumentationContentSource internal constructor(
 			} catch (e: DocumentationDatabaseChangedException) {
 				if (attempt.number >= READ_ATTEMPTS) throw e
 				log.info(
-					"The documentation database changed while '{}' was read (attempt {} of {}); reading it again",
+					"Reading '{}' again: the documentation database changed during attempt {} of {}, or before it",
 					path,
 					attempt.number,
 					READ_ATTEMPTS,
@@ -431,10 +433,7 @@ class DocumentationContentSource internal constructor(
 					swapDatabaseIfChanged(force = true)
 					// Compared with the handle the attempt read, not with the generation before this
 					// swap: another thread's reopen in between replaced that handle too.
-					if (generation == attempt.generation) {
-						attempt.staleGeneration = attempt.generation
-						clearTemplateCache()
-					}
+					if (generation == attempt.generation) clearTemplateCache()
 				}
 				attempt.number++
 			}
@@ -448,16 +447,16 @@ class DocumentationContentSource internal constructor(
 		/** The generation of the handle the current attempt reads: see [DocumentationContentSource.generation]. */
 		var generation = NO_GENERATION
 
-		/** The generation of a handle the file changed under and the reopen after did not replace. */
-		var staleGeneration = NO_GENERATION
-
 		/**
-		 * Whether this attempt reads such a handle. The file under it is neither the one it was opened
-		 * on nor, mid-copy, a whole new one, so a failure or a miss on it may be the change's doing even
-		 * when the file does not move during the attempt: a pause in the copy.
+		 * Whether a failure or a miss in this attempt is read again even if the file holds still
+		 * during it. The file changed during an earlier attempt, so an installer's copy may have
+		 * paused partway, and the handle, reopened on the part-copied file or still the old one if
+		 * the reopen failed, reads only part of the new file. The move check cannot tell that pause
+		 * from a finished copy. Never the last attempt, whose answer stands: a page that is really
+		 * missing is still not found, a moment later.
 		 */
-		val onOldHandle: Boolean
-			get() = generation != NO_GENERATION && generation == staleGeneration
+		val mayBeMidCopy: Boolean
+			get() = number in 2 until READ_ATTEMPTS
 	}
 
 	/**
@@ -551,7 +550,8 @@ class DocumentationContentSource internal constructor(
 	 * @param path The path associated with the rendering request for diagnostics.
 	 * @param contextJson Builds the JSON object used as the template context.
 	 * @return The rendered content encoded as UTF-8 bytes.
-	 * @throws IllegalStateException When the file changed during every attempt: see [readingAgainIfChanged].
+	 * @throws IllegalStateException When the file changed during the last attempt as well as the
+	 * first: see [readingAgainIfChanged].
 	 */
 	fun renderNamedTemplate(
 		name: String,
@@ -568,7 +568,7 @@ class DocumentationContentSource internal constructor(
 					throw e
 				} catch (e: Exception) {
 					// As in readLocked: a failure the file changed under is read again.
-					checkFileUnchanged(file, path, e, attempt.onOldHandle)
+					checkFileUnchanged(file, path, e, attempt.mayBeMidCopy)
 					throw e
 				}
 			}
@@ -633,7 +633,8 @@ class DocumentationContentSource internal constructor(
 			open()
 			database != null
 		} catch (e: Exception) {
-			log.error("Cannot open the documentation database '{}'", databaseFile, e)
+			// Closed while this one waited for the lock: not a failed open.
+			if (!closed) log.error("Cannot open the documentation database '{}'", databaseFile, e)
 			false
 		}
 	}
@@ -738,7 +739,11 @@ class DocumentationContentSource internal constructor(
 		val blockId = cursor.getLong(BLOCK_ID_COLUMN)
 		// Version 4 empties a blocked row's content (x''). Bytes there as well, or NULL, mean the
 		// file is not what it declares, and nothing says which copy is the page.
-		check(cursor.getBlob(0)?.isEmpty() == true) {
+		val ownContent =
+			checkNotNull(cursor.getBlob(0)) {
+				"Content row '$path' has a ContentBlockItems row in block $blockId and NULL content"
+			}
+		check(ownContent.isEmpty()) {
 			"Content row '$path' has a ContentBlockItems row in block $blockId and content of its own"
 		}
 		// Every blocked row is Brotli. Another with an item is not what the file declares either.
@@ -832,16 +837,16 @@ class DocumentationContentSource internal constructor(
 	 * then read again (see [readingAgainIfChanged]).
 	 *
 	 * @param cause The failure the read ended in, when it did, which the change may explain.
-	 * @param onOldHandle Fail it anyway: the read failed or found no single row on a handle the
-	 * reopen did not replace after the file changed (see [Attempt.onOldHandle]).
+	 * @param mayBeMidCopy Fail it anyway: the read failed or found no single row after the file
+	 * changed during an earlier attempt (see [Attempt.mayBeMidCopy]).
 	 */
 	private fun checkFileUnchanged(
 		before: FileState,
 		path: String,
 		cause: Throwable? = null,
-		onOldHandle: Boolean = false,
+		mayBeMidCopy: Boolean = false,
 	) {
-		if (onOldHandle || activeFileState() != before) {
+		if (mayBeMidCopy || activeFileState() != before) {
 			throw DocumentationDatabaseChangedException("The documentation database changed while '$path' was read", cause)
 		}
 	}
@@ -1302,16 +1307,17 @@ class DocumentationContentSource internal constructor(
 		private const val MAX_RENDERED_CHARS = 4 * 1024 * 1024
 
 		// A read the file changed during is read again, up to this many times in all. Each of the
-		// plugin manager's documentation calls writes in one transaction, and a plugin's install or
-		// removal makes two, tooltips then Tier 3, so an attempt that starts after them succeeds. An installer rewriting the file in place moves it with every write
-		// until the copy ends, so an attempt during the copy fails again, and one after it reads the
-		// new file whole. The wait grows per attempt (50, then 100 ms) so a write still in progress
-		// can finish.
+		// plugin manager's documentation calls writes in one transaction: up to two for a plugin's
+		// install or removal, tooltips then Tier 3, and one per plugin whose documentation the
+		// startup check finds missing. An installer rewriting the file in place moves it with every
+		// write until the copy ends, so an attempt during the copy, or a pause in it, fails again,
+		// and one after it reads the new file whole. The wait grows per attempt (50, then 100 ms) so
+		// a write still in progress can finish.
 		private const val READ_ATTEMPTS = 3
+		private const val READ_AGAIN_DELAY_MS = 50L
 
 		// No handle: generation counts from 0, and the first open makes it 1.
 		private const val NO_GENERATION = -1L
-		private const val READ_AGAIN_DELAY_MS = 50L
 
 		private const val CONTENT_QUERY = """
 			SELECT C.content, CT.value, CT.compression, C.templateId

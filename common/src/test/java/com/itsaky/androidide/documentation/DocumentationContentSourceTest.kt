@@ -1220,6 +1220,113 @@ class DocumentationContentSourceTest {
 		assertThat(contentQueries).isEqualTo(3)
 	}
 
+	// On a device the reopen succeeds mid-copy, since a read-only open reads nothing from the file.
+	// The new handle then reads the part-copied file, and if the copy pauses, the file does not move
+	// during the second attempt either. Its miss is read again.
+	@Test
+	fun `a miss on a handle reopened mid-copy is read again rather than answered not found`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					contentCursor(rowCount = 0)
+				}
+
+				else -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		val source = source(debugCheckIntervalMs = 60_000)
+
+		assertThat(text(source.lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(3)
+		assertThat(source.generation).isEqualTo(2)
+	}
+
+	// The same for a failure on that handle.
+	@Test
+	fun `a read that fails on a handle reopened mid-copy is read again rather than failed`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					throw IllegalStateException("database disk image is malformed")
+				}
+
+				else -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		val source = source(debugCheckIntervalMs = 60_000)
+
+		assertThat(text(source.lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(3)
+		assertThat(source.generation).isEqualTo(2)
+	}
+
+	// The last attempt's answer stands: a page that is really missing is still not found, after two
+	// more reads.
+	@Test
+	fun `a page that is really missing is answered not found after the file changed during its read`() {
+		val database = database(contentCursor(rowCount = 0))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			if (++contentQueries == 1) rewriteInstalledFile()
+			contentCursor(rowCount = 0)
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+
+		assertThat(source(debugCheckIntervalMs = 60_000).lookup("a/page.html")).isEqualTo(DocumentationLookup.NotFound)
+		assertThat(contentQueries).isEqualTo(3)
+	}
+
+	// Only within the read that saw the change: the next read, on a handle whose reopen failed,
+	// answers its miss as before.
+	@Test
+	fun `a miss in the read after one whose reopen failed is answered not found`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				else -> {
+					contentCursor(rowCount = 0)
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database andThenThrows
+			IllegalStateException("mid-copy")
+		val source = source(debugCheckIntervalMs = 60_000)
+		assertThat(text(source.lookup("a/page.html"))).isEqualTo("page")
+
+		assertThat(source.lookup("b/page.html")).isEqualTo(DocumentationLookup.NotFound)
+		assertThat(contentQueries).isEqualTo(3)
+	}
+
 	// Only after a change in the same read: a miss on a handle the file moved under before the read
 	// is a miss, as before. The next swap check reopens it.
 	@Test
@@ -1293,6 +1400,26 @@ class DocumentationContentSourceTest {
 
 		assertThat(rendered.toString(Charsets.UTF_8)).isEqualTo("Books for Kotlin")
 		assertThat(payloads).isEqualTo(2)
+	}
+
+	// After a change, a payload that fails while the file holds still is built again too.
+	@Test
+	fun `a template rendered by name whose payload fails after the file changed is rendered again`() {
+		val database = templatedDatabase("bookshelf" to "Books for {{ who }}")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		var payloads = 0
+
+		val rendered =
+			source(debugCheckIntervalMs = 60_000).renderNamedTemplate("bookshelf", "/bookshelf") {
+				when (payloads++) {
+					0 -> rewriteInstalledFile()
+					1 -> throw IllegalStateException("no such table: Bookshelf")
+				}
+				"""{"who": "Kotlin"}""".toByteArray()
+			}
+
+		assertThat(rendered.toString(Charsets.UTF_8)).isEqualTo("Books for Kotlin")
+		assertThat(payloads).isEqualTo(3)
 	}
 
 	/** An installer's rewrite of the installed file in place, which moves its length and modification time. */
