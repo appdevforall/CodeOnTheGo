@@ -58,8 +58,10 @@ class PluginDocumentationManager(
 				// Two writes before any check, into a file an installer may be copying, unless asked
 				// not to. Without NO_LOCALIZED_COLLATORS, a read-write open creates android_metadata,
 				// which the shipped file lacks, and writes the locale into it; documentation.db uses no
-				// localized collation. Without a journal mode, Android 9 switches the shipped file's
-				// rollback journal to WAL. TRUNCATE is AOSP's default, which Android 10 and later use here.
+				// localized collation. Without a journal mode, Android 9 switches the shipped file from
+				// its rollback journal to WAL. TRUNCATE is AOSP's default, which stock Android 10 and later
+				// use here; set, so a device whose default or WAL flags differ opens the same way. A file
+				// an earlier build left in WAL is switched back by the first open with no other connection.
 				// Read-write, not read-only, so a check can roll back a hot journal.
 				openDatabaseKeepingFile(
 					dbFile.absolutePath,

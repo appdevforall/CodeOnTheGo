@@ -1,5 +1,6 @@
 package com.itsaky.androidide.plugins.manager.documentation
 
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.plugins.PluginContext
@@ -71,17 +72,7 @@ class PluginDocumentationCorruptionTest {
 	// switch the file to WAL: writes before any check, into a file an installer may be copying.
 	@Test
 	fun `a check of a file like the shipped one writes nothing to it`() {
-		val file = context.getDatabasePath("documentation.db").apply { parentFile?.mkdirs() }
-		val params =
-			SQLiteDatabase.OpenParams
-				.Builder()
-				.setOpenFlags(SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
-				.setJournalMode("DELETE")
-				.build()
-		SQLiteDatabase.openDatabase(file, params).use { db ->
-			db.execSQL("CREATE TABLE TooltipCategories (id INTEGER PRIMARY KEY, category TEXT)")
-			db.execSQL("INSERT INTO TooltipCategories (category) VALUES ('${pluginCategory("example")}')")
-		}
+		val file = shippedLikeDatabase()
 		val before = file.readBytes()
 		// The header's file format bytes: 1 for a rollback journal, 2 for WAL.
 		assertThat(listOf(before[18], before[19])).containsExactly(1.toByte(), 1.toByte())
@@ -99,6 +90,32 @@ class PluginDocumentationCorruptionTest {
 		).isEmpty()
 	}
 
+	// The control for the test above: Android's own read-write open of the same file adds
+	// android_metadata and switches the file to WAL, so that test's environment would show both.
+	@Test
+	fun `Android's own read-write open of a file like the shipped one writes to it`() {
+		val file = shippedLikeDatabase()
+
+		val metadataTables =
+			SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+				DatabaseUtils.longForQuery(db, "SELECT count(*) FROM sqlite_master WHERE name = 'android_metadata'", null)
+			}
+
+		assertThat(metadataTables).isEqualTo(1L)
+		val after = file.readBytes()
+		assertThat(listOf(after[18], after[19])).containsExactly(2.toByte(), 2.toByte())
+	}
+
+	/** documentation.db as the shipped copy is, with the plugin's tooltip category. */
+	private fun shippedLikeDatabase(): File {
+		val file = documentationDatabase()
+		openLikeTheShippedFile(file).use { db ->
+			db.execSQL("CREATE TABLE TooltipCategories (id INTEGER PRIMARY KEY, category TEXT)")
+			db.execSQL("INSERT INTO TooltipCategories (category) VALUES ('${pluginCategory("example")}')")
+		}
+		return file
+	}
+
 	// The check scans TooltipCategories, one row a page.
 	private fun damagedTooltipDatabase(): File =
 		damagedDatabase(
@@ -111,8 +128,8 @@ class PluginDocumentationCorruptionTest {
 		create: String,
 		insert: String,
 	): File {
-		val file = context.getDatabasePath("documentation.db").apply { parentFile?.mkdirs() }
-		SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+		val file = documentationDatabase()
+		openLikeTheShippedFile(file).use { db ->
 			db.execSQL(create)
 			repeat(50) { db.execSQL(insert) }
 		}
@@ -125,6 +142,22 @@ class PluginDocumentationCorruptionTest {
 		}
 		return file
 	}
+
+	private fun documentationDatabase(): File = context.getDatabasePath("documentation.db").apply { parentFile?.mkdirs() }
+
+	/**
+	 * Opens [file], creating it, so that it stays like the shipped copy: a rollback journal and no
+	 * android_metadata. At this SDK, Android's own open would switch it to WAL.
+	 */
+	private fun openLikeTheShippedFile(file: File): SQLiteDatabase =
+		SQLiteDatabase.openDatabase(
+			file,
+			SQLiteDatabase.OpenParams
+				.Builder()
+				.setOpenFlags(SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+				.setJournalMode("DELETE")
+				.build(),
+		)
 
 	private class FakeDocumentationPlugin(
 		private val tier3AssetPath: String? = null,

@@ -64,8 +64,8 @@ class KeepFileOnCorruptionTest {
 		assertThat(file.exists()).isFalse()
 	}
 
-	// The first read with a journal mode, which opens through OpenParams. The open may report the
-	// corruption itself, so both are inside the assertion.
+	// An open with a journal mode, as the plugin manager's is, goes through OpenParams. SQLite may
+	// report the damage while the open reads the schema, so the open and the read are both asserted.
 	@Test
 	fun `a read-write open with a journal mode of a damaged file fails and leaves the file in place`() {
 		val file = database("documentation.db")
@@ -83,10 +83,19 @@ class KeepFileOnCorruptionTest {
 		database.rawQuery("SELECT sum(length(data)) FROM t", null).use { it.moveToFirst() }
 	}
 
-	/** A database whose table `t` spans many pages: 50 rows of 4,000 random bytes. */
+	/**
+	 * A database whose table `t` spans many pages: 50 rows of 4,000 random bytes. It keeps a rollback
+	 * journal, as documentation.db does; Android's own open would switch it to WAL on Android 9.
+	 */
 	private fun database(name: String): File {
 		val file = File(folder.root, name)
-		SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+		val params =
+			SQLiteDatabase.OpenParams
+				.Builder()
+				.setOpenFlags(SQLiteDatabase.CREATE_IF_NECESSARY)
+				.setJournalMode("DELETE")
+				.build()
+		SQLiteDatabase.openDatabase(file, params).use { db ->
 			db.execSQL("CREATE TABLE t (data BLOB)")
 			repeat(50) { db.execSQL("INSERT INTO t VALUES (randomblob(4000))") }
 		}
