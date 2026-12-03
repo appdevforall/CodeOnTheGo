@@ -9,6 +9,7 @@ import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import com.itsaky.androidide.commands.Command
 import com.itsaky.androidide.commands.CommandArgumentValidation
+import org.slf4j.LoggerFactory
 
 /**
  * One thing wrong with a keymap file, worded for the user.
@@ -37,8 +38,10 @@ data class KeymapParseResult(
  *
  * A bad entry is skipped and reported while the rest still apply; a bad file as a whole is rejected.
  *
- * @param commands Looks up a command by id. A command that is not found keeps its entry, because
- * its plugin may load later; its arguments are validated when the binding fires.
+ * @param commands Looks up a command by id. An unfound id with the built-in `ide.command.` prefix
+ * is reported as unknown, because every built-in command registers before any keymap loads. Any
+ * other unfound id keeps its entry, because its action or plugin may register later; its
+ * arguments are validated when the binding fires.
  */
 class KeymapFileParser(
 	private val commands: (String) -> Command?,
@@ -70,7 +73,20 @@ class KeymapFileParser(
 				problems += KeymapProblem(index, e.message.orEmpty())
 			}
 		}
+		logUnresolvedTargets(entries)
 		return KeymapParseResult(KeymapLayer(layerName, entries), problems)
+	}
+
+	private fun logUnresolvedTargets(entries: List<KeymapEntry>) {
+		val unresolved =
+			entries
+				.filterIsInstance<KeymapEntry.Add>()
+				.map { it.binding.target }
+				.filter { commands(it) == null }
+				.distinct()
+		if (unresolved.isNotEmpty()) {
+			log.info("Keymap binds ids not registered yet, kept for later: {}", unresolved)
+		}
 	}
 
 	private fun rejected(
@@ -167,7 +183,11 @@ class KeymapFileParser(
 		commandId: String,
 		arguments: Map<String, Any?>,
 	) {
-		val command = commands(commandId) ?: return
+		val command = commands(commandId)
+		if (command == null) {
+			require(!commandId.startsWith(BUILT_IN_COMMAND_PREFIX)) { "unknown command \"$commandId\"" }
+			return
+		}
 		val validation = command.argumentSchema.validate(arguments)
 		if (validation is CommandArgumentValidation.Invalid) {
 			throw IllegalArgumentException("invalid arguments for \"$commandId\": ${validation.reason}")
@@ -175,6 +195,10 @@ class KeymapFileParser(
 	}
 
 	private companion object {
+		const val BUILT_IN_COMMAND_PREFIX = "ide.command."
+
+		val log = LoggerFactory.getLogger(KeymapFileParser::class.java)
+
 		val CONTEXT_NAMES =
 			mapOf(
 				"global" to ShortcutContext.APP_GLOBAL,

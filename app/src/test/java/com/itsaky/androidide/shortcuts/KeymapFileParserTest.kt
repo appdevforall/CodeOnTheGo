@@ -245,4 +245,22 @@ class KeymapFileParserTest {
 		assertThat(result.onlyAdd().binding.rawArguments).containsExactly("n", 1.0, "s", "x", "b", true)
 		assertThat(result.problems).isEmpty()
 	}
+
+	/** Requirement: built-in commands register before any load, so an unresolved built-in ID is a typo. */
+	@Test
+	fun unknownBuiltInCommandIdIsReported() {
+		val result = parse(fileWith("""{"key":"ctrl+e","command":"ide.command.sidebar.shw"}"""))
+
+		assertThat(result.layer.entries).isEmpty()
+		assertThat(result.problems.single().entryIndex).isEqualTo(0)
+		assertThat(result.problems.single().message).isEqualTo("unknown command \"ide.command.sidebar.shw\"")
+	}
+
+	/** Requirement: an unresolved non-command ID is kept, because its action or plugin may register later. */
+	@Test
+	fun unresolvedNonCommandIdIsKept() {
+		val result = parse(fileWith("""{"key":"ctrl+e","command":"plugin.action.later"}"""))
+
+		assertThat(result.onlyAdd().binding.target).isEqualTo("plugin.action.later")
+	}
 }
