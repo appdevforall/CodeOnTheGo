@@ -13,56 +13,63 @@ import com.itsaky.androidide.shortcuts.ShortcutContext
 import com.itsaky.androidide.shortcuts.ShortcutDefinition
 
 internal class WindowsAndDisplayGroup : ShortcutGroup {
-	override fun shortcuts(context: Context): List<ShortcutDefinition> {
-		return listOf(
+	override fun shortcuts(context: Context): List<ShortcutDefinition> =
+		listOf(
 			ShortcutDefinition(
 				id = ShortcutDefinitionIds.OPEN_TERMINAL,
 				title = context.getString(R.string.shortcut_open_terminal),
-				bindings = listOf(
-					KeyShortcut.ctrlAlt(KeyEvent.KEYCODE_T),
-				),
+				bindings =
+					listOf(
+						KeyShortcut.ctrlAlt(KeyEvent.KEYCODE_T),
+					),
 				category = ShortcutCategory.WINDOWS_AND_DISPLAY,
-				contexts = setOf(
-					ShortcutContext.EDITOR,
-				),
+				contexts =
+					setOf(
+						ShortcutContext.EDITOR,
+					),
 				actionId = TerminalSidebarAction.ID,
 			),
 			ShortcutDefinition(
 				id = ShortcutDefinitionIds.OPEN_TERMINAL_MAIN,
 				title = context.getString(R.string.shortcut_open_terminal),
-				bindings = listOf(
-					KeyShortcut.ctrlAlt(KeyEvent.KEYCODE_T),
-				),
+				bindings =
+					listOf(
+						KeyShortcut.ctrlAlt(KeyEvent.KEYCODE_T),
+					),
 				category = ShortcutCategory.WINDOWS_AND_DISPLAY,
-				contexts = setOf(
-					ShortcutContext.MAIN,
-				),
+				contexts =
+					setOf(
+						ShortcutContext.MAIN,
+					),
 				actionId = OpenTerminalAction.ID,
 			),
 			ShortcutDefinition(
 				id = ShortcutDefinitionIds.OPEN_PREFERENCES,
 				title = context.getString(R.string.shortcut_open_preferences),
-				bindings = listOf(
-					KeyShortcut.ctrl(KeyEvent.KEYCODE_COMMA),
-				),
+				bindings =
+					listOf(
+						KeyShortcut.ctrl(KeyEvent.KEYCODE_COMMA),
+					),
 				category = ShortcutCategory.WINDOWS_AND_DISPLAY,
-				contexts = setOf(
-					ShortcutContext.EDITOR,
-				),
+				contexts =
+					setOf(
+						ShortcutContext.EDITOR,
+					),
 				actionId = PreferencesSidebarAction.ID,
 			),
 			ShortcutDefinition(
 				id = ShortcutDefinitionIds.OPEN_PREFERENCES_MAIN,
 				title = context.getString(R.string.shortcut_open_preferences),
-				bindings = listOf(
-					KeyShortcut.ctrl(KeyEvent.KEYCODE_COMMA),
-				),
+				bindings =
+					listOf(
+						KeyShortcut.ctrl(KeyEvent.KEYCODE_COMMA),
+					),
 				category = ShortcutCategory.WINDOWS_AND_DISPLAY,
-				contexts = setOf(
-					ShortcutContext.MAIN,
-				),
+				contexts =
+					setOf(
+						ShortcutContext.MAIN,
+					),
 				actionId = PreferencesAction.ID,
 			),
 		)
-	}
 }
