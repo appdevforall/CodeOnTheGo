@@ -374,6 +374,19 @@ class EditorViewModel : ViewModel() {
 		sidebarDestinationRequestChannel.trySend(route)
 	}
 
+	private val fileSearchRequestChannel = Channel<Unit>(Channel.CONFLATED)
+
+	/**
+	 * Requests to open the file tree's search. Conflated, so a request made before the file tree
+	 * exists waits for it.
+	 */
+	val fileSearchRequests: Flow<Unit> = fileSearchRequestChannel.receiveAsFlow()
+
+	/** Asks the file tree to open its search. */
+	fun requestFileSearch() {
+		fileSearchRequestChannel.trySend(Unit)
+	}
+
 	var isSyncNeeded: Boolean
 		get() = _isSyncNeeded.value ?: false
 		set(value) {

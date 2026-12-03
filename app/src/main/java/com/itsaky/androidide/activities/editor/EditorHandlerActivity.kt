@@ -42,6 +42,7 @@ import androidx.core.view.doOnNextLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayout
 import com.google.gson.Gson
 import com.google.gson.JsonSyntaxException
@@ -54,6 +55,7 @@ import com.itsaky.androidide.actions.ActionsRegistry.Companion.getInstance
 import com.itsaky.androidide.actions.build.QuickBuildAction
 import com.itsaky.androidide.actions.build.QuickRunAction
 import com.itsaky.androidide.actions.internal.DefaultActionsRegistry
+import com.itsaky.androidide.actions.sidebar.FileTreeSidebarAction
 import com.itsaky.androidide.activities.PluginManagerActivity
 import com.itsaky.androidide.activities.projectsRoot
 import com.itsaky.androidide.analytics.DeepLinkMetric
@@ -67,6 +69,9 @@ import com.itsaky.androidide.app.EditorEvents
 import com.itsaky.androidide.app.EditorProviderImpl
 import com.itsaky.androidide.app.IDEApplication
 import com.itsaky.androidide.commands.CommandContext
+import com.itsaky.androidide.commands.Dismissible
+import com.itsaky.androidide.commands.EditorFileOpener
+import com.itsaky.androidide.commands.SidebarNavigator
 import com.itsaky.androidide.databinding.FileActionPopupWindowBinding
 import com.itsaky.androidide.databinding.FileActionPopupWindowItemBinding
 import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
@@ -245,11 +250,46 @@ open class EditorHandlerActivity :
 			),
 		) { CommandContext(createToolbarActionData(), commandCapabilities()) } || super.dispatchKeyEvent(event)
 
-	private fun commandCapabilities(): List<Any> =
-		listOf(
-			EditorSidebarNavigator(editorViewModel) { _binding?.editorDrawerLayout?.isDrawerOpen(GravityCompat.START) == true },
+	private fun commandCapabilities(): List<Any> {
+		val sidebar = EditorSidebarNavigator(editorViewModel, ::isStartDrawerOpen)
+		return listOf(
+			sidebar,
 			EditorBottomPanelController(bottomSheetViewModel),
+			EditorFileSearchController(editorViewModel, ::getFileTreeFragment),
+			EditorFileOpener { file -> openFileAndSelect(file, null) },
+		) + editorDismissibles(sidebar)
+	}
+
+	private fun isStartDrawerOpen(): Boolean = _binding?.editorDrawerLayout?.isDrawerOpen(GravityCompat.START) == true
+
+	// Esc closes only the first showing entry, so the order is the spec's: innermost first.
+	private fun editorDismissibles(sidebar: SidebarNavigator): List<Dismissible> =
+		listOf(
+			dismissible({ getCurrentEditor()?.editor?.isShowingPopupWindow == true }) {
+				getCurrentEditor()?.editor?.ensureWindowsDismissed()
+			},
+			dismissible({ getCurrentEditor()?.isSearchActive == true }) { getCurrentEditor()?.endSearch() },
+			dismissible(
+				{ sidebar.isOpenOn(FileTreeSidebarAction.ID) && getFileTreeFragment()?.isSearchOpen == true },
+				::closeFileTreeSearch,
+			),
+			dismissible(::isStartDrawerOpen) { editorViewModel.startDrawerOpened = false },
+			dismissible(::isBottomPanelExpanded) {
+				bottomSheetViewModel.setSheetState(sheetState = BottomSheetBehavior.STATE_COLLAPSED)
+			},
 		)
+
+	private fun closeFileTreeSearch() {
+		getFileTreeFragment()?.closeSearch()
+		editorViewModel.startDrawerOpened = false
+		getCurrentEditor()?.editor?.requestFocus()
+	}
+
+	private fun isBottomPanelExpanded(): Boolean =
+		when (bottomSheetViewModel.sheetBehaviorState) {
+			BottomSheetBehavior.STATE_EXPANDED, BottomSheetBehavior.STATE_HALF_EXPANDED -> true
+			else -> false
+		}
 
 	override fun doOpenFile(
 		file: File,
@@ -3416,3 +3456,16 @@ open class EditorHandlerActivity :
 		return if (parsed == null || parsed <= 0) 0 to raw else (parsed - 1) to null
 	}
 }
+
+private fun dismissible(
+	showing: () -> Boolean,
+	close: () -> Unit,
+): Dismissible =
+	object : Dismissible {
+		override val isShowing: Boolean
+			get() = showing()
+
+		override fun dismiss() {
+			close()
+		}
+	}
