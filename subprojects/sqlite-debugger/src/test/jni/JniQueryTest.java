@@ -396,9 +396,10 @@ public class JniQueryTest {
 		}
 		eq(finished, "5 the statement failed as it was finished, and nothing it changed was kept: database is locked",
 				"the failed commit at finalize is reported, not the first page of rows");
+		// before any other query on w, whose rollback backstop would close a transaction left open
+		eq(Helper.autocommit(w), 1, "no transaction left open after the failed commit");
 		eq(Helper.exec(reader, "COMMIT"), 0, "the reader ends its transaction");
 		eq(q(w, "SELECT count(*) FROM t WHERE id IN (4247, 4248)").rows.get(0)[0], 0L, "the insert was rolled back");
-		eq(Helper.autocommit(w), 1, "no transaction left open after the failed commit");
 		eq(Helper.close(reader), 0, "close the reader");
 		NativeBridge.close(w);
 		Helper.exec(app, "DELETE FROM t WHERE id = 4245");
