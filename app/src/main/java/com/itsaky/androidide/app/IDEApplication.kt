@@ -38,6 +38,7 @@ import com.itsaky.androidide.utils.RecyclableObjectPool
 import com.itsaky.androidide.utils.VMUtils
 import com.itsaky.androidide.utils.isAtLeastR
 import com.itsaky.androidide.utils.isTestMode
+import com.itsaky.androidide.utils.isUnitTestMode
 import com.topjohnwu.superuser.Shell
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineName
@@ -189,8 +190,10 @@ class IDEApplication :
 	@OptIn(DelicateCoroutinesApi::class)
 	override fun onCreate() {
 		instance = this
-		uncaughtExceptionHandler = Thread.getDefaultUncaughtExceptionHandler()
-		Thread.setDefaultUncaughtExceptionHandler(::handleUncaughtException)
+		// Never keep another IDE handler as the "previous" one: the crash would be passed back
+		// to it, which calls into the loaders again, and so on until StackOverflowError (ADFA-7339).
+		// That only happens with several IDEApplication instances in one process (tests).
+		uncaughtExceptionHandler = IdeUncaughtExceptionHandler.install(::handleUncaughtException)
 
 		super.onCreate()
 		registerActivityLifecycleCallbacks(this)
@@ -227,18 +230,27 @@ class IDEApplication :
 		ensureKoinStarted()
 
 		coroutineScope.launch(Dispatchers.Default) {
-			// load common stuff, which doesn't depend on access to
-			// credential protected storage
-			DeviceProtectedApplicationLoader.load(instance)
+			try {
+				// load common stuff, which doesn't depend on access to
+				// credential protected storage
+				DeviceProtectedApplicationLoader.load(instance)
 
-			// if we can access credential-protected storage, then initialize
-			// other components right away, otherwise wait for the user to unlock
-			// the device
-			if (isUserUnlocked) {
-				CredentialProtectedApplicationLoader.load(instance)
-			} else {
-				logger.info("Device in Direct Boot Mode: postponing initialization...")
-				registerReceiver(deviceUnlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
+				// if we can access credential-protected storage, then initialize
+				// other components right away, otherwise wait for the user to unlock
+				// the device
+				if (isUserUnlocked) {
+					CredentialProtectedApplicationLoader.load(instance)
+				} else {
+					logger.info("Device in Direct Boot Mode: postponing initialization...")
+					registerReceiver(deviceUnlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
+				}
+			} catch (e: Throwable) {
+				// A unit test can finish and tear down its application while this start-up work is
+				// still running; the failure is then expected and must not become a crash. On a
+				// device (including instrumented tests) the exception propagates to the crash
+				// handler as before.
+				if (!isUnitTestMode()) throw e
+				logger.warn("Application start-up interrupted in unit test", e)
 			}
 		}
 	}
