@@ -1,5 +1,6 @@
 package com.itsaky.androidide.shortcuts
 
+import android.app.Application
 import android.content.Context
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -15,12 +16,14 @@ import com.itsaky.androidide.commands.CommandParameterType
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Requirement: a key press runs the best-ranked enabled command bound to it in the active
  * contexts, and otherwise passes the key on.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class KeyShortcutDispatcherTest {
 	private class RecordingCommand(
 		override val id: String,

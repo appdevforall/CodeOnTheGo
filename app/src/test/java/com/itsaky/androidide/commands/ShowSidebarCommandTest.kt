@@ -1,5 +1,6 @@
 package com.itsaky.androidide.commands
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -7,12 +8,14 @@ import com.itsaky.androidide.actions.ActionData
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Requirement: the show-sidebar command opens the editor sidebar on the requested destination, and
  * closes it when it is already open there.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class ShowSidebarCommandTest {
 	private class FakeSidebarNavigator(
 		private val destinations: Set<String>,

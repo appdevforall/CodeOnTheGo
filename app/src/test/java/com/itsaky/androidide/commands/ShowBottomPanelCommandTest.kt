@@ -1,5 +1,6 @@
 package com.itsaky.androidide.commands
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -8,12 +9,14 @@ import com.itsaky.androidide.adapters.EditorBottomSheetTabAdapter
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Requirement: the show-bottom-panel command expands the editor bottom panel on the named tab, and
  * collapses it when it is already expanded there.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class ShowBottomPanelCommandTest {
 	private class FakeBottomPanelController : BottomPanelController {
 		var expandedOn: Int? = null

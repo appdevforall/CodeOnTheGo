@@ -1,5 +1,6 @@
 package com.itsaky.androidide.commands
 
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -8,12 +9,14 @@ import com.itsaky.androidide.actions.sidebar.FileTreeSidebarAction
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Requirement: find files opens the sidebar on the file tree and then opens its search, and never
  * closes anything, even when the search is already open.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class FindFilesCommandTest {
 	private val calls = mutableListOf<String>()
 

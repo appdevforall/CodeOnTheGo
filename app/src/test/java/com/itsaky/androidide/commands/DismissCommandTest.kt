@@ -1,5 +1,6 @@
 package com.itsaky.androidide.commands
 
+import android.app.Application
 import android.content.Context
 import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
@@ -15,12 +16,14 @@ import com.itsaky.androidide.shortcuts.ShortcutContext
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Requirement: Esc closes only the first showing thing in the dismissible order, and passes
  * through untouched when nothing is showing.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class DismissCommandTest {
 	private class FakeDismissible(
 		override var isShowing: Boolean,

@@ -1,5 +1,6 @@
 package com.itsaky.androidide.shortcuts
 
+import android.app.Application
 import android.view.KeyEvent
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.commands.Command
@@ -11,8 +12,10 @@ import com.itsaky.androidide.commands.CommandParameterType
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class KeymapFileParserTest {
 	private class FakeCommand(
 		override val id: String,
