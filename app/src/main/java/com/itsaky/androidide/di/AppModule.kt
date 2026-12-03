@@ -98,7 +98,7 @@ val coreModule =
 
 		single {
 			KeymapStore(
-				File(Environment.ANDROIDIDE_HOME, "keybindings.json"),
+				{ Environment.ANDROIDIDE_HOME?.let { File(it, "keybindings.json") } },
 				DefaultKeymap.layer(),
 				KeymapFileParser(CommandRegistry.instance::find),
 			)

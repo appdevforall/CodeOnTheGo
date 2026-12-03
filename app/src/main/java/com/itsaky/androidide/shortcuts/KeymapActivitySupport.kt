@@ -23,11 +23,12 @@ fun keyShortcutDispatcherFor(store: KeymapStore): KeyShortcutDispatcher =
  */
 fun ComponentActivity.reloadKeymap(store: KeymapStore) {
 	lifecycleScope.launch(Dispatchers.IO) {
+		val fileName = store.userFile()?.name ?: return@launch
 		val report = store.reloadIfChanged() ?: return@launch
 		val first = report.problems.firstOrNull() ?: return@launch
-		report.problems.forEach { log.warn("{}: {}", store.userFile.name, it.message) }
+		report.problems.forEach { log.warn("{}: {}", fileName, it.message) }
 		withContext(Dispatchers.Main) {
-			flashError(getString(R.string.msg_keymap_file_problem, store.userFile.name, first.message))
+			flashError(getString(R.string.msg_keymap_file_problem, fileName, first.message))
 		}
 	}
 }

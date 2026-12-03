@@ -15,12 +15,13 @@ data class KeymapLoadReport(
 /**
  * Holds the keymap in effect: the defaults, plus the user's keymap file when there is one.
  *
- * @property userFile The user keymap file, which may not exist.
+ * @param userFileProvider Supplies the user keymap file, or null while the IDE home directory is not
+ * known yet. The file itself may not exist.
  * @param defaults The built-in bindings, the lowest layer.
  * @param parser Reads the contents of [userFile] into the top layer.
  */
 class KeymapStore(
-	val userFile: File,
+	private val userFileProvider: () -> File?,
 	private val defaults: KeymapLayer,
 	private val parser: KeymapFileParser,
 ) {
@@ -29,6 +30,9 @@ class KeymapStore(
 	var keymap: Keymap = Keymap.compose(listOf(defaults))
 		private set
 
+	/** The user keymap file, or null until the IDE home directory is known. */
+	fun userFile(): File? = userFileProvider()
+
 	private var loadedModified: Long? = null
 	private var loadedLength: Long? = null
 
@@ -36,10 +40,11 @@ class KeymapStore(
 	 * Re-reads [userFile] when its modified time or length differs from the last load; the first
 	 * call always loads. Does disk I/O on the calling thread, so keep it off the main thread.
 	 *
-	 * @return The report of the reload, or null when the file is unchanged.
+	 * @return The report of the reload, or null when the file is unchanged or its location is not known yet.
 	 */
 	@Synchronized
 	fun reloadIfChanged(): KeymapLoadReport? {
+		val userFile = userFileProvider() ?: return null
 		val modified = if (userFile.exists()) userFile.lastModified() else 0L
 		val length = if (userFile.exists()) userFile.length() else 0L
 		if (modified == loadedModified && length == loadedLength) return null

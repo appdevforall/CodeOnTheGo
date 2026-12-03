@@ -35,7 +35,7 @@ class KeymapStoreTest {
 		userFile = File(folder.root, "keybindings.json")
 	}
 
-	private fun newStore() = KeymapStore(userFile, defaults, KeymapFileParser { null })
+	private fun newStore() = KeymapStore({ userFile }, defaults, KeymapFileParser { null })
 
 	private fun writeFile(
 		content: String,
@@ -63,6 +63,28 @@ class KeymapStoreTest {
 
 		assertThat(report!!.problems).isEmpty()
 		assertThat(targetsFor(store, saveStroke)).containsExactly("default.save")
+	}
+
+	@Test
+	fun unknownHomeDefersLoading() {
+		val store = KeymapStore({ null }, defaults, KeymapFileParser { null })
+
+		assertThat(store.reloadIfChanged()).isNull()
+		assertThat(targetsFor(store, saveStroke)).containsExactly("default.save")
+	}
+
+	@Test
+	fun loadsOnceHomeBecomesKnown() {
+		writeFile(bindingFile("ctrl+s", "user.save"), 1_000L)
+		var file: File? = null
+		val store = KeymapStore({ file }, defaults, KeymapFileParser { null })
+		store.reloadIfChanged()
+
+		file = userFile
+		val report = store.reloadIfChanged()
+
+		assertThat(report).isNotNull()
+		assertThat(targetsFor(store, saveStroke)).containsExactly("user.save", "default.save").inOrder()
 	}
 
 	@Test

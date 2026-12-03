@@ -2003,7 +2003,7 @@ open class EditorHandlerActivity :
 
 	@Subscribe(threadMode = ThreadMode.MAIN)
 	fun onKeymapFileSaved(event: DocumentSaveEvent) {
-		if (event.savedFile == keymapStore.userFile.toPath()) {
+		if (event.savedFile == keymapStore.userFile()?.toPath()) {
 			reloadKeymap(keymapStore)
 		}
 	}
