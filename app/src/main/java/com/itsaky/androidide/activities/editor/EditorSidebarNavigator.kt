@@ -10,8 +10,8 @@ import com.itsaky.androidide.viewmodel.EditorViewModel
  * [SidebarNavigator] for the editor's start drawer.
  *
  * @param viewModel Holds the drawer state and the sidebar's destination.
- * @param isDrawerOpen Reads the drawer itself, because closing it by swipe or Back does not
- * update [EditorViewModel.startDrawerOpened].
+ * @param isDrawerOpen Reads the drawer itself, because opening it by swipe or the hamburger does
+ * not update [EditorViewModel.startDrawerOpened].
  */
 internal class EditorSidebarNavigator(
 	private val viewModel: EditorViewModel,

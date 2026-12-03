@@ -39,6 +39,7 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.children
 import androidx.core.view.doOnNextLayout
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
@@ -436,6 +437,18 @@ open class EditorHandlerActivity :
 				if (opened) openDrawer(GravityCompat.START) else closeDrawer(GravityCompat.START)
 			}
 		}
+		// A swipe, Back or the hamburger closes the drawer without touching the flag, and a stale
+		// true would reopen it on recreation. Written only on a change, so the observer above
+		// does not close the drawer again.
+		binding.editorDrawerLayout.addDrawerListener(
+			object : DrawerLayout.SimpleDrawerListener() {
+				override fun onDrawerClosed(drawerView: View) {
+					if (editorViewModel.startDrawerOpened) {
+						editorViewModel.startDrawerOpened = false
+					}
+				}
+			},
+		)
 
 		editorViewModel._filesModified.observe(this) { invalidateOptionsMenu() }
 		editorViewModel._filesSaving.observe(this) { invalidateOptionsMenu() }
