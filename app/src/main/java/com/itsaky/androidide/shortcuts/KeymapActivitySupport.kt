@@ -1,0 +1,33 @@
+package com.itsaky.androidide.shortcuts
+
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import com.itsaky.androidide.commands.CommandRegistry
+import com.itsaky.androidide.resources.R
+import com.itsaky.androidide.utils.flashError
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
+
+private val log = LoggerFactory.getLogger("KeymapActivitySupport")
+
+/** Builds the dispatcher every activity uses, reading the keymap in effect from [store]. */
+fun keyShortcutDispatcherFor(store: KeymapStore): KeyShortcutDispatcher =
+	KeyShortcutDispatcher({ store.keymap }, CommandRegistry.instance::find)
+
+/**
+ * Reloads [store] off the main thread, logs every problem found, and flashes the first one.
+ *
+ * Cheap when the keymap file is unchanged, so it is safe to call on every document save.
+ */
+fun ComponentActivity.reloadKeymap(store: KeymapStore) {
+	lifecycleScope.launch(Dispatchers.IO) {
+		val report = store.reloadIfChanged() ?: return@launch
+		val first = report.problems.firstOrNull() ?: return@launch
+		report.problems.forEach { log.warn("{}: {}", store.userFile.name, it.message) }
+		withContext(Dispatchers.Main) {
+			flashError(getString(R.string.msg_keymap_file_problem, store.userFile.name, first.message))
+		}
+	}
+}

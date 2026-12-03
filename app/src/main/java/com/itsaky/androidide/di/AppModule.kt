@@ -3,6 +3,7 @@ package com.itsaky.androidide.di
 import com.itsaky.androidide.actions.FileActionManager
 import com.itsaky.androidide.analytics.AnalyticsManager
 import com.itsaky.androidide.analytics.IAnalyticsManager
+import com.itsaky.androidide.commands.CommandRegistry
 import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
 import com.itsaky.androidide.editor.language.outline.OutlineProvider
 import com.itsaky.androidide.editor.language.outline.TreeSitterOutlineProvider
@@ -12,7 +13,11 @@ import com.itsaky.androidide.repositories.DebuggerEndpointRepository
 import com.itsaky.androidide.repositories.RecentProjectRepository
 import com.itsaky.androidide.repositories.RecentProjectRepositoryImpl
 import com.itsaky.androidide.roomData.recentproject.RecentProjectRoomDatabase
+import com.itsaky.androidide.shortcuts.DefaultKeymap
+import com.itsaky.androidide.shortcuts.KeymapFileParser
+import com.itsaky.androidide.shortcuts.KeymapStore
 import com.itsaky.androidide.sqlitedebugger.DebuggerEndpointAnnounce
+import com.itsaky.androidide.utils.Environment
 import com.itsaky.androidide.viewmodel.CloneRepositoryViewModel
 import com.itsaky.androidide.viewmodel.GitBottomSheetViewModel
 import com.itsaky.androidide.viewmodel.MainViewModel
@@ -90,4 +95,12 @@ val coreModule =
 		single { GitCredentialsManager(get()) }
 
 		single { PendingDeepLinkOpen() }
+
+		single {
+			KeymapStore(
+				File(Environment.ANDROIDIDE_HOME, "keybindings.json"),
+				DefaultKeymap.layer(),
+				KeymapFileParser(CommandRegistry.instance::find),
+			)
+		}
 	}

@@ -67,7 +67,6 @@ import com.itsaky.androidide.app.EditorEvents
 import com.itsaky.androidide.app.EditorProviderImpl
 import com.itsaky.androidide.app.IDEApplication
 import com.itsaky.androidide.commands.CommandContext
-import com.itsaky.androidide.commands.CommandRegistry
 import com.itsaky.androidide.databinding.FileActionPopupWindowBinding
 import com.itsaky.androidide.databinding.FileActionPopupWindowItemBinding
 import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
@@ -83,6 +82,7 @@ import com.itsaky.androidide.editor.language.treesitter.XMLLanguage
 import com.itsaky.androidide.editor.schemes.IDEColorSchemeProvider
 import com.itsaky.androidide.editor.ui.IDEEditor
 import com.itsaky.androidide.eventbus.events.editor.DocumentChangeEvent
+import com.itsaky.androidide.eventbus.events.editor.DocumentSaveEvent
 import com.itsaky.androidide.eventbus.events.file.FileRenameEvent
 import com.itsaky.androidide.eventbus.events.plugin.PluginCrashedEvent
 import com.itsaky.androidide.eventbus.events.preferences.PreferenceChangeEvent
@@ -117,11 +117,11 @@ import com.itsaky.androidide.projects.ProjectManagerImpl
 import com.itsaky.androidide.projects.builder.BuildResult
 import com.itsaky.androidide.quickbuild.GenerateSourcesDeferral
 import com.itsaky.androidide.repositories.RecentProjectRepository
-import com.itsaky.androidide.shortcuts.DefaultKeymap
 import com.itsaky.androidide.shortcuts.KeyDispatchRequest
-import com.itsaky.androidide.shortcuts.KeyShortcutDispatcher
-import com.itsaky.androidide.shortcuts.Keymap
+import com.itsaky.androidide.shortcuts.KeymapStore
 import com.itsaky.androidide.shortcuts.ShortcutContext
+import com.itsaky.androidide.shortcuts.keyShortcutDispatcherFor
+import com.itsaky.androidide.shortcuts.reloadKeymap
 import com.itsaky.androidide.tasks.executeAsync
 import com.itsaky.androidide.tooling.api.messages.result.TaskExecutionResult
 import com.itsaky.androidide.ui.ARCHIVE_EXTENSIONS
@@ -200,10 +200,8 @@ open class EditorHandlerActivity :
 				}
 			}
 		}
-	private val keyShortcutDispatcher by lazy {
-		val keymap = Keymap.compose(listOf(DefaultKeymap.layer()))
-		KeyShortcutDispatcher({ keymap }, CommandRegistry.instance::find)
-	}
+	private val keymapStore: KeymapStore by inject()
+	private val keyShortcutDispatcher by lazy { keyShortcutDispatcherFor(keymapStore) }
 
 	private val analyticsManager: IAnalyticsManager by inject()
 	private val recentProjectRepository: RecentProjectRepository by inject()
@@ -323,6 +321,7 @@ open class EditorHandlerActivity :
 			return
 		}
 		didCompleteLiveOnCreate = true
+		reloadKeymap(keymapStore)
 
 		// Registered here (right after super.onCreate() finishes wiring the toolbar/action registry),
 		// not just onResume (see there too), so this instance is discoverable via
@@ -2000,6 +1999,13 @@ open class EditorHandlerActivity :
 		editor.updateFile(event.newFile)
 
 		updateTabs()
+	}
+
+	@Subscribe(threadMode = ThreadMode.MAIN)
+	fun onKeymapFileSaved(event: DocumentSaveEvent) {
+		if (event.savedFile == keymapStore.userFile.toPath()) {
+			reloadKeymap(keymapStore)
+		}
 	}
 
 	@Subscribe(threadMode = ThreadMode.MAIN)

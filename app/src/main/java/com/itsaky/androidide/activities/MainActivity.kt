@@ -50,7 +50,6 @@ import com.itsaky.androidide.analytics.depth
 import com.itsaky.androidide.analytics.selector
 import com.itsaky.androidide.app.EdgeToEdgeIDEActivity
 import com.itsaky.androidide.commands.CommandContext
-import com.itsaky.androidide.commands.CommandRegistry
 import com.itsaky.androidide.databinding.ActivityMainBinding
 import com.itsaky.androidide.deeplink.ConsumedRequests
 import com.itsaky.androidide.fragments.MainFragment
@@ -69,11 +68,11 @@ import com.itsaky.androidide.projects.IProjectManager
 import com.itsaky.androidide.repositories.RecentProjectRepository
 import com.itsaky.androidide.resources.R.string
 import com.itsaky.androidide.roomData.recentproject.RecentProject
-import com.itsaky.androidide.shortcuts.DefaultKeymap
 import com.itsaky.androidide.shortcuts.KeyDispatchRequest
-import com.itsaky.androidide.shortcuts.KeyShortcutDispatcher
-import com.itsaky.androidide.shortcuts.Keymap
+import com.itsaky.androidide.shortcuts.KeymapStore
 import com.itsaky.androidide.shortcuts.ShortcutContext
+import com.itsaky.androidide.shortcuts.keyShortcutDispatcherFor
+import com.itsaky.androidide.shortcuts.reloadKeymap
 import com.itsaky.androidide.templates.ITemplateProvider
 import com.itsaky.androidide.utils.DeepLinkProjectLookup
 import com.itsaky.androidide.utils.DialogUtils
@@ -132,10 +131,8 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 			SCREEN_DELETE_PROJECTS,
 		)
 	private var webServer: WebServer? = null
-	private val keyShortcutDispatcher by lazy {
-		val keymap = Keymap.compose(listOf(DefaultKeymap.layer()))
-		KeyShortcutDispatcher({ keymap }, CommandRegistry.instance::find)
-	}
+	private val keymapStore: KeymapStore by inject()
+	private val keyShortcutDispatcher by lazy { keyShortcutDispatcherFor(keymapStore) }
 
 	// Tracked so a slower, older deep-link resolve (still in flight when a second, faster-resolving
 	// deep link arrives) can tell it's been superseded -- see handleDeepLinkRequest.
@@ -201,6 +198,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onCreate(savedInstanceState)
 
 		MainScreenActions.register(this)
+		reloadKeymap(keymapStore)
 
 		// Start WebServer after installation is complete
 		startWebServer()
