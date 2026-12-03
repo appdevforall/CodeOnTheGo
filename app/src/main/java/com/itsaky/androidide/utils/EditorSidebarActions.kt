@@ -212,9 +212,10 @@ internal object EditorSidebarActions {
 			previousNavController?.get()?.removeOnDestinationChangedListener(stale)
 		}
 
-		// Resolved eagerly: the lazy delegate would keep the fragment reachable from the listener,
-		// which outlives it in previousDestinationListener.
+		// Resolved eagerly and held weakly by the listener: the lazy delegate would keep the fragment
+		// reachable, and the listener outlives the activity in previousDestinationListener.
 		val editorViewModel = ViewModelProvider(sidebarFragment.requireActivity())[EditorViewModel::class.java]
+		val editorViewModelRef = WeakReference(editorViewModel)
 		val railRef = WeakReference(rail)
 		val destinationListener =
 			object : NavController.OnDestinationChangedListener {
@@ -235,7 +236,7 @@ internal object EditorSidebarActions {
 						}
 					}
 					fileTreeSearchRef.get()?.isVisible = destination.matchDestination(FileTreeSidebarAction.ID)
-					editorViewModel.sidebarDestination = destination.route
+					editorViewModelRef.get()?.sidebarDestination = destination.route
 				}
 			}
 		controller.addOnDestinationChangedListener(destinationListener)
