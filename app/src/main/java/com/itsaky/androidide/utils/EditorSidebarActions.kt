@@ -130,13 +130,15 @@ internal object EditorSidebarActions {
 			item: MenuItem,
 		): Boolean =
 			try {
-				controller.navigate(
-					route,
-					navOptions {
-						launchSingleTop = true
-						restoreState = true
-					},
-				)
+				if (needsNavigation(controller.currentDestination, route)) {
+					controller.navigate(
+						route,
+						navOptions {
+							launchSingleTop = true
+							restoreState = true
+						},
+					)
+				}
 
 				val result = controller.currentDestination?.matchDestination(route) == true
 				if (result) {
@@ -270,6 +272,14 @@ internal object EditorSidebarActions {
 	 */
 	@JvmStatic
 	internal fun NavDestination.matchDestination(route: String): Boolean = hierarchy.any { it.route == route }
+
+	// launchSingleTop still replaces the top fragment with a fresh instance, dropping its state
+	// (an open file tree search), so a destination already on top is not navigated to again.
+	@JvmStatic
+	internal fun needsNavigation(
+		current: NavDestination?,
+		route: String,
+	): Boolean = current?.matchDestination(route) != true
 
 	@JvmStatic
 	internal fun NavDestination.matchDestination(
