@@ -28,6 +28,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
+import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
@@ -65,6 +66,8 @@ import com.itsaky.androidide.app.BaseApplication
 import com.itsaky.androidide.app.EditorEvents
 import com.itsaky.androidide.app.EditorProviderImpl
 import com.itsaky.androidide.app.IDEApplication
+import com.itsaky.androidide.commands.CommandContext
+import com.itsaky.androidide.commands.CommandRegistry
 import com.itsaky.androidide.databinding.FileActionPopupWindowBinding
 import com.itsaky.androidide.databinding.FileActionPopupWindowItemBinding
 import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
@@ -114,10 +117,11 @@ import com.itsaky.androidide.projects.ProjectManagerImpl
 import com.itsaky.androidide.projects.builder.BuildResult
 import com.itsaky.androidide.quickbuild.GenerateSourcesDeferral
 import com.itsaky.androidide.repositories.RecentProjectRepository
-import com.itsaky.androidide.shortcuts.IdeShortcutActions
+import com.itsaky.androidide.shortcuts.DefaultKeymap
+import com.itsaky.androidide.shortcuts.KeyDispatchRequest
+import com.itsaky.androidide.shortcuts.KeyShortcutDispatcher
+import com.itsaky.androidide.shortcuts.Keymap
 import com.itsaky.androidide.shortcuts.ShortcutContext
-import com.itsaky.androidide.shortcuts.ShortcutExecutionContext
-import com.itsaky.androidide.shortcuts.ShortcutManager
 import com.itsaky.androidide.tasks.executeAsync
 import com.itsaky.androidide.tooling.api.messages.result.TaskExecutionResult
 import com.itsaky.androidide.ui.ARCHIVE_EXTENSIONS
@@ -196,7 +200,10 @@ open class EditorHandlerActivity :
 				}
 			}
 		}
-	private val shortcutManager by lazy { ShortcutManager(applicationContext) }
+	private val keyShortcutDispatcher by lazy {
+		val keymap = Keymap.compose(listOf(DefaultKeymap.layer()))
+		KeyShortcutDispatcher({ keymap }, CommandRegistry.instance::find)
+	}
 
 	private val analyticsManager: IAnalyticsManager by inject()
 	private val recentProjectRepository: RecentProjectRepository by inject()
@@ -231,21 +238,14 @@ open class EditorHandlerActivity :
 	}
 
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-		shortcutManager.dispatch(
-			event = event,
-			context = ShortcutContext.EDITOR,
-			focusView = currentFocus,
-			hasModal = supportFragmentManager.hasVisibleDialog(),
-			executionContext = editorShortcutExecutionContext(),
-		) || super.dispatchKeyEvent(event)
-
-	private fun editorShortcutExecutionContext(): ShortcutExecutionContext =
-		ShortcutExecutionContext(
-			ideShortcutActions =
-				IdeShortcutActions {
-					createToolbarActionData()
-				},
-		)
+		keyShortcutDispatcher.dispatch(
+			event,
+			KeyDispatchRequest(
+				screen = ShortcutContext.EDITOR,
+				hasModal = supportFragmentManager.hasVisibleDialog(),
+				focusIsTextInput = currentFocus is EditText,
+			),
+		) { CommandContext(createToolbarActionData(), emptyList()) } || super.dispatchKeyEvent(event)
 
 	override fun doOpenFile(
 		file: File,

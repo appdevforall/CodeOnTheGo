@@ -1,8 +1,6 @@
 package com.itsaky.androidide.shortcuts
 
-import android.content.Context
 import android.view.KeyEvent
-import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.actions.etc.FindInFileAction
 import com.itsaky.androidide.actions.etc.FindInProjectAction
@@ -67,20 +65,15 @@ class DefaultShortcutsTest {
 
 	@Test
 	fun defaultShortcutsBindTheSameKeysToTheSameActions() {
-		val context = ApplicationProvider.getApplicationContext<Context>()
-
 		val actual =
-			ShortcutCatalog()
-				.all(context)
-				.flatMap { definition ->
-					definition.bindings.flatMap { binding ->
-						definition.contexts.map { shortcutContext ->
-							DefaultShortcut(
-								shortcutContext,
-								Keystroke(binding.keyCode, KeyModifiers(binding.ctrl, binding.shift, binding.alt, meta = false)),
-								definition.actionId,
-							)
-						}
+			DefaultKeymap
+				.layer()
+				.entries
+				.filterIsInstance<KeymapEntry.Add>()
+				.flatMap { entry ->
+					val binding = entry.binding
+					binding.contexts.map { shortcutContext ->
+						DefaultShortcut(shortcutContext, binding.sequence.strokes.single(), binding.target)
 					}
 				}.toSet()
 
