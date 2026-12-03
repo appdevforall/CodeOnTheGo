@@ -71,6 +71,7 @@ import com.itsaky.androidide.app.IDEApplication
 import com.itsaky.androidide.commands.CommandContext
 import com.itsaky.androidide.commands.Dismissible
 import com.itsaky.androidide.commands.EditorFileOpener
+import com.itsaky.androidide.commands.FileSearchController
 import com.itsaky.androidide.commands.SidebarNavigator
 import com.itsaky.androidide.databinding.FileActionPopupWindowBinding
 import com.itsaky.androidide.databinding.FileActionPopupWindowItemBinding
@@ -252,25 +253,29 @@ open class EditorHandlerActivity :
 
 	private fun commandCapabilities(): List<Any> {
 		val sidebar = EditorSidebarNavigator(editorViewModel, ::isStartDrawerOpen)
+		val fileSearch = EditorFileSearchController(editorViewModel, ::getFileTreeFragment)
 		return listOf(
 			sidebar,
 			EditorBottomPanelController(bottomSheetViewModel),
-			EditorFileSearchController(editorViewModel, ::getFileTreeFragment),
+			fileSearch,
 			EditorFileOpener { file -> openFileAndSelect(file, null) },
-		) + editorDismissibles(sidebar)
+		) + editorDismissibles(sidebar, fileSearch)
 	}
 
 	private fun isStartDrawerOpen(): Boolean = _binding?.editorDrawerLayout?.isDrawerOpen(GravityCompat.START) == true
 
 	// Esc closes only the first showing entry, so the order is the spec's: innermost first.
-	private fun editorDismissibles(sidebar: SidebarNavigator): List<Dismissible> =
+	private fun editorDismissibles(
+		sidebar: SidebarNavigator,
+		fileSearch: FileSearchController,
+	): List<Dismissible> =
 		listOf(
 			dismissible({ currentIdeEditor()?.isShowingPopupWindow == true }) {
 				currentIdeEditor()?.ensureWindowsDismissed()
 			},
 			dismissible({ getCurrentEditor()?.isSearchActive == true }, ::closeFindInFile),
 			dismissible(
-				{ sidebar.isOpenOn(FileTreeSidebarAction.ID) && getFileTreeFragment()?.isSearchOpen == true },
+				{ sidebar.isOpenOn(FileTreeSidebarAction.ID) && fileSearch.isSearchOpen },
 				::closeFileTreeSearch,
 			),
 			dismissible(::isStartDrawerOpen, ::closeStartDrawer),
