@@ -118,6 +118,17 @@ class CommandRegistryTest {
 		assertThat(command.isEnabled(contextOf(), CommandArguments.EMPTY)).isFalse()
 	}
 
+	/** Requirement: a wrapped action is enabled exactly when its prepare enables it. */
+	@Test
+	fun wrappedActionEnabledWhenPrepareEnables() {
+		val action = FakeAction("x", enabledAfterPrepare = true).apply { enabled = false }
+		lookup.actions["x"] = action
+
+		val command = registry.find("x")!!
+
+		assertThat(command.isEnabled(contextOf(), CommandArguments.EMPTY)).isTrue()
+	}
+
 	@Test
 	fun wrappedActionAcceptsNoArguments() {
 		lookup.actions["x"] = FakeAction("x")
