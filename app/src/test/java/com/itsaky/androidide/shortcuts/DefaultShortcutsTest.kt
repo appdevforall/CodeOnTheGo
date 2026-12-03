@@ -17,6 +17,7 @@ import com.itsaky.androidide.actions.sidebar.PreferencesSidebarAction
 import com.itsaky.androidide.actions.sidebar.TerminalSidebarAction
 import com.itsaky.androidide.commands.DismissCommand
 import com.itsaky.androidide.commands.FindFilesCommand
+import com.itsaky.androidide.commands.OpenKeymapFileCommand
 import com.itsaky.androidide.commands.ShowBottomPanelCommand
 import com.itsaky.androidide.commands.ShowSidebarCommand
 import org.junit.Test
@@ -25,8 +26,8 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * Requirement: the built-in shortcuts bind the same keys to the same actions, per screen, as they
- * did before shortcuts moved onto the keymap, plus the sidebar, bottom-panel, find-files and
- * dismiss commands and nothing else.
+ * did before shortcuts moved onto the keymap, plus the sidebar, bottom-panel, find-files, dismiss
+ * and open-keymap-file commands and nothing else.
  */
 @RunWith(RobolectricTestRunner::class)
 class DefaultShortcutsTest {
@@ -77,6 +78,7 @@ class DefaultShortcutsTest {
 			editor(ctrlShift(KeyEvent.KEYCODE_U), ShowBottomPanelCommand.ID),
 			editor(ctrl(KeyEvent.KEYCODE_P), FindFilesCommand.ID),
 			editor(plain(KeyEvent.KEYCODE_ESCAPE), DismissCommand.ID),
+			editor(ctrlShift(KeyEvent.KEYCODE_COMMA), OpenKeymapFileCommand.ID),
 		)
 
 	private fun defaultBindings(): List<Keybinding> =
@@ -132,6 +134,15 @@ class DefaultShortcutsTest {
 	@Test
 	fun escapeDismissesFromTextInput() {
 		val binding = defaultBindingOf(DismissCommand.ID)
+
+		assertThat(binding.rawArguments).isEmpty()
+		assertThat(binding.firesInTextInput).isTrue()
+	}
+
+	/** Requirement: Ctrl+Shift+Comma opens the keymap file with no arguments, even while a text field has focus. */
+	@Test
+	fun ctrlShiftCommaOpensKeymapFileFromTextInput() {
+		val binding = defaultBindingOf(OpenKeymapFileCommand.ID)
 
 		assertThat(binding.rawArguments).isEmpty()
 		assertThat(binding.firesInTextInput).isTrue()
