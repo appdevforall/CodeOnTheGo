@@ -220,8 +220,6 @@ internal object KeystrokeNotation {
 	}
 
 	private fun keyCodeOf(name: String): Int {
-		// A bare number reads as a raw key code elsewhere, so it is never a key name.
-		require(!name.all { it.isDigit() }) { "unknown key name \"$name\"" }
 		val code = keyCodesByName["KEYCODE_" + name.uppercase()]
 		require(code != null && code != KeyEvent.KEYCODE_UNKNOWN) { "unknown key name \"$name\"" }
 		return code

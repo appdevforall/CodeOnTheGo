@@ -184,7 +184,15 @@ class KeymapFileParserTest {
 	}
 
 	@Test
-	fun allDigitKeyNameIsSkipped() = assertSkippedAtZero("""{"key":"ctrl+5","command":"c"}""")
+	fun digitKeyNamesResolveToDigitKeys() {
+		val binding = parse(fileWith("""{"key":"alt+1","command":"c"}""")).onlyAdd().binding
+
+		val altOnly = KeyModifiers(ctrl = false, shift = false, alt = true, meta = false)
+		assertThat(binding.sequence).isEqualTo(sequenceOf(Keystroke(KeyEvent.KEYCODE_1, altOnly)))
+	}
+
+	@Test
+	fun unknownNumericKeyNameIsSkipped() = assertSkippedAtZero("""{"key":"ctrl+99","command":"c"}""")
 
 	@Test
 	fun keySequenceIsSkipped() {
