@@ -1,5 +1,7 @@
 package com.itsaky.androidide.commands
 
+import java.io.File
+
 /** Opens and closes the editor's sidebar drawer on one of its destinations. */
 interface SidebarNavigator {
 	/** Returns whether the sidebar can show [destination], the route of a sidebar action. */
@@ -25,4 +27,28 @@ interface BottomPanelController {
 
 	/** Collapses the panel. */
 	fun collapse()
+}
+
+/** Opens the file tree's file search. */
+interface FileSearchController {
+	/** Whether the file tree's search is open. */
+	val isSearchOpen: Boolean
+
+	/** Opens the search and focuses its input, whether or not the file tree has been shown yet. */
+	fun openSearch()
+}
+
+/** Something on screen that Esc can close, such as a popup or a panel. */
+interface Dismissible {
+	/** Whether it is showing now. */
+	val isShowing: Boolean
+
+	/** Closes it. */
+	fun dismiss()
+}
+
+/** Opens a file in the editor. */
+fun interface EditorFileOpener {
+	/** Opens [file] in an editor tab. */
+	fun open(file: File)
 }

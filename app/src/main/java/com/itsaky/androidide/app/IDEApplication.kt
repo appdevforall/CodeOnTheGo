@@ -227,7 +227,7 @@ class IDEApplication :
 		}
 
 		ensureKoinStarted()
-		IdeCommands.registerAll(this, CommandRegistry.instance)
+		IdeCommands.registerAll(this, CommandRegistry.instance, GlobalContext.get())
 
 		coroutineScope.launch(Dispatchers.Default) {
 			// load common stuff, which doesn't depend on access to

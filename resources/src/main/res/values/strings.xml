@@ -359,6 +359,9 @@
     <string name="shortcut_open_terminal">Open terminal</string>
 	<string name="command_show_sidebar">Show sidebar</string>
 	<string name="command_show_bottom_panel">Show bottom panel</string>
+	<string name="command_find_files">Find files</string>
+	<string name="command_dismiss">Dismiss</string>
+	<string name="command_open_keymap_file">Open keymap file</string>
 
 	<!-- Code Editor -->
 	<string name="open_with">Open with…</string>

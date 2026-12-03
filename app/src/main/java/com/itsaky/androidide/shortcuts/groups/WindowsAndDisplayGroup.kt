@@ -6,6 +6,7 @@ import com.itsaky.androidide.actions.main.PreferencesAction
 import com.itsaky.androidide.actions.sidebar.FileTreeSidebarAction
 import com.itsaky.androidide.actions.sidebar.PreferencesSidebarAction
 import com.itsaky.androidide.actions.sidebar.TerminalSidebarAction
+import com.itsaky.androidide.commands.DismissCommand
 import com.itsaky.androidide.commands.ShowBottomPanelCommand
 import com.itsaky.androidide.commands.ShowSidebarCommand
 import com.itsaky.androidide.shortcuts.Keybinding
@@ -28,5 +29,6 @@ internal class WindowsAndDisplayGroup : ShortcutGroup {
 				ShowBottomPanelCommand.ID,
 				mapOf(ShowBottomPanelCommand.PARAM_TAB to "buildOutput"),
 			),
+			editorCommandBinding(unmodified(KeyEvent.KEYCODE_ESCAPE), DismissCommand.ID, emptyMap()),
 		)
 }

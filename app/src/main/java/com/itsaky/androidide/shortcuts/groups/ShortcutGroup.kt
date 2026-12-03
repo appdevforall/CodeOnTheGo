@@ -12,6 +12,8 @@ interface ShortcutGroup {
 	fun shortcuts(): List<Keybinding>
 }
 
+internal fun unmodified(keyCode: Int): Keystroke = Keystroke(keyCode, KeyModifiers(ctrl = false, shift = false, alt = false, meta = false))
+
 internal fun ctrl(keyCode: Int): Keystroke = Keystroke(keyCode, KeyModifiers(ctrl = true, shift = false, alt = false, meta = false))
 
 internal fun ctrlShift(keyCode: Int): Keystroke = Keystroke(keyCode, KeyModifiers(ctrl = true, shift = true, alt = false, meta = false))
@@ -34,8 +36,8 @@ internal fun defaultBinding(
 
 /**
  * A built-in editor binding of [stroke] to the command [target] with [arguments]. Unlike
- * [defaultBinding] it fires while a text field has focus, so the panel it shows stays reachable
- * from a search box.
+ * [defaultBinding] it fires while a text field has focus, so the command stays reachable from a
+ * search box.
  */
 internal fun editorCommandBinding(
 	stroke: Keystroke,
