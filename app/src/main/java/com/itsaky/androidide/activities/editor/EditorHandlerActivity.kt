@@ -265,24 +265,45 @@ open class EditorHandlerActivity :
 	// Esc closes only the first showing entry, so the order is the spec's: innermost first.
 	private fun editorDismissibles(sidebar: SidebarNavigator): List<Dismissible> =
 		listOf(
-			dismissible({ getCurrentEditor()?.editor?.isShowingPopupWindow == true }) {
-				getCurrentEditor()?.editor?.ensureWindowsDismissed()
+			dismissible({ currentIdeEditor()?.isShowingPopupWindow == true }) {
+				currentIdeEditor()?.ensureWindowsDismissed()
 			},
-			dismissible({ getCurrentEditor()?.isSearchActive == true }) { getCurrentEditor()?.endSearch() },
+			dismissible({ getCurrentEditor()?.isSearchActive == true }, ::closeFindInFile),
 			dismissible(
 				{ sidebar.isOpenOn(FileTreeSidebarAction.ID) && getFileTreeFragment()?.isSearchOpen == true },
 				::closeFileTreeSearch,
 			),
-			dismissible(::isStartDrawerOpen) { editorViewModel.startDrawerOpened = false },
+			dismissible(::isStartDrawerOpen, ::closeStartDrawer),
 			dismissible(::isBottomPanelExpanded) {
 				bottomSheetViewModel.setSheetState(sheetState = BottomSheetBehavior.STATE_COLLAPSED)
 			},
 		)
 
+	private fun currentIdeEditor(): IDEEditor? = getCurrentEditor()?.editor
+
+	private fun closeFindInFile() {
+		getCurrentEditor()?.endSearch()
+		currentIdeEditor()?.requestFocus()
+	}
+
 	private fun closeFileTreeSearch() {
 		getFileTreeFragment()?.closeSearch()
 		editorViewModel.startDrawerOpened = false
-		getCurrentEditor()?.editor?.requestFocus()
+		currentIdeEditor()?.requestFocus()
+	}
+
+	private fun closeStartDrawer() {
+		// A hidden drawer drops its focus to wherever Android picks; focus held elsewhere is left alone.
+		val focusWasInDrawer = isFocusInStartDrawer()
+		editorViewModel.startDrawerOpened = false
+		if (focusWasInDrawer) {
+			currentIdeEditor()?.requestFocus()
+		}
+	}
+
+	private fun isFocusInStartDrawer(): Boolean {
+		val drawer = _binding?.startNav ?: return false
+		return generateSequence(currentFocus) { it.parent as? View }.any { it === drawer }
 	}
 
 	private fun isBottomPanelExpanded(): Boolean =
