@@ -67,17 +67,17 @@ class Keymap private constructor(
 	}
 
 	private fun PlacedKeybinding.bestContextPriority(activeContexts: Set<ShortcutContext>): Int =
-		binding.contexts.filter { it in activeContexts }.maxOf { CONTEXT_PRIORITY.getValue(it) }
+		binding.contexts.filter { it in activeContexts }.maxOf { it.priority() }
+
+	private fun ShortcutContext.priority(): Int =
+		when (this) {
+			ShortcutContext.APP_GLOBAL -> 0
+			ShortcutContext.MAIN -> 1
+			ShortcutContext.EDITOR -> 2
+			ShortcutContext.MODAL -> 3
+		}
 
 	companion object {
-		private val CONTEXT_PRIORITY =
-			mapOf(
-				ShortcutContext.APP_GLOBAL to 0,
-				ShortcutContext.MAIN to 1,
-				ShortcutContext.EDITOR to 2,
-				ShortcutContext.MODAL to 3,
-			)
-
 		/**
 		 * Merges [layers], lowest first, into one keymap.
 		 *
