@@ -109,8 +109,11 @@ class SessionReducer {
 
 			SessionEvent.FileSaved -> {
 				// The save is the clearing gesture, not a retry: no effect on purpose, so a
-				// save can never start a provision the user did not ask for.
-				if (state.lastStartFailed) {
+				// save can never start a provision the user did not ask for. It keeps a
+				// refusal: the project still opts in to the SQLite debugger, so the next tap
+				// would be refused the same way, and a READY bolt would say otherwise. A tap
+				// checks again, so a save that opts the project out shows on the next tap.
+				if (state.lastStartFailed && !state.startRefused) {
 					SessionTransition(QuickBuildSessionState.Idle())
 				} else {
 					SessionTransition(state)
@@ -120,7 +123,8 @@ class SessionReducer {
 			SessionEvent.SessionRestartRequested -> {
 				// Nothing to tear down, but an explicit teardown (project close, a Standard Run
 				// taking over the app id) ends the failed-start story too - the tone must not
-				// survive into whatever comes next.
+				// survive into whatever comes next. A refusal goes as well: the next project
+				// may not opt in to the SQLite debugger, and a tap checks again.
 				if (state.lastStartFailed) {
 					SessionTransition(QuickBuildSessionState.Idle())
 				} else {
@@ -174,8 +178,9 @@ class SessionReducer {
 			}
 
 			SessionEvent.FileSaved -> {
-				// Same clearing gesture as in Idle; the warm build itself is not one.
-				if (state.lastStartFailed) {
+				// Same clearing gesture as in Idle, and like Idle it keeps a refusal; the warm
+				// build itself is not one.
+				if (state.lastStartFailed && !state.startRefused) {
 					SessionTransition(state.copy(lastStartFailed = false, startRefused = false))
 				} else {
 					SessionTransition(state)

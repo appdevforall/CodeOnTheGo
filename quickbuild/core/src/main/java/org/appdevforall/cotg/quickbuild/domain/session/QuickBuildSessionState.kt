@@ -16,13 +16,14 @@ sealed interface QuickBuildSessionState {
 	 *
 	 * @property lastStartFailed the last transition into Idle was [SessionEvent.ProvisioningFailed],
 	 *   so the bolt keeps the error tone instead of settling back to a green READY right after the
-	 *   failure flash. Cleared by the next tap (which starts a fresh provision anyway) or the next
-	 *   save ([SessionEvent.FileSaved]) - the save clears the tone only and never retries the
-	 *   start; a retry stays a tap.
+	 *   failure flash. Cleared by the next tap (which starts a fresh provision anyway) or, unless
+	 *   [startRefused], the next save ([SessionEvent.FileSaved]) - the save clears the tone only
+	 *   and never retries the start; a retry stays a tap.
 	 * @property startRefused the failed start was a deliberate refusal
 	 *   ([QuickBuildMessage.DisabledBySqliteDebugger]) rather than a fault, so the status line says
 	 *   Quick Build is off instead of offering a retry that cannot help. Only meaningful with
-	 *   [lastStartFailed]; cleared by the same gestures.
+	 *   [lastStartFailed]. A tap clears it and a save does not: the project still opts in, so a
+	 *   save cannot lift the refusal, and the tap checks again.
 	 */
 	data class Idle(
 		val lastStartFailed: Boolean = false,

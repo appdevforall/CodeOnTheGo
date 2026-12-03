@@ -17,7 +17,7 @@ sealed interface QuickBuildStatus {
 	 *
 	 * @property lastStartFailed the last session start failed
 	 *   ([QuickBuildSessionState.Idle.lastStartFailed]), so the bolt keeps the error tone (unless [startRefused]) until
-	 *   the next tap or save; carried here because a failed start rests in Hidden and the tone
+	 *   the next tap or save (a refusal until the next tap); carried here because a failed start rests in Hidden and the tone
 	 *   is derived from status alone.
 	 * @property startRefused that failed start was Quick Build deliberately declining the project
 	 *   ([QuickBuildSessionState.Idle.startRefused]), not a fault: the tone is
