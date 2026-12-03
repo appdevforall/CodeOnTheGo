@@ -82,6 +82,11 @@ class KeyShortcutDispatcherTest {
 		return KeyEvent(now, now, action, KeyEvent.KEYCODE_S, repeatCount, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
 	}
 
+	private fun ctrlMetaSEvent(): KeyEvent {
+		val now = SystemClock.uptimeMillis()
+		return KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_S, 0, KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON)
+	}
+
 	@Test
 	fun runsFirstEnabledCandidate() {
 		val save = RecordingCommand("save")
@@ -136,14 +141,23 @@ class KeyShortcutDispatcherTest {
 	}
 
 	@Test
-	fun metaIsIgnoredLikeBefore() {
+	fun metaMustMatch() {
 		val save = RecordingCommand("save")
 		val dispatcher = dispatcher(listOf(layer(binding(saveKey, "save", setOf(ShortcutContext.EDITOR)))), listOf(save))
-		val now = SystemClock.uptimeMillis()
-		val ctrlMetaS =
-			KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_S, 0, KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON)
 
-		val consumed = dispatcher.dispatch(ctrlMetaS, editorScreen, commandContext)
+		val consumed = dispatcher.dispatch(ctrlMetaSEvent(), editorScreen, commandContext)
+
+		assertThat(consumed).isFalse()
+		assertThat(save.runs).isEqualTo(0)
+	}
+
+	@Test
+	fun metaBindingFires() {
+		val save = RecordingCommand("save")
+		val ctrlMetaS = Keystroke(KeyEvent.KEYCODE_S, KeyModifiers(ctrl = true, shift = false, alt = false, meta = true))
+		val dispatcher = dispatcher(listOf(layer(binding(ctrlMetaS, "save", setOf(ShortcutContext.EDITOR)))), listOf(save))
+
+		val consumed = dispatcher.dispatch(ctrlMetaSEvent(), editorScreen, commandContext)
 
 		assertThat(consumed).isTrue()
 		assertThat(save.runs).isEqualTo(1)

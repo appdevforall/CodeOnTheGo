@@ -44,9 +44,7 @@ class KeyShortcutDispatcher(
 		context: () -> CommandContext,
 	): Boolean {
 		if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
-		val stroke = Keystroke.from(event)
-		// The previous matcher ignored Meta; keep that until strict matching ships on its own.
-		return dispatch(stroke.copy(modifiers = stroke.modifiers.copy(meta = false)), request, context)
+		return dispatch(Keystroke.from(event), request, context)
 	}
 
 	/**
