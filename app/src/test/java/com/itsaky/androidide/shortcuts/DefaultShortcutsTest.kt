@@ -2,6 +2,7 @@ package com.itsaky.androidide.shortcuts
 
 import android.view.KeyEvent
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.itsaky.androidide.actions.etc.FindInFileAction
 import com.itsaky.androidide.actions.etc.FindInProjectAction
 import com.itsaky.androidide.actions.etc.ReplaceInProjectAction
@@ -101,6 +102,21 @@ class DefaultShortcutsTest {
 				}.toSet()
 
 		assertThat(actual).containsExactlyElementsIn(expected + expectedCommandDefaults)
+	}
+
+	/** Requirement: the original shortcuts take no arguments and never fire while a text field has focus. */
+	@Test
+	fun originalShortcutsIgnoreTextInputAndTakeNoArguments() {
+		val originals =
+			defaultBindings().filter { binding ->
+				binding.contexts.any { DefaultShortcut(it, binding.sequence.strokes.single(), binding.target) in expected }
+			}
+
+		assertThat(originals.flatMap { it.contexts }).hasSize(expected.size)
+		originals.forEach { binding ->
+			assertWithMessage(binding.target).that(binding.firesInTextInput).isFalse()
+			assertWithMessage(binding.target).that(binding.rawArguments).isEmpty()
+		}
 	}
 
 	/** Requirement: Ctrl+Shift+E shows the file tree sidebar, even while a text field has focus. */
