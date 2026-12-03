@@ -784,7 +784,10 @@ static int commit_failure_rolled_back(int rc) {
 // says what became of the write, so a caller can tell whether a retry repeats it. The statement had run, and
 // finalize (finalize_rc) commits what an unfinished one changed: execute runs only in autocommit, so a
 // finalize that succeeds has committed it. The code stays SQLITE_NOMEM, so no caller takes finalize_rc (an
-// interrupt, say) for the cause. The pending exception is kept when the replacement cannot be built.
+// interrupt, say) for the cause. If the replacement cannot be built either, the OutOfMemoryError from building
+// it is pending instead, and does not say what became of the write: accepted, as that takes a second
+// allocation failure right after the first, and reserving the replacement would mean building it before every
+// write. The pending exception is put back only if building the replacement fails without an exception.
 static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 	char msg[256];
 	if (finalize_rc == SQLITE_OK)
