@@ -20,10 +20,15 @@ package com.itsaky.androidide.utils
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
+import android.view.MenuItem
 import android.view.View
 import androidx.annotation.IdRes
 import androidx.core.view.forEach
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -56,6 +61,8 @@ import com.itsaky.androidide.eventbus.events.plugin.PluginCrashedEvent
 import com.itsaky.androidide.fragments.sidebar.EditorSidebarFragment
 import com.itsaky.androidide.plugins.extensions.UIExtension
 import com.itsaky.androidide.plugins.manager.core.PluginManager
+import com.itsaky.androidide.viewmodel.EditorViewModel
+import kotlinx.coroutines.launch
 import org.greenrobot.eventbus.EventBus
 import java.lang.ref.WeakReference
 
@@ -117,6 +124,31 @@ internal object EditorSidebarActions {
 
 		val data = ActionData.create(context)
 		val titleRef = WeakReference(binding.title)
+
+		fun showDestination(
+			route: String,
+			item: MenuItem,
+		): Boolean =
+			try {
+				controller.navigate(
+					route,
+					navOptions {
+						launchSingleTop = true
+						restoreState = true
+					},
+				)
+
+				val result = controller.currentDestination?.matchDestination(route) == true
+				if (result) {
+					item.isChecked = true
+					titleRef.get()?.text = item.title
+				}
+
+				result
+			} catch (e: IllegalArgumentException) {
+				false
+			}
+
 		val fileTreeSearchRef = WeakReference(binding.fileTreeSearch)
 		binding.fileTreeSearch.setOnClickListener {
 			(sidebarFragment.requireActivity() as BaseEditorActivity).getFileTreeFragment()?.toggleSearch()
@@ -134,25 +166,7 @@ internal object EditorSidebarActions {
 					return@FillMenuParams true
 				}
 
-				return@FillMenuParams try {
-					controller.navigate(
-						action.id,
-						navOptions {
-							launchSingleTop = true
-							restoreState = true
-						},
-					)
-
-					val result = controller.currentDestination?.matchDestination(action.id) == true
-					if (result) {
-						item.isChecked = true
-						titleRef.get()?.text = item.title
-					}
-
-					result
-				} catch (e: IllegalArgumentException) {
-					false
-				}
+				showDestination(action.id, item)
 			}
 
 		registry.fillMenu(params)
@@ -198,6 +212,9 @@ internal object EditorSidebarActions {
 			previousNavController?.get()?.removeOnDestinationChangedListener(stale)
 		}
 
+		// Resolved eagerly: the lazy delegate would keep the fragment reachable from the listener,
+		// which outlives it in previousDestinationListener.
+		val editorViewModel = ViewModelProvider(sidebarFragment.requireActivity())[EditorViewModel::class.java]
 		val railRef = WeakReference(rail)
 		val destinationListener =
 			object : NavController.OnDestinationChangedListener {
@@ -218,6 +235,7 @@ internal object EditorSidebarActions {
 						}
 					}
 					fileTreeSearchRef.get()?.isVisible = destination.matchDestination(FileTreeSidebarAction.ID)
+					editorViewModel.sidebarDestination = destination.route
 				}
 			}
 		controller.addOnDestinationChangedListener(destinationListener)
@@ -227,6 +245,20 @@ internal object EditorSidebarActions {
 		rail.menu.findItem(FileTreeSidebarAction.ID.hashCode())?.also {
 			it.isChecked = true
 			binding.title.text = it.title
+		}
+
+		val viewLifecycleOwner = sidebarFragment.viewLifecycleOwner
+		viewLifecycleOwner.lifecycleScope.launch {
+			viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+				editorViewModel.sidebarDestinationRequests.collect { route ->
+					val item = rail.menu.findItem(route.hashCode())
+					if (item == null) {
+						Log.w("EditorSidebarActions", "No sidebar item for requested destination $route")
+					} else {
+						showDestination(route, item)
+					}
+				}
+			}
 		}
 	}
 

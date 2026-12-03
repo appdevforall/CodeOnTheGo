@@ -357,6 +357,8 @@
     <string name="shortcut_open_preferences">Open preferences</string>
     <string name="shortcut_find_in_project">Find in project</string>
     <string name="shortcut_open_terminal">Open terminal</string>
+	<string name="command_show_sidebar">Show sidebar</string>
+	<string name="command_show_bottom_panel">Show bottom panel</string>
 
 	<!-- Code Editor -->
 	<string name="open_with">Open with…</string>

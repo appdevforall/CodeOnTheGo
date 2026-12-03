@@ -31,3 +31,21 @@ internal fun defaultBinding(
 		contexts = setOf(context),
 		firesInTextInput = false,
 	)
+
+/**
+ * A built-in editor binding of [stroke] to the command [target] with [arguments]. Unlike
+ * [defaultBinding] it fires while a text field has focus, so the panel it shows stays reachable
+ * from a search box.
+ */
+internal fun editorCommandBinding(
+	stroke: Keystroke,
+	target: String,
+	arguments: Map<String, Any?>,
+): Keybinding =
+	Keybinding(
+		sequence = KeySequence(listOf(stroke)),
+		target = target,
+		rawArguments = arguments,
+		contexts = setOf(ShortcutContext.EDITOR),
+		firesInTextInput = true,
+	)

@@ -243,7 +243,13 @@ open class EditorHandlerActivity :
 				hasModal = supportFragmentManager.hasVisibleDialog(),
 				focusIsTextInput = currentFocus is EditText,
 			),
-		) { CommandContext(createToolbarActionData(), emptyList()) } || super.dispatchKeyEvent(event)
+		) { CommandContext(createToolbarActionData(), commandCapabilities()) } || super.dispatchKeyEvent(event)
+
+	private fun commandCapabilities(): List<Any> =
+		listOf(
+			EditorSidebarNavigator(editorViewModel) { _binding?.editorDrawerLayout?.isDrawerOpen(GravityCompat.START) == true },
+			EditorBottomPanelController(bottomSheetViewModel),
+		)
 
 	override fun doOpenFile(
 		file: File,

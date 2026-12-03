@@ -12,15 +12,19 @@ import com.itsaky.androidide.actions.main.CreateProjectAction
 import com.itsaky.androidide.actions.main.OpenProjectAction
 import com.itsaky.androidide.actions.main.OpenTerminalAction
 import com.itsaky.androidide.actions.main.PreferencesAction
+import com.itsaky.androidide.actions.sidebar.FileTreeSidebarAction
 import com.itsaky.androidide.actions.sidebar.PreferencesSidebarAction
 import com.itsaky.androidide.actions.sidebar.TerminalSidebarAction
+import com.itsaky.androidide.commands.ShowBottomPanelCommand
+import com.itsaky.androidide.commands.ShowSidebarCommand
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
  * Requirement: the built-in shortcuts bind the same keys to the same actions, per screen, as they
- * did before shortcuts moved onto the keymap.
+ * did before shortcuts moved onto the keymap, plus the sidebar and bottom-panel commands and
+ * nothing else.
  */
 @RunWith(RobolectricTestRunner::class)
 class DefaultShortcutsTest {
@@ -63,20 +67,49 @@ class DefaultShortcutsTest {
 			main(ctrlShift(KeyEvent.KEYCODE_O), CloneRepositoryAction.ID),
 		)
 
+	private val expectedCommandDefaults =
+		setOf(
+			editor(ctrlShift(KeyEvent.KEYCODE_E), ShowSidebarCommand.ID),
+			editor(ctrlShift(KeyEvent.KEYCODE_U), ShowBottomPanelCommand.ID),
+		)
+
+	private fun defaultBindings(): List<Keybinding> =
+		DefaultKeymap
+			.layer()
+			.entries
+			.filterIsInstance<KeymapEntry.Add>()
+			.map { it.binding }
+
+	private fun defaultBindingOf(target: String): Keybinding = defaultBindings().single { it.target == target }
+
 	@Test
 	fun defaultShortcutsBindTheSameKeysToTheSameActions() {
 		val actual =
-			DefaultKeymap
-				.layer()
-				.entries
-				.filterIsInstance<KeymapEntry.Add>()
-				.flatMap { entry ->
-					val binding = entry.binding
+			defaultBindings()
+				.flatMap { binding ->
 					binding.contexts.map { shortcutContext ->
 						DefaultShortcut(shortcutContext, binding.sequence.strokes.single(), binding.target)
 					}
 				}.toSet()
 
-		assertThat(actual).containsExactlyElementsIn(expected)
+		assertThat(actual).containsExactlyElementsIn(expected + expectedCommandDefaults)
+	}
+
+	/** Requirement: Ctrl+Shift+E shows the file tree sidebar, even while a text field has focus. */
+	@Test
+	fun ctrlShiftEShowsFileTreeSidebarFromTextInput() {
+		val binding = defaultBindingOf(ShowSidebarCommand.ID)
+
+		assertThat(binding.rawArguments).containsExactly(ShowSidebarCommand.PARAM_DESTINATION, FileTreeSidebarAction.ID)
+		assertThat(binding.firesInTextInput).isTrue()
+	}
+
+	/** Requirement: Ctrl+Shift+U shows the build output panel, even while a text field has focus. */
+	@Test
+	fun ctrlShiftUShowsBuildOutputFromTextInput() {
+		val binding = defaultBindingOf(ShowBottomPanelCommand.ID)
+
+		assertThat(binding.rawArguments).containsExactly(ShowBottomPanelCommand.PARAM_TAB, "buildOutput")
+		assertThat(binding.firesInTextInput).isTrue()
 	}
 }

@@ -39,9 +39,12 @@ import com.itsaky.androidide.utils.FileUtils
 import com.itsaky.androidide.utils.ILogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -354,6 +357,22 @@ class EditorViewModel : ViewModel() {
 		set(value) {
 			_startDrawerOpened.value = value
 		}
+
+	private val sidebarDestinationRequestChannel = Channel<String>(Channel.CONFLATED)
+
+	/**
+	 * Sidebar destinations commands asked the sidebar to show, by route. Conflated, so a request
+	 * made while no sidebar is collecting waits for it and only the latest one is kept.
+	 */
+	val sidebarDestinationRequests: Flow<String> = sidebarDestinationRequestChannel.receiveAsFlow()
+
+	/** Route of the destination the sidebar currently shows, or null before it first shows one. */
+	var sidebarDestination: String? = null
+
+	/** Asks the sidebar to show the destination with [route]. */
+	fun requestSidebarDestination(route: String) {
+		sidebarDestinationRequestChannel.trySend(route)
+	}
 
 	var isSyncNeeded: Boolean
 		get() = _isSyncNeeded.value ?: false
