@@ -26,21 +26,22 @@ import com.itsaky.androidide.commands.CommandParameterType.WholeNumber
 import org.junit.Test
 
 class CommandArgumentSchemaTest {
-
-	private val schema = CommandArgumentSchema(
-		listOf(
-			CommandParameter("destination", Text, isRequired = true),
-			CommandParameter("count", WholeNumber, isRequired = false),
-			CommandParameter("tab", OneOf(setOf("buildOutput", "ideLogs")), isRequired = false),
-			CommandParameter("wrap", Flag, isRequired = false),
-		),
-	)
+	private val schema =
+		CommandArgumentSchema(
+			listOf(
+				CommandParameter("destination", Text, isRequired = true),
+				CommandParameter("count", WholeNumber, isRequired = false),
+				CommandParameter("tab", OneOf(setOf("buildOutput", "ideLogs")), isRequired = false),
+				CommandParameter("wrap", Flag, isRequired = false),
+			),
+		)
 
 	@Test
 	fun validArgumentsAreReturnedTyped() {
-		val result = schema.validate(
-			mapOf("destination" to "x", "count" to 3.0, "tab" to "ideLogs", "wrap" to true),
-		)
+		val result =
+			schema.validate(
+				mapOf("destination" to "x", "count" to 3.0, "tab" to "ideLogs", "wrap" to true),
+			)
 
 		assertThat(result).isInstanceOf(Valid::class.java)
 		val arguments = (result as Valid).arguments

@@ -27,14 +27,11 @@ class CommandContext(
 	val actionData: ActionData,
 	private val capabilities: List<Any>,
 ) {
-
 	/** Returns the first capability that is an instance of [type], or null. */
-	fun <T : Any> capability(type: Class<T>): T? =
-		capabilities.firstOrNull { type.isInstance(it) }?.let(type::cast)
+	fun <T : Any> capability(type: Class<T>): T? = capabilities.firstOrNull { type.isInstance(it) }?.let(type::cast)
 
 	/** Returns every capability that is an instance of [type], in construction order. */
-	fun <T : Any> capabilities(type: Class<T>): List<T> =
-		capabilities.filter { type.isInstance(it) }.map { type.cast(it)!! }
+	fun <T : Any> capabilities(type: Class<T>): List<T> = capabilities.filter { type.isInstance(it) }.map { type.cast(it)!! }
 }
 
 /** Returns the first capability of type [T], or null. */

@@ -23,7 +23,6 @@ package com.itsaky.androidide.commands
  * [argumentSchema].
  */
 interface Command {
-
 	/** Stable identifier that bindings refer to. */
 	val id: String
 
@@ -40,7 +39,10 @@ interface Command {
 	 * @param context The context of this dispatch.
 	 * @param arguments Arguments already validated against [argumentSchema].
 	 */
-	fun isEnabled(context: CommandContext, arguments: CommandArguments): Boolean
+	fun isEnabled(
+		context: CommandContext,
+		arguments: CommandArguments,
+	): Boolean
 
 	/**
 	 * Runs the command. Called on the main thread, so it must not block.
@@ -48,5 +50,8 @@ interface Command {
 	 * @param context The context of this dispatch.
 	 * @param arguments Arguments already validated against [argumentSchema].
 	 */
-	fun run(context: CommandContext, arguments: CommandArguments)
+	fun run(
+		context: CommandContext,
+		arguments: CommandArguments,
+	)
 }

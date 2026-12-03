@@ -26,7 +26,6 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class CommandContextTest {
-
 	private interface FakeCapability
 
 	private interface UnrelatedCapability

@@ -18,7 +18,6 @@ package com.itsaky.androidide.commands
 
 /** The kind of value a [CommandParameter] accepts. */
 sealed interface CommandParameterType {
-
 	/** Any string. */
 	data object Text : CommandParameterType
 
@@ -33,7 +32,9 @@ sealed interface CommandParameterType {
 	 *
 	 * @property values The accepted strings.
 	 */
-	data class OneOf(val values: Set<String>) : CommandParameterType
+	data class OneOf(
+		val values: Set<String>,
+	) : CommandParameterType
 }
 
 /**
@@ -51,12 +52,15 @@ data class CommandParameter(
 
 /** Outcome of [CommandArgumentSchema.validate]. */
 sealed interface CommandArgumentValidation {
-
 	/** The input matched the schema. */
-	data class Valid(val arguments: CommandArguments) : CommandArgumentValidation
+	data class Valid(
+		val arguments: CommandArguments,
+	) : CommandArgumentValidation
 
 	/** The input did not match the schema. [reason] names the offending argument. */
-	data class Invalid(val reason: String) : CommandArgumentValidation
+	data class Invalid(
+		val reason: String,
+	) : CommandArgumentValidation
 }
 
 /**
@@ -65,8 +69,9 @@ sealed interface CommandArgumentValidation {
  *
  * @property parameters The accepted parameters.
  */
-class CommandArgumentSchema(val parameters: List<CommandParameter>) {
-
+class CommandArgumentSchema(
+	val parameters: List<CommandParameter>,
+) {
 	/**
 	 * Checks [raw] against this schema. Numbers may be any [Number]; one with
 	 * no fractional part is accepted as a whole number and stored as [Long].
@@ -88,16 +93,20 @@ class CommandArgumentSchema(val parameters: List<CommandParameter>) {
 				}
 				continue
 			}
-			val converted = convert(parameter.type, value)
-				?: return CommandArgumentValidation.Invalid(
-					"Argument '${parameter.name}' has an invalid value: $value",
-				)
+			val converted =
+				convert(parameter.type, value)
+					?: return CommandArgumentValidation.Invalid(
+						"Argument '${parameter.name}' has an invalid value: $value",
+					)
 			accepted[parameter.name] = converted
 		}
 		return CommandArgumentValidation.Valid(CommandArguments(accepted))
 	}
 
-	private fun convert(type: CommandParameterType, value: Any): Any? =
+	private fun convert(
+		type: CommandParameterType,
+		value: Any,
+	): Any? =
 		when (type) {
 			CommandParameterType.Text -> value as? String
 			CommandParameterType.Flag -> value as? Boolean
@@ -111,15 +120,15 @@ class CommandArgumentSchema(val parameters: List<CommandParameter>) {
 	}
 
 	companion object {
-
 		/** A schema that accepts no arguments. */
 		val NONE = CommandArgumentSchema(emptyList())
 	}
 }
 
 /** Arguments that passed [CommandArgumentSchema.validate], read by name. */
-class CommandArguments(private val values: Map<String, Any>) {
-
+class CommandArguments(
+	private val values: Map<String, Any>,
+) {
 	/** Returns the string argument [name], or null if absent. */
 	fun text(name: String): String? = values[name] as? String
 
@@ -130,7 +139,6 @@ class CommandArguments(private val values: Map<String, Any>) {
 	fun flag(name: String): Boolean? = values[name] as? Boolean
 
 	companion object {
-
 		/** No arguments. */
 		val EMPTY = CommandArguments(emptyMap())
 	}
