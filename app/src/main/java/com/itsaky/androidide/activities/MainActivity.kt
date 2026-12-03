@@ -358,6 +358,8 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onResume()
 		MainScreenActions.register(this)
 		feedbackButtonManager?.loadFabPosition()
+		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
+		reloadKeymap(keymapStore)
 	}
 
 	override fun onPause() {

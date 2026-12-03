@@ -19,7 +19,7 @@ fun keyShortcutDispatcherFor(store: KeymapStore): KeyShortcutDispatcher =
 /**
  * Reloads [store] off the main thread, logs every problem found, and flashes the first one.
  *
- * Cheap when the keymap file is unchanged, so it is safe to call on every document save.
+ * Cheap when the keymap file is unchanged, so it is safe to call on every resume and document save.
  */
 fun ComponentActivity.reloadKeymap(store: KeymapStore) {
 	lifecycleScope.launch(Dispatchers.IO) {

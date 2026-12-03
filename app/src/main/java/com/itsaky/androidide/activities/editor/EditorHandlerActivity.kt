@@ -625,6 +625,8 @@ open class EditorHandlerActivity :
 		ActionContextProvider.setActivity(this)
 		isOpenedFilesSaved.set(false)
 		checkForExternalFileChanges()
+		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
+		reloadKeymap(keymapStore)
 		// Invalidate the options menu to reflect any changes
 		invalidateOptionsMenu()
 	}
