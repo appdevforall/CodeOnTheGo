@@ -192,9 +192,11 @@ jobs:
       # One Gradle invocation for all the checks, so the JVM start-up and configuration (20-30 s)
       # are paid once instead of four times (ADFA-7420). --continue runs every check even after one
       # fails, so a single run reports all of them; the log is then searched for each failing task
-      # to say which check it was. The heap in CHECKS_JVMARGS is unchanged: it was sized for the
-      # most demanding of these checks, tasks run one after another at --max-workers=2, and the unit
-      # tests run in their own test worker JVMs rather than in Gradle's.
+      # to say which check it was. The heap in CHECKS_JVMARGS is unchanged. Gradle runs tasks in
+      # parallel here (org.gradle.parallel=true in gradle.properties), up to --max-workers=2, and
+      # the two unit-test tasks fork test JVMs of 1g each (maxHeapSize in build.gradle.kts). The
+      # worst case is therefore Gradle 3g + Kotlin 2g + two 1g test workers = 7g, against 6g for
+      # the four separate calls; the checks are mostly light, so the peak should stay well below it.
       #   :plugin-api:apiCheck                      binary compatibility of the plugin API
       #   :plugin-api:testDebugUnitTest             testDebugUnitTest, not testV8DebugUnitTest:
       #     :plugin-api declares no product flavors, so the v8 task every other module has does not
@@ -222,32 +224,44 @@ jobs:
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            # Gradle names each failed task as "Execution failed for task ':path'". Spotless and the
-            # compile get one message each: it must not blame Spotless for a compile error, the
-            # misdiagnosis the ADFA-5244 guard exists to catch.
+            # Gradle names a failed task as "Execution failed for task ':path'", or, when task
+            # validation fails first (the ADFA-5244 implicit-dependency case), as "A problem was
+            # found with the configuration of task ':path'" ("Some problems were found ..." for
+            # several). failed matches either wording. Spotless and the compile get one message
+            # each: it must not blame Spotless for a compile error, the misdiagnosis the ADFA-5244
+            # guard exists to catch.
+            failed() { grep -Eq "(Execution failed for|found with the configuration of) task '$1'" "$log"; }
             found=false
-            if grep -q "Execution failed for task ':plugin-api:apiCheck'" "$log"; then
+            if failed ':plugin-api:apiCheck'; then
               echo "::error::Task :plugin-api:apiCheck failed: the plugin API changed incompatibly. If the change is intended, run './gradlew :plugin-api:apiDump' locally and commit the updated .api file; the Gradle output above says what changed."
               found=true
             fi
-            if grep -q "Execution failed for task ':plugin-api:testDebugUnitTest'" "$log"; then
+            if failed ':plugin-api:testDebugUnitTest'; then
               echo "::error::Task :plugin-api:testDebugUnitTest failed: see the failing tests in the Gradle output above."
               found=true
             fi
-            if grep -q "Execution failed for task ':subprojects:sqlite-debugger:testDebugUnitTest'" "$log"; then
+            if failed ':subprojects:sqlite-debugger:testDebugUnitTest'; then
               echo "::error::Task :subprojects:sqlite-debugger:testDebugUnitTest failed: see the failing tests in the Gradle output above."
               found=true
             fi
-            if grep -q "Execution failed for task ':common:compileV8DebugKotlin'" "$log"; then
+            if failed ':common:compileV8DebugKotlin'; then
               echo "::error::Task :common:compileV8DebugKotlin failed: a compile error, which spotlessApply will not fix. The Gradle output above shows it."
               found=true
             fi
-            if grep -Eq "Execution failed for task '[^']*spotless[^']*'" "$log"; then
+            if failed "[^']*spotless[^']*"; then
               echo "::error::spotlessCheck failed. If the output above shows formatting violations, run './gradlew spotlessApply' locally and commit the result; if it reports an implicit dependency between tasks, that is the ADFA-5244 regression."
               found=true
             fi
             if [ "$found" = false ]; then
-              echo "::error::Gradle failed (exit $status) but no known check task was named as failing; it may have failed during configuration or ran out of memory. See the Gradle output above."
+              # Some other task failed, such as a compile in a module these tasks depend on: name it.
+              others=$(grep -oE "(Execution failed for|found with the configuration of) task '[^']*'" "$log" | sort -u)
+              if [ -n "$others" ]; then
+                while IFS= read -r line; do
+                  echo "::error::Gradle failed: $line. The Gradle output above says why."
+                done <<< "$others"
+              else
+                echo "::error::Gradle failed (exit $status) but named no failing task; it may have failed during configuration or ran out of memory. See the Gradle output above."
+              fi
             fi
             exit "$status"
           fi
