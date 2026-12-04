@@ -190,10 +190,8 @@ class IDEApplication :
 	@OptIn(DelicateCoroutinesApi::class)
 	override fun onCreate() {
 		instance = this
-		// Never keep another IDE handler as the "previous" one: the crash would be passed back
-		// to it, which calls into the loaders again, and so on until StackOverflowError (ADFA-7339).
-		// That only happens with several IDEApplication instances in one process (tests).
-		uncaughtExceptionHandler = IdeUncaughtExceptionHandler.install(::handleUncaughtException)
+		uncaughtExceptionHandler = Thread.getDefaultUncaughtExceptionHandler()
+		Thread.setDefaultUncaughtExceptionHandler(::handleUncaughtException)
 
 		super.onCreate()
 		registerActivityLifecycleCallbacks(this)
@@ -230,27 +228,18 @@ class IDEApplication :
 		ensureKoinStarted()
 
 		coroutineScope.launch(Dispatchers.Default) {
-			try {
-				// load common stuff, which doesn't depend on access to
-				// credential protected storage
-				DeviceProtectedApplicationLoader.load(instance)
+			// load common stuff, which doesn't depend on access to
+			// credential protected storage
+			DeviceProtectedApplicationLoader.load(instance)
 
-				// if we can access credential-protected storage, then initialize
-				// other components right away, otherwise wait for the user to unlock
-				// the device
-				if (isUserUnlocked) {
-					CredentialProtectedApplicationLoader.load(instance)
-				} else {
-					logger.info("Device in Direct Boot Mode: postponing initialization...")
-					registerReceiver(deviceUnlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
-				}
-			} catch (e: Throwable) {
-				// A unit test can finish and tear down its application while this start-up work is
-				// still running; the failure is then expected and must not become a crash. On a
-				// device (including instrumented tests) the exception propagates to the crash
-				// handler as before.
-				if (!isUnitTestMode()) throw e
-				logger.warn("Application start-up interrupted in unit test", e)
+			// if we can access credential-protected storage, then initialize
+			// other components right away, otherwise wait for the user to unlock
+			// the device
+			if (isUserUnlocked) {
+				CredentialProtectedApplicationLoader.load(instance)
+			} else {
+				logger.info("Device in Direct Boot Mode: postponing initialization...")
+				registerReceiver(deviceUnlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
 			}
 		}
 	}
@@ -270,6 +259,15 @@ class IDEApplication :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		// JVM unit tests (Robolectric) create many IDEApplication instances in one process.
+		// Passing the crash on reaches another instance's handler and loops until
+		// StackOverflowError, or the loaders' exitProcess ends every remaining test (ADFA-7339).
+		// So a unit test only logs it, which is all a plain JVM does for a background thread.
+		if (isUnitTestMode()) {
+			logger.error("Uncaught exception on thread {} in a unit test", thread.name, exception)
+			return
+		}
+
 		if (isNonFatalGcCleanupFailure(exception)) {
 			logger.warn("Non-fatal: ZipFile GC cleanup failed with I/O error", exception)
 			return
