@@ -4,6 +4,7 @@ package com.itsaky.androidide.plugins.manager.core
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import com.itsaky.androidide.actions.SidebarSlotManager
 import com.itsaky.androidide.plugins.IPlugin
 import com.itsaky.androidide.plugins.PluginContext
@@ -42,6 +43,8 @@ import com.itsaky.androidide.plugins.manager.loaders.toPluginMetadata
 import com.itsaky.androidide.plugins.manager.project.PluginProjectManager
 import com.itsaky.androidide.plugins.manager.security.PluginSecurityManager
 import com.itsaky.androidide.plugins.manager.services.CogoProjectProvider
+import com.itsaky.androidide.plugins.manager.services.DebuggerEndpointServiceImpl
+import com.itsaky.androidide.plugins.manager.services.DebuggerEndpointSource
 import com.itsaky.androidide.plugins.manager.services.IdeArchiveServiceImpl
 import com.itsaky.androidide.plugins.manager.services.IdeCommandServiceImpl
 import com.itsaky.androidide.plugins.manager.services.IdeEditorServiceImpl
@@ -60,8 +63,10 @@ import com.itsaky.androidide.plugins.manager.services.IdeThemeServiceImpl
 import com.itsaky.androidide.plugins.manager.services.IdeTooltipServiceImpl
 import com.itsaky.androidide.plugins.manager.services.IdeUIServiceImpl
 import com.itsaky.androidide.plugins.manager.services.PluginBuildService
+import com.itsaky.androidide.plugins.manager.services.PluginWorkspaceEvents
 import com.itsaky.androidide.plugins.manager.snippets.PluginSnippetManager
 import com.itsaky.androidide.plugins.manager.ui.PluginEditorTabManager
+import com.itsaky.androidide.plugins.services.DebuggerEndpointService
 import com.itsaky.androidide.plugins.services.IdeArchiveService
 import com.itsaky.androidide.plugins.services.IdeBuildService
 import com.itsaky.androidide.plugins.services.IdeCommandService
@@ -80,6 +85,7 @@ import com.itsaky.androidide.plugins.services.IdeTerminalService
 import com.itsaky.androidide.plugins.services.IdeThemeService
 import com.itsaky.androidide.plugins.services.IdeTooltipService
 import com.itsaky.androidide.plugins.services.IdeUIService
+import com.itsaky.androidide.projects.IProjectManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,9 +96,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 class PluginManager private constructor(
 	private val context: Context,
@@ -331,6 +340,10 @@ class PluginManager private constructor(
 	private val lifecycleDispatcher = PluginLifecycleDispatcher()
 
 	private val pluginsDir = File(context.filesDir, "plugins")
+	private val buildFiles =
+		PluginBuildFiles.inDataDir(pluginsDir, context.dataDir) { file ->
+			PluginLoader(context, file).getPluginMetadata()?.id
+		}
 	private val documentationManager = PluginDocumentationManager(context)
 	private var templateReloadListener: (() -> Unit)? = null
 	private var snippetRefreshListener: ((String) -> Unit)? = null
@@ -341,6 +354,13 @@ class PluginManager private constructor(
 
 	private val statePersistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 	private val statePersistMutex = Mutex()
+
+	// One plugin load at a time. Startup and an install can both load plugins, and two loads that
+	// overlap could each find a plugin not loaded yet and load it twice.
+	private val loadMutex = Mutex()
+
+	// How long a load, install or uninstall waits for the load lock. Internal so tests can shorten it.
+	internal var loadLockWaitMs = 30_000L
 
 	fun setTemplateReloadListener(listener: (() -> Unit)?) {
 		this.templateReloadListener = listener
@@ -389,13 +409,81 @@ class PluginManager private constructor(
 	// IDE service providers
 	private val projectProvider = CogoProjectProvider()
 
+	/**
+	 * The root of the project open in the editor, or null on the home screen. Not [projectProvider]:
+	 * `GeneralPreferences.lastOpenedProject` still names a project after it is closed, and so does
+	 * [IProjectManager.projectDirPath]. The editor activity registers [editorProvider] while it shows
+	 * a project and clears it when it ends, so that is what says a project is open.
+	 */
+	private fun openProjectRoot(): File? {
+		if (editorProvider == null) return null
+		return IProjectManager
+			.getInstance()
+			.projectDirPath
+			.takeIf { it.isNotEmpty() }
+			?.let(::File)
+	}
+
+	/** Where [DebuggerEndpointService] reads. Private, so no member of this class hands it out. This does not seal every path: see [DebuggerEndpointServiceImpl]. */
+	private val debuggerEndpointSource = AtomicReference<DebuggerEndpointSource?>()
+
+	/**
+	 * Installs where every plugin's [DebuggerEndpointService] reads the SQLite debugger endpoints apps
+	 * reported. The app installs it before plugins load; when it cannot, plugins load anyway and their
+	 * getEndpoints() throws IllegalStateException. Installing the same source again does nothing:
+	 * the app's start runs again when a later step of it failed (CredentialProtectedApplicationLoader.load
+	 * retries after the user unlocks). Plugins share this class loader, so a different source, which can
+	 * only be a plugin's, fails rather than replacing or blanking the source for every plugin.
+	 *
+	 * @throws IllegalStateException if a different source is already installed
+	 */
+	fun installDebuggerEndpointSource(source: DebuggerEndpointSource) {
+		// Never cleared, so once compareAndSet fails, get() is the installed source.
+		check(debuggerEndpointSource.compareAndSet(null, source) || debuggerEndpointSource.get() === source) {
+			"A different SQLite debugger endpoint source is already installed"
+		}
+	}
+
 	init {
 		if (!pluginsDir.exists()) {
 			pluginsDir.mkdirs()
 		}
 	}
 
-	suspend fun loadPlugins() =
+	/** Loads every plugin file not loaded yet. Waits for a load already under way: see [withLoadLock]. */
+	suspend fun loadPlugins() = withLoadLock("load plugins") { loadAllPlugins() }
+
+	/**
+	 * Runs [block] while no plugin load is under way. Install swaps a plugin's file in it, so a load
+	 * that started first can't load the old file after the old version was unloaded. See [withLoadLock].
+	 */
+	suspend fun <T> whileNotLoading(block: suspend () -> T): T = withLoadLock("change a plugin file", block)
+
+	/**
+	 * Runs [block] holding the load lock, waiting at most [loadLockWaitMs] for it, then without it.
+	 * A load holds the lock while plugins' initialize() and activate() run, so a plugin that never
+	 * returns would otherwise block every later install and uninstall for good, including installing
+	 * its fixed version. Going on without the lock is how loads behaved before it existed, with the
+	 * same risks, now only behind a plugin stuck past the wait: if that stuck load later finishes,
+	 * it can register a second instance of its plugin beside one loaded meanwhile, or, failing,
+	 * drop by plugin id the listeners and sidebar slots of the instance installed meanwhile.
+	 */
+	private suspend fun <T> withLoadLock(
+		action: String,
+		block: suspend () -> T,
+	): T {
+		val locked = loadMutex.lockWithin(loadLockWaitMs)
+		if (!locked) {
+			logger.warn("A plugin load has held the load lock for over ${loadLockWaitMs / 1000} s; going on to $action without it")
+		}
+		return try {
+			block()
+		} finally {
+			if (locked) loadMutex.unlock()
+		}
+	}
+
+	private suspend fun loadAllPlugins() =
 		withContext(Dispatchers.IO) {
 			logger.info("Loading plugins from directory: ${pluginsDir.absolutePath}")
 
@@ -424,7 +512,7 @@ class PluginManager private constructor(
 								loadPlugin(pluginFile)
 							} catch (e: CancellationException) {
 								throw e
-							} catch (e: Exception) {
+							} catch (e: Throwable) {
 								Result.failure(e)
 							}
 						result.onFailure { error -> recordLoadFailure(pluginFile, error) }
@@ -479,17 +567,25 @@ class PluginManager private constructor(
 		return Result.success(manifest to loader)
 	}
 
+	/**
+	 * The manifest, its ID unchecked: the Add-ons Manager reports this failing as an unreadable file,
+	 * so a bad ID is left for [getPluginValidation] to report. Don't build a path from it.
+	 */
 	fun getPluginMetadataOnly(pluginFile: File): Result<PluginManifest> = loadAndValidate(pluginFile).map { it.first }
 
-	fun getPluginValidation(pluginFile: File): Result<PluginValidation> =
-		loadAndValidate(pluginFile).map { (manifest, loader) ->
+	/** Fails for a plugin ID that is a path: install deletes and creates folders named after it. */
+	fun getPluginValidation(pluginFile: File): Result<PluginValidation> {
+		val (manifest, loader) = loadAndValidate(pluginFile).getOrElse { return Result.failure(it) }
+		checkPluginId(manifest.id).onFailure { return Result.failure(it) }
+		return Result.success(
 			PluginValidation(
 				manifest = manifest,
 				isDebug = loader.isDebuggable(),
 				iconDayEntryExists = manifest.iconDay?.let(loader::hasEntry) ?: false,
 				iconNightEntryExists = manifest.iconNight?.let(loader::hasEntry) ?: false,
-			)
-		}
+			),
+		)
+	}
 
 	/**
 	 * Load plugin and return both the plugin instance and its metadata
@@ -540,6 +636,12 @@ class PluginManager private constructor(
 	 */
 	fun loadPlugin(file: File): Result<IPlugin> {
 		var reservedSlotsPluginId: String? = null
+		// The new plugin's context until loadedPlugins holds the plugin. Every way out before that, a
+		// failure path or a throw, leaves a plugin whose initialize() may have started threads, so the
+		// finally below closes its endpoint service. Once loaded, disabling or unloading closes it.
+		var notLoadedContext: PluginContext? = null
+		// Set once initialize() may have registered workspace listeners, so a later failure drops them.
+		var listenersPluginId: String? = null
 		return try {
 			logger.debug("Loading plugin from: ${file.absolutePath}")
 
@@ -562,8 +664,17 @@ class PluginManager private constructor(
 			if (manifest == null) {
 				return Result.failure(IllegalArgumentException("Plugin manifest not found in: ${file.name}"))
 			}
+			checkPluginId(manifest.id).onFailure { return Result.failure(it) }
 
 			logger.debug("Parsed manifest for plugin: ${manifest.name} (${manifest.id})")
+
+			// loadPlugins() runs on every install. Loading a plugin that is already loaded again would
+			// leave the old instance active, its listeners still registered, beside the new one.
+			// Installing over a plugin unloads it first, so its new file still loads.
+			loadedPlugins[manifest.id]?.let { loaded ->
+				logger.debug("Plugin already loaded, keeping its instance: ${manifest.id}")
+				return Result.success(loaded.plugin)
+			}
 
 			if (!securityManager.validatePlugin(file, manifest)) {
 				return Result.failure(SecurityException("plugin failed security validation: ${manifest.id}"))
@@ -588,7 +699,7 @@ class PluginManager private constructor(
 
 			var nativeLibPath: String? =
 				try {
-					pluginLoader.extractNativeLibs(manifest.id)?.absolutePath
+					buildFiles.extractNativeLibs(manifest.id, file, Build.SUPPORTED_ABIS[0])?.absolutePath
 				} catch (e: Exception) {
 					logger.warn("Failed to extract native libs for plugin: ${manifest.id}", e)
 					null
@@ -603,7 +714,7 @@ class PluginManager private constructor(
 				}
 
 			if (nativeLibPath != null && !permissions.contains(PluginPermission.NATIVE_CODE)) {
-				File(nativeLibPath).deleteRecursively()
+				File(nativeLibPath).deleteWithoutFollowingLinks()
 				if (manifest.sidebarItems > 0) {
 					SidebarSlotManager.releasePluginSlots(manifest.id)
 				}
@@ -649,13 +760,14 @@ class PluginManager private constructor(
 			}
 
 			val pluginContext = createPluginContextWithResources(manifest.id, manifest.name, classLoader, permissions, ctx)
+			notLoadedContext = pluginContext
 
 			logger.debug("Initializing  plugin: ${manifest.id}")
+			listenersPluginId = manifest.id
 			val initResult =
-				try {
-					plugin.initialize(pluginContext)
-				} catch (e: Exception) {
+				initializePlugin(plugin, pluginContext).getOrElse { e ->
 					logger.error("Plugin initialization threw exception for: ${manifest.id}", e)
+					PluginWorkspaceEvents.getInstance().removeAll(manifest.id)
 					if (manifest.sidebarItems > 0) {
 						SidebarSlotManager.releasePluginSlots(manifest.id)
 					}
@@ -664,6 +776,7 @@ class PluginManager private constructor(
 
 			if (!initResult) {
 				logger.warn(" plugin initialization returned false for: ${manifest.id}")
+				PluginWorkspaceEvents.getInstance().removeAll(manifest.id)
 				if (manifest.sidebarItems > 0) {
 					SidebarSlotManager.releasePluginSlots(manifest.id)
 				}
@@ -687,23 +800,32 @@ class PluginManager private constructor(
 					isEnabled,
 					iconDayPath = iconDayPath,
 					iconNightPath = iconNightPath,
+					nativeLibraryDir = nativeLibPath?.let(::File),
 				)
 			loadedPlugins[manifest.id] = loadedPlugin
+			notLoadedContext = null
 
 			if (!isEnabled) {
+				// A disabled plugin hears no workspace events, as after disablePlugin().
+				PluginWorkspaceEvents.getInstance().removeAll(manifest.id)
 				logger.info("Successfully loaded  plugin (disabled): ${manifest.name} (${manifest.id})")
 				return Result.success(plugin)
 			}
 
 			activateLoadedPlugin(loadedPlugin)
 			Result.success(plugin)
-		} catch (e: Exception) {
+		} catch (e: Throwable) {
 			reservedSlotsPluginId?.let { pluginId ->
 				SidebarSlotManager.releasePluginSlots(pluginId)
+			}
+			listenersPluginId?.let { pluginId ->
+				runCatching { PluginWorkspaceEvents.getInstance().removeAll(pluginId) }
 			}
 			logger.error("Failed to load plugin from ${file.name}: ${e.javaClass.simpleName}: ${e.message}", e)
 			val prefix = if (e is RuntimeException) "" else "[${e.javaClass.simpleName}] "
 			Result.failure(RuntimeException("Error loading plugin: $prefix${e.message}", e))
+		} finally {
+			notLoadedContext?.debuggerEndpointService()?.close()
 		}
 	}
 
@@ -732,8 +854,10 @@ class PluginManager private constructor(
 			notifyLanguageContributionsChanged(plugin)
 		}.onFailure { e ->
 			logger.error("Failed to activate  plugin: ${manifest.id}", e)
-			loadedPlugin.isEnabled = false
+			markDisabled(loadedPlugin)
 			savePluginState(manifest.id, false)
+			// activate() may have registered workspace listeners before it failed.
+			PluginWorkspaceEvents.getInstance().removeAll(manifest.id)
 		}
 	}
 
@@ -772,7 +896,15 @@ class PluginManager private constructor(
 	fun unloadPlugin(pluginId: String): Boolean {
 		val loadedPlugin = loadedPlugins.remove(pluginId) ?: return false
 
+		// First and on its own: the plugin is already out of loadedPlugins, so if a later cleanup step
+		// throws, nothing could drop its listeners afterwards, and none may reach it while it tears down.
+		runCatching { PluginWorkspaceEvents.getInstance().removeAll(pluginId) }
+			.onFailure { logger.error("Failed to drop workspace listeners for: $pluginId", it) }
+
 		try {
+			// First: a later step can throw and end the unload.
+			loadedPlugin.context.debuggerEndpointService()?.close()
+
 			// Remove documentation if plugin implements DocumentationExtension
 			if (loadedPlugin.plugin is DocumentationExtension) {
 				CoroutineScope(Dispatchers.IO).launch {
@@ -783,7 +915,7 @@ class PluginManager private constructor(
 						} else {
 							logger.warn("Failed to remove documentation for plugin: $pluginId")
 						}
-					} catch (e: Exception) {
+					} catch (e: Throwable) {
 						logger.error("Error removing documentation for plugin: $pluginId", e)
 					}
 
@@ -800,7 +932,7 @@ class PluginManager private constructor(
 				}
 			}
 
-			PluginProjectManager.getInstance().cleanupPluginTemplates(pluginId)
+			PluginProjectManager.getInstance().cleanupPluginTemplates(pluginId, loadedPlugins.keys - pluginId)
 			PluginSnippetManager.getInstance().cleanupPlugin(pluginId)
 			snippetRefreshListener?.invoke(pluginId)
 
@@ -844,10 +976,6 @@ class PluginManager private constructor(
 			// Drop lifecycle listeners this plugin registered; its classloader is going away.
 			lifecycleDispatcher.removeAllFrom(pluginId)
 
-			File(context.getDir("plugin_native_libs", Context.MODE_PRIVATE), pluginId).let { dir ->
-				if (dir.exists()) dir.deleteRecursively()
-			}
-
 			notifyLanguageContributionsChanged(loadedPlugin.plugin)
 			logger.info("Unloaded plugin: $pluginId")
 			return true
@@ -861,7 +989,13 @@ class PluginManager private constructor(
 		incomingFile: File,
 		existingPluginId: String,
 	): Boolean {
-		val existingFile = File(pluginsDir, "$existingPluginId.$PLUGIN_ARCHIVE_EXTENSION")
+		val existingFile =
+			loadedPlugins[existingPluginId]?.apkPath?.let(::File)?.takeIf(File::isFile)
+				?: buildFiles.filesOf(existingPluginId).firstOrNull()
+		if (existingFile == null) {
+			logger.warn("No installed file found for $existingPluginId; treating as mismatch")
+			return false
+		}
 		val incomingSig = PluginLoader(context, incomingFile).getSignatureHash()
 		val existingSig = PluginLoader(context, existingFile).getSignatureHash()
 		if (incomingSig == null || existingSig == null) {
@@ -888,41 +1022,7 @@ class PluginManager private constructor(
 			logger.info("Successfully unloaded plugin from memory: $pluginId")
 		}
 
-		// Find and delete the plugin file (CGP)
-		val pluginFiles =
-			pluginsDir.listFiles { file ->
-				file.isFile && file.name.endsWith(".$PLUGIN_ARCHIVE_EXTENSION", ignoreCase = true)
-			}
-
-		if (pluginFiles == null || pluginFiles.isEmpty()) {
-			logger.error("No plugin files found in plugins directory")
-			return false
-		}
-
-		logger.info("Found ${pluginFiles.size} plugin files to check")
-		var deleted = false
-		for (pluginFile in pluginFiles) {
-			try {
-				// Check if this  contains the plugin we want to delete
-				val loader = PluginLoader(context, pluginFile)
-				val manifest = loader.getPluginMetadata()
-
-				if (manifest != null) {
-					if (manifest.id == pluginId) {
-						if (pluginFile.delete()) {
-							deleted = true
-							break // Found and deleted the right file
-						} else {
-							logger.error("File exists: ${pluginFile.exists()}, Can write: ${pluginFile.canWrite()}")
-						}
-					}
-				} else {
-					logger.warn("Could not read manifest from ${pluginFile.name}")
-				}
-			} catch (e: Exception) {
-				logger.error("Error checking plugin file ${pluginFile.name}: ${e.message}", e)
-			}
-		}
+		val deleted = buildFiles.delete(pluginId)
 
 		// Remove plugin state and cleanup contributions
 		if (deleted) {
@@ -1034,8 +1134,7 @@ class PluginManager private constructor(
 					logger.error("No resource context registered for plugin $pluginId; ignoring its languages")
 					return@flatMap emptyList()
 				}
-				val nativeLibraryDir =
-					File(context.getDir("plugin_native_libs", Context.MODE_PRIVATE), pluginId).takeIf { it.isDirectory }
+				val nativeLibraryDir = loaded.nativeLibraryDir?.takeIf { it.isDirectory }
 				definitions
 					.filter { definition -> isLanguageAllowed(pluginId, loaded.manifest, definition, nativeLibraryDir) }
 					.map { definition -> PluginLanguageContribution(pluginId, definition, assets, nativeLibraryDir) }
@@ -1132,8 +1231,17 @@ class PluginManager private constructor(
 			return true
 		}
 
-		// The services outlive a disable, which closed the terminal service.
+		// The services outlive a disable, which closed the terminal and SQLite debugger endpoint services.
 		(loadedPlugin.context.services.get(IdeTerminalService::class.java) as? IdeTerminalServiceImpl)?.reopen()
+		loadedPlugin.context.debuggerEndpointService()?.reopen()
+		// An unload that ran since the lookup above already closed these services; close them again.
+		// Enable, disable and unload are still not serialized with each other (out of scope here).
+		if (loadedPlugins[pluginId] !== loadedPlugin) {
+			loadedPlugin.context.debuggerEndpointService()?.close()
+			(loadedPlugin.context.services.get(IdeTerminalService::class.java) as? IdeTerminalServiceImpl)?.cancelAll()
+			logger.warn("Plugin $pluginId was unloaded while it was being enabled; not activating it")
+			return false
+		}
 		loadedPlugin.isEnabled = true
 		activateLoadedPlugin(loadedPlugin)
 		return if (loadedPlugin.isEnabled) {
@@ -1158,7 +1266,7 @@ class PluginManager private constructor(
 		return try {
 			cleanupPluginContributions(loadedPlugin)
 			loadedPlugin.plugin.deactivate()
-			loadedPlugin.isEnabled = false
+			markDisabled(loadedPlugin)
 			savePluginState(pluginId, false)
 			lifecycleDispatcher.notifyDeactivated(pluginId)
 			notifyLanguageContributionsChanged(loadedPlugin.plugin)
@@ -1181,7 +1289,7 @@ class PluginManager private constructor(
 		runCatching { loadedPlugin.plugin.deactivate() }.onFailure { e ->
 			logger.error("Plugin deactivate threw during force-disable: $pluginId", e)
 		}
-		loadedPlugin.isEnabled = false
+		markDisabled(loadedPlugin)
 		savePluginState(pluginId, false)
 		lifecycleDispatcher.notifyDeactivated(pluginId)
 		notifyLanguageContributionsChanged(loadedPlugin.plugin)
@@ -1190,7 +1298,7 @@ class PluginManager private constructor(
 
 	private fun cleanupPluginContributions(loadedPlugin: LoadedPlugin) {
 		val pluginId = loadedPlugin.manifest.id
-		runCatching { PluginProjectManager.getInstance().cleanupPluginTemplates(pluginId) }
+		runCatching { PluginProjectManager.getInstance().cleanupPluginTemplates(pluginId, loadedPlugins.keys - pluginId) }
 			.onFailure { logger.error("Failed to clean project templates for: $pluginId", it) }
 		runCatching {
 			PluginSnippetManager.getInstance().cleanupPlugin(pluginId)
@@ -1198,6 +1306,9 @@ class PluginManager private constructor(
 		}.onFailure { logger.error("Failed to clean snippets for: $pluginId", it) }
 		runCatching { PluginBuildActionManager.getInstance().cleanupPlugin(pluginId) }
 			.onFailure { logger.error("Failed to clean build actions for: $pluginId", it) }
+		// A disabled plugin must stop hearing workspace events; activate() registers again on enable.
+		runCatching { PluginWorkspaceEvents.getInstance().removeAll(pluginId) }
+			.onFailure { logger.error("Failed to drop workspace listeners for: $pluginId", it) }
 		runCatching {
 			val commandService = loadedPlugin.context.services.get(IdeCommandService::class.java)
 			if (commandService is IdeCommandServiceImpl) commandService.cancelAllCommands()
@@ -1211,6 +1322,21 @@ class PluginManager private constructor(
 			if (templateService is IdeTemplateServiceImpl) templateService.cleanupAllTemplates()
 		}.onFailure { logger.error("Failed to cleanup templates for: $pluginId", it) }
 	}
+
+	/**
+	 * Marks [loadedPlugin] disabled and closes its SQLite debugger endpoint service in one step, so the
+	 * service is closed exactly when the plugin stops being enabled. A disable that fails before this
+	 * point, as when deactivate() throws, leaves the plugin enabled and its service open: enablePlugin
+	 * returns early for an enabled plugin, so it could never reopen the service.
+	 */
+	private fun markDisabled(loadedPlugin: LoadedPlugin) {
+		loadedPlugin.context.debuggerEndpointService()?.close()
+		loadedPlugin.isEnabled = false
+	}
+
+	/** The plugin's [DebuggerEndpointServiceImpl]. Its services outlive a disable, so it is closed instead. */
+	private fun PluginContext.debuggerEndpointService(): DebuggerEndpointServiceImpl? =
+		services.get(DebuggerEndpointService::class.java) as? DebuggerEndpointServiceImpl
 
 	sealed class CrashResult {
 		abstract val pluginId: String
@@ -1581,6 +1707,23 @@ class PluginManager private constructor(
 
 		registerServiceWithErrorHandling(
 			pluginServiceRegistry,
+			DebuggerEndpointService::class.java,
+			pluginId,
+			"debugger_endpoint",
+		) {
+			DebuggerEndpointServiceImpl(
+				pluginId = pluginId,
+				permissions = permissions,
+				projectRootProvider = ::openProjectRoot,
+				sourceProvider = debuggerEndpointSource::get,
+				// The only close a plugin loaded as disabled needs: it stays closed through its own
+				// initialize() and after, until enablePlugin reopens it.
+				startOpen = getPluginState(pluginId),
+			)
+		}
+
+		registerServiceWithErrorHandling(
+			pluginServiceRegistry,
 			IdeTemplateService::class.java,
 			pluginId,
 			"template",
@@ -1589,6 +1732,7 @@ class PluginManager private constructor(
 				pluginId = pluginId,
 				permissions = permissions,
 				onTemplatesChanged = { templateReloadListener?.invoke() },
+				loadedPluginIds = { loadedPlugins.keys },
 			)
 		}
 
@@ -1686,211 +1830,6 @@ class PluginManager private constructor(
 		)
 	}
 
-	private fun createPluginContext(
-		pluginId: String,
-		classLoader: ClassLoader,
-		permissions: Set<PluginPermission>,
-	): PluginContext {
-		val pluginServiceRegistry = ServiceRegistryImpl()
-
-		logger.debug("Creating IDE services for plugin: $pluginId")
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeProjectService::class.java,
-			pluginId,
-			"project",
-		) {
-			IdeProjectServiceImpl(
-				pluginId = pluginId,
-				permissions = permissions,
-				projectProvider = projectProvider,
-				requiredPermissions = projectServicePermissions,
-				pathValidator =
-					pathValidator?.let { validator ->
-						object : IdeProjectServiceImpl.PathValidator {
-							override fun isPathAllowed(path: File): Boolean = validator.isPathAllowed(path)
-
-							override fun getAllowedPaths(): List<String> = validator.getAllowedPaths()
-						}
-					},
-				activityProvider = delegatingActivityProvider,
-			)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeUIService::class.java,
-			pluginId,
-			"UI",
-		) {
-			IdeUIServiceImpl(delegatingActivityProvider)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeBuildService::class.java,
-			pluginId,
-			"build",
-		) {
-			PluginBuildService(pluginId, permissions)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeLogService::class.java,
-			pluginId,
-			"log",
-		) {
-			IdeLogServiceImpl.getInstance()
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeProjectManipulationService::class.java,
-			pluginId,
-			"project_manipulation",
-		) {
-			IdeProjectManipulationServiceImpl.getInstance()
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeTooltipService::class.java,
-			pluginId,
-			"tooltip",
-		) {
-			IdeTooltipServiceImpl(context, pluginId, delegatingActivityProvider)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeEditorTabService::class.java,
-			pluginId,
-			"editor_tab",
-		) {
-			IdeEditorTabServiceImpl(delegatingActivityProvider)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeFileService::class.java,
-			pluginId,
-			"file",
-		) {
-			IdeFileServiceImpl(
-				pluginId = pluginId,
-				permissions = permissions,
-				pathValidator =
-					pathValidator?.let { validator ->
-						object : IdeFileServiceImpl.PathValidator {
-							override fun isPathAllowed(path: File): Boolean = validator.isPathAllowed(path)
-
-							override fun getAllowedPaths(): List<String> = validator.getAllowedPaths()
-						}
-					},
-			)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeEnvironmentService::class.java,
-			pluginId,
-			"environment",
-		) {
-			IdeEnvironmentServiceImpl(pluginId)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeArchiveService::class.java,
-			pluginId,
-			"archive",
-		) {
-			IdeArchiveServiceImpl(
-				pluginId = pluginId,
-				permissions = permissions,
-				pathValidator =
-					pathValidator?.let { validator ->
-						object : IdeFileServiceImpl.PathValidator {
-							override fun isPathAllowed(path: File): Boolean = validator.isPathAllowed(path)
-
-							override fun getAllowedPaths(): List<String> = validator.getAllowedPaths()
-						}
-					},
-			)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeSidebarService::class.java,
-			pluginId,
-			"sidebar",
-		) {
-			IdeSidebarServiceImpl(pluginId)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeThemeService::class.java,
-			pluginId,
-			"theme",
-		) {
-			IdeThemeServiceImpl(context)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeFeatureFlagService::class.java,
-			pluginId,
-			"feature_flag",
-		) {
-			IdeFeatureFlagServiceImpl()
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeTemplateService::class.java,
-			pluginId,
-			"template",
-		) {
-			IdeTemplateServiceImpl(
-				pluginId = pluginId,
-				permissions = permissions,
-				onTemplatesChanged = { templateReloadListener?.invoke() },
-			)
-		}
-
-		registerServiceWithErrorHandling(
-			pluginServiceRegistry,
-			IdeSnippetService::class.java,
-			pluginId,
-			"snippet",
-		) {
-			IdeSnippetServiceImpl().apply {
-				setRefreshCallback { pid ->
-					snippetRefreshListener?.invoke(pid)
-				}
-			}
-		}
-
-		return PluginContextImpl(
-			androidContext = context,
-			services = pluginServiceRegistry,
-			eventBus = eventBus,
-			logger = PluginLoggerImpl(pluginId, logger),
-			resources = ResourceManagerImpl(pluginId, pluginsDir, classLoader),
-			pluginId = pluginId,
-			sharedServices = serviceRegistry,
-			lifecycleDispatcher = lifecycleDispatcher,
-			pluginInfoProvider = { id ->
-				loadedPlugins[id]?.let {
-					PluginInfo(it.toPluginMetadata(), it.isEnabled, isLoaded = true)
-				}
-			},
-		)
-	}
-
 	/**
 	 * Clean up ALL plugin files and cache directories
 	 */
@@ -1899,25 +1838,22 @@ class PluginManager private constructor(
 			logger.debug("Cleaning up ALL files and cache for plugin: $pluginId")
 
 			val pluginDir = File(pluginsDir, pluginId)
-			if (pluginDir.exists()) {
-				val deleted = pluginDir.deleteRecursively()
-				logger.debug("Deleted plugin directory: ${pluginDir.absolutePath} (success: $deleted)")
-			}
-
-			File(context.getDir("plugin_native_libs", Context.MODE_PRIVATE), pluginId).let { dir ->
-				if (dir.exists()) dir.deleteRecursively()
-			}
+			// No exists() guard: it follows links, so a dangling link would survive.
+			val deleted = pluginDir.deleteWithoutFollowingLinks()
+			logger.debug("Deleted plugin directory: ${pluginDir.absolutePath} (success: $deleted)")
 
 			File(context.getDir("plugin_icons", Context.MODE_PRIVATE), pluginId).let { dir ->
-				if (dir.exists()) dir.deleteRecursively()
+				dir.deleteWithoutFollowingLinks()
 			}
 
 			// Clean up ART cache files in oat directory
 			try {
 				val oatDir = File(pluginsDir, "oat")
 				if (oatDir.exists() && oatDir.isDirectory) {
-					oatDir.walkTopDown().forEach { file ->
-						if (file.name.contains(pluginId)) {
+					// Not into a link: a file named like this plugin's code could be anywhere it points.
+					oatDir.walkTopDown().onEnter { !Files.isSymbolicLink(it.toPath()) }.forEach { file ->
+						// Skips code whose plugin file remains: it is another plugin's.
+						if (buildFiles.isLeftoverCompiledCodeOf(pluginId, file)) {
 							val deleted = file.deleteRecursively()
 							logger.debug("Deleted ART cache: ${file.absolutePath} (success: $deleted)")
 						}
@@ -1927,18 +1863,8 @@ class PluginManager private constructor(
 				logger.warn("Failed to cleanup ART cache files for: $pluginId", e)
 			}
 
-			// Clean up any other directories or files that contain the plugin ID
-			try {
-				pluginsDir.walkTopDown().forEach { file ->
-					if (file != pluginsDir && file.name.contains(pluginId)) {
-						val deleted = file.deleteRecursively()
-						logger.debug("Deleted plugin-related item: ${file.absolutePath} (success: $deleted)")
-					}
-				}
-			} catch (e: Exception) {
-				logger.warn("Failed to cleanup plugin-related files for: $pluginId", e)
-			}
-
+			// Nothing is swept by a name containing the ID: another plugin's ID, content hash or data
+			// can contain it. The plugin's files went by manifest ID in buildFiles.delete().
 			logger.debug("Complete plugin cleanup finished for: $pluginId")
 		}
 	}
@@ -1987,6 +1913,7 @@ data class LoadedPlugin(
 	var isEnabled: Boolean = true,
 	val iconDayPath: String? = null,
 	val iconNightPath: String? = null,
+	val nativeLibraryDir: File? = null,
 )
 
 fun LoadedPlugin.toPluginMetadata(): PluginMetadata =
@@ -1994,3 +1921,34 @@ fun LoadedPlugin.toPluginMetadata(): PluginMetadata =
 		iconDayPath = iconDayPath,
 		iconNightPath = iconNightPath,
 	)
+
+/**
+ * Runs [IPlugin.initialize], catching Errors too: a plugin built against a newer plugin API throws
+ * [LinkageError] (e.g. NoClassDefFoundError) on an older CoGo, and that must disable the plugin, not
+ * crash the app.
+ */
+internal fun initializePlugin(
+	plugin: IPlugin,
+	context: PluginContext,
+): Result<Boolean> = runCatching { plugin.initialize(context) }
+
+/**
+ * Waits at most [timeoutMs] for this mutex. True when the caller now holds it, and must unlock it.
+ * The flag is set inside the wait, not taken from its result: the timeout can fire just after
+ * lock() returned, and withTimeoutOrNull then reports null for a lock the caller holds. A caller
+ * cancelled just after lock() returned gets a CancellationException instead of the flag, so the
+ * lock is released here: the caller never learns it held it.
+ */
+internal suspend fun Mutex.lockWithin(timeoutMs: Long): Boolean {
+	var locked = false
+	try {
+		withTimeoutOrNull(timeoutMs) {
+			lock()
+			locked = true
+		}
+	} catch (e: Throwable) {
+		if (locked) unlock()
+		throw e
+	}
+	return locked
+}

@@ -1,6 +1,8 @@
 package com.itsaky.androidide.lsp.kotlin.compiler
 
 import com.itsaky.androidide.lsp.kotlin.compiler.index.KtSymbolIndex
+import com.itsaky.androidide.lsp.kotlin.compiler.modules.AbstractKtModule
+import com.itsaky.androidide.lsp.kotlin.compiler.modules.AnalysisPreemptedException
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.AnalysisPriority
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.AnalysisScheduler
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.KtModule
@@ -9,18 +11,31 @@ import com.itsaky.androidide.lsp.kotlin.compiler.modules.isSourceModule
 import com.itsaky.androidide.lsp.kotlin.compiler.services.JavaModuleAccessibilityChecker
 import com.itsaky.androidide.lsp.kotlin.compiler.services.JavaModuleAnnotationsProvider
 import com.itsaky.androidide.lsp.kotlin.compiler.services.KtLspService
+import com.itsaky.androidide.lsp.kotlin.compiler.services.NoFormattingCodeStyleManager
+import com.itsaky.androidide.lsp.kotlin.compiler.services.ProjectStructureProvider
+import com.itsaky.androidide.lsp.kotlin.compiler.services.ResolutionScopeProvider
 import com.itsaky.androidide.lsp.kotlin.compiler.services.WriteAccessGuard
 import com.itsaky.androidide.lsp.kotlin.compiler.services.latestLanguageVersionSettings
 import com.itsaky.androidide.lsp.kotlin.compiler.util.SLF4JLogger
+import com.itsaky.androidide.lsp.kotlin.utils.SymbolVisibilityChecker
+import com.itsaky.androidide.lsp.kotlin.utils.toVirtualFileOrNull
 import com.itsaky.androidide.progress.ICancelChecker
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex
 import org.jetbrains.kotlin.K1Deprecation
+import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
+import org.jetbrains.kotlin.analysis.api.platform.analysisMessageBus
 import org.jetbrains.kotlin.analysis.api.platform.declarations.KotlinAnnotationsResolverFactory
 import org.jetbrains.kotlin.analysis.api.platform.declarations.KotlinDeclarationProviderFactory
 import org.jetbrains.kotlin.analysis.api.platform.declarations.KotlinDirectInheritorsProvider
 import org.jetbrains.kotlin.analysis.api.platform.java.KotlinJavaModuleAccessibilityChecker
 import org.jetbrains.kotlin.analysis.api.platform.java.KotlinJavaModuleAnnotationsProvider
+import org.jetbrains.kotlin.analysis.api.platform.modification.KaElementModificationType
+import org.jetbrains.kotlin.analysis.api.platform.modification.KaSourceModificationService
+import org.jetbrains.kotlin.analysis.api.platform.modification.KotlinModuleStateModificationEvent
+import org.jetbrains.kotlin.analysis.api.platform.modification.KotlinModuleStateModificationKind
+import org.jetbrains.kotlin.analysis.api.platform.modification.publishModificationEvent
 import org.jetbrains.kotlin.analysis.api.platform.packages.KotlinPackagePartProviderFactory
 import org.jetbrains.kotlin.analysis.api.platform.packages.KotlinPackageProviderFactory
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinModuleDependentsProvider
@@ -31,6 +46,7 @@ import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.Standa
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.registerProjectExtensionPoints
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.registerProjectModelServices
 import org.jetbrains.kotlin.analysis.api.standalone.base.projectStructure.registerProjectServices
+import org.jetbrains.kotlin.analysis.low.level.api.fir.sessions.LLFirSessionInvalidationTopics
 import org.jetbrains.kotlin.cli.common.intellijPluginRoot
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
@@ -61,8 +77,14 @@ import org.jetbrains.kotlin.com.intellij.openapi.editor.impl.DocumentWriteAccess
 import org.jetbrains.kotlin.com.intellij.openapi.roots.PackageIndex
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFileManager
+import org.jetbrains.kotlin.com.intellij.pom.PomModel
+import org.jetbrains.kotlin.com.intellij.pom.core.impl.PomModelImpl
+import org.jetbrains.kotlin.com.intellij.pom.tree.TreeAspect
 import org.jetbrains.kotlin.com.intellij.psi.ClassTypePointerFactory
 import org.jetbrains.kotlin.com.intellij.psi.PsiManager
+import org.jetbrains.kotlin.com.intellij.psi.PsiTreeChangeAdapter
+import org.jetbrains.kotlin.com.intellij.psi.PsiTreeChangeListener
+import org.jetbrains.kotlin.com.intellij.psi.codeStyle.CodeStyleManager
 import org.jetbrains.kotlin.com.intellij.psi.impl.file.impl.JavaFileManager
 import org.jetbrains.kotlin.com.intellij.psi.impl.smartPointers.PsiClassReferenceTypePointerFactory
 import org.jetbrains.kotlin.com.intellij.psi.search.ProjectScope
@@ -80,6 +102,7 @@ import org.jetbrains.kotlin.config.useFir
 import org.jetbrains.kotlin.load.kotlin.MetadataFinderFactory
 import org.jetbrains.kotlin.load.kotlin.VirtualFileFinderFactory
 import org.jetbrains.kotlin.metadata.jvm.deserialization.JvmProtoBufUtil
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -138,6 +161,13 @@ internal abstract class AbstractCompilationEnvironment(
 	val psiManager: PsiManager
 		get() = PsiManager.getInstance(project)
 
+	val symbolVisibilityChecker: SymbolVisibilityChecker by lazy {
+		SymbolVisibilityChecker(ProjectStructureProvider.getInstance(project))
+	}
+
+	/** The indexes completion searches for symbols to offer with an import, in that order: source first. */
+	abstract val unimportedSymbolIndexes: List<JvmSymbolIndex>
+
 	protected abstract fun createServiceRegistrars(): List<AnalysisApiSimpleServiceRegistrar>
 
 	/**
@@ -194,6 +224,8 @@ internal abstract class AbstractCompilationEnvironment(
 		) -> KtSymbolIndex,
 	) {
 		val configuration = createCompilerConfiguration()
+		// The factory is read when the application environment is created, inside createProjectEnvironment.
+		KotlinApplicationEnvironmentPin.useListingJarFileSystem()
 		projectEnv =
 			StandaloneProjectFactory.createProjectEnvironment(
 				projectDisposable = disposable,
@@ -329,6 +361,16 @@ internal abstract class AbstractCompilationEnvironment(
 				MetadataFinderFactory::class.java,
 				CliMetadataFinderFactory(fileFinderFactory),
 			)
+			if (!extensionArea.hasExtensionPoint(PsiTreeChangeListener.EP.name)) {
+				CoreApplicationEnvironment.registerExtensionPoint(
+					extensionArea,
+					PsiTreeChangeListener.EP.name,
+					PsiTreeChangeAdapter::class.java,
+				)
+			}
+			registerService(TreeAspect::class.java)
+			registerService(PomModel::class.java, PomModelImpl::class.java)
+			registerService(CodeStyleManager::class.java, NoFormattingCodeStyleManager(this))
 		}
 
 		setupServices(libraryRoots)
@@ -337,6 +379,72 @@ internal abstract class AbstractCompilationEnvironment(
 		ktSymbolIndex.parser = parser
 
 		postInit(libraryRoots)
+	}
+
+	suspend fun onFileCreated(path: Path) {
+		if (project.isDisposed) return
+		notifyElementModifiedForPath(path) { KaElementModificationType.ElementAdded }
+		ktSymbolIndex.submitForIndexing(path)
+	}
+
+	suspend fun onFileRemoved(path: Path) {
+		if (project.isDisposed) return
+		notifyElementModifiedForPath(path) { ktFile ->
+			KaElementModificationType.ElementRemoved(ktFile)
+		}
+		ProjectStructureProvider.getInstance(project).unregisterInMemoryFile(path.pathString)
+		ktSymbolIndex.removeFromIndex(path)
+	}
+
+	@OptIn(KaImplementationDetail::class)
+	protected inline fun notifyElementModifiedForPath(
+		path: Path,
+		crossinline typeProvider: (KtFile) -> KaElementModificationType,
+	) {
+		// Resolve PSI/module structure under the read lock; driving psiManager.findFile /
+		// structureProvider concurrently with an `analyze` read section otherwise races.
+		val (ktFile, module) =
+			project.readUnlessDisposed {
+				val structureProvider = ProjectStructureProvider.getInstance(project)
+				val ktFile =
+					path.toVirtualFileOrNull()?.let {
+						psiManager.findFile(it) as? KtFile
+					}
+
+				val module =
+					(
+						ktFile?.let { structureProvider.getModule(it, null) }
+							?: structureProvider.findModuleForSourceId(path.pathString)
+					) as? AbstractKtModule
+
+				ktFile to module
+			} ?: return
+
+		project.writeUnlessDisposed {
+			// Must run under the write lock so the session mutation can't race a concurrent
+			// `analyze` (which only holds the read lock); see KtSymbolIndex.refreshToCurrent.
+			if (ktFile != null) {
+				KaSourceModificationService
+					.getInstance(project)
+					.handleElementModification(ktFile, typeProvider(ktFile))
+			}
+
+			// A path in no module is in no session's scope; invalidating globally would only force
+			// the platform and library sessions to rebuild.
+			if (module != null) {
+				module.invalidateSearchScope()
+				project.publishModificationEvent(
+					KotlinModuleStateModificationEvent(
+						module,
+						KotlinModuleStateModificationKind.UPDATE,
+					),
+				)
+				project.analysisMessageBus
+					.syncPublisher(LLFirSessionInvalidationTopics.SESSION_INVALIDATION)
+					.afterInvalidation(setOf(module))
+				ResolutionScopeProvider.getInstance(project).invalidate(module)
+			}
+		}
 	}
 
 	private fun createCompilerConfiguration(): CompilerConfiguration =
@@ -387,8 +495,14 @@ internal abstract class AbstractCompilationEnvironment(
 		val deadline = System.nanoTime() + DISPOSE_WAIT.inWholeNanoseconds
 		while (true) {
 			val disposed =
-				AnalysisScheduler.withLock(AnalysisPriority.INTERACTIVE, ICancelChecker.NOOP, onPreempt = {}) {
-					project.tryWrite { Disposer.dispose(disposable) }
+				try {
+					AnalysisScheduler.withLock(AnalysisPriority.INTERACTIVE, ICancelChecker.NOOP, onPreempt = {}) {
+						project.tryWrite { Disposer.dispose(disposable) }
+					}
+				} catch (_: AnalysisPreemptedException) {
+					// An edit's barrier (any environment's: the scheduler is process-wide) turns every requester
+					// away; it is brief, so treat it as a miss rather than abandon disposal.
+					false
 				}
 			if (disposed) return
 

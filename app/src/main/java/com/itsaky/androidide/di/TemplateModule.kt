@@ -1,10 +1,11 @@
 package com.itsaky.androidide.di
 
+import com.itsaky.androidide.repositories.TemplateCollectionRepository
 import com.itsaky.androidide.repositories.TemplateRepository
 import com.itsaky.androidide.repositories.TemplateRepositoryImpl
 import com.itsaky.androidide.utils.Environment
 import com.itsaky.androidide.viewmodels.TemplateManagerViewModel
-import org.koin.androidx.viewmodel.dsl.viewModel
+import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 /**
@@ -25,6 +26,7 @@ val templateModule =
 		viewModel {
 			TemplateManagerViewModel(
 				templateRepository = get(),
+				collectionInstalls = get<TemplateCollectionRepository>().installs,
 			)
 		}
 	}
