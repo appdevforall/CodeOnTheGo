@@ -28,9 +28,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Requirement: the built-in shortcuts bind the same keys to the same actions, per screen, as they
- * did before shortcuts moved onto the keymap, plus the sidebar, bottom-panel, find-files, dismiss
- * and open-keymap-file commands and nothing else.
+ * Requirement: the built-in shortcuts follow Android Studio's default Windows/Linux keymap, per
+ * screen, for every action Android Studio also has; the rest (project list actions, open keymap
+ * file) use keys Android Studio leaves unbound. Nothing else is bound.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -44,6 +44,8 @@ class DefaultShortcutsTest {
 	private fun ctrl(keyCode: Int) = Keystroke(keyCode, KeyModifiers(ctrl = true, shift = false, alt = false, meta = false))
 
 	private fun ctrlShift(keyCode: Int) = Keystroke(keyCode, KeyModifiers(ctrl = true, shift = true, alt = false, meta = false))
+
+	private fun alt(keyCode: Int) = Keystroke(keyCode, KeyModifiers(ctrl = false, shift = false, alt = true, meta = false))
 
 	private fun ctrlAlt(keyCode: Int) = Keystroke(keyCode, KeyModifiers(ctrl = true, shift = false, alt = true, meta = false))
 
@@ -61,16 +63,15 @@ class DefaultShortcutsTest {
 
 	private val expected =
 		setOf(
-			editor(ctrlAlt(KeyEvent.KEYCODE_T), TerminalSidebarAction.ID),
-			editor(ctrl(KeyEvent.KEYCODE_COMMA), PreferencesSidebarAction.ID),
+			editor(alt(KeyEvent.KEYCODE_F12), TerminalSidebarAction.ID),
+			editor(ctrlAlt(KeyEvent.KEYCODE_S), PreferencesSidebarAction.ID),
 			editor(ctrl(KeyEvent.KEYCODE_S), SaveFileAction.ID),
-			editor(ctrl(KeyEvent.KEYCODE_W), CloseFileAction.ID),
 			editor(ctrl(KeyEvent.KEYCODE_F4), CloseFileAction.ID),
 			editor(ctrlShift(KeyEvent.KEYCODE_F), FindInProjectAction.ID),
 			editor(ctrl(KeyEvent.KEYCODE_F), FindInFileAction.ID),
 			editor(ctrlShift(KeyEvent.KEYCODE_R), ReplaceInProjectAction.ID),
-			main(ctrlAlt(KeyEvent.KEYCODE_T), OpenTerminalAction.ID),
-			main(ctrl(KeyEvent.KEYCODE_COMMA), PreferencesAction.ID),
+			main(alt(KeyEvent.KEYCODE_F12), OpenTerminalAction.ID),
+			main(ctrlAlt(KeyEvent.KEYCODE_S), PreferencesAction.ID),
 			main(ctrl(KeyEvent.KEYCODE_N), CreateProjectAction.ID),
 			main(ctrl(KeyEvent.KEYCODE_O), OpenProjectAction.ID),
 			main(ctrlShift(KeyEvent.KEYCODE_O), CloneRepositoryAction.ID),
@@ -78,9 +79,9 @@ class DefaultShortcutsTest {
 
 	private val expectedCommandDefaults =
 		setOf(
-			editor(ctrlShift(KeyEvent.KEYCODE_E), ShowSidebarCommand.ID),
-			editor(ctrlShift(KeyEvent.KEYCODE_U), ShowBottomPanelCommand.ID),
-			editor(ctrl(KeyEvent.KEYCODE_P), FindFilesCommand.ID),
+			editor(alt(KeyEvent.KEYCODE_1), ShowSidebarCommand.ID),
+			editor(alt(KeyEvent.KEYCODE_4), ShowBottomPanelCommand.ID),
+			editor(ctrlShift(KeyEvent.KEYCODE_N), FindFilesCommand.ID),
 			editor(plain(KeyEvent.KEYCODE_ESCAPE), DismissCommand.ID),
 			editor(ctrlShift(KeyEvent.KEYCODE_COMMA), OpenKeymapFileCommand.ID),
 		)
@@ -122,27 +123,27 @@ class DefaultShortcutsTest {
 		}
 	}
 
-	/** Requirement: Ctrl+Shift+E shows the file tree sidebar, even while a text field has focus. */
+	/** Requirement: Alt+1 shows the file tree sidebar, even while a text field has focus. */
 	@Test
-	fun ctrlShiftEShowsFileTreeSidebarFromTextInput() {
+	fun altOneShowsFileTreeSidebarFromTextInput() {
 		val binding = defaultBindingOf(ShowSidebarCommand.ID)
 
 		assertThat(binding.rawArguments).containsExactly(ShowSidebarCommand.PARAM_DESTINATION, FileTreeSidebarAction.ID)
 		assertThat(binding.firesInTextInput).isTrue()
 	}
 
-	/** Requirement: Ctrl+Shift+U shows the build output panel, even while a text field has focus. */
+	/** Requirement: Alt+4 shows the build output panel, even while a text field has focus. */
 	@Test
-	fun ctrlShiftUShowsBuildOutputFromTextInput() {
+	fun altFourShowsBuildOutputFromTextInput() {
 		val binding = defaultBindingOf(ShowBottomPanelCommand.ID)
 
 		assertThat(binding.rawArguments).containsExactly(ShowBottomPanelCommand.PARAM_TAB, "buildOutput")
 		assertThat(binding.firesInTextInput).isTrue()
 	}
 
-	/** Requirement: Ctrl+P finds files with no arguments, even while a text field has focus. */
+	/** Requirement: Ctrl+Shift+N finds files with no arguments, even while a text field has focus. */
 	@Test
-	fun ctrlPFindsFilesFromTextInput() {
+	fun ctrlShiftNFindsFilesFromTextInput() {
 		val binding = defaultBindingOf(FindFilesCommand.ID)
 
 		assertThat(binding.rawArguments).isEmpty()

@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config
 
 /**
  * Navigating to the sidebar destination already on top replaces its fragment with a fresh
- * instance (launchSingleTop), which threw away the file tree search Ctrl+P had just opened.
+ * instance (launchSingleTop), which threw away the file tree search find files had just opened.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

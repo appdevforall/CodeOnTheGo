@@ -16,17 +16,18 @@ import com.itsaky.androidide.shortcuts.ShortcutContext
 internal class WindowsAndDisplayGroup : ShortcutGroup {
 	override fun shortcuts(): List<Keybinding> =
 		listOf(
-			defaultBinding(ctrlAlt(KeyEvent.KEYCODE_T), TerminalSidebarAction.ID, ShortcutContext.EDITOR),
-			defaultBinding(ctrlAlt(KeyEvent.KEYCODE_T), OpenTerminalAction.ID, ShortcutContext.MAIN),
-			defaultBinding(ctrl(KeyEvent.KEYCODE_COMMA), PreferencesSidebarAction.ID, ShortcutContext.EDITOR),
-			defaultBinding(ctrl(KeyEvent.KEYCODE_COMMA), PreferencesAction.ID, ShortcutContext.MAIN),
+			defaultBinding(alt(KeyEvent.KEYCODE_F12), TerminalSidebarAction.ID, ShortcutContext.EDITOR),
+			defaultBinding(alt(KeyEvent.KEYCODE_F12), OpenTerminalAction.ID, ShortcutContext.MAIN),
+			defaultBinding(ctrlAlt(KeyEvent.KEYCODE_S), PreferencesSidebarAction.ID, ShortcutContext.EDITOR),
+			defaultBinding(ctrlAlt(KeyEvent.KEYCODE_S), PreferencesAction.ID, ShortcutContext.MAIN),
 			editorCommandBinding(
-				ctrlShift(KeyEvent.KEYCODE_E),
+				alt(KeyEvent.KEYCODE_1),
 				ShowSidebarCommand.ID,
 				mapOf(ShowSidebarCommand.PARAM_DESTINATION to FileTreeSidebarAction.ID),
 			),
 			editorCommandBinding(
-				ctrlShift(KeyEvent.KEYCODE_U),
+				// Android Studio binds no key to its Build window; Alt+4 is its Run window, where build output shows.
+				alt(KeyEvent.KEYCODE_4),
 				ShowBottomPanelCommand.ID,
 				mapOf(ShowBottomPanelCommand.PARAM_TAB to "buildOutput"),
 			),

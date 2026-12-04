@@ -14,6 +14,6 @@ internal class SearchAndReplaceGroup : ShortcutGroup {
 			defaultBinding(ctrlShift(KeyEvent.KEYCODE_F), FindInProjectAction.ID, ShortcutContext.EDITOR),
 			defaultBinding(ctrl(KeyEvent.KEYCODE_F), FindInFileAction.ID, ShortcutContext.EDITOR),
 			defaultBinding(ctrlShift(KeyEvent.KEYCODE_R), ReplaceInProjectAction.ID, ShortcutContext.EDITOR),
-			editorCommandBinding(ctrl(KeyEvent.KEYCODE_P), FindFilesCommand.ID, emptyMap()),
+			editorCommandBinding(ctrlShift(KeyEvent.KEYCODE_N), FindFilesCommand.ID, emptyMap()),
 		)
 }

@@ -14,6 +14,8 @@ interface ShortcutGroup {
 
 internal fun unmodified(keyCode: Int): Keystroke = Keystroke(keyCode, KeyModifiers(ctrl = false, shift = false, alt = false, meta = false))
 
+internal fun alt(keyCode: Int): Keystroke = Keystroke(keyCode, KeyModifiers(ctrl = false, shift = false, alt = true, meta = false))
+
 internal fun ctrl(keyCode: Int): Keystroke = Keystroke(keyCode, KeyModifiers(ctrl = true, shift = false, alt = false, meta = false))
 
 internal fun ctrlShift(keyCode: Int): Keystroke = Keystroke(keyCode, KeyModifiers(ctrl = true, shift = true, alt = false, meta = false))
