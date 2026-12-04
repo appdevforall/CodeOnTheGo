@@ -119,8 +119,18 @@ object DownloadUtils {
 				logger.quiet("Cached file {} is corrupt. Deleting it.", cached)
 				cached.deleteRecursively()
 			}
-			logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
-			download(url, cached, sha256Checksum, logger)
+			if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
+				// The build already has a good file (offline build, empty cache): seed the cache, no network needed.
+				logger.info("Seeding external asset cache entry {} from {}.", cached, destination)
+				try {
+					seedCache(destination, cached, sha256Checksum)
+				} catch (e: Exception) {
+					logger.warn("Unable to seed external asset cache entry {}; continuing with {}.", cached, destination, e)
+				}
+			} else {
+				logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
+				download(url, cached, sha256Checksum, logger)
+			}
 		}
 
 		// Accepted: a rare race with another build pruning an entry over 30 days stale can fail this build once; a rerun succeeds.
@@ -139,7 +149,7 @@ object DownloadUtils {
 			destination.deleteRecursively()
 		}
 		destination.parentFile?.mkdirs()
-		val tmp = File.createTempFile(destination.name, ".tmp", destination.parentFile)
+		val tmp = File.createTempFile(tempPrefix(destination), ".tmp", destination.parentFile)
 		try {
 			try {
 				Files.copy(cached.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
@@ -214,6 +224,31 @@ object DownloadUtils {
 		)
 	}
 
+	/** `File.createTempFile` needs a prefix of at least 3 characters; asset names can be shorter. */
+	private fun tempPrefix(file: File) = "dl-${file.name}"
+
+	/** Copy [source] into the cache at [target] through a temp file, verifying the checksum before the atomic move. */
+	private fun seedCache(
+		source: File,
+		target: File,
+		sha256Checksum: String,
+	) {
+		val dir = target.parentFile!!
+		if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
+			throw GradleException("Unable to create directory $dir")
+		}
+		val tmp = File.createTempFile(tempPrefix(target), ".tmp", dir)
+		try {
+			Files.copy(source.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
+			if (MessageDigest.getInstance("SHA-256").sha256(tmp) != sha256Checksum) {
+				throw GradleException("File $source changed while seeding the cache.")
+			}
+			moveAtomically(tmp, target)
+		} finally {
+			tmp.delete()
+		}
+	}
+
 	/** Download [url] to a temp file next to [target], verify the checksum, then move it to [target]. */
 	private fun download(
 		url: URL,
@@ -227,7 +262,7 @@ object DownloadUtils {
 		}
 
 		val digest = MessageDigest.getInstance("SHA-256")
-		val tmp = File.createTempFile(target.name, ".tmp", dir)
+		val tmp = File.createTempFile(tempPrefix(target), ".tmp", dir)
 		try {
 			val connection: URLConnection = url.openConnection()
 			(connection as? HttpURLConnection)?.instanceFollowRedirects = true

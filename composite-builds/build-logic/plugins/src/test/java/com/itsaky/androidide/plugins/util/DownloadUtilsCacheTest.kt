@@ -24,9 +24,9 @@ class DownloadUtilsCacheTest {
 	private val content = "jar-bytes".toByteArray()
 	private val sha = MessageDigest.getInstance("SHA-256").digest(content).joinToString("") { "%02x".format(it) }
 
-	private fun source(): URL =
+	private fun source(name: String = "source.jar"): URL =
 		tmp
-			.newFile("source.jar")
+			.newFile(name)
 			.apply { writeBytes(content) }
 			.toURI()
 			.toURL()
@@ -207,5 +207,30 @@ class DownloadUtilsCacheTest {
 		entry.setLastModified(System.currentTimeMillis() - 40L * 24 * 60 * 60 * 1000)
 		DownloadUtils.downloadFileCached(missingUrl(), File(tmp.newFolder("build"), "x.jar"), sha, cache, logger)
 		assertThat(entry.lastModified()).isGreaterThan(System.currentTimeMillis() - 60_000)
+	}
+
+	@Test
+	fun shortDestinationNamesWork() {
+		for (name in listOf("a", "db")) {
+			val build = tmp.newFolder("build-$name")
+			DownloadUtils.downloadFile(source(name), File(build, name), sha, logger)
+			assertThat(File(build, name).readBytes()).isEqualTo(content)
+
+			val cache = tmp.newFolder("cache-$name")
+			val dest = File(tmp.newFolder("build2-$name"), name)
+			DownloadUtils.downloadFileCached(source("c$name"), dest, sha, cache, logger)
+			assertThat(dest.readBytes()).isEqualTo(content)
+			assertThat(File(cache, "$sha/$name").readBytes()).isEqualTo(content)
+		}
+	}
+
+	@Test
+	fun emptyCacheWithValidDestinationSeedsCacheWithoutNetwork() {
+		val cache = tmp.newFolder("cache")
+		val dest = File(tmp.newFolder("build"), "x.jar").apply { writeBytes(content) }
+		DownloadUtils.downloadFileCached(missingUrl(), dest, sha, cache, logger)
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(File(cache, "$sha/x.jar").readBytes()).isEqualTo(content)
+		assertThat(File(cache, sha).listFiles()!!.map { it.name }).containsExactly("x.jar")
 	}
 }
