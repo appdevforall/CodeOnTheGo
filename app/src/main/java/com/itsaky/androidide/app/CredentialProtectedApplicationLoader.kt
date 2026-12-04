@@ -201,6 +201,8 @@ internal object CredentialProtectedApplicationLoader :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		if (logCrashInUnitTest(thread, exception)) return
+
 		val pluginManager = PluginManager.getInstance()
 		val pluginId =
 			runCatching {
