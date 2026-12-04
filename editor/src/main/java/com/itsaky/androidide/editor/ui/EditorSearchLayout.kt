@@ -284,18 +284,24 @@ class EditorSearchLayout(
 		}
 	}
 
+	/** Ends search mode and hides the find-in-file bar, as its close button does. */
+	fun endSearchMode() {
+		KeyboardUtils.hideSoftInput(findInFileBinding.searchInput)
+		if (this.searchInputTextWatcher == null) {
+			return
+		}
+		findInFileBinding.searchInput.removeTextChangedListener(this.searchInputTextWatcher)
+		findInFileBinding.root.visibility = GONE
+		this.searchInputTextWatcher = null
+		editor.searcher.onClose()
+		onSearchModeChanged?.invoke(false)
+	}
+
 	private fun onSearchActionClick(v: View) {
 		val searcher = editor.searcher
 		if (v.id == findInFileBinding.close.id) {
-			KeyboardUtils.hideSoftInput(findInFileBinding.searchInput)
-			if (this.searchInputTextWatcher == null) {
-				return
-			}
-			findInFileBinding.searchInput.removeTextChangedListener(this.searchInputTextWatcher)
-			findInFileBinding.root.visibility = GONE
-			this.searchInputTextWatcher = null
-			searcher.onClose()
-			onSearchModeChanged?.invoke(false)
+			endSearchMode()
+			return
 		}
 		if (!searcher.hasQuery()) {
 			refreshSearch()

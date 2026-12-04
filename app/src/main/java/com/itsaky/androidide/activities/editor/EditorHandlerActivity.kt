@@ -28,6 +28,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
+import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
@@ -38,9 +39,11 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.children
 import androidx.core.view.doOnNextLayout
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayout
 import com.google.gson.Gson
 import com.google.gson.JsonSyntaxException
@@ -53,6 +56,7 @@ import com.itsaky.androidide.actions.ActionsRegistry.Companion.getInstance
 import com.itsaky.androidide.actions.build.QuickBuildAction
 import com.itsaky.androidide.actions.build.QuickRunAction
 import com.itsaky.androidide.actions.internal.DefaultActionsRegistry
+import com.itsaky.androidide.actions.sidebar.FileTreeSidebarAction
 import com.itsaky.androidide.activities.PluginManagerActivity
 import com.itsaky.androidide.activities.projectsRoot
 import com.itsaky.androidide.analytics.DeepLinkMetric
@@ -65,6 +69,11 @@ import com.itsaky.androidide.app.BaseApplication
 import com.itsaky.androidide.app.EditorEvents
 import com.itsaky.androidide.app.EditorProviderImpl
 import com.itsaky.androidide.app.IDEApplication
+import com.itsaky.androidide.commands.CommandContext
+import com.itsaky.androidide.commands.Dismissible
+import com.itsaky.androidide.commands.EditorFileOpener
+import com.itsaky.androidide.commands.FileSearchController
+import com.itsaky.androidide.commands.SidebarNavigator
 import com.itsaky.androidide.databinding.FileActionPopupWindowBinding
 import com.itsaky.androidide.databinding.FileActionPopupWindowItemBinding
 import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
@@ -80,6 +89,7 @@ import com.itsaky.androidide.editor.language.treesitter.XMLLanguage
 import com.itsaky.androidide.editor.schemes.IDEColorSchemeProvider
 import com.itsaky.androidide.editor.ui.IDEEditor
 import com.itsaky.androidide.eventbus.events.editor.DocumentChangeEvent
+import com.itsaky.androidide.eventbus.events.editor.DocumentSaveEvent
 import com.itsaky.androidide.eventbus.events.file.FileRenameEvent
 import com.itsaky.androidide.eventbus.events.plugin.PluginCrashedEvent
 import com.itsaky.androidide.eventbus.events.preferences.PreferenceChangeEvent
@@ -114,10 +124,11 @@ import com.itsaky.androidide.projects.ProjectManagerImpl
 import com.itsaky.androidide.projects.builder.BuildResult
 import com.itsaky.androidide.quickbuild.GenerateSourcesDeferral
 import com.itsaky.androidide.repositories.RecentProjectRepository
-import com.itsaky.androidide.shortcuts.IdeShortcutActions
+import com.itsaky.androidide.shortcuts.KeyDispatchRequest
+import com.itsaky.androidide.shortcuts.KeymapStore
 import com.itsaky.androidide.shortcuts.ShortcutContext
-import com.itsaky.androidide.shortcuts.ShortcutExecutionContext
-import com.itsaky.androidide.shortcuts.ShortcutManager
+import com.itsaky.androidide.shortcuts.keyShortcutDispatcherFor
+import com.itsaky.androidide.shortcuts.reloadKeymap
 import com.itsaky.androidide.tasks.executeAsync
 import com.itsaky.androidide.tooling.api.messages.result.TaskExecutionResult
 import com.itsaky.androidide.ui.ARCHIVE_EXTENSIONS
@@ -196,7 +207,8 @@ open class EditorHandlerActivity :
 				}
 			}
 		}
-	private val shortcutManager by lazy { ShortcutManager(applicationContext) }
+	private val keymapStore: KeymapStore by inject()
+	private val keyShortcutDispatcher by lazy { keyShortcutDispatcherFor(keymapStore) }
 
 	private val analyticsManager: IAnalyticsManager by inject()
 	private val recentProjectRepository: RecentProjectRepository by inject()
@@ -231,21 +243,80 @@ open class EditorHandlerActivity :
 	}
 
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-		shortcutManager.dispatch(
-			event = event,
-			context = ShortcutContext.EDITOR,
-			focusView = currentFocus,
-			hasModal = supportFragmentManager.hasVisibleDialog(),
-			executionContext = editorShortcutExecutionContext(),
-		) || super.dispatchKeyEvent(event)
+		keyShortcutDispatcher.dispatch(
+			event,
+			KeyDispatchRequest(
+				screen = ShortcutContext.EDITOR,
+				hasModal = supportFragmentManager.hasVisibleDialog(),
+				focusIsTextInput = currentFocus is EditText,
+			),
+		) { CommandContext(createToolbarActionData(), commandCapabilities()) } || super.dispatchKeyEvent(event)
 
-	private fun editorShortcutExecutionContext(): ShortcutExecutionContext =
-		ShortcutExecutionContext(
-			ideShortcutActions =
-				IdeShortcutActions {
-					createToolbarActionData()
-				},
+	private fun commandCapabilities(): List<Any> {
+		val sidebar = EditorSidebarNavigator(editorViewModel, ::isStartDrawerOpen)
+		val fileSearch = EditorFileSearchController(editorViewModel, ::getFileTreeFragment)
+		return listOf(
+			sidebar,
+			EditorBottomPanelController(bottomSheetViewModel),
+			fileSearch,
+			EditorFileOpener { file -> openFileAndSelect(file, null) },
+		) + editorDismissibles(sidebar, fileSearch)
+	}
+
+	private fun isStartDrawerOpen(): Boolean = _binding?.editorDrawerLayout?.isDrawerOpen(GravityCompat.START) == true
+
+	// Esc closes only the first showing entry, so the order is the spec's: innermost first.
+	private fun editorDismissibles(
+		sidebar: SidebarNavigator,
+		fileSearch: FileSearchController,
+	): List<Dismissible> =
+		listOf(
+			dismissible({ currentIdeEditor()?.isShowingPopupWindow == true }) {
+				currentIdeEditor()?.ensureWindowsDismissed()
+			},
+			dismissible({ getCurrentEditor()?.isSearchActive == true }, ::closeFindInFile),
+			dismissible(
+				{ sidebar.isOpenOn(FileTreeSidebarAction.ID) && fileSearch.isSearchOpen },
+				::closeFileTreeSearch,
+			),
+			dismissible(::isStartDrawerOpen, ::closeStartDrawer),
+			dismissible(::isBottomPanelExpanded) {
+				bottomSheetViewModel.setSheetState(sheetState = BottomSheetBehavior.STATE_COLLAPSED)
+			},
 		)
+
+	private fun currentIdeEditor(): IDEEditor? = getCurrentEditor()?.editor
+
+	private fun closeFindInFile() {
+		getCurrentEditor()?.endSearch()
+		currentIdeEditor()?.requestFocus()
+	}
+
+	private fun closeFileTreeSearch() {
+		getFileTreeFragment()?.closeSearch()
+		editorViewModel.startDrawerOpened = false
+		currentIdeEditor()?.requestFocus()
+	}
+
+	private fun closeStartDrawer() {
+		// A hidden drawer drops its focus to wherever Android picks; focus held elsewhere is left alone.
+		val focusWasInDrawer = isFocusInStartDrawer()
+		editorViewModel.startDrawerOpened = false
+		if (focusWasInDrawer) {
+			currentIdeEditor()?.requestFocus()
+		}
+	}
+
+	private fun isFocusInStartDrawer(): Boolean {
+		val drawer = _binding?.startNav ?: return false
+		return generateSequence(currentFocus) { it.parent as? View }.any { it === drawer }
+	}
+
+	private fun isBottomPanelExpanded(): Boolean =
+		when (bottomSheetViewModel.sheetBehaviorState) {
+			BottomSheetBehavior.STATE_EXPANDED, BottomSheetBehavior.STATE_HALF_EXPANDED -> true
+			else -> false
+		}
 
 	override fun doOpenFile(
 		file: File,
@@ -323,6 +394,7 @@ open class EditorHandlerActivity :
 			return
 		}
 		didCompleteLiveOnCreate = true
+		reloadKeymap(keymapStore)
 
 		// Registered here (right after super.onCreate() finishes wiring the toolbar/action registry),
 		// not just onResume (see there too), so this instance is discoverable via
@@ -365,6 +437,18 @@ open class EditorHandlerActivity :
 				if (opened) openDrawer(GravityCompat.START) else closeDrawer(GravityCompat.START)
 			}
 		}
+		// A swipe, Back or the hamburger closes the drawer without touching the flag, and a stale
+		// true would reopen it on recreation. Written only on a change, so the observer above
+		// does not close the drawer again.
+		binding.editorDrawerLayout.addDrawerListener(
+			object : DrawerLayout.SimpleDrawerListener() {
+				override fun onDrawerClosed(drawerView: View) {
+					if (editorViewModel.startDrawerOpened) {
+						editorViewModel.startDrawerOpened = false
+					}
+				}
+			},
+		)
 
 		editorViewModel._filesModified.observe(this) { invalidateOptionsMenu() }
 		editorViewModel._filesSaving.observe(this) { invalidateOptionsMenu() }
@@ -580,6 +664,8 @@ open class EditorHandlerActivity :
 		ActionContextProvider.setActivity(this)
 		isOpenedFilesSaved.set(false)
 		checkForExternalFileChanges()
+		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
+		reloadKeymap(keymapStore)
 		// Invalidate the options menu to reflect any changes
 		invalidateOptionsMenu()
 	}
@@ -2003,6 +2089,13 @@ open class EditorHandlerActivity :
 	}
 
 	@Subscribe(threadMode = ThreadMode.MAIN)
+	fun onKeymapFileSaved(event: DocumentSaveEvent) {
+		if (event.savedFile == keymapStore.userFile()?.toPath()) {
+			reloadKeymap(keymapStore)
+		}
+	}
+
+	@Subscribe(threadMode = ThreadMode.MAIN)
 	fun onDocumentChange(event: DocumentChangeEvent) {
 		if (contentOrNull == null) return
 
@@ -3404,3 +3497,16 @@ open class EditorHandlerActivity :
 		return if (parsed == null || parsed <= 0) 0 to raw else (parsed - 1) to null
 	}
 }
+
+private fun dismissible(
+	showing: () -> Boolean,
+	close: () -> Unit,
+): Dismissible =
+	object : Dismissible {
+		override val isShowing: Boolean
+			get() = showing()
+
+		override fun dismiss() {
+			close()
+		}
+	}

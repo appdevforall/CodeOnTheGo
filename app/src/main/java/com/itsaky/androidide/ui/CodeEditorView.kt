@@ -371,6 +371,15 @@ class CodeEditorView(
 		searchLayout.beginSearchMode()
 	}
 
+	/** Whether the find-in-file bar is in search mode. */
+	val isSearchActive: Boolean
+		get() = _searchLayout?.isSearchModeActive() == true
+
+	/** Ends search mode and hides the find-in-file bar. */
+	fun endSearch() {
+		_searchLayout?.endSearchMode()
+	}
+
 	/**
 	 * Mark this files as saved. Even if it not saved.
 	 */
