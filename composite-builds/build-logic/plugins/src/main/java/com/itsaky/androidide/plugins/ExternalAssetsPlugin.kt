@@ -78,10 +78,11 @@ abstract class ExternalAssetsExtension
 			}
 
 			val source = config.source as AssetSource.External
-			DownloadUtils.downloadFile(
+			DownloadUtils.downloadFileCached(
 				source.url.toURL(),
 				destination = cacheDir.resolve(config.jarName),
 				sha256Checksum = source.sha256Checksum,
+				sharedCacheDir = project.gradle.gradleUserHomeDir.resolve("cogo-external-assets"),
 				logger = project.logger,
 			)
 
