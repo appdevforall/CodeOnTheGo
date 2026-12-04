@@ -252,16 +252,21 @@ jobs:
               echo "::error::spotlessCheck failed. If the output above shows formatting violations, run './gradlew spotlessApply' locally and commit the result; if it reports an implicit dependency between tasks, that is the ADFA-5244 regression."
               found=true
             fi
+            # Any other failed task, such as a compile in a module these tasks depend on, is named
+            # too, even when a check above also failed. "|| true" keeps an empty match from ending
+            # the step under pipefail, which would lose Gradle's exit code.
+            others=$(grep -oE "(Execution failed for|found with the configuration of) task '[^']*'" "$log" | sed -E "s/.*task '([^']*)'/\\1/" | sort -u || true)
+            for task in $others; do
+              case "$task" in
+                :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
+                *)
+                  echo "::error::Task '$task' failed. The Gradle output above says why."
+                  found=true
+                  ;;
+              esac
+            done
             if [ "$found" = false ]; then
-              # Some other task failed, such as a compile in a module these tasks depend on: name it.
-              others=$(grep -oE "(Execution failed for|found with the configuration of) task '[^']*'" "$log" | sort -u)
-              if [ -n "$others" ]; then
-                while IFS= read -r line; do
-                  echo "::error::Gradle failed: $line. The Gradle output above says why."
-                done <<< "$others"
-              else
-                echo "::error::Gradle failed (exit $status) but named no failing task; it may have failed during configuration or ran out of memory. See the Gradle output above."
-              fi
+              echo "::error::Gradle failed (exit $status) but named no failing task; it may have failed during configuration or ran out of memory. See the Gradle output above."
             fi
             exit "$status"
           fi
