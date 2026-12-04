@@ -230,6 +230,8 @@ jobs:
             # several). failed matches either wording. Spotless and the compile get one message
             # each: it must not blame Spotless for a compile error, the misdiagnosis the ADFA-5244
             # guard exists to catch.
+            # The tasks with their own message below are repeated in the case patterns after them;
+            # change the two lists together.
             failed() { grep -Eq "(Execution failed for|found with the configuration of) task '$1'" "$log"; }
             found=false
             if failed ':plugin-api:apiCheck'; then
@@ -256,15 +258,19 @@ jobs:
             # too, even when a check above also failed. "|| true" keeps an empty match from ending
             # the step under pipefail, which would lose Gradle's exit code.
             others=$(grep -oE "(Execution failed for|found with the configuration of) task '[^']*'" "$log" | sed -E "s/.*task '([^']*)'/\\1/" | sort -u || true)
-            for task in $others; do
-              case "$task" in
-                :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
-                *)
-                  echo "::error::Task '$task' failed. The Gradle output above says why."
-                  found=true
-                  ;;
-              esac
-            done
+            # Read line by line: a task name such as configureCMakeDebug[arm64-v8a] would be
+            # glob-expanded by a word-split loop. The case patterns repeat the checks above.
+            if [ -n "$others" ]; then
+              while IFS= read -r task; do
+                case "$task" in
+                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
+                  *)
+                    echo "::error::Task '$task' failed. The Gradle output above says why."
+                    found=true
+                    ;;
+                esac
+              done <<< "$others"
+            fi
             if [ "$found" = false ]; then
               echo "::error::Gradle failed (exit $status) but named no failing task; it may have failed during configuration or ran out of memory. See the Gradle output above."
             fi
