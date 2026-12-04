@@ -71,11 +71,17 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 				// Add logsender.aar
 				registerLogSenderAarCopierTask(variant, variantNameCapitalized)
 
-				// Add plugin-artifacts.zip
-				registerPluginArtifactsCopierTask(variant, variantNameCapitalized)
+				// Split-assets variants (debug, profileable) read both plugin zips from the
+				// split-assets zip (SplitAssetsInstaller), built by :app:assembleAssets. Copying
+				// them into the APK would only pull the plugin-api release pipeline into every
+				// debug build (ADFA-7419).
+				if (hasBundledAssets(variant)) {
+					// Add plugin-artifacts.zip
+					registerPluginArtifactsCopierTask(variant, variantNameCapitalized)
 
-				// Add plugin-maven-repo.zip
-				registerPluginMavenRepoCopierTask(variant, variantNameCapitalized)
+					// Add plugin-maven-repo.zip
+					registerPluginMavenRepoCopierTask(variant, variantNameCapitalized)
+				}
 			}
 		}
 	}
@@ -90,23 +96,13 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 		val inputFile: (Project) -> Provider<RegularFile> =
 			{ _ -> rootProject.providers.provider { rootProject.layout.projectDirectory.file("assets/plugin-artifacts.zip") } }
 
-		if (hasBundledAssets(variant)) {
-			addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
-				variant = variant,
-				taskName = taskName,
-				projectPath = projectPath,
-				projectTask = projectTask,
-				onGetInputFile = inputFile,
-			)
-		} else {
-			addProjectArtifactToAssets<AddFileToAssetsTask>(
-				variant = variant,
-				taskName = taskName,
-				projectPath = projectPath,
-				projectTask = projectTask,
-				onGetInputFile = inputFile,
-			)
-		}
+		addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
+			variant = variant,
+			taskName = taskName,
+			projectPath = projectPath,
+			projectTask = projectTask,
+			onGetInputFile = inputFile,
+		)
 	}
 
 	private fun Project.registerPluginMavenRepoCopierTask(
@@ -119,23 +115,13 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 		val inputFile: (Project) -> Provider<RegularFile> =
 			{ _ -> rootProject.providers.provider { rootProject.layout.projectDirectory.file("assets/plugin-maven-repo.zip") } }
 
-		if (hasBundledAssets(variant)) {
-			addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
-				variant = variant,
-				taskName = taskName,
-				projectPath = projectPath,
-				projectTask = projectTask,
-				onGetInputFile = inputFile,
-			)
-		} else {
-			addProjectArtifactToAssets<AddFileToAssetsTask>(
-				variant = variant,
-				taskName = taskName,
-				projectPath = projectPath,
-				projectTask = projectTask,
-				onGetInputFile = inputFile,
-			)
-		}
+		addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
+			variant = variant,
+			taskName = taskName,
+			projectPath = projectPath,
+			projectTask = projectTask,
+			onGetInputFile = inputFile,
+		)
 	}
 
 	private fun Project.registerInitScriptGeneratorTask(
