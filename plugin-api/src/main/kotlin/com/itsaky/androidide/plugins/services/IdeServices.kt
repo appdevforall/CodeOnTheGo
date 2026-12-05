@@ -59,6 +59,8 @@ interface IdeProjectService {
 	 * "unavailable" (mirrors the default on [IdeUIService.openPluginScreen]). The default body
 	 * is not a compatibility shim: an IDE older than 26.28 has no such method and the call fails
 	 * with `NoSuchMethodError`. Floor `plugin.min_ide_version` at 26.28 to use it.
+	 * The IDE does not enforce the floor at install (see PLUGIN_API_CHANGELOG.md), so a plugin
+	 * that also supports older IDEs must catch `NoSuchMethodError` around the call.
 	 *
 	 * @param filePath The absolute path of a source file owned by the module
 	 * @return The module context, or null if no module can be resolved
@@ -456,6 +458,8 @@ interface IdeBuildService {
 	 * executed". The default body is not a compatibility shim: an IDE older than 26.28 has no
 	 * such method and the call fails with `NoSuchMethodError`. Floor `plugin.min_ide_version`
 	 * at 26.28 to use it, or at 26.42 to rely on the checks above.
+	 * The IDE does not enforce the floor at install (see PLUGIN_API_CHANGELOG.md), so a plugin
+	 * that also supports older IDEs must catch `NoSuchMethodError` around the call.
 	 */
 	fun executeTasks(vararg tasks: String): CompletableFuture<Boolean> = CompletableFuture.completedFuture(false)
 
@@ -477,6 +481,8 @@ interface IdeBuildService {
 	 * The default body is not a compatibility shim: an IDE older than 26.42 has no such method
 	 * and the call fails with `NoSuchMethodError`. Floor `plugin.min_ide_version` at 26.42 to use
 	 * it.
+	 * The IDE does not enforce the floor at install (see PLUGIN_API_CHANGELOG.md), so a plugin
+	 * that also supports older IDEs must catch `NoSuchMethodError` around the call.
 	 */
 	fun executeTasks(
 		tasks: List<String>,
