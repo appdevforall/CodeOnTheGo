@@ -17,6 +17,8 @@
 
 package com.itsaky.androidide.handlers
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import com.itsaky.androidide.R
@@ -58,6 +60,19 @@ import com.itsaky.androidide.plugins.manager.services.IdeBuildServiceImpl as Ide
 class EditorBuildEventListener : GradleBuildService.EventListener {
 	private var lastStatusLine: String = ""
 
+	/** Whether the status line now shows the transform progress, so the ticker should keep redrawing it. */
+	private var transformLineShown = false
+	private val transformTicker = Handler(Looper.getMainLooper())
+	private val transformTick =
+		object : Runnable {
+			override fun run() {
+				val act = activityOrNull ?: return
+				if (!transformLineShown) return
+				if (lastStatusLine.isEmpty()) act.setStatus(transformLineText(act))
+				transformTicker.postDelayed(this, TRANSFORM_TICK_MS)
+			}
+		}
+
 	private var buildStartTimeMs: Long = System.currentTimeMillis()
 	private var lastOutputTimeMs: Long = SystemClock.elapsedRealtime()
 
@@ -86,6 +101,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 
 	companion object {
 		private val log = LoggerFactory.getLogger(EditorBuildEventListener::class.java)
+		private const val TRANSFORM_TICK_MS = 1_000L
 	}
 
 	private val activityOrNull: EditorHandlerActivity?
@@ -118,6 +134,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		// build whose outcome arrived with none attached would otherwise leave the flag set for
 		// the next build to inherit and draw a finish for a build that never started.
 		annotatedBuild = false
+		stopTransformLine()
 
 		val act = checkActivity("prepareBuild") ?: return
 
@@ -211,6 +228,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 	}
 
 	override fun onBuildSuccessful(tasks: List<String?>) {
+		stopTransformLine()
 		val act = checkActivity("onBuildSuccessful") ?: return
 
 		if (annotatedBuild) {
@@ -258,6 +276,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		}
 
 		if (event is ProjectConfigurationStartEvent || event is TaskStartEvent) {
+			transformLineShown = false
 			act.setStatus(event.descriptor.displayName)
 		}
 
@@ -281,13 +300,27 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		count: Int,
 	) {
 		val progress = act.editorViewModel.transformProgress
-		val status = progress.onCount(count, SystemClock.elapsedRealtime())
+		progress.onCount(count, SystemClock.elapsedRealtime())
 		// The final count can arrive after Gradle's BUILD SUCCESSFUL/FAILED line, which keeps the status line.
 		if (lastStatusLine.isEmpty()) {
-			val formatter = TransformStatusFormatter(ResourceTransformStatusStrings(act), Locale.getDefault())
-			act.setStatus(formatter.format(status.count, status.expectedTotal, status.elapsedMs, status.timeLeft))
+			act.setStatus(transformLineText(act))
+			transformLineShown = true
+			transformTicker.removeCallbacks(transformTick)
+			transformTicker.postDelayed(transformTick, TRANSFORM_TICK_MS)
 		}
 		if (progress.takeNoticeCheck()) showTransformNoticeOncePerUpdate(act)
+	}
+
+	/** The transform line as of now, for a new count and for the once-a-second redraw alike. */
+	private fun transformLineText(act: EditorHandlerActivity): String {
+		val status = act.editorViewModel.transformProgress.snapshot(SystemClock.elapsedRealtime())
+		val formatter = TransformStatusFormatter(ResourceTransformStatusStrings(act), Locale.getDefault())
+		return formatter.format(status.count, status.expectedTotal, status.elapsedMs, status.timeLeft)
+	}
+
+	private fun stopTransformLine() {
+		transformLineShown = false
+		transformTicker.removeCallbacks(transformTick)
 	}
 
 	/** A Flashbar, which does not block, unlike showFirstBuildNotice. */
@@ -318,6 +351,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		tasks: List<String?>,
 		failure: TaskExecutionResult.Failure?,
 	) {
+		stopTransformLine()
 		val act = checkActivity("onBuildFailed") ?: return
 
 		val cancelled = isCancelled(failure)
@@ -372,6 +406,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 			if (raw.contains("BUILD SUCCESSFUL") || raw.contains("BUILD FAILED")) {
 				act.setStatus(raw)
 				lastStatusLine = raw
+				transformLineShown = false
 			}
 		}
 	}

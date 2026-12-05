@@ -1,17 +1,28 @@
 package com.itsaky.androidide.handlers
 
+import android.app.Activity
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.activities.editor.EditorHandlerActivity
 import com.itsaky.androidide.handlers.transform.TransformProgress
 import com.itsaky.androidide.tooling.events.internal.DefaultOperationDescriptor
+import com.itsaky.androidide.tooling.events.task.TaskOperationDescriptor
+import com.itsaky.androidide.tooling.events.task.TaskStartEvent
 import com.itsaky.androidide.tooling.events.transform.TransformCountEvent
+import com.itsaky.androidide.tooling.model.PluginIdentifier
+import com.itsaky.androidide.utils.flashSuccess
 import com.itsaky.androidide.viewmodel.EditorViewModel
+import io.mockk.Runs
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class EditorBuildEventListenerTransformTest {
@@ -19,6 +30,34 @@ class EditorBuildEventListenerTransformTest {
 	private val viewModel = mockk<EditorViewModel>(relaxed = true).also { every { it.transformProgress } returns progress }
 	private val activity = mockk<EditorHandlerActivity>(relaxed = true).also { every { it.editorViewModel } returns viewModel }
 	private val listener = EditorBuildEventListener().also { it.setActivity(activity) }
+
+	private fun taskStart() =
+		TaskStartEvent(
+			displayName = "Task :app:compileKotlin",
+			eventTime = 0L,
+			descriptor =
+				TaskOperationDescriptor(
+					dependencies = emptySet(),
+					originPlugin = PluginIdentifier("org.gradle"),
+					taskPath = ":app:compileKotlin",
+					name = "compileKotlin",
+					displayName = "Task :app:compileKotlin",
+				),
+		)
+
+	/** Real-looking text, so a changed elapsed time changes the line; a relaxed mock's getString is always empty. */
+	private fun stubStrings() {
+		every { activity.getString(any(), *anyVararg()) } answers {
+			val formatArgs = args.drop(1).flatMap { (it as? Array<*>)?.toList() ?: listOf(it) }
+			"S$formatArgs"
+		}
+	}
+
+	private fun statusLines(): List<String> {
+		val lines = mutableListOf<CharSequence>()
+		verify(atLeast = 0) { activity.setStatus(capture(lines)) }
+		return lines.map { it.toString() }
+	}
 
 	private fun count(n: Int) =
 		TransformCountEvent(n, "Library transforms", 0L, DefaultOperationDescriptor("transforms", "Library transforms"))
@@ -38,5 +77,37 @@ class EditorBuildEventListenerTransformTest {
 		verify(exactly = 1) { activity.setStatus(any<CharSequence>()) }
 		verify { activity.setStatus("BUILD SUCCESSFUL in 9m 1s") }
 		assertThat(progress.lastCount).isEqualTo(5)
+	}
+
+	@Test
+	fun `the elapsed time keeps counting between counts`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+		val lines = statusLines()
+		assertThat(lines.size).isGreaterThan(1)
+		assertThat(lines.last()).isNotEqualTo(lines.first())
+	}
+
+	@Test
+	fun `a task name stops the redraw`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		listener.onProgressEvent(taskStart())
+		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+		assertThat(statusLines().last()).isEqualTo("Task :app:compileKotlin")
+	}
+
+	@Test
+	fun `the redraw stops when the build ends`() {
+		stubStrings()
+		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		every { any<Activity>().flashSuccess(any<Int>()) } just Runs
+		listener.onProgressEvent(count(5))
+		listener.onBuildSuccessful(emptyList())
+		unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		val before = statusLines().size
+		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+		assertThat(statusLines().size).isEqualTo(before)
 	}
 }
