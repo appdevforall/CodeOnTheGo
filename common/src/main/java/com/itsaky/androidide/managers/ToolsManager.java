@@ -129,9 +129,9 @@ public class ToolsManager {
 			extractLogSender(app);
 
 			writeNoMediaFile();
-			extractCogoPlugin();
+			extractCogoPlugin(app);
 			extractColorScheme(app);
-			writeInitScript();
+			writeInitScript(app);
 			generateKeystore();
 			deleteIdeenv();
 
@@ -205,13 +205,8 @@ public class ToolsManager {
 		}
 	}
 
-	private static void extractCogoPlugin() {
-		if (Environment.COGO_PLUGIN_JAR.exists()) {
-			FileUtils.delete(Environment.COGO_PLUGIN_JAR);
-		}
-
-		ResourceUtils.copyFileFromAssets(getCommonAsset("cogo-plugin.jar"),
-				Environment.COGO_PLUGIN_JAR.getAbsolutePath());
+	private static void extractCogoPlugin(BaseApplication app) {
+		ExtractedFile.syncIfChanged(() -> app.getAssets().open(getCommonAsset("cogo-plugin.jar")), Environment.COGO_PLUGIN_JAR);
 	}
 
 	private static void extractColorScheme(final BaseApplication app) {
@@ -337,11 +332,6 @@ public class ToolsManager {
 		}
 	}
 
-	@NonNull
-	private static String readInitScript() {
-		return ResourceUtils.readAssets2String(getCommonAsset("androidide.init.gradle"));
-	}
-
 	private static String readStampFile(File stampFile) {
 		try {
 			return stampFile.isFile() ? FileIOUtils.readFile2String(stampFile) : null;
@@ -406,11 +396,8 @@ public class ToolsManager {
 				() -> openToolingJarAsset(context));
 	}
 
-	private static void writeInitScript() {
-		if (Environment.INIT_SCRIPT.exists()) {
-			FileUtils.delete(Environment.INIT_SCRIPT);
-		}
-		FileIOUtils.writeFileFromString(Environment.INIT_SCRIPT, readInitScript());
+	private static void writeInitScript(BaseApplication app) {
+		ExtractedFile.syncIfChanged(() -> app.getAssets().open(getCommonAsset("androidide.init.gradle")), Environment.INIT_SCRIPT);
 	}
 
 	private static void writeNoMediaFile() {
