@@ -33,7 +33,6 @@ import com.itsaky.androidide.app.configuration.IJdkDistributionProvider;
 import com.itsaky.androidide.utils.Environment;
 import com.itsaky.androidide.utils.FileIOUtils;
 import com.itsaky.androidide.utils.FileUtils;
-import com.itsaky.androidide.utils.IoUtilsKt;
 import com.itsaky.androidide.utils.ResourceUtils;
 import com.itsaky.androidide.utils.SelfSignedCertUtils;
 import java.io.File;
@@ -52,7 +51,6 @@ import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import org.jetbrains.annotations.Contract;
@@ -155,7 +153,7 @@ public class ToolsManager {
 	 * @return true when the jar at the final path is this install's once this returns
 	 */
 	@VisibleForTesting
-	static boolean ensureToolingJar(File toolingJarFile, File stampFile, String stamp, ToolingJarSource source) {
+	static boolean ensureToolingJar(File toolingJarFile, File stampFile, String stamp, ExtractedFile.AssetSource source) {
 		if (isToolingJarCurrent(toolingJarFile, stampFile, stamp)) {
 			return true;
 		}
@@ -176,15 +174,7 @@ public class ToolsManager {
 	@VisibleForTesting
 	static void extractToolingJar(InputStream toolingJarStream, File toolingJarFile, File stampFile, String stamp) {
 		try {
-			final var tempFile = new File(toolingJarFile.getParentFile(), toolingJarFile.getName() + ".part");
-			Objects.requireNonNull(toolingJarFile.getParentFile()).mkdirs();
-			try (final var fos = new FileOutputStream(tempFile)) {
-				IoUtilsKt.transferToStream(toolingJarStream, fos);
-			}
-			if (!tempFile.renameTo(toolingJarFile)) {
-				LOG.error("Failed to move extracted tooling API jar into place");
-				return;
-			}
+			ExtractedFile.replaceAtomically(toolingJarStream, toolingJarFile);
 			if (stamp != null && !FileIOUtils.writeFileFromString(stampFile, stamp)) {
 				// Fail-safe: a lost stamp just re-extracts next launch, but say so.
 				LOG.warn("Failed to write tooling jar stamp file {}", stampFile);
@@ -434,13 +424,6 @@ public class ToolsManager {
 				LOG.error("Failed to create .nomedia file in projects directory");
 			}
 		}
-	}
-
-	/** Opens the bundled tooling jar asset. Called only when the jar on disk is not this install's. */
-	@VisibleForTesting
-	interface ToolingJarSource {
-
-		InputStream open() throws IOException;
 	}
 
 }
