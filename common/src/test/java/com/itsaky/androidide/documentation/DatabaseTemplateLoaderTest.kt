@@ -37,17 +37,61 @@ class DatabaseTemplateLoaderTest {
 				}
 		}
 
-	// Rows here are stored as their text, so the decode is the identity unless a test says otherwise.
+	// Rows here are stored as their text, so the decode is the identity unless a test says otherwise,
+	// and the database never changes under a read unless a test says so.
 	private fun loader(
 		database: SQLiteDatabase?,
 		decode: (SQLiteDatabase, ByteArray) -> ByteArray = { _, body -> body },
-	) = DatabaseTemplateLoader({ database }, decode)
+	) = DatabaseTemplateLoader({ database }, { Unit }) { db, body, _ -> decode(db, body) }
 
 	@Test
 	fun `a name resolves to its template row`() {
 		val reader = loader(database("nav.peb" to "[nav]")).getReader("nav.peb")
 
 		assertThat(reader.readText()).isEqualTo("[nav]")
+	}
+
+	// The content source's state is the file's length and modification time; an installer's rewrite
+	// in place moves both. The row may then be one file's and the decode by the other's.
+	@Test
+	fun `a template whose database changed while it was read fails by name, rather than reaching the engine`() {
+		val states = ArrayDeque(listOf("before", "after"))
+		val loader =
+			DatabaseTemplateLoader({ database("nav.peb" to "[nav]") }, { states.removeFirst() }) { _, body, _ -> body }
+
+		val thrown = assertThrows(LoaderException::class.java) { loader.getReader("nav.peb") }
+
+		assertThat(thrown.pebbleMessage).isEqualTo("The documentation database changed while template 'nav.peb' was read")
+		// What the content source reads the page again on, rather than failing it as a broken template.
+		assertThat(thrown.cause).isInstanceOf(DocumentationDatabaseChangedException::class.java)
+	}
+
+	// Before the query, so a rewrite between the row and the state is not missed; after the decode,
+	// so one during the decode is not either. The decode goes by the state from before the read.
+	@Test
+	fun `the state is taken before the row is read and again after it is decoded, which goes by the first`() {
+		val events = mutableListOf<String>()
+		val stored = database("nav.peb" to "[nav]")
+		val database =
+			mockk<SQLiteDatabase>(relaxed = true) {
+				every { rawQuery(any(), any()) } answers {
+					events += "query"
+					stored.rawQuery(firstArg(), secondArg<Array<String>?>())
+				}
+			}
+
+		fun state(): Int {
+			events += "state"
+			return 1
+		}
+		val loader =
+			DatabaseTemplateLoader({ database }, ::state) { _, body, decodedIn ->
+				events += "decode in $decodedIn"
+				body
+			}
+
+		assertThat(loader.getReader("nav.peb").readText()).isEqualTo("[nav]")
+		assertThat(events).containsExactly("state", "query", "decode in 1", "state").inOrder()
 	}
 
 	// From documentation version 3 a row holds the template Brotli-compressed, so Pebble has to be
@@ -87,6 +131,30 @@ class DatabaseTemplateLoaderTest {
 
 		// pebbleMessage, not message: the content source passes that on, without the "(?:?)" suffix.
 		assertThat(thrown.pebbleMessage).isEqualTo("Cannot decode template 'nav.peb'")
+	}
+
+	// Decoded with the old file's dictionary, the new file's template can fail to decode: that is the
+	// change, not a broken template, so it is neither reported nor logged as one.
+	@Test
+	fun `a decode that fails while the database changes fails as the change, not as a broken template`() {
+		val database = database("nav.peb" to "[nav]")
+		val decodeFailure = IOException("Brotli decoder failed")
+		val states = ArrayDeque(listOf("before", "after"))
+		val errors = mutableListOf<String>()
+		val sink = IdeLogRouter.ExternalSink { level, _, message, _ -> if (level == Level.ERROR) errors += message }
+		IdeLogRouter.addSink(sink)
+		val thrown =
+			try {
+				val loader = DatabaseTemplateLoader({ database }, { states.removeFirst() }) { _, _, _ -> throw decodeFailure }
+				assertThrows(LoaderException::class.java) { loader.getReader("nav.peb") }
+			} finally {
+				IdeLogRouter.removeSink(sink)
+			}
+
+		assertThat(thrown.pebbleMessage).isEqualTo("The documentation database changed while template 'nav.peb' was read")
+		assertThat(thrown.cause).isInstanceOf(DocumentationDatabaseChangedException::class.java)
+		assertThat(thrown.cause?.cause).isSameInstanceAs(decodeFailure)
+		assertThat(errors).isEmpty()
 	}
 
 	// The exception's message reaches HTTP responses, so it names no file; the log line is where the
