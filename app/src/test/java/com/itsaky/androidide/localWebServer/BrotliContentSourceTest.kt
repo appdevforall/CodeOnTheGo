@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import com.itsaky.androidide.documentation.DocumentationContentSource
 import com.itsaky.androidide.documentation.DocumentationLookup
 import com.itsaky.androidide.utils.BrotliDictionaryCodec
+import com.itsaky.androidide.utils.KeepFileOnCorruption
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -37,7 +38,8 @@ class BrotliContentSourceTest {
 
 	@Test
 	fun `a stored brotli row is served decoded`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database("a/page.html", brotli("<p>Hello</p>"))
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
+			database("a/page.html", brotli("<p>Hello</p>"))
 
 		val content = found(source().lookupRequestPath("a/page.html").lookup)
 
@@ -46,7 +48,7 @@ class BrotliContentSourceTest {
 
 	@Test
 	fun `a jstopics file is rendered from its brotli page`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			database("i/debug-enable.html", brotli("""{"hmTitle": "Enable the debugger"}"""), templateId = 5)
 
 		val content = found(source().lookupRequestPath("i/jstopics/debug-enable.js").lookup)

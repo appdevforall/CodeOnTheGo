@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.utils.BrotliDictionaryCodec
+import com.itsaky.androidide.utils.KeepFileOnCorruption
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -146,7 +147,7 @@ class DocumentationContentSourceTest {
 		expected: Int,
 	) {
 		val database = database(contentCursor(compression = "brotli"), declaredMajorVersion)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		source().use { it.lookup("a/page.html") }
 
@@ -162,7 +163,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `lookup returns the row for a path`() {
 		val database = database(contentCursor(bytes = "page".toByteArray(), mimeType = "text/html"))
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("i/index.html")
 
@@ -174,14 +175,14 @@ class DocumentationContentSourceTest {
 
 	@Test
 	fun `lookup reports an unknown path as not found`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database(contentCursor(rowCount = 0))
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database(contentCursor(rowCount = 0))
 
 		assertThat(source().lookup("nope")).isEqualTo(DocumentationLookup.NotFound)
 	}
 
 	@Test
 	fun `lookup reports duplicate rows as ambiguous, since the path is meant to be unique`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database(contentCursor(rowCount = 2))
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database(contentCursor(rowCount = 2))
 
 		val lookup = source().lookup("i/index.html")
 
@@ -194,7 +195,7 @@ class DocumentationContentSourceTest {
 			mockk<SQLiteDatabase>(relaxed = true) {
 				every { rawQuery(match { it.contains("FROM   Content") }, any()) } throws IllegalStateException("boom")
 			}
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("i/index.html")
 
@@ -208,7 +209,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a percent-encoded request target is queried verbatim and found`() {
 		val database = database(contentCursor(bytes = "page".toByteArray()))
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val result = source().lookupRequestPath("t/Draft%20%20Tutorial.html")
 
@@ -232,7 +233,7 @@ class DocumentationContentSourceTest {
 					}
 				}
 			}
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val result = source().lookupRequestPath("a/my%20file.html")
 
@@ -245,7 +246,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a plus stays a plus, and an unchanged decode is not queried twice`() {
 		val database = database(contentCursor(rowCount = 0))
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val result = source().lookupRequestPath("a/c++.html")
 
@@ -259,7 +260,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a malformed escape is looked up verbatim rather than failing the request`() {
 		val database = database(contentCursor(rowCount = 0))
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val result = source().lookupRequestPath("a/%zz.html")
 
@@ -270,7 +271,7 @@ class DocumentationContentSourceTest {
 
 	@Test
 	fun `lookup says not found when the database cannot be opened at all`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } throws IllegalStateException("cannot open")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } throws IllegalStateException("cannot open")
 
 		assertThat(source().lookup("i/index.html")).isEqualTo(DocumentationLookup.NotFound)
 	}
@@ -294,7 +295,7 @@ class DocumentationContentSourceTest {
 				every { rawQuery(match { it.startsWith("SELECT content FROM Content") }, arrayOf("big-1")) } returns chunkCursors[0]
 				every { rawQuery(match { it.startsWith("SELECT content FROM Content") }, arrayOf("big-2")) } returns chunkCursors[1]
 			}
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("big")
 
@@ -306,7 +307,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a templated row comes back rendered, so no caller needs the template engine`() {
 		val database = templatedDatabase("page.peb" to "Hello {{ who }}!")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("k/html/basic-syntax.html")
 
@@ -321,7 +322,7 @@ class DocumentationContentSourceTest {
 				"page.peb" to """Hello {{ who }}! {% include "nav.peb" %}""",
 				"nav.peb" to "[nav]",
 			)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("k/html/basic-syntax.html")
 
@@ -336,7 +337,7 @@ class DocumentationContentSourceTest {
 				"page.peb" to """{% extends "layout.pebble" %}{% block body %}Hello {{ who }}!{% endblock %}""",
 				"layout.pebble" to "<main>{% block body %}{% endblock %}</main>",
 			)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("k/html/basic-syntax.html")
 
@@ -349,7 +350,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a reference to a template that is not in the database fails the lookup`() {
 		val database = templatedDatabase("page.peb" to """Hello! {% include "nav.peb" %}""")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		assertThat(source().lookup("k/html/basic-syntax.html")).isInstanceOf(DocumentationLookup.Failed::class.java)
 	}
@@ -357,7 +358,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a well-known template renders by name, with no Content row of its own`() {
 		val database = templatedDatabase("bookshelf" to "Books for {{ who }}")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val rendered =
 			source().renderNamedTemplate("bookshelf", "/bookshelf") { """{"who": "Kotlin"}""".toByteArray() }
@@ -368,7 +369,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a template context that carries nothing is rejected rather than rendered`() {
 		val database = templatedDatabase("bookshelf" to "Books for {{ who }}")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 		val source = source()
 
 		assertThrows(IllegalStateException::class.java) {
@@ -387,7 +388,7 @@ class DocumentationContentSourceTest {
 				"page.peb" to """{% include "other.peb" %}""",
 				"other.peb" to """{% include "page.peb" %}""",
 			)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("k/html/basic-syntax.html")
 
@@ -400,7 +401,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a failed render reports the engine's text without its placeholder padding`() {
 		val database = templatedDatabase("page.peb" to """Hello! {% include "nav.peb" %}""")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("k/html/basic-syntax.html") as DocumentationLookup.Failed
 
@@ -413,7 +414,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a broken template keeps the file and line the engine reports`() {
 		val database = templatedDatabase("page.peb" to "Hello\n{% if %}")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source().lookup("k/html/basic-syntax.html") as DocumentationLookup.Failed
 
@@ -424,7 +425,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a template is compiled once and reused for the next page that needs it`() {
 		val database = templatedDatabase("page.peb" to "Hello {{ who }}!")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val source = source()
 		repeat(3) { source.lookup("k/html/basic-syntax.html") }
@@ -441,7 +442,7 @@ class DocumentationContentSourceTest {
 					contentCursor(bytes = "{}".toByteArray(), templateId = 7)
 				every { rawQuery(match { it.contains("WHERE id = ?") }, arrayOf("7")) } returns missingRowCursor()
 			}
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		assertThat(source().lookup("k/html/basic-syntax.html")).isInstanceOf(DocumentationLookup.Failed::class.java)
 	}
@@ -449,7 +450,7 @@ class DocumentationContentSourceTest {
 	// ADFA-6618: the pipeline drops Help+Manual's jstopics copies, and the page's JSON stands in.
 	@Test
 	fun `a missing jstopics file is rendered from its page's JSON with the jstopics template`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns jsTopicDatabase()
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns jsTopicDatabase()
 
 		val lookup = jsTopic("i/jstopics/debug-enable.js") as DocumentationLookup.Found
 
@@ -459,7 +460,7 @@ class DocumentationContentSourceTest {
 
 	@Test
 	fun `a stored jstopics row is served as it is, with no rendering`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			jsTopicDatabase(storedCopies = mapOf("i/jstopics/debug-enable.js" to "stored"))
 
 		val lookup = jsTopic("i/jstopics/debug-enable.js") as DocumentationLookup.Found
@@ -470,7 +471,7 @@ class DocumentationContentSourceTest {
 	// The raw form misses and its page would render, but the decoded form has a stored row: it wins.
 	@Test
 	fun `a stored jstopics row under the decoded path wins over rendering the raw one`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
 			jsTopicDatabase(page = "i/a%20b.html", storedCopies = mapOf("i/jstopics/a b.js" to "stored"))
 
 		val lookup = jsTopic("i/jstopics/a%20b.js") as DocumentationLookup.Found
@@ -480,7 +481,7 @@ class DocumentationContentSourceTest {
 
 	@Test
 	fun `a jstopics file is rendered from a page found only under the decoded path`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns jsTopicDatabase(page = "i/a b.html")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns jsTopicDatabase(page = "i/a b.html")
 
 		val result = source().lookupRequestPath("i/jstopics/a%20b.js")
 
@@ -491,28 +492,29 @@ class DocumentationContentSourceTest {
 
 	@Test
 	fun `a jstopics miss stays not found when the database has no jstopics template`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns jsTopicDatabase(jsTopicTemplate = null)
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns jsTopicDatabase(jsTopicTemplate = null)
 
 		assertThat(jsTopic("i/jstopics/debug-enable.js")).isEqualTo(DocumentationLookup.NotFound)
 	}
 
 	@Test
 	fun `a jstopics miss stays not found when its page is plain HTML`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns jsTopicDatabase(pageTemplateId = 0)
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns jsTopicDatabase(pageTemplateId = 0)
 
 		assertThat(jsTopic("i/jstopics/debug-enable.js")).isEqualTo(DocumentationLookup.NotFound)
 	}
 
 	@Test
 	fun `a jstopics miss stays not found when its page uses another template`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns jsTopicDatabase(pageTemplate = "page.peb")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
+			jsTopicDatabase(pageTemplate = "page.peb")
 
 		assertThat(jsTopic("i/jstopics/debug-enable.js")).isEqualTo(DocumentationLookup.NotFound)
 	}
 
 	@Test
 	fun `a jstopics miss stays not found when it has no page`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns jsTopicDatabase()
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns jsTopicDatabase()
 
 		assertThat(jsTopic("i/jstopics/no-such-topic.js")).isEqualTo(DocumentationLookup.NotFound)
 	}
@@ -521,7 +523,7 @@ class DocumentationContentSourceTest {
 	// carries a query that returns the duplicated rows, not the jstopics path, which has none.
 	@Test
 	fun `a duplicated page row is reported as ambiguous, under the page's path`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns jsTopicDatabase(pageRows = 2)
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns jsTopicDatabase(pageRows = 2)
 
 		val result = source().lookupRequestPath("i/jstopics/debug-enable.js")
 
@@ -534,7 +536,8 @@ class DocumentationContentSourceTest {
 	// needs brotli4j's desktop native, which only :app's tests load: see BrotliContentSourceTest.
 	@Test
 	fun `a page marked brotli is decoded before it is rendered`() {
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns jsTopicDatabase(pageCompression = "brotli")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
+			jsTopicDatabase(pageCompression = "brotli")
 
 		assertThat(jsTopic("i/jstopics/debug-enable.js")).isInstanceOf(DocumentationLookup.Failed::class.java)
 	}
@@ -551,7 +554,7 @@ class DocumentationContentSourceTest {
 				every { moveToFirst() } returns true
 				every { getBlob(0) } returns rest
 			}
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = jsTopic("i/jstopics/debug-enable.js") as DocumentationLookup.Found
 
@@ -561,7 +564,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a miss outside jstopics is not looked up as a page`() {
 		val database = jsTopicDatabase()
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		assertThat(jsTopic("i/js/debug-enable.js")).isEqualTo(DocumentationLookup.NotFound)
 		assertThat(jsTopic("i/jstopics/sub/debug-enable.js")).isEqualTo(DocumentationLookup.NotFound)
@@ -622,8 +625,8 @@ class DocumentationContentSourceTest {
 	fun `a newer debug database is swapped in, and the generation says so`() {
 		val installed = database(contentCursor(bytes = "installed".toByteArray()))
 		val debug = database(contentCursor(bytes = "debug".toByteArray()))
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns installed
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } returns debug
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns installed
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns debug
 
 		// Zero interval: the rate limit on the stat is not what this test is about.
 		val source = source(debugCheckIntervalMs = 0)
@@ -645,8 +648,8 @@ class DocumentationContentSourceTest {
 	fun `a debug-database swap drops the compiled templates, so pages render from the new database`() {
 		val installed = templatedDatabase("page.peb" to "Hello {{ who }}!")
 		val debug = templatedDatabase("page.peb" to "Goodbye {{ who }}!")
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns installed
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } returns debug
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns installed
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns debug
 
 		val source = source(debugCheckIntervalMs = 0)
 
@@ -668,7 +671,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a database below version 3 has its templates read as plain text, without the decode`() {
 		val database = templatedDatabase("page.peb" to "Hello {{ who }}!", declaredMajorVersion = 2)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source(decode = reversing).lookup("k/html/basic-syntax.html")
 
@@ -678,7 +681,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a database declaring no version is read the same way`() {
 		val database = templatedDatabase("page.peb" to "Hello {{ who }}!", declaredMajorVersion = null)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source(decode = reversing).lookup("k/html/basic-syntax.html")
 
@@ -688,7 +691,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a version 3 database has its templates decoded`() {
 		val database = templatedDatabase("page.peb" to "Hello {{ who }}!".reversed())
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source(decode = reversing).lookup("k/html/basic-syntax.html")
 
@@ -700,7 +703,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a version 2 template's non-ASCII text renders as UTF-8`() {
 		val database = templatedDatabase("page.peb" to "$NON_ASCII {{ who }}", declaredMajorVersion = 2)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source(decode = reversing).lookup("k/html/basic-syntax.html")
 
@@ -711,7 +714,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a version 3 template's non-ASCII text renders as UTF-8`() {
 		val database = templatedDatabase("page.peb" to "$NON_ASCII {{ who }}".reversed())
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source(decode = reversingChars).lookup("k/html/basic-syntax.html")
 
@@ -723,7 +726,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a version 3 template that does not decode fails its page, naming the template`() {
 		val database = templatedDatabase("page.peb" to "Hello {{ who }}!")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source(decode = { _, _ -> throw IOException("Brotli decoder failed") }).lookup("p")
 
@@ -740,7 +743,7 @@ class DocumentationContentSourceTest {
 		val database = templatedDatabase("page.peb" to "Hello {{ who }}!")
 		every { database.rawQuery(match { it.contains("FROM   DocumentationDatabaseVersion") }, any()) } throws
 			SQLiteException("disk I/O error (code 10)")
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val lookup = source(decode = reversing).lookup("p") as DocumentationLookup.Failed
 
@@ -751,8 +754,8 @@ class DocumentationContentSourceTest {
 	fun `a swap from a version 2 file to a version 3 file decodes the new one's templates`() {
 		val installed = templatedDatabase("page.peb" to "Hello {{ who }}!", declaredMajorVersion = 2)
 		val debug = templatedDatabase("page.peb" to "Goodbye {{ who }}!".reversed())
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns installed
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } returns debug
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns installed
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns debug
 		val source = source(debugCheckIntervalMs = 0, decode = reversing)
 
 		assertThat((source.lookup("p") as DocumentationLookup.Found).content.bytes.toString(Charsets.UTF_8))
@@ -769,8 +772,8 @@ class DocumentationContentSourceTest {
 	fun `a swap from a version 3 file to a version 2 file reads the new one's templates as plain text`() {
 		val installed = templatedDatabase("page.peb" to "Hello {{ who }}!".reversed())
 		val debug = templatedDatabase("page.peb" to "Goodbye {{ who }}!", declaredMajorVersion = 2)
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns installed
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } returns debug
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns installed
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns debug
 		val source = source(debugCheckIntervalMs = 0, decode = reversing)
 
 		assertThat((source.lookup("p") as DocumentationLookup.Found).content.bytes.toString(Charsets.UTF_8))
@@ -825,8 +828,9 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a debug database that will not open leaves the installed one serving`() {
 		val installed = database(contentCursor(bytes = "installed".toByteArray()))
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns installed
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } throws IllegalStateException("corrupt")
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns installed
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } throws
+			IllegalStateException("corrupt")
 
 		val source = source(debugCheckIntervalMs = 0)
 		source.lookup("p")
@@ -844,8 +848,9 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a failed debug swap is not retried until the file changes again`() {
 		val installed = database(contentCursor())
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns installed
-		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) } throws IllegalStateException("corrupt")
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns installed
+		every { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } throws
+			IllegalStateException("corrupt")
 
 		val source = source(debugCheckIntervalMs = 0)
 		debugFile.writeText("corrupt")
@@ -853,7 +858,7 @@ class DocumentationContentSourceTest {
 
 		repeat(3) { source.lookup("p") }
 
-		verify(exactly = 1) { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any()) }
+		verify(exactly = 1) { SQLiteDatabase.openDatabase(debugFile.absolutePath, isNull(), any(), KeepFileOnCorruption) }
 	}
 
 	// The installers rewrite Environment.DOC_DB in place, so a handle cached for the process's life
@@ -862,7 +867,8 @@ class DocumentationContentSourceTest {
 	fun `an installed database rewritten in place is reopened, and the generation says so`() {
 		val before = database(contentCursor(bytes = "before".toByteArray()))
 		val after = database(contentCursor(bytes = "after".toByteArray()))
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returnsMany listOf(before, after)
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returnsMany
+			listOf(before, after)
 
 		val source = source(debugCheckIntervalMs = 0)
 
@@ -882,20 +888,21 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a failed installed-database reopen is not retried until the file changes again`() {
 		val before = database(contentCursor(bytes = "before".toByteArray()))
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } returns before
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } returns before
 
 		val source = source(debugCheckIntervalMs = 0)
 		source.lookup("p")
 
 		// The rewrite is detected but the reopen fails, as it would mid-install.
-		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) } throws IllegalStateException("mid-install")
+		every { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) } throws
+			IllegalStateException("mid-install")
 		installedFile.writeText("rewritten")
 		installedFile.setLastModified(installedFile.lastModified() + 60_000)
 
 		repeat(3) { source.lookup("p") }
 
 		// One initial open plus exactly one failed reopen attempt; the old handle keeps serving.
-		verify(exactly = 2) { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) }
+		verify(exactly = 2) { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any(), KeepFileOnCorruption) }
 		assertThat((source.lookup("p") as DocumentationLookup.Found).content.bytes.toString(Charsets.UTF_8))
 			.isEqualTo("before")
 	}
@@ -903,7 +910,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `withDatabase runs against the open database`() {
 		val database = database(contentCursor())
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val seen = source().withDatabase { it }
 
@@ -913,7 +920,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `close closes the handle, and closing twice is harmless`() {
 		val database = database(contentCursor())
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val source = source()
 		source.lookup("p")
@@ -928,27 +935,27 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `a lookup after close reports not found instead of reopening`() {
 		val database = database(contentCursor())
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val source = source()
 		source.lookup("p")
 		source.close()
 
 		assertThat(source.lookup("p")).isEqualTo(DocumentationLookup.NotFound)
-		verify(exactly = 1) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+		verify(exactly = 1) { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) }
 	}
 
 	@Test
 	fun `withDatabase after close throws instead of reopening`() {
 		val database = database(contentCursor())
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val source = source()
 		source.lookup("p")
 		source.close()
 
 		assertThrows(IllegalStateException::class.java) { source.withDatabase { } }
-		verify(exactly = 1) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+		verify(exactly = 1) { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) }
 	}
 
 	// refreshDatabase() used to fall through to the swap check after close(), and a newer debug
@@ -956,7 +963,7 @@ class DocumentationContentSourceTest {
 	@Test
 	fun `refreshDatabase after close leaves a newer debug database alone instead of reopening`() {
 		val database = database(contentCursor())
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val source = source(debugCheckIntervalMs = 0)
 		source.lookup("p")
@@ -968,14 +975,14 @@ class DocumentationContentSourceTest {
 		source.refreshDatabase()
 
 		assertThat(source.lookup("p")).isEqualTo(DocumentationLookup.NotFound)
-		verify(exactly = 1) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+		verify(exactly = 1) { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) }
 	}
 
 	// Same hole, other branch: the installed file rewritten after close() must not be reopened.
 	@Test
 	fun `refreshDatabase after close leaves a rewritten installed database alone instead of reopening`() {
 		val database = database(contentCursor())
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns database
 
 		val source = source(debugCheckIntervalMs = 0)
 		source.lookup("p")
@@ -987,7 +994,7 @@ class DocumentationContentSourceTest {
 		source.refreshDatabase()
 
 		assertThat(source.lookup("p")).isEqualTo(DocumentationLookup.NotFound)
-		verify(exactly = 1) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+		verify(exactly = 1) { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) }
 	}
 
 	private companion object {
