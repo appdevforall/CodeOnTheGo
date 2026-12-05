@@ -44,8 +44,11 @@ class TransformProgress(
 	): Snapshot {
 		lastCount = count
 		estimator.add(count, nowMs)
-		return Snapshot(count, expectedTotal, estimator.elapsedMs(), estimator.timeLeft(expectedTotal))
+		return snapshot(nowMs)
 	}
+
+	fun snapshot(nowMs: Long): Snapshot =
+		Snapshot(lastCount, expectedTotal, estimator.elapsedMs(nowMs), estimator.timeLeft(expectedTotal, nowMs))
 
 	/** True once per run, when the count first reaches [TransformCountStore.MIN_STORED_COUNT]. */
 	fun takeNoticeCheck(): Boolean {

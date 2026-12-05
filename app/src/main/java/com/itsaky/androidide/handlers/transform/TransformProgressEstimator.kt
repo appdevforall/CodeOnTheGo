@@ -11,7 +11,10 @@ sealed interface TimeLeft {
 	data object AlmostDone : TimeLeft
 }
 
-/** Time left from the transform rate over the last [windowMs] (ADFA-7442); rough, so whole minutes. Main thread only. */
+/**
+ * Time left from the transforms finished in the last [windowMs], measured up to now: a stall raises the estimate, then
+ * hides it (ADFA-7442). Whole minutes. Main thread only.
+ */
 class TransformProgressEstimator(
 	private val windowMs: Long = 30_000L,
 	private val hiddenForMs: Long = 30_000L,
@@ -35,32 +38,39 @@ class TransformProgressEstimator(
 	) {
 		if (firstSampleMs == null) firstSampleMs = nowMs
 		samples.addLast(Sample(nowMs, count))
-		// Keep one sample at or before the window's start: the rate is measured from it.
-		while (samples.size > 1 && samples[1].timeMs <= nowMs - windowMs) {
+		while (samples.size > 1 && samples.first().timeMs < nowMs - windowMs) {
 			samples.removeFirst()
 		}
 	}
 
-	fun elapsedMs(): Long {
+	fun elapsedMs(nowMs: Long): Long {
 		val first = firstSampleMs ?: return 0L
-		return samples.last().timeMs - first
+		return (nowMs - first).coerceAtLeast(0L)
 	}
 
-	fun timeLeft(expectedTotal: Int?): TimeLeft {
+	fun timeLeft(
+		expectedTotal: Int?,
+		nowMs: Long,
+	): TimeLeft {
 		if (expectedTotal == null || expectedTotal <= 0 || samples.isEmpty()) return TimeLeft.Hidden
-		if (elapsedMs() < hiddenForMs) return TimeLeft.Hidden
+		if (elapsedMs(nowMs) < hiddenForMs) return TimeLeft.Hidden
 		val last = samples.last()
 		if (last.count >= expectedTotal) return TimeLeft.AlmostDone
-		val base = samples.first()
-		val spanMs = last.timeMs - base.timeMs
+		val base = samples.firstOrNull { it.timeMs >= nowMs - windowMs } ?: return TimeLeft.Hidden
 		val done = last.count - base.count
-		if (spanMs <= 0L || done <= 0) return TimeLeft.Hidden
+		val spanMs = nowMs - base.timeMs
+		if (done <= 0 || spanMs < MIN_SPAN_MS) return TimeLeft.Hidden
 		val leftMs = (expectedTotal - last.count).toDouble() * spanMs / done
 		if (leftMs < MINUTE_MS) return TimeLeft.AlmostDone
+		if (leftMs > MAX_SHOWN_MS) return TimeLeft.Hidden
 		return TimeLeft.Minutes(Math.round(leftMs / MINUTE_MS).toInt())
 	}
 
 	private companion object {
 		const val MINUTE_MS = 60_000.0
+		const val MIN_SPAN_MS = 5_000L
+
+		// Beyond two hours the rate is too uncertain to show.
+		const val MAX_SHOWN_MS = 120 * 60_000L
 	}
 }
