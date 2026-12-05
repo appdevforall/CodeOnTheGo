@@ -38,8 +38,8 @@ class AndroidIDEInitScriptPluginTest {
 	}
 
 	/**
-	 * The init script injects the IDE plugin into the root buildscript and applies it by ID on
-	 * every subproject. Nothing about that is version-specific. AGP_VERSION_LATEST (9.3.1) needs
+	 * The init script injects the IDE plugin into each module's buildscript and applies it by ID
+	 * there. Nothing about that is version-specific. AGP_VERSION_LATEST (9.3.1) needs
 	 * Gradle 9.5 or newer, so the arms are the oldest Gradle it accepts and the one the IDE bundles.
 	 */
 	@ParameterizedTest
@@ -223,8 +223,8 @@ class AndroidIDEInitScriptPluginTest {
 
 	/**
 	 * The IDE plugin reaching a subproject at all is the whole point of the init script: it is
-	 * applied by ID, which only resolves off the root buildscript classpath the init script plugin
-	 * injects, so asserting ':app' proves that resolution works. The run only executes ':app:tasks',
+	 * applied by ID, which only resolves off the buildscript classpath the init script plugin
+	 * injects into each module, so asserting ':app' proves that resolution works. The run only executes ':app:tasks',
 	 * so ':nested:app' is never configured and the afterEvaluate that applies the plugin never
 	 * fires - asserting it would test task-graph configuration, not plugin injection.
 	 */

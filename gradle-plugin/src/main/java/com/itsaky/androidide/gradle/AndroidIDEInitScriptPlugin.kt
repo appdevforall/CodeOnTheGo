@@ -23,6 +23,7 @@ import org.adfa.constants.COGO_GRADLE_PLUGIN_JAR_NAME
 import org.adfa.constants.COGO_GRADLE_PLUGIN_PATH
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
+import org.gradle.api.Project
 import org.gradle.api.invocation.Gradle
 import org.gradle.api.logging.Logging
 import java.io.File
@@ -40,11 +41,12 @@ class AndroidIDEInitScriptPlugin : Plugin<Gradle> {
 		private val logger = Logging.getLogger(AndroidIDEInitScriptPlugin::class.java)
 
 		/**
-		 * Picks what to put on the root buildscript classpath so subprojects can resolve
+		 * Picks what to put on each module's buildscript classpath so the module can resolve
 		 * [BuildInfo.PACKAGE_NAME] by plugin ID: an init script's own classpath does NOT reach
 		 * project plugin resolution, so this injection is the sole mechanism that makes
-		 * `pluginManager.apply(id)` work below. Prefers the jar the IDE ships, else whatever the
-		 * init script was loaded from; empty fails loud, since a missing path is a silent no-op.
+		 * `pluginManager.apply(id)` work in [injectPluginIntoModules]. Prefers the jar the IDE
+		 * ships, else whatever the init script was loaded from; empty fails loud, since a missing
+		 * path is a silent no-op.
 		 */
 		internal fun resolvePluginClasspath(
 			bundledJar: File,
@@ -64,6 +66,39 @@ class AndroidIDEInitScriptPlugin : Plugin<Gradle> {
 					"'${bundledJar.absolutePath}' and the init script classpath is empty.",
 			)
 		}
+
+		/**
+		 * Puts [classpath] on the buildscript classpath of each module that has a build file, and
+		 * applies the plugin to that module by ID once it is evaluated.
+		 *
+		 * Not on the root buildscript: the templates load the Android Gradle plugin there
+		 * (`apply false` in the root build file), and Gradle keys every artifact transform on the
+		 * classpath of the classloader that loaded it. With the plugin jar on the root classpath,
+		 * every change to the jar (any IDE update that changes this plugin) gave every library a
+		 * new transform key, so each project transformed all its libraries again: on a Galaxy J7,
+		 * 880 new entries (68 MB) and a clean build of 10 minutes instead of 3 (ADFA-7432). A
+		 * module's classloader is a child of the root's, so the plugin still sees the Android
+		 * Gradle plugin's classes, and the root classloader no longer changes with the jar.
+		 */
+		internal fun injectPluginIntoModules(
+			rootProject: Project,
+			classpath: List<File>,
+		) {
+			rootProject.subprojects { sub ->
+				if (!sub.buildFile.exists()) {
+					// For subproject ':nested:module',
+					// ':nested' is represented as a 'Project', but it may or may not have a buildscript file
+					// if the project doesn't have a buildscript, then the plugins should not be applied
+					return@subprojects
+				}
+
+				sub.buildscript.dependencies.add("classpath", sub.files(classpath))
+				sub.afterEvaluate {
+					logger.info("Trying to apply plugin '${BuildInfo.PACKAGE_NAME}' to project '${sub.path}'")
+					sub.pluginManager.apply(BuildInfo.PACKAGE_NAME)
+				}
+			}
+		}
 	}
 
 	override fun apply(target: Gradle) {
@@ -82,30 +117,14 @@ class AndroidIDEInitScriptPlugin : Plugin<Gradle> {
 			settings.pluginManager.apply(COTGSettingsPlugin::class.java)
 		}
 
-		target.rootProject { rootProject ->
+		target.projectsLoaded { gradle ->
 			val classpath =
 				resolvePluginClasspath(
 					File(COGO_GRADLE_PLUGIN_PATH, COGO_GRADLE_PLUGIN_JAR_NAME),
 					initScriptClasspath(),
 				)
-			logger.info("Injecting plugin classpath into the root buildscript: {}", classpath)
-			rootProject.buildscript.dependencies.add("classpath", rootProject.files(classpath))
-		}
-
-		target.projectsLoaded { gradle ->
-			gradle.rootProject.subprojects { sub ->
-				if (!sub.buildFile.exists()) {
-					// For subproject ':nested:module',
-					// ':nested' is represented as a 'Project', but it may or may not have a buildscript file
-					// if the project doesn't have a buildscript, then the plugins should not be applied
-					return@subprojects
-				}
-
-				sub.afterEvaluate {
-					logger.info("Trying to apply plugin '${BuildInfo.PACKAGE_NAME}' to project '${sub.path}'")
-					sub.pluginManager.apply(BuildInfo.PACKAGE_NAME)
-				}
-			}
+			logger.info("Injecting plugin classpath into each module's buildscript: {}", classpath)
+			injectPluginIntoModules(gradle.rootProject, classpath)
 		}
 	}
 
