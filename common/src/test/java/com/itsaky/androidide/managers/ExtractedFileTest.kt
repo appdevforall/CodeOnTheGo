@@ -224,4 +224,101 @@ class ExtractedFileTest {
 		assertThat(File(blocked, "occupant").readText()).isEqualTo("x")
 		assertThat(partFile().exists()).isFalse()
 	}
+
+	/** An asset stream that returns 1 to 7 bytes per read, as an inflating asset stream may. */
+	private class TrickleStream(
+		private val data: ByteArray,
+	) : InputStream() {
+		private var pos = 0
+		private var step = 0
+
+		override fun read(): Int = if (pos < data.size) data[pos++].toInt() and 0xFF else -1
+
+		override fun read(
+			b: ByteArray,
+			off: Int,
+			len: Int,
+		): Int {
+			if (len == 0) return 0
+			if (pos >= data.size) return -1
+			step = step % 7 + 1
+			val n = minOf(step, len, data.size - pos)
+			System.arraycopy(data, pos, b, off, n)
+			pos += n
+			return n
+		}
+	}
+
+	@Test
+	fun `an asset that returns a few bytes per read compares equal and is not rewritten`() {
+		val asset = bytes(40_000)
+		target().writeBytes(asset)
+		val oldTime = 1_000_000_000_000L
+		assertThat(target().setLastModified(oldTime)).isTrue()
+		var opens = 0
+		val source =
+			ExtractedFile.AssetSource {
+				opens++
+				TrickleStream(asset)
+			}
+
+		val ok = ExtractedFile.syncIfChanged(source, target())
+
+		assertThat(ok).isTrue()
+		assertThat(opens).isEqualTo(1)
+		assertThat(target().lastModified()).isEqualTo(oldTime)
+	}
+
+	@Test
+	fun `an asset that returns a few bytes per read is written in full`() {
+		val asset = bytes(40_000)
+		target().writeBytes(asset.copyOf(39_999))
+
+		val ok = ExtractedFile.syncIfChanged({ TrickleStream(asset) }, target())
+
+		assertThat(ok).isTrue()
+		assertThat(target().readBytes()).isEqualTo(asset)
+	}
+
+	@Test
+	fun `files of exactly one and two buffers, and an empty file, compare equal and are not rewritten`() {
+		for (size in listOf(0, 16_384, 32_768)) {
+			val asset = bytes(size)
+			target().writeBytes(asset)
+			val oldTime = 1_000_000_000_000L
+			assertThat(target().setLastModified(oldTime)).isTrue()
+			val source = Source(asset)
+
+			val ok = ExtractedFile.syncIfChanged(source, target())
+
+			assertThat(ok).isTrue()
+			assertThat(source.opens).isEqualTo(1)
+			assertThat(target().lastModified()).isEqualTo(oldTime)
+		}
+	}
+
+	@Test
+	fun `a file one byte shorter or longer than a whole buffer is rewritten`() {
+		val asset = bytes(16_384)
+		for (onDisk in listOf(bytes(16_383), bytes(16_385))) {
+			target().writeBytes(onDisk)
+
+			val ok = ExtractedFile.syncIfChanged(Source(asset), target())
+
+			assertThat(ok).isTrue()
+			assertThat(target().readBytes()).isEqualTo(asset)
+		}
+	}
+
+	@Test
+	fun `a stale temp file left by a killed process is replaced and removed`() {
+		partFile().writeBytes(byteArrayOf(9, 9, 9))
+		val asset = bytes(1_000)
+
+		val ok = ExtractedFile.syncIfChanged(Source(asset), target())
+
+		assertThat(ok).isTrue()
+		assertThat(target().readBytes()).isEqualTo(asset)
+		assertThat(partFile().exists()).isFalse()
+	}
 }

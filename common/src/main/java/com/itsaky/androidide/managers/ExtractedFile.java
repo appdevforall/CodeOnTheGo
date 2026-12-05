@@ -16,7 +16,7 @@ final class ExtractedFile {
 
 	private static final Logger LOG = LoggerFactory.getLogger(ExtractedFile.class);
 
-	/** Serializes every write and comparison made through this class. Cheap insurance; ToolsManager.init is the only writer today. */
+	/** Serializes every write and comparison made through this class. Cheap insurance. The callers today are ToolsManager.init (cogo-plugin.jar, init.gradle) and the tooling jar extraction, which already holds ToolsManager's TOOLING_JAR_LOCK and takes this lock second; nothing takes them in the other order. */
 	private static final Object LOCK = new Object();
 
 	private static final int BUFFER_SIZE = 16 * 1024;
