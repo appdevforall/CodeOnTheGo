@@ -55,9 +55,10 @@ interface IdeProjectService {
 	 * selected variant, resource APK, and whether a build is needed) for the module that
 	 * owns the given file.
 	 *
-	 * Defaults to returning null so the method is binary-compatible: hosts that predate it,
-	 * and implementors that do not override it, report "unavailable" (mirrors the default on
-	 * [IdeUIService.openPluginScreen]).
+	 * Defaults to returning null, so an implementor that does not override it reports
+	 * "unavailable" (mirrors the default on [IdeUIService.openPluginScreen]). The default body
+	 * is not a compatibility shim: an IDE older than 26.28 has no such method and the call fails
+	 * with `NoSuchMethodError`. Floor `plugin.min_ide_version` at 26.28 to use it.
 	 *
 	 * @param filePath The absolute path of a source file owned by the module
 	 * @return The module context, or null if no module can be resolved
@@ -451,8 +452,10 @@ interface IdeBuildService {
 	 * true on success, false on failure/cancellation. Since 26.42, no tasks, or a task name
 	 * starting with `-`, completes with false without building.
 	 *
-	 * Default completes with false so this addition is binary-compatible: hosts that predate
-	 * the method, and any implementor that does not override it, report "not executed".
+	 * Default completes with false, so an implementor that does not override it reports "not
+	 * executed". The default body is not a compatibility shim: an IDE older than 26.28 has no
+	 * such method and the call fails with `NoSuchMethodError`. Floor `plugin.min_ide_version`
+	 * at 26.28 to use it, or at 26.42 to rely on the checks above.
 	 */
 	fun executeTasks(vararg tasks: String): CompletableFuture<Boolean> = CompletableFuture.completedFuture(false)
 
