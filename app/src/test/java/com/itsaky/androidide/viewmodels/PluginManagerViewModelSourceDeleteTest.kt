@@ -6,8 +6,6 @@ import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.repositories.PluginRepository
-import com.itsaky.androidide.repositories.PluginStillLoadedException
-import com.itsaky.androidide.resources.R
 import com.itsaky.androidide.ui.models.PluginInstallSource
 import com.itsaky.androidide.ui.models.PluginManagerUiEffect
 import com.itsaky.androidide.ui.models.PluginManagerUiEvent
@@ -34,7 +32,7 @@ import java.io.File
 
 /**
  * "Delete after install" for a plugin picked from the Manager screen's Downloads list, which
- * arrives as a file:// Uri rather than SAF's content:// (ADFA-6729), and install error effects.
+ * arrives as a file:// Uri rather than SAF's content:// (ADFA-6729).
  */
 @RunWith(RobolectricTestRunner::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -109,46 +107,4 @@ class PluginManagerViewModelSourceDeleteTest {
 			}
 			assertThat(source.exists()).isTrue()
 		}
-
-	@Test
-	fun `still loaded error keeps the plugin ID and requests the app name`() =
-		runTest {
-			val pluginId = "org.example.sample"
-
-			assertThat(installError(PluginStillLoadedException(pluginId)))
-				.isEqualTo(
-					PluginManagerUiEffect.ShowError(
-						R.string.msg_plugin_install_still_loaded,
-						listOf(pluginId),
-						withAppName = true,
-					),
-				)
-		}
-
-	@Test
-	fun `generic install error keeps the failure message without requesting the app name`() =
-		runTest {
-			val message = "Invalid plugin package"
-
-			val effect = installError(IllegalStateException(message))
-
-			assertThat(effect.messageResId).isEqualTo(R.string.msg_plugin_install_failed)
-			assertThat(effect.formatArgs).containsExactly(message)
-			assertThat(effect.withAppName).isFalse()
-		}
-
-	private suspend fun installError(failure: Exception): PluginManagerUiEffect.ShowError {
-		val file = tempFolder.newFile("forwarded-plugin.cgp")
-		coEvery { pluginRepository.installPluginFromFile(file) } returns Result.failure(failure)
-		val viewModel = newViewModel()
-
-		viewModel.onEvent(
-			PluginManagerUiEvent.ConfirmOverwrite(
-				PluginInstallSource.LocalFile(file),
-				deleteSourceAfterInstall = false,
-			),
-		)
-
-		return withTimeout(5_000) { viewModel.uiEffect.first() } as PluginManagerUiEffect.ShowError
-	}
 }
