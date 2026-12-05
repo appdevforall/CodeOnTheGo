@@ -38,6 +38,7 @@ import com.itsaky.androidide.utils.RecyclableObjectPool
 import com.itsaky.androidide.utils.VMUtils
 import com.itsaky.androidide.utils.isAtLeastR
 import com.itsaky.androidide.utils.isTestMode
+import com.itsaky.androidide.utils.isUnitTestMode
 import com.topjohnwu.superuser.Shell
 import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineName
@@ -60,6 +61,24 @@ import java.io.File
 import java.lang.Thread.UncaughtExceptionHandler
 
 const val EXIT_CODE_CRASH = 1
+
+/**
+ * In a JVM unit test, logs [exception] and returns true, and the caller must then neither pass
+ * the crash on nor exit. Robolectric creates many [IDEApplication] instances in one process, so
+ * the saved previous handler can be another instance's, which loops until StackOverflowError,
+ * and exitProcess would end every remaining test (ADFA-7339). A plain JVM only logs a
+ * background thread's crash too. Always false on a device, including instrumented tests.
+ */
+internal fun logCrashInUnitTest(
+	thread: Thread,
+	exception: Throwable,
+): Boolean {
+	if (!isUnitTestMode()) return false
+	LoggerFactory
+		.getLogger(IDEApplication::class.java)
+		.error("Uncaught exception on thread {} in a unit test", thread.name, exception)
+	return true
+}
 
 class IDEApplication :
 	BaseApplication(),
