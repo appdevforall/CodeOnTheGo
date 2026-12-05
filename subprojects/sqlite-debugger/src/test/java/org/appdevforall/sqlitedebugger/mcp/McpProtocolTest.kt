@@ -206,6 +206,23 @@ class McpProtocolTest {
 		assertEquals(McpProtocol.PARSE_ERROR, JSONObject(r.body!!).getJSONObject("error").getInt("code"))
 	}
 
+	@Test fun textAfterTheJsonIsAParseErrorAndRunsNothing() {
+		var calls = 0
+		val counts = McpTool("counts", "Counts", "Counts its calls.") { _, _ -> JSONObject().put("n", ++calls) }
+		val p = McpProtocol(listOf(counts), "test", { "s${++sessionNumber}" }, 16)
+		val s = session(p)
+		val call = request(7, "tools/call", JSONObject().put("name", "counts")).toString()
+		val batch = JSONArray().put(JSONObject(call)).toString()
+		for (body in listOf("$call garbage", "$call}", "$call {}", "$call // a comment", "$batch ]", "$batch $call")) {
+			val r = p.post(body, s, null)
+			assertEquals(body, 400, r.status)
+			assertEquals(body, McpProtocol.PARSE_ERROR, JSONObject(r.body!!).getJSONObject("error").getInt("code"))
+		}
+		assertEquals("nothing ran", 0, calls)
+		assertEquals(200, p.post("$call \n\t\r ", s, null).status)
+		assertEquals("trailing whitespace is fine", 1, calls)
+	}
+
 	@Test fun batchGetsAnArrayOfReplies() {
 		val p = protocol()
 		val s = session(p)
@@ -630,7 +647,7 @@ class McpProtocolTest {
 	}
 
 	@Test fun clientsThatTrickleOrNeverAuthenticateAreDroppedAndDoNotBlockTheRealOne() {
-		val s = McpHttp(protocol(), { token }, port = 0, headDeadlineMs = 600)
+		val s = McpHttp(protocol(), { token }, port = 0, headDeadlineMs = 2_000)
 		s.start()
 		server = s
 		val port = s.boundPort
@@ -649,12 +666,14 @@ class McpProtocolTest {
 					}
 				}
 			}
-			// the slots are full: a real client is refused with 503
-			assertEquals(503, http(port, "POST", headers = auth, body = initBody()).status)
+			// the slots are full: a real client is refused with 503. The deadline is long enough that a starved
+			// accept thread (a busy CI runner) still has every held connection open when this client arrives.
+			val refusedAtMs = (System.nanoTime() - started) / 1_000_000
+			assertEquals("refused at $refusedAtMs ms", 503, http(port, "POST", headers = auth, body = initBody()).status)
 			val trickler =
 				Thread {
 					try {
-						repeat(20) {
+						repeat(30) {
 							Thread.sleep(200)
 							held[0].getOutputStream().apply {
 								write("X-Slow: 1\r\n".toByteArray())
@@ -669,7 +688,7 @@ class McpProtocolTest {
 			// every held connection is closed by the server within the deadline plus slack
 			for (c in held) assertEquals(-1, c.getInputStream().read())
 			val elapsedMs = (System.nanoTime() - started) / 1_000_000
-			assertTrue("took $elapsedMs ms", elapsedMs < 3_000)
+			assertTrue("took $elapsedMs ms", elapsedMs < 4_400)
 			assertEquals(200, http(port, "POST", headers = auth, body = initBody()).status)
 		} finally {
 			held.forEach { it.close() }
