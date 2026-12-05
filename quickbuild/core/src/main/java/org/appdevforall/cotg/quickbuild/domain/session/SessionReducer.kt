@@ -99,15 +99,21 @@ class SessionReducer {
 				// The flag rides along so the silent warm build cannot clear a failed-start
 				// tone: only a tap or a save is a user gesture.
 				SessionTransition(
-					QuickBuildSessionState.Prebuilding(lastStartFailed = state.lastStartFailed),
+					QuickBuildSessionState.Prebuilding(
+						lastStartFailed = state.lastStartFailed,
+						startRefused = state.startRefused,
+					),
 					listOf(SessionEffect.StartProxyAppPrebuild),
 				)
 			}
 
 			SessionEvent.FileSaved -> {
 				// The save is the clearing gesture, not a retry: no effect on purpose, so a
-				// save can never start a provision the user did not ask for.
-				if (state.lastStartFailed) {
+				// save can never start a provision the user did not ask for. It keeps a
+				// refusal: the project still opts in to the SQLite debugger, so the next tap
+				// would be refused the same way, and a READY bolt would say otherwise. A tap
+				// checks again, so a save that opts the project out shows on the next tap.
+				if (state.lastStartFailed && !state.startRefused) {
 					SessionTransition(QuickBuildSessionState.Idle())
 				} else {
 					SessionTransition(state)
@@ -117,7 +123,8 @@ class SessionReducer {
 			SessionEvent.SessionRestartRequested -> {
 				// Nothing to tear down, but an explicit teardown (project close, a Standard Run
 				// taking over the app id) ends the failed-start story too - the tone must not
-				// survive into whatever comes next.
+				// survive into whatever comes next. A refusal goes as well: the next project
+				// may not opt in to the SQLite debugger, and a tap checks again.
 				if (state.lastStartFailed) {
 					SessionTransition(QuickBuildSessionState.Idle())
 				} else {
@@ -164,13 +171,17 @@ class SessionReducer {
 			// the tooling server); it queues and fires on PrebuildFinished. The tap is also
 			// the retry gesture, so it clears a carried failed-start tone.
 			is SessionEvent.QuickBuildTapped -> {
-				SessionTransition(state.copy(tapQueued = true, lastStartFailed = false), listOf(SessionEffect.RecordAsk))
+				SessionTransition(
+					state.copy(tapQueued = true, lastStartFailed = false, startRefused = false),
+					listOf(SessionEffect.RecordAsk),
+				)
 			}
 
 			SessionEvent.FileSaved -> {
-				// Same clearing gesture as in Idle; the warm build itself is not one.
-				if (state.lastStartFailed) {
-					SessionTransition(state.copy(lastStartFailed = false))
+				// Same clearing gesture as in Idle, and like Idle it keeps a refusal; the warm
+				// build itself is not one.
+				if (state.lastStartFailed && !state.startRefused) {
+					SessionTransition(state.copy(lastStartFailed = false, startRefused = false))
 				} else {
 					SessionTransition(state)
 				}
@@ -186,7 +197,12 @@ class SessionReducer {
 				} else {
 					// A carried failed-start tone goes back to Idle uncleared: the warm build's
 					// outcome is silent either way, and only a tap or a save clears the tone.
-					SessionTransition(QuickBuildSessionState.Idle(lastStartFailed = state.lastStartFailed))
+					SessionTransition(
+						QuickBuildSessionState.Idle(
+							lastStartFailed = state.lastStartFailed,
+							startRefused = state.startRefused,
+						),
+					)
 				}
 			}
 
@@ -300,7 +316,10 @@ class SessionReducer {
 				// lastStartFailed keeps the error tone on the bolt after the failure flash
 				// fades - a plain Idle here read READY right after a failed start (Q8).
 				SessionTransition(
-					QuickBuildSessionState.Idle(lastStartFailed = true),
+					QuickBuildSessionState.Idle(
+						lastStartFailed = true,
+						startRefused = event.message == QuickBuildMessage.DisabledBySqliteDebugger,
+					),
 					listOf(SessionEffect.WithdrawAsk, SessionEffect.SurfaceProvisioningError(event.message)),
 				)
 			}
