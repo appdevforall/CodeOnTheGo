@@ -79,6 +79,39 @@ class AndroidIDEInitScriptPluginTest {
 		}
 	}
 
+	/**
+	 * ADFA-7432: the IDE plugin must load from the module's buildscript classloader, not the
+	 * root's. On the root's, every change to the plugin jar gave every library a new transform key.
+	 * A second init script asks each buildscript classloader for the class of the plugin applied
+	 * to ':app'.
+	 */
+	@Test
+	fun `test the IDE plugin loads from the module's buildscript, not the root's`(
+		@TempDir dir: File,
+	) {
+		val probe = File(dir, "probe.init.gradle")
+		probe.writeText(
+			"""
+			gradle.projectsEvaluated { g ->
+				def app = g.rootProject.project(':app')
+				def plugin = app.plugins.findPlugin('${BuildInfo.PACKAGE_NAME}')
+				if (plugin == null) throw new GradleException("The IDE plugin was not applied to :app")
+				def name = plugin.getClass().name
+				def visible = { p ->
+					try { p.buildscript.classLoader.loadClass(name); true } catch (ClassNotFoundException ignored) { false }
+				}
+				println "IDE plugin visible from the root buildscript: ${'$'}{visible(g.rootProject)}"
+				println "IDE plugin visible from the :app buildscript: ${'$'}{visible(app)}"
+			}
+			""".trimIndent(),
+		)
+
+		val result = buildProject(configureArgs = { it += listOf("--init-script", probe.absolutePath) })
+
+		assertThat(result.output).contains("IDE plugin visible from the :app buildscript: true")
+		assertThat(result.output).contains("IDE plugin visible from the root buildscript: false")
+	}
+
 	@Test
 	fun `test log sender is not applied unless enabled`() {
 		val result = buildProject()

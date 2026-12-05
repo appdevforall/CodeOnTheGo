@@ -75,8 +75,7 @@ class AndroidIDEInitScriptPlugin : Plugin<Gradle> {
 		 * (`apply false` in the root build file), and Gradle keys every artifact transform on the
 		 * classpath of the classloader that loaded it. With the plugin jar on the root classpath,
 		 * every change to the jar (any IDE update that changes this plugin) gave every library a
-		 * new transform key, so each project transformed all its libraries again: on a Galaxy J7,
-		 * 880 new entries (68 MB) and a clean build of 10 minutes instead of 3 (ADFA-7432). A
+		 * new transform key, so each project transformed all its libraries again (ADFA-7432). A
 		 * module's classloader is a child of the root's, so the plugin still sees the Android
 		 * Gradle plugin's classes, and the root classloader no longer changes with the jar.
 		 */
