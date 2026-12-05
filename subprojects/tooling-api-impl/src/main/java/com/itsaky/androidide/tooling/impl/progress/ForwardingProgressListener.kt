@@ -18,6 +18,8 @@
 package com.itsaky.androidide.tooling.impl.progress
 
 import com.itsaky.androidide.tooling.api.IToolingApiClient
+import com.itsaky.androidide.tooling.events.internal.DefaultOperationDescriptor
+import com.itsaky.androidide.tooling.events.transform.TransformCountEvent
 import com.itsaky.androidide.tooling.impl.Main
 import org.gradle.tooling.events.FinishEvent
 import org.gradle.tooling.events.ProgressEvent
@@ -36,16 +38,33 @@ import org.gradle.tooling.events.test.TestProgressEvent
 import org.gradle.tooling.events.test.TestStartEvent
 import org.gradle.tooling.events.transform.TransformFinishEvent
 import org.gradle.tooling.events.transform.TransformProgressEvent
-import org.gradle.tooling.events.transform.TransformStartEvent
+import org.gradle.tooling.events.transform.TransformSuccessResult
 import org.gradle.tooling.events.work.WorkItemFinishEvent
 import org.gradle.tooling.events.work.WorkItemProgressEvent
 import org.gradle.tooling.events.work.WorkItemStartEvent
+import org.slf4j.LoggerFactory
+import java.util.concurrent.Future
 
 /**
- * A [ProgressListener] which forwards all of its event to [IToolingApiClient].
+ * A [ProgressListener] which forwards its events to [IToolingApiClient], except transform events: those
+ * are counted per launcher, so per sync or build (ADFA-7442).
  * @author Akash Yadav
  */
-class ForwardingProgressListener : ProgressListener {
+class ForwardingProgressListener internal constructor(
+	nowMs: () -> Long,
+	schedule: (delayMs: Long, task: Runnable) -> Future<*>,
+) : ProgressListener {
+	constructor() : this(TransformCountThrottle.systemClock, TransformCountThrottle.sharedTimer)
+
+	private val transformCounts =
+		TransformCountThrottle(
+			send = { count ->
+				Main.client?.onProgressEvent(TransformCountEvent(count, DISPLAY_NAME, System.currentTimeMillis(), DESCRIPTOR))
+			},
+			nowMs = nowMs,
+			schedule = schedule,
+		)
+
 	override fun statusChanged(event: ProgressEvent?) {
 		if (event == null || Main.client == null) {
 			return
@@ -53,6 +72,13 @@ class ForwardingProgressListener : ProgressListener {
 
 		// File download progress event must not be sent
 		if (event.descriptor is FileDownloadOperationDescriptor) {
+			return
+		}
+
+		if (event is TransformProgressEvent) {
+			if (event is TransformFinishEvent && event.result is TransformSuccessResult) {
+				transformCounts.onTransformFinished()
+			}
 			return
 		}
 
@@ -82,14 +108,6 @@ class ForwardingProgressListener : ProgressListener {
 					}
 				}
 
-				is TransformProgressEvent -> {
-					when (event) {
-						is TransformStartEvent -> EventTransformer.transformStart(event)
-						is TransformFinishEvent -> EventTransformer.transformFinish(event)
-						else -> EventTransformer.transformProgress(event)
-					}
-				}
-
 				is WorkItemProgressEvent -> {
 					when (event) {
 						is WorkItemStartEvent -> EventTransformer.workStart(event)
@@ -112,5 +130,20 @@ class ForwardingProgressListener : ProgressListener {
 			}
 
 		Main.client?.onProgressEvent(ideEvent)
+	}
+
+	/** Sends the held count and stops later sends; call before the run's result is reported. */
+	fun flush() {
+		try {
+			transformCounts.flush()
+		} catch (err: Exception) {
+			log.warn("Could not send the final transform count", err)
+		}
+	}
+
+	private companion object {
+		const val DISPLAY_NAME = "Library transforms"
+		val DESCRIPTOR = DefaultOperationDescriptor(name = "transforms", displayName = DISPLAY_NAME)
+		val log = LoggerFactory.getLogger(ForwardingProgressListener::class.java)
 	}
 }

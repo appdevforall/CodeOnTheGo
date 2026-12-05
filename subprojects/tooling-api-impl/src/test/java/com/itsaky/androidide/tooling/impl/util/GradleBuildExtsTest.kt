@@ -5,6 +5,7 @@ import com.itsaky.androidide.tooling.api.messages.ClientGradleBuildConfig
 import com.itsaky.androidide.tooling.api.messages.GradleBuildParams
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import org.gradle.tooling.BuildLauncher
 import org.gradle.tooling.events.OperationType
 import org.gradle.tooling.events.ProgressListener
@@ -65,5 +66,17 @@ class GradleBuildExtsTest {
 		launcher.configureFrom(buildParams = GradleBuildParams(gradleArgs = listOf("-Pa=b")))
 
 		assertThat(arguments).containsExactly("-Pa=b")
+	}
+
+	@Test
+	fun givenAnyConfig_whenConfiguring_thenItReturnsTheListenerItAddedForTransforms() {
+		val listener = slot<ProgressListener>()
+		val types = slot<Set<OperationType>>()
+		every { launcher.addProgressListener(capture(listener), capture(types)) } returns launcher
+
+		val returned = launcher.configureFrom()
+
+		assertThat(returned).isSameInstanceAs(listener.captured)
+		assertThat(types.captured).contains(OperationType.TRANSFORM)
 	}
 }
