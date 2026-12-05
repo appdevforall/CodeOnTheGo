@@ -34,8 +34,8 @@ interface DebugEngine {
 
 	/**
 	 * Records the first [maxRowsPerStatement] rows of each statement as [EventKind.ROW] events while a
-	 * client is connected; 0 turns it off, as at install. TEXT and BLOB values are cut at [maxValueBytes]
-	 * and a row's data at [maxRowBytes] (`sqlitedbg_set_row_capture`).
+	 * client is connected; 0 turns it off, as at install. A TEXT value is cut at [maxValueBytes], a longer
+	 * BLOB keeps no bytes, and a row's data stops at [maxRowBytes] (`sqlitedbg_set_row_capture`).
 	 */
 	fun setRowCapture(
 		maxRowsPerStatement: Int,
@@ -194,7 +194,7 @@ data class RowValues(
 	 * [columnCount] when the row's data reached its limit.
 	 */
 	val values: List<Any?>,
-	/** Indexes into [values] of TEXT and BLOB values that were cut at the value limit. */
+	/** Indexes into [values] of TEXT and BLOB values over the value limit: a TEXT keeps a prefix, a BLOB an empty [ByteArray]. */
 	val cutIndexes: Set<Int>,
 )
 
