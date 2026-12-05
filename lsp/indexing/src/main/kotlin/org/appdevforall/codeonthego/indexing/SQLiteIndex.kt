@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.indexing
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import androidx.annotation.VisibleForTesting
@@ -30,45 +31,51 @@ import kotlin.collections.iterator
 /**
  * An [Index] backed by SQLite via AndroidX.
  *
- * Creates a table dynamically based on the [IndexDescriptor]:
+ * Creates its tables from the [IndexDescriptor]:
  * ```
+ * CREATE TABLE IF NOT EXISTS {name}_sources (
+ *     _sid INTEGER PRIMARY KEY AUTOINCREMENT,
+ *     _source_id TEXT NOT NULL UNIQUE,
+ *     _fingerprint TEXT            -- NULL until an insertSource pass completes
+ * );
  * CREATE TABLE IF NOT EXISTS {name} (
  *     _key TEXT NOT NULL,
- *     _source_id TEXT NOT NULL,
+ *     _sid INTEGER NOT NULL,
  *     f_{field1} TEXT,
  *     f_{field1}_lower TEXT,  -- if prefix-searchable
  *     f_{field2} TEXT,
  *     ...
  *     _payload BLOB NOT NULL,
  *     _gen INTEGER NOT NULL DEFAULT 0,
- *     PRIMARY KEY (_source_id, _key)
+ *     PRIMARY KEY (_sid, _key)
  * );
  * ```
  *
- * A row is identified by its source and key together, so the same key (a class present in two
- * JARs, say) has one row per source. The primary key leads with `_source_id`, which is what serves
- * source-scoped reads and bulk removal.
+ * Rows and SQL indexes hold a source's `_sid`, not its source id; a [SourceMap] in memory converts
+ * between the two, so queries need no join. A row is identified by its source and key together, so
+ * the same key (a class present in two JARs, say) has one row per source. The primary key leads with
+ * `_sid`, which serves source-scoped reads and bulk removal.
  *
  * `_gen` is the [insertSource] pass that wrote the row. Re-indexing a source overwrites its rows in
  * place and only then deletes the ones the pass did not write, so a reader never finds the source
  * missing or half-loaded while it is re-indexed: it sees the old rows, the new ones, or both.
  *
  * SQL indexes are created on:
- * - `(_key, _source_id)` (for key lookups, already ordered by source)
+ * - `(_key, _sid)` (for key lookups)
  * - Each `f_{field}` (for equality filter)
  * - Each `f_{field}_lower` (for prefix search)
  *
  * The [PackageTree] lives in a second table, filled from [IndexDescriptor.packageOf]:
  * ```
  * CREATE TABLE IF NOT EXISTS {name}_packages (
- *     _source_id TEXT NOT NULL,
+ *     _sid INTEGER NOT NULL,
  *     name TEXT NOT NULL,     -- full dotted name
  *     parent TEXT NOT NULL,   -- '' for a root package
  *     _gen INTEGER NOT NULL DEFAULT 0,
- *     PRIMARY KEY (_source_id, name)
+ *     PRIMARY KEY (_sid, name)
  * ) WITHOUT ROWID;
  * ```
- * with an index on `(parent, _source_id)`, which serves both lookups. A batch writes its entries'
+ * with an index on `(parent, _sid)`, which serves both lookups. A batch writes its entries'
  * packages and their ancestors in the same transaction as the entries, and removing a source
  * removes its packages in the same transaction as its entries. A package row is only removed with
  * its source or by an [insertSource] pass that no longer has it, so replacing a single entry with
@@ -99,7 +106,7 @@ import kotlin.collections.iterator
  *               discards every table in it; each index sharing the file recreates its own table
  *               when it opens. Indexes sharing a file must therefore pass the same version.
  * @param batchSize Number of rows per INSERT transaction.
- * @param sourceIdChunkSize Max number of `_source_id` placeholders per source-scoped statement.
+ * @param sourceIdChunkSize Max number of `_sid` placeholders per source-scoped statement.
  *               See [SOURCE_ID_CHUNK_SIZE].
  * @param lifetime The project session owning this index; once it has ended, use after close is
  *               expected and logged at DEBUG instead of ERROR.
@@ -125,9 +132,9 @@ class SQLiteIndex<T : Indexable>(
 		private const val DELETE_CHUNK_SIZE = 900
 
 		/**
-		 * Default max number of `_source_id` placeholders per source-scoped statement (see
+		 * Default max number of `_sid` placeholders per source-scoped statement (see
 		 * [sourceIdChunkSize]), under the same bound-parameter limit as [DELETE_CHUNK_SIZE]. A scoped
-		 * query runs one statement per chunk; chunks are disjoint on `_source_id`, so no row can be
+		 * query runs one statement per chunk; chunks are disjoint on `_sid`, so no row can be
 		 * returned by two of them.
 		 *
 		 * The gap between 900 and SQLite's 999 limit is headroom for the statement's other bound
@@ -167,7 +174,7 @@ class SQLiteIndex<T : Indexable>(
 
 	private val tableName = descriptor.name.replace(Regex("[^a-zA-Z0-9_]"), "_")
 
-	/** One row per source that was indexed with a fingerprint, see [insertSource]. */
+	/** One row per source: its `_sid`, its source id and, once a pass completes, its fingerprint. */
 	private val sourcesTableName = "${tableName}_sources"
 
 	/** One row per package per source, see [PackageTree]. */
@@ -191,7 +198,18 @@ class SQLiteIndex<T : Indexable>(
 			.filter { it.selective }
 			.mapTo(HashSet()) { it.name }
 
+	/** Fields read back with each row and passed to [IndexDescriptor.deserialize]; see [readRow]. */
+	private val restoredFields =
+		descriptor.restoredFields.onEach { require(it in fieldColumns) { "Restored field $it is not declared" } }
+
+	/** The columns [query] reads: the source number, the key, the restored fields, the payload. */
+	private val rowColumns =
+		(listOf("_sid", "_key") + restoredFields.map { fieldColumns.getValue(it) } + "_payload").joinToString(", ")
+
 	private val mutex = Mutex()
+
+	/** Path to `_sid` for every sources row. Replaced, never mutated, and only under [mutex]. */
+	@Volatile private var sourceMap: SourceMap = SourceMap.EMPTY
 
 	@Volatile private var closed = false
 	override val isOpen: Boolean
@@ -236,25 +254,39 @@ class SQLiteIndex<T : Indexable>(
 
 		// Ensure table exists (for shared databases)
 		createTable(db)
+		reloadSourceMapLocked()
 	}
 
 	override fun query(query: IndexQuery): Sequence<T> =
 		runBlocking {
 			ifOpen("query", emptySequence()) {
+				val scope = resolveScope(query.sourceId, query.sourceIds)
 				val limit = effectiveLimit(query)
+				if (query.key != null) {
+					// `_sid` order is insertion order, so a key's rows are sorted here: a limited key
+					// lookup must return the smallest source id (see Index.get).
+					val rows = ArrayList<StoredRow>()
+					for (chunk in sidChunks(scope)) {
+						val (sql, args) = buildSelectQuery(query, chunk, Int.MAX_VALUE)
+						db.query(sql, args.toTypedArray()).use {
+							while (it.moveToNext()) readRow(it, scope)?.let { row -> rows.add(row) }
+						}
+					}
+					return@ifOpen rows
+						.sortedBy { it.sourceId }
+						.take(limit)
+						.map { decode(it) }
+						.asSequence()
+				}
 				val results = mutableListOf<T>()
-				for (chunk in sourceIdChunks(query)) {
+				for (chunk in sidChunks(scope)) {
 					if (results.size >= limit) {
 						break
 					}
 
 					val (sql, args) = buildSelectQuery(query, chunk, limit - results.size)
-					val cursor = db.query(sql, args.toTypedArray())
-					cursor.use {
-						val payloadIdx = it.getColumnIndexOrThrow("_payload")
-						while (it.moveToNext()) {
-							results.add(descriptor.deserialize(it.getBlob(payloadIdx)))
-						}
+					db.query(sql, args.toTypedArray()).use {
+						while (it.moveToNext()) readRow(it, scope)?.let { row -> results.add(decode(row)) }
 					}
 				}
 				results.asSequence()
@@ -263,31 +295,15 @@ class SQLiteIndex<T : Indexable>(
 
 	override suspend fun get(key: String): T? =
 		withContext(Dispatchers.IO) {
-			ifOpen("get", null) {
-				val cursor =
-					db.query(
-						"SELECT _payload FROM $tableName WHERE _key = ? ORDER BY _source_id LIMIT 1",
-						arrayOf(key),
-					)
-				cursor.use {
-					if (it.moveToFirst()) {
-						descriptor.deserialize(it.getBlob(0))
-					} else {
-						null
-					}
-				}
-			}
+			// Through query, which sorts by source id; outside ifOpen, as the mutex is not reentrant.
+			query(IndexQuery.byKey(key)).firstOrNull()
 		}
 
 	override suspend fun containsSource(sourceId: String): Boolean =
 		withContext(Dispatchers.IO) {
 			ifOpen("containsSource", false) {
-				val cursor =
-					db.query(
-						"SELECT 1 FROM $tableName WHERE _source_id = ? LIMIT 1",
-						arrayOf(sourceId),
-					)
-				cursor.use { it.moveToFirst() }
+				val sid = sourceMap.sidByPath[sourceId] ?: return@ifOpen false
+				db.query("SELECT 1 FROM $tableName WHERE _sid = ? LIMIT 1", arrayOf<Any>(sid)).use { it.moveToFirst() }
 			}
 		}
 
@@ -315,7 +331,8 @@ class SQLiteIndex<T : Indexable>(
 				 * with the full limit can itself hold more distinct new values than remain in the budget.
 				 */
 				val values = LinkedHashSet<String>()
-				for (chunk in sourceIdChunks(query)) {
+				val scope = resolveScope(query.sourceId, query.sourceIds)
+				for (chunk in sidChunks(scope)) {
 					if (values.size >= limit) {
 						break
 					}
@@ -336,18 +353,18 @@ class SQLiteIndex<T : Indexable>(
 	/**
 	 * Replaces [sourceId]'s rows with [entries] without ever removing the source from view.
 	 *
-	 * The source's fingerprint is dropped first, then each batch overwrites rows in place under a
-	 * new generation, and the last transaction deletes the rows and packages of older generations and
-	 * records [fingerprint]. A pass that fails or is cancelled part-way leaves the old rows mixed with
-	 * the new and no fingerprint, so the next pass re-indexes the source.
+	 * Its sources row is created if needed and its fingerprint cleared first, then each batch overwrites
+	 * rows in place under a new generation, and the last transaction deletes the rows and packages of
+	 * older generations and records [fingerprint]. A pass that fails or is cancelled part-way leaves the
+	 * old rows mixed with the new and no fingerprint, so the next pass re-indexes the source.
 	 */
 	override suspend fun insertSource(
 		sourceId: String,
 		fingerprint: String,
 		entries: Flow<T>,
 	) = withContext(Dispatchers.IO) {
-		val generation = ifOpen("insertSource", null) { beginPassLocked(sourceId) } ?: return@withContext
-		insertBatched(entries, SourcePass(sourceId, fingerprint, generation))
+		val pass = ifOpen("insertSource", null) { beginPassLocked(sourceId, fingerprint) } ?: return@withContext
+		insertBatched(entries, pass)
 	}
 
 	override suspend fun sourceFingerprint(sourceId: String): String? =
@@ -364,7 +381,7 @@ class SQLiteIndex<T : Indexable>(
 	override suspend fun sourceFingerprints(): Map<String, String> =
 		withContext(Dispatchers.IO) {
 			ifOpen("sourceFingerprints", emptyMap()) {
-				db.query("SELECT _source_id, _fingerprint FROM $sourcesTableName").use { cursor ->
+				db.query("SELECT _source_id, _fingerprint FROM $sourcesTableName WHERE _fingerprint IS NOT NULL").use { cursor ->
 					buildMap {
 						while (cursor.moveToNext()) {
 							put(cursor.getString(0), cursor.getString(1))
@@ -381,7 +398,7 @@ class SQLiteIndex<T : Indexable>(
 		runBlocking {
 			ifOpen("subpackages", emptySet()) {
 				val names = HashSet<String>()
-				for (chunk in sourceIdChunks(sourceIds)) {
+				for (chunk in sidChunks(resolveScope(null, sourceIds))) {
 					val (sql, args) = buildSubpackagesQuery(parent, chunk)
 					db.query(sql, args.toTypedArray()).use {
 						while (it.moveToNext()) {
@@ -399,7 +416,7 @@ class SQLiteIndex<T : Indexable>(
 	): Boolean =
 		runBlocking {
 			ifOpen("containsPackage", false) {
-				sourceIdChunks(sourceIds).any { chunk ->
+				sidChunks(resolveScope(null, sourceIds)).any { chunk ->
 					val (sql, args) = buildContainsPackageQuery(name, chunk)
 					db.query(sql, args.toTypedArray()).use { it.moveToFirst() }
 				}
@@ -420,31 +437,30 @@ class SQLiteIndex<T : Indexable>(
 		entries: Flow<T>,
 		pass: SourcePass?,
 	) = withContext(Dispatchers.IO) {
-		val generation = pass?.generation ?: 0L
 		val batch = mutableListOf<T>()
 		entries.collect { entry ->
 			batch.add(entry)
 			if (batch.size >= batchSize) {
 				ensureActive()
-				ifOpen("insert") { insertBatchLocked(batch, generation, completing = null) }
+				ifOpen("insert") { insertBatchLocked(batch, pass, completing = false) }
 				batch.clear()
 			}
 		}
 		if (batch.isNotEmpty() || pass != null) {
 			ensureActive()
-			ifOpen("insert") { insertBatchLocked(batch, generation, completing = pass) }
+			ifOpen("insert") { insertBatchLocked(batch, pass, completing = pass != null) }
 		}
 	}
 
 	override suspend fun insert(entry: T) =
 		withContext(Dispatchers.IO) {
-			ifOpen("insert") { insertBatchLocked(listOf(entry), generation = 0L, completing = null) }
+			ifOpen("insert") { insertBatchLocked(listOf(entry), pass = null, completing = false) }
 		}
 
 	override suspend fun removeBySource(sourceId: String) = removeBySources(listOf(sourceId))
 
 	/**
-	 * Remove every row whose `_source_id` is in [sourceIds], with those sources' fingerprints,
+	 * Remove every row of the sources in [sourceIds], with their sources rows and fingerprints,
 	 * using a single SQLite transaction. The ids are split into chunks of at most
 	 * [DELETE_CHUNK_SIZE] so each `DELETE ... IN (?, ?, ...)` stays within SQLite's
 	 * bound-parameter limit; all chunks run inside the one transaction, so the batch commits
@@ -460,23 +476,17 @@ class SQLiteIndex<T : Indexable>(
 				try {
 					for (chunk in sourceIds.chunked(DELETE_CHUNK_SIZE)) {
 						val placeholders = chunk.joinToString(",") { "?" }
-						db.execSQL(
-							"DELETE FROM $tableName WHERE _source_id IN ($placeholders)",
-							chunk.toTypedArray(),
-						)
-						db.execSQL(
-							"DELETE FROM $sourcesTableName WHERE _source_id IN ($placeholders)",
-							chunk.toTypedArray(),
-						)
-						db.execSQL(
-							"DELETE FROM $packagesTableName WHERE _source_id IN ($placeholders)",
-							chunk.toTypedArray(),
-						)
+						val sids = "SELECT _sid FROM $sourcesTableName WHERE _source_id IN ($placeholders)"
+						val args = chunk.toTypedArray()
+						db.execSQL("DELETE FROM $tableName WHERE _sid IN ($sids)", args)
+						db.execSQL("DELETE FROM $packagesTableName WHERE _sid IN ($sids)", args)
+						db.execSQL("DELETE FROM $sourcesTableName WHERE _source_id IN ($placeholders)", args)
 					}
 					db.setTransactionSuccessful()
 				} finally {
 					db.endTransaction()
 				}
+				sourcesRemovedLocked(sourceIds)
 			}
 		}
 
@@ -492,6 +502,7 @@ class SQLiteIndex<T : Indexable>(
 				} finally {
 					db.endTransaction()
 				}
+				sourceMap = SourceMap.EMPTY
 			}
 		}
 
@@ -612,7 +623,7 @@ class SQLiteIndex<T : Indexable>(
 		val columns =
 			buildString {
 				append("_key TEXT NOT NULL, ")
-				append("_source_id TEXT NOT NULL, ")
+				append("_sid INTEGER NOT NULL, ")
 
 				for (field in descriptor.fields) {
 					val col = fieldColumns[field.name]!!
@@ -626,25 +637,27 @@ class SQLiteIndex<T : Indexable>(
 
 				append("_payload BLOB NOT NULL, ")
 				append("_gen INTEGER NOT NULL DEFAULT 0, ")
-				append("PRIMARY KEY (_source_id, _key)")
+				append("PRIMARY KEY (_sid, _key)")
 			}
 
 		db.execSQL("CREATE TABLE IF NOT EXISTS $tableName ($columns)")
+		// AUTOINCREMENT never reuses a removed source's number, so a stale scope cannot match another source.
 		db.execSQL(
-			"CREATE TABLE IF NOT EXISTS $sourcesTableName (_source_id TEXT NOT NULL PRIMARY KEY, _fingerprint TEXT NOT NULL)",
+			"CREATE TABLE IF NOT EXISTS $sourcesTableName " +
+				"(_sid INTEGER PRIMARY KEY AUTOINCREMENT, _source_id TEXT NOT NULL UNIQUE, _fingerprint TEXT)",
 		)
 
 		db.execSQL(
 			"CREATE TABLE IF NOT EXISTS $packagesTableName " +
-				"(_source_id TEXT NOT NULL, name TEXT NOT NULL, parent TEXT NOT NULL, _gen INTEGER NOT NULL DEFAULT 0, " +
-				"PRIMARY KEY (_source_id, name)) WITHOUT ROWID",
+				"(_sid INTEGER NOT NULL, name TEXT NOT NULL, parent TEXT NOT NULL, _gen INTEGER NOT NULL DEFAULT 0, " +
+				"PRIMARY KEY (_sid, name)) WITHOUT ROWID",
 		)
 		db.execSQL(
-			"CREATE INDEX IF NOT EXISTS idx_${packagesTableName}_parent ON $packagesTableName(parent, _source_id)",
+			"CREATE INDEX IF NOT EXISTS idx_${packagesTableName}_parent ON $packagesTableName(parent, _sid)",
 		)
 
 		db.execSQL(
-			"CREATE INDEX IF NOT EXISTS idx_${tableName}_key ON $tableName(_key, _source_id)",
+			"CREATE INDEX IF NOT EXISTS idx_${tableName}_key ON $tableName(_key, _sid)",
 		)
 
 		for (field in descriptor.fields) {
@@ -662,86 +675,120 @@ class SQLiteIndex<T : Indexable>(
 		}
 	}
 
-	/**
-	 * Drops [sourceId]'s fingerprint and returns the generation for a new pass over it: one past any
-	 * its rows or packages carry.
-	 */
-	private fun beginPassLocked(sourceId: String): Long {
+	/** Starts a pass: gets or creates the sources row, clears its fingerprint, picks the next generation. */
+	private fun beginPassLocked(
+		sourceId: String,
+		fingerprint: String,
+	): SourcePass {
+		val created = HashMap<String, Long>()
 		db.beginTransaction()
-		try {
-			db.execSQL("DELETE FROM $sourcesTableName WHERE _source_id = ?", arrayOf(sourceId))
-			val generation =
-				db
-					.query(
-						"SELECT MAX(IFNULL((SELECT MAX(_gen) FROM $tableName WHERE _source_id = ?1), 0), " +
-							"IFNULL((SELECT MAX(_gen) FROM $packagesTableName WHERE _source_id = ?1), 0)) + 1",
-						arrayOf(sourceId),
-					).use { if (it.moveToFirst()) it.getLong(0) else 1L }
-			db.setTransactionSuccessful()
-			return generation
-		} finally {
-			db.endTransaction()
-		}
+		val pass =
+			try {
+				val sid = sidLocked(sourceId, created)
+				db.execSQL("UPDATE $sourcesTableName SET _fingerprint = NULL WHERE _sid = ?", arrayOf<Any>(sid))
+				val generation =
+					db
+						.query(
+							"SELECT MAX(IFNULL((SELECT MAX(_gen) FROM $tableName WHERE _sid = ?1), 0), " +
+								"IFNULL((SELECT MAX(_gen) FROM $packagesTableName WHERE _sid = ?1), 0)) + 1",
+							arrayOf<Any>(sid),
+						).use { if (it.moveToFirst()) it.getLong(0) else 1L }
+				db.setTransactionSuccessful()
+				SourcePass(sourceId, sid, fingerprint, generation)
+			} finally {
+				db.endTransaction()
+			}
+		sourcesAddedLocked(created)
+		return pass
 	}
 
 	/**
-	 * Writes [entries] under [generation]. When [completing] is set, also deletes that source's rows
-	 * and packages from older generations and records its fingerprint, in the same transaction.
+	 * Returns [sourceId]'s `_sid`, creating its sources row (no fingerprint) if it has none; a new row
+	 * goes into [created], which the caller adds to [sourceMap] once its transaction commits. Never
+	 * `INSERT OR REPLACE`: that deletes the row, and AUTOINCREMENT then gives the source a new `_sid`.
+	 */
+	private fun sidLocked(
+		sourceId: String,
+		created: MutableMap<String, Long>,
+	): Long {
+		sourceMap.sidByPath[sourceId]?.let { return it }
+		created[sourceId]?.let { return it }
+		db.execSQL("INSERT OR IGNORE INTO $sourcesTableName (_source_id) VALUES (?)", arrayOf<Any>(sourceId))
+		val sid =
+			db.query("SELECT _sid FROM $sourcesTableName WHERE _source_id = ?", arrayOf<Any>(sourceId)).use {
+				check(it.moveToFirst()) { "No sources row for $sourceId" }
+				it.getLong(0)
+			}
+		created[sourceId] = sid
+		return sid
+	}
+
+	private fun entrySidLocked(
+		entry: T,
+		pass: SourcePass?,
+		created: MutableMap<String, Long>,
+	): Long = if (pass != null && entry.sourceId == pass.sourceId) pass.sid else sidLocked(entry.sourceId, created)
+
+	/**
+	 * Writes [entries] under [pass]'s generation, if any. The last batch of a pass ([completing]) also
+	 * deletes the source's older generations and records its fingerprint, in the same transaction.
 	 */
 	private fun insertBatchLocked(
 		entries: List<T>,
-		generation: Long,
-		completing: SourcePass?,
+		pass: SourcePass?,
+		completing: Boolean,
 	) {
+		val generation = pass?.generation ?: 0L
+		val created = HashMap<String, Long>()
 		db.beginTransaction()
 		try {
+			if (pass != null) checkPassSourceLocked(pass)
 			for (entry in entries) {
-				val cv =
-					ContentValues().apply {
-						put("_key", entry.key)
-						put("_source_id", entry.sourceId)
-
-						val fields = descriptor.fieldValues(entry)
-						for ((fieldName, value) in fields) {
-							val col = fieldColumns[fieldName] ?: continue
-							put(col, value)
-
-							val lowerCol = prefixColumns[fieldName]
-							if (lowerCol != null) {
-								put(lowerCol, value?.lowercase())
-							}
-						}
-
-						put("_payload", descriptor.serialize(entry))
-						put("_gen", generation)
-					}
-
-				db.insert(
-					tableName,
-					SQLiteDatabase.CONFLICT_REPLACE,
-					cv,
-				)
+				insertRowLocked(entry, entrySidLocked(entry, pass, created), generation)
 			}
-			insertPackagesLocked(entries, generation)
-			if (completing != null) {
-				completePassLocked(completing)
-			}
+			insertPackagesLocked(entries, pass, created, generation)
+			if (completing) completePassLocked(checkNotNull(pass))
 			db.setTransactionSuccessful()
 		} finally {
 			db.endTransaction()
 		}
+		sourcesAddedLocked(created)
+	}
+
+	private fun insertRowLocked(
+		entry: T,
+		sid: Long,
+		generation: Long,
+	) {
+		val cv =
+			ContentValues().apply {
+				put("_key", entry.key)
+				put("_sid", sid)
+				for ((fieldName, value) in descriptor.fieldValues(entry)) {
+					val col = fieldColumns[fieldName] ?: continue
+					put(col, value)
+					prefixColumns[fieldName]?.let { put(it, value?.lowercase()) }
+				}
+				put("_payload", descriptor.serialize(entry))
+				put("_gen", generation)
+			}
+		db.insert(tableName, SQLiteDatabase.CONFLICT_REPLACE, cv)
+	}
+
+	/** Fails [pass] if its source was removed since it began: it would write a new `_sid` but complete the old. */
+	private fun checkPassSourceLocked(pass: SourcePass) {
+		val current =
+			db.query("SELECT _source_id FROM $sourcesTableName WHERE _sid = ?", arrayOf<Any>(pass.sid)).use {
+				if (it.moveToFirst()) it.getString(0) else null
+			}
+		check(current == pass.sourceId) { "Source ${pass.sourceId} was removed during its pass" }
 	}
 
 	private fun completePassLocked(pass: SourcePass) {
-		val args = arrayOf<Any>(pass.sourceId, pass.generation)
-		db.execSQL("DELETE FROM $tableName WHERE _source_id = ? AND _gen <> ?", args)
-		db.execSQL("DELETE FROM $packagesTableName WHERE _source_id = ? AND _gen <> ?", args)
-		val cv =
-			ContentValues().apply {
-				put("_source_id", pass.sourceId)
-				put("_fingerprint", pass.fingerprint)
-			}
-		db.insert(sourcesTableName, SQLiteDatabase.CONFLICT_REPLACE, cv)
+		val args = arrayOf<Any>(pass.sid, pass.generation)
+		db.execSQL("DELETE FROM $tableName WHERE _sid = ? AND _gen <> ?", args)
+		db.execSQL("DELETE FROM $packagesTableName WHERE _sid = ? AND _gen <> ?", args)
+		db.execSQL("UPDATE $sourcesTableName SET _fingerprint = ? WHERE _sid = ?", arrayOf<Any>(pass.fingerprint, pass.sid))
 	}
 
 	/**
@@ -750,18 +797,21 @@ class SQLiteIndex<T : Indexable>(
 	 */
 	private fun insertPackagesLocked(
 		entries: List<T>,
+		pass: SourcePass?,
+		created: MutableMap<String, Long>,
 		generation: Long,
 	) {
-		val seen = HashSet<Pair<String, String>>()
+		val seen = HashSet<Pair<Long, String>>()
 		for (entry in entries) {
 			val name = descriptor.packageOf(entry) ?: continue
+			val sid = entrySidLocked(entry, pass, created)
 			for (pkg in packageWithAncestors(name)) {
-				if (!seen.add(entry.sourceId to pkg)) {
+				if (!seen.add(sid to pkg)) {
 					break
 				}
 				val cv =
 					ContentValues().apply {
-						put("_source_id", entry.sourceId)
+						put("_sid", sid)
 						put("name", pkg)
 						put("parent", parentPackage(pkg))
 						put("_gen", generation)
@@ -771,17 +821,57 @@ class SQLiteIndex<T : Indexable>(
 		}
 	}
 
-	/** One [insertSource] pass: the source, the fingerprint it records, and the generation it writes. */
+	/** Rebuilds [sourceMap] from the sources table; on open, before another thread can reach it. */
+	private fun reloadSourceMapLocked() {
+		val sids = HashMap<String, Long>()
+		db.query("SELECT _source_id, _sid FROM $sourcesTableName").use {
+			while (it.moveToNext()) sids[it.getString(0)] = it.getLong(1)
+		}
+		sourceMap = SourceMap(sids)
+	}
+
+	/** Adds what a committed transaction [created]; not a reload, as the Kotlin file index adds a source per insert. */
+	private fun sourcesAddedLocked(created: Map<String, Long>) {
+		if (created.isNotEmpty()) sourceMap = SourceMap(sourceMap.sidByPath + created)
+	}
+
+	private fun sourcesRemovedLocked(sourceIds: Collection<String>) {
+		sourceMap = SourceMap(sourceMap.sidByPath - sourceIds.toSet())
+	}
+
+	/** One [insertSource] pass: the source, its `_sid`, the fingerprint it records, the generation it writes. */
 	private data class SourcePass(
 		val sourceId: String,
+		val sid: Long,
 		val fingerprint: String,
 		val generation: Long,
 	)
 
 	private data class SqlQuery(
 		val sql: String,
-		val args: List<String>,
+		val args: List<Any>,
 	)
+
+	private class StoredRow(
+		val sourceId: String,
+		val key: String,
+		val restored: Map<String, String?>,
+		val payload: ByteArray,
+	)
+
+	/** Reads a [rowColumns] row, reported under its path in [scope], else its first path; null if none. */
+	private fun readRow(
+		cursor: Cursor,
+		scope: Map<Long, String>?,
+	): StoredRow? {
+		val sid = cursor.getLong(0)
+		val sourceId = scope?.get(sid) ?: sourceMap.firstPathOf(sid) ?: return null
+		val restored = HashMap<String, String?>(restoredFields.size)
+		restoredFields.forEachIndexed { i, field -> restored[field] = cursor.getString(2 + i) }
+		return StoredRow(sourceId, cursor.getString(1), restored, cursor.getBlob(2 + restoredFields.size))
+	}
+
+	private fun decode(row: StoredRow): T = descriptor.deserialize(row.payload, row.key, row.sourceId, row.restored)
 
 	private fun effectiveLimit(query: IndexQuery) = if (query.limit > 0) query.limit else Int.MAX_VALUE
 
@@ -835,44 +925,45 @@ class SQLiteIndex<T : Indexable>(
 			.replace("_", "\\_")
 
 	/**
-	 * Splits [IndexQuery.sourceIds] into groups small enough for one `IN (...)` clause.
-	 *
-	 * Returns a single `null` chunk when the query is unscoped, and no chunks at all when it is
-	 * scoped to an empty set -- the caller then runs no statement and yields nothing, which is the
-	 * difference between "any source" and "none of them".
-	 *
-	 * Chunks come in ascending source id order. Together with the per-statement `ORDER BY` on key
-	 * queries, that is what makes a limited key lookup return the smallest source id overall rather
-	 * than the smallest within whichever chunk happened to run first.
+	 * The `_sid`s a scope reaches, each with the path its rows are reported under; null if unscoped.
+	 * [sourceId] with [sourceIds] reaches [sourceId] only if [sourceIds] holds it. Unknown paths drop out.
 	 */
-	private fun sourceIdChunks(query: IndexQuery): List<List<String>?> = sourceIdChunks(query.sourceIds)
-
-	/** Splits a source scope into `IN (...)`-sized chunks, as [sourceIdChunks] does for a query's. */
-	private fun sourceIdChunks(sourceIds: Collection<String>?): List<List<String>?> {
-		if (sourceIds == null) {
-			return listOf(null)
-		}
-		if (sourceIds.isEmpty()) {
-			return emptyList()
-		}
-		return sourceIds.toSortedSet().chunked(sourceIdChunkSize)
+	private fun resolveScope(
+		sourceId: String?,
+		sourceIds: Collection<String>?,
+	): Map<Long, String>? {
+		val requested =
+			when {
+				sourceId == null -> sourceIds
+				sourceIds == null || sourceId in sourceIds -> listOf(sourceId)
+				else -> emptyList()
+			}
+		return requested?.let { sourceMap.resolve(it) }
 	}
+
+	/**
+	 * `IN (...)`-sized, disjoint lists of `_sid`, in the order of their paths. A single `null` chunk
+	 * means unscoped; no chunks means the scope reaches no source, so the caller runs no statement.
+	 */
+	private fun sidChunks(scope: Map<Long, String>?): List<List<Long>?> =
+		scope
+			?.entries
+			?.sortedBy { it.value }
+			?.map { it.key }
+			?.chunked(sourceIdChunkSize) ?: listOf(null)
 
 	private fun buildSelectQuery(
 		query: IndexQuery,
-		sourceIdChunk: List<String>?,
+		sidChunk: List<Long>?,
 		limit: Int,
 	): SqlQuery {
-		val (where, args) = buildWhereClause(query, sourceIdChunk)
+		val (where, args) = buildWhereClause(query, sidChunk)
 		val sql =
 			buildString {
-				append("SELECT _payload FROM $tableName")
+				append("SELECT $rowColumns FROM $tableName")
 				if (where.isNotEmpty()) {
 					append(" WHERE ")
 					append(where)
-				}
-				if (query.key != null) {
-					append(" ORDER BY _source_id")
 				}
 				if (limit != Int.MAX_VALUE) {
 					append(" LIMIT $limit")
@@ -885,10 +976,10 @@ class SQLiteIndex<T : Indexable>(
 	private fun buildDistinctQuery(
 		column: String,
 		query: IndexQuery,
-		sourceIdChunk: List<String>?,
+		sidChunk: List<Long>?,
 		limit: Int,
 	): SqlQuery {
-		val (where, args) = buildWhereClause(query, sourceIdChunk)
+		val (where, args) = buildWhereClause(query, sidChunk)
 		val filter = filterOnlyMarker(query)
 		val sql =
 			buildString {
@@ -906,34 +997,34 @@ class SQLiteIndex<T : Indexable>(
 
 	private fun buildSubpackagesQuery(
 		parent: String,
-		sourceIdChunk: List<String>?,
+		sidChunk: List<Long>?,
 	): SqlQuery {
-		val (scope, scopeArgs) = sourceScopeClause(sourceIdChunk)
+		val (scope, scopeArgs) = sourceScopeClause(sidChunk)
 		return SqlQuery("SELECT DISTINCT name FROM $packagesTableName WHERE parent = ?$scope", listOf(parent) + scopeArgs)
 	}
 
 	/**
 	 * Matches the parent as well as the name: the name alone has no index, while the parent is
-	 * implied by the name and leads the `(parent, _source_id)` index.
+	 * implied by the name and leads the `(parent, _sid)` index.
 	 */
 	private fun buildContainsPackageQuery(
 		name: String,
-		sourceIdChunk: List<String>?,
+		sidChunk: List<Long>?,
 	): SqlQuery {
-		val (scope, scopeArgs) = sourceScopeClause(sourceIdChunk)
+		val (scope, scopeArgs) = sourceScopeClause(sidChunk)
 		return SqlQuery(
 			"SELECT 1 FROM $packagesTableName WHERE parent = ? AND name = ?$scope LIMIT 1",
 			listOf(parentPackage(name), name) + scopeArgs,
 		)
 	}
 
-	/** An ` AND _source_id IN (...)` clause for [sourceIdChunk], or nothing when it is unscoped. */
-	private fun sourceScopeClause(sourceIdChunk: List<String>?): Pair<String, List<String>> {
-		if (sourceIdChunk == null) {
+	/** An ` AND _sid IN (...)` clause for [sidChunk], or nothing when it is unscoped. */
+	private fun sourceScopeClause(sidChunk: List<Long>?): Pair<String, List<Any>> {
+		if (sidChunk == null) {
 			return "" to emptyList()
 		}
-		val placeholders = sourceIdChunk.joinToString(",") { "?" }
-		return " AND _source_id IN ($placeholders)" to sourceIdChunk
+		val placeholders = sidChunk.joinToString(",") { "?" }
+		return " AND _sid IN ($placeholders)" to sidChunk
 	}
 
 	/** Returns the plan of the first statement [subpackages] runs for [parent] and [sourceIds]. */
@@ -941,20 +1032,20 @@ class SQLiteIndex<T : Indexable>(
 	internal fun explainSubpackages(
 		parent: String,
 		sourceIds: Collection<String>?,
-	): String = explain(buildSubpackagesQuery(parent, firstSourceIdChunk(sourceIds)))
+	): String = explain(buildSubpackagesQuery(parent, firstSidChunk(null, sourceIds)))
 
 	/** Returns the plan of the first statement [containsPackage] runs for [name] and [sourceIds]. */
 	@VisibleForTesting
 	internal fun explainContainsPackage(
 		name: String,
 		sourceIds: Collection<String>?,
-	): String = explain(buildContainsPackageQuery(name, firstSourceIdChunk(sourceIds)))
+	): String = explain(buildContainsPackageQuery(name, firstSidChunk(null, sourceIds)))
 
 	/** Returns the plan of the first statement [query] runs, one plan row per line. */
 	@VisibleForTesting
 	internal fun explainQuery(query: IndexQuery): String {
-		val select = buildSelectQuery(query, firstSourceIdChunk(query), effectiveLimit(query))
-		return explain(select)
+		val limit = if (query.key != null) Int.MAX_VALUE else effectiveLimit(query)
+		return explain(buildSelectQuery(query, firstSidChunk(query.sourceId, query.sourceIds), limit))
 	}
 
 	/** Returns the plan of the first statement [distinctValues] runs for [fieldName] and [query]. */
@@ -964,14 +1055,16 @@ class SQLiteIndex<T : Indexable>(
 		query: IndexQuery,
 	): String {
 		val col = fieldColumns[fieldName] ?: throw IllegalArgumentException("Unknown field: $fieldName")
-		return explain(buildDistinctQuery(col, query, firstSourceIdChunk(query), effectiveLimit(query)))
+		return explain(buildDistinctQuery(col, query, firstSidChunk(query.sourceId, query.sourceIds), effectiveLimit(query)))
 	}
 
-	private fun firstSourceIdChunk(query: IndexQuery): List<String>? = firstSourceIdChunk(query.sourceIds)
-
-	private fun firstSourceIdChunk(sourceIds: Collection<String>?): List<String>? {
-		val chunks = sourceIdChunks(sourceIds)
-		require(chunks.isNotEmpty()) { "A query scoped to no sources runs no statement" }
+	/** The first `_sid` chunk a statement over this scope runs; the scope must reach an indexed source. */
+	private fun firstSidChunk(
+		sourceId: String?,
+		sourceIds: Collection<String>?,
+	): List<Long>? {
+		val chunks = sidChunks(resolveScope(sourceId, sourceIds))
+		require(chunks.isNotEmpty()) { "A query scoped to no indexed sources runs no statement" }
 		return chunks.first()
 	}
 
@@ -1011,21 +1104,21 @@ class SQLiteIndex<T : Indexable>(
 	private fun filterOnlyMarker(query: IndexQuery) = if (hasSelectivePredicate(query)) "+" else ""
 
 	/**
-	 * Builds the shared `WHERE` body for [query], restricted to [sourceIdChunk] when the query is
-	 * source-scoped. Returns the clause without the `WHERE` keyword so both the row select and the
-	 * distinct projection can splice it in.
+	 * Builds the shared `WHERE` body for [query], restricted to [sidChunk] when it is source-scoped
+	 * ([IndexQuery.sourceId] is part of that scope). Returns the clause without the `WHERE` keyword so
+	 * both the row select and the distinct projection can splice it in.
 	 */
 	private fun buildWhereClause(
 		query: IndexQuery,
-		sourceIdChunk: List<String>?,
-	): Pair<String, List<String>> {
+		sidChunk: List<Long>?,
+	): Pair<String, List<Any>> {
 		query.requireDeclaredFields(descriptor)
 		val where = StringBuilder()
-		val args = mutableListOf<String>()
+		val args = mutableListOf<Any>()
 
 		fun and(
 			clause: String,
-			vararg values: String,
+			vararg values: Any,
 		) {
 			if (where.isNotEmpty()) where.append(" AND ")
 			where.append(clause)
@@ -1037,11 +1130,10 @@ class SQLiteIndex<T : Indexable>(
 		fun filterUnlessSelective(field: String) = if (field in selectiveFields) "" else filter
 
 		query.key?.let { and("_key = ?", it) }
-		query.sourceId?.let { and("${filter}_source_id = ?", it) }
 
-		if (sourceIdChunk != null) {
-			val placeholders = sourceIdChunk.joinToString(",") { "?" }
-			and("${filter}_source_id IN ($placeholders)", *sourceIdChunk.toTypedArray())
+		if (sidChunk != null) {
+			val placeholders = sidChunk.joinToString(",") { "?" }
+			and("${filter}_sid IN ($placeholders)", *sidChunk.toTypedArray())
 		}
 
 		for ((field, value) in query.exactMatch) {

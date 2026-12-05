@@ -182,6 +182,13 @@ internal val packagedEntryDescriptor =
 			val parts = String(bytes).split("|")
 			return PackagedEntry(parts[0], parts[1], parts[2])
 		}
+
+		override fun deserialize(
+			bytes: ByteArray,
+			key: String,
+			sourceId: String,
+			restored: Map<String, String?>,
+		) = deserialize(bytes).copy(sourceId = sourceId)
 	}
 
 internal fun openPackageTreeIndex(implementation: String): PackageTreeIndex =

@@ -10,6 +10,7 @@ import org.appdevforall.codeonthego.indexing.api.IndexField
 import org.appdevforall.codeonthego.indexing.api.Indexable
 import org.appdevforall.codeonthego.indexing.api.indexQuery
 import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -52,6 +53,13 @@ class SQLiteIndexQueryPlanTest {
 	private val context = ApplicationProvider.getApplicationContext<Context>()
 
 	private val index = SQLiteIndex(descriptor = descriptor, context = context, dbName = DB_NAME, formatVersion = 1)
+
+	/** A scope reaches only sources the index holds, so each source named below gets a row. */
+	@Before
+	fun seed() =
+		runTest {
+			index.insertAll(SOURCES.asSequence().map { Entry("com.example.Seed", it) })
+		}
 
 	@After
 	fun tearDown() {

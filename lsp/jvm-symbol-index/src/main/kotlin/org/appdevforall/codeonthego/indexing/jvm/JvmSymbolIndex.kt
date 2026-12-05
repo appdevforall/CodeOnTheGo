@@ -61,8 +61,12 @@ open class JvmSymbolIndex(
 		 * Version 5 keys extension callables by their receiver and stores the key in the payload: a
 		 * version 4 source kept only the last of its overloads that differ by receiver alone. It also
 		 * stops indexing a top-level class with '$' in its name, such as `Foo$$ViewBinder`, as nested.
+		 *
+		 * Version 6 (ADFA-7436, with ADFA-7435 and ADFA-7439) stores integer source numbers, integer
+		 * kinds and languages, and a payload without the key, source id, short name and package, and
+		 * drops the kind, language and exact-name indexes.
 		 */
-		const val FORMAT_VERSION = 5
+		const val FORMAT_VERSION = 6
 
 		/**
 		 * Create (or get) a JVM symbol index backed by SQLite.

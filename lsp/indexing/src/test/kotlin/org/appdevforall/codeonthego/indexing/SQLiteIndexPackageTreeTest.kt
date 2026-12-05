@@ -48,13 +48,17 @@ class SQLiteIndexPackageTreeTest {
 		}
 
 	@Test
-	fun `a scoped subpackage lookup is served by the parent index`() {
-		open().use { index ->
-			val plan = index.explainSubpackages("a", sourceIds = listOf("jarA", "jarB"))
+	fun `a scoped subpackage lookup is served by the parent index`() =
+		runTest {
+			open().use { index ->
+				index.insert(PackagedEntry("k1", "jarA", "a.b"))
+				index.insert(PackagedEntry("k1", "jarB", "a.c"))
 
-			assertThat(plan).contains("idx_test_packages_packages_parent")
+				val plan = index.explainSubpackages("a", sourceIds = listOf("jarA", "jarB"))
+
+				assertThat(plan).contains("idx_test_packages_packages_parent")
+			}
 		}
-	}
 
 	@Test
 	fun `an unscoped subpackage lookup is served by the parent index`() {
