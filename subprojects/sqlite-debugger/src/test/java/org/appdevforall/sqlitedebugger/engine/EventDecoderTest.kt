@@ -94,6 +94,8 @@ class EventDecoderTest {
 				null,
 			).inOrder()
 		assertThat(row.cutIndexes).containsExactly(2, 3)
+		// and their whole sizes: "héllo" is 6 bytes of UTF-8, x'0a0b0c0d0e' 5 (the BLOB keeps none)
+		assertThat(row.cutSizes).containsExactly(2, 6, 3, 5)
 		assertThat(events.any { it.sql.startsWith("--") }).isTrue()
 		// multi-byte text survives, including a character outside the BMP
 		assertThat(events.any { it.sql.contains("héllo € 😀") }).isTrue()

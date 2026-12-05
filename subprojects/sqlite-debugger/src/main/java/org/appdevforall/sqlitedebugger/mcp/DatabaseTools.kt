@@ -523,9 +523,10 @@ class DatabaseTools internal constructor(
 					"end. " +
 					"With include_rows true (the default), the app's statements " +
 					"after the call also record their first $EVENT_ROWS_PER_STATEMENT rows as row events: row_number (from 1), " +
-					"column_count, values, storage_classes and cut_values (indexes of values over the $EVENT_VALUE_BYTES-byte " +
+					"column_count, values, storage_classes, cut_values (indexes of values over the $EVENT_VALUE_BYTES-byte " +
 					"limit: a TEXT keeps at most its first $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so " +
-					"its hex is empty and its bytes 0); a row's data stops at ${EVENT_ROW_BYTES / 1024} KiB, and then values holds fewer " +
+					"its hex is empty and its bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of " +
+					"cut_values); a row's data stops at ${EVENT_ROW_BYTES / 1024} KiB, and then values holds fewer " +
 					"than column_count and truncated is true. A profile's rows_cut says rows went unrecorded past the limit. " +
 					"$VALUES_NOTE Recording rows costs the app a few microseconds a row, so pass include_rows false when you need " +
 					"only the SQL; it then stops, and row events are left out.",
@@ -1629,6 +1630,7 @@ class DatabaseTools internal constructor(
 						.put("values", JSONArray(row.values.mapIndexed { i, v -> encodeValue(v, i in row.cutIndexes) }))
 						.put("storage_classes", storageClasses(row.values))
 						.put("cut_values", JSONArray(row.cutIndexes.sorted()))
+						.put("cut_sizes", JSONArray(row.cutIndexes.sorted().map { row.cutSizes[it] ?: JSONObject.NULL }))
 				}
 			}
 
