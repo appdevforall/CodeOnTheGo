@@ -32,6 +32,7 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.constraintlayout)
   implementation(libs.google.material)
+  implementation(libs.google.flexbox)
 
   implementation(projects.resources)
 }
