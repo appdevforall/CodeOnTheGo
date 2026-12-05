@@ -111,6 +111,7 @@ internal object EventDecoder {
 		}
 		val values = ArrayList<Any?>(kept)
 		val cut = HashSet<Int>()
+		val cutSizes = HashMap<Int, Int>()
 		var pos = start + ROW_HEADER_BYTES
 		repeat(kept) { i ->
 			require(end - pos >= ROW_VALUE_BYTES) { "row at $start: value $i is cut off" }
@@ -149,10 +150,13 @@ internal object EventDecoder {
 						throw IllegalArgumentException("row at $start: value $i has unknown type $type")
 					}
 				}
-			if (isCut) cut += i
+			if (isCut) {
+				cut += i
+				cutSizes[i] = full
+			}
 			pos += stored
 		}
 		require(pos == end) { "row at $start has ${end - pos} bytes after its last value" }
-		return RowValues(columns, values, cut)
+		return RowValues(columns, values, cut, cutSizes)
 	}
 }
