@@ -26,6 +26,7 @@ import com.itsaky.androidide.resources.localization.LocaleProvider
 @Suppress("MemberVisibilityCanBePrivate")
 object GeneralPreferences {
 	const val IS_FIRST_PROJECT_BUILD = "project_isFirstBuild"
+	const val TRANSFORM_NOTICE_UPDATE_TIME = "ide_transformNoticeUpdateTime"
 	const val UI_MODE = "idepref_general_uiMode"
 	const val SELECTED_THEME = "idpref_general_theme"
 	const val SELECTED_LOCALE = "idpref_general_locale"
@@ -69,6 +70,13 @@ object GeneralPreferences {
 		get() = prefManager.getBoolean(IS_FIRST_PROJECT_BUILD, true)
 		set(value) {
 			prefManager.putBoolean(IS_FIRST_PROJECT_BUILD, value)
+		}
+
+	/** The IDE's PackageInfo.lastUpdateTime when the transform notice last ran (ADFA-7442). */
+	var transformNoticeUpdateTime: Long
+		get() = prefManager.getLong(TRANSFORM_NOTICE_UPDATE_TIME, 0L)
+		set(value) {
+			prefManager.putLong(TRANSFORM_NOTICE_UPDATE_TIME, value)
 		}
 
 	var autoOpenProjects: Boolean

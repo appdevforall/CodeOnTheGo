@@ -21,24 +21,34 @@ import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import com.itsaky.androidide.R
 import com.itsaky.androidide.activities.editor.EditorHandlerActivity
+import com.itsaky.androidide.handlers.transform.ResourceTransformStatusStrings
+import com.itsaky.androidide.handlers.transform.TransformProgress
+import com.itsaky.androidide.handlers.transform.TransformRunKind
+import com.itsaky.androidide.handlers.transform.TransformStatusFormatter
 import com.itsaky.androidide.preferences.internal.GeneralPreferences
+import com.itsaky.androidide.projects.IProjectManager
 import com.itsaky.androidide.projects.builder.BuildResult
 import com.itsaky.androidide.projects.builder.LaunchResult
 import com.itsaky.androidide.resources.R.string
 import com.itsaky.androidide.services.builder.GradleBuildService
+import com.itsaky.androidide.tooling.api.messages.BuildRunType
 import com.itsaky.androidide.tooling.api.messages.result.BuildInfo
 import com.itsaky.androidide.tooling.api.messages.result.TaskExecutionResult
 import com.itsaky.androidide.tooling.events.ProgressEvent
 import com.itsaky.androidide.tooling.events.configuration.ProjectConfigurationStartEvent
 import com.itsaky.androidide.tooling.events.task.TaskFinishEvent
 import com.itsaky.androidide.tooling.events.task.TaskStartEvent
+import com.itsaky.androidide.tooling.events.transform.TransformCountEvent
 import com.itsaky.androidide.utils.MetricsAnnotationStore
 import com.itsaky.androidide.utils.flashError
 import com.itsaky.androidide.utils.flashInfo
+import com.itsaky.androidide.utils.flashInfoLong
 import com.itsaky.androidide.utils.flashSuccess
 import com.itsaky.androidide.viewmodel.BuildOutputViewModel
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.lang.ref.WeakReference
+import java.util.Locale
 import com.itsaky.androidide.plugins.manager.services.IdeBuildServiceImpl as IdeBuildService
 
 /**
@@ -135,6 +145,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		}
 
 		resetBuildTimers()
+		act.editorViewModel.startTransformRun(currentProjectDir(), transformRunKind(buildInfo))
 
 		act.editorViewModel.isBuildInProgress = true
 		act.content.bottomSheet.clearBuildOutput()
@@ -213,6 +224,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 
 		GeneralPreferences.isFirstBuild = false
 		act.editorViewModel.isBuildInProgress = false
+		act.editorViewModel.saveTransformCount(currentProjectDir())
 		act.flashSuccess(R.string.build_status_sucess)
 
 		// Hand-back (ADFA-4128): any completed Gradle build may have rewritten build/
@@ -241,12 +253,51 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 	override fun onProgressEvent(event: ProgressEvent) {
 		val act = checkActivity("onProgressEvent") ?: return
 
+		if (event is TransformCountEvent) {
+			showTransformProgress(act, event.count)
+		}
+
 		if (event is ProjectConfigurationStartEvent || event is TaskStartEvent) {
 			act.setStatus(event.descriptor.displayName)
 		}
 
 		if (isAnnotated(event)) {
 			act.recordMetricsAnnotation(event.descriptor.displayName)
+		}
+	}
+
+	private fun transformRunKind(buildInfo: BuildInfo): TransformRunKind =
+		if (buildInfo.buildId.runType == BuildRunType.ProjectSync) TransformRunKind.SYNC else TransformRunKind.BUILD
+
+	private fun currentProjectDir(): File? =
+		IProjectManager
+			.getInstance()
+			.projectDirPath
+			.takeIf { it.isNotBlank() }
+			?.let(::File)
+
+	private fun showTransformProgress(
+		act: EditorHandlerActivity,
+		count: Int,
+	) {
+		val progress = act.editorViewModel.transformProgress
+		val status = progress.onCount(count, SystemClock.elapsedRealtime())
+		// The final count can arrive after Gradle's BUILD SUCCESSFUL/FAILED line, which keeps the status line.
+		if (lastStatusLine.isEmpty()) {
+			val formatter = TransformStatusFormatter(ResourceTransformStatusStrings(act), Locale.getDefault())
+			act.setStatus(formatter.format(status.count, status.expectedTotal, status.elapsedMs, status.timeLeft))
+		}
+		if (progress.takeNoticeCheck()) showTransformNoticeOncePerUpdate(act)
+	}
+
+	/** A Flashbar, which does not block, unlike showFirstBuildNotice. */
+	private fun showTransformNoticeOncePerUpdate(act: EditorHandlerActivity) {
+		val info = act.packageManager.getPackageInfo(act.packageName, 0) // Our own package: always found.
+		val stored = GeneralPreferences.transformNoticeUpdateTime
+		if (stored == info.lastUpdateTime) return
+		GeneralPreferences.transformNoticeUpdateTime = info.lastUpdateTime
+		if (TransformProgress.shouldShowNotice(stored, info.lastUpdateTime, info.firstInstallTime)) {
+			act.flashInfoLong(act.getString(string.msg_transform_notice))
 		}
 	}
 
