@@ -21,7 +21,8 @@ import com.itsaky.androidide.models.DeepLinkOpenRequest
 
 /**
  * In-memory, process-lifetime handoff for "the user confirmed closing the current project via a
- * deep link; once this activity instance is actually destroyed, open the requested project."
+ * deep link; once this activity instance is actually destroyed, open the requested project." A
+ * launcher shortcut that leaves the project uses it too, with a screen to show instead of a project.
  *
  * Deliberately not acted on synchronously inside the close-confirmation dialog's button callback --
  * see [com.itsaky.androidide.activities.editor.EditorHandlerActivity.onDestroy] for why the hand-off

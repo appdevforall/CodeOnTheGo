@@ -53,6 +53,7 @@ import com.itsaky.androidide.actions.ActionsRegistry.Companion.getInstance
 import com.itsaky.androidide.actions.build.QuickBuildAction
 import com.itsaky.androidide.actions.build.QuickRunAction
 import com.itsaky.androidide.actions.internal.DefaultActionsRegistry
+import com.itsaky.androidide.activities.MainActivity
 import com.itsaky.androidide.activities.PluginManagerActivity
 import com.itsaky.androidide.activities.projectsRoot
 import com.itsaky.androidide.analytics.DeepLinkMetric
@@ -101,6 +102,7 @@ import com.itsaky.androidide.models.PendingFileRequest
 import com.itsaky.androidide.models.Position
 import com.itsaky.androidide.models.Range
 import com.itsaky.androidide.models.SaveResult
+import com.itsaky.androidide.models.ShortcutRequest
 import com.itsaky.androidide.plugins.manager.build.PluginBuildActionManager
 import com.itsaky.androidide.plugins.manager.fragment.PluginFragmentFactory
 import com.itsaky.androidide.plugins.manager.ui.PluginDrawableResolver
@@ -450,6 +452,19 @@ open class EditorHandlerActivity :
 	// hand-off waits until here) and confirmProjectClose's "Save and close" completion (the race
 	// case -- see there for why that path can't always rely on onDestroy() running afterward).
 	private fun performPendingDeepLinkOpen(pending: DeepLinkOpenRequest) {
+		// A launcher shortcut that leaves the project: nothing to open here, only the screen to show.
+		// Started now, with this activity gone, so MainActivity is the top of the task and receives the
+		// request in onNewIntent. Started any earlier, Android only brings the task forward and the
+		// request is lost.
+		pending.shortcut?.let { request ->
+			applicationContext.startActivity(
+				Intent(applicationContext, MainActivity::class.java).apply {
+					putExtra(ShortcutRequest.EXTRA_KEY, request)
+					addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+				},
+			)
+			return
+		}
 		val root = File(pending.projectRoot)
 		val ctx = applicationContext
 		// The value carried on the request, NOT the live global. Reading the global here was wrong on
@@ -2920,6 +2935,55 @@ open class EditorHandlerActivity :
 
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
+
+		// A launcher shortcut (ADFA-3010) arrives here when a project is open, because starting
+		// MainActivity does nothing then: it is the root of this task, so Android only brings the task
+		// forward. Returned before the project-switch bookkeeping below, and setIntent() is deliberately
+		// not called, so a No leaves this activity's own intent exactly as it was.
+		IntentCompat
+			.getParcelableExtra(intent, ShortcutRequest.EXTRA_KEY, ShortcutRequest::class.java)
+			?.let { request ->
+				// The newest request wins: a deep link still resolving must not replace this one's close
+				// callback when its lookup finishes (see the identity checks in the deep-link path).
+				latestDeepLinkRequest = null
+				// As the wildcard path does: roll back what a named link still resolving had captured, unless
+				// a close dialog is up, which then owns the capture.
+				if (!confirmCloseInProgress) restoreIntentToStayingProject()
+				when (request) {
+					// The existing project-switch path: asks with the close-project dialog, which also
+					// deals with unsaved files, and does nothing when that project is already open.
+					is ShortcutRequest.OpenRecent -> {
+						// Compared against the project that stays open: while a switch awaits its confirmation the
+						// global path already names the project being switched to, and the captured path is the
+						// one that is still open.
+						switchToProject(
+							request.location,
+							null,
+							previousProjectPath = stayingProjectPathBeforeSwitch ?: IProjectManager.getInstance().projectDirPath,
+						)
+					}
+
+					// These leave the project, so the user is asked first. The screen opens once this
+					// activity is destroyed, through the same hand-off as a project switch.
+					ShortcutRequest.CreateProject, ShortcutRequest.OpenProjectList -> {
+						val handOff = {
+							pendingDeepLinkOpen.arm(
+								handoffOwner,
+								DeepLinkOpenRequest(projectRoot = "", fileRequest = null, shortcut = request),
+							)
+						}
+						// With no content left there is no dialog to show, and confirmProjectClose would
+						// silently do nothing, so the hand-off is armed and this activity finishes.
+						if (contentOrNull == null) {
+							handOff()
+							finish()
+						} else {
+							confirmProjectClose(handOff)
+						}
+					}
+				}
+				return
+			}
 
 		val deepLinkRequest =
 			IntentCompat.getParcelableExtra(intent, DeepLinkRequest.EXTRA_KEY, DeepLinkRequest::class.java)

@@ -1,0 +1,111 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package com.itsaky.androidide.activities
+
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import com.itsaky.androidide.activities.editor.EditorActivityKt
+import com.itsaky.androidide.api.ActionContextProvider
+import com.itsaky.androidide.launchershortcuts.isOpenableFromShortcut
+import com.itsaky.androidide.models.ShortcutRequest
+import com.itsaky.androidide.repositories.RecentProjectRepository
+import com.itsaky.androidide.resources.R.string
+import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
+
+/**
+ * The target of the launcher shortcuts (ADFA-3010). Never shows UI: it turns the shortcut's intent
+ * into a [ShortcutRequest], checks it, and hands it to [MainActivity], or to the editor when one is
+ * open. Modelled on [DeepLinkActivity].
+ *
+ * Not exported. Android starts a shortcut on the app's behalf, so nothing else needs to reach it, and
+ * `ShortcutTargetsNotExportedTest` keeps it that way.
+ */
+class ShortcutActivity : ComponentActivity() {
+	private val recentProjects: RecentProjectRepository by inject()
+
+	override fun onCreate(savedInstanceState: Bundle?) {
+		super.onCreate(savedInstanceState)
+
+		// Rule 1: like DeepLinkActivity, never act before the IDE is usable. MainActivity sits past
+		// SplashActivity and OnboardingActivity, which enforce the terms, permissions, JDK and SDK
+		// install and the storage check, so SplashActivity decides what the user needs first.
+		if (!isIdeSetupComplete()) {
+			Toast.makeText(applicationContext, getString(string.msg_shortcut_setup_incomplete), Toast.LENGTH_LONG).show()
+			startActivity(
+				Intent(this, SplashActivity::class.java).apply {
+					addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+				},
+			)
+			finish()
+			return
+		}
+
+		// Rule 2: an action this app did not define is ignored.
+		val request =
+			ShortcutRequest.parse(intent?.action, intent?.getStringExtra(ShortcutRequest.EXTRA_LOCATION))
+		if (request == null) {
+			finish()
+			return
+		}
+
+		// Rule 3: a recent project is opened only if it is still in the user's recent list and its folder
+		// still exists. Any failure reading either counts as "not there".
+		if (request is ShortcutRequest.OpenRecent) {
+			lifecycleScope.launch {
+				val openable = recentProjects.isOpenableFromShortcut(request.location)
+				if (openable) {
+					handOff(request)
+				} else {
+					Toast.makeText(applicationContext, getString(string.msg_shortcut_project_missing), Toast.LENGTH_LONG).show()
+				}
+				finish()
+			}
+			return
+		}
+
+		handOff(request)
+		finish()
+	}
+
+	private fun handOff(request: ShortcutRequest) {
+		// Rule 4: with a project open in the editor, every request goes to the editor. It asks the
+		// user before leaving the project (it knows about unsaved files) and carries the request out
+		// itself, because starting MainActivity would do nothing: MainActivity is the root of that
+		// task, so Android only brings the task forward. ActionContextProvider tracks the live editor
+		// instance, as DeepLinkActivity relies on.
+		val target =
+			if (ActionContextProvider.getLiveActivity() != null) {
+				EditorActivityKt::class.java
+			} else {
+				MainActivity::class.java
+			}
+
+		startActivity(
+			Intent(this, target).apply {
+				putExtra(ShortcutRequest.EXTRA_KEY, request)
+				// NEW_TASK or SINGLE_TOP, as DeepLinkActivity does, and CLEAR_TOP is deliberately left
+				// out for the reason given there: it could destroy a live editor and its unsaved work.
+				addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+			},
+		)
+	}
+}

@@ -32,6 +32,7 @@ import com.itsaky.androidide.di.pluginModule
 import com.itsaky.androidide.di.quickBuildModule
 import com.itsaky.androidide.di.templateModule
 import com.itsaky.androidide.handlers.GlitchTipDiagnosticsContext
+import com.itsaky.androidide.launchershortcuts.AppShortcutPublisher
 import com.itsaky.androidide.plugins.manager.core.PluginManager
 import com.itsaky.androidide.treesitter.TreeSitter
 import com.itsaky.androidide.utils.RecyclableObjectPool
@@ -95,6 +96,7 @@ class IDEApplication :
 					coroutineScope.launch(Dispatchers.Default) {
 						logger.info("Device unlocked! Loading all components...")
 						CredentialProtectedApplicationLoader.load(this@IDEApplication)
+						startAppShortcuts()
 					}
 				}
 			}
@@ -236,6 +238,7 @@ class IDEApplication :
 			// the device
 			if (isUserUnlocked) {
 				CredentialProtectedApplicationLoader.load(instance)
+				startAppShortcuts()
 			} else {
 				logger.info("Device in Direct Boot Mode: postponing initialization...")
 				registerReceiver(deviceUnlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
@@ -245,6 +248,13 @@ class IDEApplication :
 
 	override val workManagerConfiguration: Configuration
 		get() = Configuration.Builder().build()
+
+	// Needs the recent-projects database, which lives in credential-protected storage, so it starts
+	// where that storage is first usable. Never allowed to stop the app from starting.
+	private fun startAppShortcuts() {
+		runCatching { GlobalContext.get().get<AppShortcutPublisher>().start() }
+			.onFailure { logger.warn("Could not start the launcher shortcut publisher", it) }
+	}
 
 	private fun ensureKoinStarted() {
 		runCatching { GlobalContext.get() }.getOrNull()?.let { return }
