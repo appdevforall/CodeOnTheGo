@@ -29,6 +29,17 @@ import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 
 /**
+ * Calls whatever [current] returns, under [lock]. The wrapper looks the consumer up on each call instead of
+ * capturing it: a log reader keeps the wrapper it last called in its frame while it blocks on the next line,
+ * so a captured consumer, and the destroyed editor's view model it holds, stayed reachable until another line
+ * arrived (ADFA-7372).
+ */
+internal fun <T> lockedConsumer(
+	lock: ReentrantLock,
+	current: () -> ((T) -> Unit)?,
+): (T) -> Unit = { line -> lock.withLock { current()?.invoke(line) } }
+
+/**
  * Handles IPC connections from other processes.
  *
  * @author Akash Yadav
@@ -44,17 +55,17 @@ class LogReceiverImpl(
 
 	internal var connectionObserver: ((ConnectionObserverParams) -> Unit)? = null
 
+	// Volatile: the reader threads read it through the wrapper, and must see it cleared.
+	@Volatile
 	internal var consumer: ((LogLine) -> Unit)? = consumer
 		set(value) {
 			field = value
-			senderHandler.consumer = value?.let { synchronizeConsumer(value) }
+			senderHandler.consumer = value?.let { lockedConsumer(consumerLock) { this.consumer } }
 		}
 
 	companion object {
 		private val log = LoggerFactory.getLogger(LogReceiverImpl::class.java)
 	}
-
-	private fun synchronizeConsumer(consumer: (LogLine) -> Unit): (LogLine) -> Unit = { line -> consumerLock.withLock { consumer(line) } }
 
 	fun acceptSenders() {
 		if (senderHandler.isAlive()) {
