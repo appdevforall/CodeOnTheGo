@@ -165,7 +165,7 @@ data class RowValues(
 	 * [columnCount] when the row's data reached its limit.
 	 */
 	val values: List<Any?>,
-	/** Indexes into [values] of TEXT and BLOB values that were cut at the value limit. */
+	/** Indexes into [values] of TEXT and BLOB values over the value limit: a TEXT keeps a prefix, a BLOB an empty [ByteArray]. */
 	val cutIndexes: Set<Int>,
 )
 
