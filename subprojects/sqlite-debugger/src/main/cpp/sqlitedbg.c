@@ -31,9 +31,8 @@ SQLITE_EXTENSION_INIT1
 #define EXEC_SELF UINT64_MAX
 #define ROW_HEADER_BYTES 8u
 #define ROW_VALUE_BYTES 12u
-// A TEXT or BLOB value larger than this, and larger than what the row can keep, is not read at all:
-// sqlite3_column_blob/text can materialize it (a zeroblob is virtual until read) on the app's own
-// statement, with a copy of its size and an allocation that could fail there.
+// A TEXT value larger than this, and larger than what the row can keep, is not read at all. A BLOB is
+// read only when it fits what the row can keep (see record_row).
 #define ROW_READ_MAX_BYTES ((size_t)1 << 20)
 
 _Static_assert(sizeof(sqlitedbg_event_record) == RECORD_HEADER_BYTES, "event record layout");
@@ -284,7 +283,12 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64
 			size_t full = (size_t)sqlite3_column_bytes(stmt, i);
 			size_t limit = room < max_value ? room : max_value;
 			const void *p = NULL;
-			if (full <= limit || full <= ROW_READ_MAX_BYTES)
+			// A BLOB is read only when it fits the limit. sqlite3_column_blob materializes a zeroblob (virtual
+			// until read) on the app's own statement: an allocation of its full size, and if that fails, the
+			// app's next step fails and its finalize returns SQLITE_NOMEM. SQLite's API cannot tell a
+			// zeroblob from a stored BLOB, so a larger BLOB keeps only its size. A TEXT has no virtual form:
+			// reading one up to ROW_READ_MAX_BYTES copies at most a value that sits on a page, to end it.
+			if (full <= limit || (type == SQLITE_TEXT && full <= ROW_READ_MAX_BYTES))
 				p = type == SQLITE_TEXT ? (const void *)sqlite3_column_text(stmt, i) : sqlite3_column_blob(stmt, i);
 			// p is NULL for a value left unread and when SQLite is out of memory; utf8_cut would read through it.
 			size_t stored = !p ? 0 : type == SQLITE_TEXT ? utf8_cut((const char *)p, full, limit) : (full < limit ? full : limit);

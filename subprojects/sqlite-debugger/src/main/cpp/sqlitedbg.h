@@ -162,7 +162,8 @@ typedef struct sqlitedbg_row_value {
     uint32_t stored_bytes;      // bytes that follow: 8 for INTEGER (int64) and FLOAT (IEEE double),
                                 // 0 for NULL, UTF-8 for TEXT (cut at a character boundary), BLOB bytes
     uint32_t full_bytes;        // the value's whole size (sqlite3_column_bytes for TEXT and BLOB)
-                                // A value over 1 MiB that does not fit the limits is not read: stored_bytes 0, cut 1.
+                                // A BLOB that does not fit the limits is not read, nor a TEXT over 1 MiB that does
+                                // not: stored_bytes 0, cut 1.
 } sqlitedbg_row_value;          // 12 bytes
 
 typedef struct sqlitedbg_read_result {
@@ -196,9 +197,9 @@ void sqlitedbg_set_client_connected(int connected);
 
 // Turns row recording on (max_rows_per_statement > 0) or off (0, as at install). While it is on and
 // a client is connected, the first max_rows_per_statement rows of each statement become
-// SQLITEDBG_EVENT_ROW events. TEXT and BLOB values longer than max_value_bytes are cut (0: 256), and
-// a row's data stops at max_row_bytes (0: 4 KiB; at most SQLITEDBG_MAX_ROW_BYTES; never more than
-// half the buffer less one header).
+// SQLITEDBG_EVENT_ROW events. A TEXT value longer than max_value_bytes (0: 256) is cut, and a longer
+// BLOB keeps no bytes (see sqlitedbg_row_value); a row's data stops at max_row_bytes (0: 4 KiB; at
+// most SQLITEDBG_MAX_ROW_BYTES; never more than half the buffer less one header).
 // Each value is read with the accessor of its own type (sqlite3_column_type first), so the app sees
 // the same values and types afterwards: sqlite3_column_text converts a value in place, and on a BLOB
 // it makes the app's own sqlite3_column_type return SQLITE_TEXT (SQLite 3.49.1, sqlitedbg_test.c). Rows of statements the extension did

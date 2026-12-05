@@ -496,7 +496,8 @@ static size_t check_runs(const batch *b) {
 static void test_rows(void) {
 	exec_ok(g_main, "CREATE TABLE r(i INTEGER, f REAL, s TEXT, b BLOB, n)");
 	// row 2's text is 20 two-byte characters (40 bytes) and its blob 40 bytes, both over the 15-byte
-	// value limit below; 15 falls inside a character, so the text is cut to 14
+	// value limit below; 15 falls inside a character, so the text is cut to 14, and the blob is not
+	// read at all: only its size is kept (test_blob_over_limit)
 	char long_text[64] = "";
 	for (int k = 0; k < 20; k++) strcat(long_text, "\xC3\xA9");
 	char sql[256];
@@ -561,7 +562,7 @@ static void test_rows(void) {
 			CHECK(utf8_valid((const char *)v[2].p, v[2].stored));
 			CHECK(memcmp(v[2].p, long_text, 14) == 0);
 			CHECK_EQ(v[3].full, 40);
-			CHECK_EQ(v[3].stored, 15);
+			CHECK_EQ(v[3].stored, 0);
 			CHECK_EQ(v[3].cut, 1);
 		} else {
 			CHECK_EQ(e->flags, 0);
@@ -788,7 +789,8 @@ static void test_row_limits(void) {
 	sqlitedbg_set_client_connected(1);
 	uint64_t cur = cursor_now();
 	exec_ok(g_main, "SELECT 1, 2");
-	// a value limit of 1 cuts a two-byte character to nothing, which is still a whole value
+	// a value limit of 1 cuts a two-byte character to nothing, which is still a whole value, and keeps
+	// only the size of a two-byte BLOB, which is not read (test_blob_over_limit)
 	sqlitedbg_set_row_capture(10, 1, MAX_ROW_DATA);
 	exec_ok(g_main, "SELECT '\xC3\xA9', x'0a0b'");
 	sqlitedbg_set_client_connected(0);
@@ -817,8 +819,9 @@ static void test_row_limits(void) {
 		CHECK_EQ(v[0].stored, 0);
 		CHECK_EQ(v[0].full, 2);
 		CHECK_EQ(v[1].type, SQLITE_BLOB);
-		CHECK_EQ(v[1].stored, 1);
-		CHECK_EQ(v[1].p[0], 0x0a);
+		CHECK_EQ(v[1].stored, 0);
+		CHECK_EQ(v[1].full, 2);
+		CHECK_EQ(v[1].cut, 1);
 		CHECK(cut->flags & SQLITEDBG_EVENT_TRUNCATED);
 	}
 	CHECK(wide && cut);
@@ -837,6 +840,79 @@ static long peak_rss_kb(void) {
 	struct rusage u;
 	getrusage(RUSAGE_SELF, &u);
 	return u.ru_maxrss;
+}
+
+// The largest allocation SQLite asked for since reset_largest_alloc. Memory statistics are off in this
+// build (SQLITE_DEFAULT_MEMSTATUS=0), so a test that must show a value was not materialized wraps SQLite's
+// allocator instead; main installs it before SQLite initializes.
+static sqlite3_mem_methods g_default_mem;
+static _Atomic int g_largest_alloc;
+
+static void note_alloc(int n) {
+	int seen = atomic_load(&g_largest_alloc);
+	while (n > seen && !atomic_compare_exchange_weak(&g_largest_alloc, &seen, n)) {
+	}
+}
+
+static void *counting_malloc(int n) {
+	note_alloc(n);
+	return g_default_mem.xMalloc(n);
+}
+
+static void *counting_realloc(void *p, int n) {
+	note_alloc(n);
+	return g_default_mem.xRealloc(p, n);
+}
+
+static void install_counting_allocator(void) {
+	CHECK_EQ(sqlite3_config(SQLITE_CONFIG_GETMALLOC, &g_default_mem), SQLITE_OK);
+	sqlite3_mem_methods m = g_default_mem;
+	m.xMalloc = counting_malloc;
+	m.xRealloc = counting_realloc;
+	CHECK_EQ(sqlite3_config(SQLITE_CONFIG_MALLOC, &m), SQLITE_OK);
+}
+
+// CodeRabbit on #2311 (review 6143153271): a BLOB over the per-value limit but under 1 MiB was read in
+// full. A zeroblob is virtual until read, so that allocated its whole size on the app's own statement,
+// where a failed allocation fails the app's next step and its finalize. Such a BLOB is now recorded with
+// its size, no bytes and the cut flag, and is never materialized.
+static void test_blob_over_limit(void) {
+	batch b;
+	uint32_t columns;
+	rv v[2];
+
+	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);  // per-value limit: the 256-byte default
+	sqlitedbg_set_client_connected(1);
+	uint64_t cur = cursor_now();
+	sqlite3_stmt *st;
+	// Bound, so the zeroblob reaches the row virtual: SQLite copies a constant zeroblob() result with
+	// a writable copy, which materializes it before any trace callback runs.
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT ?1 /* 200 KiB blob */", -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_bind_zeroblob(st, 1, 204800), SQLITE_OK);
+	atomic_store(&g_largest_alloc, 0);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	int largest = atomic_load(&g_largest_alloc);
+	if (largest >= 128 * 1024) fprintf(stderr, "  largest SQLite allocation in the step: %d bytes (the zeroblob was materialized)\n", largest);
+	CHECK(largest < 128 * 1024);
+	CHECK_EQ(sqlite3_column_type(st, 0), SQLITE_BLOB);
+	CHECK_EQ(sqlite3_column_bytes(st, 0), 204800);
+	CHECK_EQ(sqlite3_step(st), SQLITE_DONE);
+	CHECK_EQ(sqlite3_finalize(st), SQLITE_OK);
+	sqlitedbg_set_client_connected(0);
+	sqlitedbg_set_row_capture(0, 0, 0);
+
+	read_all(cur, &b);
+	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 1);
+	for (size_t i = 0; i < b.count; i++) {
+		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
+		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
+		CHECK(b.events[i].flags & SQLITEDBG_EVENT_TRUNCATED);
+		CHECK_EQ(v[0].type, SQLITE_BLOB);
+		CHECK_EQ(v[0].cut, 1);
+		CHECK_EQ(v[0].full, 204800u);
+		CHECK_EQ(v[0].stored, 0);
+	}
+	batch_free(&b);
 }
 
 // The CodeRabbit findings on #2332 (ADFA-7296)
@@ -867,8 +943,9 @@ static void test_review_fixes(void) {
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT CAST(zeroblob(2000000) AS TEXT) /* big text */", -1, &st, NULL), SQLITE_OK);
 	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
 	sqlite3_finalize(st);
-	// and a value of exactly 1 MiB is still read, for its prefix up to the 256-byte default limit
-	exec_ok(g_main, "SELECT zeroblob(1048576) /* 1 MiB blob */");
+	// and a TEXT of exactly 1 MiB is still read, for its prefix up to the 256-byte default limit (a BLOB
+	// that size no longer is: test_blob_over_limit)
+	exec_ok(g_main, "SELECT hex(zeroblob(524288)) /* 1 MiB text */");
 	sqlitedbg_set_client_connected(0);
 	sqlitedbg_set_row_capture(0, 0, 0);
 	read_all(cur, &b);
@@ -878,7 +955,7 @@ static void test_review_fixes(void) {
 		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
 		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
 		CHECK(b.events[i].flags & SQLITEDBG_EVENT_TRUNCATED);
-		CHECK_EQ(v[0].type, k == 1 ? SQLITE_TEXT : SQLITE_BLOB);
+		CHECK_EQ(v[0].type, k == 0 ? SQLITE_BLOB : SQLITE_TEXT);
 		CHECK_EQ(v[0].cut, 1);
 		CHECK_EQ(v[0].full, k == 0 ? 200u << 20 : k == 1 ? 2000000u : 1048576u);
 		CHECK_EQ(v[0].stored, k == 2 ? 256 : 0);
@@ -2284,8 +2361,8 @@ static void run_fixture_scenario(void) {
 	sqlite3 *c = open_app(":memory:");
 	exec_ok(c, "SELECT 1");
 	CHECK_EQ(sqlite3_close(c), SQLITE_OK);
-	// recorded rows (ADFA-7296): every type, a text and a blob cut at 4 bytes, and a profile with its
-	// counts and ROWS_CUT; then a write's change count
+	// recorded rows (ADFA-7296): every type, a text cut at 4 bytes, a blob over the 4-byte limit (only
+	// its size kept), and a profile with its counts and ROWS_CUT; then a write's change count
 	sqlitedbg_set_row_capture(1, 4, 1024);
 	sqlitedbg_set_client_connected(1);
 	exec_ok(g_main, "SELECT 7, 2.5, 'h\xC3\xA9llo', x'0a0b0c0d0e', NULL UNION ALL SELECT -9, -0.125, 'ab', x'', NULL");
@@ -2385,6 +2462,7 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	snprintf(g_db_path, sizeof g_db_path, "%s/app.db", g_dir);
+	install_counting_allocator();
 
 	if (argc == 4 && strcmp(argv[1], "--check-fixture") == 0) {
 		check_fixture(argv[2], argv[3]);
@@ -2403,6 +2481,7 @@ int main(int argc, char **argv) {
 		test_interleaved_rows();
 		test_row_limits();
 		test_review_fixes();
+		test_blob_over_limit();
 		test_execution_id();
 		test_schema_retry();
 		test_ended_slot();
