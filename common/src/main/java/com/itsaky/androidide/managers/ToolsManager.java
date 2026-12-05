@@ -175,7 +175,7 @@ public class ToolsManager {
 	static void extractToolingJar(InputStream toolingJarStream, File toolingJarFile, File stampFile, String stamp) {
 		try {
 			ExtractedFile.replaceAtomically(toolingJarStream, toolingJarFile);
-			if (stamp != null && !FileIOUtils.writeFileFromString(stampFile, stamp)) {
+			if (stamp != null && !FileIOUtils.writeFileFromString(stampFile, stampFileContent(stamp, toolingJarFile.length()))) {
 				// Fail-safe: a lost stamp just re-extracts next launch, but say so.
 				LOG.warn("Failed to write tooling jar stamp file {}", stampFile);
 			}
@@ -191,11 +191,17 @@ public class ToolsManager {
 	}
 
 	/**
-	 * Whether the jar at the final path was extracted from this exact APK install. True only when the jar exists AND the stamp file holds this install's stamp. The stamp is written only after a complete extraction, so a partial copy from a killed process can never satisfy this check. A null stamp (package lookup failed) always re-extracts.
+	 * Whether the jar at the final path was extracted from this exact APK install. True only when the jar exists AND the stamp file holds this install's stamp. The stamp is written only after a complete extraction, so a partial copy from a killed process can never satisfy this check. A null stamp (package lookup failed) always re-extracts. The stamp file also records the jar's length, so a truncated jar is not current.
 	 */
 	@VisibleForTesting
 	static boolean isToolingJarCurrent(File toolingJarFile, File stampFile, String stamp) {
-		return toolingJarFile.isFile() && stamp != null && stamp.equals(readStampFile(stampFile));
+		return toolingJarFile.isFile() && stamp != null && stampFileContent(stamp, toolingJarFile.length()).equals(readStampFile(stampFile));
+	}
+
+	/** What the stamp file holds: the install's stamp plus the extracted jar's length. A stamp without the length (written by an earlier release) never matches, so the jar re-extracts once. */
+	@VisibleForTesting
+	static String stampFileContent(String stamp, long jarLength) {
+		return stamp + ";" + jarLength;
 	}
 
 	private static void deleteIdeenv() {
