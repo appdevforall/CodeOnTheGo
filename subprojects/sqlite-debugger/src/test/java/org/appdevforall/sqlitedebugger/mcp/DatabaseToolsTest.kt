@@ -3,11 +3,14 @@ package org.appdevforall.sqlitedebugger.mcp
 import org.appdevforall.sqlitedebugger.engine.AppConnection
 import org.appdevforall.sqlitedebugger.engine.DebugEngine
 import org.appdevforall.sqlitedebugger.engine.DebugEngineException
+import org.appdevforall.sqlitedebugger.engine.Event
+import org.appdevforall.sqlitedebugger.engine.EventDecoder
 import org.appdevforall.sqlitedebugger.engine.EventKind
 import org.appdevforall.sqlitedebugger.engine.ExecuteResult
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.QueryResult
+import org.appdevforall.sqlitedebugger.engine.RowValues
 import org.appdevforall.sqlitedebugger.engine.ServerConnection
 import org.json.JSONArray
 import org.json.JSONObject
@@ -366,6 +369,8 @@ class DatabaseToolsTest {
 		bad("sql" to "x", "max_rows" to 1.5)
 		bad("sql" to "x", "args" to "nope")
 		bad("sql" to "x", "args" to JSONArray().put(JSONObject()))
+		bad("sql" to "x", "args" to JSONObject().put("a", JSONArray()))
+		bad("sql" to "x", "args" to JSONObject().put("", 1))
 		assertTrue(engine.openedServerConnections.isEmpty())
 		assertEquals(0, engine.openAttempts)
 	}
@@ -390,6 +395,7 @@ class DatabaseToolsTest {
 			),
 		)
 		assertEquals(listOf(null, 3L, 2.5, "s", 1L), got)
+		assertEquals("an array binds by position", null, engine.lastArgNames)
 	}
 
 	@Test fun queryErrorsCarryTheSqliteCode() {
@@ -416,12 +422,13 @@ class DatabaseToolsTest {
 						override fun query(
 							sql: String,
 							args: List<Any?>,
+							argNames: List<String>?,
 							offset: Long,
 							limits: org.appdevforall.sqlitedebugger.engine.QueryLimits,
 							deadlineMillis: Long,
 						): QueryResult {
 							deadline = deadlineMillis
-							return c.query(sql, args, offset, limits, deadlineMillis)
+							return c.query(sql, args, argNames, offset, limits, deadlineMillis)
 						}
 					}
 				}
@@ -441,6 +448,7 @@ class DatabaseToolsTest {
 					override fun query(
 						sql: String,
 						args: List<Any?>,
+						argNames: List<String>?,
 						offset: Long,
 						limits: QueryLimits,
 						deadlineMillis: Long,
@@ -451,7 +459,7 @@ class DatabaseToolsTest {
 								"the time limit passed before the query started",
 							)
 						}
-						return c.query(sql, args, offset, limits, deadlineMillis)
+						return c.query(sql, args, argNames, offset, limits, deadlineMillis)
 					}
 				}
 			}
@@ -521,6 +529,7 @@ class DatabaseToolsTest {
 				override fun query(
 					sql: String,
 					args: List<Any?>,
+					argNames: List<String>?,
 					offset: Long,
 					limits: QueryLimits,
 					deadlineMillis: Long,
@@ -534,7 +543,7 @@ class DatabaseToolsTest {
 						throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query ran past its time limit")
 					}
 					now += runMs
-					return c.query(sql, args, offset, limits, deadlineMillis)
+					return c.query(sql, args, argNames, offset, limits, deadlineMillis)
 				}
 			}
 		}
@@ -679,7 +688,7 @@ class DatabaseToolsTest {
 		assertEquals("-9007199254740993", row.get(4))
 		assertEquals(9_007_199_254_740_992L, row.getLong(5))
 		val blob = row.getJSONObject(6)
-		assertEquals("AQID", blob.getString("base64"))
+		assertEquals("010203", blob.getString("hex"))
 		assertEquals(3, blob.getInt("bytes"))
 		assertFalse(blob.getBoolean("truncated"))
 		assertTrue(row.isNull(7))
@@ -1093,6 +1102,244 @@ class DatabaseToolsTest {
 		t.onServerStopped()
 	}
 
+	@Test fun queryBindsAnObjectByName() {
+		engine.appConnections += conn(1, "/data/a.db")
+		var got: List<Any?> = emptyList()
+		engine.answer = { _, _, _, a ->
+			got = a
+			QueryResult(emptyList(), emptyList(), 0, false)
+		}
+		ok(
+			"query",
+			db().put("sql", "x").put(
+				"args",
+				JSONObject()
+					.put(":b", "s")
+					.put("a", 1)
+					.put("\$c", JSONObject.NULL)
+					.put("?2", 2.5),
+			),
+		)
+		val byName = engine.lastArgNames!!.zip(got).toMap()
+		assertEquals(mapOf("a" to 1L, ":b" to "s", "\$c" to null, "?2" to 2.5), byName)
+		ok("explain_query_plan", db().put("sql", "x").put("args", JSONObject().put("id", 7)))
+		assertEquals(listOf("id"), engine.lastArgNames)
+		assertEquals(listOf<Any?>(7L), got)
+		ok("query", db().put("sql", "x").put("args", JSONObject()))
+		assertEquals("an empty object still binds by name: a parameter left out is an error", emptyList<String>(), engine.lastArgNames)
+		ok("query", db().put("sql", "x"))
+		assertEquals("no args", null, engine.lastArgNames)
+	}
+
+	@Test fun queryDescribesBothArgForms() {
+		val query = tools.tools().single { it.name == "query" }
+		val args = query.inputSchema.getJSONObject("properties").getJSONObject("args")
+		assertEquals(listOf("array", "object"), args.getJSONArray("type").let { a -> (0 until a.length()).map { a.getString(it) } })
+		for (form in listOf(":name", "@name", "\$name", "?NNN")) assertTrue(form, args.getString("description").contains(form))
+	}
+
+	@Test fun queryReturnsDeclaredTypesAndStorageClasses() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.answer = { _, _, _, _ ->
+			QueryResult(
+				listOf("id", "r", "s", "b", "e"),
+				listOf(listOf(1L, 2.0, "x", byteArrayOf(0x0f, -1), null), listOf("t", null, 3L, 1.5, byteArrayOf())),
+				0,
+				false,
+				declaredTypes = listOf("INTEGER", "REAL", "TEXT", "BLOB", null),
+			)
+		}
+		val r = ok("query", db().put("sql", "x"))
+		val types = r.getJSONArray("column_types")
+		val declared = (0 until types.length()).map { if (types.isNull(it)) null else types.get(it) }
+		assertEquals(listOf<Any?>("INTEGER", "REAL", "TEXT", "BLOB", null), declared)
+		val classes = r.getJSONArray("storage_classes").let { a -> (0 until a.length()).map { a.getString(it) } }
+		assertEquals(listOf("irtbn", "tnirb"), classes)
+		assertTrue(
+			"a REAL 2.0 reads as 2 in JSON, so only the storage class tells it from an INTEGER",
+			r.toString().contains("[1,2,\"x\""),
+		)
+		assertEquals(
+			"0fff",
+			r
+				.getJSONArray("rows")
+				.getJSONArray(0)
+				.getJSONObject(3)
+				.getString("hex"),
+		)
+		assertTrue(r.getJSONArray("rows").getJSONArray(0).isNull(4))
+		val description = tools.tools().single { it.name == "query" }.description
+		assertTrue(description.contains("storage_classes") && description.contains("column_types") && description.contains("hex"))
+	}
+
+	@Test fun queryResultWithoutDeclaredTypesGivesNullForEachColumn() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.answer = { _, _, _, _ -> QueryResult(listOf("a", "b"), listOf(listOf(1L, 2L)), 0, false) }
+		val types = ok("query", db().put("sql", "x")).getJSONArray("column_types")
+		assertEquals(2, types.length())
+		assertTrue(types.isNull(0) && types.isNull(1))
+	}
+
+	private fun rowEvent(
+		seq: Long,
+		number: Long,
+		values: List<Any?>,
+		cut: Set<Int> = emptySet(),
+		columns: Int = values.size,
+		sizes: Map<Int, Int> = emptyMap(),
+	): Event {
+		val row = RowValues(columns, values, cut, sizes)
+		return Event(seq, EventKind.ROW, 1, 1, seq, null, "", values.size < columns, true, rows = number, row = row)
+	}
+
+	@Test fun getEventsReturnsRowsAndChangeCounts() {
+		engine.addEvent(EventKind.STATEMENT, "SELECT id, b FROM t")
+		// a BLOB over the value limit keeps no bytes, only its size (#2311)
+		engine.addEvent { rowEvent(it, 1, listOf(1L, byteArrayOf()), cut = setOf(1), sizes = mapOf(1 to 300)) }
+		engine.addEvent { rowEvent(it, 2, listOf("x"), columns = 2) }
+		engine.addEvent { Event(it, EventKind.PROFILE, 1, 1, it, 5, "SELECT id, b FROM t", false, true, rows = 12, rowsCut = true) }
+		engine.addEvent { Event(it, EventKind.PROFILE, 1, 1, it, 5, "DELETE FROM t", false, true, rows = 0, changes = 3) }
+		engine.addEvent { Event(it, EventKind.PROFILE, 1, 1, it, 5, "SELECT 1", false, true) }
+		val events = ok("get_events").getJSONArray("events")
+		assertEquals(6, events.length())
+		val row1 = events.getJSONObject(1)
+		assertEquals("row", row1.getString("kind"))
+		assertEquals(1, row1.getInt("row_number"))
+		assertEquals(2, row1.getInt("column_count"))
+		assertEquals(1L, row1.getJSONArray("values").getLong(0))
+		assertEquals("", row1.getJSONArray("values").getJSONObject(1).getString("hex"))
+		assertEquals(0, row1.getJSONArray("values").getJSONObject(1).getInt("bytes"))
+		assertTrue(row1.getJSONArray("values").getJSONObject(1).getBoolean("truncated"))
+		assertEquals("ib", row1.getString("storage_classes"))
+		assertEquals(1, row1.getJSONArray("cut_values").getInt(0))
+		assertEquals("the cut BLOB's whole size", 300, row1.getJSONArray("cut_sizes").getInt(0))
+		assertFalse(row1.getBoolean("truncated"))
+		val row2 = events.getJSONObject(2)
+		assertEquals("a row whose data reached its limit keeps fewer values", 1, row2.getJSONArray("values").length())
+		assertEquals(2, row2.getInt("column_count"))
+		assertTrue(row2.getBoolean("truncated"))
+		assertEquals(0, row2.getJSONArray("cut_sizes").length())
+		val select = events.getJSONObject(3)
+		assertEquals(12, select.getInt("rows"))
+		assertTrue("a read has no change count", select.isNull("changes"))
+		assertTrue(select.getBoolean("rows_cut"))
+		val delete = events.getJSONObject(4)
+		assertEquals(3, delete.getInt("changes"))
+		assertEquals(0, delete.getInt("rows"))
+		assertFalse(delete.getBoolean("rows_cut"))
+		val unseen = events.getJSONObject(5)
+		assertTrue("a statement whose start was not seen", unseen.isNull("rows") && unseen.isNull("changes"))
+		val statement = events.getJSONObject(0)
+		assertFalse("only a profile carries counts", statement.has("rows") || statement.has("changes") || statement.has("values"))
+	}
+
+	@Test fun getEventsTurnsRowRecordingOnUnlessToldNotTo() {
+		val t = tools
+		ok("get_events", t = t)
+		assertEquals(
+			listOf(Triple(DatabaseTools.EVENT_ROWS_PER_STATEMENT, DatabaseTools.EVENT_VALUE_BYTES, DatabaseTools.EVENT_ROW_BYTES)),
+			engine.rowCaptureCalls,
+		)
+		ok("get_events", t = t)
+		assertEquals("already on: no second call", 1, engine.rowCaptureCalls.size)
+		engine.addEvent(EventKind.STATEMENT, "SELECT 1")
+		engine.addEvent { rowEvent(it, 1, listOf(1L)) }
+		val r = ok("get_events", JSONObject().put("include_rows", false), t)
+		assertEquals(Triple(0, 0, 0), engine.rowCaptureCalls.last())
+		assertEquals("row events are left out", listOf("statement"), kinds(r))
+		assertEquals("the cursor still passes them", 2, r.getInt("next"))
+		ok("get_events", JSONObject().put("include_rows", true), t)
+		assertEquals(DatabaseTools.EVENT_ROWS_PER_STATEMENT, engine.rowCaptureCalls.last().first)
+		t.onServerStopped()
+		assertEquals("the server stopping turns it off", Triple(0, 0, 0), engine.rowCaptureCalls.last())
+		assertTrue(runTool(tools, "get_events", JSONObject().put("include_rows", "yes")).getBoolean("isError"))
+	}
+
+	@Test fun rowRecordingStopsWithTheIdleClient() {
+		val t = tools
+		ok("get_events", t = t)
+		now += DatabaseTools.EVENTS_IDLE_MS
+		t.expireIdleClient()
+		assertFalse(engine.clientConnected)
+		assertEquals(Triple(0, 0, 0), engine.rowCaptureCalls.last())
+		ok("get_events", t = t)
+		assertEquals("the next get_events turns it on again", DatabaseTools.EVENT_ROWS_PER_STATEMENT, engine.rowCaptureCalls.last().first)
+		t.onServerStopped()
+	}
+
+	@Test fun getEventsDescribesWhatIsCapped() {
+		val description = tools.tools().single { it.name == "get_events" }.description
+		for (text in listOf(
+			"first ${DatabaseTools.EVENT_ROWS_PER_STATEMENT} rows",
+			"${DatabaseTools.EVENT_VALUE_BYTES} bytes",
+			"${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
+			"include_rows false",
+			"changes",
+		)) {
+			assertTrue(text, description.contains(text))
+		}
+	}
+
+	@Test fun getEventsEncodesTheEventsDecodedFromTheFixture() {
+		val bytes = checkNotNull(EventDecoder::class.java.getResourceAsStream("events.bin")).use { it.readBytes() }
+		val decoded = EventDecoder.decode(bytes, bytes.size)
+		assertTrue("the fixture has row events", decoded.any { it.kind == EventKind.ROW })
+		assertTrue("and execution ids", decoded.any { it.kind == EventKind.ROW && it.executionId != null })
+		assertTrue("and a change count", decoded.any { it.changes != null })
+		decoded.forEach { e -> engine.addEvent { e.copy(seq = it) } }
+		val events = ok("get_events").getJSONArray("events")
+		assertEquals(decoded.size, events.length())
+		decoded.forEachIndexed { i, e ->
+			val json = events.getJSONObject(i)
+			assertEquals(e.kind.name.lowercase(), json.getString("kind"))
+			assertTrue("execution_id is always present", json.has("execution_id"))
+			assertEquals(e.executionId, if (json.isNull("execution_id")) null else json.getLong("execution_id"))
+			when (e.kind) {
+				EventKind.ROW -> {
+					val row = e.row!!
+					assertEquals(row.columnCount, json.getInt("column_count"))
+					assertEquals(DatabaseTools.storageClasses(row.values), json.getString("storage_classes"))
+					val values = json.getJSONArray("values")
+					assertEquals(row.values.size, values.length())
+					row.values.forEachIndexed { c, v ->
+						val got = values.get(c)
+						when (v) {
+							null -> assertTrue(values.isNull(c))
+							is ByteArray -> assertEquals(DatabaseTools.hex(v), values.getJSONObject(c).getString("hex"))
+							is Double -> assertEquals(DatabaseTools.encodeValue(v), (got as? Number)?.toDouble() ?: got)
+							else -> assertEquals(DatabaseTools.encodeValue(v), if (got is Int) got.toLong() else got)
+						}
+					}
+					val cut = json.getJSONArray("cut_values")
+					assertEquals(row.cutIndexes.sorted(), (0 until cut.length()).map { cut.getInt(it) })
+					val sizes = json.getJSONArray("cut_sizes")
+					val wholeSizes = row.cutIndexes.sorted().map { row.cutSizes.getValue(it) }
+					assertEquals(wholeSizes, (0 until sizes.length()).map { sizes.getInt(it) })
+				}
+
+				EventKind.PROFILE -> {
+					assertEquals(e.rows, if (json.isNull("rows")) null else json.getLong("rows"))
+					assertEquals(e.changes, if (json.isNull("changes")) null else json.getLong("changes"))
+					assertEquals(e.rowsCut, json.getBoolean("rows_cut"))
+				}
+
+				else -> {
+					assertEquals(e.sql, json.getString("sql"))
+				}
+			}
+		}
+	}
+
+	@Test fun hexIsLowercaseAndCoversEveryByte() {
+		assertEquals("00017f80ff", DatabaseTools.hex(byteArrayOf(0, 1, 127, -128, -1)))
+		assertEquals("", DatabaseTools.hex(ByteArray(0)))
+	}
+
+	private fun kinds(r: JSONObject): List<String> {
+		val events = r.getJSONArray("events")
+		return (0 until events.length()).map { events.getJSONObject(it).getString("kind") }
+	}
+
 	private class FakeIdleScheduler : IdleScheduler {
 		class Check(
 			val task: Runnable,
@@ -1176,6 +1423,74 @@ class DatabaseToolsTest {
 		assertEquals(listOf("/data/a.db" to false, "/data/a.db" to true), engine.openedServerConnections)
 	}
 
+	@Test fun executeBindsAnObjectByName() {
+		engine.appConnections += conn(1, "/data/a.db")
+		var got: List<Any?> = emptyList()
+		engine.executeAnswer = { _, _, args ->
+			got = args
+			ExecuteResult(changes = 1, lastInsertRowid = null)
+		}
+		ok("execute", db().put("sql", "update t set a = :a where b = @b").put("args", JSONObject().put("a", "x").put("@b", 2)))
+		assertEquals(mapOf("a" to "x", "@b" to 2L), engine.lastArgNames!!.zip(got).toMap())
+		ok("execute", db().put("sql", "update t set a = ?").put("args", JSONArray().put(1)))
+		assertEquals("an array binds by position", null, engine.lastArgNames)
+		val schema =
+			tools
+				.tools()
+				.single { it.name == "execute" }
+				.inputSchema
+				.getJSONObject("properties")
+				.getJSONObject("args")
+		assertEquals(listOf("array", "object"), schema.getJSONArray("type").let { a -> (0 until a.length()).map { a.getString(it) } })
+	}
+
+	@Test fun executeReturnsReturningRowsAsQueryDoes() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.executeAnswer = { _, _, _ ->
+			ExecuteResult(
+				changes = 50,
+				lastInsertRowid = null,
+				rows =
+					QueryResult(
+						listOf("id", "b"),
+						listOf(listOf(1L, byteArrayOf(1)), listOf(2L, null)),
+						1,
+						true,
+						setOf(1L),
+						listOf("INTEGER", "BLOB"),
+					),
+			)
+		}
+		val r = ok("execute", db().put("sql", "update t set v = 1 returning id, b").put("max_rows", 2))
+		assertEquals(50, r.getInt("changes"))
+		assertEquals(listOf("id", "b"), r.getJSONArray("columns").let { a -> (0 until a.length()).map { a.getString(it) } })
+		assertEquals("INTEGER", r.getJSONArray("column_types").getString(0))
+		assertEquals(2, r.getInt("row_count"))
+		assertEquals(
+			"01",
+			r
+				.getJSONArray("rows")
+				.getJSONArray(0)
+				.getJSONObject(1)
+				.getString("hex"),
+		)
+		assertEquals("ib", r.getJSONArray("storage_classes").getString(0))
+		assertTrue(r.getBoolean("has_more"))
+		assertEquals(1, r.getInt("truncated_cells"))
+		assertEquals(0, r.getJSONArray("truncated_cell_indexes").getJSONArray(0).getInt(0))
+		assertEquals(1, r.getJSONArray("truncated_cell_indexes").getJSONArray(0).getInt(1))
+		assertFalse("no paging: running the write again would write again", r.has("offset") || r.has("next_offset"))
+		assertEquals(2, engine.lastExecuteLimits!!.maxRows)
+		assertEquals(DatabaseTools.MAX_TOTAL_BYTES, engine.lastExecuteLimits!!.maxTotalBytes)
+
+		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1, lastInsertRowid = 9) }
+		val plain = ok("execute", db().put("sql", "insert into t values (1)"))
+		assertFalse("no RETURNING: no rows", plain.has("rows") || plain.has("columns"))
+		assertEquals(DatabaseTools.DEFAULT_MAX_ROWS, engine.lastExecuteLimits!!.maxRows)
+		assertTrue(runTool(tools, "execute", db().put("sql", "x").put("max_rows", 0)).getBoolean("isError"))
+		assertTrue(runTool(tools, "execute", db().put("sql", "x").put("max_rows", DatabaseTools.MAX_ROWS + 1)).getBoolean("isError"))
+	}
+
 	@Test fun executeReportsChangesPastTwoToTheFiftyThirdAsAString() {
 		engine.appConnections += conn(1, "/data/a.db")
 		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1L shl 60, lastInsertRowid = null) }
@@ -1231,14 +1546,23 @@ class DatabaseToolsTest {
 			"committed at once and cannot be undone",
 			"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused",
 			"does not write is refused: use query",
-			"RETURNING are not returned",
+			"Rows from RETURNING come back as query returns them",
+			"truncated_cell_indexes lists each as [row, column]",
+			"or paged (that would write again)",
+			"A statement that fails returns no rows",
+			"FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows",
 			"stopped and rolled back after 1.5 s",
+			"the omitted rows cannot be recovered from this result",
+			"which it does not after a DELETE",
+			"Limits are best effort: a write cut at the row or size limit is committed in full",
+			"can leave it committed",
 			"in every journal mode",
 			"may stay stale",
 			"Functions the app adds to its own connections",
 		)) {
 			assertTrue("$text: $d", d.contains(text))
 		}
+		assertFalse("omitted rows are not recoverable with query: $d", d.contains("read them with query"))
 		assertTrue(
 			tools
 				.tools()

@@ -31,6 +31,17 @@ class FakeDebugEngine(
 	var clientConnected = false
 		private set
 
+	/** Each setRowCapture call, in order: rows per statement, value bytes, row bytes. */
+	val rowCaptureCalls = mutableListOf<Triple<Int, Int, Int>>()
+
+	/** The limits of the last execute. */
+	var lastExecuteLimits: QueryLimits? = null
+		private set
+
+	/** The argNames of the last query: null when its args were bound by position. */
+	var lastArgNames: List<String>? = null
+		private set
+
 	val openedServerConnections = mutableListOf<Pair<String, Boolean>>()
 
 	/** How many times the server asked to open one, counted before any refusal: [openedServerConnections] holds only successes. */
@@ -46,13 +57,37 @@ class FakeDebugEngine(
 		sql: String,
 		connectionId: Long = 1,
 		durationNanos: Long? = null,
+		executionId: Long? = null,
 	) {
 		lastSeq++
-		buffered.addLast(Event(lastSeq, kind, connectionId, 1, lastSeq, durationNanos, sql, false, clientConnected))
+		buffered.addLast(
+			Event(lastSeq, kind, connectionId, 1, lastSeq, durationNanos, sql, false, clientConnected, executionId = executionId),
+		)
+	}
+
+	/** Adds the event [make] builds for the next number, for the kinds and fields [addEvent] does not set. */
+	fun addEvent(make: (seq: Long) -> Event) {
+		lastSeq++
+		buffered.addLast(make(lastSeq))
+	}
+
+	/** Adds [event] as the next one, numbered after the events before it whatever its own [Event.seq]. */
+	fun addEvent(event: Event) {
+		lastSeq++
+		// A native STATEMENT's execution id is its own seq: keep it so when the seq changes. Null ids, and the
+		// parent ids of ROW and PROFILE events, stay as given.
+		val own = event.kind == EventKind.STATEMENT && event.executionId == event.seq
+		buffered.addLast(event.copy(seq = lastSeq, executionId = if (own) lastSeq else event.executionId))
 	}
 
 	/** Drops the [count] oldest buffered events, as a full native buffer would. */
 	fun dropOldest(count: Int) = repeat(count) { buffered.removeFirstOrNull() }
+
+	/** A record's data as [EventDecoder] reads it: the SQL, or a ROW event's values, each with its header. */
+	private fun dataBytes(event: Event): Int {
+		val row = event.row ?: return event.sql.toByteArray().size
+		return EventDecoder.ROW_HEADER_BYTES + row.values.sumOf { EventDecoder.ROW_VALUE_BYTES + cellBytes(it).toInt() }
+	}
 
 	private fun cellBytes(value: Any?): Long =
 		when (value) {
@@ -76,8 +111,8 @@ class FakeDebugEngine(
 		var bytes = 0
 		for (event in buffered) {
 			if (event.seq <= after) continue
-			// the native record: a 56-byte header, then the SQL padded to 8 bytes
-			val size = 56 + (event.sql.toByteArray().size + 7) / 8 * 8
+			// the native record: the header, then its data padded to 8 bytes
+			val size = EventDecoder.HEADER_BYTES + (dataBytes(event) + 7) / 8 * 8
 			if (bytes + size > maxBytes) break
 			bytes += size
 			events += event
@@ -87,6 +122,14 @@ class FakeDebugEngine(
 
 	override fun setClientConnected(connected: Boolean) {
 		clientConnected = connected
+	}
+
+	override fun setRowCapture(
+		maxRowsPerStatement: Int,
+		maxValueBytes: Int,
+		maxRowBytes: Int,
+	) {
+		rowCaptureCalls += Triple(maxRowsPerStatement, maxValueBytes, maxRowBytes)
 	}
 
 	override fun openServerConnection(
@@ -107,11 +150,13 @@ class FakeDebugEngine(
 			override fun query(
 				sql: String,
 				args: List<Any?>,
+				argNames: List<String>?,
 				offset: Long,
 				limits: QueryLimits,
 				deadlineMillis: Long,
 			): QueryResult {
 				check(!closed) { "closed" }
+				lastArgNames = argNames
 				val all = answer(path, writable, sql, args)
 				val skip = offset.toInt().coerceAtMost(all.rows.size)
 				val rest = all.rows.drop(skip)
@@ -142,9 +187,13 @@ class FakeDebugEngine(
 			override fun execute(
 				sql: String,
 				args: List<Any?>,
+				argNames: List<String>?,
+				limits: QueryLimits,
 				deadlineMillis: Long,
 			): ExecuteResult {
 				check(!closed) { "closed" }
+				lastArgNames = argNames
+				lastExecuteLimits = limits
 				if (!writable) throw DebugEngineException(DebugEngineException.SQLITE_AUTH, "not authorized")
 				return executeAnswer(path, sql, args)
 			}

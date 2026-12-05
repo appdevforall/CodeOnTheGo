@@ -44,12 +44,25 @@ public class JniQueryTest {
 		long truncated;
 		boolean hasMore;
 		Set<Long> cut = new HashSet<>();
+		String[] declaredTypes;
 	}
 
 	@SuppressWarnings("unchecked")
 	static Result query(long h, String sql, Object[] args, long offset, int maxRows, int maxText, int maxBlob, int maxTotal,
 			long deadline) throws DebugEngineException {
-		Object[] r = NativeBridge.query(h, sql, args, offset, maxRows, maxText, maxBlob, maxTotal, deadline);
+		return named(h, sql, args, null, offset, maxRows, maxText, maxBlob, maxTotal, deadline);
+	}
+
+	/** As query, with args bound by name when names is not null. */
+	@SuppressWarnings("unchecked")
+	static Result named(long h, String sql, Object[] args, String[] names, long offset, int maxRows, int maxText, int maxBlob,
+			int maxTotal, long deadline) throws DebugEngineException {
+		byte[][] nameBytes = null;
+		if (names != null) {
+			nameBytes = new byte[names.length][];
+			for (int i = 0; i < names.length; i++) nameBytes[i] = names[i].getBytes(StandardCharsets.UTF_8);
+		}
+		Object[] r = NativeBridge.query(h, sql, args, nameBytes, offset, maxRows, maxText, maxBlob, maxTotal, deadline);
 		Result out = new Result();
 		out.columns = (String[]) r[0];
 		out.rows = (List<Object[]>) r[1];
@@ -58,6 +71,8 @@ public class JniQueryTest {
 		out.hasMore = counts[1] != 0;
 		eq(counts.length, 2 + (int) counts[0], "one index per cut cell");
 		for (int i = 2; i < counts.length; i++) out.cut.add(counts[i]);
+		out.declaredTypes = (String[]) r[3];
+		eq(out.declaredTypes.length, out.columns.length, "one declared type per column");
 		return out;
 	}
 
@@ -71,6 +86,59 @@ public class JniQueryTest {
 			return 0;
 		} catch (DebugEngineException e) {
 			return e.sqliteCode;
+		}
+	}
+
+	/** The row events (kind 4) in the buffer, read from the start; the records' layout is in sqlitedbg.h. */
+	static long rowEvents() {
+		byte[] buf = new byte[1 << 20];
+		long[] out = new long[4];
+		NativeBridge.readEvents(0, buf, out);
+		java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		long rows = 0;
+		for (int at = 0; at < out[2]; at += b.getInt(at)) {
+			if (b.getInt(at + 4) == 4) rows++;
+		}
+		return rows;
+	}
+
+	/**
+	 * ADFA-7379: whether the newest row event names a statement event in the buffer by its execution_id (offset 72),
+	 * which is that statement event's seq (offset 8).
+	 */
+	/**
+	 * The SQL of the STATEMENT event the newest ROW event names by execution_id, or null. The named event must be the
+	 * newest STATEMENT before that row, and its seq must equal the id.
+	 */
+	static String newestRowStatementSql() {
+		byte[] buf = new byte[1 << 20];
+		long[] out = new long[4];
+		NativeBridge.readEvents(0, buf, out);
+		java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		long lastSeq = 0, rowExec = 0, rowStatementSeq = 0;
+		String lastSql = null, rowStatementSql = null;
+		for (int at = 0; at < out[2]; at += b.getInt(at)) {
+			int kind = b.getInt(at + 4);
+			if (kind == 1) {
+				lastSeq = b.getLong(at + 8);
+				lastSql = new String(buf, at + 80, b.getInt(at + 52), StandardCharsets.UTF_8);
+			}
+			if (kind == 4) {
+				rowExec = b.getLong(at + 72);
+				rowStatementSeq = lastSeq;
+				rowStatementSql = lastSql;
+			}
+		}
+		return rowExec != 0 && rowExec == rowStatementSeq ? rowStatementSql : null;
+	}
+
+	/** "code message" of a refused query with args bound by name, or null when it ran. */
+	static String namedRefusal(long h, String sql, Object[] args, String[] names) {
+		try {
+			named(h, sql, args, names, 0, 100, 4096, 1024, MAX, FAR);
+			return null;
+		} catch (DebugEngineException e) {
+			return e.sqliteCode + " " + e.getMessage();
 		}
 	}
 
@@ -88,21 +156,45 @@ public class JniQueryTest {
 		return new HashSet<>(Arrays.asList(v));
 	}
 
+	/** execute with query's limits and no names: [columns, rows, counts, decltypes, {changes, last_insert_rowid}]. */
+	static Object[] run(long h, String sql, byte[][] names, int maxRows, int maxText, int maxBlob, int maxTotal, long deadline,
+			Object... args) throws DebugEngineException {
+		Object[] r = NativeBridge.execute(h, sql, args, names, maxRows, maxText, maxBlob, maxTotal, deadline);
+		eq(r.length, 5, "execute returns the rows, then {changes, last_insert_rowid}");
+		return r;
+	}
+
+	static long[] counts(Object[] r) {
+		return (long[]) r[4];
+	}
+
+	/** What execute returned as rows, unpacked as query's are. */
+	@SuppressWarnings("unchecked")
+	static Result rowsOf(Object[] r) {
+		Result out = new Result();
+		out.columns = (String[]) r[0];
+		out.rows = (List<Object[]>) r[1];
+		long[] c = (long[]) r[2];
+		out.truncated = c[0];
+		out.hasMore = c[1] != 0;
+		for (int i = 2; i < c.length; i++) out.cut.add(c[i]);
+		out.declaredTypes = (String[]) r[3];
+		return out;
+	}
+
 	static long exec(long h, String sql, Object... args) throws DebugEngineException {
-		long[] r = NativeBridge.execute(h, sql, args, FAR);
-		eq(r.length, 2, "execute returns {changes, last_insert_rowid}");
-		return r[0];
+		return counts(run(h, sql, null, 1000, 4096, 1024, MAX, FAR, args))[0];
 	}
 
 	/** The rowid execute reports, or null (Long.MIN_VALUE on the wire) when the statement inserted no row. */
 	static Long rowid(long h, String sql, Object... args) throws DebugEngineException {
-		long r = NativeBridge.execute(h, sql, args, FAR)[1];
+		long r = counts(run(h, sql, null, 1000, 4096, 1024, MAX, FAR, args))[1];
 		return r == Long.MIN_VALUE ? null : r;
 	}
 
 	static int execCode(long h, String sql, Object[] args, long deadline) {
 		try {
-			NativeBridge.execute(h, sql, args, deadline);
+			NativeBridge.execute(h, sql, args, null, 1000, 4096, 1024, MAX, deadline);
 			return 0;
 		} catch (DebugEngineException e) {
 			return e.sqliteCode;
@@ -112,11 +204,205 @@ public class JniQueryTest {
 	/** "code message" of the refusal, or null when the statement ran. */
 	static String execRefusal(long h, String sql) {
 		try {
-			NativeBridge.execute(h, sql, new Object[0], FAR);
+			NativeBridge.execute(h, sql, new Object[0], null, 1000, 4096, 1024, MAX, FAR);
 			return null;
 		} catch (DebugEngineException e) {
 			return e.sqliteCode + " " + e.getMessage();
 		}
+	}
+
+	/**
+	 * ADFA-7304: RETURNING rows within query's limits. SQLite makes every change in the first step, so a
+	 * statement stopped at a limit is reset, which commits all of it (comment 41621).
+	 */
+	static void returningCaps(long w, long r, long app) throws Exception {
+		eq(exec(w, "CREATE TABLE rt(id INTEGER PRIMARY KEY, v INTEGER, s TEXT, b BLOB)"), 0L, "create rt");
+		eq(exec(w, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 50) "
+				+ "INSERT INTO rt SELECT x, 0, printf('%.20c', 'x'), x'0102030405' FROM c"), 50L, "50 rows");
+
+		// past the row cap: the capped rows, has_more, every change made and counted
+		Object[] ret = run(w, "UPDATE rt SET v = v + 1 RETURNING *", null, 3, 4096, 1024, MAX, FAR);
+		Result rows = rowsOf(ret);
+		eq(rows.rows.size(), 3, "3 rows, the cap");
+		check(rows.hasMore, "has_more past the cap");
+		eq(counts(ret)[0], 50L, "changes counts every row written, not only those returned");
+		eq(q(r, "SELECT count(*) FROM rt WHERE v = 1").rows.get(0)[0], 50L, "and every row was updated, and committed");
+		eq(Arrays.asList(rows.columns), Arrays.asList("id", "v", "s", "b"), "RETURNING * columns");
+		eq(Arrays.asList(rows.declaredTypes), Arrays.asList("INTEGER", "INTEGER", "TEXT", "BLOB"), "declared types, as query's");
+
+		// the byte budget: the first row always comes back, the rest is has_more
+		ret = run(w, "UPDATE rt SET v = v + 1 RETURNING s", null, 1000, 4096, 1024, 10, FAR);
+		eq(rowsOf(ret).rows.size(), 1, "the budget keeps the first row only");
+		check(rowsOf(ret).hasMore, "and says there is more");
+		eq(counts(ret)[0], 50L, "every row still counted");
+		eq(q(r, "SELECT count(*) FROM rt WHERE v = 2").rows.get(0)[0], 50L, "and updated");
+
+		// a wide row is cut as in query
+		ret = run(w, "UPDATE rt SET v = v + 1 WHERE id = 1 RETURNING s, b", null, 1000, 4, 2, MAX, FAR);
+		rows = rowsOf(ret);
+		eq(rows.rows.get(0)[0], "xxxx", "TEXT cut at its limit");
+		eq(((byte[]) rows.rows.get(0)[1]).length, 2, "BLOB cut at its limit");
+		eq(rows.cut, set(0L, 1L), "both listed as cut");
+
+		// DELETE ... RETURNING cut short deletes every row
+		ret = run(w, "DELETE FROM rt WHERE id > 40 RETURNING id", null, 2, 4096, 1024, MAX, FAR);
+		eq(rowsOf(ret).rows.size(), 2, "2 rows back");
+		eq(counts(ret)[0], 10L, "10 deleted");
+		eq(q(r, "SELECT count(*) FROM rt WHERE id > 40").rows.get(0)[0], 0L, "all 10 gone");
+
+		// The commit at the reset can fail: the app holds a read transaction (SHARED, rollback journal), so the
+		// write waits to commit until busy_cb gives up at the 1.5 s cap. That is classified as a stalled step is
+		// (SQLITE_INTERRUPT, "Try it again"), and still says that nothing was kept.
+		eq(Helper.exec(app, "BEGIN; SELECT count(*) FROM rt"), 0, "the app opens a read transaction");
+		long stalled = System.currentTimeMillis();
+		try {
+			NativeBridge.execute(w, "UPDATE rt SET v = 100 RETURNING id", new Object[0], null, 1, 4096, 1024, MAX, FAR);
+			check(false, "a write whose commit failed returned rows");
+		} catch (DebugEngineException e) {
+			long ms = System.currentTimeMillis() - stalled;
+			eq(e.sqliteCode, 9, "the failed commit stopped at the cap: SQLITE_INTERRUPT, as a stalled step is");
+			check(e.getMessage().contains("rolled back") && e.getMessage().contains("Try it again"),
+					"and gives the advice: " + e.getMessage());
+			check(ms >= 1400 && ms < 2400, "after " + ms + " ms, near the 1500 ms cap");
+		}
+		eq(Helper.exec(app, "COMMIT"), 0, "the app ends its transaction");
+		eq(Helper.autocommit(app), 1, "the app's connection is in autocommit");
+		eq(q(r, "SELECT count(*) FROM rt WHERE v = 100").rows.get(0)[0], 0L, "and nothing of the failed write was kept");
+		eq(exec(w, "UPDATE rt SET v = 7 WHERE id = 1"), 1L, "the writable connection still writes");
+		eq(exec(w, "DROP TABLE rt"), 0L, "drop rt");
+
+		// FAIL conflict resolution keeps the rows changed before the failing one, and the error counts them;
+		// ABORT, the default, keeps none.
+		exec(w, "CREATE TABLE fr(id INTEGER PRIMARY KEY, u UNIQUE)");
+		exec(w, "INSERT INTO fr VALUES(1, 10)");
+		try {
+			run(w, "INSERT OR FAIL INTO fr(id, u) VALUES(2, 20), (3, 30), (4, 10) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "an OR FAIL write that failed returned rows");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "OR FAIL on a duplicate: SQLITE_CONSTRAINT");
+			check(e.getMessage().contains("The 2 rows it changed before the failure were kept"), "the error counts what was kept: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 3L, "and those 2 rows are committed");
+		try {
+			run(w, "INSERT INTO fr(id, u) VALUES(5, 50), (6, 10) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "an ABORT write that failed returned rows");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "ABORT on a duplicate: SQLITE_CONSTRAINT");
+			check(!e.getMessage().contains("kept"), "ABORT keeps nothing, and the error claims nothing was kept: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 3L, "and nothing of the ABORT write was kept");
+
+		// ROLLBACK resolution fails the statement and keeps nothing (no claim of kept rows, unlike FAIL)
+		try {
+			run(w, "INSERT OR ROLLBACK INTO fr(id, u) VALUES(7, 70), (8, 10) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "an OR ROLLBACK write that failed returned rows");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "OR ROLLBACK on a duplicate: SQLITE_CONSTRAINT");
+			check(!e.getMessage().contains("kept"), "OR ROLLBACK keeps nothing, and the error claims nothing was kept: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 3L, "and nothing of the OR ROLLBACK write was kept");
+		eq(Helper.autocommit(app), 1, "the app's connection is in autocommit");
+		eq(exec(w, "UPDATE fr SET u = u WHERE id = 1"), 1L, "the writable connection still writes");
+
+		// IGNORE skips the duplicate: the other rows come back and are counted
+		Object[] ign = run(w, "INSERT OR IGNORE INTO fr(id, u) VALUES(9, 90), (10, 10), (11, 110) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+		eq(rowsOf(ign).rows.size(), 2, "OR IGNORE returns the 2 rows it inserted");
+		eq(rowsOf(ign).rows.get(0)[0], 9L, "the first");
+		eq(rowsOf(ign).rows.get(1)[0], 11L, "and the last, the duplicate skipped");
+		eq(counts(ign)[0], 2L, "changes counts the 2 inserted");
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 5L, "and the table has them");
+
+		// REPLACE deletes the conflicting row and inserts the new one
+		Object[] rep = run(w, "INSERT OR REPLACE INTO fr(id, u) VALUES(12, 10) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+		eq(rowsOf(rep).rows.size(), 1, "OR REPLACE returns its row");
+		eq(rowsOf(rep).rows.get(0)[0], 12L, "the new row");
+		eq(counts(rep)[0], 1L, "changes counts the insert, not the replaced row");
+		eq(q(r, "SELECT count(*) FROM fr WHERE id = 1").rows.get(0)[0], 0L, "the conflicting row is gone");
+		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 5L, "one in, one out");
+		eq(exec(w, "DROP TABLE fr"), 0L, "drop fr");
+
+		// The time limit after rows came back: the first step (every change) must finish within 1.5 s, and
+		// copying every row out must run past it, and SQLite rolls back the whole statement (41621). The table
+		// is filled on the app's connection, which has no time limit, and sized to this machine by bisection
+		// between lo, the largest size whose copy finished within the limit, and hi, the smallest size whose
+		// first step was too slow: halved while the first step (timed with a statement that stops after one row)
+		// takes over 1 s, doubled while copying every row out finishes within the limit, and the middle once both
+		// bounds are known. Each try that finishes commits, so every try writes a value of its own and the final
+		// check counts only that value. The limit must strike while rows are being copied: a trace on the server connection
+		// (Helper.traceRows) counts the rows SQLite handed out, and 0 means the first step was cut instead (too
+		// slow: that size is a new hi). If no size fits, the test fails rather than pass without reaching the path.
+		eq(Helper.exec(app, "CREATE TABLE big(id INTEGER PRIMARY KEY, v, a, b, c, d, e, f, g, h)"), 0, "the app creates big");
+		long bigRows = 0;
+		long target = 400000;
+		long value = 0;
+		long firstStep = -1;
+		long fastCopy = -1;
+		long lo = 0;
+		long hi = Long.MAX_VALUE;
+		boolean reached = false;
+		StringBuilder sizes = new StringBuilder();
+		for (int tries = 0; tries < 12 && !reached; tries++) {
+			if (target > bigRows) {
+				eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT " + (bigRows + 1) + " UNION ALL SELECT x + 1 FROM c WHERE x < " + target + ") "
+						+ "INSERT INTO big SELECT x, 0, 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff', 'gggg', 'hhhh' FROM c"), 0,
+						"the app fills big to " + target + " rows");
+			} else if (target < bigRows) {
+				eq(Helper.exec(app, "DELETE FROM big WHERE id > " + target), 0, "the app shrinks big to " + target + " rows");
+			}
+			bigRows = target;
+			long t = System.currentTimeMillis();
+			try {
+				eq(counts(run(w, "UPDATE big SET v = " + (++value) + " RETURNING *", null, 1, 4096, 1024, MAX, FAR))[0], bigRows, "one row back: every row changed");
+				firstStep = System.currentTimeMillis() - t;
+			} catch (DebugEngineException e) {
+				// the first step alone passed the limit (a busy machine): too slow, so halve the table
+				eq(e.sqliteCode, 9, "only the time limit stops the first step: SQLITE_INTERRUPT");
+				firstStep = Long.MAX_VALUE;
+			}
+			sizes.append(bigRows).append(" rows: first step ").append(firstStep == Long.MAX_VALUE ? "cut" : firstStep + " ms");
+			if (firstStep > 1000) {
+				hi = bigRows;
+				if (bigRows < 25000) break;
+				target = lo > 0 ? (lo + hi) / 2 : bigRows / 2;
+				if (target <= lo) break;  // lo and hi are next to each other: no size between them
+				sizes.append("; ");
+				continue;
+			}
+			long copyValue = ++value;
+			t = System.currentTimeMillis();
+			Helper.traceRows(w, true);
+			try {
+				run(w, "UPDATE big SET v = " + copyValue + " RETURNING *", null, 1 << 30, 4096, 1024, 1 << 30, FAR);
+				// copying finished within the limit (a fast machine): grow the table, up to a size that was
+				// already too slow for the first step
+				fastCopy = System.currentTimeMillis() - t;
+				sizes.append(", copy ").append(fastCopy).append(" ms; ");
+				lo = bigRows;
+				if (bigRows >= 3200000) break;
+				target = hi == Long.MAX_VALUE ? bigRows * 2 : (lo + hi) / 2;
+				if (target <= lo) break;
+			} catch (DebugEngineException e) {
+				eq(e.sqliteCode, 9, "stopped while its rows came back: SQLITE_INTERRUPT");
+				check(e.getMessage().contains("rolled back"), "the message says it was rolled back: " + e.getMessage());
+				eq(q(r, "SELECT count(*) FROM big WHERE v = " + copyValue).rows.get(0)[0], 0L, "and nothing was kept, though rows had come back");
+				long copied = Helper.tracedRows();
+				if (copied > 0) {
+					check(copied < bigRows, "the limit struck before every row came back: " + copied + " of " + bigRows);
+					reached = true;
+				} else {
+					// no row came back: the first step was cut, so this size is too slow for it
+					sizes.append(", cut in its first step; ");
+					hi = bigRows;
+					if (bigRows < 25000) break;
+					target = lo > 0 ? (lo + hi) / 2 : bigRows / 2;
+					if (target <= lo) break;
+				}
+			}
+		}
+		check(reached, "the time limit struck while rows came back: tried " + sizes + " (lo " + lo + ", hi " + (hi == Long.MAX_VALUE ? "none" : hi)
+				+ "); copying every row out last finished in " + fastCopy + " ms");
+		System.out.println("RETURNING time limit: " + bigRows + " rows, first step " + firstStep + " ms");
+		eq(Helper.exec(app, "DROP TABLE big"), 0, "the app drops big");
 	}
 
 	/** ADFA-7298: execute on a writable server connection. */
@@ -129,6 +415,20 @@ public class JniQueryTest {
 		eq(exec(w, "UPDATE t SET s = ? WHERE id >= ?", "z", 6001L), 2L, "update 2: changes 2");
 		eq(exec(w, "DELETE FROM t WHERE id = :id", 6001L), 1L, "delete 1, named parameter: changes 1");
 		eq(exec(w, "DELETE FROM t WHERE id = -1"), 0L, "delete none: changes 0");
+		// by name, as query binds (ADFA-7304: P2-2 and P2-3 met)
+		byte[][] names = {"s".getBytes(StandardCharsets.UTF_8), ":id".getBytes(StandardCharsets.UTF_8)};
+		eq(counts(run(w, "INSERT INTO t(id, s) VALUES(:id, @s)", names, 1000, 4096, 1024, MAX, FAR, "n", 6004L))[0], 1L,
+				"execute binds by name: changes 1");
+		eq(q(r, "SELECT count(*) FROM t WHERE id = 6004 AND s = 'n'").rows.get(0)[0], 1L, "each value went to its own parameter");
+		try {
+			NativeBridge.execute(w, "DELETE FROM t WHERE id = :id", new Object[] {6004L}, new byte[][] {"idd".getBytes(StandardCharsets.UTF_8)},
+					1000, 4096, 1024, MAX, FAR);
+			check(false, "execute ran with a misspelt name");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 25, "execute: a misspelt name is SQLITE_RANGE, nothing run");
+		}
+		eq(q(r, "SELECT count(*) FROM t WHERE id = 6004").rows.get(0)[0], 1L, "and the row is still there");
+		Helper.exec(app, "DELETE FROM t WHERE id = 6004 OR s = '6004'");
 		// a statement that changes no row reports 0, not the previous write's count (sqlite3_changes64 keeps it)
 		eq(exec(w, "UPDATE t SET s = 'y' WHERE id = 6002"), 1L, "update 1");
 		eq(exec(w, "CREATE TABLE ex(a)"), 0L, "CREATE TABLE: changes 0, not the update's 1");
@@ -136,7 +436,17 @@ public class JniQueryTest {
 		eq(q(r, "PRAGMA user_version").rows.get(0)[0], 7L, "and is stored");
 		eq(exec(w, "PRAGMA user_version = 0"), 0L, "user_version back");
 		eq(exec(w, "DROP TABLE ex"), 0L, "DROP TABLE: changes 0");
-		eq(exec(w, "INSERT INTO t(id) VALUES(6003) RETURNING id"), 1L, "RETURNING rows are read and dropped: changes 1");
+		// RETURNING rows come back as query's do (ADFA-7304)
+		Object[] ret = run(w, "INSERT INTO t(id) VALUES(6003) RETURNING id", null, 1000, 4096, 1024, MAX, FAR);
+		eq(counts(ret)[0], 1L, "INSERT ... RETURNING: changes 1");
+		eq(Arrays.asList(rowsOf(ret).columns), Arrays.asList("id"), "its RETURNING column");
+		eq(rowsOf(ret).rows.size(), 1, "one row");
+		eq(rowsOf(ret).rows.get(0)[0], 6003L, "the id it inserted");
+		eq(counts(ret)[1], q(r, "SELECT rowid FROM t WHERE id = 6003").rows.get(0)[0], "and last_insert_rowid, its rowid");
+		ret = run(w, "UPDATE t SET s = 'q' WHERE id = 6003", null, 1000, 4096, 1024, MAX, FAR);
+		eq(rowsOf(ret).columns.length, 0, "without RETURNING: no columns");
+		eq(rowsOf(ret).rows.size(), 0, "and no rows");
+		returningCaps(w, r, app);
 		eq(q(r, "SELECT count(*) FROM t WHERE id IN (6002, 6003)").rows.get(0)[0], 2L, "the writes are visible to a reader");
 		eq(Helper.exec(app, "DELETE FROM t WHERE id IN (6002, 6003)"), 0, "the app's own connection writes after them");
 		eq(Helper.autocommit(app), 1, "and the app's connection is in autocommit");
@@ -240,8 +550,8 @@ public class JniQueryTest {
 					// comes, as sentinel has no trigger and the SELECT does not read it. Then far more work than 1.5 s,
 					// a cross join of t four times over, matching nothing. So the stopped write has a row to roll back.
 					NativeBridge.execute(sw, "INSERT INTO sentinel SELECT -1 UNION ALL "
-							+ "SELECT a.id FROM t a, t b, t c, t d WHERE a.id + b.id + c.id + d.id < 0", new Object[0],
-							System.currentTimeMillis() + 8000);
+							+ "SELECT a.id FROM t a, t b, t c, t d WHERE a.id + b.id + c.id + d.id < 0", new Object[0], null,
+							1000, 4096, 1024, MAX, System.currentTimeMillis() + 8000);
 				} catch (DebugEngineException e) {
 					ran.code = e.sqliteCode;
 					ran.message = e.getMessage();
@@ -273,7 +583,7 @@ public class JniQueryTest {
 		Thread th = new Thread(() -> {
 			long t = System.currentTimeMillis();
 			try {
-				out.changes = NativeBridge.execute(h, sql, new Object[0], deadline)[0];
+				out.changes = counts(run(h, sql, null, 1000, 4096, 1024, MAX, deadline))[0];
 			} catch (DebugEngineException e) {
 				out.code = e.sqliteCode;
 				out.message = e.getMessage();
@@ -401,6 +711,53 @@ public class JniQueryTest {
 		eq(Helper.close(a), 0, "waits: close the app connection");
 	}
 
+	static final String COMMITTED = "7 out of memory while reading the rows the statement returned; the write was committed, so do "
+			+ "not repeat it";
+
+	/**
+	 * #2332 review: what execute says of a write when building its result fails as a JNI allocation would.
+	 * The test build's seam (SQLITEDBG_TEST) fails it on a column named sqlitedbg_test_oom_names, _row or _result.
+	 */
+	static void unfinishedWrites(Path dir) throws Exception {
+		String p = dir.resolve("unfinished.db").toString();
+		byte[] bytes = p.getBytes(StandardCharsets.UTF_8);
+		long a = Helper.open(p);
+		eq(Helper.exec(a, "CREATE TABLE u(id INTEGER PRIMARY KEY)"), 0, "unfinished: create");
+		long w = NativeBridge.openServer(bytes, true);
+		long r = NativeBridge.openServer(bytes, false);
+
+		// at a row: finalize commits the write, and the error says so
+		eq(execRefusal(w, "INSERT INTO u(id) VALUES(1), (2) RETURNING id, 0 AS sqlitedbg_test_oom_row"), COMMITTED,
+				"unfinished: failing at a row, the write was committed");
+		eq(q(r, "SELECT count(*) FROM u").rows.get(0)[0], 2L, "unfinished: and both rows are there");
+		// after the last step
+		eq(execRefusal(w, "INSERT INTO u(id) VALUES(3) RETURNING 0 AS sqlitedbg_test_oom_result"), COMMITTED,
+				"unfinished: failing after the last step, the write was committed");
+		eq(q(r, "SELECT count(*) FROM u").rows.get(0)[0], 3L, "unfinished: and its row is there");
+		// before the first step the statement had not run: no claim about a write
+		eq(execRefusal(w, "INSERT INTO u(id) VALUES(4) RETURNING 0 AS sqlitedbg_test_oom_names"), "7 out of memory",
+				"unfinished: failing before the first step, nothing is claimed");
+		eq(q(r, "SELECT count(*) FROM u WHERE id = 4").rows.get(0)[0], 0L, "unfinished: and nothing was written");
+		// the statement failed, then its result could not be built: the statement's error is the outcome
+		String failed = execRefusal(w, "INSERT INTO u(id) VALUES(3) RETURNING 0 AS sqlitedbg_test_oom_result");
+		check(failed != null && failed.startsWith("19 ") && failed.contains("UNIQUE constraint failed") && !failed.contains("memory"),
+				"unfinished: a failed statement reports its own error: " + failed);
+
+		// the commit at finalize fails: an app reader holds SHARED past the 1.5 s cap
+		eq(Helper.exec(a, "BEGIN"), 0, "unfinished: the app opens a read");
+		eq(Helper.exec(a, "SELECT count(*) FROM u"), 0, "unfinished: and holds SHARED");
+		String locked = execRefusal(w, "INSERT INTO u(id) VALUES(5) RETURNING id, 0 AS sqlitedbg_test_oom_row");
+		eq(Helper.exec(a, "COMMIT"), 0, "unfinished: the app ends its read");
+		check(locked != null && locked.startsWith("7 ") && locked.contains("nothing it changed was kept")
+				&& locked.contains("database is locked"), "unfinished: a commit failed for a lock says nothing was kept: " + locked);
+		eq(Helper.autocommit(w), 1, "unfinished: no transaction is left open");
+		eq(q(r, "SELECT count(*) FROM u WHERE id = 5").rows.get(0)[0], 0L, "unfinished: SQLite rolled that write back");
+		eq(exec(w, "INSERT INTO u(id) VALUES(6)"), 1L, "unfinished: the next execute writes");
+		NativeBridge.close(r);
+		NativeBridge.close(w);
+		eq(Helper.close(a), 0, "unfinished: close the app connection");
+	}
+
 	/** Reads t four times over: far longer than the cap, and it holds the lock from its first step. */
 	static final String LONG_READ = "SELECT count(*) FROM t a, t b, t c, t d WHERE a.id + b.id + c.id + d.id < 0";
 
@@ -509,6 +866,20 @@ public class JniQueryTest {
 		eq(((String[]) conns[1]).length, 1, "one app connection");
 		eq(((String[]) conns[1])[0], path, "its path");
 
+		// setRowCapture reaches the extension: rows are recorded only while it is on (and a client is connected)
+		NativeBridge.setClientConnected(true);
+		long rowsBefore = rowEvents();
+		eq(Helper.exec(app, "SELECT id FROM t WHERE id < 3"), 0, "read with row recording off");
+		eq(rowEvents(), rowsBefore, "no row events while row recording is off");
+		NativeBridge.setRowCapture(1, 0, 0);
+		eq(Helper.exec(app, "SELECT id FROM t WHERE id < 3"), 0, "read with row recording on");
+		eq(rowEvents(), rowsBefore + 1, "one row event: one row per statement");
+		eq(newestRowStatementSql(), "SELECT id FROM t WHERE id < 3", "the row event names its own statement event (ADFA-7379)");
+		NativeBridge.setRowCapture(0, 0, 0);
+		eq(Helper.exec(app, "SELECT id FROM t WHERE id < 3"), 0, "read with row recording off again");
+		eq(rowEvents(), rowsBefore + 1, "off again");
+		NativeBridge.setClientConnected(false);
+
 		byte[] bytes = path.getBytes(StandardCharsets.UTF_8);
 		long srv = NativeBridge.openServer(bytes, false);
 		check(srv != 0, "server handle");
@@ -611,6 +982,56 @@ public class JniQueryTest {
 		}
 		eq(codeOf(srv, "SELECT ?", new Object[] {1L, 2L}, FAR), 25, "too many args: SQLITE_RANGE");
 		eq(codeOf(srv, "SELECT ?", new Object[] {new Object()}, FAR), 21, "unsupported arg type: SQLITE_MISUSE");
+		r = query(srv, "SELECT ?2, ?1", new Object[] {"one", "two"}, 0, 10, 4096, 1024, MAX, FAR);
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList("two", "one"), "?NNN in an array binds by number");
+
+		// by name: each prefix, written with it or bare
+		r = named(srv, "SELECT :a, @b, $c, :a", new Object[] {1L, "x", null}, new String[] {":a", "b", "$c"}, 0, 10, 4096, 1024, MAX,
+				FAR);
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList(1L, "x", null, 1L), "named: :a, @b, $c, and :a again");
+		r = named(srv, "SELECT ?2, ?1", new Object[] {"one", "two"}, new String[] {"?1", "?2"}, 0, 10, 4096, 1024, MAX, FAR);
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList("two", "one"), "named: ?NNN by its own name");
+		r = named(srv, "SELECT :€", new Object[] {9L}, new String[] {"€"}, 0, 10, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[0], 9L, "named: a non-ASCII name");
+		r = named(srv, "SELECT 1", new Object[0], new String[0], 0, 10, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[0], 1L, "named: no parameters, no names");
+		eq(namedRefusal(srv, "SELECT :a, :b", new Object[] {1L}, new String[] {"a"}), "25 no value was given for parameter :b",
+				"named: a parameter left out");
+		eq(namedRefusal(srv, "SELECT :a", new Object[] {1L, 2L}, new String[] {"a", "zz"}),
+				"25 the statement has no parameter named zz", "named: a misspelt name");
+		eq(namedRefusal(srv, "SELECT :a", new Object[] {1L, 2L}, new String[] {"a", ":a"}), "25 parameter :a is given more than once",
+				"named: bare and prefixed");
+		eq(namedRefusal(srv, "SELECT :a, ?", new Object[] {1L}, new String[] {"a"}),
+				"25 parameter 2 has no name (a ? or a gap in the ?NNN numbers): pass args as an array instead", "named: an anonymous ?");
+		eq(namedRefusal(srv, "SELECT ?2", new Object[] {1L}, new String[] {"?2"}),
+				"25 parameter 1 has no name (a ? or a gap in the ?NNN numbers): pass args as an array instead", "named: a gap in ?NNN");
+		eq(namedRefusal(srv, "SELECT ?1, ?3", new Object[] {1L, 3L}, new String[] {"?1", "?3"}),
+				"25 parameter 2 has no name (a ? or a gap in the ?NNN numbers): pass args as an array instead",
+				"named: a gap in the middle of ?NNN");
+		// one bare key binds every prefix of that name
+		r = named(srv, "SELECT :id, @id", new Object[] {7L}, new String[] {"id"}, 0, 10, 4096, 1024, MAX, FAR);
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList(7L, 7L), "named: a bare key binds :id and @id");
+		// an unknown key over 100 bytes is shown cut on a whole character, never mid-character
+		for (String unit : new String[] {"\u65e5", "x\u00e9"}) {
+			String key = unit.repeat(80);
+			String got = namedRefusal(srv, "SELECT :a", new Object[] {1L, 2L}, new String[] {"a", key});
+			String head = "25 the statement has no parameter named ";
+			check(got != null && got.startsWith(head), "named: long key refused: " + got);
+			String shown = got.substring(head.length());
+			check(shown.indexOf('\uFFFD') < 0, "named: long key shown without U+FFFD: " + shown);
+			check(key.startsWith(shown) && shown.length() > 0 && shown.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 100,
+					"named: long key shown as a whole-character prefix of at most 100 bytes: " + shown);
+		}
+		eq(namedRefusal(srv, "SELECT :a", new Object[] {1L}, new String[] {":b"}),
+				"25 the statement has no parameter named :b, and no value was given for parameter :a",
+				"named: a prefixed key matches only that prefix");
+		eq(namedRefusal(srv, "SELECT id FROM t WHERE id = :id", new Object[] {1L}, new String[] {"idx"}),
+				"25 the statement has no parameter named idx, and no value was given for parameter :id",
+				"named: a misspelt key is named although a parameter also has no value");
+
+		// declared types: the column's, or null for an expression
+		r = q(srv, "SELECT id, r, s, b, id + 1, NULL FROM t LIMIT 1");
+		eq(Arrays.asList(r.declaredTypes), Arrays.asList("INTEGER", "REAL", "TEXT", "BLOB", null, null), "declared types");
 		eq(codeOf(srv, "SELEKT 1", new Object[0], FAR), 1, "syntax error: SQLITE_ERROR");
 
 		// one statement per call: SQLite compiles only the first, so a second is refused, not dropped
@@ -705,6 +1126,15 @@ public class JniQueryTest {
 		eq(Helper.exec(w, "BEGIN IMMEDIATE"), 0, "a transaction opened outside the execute path");
 		eq(execCode(w, "UPDATE t SET id = id WHERE id = -1; SELECT 1", new Object[0], FAR), 1, "execute's own error is kept");
 		eq(Helper.autocommit(w), 1, "rolled back after a failed execute");
+		// #2332 review: a write is not run inside a transaction left open, which the backstop after it would
+		// roll back once the call had reported the write; that transaction is rolled back first
+		eq(Helper.exec(w, "BEGIN IMMEDIATE"), 0, "a transaction opened outside the execute path, before a write");
+		eq(execRefusal(w, "INSERT INTO t(id) VALUES(4247)"), null, "execute writes");
+		eq(Helper.autocommit(w), 1, "closed after the write");
+		long seen = NativeBridge.openServer(bytes, false);
+		eq(q(seen, "SELECT count(*) FROM t WHERE id = 4247").rows.get(0)[0], 1L, "and the write was committed, as reported");
+		NativeBridge.close(seen);
+		Helper.exec(app, "DELETE FROM t WHERE id = 4247");
 		eq(Helper.exec(w, "BEGIN IMMEDIATE"), 0, "a transaction opened outside the execute path, rollback to be refused");
 		eq(Helper.denyTransactions(w, true), 0, "an authorizer that refuses ROLLBACK, for execute");
 		eq(execRefusal(w, "DELETE FROM t WHERE id = -1"), "23 a transaction was left open and rolling it back failed: not authorized",
@@ -718,6 +1148,7 @@ public class JniQueryTest {
 		execute(dir, path, app);
 
 		lockWaits(dir);
+		unfinishedWrites(dir);
 
 		nonWalCap(dir, path);
 
