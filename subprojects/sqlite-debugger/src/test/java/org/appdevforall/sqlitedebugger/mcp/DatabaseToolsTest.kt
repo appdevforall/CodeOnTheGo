@@ -1186,11 +1186,16 @@ class DatabaseToolsTest {
 		values: List<Any?>,
 		cut: Set<Int> = emptySet(),
 		columns: Int = values.size,
-	) = Event(seq, EventKind.ROW, 1, 1, seq, null, "", values.size < columns, true, rows = number, row = RowValues(columns, values, cut))
+		sizes: Map<Int, Int> = emptyMap(),
+	): Event {
+		val row = RowValues(columns, values, cut, sizes)
+		return Event(seq, EventKind.ROW, 1, 1, seq, null, "", values.size < columns, true, rows = number, row = row)
+	}
 
 	@Test fun getEventsReturnsRowsAndChangeCounts() {
 		engine.addEvent(EventKind.STATEMENT, "SELECT id, b FROM t")
-		engine.addEvent { rowEvent(it, 1, listOf(1L, byteArrayOf(1, 2)), cut = setOf(1)) }
+		// a BLOB over the value limit keeps no bytes, only its size (#2311)
+		engine.addEvent { rowEvent(it, 1, listOf(1L, byteArrayOf()), cut = setOf(1), sizes = mapOf(1 to 300)) }
 		engine.addEvent { rowEvent(it, 2, listOf("x"), columns = 2) }
 		engine.addEvent { Event(it, EventKind.PROFILE, 1, 1, it, 5, "SELECT id, b FROM t", false, true, rows = 12, rowsCut = true) }
 		engine.addEvent { Event(it, EventKind.PROFILE, 1, 1, it, 5, "DELETE FROM t", false, true, rows = 0, changes = 3) }
@@ -1202,15 +1207,18 @@ class DatabaseToolsTest {
 		assertEquals(1, row1.getInt("row_number"))
 		assertEquals(2, row1.getInt("column_count"))
 		assertEquals(1L, row1.getJSONArray("values").getLong(0))
-		assertEquals("0102", row1.getJSONArray("values").getJSONObject(1).getString("hex"))
+		assertEquals("", row1.getJSONArray("values").getJSONObject(1).getString("hex"))
+		assertEquals(0, row1.getJSONArray("values").getJSONObject(1).getInt("bytes"))
 		assertTrue(row1.getJSONArray("values").getJSONObject(1).getBoolean("truncated"))
 		assertEquals("ib", row1.getString("storage_classes"))
 		assertEquals(1, row1.getJSONArray("cut_values").getInt(0))
+		assertEquals("the cut BLOB's whole size", 300, row1.getJSONArray("cut_sizes").getInt(0))
 		assertFalse(row1.getBoolean("truncated"))
 		val row2 = events.getJSONObject(2)
 		assertEquals("a row whose data reached its limit keeps fewer values", 1, row2.getJSONArray("values").length())
 		assertEquals(2, row2.getInt("column_count"))
 		assertTrue(row2.getBoolean("truncated"))
+		assertEquals(0, row2.getJSONArray("cut_sizes").length())
 		val select = events.getJSONObject(3)
 		assertEquals(12, select.getInt("rows"))
 		assertTrue("a read has no change count", select.isNull("changes"))
@@ -1304,6 +1312,9 @@ class DatabaseToolsTest {
 					}
 					val cut = json.getJSONArray("cut_values")
 					assertEquals(row.cutIndexes.sorted(), (0 until cut.length()).map { cut.getInt(it) })
+					val sizes = json.getJSONArray("cut_sizes")
+					val wholeSizes = row.cutIndexes.sorted().map { row.cutSizes.getValue(it) }
+					assertEquals(wholeSizes, (0 until sizes.length()).map { sizes.getInt(it) })
 				}
 
 				EventKind.PROFILE -> {
