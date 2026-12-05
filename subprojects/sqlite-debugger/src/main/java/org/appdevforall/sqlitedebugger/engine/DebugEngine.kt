@@ -151,6 +151,11 @@ data class RowValues(
 	val values: List<Any?>,
 	/** Indexes into [values] of TEXT and BLOB values over the value limit: a TEXT keeps a prefix, a BLOB an empty [ByteArray]. */
 	val cutIndexes: Set<Int>,
+	/**
+	 * The whole size in bytes (`sqlite3_column_bytes`) of each value in [cutIndexes], by index. A cut BLOB
+	 * keeps no bytes, so this is all that is known of it. Empty when the source does not record sizes.
+	 */
+	val cutSizes: Map<Int, Int> = emptyMap(),
 )
 
 data class EventBatch(
