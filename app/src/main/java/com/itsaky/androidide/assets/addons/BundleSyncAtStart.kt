@@ -10,6 +10,7 @@ import com.itsaky.androidide.utils.Environment
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,9 +36,12 @@ object BundleSyncAtStart {
 		mutableState.value = BundleSyncState.CHECKING
 	}
 
-	/** Call once the sync is over and plugins start to load: the main screen takes its progress bar down. */
+	/**
+	 * Call once the check or sync is over and plugins start to load: the main screen takes its progress
+	 * bar down, and waits for [end] before it reads the failures (ADFA-7383).
+	 */
 	fun loading() {
-		mutableState.compareAndSet(BundleSyncState.SYNCING, BundleSyncState.LOADING)
+		mutableState.update { it.afterSync() }
 	}
 
 	/** Call when start-up is over, or when the plugin system fails to start, whatever happened. */
@@ -48,8 +52,8 @@ object BundleSyncAtStart {
 	/**
 	 * Syncs the build's bundle when it is not the recorded one. True when it synced. Never throws
 	 * but for cancellation: on an error the old record stays, so the sync runs again next start,
-	 * and the error is recorded for the error bar. Leaves [state] at [BundleSyncState.SYNCING] after a sync,
-	 * for [loading] and then [end] to move on.
+	 * and the error is recorded for the error bar. Leaves [state] at [BundleSyncState.CHECKING], or
+	 * [BundleSyncState.SYNCING] after a sync, for [loading] and then [end] to move on.
 	 */
 	fun run(
 		context: Context,
@@ -75,8 +79,6 @@ object BundleSyncAtStart {
 			// Only lands when a record exists; without one there is no installed bundle to fail.
 			runCatching { record.recordFailures(mapOf(SYNC_FAILURE_KEY to (e.message ?: e.toString()))) }
 			false
-		} finally {
-			if (mutableState.value == BundleSyncState.CHECKING) end()
 		}
 	}
 

@@ -1,0 +1,119 @@
+package com.itsaky.androidide.assets.addons
+
+import java.io.File
+import java.io.IOException
+import java.util.Properties
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/** Failures the main screen's error bar tells the user about once ([reportFailures]). */
+interface FailureLog {
+	/** The failures the user has not been told about, in the order recorded. */
+	fun unreportedFailures(): List<BundledPluginFailure>
+
+	/** Marks [told] as told, matching on plugin ID and message, and returns those that were not before. */
+	fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure>
+}
+
+/**
+ * The plugins that failed to load at the last start-up, bundled and user-installed alike, and whether
+ * the user has been told (ADFA-7383). [update] replaces the list after each load, keeping a failure
+ * the user was told about as told while its message stays the same, so a plugin that fails every
+ * start shows the bar once. A plugin that loads again drops out, and if it fails later it is new.
+ *
+ * Kept apart from [BundledAddonsRecord], whose failures are the bundle's rejected copies and are
+ * replaced with each sync. A missing or unreadable file reads as no failures.
+ */
+class PluginLoadFailureRecord(
+	private val file: File,
+) : FailureLog {
+	@Synchronized
+	fun read(): List<BundledPluginFailure> {
+		if (!file.isFile) return emptyList()
+		return try {
+			val props = Properties()
+			file.inputStream().use { props.load(it) }
+			val failures = ArrayList<BundledPluginFailure>()
+			while (true) {
+				val n = failures.size
+				val id = props.getProperty("$FAILURE.$n.id") ?: break
+				failures +=
+					BundledPluginFailure(
+						pluginId = id,
+						message = props.getProperty("$FAILURE.$n.message").orEmpty(),
+						reported = props.getProperty("$FAILURE.$n.reported") == "true",
+					)
+			}
+			failures
+		} catch (e: IOException) {
+			emptyList()
+		} catch (e: IllegalArgumentException) {
+			// Properties.load on a malformed escape.
+			emptyList()
+		}
+	}
+
+	/** Replaces the list with [current] (plugin ID to message), the failures of the load just finished. */
+	@Synchronized
+	fun update(current: Map<String, String>) {
+		val before = read()
+		val told = before.filter { it.reported }.mapTo(HashSet()) { it.pluginId to it.message }
+		val after =
+			current.entries
+				.sortedBy { it.key }
+				.map { (id, message) -> BundledPluginFailure(id, message, reported = (id to message) in told) }
+		if (after != before) write(after)
+	}
+
+	@Synchronized
+	override fun unreportedFailures(): List<BundledPluginFailure> = read().filterNot { it.reported }
+
+	@Synchronized
+	override fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure> {
+		val failures = read()
+		val keys = told.mapTo(HashSet()) { it.pluginId to it.message }
+		val pending = failures.filter { !it.reported && (it.pluginId to it.message) in keys }
+		if (pending.isNotEmpty()) {
+			write(failures.map { if (it in pending) it.copy(reported = true) else it })
+		}
+		return pending
+	}
+
+	private fun write(failures: List<BundledPluginFailure>) {
+		val props = Properties()
+		failures.forEachIndexed { n, failure ->
+			props.setProperty("$FAILURE.$n.id", failure.pluginId)
+			props.setProperty("$FAILURE.$n.message", failure.message)
+			props.setProperty("$FAILURE.$n.reported", failure.reported.toString())
+		}
+		file.parentFile?.mkdirs()
+		val temp = File(file.parentFile, ".${file.name}.${UUID.randomUUID()}.tmp")
+		try {
+			temp.outputStream().use { props.store(it, null) }
+			AtomicFiles.moveInto(temp, file)
+		} finally {
+			temp.delete()
+		}
+	}
+
+	companion object {
+		const val FILE_NAME = "plugin_load_failures.properties"
+
+		private const val FAILURE = "failure"
+
+		// One instance per file, so @Synchronized serializes the start-up, the setup and the main screen.
+		private val instances = ConcurrentHashMap<String, PluginLoadFailureRecord>()
+
+		/** The record for [filesDir]. Never throws, as [BundledAddonsRecord.inFilesDir]. */
+		fun inFilesDir(filesDir: File): PluginLoadFailureRecord {
+			val file = File(filesDir, FILE_NAME)
+			val key =
+				try {
+					file.canonicalPath
+				} catch (e: IOException) {
+					file.absolutePath
+				}
+			return instances.computeIfAbsent(key) { PluginLoadFailureRecord(File(it)) }
+		}
+	}
+}

@@ -15,12 +15,16 @@ enum class BundleSyncState {
 	/** Installing the build's bundle. */
 	SYNCING,
 
-	/** The sync is over; plugins are loading and the bundled ones' failures are being recorded. */
+	/** The check or sync is over; plugins are loading and their failures are being recorded. */
 	LOADING,
 
 	/** Start-up is over, or the plugin system will not start. */
 	IDLE,
 }
+
+/** The state once plugins start to load: a check or sync still under way is over. */
+internal fun BundleSyncState.afterSync(): BundleSyncState =
+	if (this == BundleSyncState.CHECKING || this == BundleSyncState.SYNCING) BundleSyncState.LOADING else this
 
 /**
  * What the main screen waits for before it reads the bundled add-ons' failures. [showProgress] runs
