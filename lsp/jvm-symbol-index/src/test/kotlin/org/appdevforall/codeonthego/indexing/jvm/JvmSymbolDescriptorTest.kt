@@ -29,7 +29,14 @@ class JvmSymbolDescriptorTest {
 		data = JvmClassInfo(containingClassName = containingClass, kotlin = kotlin),
 	)
 
-	private fun roundtrip(symbol: JvmSymbol): JvmSymbol = JvmSymbolDescriptor.deserialize(JvmSymbolDescriptor.serialize(symbol))
+	private fun roundtrip(symbol: JvmSymbol): JvmSymbol = symbol.storedRoundTrip()
+
+	@Test
+	fun `the payload leaves out what the columns hold`() {
+		val other = classSymbol(shortName = "Other", pkg = "org.other", sourceId = "other.jar").copy(key = "other/Key")
+
+		assertThat(JvmSymbolDescriptor.serialize(other)).isEqualTo(JvmSymbolDescriptor.serialize(classSymbol()))
+	}
 
 	@Test
 	fun `roundtrip preserves all core fields for class`() {

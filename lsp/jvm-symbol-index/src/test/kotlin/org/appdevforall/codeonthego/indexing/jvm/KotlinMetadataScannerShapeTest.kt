@@ -125,10 +125,10 @@ class KotlinMetadataScannerShapeTest {
 	}
 
 	@Test
-	fun `a callable's key survives a round trip through the index payload`() {
+	fun `a callable's key survives a round trip through the index`() {
 		val firsts = noArgFirstExtensions()
 
-		val restored = firsts.map { JvmSymbolDescriptor.deserialize(JvmSymbolDescriptor.serialize(it)) }
+		val restored = firsts.map { it.storedRoundTrip() }
 
 		assertThat(restored.map { it.key }).containsExactlyElementsIn(firsts.map { it.key }).inOrder()
 	}
