@@ -9,17 +9,15 @@ option java_multiple_files = false;
 message JvmSymbolData {
 
   string name = 1;
-  string short_name = 2;
-  string package_name = 3;
-  string source_id = 4;
 
   JvmSymbolKind kind = 5;
   JvmSourceLanguage language = 6;
   JvmVisibility visibility = 7;
   bool is_deprecated = 8;
 
-  // The row key, stored because no other field can rebuild it.
-  string key = 9;
+  // SQLiteIndex restores the key, source id, short name and package from its columns (ADFA-7436).
+  reserved 2, 3, 4, 9;
+  reserved "short_name", "package_name", "source_id", "key";
 
   oneof data {
     ClassData class_data = 20;

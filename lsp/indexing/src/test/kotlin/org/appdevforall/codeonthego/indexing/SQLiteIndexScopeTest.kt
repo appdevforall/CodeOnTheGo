@@ -130,6 +130,27 @@ class SQLiteIndexScopeTest {
 		}
 
 	@Test
+	fun `scoped query with a large anyOf on a prefix-searchable field stays within 999 bound parameters`() =
+		runTest {
+			/*
+			 * Each name binds twice on a prefix-searchable field (lowercased and exact), so a full chunk of
+			 * 900 ids plus 60 names would bind 1,020. Robolectric's SQLite allows more than 999, so the
+			 * counts are checked directly as well as the results.
+			 */
+			val sourceIds = (0 until 1000).map { "jar$it" }
+			index.insertAll(sourceIds.asSequence().mapIndexed { i, src -> Entry("k$i", src, "Cls$i") })
+			val names = (0 until 60).map { "Cls$it" }
+			val query = IndexQuery(sourceIds = sourceIds, anyOf = mapOf("value" to names), limit = 0)
+
+			val counts = index.boundParameterCounts(query)
+
+			assertThat(counts.max()).isAtMost(999)
+			assertThat(counts.sumOf { it - 2 * names.size }).isEqualTo(sourceIds.size)
+			assertThat(index.query(query).map { it.key }.toList())
+				.containsExactlyElementsIn(names.indices.map { "k$it" })
+		}
+
+	@Test
 	fun `limit is honored across chunk boundaries`() =
 		runTest {
 			// Three sources, one chunk each: the limit must be spent across chunks rather than per
