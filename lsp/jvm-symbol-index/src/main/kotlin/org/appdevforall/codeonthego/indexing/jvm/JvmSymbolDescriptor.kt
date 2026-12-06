@@ -11,10 +11,10 @@ import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos.JvmSymbol
  * Queryable fields:
  * - `name`           : prefix-searchable, for completion
  * - `package`        : exact, for package-scoped queries
- * - `kind`           : exact, for filtering by CLASS/FUNCTION/etc.
- * - `receiverType`   : exact, for extension function matching
- * - `containingClass`: exact, for member lookup
- * - `language`       : exact, for Java-only or Kotlin-only queries
+ * - `kind`           : exact, for filtering by CLASS/FUNCTION/etc.; stored as its proto number, no SQL index
+ * - `receiverType`   : exact, for extension function matching (sparse)
+ * - `containingClass`: exact, for member lookup (sparse)
+ * - `language`       : exact, for Java-only or Kotlin-only queries; stored as its proto number, no SQL index
  *
  * Its [packageOf] makes a package exist for each package holding a top-level class file.
  *
@@ -34,10 +34,14 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		listOf(
 			IndexField(name = KEY_NAME, prefixSearchable = true),
 			IndexField(name = KEY_PACKAGE),
-			IndexField(name = KEY_KIND, selective = false),
-			IndexField(name = KEY_RECEIVER_TYPE),
-			IndexField(name = KEY_CONTAINING_CLASS),
-			IndexField(name = KEY_LANGUAGE, selective = false),
+			IndexField(name = KEY_KIND, selective = false, codes = JvmSymbolKind.entries.associate { it.name to kindToProto(it).number }),
+			IndexField(name = KEY_RECEIVER_TYPE, sparse = true),
+			IndexField(name = KEY_CONTAINING_CLASS, sparse = true),
+			IndexField(
+				name = KEY_LANGUAGE,
+				selective = false,
+				codes = JvmSourceLanguage.entries.associate { it.name to languageToProto(it).number },
+			),
 		)
 
 	override fun fieldValues(entry: JvmSymbol): Map<String, String?> =

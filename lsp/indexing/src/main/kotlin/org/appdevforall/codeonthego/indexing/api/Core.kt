@@ -115,6 +115,7 @@ interface IndexDescriptor<T : Indexable> {
  *                          Pass `false` for a field with few distinct values, such as a kind or a
  *                          flag: a match on it then only filters a query that has a selective
  *                          predicate, instead of choosing the SQL index the query is served by.
+ *                          It gets no SQL index unless it is prefix-searchable.
  * @param sparse            Whether most entries have no value for this field. Its SQL index then
  *                          leaves out the entries without one (a partial index).
  * @param codes             The integer each value is stored as, for a field with a small fixed set

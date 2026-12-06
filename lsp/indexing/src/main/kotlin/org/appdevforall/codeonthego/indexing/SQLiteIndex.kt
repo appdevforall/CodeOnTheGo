@@ -62,8 +62,10 @@ import kotlin.collections.iterator
  *
  * SQL indexes are created on:
  * - `(_key, _sid)` (for key lookups)
- * - Each `f_{field}` (for equality filter)
- * - Each `f_{field}_lower` (for prefix search)
+ * - Each selective `f_{field}` that is not prefix-searchable (partial if the field is sparse)
+ * - Each `f_{field}_lower` (for prefix and exact matches; an exact match then checks `f_{field}`)
+ *
+ * A coded field's column is INTEGER and holds the code its [IndexField] gives each value.
  *
  * The [PackageTree] lives in a second table, filled from [IndexDescriptor.packageOf]:
  * ```
@@ -198,9 +200,24 @@ class SQLiteIndex<T : Indexable>(
 			.filter { it.selective }
 			.mapTo(HashSet()) { it.name }
 
+	/** Coded fields and their codes; see [IndexField.codes]. */
+	private val codedFields: Map<String, Map<String, Int>> =
+		descriptor.fields.filter { it.codes != null }.associate { field ->
+			val codes = checkNotNull(field.codes)
+			require(!field.prefixSearchable) { "Coded field ${field.name} cannot be prefix-searchable" }
+			require(codes.values.toSet().size == codes.size) { "Coded field ${field.name} repeats a code" }
+			field.name to codes
+		}
+
+	/** For each coded field, the value each stored code stands for. */
+	private val decodedFields: Map<String, Map<Long, String>> =
+		codedFields.mapValues { (_, codes) -> codes.entries.associate { (value, code) -> code.toLong() to value } }
+
 	/** Fields read back with each row and passed to [IndexDescriptor.deserialize]; see [readRow]. */
 	private val restoredFields =
-		descriptor.restoredFields.onEach { require(it in fieldColumns) { "Restored field $it is not declared" } }
+		descriptor.restoredFields.onEach {
+			require(it in fieldColumns && it !in codedFields) { "Restored field $it must be declared and not coded" }
+		}
 
 	/** The columns [query] reads: the source number, the key, the restored fields, the payload. */
 	private val rowColumns =
@@ -331,6 +348,7 @@ class SQLiteIndex<T : Indexable>(
 				 * with the full limit can itself hold more distinct new values than remain in the budget.
 				 */
 				val values = LinkedHashSet<String>()
+				val decoded = decodedFields[fieldName]
 				val scope = resolveScope(query.sourceId, query.sourceIds)
 				for (chunk in sidChunks(scope)) {
 					if (values.size >= limit) {
@@ -340,7 +358,7 @@ class SQLiteIndex<T : Indexable>(
 					val (sql, args) = buildDistinctQuery(col, query, chunk, limit)
 					db.query(sql, args.toTypedArray()).use {
 						while (it.moveToNext() && values.size < limit) {
-							values.add(it.getString(0))
+							values.add(if (decoded != null) decoded.getValue(it.getLong(0)) else it.getString(0))
 						}
 					}
 				}
@@ -627,7 +645,7 @@ class SQLiteIndex<T : Indexable>(
 
 				for (field in descriptor.fields) {
 					val col = fieldColumns[field.name]!!
-					append("$col TEXT, ")
+					append(if (field.name in codedFields) "$col INTEGER, " else "$col TEXT, ")
 
 					if (field.prefixSearchable) {
 						val lowerCol = prefixColumns[field.name]!!
@@ -661,17 +679,11 @@ class SQLiteIndex<T : Indexable>(
 		)
 
 		for (field in descriptor.fields) {
-			val col = fieldColumns[field.name]!!
-			db.execSQL(
-				"CREATE INDEX IF NOT EXISTS idx_${tableName}_$col ON $tableName($col)",
-			)
-
-			if (field.prefixSearchable) {
-				val lowerCol = prefixColumns[field.name]!!
-				db.execSQL(
-					"CREATE INDEX IF NOT EXISTS idx_${tableName}_$lowerCol ON $tableName($lowerCol)",
-				)
-			}
+			// Prefix-searchable: the lowercased column serves exact matches too. Non-selective: never chosen.
+			if (!field.prefixSearchable && !field.selective) continue
+			val col = if (field.prefixSearchable) prefixColumns.getValue(field.name) else fieldColumns.getValue(field.name)
+			val where = if (field.sparse) " WHERE $col IS NOT NULL" else ""
+			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_$col ON $tableName($col)$where")
 		}
 	}
 
@@ -766,7 +778,7 @@ class SQLiteIndex<T : Indexable>(
 				put("_sid", sid)
 				for ((fieldName, value) in descriptor.fieldValues(entry)) {
 					val col = fieldColumns[fieldName] ?: continue
-					put(col, value)
+					if (fieldName in codedFields) put(col, value?.let { codeOf(fieldName, it) }) else put(col, value)
 					prefixColumns[fieldName]?.let { put(it, value?.lowercase()) }
 				}
 				put("_payload", descriptor.serialize(entry))
@@ -874,6 +886,14 @@ class SQLiteIndex<T : Indexable>(
 	private fun decode(row: StoredRow): T = descriptor.deserialize(row.payload, row.key, row.sourceId, row.restored)
 
 	private fun effectiveLimit(query: IndexQuery) = if (query.limit > 0) query.limit else Int.MAX_VALUE
+
+	/** The code [value] of coded field [fieldName] is stored as. */
+	private fun codeOf(
+		fieldName: String,
+		value: String,
+	): Int = codedFields.getValue(fieldName)[value] ?: throw IllegalArgumentException("Field $fieldName has no code for $value")
+
+	private fun placeholders(count: Int) = List(count) { "?" }.joinToString(",")
 
 	/**
 	 * The smallest string greater than every string starting with [prefix], or `null` when no such
@@ -1138,22 +1158,43 @@ class SQLiteIndex<T : Indexable>(
 
 		for ((field, value) in query.exactMatch) {
 			val col = fieldColumns.getValue(field)
-			and("${filterUnlessSelective(field)}$col = ?", value)
+			val codes = codedFields[field]
+			val lowerCol = prefixColumns[field]
+			val marker = filterUnlessSelective(field)
+			when {
+				// No row stores an unknown value. Bind as Long: `+` strips affinity, and 2 never equals '2'.
+				codes != null -> codes[value]?.let { and("$marker$col = ?", it.toLong()) } ?: and("0 = 1")
+
+				// The lowercased column's index serves it; the exact value only filters.
+				lowerCol != null -> and("$marker$lowerCol = ? AND $col = ?", value.lowercase(), value)
+
+				else -> and("$marker$col = ?", value)
+			}
 		}
 
 		for ((field, values) in query.anyOf) {
 			val col = fieldColumns.getValue(field)
-			if (values.isEmpty()) {
+			val codes = codedFields[field]
+			val lowerCol = prefixColumns[field]
+			val marker = filterUnlessSelective(field)
+			val distinct = values.distinct()
+			val known: List<Any> = if (codes != null) distinct.mapNotNull { codes[it]?.toLong() } else distinct
+			if (known.isEmpty()) {
 				// Scoped to nothing, as opposed to unscoped: no row can satisfy it.
 				and("0 = 1")
 				continue
 			}
-			val distinct = values.distinct()
-			val placeholders = distinct.joinToString(",") { "?" }
-			and("${filterUnlessSelective(field)}$col IN ($placeholders)", *distinct.toTypedArray())
+			if (lowerCol != null) {
+				val lowered = distinct.map { it.lowercase() }.distinct()
+				and("$marker$lowerCol IN (${placeholders(lowered.size)})", *lowered.toTypedArray())
+				and("$col IN (${placeholders(distinct.size)})", *distinct.toTypedArray())
+			} else {
+				and("$marker$col IN (${placeholders(known.size)})", *known.toTypedArray())
+			}
 		}
 
 		for ((field, prefix) in query.prefixMatch) {
+			require(field !in codedFields) { "Field $field is stored as codes and has no prefix match" }
 			val lowerCol = prefixColumns[field]
 			// Prefix-searchable fields match case-insensitively through their pre-lowercased column;
 			// everything else matches the stored value as-is.

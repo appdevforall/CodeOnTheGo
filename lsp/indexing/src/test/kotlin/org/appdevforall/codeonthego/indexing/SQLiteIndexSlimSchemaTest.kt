@@ -11,7 +11,9 @@ import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
 import org.appdevforall.codeonthego.indexing.api.IndexField
 import org.appdevforall.codeonthego.indexing.api.IndexQuery
 import org.appdevforall.codeonthego.indexing.api.Indexable
+import org.appdevforall.codeonthego.indexing.api.indexQuery
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -151,6 +153,67 @@ class SQLiteIndexSlimSchemaTest {
 				assertThat(it.query(IndexQuery(sourceId = JAR_A, sourceIds = listOf(JAR_B))).toList()).isEmpty()
 			}
 		}
+
+	@Test
+	fun `a coded field is stored as its integer code and read back as its value`() =
+		runTest {
+			open().use {
+				it.insert(Entry("k1", JAR_A, "Foo", kind = "FUNCTION"))
+
+				assertThat(strings("SELECT typeof(f_kind) || ':' || f_kind FROM test_slim")).containsExactly("integer:2")
+				assertThat(it.query(indexQuery { eq(KIND, "FUNCTION") }).toList()).hasSize(1)
+				assertThat(it.query(indexQuery { eq(KIND, "UNKNOWN") }).toList()).isEmpty()
+				assertThat(it.query(indexQuery { anyOf(KIND, listOf("UNKNOWN", "FUNCTION")) }).toList()).hasSize(1)
+				assertThat(it.distinctValues(KIND, IndexQuery()).toList()).containsExactly("FUNCTION")
+			}
+		}
+
+	@Test
+	fun `a kind filter beside a selective predicate matches the stored code`() =
+		runTest {
+			open().use {
+				it.insert(Entry("k1", JAR_A, "Foo", kind = "FUNCTION"))
+
+				assertThat(
+					it
+						.query(
+							indexQuery {
+								prefix(NAME, "fo")
+								eq(KIND, "FUNCTION")
+							},
+						).toList(),
+				).hasSize(1)
+			}
+		}
+
+	@Test
+	fun `inserting a value a coded field has no code for fails`() =
+		runTest {
+			open().use {
+				val failure = runCatching { it.insert(Entry("k1", JAR_A, "Foo", kind = "UNKNOWN")) }.exceptionOrNull()
+
+				assertThat(failure).isInstanceOf(IllegalArgumentException::class.java)
+				assertThat(it.size()).isEqualTo(0)
+			}
+		}
+
+	@Test
+	fun `an exact name match is case-sensitive`() =
+		runTest {
+			open().use {
+				it.insert(Entry("k1", JAR_A, "Foo"))
+				it.insert(Entry("k2", JAR_A, "foo"))
+
+				assertThat(it.query(indexQuery { eq(NAME, "Foo") }).map { e -> e.key }.toList()).containsExactly("k1")
+			}
+		}
+
+	@Test
+	fun `a prefix match on a coded field is rejected`() {
+		open().use { index ->
+			assertThrows(IllegalArgumentException::class.java) { index.query(indexQuery { prefix(KIND, "F") }) }
+		}
+	}
 
 	/** A second connection; read-write, so it opens whether or not the WAL files exist. */
 	private fun <R> raw(block: (SQLiteDatabase) -> R): R =
