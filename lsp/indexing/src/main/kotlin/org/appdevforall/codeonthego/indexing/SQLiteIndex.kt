@@ -141,10 +141,13 @@ class SQLiteIndex<T : Indexable>(
 		 *
 		 * The gap between 900 and SQLite's 999 limit is headroom for the statement's other bound
 		 * parameters -- each `anyOf` or exact-match value adds one placeholder, two on a prefix-searchable
-		 * field, on top of the chunk's own. A single statement combining a full chunk with a large `anyOf`
-		 * must still stay under 999 placeholders in total.
+		 * field, on top of the chunk's own. When a query's other parameters don't fit in that gap,
+		 * [sidChunks] shrinks its chunks so each statement stays within [MAX_BOUND_PARAMETERS].
 		 */
 		private const val SOURCE_ID_CHUNK_SIZE = 900
+
+		/** SQLite's default bound-parameter limit before 3.32; Android 9 ships SQLite 3.22. */
+		private const val MAX_BOUND_PARAMETERS = 999
 
 		/** Rows [optimize] samples per SQL index, which bounds its cost on a large table. */
 		private const val ANALYSIS_LIMIT = 1000
@@ -283,7 +286,7 @@ class SQLiteIndex<T : Indexable>(
 					// `_sid` order is insertion order, so a key's rows are sorted here: a limited key
 					// lookup must return the smallest source id (see Index.get).
 					val rows = ArrayList<StoredRow>()
-					for (chunk in sidChunks(scope)) {
+					for (chunk in queryChunks(query, scope)) {
 						val (sql, args) = buildSelectQuery(query, chunk, Int.MAX_VALUE)
 						db.query(sql, args.toTypedArray()).use {
 							while (it.moveToNext()) readRow(it, scope)?.let { row -> rows.add(row) }
@@ -296,7 +299,7 @@ class SQLiteIndex<T : Indexable>(
 						.asSequence()
 				}
 				val results = mutableListOf<T>()
-				for (chunk in sidChunks(scope)) {
+				for (chunk in queryChunks(query, scope)) {
 					if (results.size >= limit) {
 						break
 					}
@@ -350,7 +353,7 @@ class SQLiteIndex<T : Indexable>(
 				val values = LinkedHashSet<String>()
 				val decoded = decodedFields[fieldName]
 				val scope = resolveScope(query.sourceId, query.sourceIds)
-				for (chunk in sidChunks(scope)) {
+				for (chunk in queryChunks(query, scope)) {
 					if (values.size >= limit) {
 						break
 					}
@@ -966,13 +969,38 @@ class SQLiteIndex<T : Indexable>(
 	/**
 	 * `IN (...)`-sized, disjoint lists of `_sid`, in the order of their paths. A single `null` chunk
 	 * means unscoped; no chunks means the scope reaches no source, so the caller runs no statement.
+	 *
+	 * @param otherParameters The statement's bound parameters besides the chunk's own. A chunk holds
+	 *               at most what remains of [MAX_BOUND_PARAMETERS] after them, and at least one id: a
+	 *               statement whose other parameters alone exceed the limit fails in SQLite either way.
 	 */
-	private fun sidChunks(scope: Map<Long, String>?): List<List<Long>?> =
-		scope
+	private fun sidChunks(
+		scope: Map<Long, String>?,
+		otherParameters: Int = 0,
+	): List<List<Long>?> {
+		val size = minOf(sourceIdChunkSize, MAX_BOUND_PARAMETERS - otherParameters).coerceAtLeast(1)
+		return scope
 			?.entries
 			?.sortedBy { it.value }
 			?.map { it.key }
-			?.chunked(sourceIdChunkSize) ?: listOf(null)
+			?.chunked(size) ?: listOf(null)
+	}
+
+	/**
+	 * The `_sid` chunks of the statements [buildWhereClause] builds for [query] over [scope], sized
+	 * to leave room for its filter parameters. Every statement with a `WHERE` from [buildWhereClause]
+	 * takes its chunks from here, so [boundParameterCounts] checks the chunking those statements use.
+	 */
+	private fun queryChunks(
+		query: IndexQuery,
+		scope: Map<Long, String>?,
+	) = sidChunks(scope, buildWhereClause(query, null).second.size)
+
+	/** The bound-parameter count of each statement [query] runs, in order. */
+	@VisibleForTesting
+	internal fun boundParameterCounts(query: IndexQuery): List<Int> =
+		queryChunks(query, resolveScope(query.sourceId, query.sourceIds))
+			.map { buildWhereClause(query, it).second.size }
 
 	private fun buildSelectQuery(
 		query: IndexQuery,
@@ -1067,7 +1095,7 @@ class SQLiteIndex<T : Indexable>(
 	@VisibleForTesting
 	internal fun explainQuery(query: IndexQuery): String {
 		val limit = if (query.key != null) Int.MAX_VALUE else effectiveLimit(query)
-		return explain(buildSelectQuery(query, firstSidChunk(query.sourceId, query.sourceIds), limit))
+		return explain(buildSelectQuery(query, firstSidChunk(query), limit))
 	}
 
 	/** Returns the plan of the first statement [distinctValues] runs for [fieldName] and [query]. */
@@ -1077,15 +1105,23 @@ class SQLiteIndex<T : Indexable>(
 		query: IndexQuery,
 	): String {
 		val col = fieldColumns[fieldName] ?: throw IllegalArgumentException("Unknown field: $fieldName")
-		return explain(buildDistinctQuery(col, query, firstSidChunk(query.sourceId, query.sourceIds), effectiveLimit(query)))
+		return explain(buildDistinctQuery(col, query, firstSidChunk(query), effectiveLimit(query)))
 	}
 
-	/** The first `_sid` chunk a statement over this scope runs; the scope must reach an indexed source. */
+	/** The first `_sid` chunk [query] runs; its scope must reach an indexed source. */
+	private fun firstSidChunk(query: IndexQuery): List<Long>? {
+		val scope = resolveScope(query.sourceId, query.sourceIds)
+		return firstChunk(queryChunks(query, scope))
+	}
+
+	/** The first `_sid` chunk a package-tree statement over this scope runs; see [firstChunk]. */
 	private fun firstSidChunk(
 		sourceId: String?,
 		sourceIds: Collection<String>?,
-	): List<Long>? {
-		val chunks = sidChunks(resolveScope(sourceId, sourceIds))
+	): List<Long>? = firstChunk(sidChunks(resolveScope(sourceId, sourceIds)))
+
+	/** The first of [chunks]; the scope they came from must reach an indexed source. */
+	private fun firstChunk(chunks: List<List<Long>?>): List<Long>? {
 		require(chunks.isNotEmpty()) { "A query scoped to no indexed sources runs no statement" }
 		return chunks.first()
 	}
