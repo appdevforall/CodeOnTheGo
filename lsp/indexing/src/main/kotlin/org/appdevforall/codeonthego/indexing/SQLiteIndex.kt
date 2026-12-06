@@ -225,8 +225,8 @@ class SQLiteIndex<T : Indexable>(
 
 	private val mutex = Mutex()
 
-	/** Path to `_sid` for every sources row. Replaced, never mutated, and only under [mutex]. */
-	@Volatile private var sourceMap: SourceMap = SourceMap.EMPTY
+	/** Path to `_sid` for every sources row. Read and changed only under [mutex]. */
+	private val sourceMap = SourceMap()
 
 	@Volatile private var closed = false
 	override val isOpen: Boolean
@@ -319,7 +319,7 @@ class SQLiteIndex<T : Indexable>(
 	override suspend fun containsSource(sourceId: String): Boolean =
 		withContext(Dispatchers.IO) {
 			ifOpen("containsSource", false) {
-				val sid = sourceMap.sidByPath[sourceId] ?: return@ifOpen false
+				val sid = sourceMap.sidOf(sourceId) ?: return@ifOpen false
 				db.query("SELECT 1 FROM $tableName WHERE _sid = ? LIMIT 1", arrayOf<Any>(sid)).use { it.moveToFirst() }
 			}
 		}
@@ -520,7 +520,7 @@ class SQLiteIndex<T : Indexable>(
 				} finally {
 					db.endTransaction()
 				}
-				sourceMap = SourceMap.EMPTY
+				sourceMap.clear()
 			}
 		}
 
@@ -723,7 +723,7 @@ class SQLiteIndex<T : Indexable>(
 		sourceId: String,
 		created: MutableMap<String, Long>,
 	): Long {
-		sourceMap.sidByPath[sourceId]?.let { return it }
+		sourceMap.sidOf(sourceId)?.let { return it }
 		created[sourceId]?.let { return it }
 		db.execSQL("INSERT OR IGNORE INTO $sourcesTableName (_source_id) VALUES (?)", arrayOf<Any>(sourceId))
 		val sid =
@@ -839,16 +839,17 @@ class SQLiteIndex<T : Indexable>(
 		db.query("SELECT _source_id, _sid FROM $sourcesTableName").use {
 			while (it.moveToNext()) sids[it.getString(0)] = it.getLong(1)
 		}
-		sourceMap = SourceMap(sids)
+		sourceMap.clear()
+		sourceMap.addAll(sids)
 	}
 
 	/** Adds what a committed transaction [created]; not a reload, as the Kotlin file index adds a source per insert. */
 	private fun sourcesAddedLocked(created: Map<String, Long>) {
-		if (created.isNotEmpty()) sourceMap = SourceMap(sourceMap.sidByPath + created)
+		sourceMap.addAll(created)
 	}
 
 	private fun sourcesRemovedLocked(sourceIds: Collection<String>) {
-		sourceMap = SourceMap(sourceMap.sidByPath - sourceIds.toSet())
+		sourceMap.removeAll(sourceIds)
 	}
 
 	/** One [insertSource] pass: the source, its `_sid`, the fingerprint it records, the generation it writes. */
