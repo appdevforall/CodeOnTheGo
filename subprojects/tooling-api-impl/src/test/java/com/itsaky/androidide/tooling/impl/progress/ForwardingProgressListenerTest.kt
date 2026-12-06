@@ -6,6 +6,7 @@ import com.itsaky.androidide.tooling.events.transform.TransformCountEvent
 import com.itsaky.androidide.tooling.impl.Main
 import io.mockk.every
 import io.mockk.mockk
+import org.gradle.tooling.events.task.TaskStartEvent
 import org.gradle.tooling.events.transform.TransformFailureResult
 import org.gradle.tooling.events.transform.TransformFinishEvent
 import org.gradle.tooling.events.transform.TransformStartEvent
@@ -54,5 +55,12 @@ class ForwardingProgressListenerTest {
 		listener.statusChanged(finished())
 		listener.flush()
 		assertThat(counts()).containsExactly(1)
+	}
+
+	@Test
+	fun `non-transform events still reach the client`() {
+		listener.statusChanged(mockk<TaskStartEvent>(relaxed = true))
+		assertThat(forwarded).hasSize(1)
+		assertThat(forwarded.single()).isNotInstanceOf(TransformCountEvent::class.java)
 	}
 }

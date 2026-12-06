@@ -1,5 +1,6 @@
 package com.itsaky.androidide.tooling.impl.progress
 
+import org.slf4j.LoggerFactory
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
@@ -47,10 +48,14 @@ internal class TransformCountThrottle(
 	}
 
 	private fun onTimer() {
-		synchronized(lock) {
-			pending = null
-			if (isClosed || count == sentCount) return
-			sendCount(nowMs())
+		try {
+			synchronized(lock) {
+				pending = null
+				if (isClosed || count == sentCount) return
+				sendCount(nowMs())
+			}
+		} catch (err: Exception) {
+			log.warn("Could not send the transform count", err)
 		}
 	}
 
@@ -62,6 +67,8 @@ internal class TransformCountThrottle(
 	}
 
 	companion object {
+		private val log = LoggerFactory.getLogger(TransformCountThrottle::class.java)
+
 		val systemClock: () -> Long = { System.nanoTime() / 1_000_000L }
 
 		private val timer: ScheduledExecutorService by lazy {
