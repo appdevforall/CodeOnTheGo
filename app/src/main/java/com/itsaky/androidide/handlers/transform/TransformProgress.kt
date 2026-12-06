@@ -13,6 +13,8 @@ class TransformProgress(
 
 	var kind: TransformRunKind? = null
 		private set
+	var key: String? = null
+		private set
 	var expectedTotal: Int? = null
 		private set
 	var lastCount: Int = 0
@@ -21,8 +23,12 @@ class TransformProgress(
 	private var noticeChecked = false
 
 	/** Returns the run's generation, for [setExpectedTotal]; a total for an older run is ignored. */
-	fun start(kind: TransformRunKind): Int {
+	fun start(
+		kind: TransformRunKind,
+		key: String,
+	): Int {
 		this.kind = kind
+		this.key = key
 		expectedTotal = null
 		lastCount = 0
 		noticeChecked = false

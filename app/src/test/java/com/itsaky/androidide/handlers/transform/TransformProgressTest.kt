@@ -8,9 +8,9 @@ class TransformProgressTest {
 
 	@Test
 	fun `a new run forgets the last one, and a late total for the old run is dropped`() {
-		val old = progress.start(TransformRunKind.SYNC)
+		val old = progress.start(TransformRunKind.SYNC, "sync")
 		progress.onCount(300, 0L)
-		progress.start(TransformRunKind.BUILD)
+		progress.start(TransformRunKind.BUILD, "build :app:assembleDebug")
 		progress.setExpectedTotal(old, 406)
 		assertThat(progress.kind).isEqualTo(TransformRunKind.BUILD)
 		assertThat(progress.expectedTotal).isNull()
@@ -19,21 +19,21 @@ class TransformProgressTest {
 
 	@Test
 	fun `a count reports the total, the elapsed time and the time left`() {
-		progress.setExpectedTotal(progress.start(TransformRunKind.BUILD), 600)
+		progress.setExpectedTotal(progress.start(TransformRunKind.BUILD, "build :app:assembleDebug"), 600)
 		for (second in 1..60) progress.onCount(second, second * 1_000L)
 		assertThat(progress.onCount(61, 61_000L)).isEqualTo(TransformProgress.Snapshot(61, 600, 60_000L, TimeLeft.Minutes(9)))
 	}
 
 	@Test
 	fun `the notice check fires once per run at 20 transforms`() {
-		progress.start(TransformRunKind.SYNC)
+		progress.start(TransformRunKind.SYNC, "sync")
 		progress.onCount(19, 0L)
 		assertThat(progress.takeNoticeCheck()).isFalse()
 		progress.onCount(20, 1L)
 		assertThat(progress.takeNoticeCheck()).isTrue()
 		progress.onCount(40, 2L)
 		assertThat(progress.takeNoticeCheck()).isFalse()
-		progress.start(TransformRunKind.BUILD)
+		progress.start(TransformRunKind.BUILD, "build :app:assembleDebug")
 		progress.onCount(25, 3L)
 		assertThat(progress.takeNoticeCheck()).isTrue()
 	}

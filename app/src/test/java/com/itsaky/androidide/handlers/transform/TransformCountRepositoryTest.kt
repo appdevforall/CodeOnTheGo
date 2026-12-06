@@ -1,0 +1,57 @@
+package com.itsaky.androidide.handlers.transform
+
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TransformCountRepositoryTest {
+	@TempDir
+	lateinit var dir: File
+
+	private fun repository(testDispatcher: TestDispatcher) =
+		TransformCountRepository(
+			fileFor = { projectDir -> File(projectDir, ".cg/${TransformCountStore.FILE_NAME}") },
+			io = testDispatcher,
+		)
+
+	@Test
+	fun `a recorded total is read back under its key`() =
+		runTest {
+			val repository = repository(StandardTestDispatcher(testScheduler))
+			assertThat(repository.record(dir, "build :app:assembleDebug", 871)).isTrue()
+			assertThat(repository.expectedTotal(dir, "build :app:assembleDebug")).isEqualTo(871)
+			assertThat(repository.expectedTotal(dir, "sync")).isNull()
+		}
+
+	@Test
+	fun `a count under 20 is not stored`() =
+		runTest {
+			val repository = repository(StandardTestDispatcher(testScheduler))
+			assertThat(repository.record(dir, "sync", 19)).isFalse()
+			assertThat(repository.expectedTotal(dir, "sync")).isNull()
+		}
+
+	@Test
+	fun `two records launched together both land, and the larger survives the half rule`() =
+		runTest {
+			val repository = repository(StandardTestDispatcher(testScheduler))
+			val results =
+				listOf(
+					async { repository.record(dir, "build a", 100) },
+					async { repository.record(dir, "build a", 40) },
+					async { repository.record(dir, "sync", 30) },
+				).awaitAll()
+			assertThat(results[0]).isTrue()
+			assertThat(results[2]).isTrue()
+			assertThat(repository.expectedTotal(dir, "build a")).isEqualTo(100)
+			assertThat(repository.expectedTotal(dir, "sync")).isEqualTo(30)
+		}
+}

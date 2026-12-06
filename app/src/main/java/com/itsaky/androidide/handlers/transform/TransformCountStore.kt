@@ -16,20 +16,20 @@ enum class TransformRunKind(
 	BUILD("build"),
 }
 
-/** Each run kind's last full count (ADFA-7442), e.g. `{"build":871,"sync":406}`. Not thread-safe; use off the main thread. */
+/** Each run's last full count, by key (ADFA-7442), e.g. `{"build :app:assembleDebug":871,"sync":406}`. Not thread-safe; use off the main thread. */
 class TransformCountStore(
 	private val file: File,
 ) {
-	fun expectedTotal(kind: TransformRunKind): Int? = read()[kind.key]
+	fun expectedTotal(key: String): Int? = read()[key]
 
 	fun record(
-		kind: TransformRunKind,
+		key: String,
 		count: Int,
 	): Boolean {
 		val counts = read()
-		if (!shouldStore(count, counts[kind.key])) return false
+		if (!shouldStore(count, counts[key])) return false
 		val json = JsonObject()
-		for ((key, value) in (counts + (kind.key to count)).toSortedMap()) json.addProperty(key, value)
+		for ((name, value) in (counts + (key to count)).toSortedMap()) json.addProperty(name, value)
 		return try {
 			file.parentFile?.mkdirs()
 			file.writeText(json.toString())
@@ -54,10 +54,10 @@ class TransformCountStore(
 			}
 		if (!root.isJsonObject) return emptyMap()
 		val json = root.asJsonObject
-		return TransformRunKind.entries
-			.mapNotNull { kind ->
-				val value = json.get(kind.key)
-				if (value is JsonPrimitive && value.isNumber && value.asInt > 0) kind.key to value.asInt else null
+		return json
+			.entrySet()
+			.mapNotNull { (key, value) ->
+				if (value is JsonPrimitive && value.isNumber && value.asInt > 0) key to value.asInt else null
 			}.toMap()
 	}
 
@@ -66,6 +66,16 @@ class TransformCountStore(
 		const val MIN_STORED_COUNT = 20
 		const val FILE_NAME = "transform-counts.json"
 		private val log = LoggerFactory.getLogger(TransformCountStore::class.java)
+
+		/** A sync has one total; a build's depends on its tasks, since debug and release transform different libraries. */
+		fun keyFor(
+			kind: TransformRunKind,
+			tasks: List<String>,
+		): String =
+			when (kind) {
+				TransformRunKind.SYNC -> kind.key
+				TransformRunKind.BUILD -> kind.key + " " + tasks.distinct().sorted().joinToString(" ")
+			}
 
 		/** At least [MIN_STORED_COUNT], and at least half of any stored count. */
 		fun shouldStore(

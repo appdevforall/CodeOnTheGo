@@ -24,6 +24,7 @@ import androidx.annotation.VisibleForTesting
 import com.itsaky.androidide.R
 import com.itsaky.androidide.activities.editor.EditorHandlerActivity
 import com.itsaky.androidide.handlers.transform.ResourceTransformStatusStrings
+import com.itsaky.androidide.handlers.transform.TransformCountStore
 import com.itsaky.androidide.handlers.transform.TransformProgress
 import com.itsaky.androidide.handlers.transform.TransformRunKind
 import com.itsaky.androidide.handlers.transform.TransformStatusFormatter
@@ -162,7 +163,8 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		}
 
 		resetBuildTimers()
-		act.editorViewModel.startTransformRun(currentProjectDir(), transformRunKind(buildInfo))
+		val kind = transformRunKind(buildInfo)
+		act.editorViewModel.startTransformRun(currentProjectDir(), kind, TransformCountStore.keyFor(kind, buildInfo.tasks))
 
 		act.editorViewModel.isBuildInProgress = true
 		act.content.bottomSheet.clearBuildOutput()
