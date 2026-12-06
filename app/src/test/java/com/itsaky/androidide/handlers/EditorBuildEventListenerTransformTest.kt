@@ -121,6 +121,26 @@ class EditorBuildEventListenerTransformTest {
 	}
 
 	@Test
+	fun `a replacement activity gets its own strings on the next redraw`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		val second =
+			mockk<EditorHandlerActivity>(relaxed = true).also {
+				every { it.editorViewModel } returns viewModel
+				every { it.resources.configuration.locales[0] } returns Locale.US
+				every { it.getString(any(), *anyVararg()) } answers {
+					val formatArgs = args.drop(1).flatMap { (it as? Array<*>)?.toList() ?: listOf(it) }
+					"SECOND$formatArgs"
+				}
+			}
+		listener.setActivity(second)
+		ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+		val lines = mutableListOf<CharSequence>()
+		verify(atLeast = 1) { second.setStatus(capture(lines)) }
+		assertThat(lines.last().toString()).startsWith("SECOND")
+	}
+
+	@Test
 	fun `a failed build without a result line clears the transform line`() {
 		stubStrings()
 		every { activity.getString(R.string.build_status_failed) } returns "Build failed"

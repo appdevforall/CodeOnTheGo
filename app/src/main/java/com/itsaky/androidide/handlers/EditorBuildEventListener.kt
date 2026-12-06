@@ -117,11 +117,13 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 
 	fun setActivity(activity: EditorHandlerActivity) {
 		this.activityReference = WeakReference(activity)
+		this.transformFormatter = null
 		this.enabled = true
 	}
 
 	fun release() {
 		activityReference.clear()
+		this.transformFormatter = null
 		this.enabled = false
 	}
 
