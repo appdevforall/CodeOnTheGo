@@ -111,10 +111,13 @@ class EditorBuildEventListenerTransformTest {
 	fun `the redraw stops when the build ends`() {
 		stubStrings()
 		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
-		every { any<Activity>().flashSuccess(any<Int>()) } just Runs
-		listener.onProgressEvent(count(5))
-		listener.onBuildSuccessful(emptyList())
-		unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		try {
+			every { any<Activity>().flashSuccess(any<Int>()) } just Runs
+			listener.onProgressEvent(count(5))
+			listener.onBuildSuccessful(emptyList())
+		} finally {
+			unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		}
 		val before = statusLines().size
 		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
 		assertThat(statusLines().size).isEqualTo(before)
@@ -145,10 +148,13 @@ class EditorBuildEventListenerTransformTest {
 		stubStrings()
 		every { activity.getString(R.string.build_status_failed) } returns "Build failed"
 		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
-		every { any<Activity>().flashError(any<Int>()) } just Runs
-		listener.onProgressEvent(count(5))
-		listener.onBuildFailed(emptyList(), TaskExecutionResult.Failure.UNKNOWN)
-		unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		try {
+			every { any<Activity>().flashError(any<Int>()) } just Runs
+			listener.onProgressEvent(count(5))
+			listener.onBuildFailed(emptyList(), TaskExecutionResult.Failure.UNKNOWN)
+		} finally {
+			unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		}
 		assertThat(statusLines().last()).isEqualTo("Build failed")
 	}
 }
