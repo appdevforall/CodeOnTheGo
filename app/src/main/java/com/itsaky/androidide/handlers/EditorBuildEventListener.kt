@@ -17,9 +17,11 @@
 
 package com.itsaky.androidide.handlers
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import androidx.annotation.VisibleForTesting
 import com.itsaky.androidide.R
 import com.itsaky.androidide.activities.editor.EditorHandlerActivity
@@ -45,13 +47,14 @@ import com.itsaky.androidide.tooling.events.transform.TransformCountEvent
 import com.itsaky.androidide.utils.MetricsAnnotationStore
 import com.itsaky.androidide.utils.flashError
 import com.itsaky.androidide.utils.flashInfo
-import com.itsaky.androidide.utils.flashInfoLong
 import com.itsaky.androidide.utils.flashSuccess
+import com.itsaky.androidide.utils.flashbarBuilder
+import com.itsaky.androidide.utils.infoIcon
+import com.itsaky.androidide.utils.showOnUiThread
 import com.itsaky.androidide.viewmodel.BuildOutputViewModel
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.lang.ref.WeakReference
-import java.util.Locale
 import com.itsaky.androidide.plugins.manager.services.IdeBuildServiceImpl as IdeBuildService
 
 /**
@@ -63,6 +66,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 
 	/** Whether the status line now shows the transform progress, so the ticker should keep redrawing it. */
 	private var transformLineShown = false
+	private var transformFormatter: TransformStatusFormatter? = null
 	private val transformTicker = Handler(Looper.getMainLooper())
 	private val transformTick =
 		object : Runnable {
@@ -103,6 +107,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 	companion object {
 		private val log = LoggerFactory.getLogger(EditorBuildEventListener::class.java)
 		private const val TRANSFORM_TICK_MS = 1_000L
+		private const val TRANSFORM_NOTICE_MS = 8_000L
 	}
 
 	private val activityOrNull: EditorHandlerActivity?
@@ -136,6 +141,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		// the next build to inherit and draw a finish for a build that never started.
 		annotatedBuild = false
 		stopTransformLine()
+		transformFormatter = null
 
 		val act = checkActivity("prepareBuild") ?: return
 
@@ -316,7 +322,10 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 	/** The transform line as of now, for a new count and for the once-a-second redraw alike. */
 	private fun transformLineText(act: EditorHandlerActivity): String {
 		val status = act.editorViewModel.transformProgress.snapshot(SystemClock.elapsedRealtime())
-		val formatter = TransformStatusFormatter(ResourceTransformStatusStrings(act), Locale.getDefault())
+		val formatter =
+			transformFormatter
+				?: TransformStatusFormatter(ResourceTransformStatusStrings(act), act.resources.configuration.locales[0])
+					.also { transformFormatter = it }
 		return formatter.format(status.count, status.expectedTotal, status.elapsedMs, status.timeLeft)
 	}
 
@@ -331,9 +340,24 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		val stored = GeneralPreferences.transformNoticeUpdateTime
 		if (stored == info.lastUpdateTime) return
 		GeneralPreferences.transformNoticeUpdateTime = info.lastUpdateTime
+		// After cleared storage the first-build notice already explains the wait.
+		if (GeneralPreferences.isFirstBuild) return
 		if (TransformProgress.shouldShowNotice(stored, info.lastUpdateTime, info.firstInstallTime)) {
-			act.flashInfoLong(act.getString(string.msg_transform_notice))
+			act
+				.flashbarBuilder(duration = noticeDurationMs(act))
+				.infoIcon()
+				.message(act.getString(string.msg_transform_notice))
+				.showOnUiThread()
 		}
+	}
+
+	/** Long enough to read a sentence, and longer where the user asked the system for more time. */
+	private fun noticeDurationMs(act: EditorHandlerActivity): Long {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return TRANSFORM_NOTICE_MS
+		val manager = act.getSystemService(AccessibilityManager::class.java) ?: return TRANSFORM_NOTICE_MS
+		return manager
+			.getRecommendedTimeoutMillis(TRANSFORM_NOTICE_MS.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT)
+			.toLong()
 	}
 
 	/**
@@ -353,6 +377,8 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		tasks: List<String?>,
 		failure: TaskExecutionResult.Failure?,
 	) {
+		// Read before stopping: if the line still shows the transforms, Gradle printed no result line.
+		val transformLineWasShown = transformLineShown
 		stopTransformLine()
 		val act = checkActivity("onBuildFailed") ?: return
 
@@ -382,6 +408,8 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 			act.setStatus(cancelledText)
 		} else {
 			act.flashError(R.string.build_status_failed)
+			// No result line came, so the label would still say "Preparing libraries".
+			if (transformLineWasShown) act.setStatus(act.getString(R.string.build_status_failed))
 		}
 
 		// Hand-back (ADFA-4128): even a FAILED build can have rewritten outputs of the

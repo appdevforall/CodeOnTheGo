@@ -2,13 +2,16 @@ package com.itsaky.androidide.handlers
 
 import android.app.Activity
 import com.google.common.truth.Truth.assertThat
+import com.itsaky.androidide.R
 import com.itsaky.androidide.activities.editor.EditorHandlerActivity
 import com.itsaky.androidide.handlers.transform.TransformProgress
+import com.itsaky.androidide.tooling.api.messages.result.TaskExecutionResult
 import com.itsaky.androidide.tooling.events.internal.DefaultOperationDescriptor
 import com.itsaky.androidide.tooling.events.task.TaskOperationDescriptor
 import com.itsaky.androidide.tooling.events.task.TaskStartEvent
 import com.itsaky.androidide.tooling.events.transform.TransformCountEvent
 import com.itsaky.androidide.tooling.model.PluginIdentifier
+import com.itsaky.androidide.utils.flashError
 import com.itsaky.androidide.utils.flashSuccess
 import com.itsaky.androidide.viewmodel.EditorViewModel
 import io.mockk.Runs
@@ -22,13 +25,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLooper
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class EditorBuildEventListenerTransformTest {
 	private val progress = TransformProgress()
 	private val viewModel = mockk<EditorViewModel>(relaxed = true).also { every { it.transformProgress } returns progress }
-	private val activity = mockk<EditorHandlerActivity>(relaxed = true).also { every { it.editorViewModel } returns viewModel }
+	private val activity =
+		mockk<EditorHandlerActivity>(relaxed = true).also {
+			every { it.editorViewModel } returns viewModel
+			every { it.resources.configuration.locales[0] } returns Locale.US
+		}
 	private val listener = EditorBuildEventListener().also { it.setActivity(activity) }
 
 	private fun taskStart() =
@@ -111,5 +119,17 @@ class EditorBuildEventListenerTransformTest {
 		val before = statusLines().size
 		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
 		assertThat(statusLines().size).isEqualTo(before)
+	}
+
+	@Test
+	fun `a failed build without a result line clears the transform line`() {
+		stubStrings()
+		every { activity.getString(R.string.build_status_failed) } returns "Build failed"
+		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		every { any<Activity>().flashError(any<Int>()) } just Runs
+		listener.onProgressEvent(count(5))
+		listener.onBuildFailed(emptyList(), TaskExecutionResult.Failure.UNKNOWN)
+		unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		assertThat(statusLines().last()).isEqualTo("Build failed")
 	}
 }
