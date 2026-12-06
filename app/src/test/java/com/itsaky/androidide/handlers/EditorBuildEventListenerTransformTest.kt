@@ -87,6 +87,8 @@ class EditorBuildEventListenerTransformTest {
 		val lines = statusLines()
 		assertThat(lines.size).isGreaterThan(1)
 		assertThat(lines.last()).isNotEqualTo(lines.first())
+		// One redraw would only reach 0:01; reaching 0:05 takes a redraw every second.
+		assertThat(lines.last()).contains("0:05")
 	}
 
 	@Test
