@@ -7,59 +7,84 @@ import com.itsaky.androidide.tooling.impl.Main
 import io.mockk.every
 import io.mockk.mockk
 import org.gradle.tooling.events.task.TaskStartEvent
-import org.gradle.tooling.events.transform.TransformFailureResult
-import org.gradle.tooling.events.transform.TransformFinishEvent
-import org.gradle.tooling.events.transform.TransformStartEvent
-import org.gradle.tooling.events.transform.TransformSuccessResult
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.util.concurrent.CompletableFuture
 import com.itsaky.androidide.tooling.events.ProgressEvent as IdeProgressEvent
 
 class ForwardingProgressListenerTest {
+	@get:Rule
+	val tmp = TemporaryFolder()
+
 	private val forwarded = mutableListOf<IdeProgressEvent>()
 	private val client =
 		mockk<IToolingApiClient>(relaxed = true).also { client ->
 			every { client.onProgressEvent(any()) } answers { forwarded += firstArg<IdeProgressEvent>() }
 		}
 
-	// A frozen clock and a timer that never fires: every count after the first waits for flush().
-	private val listener = ForwardingProgressListener(nowMs = { 0L }, schedule = { _, _ -> CompletableFuture<Unit>() })
+	// The poll the run's first event schedules; the test runs it by hand.
+	private var poll: Runnable? = null
+	private val schedule: (Long, Runnable) -> CompletableFuture<Unit> = { _, task ->
+		poll = task
+		CompletableFuture()
+	}
+
+	private lateinit var transforms: File
+	private lateinit var listener: ForwardingProgressListener
 
 	@Before
-	fun setUp() = Main.setClientForTesting(client)
+	fun setUp() {
+		Main.setClientForTesting(client)
+		transforms = File(tmp.root, "caches/9.6.1/transforms").apply { mkdirs() }
+		File(transforms, ".internal").mkdir()
+		File(transforms, "existing").mkdir()
+		listener = ForwardingProgressListener(TransformCacheCounter(File(tmp.root, "caches"))::added, schedule)
+	}
 
 	@After
 	fun tearDown() = Main.setClientForTesting(null)
 
-	private fun finished(success: Boolean = true) =
-		mockk<TransformFinishEvent>(relaxed = true).also { event ->
-			every { event.result } returns
-				if (success) mockk<TransformSuccessResult>(relaxed = true) else mockk<TransformFailureResult>(relaxed = true)
-		}
+	private fun addEntries(count: Int) = repeat(count) { File(transforms, "entry$it").mkdir() }
 
-	private fun counts() = forwarded.map { (it as TransformCountEvent).count }
+	private fun counts() = forwarded.filterIsInstance<TransformCountEvent>().map { it.count }
 
 	@Test
-	fun `a thousand transform finishes are forwarded as two counts`() {
-		repeat(1_000) { listener.statusChanged(finished()) }
-		listener.flush()
-		assertThat(counts()).containsExactly(1, 1_000).inOrder()
-	}
-
-	@Test
-	fun `transform starts and failed transforms are not counted`() {
-		listener.statusChanged(mockk<TransformStartEvent>(relaxed = true))
-		listener.statusChanged(finished(success = false))
-		listener.statusChanged(finished())
-		listener.flush()
-		assertThat(counts()).containsExactly(1)
-	}
-
-	@Test
-	fun `non-transform events still reach the client`() {
+	fun `transforms that add cache entries are reported with no transform events`() {
 		listener.statusChanged(mockk<TaskStartEvent>(relaxed = true))
+		addEntries(25)
+		poll!!.run()
+		addEntries(40)
+		listener.flush()
+
+		assertThat(counts()).containsExactly(25, 40).inOrder()
+	}
+
+	@Test
+	fun `polling waits for the run's first event, and flush still sends the count`() {
+		addEntries(5)
+
+		assertThat(poll).isNull()
+		listener.flush()
+		assertThat(counts()).containsExactly(5)
+	}
+
+	@Test
+	fun `a run that adds no cache entries reports no count`() {
+		listener.statusChanged(mockk<TaskStartEvent>(relaxed = true))
+		poll!!.run()
+		listener.flush()
+
+		assertThat(counts()).isEmpty()
+	}
+
+	@Test
+	fun `other events still reach the client`() {
+		listener.statusChanged(mockk<TaskStartEvent>(relaxed = true))
+
 		assertThat(forwarded).hasSize(1)
 		assertThat(forwarded.single()).isNotInstanceOf(TransformCountEvent::class.java)
 	}

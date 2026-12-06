@@ -69,7 +69,7 @@ class GradleBuildExtsTest {
 	}
 
 	@Test
-	fun givenAnyConfig_whenConfiguring_thenItReturnsTheListenerItAddedForTransforms() {
+	fun givenAnyConfig_whenConfiguring_thenItReturnsTheListenerItAdded() {
 		val listener = slot<ProgressListener>()
 		val types = slot<Set<OperationType>>()
 		every { launcher.addProgressListener(capture(listener), capture(types)) } returns launcher
@@ -77,6 +77,7 @@ class GradleBuildExtsTest {
 		val returned = launcher.configureFrom()
 
 		assertThat(returned).isSameInstanceAs(listener.captured)
-		assertThat(types.captured).contains(OperationType.TRANSFORM)
+		// No transform events: library transforms never produce them, so the cache is counted instead.
+		assertThat(types.captured).containsExactly(OperationType.TASK, OperationType.PROJECT_CONFIGURATION)
 	}
 }

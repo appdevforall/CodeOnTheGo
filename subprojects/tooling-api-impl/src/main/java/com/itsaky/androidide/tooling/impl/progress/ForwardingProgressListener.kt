@@ -36,9 +36,6 @@ import org.gradle.tooling.events.task.TaskStartEvent
 import org.gradle.tooling.events.test.TestFinishEvent
 import org.gradle.tooling.events.test.TestProgressEvent
 import org.gradle.tooling.events.test.TestStartEvent
-import org.gradle.tooling.events.transform.TransformFinishEvent
-import org.gradle.tooling.events.transform.TransformProgressEvent
-import org.gradle.tooling.events.transform.TransformSuccessResult
 import org.gradle.tooling.events.work.WorkItemFinishEvent
 import org.gradle.tooling.events.work.WorkItemProgressEvent
 import org.gradle.tooling.events.work.WorkItemStartEvent
@@ -46,22 +43,24 @@ import org.slf4j.LoggerFactory
 import java.util.concurrent.Future
 
 /**
- * A [ProgressListener] which forwards its events to [IToolingApiClient], except transform events: those
- * are counted per launcher, so per sync or build (ADFA-7442).
+ * A [ProgressListener] which forwards its events to [IToolingApiClient], and reports the library
+ * transforms its launcher's run, a sync or a build, has finished so far (ADFA-7442). Those come from
+ * [TransformCacheCounter], not from transform events, which these transforms never produce.
  * @author Akash Yadav
  */
 class ForwardingProgressListener internal constructor(
-	nowMs: () -> Long,
-	schedule: (delayMs: Long, task: Runnable) -> Future<*>,
+	countAdded: () -> Int,
+	schedule: (periodMs: Long, task: Runnable) -> Future<*>,
 ) : ProgressListener {
-	constructor() : this(TransformCountThrottle.systemClock, TransformCountThrottle.sharedTimer)
+	// Counted from here, before the run starts, so that its first transforms count.
+	constructor() : this(TransformCacheCounter.forThisProcess()::added, TransformCountPoller.sharedTimer)
 
 	private val transformCounts =
-		TransformCountThrottle(
+		TransformCountPoller(
+			countAdded = countAdded,
 			send = { count ->
 				Main.client?.onProgressEvent(TransformCountEvent(count, DISPLAY_NAME, System.currentTimeMillis(), DESCRIPTOR))
 			},
-			nowMs = nowMs,
 			schedule = schedule,
 		)
 
@@ -70,15 +69,11 @@ class ForwardingProgressListener internal constructor(
 			return
 		}
 
+		// Polls only once the run has started: a launcher that never runs never reaches flush().
+		transformCounts.start()
+
 		// File download progress event must not be sent
 		if (event.descriptor is FileDownloadOperationDescriptor) {
-			return
-		}
-
-		if (event is TransformProgressEvent) {
-			if (event is TransformFinishEvent && event.result is TransformSuccessResult) {
-				transformCounts.onTransformFinished()
-			}
 			return
 		}
 
@@ -132,10 +127,10 @@ class ForwardingProgressListener internal constructor(
 		Main.client?.onProgressEvent(ideEvent)
 	}
 
-	/** Sends the held count and stops later sends; call before the run's result is reported. */
+	/** Sends the last count and stops polling; call before the run's result is reported. */
 	fun flush() {
 		try {
-			transformCounts.flush()
+			transformCounts.stop()
 		} catch (err: Exception) {
 			log.warn("Could not send the final transform count", err)
 		}

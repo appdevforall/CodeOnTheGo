@@ -168,5 +168,5 @@ object Main {
 		}
 	}
 
-	fun progressUpdateTypes() = setOf(OperationType.TASK, OperationType.PROJECT_CONFIGURATION, OperationType.TRANSFORM)
+	fun progressUpdateTypes() = setOf(OperationType.TASK, OperationType.PROJECT_CONFIGURATION)
 }
