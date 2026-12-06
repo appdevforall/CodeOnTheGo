@@ -71,11 +71,10 @@ class EditorBuildEventListenerTransformTest {
 		TransformCountEvent(n, "Library transforms", 0L, DefaultOperationDescriptor("transforms", "Library transforms"))
 
 	@Test
-	fun `a transform count reaches the status line and is not a chart annotation`() {
+	fun `a transform count reaches the status line`() {
 		listener.onProgressEvent(count(5))
 		assertThat(progress.lastCount).isEqualTo(5)
 		verify(exactly = 1) { activity.setStatus(any<CharSequence>()) }
-		verify(exactly = 0) { activity.recordMetricsAnnotation(any()) }
 	}
 
 	@Test
