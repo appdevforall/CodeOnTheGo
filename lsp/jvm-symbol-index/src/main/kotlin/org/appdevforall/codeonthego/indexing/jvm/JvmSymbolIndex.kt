@@ -62,7 +62,7 @@ open class JvmSymbolIndex(
 		 * version 4 source kept only the last of its overloads that differ by receiver alone. It also
 		 * stops indexing a top-level class with '$' in its name, such as `Foo$$ViewBinder`, as nested.
 		 *
-		 * Version 6 (ADFA-7436, with ADFA-7435 and ADFA-7439) stores integer source numbers, integer
+		 * Version 6 (ADFA-7436) stores integer source numbers, integer
 		 * kinds and languages, and a payload without the key, source id, short name and package, and
 		 * drops the kind, language and exact-name indexes.
 		 */
