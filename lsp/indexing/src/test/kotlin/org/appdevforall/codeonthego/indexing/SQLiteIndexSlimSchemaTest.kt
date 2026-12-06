@@ -108,6 +108,62 @@ class SQLiteIndexSlimSchemaTest {
 		}
 
 	@Test
+	fun `a source removed and added again is still found after reopening`() =
+		runTest {
+			open().use {
+				it.insert(Entry("k1", JAR_A, "Foo"))
+				it.insert(Entry("k2", JAR_A, "Bar"))
+				it.removeBySource(JAR_A)
+				it.insert(Entry("k3", JAR_A, "Baz"))
+				it.insert(Entry("k4", JAR_A, "Qux"))
+			}
+
+			open().use {
+				assertThat(it.query(IndexQuery.bySource(JAR_A)).map { e -> e.key }.toList()).containsExactly("k3", "k4")
+
+				it.insert(Entry("k5", JAR_A, "Quux"))
+
+				assertThat(it.query(IndexQuery.bySource(JAR_A)).map { e -> e.key }.toList()).containsExactly("k3", "k4", "k5")
+			}
+		}
+
+	@Test
+	fun `a source added again after clear is still found after reopening`() =
+		runTest {
+			open().use {
+				it.insert(Entry("k1", JAR_A, "Foo"))
+				it.insert(Entry("k2", JAR_A, "Bar"))
+				it.clear()
+				it.insert(Entry("k3", JAR_A, "Baz"))
+				it.insert(Entry("k4", JAR_A, "Qux"))
+			}
+
+			open().use {
+				assertThat(it.query(IndexQuery.bySource(JAR_A)).map { e -> e.key }.toList()).containsExactly("k3", "k4")
+
+				it.insert(Entry("k5", JAR_A, "Quux"))
+
+				assertThat(it.query(IndexQuery.bySource(JAR_A)).map { e -> e.key }.toList()).containsExactly("k3", "k4", "k5")
+			}
+		}
+
+	@Test
+	fun `removing more sources than one DELETE chunk removes them all`() =
+		runTest {
+			val sources = (1..1000).map { "/libs/many$it.jar" }
+			open().use {
+				it.insertAll(sources.asSequence().map { source -> Entry("k", source, "Foo") })
+				assertThat(strings("SELECT COUNT(*) FROM test_slim_sources")).containsExactly("1000")
+
+				it.removeBySources(sources)
+
+				assertThat(it.query(IndexQuery()).toList()).isEmpty()
+				assertThat(it.sourceFingerprints()).isEmpty()
+				assertThat(strings("SELECT COUNT(*) FROM test_slim_sources")).containsExactly("0")
+			}
+		}
+
+	@Test
 	fun `a pass whose source is removed part-way fails and writes no more rows`() =
 		runTest {
 			open(batchSize = 1).use { index ->
