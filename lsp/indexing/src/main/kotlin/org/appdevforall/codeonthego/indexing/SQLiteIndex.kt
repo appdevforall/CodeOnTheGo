@@ -140,9 +140,9 @@ class SQLiteIndex<T : Indexable>(
 		 * returned by two of them.
 		 *
 		 * The gap between 900 and SQLite's 999 limit is headroom for the statement's other bound
-		 * parameters -- an `anyOf` or an exact-match value adds one placeholder each, on top of the
-		 * chunk's own. A single statement combining a full chunk with a large `anyOf` must still stay
-		 * under 999 placeholders in total.
+		 * parameters -- each `anyOf` or exact-match value adds one placeholder, two on a prefix-searchable
+		 * field, on top of the chunk's own. A single statement combining a full chunk with a large `anyOf`
+		 * must still stay under 999 placeholders in total.
 		 */
 		private const val SOURCE_ID_CHUNK_SIZE = 900
 
@@ -358,7 +358,8 @@ class SQLiteIndex<T : Indexable>(
 					val (sql, args) = buildDistinctQuery(col, query, chunk, limit)
 					db.query(sql, args.toTypedArray()).use {
 						while (it.moveToNext() && values.size < limit) {
-							values.add(if (decoded != null) decoded.getValue(it.getLong(0)) else it.getString(0))
+							val value = if (decoded != null) decoded[it.getLong(0)] else it.getString(0)
+							if (value != null) values.add(value)
 						}
 					}
 				}

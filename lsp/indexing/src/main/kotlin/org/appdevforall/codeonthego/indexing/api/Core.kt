@@ -79,7 +79,8 @@ interface IndexDescriptor<T : Indexable> {
 
 	/**
 	 * Deserialize bytes back into an entry.
-	 * Must be the inverse of [serialize].
+	 * Must be the inverse of [serialize]. A descriptor with [restoredFields] may throw here;
+	 * SQLiteIndex calls the four-argument form.
 	 */
 	fun deserialize(bytes: ByteArray): T
 

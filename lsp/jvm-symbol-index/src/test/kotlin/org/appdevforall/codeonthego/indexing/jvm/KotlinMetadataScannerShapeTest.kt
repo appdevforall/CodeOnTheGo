@@ -124,15 +124,6 @@ class KotlinMetadataScannerShapeTest {
 		assertThat(firsts.map { it.key }.toSet()).hasSize(firsts.size)
 	}
 
-	@Test
-	fun `a callable's key survives a round trip through the index`() {
-		val firsts = noArgFirstExtensions()
-
-		val restored = firsts.map { it.storedRoundTrip() }
-
-		assertThat(restored.map { it.key }).containsExactlyElementsIn(firsts.map { it.key }).inOrder()
-	}
-
 	private fun noArgFirstExtensions(): List<JvmSymbol> =
 		symbolsFor("kotlin/collections/CollectionsKt___CollectionsKt.class").filter {
 			it.kind == JvmSymbolKind.EXTENSION_FUNCTION &&

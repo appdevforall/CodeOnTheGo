@@ -13,7 +13,8 @@ import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos.JvmSymbol
  * - `package`        : exact, for package-scoped queries
  * - `kind`           : exact, for filtering by CLASS/FUNCTION/etc.; stored as its proto number, no SQL index
  * - `receiverType`   : exact, for extension function matching (sparse)
- * - `containingClass`: exact, for member lookup (sparse)
+ * - `containingClass`: exact, for member lookup; NULL only for top-level symbols, so its partial index
+ *   leaves out only those rows
  * - `language`       : exact, for Java-only or Kotlin-only queries; stored as its proto number, no SQL index
  *
  * Its [packageOf] makes a package exist for each package holding a top-level class file.
