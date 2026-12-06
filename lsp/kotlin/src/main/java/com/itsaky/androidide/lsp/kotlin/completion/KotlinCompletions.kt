@@ -4,7 +4,7 @@ package com.itsaky.androidide.lsp.kotlin.completion
 
 import com.itsaky.androidide.lookup.Lookup
 import com.itsaky.androidide.lsp.api.describeSnippet
-import com.itsaky.androidide.lsp.kotlin.compiler.CompilationEnvironment
+import com.itsaky.androidide.lsp.kotlin.compiler.AbstractCompilationEnvironment
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.AnalysisPreemptedException
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.AnalysisPriority
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.ScheduledCancelChecker
@@ -28,9 +28,11 @@ import com.itsaky.androidide.progress.ICancelChecker
 import com.itsaky.androidide.progress.ProgressManager
 import com.itsaky.androidide.projects.FileManager
 import io.github.rosemoe.sora.lang.completion.CompletionCancelledException
+import org.appdevforall.codeonthego.indexing.api.indexQuery
 import org.appdevforall.codeonthego.indexing.jvm.JvmClassInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmFunctionInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
+import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolKind
 import org.appdevforall.codeonthego.indexing.jvm.JvmTypeAliasInfo
@@ -130,11 +132,11 @@ private fun Throwable.isCancellation(): Boolean = isAnalysisCancellation() || th
 /**
  * Provide code completion for the given completion parameters.
  *
- * @param CompilationEnvironment The compilation environment to use for the code completion.
+ * @param env The compilation environment to use for the code completion.
  * @param params The completion parameters.
  * @return The completion result.
  */
-context(env: CompilationEnvironment)
+context(env: AbstractCompilationEnvironment)
 internal fun codeComplete(params: CompletionParams): CompletionResult {
 	return try {
 		doComplete(params)
@@ -189,7 +191,7 @@ internal fun completionRequestBuffer(params: CompletionParams): CompletionReques
  * is never preempted by lower-priority work, but is superseded (cancelled and discarded) by a newer
  * completion request as the user keeps typing.
  */
-context(env: CompilationEnvironment)
+context(env: AbstractCompilationEnvironment)
 internal fun doComplete(params: CompletionParams): CompletionResult {
 	val result =
 		env.ktSymbolIndex.withLiveKtFile(params.file) { live ->
@@ -298,9 +300,13 @@ private fun KaSession.collectMemberCompletions(to: MutableList<CompletionItem>) 
 	}
 
 	val receiver = qualifiedExpr.receiverExpression
-	val receiverType = receiver.expressionType
+	abortIfCancelled()
+	val symbols =
+		memberCompletionSymbols(receiver, isSafeCall = qualifiedExpr is KtSafeQualifiedExpression) { name ->
+			matchesFilter(name)
+		}
 
-	if (receiverType == null) {
+	if (symbols == null) {
 		logger.error("Unable to find receiver expression type")
 		return
 	}
@@ -308,54 +314,21 @@ private fun KaSession.collectMemberCompletions(to: MutableList<CompletionItem>) 
 	logger.info(
 		"Complete members of {}: {} [{}] matching '{}'",
 		receiver,
-		receiverType,
+		symbols.extensionReceiverType,
 		receiver.text,
 		ctx.partial,
 	)
 
-	collectMembersFromType(receiverType, to)
+	to +=
+		symbols.members.mapNotNull { symbol ->
+			when (symbol) {
+				is KaCallableSymbol -> callableSymbolToCompletionItem(symbol)
+				is KaClassifierSymbol -> classifierSymbolToCompletionItem(symbol)
+				else -> null
+			}
+		}
 
-	if (qualifiedExpr is KtSafeQualifiedExpression) {
-		val nonNullType = receiverType.withNullability(isMarkedNullable = false)
-		collectMembersFromType(nonNullType, to)
-	}
-
-	collectExtensionFunctions(receiverType, to)
-}
-
-@OptIn(KaExperimentalApi::class)
-context(ctx: AnalysisContext)
-private fun KaSession.collectMembersFromType(
-	receiverType: KaType,
-	to: MutableList<CompletionItem>,
-) {
-	abortIfCancelled()
-
-	val typeScope = receiverType.scope
-	if (typeScope != null) {
-		val callables =
-			typeScope
-				.getCallableSignatures { name -> matchesFilter(name) }
-				.map { it.symbol }
-
-		val classifiers =
-			typeScope.getClassifierSymbols { name -> matchesFilter(name) }
-
-		to += toCompletionItems(callables)
-		to += toCompletionItems(classifiers)
-		return
-	}
-
-	// fallback approach when typeScope is not available
-	val classType = receiverType as? KaClassType ?: return
-	val classSymbol = classType.symbol as? KaClassSymbol ?: return
-	val memberScope = classSymbol.memberScope
-
-	val callables = memberScope.callables { name -> matchesFilter(name) }
-	val classifiers = memberScope.classifiers { name -> matchesFilter(name) }
-
-	to += toCompletionItems(callables)
-	to += toCompletionItems(classifiers)
+	symbols.extensionReceiverType?.let { collectExtensionFunctions(it, to) }
 }
 
 context(ctx: AnalysisContext)
@@ -364,19 +337,40 @@ private fun KaSession.collectExtensionFunctions(
 	to: MutableList<CompletionItem>,
 ) {
 	val extensionSymbols =
-		ctx.scope
-			.callables { name -> matchesFilter(name) }
-			.filter { symbol ->
-				if (!symbol.isExtension) return@filter false
-
-				val extReceiverType = symbol.receiverType ?: return@filter false
-				receiverType.isSubtypeOf(extReceiverType)
-			}
-
+		extensionCallableCandidates(receiverType, ctx.scopeContext, { names -> indexedExtensionNames(names) }) { name ->
+			matchesFilter(name)
+		}
 	to += toCompletionItems(extensionSymbols)
 }
 
-context(env: CompilationEnvironment, ctx: AnalysisContext)
+/**
+ * Names of the extensions the JVM symbol indexes hold for any of [receiverTypeNames].
+ *
+ * Unfiltered by the typed prefix: [matchesFilter] also accepts camel-case and fuzzy matches, which a
+ * prefix condition here would drop. Unlimited, since a capped name list silently loses candidates.
+ */
+context(ctx: AnalysisContext)
+private fun indexedExtensionNames(receiverTypeNames: Set<String>): Set<Name> {
+	val indexes = ctx.env.unimportedSymbolIndexes
+	val names = mutableSetOf<Name>()
+	for (index in indexes) {
+		for (receiverTypeName in receiverTypeNames) {
+			abortIfCancelled()
+			val query =
+				indexQuery {
+					eq(JvmSymbolDescriptor.KEY_RECEIVER_TYPE, receiverTypeName)
+					limit = 0
+				}
+			index
+				.distinctValues(JvmSymbolDescriptor.KEY_NAME, query)
+				.filter(Name::isValidIdentifier)
+				.mapTo(names, Name::identifier)
+		}
+	}
+	return names
+}
+
+context(env: AbstractCompilationEnvironment, ctx: AnalysisContext)
 private fun KaSession.collectScopeCompletions(to: MutableList<CompletionItem>) {
 	if (ctx.partial.isBlank()) {
 		logger.warn("cannot complete for blank partial candidate")
@@ -422,40 +416,26 @@ private fun KaSession.collectScopeCompletions(to: MutableList<CompletionItem>) {
 	collectKeywordCompletions(to)
 }
 
-context(env: CompilationEnvironment, ctx: AnalysisContext)
+context(env: AbstractCompilationEnvironment, ctx: AnalysisContext)
 private fun KaSession.collectUnimportedSymbols(to: MutableList<CompletionItem>) {
 	val currentPackage =
 		ctx.ktElement.containingKtFile.packageDirective
 			?.fqName
 			?.asString()
-	val useSiteModule = this.useSiteModule
-	val visibilityChecker = env.symbolVisibilityChecker
+	val visibility = env.symbolVisibilityChecker.forUseSite(this.useSiteModule)
 
 	fun addCompletionItem(symbol: JvmSymbol): Boolean {
 		abortIfCancelled()
 
 		if (symbol.packageName == currentPackage) return false
-
-		val isVisible =
-			visibilityChecker.isVisible(
-				symbol = symbol,
-				useSiteModule = useSiteModule,
-				useSitePackage = currentPackage,
-			)
-
-		if (!isVisible) return false
+		if (!visibility.isVisible(symbol, useSitePackage = currentPackage)) return false
 
 		val item = buildUnimportedSymbolItem(symbol) ?: return false
 		to += item
 		return true
 	}
 
-	/*
-	 * Source first, library last. One shared cap across the indexes means whichever is queried last
-	 * loses when the cap binds, and a symbol from the user's own project is likelier to be the one
-	 * they are reaching for than one from a dependency.
-	 */
-	val indexes = listOfNotNull(env.sourceIndex, env.generatedIndex, env.libraryIndex)
+	val indexes = env.unimportedSymbolIndexes
 
 	collectUnimportedSymbolMatches(
 		indexes = indexes,

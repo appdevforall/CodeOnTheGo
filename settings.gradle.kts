@@ -171,10 +171,13 @@ include(
 	":subprojects:shizuku-server-shared",
 	":subprojects:shizuku-shared",
 	":subprojects:shizuku-starter",
+	":subprojects:sqlite-debugger",
+	":subprojects:sqlite-js",
 	":subprojects:tooling-api",
 	":subprojects:tooling-api-events",
 	":subprojects:tooling-api-impl",
 	":subprojects:tooling-api-model",
+	":subprojects:tree-sitter-javascript",
 	":subprojects:xml-dom",
 	":subprojects:xml-utils",
 	":termux:termux-app",
@@ -189,7 +192,6 @@ include(
 	":plugin-api",
 	":plugin-api:plugin-builder",
 	":plugin-manager",
-	":compose-preview",
 	":floating-window",
 )
 
