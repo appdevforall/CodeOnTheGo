@@ -170,6 +170,7 @@ include(
 	":subprojects:shizuku-server-shared",
 	":subprojects:shizuku-shared",
 	":subprojects:shizuku-starter",
+	":subprojects:sqlite-android",
 	":subprojects:sqlite-debugger",
 	":subprojects:sqlite-js",
 	":subprojects:tooling-api",

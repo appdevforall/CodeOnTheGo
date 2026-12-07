@@ -175,6 +175,8 @@ spotless {
 			"subprojects/builder-model-impl/src/*/java/com/android/**/*",
 			"subprojects/flashbar/**/*",
 			"subprojects/pebble/src/main/java/io/pebbletemplates/**/*",
+			// Vendored from requery's release by vendor.sh, which checks it is unchanged (ADFA-7451)
+			"subprojects/sqlite-android/upstream/**/*",
 			"subprojects/xml-dom/**/*",
 			"termux/**/*",
 		)
