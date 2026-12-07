@@ -47,7 +47,13 @@ class SQLiteIndexCancellationTest {
 
 	/** batchSize = 1 so every entry is its own transaction, isolating the per-batch check. */
 	private val index =
-		SQLiteIndex(descriptor = descriptor, context = context, dbName = DB_NAME, formatVersion = 1, batchSize = 1)
+		SQLiteIndex(
+			descriptor = descriptor,
+			context = context,
+			dbName = DB_NAME,
+			formatVersion = 1,
+			writeSettings = IndexWriteSettings(batchSize = 1),
+		)
 
 	@After
 	fun tearDown() {

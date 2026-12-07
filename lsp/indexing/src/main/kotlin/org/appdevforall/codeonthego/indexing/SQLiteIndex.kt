@@ -8,11 +8,13 @@ import android.os.Looper
 import androidx.annotation.VisibleForTesting
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.SupportSQLiteStatement
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -90,7 +92,9 @@ import kotlin.collections.iterator
  *
  * File-backed databases use WAL journal mode: a commit appends to the write-ahead log instead
  * of writing a rollback journal and the main file. In-memory databases have no journal to set.
- * Inserts are batched inside transactions for throughput.
+ * Inserts are batched inside transactions for throughput, through one compiled statement, and
+ * [IndexWriteSettings] sets the batch size, the scan's read-ahead and the writing connection's
+ * checkpoint interval and cache.
  *
  * [query] and [distinctValues] eagerly collect results and return a
  * [Sequence] backed by a list. The cursor is always closed before
@@ -107,7 +111,7 @@ import kotlin.collections.iterator
  *               It belongs to the database file, so opening a file stored at any other version
  *               discards every table in it; each index sharing the file recreates its own table
  *               when it opens. Indexes sharing a file must therefore pass the same version.
- * @param batchSize Number of rows per INSERT transaction.
+ * @param writeSettings Batch size, read-ahead and the writing connection's settings.
  * @param sourceIdChunkSize Max number of `_sid` placeholders per source-scoped statement.
  *               See [SOURCE_ID_CHUNK_SIZE].
  * @param lifetime The project session owning this index; once it has ended, use after close is
@@ -119,7 +123,7 @@ class SQLiteIndex<T : Indexable>(
 	dbName: String?,
 	formatVersion: Int,
 	override val name: String = "sqlite:${descriptor.name}",
-	private val batchSize: Int = 500,
+	private val writeSettings: IndexWriteSettings = IndexWriteSettings(),
 	@param:VisibleForTesting internal val sourceIdChunkSize: Int = SOURCE_ID_CHUNK_SIZE,
 	private val lifetime: IndexSessionLifetime? = null,
 ) : Index<T>,
@@ -226,6 +230,22 @@ class SQLiteIndex<T : Indexable>(
 	private val rowColumns =
 		(listOf("_sid", "_key") + restoredFields.map { fieldColumns.getValue(it) } + "_payload").joinToString(", ")
 
+	/** The row insert, with a placeholder per column in the order [insertRowLocked] binds them. */
+	private val insertSql =
+		buildList {
+			add("_key")
+			add("_sid")
+			for (field in descriptor.fields) {
+				add(fieldColumns.getValue(field.name))
+				prefixColumns[field.name]?.let(::add)
+			}
+			add("_payload")
+			add("_gen")
+		}.let { cols -> "INSERT OR REPLACE INTO $tableName (${cols.joinToString(", ")}) VALUES (${placeholders(cols.size)})" }
+
+	/** [insertSql], compiled on first use and reused for every row; used and closed only under [mutex]. */
+	private var insertStatement: SupportSQLiteStatement? = null
+
 	private val mutex = Mutex()
 
 	/** Path to `_sid` for every sources row. Read and changed only under [mutex]. */
@@ -245,6 +265,10 @@ class SQLiteIndex<T : Indexable>(
 				.name(dbName)
 				.callback(
 					object : SupportSQLiteOpenHelper.Callback(formatVersion) {
+						override fun onConfigure(db: SupportSQLiteDatabase) {
+							configureConnection(db)
+						}
+
 						override fun onCreate(db: SupportSQLiteDatabase) {
 							createTable(db)
 						}
@@ -446,9 +470,13 @@ class SQLiteIndex<T : Indexable>(
 		}
 
 	/**
-	 * Inserts [entries] in transactions of [batchSize] rows, taking the lock per batch so reads can
-	 * interleave with a long insert. A [pass] completes in the last transaction, which runs even
-	 * when there are no entries, so an empty source is still recorded as indexed.
+	 * Inserts [entries] in transactions of [IndexWriteSettings.batchSize] rows, taking the lock per
+	 * batch so reads can interleave with a long insert. A [pass] completes in the last transaction,
+	 * which runs even when there are no entries, so an empty source is still recorded as indexed.
+	 *
+	 * With [IndexWriteSettings.readAhead], [entries] is collected in a coroutine of its own into a
+	 * buffer of that many entries, so the scan keeps going while this one waits for the lock and
+	 * writes. Cancelling this coroutine cancels the scan's too.
 	 *
 	 * Checks for cancellation before each transaction: [Mutex.withLock] only checks it while
 	 * actually suspended waiting for the lock, and its uncontended fast path never suspends, so a
@@ -459,8 +487,10 @@ class SQLiteIndex<T : Indexable>(
 		entries: Flow<T>,
 		pass: SourcePass?,
 	) = withContext(Dispatchers.IO) {
+		val batchSize = writeSettings.batchSize
+		val source = if (writeSettings.readAhead > 0) entries.buffer(writeSettings.readAhead) else entries
 		val batch = mutableListOf<T>()
-		entries.collect { entry ->
+		source.collect { entry ->
 			batch.add(entry)
 			if (batch.size >= batchSize) {
 				ensureActive()
@@ -537,28 +567,42 @@ class SQLiteIndex<T : Indexable>(
 	 * analysis limit samples each index instead of reading all of it. Both statements share one
 	 * transaction so they run on the same connection.
 	 *
-	 * On SQLite older than 3.32 (API 30 and below) this does nothing. Those versions ignore the
+	 * On SQLite older than 3.32 (API 30 and below) this does not analyze. Those versions ignore the
 	 * unknown analysis limit and read every index in full, which on a large table holds the lock
 	 * that queries wait on for too long. Queries there rely on their selective predicates alone.
+	 *
+	 * Then, on every version, it checkpoints the write-ahead log and truncates it to zero bytes, last,
+	 * so the statistics `ANALYZE` writes are folded in too. A pass ends with up to
+	 * [IndexWriteSettings.walAutocheckpointPages] pages still in the log, which with
+	 * [IndexWriteSettings.BULK] is about 40 MB that would otherwise stay on disk until the next
+	 * checkpoint. A reader of the same file in another connection's transaction makes it wait for the
+	 * connection's busy timeout and then stop without truncating the log, though it may have copied
+	 * some of it into the database; the next call tries again.
 	 */
 	override suspend fun optimize() =
 		withContext(Dispatchers.IO) {
 			ifOpen("optimize") {
-				val version = db.query("SELECT sqlite_version()").use { if (it.moveToFirst()) it.getString(0) else "" }
-				if (!supportsAnalysisLimit(version)) {
-					log.debug("Not analyzing {}: SQLite {} has no analysis limit", tableName, version)
-					return@ifOpen
-				}
-				db.beginTransaction()
-				try {
-					db.query("PRAGMA analysis_limit = $ANALYSIS_LIMIT").close()
-					db.execSQL("ANALYZE $tableName")
-					db.setTransactionSuccessful()
-				} finally {
-					db.endTransaction()
-				}
+				analyzeLocked()
+				// Stepped: a checkpoint runs when the statement does, not when it is prepared.
+				db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
 			}
 		}
+
+	private fun analyzeLocked() {
+		val version = db.query("SELECT sqlite_version()").use { if (it.moveToFirst()) it.getString(0) else "" }
+		if (!supportsAnalysisLimit(version)) {
+			log.debug("Not analyzing {}: SQLite {} has no analysis limit", tableName, version)
+			return
+		}
+		db.beginTransaction()
+		try {
+			db.query("PRAGMA analysis_limit = $ANALYSIS_LIMIT").close()
+			db.execSQL("ANALYZE $tableName")
+			db.setTransactionSuccessful()
+		} finally {
+			db.endTransaction()
+		}
+	}
 
 	override fun close() {
 		if (Looper.getMainLooper() == Looper.myLooper()) {
@@ -570,6 +614,8 @@ class SQLiteIndex<T : Indexable>(
 			mutex.withLock {
 				if (closed) return@withLock
 				closed = true
+				insertStatement?.close()
+				insertStatement = null
 				db.close()
 			}
 		}
@@ -615,6 +661,23 @@ class SQLiteIndex<T : Indexable>(
 		)
 	}
 
+	/**
+	 * The value of `PRAGMA [name]` on the connection that writes. Read inside a transaction, because
+	 * Android runs a transaction on that connection and may run a plain read on another.
+	 */
+	@VisibleForTesting
+	internal suspend fun writerPragma(name: String): String? =
+		withContext(Dispatchers.IO) {
+			ifOpen("writerPragma", null) {
+				db.beginTransactionNonExclusive()
+				try {
+					db.query("PRAGMA $name").use { if (it.moveToFirst()) it.getString(0) else null }
+				} finally {
+					db.endTransaction()
+				}
+			}
+		}
+
 	suspend fun size(): Int =
 		withContext(Dispatchers.IO) {
 			ifOpen("size", 0) {
@@ -622,6 +685,24 @@ class SQLiteIndex<T : Indexable>(
 				cursor.use { if (it.moveToFirst()) it.getInt(0) else 0 }
 			}
 		}
+
+	/**
+	 * Applies [writeSettings]' connection settings while the helper opens the database, before any
+	 * table is read or written.
+	 *
+	 * Through query(), not execSQL(): Android's execSQL rejects a PRAGMA that returns a row, as
+	 * `wal_autocheckpoint` does. Both settings take effect when SQLite prepares the statement, and
+	 * Android prepares a PRAGMA on the primary connection, the one that writes.
+	 */
+	private fun configureConnection(db: SupportSQLiteDatabase) {
+		writeSettings.walAutocheckpointPages?.let { pages ->
+			db.query("PRAGMA wal_autocheckpoint = $pages").use { it.moveToFirst() }
+		}
+		writeSettings.cacheSizeKiB?.let { kib ->
+			// A negative cache_size is in KiB rather than pages.
+			db.query("PRAGMA cache_size = -$kib").use { it.moveToFirst() }
+		}
+	}
 
 	/**
 	 * Discards every table in [db] and recreates this index's own.
@@ -771,24 +852,36 @@ class SQLiteIndex<T : Indexable>(
 		sourcesAddedLocked(created)
 	}
 
+	/**
+	 * Writes one row through [insertStatement], binding every column, so a field the entry has no
+	 * value for is written as NULL.
+	 */
 	private fun insertRowLocked(
 		entry: T,
 		sid: Long,
 		generation: Long,
 	) {
-		val cv =
-			ContentValues().apply {
-				put("_key", entry.key)
-				put("_sid", sid)
-				for ((fieldName, value) in descriptor.fieldValues(entry)) {
-					val col = fieldColumns[fieldName] ?: continue
-					if (fieldName in codedFields) put(col, value?.let { codeOf(fieldName, it) }) else put(col, value)
-					prefixColumns[fieldName]?.let { put(it, value?.lowercase()) }
-				}
-				put("_payload", descriptor.serialize(entry))
-				put("_gen", generation)
+		val stmt = insertStatement ?: db.compileStatement(insertSql).also { insertStatement = it }
+		stmt.bindString(1, entry.key)
+		stmt.bindLong(2, sid)
+		val values = descriptor.fieldValues(entry)
+		var i = 3
+		for (field in descriptor.fields) {
+			val value = values[field.name]
+			when {
+				value == null -> stmt.bindNull(i)
+				field.name in codedFields -> stmt.bindLong(i, codeOf(field.name, value).toLong())
+				else -> stmt.bindString(i, value)
 			}
-		db.insert(tableName, SQLiteDatabase.CONFLICT_REPLACE, cv)
+			i++
+			if (field.prefixSearchable) {
+				if (value == null) stmt.bindNull(i) else stmt.bindString(i, value.lowercase())
+				i++
+			}
+		}
+		stmt.bindBlob(i++, descriptor.serialize(entry))
+		stmt.bindLong(i, generation)
+		stmt.executeInsert()
 	}
 
 	/** Fails [pass] if its source was removed since it began: it would write a new `_sid` but complete the old. */
