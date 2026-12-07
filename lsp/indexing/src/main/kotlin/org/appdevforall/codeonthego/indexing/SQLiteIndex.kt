@@ -3,14 +3,12 @@ package org.appdevforall.codeonthego.indexing
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.os.Looper
 import androidx.annotation.VisibleForTesting
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.SupportSQLiteStatement
-import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +26,7 @@ import org.appdevforall.codeonthego.indexing.api.PackageTree
 import org.appdevforall.codeonthego.indexing.api.packageWithAncestors
 import org.appdevforall.codeonthego.indexing.api.parentPackage
 import org.appdevforall.codeonthego.indexing.api.requireDeclaredFields
+import org.appdevforall.codeonthego.sqlite.CoGoSQLite
 import org.slf4j.LoggerFactory
 import kotlin.collections.iterator
 
@@ -91,6 +90,8 @@ import kotlin.collections.iterator
  * scope and its other terms only filter rows and never choose the index. [optimize] collects the
  * planner statistics for everything else.
  *
+ * Databases open through [CoGoSQLite], our own SQLite build (ADFA-7451), never the phone's.
+ *
  * File-backed databases use WAL journal mode: a commit appends to the write-ahead log instead
  * of writing a rollback journal and the main file. In-memory databases have no journal to set.
  * Inserts are batched inside transactions for throughput, through one compiled statement, and
@@ -136,6 +137,12 @@ class SQLiteIndex<T : Indexable>(
 	PackageTree {
 	companion object {
 		private val log = LoggerFactory.getLogger(SQLiteIndex::class.java)
+
+		/**
+		 * SQLite's `INSERT OR REPLACE`, as `SQLiteDatabase.CONFLICT_REPLACE` (5) in Android's and
+		 * requery's alike. Spelled out so this code names neither class.
+		 */
+		private const val CONFLICT_REPLACE = 5
 
 		/**
 		 * Max number of `_source_id` placeholders per batched DELETE.
@@ -297,7 +304,7 @@ class SQLiteIndex<T : Indexable>(
 					},
 				).build()
 
-		val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+		val helper = CoGoSQLite.openHelperFactory().create(config)
 		// androidx disables WAL unless asked, and it only takes effect if set before the first open.
 		helper.setWriteAheadLoggingEnabled(true)
 		db = helper.writableDatabase
@@ -956,7 +963,7 @@ class SQLiteIndex<T : Indexable>(
 						put("parent", parentPackage(pkg))
 						put("_gen", generation)
 					}
-				db.insert(packagesTableName, SQLiteDatabase.CONFLICT_REPLACE, cv)
+				db.insert(packagesTableName, CONFLICT_REPLACE, cv)
 			}
 		}
 	}

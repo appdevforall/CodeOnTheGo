@@ -104,6 +104,7 @@ include(
 	":actions",
 	":app",
 	":build-info",
+	":cogo-sqlite",
 	":common",
 	":common-compose",
 	":common-ui",
