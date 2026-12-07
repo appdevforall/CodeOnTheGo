@@ -284,7 +284,10 @@ class EditorBuildEventListenerTransformTest {
 		assertThat(statusLines().last()).isEqualTo("Build failed")
 	}
 
-	/** The final count can reach the listener after onBuildSuccessful, which has cleared the result line. */
+	/**
+	 * The slot frees off the main thread, so the final count, queued before onBuildSuccessful, can run after it frees.
+	 * The result line is about to be handled, so the count is not drawn.
+	 */
 	@Test
 	fun `a count after the build slot frees is recorded but not drawn`() {
 		stubStrings()
@@ -294,5 +297,22 @@ class EditorBuildEventListenerTransformTest {
 		assertThat(statusLines()).isEmpty()
 		assertThat(idleListener.holdsTransformStrings).isFalse()
 		assertThat(progress.lastCount).isEqualTo(5)
+	}
+
+	/** onBuildSuccessful stores the last recorded count as the total, so the late count must be the one saved. */
+	@Test
+	fun `onBuildSuccessful saves a count that arrived after the build slot freed`() {
+		val idleListener = EditorBuildEventListener { false }.also { it.setActivity(activity) }
+		var countWhenSaved = -1
+		every { viewModel.saveTransformCount(any()) } answers { countWhenSaved = progress.lastCount }
+		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		try {
+			every { any<Activity>().flashSuccess(any<Int>()) } just Runs
+			idleListener.onProgressEvent(count(30))
+			idleListener.onBuildSuccessful(emptyList())
+		} finally {
+			unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		}
+		assertThat(countWhenSaved).isEqualTo(30)
 	}
 }
