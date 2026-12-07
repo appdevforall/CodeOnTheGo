@@ -5,11 +5,13 @@ import android.os.StatFs
 import androidx.annotation.WorkerThread
 import com.aayushatharva.brotli4j.Brotli4jLoader
 import com.itsaky.androidide.app.configuration.IDEBuildConfigProvider
+import com.itsaky.androidide.git.core.GitSystemConfig
 import com.itsaky.androidide.resources.R
 import com.itsaky.androidide.utils.ContainedPathResolver
 import com.itsaky.androidide.utils.ContainedPathResolver.Resolution
 import com.itsaky.androidide.utils.Environment.DEFAULT_ROOT
 import com.itsaky.androidide.utils.useEntriesEach
+import com.termux.shared.termux.TermuxConstants
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -79,6 +81,7 @@ object AssetsInstallationHelper {
 			val result =
 				runCatching {
 					doInstall(context, onProgress)
+					GitSystemConfig.trustAllRepositories(File(TermuxConstants.TERMUX_ETC_PREFIX_DIR_PATH, "gitconfig"))
 				}
 
 			if (result.isFailure) {
