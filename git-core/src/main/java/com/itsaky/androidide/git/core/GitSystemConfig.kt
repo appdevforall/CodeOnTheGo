@@ -9,16 +9,23 @@ import java.io.File
  */
 object GitSystemConfig {
 	/**
-	 * Adds `safe.directory = *` to [configFile] unless it is already there, keeping every other entry.
+	 * Adds a `safe.directory` entry to [configFile] that lets git work in every repository under
+	 * [directory], whoever owns it, unless the entry is already there. Every other entry is kept.
+	 *
+	 * The entry is the directory's path followed by a slash and an asterisk, a form git reads from 2.46 on.
 	 */
-	fun trustAllRepositories(configFile: File) {
+	fun trustRepositoriesUnder(
+		configFile: File,
+		directory: File,
+	) {
+		val entry = directory.absolutePath + "/*"
 		val config = FileBasedConfig(configFile, FS.DETECTED)
 		config.load()
 		val directories = config.getStringList("safe", null, "directory").toList()
-		if ("*" in directories) {
+		if (entry in directories) {
 			return
 		}
-		config.setStringList("safe", null, "directory", directories + "*")
+		config.setStringList("safe", null, "directory", directories + entry)
 		config.save()
 	}
 }

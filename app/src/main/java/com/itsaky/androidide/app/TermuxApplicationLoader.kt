@@ -2,6 +2,7 @@ package com.itsaky.androidide.app
 
 import android.content.Context
 import com.itsaky.androidide.git.core.GitSystemConfig
+import com.itsaky.androidide.utils.Environment
 import com.termux.shared.logger.Logger
 import com.termux.shared.termux.TermuxConstants
 import com.termux.shared.termux.file.TermuxFileUtils
@@ -67,18 +68,18 @@ object TermuxApplicationLoader : ApplicationLoader {
 
 			if (isTermuxFilesDirectoryAccessible) {
 				TermuxShellEnvironment.writeEnvironmentToFile(app)
-				trustGitRepositoriesIfInstalled()
+				trustProjectRepositoriesIfPrefixExists()
 			}
 		}
 	}
 
-	private fun trustGitRepositoriesIfInstalled() {
-		val gitSystemConfig = File(TermuxConstants.TERMUX_ETC_PREFIX_DIR_PATH, "gitconfig")
-		if (!File(TermuxConstants.TERMUX_ETC_PREFIX_DIR_PATH).isDirectory) {
+	internal fun trustProjectRepositoriesIfPrefixExists() {
+		if (!TermuxConstants.TERMUX_ETC_PREFIX_DIR.isDirectory) {
 			return
 		}
+		val gitSystemConfig = File(TermuxConstants.TERMUX_ETC_PREFIX_DIR, "gitconfig")
 		try {
-			GitSystemConfig.trustAllRepositories(gitSystemConfig)
+			GitSystemConfig.trustRepositoriesUnder(gitSystemConfig, Environment.PROJECTS_DIR)
 		} catch (e: IOException) {
 			logger.error("Could not add safe.directory to {}", gitSystemConfig, e)
 		} catch (e: ConfigInvalidException) {
