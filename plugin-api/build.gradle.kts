@@ -2,7 +2,6 @@ import com.itsaky.androidide.plugins.conf.configureApiDump
 
 plugins {
 	alias(libs.plugins.android.library)
-	alias(libs.plugins.kotlin.android)
 	alias(libs.plugins.kotlin.parcelize)
 }
 

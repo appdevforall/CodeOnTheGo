@@ -37,8 +37,7 @@ import java.util.zip.ZipOutputStream
 
 plugins {
 	alias(libs.plugins.android.application)
-	alias(libs.plugins.kotlin.android)
-	alias(libs.plugins.kotlin.kapt)
+	alias(libs.plugins.android.legacy.kapt)
 	alias(libs.plugins.kotlin.parcelize)
 	alias(libs.plugins.androidx.navigation.safeargs)
 	id("com.itsaky.androidide.desugaring")
@@ -1587,7 +1586,10 @@ fun signApk(apkFile: File) {
 	val keyAlias = signingConfig.keyAlias ?: error("Key alias missing!")
 	val keyPassword = signingConfig.keyPassword ?: error("Key password missing!")
 
-	val androidSdkDir = android.sdkDirectory.absolutePath
+	val androidSdkDir =
+		androidComponents.sdkComponents.sdkDirectory
+			.get()
+			.asFile.absolutePath
 	val apkSignerPath: File =
 		File(androidSdkDir, "build-tools")
 			.listFiles()
