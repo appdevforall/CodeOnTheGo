@@ -56,6 +56,15 @@ class TransformCountStoreTest {
 	}
 
 	@Test
+	fun `a failed write leaves the stored totals as they were`() {
+		assertThat(store().record(BUILD_KEY, 871)).isTrue()
+		// A directory where the temp file goes makes the write fail before the stored file is touched.
+		File(file.path + ".tmp").mkdirs()
+		assertThat(store().record(BUILD_KEY, 900)).isFalse()
+		assertThat(store().expectedTotal(BUILD_KEY)).isEqualTo(871)
+	}
+
+	@Test
 	fun `different task sets keep separate totals`() {
 		val debug = TransformCountStore.keyFor(TransformRunKind.BUILD, listOf(":app:assembleDebug"))
 		val release = TransformCountStore.keyFor(TransformRunKind.BUILD, listOf(":app:assembleRelease"))

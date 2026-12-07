@@ -44,6 +44,19 @@ class TransformCacheCounterTest {
 	}
 
 	@Test
+	fun `the shared transforms-N cache of older Gradle counts too`() {
+		val shared = File(caches, "transforms-4").apply { mkdirs() }
+		File(shared, "transforms-4.lock").writeText("")
+		val versioned = transforms("9.6.1")
+		val counter = TransformCacheCounter(caches)
+
+		shared.addEntries(4)
+		versioned.addEntries(1)
+
+		assertThat(counter.added()).isEqualTo(5)
+	}
+
+	@Test
 	fun `a version cache created during the run counts`() {
 		transforms("9.6.1")
 		val counter = TransformCacheCounter(caches)

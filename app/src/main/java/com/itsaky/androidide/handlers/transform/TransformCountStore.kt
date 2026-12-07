@@ -32,7 +32,10 @@ class TransformCountStore(
 		for ((name, value) in (counts + (key to count)).toSortedMap()) json.addProperty(name, value)
 		return try {
 			file.parentFile?.mkdirs()
-			file.writeText(json.toString())
+			// Through a rename, so a crash mid-write can't leave a file that won't parse and loses every total.
+			val temp = File(file.path + ".tmp")
+			temp.writeText(json.toString())
+			if (!temp.renameTo(file)) throw IOException("Could not rename $temp to $file")
 			true
 		} catch (err: IOException) {
 			log.warn("Could not write {}", file, err)

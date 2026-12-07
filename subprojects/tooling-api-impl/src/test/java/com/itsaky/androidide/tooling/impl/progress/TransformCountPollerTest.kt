@@ -3,6 +3,8 @@ package com.itsaky.androidide.tooling.impl.progress
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TransformCountPollerTest {
 	private var count = 0
@@ -96,5 +98,34 @@ class TransformCountPollerTest {
 		poll!!.run()
 
 		assertThat(sent).containsExactly(2)
+	}
+
+	/** start() runs on Gradle's event thread for every progress event; it must not wait while a poll counts and sends. */
+	@Test
+	fun `a later start does not wait for a poll in progress`() {
+		val inPoll = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val blocking =
+			TransformCountPoller(
+				countAdded = {
+					inPoll.countDown()
+					release.await(5, TimeUnit.SECONDS)
+					1
+				},
+				send = {},
+				schedule = { _, task ->
+					poll = task
+					future
+				},
+			)
+		blocking.start()
+		val polling = Thread { poll!!.run() }.apply { start() }
+		try {
+			assertThat(inPoll.await(5, TimeUnit.SECONDS)).isTrue()
+			CompletableFuture.runAsync { blocking.start() }.get(1, TimeUnit.SECONDS)
+		} finally {
+			release.countDown()
+			polling.join(5_000)
+		}
 	}
 }

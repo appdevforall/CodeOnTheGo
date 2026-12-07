@@ -30,8 +30,10 @@ import com.itsaky.androidide.handlers.transform.TransformCountStore
 import com.itsaky.androidide.handlers.transform.TransformProgress
 import com.itsaky.androidide.handlers.transform.TransformRunKind
 import com.itsaky.androidide.handlers.transform.TransformStatusFormatter
+import com.itsaky.androidide.lookup.Lookup
 import com.itsaky.androidide.preferences.internal.GeneralPreferences
 import com.itsaky.androidide.projects.IProjectManager
+import com.itsaky.androidide.projects.builder.BuildService
 import com.itsaky.androidide.projects.builder.BuildResult
 import com.itsaky.androidide.projects.builder.LaunchResult
 import com.itsaky.androidide.resources.R.string
@@ -61,18 +63,35 @@ import com.itsaky.androidide.plugins.manager.services.IdeBuildServiceImpl as Ide
  * Handles events received from [GradleBuildService] updates [EditorHandlerActivity].
  * @author Akash Yadav
  */
-class EditorBuildEventListener : GradleBuildService.EventListener {
+class EditorBuildEventListener(
+	/** Whether a build or sync holds the build slot; null when no build service is registered. */
+	private val buildInProgress: () -> Boolean? = {
+		Lookup.getDefault().lookup(BuildService.KEY_BUILD_SERVICE)?.isBuildInProgress
+	},
+) : GradleBuildService.EventListener {
 	private var lastStatusLine: String = ""
 
 	/** Whether the status line now shows the transform progress, so the ticker should keep redrawing it. */
 	private var transformLineShown = false
 	private var transformFormatter: TransformStatusFormatter? = null
+
+	/** Whether the cached strings, which hold the activity, are still kept. */
+	@VisibleForTesting
+	internal val holdsTransformStrings: Boolean
+		get() = transformFormatter != null
 	private val transformTicker = Handler(Looper.getMainLooper())
 	private val transformTick =
 		object : Runnable {
 			override fun run() {
 				val act = activityOrNull ?: return
 				if (!transformLineShown) return
+				// Nothing else would stop the redraw: a recreated activity gets a new listener, so this one hears no
+				// more callbacks, and a tooling server that dies mid-build never sends its result.
+				if (act.isDestroyed || buildInProgress() == false) {
+					stopTransformLine()
+					transformFormatter = null
+					return
+				}
 				if (lastStatusLine.isEmpty()) act.setStatus(transformLineText(act))
 				transformTicker.postDelayed(this, TRANSFORM_TICK_MS)
 			}
@@ -143,6 +162,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 	}
 
 	fun release() {
+		stopTransformLine()
 		activityReference.clear()
 		this.transformFormatter = null
 		this.enabled = false

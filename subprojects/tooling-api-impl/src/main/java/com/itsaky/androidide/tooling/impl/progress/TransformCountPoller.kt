@@ -23,11 +23,16 @@ internal class TransformCountPoller(
 	private var polling: Future<*>? = null
 	private var isStopped = false
 
+	// Read without the lock: start() runs on every Gradle progress event, and a poll holds the lock while it counts and sends.
+	@Volatile
+	private var startDone = false
+
 	/** Starts polling; later calls do nothing. */
 	fun start() {
+		if (startDone) return
 		synchronized(lock) {
-			if (isStopped || polling != null) return
-			polling = schedule(periodMs, Runnable { poll() })
+			if (!isStopped && polling == null) polling = schedule(periodMs, Runnable { poll() })
+			startDone = true
 		}
 	}
 

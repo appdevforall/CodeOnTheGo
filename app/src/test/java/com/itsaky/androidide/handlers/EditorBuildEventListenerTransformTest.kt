@@ -4,6 +4,7 @@ import android.app.Activity
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.R
 import com.itsaky.androidide.activities.editor.EditorHandlerActivity
+import com.itsaky.androidide.app.BaseApplication
 import com.itsaky.androidide.handlers.transform.TransformProgress
 import com.itsaky.androidide.tooling.api.messages.result.TaskExecutionResult
 import com.itsaky.androidide.tooling.events.internal.DefaultOperationDescriptor
@@ -24,11 +25,16 @@ import io.mockk.verify
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+// BaseApplication, not IDEApplication: it sets up the preferences these tests use, without IDEApplication's
+// start-up. That start-up registers subscribers on the static EventBus, so a later test's registration
+// throws, and its crash handler ends the test JVM with exitProcess(1) (ADFA-7339).
 @RunWith(RobolectricTestRunner::class)
+@Config(application = BaseApplication::class)
 class EditorBuildEventListenerTransformTest {
 	private val progress = TransformProgress()
 	private val viewModel = mockk<EditorViewModel>(relaxed = true).also { every { it.transformProgress } returns progress }
@@ -200,5 +206,45 @@ class EditorBuildEventListenerTransformTest {
 			unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
 		}
 		assertThat(statusLines().last()).isEqualTo("Build failed")
+	}
+
+	/** A recreated activity gets a new listener, so the old one hears no more callbacks; only the redraw can stop itself. */
+	@Test
+	fun `a destroyed activity stops the redraw and lets go of its strings`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+		assertThat(listener.holdsTransformStrings).isTrue()
+		every { activity.isDestroyed } returns true
+		val before = statusLines().size
+		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+		assertThat(statusLines().size).isEqualTo(before)
+		assertThat(listener.holdsTransformStrings).isFalse()
+	}
+
+	/** A count can reach the old listener after its activity is destroyed and before the new listener is registered. */
+	@Test
+	fun `a count for a destroyed activity is drawn once and never redrawn`() {
+		stubStrings()
+		every { activity.isDestroyed } returns true
+		listener.onProgressEvent(count(5))
+		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+		assertThat(statusLines()).hasSize(1)
+		assertThat(listener.holdsTransformStrings).isFalse()
+	}
+
+	/** A tooling server that dies mid-build frees the slot but never sends the result line. */
+	@Test
+	fun `the redraw stops when the build slot frees without a result`() {
+		stubStrings()
+		var inProgress = true
+		val slotListener = EditorBuildEventListener { inProgress }.also { it.setActivity(activity) }
+		slotListener.onProgressEvent(count(5))
+		ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+		val whileRunning = statusLines().size
+		assertThat(whileRunning).isGreaterThan(1)
+		inProgress = false
+		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+		assertThat(statusLines().size).isEqualTo(whileRunning)
 	}
 }

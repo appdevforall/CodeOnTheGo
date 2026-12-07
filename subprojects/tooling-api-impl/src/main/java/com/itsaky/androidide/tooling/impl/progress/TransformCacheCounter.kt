@@ -7,7 +7,8 @@ import java.nio.file.Path
 
 /**
  * Library transforms finished since this counter was created, counted by the entries Gradle adds to
- * its transform caches, `<caches>/<Gradle version>/transforms/<hash>` (ADFA-7442).
+ * its transform caches, `<caches>/<Gradle version>/transforms/<hash>` (ADFA-7442). Gradle before 8.8
+ * kept one cache shared by every version instead, `<caches>/transforms-<N>/<hash>`.
  *
  * Gradle reports only planned transforms as progress events. The library transforms of a sync or a
  * build run immediately, so no progress listener sees them; each one leaves a cache entry instead.
@@ -23,12 +24,15 @@ internal class TransformCacheCounter(
 
 	// Every version's cache: a project's wrapper can select a Gradle other than the bundled one.
 	private fun total(): Long =
-		cachesDir.listFiles()?.sumOf { versionDir ->
-			val transforms = File(versionDir, "transforms")
+		cachesDir.listFiles()?.sumOf { dir ->
+			val transforms = if (SHARED_CACHE.matches(dir.name)) dir else File(dir, "transforms")
 			if (transforms.isDirectory) entryCount(transforms) else 0L
 		} ?: 0L
 
 	companion object {
+		/** The shared cache of Gradle 3.5 to 8.7: transforms-1 to transforms-4 (Gradle's CacheLayout.TRANSFORMS). */
+		private val SHARED_CACHE = Regex("transforms-[0-9]+")
+
 		/** Counts from now in the caches of the Gradle user home this process's builds use. */
 		fun forThisProcess(): TransformCacheCounter = TransformCacheCounter(File(gradleUserHome(), "caches"))
 
