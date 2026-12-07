@@ -112,7 +112,11 @@ The copy is only faithful while nothing else can see the original, so these stil
 - an **expression** region, whose return value is the expression and cannot carry the variable as well;
 - a `var` **declared without an initializer** (including `lateinit`), which has no value to hand in;
 - a `var` that a **closure outside the region** also references - a lambda, local function or object that is not passed straight to an inline function - since it would read the stale original during the call;
-- a `var` the region references from a closure that is **not inlined** (`later { clicks++ }`), which can run after the copy is handed back. A lambda passed to an inline function's ordinary parameter, `forEach { total += it }`, runs during the call and is fine, as is any closure that contains the whole region.
+- a `var` the region references from a closure that is **not inlined** (`later { clicks++ }`), which can run after the copy is handed back. A lambda passed to an inline function's ordinary parameter, `forEach { total += it }`, runs during the call and is fine, as is any closure that contains the whole region;
+- a region inside a **`try`** below the `var`'s declaration: if the region throws after writing the copy, the write-back never runs, and a `catch` or the code after it would see the old value. Only a `try` written in the source is seen; a region inside `runCatching { }` is not detected;
+- code after the region that reads the `var` through a **smart cast the region made** (`text = "hello"` then `text.length`): the returned value has the declared type, so the call-site write-back would lose the cast;
+- a region that **declares a namesake** of the `var`, which the body would then declare twice;
+- a `var` whose **name needs backticks**.
 
 **R8 - Exits.** Every exit declines (`ExitsRegion`), with one syntactic exception.
 

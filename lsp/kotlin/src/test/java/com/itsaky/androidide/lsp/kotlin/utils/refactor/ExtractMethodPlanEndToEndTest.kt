@@ -389,6 +389,109 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 	}
 
 	@Test
+	fun `an outer var the code after the region reads through a smart cast the region made is declined`() {
+		val content =
+			"""
+			package p
+			fun demo(seed: String?): Int {
+				var text: String? = seed
+				println(text)
+				text = "hello"
+				println(text)
+				return text.length
+			}
+			""".trimIndent()
+		val start = content.indexOf("text = \"hello\"")
+		val end = content.lastIndexOf("println(text)") + "println(text)".length
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("text"), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an outer var the code after the region null-checks itself is still handed back`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<String>): Int {
+				var found: String? = null
+				for (item in items) {
+					if (item.isNotEmpty()) found = item
+				}
+				if (found != null) return found.length
+				return 0
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "for (item in items)", "\t}")
+
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
+
+		assertEquals(CallSiteForm.ReassignOutput("found"), candidate.callSite)
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `an outer var written inside a try is declined, since a catch would see writes the copy never hands back`() {
+		val content =
+			"""
+			package p
+			fun risky() {}
+			fun demo(): Int {
+				var total = 0
+				try {
+					total += 1
+					risky()
+				} catch (e: Exception) {
+					println(e)
+				}
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += 1", "\t\trisky()")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an outer var whose name needs backticks is declined`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var `when` = 0
+				for (item in items) {
+					`when` += item
+				}
+				return `when`
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "for (item in items)", "\t}")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("when"), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an outer var the region also declares a namesake of is declined`() {
+		val content =
+			"""
+			package p
+			fun demo(flag: Boolean): Int {
+				var total = 0
+				if (flag) {
+					total += 1
+					val total = 10
+					println(total)
+				}
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += 1", "println(total)")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), plan(content, start, end).refusal)
+	}
+
+	@Test
 	fun `a tail return keeps the return and returns the call`() {
 		val content =
 			"""

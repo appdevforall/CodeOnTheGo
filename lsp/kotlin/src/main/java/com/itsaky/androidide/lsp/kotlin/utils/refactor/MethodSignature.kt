@@ -60,6 +60,7 @@ import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentList
@@ -125,7 +126,7 @@ internal fun KaSession.buildCandidate(
 	innerImplicitReceiver(enclosing, elements, span)?.let { return refuse(ExtractionRefusal.InnerImplicitReceiver(it)) }
 	val reassigned = reassignedOuterVars(enclosing, elements, span)
 	reassigned
-		.firstOrNull { isExpression || !canHandBack(it, span) }
+		.firstOrNull { isExpression || !canHandBack(it, elements, span) }
 		?.let { return refuse(ExtractionRefusal.ReassignsOuterVar(it.name.orEmpty())) }
 
 	val tailReturn = !isExpression && isTailReturn(elements, span, enclosing)
@@ -625,17 +626,46 @@ private fun KaSession.reassignedOuterVars(
  * original during the call, and one inside it that is not inlined can run after the copy has been
  * handed back. Closures that contain the region are fine, since the call and the write-back both run
  * inside them.
+ *
+ * Also declined: a name that needs backticks, a region that declares a namesake (the body would declare
+ * it twice), a region inside a `try` (a catch would see writes the copy never hands back), and code
+ * after the region that reads the `var` through a smart cast the region made (the returned value has
+ * the declared type, so the cast is lost).
  */
 private fun KaSession.canHandBack(
 	declaration: KtNamedDeclaration,
+	elements: List<KtExpression>,
 	span: TextSpan,
 ): Boolean {
 	if (declaration !is KtProperty || !declaration.hasInitializer()) return false
+	if (declaration.nameIdentifier?.text != declaration.name) return false
+	if (descendantsOf(elements, KtNamedDeclaration::class.java).any { it.name == declaration.name }) return false
 	val scope = declaration.parent ?: return false
-	return PsiTreeUtil
-		.collectElementsOfType(scope, KtSimpleNameExpression::class.java)
-		.filter { it.getReferencedName() == declaration.name && resolvedPsi(it) == declaration }
-		.none { escapesTheCall(it, scope, span) }
+	if (generateSequence(elements.first().parent) { it.parent }.takeWhile { it !== scope }.any { it is KtTryExpression }) {
+		return false
+	}
+	val references =
+		PsiTreeUtil
+			.collectElementsOfType(scope, KtSimpleNameExpression::class.java)
+			.filter { it.getReferencedName() == declaration.name && resolvedPsi(it) == declaration }
+	if (references.any { escapesTheCall(it, scope, span) }) return false
+	return !isNarrowedAfter(declaration, references, span)
+}
+
+private fun KaSession.isNarrowedAfter(
+	declaration: KtProperty,
+	references: List<KtSimpleNameExpression>,
+	span: TextSpan,
+): Boolean {
+	val firstRead =
+		references
+			.filter { it.textRange.startOffset >= span.end && !it.isWriteTarget() }
+			.minByOrNull { it.textRange.startOffset } ?: return false
+	return when (val used = usedTypeOf(firstRead)) {
+		UsedType.Absent -> false
+		UsedType.Unrenderable -> true
+		is UsedType.Rendered -> used.text != renderedDeclarationType(declaration)
+	}
 }
 
 /** Whether [reference] sits in a closure, below [scope] and not around the region, that may not run inline. */
