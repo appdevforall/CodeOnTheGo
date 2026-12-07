@@ -1,6 +1,9 @@
 package org.appdevforall.codeonthego.indexing
 
 import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
@@ -138,6 +141,47 @@ class SQLiteIndexWriteSettingsTest {
 				assertThat(it.writerPragma("cache_size")).isEqualTo("-5000")
 			}
 		}
+
+	@Test
+	fun `the writing connection has secure delete off`() =
+		runTest {
+			// Robolectric's SQLite has secure delete on by default, so this fails if opening doesn't
+			// turn it off.
+			open().use { assertThat(it.writerPragma("secure_delete")).isEqualTo("0") }
+		}
+
+	@Test
+	fun `configuring a connection turns secure delete off where it was on`() {
+		// Starts from on, so this doesn't depend on the test SQLite's default as the test above does.
+		// An in-memory database has one connection, which runs every statement here.
+		val helper =
+			FrameworkSQLiteOpenHelperFactory().create(
+				SupportSQLiteOpenHelper.Configuration
+					.builder(context)
+					.name(null)
+					.callback(
+						object : SupportSQLiteOpenHelper.Callback(1) {
+							override fun onCreate(db: SupportSQLiteDatabase) {}
+
+							override fun onUpgrade(
+								db: SupportSQLiteDatabase,
+								oldVersion: Int,
+								newVersion: Int,
+							) {}
+						},
+					).build(),
+			)
+		helper.use {
+			val db = it.writableDatabase
+
+			fun secureDelete() = db.query("PRAGMA secure_delete").use { c -> if (c.moveToFirst()) c.getString(0) else null }
+			db.query("PRAGMA secure_delete = ON").use { c -> c.moveToFirst() }
+			assertThat(secureDelete()).isEqualTo("1")
+
+			open().use { index -> index.configureConnection(db) }
+			assertThat(secureDelete()).isEqualTo("0")
+		}
+	}
 
 	@Test
 	fun `the bulk settings reach the writing connection`() =

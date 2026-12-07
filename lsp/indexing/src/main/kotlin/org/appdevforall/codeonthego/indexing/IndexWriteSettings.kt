@@ -4,7 +4,8 @@ package org.appdevforall.codeonthego.indexing
  * How a [SQLiteIndex] writes: the size of its transactions, how far a source's scan may run ahead
  * of the writer, and the settings of the connection that writes.
  *
- * The defaults change none of the connection's settings. [BULK] is for an index filled by long
+ * The defaults change none of the connection's settings, apart from secure delete, which every
+ * [SQLiteIndex] turns off whatever its settings. [BULK] is for an index filled by long
  * passes over many sources, such as the JVM symbol indexes.
  *
  * @param batchSize Rows per insert transaction. The index's lock is held for a whole transaction,

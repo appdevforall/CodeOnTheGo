@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.os.Looper
 import androidx.annotation.VisibleForTesting
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -95,6 +96,11 @@ import kotlin.collections.iterator
  * Inserts are batched inside transactions for throughput, through one compiled statement, and
  * [IndexWriteSettings] sets the batch size, the scan's read-ahead and the writing connection's
  * checkpoint interval and cache.
+ *
+ * Secure delete is off on the writing connection of every index database (ADFA-7448). Where it is
+ * on, which is the default in an SQLite compiled with `SQLITE_SECURE_DELETE`, every page that a
+ * delete, a re-index of a source or a dropped table frees is overwritten with zeros, which costs
+ * writes.
  *
  * [query] and [distinctValues] eagerly collect results and return a
  * [Sequence] backed by a list. The cursor is always closed before
@@ -295,6 +301,7 @@ class SQLiteIndex<T : Indexable>(
 		// androidx disables WAL unless asked, and it only takes effect if set before the first open.
 		helper.setWriteAheadLoggingEnabled(true)
 		db = helper.writableDatabase
+		checkSecureDeleteOff()
 
 		// Ensure table exists (for shared databases)
 		createTable(db)
@@ -668,15 +675,35 @@ class SQLiteIndex<T : Indexable>(
 	@VisibleForTesting
 	internal suspend fun writerPragma(name: String): String? =
 		withContext(Dispatchers.IO) {
-			ifOpen("writerPragma", null) {
-				db.beginTransactionNonExclusive()
-				try {
-					db.query("PRAGMA $name").use { if (it.moveToFirst()) it.getString(0) else null }
-				} finally {
-					db.endTransaction()
-				}
-			}
+			ifOpen("writerPragma", null) { readWriterPragma(name) }
 		}
+
+	private fun readWriterPragma(name: String): String? {
+		db.beginTransactionNonExclusive()
+		try {
+			return db.query("PRAGMA $name").use { if (it.moveToFirst()) it.getString(0) else null }
+		} finally {
+			db.endTransaction()
+		}
+	}
+
+	/**
+	 * Logs when [configureConnection]'s `secure_delete = OFF` hasn't reached the writing connection.
+	 * The read's transaction takes the write lock for a moment, so a writer on another connection to
+	 * the same file can make it fail; that is logged too, and doesn't fail the open.
+	 */
+	private fun checkSecureDeleteOff() {
+		val secureDelete =
+			try {
+				readWriterPragma("secure_delete")
+			} catch (e: SQLiteException) {
+				log.warn("Index '{}' couldn't read PRAGMA secure_delete", name, e)
+				return
+			}
+		if (secureDelete != "0") {
+			log.warn("Index '{}' has PRAGMA secure_delete {}, not 0: deletes overwrite the pages they free", name, secureDelete)
+		}
+	}
 
 	suspend fun size(): Int =
 		withContext(Dispatchers.IO) {
@@ -687,20 +714,24 @@ class SQLiteIndex<T : Indexable>(
 		}
 
 	/**
-	 * Applies [writeSettings]' connection settings while the helper opens the database, before any
-	 * table is read or written.
+	 * Turns secure delete off and applies [writeSettings]' connection settings while the helper opens
+	 * the database, before any table is read or written.
 	 *
 	 * Through query(), not execSQL(): Android's execSQL rejects a PRAGMA that returns a row, as
-	 * `wal_autocheckpoint` does. Both settings take effect when SQLite prepares the statement, and
-	 * Android prepares a PRAGMA on the primary connection, the one that writes.
+	 * `wal_autocheckpoint` does. SQLite applies these settings while it prepares the statement, and
+	 * Android prepares a PRAGMA on the primary connection, the one that writes. Android may then run
+	 * the statement on a reader, which prepares it again and so takes the settings too; that's
+	 * harmless. [checkSecureDeleteOff] reads the result back on the writing connection.
 	 */
-	private fun configureConnection(db: SupportSQLiteDatabase) {
+	@VisibleForTesting
+	internal fun configureConnection(connection: SupportSQLiteDatabase) {
+		connection.query("PRAGMA secure_delete = OFF").use { it.moveToFirst() }
 		writeSettings.walAutocheckpointPages?.let { pages ->
-			db.query("PRAGMA wal_autocheckpoint = $pages").use { it.moveToFirst() }
+			connection.query("PRAGMA wal_autocheckpoint = $pages").use { it.moveToFirst() }
 		}
 		writeSettings.cacheSizeKiB?.let { kib ->
 			// A negative cache_size is in KiB rather than pages.
-			db.query("PRAGMA cache_size = -$kib").use { it.moveToFirst() }
+			connection.query("PRAGMA cache_size = -$kib").use { it.moveToFirst() }
 		}
 	}
 
