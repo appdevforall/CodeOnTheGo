@@ -78,6 +78,26 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 			}
 		}
 
+	/**
+	 * Whether a count drawn in the last [TRANSFORM_HOLD_MS] still holds the status line. Task starts come every second or
+	 * so during a build, and each used to replace the count at once, so the count flickered and most of its values were
+	 * on screen too briefly to read (ADFA-7442, M2d).
+	 */
+	private var countHoldActive = false
+
+	/** The latest task or configuration name that arrived during the hold; shown when the hold ends. */
+	private var heldStatus: String? = null
+	private val countHoldEnd =
+		Runnable {
+			countHoldActive = false
+			val held = heldStatus ?: return@Runnable
+			heldStatus = null
+			val act = activityOrNull ?: return@Runnable
+			if (lastStatusLine.isNotEmpty() || !transformLineShown) return@Runnable
+			transformLineShown = false
+			act.setStatus(held)
+		}
+
 	private var buildStartTimeMs: Long = System.currentTimeMillis()
 	private var lastOutputTimeMs: Long = SystemClock.elapsedRealtime()
 
@@ -107,6 +127,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 	companion object {
 		private val log = LoggerFactory.getLogger(EditorBuildEventListener::class.java)
 		private const val TRANSFORM_TICK_MS = 1_000L
+		private const val TRANSFORM_HOLD_MS = 2_000L
 		private const val TRANSFORM_NOTICE_MS = 8_000L
 	}
 
@@ -286,13 +307,25 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 		}
 
 		if (event is ProjectConfigurationStartEvent || event is TaskStartEvent) {
-			transformLineShown = false
-			act.setStatus(event.descriptor.displayName)
+			showGradleStatus(act, event.descriptor.displayName)
 		}
 
 		if (isAnnotated(event)) {
 			act.recordMetricsAnnotation(event.descriptor.displayName)
 		}
+	}
+
+	private fun showGradleStatus(
+		act: EditorHandlerActivity,
+		text: String,
+	) {
+		if (countHoldActive && transformLineShown) {
+			heldStatus = text
+			return
+		}
+		heldStatus = null
+		transformLineShown = false
+		act.setStatus(text)
 	}
 
 	private fun transformRunKind(buildInfo: BuildInfo): TransformRunKind =
@@ -317,6 +350,9 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 			transformLineShown = true
 			transformTicker.removeCallbacks(transformTick)
 			transformTicker.postDelayed(transformTick, TRANSFORM_TICK_MS)
+			countHoldActive = true
+			transformTicker.removeCallbacks(countHoldEnd)
+			transformTicker.postDelayed(countHoldEnd, TRANSFORM_HOLD_MS)
 		}
 		if (progress.takeNoticeCheck()) showTransformNoticeOncePerUpdate(act)
 	}
@@ -334,6 +370,9 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 	private fun stopTransformLine() {
 		transformLineShown = false
 		transformTicker.removeCallbacks(transformTick)
+		countHoldActive = false
+		heldStatus = null
+		transformTicker.removeCallbacks(countHoldEnd)
 	}
 
 	/** A Flashbar, which does not block, unlike showFirstBuildNotice. */
@@ -438,7 +477,7 @@ class EditorBuildEventListener : GradleBuildService.EventListener {
 			if (raw.contains("BUILD SUCCESSFUL") || raw.contains("BUILD FAILED")) {
 				act.setStatus(raw)
 				lastStatusLine = raw
-				transformLineShown = false
+				stopTransformLine()
 			}
 		}
 	}

@@ -108,6 +108,50 @@ class EditorBuildEventListenerTransformTest {
 	}
 
 	@Test
+	fun `a task name during the count's hold waits for the hold to end`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		listener.onProgressEvent(taskStart())
+		assertThat(statusLines().last()).startsWith("S")
+		ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+		assertThat(statusLines().last()).startsWith("S")
+		ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+		assertThat(statusLines().last()).isEqualTo("Task :app:compileKotlin")
+	}
+
+	@Test
+	fun `a rising count extends the hold`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		listener.onProgressEvent(taskStart())
+		ShadowLooper.idleMainLooper(1500, TimeUnit.MILLISECONDS)
+		listener.onProgressEvent(count(9))
+		ShadowLooper.idleMainLooper(1500, TimeUnit.MILLISECONDS)
+		assertThat(statusLines().last()).startsWith("S")
+		ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+		assertThat(statusLines().last()).isEqualTo("Task :app:compileKotlin")
+	}
+
+	@Test
+	fun `a task name after the hold shows at once`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+		listener.onProgressEvent(taskStart())
+		assertThat(statusLines().last()).isEqualTo("Task :app:compileKotlin")
+	}
+
+	@Test
+	fun `Gradle's result line drops a held task name`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		listener.onProgressEvent(taskStart())
+		listener.onOutput("BUILD SUCCESSFUL in 40s")
+		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+		assertThat(statusLines().last()).isEqualTo("BUILD SUCCESSFUL in 40s")
+	}
+
+	@Test
 	fun `the redraw stops when the build ends`() {
 		stubStrings()
 		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
