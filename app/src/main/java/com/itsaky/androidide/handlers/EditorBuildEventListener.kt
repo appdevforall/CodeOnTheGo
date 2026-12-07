@@ -33,8 +33,8 @@ import com.itsaky.androidide.handlers.transform.TransformStatusFormatter
 import com.itsaky.androidide.lookup.Lookup
 import com.itsaky.androidide.preferences.internal.GeneralPreferences
 import com.itsaky.androidide.projects.IProjectManager
-import com.itsaky.androidide.projects.builder.BuildService
 import com.itsaky.androidide.projects.builder.BuildResult
+import com.itsaky.androidide.projects.builder.BuildService
 import com.itsaky.androidide.projects.builder.LaunchResult
 import com.itsaky.androidide.resources.R.string
 import com.itsaky.androidide.services.builder.GradleBuildService
