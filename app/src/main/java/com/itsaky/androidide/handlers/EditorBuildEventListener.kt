@@ -120,6 +120,13 @@ class EditorBuildEventListener(
 			val held = heldStatus ?: return@Runnable
 			heldStatus = null
 			val act = activityOrNull ?: return@Runnable
+			// The hold can end before the next redraw sees the destroyed activity; its held name would then overwrite the
+			// replacement activity's status through the shared EditorViewModel.
+			if (act.isDestroyed) {
+				stopTransformLine()
+				transformFormatter = null
+				return@Runnable
+			}
 			if (lastStatusLine.isNotEmpty() || !transformLineShown) return@Runnable
 			transformLineShown = false
 			act.setStatus(held)

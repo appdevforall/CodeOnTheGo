@@ -222,6 +222,19 @@ class EditorBuildEventListenerTransformTest {
 		assertThat(listener.holdsTransformStrings).isFalse()
 	}
 
+	/** The hold ends at the same moment as a redraw and runs first, so the redraw's destroyed check comes too late. */
+	@Test
+	fun `a hold that ends after the activity is destroyed shows no held task name`() {
+		stubStrings()
+		listener.onProgressEvent(count(5))
+		listener.onProgressEvent(taskStart())
+		ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+		every { activity.isDestroyed } returns true
+		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+		assertThat(statusLines()).doesNotContain("Task :app:compileKotlin")
+		assertThat(listener.holdsTransformStrings).isFalse()
+	}
+
 	/** A count can reach the old listener after its activity is destroyed and before the new listener is registered. */
 	@Test
 	fun `a count for a destroyed activity is drawn once and never redrawn`() {
