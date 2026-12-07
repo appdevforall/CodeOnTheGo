@@ -31,7 +31,9 @@ import org.jetbrains.kotlin.builtins.StandardNames
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.idea.references.mainReference
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -121,7 +123,10 @@ internal fun KaSession.buildCandidate(
 	typeParameterIn(typeParameterNames, elements)?.let { return refuse(ExtractionRefusal.UsesTypeParameter(it)) }
 	if (usesBackingField(enclosing, elements)) return refuse(ExtractionRefusal.UsesBackingField)
 	innerImplicitReceiver(enclosing, elements, span)?.let { return refuse(ExtractionRefusal.InnerImplicitReceiver(it)) }
-	reassignedOuterVar(enclosing, elements, span)?.let { return refuse(ExtractionRefusal.ReassignsOuterVar(it)) }
+	val reassigned = reassignedOuterVars(enclosing, elements, span)
+	reassigned
+		.firstOrNull { isExpression || !canHandBack(it, span) }
+		?.let { return refuse(ExtractionRefusal.ReassignsOuterVar(it.name.orEmpty())) }
 
 	val tailReturn = !isExpression && isTailReturn(elements, span, enclosing)
 	if (!tailReturn && hasExit(elements, span)) return refuse(ExtractionRefusal.ExitsRegion)
@@ -131,21 +136,37 @@ internal fun KaSession.buildCandidate(
 	// declares and the following code still needs is refused rather than silently dropped (R7), split
 	// by which situation it is: two values genuinely cannot fit in one return, while a lone
 	// destructuring entry, local `fun` or reassigned local is one value the call site cannot receive.
-	if (outputs.declarations.size > 1) {
-		return refuse(ExtractionRefusal.MultipleOutputs(outputs.declarations.mapNotNull { it.name }))
-	}
+	// A reassigned outer `var` comes back through the return value too, so it counts as an output.
+	val outputNames = (reassigned + outputs.declarations).mapNotNull { it.name }
+	if (outputNames.size > 1) return refuse(ExtractionRefusal.MultipleOutputs(outputNames))
 	val declared = outputs.declarations.singleOrNull()
 	if (declared != null && (declared !is KtProperty || outputs.writtenAfter.isNotEmpty())) {
 		return refuse(ExtractionRefusal.OutputNotReturnable(declared.name.orEmpty()))
 	}
 	val output: KtProperty? = declared
+	// canHandBack let only an initialised KtProperty through.
+	val reassignedVar = reassigned.singleOrNull() as KtProperty?
 	// The tail-return exception holds only when nothing else flows out (R8).
-	if (tailReturn && output != null) return refuse(ExtractionRefusal.ExitsRegion)
+	if (tailReturn && (output != null || reassignedVar != null)) return refuse(ExtractionRefusal.ExitsRegion)
 
+	val captured =
+		when (val result = capturedParameters(enclosing, elements, span)) {
+			is CaptureResult.Captured -> result.parameters
+			is CaptureResult.Refused -> return refuse(result.refusal)
+		}
+	val reassignedName = reassignedVar?.name.orEmpty()
+	val reassignedTypeText =
+		reassignedVar?.let { renderedDeclarationType(it) ?: return refuse(ExtractionRefusal.UnrenderableType) }
+	val handedInName =
+		reassignedVar
+			?.takeUnless { isWrittenBeforeRead(it, elements) }
+			?.let { handedInParameterName(reassignedName, elements, captured) }
+	check(reassignedVar == null || captured.any { it.name == reassignedName }) { "$reassignedName was not captured" }
 	val parameters =
-		when (val captured = capturedParameters(enclosing, elements, span)) {
-			is CaptureResult.Captured -> captured.parameters
-			is CaptureResult.Refused -> return refuse(captured.refusal)
+		when {
+			reassignedVar == null -> captured
+			handedInName == null -> captured.filterNot { it.name == reassignedName }
+			else -> captured.map { if (it.name == reassignedName) it.copy(name = handedInName, argument = reassignedName) else it }
 		}
 
 	val returnTypeText =
@@ -169,6 +190,10 @@ internal fun KaSession.buildCandidate(
 				renderedDeclarationType(output) ?: return refuse(ExtractionRefusal.UnrenderableType)
 			}
 
+			reassignedVar != null -> {
+				reassignedTypeText
+			}
+
 			else -> {
 				null
 			}
@@ -186,15 +211,38 @@ internal fun KaSession.buildCandidate(
 
 	val body =
 		when {
-			isExpression -> ExtractedBody.ExpressionBody(needsReturn = returnTypeText != null)
-			output != null -> ExtractedBody.StatementBody(trailingReturn = "return ${output.name.orEmpty()}")
-			else -> ExtractedBody.StatementBody(trailingReturn = null)
+			isExpression -> {
+				ExtractedBody.ExpressionBody(needsReturn = returnTypeText != null)
+			}
+
+			output != null -> {
+				ExtractedBody.StatementBody(trailingReturn = "return ${output.name.orEmpty()}")
+			}
+
+			reassignedVar != null -> {
+				ExtractedBody.StatementBody(
+					trailingReturn = "return $reassignedName",
+					rebinding =
+						if (handedInName != null) {
+							"var $reassignedName = $handedInName"
+						} else {
+							// Written once, a `var` draws a can-be-`val` warning.
+							val keyword = if (writeCount(reassignedVar, elements) == 1) "val" else "var"
+							"$keyword $reassignedName: $reassignedTypeText"
+						},
+				)
+			}
+
+			else -> {
+				ExtractedBody.StatementBody(trailingReturn = null)
+			}
 		}
 
 	val callSite =
 		when {
 			tailReturn -> CallSiteForm.Return
 			output != null -> CallSiteForm.AssignOutput(output.name.orEmpty())
+			reassignedVar != null -> CallSiteForm.ReassignOutput(reassignedName)
 			else -> CallSiteForm.Call
 		}
 
@@ -544,26 +592,123 @@ private fun KaSession.resolvedPsi(reference: KtSimpleNameExpression): PsiElement
 	}.getOrNull()
 
 /**
- * A `var` declared inside the enclosing declaration but outside the region, assigned inside it.
- * Kotlin has no `out` parameters, so the faithful emission would shadow a name (R7, ADR 0014).
+ * The `var`s declared inside the enclosing declaration but outside the region that the region assigns,
+ * in first-write order. Each one has to come back out of the new function (R7).
  */
-private fun KaSession.reassignedOuterVar(
+private fun KaSession.reassignedOuterVars(
 	enclosing: KtDeclaration,
 	elements: List<KtExpression>,
 	span: TextSpan,
-): String? {
-	for (reference in simpleNamesIn(elements)) {
+): List<KtNamedDeclaration> {
+	val found = linkedSetOf<KtNamedDeclaration>()
+	for (reference in simpleNamesIn(elements).sortedBy { it.textRange.startOffset }) {
 		if (!reference.isWriteTarget()) continue
 		val symbol =
 			runCatching {
 				(reference.mainReference.resolveToSymbols().firstOrNull() as? KaVariableSymbol)?.takeIf { !it.isVal }
 			}.getOrNull() ?: continue
-		val declarationPsi = runCatching { symbol.psi }.getOrNull() ?: continue
-		if (!PsiTreeUtil.isAncestor(enclosing, declarationPsi, true)) continue
-		if (inRegion(declarationPsi, span)) continue
-		return reference.getReferencedName()
+		val declaration = runCatching { symbol.psi }.getOrNull() as? KtNamedDeclaration ?: continue
+		if (!PsiTreeUtil.isAncestor(enclosing, declaration, true)) continue
+		if (inRegion(declaration, span)) continue
+		found += declaration
 	}
-	return null
+	return found.toList()
+}
+
+/**
+ * Whether the outer `var` [declaration] can be handed in as a parameter and back as the return value
+ * (R7). Kotlin has no `out` parameters, so the new function works on a copy and the call site writes
+ * the copy back.
+ *
+ * The copy needs a value to start from, so the `var` must be initialised where it is declared. And no
+ * closure may see the original while the copy is live: one outside the region keeps reading the
+ * original during the call, and one inside it that is not inlined can run after the copy has been
+ * handed back. Closures that contain the region are fine, since the call and the write-back both run
+ * inside them.
+ */
+private fun KaSession.canHandBack(
+	declaration: KtNamedDeclaration,
+	span: TextSpan,
+): Boolean {
+	if (declaration !is KtProperty || !declaration.hasInitializer()) return false
+	val scope = declaration.parent ?: return false
+	return PsiTreeUtil
+		.collectElementsOfType(scope, KtSimpleNameExpression::class.java)
+		.filter { it.getReferencedName() == declaration.name && resolvedPsi(it) == declaration }
+		.none { escapesTheCall(it, scope, span) }
+}
+
+/** Whether [reference] sits in a closure, below [scope] and not around the region, that may not run inline. */
+private fun KaSession.escapesTheCall(
+	reference: KtSimpleNameExpression,
+	scope: PsiElement,
+	span: TextSpan,
+): Boolean {
+	var current: PsiElement? = reference.parent
+	while (current != null && current !== scope) {
+		val containsRegion = current.textRange.startOffset <= span.start && current.textRange.endOffset >= span.end
+		if (!containsRegion) {
+			when (current) {
+				is KtFunctionLiteral -> if (!isInlined(current)) return true
+				is KtNamedFunction, is KtClassOrObject -> return true
+			}
+		}
+		current = current.parent
+	}
+	return false
+}
+
+/** Whether [lambda] is passed straight to an inline function's ordinary (not `noinline` or `crossinline`) parameter. */
+private fun KaSession.isInlined(lambda: KtFunctionLiteral): Boolean {
+	val expression = lambda.parent as? KtLambdaExpression ?: return false
+	val call = callOwning(expression) ?: return false
+	return runCatching {
+		val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return false
+		val parameter = resolved.argumentMapping[expression]?.symbol ?: return false
+		(resolved.symbol as? KaNamedFunctionSymbol)?.isInline == true && !parameter.isNoinline && !parameter.isCrossinline
+	}.getOrDefault(false)
+}
+
+/**
+ * Whether the region overwrites [variable] before it can read it: the first statement mentioning it is
+ * a plain `variable = value` whose value does not. Handing the dead incoming value in would make the
+ * body's initializer redundant, a compiler warning in generated code (ADR 0014).
+ */
+private fun KaSession.isWrittenBeforeRead(
+	variable: KtProperty,
+	elements: List<KtExpression>,
+): Boolean {
+	fun mentions(element: PsiElement) =
+		PsiTreeUtil
+			.collectElementsOfType(element, KtSimpleNameExpression::class.java)
+			.any { it.getReferencedName() == variable.name && resolvedPsi(it) == variable }
+
+	val first = elements.firstOrNull { mentions(it) } as? KtBinaryExpression ?: return false
+	val target = first.left as? KtSimpleNameExpression ?: return false
+	val value = first.right ?: return false
+	return first.operationToken == KtTokens.EQ && resolvedPsi(target) == variable && !mentions(value)
+}
+
+private fun KaSession.writeCount(
+	variable: KtProperty,
+	elements: List<KtExpression>,
+): Int = simpleNamesIn(elements).count { it.isWriteTarget() && resolvedPsi(it) == variable }
+
+/**
+ * The parameter a reassigned outer `var` [name] is handed in through: `initialTotal` for `total`. The
+ * body declares `total` itself, so reusing the name would shadow the parameter -- a compiler warning
+ * in generated code (ADR 0014). It must not match anything the body refers to or declares either.
+ */
+private fun handedInParameterName(
+	name: String,
+	elements: List<KtExpression>,
+	parameters: List<MethodParameter>,
+): String {
+	val taken =
+		simpleNamesIn(elements).map { it.getReferencedName() }.toSet() +
+			descendantsOf(elements, KtNamedDeclaration::class.java).mapNotNull { it.name } +
+			parameters.map { it.name }
+	return uniqueName("initial" + name.replaceFirstChar { it.uppercaseChar() }, taken)
 }
 
 /**

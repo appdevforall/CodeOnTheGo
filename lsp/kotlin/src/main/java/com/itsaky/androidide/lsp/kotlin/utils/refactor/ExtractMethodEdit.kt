@@ -57,7 +57,9 @@ fun buildExtractMethodRewrites(
 			}
 
 			is ExtractedBody.StatementBody -> {
-				lines + listOfNotNull(body.trailingReturn?.let { bodyIndent + it })
+				listOfNotNull(body.rebinding?.let { bodyIndent + it }) +
+					lines +
+					listOfNotNull(body.trailingReturn?.let { bodyIndent + it })
 			}
 		}
 
@@ -78,11 +80,12 @@ fun buildExtractMethodRewrites(
 			newline + newline + declaration
 		}
 
-	val call = "$name(${candidate.parameters.joinToString(", ") { it.name }})"
+	val call = "$name(${candidate.parameters.joinToString(", ") { it.argument }})"
 	val callText =
 		when (val form = candidate.callSite) {
 			CallSiteForm.Call -> call
 			is CallSiteForm.AssignOutput -> "val ${form.name} = $call"
+			is CallSiteForm.ReassignOutput -> "${form.name} = $call"
 			CallSiteForm.Return -> "return $call"
 		}
 

@@ -4,6 +4,8 @@ import com.itsaky.androidide.lsp.kotlin.compiler.modules.ScheduledCancelChecker
 import com.itsaky.androidide.lsp.kotlin.fixtures.KtLspTest
 import com.itsaky.androidide.lsp.refactor.RewriteSpan
 import com.itsaky.androidide.progress.ICancelChecker
+import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
+import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -36,6 +38,20 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 		rewrites.fold(text) { current, rewrite ->
 			current.substring(0, rewrite.span.start) + rewrite.newText + current.substring(rewrite.span.end)
 		}
+
+	/**
+	 * The errors and warnings [text] carries once compiled on its own, as the editor would show them.
+	 * Emitted code must have neither (ADR 0014); the package moves so it does not clash with Main.kt.
+	 */
+	private fun problemsIn(text: String): List<String> {
+		val ktFile = createSourceFile("After.kt", text.replaceFirst("package p", "package after"))
+		return analyzeMaybeDanglingForTest(ktFile) {
+			ktFile
+				.collectDiagnostics(KaDiagnosticCheckerFilter.EXTENDED_AND_COMMON_CHECKERS)
+				.filter { it.severity != KaSeverity.INFO }
+				.map { "${it.factoryName}: ${it.defaultMessage}" }
+		}
+	}
 
 	private fun selection(
 		content: String,
@@ -123,7 +139,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 	}
 
 	@Test
-	fun `a reassigned outer var is declined and names the variable`() {
+	fun `an accumulator loop hands its outer var in and back, with no warning in the emitted code`() {
 		val content =
 			"""
 			package p
@@ -137,9 +153,239 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "for (item in items)", "\t}")
 
-		val refusal = plan(content, start, end).refusal
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), refusal)
+		assertEquals(
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var total = 0
+				total = extracted(items, total)
+				return total
+			}
+
+			private fun extracted(items: kotlin.collections.List<kotlin.Int>, initialTotal: kotlin.Int): kotlin.Int {
+				var total = initialTotal
+				for (item in items) {
+					total += item
+				}
+				return total
+			}
+			""".trimIndent(),
+			rewritten,
+		)
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `an outer var written inside an inline lambda is handed back`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var total = 0
+				items.forEach { total += it }
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "items.forEach", "total += it }")
+
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
+
+		assertEquals(CallSiteForm.ReassignOutput("total"), candidate.callSite)
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `the handed-in parameter avoids a name the region already uses`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>, initialTotal: Int): Int {
+				var total = 0
+				for (item in items) {
+					total += item + initialTotal
+				}
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "for (item in items)", "\t}")
+
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
+
+		assertEquals(listOf("items", "initialTotal1", "initialTotal"), candidate.parameters.map { it.name })
+		assertEquals(listOf("items", "total", "initialTotal"), candidate.parameters.map { it.argument })
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `a var the region overwrites before reading it is declared in the body, not handed in`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var total = 0
+				println(total)
+				total = items.size
+				println(total)
+				return total
+			}
+			""".trimIndent()
+		val start = content.indexOf("total = items.size")
+		val end = content.lastIndexOf("println(total)") + "println(total)".length
+
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
+
+		assertEquals(
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var total = 0
+				println(total)
+				total = extracted(items)
+				return total
+			}
+
+			private fun extracted(items: kotlin.collections.List<kotlin.Int>): kotlin.Int {
+				val total: kotlin.Int
+				total = items.size
+				println(total)
+				return total
+			}
+			""".trimIndent(),
+			rewritten,
+		)
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `two reassigned outer vars are declined as two outputs`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var sum = 0
+				var count = 0
+				for (item in items) {
+					sum += item
+					count++
+				}
+				return sum / count
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "for (item in items)", "\t}")
+
+		assertEquals(ExtractionRefusal.MultipleOutputs(listOf("sum", "count")), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `a reassigned outer var and a declared output are declined as two outputs`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var total = 0
+				total += items.size
+				val last = items.last()
+				return total + last
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += items.size", "val last = items.last()")
+
+		assertEquals(ExtractionRefusal.MultipleOutputs(listOf("total", "last")), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `a reassigned outer var and a tail return are declined`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var total = 0
+				total += items.size
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += items.size", "return total")
+
+		assertEquals(ExtractionRefusal.ExitsRegion, plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an expression that reassigns an outer var is declined and names it`() {
+		val content =
+			"""
+			package p
+			fun demo(): Int {
+				var total = 0
+				println(total++)
+				return total
+			}
+			""".trimIndent()
+
+		val result = plan(content, content.indexOf("++") + 1)
+
+		assertTrue(result.candidates.isEmpty())
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), result.refusal)
+	}
+
+	@Test
+	fun `an outer var declared without a value is declined, since there is nothing to hand in`() {
+		val content =
+			"""
+			package p
+			fun demo(flag: Boolean): String {
+				var label: String
+				if (flag) label = "on" else label = "off"
+				return label
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "if (flag)", "label = \"off\"")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("label"), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an outer var written in a lambda that may run later is declined`() {
+		val content =
+			"""
+			package p
+			fun later(block: () -> Unit) {}
+			fun demo(): Int {
+				var clicks = 0
+				later { clicks++ }
+				return clicks
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "later {", "clicks++ }")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("clicks"), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an outer var a lambda outside the region also reads is declined`() {
+		val content =
+			"""
+			package p
+			fun demo(): Int {
+				var total = 0
+				val show = { println(total) }
+				total += 1
+				show()
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += 1", "show()")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), plan(content, start, end).refusal)
 	}
 
 	@Test

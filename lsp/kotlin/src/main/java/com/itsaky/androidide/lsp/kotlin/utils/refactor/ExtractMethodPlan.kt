@@ -2,10 +2,15 @@ package com.itsaky.androidide.lsp.kotlin.utils.refactor
 
 import com.itsaky.androidide.lsp.refactor.TextSpan
 
-/** One derived parameter of the new function. Names are the originals, unchanged (R5). */
+/**
+ * One derived parameter of the new function. Names are the originals, unchanged (R5), except a
+ * reassigned outer `var`'s: its parameter takes a fresh [name] so the body can declare the original as
+ * a local without shadowing it (R7). [argument] is what the call site passes.
+ */
 data class MethodParameter(
 	val name: String,
 	val typeText: String,
+	val argument: String = name,
 )
 
 /** What goes inside the new function's braces. */
@@ -21,10 +26,12 @@ sealed interface ExtractedBody {
 	/**
 	 * The statements verbatim. [trailingReturn] is the `return <output>` line appended for the
 	 * single-output case, and null otherwise -- including the tail-return case, where the region
-	 * already ends in a `return`.
+	 * already ends in a `return`. [rebinding] is the `var x = initialX` line put in front for a
+	 * reassigned outer `var` (R7).
 	 */
 	data class StatementBody(
 		val trailingReturn: String?,
+		val rebinding: String? = null,
 	) : ExtractedBody
 }
 
@@ -35,6 +42,11 @@ sealed interface CallSiteForm {
 
 	/** `val x = extracted(args)` for the single output [name]. */
 	data class AssignOutput(
+		val name: String,
+	) : CallSiteForm
+
+	/** `x = extracted(args)` for a reassigned outer `var` [name] (R7). */
+	data class ReassignOutput(
 		val name: String,
 	) : CallSiteForm
 
