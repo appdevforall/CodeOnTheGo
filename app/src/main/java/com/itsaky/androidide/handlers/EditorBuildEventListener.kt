@@ -294,6 +294,8 @@ class EditorBuildEventListener(
 	}
 
 	override fun onBuildSuccessful(tasks: List<String?>) {
+		// Read before stopping: if the line still shows the transforms, Gradle printed no result line.
+		val transformLineWasShown = transformLineShown || transformLineBlanked
 		stopTransformLine()
 		val act = checkActivity("onBuildSuccessful") ?: return
 
@@ -310,6 +312,7 @@ class EditorBuildEventListener(
 		act.editorViewModel.isBuildInProgress = false
 		act.editorViewModel.saveTransformCount(currentProjectDir())
 		act.flashSuccess(R.string.build_status_sucess)
+		if (transformLineWasShown) act.setStatus(act.getString(R.string.build_status_sucess))
 
 		// Hand-back (ADFA-4128): any completed Gradle build may have rewritten build/
 		// outputs beneath a live quick-build session; refresh its baseline.

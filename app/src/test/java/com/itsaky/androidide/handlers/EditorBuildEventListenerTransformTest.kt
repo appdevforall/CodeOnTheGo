@@ -315,4 +315,56 @@ class EditorBuildEventListenerTransformTest {
 		}
 		assertThat(countWhenSaved).isEqualTo(30)
 	}
+
+	@Test
+	fun `a success with the count still on screen says the build succeeded`() {
+		stubStrings()
+		every { activity.getString(R.string.build_status_sucess) } returns "Build successful"
+		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		try {
+			every { any<Activity>().flashSuccess(any<Int>()) } just Runs
+			listener.onProgressEvent(count(5))
+			listener.onBuildSuccessful(emptyList())
+		} finally {
+			unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		}
+		assertThat(statusLines().last()).isEqualTo("Build successful")
+	}
+
+	@Test
+	fun `a success after the redraw blanked the line says the build succeeded`() {
+		stubStrings()
+		every { activity.getString(R.string.build_status_sucess) } returns "Build successful"
+		var inProgress = true
+		val slotListener = EditorBuildEventListener { inProgress }.also { it.setActivity(activity) }
+		slotListener.onProgressEvent(count(5))
+		ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+		inProgress = false
+		ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+		assertThat(statusLines().last()).isEmpty()
+		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		try {
+			every { any<Activity>().flashSuccess(any<Int>()) } just Runs
+			slotListener.onBuildSuccessful(emptyList())
+		} finally {
+			unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		}
+		assertThat(statusLines().last()).isEqualTo("Build successful")
+	}
+
+	@Test
+	fun `a success after Gradle's result line keeps that line`() {
+		stubStrings()
+		every { activity.getString(R.string.build_status_sucess) } returns "Build successful"
+		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		try {
+			every { any<Activity>().flashSuccess(any<Int>()) } just Runs
+			listener.onOutput("BUILD SUCCESSFUL in 9m 1s")
+			listener.onBuildSuccessful(emptyList())
+		} finally {
+			unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		}
+		assertThat(statusLines()).doesNotContain("Build successful")
+		assertThat(statusLines().last()).isEqualTo("BUILD SUCCESSFUL in 9m 1s")
+	}
 }
