@@ -11,19 +11,27 @@ SQLITE_VERSION=3.54.1
 SQLITE_SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
 SQLITE_URL=https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
 HERE=$(cd "$(dirname "$0")" && pwd)
-for tool in curl sha256sum tar unzip patch cmp install; do
+for tool in curl tar unzip patch cmp install; do
 	command -v "$tool" >/dev/null || { echo "vendor.sh needs $tool, which isn't on the PATH" >&2; exit 1; }
 done
+# GNU coreutils has sha256sum; macOS has shasum instead
+if command -v sha256sum >/dev/null; then SHA256SUM=(sha256sum)
+elif command -v shasum >/dev/null; then SHA256SUM=(shasum -a 256)
+else echo "vendor.sh needs sha256sum or shasum, and neither is on the PATH" >&2; exit 1; fi
 CHECK=false
 if [ "${1:-}" = --check ]; then CHECK=true; shift; fi
+[ $# -le 2 ] || { echo "Usage: vendor.sh [--check] [REQUERY_TARBALL SQLITE_ZIP]" >&2; exit 1; }
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-REQUERY_TARBALL=${1:-$WORK/sqlite-android-$REQUERY_VERSION.tar.gz}
-SQLITE_ZIP=${2:-$WORK/sqlite-amalgamation-$SQLITE_VERSION.zip}
-[ -f "$REQUERY_TARBALL" ] || curl -fsSL -o "$REQUERY_TARBALL" "$REQUERY_URL"
-[ -f "$SQLITE_ZIP" ] || curl -fsSL -o "$SQLITE_ZIP" "$SQLITE_URL"
-echo "$REQUERY_SHA256  $REQUERY_TARBALL" | sha256sum -c --quiet -
-echo "$SQLITE_SHA256  $SQLITE_ZIP" | sha256sum -c --quiet -
+# Archives given on the command line are copied in first, so the bytes checked are the bytes extracted
+REQUERY_TARBALL=$WORK/sqlite-android-$REQUERY_VERSION.tar.gz
+SQLITE_ZIP=$WORK/sqlite-amalgamation-$SQLITE_VERSION.zip
+if [ -n "${1:-}" ]; then cp -- "$1" "$REQUERY_TARBALL"; else curl -fsSL -o "$REQUERY_TARBALL" "$REQUERY_URL"; fi
+if [ -n "${2:-}" ]; then cp -- "$2" "$SQLITE_ZIP"; else curl -fsSL -o "$SQLITE_ZIP" "$SQLITE_URL"; fi
+for archive in "$REQUERY_SHA256 $REQUERY_TARBALL" "$SQLITE_SHA256 $SQLITE_ZIP"; do
+	actual=$("${SHA256SUM[@]}" "${archive#* }" | cut -d' ' -f1)
+	[ "$actual" = "${archive%% *}" ] || { echo "${archive#* } has SHA-256 $actual, not ${archive%% *}" >&2; exit 1; }
+done
 
 # Each archive's one top-level directory is named after its tag or version: drop it
 SRC=$WORK/src
@@ -55,6 +63,12 @@ SQLITE_NOTICE=META-INF/LICENSE-sqlite.txt
 	sed -n '4,9p' "$SRC/sqlite/sqlite3.h" | sed 's/^\*\* \{0,1\}//'
 } >"$SRC/sqlite/LICENSE"
 if $CHECK; then
+	# cmp follows a symlink and find -type f skips one, so a link would pass unseen; vendor.sh writes none
+	for d in "$HERE/upstream/requery" "$HERE/upstream/sqlite" "$RES"; do
+		[ -d "$d" ] || { echo "${d#"$HERE"/} is missing: run vendor.sh without --check" >&2; exit 1; }
+	done
+	links=$(find "$HERE/upstream" "$RES" -type l)
+	[ -z "$links" ] || { echo "vendor.sh writes regular files, not symlinks: $links" >&2; exit 1; }
 	for f in $FILES $CONSUMER_RULES; do
 		cmp -s "$SRC/requery/$f" "$HERE/upstream/requery/$f" || { echo "upstream/requery/$f is not requery's sqlite-android $REQUERY_VERSION with any patches/ applied" >&2; exit 1; }
 	done
