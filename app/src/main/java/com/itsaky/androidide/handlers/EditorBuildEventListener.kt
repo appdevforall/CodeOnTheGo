@@ -73,6 +73,9 @@ class EditorBuildEventListener(
 
 	/** Whether the status line now shows the transform progress, so the ticker should keep redrawing it. */
 	private var transformLineShown = false
+
+	/** The redraw blanked the line when the slot freed; an [onBuildFailed] still queued behind it owes the result. */
+	private var transformLineBlanked = false
 	private var transformFormatter: TransformStatusFormatter? = null
 
 	/** Whether the cached strings, which hold the activity, are still kept. */
@@ -90,8 +93,10 @@ class EditorBuildEventListener(
 				val slotFreed = buildInProgress() == false
 				if (act.isDestroyed || slotFreed) {
 					// With no result line coming, a count left on screen would read as a build still running.
-					if (slotFreed && !act.isDestroyed && lastStatusLine.isEmpty()) act.setStatus("")
+					val blank = slotFreed && !act.isDestroyed && lastStatusLine.isEmpty()
+					if (blank) act.setStatus("")
 					stopTransformLine()
+					transformLineBlanked = blank
 					transformFormatter = null
 					return
 				}
@@ -394,6 +399,7 @@ class EditorBuildEventListener(
 
 	private fun stopTransformLine() {
 		transformLineShown = false
+		transformLineBlanked = false
 		transformTicker.removeCallbacks(transformTick)
 		countHoldActive = false
 		heldStatus = null
@@ -444,7 +450,7 @@ class EditorBuildEventListener(
 		failure: TaskExecutionResult.Failure?,
 	) {
 		// Read before stopping: if the line still shows the transforms, Gradle printed no result line.
-		val transformLineWasShown = transformLineShown
+		val transformLineWasShown = transformLineShown || transformLineBlanked
 		stopTransformLine()
 		val act = checkActivity("onBuildFailed") ?: return
 

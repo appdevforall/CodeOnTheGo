@@ -249,6 +249,28 @@ class EditorBuildEventListenerTransformTest {
 		assertThat(statusLines().last()).isEmpty()
 	}
 
+	/** The slot frees off the main thread, so a redraw can blank the line before the queued failure callback runs. */
+	@Test
+	fun `a failure after the redraw blanked the line still says the build failed`() {
+		stubStrings()
+		every { activity.getString(R.string.build_status_failed) } returns "Build failed"
+		var inProgress = true
+		val slotListener = EditorBuildEventListener { inProgress }.also { it.setActivity(activity) }
+		slotListener.onProgressEvent(count(5))
+		ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+		inProgress = false
+		ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS)
+		assertThat(statusLines().last()).isEmpty()
+		mockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		try {
+			every { any<Activity>().flashError(any<Int>()) } just Runs
+			slotListener.onBuildFailed(emptyList(), TaskExecutionResult.Failure.UNKNOWN)
+		} finally {
+			unmockkStatic("com.itsaky.androidide.utils.FlashbarActivityUtilsKt")
+		}
+		assertThat(statusLines().last()).isEqualTo("Build failed")
+	}
+
 	/** The final count can reach the listener after onBuildSuccessful, which has cleared the result line. */
 	@Test
 	fun `a count after the build slot frees is not drawn`() {
