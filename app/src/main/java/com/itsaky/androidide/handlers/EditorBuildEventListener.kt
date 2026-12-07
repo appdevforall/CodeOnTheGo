@@ -87,7 +87,10 @@ class EditorBuildEventListener(
 				if (!transformLineShown) return
 				// Nothing else would stop the redraw: a recreated activity gets a new listener, so this one hears no
 				// more callbacks, and a tooling server that dies mid-build never sends its result.
-				if (act.isDestroyed || buildInProgress() == false) {
+				val slotFreed = buildInProgress() == false
+				if (act.isDestroyed || slotFreed) {
+					// With no result line coming, a count left on screen would read as a build still running.
+					if (slotFreed && !act.isDestroyed && lastStatusLine.isEmpty()) act.setStatus("")
 					stopTransformLine()
 					transformFormatter = null
 					return
@@ -362,6 +365,8 @@ class EditorBuildEventListener(
 		act: EditorHandlerActivity,
 		count: Int,
 	) {
+		// A count that arrives after the build has freed the slot (after its result line) would stay on screen.
+		if (buildInProgress() == false) return
 		val progress = act.editorViewModel.transformProgress
 		progress.onCount(count, SystemClock.elapsedRealtime())
 		// The final count can arrive after Gradle's BUILD SUCCESSFUL/FAILED line, which keeps the status line.
