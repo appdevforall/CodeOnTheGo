@@ -243,8 +243,13 @@ public final class Environment {
 	}
 
 	static void putGitSafeDirectory(Map<String, String> env) {
-		env.put("GIT_CONFIG_COUNT", "1");
-		env.put("GIT_CONFIG_KEY_0", "safe.directory");
-		env.put("GIT_CONFIG_VALUE_0", "*");
+		String count = env.get("GIT_CONFIG_COUNT");
+		int index = count == null ? 0 : Integer.parseInt(count);
+		if (index < 0) {
+			throw new IllegalArgumentException("Negative GIT_CONFIG_COUNT: " + count);
+		}
+		env.put("GIT_CONFIG_KEY_" + index, "safe.directory");
+		env.put("GIT_CONFIG_VALUE_" + index, "*");
+		env.put("GIT_CONFIG_COUNT", String.valueOf(index + 1));
 	}
 }

@@ -23,6 +23,22 @@ class TermuxProcessEnvironmentTest {
 		assertThat(git(repo, env, "rev-list", "--count", "HEAD")).isEqualTo("1")
 	}
 
+	@Test
+	fun `keeps the git config entries a plugin passes in`() {
+		val repo = tmp.newFolder("repo")
+		git(repo, isolatedEnv(), "init", "-q")
+
+		val env = isolatedEnv()
+		env["GIT_CONFIG_COUNT"] = "1"
+		env["GIT_CONFIG_KEY_0"] = "user.name"
+		env["GIT_CONFIG_VALUE_0"] = "plugin"
+		TermuxProcessEnvironment.applyTo(env, tmp.newFolder("termux"))
+		env["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1"
+
+		assertThat(git(repo, env, "config", "user.name")).isEqualTo("plugin")
+		assertThat(git(repo, env, "rev-parse", "--is-inside-work-tree")).isEqualTo("true")
+	}
+
 	private fun isolatedEnv(): MutableMap<String, String> =
 		HashMap(System.getenv()).apply {
 			put("GIT_CONFIG_GLOBAL", "/dev/null")
