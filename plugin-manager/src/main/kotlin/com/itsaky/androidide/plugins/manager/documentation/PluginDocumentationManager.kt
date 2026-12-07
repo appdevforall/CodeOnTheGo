@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.content.res.AssetManager
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.itsaky.androidide.plugins.extensions.DocumentationExtension
 import com.itsaky.androidide.plugins.extensions.PluginTooltipEntry
 import com.itsaky.androidide.plugins.manager.pluginCategory
@@ -46,7 +47,8 @@ class PluginDocumentationManager(
 
 	private val databaseName = "documentation.db"
 
-	private suspend fun getPluginDatabase(): SQLiteDatabase? =
+	@VisibleForTesting
+	internal suspend fun getPluginDatabase(): SQLiteDatabase? =
 		withContext(Dispatchers.IO) {
 			try {
 				val dbFile = context.getDatabasePath(databaseName)
@@ -54,13 +56,27 @@ class PluginDocumentationManager(
 					Log.w(TAG, "documentation.db not yet available at: ${dbFile.absolutePath}")
 					return@withContext null
 				}
-				SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+				SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).also(::disableSecureDelete)
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to open documentation.db for plugin writes", e)
 				null
 			}
 		}
+
+	// Zeroing deleted rows costs extra writes inside the transaction that holds documentation.db's
+	// write lock, stalling WebServer's readers, and protects nothing: the file holds CoGo's help and
+	// plugins' shipped documentation (ADFA-7465). The setting is per connection, so set it on each open.
+	@VisibleForTesting
+	internal fun disableSecureDelete(db: SQLiteDatabase) {
+		try {
+			val value = db.compileStatement("PRAGMA secure_delete = OFF").use { it.simpleQueryForLong() }
+			if (value != 0L) Log.w(TAG, "PRAGMA secure_delete = OFF left secure_delete at $value")
+		} catch (e: Exception) {
+			if (e is CancellationException) throw e
+			Log.w(TAG, "Could not turn off secure_delete on documentation.db", e)
+		}
+	}
 
 	/**
 	 * Initialize plugin documentation system.
