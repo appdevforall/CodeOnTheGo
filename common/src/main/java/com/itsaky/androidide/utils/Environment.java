@@ -223,6 +223,7 @@ public final class Environment {
 		env.put("GRADLE_USER_HOME", GRADLE_USER_HOME.getAbsolutePath());
 		env.put("SYSROOT", PREFIX.getAbsolutePath());
 		env.put("PROJECTS", PROJECTS_DIR.getAbsolutePath());
+		putGitSafeDirectory(env);
 
 		// add user envs for non-failsafe sessions
 		if (!forFailsafe) {
@@ -239,5 +240,11 @@ public final class Environment {
 
 	public static void setProjectDir(@NonNull File file) {
 		PROJECTS_DIR = new File(file.getAbsolutePath());
+	}
+
+	static void putGitSafeDirectory(Map<String, String> env) {
+		env.put("GIT_CONFIG_COUNT", "1");
+		env.put("GIT_CONFIG_KEY_0", "safe.directory");
+		env.put("GIT_CONFIG_VALUE_0", "*");
 	}
 }

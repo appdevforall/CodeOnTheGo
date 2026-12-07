@@ -25,5 +25,6 @@ object TermuxProcessEnvironment {
 		env.putIfAbsent("TMPDIR", "$termuxBase/usr/tmp")
 		env.putIfAbsent("LANG", "en_US.UTF-8")
 		env.putIfAbsent("PREFIX", "$termuxBase/usr")
+		Environment.putGitSafeDirectory(env)
 	}
 }
