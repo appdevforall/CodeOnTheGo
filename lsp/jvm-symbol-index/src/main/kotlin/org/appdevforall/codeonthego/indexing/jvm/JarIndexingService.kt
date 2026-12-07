@@ -74,8 +74,7 @@ abstract class JarIndexingService(
 
 	/**
 	 * The file an earlier CoGo kept this index in with Android's SQLite, before [dbName] (ADFA-7451).
-	 * It is deleted before the index opens, so the index rebuilds and no file is ever opened by two
-	 * SQLite builds.
+	 * It is deleted before the index opens, so the index rebuilds under our SQLite.
 	 */
 	protected open val androidSQLiteDbName: String? = null
 

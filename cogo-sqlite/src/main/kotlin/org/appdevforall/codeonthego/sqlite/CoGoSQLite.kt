@@ -10,9 +10,11 @@ import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
  * The SQLite that CoGo's own databases use (ADFA-7451): `:subprojects:sqlite-android`, requery's
  * sqlite-android on a newer SQLite than the phone's, so every phone runs the same SQLite.
  *
- * No database file is ever opened by two SQLite builds: their file locks don't see each other, so
- * both could write it at once. A database moving here gets a new file name, and the file Android's
- * SQLite wrote is removed with [deleteAndroidSQLiteFile] before the new one is opened.
+ * No database file is open in both SQLite builds at the same time. Each build keeps its own record
+ * of the process's POSIX locks on a file, so closing the file in one can silently drop the other's
+ * lock. Opening a file with one build after the other has closed it is safe. A database that starts
+ * over under ours, such as the symbol index, gets a new file name, and the file Android's SQLite
+ * wrote is removed with [deleteAndroidSQLiteFile] first.
  */
 object CoGoSQLite {
 	/**
@@ -29,7 +31,7 @@ object CoGoSQLite {
 	/**
 	 * Deletes the database [name] in [context]'s database directory, with its journal, WAL and
 	 * shared-memory files, if they exist. For a file an earlier CoGo wrote with Android's SQLite,
-	 * which must not be opened again now that its contents live under a new name.
+	 * which is stale now that the database starts over under a new name.
 	 *
 	 * @return whether the database file itself was deleted
 	 */
