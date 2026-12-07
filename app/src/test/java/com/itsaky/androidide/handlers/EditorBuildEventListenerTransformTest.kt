@@ -273,12 +273,13 @@ class EditorBuildEventListenerTransformTest {
 
 	/** The final count can reach the listener after onBuildSuccessful, which has cleared the result line. */
 	@Test
-	fun `a count after the build slot frees is not drawn`() {
+	fun `a count after the build slot frees is recorded but not drawn`() {
 		stubStrings()
 		val idleListener = EditorBuildEventListener { false }.also { it.setActivity(activity) }
 		idleListener.onProgressEvent(count(5))
 		ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
 		assertThat(statusLines()).isEmpty()
 		assertThat(idleListener.holdsTransformStrings).isFalse()
+		assertThat(progress.lastCount).isEqualTo(5)
 	}
 }

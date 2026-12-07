@@ -370,10 +370,12 @@ class EditorBuildEventListener(
 		act: EditorHandlerActivity,
 		count: Int,
 	) {
-		// A count that arrives after the build has freed the slot (after its result line) would stay on screen.
-		if (buildInProgress() == false) return
 		val progress = act.editorViewModel.transformProgress
+		// Recorded even when late: the slot frees off the main thread, so a count queued before onBuildSuccessful
+		// can run after it frees, and onBuildSuccessful saves the last recorded count as the stored total.
 		progress.onCount(count, SystemClock.elapsedRealtime())
+		// Not drawn, though: with the result line already handled, a late count would stay on screen.
+		if (buildInProgress() == false) return
 		// The final count can arrive after Gradle's BUILD SUCCESSFUL/FAILED line, which keeps the status line.
 		if (lastStatusLine.isEmpty()) {
 			act.setStatus(transformLineText(act))
