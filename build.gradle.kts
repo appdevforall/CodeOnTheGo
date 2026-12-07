@@ -552,6 +552,86 @@ tasks.register<JacocoReport>("jacocoAggregateReport") {
 	executionData.setFrom(execFiles)
 }
 
+// ADFA-7451: CoGo's own databases open through :cogo-sqlite, our SQLite build, never the phone's.
+// This fails the build when first-party code outside tests names android.database.sqlite, or calls
+// openOrCreateDatabase or FrameworkSQLiteOpenHelperFactory, outside the list below. Its exception
+// classes are allowed: our SQLite throws them too. The scan is line by line, so a comment naming
+// one of these fails too. Room databases are not seen here, because Room reaches Android's SQLite
+// through its default factory, not an import.
+val androidSQLiteAllowedFiles =
+	setOf(
+		// The one place that chooses between our SQLite and, for Robolectric's unit tests, Android's
+		"cogo-sqlite/src/main/kotlin/org/appdevforall/codeonthego/sqlite/CoGoSQLite.kt",
+		// documentation.db and its readers move in a later ADFA-7451 pull request; WebServer.kt also
+		// reads RecentProject_database, which moves in the last one.
+		"app/src/main/java/com/itsaky/androidide/localWebServer/WebServer.kt",
+		"common/src/main/java/com/itsaky/androidide/documentation/DatabaseTemplateLoader.kt",
+		"common/src/main/java/com/itsaky/androidide/documentation/DocumentationContentSource.kt",
+		"common/src/main/java/com/itsaky/androidide/utils/DatabaseVersionResolver.kt",
+		"common/src/main/java/com/itsaky/androidide/utils/DocumentationCompression.kt",
+		"idetooltips/src/main/java/com/itsaky/androidide/idetooltips/ToolTipManager.kt",
+		"idetooltips/src/main/java/com/itsaky/androidide/idetooltips/TooltipQuery.kt",
+		"plugin-manager/src/main/kotlin/com/itsaky/androidide/plugins/manager/documentation/ExtensionToContentTypeResolver.kt",
+		"plugin-manager/src/main/kotlin/com/itsaky/androidide/plugins/manager/documentation/PluginDocumentationManager.kt",
+		"plugin-manager/src/main/kotlin/com/itsaky/androidide/plugins/manager/documentation/PluginTooltipTables.kt",
+	)
+
+val checkAndroidSQLiteUses by tasks.registering {
+	group = "verification"
+	description = "Fails if first-party code uses Android's SQLite instead of :cogo-sqlite (ADFA-7451)."
+	// Every source set but the tests' (main, debug, release, v7, v8, testFixtures, ...). requery's
+	// own sources are the one place that must use Android's SQLite types.
+	val mainSources =
+		allprojects
+			.filter { it.path != ":subprojects:sqlite-android" }
+			.map { p ->
+				fileTree(p.layout.projectDirectory.dir("src")) {
+					include("*/**/*.kt", "*/**/*.java")
+					exclude { el ->
+						val sourceSet = el.relativePath.segments[0]
+						sourceSet.startsWith("androidTest") || (sourceSet.startsWith("test") && !sourceSet.startsWith("testFixtures"))
+					}
+				}
+			}
+	val sources = files(mainSources)
+	val root = rootDir
+	val allowed = androidSQLiteAllowedFiles
+	inputs.files(sources).withPathSensitivity(PathSensitivity.RELATIVE)
+	inputs.property("allowed", allowed)
+	val marker = layout.buildDirectory.file("checkAndroidSQLiteUses/ok")
+	outputs.file(marker)
+	doLast {
+		// Not after a letter, digit, '_' or '.', so io.requery.android.database.sqlite doesn't match
+		val use = Regex("""(?<![\w.])android\.database\.sqlite\.(\w+|\*)|\b(openOrCreateDatabase|FrameworkSQLiteOpenHelperFactory)\b""")
+		val exception = Regex("""SQLite\w*Exception""")
+		val violations =
+			sources.files.sorted().flatMap { file ->
+				val path = file.relativeTo(root).invariantSeparatorsPath
+				if (path in allowed) {
+					emptyList()
+				} else {
+					file.readLines().withIndex().flatMap { (i, line) ->
+						use
+							.findAll(line)
+							.filterNot { exception.matches(it.groupValues[1]) }
+							.map { "$path:${i + 1}: ${it.value}" }
+							.toList()
+					}
+				}
+			}
+		if (violations.isNotEmpty()) {
+			throw GradleException(
+				"Use org.appdevforall.codeonthego.sqlite.CoGoSQLite, not Android's SQLite (ADFA-7451):\n" +
+					violations.joinToString("\n"),
+			)
+		}
+		marker.get().asFile.apply {
+			parentFile.mkdirs()
+			writeText("ok\n")
+		}
+	}
+}
+
 val mavenCacheDirProvider = providers.gradleProperty("mavenCacheDir").orElse("build/maven-cache")
 val localMavenRepoDirProvider = providers.gradleProperty("localMavenRepoDir").orElse("build/localMavenRepository")
 val mavenRepoDirProvider = providers.gradleProperty("mavenRepoDir").orElse(localMavenRepoDirProvider)
