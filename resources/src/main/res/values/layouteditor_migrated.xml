@@ -21,7 +21,7 @@
     <string name="options">Options</string>
     <string name="create">Create</string>
     <string name="msg_new_project_name">Enter new project name</string>
-    <string name="msg_delete_project">Are you sure want to remove the project?</string>
+    <string name="msg_delete_project">Are you sure you want to delete the project?</string>
     <string name="msg_current_name_unavailable">Current name is unavailable!</string>
     <string name="msg_cannnot_empty">Field cannot be empty!</string>
     <string name="obfuscated_api_key">••••••••••••••••••••</string>
