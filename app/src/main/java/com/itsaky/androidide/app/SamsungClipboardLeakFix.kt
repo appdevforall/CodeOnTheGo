@@ -12,10 +12,14 @@ import org.slf4j.LoggerFactory
  * menu, stayed in memory after it closed: LeakCanary's `SemClipboardManager.sInstance` -> `mContext`
  * -> `MainActivity`, about 0.55 MB (ADFA-7464). Fetching it from the Application first, before any
  * activity exists, makes the shared instance hold the Application instead.
+ *
+ * Safe in Direct Boot: the J7's constructor only builds lists, a Handler and listener objects and
+ * looks up the Knox persona service; it reads no storage. The main menu's text fields would fetch
+ * the same instance on the main thread anyway, so this moves that cost earlier rather than adding it.
  */
 internal object SamsungClipboardLeakFix {
 	private const val SEM_CLIPBOARD_SERVICE = "semclipboard"
-	private val log = LoggerFactory.getLogger(SamsungClipboardLeakFix::class.java)
+	private val logger = LoggerFactory.getLogger(SamsungClipboardLeakFix::class.java)
 
 	/** Whether Samsung's clipboard manager now exists; does nothing on other makers' phones. */
 	fun apply(
@@ -27,7 +31,7 @@ internal object SamsungClipboardLeakFix {
 			context.getSystemService(SEM_CLIPBOARD_SERVICE) != null
 		} catch (err: RuntimeException) {
 			// The fix is optional: without it the main menu leaks as before.
-			log.warn("Could not create Samsung's clipboard manager early", err)
+			logger.warn("Could not create Samsung's clipboard manager early", err)
 			false
 		}
 	}

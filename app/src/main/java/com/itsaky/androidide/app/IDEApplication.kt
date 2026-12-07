@@ -193,7 +193,8 @@ class IDEApplication :
 		Thread.setDefaultUncaughtExceptionHandler(::handleUncaughtException)
 
 		super.onCreate()
-		// Before any activity exists, so Samsung's shared clipboard manager holds the Application (ADFA-7464).
+		// Before any activity exists, so Samsung's shared clipboard manager
+		// holds the Application (ADFA-7464).
 		SamsungClipboardLeakFix.apply(this)
 		registerActivityLifecycleCallbacks(this)
 
