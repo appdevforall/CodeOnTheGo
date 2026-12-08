@@ -47,6 +47,14 @@ object InstantHide {
 
 	internal var state: HideState = PreferencesHideState
 
+	/**
+	 * Whether the disguise is engaged. Work that resumes after a suspension (a save, a load) checks
+	 * this before showing anything outside the activity, such as a floating window: the hide's
+	 * clean-up only closes what existed when it ran.
+	 */
+	val isHidden: Boolean
+		get() = state.hidden
+
 	private val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (Context) -> Unit = {}
 
