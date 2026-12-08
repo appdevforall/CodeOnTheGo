@@ -66,8 +66,11 @@ open class JvmSymbolIndex(
 		 * Version 6 (ADFA-7436) stores integer source numbers, integer
 		 * kinds and languages, and a payload without the key, source id, short name and package, and
 		 * drops the kind, language and exact-name indexes.
+		 *
+		 * Version 7 (ADFA-7435) keys the JAR indexes' sources by content identity, adds the paths table
+		 * that maps each JAR path to its source, and the `_last_used` column that pruning reads.
 		 */
-		const val FORMAT_VERSION = 6
+		const val FORMAT_VERSION = 7
 
 		/**
 		 * Create (or get) a JVM symbol index backed by SQLite.

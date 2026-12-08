@@ -39,7 +39,9 @@ import kotlin.collections.iterator
  * CREATE TABLE IF NOT EXISTS {name}_sources (
  *     _sid INTEGER PRIMARY KEY AUTOINCREMENT,
  *     _source_id TEXT NOT NULL UNIQUE,
- *     _fingerprint TEXT            -- NULL until an insertSource pass completes
+ *     _fingerprint TEXT,           -- NULL until an insertSource pass completes
+ *     _last_used INTEGER NOT NULL DEFAULT 0,  -- when a pass last linked a path to it (content identity)
+ *     _pinned INTEGER NOT NULL DEFAULT 0      -- 0, or the shipped bundle that pinned it (ADFA-7441)
  * );
  * CREATE TABLE IF NOT EXISTS {name} (
  *     _key TEXT NOT NULL,
@@ -122,6 +124,9 @@ import kotlin.collections.iterator
  *               See [SOURCE_ID_CHUNK_SIZE].
  * @param lifetime The project session owning this index; once it has ended, use after close is
  *               expected and logged at DEBUG instead of ERROR.
+ * @param contentIdentity Whether a source's `_source_id` is the identity of its content, reached
+ *               through `{name}_paths`, which maps each path to the `_sid` it shows. The JAR indexes
+ *               pass true; several paths may then share one source.
  */
 class SQLiteIndex<T : Indexable>(
 	override val descriptor: IndexDescriptor<T>,
@@ -132,6 +137,7 @@ class SQLiteIndex<T : Indexable>(
 	private val writeSettings: IndexWriteSettings = IndexWriteSettings(),
 	@param:VisibleForTesting internal val sourceIdChunkSize: Int = SOURCE_ID_CHUNK_SIZE,
 	private val lifetime: IndexSessionLifetime? = null,
+	private val contentIdentity: Boolean = false,
 ) : Index<T>,
 	PackageTree {
 	companion object {
@@ -191,6 +197,12 @@ class SQLiteIndex<T : Indexable>(
 
 	/** One row per source: its `_sid`, its source id and, once a pass completes, its fingerprint. */
 	private val sourcesTableName = "${tableName}_sources"
+
+	/**
+	 * Content-identity mode only: each path, the `_sid` it shows and the stat that identity was read at,
+	 * and the `_sid` (with its stat) it moves to once that source's pass completes.
+	 */
+	private val pathsTableName = "${tableName}_paths"
 
 	/** One row per package per source, see [PackageTree]. */
 	private val packagesTableName = "${tableName}_packages"
@@ -778,8 +790,20 @@ class SQLiteIndex<T : Indexable>(
 		// AUTOINCREMENT never reuses a removed source's number, so a stale scope cannot match another source.
 		db.execSQL(
 			"CREATE TABLE IF NOT EXISTS $sourcesTableName " +
-				"(_sid INTEGER PRIMARY KEY AUTOINCREMENT, _source_id TEXT NOT NULL UNIQUE, _fingerprint TEXT)",
+				"(_sid INTEGER PRIMARY KEY AUTOINCREMENT, _source_id TEXT NOT NULL UNIQUE, _fingerprint TEXT, " +
+				"_last_used INTEGER NOT NULL DEFAULT 0, _pinned INTEGER NOT NULL DEFAULT 0)",
 		)
+		if (contentIdentity) {
+			db.execSQL(
+				"CREATE TABLE IF NOT EXISTS $pathsTableName (_path TEXT NOT NULL PRIMARY KEY, _sid INTEGER NOT NULL, " +
+					"_stat TEXT NOT NULL, _next_sid INTEGER, _next_stat TEXT) WITHOUT ROWID",
+			)
+			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${pathsTableName}_sid ON $pathsTableName(_sid)")
+			db.execSQL(
+				"CREATE INDEX IF NOT EXISTS idx_${pathsTableName}_next_sid ON $pathsTableName(_next_sid) " +
+					"WHERE _next_sid IS NOT NULL",
+			)
+		}
 
 		db.execSQL(
 			"CREATE TABLE IF NOT EXISTS $packagesTableName " +
