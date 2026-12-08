@@ -49,12 +49,47 @@ class DefaultLanguageServerRegistryTest {
 		registry.destroy()
 	}
 
+	@Test
+	fun `a server whose shutdown hits a LinkageError does not stop the others or the clear`() {
+		// mRegister is a HashMap; one-letter ids hash to 97, 98, 99 and iterate a, b, c, so the broken server is in the middle.
+		val registry = DefaultLanguageServerRegistry()
+		val a = RecordingServer("a")
+		val b = RecordingServer("b") { throw NoSuchMethodError("keySet") }
+		val c = RecordingServer("c")
+		registry.register(a)
+		registry.register(b)
+		registry.register(c)
+
+		registry.destroy()
+
+		assertThat(a.shutdownCalls).isEqualTo(1)
+		assertThat(c.shutdownCalls).isEqualTo(1)
+		assertThat(registry.getServer("a")).isNull()
+		assertThat(registry.getServer("b")).isNull()
+		assertThat(registry.getServer("c")).isNull()
+	}
+
+	@Test
+	fun `the register is cleared even when a shutdown error propagates`() {
+		val registry = DefaultLanguageServerRegistry()
+		registry.register(RecordingServer("fatal") { throw StackOverflowError() })
+
+		runCatching { registry.destroy() }
+
+		assertThat(registry.getServer("fatal")).isNull()
+	}
+
 	private class RecordingServer(
 		override val serverId: String,
+		private val onShutdown: () -> Unit = {},
 	) : ILanguageServer {
+		var shutdownCalls = 0
 		override var client: ILanguageClient? = null
 
-		override fun shutdown() = Unit
+		override fun shutdown() {
+			shutdownCalls++
+			onShutdown()
+		}
 
 		override fun connectClient(client: ILanguageClient?) {
 			this.client = client
