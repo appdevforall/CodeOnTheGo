@@ -5,8 +5,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.indexing.api.IndexQuery
 import org.appdevforall.codeonthego.indexing.api.PathLink
 import org.appdevforall.codeonthego.indexing.api.PathRecord
 import org.junit.After
@@ -131,6 +133,52 @@ class SQLiteIndexContentIdentityTest {
 			assertThat(index.pathRecords()).containsExactly("/a", PathRecord("1:1", "X", true, null, null))
 			assertThat(index.containsSource("/a")).isTrue()
 			assertThat(index.containsSource("/b")).isFalse()
+		}
+
+	private fun query(vararg paths: String) = index.query(IndexQuery(sourceIds = paths.toList(), limit = 0)).toList()
+
+	@Test
+	fun `each path reports the shared rows under its own path`() =
+		runTest {
+			index.linkPaths(listOf(PathLink("/b", "1:1", "X"), PathLink("/a", "1:1", "X")), NOW)
+			index.insertSource("X", "X", entries("X", "k1", "k2"))
+
+			assertThat(query("/b").map { it.sourceId }).containsExactly("/b", "/b")
+			assertThat(query("/a", "/b").map { it.key to it.sourceId }).containsExactly("k1" to "/a", "k2" to "/a")
+			assertThat(index.containsPackage("p.q", listOf("/b"))).isTrue()
+			assertThat(index.containsPackage("p.q", listOf("/none"))).isFalse()
+		}
+
+	@Test
+	fun `a source no path reaches is invisible`() =
+		runTest {
+			indexed("/a", "1:1", "X", "k1")
+			index.insertSource("Z", "Z", flowOf(PackagedEntry("kz", "Z", "z.r")))
+
+			assertThat(index.containsPackage("z.r", null)).isFalse()
+			assertThat(index.query(IndexQuery(limit = 0)).map { it.key to it.sourceId }.toList()).containsExactly("k1" to "/a")
+			assertThat(index.get("kz")).isNull()
+			assertThat(index.get("k1")?.sourceId).isEqualTo("/a")
+		}
+
+	@Test
+	fun `a query through a waiting path shows the old rows until the new pass completes`() =
+		runTest {
+			indexed("/a", "1:1", "X", "k1")
+			link("/a", "2:2", "Y")
+			var midPass: List<String>? = null
+
+			index.insertSource(
+				"Y",
+				"Y",
+				flow {
+					emit(PackagedEntry("k2", "Y", "p.q"))
+					midPass = query("/a").map { it.key }
+				},
+			)
+
+			assertThat(midPass).containsExactly("k1")
+			assertThat(query("/a").map { it.key }).containsExactly("k2")
 		}
 
 	private companion object {

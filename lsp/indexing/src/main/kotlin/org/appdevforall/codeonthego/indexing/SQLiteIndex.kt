@@ -1272,6 +1272,8 @@ class SQLiteIndex<T : Indexable>(
 	/**
 	 * The `_sid`s a scope reaches, each with the path its rows are reported under; null if unscoped.
 	 * [sourceId] with [sourceIds] reaches [sourceId] only if [sourceIds] holds it. Unknown paths drop out.
+	 * In content-identity mode an unscoped read reaches every source a path shows and nothing else, so a
+	 * source being indexed for no path yet, or being pruned, stays out of package lookups too.
 	 */
 	private fun resolveScope(
 		sourceId: String?,
@@ -1283,7 +1285,8 @@ class SQLiteIndex<T : Indexable>(
 				sourceIds == null || sourceId in sourceIds -> listOf(sourceId)
 				else -> emptyList()
 			}
-		return requested?.let { sourceMap.resolve(it) }
+		if (requested != null) return sourceMap.resolve(requested)
+		return if (contentIdentity) sourceMap.firstPaths() else null
 	}
 
 	/**
