@@ -730,7 +730,12 @@ object ProjectSyncHelper {
 		return versionDir.listFiles().orEmpty().any { hashDir -> File(hashDir, inputName).isFile }
 	}
 
-	/** Prefixes some transforms put before their input's file name; the rest keep it as is. */
+	/**
+	 * Prefixes some transforms put before their input's file name; the rest keep it as is. Jetifier
+	 * writes `jetified-`; `instrumented-` is defensive, since only Gradle's own build-script JARs carry
+	 * it on the J7 and this check never reads those. A name that doesn't match fails safe: no file of
+	 * that name, so no sync.
+	 */
 	private val TRANSFORM_PREFIXES = listOf("jetified-", "instrumented-")
 
 	/** The file name a transform read, given the name of what it wrote. */
