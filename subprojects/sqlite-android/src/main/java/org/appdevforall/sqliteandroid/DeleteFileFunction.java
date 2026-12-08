@@ -11,7 +11,7 @@ import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration;
  * {@code _DELETE_FILE(path)} deletes the file at {@code path}, as Android's own SQLite does: Android's MediaProvider called it from triggers, so that deleting a row also deleted its file. It deletes only a path under the phone's shared storage (the {@code EXTERNAL_STORAGE} or {@code SECONDARY_STORAGE} paths, such as {@code /sdcard/...}), and refuses any path that contains {@code /../} or ends in {@code /..}. Its path check is stricter than Android's (see the module's README). It returns 1 if it deleted the file, 0 if the delete failed, and NULL if it refused the path.
  *
  * <p>
- * Like Android's, it works in triggers and views, so don't turn it on for a database file you didn't create: its triggers could delete files in shared storage.
+ * Use it with caution: like Android's, it works in triggers and views, so a database's triggers, including those in a database file from elsewhere, can delete files in shared storage.
  *
  * <p>
  * With {@link RequerySQLiteOpenHelperFactory}, or Room through it:
