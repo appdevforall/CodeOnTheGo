@@ -56,7 +56,6 @@ import com.itsaky.androidide.actions.ActionsRegistry.Companion.getInstance
 import com.itsaky.androidide.actions.build.QuickBuildAction
 import com.itsaky.androidide.actions.build.QuickRunAction
 import com.itsaky.androidide.actions.internal.DefaultActionsRegistry
-import com.itsaky.androidide.actions.sidebar.FileTreeSidebarAction
 import com.itsaky.androidide.activities.PluginManagerActivity
 import com.itsaky.androidide.activities.projectsRoot
 import com.itsaky.androidide.analytics.DeepLinkMetric
@@ -74,6 +73,7 @@ import com.itsaky.androidide.commands.Dismissible
 import com.itsaky.androidide.commands.EditorDismissOrder
 import com.itsaky.androidide.commands.EditorFileOpener
 import com.itsaky.androidide.commands.FileSearchController
+import com.itsaky.androidide.commands.FileTreeSearchDismissible
 import com.itsaky.androidide.commands.SidebarNavigator
 import com.itsaky.androidide.databinding.FileActionPopupWindowBinding
 import com.itsaky.androidide.databinding.FileActionPopupWindowItemBinding
@@ -255,7 +255,7 @@ open class EditorHandlerActivity :
 
 	private fun commandCapabilities(): List<Any> {
 		val sidebar = EditorSidebarNavigator(editorViewModel, ::isStartDrawerOpen)
-		val fileSearch = EditorFileSearchController(editorViewModel, ::getFileTreeFragment)
+		val fileSearch = EditorFileSearchController(editorViewModel, ::getFileTreeFragment, ::focusStartDrawer)
 		return listOf(
 			sidebar,
 			EditorBottomPanelController(bottomSheetViewModel),
@@ -281,10 +281,7 @@ open class EditorHandlerActivity :
 					),
 				drawerEntries =
 					listOf(
-						dismissible(
-							{ sidebar.isOpenOn(FileTreeSidebarAction.ID) && fileSearch.isSearchOpen },
-							::closeFileTreeSearch,
-						),
+						FileTreeSearchDismissible(sidebar, fileSearch),
 						dismissible(::isStartDrawerOpen, ::closeStartDrawer),
 					),
 				screenEntries =
@@ -304,10 +301,8 @@ open class EditorHandlerActivity :
 		currentIdeEditor()?.requestFocus()
 	}
 
-	private fun closeFileTreeSearch() {
-		getFileTreeFragment()?.closeSearch()
-		editorViewModel.startDrawerOpened = false
-		currentIdeEditor()?.requestFocus()
+	private fun focusStartDrawer() {
+		_binding?.startNav?.requestFocus()
 	}
 
 	private fun closeStartDrawer() {

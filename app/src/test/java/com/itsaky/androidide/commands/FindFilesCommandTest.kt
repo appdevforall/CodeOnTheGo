@@ -44,6 +44,11 @@ class FindFilesCommandTest {
 			calls += "openSearch"
 			isSearchOpen = true
 		}
+
+		override fun closeSearch() {
+			calls += "closeSearch"
+			isSearchOpen = false
+		}
 	}
 
 	private val search = RecordingFileSearchController(calls)

@@ -36,6 +36,9 @@ interface FileSearchController {
 
 	/** Opens the search and focuses its input, whether or not the file tree has been shown yet. */
 	fun openSearch()
+
+	/** Closes the search and moves focus to the sidebar, which stays open. */
+	fun closeSearch()
 }
 
 /** Something on screen that Esc can close, such as a popup or a panel. */
