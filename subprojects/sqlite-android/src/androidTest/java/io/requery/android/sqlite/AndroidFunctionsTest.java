@@ -249,7 +249,8 @@ public class AndroidFunctionsTest {
 
 	@Test
 	public void deleteFileAcceptsEachStorageRoot() throws ErrnoException, IOException {
-		String storage = System.getenv("EXTERNAL_STORAGE");
+		// Without any trailing '/', so the prefix case below is a real prefix
+		String storage = System.getenv("EXTERNAL_STORAGE").replaceAll("/+$", "");
 		// A root may end in '/'
 		assertDeleteFileWith(storage + "/", null, "1");
 		// Any SECONDARY_STORAGE entry, including one after an empty entry, with or without a trailing '/'
