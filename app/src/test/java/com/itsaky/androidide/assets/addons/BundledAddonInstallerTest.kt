@@ -292,6 +292,21 @@ class BundledAddonInstallerTest {
 	}
 
 	@Test
+	fun `a replacement whose final move fails puts the installed build back`() {
+		val old = installedBuild()
+		// A folder that is not empty, under the name the new build takes, makes the move into place fail.
+		val sample = tempFolder.newFile().apply { writeText("bundled build") }
+		val blocker = File(pluginsDir, "${PluginBuildFiles.fileStem("com.example.plugin", sample)}.cgp")
+		File(blocker, "inside").apply { parentFile.mkdirs() }.writeText("x")
+
+		assertThrows(IOException::class.java) {
+			installer(signatureOf = signedByContent).install(BundledAddonKind.PLUGIN, "a.cgp", bytes("bundled build"))
+		}
+		assertThat(old.readText()).isEqualTo("user build")
+		assertThat(pluginsDir.list()!!.toList()).containsExactly(old.name, blocker.name)
+	}
+
+	@Test
 	fun `an unsigned plugin replaces an unsigned installed build of its ID`() {
 		// The plugins the addons repository builds carry no signature at all.
 		val old = installedBuild()
