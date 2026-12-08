@@ -140,6 +140,9 @@ open class JvmSymbolIndex(
 	val contentSources: ContentAddressedSources?
 		get() = (backing as? ContentAddressedSources)?.takeIf { it.isContentAddressed }
 
+	/** Optimizes the backing index now, which also truncates its write-ahead log; see [optimizeAfter]. */
+	suspend fun optimize() = backing.optimize()
+
 	/**
 	 * Find symbols matching the given prefix.
 	 *

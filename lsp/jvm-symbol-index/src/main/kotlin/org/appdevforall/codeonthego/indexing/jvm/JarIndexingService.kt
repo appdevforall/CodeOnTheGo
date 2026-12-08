@@ -5,6 +5,7 @@ import com.itsaky.androidide.projects.ProjectManagerImpl
 import com.itsaky.androidide.projects.api.Workspace
 import com.itsaky.androidide.projects.reportUnreadableClasspathJars
 import com.itsaky.androidide.tasks.cancelIfActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
 import org.appdevforall.codeonthego.indexing.api.PathLink
 import org.appdevforall.codeonthego.indexing.api.PathRecord
@@ -77,6 +79,9 @@ abstract class JarIndexingService(
 
 		/** Reads JAR identities four at a time; each read is the JAR's central directory. */
 		private val hashDispatcher = Dispatchers.IO.limitedParallelism(4)
+
+		/** N: how long a source may go unused before it is pruned (Decisions). */
+		internal const val PRUNE_AFTER_MS = 30L * 24 * 60 * 60 * 1000
 	}
 
 	/** Key this service's index is registered under. */
@@ -128,24 +133,67 @@ abstract class JarIndexingService(
 	}
 
 	/**
-	 * Submits a reindex pass under the single-submitter mutex, then optimizes once it completes.
+	 * Submits a reindex pass under the single-submitter mutex, then optimizes once it completes, then
+	 * prunes if the pass linked the current JARs.
 	 *
-	 * Returns the pass's job, which completes once every JAR it submitted is indexed.
+	 * Returns the pass's job, which completes once every JAR it submitted is indexed and the prune ran.
 	 */
 	fun refresh(): Job =
 		coroutineScope.launch {
-			progressTracker.openPass().use { pass ->
-				val unreadableJars = Collections.synchronizedSet(linkedSetOf<String>())
-				val jobs = indexingMutex.withLock { reindex(pass, unreadableJars) }.jobs
-				completePass(jobs, pass.newlyCounted)
-				if (unreadableJars.isNotEmpty()) {
-					val newlyUnreadable = unreadableJarFilter(unreadableJars)
-					if (newlyUnreadable.isNotEmpty()) {
-						unreadableJarReporter(newlyUnreadable.map { File(it).name }.distinct())
+			val linked =
+				progressTracker.openPass().use { pass ->
+					val unreadableJars = Collections.synchronizedSet(linkedSetOf<String>())
+					val result = indexingMutex.withLock { reindex(pass, unreadableJars) }
+					completePass(result.jobs, pass.newlyCounted)
+					if (unreadableJars.isNotEmpty()) {
+						val newlyUnreadable = unreadableJarFilter(unreadableJars)
+						if (newlyUnreadable.isNotEmpty()) {
+							unreadableJarReporter(newlyUnreadable.map { File(it).name }.distinct())
+						}
 					}
+					result.linked
 				}
-			}
+			if (linked) prune()
 		}
+
+	/**
+	 * Unlinks recorded paths whose file is gone and detaches every source no current JAR reaches that is
+	 * unreached or unused for [PRUNE_AFTER_MS], under [indexingMutex] so no pass links meanwhile; then deletes
+	 * the detached rows one chunk per transaction outside it, so queries and the next pass interleave, and
+	 * optimizes the index. A failure is logged; what is left is retried after the next pass.
+	 */
+	private suspend fun prune() {
+		val index = jarIndex ?: return
+		val sources = index.contentSources ?: return
+		try {
+			val started = System.nanoTime()
+			val detached =
+				indexingMutex.withLock {
+					val active = activeJars
+					val gone = withContext(Dispatchers.IO) { sources.pathRecords().keys.filter { it !in active && !File(it).exists() } }
+					sources.unlinkPaths(gone)
+					sources.detachPrunable(active, clock() - PRUNE_AFTER_MS)
+				}
+			var longestChunkMs = 0L
+			for (sid in detached) {
+				do {
+					val chunkStarted = System.nanoTime()
+					val done = sources.dropDetachedChunk(sid)
+					longestChunkMs = maxOf(longestChunkMs, (System.nanoTime() - chunkStarted) / 1_000_000)
+					yield()
+				} while (!done)
+			}
+			if (detached.isNotEmpty()) {
+				index.optimize()
+				val totalMs = (System.nanoTime() - started) / 1_000_000
+				log.info("[{}] Pruned {} sources in {} ms; longest chunk {} ms", id, detached.size, totalMs, longestChunkMs)
+			}
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			log.warn("[{}] Pruning failed", id, e)
+		}
+	}
 
 	/**
 	 * Waits for [jobs], every JAR one pass submitted, then optimizes the index; runs outside the mutex.
