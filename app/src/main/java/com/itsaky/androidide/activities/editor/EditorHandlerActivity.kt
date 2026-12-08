@@ -310,6 +310,8 @@ open class EditorHandlerActivity :
 	}
 
 	override fun onCreate(savedInstanceState: Bundle?) {
+		// First, so the shortcut hand-off never clears the task down through this instance.
+		ActionContextProvider.editorCreated(this)
 		setupPluginFragmentFactory()
 		mBuildEventListener.setActivity(this)
 		super.onCreate(savedInstanceState)
@@ -513,6 +515,7 @@ open class EditorHandlerActivity :
 		super.onDestroy()
 		dismissCrashDialogsAboveFloatingWindows()
 		ActionContextProvider.clearActivity(this)
+		ActionContextProvider.editorDestroyed(this)
 		// Not dismissing this would leak the dialog's window (WindowLeaked) past this activity's
 		// death -- e.g. a rotation while the confirm-close dialog is showing.
 		//

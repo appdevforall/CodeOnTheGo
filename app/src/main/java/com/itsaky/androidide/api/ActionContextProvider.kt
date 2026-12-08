@@ -2,6 +2,8 @@ package com.itsaky.androidide.api
 
 import com.itsaky.androidide.activities.editor.EditorHandlerActivity
 import java.lang.ref.WeakReference
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Provides a weak reference to the current EditorHandlerActivity
@@ -14,6 +16,29 @@ object ActionContextProvider {
 	// for the identical cross-thread read/write pattern.
 	@Volatile
 	private var activityRef: WeakReference<EditorHandlerActivity>? = null
+
+	/**
+	 * Every [EditorHandlerActivity] between the start of its `onCreate` and its `onDestroy`, whatever
+	 * [activityRef] holds. [getLiveActivity] can miss a live instance (see there); this cannot, so a
+	 * caller about to clear the task down to MainActivity can check that no editor would be destroyed.
+	 */
+	private val editorInstances: MutableSet<EditorHandlerActivity> =
+		Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
+
+	fun editorCreated(activity: EditorHandlerActivity) {
+		editorInstances.add(activity)
+	}
+
+	fun editorDestroyed(activity: EditorHandlerActivity) {
+		editorInstances.remove(activity)
+	}
+
+	/**
+	 * Whether an editor instance exists that is not finishing, live or not; see [editorInstances].
+	 * A finishing editor is left out: it has nothing left to protect, and a request sent to it could
+	 * be lost, since Android may start a new instance in its place.
+	 */
+	fun hasEditorInstance(): Boolean = synchronized(editorInstances) { editorInstances.any { !it.isFinishing } }
 
 	fun setActivity(activity: EditorHandlerActivity) {
 		this.activityRef = WeakReference(activity)
