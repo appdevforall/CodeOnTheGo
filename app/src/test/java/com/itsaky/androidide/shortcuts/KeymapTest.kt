@@ -204,4 +204,19 @@ class KeymapTest {
 
 		assertThat(result).isEqualTo(KeyModifiers(ctrl = true, shift = true, alt = false, meta = false))
 	}
+
+	@Test
+	fun leftAltIsTheAltModifier() {
+		val result = KeyModifiers.fromMetaState(KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON)
+
+		assertThat(result).isEqualTo(KeyModifiers(ctrl = false, shift = false, alt = true, meta = false))
+	}
+
+	// Requirement: AltGr (right Alt) types characters such as French AltGr+4 '{', so it must not count as Alt.
+	@Test
+	fun rightAltIsNotTheAltModifier() {
+		val result = KeyModifiers.fromMetaState(KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON)
+
+		assertThat(result).isEqualTo(KeyModifiers.NONE)
+	}
 }

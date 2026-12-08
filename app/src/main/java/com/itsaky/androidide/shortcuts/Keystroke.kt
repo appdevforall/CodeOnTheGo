@@ -23,7 +23,8 @@ data class KeyModifiers(
 			KeyModifiers(
 				ctrl = metaState and KeyEvent.META_CTRL_ON != 0,
 				shift = metaState and KeyEvent.META_SHIFT_ON != 0,
-				alt = metaState and KeyEvent.META_ALT_ON != 0,
+				// Android sets META_ALT_ON for AltGr too, which types characters on many layouts.
+				alt = metaState and KeyEvent.META_ALT_LEFT_ON != 0,
 				meta = metaState and KeyEvent.META_META_ON != 0,
 			)
 	}
