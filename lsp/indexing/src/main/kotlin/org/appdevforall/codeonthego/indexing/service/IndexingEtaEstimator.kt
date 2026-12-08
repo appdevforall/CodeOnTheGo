@@ -17,7 +17,8 @@ import kotlin.math.max
  * started too low can still climb. The limits are lifted when the caller says the work model
  * changed shape (a source added or replaced, or a source's weight first measured); drift in the
  * total as measured weights settle does not lift them. They are per unit of time, not per update,
- * so frequent updates cannot add up to a jump. The time left is capped at [MAX_SECONDS].
+ * so frequent updates cannot add up to a jump. The time left is capped at [MAX_SECONDS], and
+ * withheld while at the cap.
  *
  * Nothing here assumes a rate; one lock serializes the index writes, so only the combined rate is
  * meaningful, and it is measured live.
@@ -144,7 +145,8 @@ class IndexingEtaEstimator(
 			}.coerceAtLeast(0.0)
 		lastSeconds = shown
 		lastSecondsNanos = now
-		return Math.round(shown)
+		// At the cap the figure is not a measurement; show the percent alone.
+		return if (shown >= MAX_SECONDS) null else Math.round(shown)
 	}
 
 	private companion object {

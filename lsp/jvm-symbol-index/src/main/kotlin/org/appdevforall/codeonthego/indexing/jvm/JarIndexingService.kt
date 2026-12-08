@@ -190,23 +190,26 @@ abstract class JarIndexingService(
 				toIndex.map { (jarPath, _) -> async { CombinedJarScanner.countClassFiles(Paths.get(jarPath)) } }.awaitAll()
 			}
 		val jobs = mutableListOf<Job>()
-		for ((i, entry) in toIndex.withIndex()) {
-			val (jarPath, fingerprint) = entry
-			// Set once the job exists; until then (a job can start before indexSource returns) its
-			// reports are skipped, which costs nothing since counts are absolute.
-			val ownJob = AtomicReference<Job?>()
-			val job =
-				index.indexSource(jarPath, skipIfExists = true, fingerprint = fingerprint) { sourceId ->
-					val classFilesDone = AtomicInteger()
-					val symbolsDone = AtomicInteger()
-					scanTrackingUnreadable(jarPath, sourceId, unreadableJars) {
-						val classes = classFilesDone.incrementAndGet()
-						ownJob.get()?.let { pass.reportWork(jarPath, classes, symbolsDone.get(), it) }
-					}.onEach { symbolsDone.incrementAndGet() }
-				}
-			ownJob.set(job)
-			pass.track(jarPath, job, classFiles[i])
-			jobs += job
+		// Every total is registered before any publish, so a job finishing mid-loop can't latch the percent.
+		pass.submitting {
+			for ((i, entry) in toIndex.withIndex()) {
+				val (jarPath, fingerprint) = entry
+				// Set once the job exists; until then (a job can start before indexSource returns) its
+				// reports are skipped, which costs nothing since counts are absolute.
+				val ownJob = AtomicReference<Job?>()
+				val job =
+					index.indexSource(jarPath, skipIfExists = true, fingerprint = fingerprint) { sourceId ->
+						val classFilesDone = AtomicInteger()
+						val symbolsDone = AtomicInteger()
+						scanTrackingUnreadable(jarPath, sourceId, unreadableJars) {
+							val classes = classFilesDone.incrementAndGet()
+							ownJob.get()?.let { pass.reportWork(jarPath, classes, symbolsDone.get(), it) }
+						}.onEach { symbolsDone.incrementAndGet() }
+					}
+				ownJob.set(job)
+				pass.track(jarPath, job, classFiles[i])
+				jobs += job
+			}
 		}
 
 		if (jobs.isNotEmpty()) {

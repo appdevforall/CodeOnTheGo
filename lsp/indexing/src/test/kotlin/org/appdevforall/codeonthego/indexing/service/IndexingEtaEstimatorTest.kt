@@ -128,10 +128,14 @@ class IndexingEtaEstimatorTest {
 	}
 
 	@Test
-	fun `the time left is capped at a day`() {
-		for (s in 0..20) at(s.toDouble(), s, Int.MAX_VALUE, modelChanged = s == 20)
+	fun `a time left of a day or more is withheld`() {
+		for (s in 0..20) at(s.toDouble(), s, Int.MAX_VALUE)
 
-		assertThat(at(21.0, 21, Int.MAX_VALUE, modelChanged = true).secondsLeft).isAtMost(24 * 60 * 60L)
+		val atCap = at(21.0, 21, Int.MAX_VALUE, modelChanged = true)
+		assertThat(atCap.secondsLeft).isNull()
+		assertThat(atCap.percent).isEqualTo(0)
+		// Below the cap again (the work model changed), the time shows.
+		assertThat(at(22.0, 22, 1_000, modelChanged = true).secondsLeft).isNotNull()
 	}
 
 	@Test

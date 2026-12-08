@@ -184,10 +184,11 @@ class IndexingProgressTrackerWorkTest {
 		var previous: Long? = null
 		var lastNanos = now
 		var symbols = 0
-		for (tick in 1..600) {
-			now += TimeUnit.MILLISECONDS.toNanos(250)
-			val classes = tick * 10
-			symbols += 10 * if ((tick / 40) % 2 == 0) 10 else 30
+		// One tick a second, so every tick publishes and the limits apply from tick to tick.
+		for (tick in 1..150) {
+			now += TimeUnit.SECONDS.toNanos(1)
+			val classes = tick * 40
+			symbols += 40 * if ((tick / 10) % 2 == 0) 10 else 30
 			pass.reportWork("android.jar", classes, symbols, job)
 			val shown = indexing.secondsLeft ?: continue
 			val seconds = (now - lastNanos) / 1e9
@@ -196,12 +197,78 @@ class IndexingProgressTrackerWorkTest {
 				assertThat(shown.toDouble()).isAtMost(previous + step)
 				assertThat(shown.toDouble()).isAtLeast(previous - seconds - step)
 			}
-			if (shown != previous) {
-				previous = shown
-				lastNanos = now
-			}
+			previous = shown
+			lastNanos = now
 		}
 		assertThat(previous).isNotNull()
+	}
+
+	@Test
+	fun `small sources measured for the first time after the warm-up keep the time left within its limits`() {
+		// Hundreds of small JARs get their turn at the index lock one after another, so their first
+		// ratios arrive over tens of seconds, each measured slightly off the running average.
+		val pass = tracker.openPass()
+		val big = Job()
+		pass.track("android.jar", big, 5_000)
+		val small = (1..300).map { "lib$it.jar" to Job() }
+		for ((id, job) in small) pass.track(id, job, 40)
+		var previous: Long? = null
+		var lastNanos = now
+		var bigClasses = 0
+		// One tick a second: android.jar's report publishes, and the six small JARs measured in
+		// the same tick are counted at the next.
+		for (tick in 1..60) {
+			now += TimeUnit.SECONDS.toNanos(1)
+			bigClasses += 20
+			pass.reportWork("android.jar", bigClasses, bigClasses * 20, big)
+			if (tick in 11..60) {
+				for (k in 0 until 6) {
+					val (id, job) = small[(tick - 11) * 6 + k]
+					pass.reportWork(id, 1, if (k % 2 == 0) 3 else 6, job)
+				}
+			}
+			val shown = indexing.secondsLeft ?: continue
+			val seconds = (now - lastNanos) / 1e9
+			if (previous != null && seconds > 0) {
+				val step = maxOf(5.0, previous / 10.0) * seconds / 5 + 1
+				assertThat(shown.toDouble()).isAtMost(previous + step)
+				assertThat(shown.toDouble()).isAtLeast(previous - seconds - step)
+			}
+			previous = shown
+			lastNanos = now
+		}
+		assertThat(previous).isNotNull()
+	}
+
+	@Test
+	fun `a job that finishes while the pass is still submitting does not latch the percent`() {
+		val pass = tracker.openPass()
+
+		pass.submitting {
+			val tiny = Job()
+			pass.track("tiny.jar", tiny, 1)
+			tiny.complete()
+			pass.track("big.jar", Job(), 999)
+		}
+
+		// 1 of 1,000 done; published at once, the completion would have read 99%.
+		assertThat(indexing.percent).isEqualTo(0)
+		assertThat(indexing.done).isEqualTo(1)
+		assertThat(indexing.total).isEqualTo(2)
+	}
+
+	@Test
+	fun `nothing is published while submitting, and once afterwards`() {
+		val pass = tracker.openPass()
+		val seen = mutableListOf<IndexingState>()
+
+		pass.submitting {
+			pass.track("a.jar", Job(), 10)
+			seen += tracker.state.value
+		}
+
+		assertThat(seen).containsExactly(Idle)
+		assertThat(indexing.total).isEqualTo(1)
 	}
 
 	@Test

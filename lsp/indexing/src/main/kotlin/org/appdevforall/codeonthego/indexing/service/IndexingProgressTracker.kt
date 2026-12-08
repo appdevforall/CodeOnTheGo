@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.Closeable
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -37,10 +38,15 @@ class IndexingProgressTracker(
 	private var finishedSymbols = 0L
 	private var lastPublishNanos: Long? = null
 
-	// Set when the work model changes shape (a source tracked or superseded, or a source's
-	// symbols per class first measured), so the estimator may jump instead of easing; plain
-	// drift in the measured ratios is not a change of shape.
+	// Set when the work model changes shape (a source tracked or superseded, or a source's first
+	// measured symbols per class moving the total by more than SHAPE_SHIFT), so the estimator may
+	// jump instead of easing. A small JAR's first measurement and plain drift in measured ratios
+	// are not changes of shape: hundreds of them arrive in the first tens of seconds.
 	private var modelChanged = false
+
+	// While above 0, publishes are held and one runs when it drops back to 0; see [Pass.submitting].
+	private var holdDepth = 0
+	private var heldPublish = false
 	private val estimator = IndexingEtaEstimator(clock)
 
 	/** The current indexing state; see [IndexingProgressTracker]. */
@@ -141,11 +147,35 @@ class IndexingProgressTracker(
 				val classes = workDone.coerceIn(work.classesDone, work.classTotal)
 				val symbols = maxOf(symbolsDone, work.symbolsDone)
 				if (classes == work.classesDone && symbols == work.symbolsDone) return
-				if (!work.hasSymbols && symbols > 0 && classes > 0) modelChanged = true
+				val firstMeasured = !work.hasSymbols && symbols > 0 && classes > 0
+				val shift = if (firstMeasured) work.classTotal * abs(symbols.toDouble() / classes - averageRatio()) else 0.0
+				if (firstMeasured && shift > SHAPE_SHIFT * totalWork()) modelChanged = true
 				work.classesDone = classes
 				work.symbolsDone = symbols
 				val last = lastPublishNanos
 				if (last == null || clock() - last >= PUBLISH_INTERVAL_NANOS) publish()
+			}
+		}
+
+		/**
+		 * Runs [block], which submits and [track]s this pass's jobs, holding every publish until it
+		 * returns and then publishing once. A job can finish before the next one is tracked (a
+		 * one-class JAR); published at once, its completion would read as nearly all done, and the
+		 * percent, which never falls, would stay there. Completions and reports during [block] are
+		 * still recorded; only their publishing waits.
+		 */
+		fun <T> submitting(block: () -> T): T {
+			synchronized(lock) { holdDepth++ }
+			try {
+				return block()
+			} finally {
+				synchronized(lock) {
+					holdDepth--
+					if (holdDepth == 0 && heldPublish) {
+						heldPublish = false
+						publish()
+					}
+				}
 			}
 		}
 
@@ -177,6 +207,10 @@ class IndexingProgressTracker(
 	}
 
 	private fun publish() {
+		if (holdDepth > 0) {
+			heldPublish = true
+			return
+		}
 		if (pending.isNotEmpty() || openPasses.any { it.hasTracked }) {
 			var workTotal = finishedWork
 			var workDone = finishedWork
@@ -206,6 +240,12 @@ class IndexingProgressTracker(
 		}
 	}
 
+	/** The whole pass's work, as [publish] counts it. */
+	private fun totalWork(): Double {
+		val average = averageRatio()
+		return finishedWork + works.values.sumOf { it.classTotal * (it.ratio ?: average) }
+	}
+
 	/** Symbols per class file over every source that has reported both, or 1 if none has. */
 	private fun averageRatio(): Double {
 		var classes = finishedClasses
@@ -232,5 +272,8 @@ class IndexingProgressTracker(
 
 	private companion object {
 		val PUBLISH_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1)
+
+		/** The share of the total a first measurement must move to count as a change of shape. */
+		const val SHAPE_SHIFT = 0.05
 	}
 }
