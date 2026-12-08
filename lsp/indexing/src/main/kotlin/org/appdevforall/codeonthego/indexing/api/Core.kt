@@ -93,6 +93,13 @@ interface IndexDescriptor<T : Indexable> {
 		get() = emptyList()
 
 	/**
+	 * SQL indexes over several fields, which [SQLiteIndex][org.appdevforall.codeonthego.indexing.SQLiteIndex]
+	 * creates besides each field's own. A field that leads one gets no single-column index.
+	 */
+	val compositeIndexes: List<CompositeIndex>
+		get() = emptyList()
+
+	/**
 	 * Deserialize a stored row: [key] and [sourceId] are the row's (the source id is the one the
 	 * caller asked for), and [restored] maps each of [restoredFields] to its column value. The default
 	 * ignores them and calls the one-argument overload.
@@ -117,6 +124,8 @@ interface IndexDescriptor<T : Indexable> {
  *                          flag: a match on it then only filters a query that has a selective
  *                          predicate, instead of choosing the SQL index the query is served by.
  *                          It gets no SQL index unless it is prefix-searchable.
+ *                          A field that leads a [CompositeIndex] must stay selective, or a query with a
+ *                          prefix marks it filter-only and cannot use that index.
  * @param sparse            Whether most entries have no value for this field. Its SQL index then
  *                          leaves out the entries without one (a partial index).
  * @param codes             The integer each value is stored as, for a field with a small fixed set
@@ -130,4 +139,16 @@ data class IndexField(
 	val selective: Boolean = true,
 	val sparse: Boolean = false,
 	val codes: Map<String, Int>? = null,
+)
+
+/**
+ * An SQL index over [fields], in order. A prefix-searchable field contributes its lowercased column,
+ * so a prefix or exact match on it can use the index after equality on the fields before it.
+ *
+ * @param partialOn A field the index is limited to: only rows where it is not NULL. It must be one
+ *                  of [fields]. A query uses the index only when it constrains that field to a value.
+ */
+data class CompositeIndex(
+	val fields: List<String>,
+	val partialOn: String? = null,
 )

@@ -1,0 +1,190 @@
+package org.appdevforall.codeonthego.indexing
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.indexing.api.CompositeIndex
+import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
+import org.appdevforall.codeonthego.indexing.api.IndexField
+import org.appdevforall.codeonthego.indexing.api.Indexable
+import org.appdevforall.codeonthego.indexing.api.indexQuery
+import org.junit.After
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * Composite and partial SQL indexes (ADFA-7439): a flag field that leads a partial (flag, name) index.
+ */
+@RunWith(RobolectricTestRunner::class)
+class SQLiteIndexCompositeIndexTest {
+	data class Entry(
+		override val key: String,
+		override val sourceId: String,
+		val name: String,
+		val flag: String?,
+	) : Indexable
+
+	private fun descriptorOf(
+		flagSelective: Boolean = true,
+		composite: List<CompositeIndex> = listOf(CompositeIndex(listOf(FLAG, NAME), partialOn = FLAG)),
+	) = object : IndexDescriptor<Entry> {
+		override val name = TABLE
+		override val fields =
+			listOf(
+				IndexField(NAME, prefixSearchable = true),
+				IndexField(FLAG, selective = flagSelective, sparse = true, codes = FLAG_CODES),
+			)
+		override val compositeIndexes = composite
+
+		override fun fieldValues(entry: Entry) = mapOf(NAME to entry.name, FLAG to entry.flag)
+
+		override fun serialize(entry: Entry) = "${entry.key}|${entry.sourceId}|${entry.name}|${entry.flag.orEmpty()}".toByteArray()
+
+		override fun deserialize(bytes: ByteArray): Entry {
+			val parts = String(bytes).split("|")
+			return Entry(parts[0], parts[1], parts[2], parts[3].ifEmpty { null })
+		}
+	}
+
+	private val context = ApplicationProvider.getApplicationContext<Context>()
+
+	private var index: SQLiteIndex<Entry>? = null
+
+	private fun open(descriptor: IndexDescriptor<Entry> = descriptorOf()): SQLiteIndex<Entry> =
+		SQLiteIndex(descriptor = descriptor, context = context, dbName = DB_NAME, formatVersion = 1).also { index = it }
+
+	@After
+	fun tearDown() {
+		index?.close()
+		context.deleteDatabase(DB_NAME)
+	}
+
+	@Test
+	fun `the composite index is partial and replaces the flag's own index`() {
+		open()
+
+		val names = rawStrings("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = '$TABLE'")
+		assertThat(names).contains(COMPOSITE_INDEX)
+		assertThat(names).contains(NAME_INDEX)
+		assertThat(names).doesNotContain("idx_${TABLE}_f_flag")
+		assertThat(rawStrings("SELECT sql FROM sqlite_master WHERE name = '$COMPOSITE_INDEX'").single())
+			.endsWith("WHERE f_flag IS NOT NULL")
+	}
+
+	@Test
+	fun `a flag and a prefix use the composite index`() {
+		val plan =
+			open().explainQuery(
+				indexQuery {
+					eq(FLAG, "A")
+					prefix(NAME, "ab")
+					limit = 300
+				},
+			)
+
+		assertThat(plan).contains(COMPOSITE_INDEX)
+	}
+
+	@Test
+	fun `a flag and an exact name use the composite index`() {
+		val plan =
+			open().explainQuery(
+				indexQuery {
+					eq(FLAG, "A")
+					eq(NAME, "abc")
+					limit = 300
+				},
+			)
+
+		assertThat(plan).contains(COMPOSITE_INDEX)
+	}
+
+	@Test
+	fun `a non-selective flag cannot use the composite index`() {
+		val plan =
+			open(descriptorOf(flagSelective = false))
+				.explainQuery(
+					indexQuery {
+						eq(FLAG, "A")
+						prefix(NAME, "ab")
+						limit = 300
+					},
+				)
+
+		assertThat(plan).doesNotContain(COMPOSITE_INDEX)
+		assertThat(plan).contains(NAME_INDEX)
+	}
+
+	@Test
+	fun `the composite index is still chosen after optimize`() =
+		runTest {
+			val index = open()
+			index.insertAll(
+				(0 until 200).asSequence().map { Entry("k$it", "/a.jar", "name$it", if (it % 5 == 0) "A" else null) },
+			)
+
+			index.optimize()
+
+			val plan =
+				index.explainQuery(
+					indexQuery {
+						eq(FLAG, "A")
+						prefix(NAME, "na")
+						limit = 300
+					},
+				)
+			assertThat(plan).contains(COMPOSITE_INDEX)
+		}
+
+	@Test
+	fun `a flag and a prefix return rows in name order`() =
+		runTest {
+			val index = open()
+			val names = listOf("abZ", "abc", "Abb", "abA", "abd", "abB")
+			index.insertAll(names.asSequence().mapIndexed { i, n -> Entry("k$i", "/a.jar", n, "A") })
+			index.insertAll(sequenceOf(Entry("other", "/a.jar", "abOther", null)))
+
+			val read =
+				index
+					.query(
+						indexQuery {
+							eq(FLAG, "A")
+							prefix(NAME, "ab")
+							limit = 300
+						},
+					).map { it.name }
+					.toList()
+
+			assertThat(read).containsExactlyElementsIn(names)
+			assertThat(read.map { it.lowercase() }).isInOrder()
+		}
+
+	@Test
+	fun `a composite index on an undeclared field fails`() {
+		assertThrows(IllegalArgumentException::class.java) {
+			open(descriptorOf(composite = listOf(CompositeIndex(listOf(FLAG, "missing")))))
+		}
+	}
+
+	private fun rawStrings(sql: String): List<String> =
+		SQLiteDatabase.openDatabase(context.getDatabasePath(DB_NAME).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+			db.rawQuery(sql, null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+		}
+
+	private companion object {
+		const val DB_NAME = "composite_test.db"
+		const val TABLE = "test_composite"
+
+		const val NAME = "name"
+		const val FLAG = "flag"
+
+		const val COMPOSITE_INDEX = "idx_${TABLE}_f_flag_f_name_lower"
+		const val NAME_INDEX = "idx_${TABLE}_f_name_lower"
+
+		val FLAG_CODES = mapOf("A" to 1, "B" to 2)
+	}
+}

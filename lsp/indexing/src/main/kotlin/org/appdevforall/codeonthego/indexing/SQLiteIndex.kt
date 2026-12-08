@@ -79,6 +79,7 @@ import kotlin.collections.iterator
  * - `(_key, _sid)` (for key lookups)
  * - Each selective `f_{field}` that is not prefix-searchable (partial if the field is sparse)
  * - Each `f_{field}_lower` (for prefix and exact matches; an exact match then checks `f_{field}`)
+ * - Each of [IndexDescriptor.compositeIndexes]; a field that leads one gets none of the above
  *
  * A coded field's column is INTEGER and holds the code its [IndexField] gives each value.
  *
@@ -254,6 +255,17 @@ class SQLiteIndex<T : Indexable>(
 			require(!field.prefixSearchable) { "Coded field ${field.name} cannot be prefix-searchable" }
 			require(codes.values.toSet().size == codes.size) { "Coded field ${field.name} repeats a code" }
 			field.name to codes
+		}
+
+	/** Fields that lead a composite index, which serves them instead of a single-column index. */
+	private val compositeLeaders: Set<String> =
+		descriptor.compositeIndexes.mapTo(HashSet()) { index ->
+			require(index.fields.size >= 2) { "A composite index needs two fields or more: ${index.fields}" }
+			require(index.fields.all { it in fieldColumns }) { "Composite index on undeclared fields: ${index.fields}" }
+			require(index.partialOn == null || index.partialOn in index.fields) {
+				"Composite index ${index.fields} is partial on ${index.partialOn}, which it does not hold"
+			}
+			index.fields.first()
 		}
 
 	/** For each coded field, the value each stored code stands for. */
@@ -1091,11 +1103,24 @@ class SQLiteIndex<T : Indexable>(
 		for (field in descriptor.fields) {
 			// Prefix-searchable: the lowercased column serves exact matches too. Non-selective: never chosen.
 			if (!field.prefixSearchable && !field.selective) continue
-			val col = if (field.prefixSearchable) prefixColumns.getValue(field.name) else fieldColumns.getValue(field.name)
+			if (field.name in compositeLeaders) continue
+			val col = indexColumn(field.name)
 			val where = if (field.sparse) " WHERE $col IS NOT NULL" else ""
 			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_$col ON $tableName($col)$where")
 		}
+
+		for (index in descriptor.compositeIndexes) {
+			val cols = index.fields.map(::indexColumn)
+			val where = index.partialOn?.let { " WHERE ${fieldColumns.getValue(it)} IS NOT NULL" } ?: ""
+			db.execSQL(
+				"CREATE INDEX IF NOT EXISTS idx_${tableName}_${cols.joinToString("_")} " +
+					"ON $tableName(${cols.joinToString(", ")})$where",
+			)
+		}
 	}
+
+	/** The column a field's SQL index holds: the lowercased one for a prefix-searchable field. */
+	private fun indexColumn(field: String): String = prefixColumns[field] ?: fieldColumns.getValue(field)
 
 	/** Starts a pass: gets or creates the sources row, clears its fingerprint, picks the next generation. */
 	private fun beginPassLocked(
@@ -1546,7 +1571,7 @@ class SQLiteIndex<T : Indexable>(
 
 	/** Returns the plan of the first statement [query] runs, one plan row per line. */
 	@VisibleForTesting
-	internal fun explainQuery(query: IndexQuery): String {
+	fun explainQuery(query: IndexQuery): String {
 		val limit = if (query.key != null) Int.MAX_VALUE else effectiveLimit(query)
 		return explain(buildSelectQuery(query, firstSidChunk(query), limit))
 	}
