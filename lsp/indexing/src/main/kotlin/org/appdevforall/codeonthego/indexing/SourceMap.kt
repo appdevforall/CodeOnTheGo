@@ -14,6 +14,7 @@ import java.util.TreeSet
 internal class SourceMap {
 	private val sidByPath = HashMap<String, Long>()
 	private val pathsBySid = HashMap<Long, TreeSet<String>>()
+
 	/** The smallest path of each `_sid`; read only where a null scope means path mode (one path per `_sid`). */
 	private val firstPathBySid = HashMap<Long, String>()
 
