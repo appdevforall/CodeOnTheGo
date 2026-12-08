@@ -51,7 +51,8 @@ Each entry in `bindings`:
 ### Key names
 
 - Modifiers: `ctrl`, `shift`, `alt`, `meta`. Case does not matter. `alt` is the left
-  Alt key only; the right Alt key (AltGr) is left for typing characters such as `{`.
+  Alt key only. Keys pressed with the right Alt key (AltGr) never trigger a shortcut, so
+  they type characters such as `{`.
 - The key name is the part of an Android `KeyEvent.KEYCODE_*` constant after the prefix,
   in any case: `e`, `1`, `comma`, `f4`, `escape`, `enter`, `tab`, `space`, `dpad_up`.
 - Modifiers must match exactly. `ctrl+e` does not fire when Shift is also held, and

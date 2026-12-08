@@ -34,7 +34,7 @@ class KeyShortcutDispatcher(
 	private val reportedInvalidBindings = ConcurrentHashMap.newKeySet<Keybinding>()
 
 	/**
-	 * Handles [event] if it is the first key-down of a press; key-ups and auto-repeats are ignored.
+	 * Handles [event] if it is the first key-down of a press; key-ups, auto-repeats and presses with AltGr held are ignored.
 	 *
 	 * @return True if a command ran and the event is consumed.
 	 */
@@ -44,6 +44,8 @@ class KeyShortcutDispatcher(
 		context: () -> CommandContext,
 	): Boolean {
 		if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
+		// AltGr types characters on many layouts; matching it as a plain key would swallow them.
+		if (event.metaState and KeyEvent.META_ALT_RIGHT_ON != 0) return false
 		return dispatch(Keystroke.from(event), request, context)
 	}
 

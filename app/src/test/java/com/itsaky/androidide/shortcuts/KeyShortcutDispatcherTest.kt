@@ -284,4 +284,19 @@ class KeyShortcutDispatcherTest {
 
 		assertThat(contextBuilds).isEqualTo(1)
 	}
+
+	// Requirement: AltGr types characters, so an AltGr press never matches a binding, not even a plain-key one.
+	@Test
+	fun altGrPressPassesThrough() {
+		val plainE = Keystroke(KeyEvent.KEYCODE_E, KeyModifiers.NONE)
+		val command = RecordingCommand("e")
+		val dispatcher = dispatcher(listOf(layer(binding(plainE, "e", setOf(ShortcutContext.EDITOR)))), listOf(command))
+		val now = SystemClock.uptimeMillis()
+		val altGrE = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E, 0, KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON)
+
+		val consumed = dispatcher.dispatch(altGrE, editorScreen, commandContext)
+
+		assertThat(consumed).isFalse()
+		assertThat(command.runs).isEqualTo(0)
+	}
 }
