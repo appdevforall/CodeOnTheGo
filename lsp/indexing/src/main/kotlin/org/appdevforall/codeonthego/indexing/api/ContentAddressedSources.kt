@@ -25,6 +25,21 @@ interface ContentAddressedSources {
 
 	/** Forgets [paths]; a source left unreached is removed by a later prune. */
 	suspend fun unlinkPaths(paths: Collection<String>)
+
+	/**
+	 * In one transaction, detaches each unpinned source no path in [protectPaths] reaches (now or pending)
+	 * that is indexed and reached by no path, or last used before [cutoff]: its paths are deleted, paths
+	 * waiting for it stop waiting, and its identity becomes `~pruned:<sid>`, free to be indexed again. A
+	 * source pinned by a shipped bundle is kept. Returns every detached `_sid`, including any a crash left,
+	 * for [dropDetachedChunk].
+	 */
+	suspend fun detachPrunable(
+		protectPaths: Set<String>,
+		cutoff: Long,
+	): List<Long>
+
+	/** Deletes one chunk of detached source [sid]'s rows in one transaction; true once nothing is left. */
+	suspend fun dropDetachedChunk(sid: Long): Boolean
 }
 
 /** A path, its file's stat (size:mtime), and the identity of its content. */

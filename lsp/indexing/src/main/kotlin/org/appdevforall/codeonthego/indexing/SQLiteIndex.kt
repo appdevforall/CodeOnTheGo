@@ -157,6 +157,12 @@ class SQLiteIndex<T : Indexable>(
 		 */
 		private const val DELETE_CHUNK_SIZE = 900
 
+		/** Rows [dropDetachedChunk] deletes per table per transaction by default. */
+		const val PRUNE_CHUNK_SIZE = 2000
+
+		/** The `_source_id` prefix of a detached source; no content or path identity starts with it. */
+		private const val PRUNED_PREFIX = "~pruned:"
+
 		/**
 		 * Default max number of `_sid` placeholders per source-scoped statement (see
 		 * [sourceIdChunkSize]), under the same bound-parameter limit as [DELETE_CHUNK_SIZE]. A scoped
@@ -724,6 +730,109 @@ class SQLiteIndex<T : Indexable>(
 		val nextSid: Long?,
 		val complete: Boolean,
 	)
+
+	/** Rows [dropDetachedChunk] deletes per table per transaction; tests lower it. */
+	@VisibleForTesting
+	internal var pruneChunkSize = PRUNE_CHUNK_SIZE
+
+	override suspend fun detachPrunable(
+		protectPaths: Set<String>,
+		cutoff: Long,
+	): List<Long> =
+		withContext(Dispatchers.IO) {
+			requireContentIdentity()
+			ifOpen("detachPrunable", emptyList()) {
+				val unlinked = ArrayList<String>()
+				db.beginTransaction()
+				try {
+					for (sid in prunableSidsLocked(cutoff) - protectedSidsLocked(protectPaths)) {
+						val args = arrayOf<Any>(sid)
+						db.query("SELECT _path FROM $pathsTableName WHERE _sid = ?", args).use { c ->
+							while (c.moveToNext()) unlinked += c.getString(0)
+						}
+						db.execSQL("DELETE FROM $pathsTableName WHERE _sid = ?", args)
+						db.execSQL("UPDATE $pathsTableName SET _next_sid = NULL, _next_stat = NULL WHERE _next_sid = ?", args)
+						db.execSQL(
+							"UPDATE $sourcesTableName SET _source_id = '$PRUNED_PREFIX' || _sid, _fingerprint = NULL WHERE _sid = ?",
+							args,
+						)
+					}
+					db.setTransactionSuccessful()
+				} finally {
+					db.endTransaction()
+				}
+				sourceMap.removeAll(unlinked)
+				db.query("SELECT _sid FROM $sourcesTableName WHERE _source_id LIKE '$PRUNED_PREFIX%'").use { c ->
+					buildList { while (c.moveToNext()) add(c.getLong(0)) }
+				}
+			}
+		}
+
+	override suspend fun dropDetachedChunk(sid: Long): Boolean =
+		withContext(Dispatchers.IO) {
+			requireContentIdentity()
+			ifOpen("dropDetachedChunk", true) {
+				db.beginTransaction()
+				try {
+					val done = dropChunkLocked(sid)
+					db.setTransactionSuccessful()
+					done
+				} finally {
+					db.endTransaction()
+				}
+			}
+		}
+
+	/** The `_sid`s [paths] show or wait for. */
+	private fun protectedSidsLocked(paths: Set<String>): Set<Long> {
+		val out = HashSet<Long>()
+		for (chunk in paths.chunked(DELETE_CHUNK_SIZE)) {
+			val sql = "SELECT _sid, _next_sid FROM $pathsTableName WHERE _path IN (${placeholders(chunk.size)})"
+			db.query(sql, chunk.toTypedArray()).use { c ->
+				while (c.moveToNext()) {
+					out += c.getLong(0)
+					if (!c.isNull(1)) out += c.getLong(1)
+				}
+			}
+		}
+		return out
+	}
+
+	/**
+	 * Unpinned sources not yet detached that are complete and reached by no path, or last used before
+	 * [cutoff]. Both rules delete only unpinned sources (`_pinned = 0`); a source a bundle pinned is kept.
+	 */
+	private fun prunableSidsLocked(cutoff: Long): List<Long> =
+		db
+			.query(
+				"SELECT s._sid FROM $sourcesTableName s WHERE s._pinned = 0 AND s._source_id NOT LIKE '$PRUNED_PREFIX%' " +
+					"AND (s._last_used < ? OR " +
+					"(s._fingerprint IS NOT NULL AND NOT EXISTS (SELECT 1 FROM $pathsTableName p WHERE p._sid = s._sid) " +
+					"AND NOT EXISTS (SELECT 1 FROM $pathsTableName p WHERE p._next_sid = s._sid)))",
+				arrayOf<Any>(cutoff),
+			).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+
+	/** Deletes up to [pruneChunkSize] symbol rows of [sid], else package rows, else its sources row; true once gone. */
+	private fun dropChunkLocked(sid: Long): Boolean {
+		val args = arrayOf<Any>(sid, sid)
+		val symbols = "_sid = ? AND _key IN (SELECT _key FROM $tableName WHERE _sid = ? LIMIT $pruneChunkSize)"
+		if (db.delete(tableName, symbols, args) > 0) return false
+		val packages = "_sid = ? AND name IN (SELECT name FROM $packagesTableName WHERE _sid = ? LIMIT $pruneChunkSize)"
+		if (db.delete(packagesTableName, packages, args) > 0) return false
+		db.delete(sourcesTableName, "_sid = ? AND _source_id LIKE '$PRUNED_PREFIX%'", arrayOf<Any>(sid))
+		return true
+	}
+
+	/** Sets [identity]'s `_pinned` to [bundle] (0 unpins). ADFA-7441's unpacker owns pinning; tests use this. */
+	@VisibleForTesting
+	internal suspend fun setPinned(
+		identity: String,
+		bundle: Int,
+	) = withContext(Dispatchers.IO) {
+		ifOpen("setPinned") {
+			db.execSQL("UPDATE $sourcesTableName SET _pinned = ? WHERE _source_id = ?", arrayOf<Any>(bundle, identity))
+		}
+	}
 
 	/**
 	 * Collects the statistics SQLite's query planner uses to choose between this table's indexes.
