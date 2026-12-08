@@ -217,6 +217,32 @@ class SQLiteIndexCompositeIndexTest {
 	}
 
 	@Test
+	fun `a composite index whose name differs from another index only in case fails`() {
+		// SQLite treats idx_<table>_f_FLAG_f_name_lower and idx_<table>_f_flag_f_name_lower as one name.
+		val error = failureOf(descriptorOf(extraFields = listOf(IndexField("FLAG_f_${NAME}_lower"))))
+		assertThat(error).contains("same name")
+		assertThat(error).contains("[$FLAG, $NAME]")
+	}
+
+	@Test
+	fun `a composite leader's own index name does not clash, because that index is never created`() {
+		// The field flag_f_name_lower would get the composite's name, but it leads its own composite instead.
+		val clashing = "${FLAG}_f_${NAME}_lower"
+		open(
+			descriptorOf(
+				composite =
+					listOf(
+						CompositeIndex(listOf(FLAG, NAME), partialOn = FLAG),
+						CompositeIndex(listOf(clashing, NAME)),
+					),
+				extraFields = listOf(IndexField(clashing)),
+			),
+		)
+		assertThat(rawStrings("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = '$TABLE'"))
+			.containsAtLeast(COMPOSITE_INDEX, "${COMPOSITE_INDEX}_f_${NAME}_lower")
+	}
+
+	@Test
 	fun `a composite index on an undeclared field fails`() {
 		assertThrows(IllegalArgumentException::class.java) {
 			open(descriptorOf(composite = listOf(CompositeIndex(listOf(FLAG, "missing")))))

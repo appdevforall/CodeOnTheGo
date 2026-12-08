@@ -357,9 +357,13 @@ class SQLiteIndex<T : Indexable>(
 				leaders.add(leader)
 			}
 			// CREATE INDEX IF NOT EXISTS silently skips an index whose generated name is already taken.
-			val names = descriptor.fields.filter(::hasFieldIndex).mapTo(HashSet()) { fieldIndexName(it.name) }
+			// Only indexes that are created count, so a leader's suppressed field index does not.
+			val names =
+				descriptor.fields
+					.filter { hasFieldIndex(it) && it.name !in leaders }
+					.mapTo(HashSet()) { sqlNameKey(fieldIndexName(it.name)) }
 			for (index in descriptor.compositeIndexes) {
-				require(names.add(compositeIndexName(index))) {
+				require(names.add(sqlNameKey(compositeIndexName(index)))) {
 					"Composite index ${index.fields} of ${descriptor.name} has the same name as another index"
 				}
 			}
@@ -1236,6 +1240,9 @@ class SQLiteIndex<T : Indexable>(
 		val column = fieldColumns.getValue(field)
 		return if (field in prefixColumns) "${column}_lower" else column
 	}
+
+	/** SQLite compares index names with ASCII case folding, so names that differ only that way are the same. */
+	private fun sqlNameKey(name: String): String = asciiLowercase(name)
 
 	private fun compositeIndexName(index: CompositeIndex): String {
 		val parts = index.fields.joinToString("_") { indexNamePart(it) }
