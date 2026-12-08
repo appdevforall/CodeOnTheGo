@@ -19,9 +19,12 @@ package com.itsaky.androidide.lsp.java
 
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider
+import com.itsaky.androidide.lsp.java.compiler.SourceFileManager
 import com.itsaky.androidide.projects.api.Workspace
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -51,9 +54,7 @@ class JavaLanguageServerLifecycleTest {
 
 	@After
 	fun tearDown() {
-		// A server that started a reset tears javac state down on shutdown, and javac's static set-up
-		// can't complete in a JVM test, so that teardown may throw here.
-		servers.forEach { runCatching { it.shutdown() } }
+		servers.forEach { it.shutdown() }
 		servers.clear()
 	}
 
@@ -110,23 +111,52 @@ class JavaLanguageServerLifecycleTest {
 	// fails in a JVM test (javac's static set-up needs the device), which also covers a reset that
 	// fails partway: it may have built compilers too.
 	@Test
-	fun `javac state counts as built after a reset, even across a re-sync`() {
+	fun `a started reset counts, even across a re-sync`() {
 		val server = newServer()
 		server.setupWithProject(emptyWorkspace())
 		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
 
 		server.setupWithProject(emptyWorkspace())
 
-		assertThat(server.hasJavacState).isTrue()
+		assertThat(server.hasStartedReset).isTrue()
 	}
 
 	@Test
-	fun `opening and re-syncing a project builds no javac state`() {
+	fun `opening and re-syncing a project starts no reset`() {
 		val server = newServer()
 		server.setupWithProject(emptyWorkspace())
 		server.setupWithProject(emptyWorkspace())
 
-		assertThat(server.hasJavacState).isFalse()
+		assertThat(server.hasStartedReset).isFalse()
+	}
+
+	// A reset that failed in javac's class initialization (see ensureProjectReset) leaves those
+	// classes unusable, so shutdown's javac teardown throws NoClassDefFoundError. The rest of
+	// shutdown must still run. The teardown is made to throw here; in a JVM test the reset itself
+	// fails too, but earlier than the classes the teardown touches.
+	@Test
+	fun `shutdown after a failed reset still completes`() {
+		val jar = temporaryFolder.newFile("lib.jar")
+		ZipOutputStream(jar.outputStream()).use { zip ->
+			zip.putNextEntry(ZipEntry("a/A.class"))
+			zip.write(byteArrayOf(0))
+			zip.closeEntry()
+		}
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
+		val fileSystem = CachingJarFileSystemProvider.newFileSystem(jar.toPath())!!
+		mockkStatic(SourceFileManager::class)
+		try {
+			every { SourceFileManager.clearCache() } throws NoClassDefFoundError("SourceFileManager")
+
+			server.shutdown()
+		} finally {
+			unmockkStatic(SourceFileManager::class)
+		}
+
+		assertThat(server.isShutDown).isTrue()
+		assertThat(fileSystem.isOpen).isFalse()
 	}
 
 	private fun emptyWorkspace(): Workspace = mockk(relaxed = true) { every { subProjects } returns emptyList() }

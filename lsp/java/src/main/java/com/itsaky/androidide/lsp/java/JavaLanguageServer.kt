@@ -132,15 +132,15 @@ class JavaLanguageServer : ILanguageServer {
 	// Guarded by compilerLifecycleLock. Whether a reset has ever started, so javac state may exist.
 	// Not the same as INITIALIZED: a re-sync sets the lifecycle back to PENDING while the previous
 	// project's compilers are still alive, and shutdown() must tear those down too.
-	private var javacStateBuilt = false
+	private var resetStarted = false
 
 	/**
 	 * Whether a reset has ever started, which is what decides [shutdown]'s javac teardown. Exposed
 	 * for the same reason as [isShutDown]: the teardown itself has no other visible effect.
 	 */
 	@VisibleForTesting
-	internal val hasJavacState: Boolean
-		get() = compilerLifecycleLock.withLock { javacStateBuilt }
+	internal val hasStartedReset: Boolean
+		get() = compilerLifecycleLock.withLock { resetStarted }
 
 	/**
 	 * Whether [shutdown] has run. Exposed because the lifecycle is otherwise unobservable from
@@ -212,10 +212,17 @@ class JavaLanguageServer : ILanguageServer {
 			// Blocks here if a reset is in flight (RESETTING can only be observed by another
 			// thread while the lock is held, never by us once we've acquired it), so this never
 			// races ensureProjectReset()'s own destroy/rebuild.
-			if (javacStateBuilt) {
-				JavaCompilerProvider.getInstance().destroy()
-				SourceFileManager.clearCache()
-				CacheFSInfoSingleton.clearCache()
+			if (resetStarted) {
+				// Throwable: a reset that failed in javac's class initialization (see ensureProjectReset)
+				// leaves these classes unusable, and their teardown then throws NoClassDefFoundError.
+				// The rest of shutdown must still run.
+				try {
+					JavaCompilerProvider.getInstance().destroy()
+					SourceFileManager.clearCache()
+					CacheFSInfoSingleton.clearCache()
+				} catch (e: Throwable) {
+					log.warn("Failed to tear down javac state on shutdown", e)
+				}
 			}
 			// Whatever the lifecycle: project open reads the boot classpath through these cached JAR
 			// file systems even when no Java file is ever used, and a JAR whose listing changed leaves
@@ -315,7 +322,7 @@ class JavaLanguageServer : ILanguageServer {
 			pendingWorkspace = null
 			compilerLifecycle = CompilerLifecycle.RESETTING
 			// Set before the reset runs: a reset that fails partway may still have built compilers.
-			javacStateBuilt = true
+			resetStarted = true
 
 			try {
 				// Once we have project initialized
