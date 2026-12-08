@@ -98,6 +98,18 @@ class SQLiteIndexRestoredCodedFieldTest {
 			assertThat(indexes()).doesNotContain(KEY_INDEX)
 		}
 
+	@Test
+	fun `without key lookups a source-scoped key lookup is served by the primary key`() =
+		runTest {
+			open(keyLookups = false).use {
+				it.insert(Entry("k1", JAR, "Foo", kind = "CLASS"))
+
+				val plan = it.explainQuery(IndexQuery(key = "k1", sourceId = JAR))
+				assertThat(plan).contains("_sid=? AND _key=?")
+				assertThat(plan).doesNotContain("SCAN")
+			}
+		}
+
 	private fun indexes(): List<String> =
 		SQLiteDatabase.openDatabase(context.getDatabasePath(DB_NAME).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
 			db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", arrayOf(TABLE)).use { c ->

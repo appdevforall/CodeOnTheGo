@@ -1731,11 +1731,13 @@ class SQLiteIndex<T : Indexable>(
 		}
 
 	/**
-	 * Whether [query] has a predicate its own SQL index narrows to few rows: a key, a non-empty
-	 * prefix, or a value match on a selective field.
+	 * Whether [query] has a predicate its own SQL index narrows to few rows: a key (when the
+	 * descriptor keeps [key lookups][IndexDescriptor.keyLookups]), a non-empty prefix, or a value
+	 * match on a selective field. Without the key index a key is served by the primary key
+	 * `(_sid, _key)`, which needs the scope to stay eligible.
 	 */
 	private fun hasSelectivePredicate(query: IndexQuery): Boolean =
-		query.key != null ||
+		(query.key != null && descriptor.keyLookups) ||
 			query.exactMatch.keys.any { it in selectiveFields } ||
 			query.anyOf.any { (field, values) -> field in selectiveFields && values.isNotEmpty() } ||
 			query.prefixMatch.any { (field, prefix) -> field in fieldColumns && prefix.isNotEmpty() }
