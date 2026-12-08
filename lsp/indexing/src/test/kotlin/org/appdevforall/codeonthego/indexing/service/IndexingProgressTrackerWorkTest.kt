@@ -272,6 +272,33 @@ class IndexingProgressTrackerWorkTest {
 	}
 
 	@Test
+	fun `a first measurement that moves the total through the average lifts the limits`() {
+		// a (1 symbol per class) runs; b (10,000 classes) hasn't started, so it takes the average.
+		// c is one class of 100 symbols: its own weight moves the total by 0.5%, but measuring it
+		// lifts the average to about 1.5, so b's share grows by half and the whole total by about a
+		// quarter.
+		val pass = tracker.openPass()
+		val a = Job()
+		val c = Job()
+		pass.track("a", a, 10_000)
+		pass.track("b", Job(), 10_000)
+		pass.track("c", c, 1)
+		var previous: Long? = null
+		for (tick in 1..20) {
+			now += TimeUnit.SECONDS.toNanos(1)
+			pass.reportWork("a", tick * 10, tick * 10, a)
+			previous = indexing.secondsLeft ?: previous
+		}
+		now += TimeUnit.SECONDS.toNanos(1)
+		pass.reportWork("c", 1, 100, c)
+
+		// The limits would allow 2% in a second; the new estimate (about 13% higher, as c's symbols
+		// also raise the measured rate) is taken at once.
+		assertThat(previous).isNotNull()
+		assertThat(indexing.secondsLeft!!.toDouble()).isGreaterThan(previous!! * 1.08)
+	}
+
+	@Test
 	fun `percent never decreases when a jar is added mid-pass`() {
 		val pass = tracker.openPass()
 		val a = Job()

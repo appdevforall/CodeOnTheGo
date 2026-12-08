@@ -148,6 +148,23 @@ class IndexingEtaEstimatorTest {
 		assertThat(at(30.0 + 11, 100, 500).secondsLeft).isNotNull()
 	}
 
+	@Test
+	fun `after the cap the next estimate is taken raw, not eased down from a day`() {
+		// A slow first window (the index lock contended) puts the estimate at the cap; then the
+		// rate picks up without any change of shape.
+		for (s in 0..10) at(s.toDouble(), s * 2, 300_000)
+		assertThat(at(11.0, 22, 300_000).secondsLeft).isNull()
+
+		var done = 22
+		var shown: Long? = null
+		for (s in 12..30) {
+			done += 1_000
+			shown = at(s.toDouble(), done, 300_000).secondsLeft ?: continue
+			assertThat(shown).isLessThan(23 * 60 * 60L)
+		}
+		assertThat(shown).isNotNull()
+	}
+
 	/*
 	 * The J7 shape from ADFA-7443, in symbols (the unit the tracker feeds): the 59 small sources
 	 * write 56,636 by 61 s while android.jar (96,143) writes about 8,000 in the first 60 s, then 800

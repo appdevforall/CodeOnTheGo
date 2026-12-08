@@ -143,10 +143,15 @@ class IndexingEtaEstimator(
 				val floor = previous - elapsed - band
 				rawSeconds.coerceIn(floor, ceiling)
 			}.coerceAtLeast(0.0)
+		// At the cap the figure is not a measurement: show the percent alone, and take the next
+		// estimate raw rather than easing it down from a day.
+		if (shown >= MAX_SECONDS) {
+			lastSeconds = null
+			return null
+		}
 		lastSeconds = shown
 		lastSecondsNanos = now
-		// At the cap the figure is not a measurement; show the percent alone.
-		return if (shown >= MAX_SECONDS) null else Math.round(shown)
+		return Math.round(shown)
 	}
 
 	private companion object {

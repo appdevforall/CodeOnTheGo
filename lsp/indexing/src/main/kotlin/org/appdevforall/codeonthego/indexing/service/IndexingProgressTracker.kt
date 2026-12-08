@@ -39,7 +39,8 @@ class IndexingProgressTracker(
 	private var lastPublishNanos: Long? = null
 
 	// Set when the work model changes shape (a source tracked or superseded, or a source's first
-	// measured symbols per class moving the total by more than SHAPE_SHIFT), so the estimator may
+	// measured symbols per class moving the whole total, through its own weight and the average the
+	// unmeasured sources take, by more than SHAPE_SHIFT), so the estimator may
 	// jump instead of easing. A small JAR's first measurement and plain drift in measured ratios
 	// are not changes of shape: hundreds of them arrive in the first tens of seconds.
 	private var modelChanged = false
@@ -148,10 +149,10 @@ class IndexingProgressTracker(
 				val symbols = maxOf(symbolsDone, work.symbolsDone)
 				if (classes == work.classesDone && symbols == work.symbolsDone) return
 				val firstMeasured = !work.hasSymbols && symbols > 0 && classes > 0
-				val shift = if (firstMeasured) work.classTotal * abs(symbols.toDouble() / classes - averageRatio()) else 0.0
-				if (firstMeasured && shift > SHAPE_SHIFT * totalWork()) modelChanged = true
+				val totalBefore = if (firstMeasured) totalWork() else 0.0
 				work.classesDone = classes
 				work.symbolsDone = symbols
+				if (firstMeasured && abs(totalWork() - totalBefore) > SHAPE_SHIFT * totalBefore) modelChanged = true
 				val last = lastPublishNanos
 				if (last == null || clock() - last >= PUBLISH_INTERVAL_NANOS) publish()
 			}
