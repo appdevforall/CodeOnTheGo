@@ -277,6 +277,9 @@ open class EditorHandlerActivity :
 						dismissible({ currentIdeEditor()?.isShowingPopupWindow == true }) {
 							currentIdeEditor()?.ensureWindowsDismissed()
 						},
+						dismissible({ getCurrentEditor()?.isSearchOptionsShowing == true }) {
+							getCurrentEditor()?.dismissSearchOptions()
+						},
 						dismissible({ getCurrentEditor()?.isSearchActive == true }, ::closeFindInFile),
 					),
 				drawerEntries =

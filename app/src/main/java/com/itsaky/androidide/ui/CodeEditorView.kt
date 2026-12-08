@@ -380,6 +380,15 @@ class CodeEditorView(
 		_searchLayout?.endSearchMode()
 	}
 
+	/** Whether the find-in-file bar's options popup is showing. */
+	val isSearchOptionsShowing: Boolean
+		get() = _searchLayout?.isOptionsPopupShowing == true
+
+	/** Closes the find-in-file bar's options popup, leaving the bar open. */
+	fun dismissSearchOptions() {
+		_searchLayout?.dismissOptionsPopup()
+	}
+
 	/**
 	 * Mark this files as saved. Even if it not saved.
 	 */

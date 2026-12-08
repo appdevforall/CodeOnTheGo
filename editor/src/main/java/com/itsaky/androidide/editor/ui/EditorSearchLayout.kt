@@ -73,6 +73,17 @@ class EditorSearchLayout(
 	private var searchOptions = SearchOptions(true, false)
 	private val findInFileBinding: LayoutFindInFileBinding = LayoutFindInFileBinding.inflate(LayoutInflater.from(context))
 	private val optionsMenu: PopupMenu
+	private var optionsPopup: PopupWindow? = null
+
+	/** Whether the search options popup is showing. It takes no focus, so keys still reach the activity. */
+	val isOptionsPopupShowing: Boolean
+		get() = optionsPopup?.isShowing == true
+
+	/** Closes the search options popup, leaving the find-in-file bar open. */
+	fun dismissOptionsPopup() {
+		optionsPopup?.dismiss()
+		optionsPopup = null
+	}
 
 	init {
 		findInFileBinding.prev.setOnClickListener(::onSearchActionClick)
@@ -227,6 +238,7 @@ class EditorSearchLayout(
 			setOnLongClickListener(tooltipListener)
 		}
 
+		optionsPopup = popupWindow
 		popupWindow.showAsDropDown(anchorView, 0, -anchorView.height)
 	}
 
@@ -286,6 +298,8 @@ class EditorSearchLayout(
 
 	/** Ends search mode and hides the find-in-file bar, as its close button does. */
 	fun endSearchMode() {
+		// The popup is its own window, so hiding the bar would leave it floating over the editor.
+		dismissOptionsPopup()
 		KeyboardUtils.hideSoftInput(findInFileBinding.searchInput)
 		if (this.searchInputTextWatcher == null) {
 			return
