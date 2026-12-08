@@ -106,8 +106,13 @@ object CombinedJarScanner {
 	 * Everything under META-INF is skipped. A multi-release JAR's META-INF/versions/<n>/ copy of a
 	 * class shares the base class's key within one source, so indexing it would replace the base
 	 * row.
+	 *
+	 * JarContentIdentity hashes exactly these entries, so equal identities give equal rows only while
+	 * the scanner reads nothing but class entries. A change that makes it read anything else (for
+	 * example META-INF's `*.kotlin_module` for facades) needs a `c2:` identity or a FORMAT_VERSION bump
+	 * (ADFA-7435, agreed with ADFA-7441).
 	 */
-	private fun isIndexableClassEntry(relativePath: String): Boolean {
+	internal fun isIndexableClassEntry(relativePath: String): Boolean {
 		if (!relativePath.endsWith(".class")) return false
 		if (relativePath.startsWith("META-INF/")) return false
 		val fileName = relativePath.substringAfterLast('/')

@@ -52,6 +52,8 @@ import java.util.Collections
  * The scope carries a [SupervisorJob] and a [CoroutineExceptionHandler]: a [refresh] whose
  * [jarsToIndex] throws logs the failure instead of cancelling the scope, so a later [refresh]
  * still runs its pass.
+ *
+ * [clock] gives the time a pass marks its sources used at; pruning compares against it.
  */
 abstract class JarIndexingService(
 	protected val context: Context,
@@ -60,6 +62,7 @@ abstract class JarIndexingService(
 	private val unreadableJarReporter: (List<String>) -> Unit = ::reportUnreadableClasspathJars,
 	private val unreadableJarFilter: (Collection<String>) -> List<String> = { it.toList() },
 	private val indexFactory: (Context, String, String, IndexSessionLifetime?) -> JvmSymbolIndex = JvmSymbolIndex::createSqliteIndex,
+	private val clock: () -> Long = System::currentTimeMillis,
 ) : IndexingService {
 	companion object {
 		private val log = LoggerFactory.getLogger(JarIndexingService::class.java)
