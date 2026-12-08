@@ -149,15 +149,24 @@ class JavaLanguageServerLifecycleTest {
 	}
 
 	// analyzeSelected() launches analyze() with no exception handler, so a reset failure thrown from
-	// it would reach the app's crash handler. The reset always fails in JVM tests (see above).
+	// it would reach the app's crash handler.
 	@Test
 	fun `a failed reset during analysis returns no update instead of throwing`() {
 		val server = newServer()
 		// Diagnostics on whatever the preferences say, so analysis reaches the reset.
 		server.applySettings(mockk<IServerSettings>(relaxed = true) { every { diagnosticsEnabled() } returns true })
 		server.setupWithProject(emptyWorkspace())
+		// Make the reset fail whatever ran before: it fails by itself in JVM tests only until a test
+		// class sets up a real project (JavaLSPTest), which in a full run comes first.
+		mockkStatic(SourceFileManager::class)
+		val result =
+			try {
+				every { SourceFileManager.clearCache() } throws NoClassDefFoundError("SourceFileManager")
 
-		val result = runBlocking { server.analyze(temporaryFolder.newFile("A.java").toPath()) }
+				runBlocking { server.analyze(temporaryFolder.newFile("A.java").toPath()) }
+			} finally {
+				unmockkStatic(SourceFileManager::class)
+			}
 
 		assertThat(result).isSameInstanceAs(DiagnosticResult.NO_UPDATE)
 		// The analysis reached the reset; NO_UPDATE is not from an earlier exit.
