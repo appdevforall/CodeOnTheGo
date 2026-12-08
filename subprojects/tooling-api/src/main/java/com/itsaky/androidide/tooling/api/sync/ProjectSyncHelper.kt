@@ -1,5 +1,6 @@
 package com.itsaky.androidide.tooling.api.sync
 
+import com.itsaky.androidide.project.AndroidModels
 import com.itsaky.androidide.project.FileInfo
 import com.itsaky.androidide.project.GradleModels
 import com.itsaky.androidide.project.SyncMeta
@@ -599,8 +600,71 @@ object ProjectSyncHelper {
 			}
 		}
 
+		// Last, because it parses the whole project cache: only a project that would otherwise
+		// reuse its saved model pays for it.
+		val missingJar = findMissingLibraryJar(projectCacheFile)
+		if (missingJar != null) {
+			logger.debug("NEED_SYNC: library JAR named by the saved project model is missing: {}", missingJar)
+			return true
+		}
+
 		return false
 	}
+
+	/**
+	 * Find a library JAR the saved project model names that no longer exists, for example because
+	 * Gradle pruned its transforms cache. Reusing such a model leaves those libraries out of the
+	 * symbol index with nothing to say why, so the caller syncs instead.
+	 *
+	 * An unreadable cache yields `null`: [checkSyncNeeded] already ends in a sync or a cache read
+	 * error for it, and a second policy here would only hide which one applies.
+	 *
+	 * @param cacheFile The project cache file.
+	 * @return The first missing JAR in model order, or `null` if none is missing.
+	 */
+	suspend fun findMissingLibraryJar(cacheFile: File): File? =
+		readGradleBuild(cacheFile)
+			.getOrNull()
+			?.let { build -> libraryJarsOf(build).firstOrNull { !it.exists() } }
+
+	/**
+	 * The library JARs [build] points at: the ones the library symbol index would index, before
+	 * its `exists()` filter. Walks the proto fields rather than the `ModuleProject` classes
+	 * because those drop missing files on the way (`JavaModule.getDependencyClassPaths`) and need
+	 * the live workspace.
+	 *
+	 * Left out, because a sync does not create them and a missing one would make every open sync:
+	 * a module's own build output (`classesJarPath`, each artifact's `classJarPaths`), absent until
+	 * the project is first built, and the boot classpath (the SDK's `android.jar`).
+	 *
+	 * An AAR's compile JARs only count once its extracted directory is gone, shown by its manifest
+	 * being gone too. While the directory is there, a missing JAR may just be one the AAR does not
+	 * contain, which a sync cannot create, so it would resync on every open.
+	 */
+	private fun libraryJarsOf(build: GradleModels.GradleBuild): Sequence<File> =
+		sequence {
+			for (project in listOf(build.rootProject) + build.subProjectList) {
+				if (project.hasAndroidProject()) {
+					val android = project.androidProject
+					for (library in android.variantDependencies.librariesMap.values) {
+						if (library.type == AndroidModels.LibraryType.ExternalJavaLibrary && library.hasArtifactPath()) {
+							yield(File(library.artifactPath))
+						} else if (library.type == AndroidModels.LibraryType.ExternalAndroidLibrary &&
+							library.hasAndroidLibraryData() &&
+							!File(library.androidLibraryData.manifestFilePath).exists()
+						) {
+							library.androidLibraryData.compileJarFilePathsList.forEach { yield(File(it)) }
+						}
+					}
+				} else if (project.hasJavaProject()) {
+					for (dependency in project.javaProject.dependencyList) {
+						if (dependency.hasJarFilePath()) {
+							yield(File(dependency.jarFilePath))
+						}
+					}
+				}
+			}
+		}.filter { it.extension == "jar" || it.extension == "aar" }
 
 	/**
 	 * Delete the sync metadata and project model cache files for the given project directory.
