@@ -28,9 +28,9 @@ val JVM_LIBRARY_SYMBOL_INDEX = IndexKey<JvmSymbolIndex>("jvm-library-symbols")
  * A pass runs on initialization and whenever a language server calls [refresh] at project setup. The
  * initialization pass is what indexes the libraries when those calls came before initialization,
  * since a [refresh] before then finds no index and does nothing. Every pass sets the active source
- * set and stats each JAR; one already indexed costs only that stat and fingerprint read and opens no
- * "Index libraries" phase, but a JAR the earlier pass failed to index still has no fingerprint and is
- * rescanned, opening a phase of its own.
+ * set and stats each JAR; one whose stat matches its recorded link costs only that stat and opens no
+ * "Index libraries" phase, nor does a library already indexed for another project. A JAR the earlier
+ * pass failed to index is rescanned, opening a phase of its own.
  *
  * A pass that submits at least one JAR not already being indexed is profiled as the [Memprof] phase
  * "Index libraries", which ends, emitting `library_index_complete`, once the pass's JARs are indexed

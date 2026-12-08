@@ -10,12 +10,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
+import org.appdevforall.codeonthego.indexing.api.PathLink
+import org.appdevforall.codeonthego.indexing.api.PathRecord
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
 import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
@@ -30,9 +35,10 @@ import java.util.Collections
  * project model.
  *
  * Owns the index instance, the single-submitter mutex that serializes [refresh] passes, and the
- * fingerprint-driven reindex loop: only a JAR whose [jarFingerprint] changed since it was last
- * indexed is re-scanned, and [JvmSymbolIndex.optimizeAfter] runs once the whole pass finishes. A
- * subclass supplies [indexKey], [dbName], [indexName] and [jarsToIndex].
+ * reindex loop: each JAR's path is linked to the [identity][JarContentIdentity] of its classes, read
+ * again only when its [stat][jarFingerprint] changed, and each identity not yet indexed is scanned
+ * once, so a library several projects share is indexed once. [JvmSymbolIndex.optimizeAfter] runs once
+ * the whole pass finishes. A subclass supplies [indexKey], [dbName], [indexName] and [jarsToIndex].
  *
  * Every pass reports the JARs it submits to [progressTracker] and closes its tracker pass in a
  * `finally`, so a pass that throws or is cancelled cannot leave the indexing state stuck.
@@ -61,11 +67,16 @@ abstract class JarIndexingService(
 	private val workspaceSupplier: () -> Workspace? = { ProjectManagerImpl.getInstance().workspace },
 	private val unreadableJarReporter: (List<String>) -> Unit = ::reportUnreadableClasspathJars,
 	private val unreadableJarFilter: (Collection<String>) -> List<String> = { it.toList() },
-	private val indexFactory: (Context, String, String, IndexSessionLifetime?) -> JvmSymbolIndex = JvmSymbolIndex::createSqliteIndex,
+	private val indexFactory: (Context, String, String, IndexSessionLifetime?) -> JvmSymbolIndex = { c, db, name, lifetime ->
+		JvmSymbolIndex.createSqliteIndex(c, db, name, lifetime, contentIdentity = true)
+	},
 	private val clock: () -> Long = System::currentTimeMillis,
 ) : IndexingService {
 	companion object {
 		private val log = LoggerFactory.getLogger(JarIndexingService::class.java)
+
+		/** Reads JAR identities four at a time; each read is the JAR's central directory. */
+		private val hashDispatcher = Dispatchers.IO.limitedParallelism(4)
 	}
 
 	/** Key this service's index is registered under. */
@@ -84,6 +95,21 @@ abstract class JarIndexingService(
 
 	private var jarIndex: JvmSymbolIndex? = null
 	private val indexingMutex = Mutex()
+
+	/** The JARs of the last pass that linked them; pruning never removes their sources. */
+	@Volatile
+	private var activeJars: Set<String> = emptySet()
+
+	/** What a [reindex] pass submitted, and whether it linked the current JARs, which pruning requires. */
+	private class ReindexResult(
+		val jobs: List<Job>,
+		val linked: Boolean,
+	) {
+		companion object {
+			val NOT_LINKED = ReindexResult(emptyList(), false)
+		}
+	}
+
 	private val coroutineScope =
 		CoroutineScope(
 			SupervisorJob() +
@@ -110,7 +136,7 @@ abstract class JarIndexingService(
 		coroutineScope.launch {
 			progressTracker.openPass().use { pass ->
 				val unreadableJars = Collections.synchronizedSet(linkedSetOf<String>())
-				val jobs = indexingMutex.withLock { reindex(pass, unreadableJars) }
+				val jobs = indexingMutex.withLock { reindex(pass, unreadableJars) }.jobs
 				completePass(jobs, pass.newlyCounted)
 				if (unreadableJars.isNotEmpty()) {
 					val newlyUnreadable = unreadableJarFilter(unreadableJars)
@@ -135,24 +161,29 @@ abstract class JarIndexingService(
 	}
 
 	/**
-	 * Submits every JAR whose fingerprint changed since it was last indexed, tracking each on [pass],
-	 * and returns the submitted jobs. A JAR whose scan cannot open it has its path added to
+	 * Links every JAR's path to its [identity][JarContentIdentity] and submits each identity not yet
+	 * indexed, tracking each on [pass]. A JAR whose scan cannot open it has its path added to
 	 * [unreadableJars].
 	 */
 	private suspend fun reindex(
 		pass: IndexingProgressTracker.Pass,
 		unreadableJars: MutableSet<String>,
-	): List<Job> {
+	): ReindexResult {
 		val index =
 			this.jarIndex ?: run {
 				log.warn("[{}] Not indexing. Index not initialized.", id)
-				return emptyList()
+				return ReindexResult.NOT_LINKED
+			}
+		val sources =
+			index.contentSources ?: run {
+				log.warn("[{}] Not indexing. Index does not key sources by content.", id)
+				return ReindexResult.NOT_LINKED
 			}
 
 		val workspace =
 			workspaceSupplier() ?: run {
 				log.warn("[{}] Not indexing. Workspace model not available.", id)
-				return emptyList()
+				return ReindexResult.NOT_LINKED
 			}
 
 		val jars = jarsToIndex(workspace)
@@ -165,26 +196,25 @@ abstract class JarIndexingService(
 		index.setActiveSources(jars)
 
 		/*
-		 * Step 2: Index any JAR that is not cached, or was cached with a different fingerprint:
-		 * a JAR rebuilt at the same path (a snapshot, a local file dependency) is re-scanned.
-		 * Newly cached JARs are automatically visible because they're already in the active set.
-		 *
-		 * The fingerprints are read once, before this pass starts any job: a per-JAR read waits on
-		 * the index lock behind every batch the jobs submitted so far are writing, which stretched
-		 * the submission of 404 JARs to minutes and grew the progress total one JAR at a time.
+		 * Step 2: link each JAR's path to the identity of its classes, read again only when the JAR's
+		 * stat changed, then scan each identity not yet indexed once, under the first of its paths. A
+		 * library already indexed for another project is visible at once. The records are read and the
+		 * links written in one call each: a per-JAR call waits on the index lock behind every batch the
+		 * running jobs write, which stretched the submission of 404 JARs to minutes.
 		 */
-		val indexedFingerprints = index.sourceFingerprints()
+		val links = identify(jars, sources.pathRecords())
+		val notIndexed = sources.linkPaths(links, clock())
+		activeJars = jars
 		val jobs = mutableListOf<Job>()
-		for (jarPath in jars) {
-			val fingerprint = jarFingerprint(File(jarPath))
-			if (indexedFingerprints[jarPath] != fingerprint) {
-				val job =
-					index.indexSource(jarPath, skipIfExists = true, fingerprint = fingerprint) { sourceId ->
-						scanTrackingUnreadable(jarPath, sourceId, unreadableJars)
-					}
-				pass.track(jarPath, job)
-				jobs += job
-			}
+		for ((identity, group) in links.filter { it.identity in notIndexed }.groupBy { it.identity }) {
+			val jarPath = group.minOf { it.path }
+			log.debug("[{}] {} is indexed as {}", id, jarPath, identity)
+			val job =
+				index.indexSource(identity, skipIfExists = true, fingerprint = identity) { sourceId ->
+					scanTrackingUnreadable(jarPath, sourceId, unreadableJars)
+				}
+			pass.track(identity, job)
+			jobs += job
 		}
 
 		if (jobs.isNotEmpty()) {
@@ -192,8 +222,34 @@ abstract class JarIndexingService(
 		} else {
 			log.info("[{}] All JARs already cached, nothing to index", id)
 		}
-		return jobs
+		return ReindexResult(jobs, linked = true)
 	}
+
+	/**
+	 * Pairs each of [jars] with its stat and identity, taking the identity from [records] when the stat
+	 * matches the one recorded with it, and reading the JAR otherwise.
+	 */
+	private suspend fun identify(
+		jars: Set<String>,
+		records: Map<String, PathRecord>,
+	): List<PathLink> =
+		withContext(hashDispatcher) {
+			jars
+				.map { path ->
+					async {
+						val jar = File(path)
+						val stat = jarFingerprint(jar)
+						val record = records[path]
+						val known =
+							when (stat) {
+								record?.pendingStat -> record?.pendingIdentity
+								record?.stat -> record?.identity
+								else -> null
+							}
+						PathLink(path, stat, known ?: JarContentIdentity.identityOf(jar))
+					}
+				}.awaitAll()
+		}
 
 	override fun close() {
 		coroutineScope.cancelIfActive("$id indexing service closed")

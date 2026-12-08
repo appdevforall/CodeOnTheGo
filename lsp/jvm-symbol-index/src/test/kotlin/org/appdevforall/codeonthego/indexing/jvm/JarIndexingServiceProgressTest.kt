@@ -12,8 +12,9 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import org.appdevforall.codeonthego.indexing.InMemoryIndex
 import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
+import org.appdevforall.codeonthego.indexing.SQLiteIndex
+import org.appdevforall.codeonthego.indexing.api.ContentAddressedSources
 import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
@@ -54,7 +55,17 @@ class JarIndexingServiceProgressTest {
 
 	@Test
 	fun `a refresh counts every changed JAR without waiting on a per-JAR fingerprint read`() {
-		val backing = GatedFingerprintIndex(InMemoryIndex(JvmSymbolDescriptor))
+		val backing =
+			GatedFingerprintIndex(
+				SQLiteIndex(
+					descriptor = JvmSymbolDescriptor,
+					context = context,
+					dbName = DB_NAME,
+					formatVersion = JvmSymbolIndex.FORMAT_VERSION,
+					name = INDEX_NAME,
+					contentIdentity = true,
+				),
+			)
 		val service =
 			TestService(
 				jars = setOf(jar("a.jar"), jar("b.jar"), jar("c.jar")),
@@ -149,8 +160,9 @@ class JarIndexingServiceProgressTest {
 	 * does while indexing jobs write.
 	 */
 	private class GatedFingerprintIndex(
-		private val backing: Index<JvmSymbol>,
-	) : Index<JvmSymbol> by backing {
+		private val backing: SQLiteIndex<JvmSymbol>,
+	) : Index<JvmSymbol> by backing,
+		ContentAddressedSources by backing {
 		val gate = CompletableDeferred<Unit>()
 
 		override suspend fun sourceFingerprint(sourceId: String): String? {
@@ -162,7 +174,9 @@ class JarIndexingServiceProgressTest {
 	private inner class TestService(
 		private val jars: Set<String>,
 		private val onComplete: suspend () -> Unit = {},
-		indexFactory: (Context, String, String, IndexSessionLifetime?) -> JvmSymbolIndex = JvmSymbolIndex::createSqliteIndex,
+		indexFactory: (Context, String, String, IndexSessionLifetime?) -> JvmSymbolIndex = { c, d, n, l ->
+			JvmSymbolIndex.createSqliteIndex(c, d, n, l, contentIdentity = true)
+		},
 	) : JarIndexingService(context, tracker, workspaceSupplier = { mockk<Workspace>() }, indexFactory = indexFactory) {
 		var stateWhileCompleting: IndexingState? = null
 
