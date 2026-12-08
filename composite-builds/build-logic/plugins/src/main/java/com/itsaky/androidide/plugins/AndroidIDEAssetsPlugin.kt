@@ -71,54 +71,48 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 				// Add logsender.aar
 				registerLogSenderAarCopierTask(variant, variantNameCapitalized)
 
-				// Split-assets variants (debug, profileable) read both plugin zips from the
-				// split-assets zip (SplitAssetsInstaller), built by :app:assembleAssets. Copying
-				// them into the APK would only pull the plugin-api release pipeline into every
-				// debug build (ADFA-7419).
-				if (hasBundledAssets(variant)) {
-					// Add plugin-artifacts.zip
-					registerPluginArtifactsCopierTask(variant, variantNameCapitalized)
-
-					// Add plugin-maven-repo.zip
-					registerPluginMavenRepoCopierTask(variant, variantNameCapitalized)
-				}
+				// Plugin zips are skipped for split-assets variants (see registerAppZipCopierTask).
+				registerAppZipCopierTask(
+					variant = variant,
+					variantName = variantNameCapitalized,
+					taskSuffix = "PluginArtifacts",
+					projectTask = "createPluginArtifactsZip",
+					zipName = "plugin-artifacts.zip",
+				)
+				registerAppZipCopierTask(
+					variant = variant,
+					variantName = variantNameCapitalized,
+					taskSuffix = "PluginMavenRepo",
+					projectTask = "createPluginMavenRepoZip",
+					zipName = "plugin-maven-repo.zip",
+				)
 			}
 		}
 	}
 
-	private fun Project.registerPluginArtifactsCopierTask(
+	/**
+	 * Copies a zip built by an `:app` task into the APK assets as Brotli.
+	 *
+	 * Split-assets variants (debug, profileable) read the plugin zips from the split-assets zip
+	 * (SplitAssetsInstaller), built by `:app:assembleAssets`. Copying them into the APK would only pull
+	 * the plugin-api release pipeline into every debug build (ADFA-7419), so they are skipped here.
+	 */
+	private fun Project.registerAppZipCopierTask(
 		variant: Variant,
 		variantName: String,
+		taskSuffix: String,
+		projectTask: String,
+		zipName: String,
 	) {
-		val taskName = "copy${variantName}PluginArtifacts"
-		val projectPath = ":app"
-		val projectTask = "createPluginArtifactsZip"
+		if (!hasBundledAssets(variant)) return
+
 		val inputFile: (Project) -> Provider<RegularFile> =
-			{ _ -> rootProject.providers.provider { rootProject.layout.projectDirectory.file("assets/plugin-artifacts.zip") } }
+			{ _ -> rootProject.providers.provider { rootProject.layout.projectDirectory.file("assets/$zipName") } }
 
 		addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
 			variant = variant,
-			taskName = taskName,
-			projectPath = projectPath,
-			projectTask = projectTask,
-			onGetInputFile = inputFile,
-		)
-	}
-
-	private fun Project.registerPluginMavenRepoCopierTask(
-		variant: Variant,
-		variantName: String,
-	) {
-		val taskName = "copy${variantName}PluginMavenRepo"
-		val projectPath = ":app"
-		val projectTask = "createPluginMavenRepoZip"
-		val inputFile: (Project) -> Provider<RegularFile> =
-			{ _ -> rootProject.providers.provider { rootProject.layout.projectDirectory.file("assets/plugin-maven-repo.zip") } }
-
-		addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
-			variant = variant,
-			taskName = taskName,
-			projectPath = projectPath,
+			taskName = "copy$variantName$taskSuffix",
+			projectPath = ":app",
 			projectTask = projectTask,
 			onGetInputFile = inputFile,
 		)
