@@ -29,6 +29,7 @@ import com.itsaky.androidide.progress.ProgressManager
 import com.itsaky.androidide.projects.FileManager
 import io.github.rosemoe.sora.lang.completion.CompletionCancelledException
 import org.appdevforall.codeonthego.indexing.api.indexQuery
+import org.appdevforall.codeonthego.indexing.jvm.CompletionCandidate
 import org.appdevforall.codeonthego.indexing.jvm.JvmClassInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmFunctionInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
@@ -440,8 +441,6 @@ private fun KaSession.collectUnimportedSymbols(to: MutableList<CompletionItem>) 
 	collectUnimportedSymbolMatches(
 		indexes = indexes,
 		partial = ctx.partial,
-		kinds = UNIMPORTED_SYMBOL_KINDS,
-		topLevelKinds = UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS,
 		limit = UNIMPORTED_SYMBOL_DISPLAY_LIMIT,
 		fetchBudget = UNIMPORTED_SYMBOL_FETCH_BUDGET,
 		accept = ::addCompletionItem,
@@ -467,13 +466,11 @@ private fun KaSession.collectUnimportedSymbols(to: MutableList<CompletionItem>) 
  * remembered too, so the same physical row surfacing again from the prefix stage is skipped without
  * a second call to [accept].
  *
- * [kinds] are matched wherever they are declared, [topLevelKinds] only at the top level.
+ * Each stage asks for [CompletionCandidate.ANYWHERE] and then [CompletionCandidate.TOP_LEVEL] rows.
  */
 internal fun collectUnimportedSymbolMatches(
 	indexes: List<JvmSymbolIndex>,
 	partial: String,
-	kinds: Set<JvmSymbolKind>,
-	topLevelKinds: Set<JvmSymbolKind> = emptySet(),
 	limit: Int,
 	fetchBudget: Int,
 	accept: (JvmSymbol) -> Boolean,
@@ -504,12 +501,12 @@ internal fun collectUnimportedSymbolMatches(
 	}
 
 	fun exactMatches(index: JvmSymbolIndex): Sequence<JvmSymbol> =
-		index.findBySimpleName(partial, limit = limit, kinds = kinds) +
-			index.findBySimpleName(partial, limit = limit, kinds = topLevelKinds, topLevelOnly = true)
+		index.findCompletionCandidatesNamed(partial, CompletionCandidate.ANYWHERE, limit) +
+			index.findCompletionCandidatesNamed(partial, CompletionCandidate.TOP_LEVEL, limit)
 
 	fun prefixMatches(index: JvmSymbolIndex): Sequence<JvmSymbol> =
-		index.findByPrefix(partial, limit = fetchBudget, kinds = kinds) +
-			index.findByPrefix(partial, limit = fetchBudget, kinds = topLevelKinds, topLevelOnly = true)
+		index.findCompletionCandidatesByPrefix(partial, CompletionCandidate.ANYWHERE, fetchBudget) +
+			index.findCompletionCandidatesByPrefix(partial, CompletionCandidate.TOP_LEVEL, fetchBudget)
 
 	val exactSources = indexes.map { index -> { exactMatches(index) } }
 	val prefixSources = indexes.map { index -> { prefixMatches(index) } }
@@ -557,33 +554,10 @@ internal fun <T> collectUpToLimit(
 }
 
 /**
- * The kinds unimported-symbol completion offers wherever they are declared: classifiers and
- * extensions.
- *
- * A file facade is not a classifier, and Kotlin cannot name one. A companion object is reached
- * through its class, so offering every `Companion` in the index by that bare name only adds noise.
- */
-internal val UNIMPORTED_SYMBOL_KINDS: Set<JvmSymbolKind> =
-	(JvmSymbolKind.CLASSIFIER_KINDS - JvmSymbolKind.COMPANION_OBJECT) +
-		JvmSymbolKind.EXTENSION_FUNCTION +
-		JvmSymbolKind.EXTENSION_PROPERTY
-
-/**
- * The kinds unimported-symbol completion offers only when declared at the top level.
- *
- * A member is reached through its receiver, never imported by name. Constructors and Java fields
- * are always members, so they are not here at all.
- */
-internal val UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS: Set<JvmSymbolKind> =
-	setOf(JvmSymbolKind.FUNCTION, JvmSymbolKind.PROPERTY)
-
-/**
  * Whether [symbol] can be offered as an unimported completion, whose bare name Kotlin resolves once
  * the item's auto-import is applied.
  */
-internal fun isUnimportedSymbolCandidate(symbol: JvmSymbol): Boolean =
-	symbol.kind in UNIMPORTED_SYMBOL_KINDS ||
-		(symbol.kind in UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS && symbol.isTopLevel)
+internal fun isUnimportedSymbolCandidate(symbol: JvmSymbol): Boolean = CompletionCandidate.of(symbol) != null
 
 context(ctx: AnalysisContext)
 private fun KaSession.buildUnimportedSymbolItem(symbol: JvmSymbol): CompletionItem? {

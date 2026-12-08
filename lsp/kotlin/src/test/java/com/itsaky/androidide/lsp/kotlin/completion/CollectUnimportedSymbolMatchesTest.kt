@@ -84,7 +84,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex, libraryIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 1,
 			fetchBudget = 10,
 			accept = {
@@ -108,7 +107,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(libraryIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 10,
 			fetchBudget = 10,
 			accept = {
@@ -130,7 +128,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 10,
 			fetchBudget = 10,
 			accept = {
@@ -159,7 +156,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex, libraryIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 10,
 			fetchBudget = 10,
 			accept = { symbol ->
@@ -186,7 +182,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 10,
 			fetchBudget = 10,
 			accept = {
@@ -213,7 +208,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex),
 			partial = "foo",
-			kinds = setOf(JvmSymbolKind.FUNCTION),
 			limit = 10,
 			fetchBudget = 10,
 			accept = {
@@ -237,8 +231,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(libraryIndex),
 			partial = "get",
-			kinds = UNIMPORTED_SYMBOL_KINDS,
-			topLevelKinds = UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS,
 			limit = 10,
 			fetchBudget = 3,
 			accept = { symbol -> isUnimportedSymbolCandidate(symbol).also { if (it) accepted += symbol } },
