@@ -160,6 +160,8 @@ class JavaLanguageServerLifecycleTest {
 		val result = runBlocking { server.analyze(temporaryFolder.newFile("A.java").toPath()) }
 
 		assertThat(result).isSameInstanceAs(DiagnosticResult.NO_UPDATE)
+		// The analysis reached the reset; NO_UPDATE is not from an earlier exit.
+		assertThat(server.hasUsedJavac).isTrue()
 	}
 
 	@Test

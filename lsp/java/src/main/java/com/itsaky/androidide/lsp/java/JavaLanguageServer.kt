@@ -478,8 +478,9 @@ class JavaLanguageServer : ILanguageServer {
 			throw e
 		} catch (e: Throwable) {
 			// analyzeSelected() launches this with no exception handler, so a rethrow would reach the
-			// app's crash handler. The failed reset re-queued the workspace; the next tick retries it.
-			log.warn("Project reset failed; skipping this analysis", e)
+			// app's crash handler. ensureProjectReset() logged it and re-queued the workspace; the next
+			// .java interaction (an edit, a file open or a sync re-arms analysis) retries it.
+			log.warn("Project reset failed; skipping this analysis")
 			return DiagnosticResult.NO_UPDATE
 		}
 
