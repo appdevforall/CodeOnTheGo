@@ -168,7 +168,8 @@ data class IndexField(
  * - [partialOn] is null or the leader. The leader loses its single-column index, which is safe only
  *   when this index covers every row that one served.
  * - No other composite index has the same [fields]. The SQL name leaves out [partialOn], so they would merge.
- * - No other index has the same generated SQL name, which joins the field columns with `_`.
+ * - No other created index has the same generated SQL name, which joins the field columns with `_`.
+ *   SQLite ignores ASCII case in index names, so this check does too. A leader's own index is never created.
  *
  * @param partialOn A field the index is limited to: only rows where it is not NULL. It must be the
  *                  leader. A query uses the index only when it constrains that field to a value.
