@@ -129,18 +129,20 @@ class JavaLanguageServer : ILanguageServer {
 	private var pendingWorkspace: Workspace? = null
 	private var compilerLifecycle = CompilerLifecycle.PENDING
 
-	// Guarded by compilerLifecycleLock. Whether a reset has ever started, so javac state may exist.
-	// Not the same as INITIALIZED: a re-sync sets the lifecycle back to PENDING while the previous
-	// project's compilers are still alive, and shutdown() must tear those down too.
-	private var resetStarted = false
+	// Guarded by compilerLifecycleLock. Whether javac state may exist: set when a reset starts and
+	// wherever a compiler can be built (getCompiler, onContentChange, analyze), since those can run
+	// before setupWithProject() queues a reset. Not the same as INITIALIZED: a re-sync sets the
+	// lifecycle back to PENDING while the previous project's compilers are still alive, and
+	// shutdown() must tear those down too.
+	private var javacUsed = false
 
 	/**
-	 * Whether a reset has ever started, which is what decides [shutdown]'s javac teardown. Exposed
-	 * for the same reason as [isShutDown]: the teardown itself has no other visible effect.
+	 * Whether javac state may exist, which is what decides [shutdown]'s javac teardown. Exposed for
+	 * the same reason as [isShutDown]: the teardown itself has no other visible effect.
 	 */
 	@VisibleForTesting
-	internal val hasStartedReset: Boolean
-		get() = compilerLifecycleLock.withLock { resetStarted }
+	internal val hasUsedJavac: Boolean
+		get() = compilerLifecycleLock.withLock { javacUsed }
 
 	/**
 	 * Whether [shutdown] has run. Exposed because the lifecycle is otherwise unobservable from
@@ -212,22 +214,16 @@ class JavaLanguageServer : ILanguageServer {
 			// Blocks here if a reset is in flight (RESETTING can only be observed by another
 			// thread while the lock is held, never by us once we've acquired it), so this never
 			// races ensureProjectReset()'s own destroy/rebuild.
-			if (resetStarted) {
-				// Throwable: a reset that failed in javac's class initialization (see ensureProjectReset)
-				// leaves these classes unusable, and their teardown then throws NoClassDefFoundError.
-				// The rest of shutdown must still run.
-				try {
-					JavaCompilerProvider.getInstance().destroy()
-					SourceFileManager.clearCache()
-					CacheFSInfoSingleton.clearCache()
-				} catch (e: Throwable) {
-					log.warn("Failed to tear down javac state on shutdown", e)
-				}
+			if (javacUsed) {
+				tearDown("javac compilers") { JavaCompilerProvider.getInstance().destroy() }
+				tearDown("source file managers") { SourceFileManager.clearCache() }
 			}
-			// Whatever the lifecycle: project open reads the boot classpath through these cached JAR
-			// file systems even when no Java file is ever used, and a JAR whose listing changed leaves
-			// a retired one that only this closes. No file manager is left to read them by now.
-			clearCache()
+			// Whatever the lifecycle: project open fills this file-attribute cache and reads the boot
+			// classpath through the cached JAR file systems (ModuleProject.indexClasspaths()) even when
+			// no Java file is ever used, and a JAR whose listing changed leaves a retired file system
+			// that only clearCache() closes. No file manager is left to read them by now.
+			tearDown("file attribute cache") { CacheFSInfoSingleton.clearCache() }
+			tearDown("JAR file systems") { clearCache() }
 			compilerLifecycle = CompilerLifecycle.SHUTDOWN
 		}
 		EventBus.getDefault().unregister(this)
@@ -235,6 +231,23 @@ class JavaLanguageServer : ILanguageServer {
 		serverScope.cancel()
 		// Last, so a throwing listener cannot skip the rest; the listings would otherwise outlive the project.
 		JarListingCache.SHARED.clear()
+	}
+
+	/**
+	 * Runs one step of [shutdown]'s teardown, logging instead of throwing, so one failing step skips
+	 * neither the others nor the rest of shutdown. Throwable: a reset that failed in javac's class
+	 * initialization (see ensureProjectReset) leaves those classes unusable, and touching them again
+	 * throws NoClassDefFoundError.
+	 */
+	private inline fun tearDown(
+		what: String,
+		step: () -> Unit,
+	) {
+		try {
+			step()
+		} catch (e: Throwable) {
+			log.warn("Failed to tear down {} on shutdown", what, e)
+		}
 	}
 
 	override fun connectClient(client: ILanguageClient?) {
@@ -322,7 +335,7 @@ class JavaLanguageServer : ILanguageServer {
 			pendingWorkspace = null
 			compilerLifecycle = CompilerLifecycle.RESETTING
 			// Set before the reset runs: a reset that fails partway may still have built compilers.
-			resetStarted = true
+			javacUsed = true
 
 			try {
 				// Once we have project initialized
@@ -463,6 +476,8 @@ class JavaLanguageServer : ILanguageServer {
 		return if (!settings.codeAnalysisEnabled()) {
 			DiagnosticResult.NO_UPDATE
 		} else {
+			// diagnosticProvider builds its own JavaCompilerService, even with no project queued yet.
+			compilerLifecycleLock.withLock { javacUsed = true }
 			diagnosticProvider.analyze(file)
 		}
 	}
@@ -501,6 +516,9 @@ class JavaLanguageServer : ILanguageServer {
 			if (compilerLifecycle == CompilerLifecycle.SHUTDOWN) {
 				return@withLock JavaCompilerService.NO_MODULE_COMPILER
 			}
+			// Before the reset: with no project queued yet it returns at once, and a compiler is still
+			// built below.
+			javacUsed = true
 			ensureProjectReset()
 			val module =
 				ProjectManagerImpl.getInstance().findModuleForFile(file!!)
@@ -534,6 +552,8 @@ class JavaLanguageServer : ILanguageServer {
 			if (compilerLifecycle == CompilerLifecycle.SHUTDOWN) {
 				return
 			}
+			// See getCompiler(): a compiler is built below even when no project is queued yet.
+			javacUsed = true
 			ensureProjectReset()
 
 			// TODO Find an alternative to efficiently update changeDelta in JavaCompilerService instance
