@@ -186,8 +186,11 @@ class CompletionCandidateQueryTest {
 			for (candidate in CompletionCandidate.entries) {
 				val (flagged, listed) = index.prefixPair("f", candidate, 3)
 				assertThat(flagged).hasSize(3)
+				assertThat(listed).hasSize(3)
 				assertThat(flagged).containsExactlyElementsIn(listed).inOrder()
 				val (namedFlagged, namedListed) = index.namedPair("foo", candidate, 3)
+				assertThat(namedFlagged).hasSize(3)
+				assertThat(namedListed).hasSize(3)
 				assertThat(namedFlagged).containsExactlyElementsIn(namedListed).inOrder()
 			}
 		}
