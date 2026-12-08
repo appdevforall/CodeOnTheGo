@@ -160,8 +160,12 @@ class SQLiteIndex<T : Indexable>(
 		 */
 		private const val DELETE_CHUNK_SIZE = 900
 
-		/** Rows [dropDetachedChunk] deletes per table per transaction by default. */
-		const val PRUNE_CHUNK_SIZE = 2000
+		/**
+		 * Rows [dropDetachedChunk] deletes per table per transaction by default. A query waits behind each
+		 * chunk's transaction, and with auto_vacuum=FULL its commit also moves freed pages from the end of
+		 * the file. On a Galaxy J7, 2000 rows took up to 266 ms in the generated index; 500 aims at 100 ms.
+		 */
+		const val PRUNE_CHUNK_SIZE = 500
 
 		/** The `_source_id` prefix of a detached source; no content or path identity starts with it. */
 		private const val PRUNED_PREFIX = "~pruned:"
