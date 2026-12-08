@@ -130,6 +130,36 @@ class KeymapStoreTest {
 		assertThat(targetsFor(store, eStroke)).containsExactly("user.other")
 	}
 
+	// Requirement: an edit is picked up even when it keeps the file's modified time and length.
+	@Test
+	fun sameTimeAndLengthEditIsReloaded() {
+		writeFile(bindingFile("ctrl+e", "user.a"), 1_000L)
+		val store = newStore()
+		store.reloadIfChanged()
+
+		writeFile(bindingFile("ctrl+e", "user.b"), 1_000L)
+		val report = store.reloadIfChanged()
+
+		assertThat(report).isNotNull()
+		assertThat(targetsFor(store, eStroke)).containsExactly("user.b")
+	}
+
+	// Requirement: a failed read is not remembered as a load, so the next reload tries again.
+	@Test
+	fun failedReadIsRetried() {
+		writeFile(bindingFile("ctrl+e", "user.e"), 1_000L)
+		val store = newStore()
+		check(userFile.setReadable(false)) { "cannot make the keymap file unreadable" }
+		val failed = store.reloadIfChanged()
+		check(userFile.setReadable(true))
+
+		val retried = store.reloadIfChanged()
+
+		assertThat(failed!!.problems).isNotEmpty()
+		assertThat(retried).isNotNull()
+		assertThat(targetsFor(store, eStroke)).containsExactly("user.e")
+	}
+
 	@Test
 	fun fileDeletedRevertsToDefaults() {
 		writeFile(bindingFile("ctrl+s", "user.save"), 1_000L)

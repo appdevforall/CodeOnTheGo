@@ -33,37 +33,53 @@ class KeymapStore(
 	/** The user keymap file, or null until the IDE home directory is known. */
 	fun userFile(): File? = userFileProvider()
 
-	private var loadedModified: Long? = null
-	private var loadedLength: Long? = null
+	// Null until the first load, and again after a failed read so the next reload retries.
+	private var loaded: UserKeymapContent? = null
 
 	/**
-	 * Re-reads [userFile] when its modified time or length differs from the last load; the first
-	 * call always loads. Does disk I/O on the calling thread, so keep it off the main thread.
+	 * Re-reads [userFile] and rebuilds the keymap when its content differs from the last load; the
+	 * first call always loads. Content, not modified time, decides: an edit can keep both the time
+	 * and the length. Does disk I/O on the calling thread, so keep it off the main thread.
 	 *
-	 * @return The report of the reload, or null when the file is unchanged or its location is not known yet.
+	 * @return The report of the reload, or null when the content is unchanged or the file's location
+	 * is not known yet.
 	 */
 	@Synchronized
 	fun reloadIfChanged(): KeymapLoadReport? {
 		val userFile = userFileProvider() ?: return null
-		val modified = if (userFile.exists()) userFile.lastModified() else 0L
-		val length = if (userFile.exists()) userFile.length() else 0L
-		if (modified == loadedModified && length == loadedLength) return null
-		loadedModified = modified
-		loadedLength = length
-
-		if (!userFile.exists()) {
-			keymap = Keymap.compose(listOf(defaults))
-			return KeymapLoadReport(emptyList())
-		}
-		val text =
+		val current =
 			try {
-				userFile.readText()
+				if (userFile.exists()) UserKeymapContent.Present(userFile.readText()) else UserKeymapContent.Absent
 			} catch (e: IOException) {
+				loaded = null
 				keymap = Keymap.compose(listOf(defaults))
 				return KeymapLoadReport(listOf(KeymapProblem(null, "cannot read ${userFile.name}: ${e.message}")))
 			}
-		val result = parser.parse(text, "user")
-		keymap = Keymap.compose(listOf(defaults, result.layer))
-		return KeymapLoadReport(result.problems)
+		if (current == loaded) return null
+		loaded = current
+
+		return when (current) {
+			UserKeymapContent.Absent -> {
+				keymap = Keymap.compose(listOf(defaults))
+				KeymapLoadReport(emptyList())
+			}
+
+			is UserKeymapContent.Present -> {
+				val result = parser.parse(current.text, "user")
+				keymap = Keymap.compose(listOf(defaults, result.layer))
+				KeymapLoadReport(result.problems)
+			}
+		}
 	}
+}
+
+/** What the user keymap file held when it was read. */
+private sealed interface UserKeymapContent {
+	/** The file did not exist. */
+	data object Absent : UserKeymapContent
+
+	/** The file existed with [text]. */
+	data class Present(
+		val text: String,
+	) : UserKeymapContent
 }
