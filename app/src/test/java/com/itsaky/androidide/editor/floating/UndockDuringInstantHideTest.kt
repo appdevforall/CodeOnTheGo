@@ -1,0 +1,107 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package com.itsaky.androidide.editor.floating
+
+import android.os.Looper
+import com.google.common.truth.Truth.assertThat
+import com.itsaky.androidide.activities.editor.EditorHandlerActivity
+import com.itsaky.androidide.app.BaseApplication
+import com.itsaky.androidide.floating.model.DockingManager
+import com.itsaky.androidide.floating.permission.OverlayPermission
+import com.itsaky.androidide.floating.service.FloatingTabService
+import com.itsaky.androidide.preferences.internal.SecurityPreferences
+import com.itsaky.androidide.ui.CodeEditorView
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.spyk
+import io.mockk.unmockkAll
+import io.mockk.verify
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * ADFA-40: undocking a file saves it first, which suspends. If Instant Hide starts during that save,
+ * its clean-up closes only the floating windows that exist then; a window floated afterwards would
+ * show the editor above the disguise.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = UndockDuringInstantHideTest.TestApp::class)
+class UndockDuringInstantHideTest {
+	open class TestApp : BaseApplication()
+
+	private lateinit var activity: EditorHandlerActivity
+	private lateinit var panel: CodeEditorView
+
+	@Before
+	fun setUp() {
+		SecurityPreferences.isHiddenStateActive = false
+		mockkObject(OverlayPermission)
+		every { OverlayPermission.canDrawOverlays(any()) } returns true
+		mockkObject(FloatingTabService.Companion)
+		every { FloatingTabService.ensureRunning(any()) } returns Unit
+		activity = spyk(Robolectric.buildActivity(EditorHandlerActivity::class.java).get())
+		panel = mockk(relaxed = true)
+		every { panel.file } returns File("/tmp/adfa40/Main.kt")
+		every { panel.isModified } returns true
+		every { activity.getEditorAtIndex(0) } returns panel
+		every { activity.closeFile(any(), any()) } returns Unit
+	}
+
+	@After
+	fun tearDown() {
+		DockingManager.windows.value.forEach { DockingManager.close(it.id) }
+		SecurityPreferences.isHiddenStateActive = false
+		unmockkAll()
+	}
+
+	@Test
+	fun `a file whose save finishes after Instant Hide started is not floated`() {
+		coEvery { panel.save() } answers {
+			// The hide starts while the save is in progress.
+			SecurityPreferences.isHiddenStateActive = true
+			true
+		}
+
+		IdeFloatingTabController(activity).undock(0)
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(DockingManager.windows.value).isEmpty()
+		verify(exactly = 0) { FloatingTabService.ensureRunning(any()) }
+		verify(exactly = 0) { activity.closeFile(any(), any()) }
+	}
+
+	@Test
+	fun `a file saved while the IDE shows is floated`() {
+		coEvery { panel.save() } returns true
+
+		IdeFloatingTabController(activity).undock(0)
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(DockingManager.windows.value).hasSize(1)
+		verify { FloatingTabService.ensureRunning(any()) }
+	}
+}

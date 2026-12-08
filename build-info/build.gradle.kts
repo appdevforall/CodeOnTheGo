@@ -47,6 +47,8 @@ tasks.create("generateBuildInfo") {
 	val buildInfoPath = "com/itsaky/androidide/buildinfo/BuildInfo.java"
 	val buildInfo = buildInfoGenDir.get().file(buildInfoPath)
 	val buildInfoIn = project.file("src/main/java/$buildInfoPath.in")
+	// Task.project is deprecated at execution time, so take it while configuring.
+	val gitProject = project
 
 	doLast {
 		buildInfoIn.replaceContents(
@@ -66,8 +68,8 @@ tasks.create("generateBuildInfo") {
 					"FDROID_BUILD_VERSION_NAME" to (FDroidConfig.fDroidVersionName ?: "null"),
 					"FDROID_BUILD_VERSION_CODE" to (FDroidConfig.fDroidVersionCode ?: -1).toString(),
 					"CI_BUILD" to CI.isCiBuild.toString(),
-					"CI_GIT_BRANCH" to CI.branchName(project),
-					"CI_COMMIT_HASH" to CI.commitHash(project),
+					"CI_GIT_BRANCH" to CI.branchName(gitProject),
+					"CI_COMMIT_HASH" to CI.commitHash(gitProject),
 					"REPO_HOST" to ProjectConfig.REPO_HOST,
 					"REPO_OWNER" to ProjectConfig.REPO_OWNER,
 					"REPO_NAME" to ProjectConfig.REPO_NAME,
@@ -91,10 +93,10 @@ tasks.withType<Jar> {
 	dependsOn("generateBuildInfo")
 
 	// Jars embed per-entry timestamps by default, so rebuilding identical sources
-	// still produces different bytes. kapt tracks this jar through its
-	// `internalNonAbiClasspath` input -- jar contents, not the ABI -- so a
-	// non-reproducible jar re-runs annotation processing across every kapt module
-	// for no reason. See docs/adr/0012-volatile-build-metadata-out-of-abis.md.
+	// still produces different bytes. Consumers that hash jar contents rather than
+	// the ABI (dexing, shadowJar, test runtime classpaths, and kapt when
+	// kapt.include.compile.classpath=true) would re-run for no reason.
+	// See docs/adr/0012-volatile-build-metadata-out-of-abis.md.
 	isPreserveFileTimestamps = false
 	isReproducibleFileOrder = true
 }

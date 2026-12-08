@@ -10,10 +10,11 @@ The app bundles large native components per ABI — llama.cpp, plus the on-devic
 
 ## Decision
 
-Define two **product flavors** on an `abi` dimension — `v7` (`armeabi-v7a`) and `v8` (`arm64-v8a`) — **centrally** in `composite-builds/build-logic` (`conf/AndroidModuleConf.kt`), applied to every Android module except `:plugin-api`.
+Define two **product flavors** on an `abi` dimension — `v7` (`armeabi-v7a`) and `v8` (`arm64-v8a`) — **centrally** in `composite-builds/build-logic` (`conf/AndroidModuleConf.kt`), applied to every Android module except `:plugin-api` and `:subprojects:sqlite-js` (an AAR for apps built with CoGo, with both ABIs in one artifact; ADFA-7082).
 
 Consequences for the build:
 - Build tasks are flavor-qualified: `assembleV8Debug`, `assembleV7Release`, etc. **There is no flavorless `assembleDebug`.**
+- `v8` is marked `isDefault`, so Android Studio selects `v8Debug` on first sync (ADFA-4017); an existing checkout keeps its saved variant.
 - Native assets (e.g. the llama AAR) are bundled per flavor via the root `build.gradle.kts`; prebuilt assets live under `assets/release/v7/` and `assets/release/v8/`.
 
 ## Consequences
