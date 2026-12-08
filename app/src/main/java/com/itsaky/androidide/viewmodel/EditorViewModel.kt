@@ -326,9 +326,9 @@ class EditorViewModel : ViewModel() {
 	 */
 	fun updateIndexingStatus(
 		isSlotOwnedElsewhere: Boolean,
-		formatProgress: (done: Int, total: Int) -> CharSequence,
+		formatProgress: (IndexingState.Indexing) -> CharSequence,
 	) {
-		val indexingStatus = (indexingState as? IndexingState.Indexing)?.let { formatProgress(it.done, it.total) }
+		val indexingStatus = (indexingState as? IndexingState.Indexing)?.let(formatProgress)
 		val current = statusText
 		val next =
 			resolveIndexingStatus(isSlotOwnedElsewhere, indexingStatus, current, shownIndexingStatus, replacedStatus)

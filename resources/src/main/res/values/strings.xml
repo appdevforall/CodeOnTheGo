@@ -1306,6 +1306,15 @@
 	<string name="status_installing_plugin">Installing plugin…</string>
 	<!-- Editor status line while library JARs are indexed for code completion. %1$d is the number of JARs finished, %2$d the number queued so far. -->
 	<string name="status_indexing_classes">Indexing classes (%1$d/%2$d)</string>
+	<!-- Editor status line once indexing progress is known. %1$d is the percent of class files indexed. -->
+	<string name="status_indexing_percent">Indexing classes: %1$d%%</string>
+	<!-- %1$d is the percent done, %2$s the time left, e.g. "less than a minute left" or "about 2 min left". -->
+	<string name="status_indexing_percent_eta">Indexing classes: %1$d%%, %2$s</string>
+	<string name="status_indexing_less_than_minute">less than a minute left</string>
+	<plurals name="status_indexing_minutes_left">
+		<item quantity="one">about %d min left</item>
+		<item quantity="other">about %d min left</item>
+	</plurals>
 	<string name="title_install_plugin">Install Plugin</string>
 	<string name="title_plugin_already_installed">Plugin Already Installed</string>
 	<string name="msg_plugin_overwrite_confirm">\'%1$s\' v%2$s is already installed. Replace it with v%3$s?</string>
