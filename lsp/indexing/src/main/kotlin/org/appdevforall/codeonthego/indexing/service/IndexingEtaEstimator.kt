@@ -10,12 +10,17 @@ import kotlin.math.max
  *
  * The time left is the work still to do divided by the combined rate over the last [WINDOW_NANOS],
  * smoothed over time. It is withheld until [WARMUP_NANOS] after the first sample, and until the
- * window spans at least [MIN_SPAN_NANOS]. Between updates the displayed seconds may move away from
- * a plain countdown (the previous value minus the time that passed) by no more than 10% of the
- * previous value, or [MIN_STEP_SECONDS], whichever is larger, per [STEP_NANOS] of real time, in
- * either direction, unless the total work grew since the last update. The limit is per unit of
- * time, not per update, so frequent updates cannot add up to a jump. Nothing here assumes a rate; one lock serializes the index writes, so only the combined
- * rate is meaningful, and it is measured live.
+ * window spans at least [MIN_SPAN_NANOS]. Between updates the displayed seconds may rise above the
+ * previous value by at most a step, and fall by at most the time that passed plus a step, where a
+ * step is 10% of the previous value or [MIN_STEP_SECONDS], whichever is larger, per [STEP_NANOS] of
+ * real time. So a stall holds the display rather than counting it down, and an estimate that
+ * started too low can still climb. The limits are lifted when the caller says the work model
+ * changed shape (a source added or replaced, or a source's weight first measured); drift in the
+ * total as measured weights settle does not lift them. They are per unit of time, not per update,
+ * so frequent updates cannot add up to a jump. The time left is capped at [MAX_SECONDS].
+ *
+ * Nothing here assumes a rate; one lock serializes the index writes, so only the combined rate is
+ * meaningful, and it is measured live.
  *
  * The unit of work is whatever the caller feeds; [IndexingProgressTracker] feeds symbols, estimated
  * for work not yet done from the symbols per class file each source has shown, since the writes
@@ -46,16 +51,19 @@ class IndexingEtaEstimator(
 	private val samples = ArrayDeque<Sample>()
 	private var startNanos: Long? = null
 	private var lastPercent = 0
-	private var lastTotal = 0
 	private var lastSeconds: Double? = null
 	private var lastSecondsNanos = 0L
 	private var smoothedRate: Double? = null
 	private var lastRateNanos = 0L
 
-	/** Records that [workDone] of [workTotal] is finished now and returns what to display. */
+	/**
+	 * Records that [workDone] of [workTotal] is finished now and returns what to display.
+	 * [modelChanged] lets the displayed time jump to the new estimate at once.
+	 */
 	fun update(
 		workDone: Int,
 		workTotal: Int,
+		modelChanged: Boolean = false,
 	): Estimate {
 		val now = clock()
 		val start = startNanos ?: now.also { startNanos = it }
@@ -70,8 +78,7 @@ class IndexingEtaEstimator(
 		lastPercent = max(lastPercent, raw)
 
 		measureRate(now, workDone)
-		val secondsLeft = secondsLeft(now, now - start, workDone, workTotal)
-		lastTotal = workTotal
+		val secondsLeft = secondsLeft(now, now - start, workDone, workTotal, modelChanged)
 		return Estimate(lastPercent, secondsLeft)
 	}
 
@@ -80,7 +87,6 @@ class IndexingEtaEstimator(
 		samples.clear()
 		startNanos = null
 		lastPercent = 0
-		lastTotal = 0
 		lastSeconds = null
 		lastSecondsNanos = 0L
 		smoothedRate = null
@@ -120,13 +126,14 @@ class IndexingEtaEstimator(
 		sincePassStart: Long,
 		workDone: Int,
 		workTotal: Int,
+		modelChanged: Boolean,
 	): Long? {
 		val rate = smoothedRate
 		if (sincePassStart < WARMUP_NANOS || rate == null || rate <= 0.0) return null
-		val rawSeconds = max(0, workTotal - workDone) / rate
+		val rawSeconds = (max(0, workTotal - workDone) / rate).coerceAtMost(MAX_SECONDS)
 		val previous = lastSeconds
 		val shown =
-			if (previous == null || workTotal > lastTotal) {
+			if (previous == null || modelChanged) {
 				rawSeconds
 			} else {
 				val elapsed = (now - lastSecondsNanos) / NANOS_PER_SECOND
@@ -148,5 +155,6 @@ class IndexingEtaEstimator(
 		val SMOOTHING_TAU_NANOS = TimeUnit.SECONDS.toNanos(5).toDouble()
 		val STEP_NANOS = TimeUnit.SECONDS.toNanos(5).toDouble()
 		const val MIN_STEP_SECONDS = 5.0
+		const val MAX_SECONDS = 24 * 60 * 60.0
 	}
 }

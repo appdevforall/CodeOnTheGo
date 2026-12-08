@@ -148,6 +148,63 @@ class IndexingProgressTrackerWorkTest {
 	}
 
 	@Test
+	fun `a superseded job's reports do not count toward its replacement`() {
+		val pass = tracker.openPass()
+		val old = Job()
+		pass.track("a", old, 100)
+		pass.track("b", Job(), 100)
+		advanceSeconds(1)
+		pass.reportWork("a", 90, job = old)
+		assertThat(indexing.percent).isEqualTo(45)
+
+		val replacement = Job()
+		pass.track("a", replacement, 100)
+		advanceSeconds(1)
+		// The old job's scan reports once more before its cancellation is seen.
+		pass.reportWork("a", 91, job = old)
+		advanceSeconds(1)
+		pass.reportWork("a", 10, job = replacement)
+		advanceSeconds(1)
+		pass.reportWork("b", 80, job = null)
+
+		// a 10 + b 80 of 200; the percent held at 45 until real progress passes it.
+		advanceSeconds(1)
+		pass.reportWork("a", 20, job = replacement)
+		assertThat(indexing.percent).isEqualTo(50)
+	}
+
+	@Test
+	fun `drifting symbols per class keep the time left within its limits`() {
+		// One big source whose classes come in runs of 10 and 30 symbols each, so its measured
+		// symbols per class, and with it the total, swing on nearly every publish without the set
+		// of sources changing.
+		val pass = tracker.openPass()
+		val job = Job()
+		pass.track("android.jar", job, 10_000)
+		var previous: Long? = null
+		var lastNanos = now
+		var symbols = 0
+		for (tick in 1..600) {
+			now += TimeUnit.MILLISECONDS.toNanos(250)
+			val classes = tick * 10
+			symbols += 10 * if ((tick / 40) % 2 == 0) 10 else 30
+			pass.reportWork("android.jar", classes, symbols, job)
+			val shown = indexing.secondsLeft ?: continue
+			val seconds = (now - lastNanos) / 1e9
+			if (previous != null && seconds > 0) {
+				val step = maxOf(5.0, previous / 10.0) * seconds / 5 + 1
+				assertThat(shown.toDouble()).isAtMost(previous + step)
+				assertThat(shown.toDouble()).isAtLeast(previous - seconds - step)
+			}
+			if (shown != previous) {
+				previous = shown
+				lastNanos = now
+			}
+		}
+		assertThat(previous).isNotNull()
+	}
+
+	@Test
 	fun `percent never decreases when a jar is added mid-pass`() {
 		val pass = tracker.openPass()
 		val a = Job()

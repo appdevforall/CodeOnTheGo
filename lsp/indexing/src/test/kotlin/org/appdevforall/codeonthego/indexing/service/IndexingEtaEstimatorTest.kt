@@ -16,9 +16,10 @@ class IndexingEtaEstimatorTest {
 		seconds: Double,
 		done: Int,
 		total: Int,
+		modelChanged: Boolean = false,
 	): IndexingEtaEstimator.Estimate {
 		now = (seconds * TimeUnit.SECONDS.toNanos(1)).toLong()
-		return estimator.update(done, total)
+		return estimator.update(done, total, modelChanged)
 	}
 
 	@Test
@@ -93,13 +94,44 @@ class IndexingEtaEstimatorTest {
 	}
 
 	@Test
-	fun `the displayed time may jump when the total grew`() {
+	fun `the displayed time may jump when the work model changed`() {
+		for (s in 0..20) at(s.toDouble(), s * 10, 1000)
+		val before = at(21.0, 210, 1000).secondsLeft!!
+
+		val after = at(22.0, 220, 100_000, modelChanged = true).secondsLeft!!
+
+		assertThat(after).isGreaterThan(before * 2)
+	}
+
+	@Test
+	fun `a total that grows without a model change does not lift the limit`() {
 		for (s in 0..20) at(s.toDouble(), s * 10, 1000)
 		val before = at(21.0, 210, 1000).secondsLeft!!
 
 		val after = at(22.0, 220, 100_000).secondsLeft!!
 
-		assertThat(after).isGreaterThan(before * 2)
+		assertThat(after.toDouble()).isAtMost(before + band(before, 1.0))
+	}
+
+	@Test
+	fun `a total that jitters does not lift the limit`() {
+		// The total drifts up and down a few percent per update, as measured weights settle.
+		for (s in 0..20) at(s.toDouble(), s * 10, 10_000)
+		var previous = at(21.0, 210, 10_000).secondsLeft!!
+		for (s in 22..60) {
+			val total = if (s % 2 == 0) 10_600 else 9_400
+			val shown = at(s.toDouble(), s * 10, total).secondsLeft!!
+			assertThat(shown.toDouble()).isAtMost(previous + band(previous, 1.0))
+			assertThat(shown.toDouble()).isAtLeast(previous - 1 - band(previous, 1.0))
+			previous = shown
+		}
+	}
+
+	@Test
+	fun `the time left is capped at a day`() {
+		for (s in 0..20) at(s.toDouble(), s, Int.MAX_VALUE, modelChanged = s == 20)
+
+		assertThat(at(21.0, 21, Int.MAX_VALUE, modelChanged = true).secondsLeft).isAtMost(24 * 60 * 60L)
 	}
 
 	@Test

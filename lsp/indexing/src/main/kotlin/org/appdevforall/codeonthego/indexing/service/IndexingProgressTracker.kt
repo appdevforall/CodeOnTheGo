@@ -36,6 +36,11 @@ class IndexingProgressTracker(
 	private var finishedClasses = 0L
 	private var finishedSymbols = 0L
 	private var lastPublishNanos: Long? = null
+
+	// Set when the work model changes shape (a source tracked or superseded, or a source's
+	// symbols per class first measured), so the estimator may jump instead of easing; plain
+	// drift in the measured ratios is not a change of shape.
+	private var modelChanged = false
 	private val estimator = IndexingEtaEstimator(clock)
 
 	/** The current indexing state; see [IndexingProgressTracker]. */
@@ -99,7 +104,10 @@ class IndexingProgressTracker(
 				}
 				// A resubmit folded into the running job (BackgroundIndexer returns it) keeps that
 				// job's progress; resetting it would drop the source to its first class file's worth.
-				if (previous !== job || sourceId !in works) works[sourceId] = SourceWork(workTotal)
+				if (previous !== job || sourceId !in works) {
+					works[sourceId] = SourceWork(workTotal)
+					modelChanged = true
+				}
 				publish()
 			}
 			job.invokeOnCompletion { onCompleted(sourceId, job) }
@@ -115,18 +123,25 @@ class IndexingProgressTracker(
 		 * about 20 per class, most libraries about 4), so the symbols per class file a source has
 		 * shown weigh its remaining class files; see [IndexingEtaEstimator]. Without symbol counts
 		 * every class file weighs the same.
+		 *
+		 * With [job], the report counts only while that job is the one pending for [sourceId]: a
+		 * superseded job keeps reporting until its next emit sees the cancellation, and its higher
+		 * counts would otherwise stick to its replacement.
 		 */
 		fun reportWork(
 			sourceId: String,
 			workDone: Int,
 			symbolsDone: Int = 0,
+			job: Job? = null,
 		) {
 			synchronized(lock) {
 				val work = works[sourceId] ?: return
-				if (sourceId !in pending) return
+				val current = pending[sourceId] ?: return
+				if (job != null && job !== current) return
 				val classes = workDone.coerceIn(work.classesDone, work.classTotal)
 				val symbols = maxOf(symbolsDone, work.symbolsDone)
 				if (classes == work.classesDone && symbols == work.symbolsDone) return
+				if (!work.hasSymbols && symbols > 0 && classes > 0) modelChanged = true
 				work.classesDone = classes
 				work.symbolsDone = symbols
 				val last = lastPublishNanos
@@ -151,7 +166,7 @@ class IndexingProgressTracker(
 			if (!pending.remove(sourceId, job)) return
 			done++
 			works.remove(sourceId)?.let { work ->
-				finishedWork += work.classTotal * ratio(work)
+				finishedWork += work.classTotal * (work.ratio ?: averageRatio())
 				if (work.hasSymbols) {
 					finishedClasses += work.classesDone
 					finishedSymbols += work.symbolsDone
@@ -165,12 +180,14 @@ class IndexingProgressTracker(
 		if (pending.isNotEmpty() || openPasses.any { it.hasTracked }) {
 			var workTotal = finishedWork
 			var workDone = finishedWork
+			val average = averageRatio()
 			for (work in works.values) {
-				val ratio = ratio(work)
+				val ratio = work.ratio ?: average
 				workTotal += work.classTotal * ratio
 				workDone += if (work.hasSymbols) work.symbolsDone.toDouble() else work.classesDone * ratio
 			}
-			val estimate = estimator.update(workDone.roundToInt(), workTotal.roundToInt())
+			val estimate = estimator.update(workDone.roundToInt(), workTotal.roundToInt(), modelChanged)
+			modelChanged = false
 			lastPublishNanos = clock()
 			mutableState.value = IndexingState.Indexing(done, total, estimate.percent, estimate.secondsLeft)
 		} else {
@@ -180,6 +197,7 @@ class IndexingProgressTracker(
 			finishedClasses = 0
 			finishedSymbols = 0
 			lastPublishNanos = null
+			modelChanged = false
 			estimator.reset()
 			if (mutableState.value is IndexingState.Indexing) {
 				mutableFinishedPasses.value++
@@ -188,9 +206,8 @@ class IndexingProgressTracker(
 		}
 	}
 
-	/** The work weight of one class file of [work]: its own symbols per class file, else the average. */
-	private fun ratio(work: SourceWork): Double {
-		if (work.hasSymbols) return work.symbolsDone.toDouble() / work.classesDone
+	/** Symbols per class file over every source that has reported both, or 1 if none has. */
+	private fun averageRatio(): Double {
 		var classes = finishedClasses
 		var symbols = finishedSymbols
 		for (other in works.values) {
@@ -208,6 +225,9 @@ class IndexingProgressTracker(
 		var classesDone = 0
 		var symbolsDone = 0
 		val hasSymbols get() = symbolsDone > 0 && classesDone > 0
+
+		/** This source's own symbols per class file, or null until it has reported both. */
+		val ratio: Double? get() = if (hasSymbols) symbolsDone.toDouble() / classesDone else null
 	}
 
 	private companion object {
