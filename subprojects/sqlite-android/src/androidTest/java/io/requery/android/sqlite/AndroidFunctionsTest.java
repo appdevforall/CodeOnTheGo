@@ -155,6 +155,30 @@ public class AndroidFunctionsTest {
 	private static final String[] NUMBERS = {"", "+1 (650) 253-0000", "650-253-0000,123", "*#06#", "+81-90-1234-5678;p",
 			"N123", "1-800-FLOWERS", "++12", "1234567890123456789012345678901234567890123456789"};
 
+	private static void assertDeleteFileRefusesEveryPath(String external, String secondary)
+			throws ErrnoException, IOException {
+		String oldExternal = System.getenv("EXTERNAL_STORAGE");
+		String oldSecondary = System.getenv("SECONDARY_STORAGE");
+		File internal = new File(ApplicationProvider.getApplicationContext().getFilesDir(), "keep-me");
+		assertTrue(internal.createNewFile() || internal.isFile());
+		SQLiteDatabaseConfiguration config = new SQLiteDatabaseConfiguration(SQLiteDatabaseConfiguration.MEMORY_DB_PATH,
+				SQLiteDatabase.CREATE_IF_NECESSARY);
+		config.customExtensions.add(DeleteFileFunction.EXTENSION);
+		SQLiteDatabase db = SQLiteDatabase.openDatabase(config, null, null);
+		try {
+			restore("EXTERNAL_STORAGE", external);
+			restore("SECONDARY_STORAGE", secondary);
+			assertNull("EXTERNAL_STORAGE=" + external + " SECONDARY_STORAGE=" + secondary,
+					query(db, "SELECT _DELETE_FILE(?)", internal.getPath()));
+			assertTrue(internal.exists());
+		} finally {
+			db.close();
+			internal.delete();
+			restore("EXTERNAL_STORAGE", oldExternal);
+			restore("SECONDARY_STORAGE", oldSecondary);
+		}
+	}
+
 	private static String query(android.database.sqlite.SQLiteDatabase db, String sql, String... args) {
 		try (Cursor c = db.rawQuery(sql, args)) {
 			c.moveToFirst();
@@ -240,26 +264,10 @@ public class AndroidFunctionsTest {
 	@Test
 	public void deleteFileRefusesEveryPathWhenStorageIsEmpty() throws ErrnoException, IOException {
 		// Android's check let every path through when EXTERNAL_STORAGE was empty or SECONDARY_STORAGE
-		// began with ':'
-		String external = System.getenv("EXTERNAL_STORAGE");
-		String secondary = System.getenv("SECONDARY_STORAGE");
-		File internal = new File(ApplicationProvider.getApplicationContext().getFilesDir(), "keep-me");
-		assertTrue(internal.createNewFile() || internal.isFile());
-		SQLiteDatabaseConfiguration config = new SQLiteDatabaseConfiguration(SQLiteDatabaseConfiguration.MEMORY_DB_PATH,
-				SQLiteDatabase.CREATE_IF_NECESSARY);
-		config.customExtensions.add(DeleteFileFunction.EXTENSION);
-		SQLiteDatabase db = SQLiteDatabase.openDatabase(config, null, null);
-		try {
-			Os.setenv("EXTERNAL_STORAGE", "", true);
-			Os.setenv("SECONDARY_STORAGE", ":/:", true);
-			assertNull(query(db, "SELECT _DELETE_FILE(?)", internal.getPath()));
-			assertTrue(internal.exists());
-		} finally {
-			restore("EXTERNAL_STORAGE", external);
-			restore("SECONDARY_STORAGE", secondary);
-			db.close();
-			internal.delete();
-		}
+		// began with ':'. Each case on its own:
+		assertDeleteFileRefusesEveryPath("", null);
+		assertDeleteFileRefusesEveryPath(null, ":");
+		assertDeleteFileRefusesEveryPath(null, ":/:");
 	}
 
 	@Test

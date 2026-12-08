@@ -77,7 +77,7 @@ Not here: `_TOKENIZE`, which Android compiled out from Android 10, and `_LOG`, c
 
 The Android build compiles the library but can't run it: unit tests run on the desktop JVM, which can't load an Android `.so`. `test-sqlite-android.yml` runs `vendor.sh --check` on every pull request that changes this module. What the library does is checked on a phone: `BuildTest` in `src/androidTest` checks the SQLite version, each of the compile options above that adds or turns on something, requery's FTS, R*Tree, JSON and auto-vacuum options, a cursor that reads more rows than one window holds, that `sqlite_dbpage` is absent, and the 4096-byte pages of a new database. `AndroidFunctionsTest` runs AOSP's own phone-number test cases on this library and on the phone's SQLite, and checks that `_DELETE_FILE` is off unless a database turns it on and keeps to shared storage, and that SQL's `load_extension()` stays off. ADFA-7451's Steps to QA check that every database CoGo owns reports `sqlite_version()` 3.54.1 and the index databases `page_size` 4096.
 
-To run the tests, build its APK with `:subprojects:sqlite-android:assembleDebugAndroidTest`, then install it, run it and remove it with adb. Gradle's `connectedDebugAndroidTest` fails in this repository before any test runs (ADFA-5258; `docs/process/learnings.md`):
+To run the tests, build the test APK with `:subprojects:sqlite-android:assembleDebugAndroidTest`, then install it, run it and remove it with adb. Gradle's `connectedDebugAndroidTest` fails in this repository before any test runs (ADFA-5258; `docs/process/learnings.md`):
 
 ```bash
 adb install -r -t build/outputs/apk/androidTest/debug/sqlite-android-debug-androidTest.apk
