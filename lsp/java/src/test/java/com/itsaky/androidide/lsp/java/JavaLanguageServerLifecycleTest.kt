@@ -18,12 +18,19 @@
 package com.itsaky.androidide.lsp.java
 
 import com.google.common.truth.Truth.assertThat
+import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider
+import com.itsaky.androidide.projects.api.Workspace
+import io.mockk.every
 import io.mockk.mockk
 import org.junit.After
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * ADFA-5052 defers the javac reset to the first real Java interaction, which makes the server's
@@ -39,9 +46,14 @@ class JavaLanguageServerLifecycleTest {
 	// so a server left running here would keep receiving events posted by other test classes.
 	private val servers = mutableListOf<JavaLanguageServer>()
 
+	@get:Rule
+	val temporaryFolder = TemporaryFolder()
+
 	@After
 	fun tearDown() {
-		servers.forEach { it.shutdown() }
+		// A server that started a reset tears javac state down on shutdown, and javac's static set-up
+		// can't complete in a JVM test, so that teardown may throw here.
+		servers.forEach { runCatching { it.shutdown() } }
 		servers.clear()
 	}
 
@@ -74,4 +86,48 @@ class JavaLanguageServerLifecycleTest {
 	fun `a fresh server is not shut down`() {
 		assertThat(newServer().isShutDown).isFalse()
 	}
+
+	// Project open reads the boot classpath through cached JAR file systems whatever the project's
+	// language, so shutdown closes them even when no Java file was used.
+	@Test
+	fun `shutdown closes cached JAR file systems even when no Java file was used`() {
+		val jar = temporaryFolder.newFile("lib.jar")
+		ZipOutputStream(jar.outputStream()).use { zip ->
+			zip.putNextEntry(ZipEntry("a/A.class"))
+			zip.write(byteArrayOf(0))
+			zip.closeEntry()
+		}
+		val fileSystem = CachingJarFileSystemProvider.newFileSystem(jar.toPath())!!
+		val server = newServer()
+
+		server.shutdown()
+
+		assertThat(fileSystem.isOpen).isFalse()
+	}
+
+	// A re-sync sets the lifecycle back to PENDING while the last project's compilers are alive,
+	// so whether shutdown tears javac state down can't depend on INITIALIZED. The reset itself
+	// fails in a JVM test (javac's static set-up needs the device), which also covers a reset that
+	// fails partway: it may have built compilers too.
+	@Test
+	fun `javac state counts as built after a reset, even across a re-sync`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
+
+		server.setupWithProject(emptyWorkspace())
+
+		assertThat(server.hasJavacState).isTrue()
+	}
+
+	@Test
+	fun `opening and re-syncing a project builds no javac state`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		server.setupWithProject(emptyWorkspace())
+
+		assertThat(server.hasJavacState).isFalse()
+	}
+
+	private fun emptyWorkspace(): Workspace = mockk(relaxed = true) { every { subProjects } returns emptyList() }
 }

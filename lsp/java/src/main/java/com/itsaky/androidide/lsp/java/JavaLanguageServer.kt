@@ -129,6 +129,19 @@ class JavaLanguageServer : ILanguageServer {
 	private var pendingWorkspace: Workspace? = null
 	private var compilerLifecycle = CompilerLifecycle.PENDING
 
+	// Guarded by compilerLifecycleLock. Whether a reset has ever started, so javac state may exist.
+	// Not the same as INITIALIZED: a re-sync sets the lifecycle back to PENDING while the previous
+	// project's compilers are still alive, and shutdown() must tear those down too.
+	private var javacStateBuilt = false
+
+	/**
+	 * Whether a reset has ever started, which is what decides [shutdown]'s javac teardown. Exposed
+	 * for the same reason as [isShutDown]: the teardown itself has no other visible effect.
+	 */
+	@VisibleForTesting
+	internal val hasJavacState: Boolean
+		get() = compilerLifecycleLock.withLock { javacStateBuilt }
+
 	/**
 	 * Whether [shutdown] has run. Exposed because the lifecycle is otherwise unobservable from
 	 * outside -- every path returns `NO_MODULE_COMPILER` for its own reasons, so a test cannot tell
@@ -199,12 +212,15 @@ class JavaLanguageServer : ILanguageServer {
 			// Blocks here if a reset is in flight (RESETTING can only be observed by another
 			// thread while the lock is held, never by us once we've acquired it), so this never
 			// races ensureProjectReset()'s own destroy/rebuild.
-			if (compilerLifecycle == CompilerLifecycle.INITIALIZED) {
+			if (javacStateBuilt) {
 				JavaCompilerProvider.getInstance().destroy()
 				SourceFileManager.clearCache()
 				CacheFSInfoSingleton.clearCache()
-				clearCache()
 			}
+			// Whatever the lifecycle: project open reads the boot classpath through these cached JAR
+			// file systems even when no Java file is ever used, and a JAR whose listing changed leaves
+			// a retired one that only this closes. No file manager is left to read them by now.
+			clearCache()
 			compilerLifecycle = CompilerLifecycle.SHUTDOWN
 		}
 		EventBus.getDefault().unregister(this)
@@ -298,6 +314,8 @@ class JavaLanguageServer : ILanguageServer {
 			val workspace = pendingWorkspace ?: return
 			pendingWorkspace = null
 			compilerLifecycle = CompilerLifecycle.RESETTING
+			// Set before the reset runs: a reset that fails partway may still have built compilers.
+			javacStateBuilt = true
 
 			try {
 				// Once we have project initialized
