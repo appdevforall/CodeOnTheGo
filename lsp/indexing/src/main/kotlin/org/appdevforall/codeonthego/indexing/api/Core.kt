@@ -95,6 +95,7 @@ interface IndexDescriptor<T : Indexable> {
 	/**
 	 * SQL indexes over several fields, which [SQLiteIndex][org.appdevforall.codeonthego.indexing.SQLiteIndex]
 	 * creates besides each field's own. A field that leads one gets no single-column index.
+	 * See [CompositeIndex] for the rules each must meet.
 	 */
 	val compositeIndexes: List<CompositeIndex>
 		get() = emptyList()
@@ -145,8 +146,16 @@ data class IndexField(
  * An SQL index over [fields], in order. A prefix-searchable field contributes its lowercased column,
  * so a prefix or exact match on it can use the index after equality on the fields before it.
  *
- * @param partialOn A field the index is limited to: only rows where it is not NULL. It must be one
- *                  of [fields]. A query uses the index only when it constrains that field to a value.
+ * Opening an index rejects a descriptor whose composite index breaks one of these rules:
+ * - It has at least two [fields], all declared.
+ * - Its leader, the first field, is selective, since a prefix query marks a non-selective field
+ *   filter-only and so cannot use the index.
+ * - [partialOn] is null or the leader. The leader loses its single-column index, which is safe only
+ *   when this index covers every row that one served.
+ * - No other composite index has the same [fields]. The SQL name leaves out [partialOn], so they would merge.
+ *
+ * @param partialOn A field the index is limited to: only rows where it is not NULL. It must be the
+ *                  leader. A query uses the index only when it constrains that field to a value.
  */
 data class CompositeIndex(
 	val fields: List<String>,

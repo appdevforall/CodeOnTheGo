@@ -104,19 +104,47 @@ class SQLiteIndexCompositeIndexTest {
 	}
 
 	@Test
-	fun `a non-selective flag cannot use the composite index`() {
-		val plan =
-			open(descriptorOf(flagSelective = false))
-				.explainQuery(
-					indexQuery {
-						eq(FLAG, "A")
-						prefix(NAME, "ab")
-						limit = 300
-					},
-				)
+	fun `a composite index led by a non-selective field fails`() {
+		val error = failureOf(descriptorOf(flagSelective = false))
+		assertThat(error).contains("non-selective")
+		assertThat(error).contains("[$FLAG, $NAME]")
+	}
 
-		assertThat(plan).doesNotContain(COMPOSITE_INDEX)
-		assertThat(plan).contains(NAME_INDEX)
+	@Test
+	fun `a composite index partial on a field other than its leader fails`() {
+		val error = failureOf(descriptorOf(composite = listOf(CompositeIndex(listOf(NAME, FLAG), partialOn = FLAG))))
+		assertThat(error).contains("not its leader")
+		assertThat(error).contains("[$NAME, $FLAG]")
+	}
+
+	@Test
+	fun `two composite indexes with the same fields fail`() {
+		val error =
+			failureOf(
+				descriptorOf(
+					composite =
+						listOf(
+							CompositeIndex(listOf(FLAG, NAME), partialOn = FLAG),
+							CompositeIndex(listOf(FLAG, NAME)),
+						),
+				),
+			)
+		assertThat(error).contains("declared twice")
+		assertThat(error).contains("[$FLAG, $NAME]")
+	}
+
+	@Test
+	fun `a composite index with fewer than two fields fails`() {
+		val error = failureOf(descriptorOf(composite = listOf(CompositeIndex(listOf(FLAG)))))
+		assertThat(error).contains("two fields")
+		assertThat(error).contains("[$FLAG]")
+	}
+
+	@Test
+	fun `a composite index partial on a field it does not hold fails`() {
+		val error = failureOf(descriptorOf(composite = listOf(CompositeIndex(listOf(FLAG, NAME), partialOn = "other"))))
+		assertThat(error).contains("does not hold")
+		assertThat(error).contains("[$FLAG, $NAME]")
 	}
 
 	@Test
@@ -168,6 +196,13 @@ class SQLiteIndexCompositeIndexTest {
 		assertThrows(IllegalArgumentException::class.java) {
 			open(descriptorOf(composite = listOf(CompositeIndex(listOf(FLAG, "missing")))))
 		}
+	}
+
+	/** The message of the failure opening [descriptor] causes; every failure also names the table. */
+	private fun failureOf(descriptor: IndexDescriptor<Entry>): String {
+		val error = assertThrows(IllegalArgumentException::class.java) { open(descriptor) }
+		assertThat(error.message).contains(TABLE)
+		return error.message.orEmpty()
 	}
 
 	private fun rawStrings(sql: String): List<String> =

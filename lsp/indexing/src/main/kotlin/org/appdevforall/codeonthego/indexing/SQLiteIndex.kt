@@ -259,13 +259,28 @@ class SQLiteIndex<T : Indexable>(
 
 	/** Fields that lead a composite index, which serves them instead of a single-column index. */
 	private val compositeLeaders: Set<String> =
-		descriptor.compositeIndexes.mapTo(HashSet()) { index ->
-			require(index.fields.size >= 2) { "A composite index needs two fields or more: ${index.fields}" }
-			require(index.fields.all { it in fieldColumns }) { "Composite index on undeclared fields: ${index.fields}" }
-			require(index.partialOn == null || index.partialOn in index.fields) {
-				"Composite index ${index.fields} is partial on ${index.partialOn}, which it does not hold"
+		HashSet<String>().also { leaders ->
+			val seen = HashSet<List<String>>()
+			for (index in descriptor.compositeIndexes) {
+				val label = "Composite index ${index.fields} of ${descriptor.name}"
+				require(index.fields.size >= 2) { "$label needs two fields or more" }
+				require(index.fields.all { it in fieldColumns }) { "$label is on undeclared fields" }
+				require(index.partialOn == null || index.partialOn in index.fields) {
+					"$label is partial on ${index.partialOn}, which it does not hold"
+				}
+				val leader = index.fields.first()
+				// The leader loses its single-column index, so the composite must cover every row that index served.
+				require(index.partialOn == null || index.partialOn == leader) {
+					"$label is partial on ${index.partialOn}, which is not its leader $leader"
+				}
+				// A non-selective leader is marked filter-only by a prefix query, which then cannot use the composite.
+				require(descriptor.fields.first { it.name == leader }.selective) {
+					"$label leads with the non-selective field $leader"
+				}
+				// The index name leaves out partialOn, so two with the same fields would merge.
+				require(seen.add(index.fields)) { "$label is declared twice" }
+				leaders.add(leader)
 			}
-			index.fields.first()
 		}
 
 	/** For each coded field, the value each stored code stands for. */
