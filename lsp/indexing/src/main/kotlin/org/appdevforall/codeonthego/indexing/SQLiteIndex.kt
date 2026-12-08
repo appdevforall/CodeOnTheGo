@@ -66,7 +66,7 @@ import kotlin.collections.iterator
  *
  * With `contentIdentity` (the JAR indexes) a source's `_source_id` is the identity of its content, and
  * `{name}_paths` maps each path to the `_sid` it shows; several paths may share one. [sourceMap] then
- * holds those paths, and a row is reported under the path it was asked through. See [ContentAddressedSources].
+ * holds those paths, and a row is reported once under each path it was asked through. See [ContentAddressedSources].
  *
  * `_gen` is the [insertSource] pass that wrote the row. Re-indexing a source overwrites its rows in
  * place and only then deletes the ones the pass did not write, so a reader never finds the source
@@ -252,7 +252,7 @@ class SQLiteIndex<T : Indexable>(
 	private val decodedFields: Map<String, Map<Long, String>> =
 		codedFields.mapValues { (_, codes) -> codes.entries.associate { (value, code) -> code.toLong() to value } }
 
-	/** Fields read back with each row and passed to [IndexDescriptor.deserialize]; see [readRow]. */
+	/** Fields read back with each row and passed to [IndexDescriptor.deserialize]; see [readRows]. */
 	private val restoredFields =
 		descriptor.restoredFields.onEach {
 			require(it in fieldColumns && it !in codedFields) { "Restored field $it must be declared and not coded" }
@@ -349,7 +349,7 @@ class SQLiteIndex<T : Indexable>(
 					for (chunk in queryChunks(query, scope)) {
 						val (sql, args) = buildSelectQuery(query, chunk, Int.MAX_VALUE)
 						db.query(sql, args.toTypedArray()).use {
-							while (it.moveToNext()) readRow(it, scope)?.let { row -> rows.add(row) }
+							while (it.moveToNext()) rows.addAll(readRows(it, scope))
 						}
 					}
 					return@ifOpen rows
@@ -366,7 +366,12 @@ class SQLiteIndex<T : Indexable>(
 
 					val (sql, args) = buildSelectQuery(query, chunk, limit - results.size)
 					db.query(sql, args.toTypedArray()).use {
-						while (it.moveToNext()) readRow(it, scope)?.let { row -> results.add(decode(row)) }
+						while (it.moveToNext()) {
+							for (row in readRows(it, scope)) {
+								if (results.size >= limit) break
+								results.add(decode(row))
+							}
+						}
 					}
 				}
 				results.asSequence()
@@ -1305,16 +1310,23 @@ class SQLiteIndex<T : Indexable>(
 		val payload: ByteArray,
 	)
 
-	/** Reads a [rowColumns] row, reported under its path in [scope], else its first path; null if none. */
-	private fun readRow(
+	/**
+	 * Reads a [rowColumns] row once per path in [scope] for its `_sid`, so a source several paths reach
+	 * is reported under each. Without a scope, a single row under its first path. Empty if no path
+	 * reaches the `_sid`. The copies share the decoded fields and payload.
+	 */
+	private fun readRows(
 		cursor: Cursor,
-		scope: Map<Long, String>?,
-	): StoredRow? {
+		scope: Map<Long, List<String>>?,
+	): List<StoredRow> {
 		val sid = cursor.getLong(0)
-		val sourceId = scope?.get(sid) ?: sourceMap.firstPathOf(sid) ?: return null
+		val paths = if (scope == null) listOfNotNull(sourceMap.firstPathOf(sid)) else scope[sid].orEmpty()
+		if (paths.isEmpty()) return emptyList()
 		val restored = HashMap<String, String?>(restoredFields.size)
 		restoredFields.forEachIndexed { i, field -> restored[field] = cursor.getString(2 + i) }
-		return StoredRow(sourceId, cursor.getString(1), restored, cursor.getBlob(2 + restoredFields.size))
+		val key = cursor.getString(1)
+		val payload = cursor.getBlob(2 + restoredFields.size)
+		return paths.map { StoredRow(it, key, restored, payload) }
 	}
 
 	private fun decode(row: StoredRow): T = descriptor.deserialize(row.payload, row.key, row.sourceId, row.restored)
@@ -1379,7 +1391,7 @@ class SQLiteIndex<T : Indexable>(
 			.replace("_", "\\_")
 
 	/**
-	 * The `_sid`s a scope reaches, each with the path its rows are reported under; null if unscoped.
+	 * The `_sid`s a scope reaches, each with every path its rows are reported under; null if unscoped.
 	 * [sourceId] with [sourceIds] reaches [sourceId] only if [sourceIds] holds it. Unknown paths drop out.
 	 * In content-identity mode an unscoped read reaches every source a path shows and nothing else, so a
 	 * source being indexed for no path yet, or being pruned, stays out of package lookups too.
@@ -1387,7 +1399,7 @@ class SQLiteIndex<T : Indexable>(
 	private fun resolveScope(
 		sourceId: String?,
 		sourceIds: Collection<String>?,
-	): Map<Long, String>? {
+	): Map<Long, List<String>>? {
 		val requested =
 			when {
 				sourceId == null -> sourceIds
@@ -1395,7 +1407,7 @@ class SQLiteIndex<T : Indexable>(
 				else -> emptyList()
 			}
 		if (requested != null) return sourceMap.resolve(requested)
-		return if (contentIdentity) sourceMap.firstPaths() else null
+		return if (contentIdentity) sourceMap.allPaths() else null
 	}
 
 	/**
@@ -1407,13 +1419,13 @@ class SQLiteIndex<T : Indexable>(
 	 *               statement whose other parameters alone exceed the limit fails in SQLite either way.
 	 */
 	private fun sidChunks(
-		scope: Map<Long, String>?,
+		scope: Map<Long, List<String>>?,
 		otherParameters: Int = 0,
 	): List<List<Long>?> {
 		val size = minOf(sourceIdChunkSize, MAX_BOUND_PARAMETERS - otherParameters).coerceAtLeast(1)
 		return scope
 			?.entries
-			?.sortedBy { it.value }
+			?.sortedBy { it.value.first() }
 			?.map { it.key }
 			?.chunked(size) ?: listOf(null)
 	}
@@ -1425,7 +1437,7 @@ class SQLiteIndex<T : Indexable>(
 	 */
 	private fun queryChunks(
 		query: IndexQuery,
-		scope: Map<Long, String>?,
+		scope: Map<Long, List<String>>?,
 	) = sidChunks(scope, buildWhereClause(query, null).second.size)
 
 	/** The bound-parameter count of each statement [query] runs, in order. */

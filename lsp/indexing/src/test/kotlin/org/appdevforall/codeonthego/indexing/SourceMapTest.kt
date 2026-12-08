@@ -10,9 +10,17 @@ class SourceMapTest {
 	private val map = SourceMap().apply { addAll(mapOf("/b/lib.jar" to 1L, "/a/lib.jar" to 1L, "/c/x.jar" to 2L)) }
 
 	@Test
-	fun `a scope reports each source under its requested path that sorts first`() {
-		assertThat(map.resolve(listOf("/b/lib.jar", "/c/x.jar"))).containsExactly(1L, "/b/lib.jar", 2L, "/c/x.jar")
-		assertThat(map.resolve(listOf("/b/lib.jar", "/a/lib.jar"))).containsExactly(1L, "/a/lib.jar")
+	fun `a scope reports each source under every requested path that reaches it`() {
+		assertThat(map.resolve(listOf("/b/lib.jar", "/c/x.jar")))
+			.containsExactly(1L, listOf("/b/lib.jar"), 2L, listOf("/c/x.jar"))
+		assertThat(map.resolve(listOf("/b/lib.jar", "/a/lib.jar")))
+			.containsExactly(1L, listOf("/a/lib.jar", "/b/lib.jar"))
+	}
+
+	@Test
+	fun `two requested paths that share a source are both reported, sorted, without duplicates`() {
+		assertThat(map.resolve(listOf("/b/lib.jar", "/a/lib.jar", "/b/lib.jar")))
+			.containsExactly(1L, listOf("/a/lib.jar", "/b/lib.jar"))
 	}
 
 	@Test
@@ -61,9 +69,9 @@ class SourceMapTest {
 	}
 
 	@Test
-	fun `firstPaths lists every source under its first path`() {
-		assertThat(map.firstPaths()).containsExactly(1L, "/a/lib.jar", 2L, "/c/x.jar")
+	fun `allPaths lists every source with all its paths, sorted`() {
+		assertThat(map.allPaths()).containsExactly(1L, listOf("/a/lib.jar", "/b/lib.jar"), 2L, listOf("/c/x.jar"))
 		map.removeAll(listOf("/c/x.jar"))
-		assertThat(map.firstPaths()).containsExactly(1L, "/a/lib.jar")
+		assertThat(map.allPaths()).containsExactly(1L, listOf("/a/lib.jar", "/b/lib.jar"))
 	}
 }

@@ -144,9 +144,29 @@ class SQLiteIndexContentIdentityTest {
 			index.insertSource("X", "X", entries("X", "k1", "k2"))
 
 			assertThat(query("/b").map { it.sourceId }).containsExactly("/b", "/b")
-			assertThat(query("/a", "/b").map { it.key to it.sourceId }).containsExactly("k1" to "/a", "k2" to "/a")
+			assertThat(query("/a", "/b").map { it.key to it.sourceId })
+				.containsExactly("k1" to "/a", "k2" to "/a", "k1" to "/b", "k2" to "/b")
 			assertThat(index.containsPackage("p.q", listOf("/b"))).isTrue()
 			assertThat(index.containsPackage("p.q", listOf("/none"))).isFalse()
+		}
+
+	@Test
+	fun `an unscoped read reports shared rows under every linked path`() =
+		runTest {
+			index.linkPaths(listOf(PathLink("/a", "1:1", "X"), PathLink("/b", "1:1", "X")), NOW)
+			index.insertSource("X", "X", entries("X", "k1", "k2"))
+
+			assertThat(index.query(IndexQuery(limit = 0)).map { it.key to it.sourceId }.toList())
+				.containsExactly("k1" to "/a", "k2" to "/a", "k1" to "/b", "k2" to "/b")
+		}
+
+	@Test
+	fun `a limited read over shared paths stops at the limit`() =
+		runTest {
+			index.linkPaths(listOf(PathLink("/a", "1:1", "X"), PathLink("/b", "1:1", "X")), NOW)
+			index.insertSource("X", "X", entries("X", "k1", "k2"))
+
+			assertThat(index.query(IndexQuery(sourceIds = listOf("/a", "/b"), limit = 1)).toList()).hasSize(1)
 		}
 
 	@Test

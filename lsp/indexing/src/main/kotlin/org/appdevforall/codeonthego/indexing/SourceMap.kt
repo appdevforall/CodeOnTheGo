@@ -4,8 +4,8 @@ import java.util.TreeSet
 
 /**
  * The paths a [SQLiteIndex] knows and the `_sid` each reaches. With content identity several paths can
- * reach one `_sid`. Every entry a query returns must carry a path its caller asked for: the Kotlin LSP
- * finds a symbol's module by its source id.
+ * reach one `_sid`. A query returns each row once per path its caller asked for that reaches it: the
+ * Kotlin LSP finds a symbol's module by its source id.
  *
  * Not thread-safe: [SQLiteIndex] reads and changes it only under its mutex, and changes it only after
  * the transaction that added or removed the sources commits. A change costs time for the paths it
@@ -45,24 +45,23 @@ internal class SourceMap {
 	}
 
 	/**
-	 * The `_sid`s [paths] reach, each with the requested path that sorts first, which its rows are
-	 * reported under. Unmapped paths are dropped.
+	 * The `_sid`s [paths] reach, each with every requested path that reaches it, sorted and without
+	 * duplicates; its rows are reported once under each. Unmapped paths are dropped.
 	 */
-	fun resolve(paths: Collection<String>): Map<Long, String> {
-		val out = HashMap<Long, String>()
+	fun resolve(paths: Collection<String>): Map<Long, List<String>> {
+		val out = HashMap<Long, TreeSet<String>>()
 		for (path in paths) {
 			val sid = sidByPath[path] ?: continue
-			val current = out[sid]
-			if (current == null || path < current) out[sid] = path
+			out.getOrPut(sid) { TreeSet() }.add(path)
 		}
-		return out
+		return out.mapValues { it.value.toList() }
 	}
 
 	/** The path [sid]'s rows are reported under in an unscoped read, or null if no path reaches it. */
 	fun firstPathOf(sid: Long): String? = firstPathBySid[sid]
 
-	/** Every `_sid` some path reaches, each with the path its rows are reported under; a copy. */
-	fun firstPaths(): Map<Long, String> = HashMap(firstPathBySid)
+	/** Every `_sid` some path reaches, each with all its paths, sorted; a copy. */
+	fun allPaths(): Map<Long, List<String>> = pathsBySid.mapValues { it.value.toList() }
 
 	private fun detach(
 		path: String,
