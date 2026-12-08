@@ -19,6 +19,7 @@ package com.itsaky.androidide.lsp.java.compiler;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.core.util.Pair;
 import com.itsaky.androidide.eventbus.events.editor.DocumentChangeEvent;
 import com.itsaky.androidide.javac.services.compiler.ReusableCompiler;
@@ -36,6 +37,7 @@ import com.itsaky.androidide.models.Range;
 import com.itsaky.androidide.projects.FileManager;
 import com.itsaky.androidide.projects.api.AndroidModule;
 import com.itsaky.androidide.projects.api.ModuleProject;
+import com.itsaky.androidide.projects.models.ArtifactScope;
 import com.itsaky.androidide.projects.util.BootClasspathProvider;
 import com.itsaky.androidide.projects.util.StringSearch;
 import com.itsaky.androidide.utils.Cache;
@@ -76,18 +78,21 @@ public class JavaCompilerService implements CompilerProvider {
 	private static final Cache<String, Boolean> cacheContainsWord = new Cache<>();
 	private static final Cache<Void, List<String>> cacheContainsType = new Cache<>();
 	private static final Logger LOG = LoggerFactory.getLogger(JavaCompilerService.class);
-	protected final Set<String> classPathClasses;
 	protected final List<Diagnostic<? extends JavaFileObject>> diagnostics = new ArrayList<>();
 	protected final Map<JavaFileObject, Long> cachedModified = new HashMap<>();
 	protected final Cache<Void, List<String>> cacheFileImports = new Cache<>();
 	protected final SynchronizedTask synchronizedTask = new SynchronizedTask();
 	protected final SourceFileManager fileManager;
 	protected final ModuleProject module;
+	@NonNull
+	protected final ArtifactScope scope;
+	private final ClasspathTypeLookup types;
 	public ReusableCompiler compiler = new JCReusableCompiler();
 	protected Set<String> bootClasspathClasses = BootClasspathProvider.getTopLevelClasses(
 			Collections.singleton(Environment.ANDROID_JAR.getAbsolutePath()));
 	private CompileBatch cachedCompile;
 	private int changeDelta = 0;
+	private volatile boolean stale = false;
 
 	private Position lastReparsePosition = Position.NONE;
 	private Position newCursorPosition = Position.NONE;
@@ -95,26 +100,53 @@ public class JavaCompilerService implements CompilerProvider {
 	// The module project must not be null
 	// It is marked as nullable just for some special cases like tests
 	public JavaCompilerService(@Nullable ModuleProject module) {
+		this(module, ArtifactScope.Main.INSTANCE);
+	}
+
+	/** A compiler for {@code module}'s {@code scope} sources. */
+	public JavaCompilerService(@Nullable ModuleProject module, @NonNull ArtifactScope scope) {
 		this.module = module;
+		this.scope = scope;
 		if (module == null) {
 			this.fileManager = SourceFileManager.NO_MODULE;
-			this.classPathClasses = Collections.emptySet();
 		} else {
-			this.fileManager = SourceFileManager.forModule(module);
-			this.classPathClasses = Collections.unmodifiableSet(module.compileClasspathClasses.allClassNames());
+			this.fileManager = SourceFileManager.forModule(module, scope);
 			this.bootClasspathClasses = Collections.unmodifiableSet(getBootclasspathClasses());
 		}
+		this.types = ClasspathTypeLookup.forModule(module, scope, () -> this.bootClasspathClasses);
+	}
+
+	@VisibleForTesting
+	JavaCompilerService(
+			@Nullable ModuleProject module,
+			SourceFileManager fileManager,
+			Set<String> bootClasspathClasses,
+			ClasspathTypeLookup types) {
+		this(module, ArtifactScope.Main.INSTANCE, fileManager, bootClasspathClasses, types);
 	}
 
 	private JavaCompilerService(
 			@Nullable ModuleProject module,
+			@NonNull ArtifactScope scope,
 			SourceFileManager fileManager,
 			Set<String> bootClasspathClasses,
-			Set<String> classPathClasses) {
+			ClasspathTypeLookup types) {
 		this.module = module;
+		this.scope = scope;
 		this.fileManager = fileManager;
 		this.bootClasspathClasses = bootClasspathClasses;
-		this.classPathClasses = classPathClasses;
+		this.types = types;
+	}
+
+	/**
+	 * Returns the packages and top-level classes of the module's compile classpath, or {@code null} without a module.
+	 *
+	 * <p>
+	 * Use the result for one request only. Its lookups block on the class index's disk I/O, so never call them on the main thread.
+	 */
+	@Nullable
+	public ClasspathPackages classpathPackages() {
+		return types.classpathPackages();
 	}
 
 	public synchronized void close() {
@@ -131,7 +163,7 @@ public class JavaCompilerService implements CompilerProvider {
 
 	public JavaCompilerService copy() {
 		final JavaCompilerService compiler = new JavaCompilerService(
-				this.module, this.fileManager, this.bootClasspathClasses, this.classPathClasses);
+				this.module, this.scope, this.fileManager, this.bootClasspathClasses, this.types);
 		compiler.cachedCompile = null;
 		compiler.newCursorPosition = Position.NONE;
 		compiler.lastReparsePosition = Position.NONE;
@@ -161,10 +193,20 @@ public class JavaCompilerService implements CompilerProvider {
 		return Optional.empty();
 	}
 
+	/**
+	 * Returns the qualified names of the top-level classes whose simple name is exactly {@code simpleName} that a file in {@code importingPackage} may import.
+	 *
+	 * <p>
+	 * Blocks on the class index's disk I/O, so never call it on the main thread.
+	 */
+	public List<String> findImportableQualifiedNames(String simpleName, String importingPackage) {
+		return types.findImportableQualifiedNames(simpleName, importingPackage);
+	}
+
 	@Override
 	public Path[] findMemberReferences(String className, String memberName) {
 		List<Path> candidates = new ArrayList<>();
-		List<SourceClassTrie.SourceNode> sourceNodes = module != null ? module.compileJavaSourceClasses.allSources() : Collections.emptyList();
+		List<SourceClassTrie.SourceNode> sourceNodes = module != null ? getSourceClasses().allSources() : Collections.emptyList();
 		for (SourceClassTrie.SourceNode node : sourceNodes) {
 			final Path path = node.getFile();
 			if (containsWord(path, memberName)) {
@@ -172,25 +214,6 @@ public class JavaCompilerService implements CompilerProvider {
 			}
 		}
 		return candidates.toArray(new Path[0]);
-	}
-
-	@Override
-	public List<String> findQualifiedNames(String simpleName, boolean onlyOne) {
-		final var names = new ArrayList<String>();
-		for (var name : publicTopLevelTypes()) {
-			// This will be true in a test environment
-			if (name.contains("/")) {
-				name = name.replace('/', '.');
-			}
-
-			if (name.endsWith("." + simpleName)) {
-				names.add(name);
-				if (onlyOne) {
-					break;
-				}
-			}
-		}
-		return names;
 	}
 
 	@Override
@@ -204,7 +227,7 @@ public class JavaCompilerService implements CompilerProvider {
 		// optimization.
 		String packageName = Extractors.packageName(className);
 		String simpleName = Extractors.simpleName(className);
-		List<SourceClassTrie.SourceNode> classes = module != null ? module.listClassesFromSourceDirs(packageName) : Collections.emptyList();
+		List<SourceClassTrie.SourceNode> classes = module != null ? module.listClassesFromSourceDirs(packageName, scope) : Collections.emptyList();
 		for (SourceClassTrie.SourceNode node : classes) {
 			final Path path = node.getFile();
 			if (containsWord(path, simpleName) && containsType(path, className)) {
@@ -214,12 +237,22 @@ public class JavaCompilerService implements CompilerProvider {
 		return NOT_FOUND;
 	}
 
+	/**
+	 * Returns the qualified names of top-level classes whose simple name starts with {@code partial}, ignoring case: up to {@code limitPerSource} from each of the sources, the classpath and the boot classpath, exact simple-name matches first.
+	 *
+	 * <p>
+	 * Blocks on the class index's disk I/O, so never call it on the main thread. See {@link ClasspathTypeLookup#findTypeNamesMatching} for why the limit is per source.
+	 */
+	public List<String> findTypeNamesMatching(String partial, int limitPerSource) {
+		return types.findTypeNamesMatching(partial, limitPerSource);
+	}
+
 	@Override
 	public Path[] findTypeReferences(String className) {
 		String packageName = Extractors.packageName(className);
 		String simpleName = Extractors.simpleName(className);
 		List<Path> candidates = new ArrayList<>();
-		List<SourceClassTrie.SourceNode> sourceNodes = module != null ? module.compileJavaSourceClasses.allSources() : Collections.emptyList();
+		List<SourceClassTrie.SourceNode> sourceNodes = module != null ? getSourceClasses().allSources() : Collections.emptyList();
 		for (SourceClassTrie.SourceNode node : sourceNodes) {
 			final Path path = node.getFile();
 			if (containsWord(path, packageName)
@@ -236,8 +269,26 @@ public class JavaCompilerService implements CompilerProvider {
 		return module;
 	}
 
+	/** The scope this compiler compiles. */
+	@NonNull
+	public ArtifactScope getScope() {
+		return scope;
+	}
+
+	/** The Java source classes this compiler sees: main's, or main's plus its test scope's. Requires a module. */
+	public SourceClassTrie getSourceClasses() {
+		return module.javaSourceClasses(scope);
+	}
+
 	public SynchronizedTask getSynchronizedTask() {
 		return synchronizedTask;
+	}
+
+	/**
+	 * Makes the next request recompile. The cache only checks the requested files' timestamps, so it cannot see an edit to a source it merely reads, such as a main source a test reads. Only sets a flag: callers run per keystroke and must not wait on a compile in progress.
+	 */
+	public void invalidateCompile() {
+		stale = true;
 	}
 
 	public void onDocumentChange(@NonNull DocumentChangeEvent event) {
@@ -262,16 +313,10 @@ public class JavaCompilerService implements CompilerProvider {
 		return new ParseTask(parser.task, parser.root);
 	}
 
-	@Override
-	public TreeSet<String> publicTopLevelTypes() {
-		TreeSet<String> all = new TreeSet<>();
-		List<SourceClassTrie.SourceNode> sourceClasses = module != null ? module.compileJavaSourceClasses.allSources() : Collections.emptyList();
-		for (SourceClassTrie.SourceNode node : sourceClasses) {
-			all.add(node.getQualifiedName());
-		}
-		all.addAll(classPathClasses);
-		all.addAll(bootClasspathClasses);
-		return all;
+	/** Whether the next request recompiles regardless of the cache. */
+	@VisibleForTesting
+	boolean isStale() {
+		return stale;
 	}
 
 	@Nullable
@@ -300,7 +345,11 @@ public class JavaCompilerService implements CompilerProvider {
 	private SynchronizedTask compileBatch(CompilationRequest request) {
 		synchronizedTask.post(
 				() -> {
-					if (needsCompilation(request.sources)) {
+					if (stale) {
+						// Cleared first, so an invalidation during this compile marks it stale again.
+						stale = false;
+						recompile(request);
+					} else if (needsCompilation(request.sources)) {
 						reparseOrRecompile(request);
 					} else {
 						LOG.info("...using cached compile");
@@ -434,7 +483,7 @@ public class JavaCompilerService implements CompilerProvider {
 	}
 
 	private String packageNameOrEmpty(Path file) {
-		return module != null ? module.packageNameOrEmpty(file) : "";
+		return module != null ? module.packageNameOrEmpty(file, scope) : "";
 	}
 
 	private CompileBatch performCompilation(CompilationRequest request) {

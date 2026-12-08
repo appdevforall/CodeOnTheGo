@@ -25,13 +25,13 @@ import com.itsaky.androidide.builder.model.UNKNOWN_PACKAGE
 import com.itsaky.androidide.project.AndroidModels
 import com.itsaky.androidide.project.GradleModels
 import com.itsaky.androidide.projects.IProjectManager
+import com.itsaky.androidide.projects.models.ArtifactScope
 import com.itsaky.androidide.projects.models.artifact
 import com.itsaky.androidide.projects.models.bootClassPaths
 import com.itsaky.androidide.projects.models.buildDir
 import com.itsaky.androidide.projects.models.classJars
 import com.itsaky.androidide.projects.models.classesJar
 import com.itsaky.androidide.projects.models.compileJarFiles
-import com.itsaky.androidide.projects.models.generatedSourceFolders
 import com.itsaky.androidide.projects.models.javaDirs
 import com.itsaky.androidide.projects.models.kotlinDirs
 import com.itsaky.androidide.projects.models.resDirs
@@ -83,8 +83,17 @@ open class AndroidModule(
 
 	override fun getClassPaths(): Set<File> = getModuleClasspaths()
 
-	fun getVariant(name: String): AndroidModels.AndroidVariant? =
-		variantList.firstOrNull { it.name == name }
+	fun getVariant(name: String): AndroidModels.AndroidVariant? = variantList.firstOrNull { it.name == name }
+
+	/** The default source provider of [scope] (`src/main`, `src/test`, ...), if the module has one. */
+	internal fun defaultSources(scope: ArtifactScope): AndroidModels.SourceProvider? = mainSourceSet?.sourceProvidersMap?.get(scope.key)
+
+	/** What the selected variant's [scope] component adds over its default source set. */
+	private fun variantSources(scope: ArtifactScope): AndroidModels.VariantArtifactSources? =
+		getSelectedVariant()?.artifactSourcesMap?.get(scope.key)
+
+	/** The dependencies of the selected variant's [scope] component, if the variant has it. */
+	private fun dependenciesOf(scope: ArtifactScope): AndroidModels.ArtifactDependencies? = variantDependencies.artifactsMap[scope.key]
 
 	fun getResourceDirectories(): Set<File> {
 		if (mainSourceSet == null) {
@@ -93,7 +102,13 @@ open class AndroidModule(
 		}
 
 		val dirs = mutableSetOf<File>()
-		dirs.addAll(mainSourceSet?.sourceProvider?.resDirs ?: emptyList())
+		dirs.addAll(defaultSources(ArtifactScope.Main)?.resDirs ?: emptyList())
+
+		// src/<buildType>/res, src/<flavor>/res and the variant's own res dir are resources of the
+		// selected variant as much as src/main/res is; a save there must regenerate R too.
+		variantSources(ArtifactScope.Main)?.variantSourceProvidersList?.forEach { provider ->
+			dirs.addAll(provider.resDirs)
+		}
 
 		val dependencies = getCompileModuleProjects().filterIsInstance<AndroidModule>()
 
@@ -104,28 +119,36 @@ open class AndroidModule(
 		return dirs
 	}
 
-	override fun getSourceDirectories(): Set<File> {
+	// The components the selected variant has: one AGP does not report for it is no scope, even if
+	// the module has its source set (src/androidTest while a non-tested build type is selected).
+	override fun getKnownSourceSetDirectories(): Set<File> = sourceSetDirPathsList.mapTo(LinkedHashSet(), ::File)
+
+	override fun getArtifactScopes(): List<ArtifactScope> =
+		(listOf(ArtifactScope.Main) + variantDependencies.artifactsMap.keys.mapNotNull(ArtifactScope::fromKey))
+			.distinct()
+			.sortedWith(ArtifactScope.ORDER)
+
+	override fun getSourceDirectories(scope: ArtifactScope): Set<File> {
 		if (mainSourceSet == null) {
 			log.warn(
 				"No main source set is available for project {}. Cannot get source directories.",
 				name,
 			)
-			return mutableSetOf()
+			return emptySet()
 		}
-
-		// src/main/java
-		val sources = mainSourceSet.sourceProvider.javaDirs.toMutableSet()
-
-		// src/main/kotlin
-		sources.addAll(mainSourceSet.sourceProvider.kotlinDirs)
-
-		// build/generated/**
-		// AIDL, ViewHolder, Renderscript, BuildConfig i.e every generated source sources
-		val selectedVariant = getSelectedVariant()
-		if (selectedVariant != null) {
-			sources.addAll(selectedVariant.mainArtifact.generatedSourceFolders)
+		if (scope != ArtifactScope.Main && dependenciesOf(scope) == null) {
+			return emptySet()
 		}
-		return sources
+		val provider = defaultSources(scope) ?: return emptySet()
+		val variant = variantSources(scope)
+
+		// src/<buildType>, src/<flavor>, src/<variant> and their test counterparts are compiled
+		// with the default source set whenever this variant is selected.
+		val layers = variant?.variantSourceProvidersList.orEmpty().flatMap { it.javaDirs + it.kotlinDirs }
+
+		// build/generated/**: AIDL, BuildConfig, kapt, KSP and every other generated source
+		val generated = variant?.generatedSourceFolderPathsList.orEmpty().map(::File)
+		return (provider.javaDirs + provider.kotlinDirs + layers + generated).toSet()
 	}
 
 	override fun getCompileSourceDirectories(): Set<File> {
@@ -135,30 +158,113 @@ open class AndroidModule(
 		return dirs
 	}
 
+	override fun getTestFixturesModuleProjects(scope: ArtifactScope): List<ModuleProject> {
+		if (scope == ArtifactScope.Main) {
+			return emptyList()
+		}
+		return directProjectDependencies(scope)
+			.filter { (library, _) -> library.projectInfo.isTestFixtures }
+			.map { (_, module) -> module }
+			.distinctBy { it.path }
+	}
+
+	override fun getCompileModuleProjects(scope: ArtifactScope): List<ModuleProject> {
+		if (scope == ArtifactScope.Main) {
+			return getCompileModuleProjects()
+		}
+		// Seeded with this module so a test fixture that depends back on it (`:testutils` ->
+		// `:app`) is not re-expanded. Not on the recursion path: that back-edge is legal, not a cycle.
+		val visited = hashSetOf(path)
+		val recursionPath = ArrayDeque<String>()
+		val result = mutableListOf<ModuleProject>()
+		for ((_, module) in directProjectDependencies(scope)) {
+			result.add(module)
+			result.addAll(module.getCompileModuleProjects(visited, recursionPath))
+		}
+		return result.filter { it.path != path }.distinctBy { it.path }
+	}
+
+	/** The project libraries at the root of [scope]'s compile graph, with their modules, excluding this one. */
+	private fun directProjectDependencies(scope: ArtifactScope): List<Pair<AndroidModels.Library, ModuleProject>> {
+		val graph = dependenciesOf(scope)?.compileGraph ?: return emptyList()
+		val root = IProjectManager.getInstance().workspace ?: return emptyList()
+		return graph.rootList
+			.mapNotNull { nodeId -> graph.nodeList.getOrNull(nodeId)?.let { graph.keyList.getOrNull(it.keyId) } }
+			.mapNotNull { key -> variantDependencies.librariesMap[key] }
+			.filter { it.type == AndroidModels.LibraryType.Project }
+			.mapNotNull { library ->
+				(root.findByPath(library.projectInfo.projectPath) as? ModuleProject)
+					?.takeIf { it.path != path }
+					?.let { library to it }
+			}
+	}
+
+	override fun getCompileClasspaths(
+		scope: ArtifactScope,
+		excludeSourceGeneratedClassPath: Boolean,
+	): Set<File> {
+		if (scope == ArtifactScope.Main) {
+			return getCompileClasspaths(excludeSourceGeneratedClassPath)
+		}
+		val artifact = dependenciesOf(scope) ?: return emptySet()
+		val project = IProjectManager.getInstance().workspace ?: return emptySet()
+
+		val result = getCompileClasspaths(excludeSourceGeneratedClassPath).toMutableSet()
+		val graph = artifact.compileGraph
+		collectLibraries(
+			root = project,
+			graph = graph,
+			nodeIds = graph.rootList,
+			result = result,
+			excludeSourceGeneratedClassPath = excludeSourceGeneratedClassPath,
+			visited = HashSet(),
+			// A test graph that reaches back to this module must not re-expand it.
+			moduleVisited = hashSetOf(path),
+		)
+		return result
+	}
+
 	override fun getModuleClasspaths(): Set<File> =
 		mutableSetOf<File>().apply {
 			add(getGeneratedJar())
 			addAll(getSelectedVariant()?.mainArtifact?.classJars ?: emptyList())
 		}
 
-	override fun getCompileClasspaths(excludeSourceGeneratedClassPath: Boolean): Set<File> {
+	override fun getCompileClasspaths(
+		excludeSourceGeneratedClassPath: Boolean,
+		visited: MutableSet<String>,
+	): Set<File> {
 		val project = IProjectManager.getInstance().workspace ?: return emptySet()
+
+		// Guard against cyclic project-dependency graphs: contribute each module's classpaths at most
+		// once so a cycle (:a -> :b -> :a) terminates instead of recursing until the stack overflows.
+		if (!visited.add(path)) {
+			return emptySet()
+		}
+
+		// After the guard: a cyclic re-entry must not clear the flag while the outer walk is running.
+		reportedGraphDamage = false
+
 		val result = mutableSetOf<File>()
 		if (excludeSourceGeneratedClassPath) {
 			// TODO: The mainArtifact.classJars are technically generated from source files
 			// 	But they're also kind-of not and are required for resolving R.* symbols
 			// 	Should we instead split this API into more fine-tuned getters?
 			result.addAll(
-				getSelectedVariant()?.mainArtifact?.classJars ?: emptyList()
+				getSelectedVariant()?.mainArtifact?.classJars ?: emptyList(),
 			)
 		} else {
 			result.addAll(getModuleClasspaths())
 		}
+		val graph = dependenciesOf(ArtifactScope.Main)?.compileGraph ?: AndroidModels.DependencyGraph.getDefaultInstance()
 		collectLibraries(
 			root = project,
-			libraries = variantDependencies.mainArtifact?.compileDependencyList ?: emptyList(),
+			graph = graph,
+			nodeIds = graph.rootList,
 			result = result,
 			excludeSourceGeneratedClassPath = excludeSourceGeneratedClassPath,
+			visited = HashSet(),
+			moduleVisited = visited,
 		)
 		return result
 	}
@@ -173,25 +279,27 @@ open class AndroidModule(
 			result.add(kotlinClasses)
 		}
 
-		val javaClassesDir = File(buildDirectory, "intermediates/javac/$variant")
-		if (javaClassesDir.exists()) {
-			javaClassesDir.walkTopDown()
-				.filter { it.name == "classes" && it.isDirectory }
-				.forEach { result.add(it) }
+		listOf("intermediates/javac/$variant", "intermediates/built_in_kotlinc/$variant").forEach { dir ->
+			result += findUnder(File(buildDirectory, dir), maxDepth = 2) { it.name == "classes" && it.isDirectory }
 		}
 
-		val rClassDir = File(
-			buildDirectory,
-			"intermediates/compile_and_runtime_not_namespaced_r_class_jar/$variant"
-		)
-		if (rClassDir.exists()) {
-			rClassDir.walkTopDown()
-				.filter { it.name == "R.jar" && it.isFile }
-				.forEach { result.add(it) }
+		val rClassJarDirs =
+			listOf(
+				"intermediates/compile_and_runtime_not_namespaced_r_class_jar/$variant",
+				"intermediates/compile_and_runtime_r_class_jar/$variant",
+			)
+		rClassJarDirs.forEach { dir ->
+			result += findUnder(File(buildDirectory, dir)) { it.name == "R.jar" && it.isFile }
 		}
 
 		return result
 	}
+
+	private fun findUnder(
+		root: File,
+		maxDepth: Int = Int.MAX_VALUE,
+		predicate: (File) -> Boolean,
+	): Sequence<File> = if (root.exists()) root.walkTopDown().maxDepth(maxDepth).filter(predicate) else emptySequence()
 
 	override fun getRuntimeDexFiles(): Set<File> {
 		val result = mutableSetOf<File>()
@@ -201,13 +309,14 @@ open class AndroidModule(
 		log.info(
 			"getRuntimeDexFiles: buildDir={}, variant={}",
 			buildDirectory.absolutePath,
-			variant
+			variant,
 		)
 
 		val dexDir = File(buildDirectory, "intermediates/dex/$variant")
 		log.info("  Checking dexDir: {} (exists: {})", dexDir.absolutePath, dexDir.exists())
 		if (dexDir.exists()) {
-			dexDir.walkTopDown()
+			dexDir
+				.walkTopDown()
 				.filter { it.name.endsWith(".dex") && it.isFile }
 				.forEach {
 					log.info("    Found DEX: {}", it.absolutePath)
@@ -219,10 +328,11 @@ open class AndroidModule(
 		log.info(
 			"  Checking project_dex_archive: {} (exists: {})",
 			mergeProjectDexDir.absolutePath,
-			mergeProjectDexDir.exists()
+			mergeProjectDexDir.exists(),
 		)
 		if (mergeProjectDexDir.exists()) {
-			mergeProjectDexDir.walkTopDown()
+			mergeProjectDexDir
+				.walkTopDown()
 				.filter { it.name.endsWith(".dex") && it.isFile }
 				.forEach {
 					log.info("    Found DEX: {}", it.absolutePath)
@@ -234,54 +344,169 @@ open class AndroidModule(
 		return result
 	}
 
+	/**
+	 * Whether the current traversal has already reported a damaged dependency-graph index.
+	 *
+	 * Deliberately unsynchronised: two concurrent classpath computations can cost an extra log line
+	 * or swallow one, neither of which is worth a lock on this path.
+	 */
+	@Volatile
+	private var reportedGraphDamage = false
+
+	/**
+	 * Report the first out-of-range graph index seen in the current traversal.
+	 *
+	 * A truncated node table makes every index dangle, so warning per index would put tens of
+	 * thousands of lines in the log on every classpath refresh. One line per traversal says the
+	 * same thing.
+	 */
+	private fun logLostGraphEntry(
+		nodeId: Int,
+		keyId: Int?,
+	) {
+		if (reportedGraphDamage) {
+			return
+		}
+
+		reportedGraphDamage = true
+		val entry = if (keyId == null) "node index $nodeId" else "key index $keyId of node $nodeId"
+		log.warn(
+			"Dependency graph {} in module {} is out of range; the project cache looks damaged." +
+				" Re-sync the project if symbols fail to resolve.",
+			entry,
+			path,
+		)
+	}
+
+	/**
+	 * Recursively collect the compile classpath entries contributed by the [graph] nodes at
+	 * [nodeIds] into [result], guarding against cycles.
+	 *
+	 * @param root The workspace used to resolve project dependencies by path.
+	 * @param graph The flat dependency graph the node indices address.
+	 * @param nodeIds Indices into [graph] of the nodes to expand at this level.
+	 * @param result The accumulating set of classpath files.
+	 * @param excludeSourceGeneratedClassPath Whether to exclude source-generated classpath entries.
+	 * @param visited Keys of dependency-graph nodes already expanded within this module; each node is
+	 * expanded at most once so a cyclic graph terminates.
+	 * @param moduleVisited Module paths already expanded across modules; threaded into cross-module
+	 * recursion so a cyclic PROJECT graph terminates.
+	 */
 	private fun collectLibraries(
 		root: Workspace,
-		libraries: List<AndroidModels.GraphItem>,
+		graph: AndroidModels.DependencyGraph,
+		nodeIds: List<Int>,
 		result: MutableSet<File>,
-		excludeSourceGeneratedClassPath: Boolean = false,
+		excludeSourceGeneratedClassPath: Boolean,
+		visited: MutableSet<String>,
+		moduleVisited: MutableSet<String>,
 	) {
 		val libraryMap = variantDependencies.librariesMap
-		for (library in libraries) {
-			val lib = libraryMap[library.key] ?: continue
-			if (lib.type == AndroidModels.LibraryType.Project) {
+		for (nodeId in nodeIds) {
+			/*
+			 * Indices come off disk. The nested form carried each key inline, so a damaged cache
+			 * cost a classpath entry; addressing by index would turn the same damage into an
+			 * IndexOutOfBoundsException out of a classpath getter, so skip instead. A silently
+			 * short classpath reads as phantom unresolved symbols, so say so in the log.
+			 */
+			val node = graph.nodeList.getOrNull(nodeId)
+			val key = node?.let { graph.keyList.getOrNull(it.keyId) }
+			if (key == null) {
+				logLostGraphEntry(nodeId, node?.keyId)
+				continue
+			}
+
+			// Guard against cyclic dependency graphs within this module: expand each graph node once.
+			if (!visited.add(key)) {
+				continue
+			}
+
+			val lib = libraryMap[key] ?: continue
+			when {
+				lib.type == AndroidModels.LibraryType.Project -> {
+					val module = root.findByPath(lib.projectInfo!!.projectPath) ?: continue
+					if (module !is ModuleProject) {
+						continue
+					}
+
+					// Cross-module recursion threads moduleVisited so a cyclic PROJECT graph terminates.
+					result.addAll(module.getCompileClasspaths(excludeSourceGeneratedClassPath, moduleVisited))
+				}
+
+				lib.type == AndroidModels.LibraryType.ExternalAndroidLibrary && lib.hasAndroidLibraryData() -> {
+					result.addAll(lib.androidLibraryData.compileJarFiles)
+				}
+
+				lib.type == AndroidModels.LibraryType.ExternalJavaLibrary && lib.hasArtifactPath() -> {
+					result.add(lib.artifact)
+				}
+			}
+
+			collectLibraries(
+				root = root,
+				graph = graph,
+				nodeIds = node.dependencyList,
+				result = result,
+				excludeSourceGeneratedClassPath = excludeSourceGeneratedClassPath,
+				visited = visited,
+				moduleVisited = moduleVisited,
+			)
+		}
+	}
+
+	override fun getCompileModuleProjects(
+		visited: MutableSet<String>,
+		recursionPath: ArrayDeque<String>,
+	): List<ModuleProject> {
+		val root = IProjectManager.getInstance().workspace ?: return emptyList()
+
+		// True cycle: this module is already an ancestor on the current recursion path
+		// (e.g. :a -> :b -> :a). Report it and break the cycle.
+		if (recursionPath.contains(path)) {
+			reportDependencyCycle(recursionPath, path)
+			return emptyList()
+		}
+
+		// Already fully expanded elsewhere (a diamond / shared dependency, not a cycle): dedup.
+		if (!visited.add(path)) {
+			return emptyList()
+		}
+
+		// After the guard: a cyclic re-entry must not clear the flag while the outer walk is running.
+		reportedGraphDamage = false
+
+		recursionPath.addLast(path)
+		try {
+			val result = mutableListOf<ModuleProject>()
+
+			val graph = dependenciesOf(ArtifactScope.Main)?.compileGraph ?: AndroidModels.DependencyGraph.getDefaultInstance()
+			val libraryMap = variantDependencies.librariesMap
+			for (nodeId in graph.rootList) {
+				val node = graph.nodeList.getOrNull(nodeId)
+				val key = node?.let { graph.keyList.getOrNull(it.keyId) }
+				if (key == null) {
+					logLostGraphEntry(nodeId, node?.keyId)
+					continue
+				}
+
+				val lib = libraryMap[key] ?: continue
+				if (lib.type != AndroidModels.LibraryType.Project) {
+					continue
+				}
+
 				val module = root.findByPath(lib.projectInfo!!.projectPath) ?: continue
 				if (module !is ModuleProject) {
 					continue
 				}
 
-				result.addAll(module.getCompileClasspaths(excludeSourceGeneratedClassPath))
-			} else if (lib.type == AndroidModels.LibraryType.ExternalAndroidLibrary && lib.hasAndroidLibraryData()) {
-				result.addAll(lib.androidLibraryData.compileJarFiles)
-			} else if (lib.type == AndroidModels.LibraryType.ExternalJavaLibrary && lib.hasArtifactPath()) {
-				result.add(lib.artifact)
+				result.add(module)
+				result.addAll(module.getCompileModuleProjects(visited, recursionPath))
 			}
 
-			collectLibraries(root, library.dependencyList, result)
+			return result
+		} finally {
+			recursionPath.removeLast()
 		}
-	}
-
-	override fun getCompileModuleProjects(): List<ModuleProject> {
-		val root = IProjectManager.getInstance().workspace ?: return emptyList()
-		val result = mutableListOf<ModuleProject>()
-
-		val libraries = variantDependencies.mainArtifact.compileDependencyList
-		val libraryMap = variantDependencies.librariesMap
-		for (library in libraries) {
-			val lib = libraryMap[library.key] ?: continue
-			if (lib.type != AndroidModels.LibraryType.Project) {
-				continue
-			}
-
-			val module = root.findByPath(lib.projectInfo!!.projectPath) ?: continue
-			if (module !is ModuleProject) {
-				continue
-			}
-
-			result.add(module)
-			result.addAll(module.getCompileModuleProjects())
-		}
-
-		return result
 	}
 
 	override fun hasExternalDependency(
@@ -358,7 +583,7 @@ open class AndroidModule(
 	fun getResourceTable(): ResourceTable? {
 		val namespace = this.namespace ?: return null
 
-		val resDirs = mainSourceSet?.sourceProvider?.resDirs ?: return null
+		val resDirs = defaultSources(ArtifactScope.Main)?.resDirs ?: return null
 		return ResourceTableRegistry.getInstance().forPackage(namespace, *resDirs.toTypedArray())
 	}
 
@@ -370,7 +595,7 @@ open class AndroidModule(
 
 		CompletableFuture.runAsync {
 			val tableRegistry = ResourceTableRegistry.getInstance()
-			val resDirs = mainSourceSet?.sourceProvider?.resDirs ?: return@runAsync
+			val resDirs = defaultSources(ArtifactScope.Main)?.resDirs ?: return@runAsync
 			tableRegistry.removeTable(this.namespace)
 			tableRegistry.forPackage(this.namespace, *resDirs.toTypedArray())
 		}
@@ -587,6 +812,5 @@ open class AndroidModule(
 		return variant
 	}
 
-	private fun getPlatformDir() =
-		bootClassPaths.firstOrNull { it.name == "android.jar" }?.parentFile
+	private fun getPlatformDir() = bootClassPaths.firstOrNull { it.name == "android.jar" }?.parentFile
 }

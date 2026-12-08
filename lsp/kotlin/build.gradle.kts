@@ -27,8 +27,9 @@ plugins {
 android {
 	namespace = "${BuildConfig.PACKAGE_NAME}.lsp.kotlin"
 
-	// The refactoring bottom sheets are Compose (ADR 0009); they live here rather than in a UI
-	// module because `editor` depends on this module, not the reverse (ADR 0013).
+	// Compose (ADR 0009) is still needed here for the extract-method sheet and MethodSignature.
+	// New refactoring sheets belong in `:lsp:ui`, where the extract-variable sheet now lives: the
+	// shared UI module ADR 0013 said to reconsider once the surface was known.
 	buildFeatures {
 		compose = true
 	}
@@ -59,6 +60,8 @@ dependencies {
 	implementation(projects.subprojects.projectModels)
 
 	implementation(projects.commonCompose)
+	implementation(projects.lsp.refactorCore)
+	implementation(projects.lsp.ui)
 
 	implementation(platform(libs.compose.bom))
 	implementation(libs.compose.runtime)
@@ -79,6 +82,17 @@ dependencies {
 	implementation(libs.common.kotlin.coroutines.core)
 	implementation(libs.common.kotlin.coroutines.android)
 	implementation(libs.sentry.android.core)
+
+	implementation(libs.ktfmt) {
+		exclude(group = "org.jetbrains.kotlin", module = "kotlin-compiler-embeddable")
+		exclude(group = "com.google.googlejavaformat", module = "google-java-format")
+		exclude(group = "com.google.guava", module = "guava")
+		exclude(group = "net.java.dev.jna", module = "jna")
+		exclude(group = "org.ec4j.core", module = "ec4j-core")
+	}
+	implementation(libs.composite.googleJavaFormat)
+	implementation(libs.composite.javac)
+	implementation(libs.google.guava)
 
 	compileOnly(projects.common)
 

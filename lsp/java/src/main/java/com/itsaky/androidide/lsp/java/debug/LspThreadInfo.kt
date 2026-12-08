@@ -9,6 +9,14 @@ import com.itsaky.androidide.lsp.debug.model.Value
 import com.itsaky.androidide.lsp.debug.model.Variable
 import com.itsaky.androidide.lsp.debug.model.VariableKind
 import com.itsaky.androidide.lsp.java.debug.utils.isOpaque
+import com.itsaky.androidide.lsp.java.debug.utils.isSyntheticKotlinLocal
+import com.itsaky.androidide.lsp.java.debug.utils.kotlinDisplayName
+import com.itsaky.androidide.lsp.java.debug.utils.kotlinLambdaScopes
+import com.itsaky.androidide.lsp.java.debug.utils.lineNumberInKotlin
+import com.itsaky.androidide.lsp.java.debug.utils.sourceNameInKotlinOrNull
+import com.sun.jdi.AbsentInformationException
+import com.sun.jdi.IncompatibleThreadStateException
+import com.sun.jdi.InvalidStackFrameException
 import com.sun.jdi.Location
 import com.sun.jdi.Method
 import com.sun.jdi.ObjectCollectedException
@@ -28,8 +36,8 @@ class JavaStackFrame(
 	val frame: StackFrame,
 	val location: Location = frame.location(),
 	val method: Method? = location.method(),
-	val sourceName: String = location.sourceName(),
-	val lineNumber: Long = location.lineNumber().toLong(),
+	val sourceName: String = location.sourceNameInKotlinOrNull() ?: "<unknown>",
+	val lineNumber: Long = location.lineNumberInKotlin().toLong(),
 ) : LspStackFrame {
 	companion object {
 		private val logger = LoggerFactory.getLogger(JavaStackFrame::class.java)
@@ -68,24 +76,30 @@ class JavaStackFrame(
 					}?.run {
 						val variables = mutableListOf<AbstractJavaVariable<*>>()
 
-						val thisObject = runCatching {
-							this.thisObject()
-						}.getOrElse { e ->
-							when (e) {
-								is VMDisconnectedException -> {
-									logger.warn("VM disconnected while fetching 'this' object.", e)
-									return@evaluate emptyList()
-								}
-								is ObjectCollectedException -> {
-									logger.warn("Object collected by GC during debug", e)
-									null
-								}
-								else -> {
-									logger.error("Unexpected error fetching thisObject", e)
-									null
+						val thisObject =
+							runCatching {
+								this.thisObject()
+							}.getOrElse { e ->
+								when (e) {
+									is VMDisconnectedException,
+									is InvalidStackFrameException,
+									is IncompatibleThreadStateException,
+									-> {
+										logger.warn("Frame or VM unavailable while fetching 'this' object: {}", e.message)
+										return@evaluate emptyList()
+									}
+
+									is ObjectCollectedException -> {
+										logger.warn("Object collected by GC during debug", e)
+										null
+									}
+
+									else -> {
+										logger.error("Unexpected error fetching thisObject", e)
+										null
+									}
 								}
 							}
-						}
 						if (thisObject != null) {
 							variables.add(
 								ThisVariable<Value>(
@@ -97,10 +111,16 @@ class JavaStackFrame(
 						}
 
 						try {
-							visibleVariables()
+							val locals = visibleVariables()
+							val lambdaScopes = kotlinLambdaScopes(locals?.map { it.name() }.orEmpty())
+							locals
 								?.mapNotNull { variable ->
 									if (variable.name().isBlank()) {
 										// some opaque frames in core Android classes have empty variable names (like in ZygoteInit)
+										return@mapNotNull null
+									}
+
+									if (isSyntheticKotlinLocal(variable.name())) {
 										return@mapNotNull null
 									}
 
@@ -109,9 +129,12 @@ class JavaStackFrame(
 											thread = thread,
 											stackFrame = this@JavaStackFrame,
 											variable = variable,
-											value = frame.getValue(variable),
+											value = getValue(variable),
+											name = kotlinDisplayName(variable.name(), lambdaScopes),
 										)
 									} catch (e: VMDisconnectedException) {
+										throw e
+									} catch (e: InvalidStackFrameException) {
 										throw e
 									} catch (err: Throwable) {
 										logger.error(
@@ -127,6 +150,11 @@ class JavaStackFrame(
 						} catch (e: VMDisconnectedException) {
 							logger.warn("VM disconnected while reading local variables. Aborting.")
 							return@evaluate emptyList()
+						} catch (e: InvalidStackFrameException) {
+							logger.warn("Frame invalidated while reading local variables: {}", e.message)
+							return@evaluate emptyList()
+						} catch (e: AbsentInformationException) {
+							logger.debug("No local variable information available for {}", location)
 						} catch (e: Throwable) {
 							logger.error("Error reading local variables", e)
 						}
@@ -164,14 +192,15 @@ class JavaStackFrame(
 			}
 
 			// TODO: Support other types of variable values
-			else -> throw IllegalStateException("Unsupported variable kind: ${variable.kind}")
+			else -> {
+				throw IllegalStateException("Unsupported variable kind: ${variable.kind}")
+			}
 		}
 	}
 }
 
 internal class LspThreadInfo(
 	val thread: ThreadInfo,
-	val frames: List<StackFrame> = thread.frames(),
 ) : LspThreadInfo {
 	companion object {
 		private val logger = LoggerFactory.getLogger(LspThreadInfo::class.java)
@@ -181,14 +210,20 @@ internal class LspThreadInfo(
 
 	override suspend fun descriptor(): ThreadDescriptor =
 		withContext(Dispatchers.IO) {
-			val thread = thread.thread
-			val group = thread.threadGroup()
+			val jdiThread = thread.thread
+			val id = runCatching { jdiThread.uniqueID().toString() }.getOrDefault("<unknown>")
+			val name = runCatching { jdiThread.name() }.getOrDefault("<collected>")
+			val group = runCatching { jdiThread.threadGroup()?.name() }.getOrNull() ?: "<unknown>"
+			val state =
+				runCatching {
+					threadStateOf(jdiThread.status())
+				}.getOrDefault(LspThreadState.UNKNOWN)
 
 			ThreadDescriptor(
-				id = thread.uniqueID().toString(),
-				name = thread.name(),
-				group = group.name(),
-				state = threadStateOf(thread.status()),
+				id = id,
+				name = name,
+				group = group,
+				state = state,
 			)
 		}
 
@@ -196,11 +231,32 @@ internal class LspThreadInfo(
 		if (!::cachedFrames.isInitialized) {
 			cachedFrames =
 				JavaDebugAdapter.requireInstance().evalContext().evaluate(thread.thread) {
-					frames.map { frame ->
-						JavaStackFrame(
-							thread = thread.thread,
-							frame = frame,
-						)
+					thread.frames().mapNotNull { frame ->
+						try {
+							JavaStackFrame(
+								thread = thread.thread,
+								frame = frame,
+							)
+						} catch (e: Exception) {
+							when (e) {
+								is InvalidStackFrameException,
+								is IncompatibleThreadStateException,
+								is VMDisconnectedException,
+								-> {
+									throw e
+								}
+
+								is ObjectCollectedException -> {
+									logger.warn("Skipping collected stack frame in thread {}", thread.thread.name())
+									null
+								}
+
+								else -> {
+									logger.error("Failed to materialize stack frame", e)
+									null
+								}
+							}
+						}
 					}
 				} ?: emptyList()
 		}

@@ -1,26 +1,37 @@
 package com.itsaky.androidide.app
 
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.UserManager
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import androidx.work.WorkManager
 import com.google.android.material.color.DynamicColors
 import com.itsaky.androidide.activities.CrashHandlerActivity
 import com.itsaky.androidide.activities.editor.IDELogcatReader
+import com.itsaky.androidide.api.BuildOutputProvider
+import com.itsaky.androidide.api.LogsProvider
 import com.itsaky.androidide.editor.schemes.IDEColorSchemeProvider
 import com.itsaky.androidide.eventbus.events.plugin.PluginCrashedEvent
 import com.itsaky.androidide.eventbus.events.preferences.PreferenceChangeEvent
 import com.itsaky.androidide.lookup.Lookup
+import com.itsaky.androidide.lsp.PluginLanguageSupport
 import com.itsaky.androidide.managers.ToolsManager
 import com.itsaky.androidide.plugins.PluginLogger
 import com.itsaky.androidide.plugins.base.PluginFragmentHelper
 import com.itsaky.androidide.plugins.manager.core.PluginManager
+import com.itsaky.androidide.plugins.manager.services.DebuggerEndpointSource
+import com.itsaky.androidide.plugins.manager.services.IdeBuildServiceImpl
+import com.itsaky.androidide.plugins.manager.services.IdeLogServiceImpl
+import com.itsaky.androidide.plugins.manager.services.IdeTerminalServiceImpl
 import com.itsaky.androidide.preferences.internal.DevOpsPreferences
 import com.itsaky.androidide.preferences.internal.GeneralPreferences
 import com.itsaky.androidide.resources.localization.LocaleProvider
+import com.itsaky.androidide.services.builder.BuildOutputLocation
+import com.itsaky.androidide.tooling.api.messages.result.TaskExecutionResult
 import com.itsaky.androidide.ui.themes.IDETheme
 import com.itsaky.androidide.ui.themes.IThemeManager
 import com.itsaky.androidide.utils.EditorDecorationBridge
@@ -37,6 +48,8 @@ import kotlinx.coroutines.withContext
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,7 +64,9 @@ import kotlin.system.exitProcess
  *
  * @author Akash Yadav
  */
-internal object CredentialProtectedApplicationLoader : ApplicationLoader {
+internal object CredentialProtectedApplicationLoader :
+	ApplicationLoader,
+	KoinComponent {
 	private val logger = LoggerFactory.getLogger(CredentialProtectedApplicationLoader::class.java)
 
 	private val _isLoaded = AtomicBoolean(false)
@@ -100,7 +115,11 @@ internal object CredentialProtectedApplicationLoader : ApplicationLoader {
 
 			Environment.init(app)
 
-			FeatureFlags.initialize()
+			// refresh, not initialize: the device-protected phase already read the flags,
+			// but in direct boot mode it could not see external storage and read every flag
+			// as absent. This phase runs with credential-protected storage available, so it
+			// is the first read that can be trusted.
+			FeatureFlags.refresh()
 			LeakCanaryConfig.applyFromFeatureFlags()
 
 			if (!EventBus.getDefault().isRegistered(this)) {
@@ -129,6 +148,13 @@ internal object CredentialProtectedApplicationLoader : ApplicationLoader {
 				// color schemes are stored in files
 				// initialize scheme provider on the IO dispatcher
 				IDEColorSchemeProvider.init()
+			}
+
+			app.coroutineScope.launch(Dispatchers.IO) {
+				// ADFA-4930: relocated build output of projects deleted, moved or renamed outside
+				// the IDE.
+				val removed = BuildOutputLocation.sweep(app.noBackupFilesDir)
+				if (removed > 0) logger.info("Swept {} orphaned build output tree(s)", removed)
 			}
 
 			if (!VMUtils.isJvm || VMUtils.isInstrumentedTest) {
@@ -308,8 +334,13 @@ internal object CredentialProtectedApplicationLoader : ApplicationLoader {
 		ideLogcatReader = null
 	}
 
+	/** [context] and [endpointSource] are parameters only so a test can start the plugin system without the app. */
+	@VisibleForTesting
 	@OptIn(DelicateCoroutinesApi::class)
-	private fun initializePluginSystem() {
+	internal fun initializePluginSystem(
+		context: Context = application,
+		endpointSource: () -> DebuggerEndpointSource = { get() },
+	) {
 		try {
 			logger.info("Initializing plugin system...")
 
@@ -349,13 +380,15 @@ internal object CredentialProtectedApplicationLoader : ApplicationLoader {
 
 			pluginManager =
 				PluginManager.getInstance(
-					context = application,
+					context = context,
 					eventBus = EventBus.getDefault(),
 					logger = pluginLogger,
 				)
 
+			pluginManager?.setLanguageContributionsListener(PluginLanguageSupport::refresh)
+
 			// Set up plugin service providers
-			setupPluginServices()
+			setupPluginServices(endpointSource)
 			setupPluginInflationErrorHandler()
 
 			// Load plugins asynchronously
@@ -377,67 +410,55 @@ internal object CredentialProtectedApplicationLoader : ApplicationLoader {
 	/**
 	 * Sets up the plugin service providers to integrate with AndroidIDE's actual systems.
 	 */
-	private fun setupPluginServices() {
+	private fun setupPluginServices(endpointSource: () -> DebuggerEndpointSource) {
 		pluginManager?.let { manager ->
 			manager.setActivityProvider { application.foregroundActivity }
 			setupBuildServiceProviders()
 			setupProjectManipulationProviders()
+			IdeLogServiceImpl.getInstance().setLogReader(LogsProvider::read)
+			installDebuggerEndpointSource(manager, endpointSource)
+			IdeTerminalServiceImpl.setSessionLauncher(PluginTerminalLauncher { application.foregroundActivity })
 			logger.info("Plugin services configured successfully")
 		}
 	}
 
+	/**
+	 * Installs where every plugin's DebuggerEndpointService reads the SQLite debugger endpoints. The
+	 * SQLite debugger is optional, so an Exception or LinkageError here, such as a binding that cannot
+	 * be built or a different source already installed, is reported and the plugin system starts anyway:
+	 * plugins load, and getEndpoints() throws IllegalStateException saying the endpoints are unavailable.
+	 * Like the other host and plugin-system calls, this catches nothing else: a VirtualMachineError such
+	 * as OutOfMemoryError propagates out of [initializePluginSystem].
+	 */
+	private fun installDebuggerEndpointSource(
+		manager: PluginManager,
+		endpointSource: () -> DebuggerEndpointSource,
+	) {
+		try {
+			manager.installDebuggerEndpointSource(endpointSource())
+		} catch (e: Exception) {
+			reportEndpointSourceFailure(e)
+		} catch (e: LinkageError) {
+			reportEndpointSourceFailure(e)
+		}
+	}
+
+	private fun reportEndpointSourceFailure(e: Throwable) {
+		Sentry.captureException(e)
+		logger.error("Could not set up the SQLite debugger endpoints for plugins; plugins load without them", e)
+	}
+
 	@OptIn(DelicateCoroutinesApi::class)
 	private fun setupBuildServiceProviders() {
-		val buildServiceImpl =
-			com.itsaky.androidide.plugins.manager.services.IdeBuildServiceImpl
-				.getInstance()
+		val buildServiceImpl = IdeBuildServiceImpl.getInstance()
 
 		// Provide runApp functionality
 		buildServiceImpl.setRunAppProvider { callback ->
-			logger.info("runApp provider called - attempting to get BuildService from Lookup")
-			GlobalScope.launch(Dispatchers.IO) {
-				try {
-					val buildService = Lookup.getDefault().lookup(com.itsaky.androidide.projects.builder.BuildService.KEY_BUILD_SERVICE)
-					logger.info("BuildService lookup result: {}", if (buildService == null) "NULL" else "FOUND")
-					if (buildService == null) {
-						callback.onComplete(false, "Build service not available - may need to open a project first")
-						return@launch
-					}
-
-					val projectManager =
-						com.itsaky.androidide.projects.IProjectManager
-							.getInstance()
-					val appModules = projectManager.getAndroidAppModules()
-
-					if (appModules.isEmpty()) {
-						callback.onComplete(false, "No Android app modules found in project")
-						return@launch
-					}
-
-					val module = appModules.firstOrNull()
-					val variant = module?.getSelectedVariant()
-
-					if (module == null || variant == null) {
-						callback.onComplete(false, "No app module or variant selected")
-						return@launch
-					}
-
-					val taskName = "${module.path}:${variant.mainArtifact.assembleTaskName}"
-					val result = buildService.executeTasks(tasks = listOf(taskName)).get()
-
-					if (result == null || !result.isSuccessful) {
-						callback.onComplete(false, "Build failed: ${result?.failure}")
-						return@launch
-					}
-
-					// TODO: Install and launch APK
-					callback.onComplete(true, "Build successful (installation not yet implemented)")
-				} catch (e: Exception) {
-					logger.error("Failed to run app", e)
-					callback.onComplete(false, "Error: ${e.message}")
-				}
-			}
+			logger.info("runApp provider called")
+			PluginRunAppCoordinator.runApp(application.foregroundActivity, callback)
 		}
+
+		buildServiceImpl.setQuickBuildProvider(PluginQuickBuildCoordinator { application.foregroundActivity })
 
 		// Provide gradle sync functionality
 		buildServiceImpl.setGradleSyncProvider { callback ->
@@ -453,7 +474,12 @@ internal object CredentialProtectedApplicationLoader : ApplicationLoader {
 					val result = buildService.executeTasks(listOf("generateDebugSources")).get()
 
 					if (result == null || !result.isSuccessful) {
-						val errorMsg = result?.failure?.toString() ?: "Unknown error"
+						val errorMsg =
+							when (val failure = result?.failure) {
+								null -> "Unknown error"
+								TaskExecutionResult.Failure.BUILD_IN_PROGRESS -> IdeBuildServiceImpl.BUILD_IN_PROGRESS_REASON
+								else -> failure.toString()
+							}
 						logger.error("Gradle sync failed: {}", errorMsg)
 						callback.onComplete(false, "Gradle sync failed: $errorMsg")
 					} else {
@@ -467,19 +493,16 @@ internal object CredentialProtectedApplicationLoader : ApplicationLoader {
 			}
 		}
 
-		// Provide build output
+		// Provide build output: the real log, or null when there is none. No status text -- the
+		// consumer cannot tell a message from a log, so anything non-empty reads as build output.
+		// No BuildService lookup either: the session file outlives the tooling server, and reading it
+		// after a crashed build is precisely when the log is needed.
 		buildServiceImpl.setBuildOutputProvider {
 			try {
-				val buildService = Lookup.getDefault().lookup(com.itsaky.androidide.projects.builder.BuildService.KEY_BUILD_SERVICE)
-				if (buildService != null) {
-					// Try to get build output from the service
-					// Note: BuildService doesn't directly expose output, so we return last build status
-					"Build service is available. Run build_app or gradle_sync to see output."
-				} else {
-					"Build service not available"
-				}
+				BuildOutputProvider.getBuildOutputContent()
 			} catch (e: Exception) {
-				"Error getting build output: ${e.message}"
+				logger.error("Failed to read build output", e)
+				null
 			}
 		}
 	}

@@ -4,7 +4,7 @@ package com.itsaky.androidide.lsp.kotlin.completion
 
 import com.itsaky.androidide.lookup.Lookup
 import com.itsaky.androidide.lsp.api.describeSnippet
-import com.itsaky.androidide.lsp.kotlin.compiler.CompilationEnvironment
+import com.itsaky.androidide.lsp.kotlin.compiler.AbstractCompilationEnvironment
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.AnalysisPreemptedException
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.AnalysisPriority
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.ScheduledCancelChecker
@@ -28,11 +28,15 @@ import com.itsaky.androidide.progress.ICancelChecker
 import com.itsaky.androidide.progress.ProgressManager
 import com.itsaky.androidide.projects.FileManager
 import io.github.rosemoe.sora.lang.completion.CompletionCancelledException
+import org.appdevforall.codeonthego.indexing.api.indexQuery
 import org.appdevforall.codeonthego.indexing.jvm.JvmClassInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmFunctionInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
+import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor
+import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolKind
 import org.appdevforall.codeonthego.indexing.jvm.JvmTypeAliasInfo
+import org.appdevforall.codeonthego.indexing.jvm.dedupeKey
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaIdeApi
 import org.jetbrains.kotlin.analysis.api.KaSession
@@ -77,8 +81,25 @@ private const val KT_COMPLETION_PLACEHOLDER = "KT_COMPLETION_PLACEHOLDER"
 
 private val logger = LoggerFactory.getLogger("KotlinCompletions")
 
-/** Max unimported symbols pulled from each index for scope completion (see [collectUnimportedSymbols]). */
-private const val UNIMPORTED_SYMBOL_LIMIT = 100
+/**
+ * Max unimported symbols [collectUnimportedSymbols] adds to one completion result, across every
+ * index rather than per index.
+ *
+ * This counts items the user is actually offered, not rows a query returned, so a prefix whose
+ * leading rows are all rejected by the package, visibility, or kind filters still yields whatever
+ * valid matches exist instead of coming up empty.
+ */
+private const val UNIMPORTED_SYMBOL_DISPLAY_LIMIT = 100
+
+/**
+ * Rows each index's prefix query may return before filtering, sized so ordinary filtering cannot
+ * starve the result.
+ *
+ * The queries already leave out every row [isUnimportedSymbolCandidate] would reject, so the budget
+ * only has to cover the current-package and visibility filters, without being unbounded: an
+ * unrestricted prefix query over the symbol table runs on every keystroke.
+ */
+private const val UNIMPORTED_SYMBOL_FETCH_BUDGET = 3 * UNIMPORTED_SYMBOL_DISPLAY_LIMIT
 
 /**
  * The [ScheduledCancelChecker] for the completion running on this thread, set for the duration of
@@ -111,11 +132,11 @@ private fun Throwable.isCancellation(): Boolean = isAnalysisCancellation() || th
 /**
  * Provide code completion for the given completion parameters.
  *
- * @param CompilationEnvironment The compilation environment to use for the code completion.
+ * @param env The compilation environment to use for the code completion.
  * @param params The completion parameters.
  * @return The completion result.
  */
-context(env: CompilationEnvironment)
+context(env: AbstractCompilationEnvironment)
 internal fun codeComplete(params: CompletionParams): CompletionResult {
 	return try {
 		doComplete(params)
@@ -170,7 +191,7 @@ internal fun completionRequestBuffer(params: CompletionParams): CompletionReques
  * is never preempted by lower-priority work, but is superseded (cancelled and discarded) by a newer
  * completion request as the user keeps typing.
  */
-context(env: CompilationEnvironment)
+context(env: AbstractCompilationEnvironment)
 internal fun doComplete(params: CompletionParams): CompletionResult {
 	val result =
 		env.ktSymbolIndex.withLiveKtFile(params.file) { live ->
@@ -254,7 +275,8 @@ internal fun doComplete(params: CompletionParams): CompletionResult {
 					throw e
 				}
 
-				logger.warn("An error occurred while computing completions for {}", params.file, e)
+				// The user sees an empty popup, identical to "no matches", so the log must not hide it.
+				logger.error("Completion analysis failed for {}, returning no items", params.file, e)
 				CompletionResult.EMPTY
 			} finally {
 				currentCancelChecker.remove()
@@ -278,9 +300,13 @@ private fun KaSession.collectMemberCompletions(to: MutableList<CompletionItem>) 
 	}
 
 	val receiver = qualifiedExpr.receiverExpression
-	val receiverType = receiver.expressionType
+	abortIfCancelled()
+	val symbols =
+		memberCompletionSymbols(receiver, isSafeCall = qualifiedExpr is KtSafeQualifiedExpression) { name ->
+			matchesFilter(name)
+		}
 
-	if (receiverType == null) {
+	if (symbols == null) {
 		logger.error("Unable to find receiver expression type")
 		return
 	}
@@ -288,54 +314,21 @@ private fun KaSession.collectMemberCompletions(to: MutableList<CompletionItem>) 
 	logger.info(
 		"Complete members of {}: {} [{}] matching '{}'",
 		receiver,
-		receiverType,
+		symbols.extensionReceiverType,
 		receiver.text,
 		ctx.partial,
 	)
 
-	collectMembersFromType(receiverType, to)
+	to +=
+		symbols.members.mapNotNull { symbol ->
+			when (symbol) {
+				is KaCallableSymbol -> callableSymbolToCompletionItem(symbol)
+				is KaClassifierSymbol -> classifierSymbolToCompletionItem(symbol)
+				else -> null
+			}
+		}
 
-	if (qualifiedExpr is KtSafeQualifiedExpression) {
-		val nonNullType = receiverType.withNullability(isMarkedNullable = false)
-		collectMembersFromType(nonNullType, to)
-	}
-
-	collectExtensionFunctions(receiverType, to)
-}
-
-@OptIn(KaExperimentalApi::class)
-context(ctx: AnalysisContext)
-private fun KaSession.collectMembersFromType(
-	receiverType: KaType,
-	to: MutableList<CompletionItem>,
-) {
-	abortIfCancelled()
-
-	val typeScope = receiverType.scope
-	if (typeScope != null) {
-		val callables =
-			typeScope
-				.getCallableSignatures { name -> matchesFilter(name) }
-				.map { it.symbol }
-
-		val classifiers =
-			typeScope.getClassifierSymbols { name -> matchesFilter(name) }
-
-		to += toCompletionItems(callables)
-		to += toCompletionItems(classifiers)
-		return
-	}
-
-	// fallback approach when typeScope is not available
-	val classType = receiverType as? KaClassType ?: return
-	val classSymbol = classType.symbol as? KaClassSymbol ?: return
-	val memberScope = classSymbol.memberScope
-
-	val callables = memberScope.callables { name -> matchesFilter(name) }
-	val classifiers = memberScope.classifiers { name -> matchesFilter(name) }
-
-	to += toCompletionItems(callables)
-	to += toCompletionItems(classifiers)
+	symbols.extensionReceiverType?.let { collectExtensionFunctions(it, to) }
 }
 
 context(ctx: AnalysisContext)
@@ -344,19 +337,40 @@ private fun KaSession.collectExtensionFunctions(
 	to: MutableList<CompletionItem>,
 ) {
 	val extensionSymbols =
-		ctx.scope
-			.callables { name -> matchesFilter(name) }
-			.filter { symbol ->
-				if (!symbol.isExtension) return@filter false
-
-				val extReceiverType = symbol.receiverType ?: return@filter false
-				receiverType.isSubtypeOf(extReceiverType)
-			}
-
+		extensionCallableCandidates(receiverType, ctx.scopeContext, { names -> indexedExtensionNames(names) }) { name ->
+			matchesFilter(name)
+		}
 	to += toCompletionItems(extensionSymbols)
 }
 
-context(env: CompilationEnvironment, ctx: AnalysisContext)
+/**
+ * Names of the extensions the JVM symbol indexes hold for any of [receiverTypeNames].
+ *
+ * Unfiltered by the typed prefix: [matchesFilter] also accepts camel-case and fuzzy matches, which a
+ * prefix condition here would drop. Unlimited, since a capped name list silently loses candidates.
+ */
+context(ctx: AnalysisContext)
+private fun indexedExtensionNames(receiverTypeNames: Set<String>): Set<Name> {
+	val indexes = ctx.env.unimportedSymbolIndexes
+	val names = mutableSetOf<Name>()
+	for (index in indexes) {
+		for (receiverTypeName in receiverTypeNames) {
+			abortIfCancelled()
+			val query =
+				indexQuery {
+					eq(JvmSymbolDescriptor.KEY_RECEIVER_TYPE, receiverTypeName)
+					limit = 0
+				}
+			index
+				.distinctValues(JvmSymbolDescriptor.KEY_NAME, query)
+				.filter(Name::isValidIdentifier)
+				.mapTo(names, Name::identifier)
+		}
+	}
+	return names
+}
+
+context(env: AbstractCompilationEnvironment, ctx: AnalysisContext)
 private fun KaSession.collectScopeCompletions(to: MutableList<CompletionItem>) {
 	if (ctx.partial.isBlank()) {
 		logger.warn("cannot complete for blank partial candidate")
@@ -402,52 +416,178 @@ private fun KaSession.collectScopeCompletions(to: MutableList<CompletionItem>) {
 	collectKeywordCompletions(to)
 }
 
-context(env: CompilationEnvironment, ctx: AnalysisContext)
+context(env: AbstractCompilationEnvironment, ctx: AnalysisContext)
 private fun KaSession.collectUnimportedSymbols(to: MutableList<CompletionItem>) {
 	val currentPackage =
 		ctx.ktElement.containingKtFile.packageDirective
 			?.fqName
 			?.asString()
-	val useSiteModule = this.useSiteModule
-	val visibilityChecker = env.symbolVisibilityChecker
+	val visibility = env.symbolVisibilityChecker.forUseSite(this.useSiteModule)
 
-	fun addCompletionItem(symbol: JvmSymbol) {
+	fun addCompletionItem(symbol: JvmSymbol): Boolean {
 		abortIfCancelled()
 
-		if (symbol.packageName == currentPackage) return
+		if (symbol.packageName == currentPackage) return false
+		if (!visibility.isVisible(symbol, useSitePackage = currentPackage)) return false
 
-		val isVisible =
-			visibilityChecker.isVisible(
-				symbol = symbol,
-				useSiteModule = useSiteModule,
-				useSitePackage = currentPackage,
-			)
-
-		if (!isVisible) return
-
-		buildUnimportedSymbolItem(symbol)?.let { to += it }
+		val item = buildUnimportedSymbolItem(symbol) ?: return false
+		to += item
+		return true
 	}
 
-	env.libraryIndex
-		?.findByPrefix(ctx.partial, limit = UNIMPORTED_SYMBOL_LIMIT)
-		?.forEach(::addCompletionItem)
+	val indexes = env.unimportedSymbolIndexes
 
-	env.sourceIndex
-		?.findByPrefix(ctx.partial, limit = UNIMPORTED_SYMBOL_LIMIT)
-		?.forEach(::addCompletionItem)
-
-	env.generatedIndex
-		?.findByPrefix(ctx.partial, limit = UNIMPORTED_SYMBOL_LIMIT)
-		?.forEach(::addCompletionItem)
+	collectUnimportedSymbolMatches(
+		indexes = indexes,
+		partial = ctx.partial,
+		kinds = UNIMPORTED_SYMBOL_KINDS,
+		topLevelKinds = UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS,
+		limit = UNIMPORTED_SYMBOL_DISPLAY_LIMIT,
+		fetchBudget = UNIMPORTED_SYMBOL_FETCH_BUDGET,
+		accept = ::addCompletionItem,
+	)
 }
+
+/**
+ * The unimported-symbol matches [collectUnimportedSymbols] considers for [partial] across [indexes],
+ * handed to [accept] in query order and capped at [limit] accepted symbols.
+ *
+ * An exact simple-name match from every index is collected before any index's prefix match. The
+ * exact stage is a small, indexed equality query, cheap enough to run unconditionally, and running
+ * it first keeps a cap the prefix stage fills on its own from crowding out an exact match sitting in
+ * a later index -- typically the library index, the last one queried, where the class the user is
+ * actually typing is likeliest to live. Within each stage, indexes are queried in [indexes] order.
+ *
+ * A match is deduplicated by [JvmSymbol] identity ([dedupeKey]), keeping the first *accepted*
+ * occurrence in that order and discarding the rest: since a row's key is unique only per source, the
+ * same class indexed from two JARs on the active source set otherwise yields two rows for what is
+ * one class. A key is recorded only once [accept] has taken it, not merely seen it, so a row rejected
+ * by [accept] (for instance, a module that cannot reach that row's source) does not block a later
+ * duplicate from a source [accept] does allow through. A rejected row's own source and key are
+ * remembered too, so the same physical row surfacing again from the prefix stage is skipped without
+ * a second call to [accept].
+ *
+ * [kinds] are matched wherever they are declared, [topLevelKinds] only at the top level.
+ */
+internal fun collectUnimportedSymbolMatches(
+	indexes: List<JvmSymbolIndex>,
+	partial: String,
+	kinds: Set<JvmSymbolKind>,
+	topLevelKinds: Set<JvmSymbolKind> = emptySet(),
+	limit: Int,
+	fetchBudget: Int,
+	accept: (JvmSymbol) -> Boolean,
+): Int {
+	val seen = mutableSetOf<String>()
+	val rejectedRows = mutableSetOf<Pair<String, String>>()
+
+	fun acceptFirstOccurrence(symbol: JvmSymbol): Boolean {
+		val key = symbol.dedupeKey
+		if (key in seen) return false
+
+		/*
+		 * Identifies this exact row (source and key), not the class it names: the exact and prefix
+		 * stages can both return the very same row for one index, and a row `accept` already turned
+		 * down is not worth asking about again. A different source sharing `key`'s dedup identity is
+		 * untouched by this and still gets its own `accept` call.
+		 */
+		val row = symbol.sourceId to symbol.key
+		if (row in rejectedRows) return false
+
+		if (!accept(symbol)) {
+			rejectedRows += row
+			return false
+		}
+
+		seen += key
+		return true
+	}
+
+	fun exactMatches(index: JvmSymbolIndex): Sequence<JvmSymbol> =
+		index.findBySimpleName(partial, limit = limit, kinds = kinds) +
+			index.findBySimpleName(partial, limit = limit, kinds = topLevelKinds, topLevelOnly = true)
+
+	fun prefixMatches(index: JvmSymbolIndex): Sequence<JvmSymbol> =
+		index.findByPrefix(partial, limit = fetchBudget, kinds = kinds) +
+			index.findByPrefix(partial, limit = fetchBudget, kinds = topLevelKinds, topLevelOnly = true)
+
+	val exactSources = indexes.map { index -> { exactMatches(index) } }
+	val prefixSources = indexes.map { index -> { prefixMatches(index) } }
+
+	return collectUpToLimit(limit = limit, sources = exactSources + prefixSources, accept = ::acceptFirstOccurrence)
+}
+
+/**
+ * Offers items from [sources] in order to [accept], stopping once [limit] of them have been
+ * accepted, and returns how many were.
+ *
+ * The limit counts *accepted* items, which is the whole point: capping the fetch instead lets
+ * rejected entries consume the budget, so a query whose leading rows are all filtered out yields
+ * nothing while valid matches sit just beyond the cap.
+ *
+ * Sources are suppliers, not sequences, because `SQLiteIndex.query` runs its query and collects the
+ * rows before returning -- the sequence it hands back is already a list. Taking a supplier is what
+ * keeps a source that the limit makes unnecessary from being queried at all; how many rows a source
+ * fetches when it is reached remains the job of the limit passed to the query itself.
+ *
+ * A [limit] of zero or less accepts nothing and returns 0 without querying any source. This is the
+ * opposite of an index query's own convention, where a limit of zero means unbounded -- this helper
+ * has no unbounded case, since every caller caps how many items a user is offered.
+ */
+internal fun <T> collectUpToLimit(
+	limit: Int,
+	sources: List<() -> Sequence<T>>,
+	accept: (T) -> Boolean,
+): Int {
+	var accepted = 0
+	for (source in sources) {
+		if (accepted >= limit) {
+			break
+		}
+		for (item in source()) {
+			if (accepted >= limit) {
+				break
+			}
+			if (accept(item)) {
+				accepted++
+			}
+		}
+	}
+	return accepted
+}
+
+/**
+ * The kinds unimported-symbol completion offers wherever they are declared: classifiers and
+ * extensions.
+ *
+ * A file facade is not a classifier, and Kotlin cannot name one. A companion object is reached
+ * through its class, so offering every `Companion` in the index by that bare name only adds noise.
+ */
+internal val UNIMPORTED_SYMBOL_KINDS: Set<JvmSymbolKind> =
+	(JvmSymbolKind.CLASSIFIER_KINDS - JvmSymbolKind.COMPANION_OBJECT) +
+		JvmSymbolKind.EXTENSION_FUNCTION +
+		JvmSymbolKind.EXTENSION_PROPERTY
+
+/**
+ * The kinds unimported-symbol completion offers only when declared at the top level.
+ *
+ * A member is reached through its receiver, never imported by name. Constructors and Java fields
+ * are always members, so they are not here at all.
+ */
+internal val UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS: Set<JvmSymbolKind> =
+	setOf(JvmSymbolKind.FUNCTION, JvmSymbolKind.PROPERTY)
+
+/**
+ * Whether [symbol] can be offered as an unimported completion, whose bare name Kotlin resolves once
+ * the item's auto-import is applied.
+ */
+internal fun isUnimportedSymbolCandidate(symbol: JvmSymbol): Boolean =
+	symbol.kind in UNIMPORTED_SYMBOL_KINDS ||
+		(symbol.kind in UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS && symbol.isTopLevel)
 
 context(ctx: AnalysisContext)
 private fun KaSession.buildUnimportedSymbolItem(symbol: JvmSymbol): CompletionItem? {
-	if (symbol.kind.isCallable && !symbol.isTopLevel && !symbol.isExtension) {
-		// member-level, non-extension callable symbols should not be
-		// completed in scope completions
-		return null
-	}
+	if (!isUnimportedSymbolCandidate(symbol)) return null
 
 	abortIfCancelled()
 
@@ -479,32 +619,24 @@ private fun KaSession.buildUnimportedSymbolItem(symbol: JvmSymbol): CompletionIt
 		)
 
 	item.overrideTypeText = symbol.returnTypeDisplay
+	// Every item imports its symbol when chosen; setClassCompletionData swaps in an equivalent handler.
+	item.additionalEditHandler =
+		KotlinAutoImportEditHandler(
+			analysisContext = ctx,
+			symbolToImport = symbol,
+		)
 	when (symbol.kind) {
-		JvmSymbolKind.EXTENSION_FUNCTION, JvmSymbolKind.FUNCTION, JvmSymbolKind.CONSTRUCTOR -> {
+		JvmSymbolKind.EXTENSION_FUNCTION, JvmSymbolKind.FUNCTION -> {
 			val data = symbol.data as JvmFunctionInfo
 			item.detail = data.signatureDisplay
 			item.setInsertTextForFunction(
 				name = symbol.shortName,
 				hasParams = data.parameterCount > 0,
 			)
-
-			item.additionalEditHandler =
-				KotlinAutoImportEditHandler(
-					analysisContext = ctx,
-					symbolToImport = symbol,
-				)
-
-			if (symbol.kind == JvmSymbolKind.CONSTRUCTOR) {
-				item.overrideTypeText = symbol.shortName
-			}
 		}
 
 		in JvmSymbolKind.CALLABLE_KINDS -> {
-			item.additionalEditHandler =
-				KotlinAutoImportEditHandler(
-					analysisContext = ctx,
-					symbolToImport = symbol,
-				)
+			Unit
 		}
 
 		JvmSymbolKind.TYPE_ALIAS -> {
@@ -516,12 +648,14 @@ private fun KaSession.buildUnimportedSymbolItem(symbol: JvmSymbol): CompletionIt
 			item.detail = symbol.fqName
 			item.setClassCompletionData(
 				className = symbol.fqName,
-				isNested = classInfo.isInner,
+				isNested = !symbol.isTopLevel,
 				topLevelClass = classInfo.containingClassFqName,
 			)
 		}
 
-		else -> {}
+		else -> {
+			return null
+		}
 	}
 
 	return item
@@ -860,23 +994,44 @@ private fun KaSession.kindOf(symbol: KaSymbol): CompletionItemKind =
 private fun KaSession.kindOf(symbol: JvmSymbol): CompletionItemKind =
 	when (symbol.kind) {
 		JvmSymbolKind.CLASS -> CompletionItemKind.CLASS
+
 		JvmSymbolKind.INTERFACE -> CompletionItemKind.INTERFACE
+
 		JvmSymbolKind.ENUM -> CompletionItemKind.ENUM
+
 		JvmSymbolKind.ENUM_ENTRY -> CompletionItemKind.ENUM_MEMBER
+
 		JvmSymbolKind.ANNOTATION_CLASS -> CompletionItemKind.ANNOTATION_TYPE
+
 		JvmSymbolKind.OBJECT -> CompletionItemKind.CLASS
+
 		JvmSymbolKind.COMPANION_OBJECT -> CompletionItemKind.CLASS
+
 		JvmSymbolKind.DATA_CLASS -> CompletionItemKind.CLASS
+
 		JvmSymbolKind.VALUE_CLASS -> CompletionItemKind.CLASS
+
 		JvmSymbolKind.SEALED_CLASS -> CompletionItemKind.CLASS
+
 		JvmSymbolKind.SEALED_INTERFACE -> CompletionItemKind.INTERFACE
+
 		JvmSymbolKind.FUNCTION -> CompletionItemKind.FUNCTION
+
 		JvmSymbolKind.EXTENSION_FUNCTION -> CompletionItemKind.FUNCTION
+
 		JvmSymbolKind.CONSTRUCTOR -> CompletionItemKind.CONSTRUCTOR
+
 		JvmSymbolKind.PROPERTY -> CompletionItemKind.PROPERTY
+
 		JvmSymbolKind.EXTENSION_PROPERTY -> CompletionItemKind.PROPERTY
+
 		JvmSymbolKind.FIELD -> CompletionItemKind.FIELD
+
 		JvmSymbolKind.TYPE_ALIAS -> CompletionItemKind.CLASS
+
+		// Unimported-symbol completion rejects facades before building an item, since Kotlin
+		// cannot name one; this branch only keeps the mapping total.
+		JvmSymbolKind.FILE_FACADE -> CompletionItemKind.CLASS
 	}
 
 private fun partialIdentifier(prefix: String): String = prefix.takeLastWhile { char -> Character.isJavaIdentifierPart(char) }

@@ -27,6 +27,7 @@ dependencies {
 	api(libs.androidide.ts.kotlin)
 	api(libs.androidide.ts.log)
 	api(libs.androidide.ts.xml)
+	api(projects.subprojects.treeSitterJavascript)
 	api(libs.androidx.collection)
 	api(platform(libs.sora.bom))
 	api(libs.common.editor)
@@ -59,5 +60,11 @@ dependencies {
 	implementation(projects.idetooltips)
 
 	testImplementation(projects.testing.unit)
-	androidTestImplementation(projects.testing.android)
+	androidTestImplementation(projects.testing.android) {
+		// kt-android.jar (kotlin-analysis-api) bundles kotlin.reflect.full; a second copy fails packaging with
+		// duplicate classes. Consequence: MockK, which testing:android exposes, cannot be used in this source
+		// set - it needs kotlin-reflect at runtime and will fail on device with NoClassDefFoundError.
+		exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
+		exclude(group = "com.itsaky.androidide", module = "common")
+	}
 }

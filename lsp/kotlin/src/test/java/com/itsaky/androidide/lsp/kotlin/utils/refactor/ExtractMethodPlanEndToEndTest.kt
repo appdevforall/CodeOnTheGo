@@ -2,6 +2,7 @@ package com.itsaky.androidide.lsp.kotlin.utils.refactor
 
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.ScheduledCancelChecker
 import com.itsaky.androidide.lsp.kotlin.fixtures.KtLspTest
+import com.itsaky.androidide.lsp.refactor.RewriteSpan
 import com.itsaky.androidide.progress.ICancelChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -1476,5 +1477,23 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 
 		val text = apply(content, buildExtractMethodRewrites(content, candidate, "emit")!!)
 		assertTrue("the literal must not gain an indent level", text.contains("\nline one\n"))
+	}
+
+	@Test
+	fun `a plan preempted once by another edit is retried rather than dropped`() {
+		val content =
+			"""
+			package p
+			fun demo(a: Int, b: Int): Int {
+				return b * a + a
+			}
+			""".trimIndent()
+		createSourceFile("Main.kt", content)
+		val path = env.sourceRoots.first().resolve("Main.kt")
+		val offset = content.indexOf("b * a") + 1
+
+		val result = buildExtractMethodPlan(env, path, offset, offset, 1, preemptedOnceCancelChecker())
+
+		assertTrue(result.candidates.any { it.label == "b * a" })
 	}
 }

@@ -19,6 +19,8 @@ package com.itsaky.androidide.gradle
 import com.itsaky.androidide.tooling.api.GradlePluginConfig.PROPERTY_JDWP_ENABLED
 import com.itsaky.androidide.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_ENABLED
 import com.itsaky.androidide.tooling.api.GradlePluginConfig.PROPERTY_PROFILEABLE_ENABLED
+import com.itsaky.androidide.tooling.api.GradlePluginConfig.PROPERTY_QUICK_BUILD_ENABLED
+import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.logging.Logging
@@ -31,6 +33,15 @@ import org.gradle.api.logging.Logging
 class AndroidIDEGradlePlugin : Plugin<Project> {
 	companion object {
 		private val logger = Logging.getLogger(AndroidIDEGradlePlugin::class.java)
+
+		/**
+		 * QuickBuildPlugin's FQN, applied reflectively below so this file carries no
+		 * compile-time reference to it: the minAgpCheck guard (see build.gradle.kts)
+		 * recompiles every non-Quick-Build source against AGP_VERSION_MINIMUM, and only
+		 * the Quick Build sources are allowed newer AGP APIs. Pinned to the real class by
+		 * `QuickBuildPluginTest`.
+		 */
+		internal const val QUICK_BUILD_PLUGIN_CLASS = "com.itsaky.androidide.gradle.QuickBuildPlugin"
 	}
 
 	override fun apply(target: Project) {
@@ -39,20 +50,48 @@ class AndroidIDEGradlePlugin : Plugin<Project> {
 		}
 
 		target.run {
-			val isLogSenderEnabled = findProperty(PROPERTY_LOG_SENDER_ENABLED) == "true"
-			if (isLogSenderEnabled) {
-				pluginManager.apply(LogSenderPlugin::class.java)
+			// Gradle decorates a plugin class before calling apply(), which resolves every type in
+			// its method signatures (compiled lambdas included). Each sub-plugin carries AGP types
+			// there, so on a project without AGP (a build-logic java-library in an included build)
+			// decoration throws before the sub-plugin's own APP_PLUGIN guard can decline
+			// (ADFA-6110). Check here, before any sub-plugin class is handed to Gradle.
+			if (plugins.hasPlugin(APP_PLUGIN)) {
+				applyApplicationPlugins()
 			}
 
-			val isJdwpEnabled = findProperty(PROPERTY_JDWP_ENABLED) == "true"
-			if (isJdwpEnabled) {
-				pluginManager.apply(JdwpPlugin::class.java)
+			tasks.configureEach { task ->
+				val message = adbTaskReplacementMessage(task) ?: return@configureEach
+				task.setActions(emptyList())
+				if (task.name.endsWith("AndroidTest")) {
+					task.doLast { throw GradleException(ANDROID_TEST_INSTALL_UNSUPPORTED_MESSAGE) }
+				} else {
+					task.doLast { it.logger.lifecycle(message) }
+				}
 			}
+		}
+	}
 
-			val isProfileableEnabled = findProperty(PROPERTY_PROFILEABLE_ENABLED) == "true"
-			if (isProfileableEnabled) {
-				pluginManager.apply(ProfilerPlugin::class.java)
-			}
+	private fun Project.applyApplicationPlugins() {
+		val isLogSenderEnabled = findProperty(PROPERTY_LOG_SENDER_ENABLED) == "true"
+		if (isLogSenderEnabled) {
+			pluginManager.apply(LogSenderPlugin::class.java)
+		}
+
+		val isJdwpEnabled = findProperty(PROPERTY_JDWP_ENABLED) == "true"
+		if (isJdwpEnabled) {
+			pluginManager.apply(JdwpPlugin::class.java)
+		}
+
+		val isProfileableEnabled = findProperty(PROPERTY_PROFILEABLE_ENABLED) == "true"
+		if (isProfileableEnabled) {
+			pluginManager.apply(ProfilerPlugin::class.java)
+		}
+
+		val isQuickBuildEnabled = findProperty(PROPERTY_QUICK_BUILD_ENABLED) == "true"
+		if (isQuickBuildEnabled) {
+			// By name, not ::class: Quick Build classes load (and touch newer AGP APIs)
+			// only when the property enables them - see QUICK_BUILD_PLUGIN_CLASS.
+			pluginManager.apply(Class.forName(QUICK_BUILD_PLUGIN_CLASS))
 		}
 	}
 }

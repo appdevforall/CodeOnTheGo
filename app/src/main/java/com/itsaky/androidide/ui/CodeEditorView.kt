@@ -15,6 +15,10 @@
  *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+// readWriteContext is a CloseableCoroutineDispatcher, which is experimental; every use site
+// would otherwise need its own opt-in.
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package com.itsaky.androidide.ui
 
 import android.annotation.SuppressLint
@@ -45,12 +49,14 @@ import com.itsaky.androidide.eventbus.events.preferences.PreferenceChangeEvent
 import com.itsaky.androidide.lsp.BreakpointHandler
 import com.itsaky.androidide.lsp.IDEDebugClientImpl
 import com.itsaky.androidide.lsp.IDELanguageClientImpl
+import com.itsaky.androidide.lsp.PluginLanguageSupport
 import com.itsaky.androidide.lsp.api.ILanguageServer
 import com.itsaky.androidide.lsp.api.ILanguageServerRegistry
 import com.itsaky.androidide.lsp.java.JavaLanguageServer
 import com.itsaky.androidide.lsp.kotlin.KotlinLanguageServer
 import com.itsaky.androidide.lsp.xml.XMLLanguageServer
 import com.itsaky.androidide.models.Range
+import com.itsaky.androidide.plugins.manager.services.PluginWorkspaceEvents
 import com.itsaky.androidide.preferences.internal.EditorPreferences
 import com.itsaky.androidide.syntax.colorschemes.SchemeAndroidIDE
 import com.itsaky.androidide.tasks.cancelIfActive
@@ -60,6 +66,7 @@ import com.itsaky.androidide.utils.dpToPx
 import io.github.rosemoe.sora.event.ClickEvent
 import io.github.rosemoe.sora.event.InterceptTarget
 import io.github.rosemoe.sora.event.TextSizeChangeEvent
+import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.text.LineSeparator
 import io.github.rosemoe.sora.util.IntPair
@@ -90,7 +97,9 @@ import kotlin.math.abs
 private const val MIN_FONT_SIZE = EditorPreferences.FONT_SIZE_MIN
 private const val DEFAULT_FONT_SIZE = EditorPreferences.FONT_SIZE_DEFAULT
 private const val MAX_FONT_SIZE = EditorPreferences.FONT_SIZE_MAX
-private val ARCHIVE_EXTENSIONS = setOf("apk", PLUGIN_ARCHIVE_EXTENSION, TEMPLATE_ARCHIVE_EXTENSION, "zip")
+
+/** File extensions [CodeEditorView.save] never writes -- these are opened read-only. */
+internal val ARCHIVE_EXTENSIONS = setOf("apk", PLUGIN_ARCHIVE_EXTENSION, TEMPLATE_ARCHIVE_EXTENSION, "zip")
 
 /**
  * A view that handles opened code editor.
@@ -122,7 +131,7 @@ class CodeEditorView(
 	 * read from or written to at a time, but not both. If in future we add support for anything like
 	 * that, the number of thread should probably be increased.
 	 */
-	@OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
+	@OptIn(DelicateCoroutinesApi::class)
 	private val readWriteContext = newSingleThreadContext("CodeEditorView")
 
 	private val binding: LayoutCodeEditorBinding
@@ -155,8 +164,10 @@ class CodeEditorView(
 		private val log = LoggerFactory.getLogger(CodeEditorView::class.java)
 	}
 
+	// Held directly so removal doesn't depend on Lookup still holding the client (ADFA-5388).
+	private val debugClient = IDEDebugClientImpl.requireInstance()
+
 	init {
-		val debugClient = IDEDebugClientImpl.requireInstance()
 		debugClient.breakpoints.addListener(this)
 
 		_binding = LayoutCodeEditorBinding.inflate(LayoutInflater.from(context))
@@ -180,7 +191,7 @@ class CodeEditorView(
 				if (region == REGION_LINE_NUMBER) {
 					val language = editorLanguage as? IDELanguage? ?: return@subscribeEvent
 					val server = languageServer ?: return@subscribeEvent
-					if (server.debugAdapter != null) {
+					if (server.supportsDebugging(editorFile.toPath())) {
 						event.intercept(InterceptTarget.TARGET_EDITOR)
 
 						// If we already have a breakpoint added, we won't have received this event
@@ -293,7 +304,7 @@ class CodeEditorView(
 	}
 
 	private fun resetBreakpointsInFile(file: File) {
-		val handler = IDEDebugClientImpl.requireInstance().breakpoints
+		val handler = debugClient.breakpoints
 
 		codeEditorScope.launch {
 			val breakpoints = handler.positionalBreakpointsInFile(file)
@@ -326,6 +337,15 @@ class CodeEditorView(
 		val editor = _binding?.editor ?: return
 		editor.file = file
 		postRead(file)
+	}
+
+	fun releaseLanguage() {
+		_binding?.editor?.setEditorLanguage(EmptyLanguage())
+	}
+
+	fun reloadLanguage() {
+		if (_binding == null) return
+		postRead(file ?: return)
 	}
 
 	/**
@@ -396,8 +416,17 @@ class CodeEditorView(
 			_binding?.rwProgress?.isVisible = false
 		}
 
-		markUnmodified()
-		notifySaved()
+		try {
+			markUnmodified()
+			notifySaved()
+		} finally {
+			// Here, not from DocumentSaveEvent: the editor also posts that on every Enter, with nothing
+			// written. After markUnmodified(), so a listener asking whether the file is modified hears
+			// no; in finally, because that throws once the tab is closed mid-save, though the file is
+			// written. A failure here must not fail the save.
+			runCatching { PluginWorkspaceEvents.getInstance().fileSaved(file) }
+				.onFailure { log.error("Failed to report a save to plugins", it) }
+		}
 
 		return true
 	}
@@ -617,7 +646,7 @@ class CodeEditorView(
 				"java" -> JavaLanguageServer.SERVER_ID
 				"kt", "kts" -> KotlinLanguageServer.SERVER_ID
 				"xml" -> XMLLanguageServer.SERVER_ID
-				else -> return null
+				else -> PluginLanguageSupport.serverIdFor(file) ?: return null
 			}
 
 		return ILanguageServerRegistry.default.getServer(serverID)
@@ -797,17 +826,27 @@ class CodeEditorView(
 
 	override fun onDetachedFromWindow() {
 		super.onDetachedFromWindow()
-		EventBus.getDefault().unregister(this)
+		if (EventBus.getDefault().isRegistered(this)) EventBus.getDefault().unregister(this)
 	}
 
 	override fun close() {
+		// Cancel first so a load still in codeEditorScope cannot reopen the document after the close.
 		codeEditorScope.cancelIfActive("Cancellation was requested")
-		IDEDebugClientImpl.getInstance()?.breakpoints?.removeListener(this)
-		_binding?.editor?.apply {
-			notifyClose()
-			release()
-		}
+		_binding?.editor?.notifyClose()
+		release()
+	}
 
+	/**
+	 * Drops what ties this editor to the activity, for a recreate that reopens the same file in a new
+	 * editor. Unlike [close] it does not tell the language server the file closed: that event can land
+	 * after the reopen. Callers must not release while a save may still be writing through
+	 * [readWriteContext].
+	 */
+	fun release() {
+		codeEditorScope.cancelIfActive("Cancellation was requested")
+		if (EventBus.getDefault().isRegistered(this)) EventBus.getDefault().unregister(this)
+		debugClient.breakpoints.removeListener(this)
+		_binding?.editor?.release()
 		readWriteContext.use { }
 	}
 

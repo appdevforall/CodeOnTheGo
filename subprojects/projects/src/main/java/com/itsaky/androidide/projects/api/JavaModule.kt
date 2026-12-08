@@ -21,6 +21,7 @@ import com.google.protobuf.MessageLite
 import com.itsaky.androidide.project.GradleModels
 import com.itsaky.androidide.project.JavaModels
 import com.itsaky.androidide.projects.IProjectManager
+import com.itsaky.androidide.projects.models.ArtifactScope
 import com.itsaky.androidide.projects.models.buildDir
 import com.itsaky.androidide.projects.models.directory
 import com.itsaky.androidide.projects.models.jarFile
@@ -38,6 +39,7 @@ class JavaModule(
 	companion object {
 		const val SCOPE_COMPILE = "COMPILE"
 		const val SCOPE_RUNTIME = "RUNTIME"
+		const val SCOPE_TEST = "TEST"
 	}
 
 	init {
@@ -46,18 +48,24 @@ class JavaModule(
 		}
 	}
 
-	private val classesJar by lazy {
-		var jar = File(delegate.buildDir, "libs/${delegate.name}.jar")
-		if (jar.exists()) {
-			return@lazy jar
+	/**
+	 * Returns this module's built JAR under `build/libs`, or a non-existent sentinel file when it
+	 * has not been built.
+	 *
+	 * Resolved on every call, since a build can create the JAR after the first lookup. Stats the
+	 * filesystem, so never call it on the main thread.
+	 */
+	fun getClassesJar(): File {
+		val libs = File(delegate.buildDir, "libs")
+		val named = File(libs, "${delegate.name}.jar")
+		if (named.exists()) {
+			return named
 		}
 
-		jar = File(delegate.buildDir, "libs")
+		return libs
 			.listFiles()
-			?.first { delegate.name?.let(it.name::startsWith) ?: false }
+			?.firstOrNull { delegate.name?.let(it.name::startsWith) ?: false }
 			?: File("module-jar-does-not-exist.jar")
-
-		return@lazy jar
 	}
 
 	override fun isInitialized(): Boolean = super.isInitialized()
@@ -66,7 +74,16 @@ class JavaModule(
 
 	override fun getClassPaths(): Set<File> = getModuleClasspaths()
 
-	override fun getSourceDirectories(): Set<File> {
+	override fun getArtifactScopes(): List<ArtifactScope> = listOf(ArtifactScope.Main, ArtifactScope.UNIT_TEST)
+
+	override fun getSourceDirectories(scope: ArtifactScope): Set<File> =
+		when (scope) {
+			ArtifactScope.Main -> mainSourceDirectories()
+			ArtifactScope.UNIT_TEST -> contentRootList.flatMap { root -> root.testDirectoryList.map { it.directory } }.toSet()
+			else -> emptySet()
+		}
+
+	private fun mainSourceDirectories(): Set<File> {
 		val sources = mutableSetOf<File>()
 		contentRootList.forEach { contentRoot ->
 			sources.addAll(
@@ -84,17 +101,51 @@ class JavaModule(
 		return dirs
 	}
 
-	override fun getModuleClasspaths(): Set<File> = mutableSetOf(classesJar)
+	// getDependencyClassPaths does not filter by scope, so test dependencies are already on the
+	// compile classpath.
+	override fun getCompileClasspaths(
+		scope: ArtifactScope,
+		excludeSourceGeneratedClassPath: Boolean,
+	): Set<File> =
+		when (scope) {
+			ArtifactScope.Main, ArtifactScope.UNIT_TEST -> getCompileClasspaths(excludeSourceGeneratedClassPath)
+			else -> emptySet()
+		}
 
-	override fun getCompileClasspaths(excludeSourceGeneratedClassPath: Boolean): Set<File> {
+	// Unit tests see main's module dependencies plus the TEST-scoped ones (testImplementation).
+	override fun getCompileModuleProjects(scope: ArtifactScope): List<ModuleProject> {
+		if (scope == ArtifactScope.Main) {
+			return getCompileModuleProjects()
+		}
+		if (scope != ArtifactScope.UNIT_TEST) {
+			return emptyList()
+		}
+		val root = IProjectManager.getInstance().workspace ?: return emptyList()
+		val testOnly =
+			dependencyList
+				.filter { it.hasModule() && it.scope == SCOPE_TEST }
+				.mapNotNull { root.findByPath(it.module.projectPath) as? ModuleProject }
+				.filter { it.path != path }
+		return (getCompileModuleProjects() + testOnly).distinctBy { it.path }
+	}
+
+	override fun getModuleClasspaths(): Set<File> = mutableSetOf(getClassesJar())
+
+	override fun getCompileClasspaths(
+		excludeSourceGeneratedClassPath: Boolean,
+		visited: MutableSet<String>,
+	): Set<File> {
+		// Guard against cyclic project-dependency graphs: contribute each module's classpaths once.
+		if (!visited.add(path)) {
+			return emptySet()
+		}
+
 		val classpaths =
 			if (excludeSourceGeneratedClassPath) mutableSetOf() else getModuleClasspaths().toMutableSet()
 
 		getCompileModuleProjects().forEach {
 			classpaths.addAll(
-				it.getCompileClasspaths(
-					excludeSourceGeneratedClassPath
-				)
+				it.getCompileClasspaths(excludeSourceGeneratedClassPath, visited),
 			)
 		}
 
@@ -121,8 +172,25 @@ class JavaModule(
 
 	override fun getRuntimeDexFiles(): Set<File> = emptySet()
 
-	override fun getCompileModuleProjects(): List<ModuleProject> {
+	override fun getCompileModuleProjects(
+		visited: MutableSet<String>,
+		recursionPath: ArrayDeque<String>,
+	): List<ModuleProject> {
 		val root = IProjectManager.getInstance().workspace ?: return emptyList()
+
+		// True cycle guard (defensive: this override is non-recursive — it returns only direct
+		// compile-scope module dependencies — so it cannot itself extend the recursion path, but the
+		// check keeps behavior consistent with AndroidModule if that ever changes).
+		if (recursionPath.contains(path)) {
+			reportDependencyCycle(recursionPath, path)
+			return emptyList()
+		}
+
+		// Already fully expanded elsewhere (a diamond / shared dependency, not a cycle): dedup.
+		if (!visited.add(path)) {
+			return emptyList()
+		}
+
 		return this.dependencyList
 			.filter { it.hasModule() && it.scope == SCOPE_COMPILE }
 			.mapNotNull { root.findByPath(it.module.projectPath) }
@@ -135,9 +203,9 @@ class JavaModule(
 	): Boolean =
 		this.dependencyList.any { dependency ->
 			dependency.hasExternalLibrary() &&
-					dependency.externalLibrary.libraryInfo?.let { artifact ->
-						artifact.group == group && artifact.name == name
-					} ?: false
+				dependency.externalLibrary.libraryInfo?.let { artifact ->
+					artifact.group == group && artifact.name == name
+				} ?: false
 		}
 
 	fun getDependencyClassPaths(): Set<File> =

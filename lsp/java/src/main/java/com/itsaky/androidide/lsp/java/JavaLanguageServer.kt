@@ -26,6 +26,7 @@ import com.itsaky.androidide.eventbus.events.editor.DocumentSelectedEvent
 import com.itsaky.androidide.javac.services.fs.CacheFSInfoSingleton
 import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.clearCache
 import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.clearCachesForPaths
+import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.closeRetired
 import com.itsaky.androidide.lsp.api.ILanguageClient
 import com.itsaky.androidide.lsp.api.ILanguageServer
 import com.itsaky.androidide.lsp.api.IServerSettings
@@ -72,19 +73,26 @@ import com.itsaky.androidide.projects.api.ModuleProject
 import com.itsaky.androidide.projects.api.Workspace
 import com.itsaky.androidide.utils.DocumentUtils
 import com.itsaky.androidide.utils.VMUtils
+import com.itsaky.androidide.zipfs2.listing.JarListingCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.indexing.jvm.JarIndexingService
 import org.appdevforall.codeonthego.indexing.jvm.JvmGeneratedIndexingService
 import org.appdevforall.codeonthego.indexing.jvm.JvmLibraryIndexingService
+import org.appdevforall.codeonthego.indexing.jvm.JvmModuleOutputIndexingService
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Objects
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -97,7 +105,15 @@ class JavaLanguageServer : ILanguageServer {
 	private var _settings: IServerSettings? = null
 	private var selectedFile: Path? = null
 	private val timer = AnalyzeTimer { analyzeSelected() }
-	private var cachedCompletion: CachedCompletion
+
+	/**
+	 * The last completion result, guarded against a reset racing its own store. Read from
+	 * completion requests and reset from the indexing-state collector, so it crosses threads.
+	 */
+	private val completionCache = CompletionCacheGuard()
+
+	private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+	private var indexingStateCollectorJob: Job? = null
 
 	// Lifecycle of the javac-backed compiler state (NO_MODULE_COMPILER, SourceFileManager,
 	// JavaCompilerProvider), which setupWithProject() defers instead of building eagerly
@@ -139,20 +155,39 @@ class JavaLanguageServer : ILanguageServer {
 	}
 
 	init {
-		cachedCompletion = CachedCompletion.EMPTY
-
 		applySettings(JavaServerSettings.getInstance())
 
 		if (!EventBus.getDefault().isRegistered(this)) {
 			EventBus.getDefault().register(this)
 		}
 
-		val projectManager = ProjectManagerImpl.getInstance()
-		projectManager.indexingServiceManager.register(
-			service = JvmLibraryIndexingService(context = BaseApplication.baseInstance),
+		val indexingServiceManager = ProjectManagerImpl.getInstance().indexingServiceManager
+		val context = BaseApplication.baseInstance
+		val tracker = indexingServiceManager.progressTracker
+		val unreadableJarFilter = indexingServiceManager::filterNewlyUnreadableJars
+		indexingServiceManager.register(
+			service =
+				JvmLibraryIndexingService(
+					context = context,
+					progressTracker = tracker,
+					unreadableJarFilter = unreadableJarFilter,
+				),
 		)
-		projectManager.indexingServiceManager.register(
-			service = JvmGeneratedIndexingService(context = BaseApplication.baseInstance),
+		indexingServiceManager.register(
+			service =
+				JvmGeneratedIndexingService(
+					context = context,
+					progressTracker = tracker,
+					unreadableJarFilter = unreadableJarFilter,
+				),
+		)
+		indexingServiceManager.register(
+			service =
+				JvmModuleOutputIndexingService(
+					context = context,
+					progressTracker = tracker,
+					unreadableJarFilter = unreadableJarFilter,
+				),
 		)
 
 		JavaSnippetRepository.init()
@@ -174,6 +209,9 @@ class JavaLanguageServer : ILanguageServer {
 		}
 		EventBus.getDefault().unregister(this)
 		timer.cancel()
+		serverScope.cancel()
+		// Last, so a throwing listener cannot skip the rest; the listings would otherwise outlive the project.
+		JarListingCache.SHARED.clear()
 	}
 
 	override fun connectClient(client: ILanguageClient?) {
@@ -197,12 +235,24 @@ class JavaLanguageServer : ILanguageServer {
 	override fun setupWithProject(workspace: Workspace) {
 		LSPEditorActions.ensureActionsMenuRegistered(JavaCodeActionsMenu)
 
-		(
-			ProjectManagerImpl
-				.getInstance()
-				.indexingServiceManager
-				.getService(JvmLibraryIndexingService.ID) as? JvmLibraryIndexingService?
-		)?.refresh()
+		// A sync can change the modules and their dependencies; the generated scope follows builds instead.
+		val indexingServiceManager = ProjectManagerImpl.getInstance().indexingServiceManager
+		for (serviceId in listOf(JvmLibraryIndexingService.ID, JvmModuleOutputIndexingService.ID)) {
+			(indexingServiceManager.getService(serviceId) as? JarIndexingService)?.refresh()
+		}
+
+		/*
+		 * Closing a project nulls ProjectManagerImpl's indexing service manager and a later
+		 * access recreates it, so the collector is restarted here against whichever instance is
+		 * current rather than assumed to still be the one it was started against.
+		 */
+		indexingStateCollectorJob?.cancel()
+		indexingStateCollectorJob =
+			serverScope.launch {
+				collectIndexingPassResets(indexingServiceManager.finishedPasses) {
+					completionCache.reset()
+				}
+			}
 
 		// Deferred to ensureProjectReset(), run on the first real .java-file interaction instead
 		// of here -- this method runs for every project open regardless of language
@@ -263,6 +313,9 @@ class JavaLanguageServer : ILanguageServer {
 				//    Maybe this could be improved by using data from the AndroidModule project model
 				clearCachesForPaths { path: String -> path.endsWith("/R.jar") }
 
+				// The file managers that held the superseded JAR file systems were closed above
+				closeRetired()
+
 				// Clear cached module-specific compilers
 				JavaCompilerProvider.getInstance().destroy()
 
@@ -304,7 +357,7 @@ class JavaLanguageServer : ILanguageServer {
 
 	override fun complete(params: CompletionParams?): CompletionResult {
 		val compiler = getCompiler(params!!.file)
-		if (!settings.completionsEnabled() || !completionProvider.canComplete(params.file)) {
+		if (!settings.completionsEnabled() || !completionProvider.canComplete(params.file) || isOutsideSelectedVariant(params.file)) {
 			return CompletionResult.EMPTY
 		}
 
@@ -313,12 +366,13 @@ class JavaLanguageServer : ILanguageServer {
 			diagnosticProvider.cancel()
 		}
 
+		val generationAtStart = completionCache.currentGeneration()
 		completionProvider.reset(
 			compiler,
 			settings,
-			cachedCompletion,
-		) { cachedCompletion: CachedCompletion ->
-			updateCachedCompletion(cachedCompletion)
+			completionCache.cachedCompletion,
+		) { candidate: CachedCompletion ->
+			completionCache.store(candidate, generationAtStart)
 		}
 
 		return completionProvider.complete(params)
@@ -326,7 +380,7 @@ class JavaLanguageServer : ILanguageServer {
 
 	override suspend fun findReferences(params: ReferenceParams): ReferenceResult {
 		val compiler = getCompiler(params.file)
-		return if (!settings.referencesEnabled()) {
+		return if (!settings.referencesEnabled() || isOutsideSelectedVariant(params.file)) {
 			ReferenceResult(emptyList())
 		} else {
 			ReferenceProvider(compiler, params.cancelChecker).findReferences(params)
@@ -335,7 +389,7 @@ class JavaLanguageServer : ILanguageServer {
 
 	override suspend fun findDefinition(params: DefinitionParams): DefinitionResult {
 		val compiler = getCompiler(params.file)
-		return if (!settings.definitionsEnabled()) {
+		return if (!settings.definitionsEnabled() || isOutsideSelectedVariant(params.file)) {
 			DefinitionResult(emptyList())
 		} else {
 			DefinitionProvider(compiler, settings, params.cancelChecker).findDefinition(params)
@@ -353,7 +407,7 @@ class JavaLanguageServer : ILanguageServer {
 
 	override suspend fun signatureHelp(params: SignatureHelpParams): SignatureHelp {
 		val compiler = getCompiler(params.file)
-		return if (!settings.signatureHelpEnabled()) {
+		return if (!settings.signatureHelpEnabled() || isOutsideSelectedVariant(params.file)) {
 			SignatureHelp(emptyList(), -1, -1)
 		} else {
 			SignatureProvider(compiler, params.cancelChecker).signatureHelp(params)
@@ -402,6 +456,10 @@ class JavaLanguageServer : ILanguageServer {
 		}
 	}
 
+	/** Whether [file] is in a module but not compiled by its selected variant, so it gets no analysis. */
+	private fun isOutsideSelectedVariant(file: Path): Boolean =
+		ProjectManagerImpl.getInstance().workspace?.isOutsideSelectedVariant(file) == true
+
 	@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 	fun getCompiler(file: Path?): JavaCompilerService {
 		if (!DocumentUtils.isJavaFile(file)) {
@@ -422,13 +480,8 @@ class JavaLanguageServer : ILanguageServer {
 			val module =
 				ProjectManagerImpl.getInstance().findModuleForFile(file!!)
 					?: return@withLock JavaCompilerService.NO_MODULE_COMPILER
-			JavaCompilerProvider.get(module)
+			JavaCompilerProvider.get(module, file)
 		}
-	}
-
-	private fun updateCachedCompletion(cachedCompletion: CachedCompletion) {
-		Objects.requireNonNull(cachedCompletion)
-		this.cachedCompletion = cachedCompletion
 	}
 
 	private fun startOrRestartAnalyzeTimer() {
@@ -463,9 +516,11 @@ class JavaLanguageServer : ILanguageServer {
 			val module =
 				getInstance()
 					.findModuleForFile(event.changedFile)
-			if (module != null) {
-				val compiler = JavaCompilerProvider.get(module)
-				compiler.onDocumentChange(event)
+			val changedScope = module?.artifactScopeOf(event.changedFile)
+			if (module != null && changedScope != null) {
+				JavaCompilerProvider.getInstance().forModule(module, changedScope).onDocumentChange(event)
+				// Scopes that compile against the changed one (tests against main or fixtures) are stale now.
+				JavaCompilerProvider.getInstance().invalidateScopesSeeing(module, changedScope)
 			}
 		}
 		startOrRestartAnalyzeTimer()
@@ -506,6 +561,70 @@ class JavaLanguageServer : ILanguageServer {
 			withContext(Dispatchers.Main) {
 				client?.publishDiagnostics(result)
 			}
+		}
+	}
+}
+
+/**
+ * Collects [finishedPasses], invoking [onIndexingFinished] every time it changes, which is every
+ * time at least one indexing pass has finished.
+ *
+ * A cached completion computed before or while a pass ran can be missing symbols the index has
+ * since gained, so the cache must be dropped when a pass finishes, not on every intermediate
+ * progress update. The count is collected rather than the indexing state because the state is
+ * conflated: a short pass, such as the one after a build, can start and finish between two
+ * collections and leave no trace in it.
+ */
+internal suspend fun collectIndexingPassResets(
+	finishedPasses: StateFlow<Long>,
+	onIndexingFinished: () -> Unit,
+) {
+	var seen = finishedPasses.value
+	finishedPasses.collect { current ->
+		if (current != seen) {
+			seen = current
+			onIndexingFinished()
+		}
+	}
+}
+
+/**
+ * A completion cache guarded by a generation counter, so a reset that happens while a completion
+ * is in flight cannot be clobbered by that completion's own (now-stale) result.
+ *
+ * [reset] bumps the generation before clearing the cache. [store] only takes effect if the
+ * generation captured by [currentGeneration] at the start of that completion is still current;
+ * [reset] and [store] are mutually exclusive, so there is no window in which a [store] can read
+ * the pre-reset generation and still land after [reset] has cleared the cache.
+ */
+internal class CompletionCacheGuard {
+	private val generation = AtomicLong(0)
+	private val lock = Any()
+
+	@Volatile
+	var cachedCompletion: CachedCompletion = CachedCompletion.EMPTY
+		private set
+
+	/** The generation to capture at the start of a completion, for a later [store] call. */
+	fun currentGeneration(): Long = generation.get()
+
+	/** Caches [candidate], unless a [reset] has run since [capturedGeneration] was captured. */
+	fun store(
+		candidate: CachedCompletion,
+		capturedGeneration: Long,
+	) {
+		synchronized(lock) {
+			if (generation.get() == capturedGeneration) {
+				cachedCompletion = candidate
+			}
+		}
+	}
+
+	/** Bumps the generation and drops the cache, so no in-flight [store] can land after this. */
+	fun reset() {
+		synchronized(lock) {
+			generation.incrementAndGet()
+			cachedCompletion = CachedCompletion.EMPTY
 		}
 	}
 }

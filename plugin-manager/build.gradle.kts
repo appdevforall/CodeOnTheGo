@@ -34,10 +34,10 @@ dependencies {
 
 	implementation(libs.androidx.appcompat)
 	implementation(libs.gson.v2101)
-	implementation(libs.brotli4j)
 	implementation(libs.commons.compress)
 	implementation(libs.tukaani.xz)
 
 	testImplementation(libs.tests.junit)
 	testImplementation(libs.tests.google.truth)
+	testImplementation(libs.tests.robolectric)
 }

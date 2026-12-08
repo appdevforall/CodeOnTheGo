@@ -85,9 +85,9 @@
 	<string name="get_started">开始使用</string>
 	<string name="msg_cannot_perform_fix">无法执行快速修复</string>
 	<string name="msg_performing_actions">正在执行代码操作…</string>
-	<string name="msg_api_info_since">自 API %d 起</string>
-	<string name="msg_api_info_removed">在 API %d 中移除</string>
-	<string name="msg_api_info_deprecated">在 API %d 中弃用</string>
+	<string name="msg_api_info_since">自 API %s 起</string>
+	<string name="msg_api_info_removed">在 API %s 中移除</string>
+	<string name="msg_api_info_deprecated">在 API %s 中弃用</string>
 	<string name="msg_finding_references">正在查找引用…</string>
 	<string name="msg_finding_definition">正在查找定义…</string>
 	<string name="msg_no_definition">未找到定义</string>
@@ -879,8 +879,8 @@
 
 	<!-- Plugin System -->
 	<string name="plugin_manager">插件管理器</string>
-	<string name="plugin_manager_title">插件管理器</string>
-	<string name="plugin_manager_summary">管理 IDE 插件和扩展</string>
+	<string name="addons_manager_title">插件管理器</string>
+	<string name="addons_manager_summary">管理 IDE 插件和扩展</string>
 	<string name="plugins">插件</string>
 	<string name="no_plugins_installed">未安装插件</string>
 	<string name="no_plugins_installed_hint">点击 + 按钮安装你的第一个插件</string>

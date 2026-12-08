@@ -2,6 +2,7 @@ package com.itsaky.androidide.lsp.kotlin.utils.refactor
 
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.ScheduledCancelChecker
 import com.itsaky.androidide.lsp.kotlin.fixtures.KtLspTest
+import com.itsaky.androidide.lsp.refactor.RewriteSpan
 import com.itsaky.androidide.progress.ICancelChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -1073,5 +1074,23 @@ class InlineVariablePlanEndToEndTest : KtLspTest() {
 			""".trimIndent(),
 			apply(content, buildInlineVariableRewrites(result, InlineMode.AllReferences)!!),
 		)
+	}
+
+	@Test
+	fun `a plan preempted once by another edit is retried rather than dropped`() {
+		val content =
+			"""
+			package p
+			fun demo(a: Int, b: Int): Int {
+				val total = a + b
+				return total * 2
+			}
+			""".trimIndent()
+		createSourceFile("Main.kt", content)
+		val path = env.sourceRoots.first().resolve("Main.kt")
+
+		val result = buildInlineVariablePlan(env, path, at(content, "total"), 1, preemptedOnceCancelChecker())
+
+		assertNull(result.refusal)
 	}
 }

@@ -26,6 +26,7 @@ import com.android.build.gradle.BaseExtension
 import com.itsaky.androidide.build.config.BuildConfig
 import com.itsaky.androidide.build.config.projectVersionCode
 import com.itsaky.androidide.build.config.simpleVersionName
+import com.itsaky.androidide.plugins.tasks.GenerateAppBuildConfigTask
 import com.itsaky.androidide.plugins.util.SdkUtils.getAndroidJar
 import org.gradle.api.GradleException
 import org.gradle.api.Project
@@ -48,12 +49,28 @@ private val disableCoreLibDesugaringForModules =
 	arrayOf(
 		":logsender",
 		":logger",
+		// Like :logsender, the AAR is injected into apps built with CoGo and must
+		// not force desugaring onto user projects (ADFA-4128).
+		":quickbuild:runtime",
+		// The AAR is a dependency of apps built with CoGo (ADFA-7082).
+		":subprojects:sqlite-js",
+		// Injected into debug builds of apps built with CoGo like :logsender (ADFA-7131).
+		":subprojects:sqlite-debugger",
 	)
+
+/**
+ * Modules without the v7/v8 flavors: libraries for other projects, which need one artifact.
+ * :subprojects:sqlite-js and :subprojects:sqlite-debugger are AARs for apps built with CoGo, with
+ * all the ABIs they run on.
+ */
+private val modulesWithoutAbiFlavors =
+	setOf(":plugin-api", ":subprojects:sqlite-js", ":subprojects:sqlite-debugger")
 
 /**
  * The name of the build type used for automated testing.
  */
 private const val INSTRUMENTATION_BUILD_TYPE = "instrumentation"
+private const val PROFILEABLE_BUILD_TYPE = "profileable"
 
 /**
  * Whether the given variant has bundled assets or not.
@@ -61,7 +78,12 @@ private const val INSTRUMENTATION_BUILD_TYPE = "instrumentation"
  * This is `true` for non-debug builds and for [INSTRUMENTATION_BUILD_TYPE] builds. When updating this
  * value, please update the corresponding value in `AssetsInstaller.kt` in `:app` module.
  */
-internal fun hasBundledAssets(variant: Variant): Boolean = !variant.debuggable || variant.buildType == INSTRUMENTATION_BUILD_TYPE
+fun hasBundledAssets(variant: Variant): Boolean =
+	when (variant.buildType) {
+		INSTRUMENTATION_BUILD_TYPE -> true
+		PROFILEABLE_BUILD_TYPE -> false
+		else -> !variant.debuggable
+	}
 
 fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModuleDependency>) {
 	var isAppModule = plugins.hasPlugin("com.android.application")
@@ -154,15 +176,6 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
 // 		}
 
 		if (":app" == project.path) {
-			flavorsAbis.forEach { (abi, _) ->
-				// the common defaultConfig, not the flavor-specific
-				defaultConfig.buildConfigField(
-					"String",
-					"ABI_${abi.replace('-', '_').uppercase()}",
-					"\"${abi}\"",
-				)
-			}
-
 			extensions.getByType(ApplicationAndroidComponentsExtension::class.java).apply {
 				onVariants { variant ->
 					variant.outputs.forEach { output ->
@@ -229,7 +242,7 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
 				}
 			}
 		}
-		if (project.path != ":plugin-api") {
+		if (project.path !in modulesWithoutAbiFlavors) {
 			flavorDimensions("abi")
 			productFlavors {
 				create("v7") {
@@ -241,6 +254,9 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
 
 				create("v8") {
 					dimension = "abi"
+					// Without this, Android Studio selects v7 on first sync; most dev
+					// devices are arm64 (ADFA-4017).
+					isDefault = true
 
 					ndk.abiFilters.clear()
 					ndk.abiFilters += "arm64-v8a"
@@ -271,7 +287,33 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
 		testOptions { unitTests.isIncludeAndroidResources = true }
 
 		buildFeatures.viewBinding = true
-		buildFeatures.buildConfig = true
+		// :app gets its BuildConfig from GenerateAppBuildConfigTask instead, without the version, so a
+		// new commit doesn't recompile :app (ADFA-6954). AGP rejects buildConfigField while its
+		// BuildConfig is off: add new :app fields to the task's stringFields.
+		val generatesOwnBuildConfig = project.path == ":app"
+		buildFeatures.buildConfig = !generatesOwnBuildConfig
+		if (generatesOwnBuildConfig) {
+			project.registerAppBuildConfig()
+		}
+	}
+}
+
+private fun Project.registerAppBuildConfig() {
+	extensions.getByType(ApplicationAndroidComponentsExtension::class.java).onVariants { variant ->
+		val task =
+			tasks.register(
+				"generate${variant.name.replaceFirstChar { it.uppercase() }}AppBuildConfig",
+				GenerateAppBuildConfigTask::class.java,
+			) {
+				packageName.set(variant.namespace)
+				debuggable.set(variant.debuggable)
+				applicationId.set(variant.applicationId)
+				buildTypeName.set(variant.buildType)
+				flavorName.set(variant.flavorName.orEmpty())
+				stringFields.set(flavorsAbis.keys.associateBy { "ABI_${it.replace('-', '_').uppercase()}" })
+			}
+		// Also sets the task's outputDir, to build/generated/java/<task name>.
+		variant.sources.java?.addGeneratedSourceDirectory(task, GenerateAppBuildConfigTask::outputDir)
 	}
 }
 
