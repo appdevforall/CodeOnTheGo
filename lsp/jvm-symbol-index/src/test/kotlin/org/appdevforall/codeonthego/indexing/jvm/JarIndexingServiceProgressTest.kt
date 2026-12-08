@@ -16,6 +16,8 @@ import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
 import org.appdevforall.codeonthego.indexing.api.ContentAddressedSources
 import org.appdevforall.codeonthego.indexing.api.Index
+import org.appdevforall.codeonthego.indexing.api.PathLink
+import org.appdevforall.codeonthego.indexing.api.PathRecord
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
 import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
@@ -54,9 +56,9 @@ class JarIndexingServiceProgressTest {
 	}
 
 	@Test
-	fun `a refresh counts every changed JAR without waiting on a per-JAR fingerprint read`() {
+	fun `a refresh counts every changed JAR and links them in one call, not one per JAR`() {
 		val backing =
-			GatedFingerprintIndex(
+			CountingIndex(
 				SQLiteIndex(
 					descriptor = JvmSymbolDescriptor,
 					context = context,
@@ -66,9 +68,18 @@ class JarIndexingServiceProgressTest {
 					contentIdentity = true,
 				),
 			)
+		val gate = CompletableDeferred<Unit>()
+		var linksBeforePrune = -1
+		var recordReadsBeforePrune = -1
 		val service =
 			TestService(
 				jars = setOf(jar("a.jar"), jar("b.jar"), jar("c.jar")),
+				onComplete = {
+					// Taken before the prune, which reads the records again.
+					linksBeforePrune = backing.linkCalls
+					recordReadsBeforePrune = backing.recordCalls
+					gate.await()
+				},
 				indexFactory = { _, _, _, _ -> JvmSymbolIndex(backing, BackgroundIndexer(backing)) },
 			)
 
@@ -81,13 +92,15 @@ class JarIndexingServiceProgressTest {
 						withTimeoutOrNull(5_000) {
 							tracker.state.first { state -> (state as? IndexingState.Indexing)?.total == 3 }
 						}
-					backing.gate.complete(Unit)
+					gate.complete(Unit)
 					pass.join()
 					counted
 				}
 			}
 
 		assertThat(counted).isNotNull()
+		assertThat(linksBeforePrune).isEqualTo(1)
+		assertThat(recordReadsBeforePrune).isEqualTo(1)
 	}
 
 	@Test
@@ -155,19 +168,25 @@ class JarIndexingServiceProgressTest {
 			.apply { writeBytes(ByteArray(1)) }
 			.absolutePath
 
-	/**
-	 * Holds every single-source fingerprint read until [gate] completes, as the SQLite index's lock
-	 * does while indexing jobs write.
-	 */
-	private class GatedFingerprintIndex(
+	/** Counts the pass's link and path-record reads, so a per-JAR call shows up as a count above one. */
+	private class CountingIndex(
 		private val backing: SQLiteIndex<JvmSymbol>,
 	) : Index<JvmSymbol> by backing,
 		ContentAddressedSources by backing {
-		val gate = CompletableDeferred<Unit>()
+		var linkCalls = 0
+		var recordCalls = 0
 
-		override suspend fun sourceFingerprint(sourceId: String): String? {
-			gate.await()
-			return backing.sourceFingerprint(sourceId)
+		override suspend fun linkPaths(
+			links: Collection<PathLink>,
+			now: Long,
+		): Set<String> {
+			linkCalls++
+			return backing.linkPaths(links, now)
+		}
+
+		override suspend fun pathRecords(): Map<String, PathRecord> {
+			recordCalls++
+			return backing.pathRecords()
 		}
 	}
 
