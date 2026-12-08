@@ -162,8 +162,9 @@ class SQLiteIndex<T : Indexable>(
 
 		/**
 		 * Rows [dropDetachedChunk] deletes per table per transaction by default. A query waits behind each
-		 * chunk's transaction, and with auto_vacuum=FULL its commit also moves freed pages from the end of
-		 * the file. On a Galaxy J7, 2000 rows took up to 266 ms in the generated index; 500 aims at 100 ms.
+		 * chunk's transaction, and a chunk costs more the more rows it deletes, since each row also leaves
+		 * every secondary index. On a Galaxy J7, 2000 rows took up to 266 ms in the generated index; 500
+		 * aims at 100 ms.
 		 */
 		const val PRUNE_CHUNK_SIZE = 500
 
