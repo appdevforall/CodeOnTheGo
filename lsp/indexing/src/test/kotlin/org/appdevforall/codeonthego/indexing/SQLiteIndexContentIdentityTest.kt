@@ -166,7 +166,8 @@ class SQLiteIndexContentIdentityTest {
 			index.linkPaths(listOf(PathLink("/a", "1:1", "X"), PathLink("/b", "1:1", "X")), NOW)
 			index.insertSource("X", "X", entries("X", "k1", "k2"))
 
-			assertThat(index.query(IndexQuery(sourceIds = listOf("/a", "/b"), limit = 1)).toList()).hasSize(1)
+			// Two keys reached through two paths are four copies; the limit counts copies.
+			assertThat(index.query(IndexQuery(sourceIds = listOf("/a", "/b"), limit = 3)).toList()).hasSize(3)
 		}
 
 	@Test
