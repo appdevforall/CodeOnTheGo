@@ -95,6 +95,7 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.coroutines.cancellation.CancellationException
 
 class JavaLanguageServer : ILanguageServer {
 	private val completionProvider: CompletionProvider = CompletionProvider()
@@ -471,7 +472,16 @@ class JavaLanguageServer : ILanguageServer {
 		// session (auto-triggered on file open, ahead of any completion request) -- without this,
 		// the R.jar/file-manager caches this reset clears would never get cleared for this
 		// project, and diagnostics could resolve against a stale previous project's classpath.
-		ensureProjectReset()
+		try {
+			ensureProjectReset()
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Throwable) {
+			// analyzeSelected() launches this with no exception handler, so a rethrow would reach the
+			// app's crash handler. The failed reset re-queued the workspace; the next tick retries it.
+			log.warn("Project reset failed; skipping this analysis", e)
+			return DiagnosticResult.NO_UPDATE
+		}
 
 		return if (!settings.codeAnalysisEnabled()) {
 			DiagnosticResult.NO_UPDATE

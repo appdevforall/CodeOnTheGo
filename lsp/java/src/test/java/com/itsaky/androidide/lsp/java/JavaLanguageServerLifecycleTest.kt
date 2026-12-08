@@ -20,7 +20,9 @@ package com.itsaky.androidide.lsp.java
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.javac.services.fs.CacheFSInfoSingleton
 import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider
+import com.itsaky.androidide.lsp.api.IServerSettings
 import com.itsaky.androidide.lsp.java.compiler.SourceFileManager
+import com.itsaky.androidide.lsp.models.DiagnosticResult
 import com.itsaky.androidide.projects.api.Workspace
 import io.mockk.every
 import io.mockk.mockk
@@ -29,6 +31,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -143,6 +146,20 @@ class JavaLanguageServerLifecycleTest {
 		} finally {
 			unmockkStatic(SourceFileManager::class)
 		}
+	}
+
+	// analyzeSelected() launches analyze() with no exception handler, so a reset failure thrown from
+	// it would reach the app's crash handler. The reset always fails in JVM tests (see above).
+	@Test
+	fun `a failed reset during analysis returns no update instead of throwing`() {
+		val server = newServer()
+		// Diagnostics on whatever the preferences say, so analysis reaches the reset.
+		server.applySettings(mockk<IServerSettings>(relaxed = true) { every { diagnosticsEnabled() } returns true })
+		server.setupWithProject(emptyWorkspace())
+
+		val result = runBlocking { server.analyze(temporaryFolder.newFile("A.java").toPath()) }
+
+		assertThat(result).isSameInstanceAs(DiagnosticResult.NO_UPDATE)
 	}
 
 	@Test
