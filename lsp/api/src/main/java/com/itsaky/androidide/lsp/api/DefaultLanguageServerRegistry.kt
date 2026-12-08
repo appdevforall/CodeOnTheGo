@@ -93,6 +93,7 @@ class DefaultLanguageServerRegistry : ILanguageServerRegistry() {
 			EventBus.getDefault().unregister(this)
 		}
 		val servers = lock.readLock().withLock { mRegister.values.toList() }
+		var fatal: Throwable? = null
 		try {
 			for (server in servers) {
 				try {
@@ -102,12 +103,16 @@ class DefaultLanguageServerRegistry : ILanguageServerRegistry() {
 				} catch (e: LinkageError) {
 					// A missing method on an older Android (ADFA-7482) fails one server, not the rest.
 					sLogger.error("Unable to shut down LSP server {}", server.serverId, e)
+				} catch (e: Throwable) {
+					// Any other error: shut down the remaining servers, then rethrow the first one.
+					if (fatal == null) fatal = e
+					sLogger.error("Unable to shut down LSP server {}", server.serverId, e)
 				}
 			}
 		} finally {
 			/*
-			 * Cleared even if a shutdown threw past the catches: a server left registered after
-			 * shutdown() is reused by the next project as a dead instance.
+			 * Always cleared: a server left registered after shutdown() is reused by the next
+			 * project as a dead instance.
 			 */
 			lock.writeLock().withLock {
 				mRegister.clear()
@@ -115,6 +120,7 @@ class DefaultLanguageServerRegistry : ILanguageServerRegistry() {
 			connectedClient = null
 			currentWorkspace = null
 		}
+		fatal?.let { throw it }
 	}
 
 	override fun getServer(serverId: String): ILanguageServer? {

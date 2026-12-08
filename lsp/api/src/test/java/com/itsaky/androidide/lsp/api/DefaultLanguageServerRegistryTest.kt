@@ -70,13 +70,24 @@ class DefaultLanguageServerRegistryTest {
 	}
 
 	@Test
-	fun `the register is cleared even when a shutdown error propagates`() {
+	fun `a fatal shutdown error still shuts down the other servers, clears the register and propagates`() {
+		// Same iteration order as above: a, b, c, with the failing server in the middle.
 		val registry = DefaultLanguageServerRegistry()
-		registry.register(RecordingServer("fatal") { throw StackOverflowError() })
+		val a = RecordingServer("a")
+		val b = RecordingServer("b") { throw StackOverflowError() }
+		val c = RecordingServer("c")
+		registry.register(a)
+		registry.register(b)
+		registry.register(c)
 
-		runCatching { registry.destroy() }
+		val thrown = runCatching { registry.destroy() }.exceptionOrNull()
 
-		assertThat(registry.getServer("fatal")).isNull()
+		assertThat(thrown).isInstanceOf(StackOverflowError::class.java)
+		assertThat(a.shutdownCalls).isEqualTo(1)
+		assertThat(c.shutdownCalls).isEqualTo(1)
+		assertThat(registry.getServer("a")).isNull()
+		assertThat(registry.getServer("b")).isNull()
+		assertThat(registry.getServer("c")).isNull()
 	}
 
 	private class RecordingServer(
