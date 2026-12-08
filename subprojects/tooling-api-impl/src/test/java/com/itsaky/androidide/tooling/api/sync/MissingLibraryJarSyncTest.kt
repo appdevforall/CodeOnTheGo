@@ -103,6 +103,16 @@ class MissingLibraryJarSyncTest {
 	}
 
 	@Test
+	fun `another classifier JAR left in the download directory does not count as the download`() {
+		// Only the library's own <name>-<version>.jar lets a sync rebuild the transform offline.
+		val projectDir = seedProject()
+		existing(MODULES + "g/b/1/0123abcd/b-1-tests.jar")
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b.jar"), downloaded = false)))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
 	fun `a pruned transformed external JAR without Maven coordinates does not force a sync`() {
 		// With no coordinates its download can't be found, so a sync might need the network.
 		val projectDir = seedProject()
