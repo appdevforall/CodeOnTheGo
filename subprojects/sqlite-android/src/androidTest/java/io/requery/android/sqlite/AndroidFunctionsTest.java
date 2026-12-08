@@ -8,6 +8,7 @@ import static org.junit.Assert.fail;
 
 import android.content.Context;
 import android.database.Cursor;
+import android.os.Build;
 import android.system.ErrnoException;
 import android.system.Os;
 import androidx.test.core.app.ApplicationProvider;
@@ -30,6 +31,11 @@ public class AndroidFunctionsTest {
 	/**
 	 * AOSP's own cases for the phone-number comparison (android/*PhoneNumberUtilsTest.cpp), except NULL and the ones AOSP comments out there.
 	 */
+	/**
+	 * Whether to also check the phone's own SQLite: on Android 9 and later, which CoGo needs and which these results were checked on. Older Android may have an older AOSP comparator with other results.
+	 */
+	private static final boolean COMPARE_WITH_ANDROID = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P;
+
 	private static final Case[] CASES = {
 			new Case("", "", true, true),
 			new Case("999", "999", true, true),
@@ -179,6 +185,36 @@ public class AndroidFunctionsTest {
 		}
 	}
 
+	/**
+	 * Sets EXTERNAL_STORAGE and SECONDARY_STORAGE (null unsets one), asks _DELETE_FILE to delete a file in the app's folder in shared storage, and checks the result: "1" if deleted, null if refused.
+	 */
+	private static void assertDeleteFileWith(String external, String secondary, String expected)
+			throws ErrnoException, IOException {
+		Context context = ApplicationProvider.getApplicationContext();
+		String storage = System.getenv("EXTERNAL_STORAGE");
+		assertTrue("EXTERNAL_STORAGE is " + storage, storage != null && !storage.isEmpty());
+		assertTrue(context.getExternalFilesDir(null).isDirectory());
+		File shared = new File(storage + "/Android/data/" + context.getPackageName() + "/files/delete-me");
+		assertTrue(shared.createNewFile() || shared.isFile());
+		String oldSecondary = System.getenv("SECONDARY_STORAGE");
+		SQLiteDatabaseConfiguration config = new SQLiteDatabaseConfiguration(SQLiteDatabaseConfiguration.MEMORY_DB_PATH,
+				SQLiteDatabase.CREATE_IF_NECESSARY);
+		config.customExtensions.add(DeleteFileFunction.EXTENSION);
+		SQLiteDatabase db = SQLiteDatabase.openDatabase(config, null, null);
+		try {
+			restore("EXTERNAL_STORAGE", external);
+			restore("SECONDARY_STORAGE", secondary);
+			String message = "EXTERNAL_STORAGE=" + external + " SECONDARY_STORAGE=" + secondary;
+			assertEquals(message, expected, query(db, "SELECT _DELETE_FILE(?)", shared.getPath()));
+			assertEquals(message, expected == null, shared.exists());
+		} finally {
+			db.close();
+			restore("EXTERNAL_STORAGE", storage);
+			restore("SECONDARY_STORAGE", oldSecondary);
+			shared.delete();
+		}
+	}
+
 	private static String query(android.database.sqlite.SQLiteDatabase db, String sql, String... args) {
 		try (Cursor c = db.rawQuery(sql, args)) {
 			c.moveToFirst();
@@ -212,6 +248,18 @@ public class AndroidFunctionsTest {
 	}
 
 	@Test
+	public void deleteFileAcceptsEachStorageRoot() throws ErrnoException, IOException {
+		String storage = System.getenv("EXTERNAL_STORAGE");
+		// A root may end in '/'
+		assertDeleteFileWith(storage + "/", null, "1");
+		// Any SECONDARY_STORAGE entry, including one after an empty entry, with or without a trailing '/'
+		assertDeleteFileWith("/nonexistent", "/nonexistent2:" + storage, "1");
+		assertDeleteFileWith("/nonexistent", ":/nonexistent2:" + storage + "/", "1");
+		// A SECONDARY_STORAGE entry must be a whole directory name, as EXTERNAL_STORAGE must
+		assertDeleteFileWith("/nonexistent", storage.substring(0, storage.length() - 1) + ":/nonexistent2", null);
+	}
+
+	@Test
 	public void deleteFileDeletesOnlyInSharedStorage() throws IOException {
 		Context context = ApplicationProvider.getApplicationContext();
 		// The app's own folder in shared storage, which it may write without a permission, named under
@@ -239,6 +287,8 @@ public class AndroidFunctionsTest {
 			// Stricter than Android: the root must be a whole directory name, and no trailing "/.."
 			assertNull(query(db, "SELECT _DELETE_FILE(?)", storage + "x/delete-me"));
 			assertNull(query(db, "SELECT _DELETE_FILE(?)", shared.getParent() + "/.."));
+			// A "/../" that stays inside shared storage is refused too
+			assertNull(query(db, "SELECT _DELETE_FILE(?)", shared.getParent() + "/../files/delete-me"));
 			assertTrue(shared.exists());
 
 			assertEquals("1", query(db, "SELECT _DELETE_FILE(?)", shared.getPath()));
@@ -300,7 +350,9 @@ public class AndroidFunctionsTest {
 			String sql = c.strict ? "SELECT PHONE_NUMBERS_EQUAL(?, ?, 1)" : "SELECT PHONE_NUMBERS_EQUAL(?, ?)";
 			String expected = c.equal ? "1" : "0";
 			assertEquals(c.toString(), expected, query(ours, sql, c.a, c.b));
-			assertEquals(c + " on Android's SQLite", expected, query(androids, sql, c.a, c.b));
+			if (COMPARE_WITH_ANDROID) {
+				assertEquals(c + " on Android's SQLite", expected, query(androids, sql, c.a, c.b));
+			}
 		}
 	}
 
@@ -327,8 +379,10 @@ public class AndroidFunctionsTest {
 	@Test
 	public void phoneNumberStrippedReversedMatchesAndroids() {
 		for (String n : NUMBERS) {
-			assertEquals(n, query(androids, "SELECT _PHONE_NUMBER_STRIPPED_REVERSED(?)", n),
-					query(ours, "SELECT _PHONE_NUMBER_STRIPPED_REVERSED(?)", n));
+			if (COMPARE_WITH_ANDROID) {
+				assertEquals(n, query(androids, "SELECT _PHONE_NUMBER_STRIPPED_REVERSED(?)", n),
+						query(ours, "SELECT _PHONE_NUMBER_STRIPPED_REVERSED(?)", n));
+			}
 		}
 		assertEquals("00003520561+", query(ours, "SELECT _PHONE_NUMBER_STRIPPED_REVERSED('+1 (650) 253-0000')"));
 	}
