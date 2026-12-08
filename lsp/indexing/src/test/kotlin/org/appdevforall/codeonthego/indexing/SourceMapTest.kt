@@ -59,4 +59,11 @@ class SourceMapTest {
 		assertThat(map.sidOf("/c/x.jar")).isNull()
 		assertThat(map.firstPathOf(2L)).isNull()
 	}
+
+	@Test
+	fun `firstPaths lists every source under its first path`() {
+		assertThat(map.firstPaths()).containsExactly(1L, "/a/lib.jar", 2L, "/c/x.jar")
+		map.removeAll(listOf("/c/x.jar"))
+		assertThat(map.firstPaths()).containsExactly(1L, "/a/lib.jar")
+	}
 }

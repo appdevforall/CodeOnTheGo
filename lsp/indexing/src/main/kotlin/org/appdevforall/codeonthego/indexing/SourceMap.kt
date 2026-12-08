@@ -61,6 +61,9 @@ internal class SourceMap {
 	/** The path [sid]'s rows are reported under in an unscoped read, or null if no path reaches it. */
 	fun firstPathOf(sid: Long): String? = firstPathBySid[sid]
 
+	/** Every `_sid` some path reaches, each with the path its rows are reported under; a copy. */
+	fun firstPaths(): Map<Long, String> = HashMap(firstPathBySid)
+
 	private fun detach(
 		path: String,
 		sid: Long,
