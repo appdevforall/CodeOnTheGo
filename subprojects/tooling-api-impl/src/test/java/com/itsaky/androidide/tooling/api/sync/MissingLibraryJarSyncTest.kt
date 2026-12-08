@@ -2,6 +2,7 @@ package com.itsaky.androidide.tooling.api.sync
 
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.project.AndroidModels
+import com.itsaky.androidide.project.Common
 import com.itsaky.androidide.project.GradleModels
 import com.itsaky.androidide.project.JavaModels
 import kotlinx.coroutines.runBlocking
@@ -71,6 +72,35 @@ class MissingLibraryJarSyncTest {
 	}
 
 	@Test
+	fun `a pruned transformed external JAR whose download is gone too does not force a sync`() {
+		// Gradle prunes unused transforms after 7 days and unused downloads after 30. Rebuilding
+		// the JAR would need the network; offline the sync fails and loads no model.
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b.jar"), downloaded = false)))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `an empty download directory does not count as the download`() {
+		// The download's directory may outlive the JAR in it, so the JAR itself has to be there.
+		val projectDir = seedProject()
+		File(gradleHome, MODULES + "g/b/1/0123abcd").mkdirs()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b.jar"), downloaded = false)))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `a pruned transformed external JAR without Maven coordinates does not force a sync`() {
+		// With no coordinates its download can't be found, so a sync might need the network.
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b.jar"), coordinates = false)))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
 	fun `a pruned download outside the transforms cache does not force a sync`() {
 		val projectDir = seedProject()
 		seedSyncFiles(projectDir, androidModel(javaLib(missing(MODULES + "b.jar"))))
@@ -96,6 +126,14 @@ class MissingLibraryJarSyncTest {
 
 		assertThat(checkSyncNeeded(inCache)).isTrue()
 		assertThat(checkSyncNeeded(outside)).isFalse()
+	}
+
+	@Test
+	fun `a Java project's pruned transform output whose download is gone too does not force a sync`() {
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, javaModel(missing(TRANSFORMS + "c/c.jar"), downloaded = false))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
 	}
 
 	@Test
@@ -235,16 +273,35 @@ class MissingLibraryJarSyncTest {
 					.setManifestFilePath(manifest.path),
 			).build()
 
+	/**
+	 * An external JAR with Maven coordinates `g:<jar name>:1`. By default its download is still in
+	 * `modules-2`; [downloaded] false leaves it out, as Gradle's 30-day cleanup does.
+	 */
 	private fun javaLib(
 		jar: File,
 		key: String = jar.path,
-	): AndroidModels.Library =
-		AndroidModels.Library
-			.newBuilder()
-			.setKey(key)
-			.setType(AndroidModels.LibraryType.ExternalJavaLibrary)
-			.setArtifactPath(jar.path)
-			.build()
+		downloaded: Boolean = true,
+		coordinates: Boolean = true,
+	): AndroidModels.Library {
+		val name = jar.nameWithoutExtension
+		if (downloaded) existing(MODULES + "g/$name/1/0123abcd/$name-1.jar")
+		val library =
+			AndroidModels.Library
+				.newBuilder()
+				.setKey(key)
+				.setType(AndroidModels.LibraryType.ExternalJavaLibrary)
+				.setArtifactPath(jar.path)
+		if (coordinates) {
+			library.setLibraryInfo(
+				Common.LibraryInfo
+					.newBuilder()
+					.setGroup("g")
+					.setName(name)
+					.setVersion("1"),
+			)
+		}
+		return library.build()
+	}
 
 	private fun androidModel(vararg libraries: AndroidModels.Library): GradleModels.GradleBuild {
 		val deps = AndroidModels.VariantDependencies.newBuilder()
@@ -263,11 +320,28 @@ class MissingLibraryJarSyncTest {
 		)
 	}
 
-	private fun javaModel(jar: File): GradleModels.GradleBuild {
+	/** A Java module depending on [jar] as `g:<jar name>:1`, whose download is in `modules-2` when [downloaded]. */
+	private fun javaModel(
+		jar: File,
+		downloaded: Boolean = true,
+	): GradleModels.GradleBuild {
+		val name = jar.nameWithoutExtension
+		if (downloaded) existing(MODULES + "g/$name/1/0123abcd/$name-1.jar")
+		val coordinates =
+			Common.LibraryInfo
+				.newBuilder()
+				.setGroup("g")
+				.setName(name)
+				.setVersion("1")
+		val dependency =
+			JavaModels.JavaDependency
+				.newBuilder()
+				.setJarFilePath(jar.path)
+				.setExternalLibrary(JavaModels.JavaExternalLibraryDependency.newBuilder().setLibraryInfo(coordinates))
 		val java =
 			JavaModels.JavaProject
 				.newBuilder()
-				.addDependency(JavaModels.JavaDependency.newBuilder().setJarFilePath(jar.path))
+				.addDependency(dependency)
 		return build(
 			subProject =
 				GradleModels.GradleProject

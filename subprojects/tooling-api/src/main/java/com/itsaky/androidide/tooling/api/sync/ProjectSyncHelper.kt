@@ -1,6 +1,7 @@
 package com.itsaky.androidide.tooling.api.sync
 
 import com.itsaky.androidide.project.AndroidModels
+import com.itsaky.androidide.project.Common
 import com.itsaky.androidide.project.FileInfo
 import com.itsaky.androidide.project.GradleModels
 import com.itsaky.androidide.project.SyncMeta
@@ -647,7 +648,11 @@ object ProjectSyncHelper {
 	 *   build output;
 	 * - an AAR's compile JARs while its extracted directory is still there (its manifest exists;
 	 *   the JAR may be one the AAR never had), or once the `.aar` itself is gone (rebuilding them
-	 *   would need the download).
+	 *   would need the download);
+	 * - an external JAR (Android or Java module) whose download is gone from `modules-2` too, or
+	 *   that has no Maven coordinates to find it by (see [hasDownloadedJar]).
+	 *   Gradle prunes unused transform outputs after 7 days and unused downloads after 30, so a
+	 *   project left unopened for a month can lose both.
 	 */
 	private fun rebuildableLibraryJarsOf(build: GradleModels.GradleBuild): Sequence<File> =
 		sequence {
@@ -656,7 +661,9 @@ object ProjectSyncHelper {
 					for (library in project.androidProject.variantDependencies.librariesMap.values) {
 						when (library.type) {
 							AndroidModels.LibraryType.ExternalJavaLibrary -> {
-								if (library.hasArtifactPath()) yield(File(library.artifactPath))
+								val jar = File(library.artifactPath)
+								val coordinates = if (library.hasLibraryInfo()) library.libraryInfo else null
+								if (library.hasArtifactPath() && hasDownloadedJar(coordinates, jar)) yield(jar)
 							}
 
 							AndroidModels.LibraryType.ExternalAndroidLibrary -> {
@@ -675,7 +682,11 @@ object ProjectSyncHelper {
 					}
 				} else if (project.hasJavaProject()) {
 					for (dependency in project.javaProject.dependencyList) {
-						if (dependency.hasJarFilePath()) yield(File(dependency.jarFilePath))
+						val jar = File(dependency.jarFilePath)
+						val external = dependency.externalLibrary
+						val coordinates =
+							if (dependency.hasExternalLibrary() && external.hasLibraryInfo()) external.libraryInfo else null
+						if (dependency.hasJarFilePath() && hasDownloadedJar(coordinates, jar)) yield(jar)
 					}
 				}
 			}
@@ -689,6 +700,28 @@ object ProjectSyncHelper {
 
 	/** Whether [file] is under Gradle's transforms cache, which a sync rebuilds offline. */
 	private fun isGradleTransformOutput(file: File): Boolean = TRANSFORMS_DIR.containsMatchIn(file.path)
+
+	/**
+	 * Whether the download that Gradle transformed into [transformed] is still in `modules-2`, so a
+	 * sync can rebuild [transformed] offline. Looked up by the library's Maven [coordinates], under
+	 * the same Gradle user home as [transformed]: `caches/modules-2/files-2.1/<group>/<name>/<version>/<hash>/`.
+	 * A library with no coordinates, or a JAR outside the transforms cache, doesn't count.
+	 */
+	private fun hasDownloadedJar(
+		coordinates: Common.LibraryInfo?,
+		transformed: File,
+	): Boolean {
+		val match = TRANSFORMS_DIR.find(transformed.path) ?: return false
+		val info = coordinates ?: return false
+		val versionDir =
+			File(transformed.path.substring(0, match.range.first), "caches/modules-2/files-2.1")
+				.resolve(info.group)
+				.resolve(info.name)
+				.resolve(info.version)
+		return versionDir.listFiles().orEmpty().any { hashDir ->
+			hashDir.listFiles().orEmpty().any { it.isFile && it.extension.equals("jar", ignoreCase = true) }
+		}
+	}
 
 	/**
 	 * Delete the sync metadata and project model cache files for the given project directory.
