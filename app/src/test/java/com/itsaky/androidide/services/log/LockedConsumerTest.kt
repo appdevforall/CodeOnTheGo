@@ -34,11 +34,12 @@ class LockedConsumerTest {
 	}
 
 	/**
-	 * A log reader keeps the wrapper it last called while it waits for the next line. The wrapper must
-	 * hold no consumer of its own, only a way to look it up, or a cleared consumer stays reachable.
+	 * The old wrapper captured the consumer once, when it was created, which kept a cleared consumer
+	 * reachable from a blocked log reader. This checks only that each call looks the consumer up; a
+	 * wrapper that looked it up and then cached the result would still pass.
 	 */
 	@Test
-	fun `looks the consumer up on every call instead of keeping it`() {
+	fun `looks the consumer up on every call, not once at creation`() {
 		var lookups = 0
 		val wrapper =
 			lockedConsumer<String>(ReentrantLock()) {
