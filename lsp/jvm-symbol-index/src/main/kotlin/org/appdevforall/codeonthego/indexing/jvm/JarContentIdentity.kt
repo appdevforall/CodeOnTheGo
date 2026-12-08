@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -25,32 +26,52 @@ internal object JarContentIdentity {
 	fun identityOf(jar: File): String {
 		// Not opened: opening a FIFO for reading blocks until a writer appears.
 		if (!jar.isFile) return pathIdentity(jar)
-		val entries =
-			try {
-				ZipFile(jar).use { zip ->
-					zip
-						.entries()
-						.asSequence()
-						.filter { CombinedJarScanner.isIndexableClassEntry(it.name) }
-						.map { Triple(it.name, it.size, it.crc) }
-						.toList()
+		val entries = ArrayList<Entry>()
+		try {
+			ZipFile(jar).use { zip ->
+				val all = zip.entries()
+				while (all.hasMoreElements()) {
+					val e = all.nextElement()
+					if (!CombinedJarScanner.isIndexableClassEntry(e.name)) continue
+					if (e.size < 0 || e.crc < 0) return pathIdentity(jar)
+					entries.add(Entry(e.name, e.name.toByteArray(Charsets.UTF_8), e.size, e.crc))
 				}
-			} catch (_: Exception) {
-				return pathIdentity(jar)
 			}
-		if (entries.any { it.second < 0 || it.third < 0 }) return pathIdentity(jar)
-
-		val digest = MessageDigest.getInstance("SHA-256")
-		for ((name, size, crc) in entries.sortedWith(compareBy({ it.first }, { it.second }, { it.third }))) {
-			digest.update(name.toByteArray(Charsets.UTF_8))
-			digest.update(0.toByte())
-			digest.update(longBytes(size))
-			digest.update(longBytes(crc))
+		} catch (_: Exception) {
+			return pathIdentity(jar)
 		}
-		return CONTENT_PREFIX + digest.digest().take(16).joinToString("") { "%02x".format(it) }
+		entries.sortWith(compareBy<Entry>({ it.name }, { it.size }, { it.crc }))
+
+		var total = 0
+		for (e in entries) total += e.nameBytes.size + 1 + 16
+		val buffer = ByteBuffer.allocate(total)
+		for (e in entries) {
+			buffer.put(e.nameBytes)
+			buffer.put(0.toByte())
+			buffer.putLong(e.size)
+			buffer.putLong(e.crc)
+		}
+		val digest = MessageDigest.getInstance("SHA-256")
+		digest.update(buffer.array())
+		val hash = digest.digest()
+
+		val chars = CharArray(32)
+		for (i in 0 until 16) {
+			val v = hash[i].toInt() and 0xff
+			chars[2 * i] = HEX[v ushr 4]
+			chars[2 * i + 1] = HEX[v and 0x0f]
+		}
+		return CONTENT_PREFIX + String(chars)
 	}
 
 	fun pathIdentity(jar: File): String = PATH_PREFIX + "${jar.length()}:${jar.lastModified()}:" + jar.absolutePath
 
-	private fun longBytes(value: Long) = ByteArray(8) { i -> (value ushr (56 - 8 * i)).toByte() }
+	private val HEX = "0123456789abcdef".toCharArray()
+
+	private class Entry(
+		val name: String,
+		val nameBytes: ByteArray,
+		val size: Long,
+		val crc: Long,
+	)
 }
