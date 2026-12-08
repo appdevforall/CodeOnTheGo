@@ -663,7 +663,7 @@ object ProjectSyncHelper {
 							AndroidModels.LibraryType.ExternalJavaLibrary -> {
 								val jar = File(library.artifactPath)
 								val coordinates = if (library.hasLibraryInfo()) library.libraryInfo else null
-								if (library.hasArtifactPath() && hasDownloadedJar(coordinates, jar)) yield(jar)
+								if (library.hasArtifactPath() && (jar.exists() || hasDownloadedJar(coordinates, jar))) yield(jar)
 							}
 
 							AndroidModels.LibraryType.ExternalAndroidLibrary -> {
@@ -686,7 +686,7 @@ object ProjectSyncHelper {
 						val external = dependency.externalLibrary
 						val coordinates =
 							if (dependency.hasExternalLibrary() && external.hasLibraryInfo()) external.libraryInfo else null
-						if (dependency.hasJarFilePath() && hasDownloadedJar(coordinates, jar)) yield(jar)
+						if (dependency.hasJarFilePath() && (jar.exists() || hasDownloadedJar(coordinates, jar))) yield(jar)
 					}
 				}
 			}
@@ -705,7 +705,8 @@ object ProjectSyncHelper {
 	 * Whether the download that Gradle transformed into [transformed] is still in `modules-2`, so a
 	 * sync can rebuild [transformed] offline. Looked up by the library's Maven [coordinates], under
 	 * the same Gradle user home as [transformed]: `caches/modules-2/files-2.1/<group>/<name>/<version>/<hash>/`.
-	 * A library with no coordinates, or a JAR outside the transforms cache, doesn't count.
+	 * A library with no coordinates, or a JAR outside the transforms cache, doesn't count. Callers
+	 * look only when [transformed] is missing, so a normal open lists no download directories.
 	 */
 	private fun hasDownloadedJar(
 		coordinates: Common.LibraryInfo?,
@@ -719,8 +720,18 @@ object ProjectSyncHelper {
 				.resolve(info.name)
 				.resolve(info.version)
 		return versionDir.listFiles().orEmpty().any { hashDir ->
-			hashDir.listFiles().orEmpty().any { it.isFile && it.extension.equals("jar", ignoreCase = true) }
+			hashDir.listFiles().orEmpty().any { it.isFile && isLibraryJar(it.name) }
 		}
+	}
+
+	/**
+	 * Whether [fileName] in a `modules-2` download directory is the library's own JAR. A sources or
+	 * javadoc JAR is fetched separately and can outlive the main JAR, which a sync would then have
+	 * to download again.
+	 */
+	private fun isLibraryJar(fileName: String): Boolean {
+		val name = fileName.lowercase()
+		return name.endsWith(".jar") && !name.endsWith("-sources.jar") && !name.endsWith("-javadoc.jar")
 	}
 
 	/**

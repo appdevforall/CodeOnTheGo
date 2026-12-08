@@ -92,6 +92,17 @@ class MissingLibraryJarSyncTest {
 	}
 
 	@Test
+	fun `a sources or javadoc JAR left in the download directory does not count as the download`() {
+		// Fetched separately, they can outlive the main JAR; a sync would need the network.
+		val projectDir = seedProject()
+		existing(MODULES + "g/b/1/0123abcd/b-1-sources.jar")
+		existing(MODULES + "g/b/1/4567cdef/b-1-javadoc.jar")
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b.jar"), downloaded = false)))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
 	fun `a pruned transformed external JAR without Maven coordinates does not force a sync`() {
 		// With no coordinates its download can't be found, so a sync might need the network.
 		val projectDir = seedProject()
