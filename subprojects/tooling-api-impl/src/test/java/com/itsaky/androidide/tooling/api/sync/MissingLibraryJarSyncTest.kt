@@ -86,7 +86,7 @@ class MissingLibraryJarSyncTest {
 		// The download's directory may outlive the JAR in it, so the JAR itself has to be there.
 		val projectDir = seedProject()
 		File(gradleHome, MODULES + "g/b/1/0123abcd").mkdirs()
-		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b.jar"), downloaded = false)))
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b-1.jar"), downloaded = false, name = "b")))
 
 		assertThat(checkSyncNeeded(projectDir)).isFalse()
 	}
@@ -97,19 +97,40 @@ class MissingLibraryJarSyncTest {
 		val projectDir = seedProject()
 		existing(MODULES + "g/b/1/0123abcd/b-1-sources.jar")
 		existing(MODULES + "g/b/1/4567cdef/b-1-javadoc.jar")
-		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b.jar"), downloaded = false)))
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b-1.jar"), downloaded = false, name = "b")))
 
 		assertThat(checkSyncNeeded(projectDir)).isFalse()
 	}
 
 	@Test
 	fun `another classifier JAR left in the download directory does not count as the download`() {
-		// Only the library's own <name>-<version>.jar lets a sync rebuild the transform offline.
+		// Only the file the transform read lets a sync rebuild it offline.
 		val projectDir = seedProject()
 		existing(MODULES + "g/b/1/0123abcd/b-1-tests.jar")
-		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b.jar"), downloaded = false)))
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/b-1.jar"), downloaded = false, name = "b")))
 
 		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `a classified input counts only when that classified file is there`() {
+		// The model records no classifier, so the input's name comes from the transformed JAR's.
+		val plainOnly = seedProject("plain-only")
+		existing(MODULES + "g/b/1/0123abcd/b-1.jar")
+		seedSyncFiles(plainOnly, androidModel(javaLib(missing(TRANSFORMS + "b/b-1-jdk8.jar"), downloaded = false, name = "b")))
+		val classified = seedProject("classified")
+		seedSyncFiles(classified, androidModel(javaLib(missing(TRANSFORMS + "c/c-1-jdk8.jar"), name = "c")))
+
+		assertThat(checkSyncNeeded(plainOnly)).isFalse()
+		assertThat(checkSyncNeeded(classified)).isTrue()
+	}
+
+	@Test
+	fun `a Jetifier output counts its input without the jetified- prefix`() {
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "b/jetified-b-1.jar"), name = "b")))
+
+		assertThat(checkSyncNeeded(projectDir)).isTrue()
 	}
 
 	@Test
@@ -295,7 +316,8 @@ class MissingLibraryJarSyncTest {
 			).build()
 
 	/**
-	 * An external JAR with Maven coordinates `g:<jar name>:1`. By default its download is still in
+	 * An external JAR with Maven coordinates `g:<name>:1`, transformed into [jar]. A transform keeps
+	 * its input's file name, so by default the download is `<jar name without jetified->` in
 	 * `modules-2`; [downloaded] false leaves it out, as Gradle's 30-day cleanup does.
 	 */
 	private fun javaLib(
@@ -303,9 +325,9 @@ class MissingLibraryJarSyncTest {
 		key: String = jar.path,
 		downloaded: Boolean = true,
 		coordinates: Boolean = true,
+		name: String = inputNameOf(jar).substringBeforeLast('.'),
 	): AndroidModels.Library {
-		val name = jar.nameWithoutExtension
-		if (downloaded) existing(MODULES + "g/$name/1/0123abcd/$name-1.jar")
+		if (downloaded) existing(MODULES + "g/$name/1/0123abcd/${inputNameOf(jar)}")
 		val library =
 			AndroidModels.Library
 				.newBuilder()
@@ -324,6 +346,8 @@ class MissingLibraryJarSyncTest {
 		return library.build()
 	}
 
+	private fun inputNameOf(transformed: File): String = transformed.name.removePrefix("jetified-")
+
 	private fun androidModel(vararg libraries: AndroidModels.Library): GradleModels.GradleBuild {
 		val deps = AndroidModels.VariantDependencies.newBuilder()
 		libraries.forEach { deps.putLibraries(it.key, it) }
@@ -341,13 +365,13 @@ class MissingLibraryJarSyncTest {
 		)
 	}
 
-	/** A Java module depending on [jar] as `g:<jar name>:1`, whose download is in `modules-2` when [downloaded]. */
+	/** A Java module depending on `g:<jar name>:1`, transformed into [jar]; its download is in `modules-2` when [downloaded]. */
 	private fun javaModel(
 		jar: File,
 		downloaded: Boolean = true,
 	): GradleModels.GradleBuild {
 		val name = jar.nameWithoutExtension
-		if (downloaded) existing(MODULES + "g/$name/1/0123abcd/$name-1.jar")
+		if (downloaded) existing(MODULES + "g/$name/1/0123abcd/${jar.name}")
 		val coordinates =
 			Common.LibraryInfo
 				.newBuilder()

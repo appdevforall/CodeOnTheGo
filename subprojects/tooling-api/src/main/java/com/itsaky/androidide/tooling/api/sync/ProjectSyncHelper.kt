@@ -703,12 +703,17 @@ object ProjectSyncHelper {
 
 	/**
 	 * Whether the download that Gradle transformed into [transformed] is still in `modules-2`, so a
-	 * sync can rebuild [transformed] offline. Looked up by the library's Maven [coordinates], under
-	 * the same Gradle user home as [transformed]: `caches/modules-2/files-2.1/<group>/<name>/<version>/<hash>/<name>-<version>.jar`.
-	 * Only that file counts: a classifier JAR left beside it (`-sources`, `-javadoc`, `-tests`) is
-	 * fetched separately and can outlive it, and a sync would still need the network. A library
-	 * with no coordinates, or a JAR outside the transforms cache, doesn't count either. Callers
-	 * look only when [transformed] is missing, so a normal open lists no download directories.
+	 * sync can rebuild [transformed] offline. Looked up by the library's Maven [coordinates] under
+	 * the same Gradle user home as [transformed], as the file the transform read:
+	 * `caches/modules-2/files-2.1/<group>/<name>/<version>/<hash>/<input>`.
+	 *
+	 * The saved model records no classifier, so the input's file name comes from [transformed]'s
+	 * own: a transform keeps its input's name, behind a prefix for some (see [transformInputName]).
+	 * That makes a classified (`-jdk8`) or SNAPSHOT (timestamped) input count only when that exact
+	 * file is there, not when the plain `<name>-<version>.jar` or a `-sources` JAR is left beside
+	 * it. A sync would still need the network for a missing input, so anything else doesn't count:
+	 * no coordinates, no file of that name, or a JAR outside the transforms cache. Callers look
+	 * only when [transformed] is missing, so a normal open lists no download directories.
 	 */
 	private fun hasDownloadedJar(
 		coordinates: Common.LibraryInfo?,
@@ -721,9 +726,16 @@ object ProjectSyncHelper {
 				.resolve(info.group)
 				.resolve(info.name)
 				.resolve(info.version)
-		val jarName = "${info.name}-${info.version}.jar"
-		return versionDir.listFiles().orEmpty().any { hashDir -> File(hashDir, jarName).isFile }
+		val inputName = transformInputName(transformed.name)
+		return versionDir.listFiles().orEmpty().any { hashDir -> File(hashDir, inputName).isFile }
 	}
+
+	/** Prefixes some transforms put before their input's file name; the rest keep it as is. */
+	private val TRANSFORM_PREFIXES = listOf("jetified-", "instrumented-")
+
+	/** The file name a transform read, given the name of what it wrote. */
+	private fun transformInputName(outputName: String): String =
+		TRANSFORM_PREFIXES.firstOrNull { outputName.startsWith(it) }?.let { outputName.removePrefix(it) } ?: outputName
 
 	/**
 	 * Delete the sync metadata and project model cache files for the given project directory.
