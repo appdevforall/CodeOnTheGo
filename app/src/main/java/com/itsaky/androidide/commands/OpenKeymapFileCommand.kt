@@ -7,6 +7,9 @@ import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 
 /**
  * Opens the user keymap file in the editor, first creating it with no bindings if it is missing.
@@ -45,9 +48,10 @@ class OpenKeymapFileCommand(
 	private fun createIfMissing(file: File): Boolean =
 		try {
 			file.parentFile?.mkdirs()
-			if (!file.exists()) {
-				file.writeText(EMPTY_KEYMAP)
-			}
+			// CREATE_NEW makes the existence check and the creation one step, so a file saved in between is never overwritten.
+			Files.write(file.toPath(), EMPTY_KEYMAP.toByteArray(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+			true
+		} catch (e: FileAlreadyExistsException) {
 			true
 		} catch (e: IOException) {
 			log.error("Cannot create keymap file {}", file, e)
