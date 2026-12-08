@@ -256,7 +256,7 @@ abstract class JarIndexingService(
 		val jobs = mutableListOf<Job>()
 		for ((identity, group) in links.filter { it.identity in notIndexed }.groupBy { it.identity }) {
 			val jarPath = group.minOf { it.path }
-			log.debug("[{}] {} is indexed as {}", id, jarPath, identity)
+			log.info("[{}] {} is indexed as {}", id, jarPath, identity)
 			val job =
 				index.indexSource(identity, skipIfExists = true, fingerprint = identity) { sourceId ->
 					scanTrackingUnreadable(jarPath, sourceId, unreadableJars)
