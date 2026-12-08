@@ -24,6 +24,7 @@ import com.itsaky.androidide.lsp.api.IServerSettings
 import com.itsaky.androidide.lsp.java.compiler.SourceFileManager
 import com.itsaky.androidide.lsp.models.DiagnosticResult
 import com.itsaky.androidide.projects.api.Workspace
+import com.itsaky.androidide.utils.Environment
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -33,12 +34,15 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.AfterClass
+import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -51,6 +55,28 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.DEFAULT_VALUE_STRING)
 class JavaLanguageServerLifecycleTest {
+	companion object {
+		private var previousAndroidJar: File? = null
+
+		// JavaCompilerService's static initializer reads ANDROID_JAR, and these tests reach it. Unset,
+		// the initializer fails, and the class stays unusable for every later test class in this JVM
+		// (JavaLSPTest and the completion tests), which happens whenever this class runs first.
+		@JvmStatic
+		@BeforeClass
+		fun setUpEnvironment() {
+			previousAndroidJar = Environment.ANDROID_JAR
+			if (Environment.ANDROID_JAR == null) {
+				Environment.ANDROID_JAR = File("android.jar")
+			}
+		}
+
+		@JvmStatic
+		@AfterClass
+		fun tearDownEnvironment() {
+			Environment.ANDROID_JAR = previousAndroidJar
+		}
+	}
+
 	// Every server registers itself on the global EventBus and adds indexing services to the
 	// ProjectManagerImpl singleton in its init block, and Robolectric caches a sandbox per @Config --
 	// so a server left running here would keep receiving events posted by other test classes.
@@ -114,9 +140,8 @@ class JavaLanguageServerLifecycleTest {
 	}
 
 	// A re-sync sets the lifecycle back to PENDING while the last project's compilers are alive,
-	// so whether shutdown tears javac state down can't depend on INITIALIZED. The reset itself
-	// fails in a JVM test (javac's static set-up needs the device), which also covers a reset that
-	// fails partway: it may have built compilers too.
+	// so whether shutdown tears javac state down can't depend on INITIALIZED. The flag is set before
+	// the reset runs, so a reset that fails partway, and may have built compilers, counts too.
 	@Test
 	fun `a reset counts as javac use, even across a re-sync`() {
 		val server = newServer()
@@ -156,8 +181,7 @@ class JavaLanguageServerLifecycleTest {
 		// Diagnostics on whatever the preferences say, so analysis reaches the reset.
 		server.applySettings(mockk<IServerSettings>(relaxed = true) { every { diagnosticsEnabled() } returns true })
 		server.setupWithProject(emptyWorkspace())
-		// Make the reset fail whatever ran before: it fails by itself in JVM tests only until a test
-		// class sets up a real project (JavaLSPTest), which in a full run comes first.
+		// Make the reset fail: with ANDROID_JAR set (see the companion), it succeeds otherwise.
 		mockkStatic(SourceFileManager::class)
 		val result =
 			try {
@@ -184,8 +208,7 @@ class JavaLanguageServerLifecycleTest {
 
 	// A reset that failed in javac's class initialization (see ensureProjectReset) leaves those
 	// classes unusable, so shutdown's javac teardown throws NoClassDefFoundError. The rest of
-	// shutdown must still run. The teardown is made to throw here; in a JVM test the reset itself
-	// fails too, but earlier than the classes the teardown touches.
+	// shutdown must still run. The teardown is made to throw here.
 	@Test
 	fun `shutdown after a failed reset still completes`() {
 		val jar = temporaryFolder.newFile("lib.jar")
