@@ -14,6 +14,7 @@ import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.api.IndexQueryBuilder
 import org.appdevforall.codeonthego.indexing.api.WritableIndex
 import org.appdevforall.codeonthego.indexing.api.indexQuery
+import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor.KEY_COMPLETION
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor.KEY_CONTAINING_CLASS
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor.KEY_KIND
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor.KEY_NAME
@@ -70,8 +71,10 @@ open class JvmSymbolIndex(
 		 *
 		 * Version 7 (ADFA-7435) keys the JAR indexes' sources by content identity, adds the paths table
 		 * that maps each JAR path to its source, and the `_last_used` column that pruning reads.
+		 *
+		 * Version 8 (ADFA-7439) stores each row's [CompletionCandidate] and indexes candidates by name.
 		 */
-		const val FORMAT_VERSION = 7
+		const val FORMAT_VERSION = 8
 
 		/**
 		 * Create (or get) a JVM symbol index backed by SQLite.
@@ -255,6 +258,37 @@ open class JvmSymbolIndex(
 			this.limit = limit
 		},
 	)
+
+	/**
+	 * Completion candidates of [candidate]'s kind whose name starts with [prefix], ignoring case; in name
+	 * order from a SQLite-backed index, served by its partial (completion, name) index.
+	 */
+	fun findCompletionCandidatesByPrefix(
+		prefix: String,
+		candidate: CompletionCandidate,
+		limit: Int,
+	): Sequence<JvmSymbol> =
+		query(
+			indexQuery {
+				eq(KEY_COMPLETION, candidate.name)
+				prefix(KEY_NAME, prefix)
+				this.limit = limit
+			},
+		)
+
+	/** Completion candidates of [candidate]'s kind named exactly [name]; see [findCompletionCandidatesByPrefix]. */
+	fun findCompletionCandidatesNamed(
+		name: String,
+		candidate: CompletionCandidate,
+		limit: Int,
+	): Sequence<JvmSymbol> =
+		query(
+			indexQuery {
+				eq(KEY_COMPLETION, candidate.name)
+				eq(KEY_NAME, name)
+				this.limit = limit
+			},
+		)
 
 	/**
 	 * Top-level classes named exactly [simpleName] in any of [sourceIds], up to [limit].

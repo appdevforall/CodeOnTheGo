@@ -65,7 +65,10 @@ class SymbolIndexSizeTest {
 						val row = ContentValues()
 						row.put("_key", s.key)
 						row.put("_source_id", sourceId)
-						for ((field, value) in JvmSymbolDescriptor.fieldValues(s)) row.put("f_$field", value)
+						for ((field, value) in JvmSymbolDescriptor.fieldValues(s)) {
+							// Format 5 had no completion flag (ADFA-7439).
+							if (field != JvmSymbolDescriptor.KEY_COMPLETION) row.put("f_$field", value)
+						}
 						row.put("f_name_lower", s.shortName.lowercase())
 						row.put("_payload", JvmSymbolDescriptor.serialize(s) + ByteArray(format5Extra(s)))
 						db.insertWithOnConflict("jvm_symbols", null, row, SQLiteDatabase.CONFLICT_REPLACE)
