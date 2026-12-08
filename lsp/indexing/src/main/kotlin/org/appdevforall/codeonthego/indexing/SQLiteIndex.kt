@@ -50,15 +50,15 @@ import kotlin.collections.iterator
  *     _pinned INTEGER NOT NULL DEFAULT 0      -- 0, or the shipped bundle that pinned it (ADFA-7441)
  * );
  * CREATE TABLE IF NOT EXISTS {name} (
- *     _key TEXT NOT NULL,
+ *     _key TEXT NOT NULL,      -- without the key prefix, see [IndexDescriptor.keyPrefixField]
+ *     _khash INTEGER NOT NULL, -- [keyHash] of the whole key
  *     _sid INTEGER NOT NULL,
  *     f_{field1} TEXT,
- *     f_{field1}_lower TEXT,  -- if prefix-searchable
  *     f_{field2} TEXT,
  *     ...
  *     _payload BLOB NOT NULL,
  *     _gen INTEGER NOT NULL DEFAULT 0,
- *     PRIMARY KEY (_sid, _key)
+ *     PRIMARY KEY (_sid, _khash)
  * );
  * ```
  *
@@ -79,9 +79,9 @@ import kotlin.collections.iterator
  * missing or half-loaded while it is re-indexed: it sees the old rows, the new ones, or both.
  *
  * SQL indexes are created on:
- * - `(_key, _sid)` (for key lookups), unless the descriptor turns off [IndexDescriptor.keyLookups]
+ * - `(_khash, _sid)` (for key lookups), unless the descriptor turns off [IndexDescriptor.keyLookups]
  * - Each selective `f_{field}` that is not prefix-searchable (partial if the field is sparse)
- * - Each `f_{field}_lower` (for prefix and exact matches; an exact match then checks `f_{field}`)
+ * - Each prefix-searchable `f_{field} COLLATE NOCASE` (for prefix and exact matches; an exact match then checks `f_{field}`)
  * - Each of [IndexDescriptor.compositeIndexes]; a field that leads one gets none of the above
  *
  * A coded field's column is INTEGER and holds the code its [IndexField] gives each value.
@@ -171,6 +171,35 @@ class SQLiteIndex<T : Indexable>(
 		/** Interned values whose `id` stays cached between write transactions: android.jar has about 6,400. */
 		private const val INTERNED_CACHE_LIMIT = 20_000
 
+		/** Lowercases ASCII letters only, as SQLite's NOCASE collation compares them; see [prefixColumns]. */
+		internal fun asciiLowercase(value: String): String {
+			if (value.none { it in 'A'..'Z' }) return value
+			return String(CharArray(value.length) { i -> value[i].let { c -> if (c in 'A'..'Z') c + 32 else c } })
+		}
+
+		/** Marks a stored key kept whole although its row has a key prefix; see [storedKey]. */
+		private const val WHOLE_KEY = "\u0001"
+
+		/**
+		 * The 64-bit hash `_khash` holds: FNV-1a over the key's UTF-16 units, then MurmurHash3's
+		 * finalizer to spread the bits. It is stored, and ADFA-7441 ships databases built on another
+		 * machine, so changing it needs a new format version.
+		 *
+		 * Two keys of one source with the same hash would share a primary key, and the later row
+		 * would replace the earlier one. For a source of 100,000 keys the chance is about 3 in 10^10.
+		 */
+		internal fun keyHash(key: String): Long {
+			var h = -0x340d631b7bdddcdbL // FNV-1a offset basis 0xcbf29ce484222325
+			for (c in key) {
+				h = (h xor c.code.toLong()) * 0x100000001b3L
+			}
+			h = h xor (h ushr 33)
+			h *= -0xae502812aa7333L // 0xff51afd7ed558ccd
+			h = h xor (h ushr 33)
+			h *= -0x3b314601e57a13adL // 0xc4ceb9fe1a85ec53
+			return h xor (h ushr 33)
+		}
+
 		/**
 		 * Rows [dropDetachedChunk] deletes per table per transaction by default. A query waits behind each
 		 * chunk's transaction, and a chunk costs more the more rows it deletes, since each row also leaves
@@ -249,11 +278,23 @@ class SQLiteIndex<T : Indexable>(
 			field.name to "f_${field.name}"
 		}
 
-	/** Prefix-searchable fields also get a lowercased `f_{fieldName}_lower` column. */
+	/**
+	 * For each prefix-searchable field, the case-insensitive form its SQL index holds and its queries
+	 * compare (ADFA-7485: the table stores no lowercased copy). NOCASE folds ASCII letters only, the same
+	 * on every SQLite build and in every locale, so a prebuilt index agrees with the phone's queries; ICU's
+	 * `lower()` would not, since it follows the locale (Turkish lowers `I` to `ı`). A query binds its
+	 * value through [asciiLowercase]; a non-ASCII letter then matches only in its own case.
+	 */
 	private val prefixColumns =
 		descriptor.fields
 			.filter { it.prefixSearchable }
-			.associate { it.name to "f_${it.name}_lower" }
+			.associate { it.name to "f_${it.name} COLLATE NOCASE" }
+
+	/** The field [IndexDescriptor.keyPrefixField] names, if any; it is restored, so each row can rebuild its key. */
+	private val keyPrefixField: String? =
+		descriptor.keyPrefixField?.also { field ->
+			require(field in descriptor.restoredFields) { "Key prefix field $field must be restored" }
+		}
 
 	/** Fields whose value matches may choose the SQL index a query is served by. */
 	private val selectiveFields =
@@ -342,10 +383,10 @@ class SQLiteIndex<T : Indexable>(
 	private val insertSql =
 		buildList {
 			add("_key")
+			add("_khash")
 			add("_sid")
 			for (field in descriptor.fields) {
 				add(fieldColumns.getValue(field.name))
-				prefixColumns[field.name]?.let(::add)
 			}
 			add("_payload")
 			add("_gen")
@@ -429,6 +470,7 @@ class SQLiteIndex<T : Indexable>(
 						}
 					}
 					return@ifOpen rows
+						.filter { it.key == query.key }
 						.sortedBy { it.sourceId }
 						.take(limit)
 						.map { decode(it) }
@@ -898,7 +940,7 @@ class SQLiteIndex<T : Indexable>(
 	/** Deletes up to [pruneChunkSize] symbol rows of [sid], else package rows, else its sources row; true once gone. */
 	private fun dropChunkLocked(sid: Long): Boolean {
 		val args = arrayOf<Any>(sid, sid)
-		val symbols = "_sid = ? AND _key IN (SELECT _key FROM $tableName WHERE _sid = ? LIMIT $pruneChunkSize)"
+		val symbols = "_sid = ? AND rowid IN (SELECT rowid FROM $tableName WHERE _sid = ? LIMIT $pruneChunkSize)"
 		if (db.delete(tableName, symbols, args) > 0) return false
 		val packages = "_sid = ? AND name IN (SELECT name FROM $packagesTableName WHERE _sid = ? LIMIT $pruneChunkSize)"
 		if (db.delete(packagesTableName, packages, args) > 0) return false
@@ -1113,21 +1155,17 @@ class SQLiteIndex<T : Indexable>(
 		val columns =
 			buildString {
 				append("_key TEXT NOT NULL, ")
+				append("_khash INTEGER NOT NULL, ")
 				append("_sid INTEGER NOT NULL, ")
 
 				for (field in descriptor.fields) {
 					val col = fieldColumns[field.name]!!
 					append(if (field.name in codedFields || field.name in internedFields) "$col INTEGER, " else "$col TEXT, ")
-
-					if (field.prefixSearchable) {
-						val lowerCol = prefixColumns[field.name]!!
-						append("$lowerCol TEXT, ")
-					}
 				}
 
 				append("_payload BLOB NOT NULL, ")
 				append("_gen INTEGER NOT NULL DEFAULT 0, ")
-				append("PRIMARY KEY (_sid, _key)")
+				append("PRIMARY KEY (_sid, _khash)")
 			}
 
 		db.execSQL("CREATE TABLE IF NOT EXISTS $tableName ($columns)")
@@ -1165,7 +1203,7 @@ class SQLiteIndex<T : Indexable>(
 		}
 
 		if (descriptor.keyLookups) {
-			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_key ON $tableName(_key, _sid)")
+			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_key ON $tableName(_khash, _sid)")
 		}
 
 		for (field in descriptor.fields) {
@@ -1177,7 +1215,7 @@ class SQLiteIndex<T : Indexable>(
 
 		for (index in descriptor.compositeIndexes) {
 			val cols = index.fields.map(::indexColumn)
-			// The indexed column, so a prefix query on a lowercased leader can prove the predicate.
+			// The indexed form, so a prefix query on a case-insensitive leader can prove the predicate.
 			val where = index.partialOn?.let { " WHERE ${indexColumn(it)} IS NOT NULL" } ?: ""
 			db.execSQL(
 				"CREATE INDEX IF NOT EXISTS ${compositeIndexName(index)} ON $tableName(${cols.joinToString(", ")})$where",
@@ -1185,15 +1223,24 @@ class SQLiteIndex<T : Indexable>(
 		}
 	}
 
-	/** The column a field's SQL index holds: the lowercased one for a prefix-searchable field. */
+	/** What a field's SQL index holds: the NOCASE form for a prefix-searchable field. */
 	private fun indexColumn(field: String): String = prefixColumns[field] ?: fieldColumns.getValue(field)
 
-	/** Prefix-searchable: the lowercased column serves exact matches too. Non-selective: never chosen. */
+	/** Prefix-searchable: the NOCASE index serves exact matches too. Non-selective: never chosen. */
 	private fun hasFieldIndex(field: IndexField): Boolean = field.prefixSearchable || field.selective
 
-	private fun fieldIndexName(field: String): String = "idx_${tableName}_${indexColumn(field)}"
+	private fun fieldIndexName(field: String): String = "idx_${tableName}_${indexNamePart(field)}"
 
-	private fun compositeIndexName(index: CompositeIndex): String = "idx_${tableName}_${index.fields.joinToString("_") { indexColumn(it) }}"
+	/** A field's part of an SQL index name: its column, or `f_{field}_lower` for a NOCASE one (the name predates it). */
+	private fun indexNamePart(field: String): String {
+		val column = fieldColumns.getValue(field)
+		return if (field in prefixColumns) "${column}_lower" else column
+	}
+
+	private fun compositeIndexName(index: CompositeIndex): String {
+		val parts = index.fields.joinToString("_") { indexNamePart(it) }
+		return "idx_${tableName}_$parts"
+	}
 
 	/** Starts a pass: gets or creates the sources row, clears its fingerprint, picks the next generation. */
 	private fun beginPassLocked(
@@ -1294,10 +1341,11 @@ class SQLiteIndex<T : Indexable>(
 		generation: Long,
 	) {
 		val stmt = insertStatement ?: db.compileStatement(insertSql).also { insertStatement = it }
-		stmt.bindString(1, entry.key)
-		stmt.bindLong(2, sid)
 		val values = descriptor.fieldValues(entry)
-		var i = 3
+		stmt.bindString(1, storedKey(entry.key, values))
+		stmt.bindLong(2, keyHash(entry.key))
+		stmt.bindLong(3, sid)
+		var i = 4
 		for (field in descriptor.fields) {
 			val value = values[field.name]
 			when {
@@ -1307,10 +1355,6 @@ class SQLiteIndex<T : Indexable>(
 				else -> stmt.bindString(i, value)
 			}
 			i++
-			if (field.prefixSearchable) {
-				if (value == null) stmt.bindNull(i) else stmt.bindString(i, value.lowercase())
-				i++
-			}
 		}
 		stmt.bindBlob(i++, descriptor.serialize(entry))
 		stmt.bindLong(i, generation)
@@ -1445,9 +1489,38 @@ class SQLiteIndex<T : Indexable>(
 					else -> cursor.getString(2 + i)
 				}
 		}
-		val key = cursor.getString(1)
+		val key = fullKey(cursor.getString(1), restored)
 		val payload = cursor.getBlob(2 + restoredFields.size)
 		return paths.map { StoredRow(it, key, restored, payload) }
+	}
+
+	/**
+	 * The key as a row stores it: without [keyPrefixField]'s value when the key starts with it, whole
+	 * otherwise. [WHOLE_KEY] marks a whole key behind a prefix it does not start with, and any stored
+	 * form that would itself start with [WHOLE_KEY], so [fullKey] never misreads one.
+	 */
+	private fun storedKey(
+		key: String,
+		values: Map<String, String?>,
+	): String {
+		val prefix = keyPrefixField?.let { values[it] }
+		val bare =
+			when {
+				prefix == null -> key
+				key.startsWith(prefix) -> key.substring(prefix.length)
+				else -> null
+			}
+		return if (bare == null || bare.startsWith(WHOLE_KEY)) WHOLE_KEY + key else bare
+	}
+
+	/** The key [storedKey] stored as [stored], given the row's restored fields. */
+	private fun fullKey(
+		stored: String,
+		restored: Map<String, String?>,
+	): String {
+		if (stored.startsWith(WHOLE_KEY)) return stored.substring(1)
+		val prefix = keyPrefixField?.let { restored[it] } ?: return stored
+		return prefix + stored
 	}
 
 	private fun decode(row: StoredRow): T = descriptor.deserialize(row.payload, row.key, row.sourceId, row.restored)
@@ -1734,7 +1807,7 @@ class SQLiteIndex<T : Indexable>(
 	 * Whether [query] has a predicate its own SQL index narrows to few rows: a key (when the
 	 * descriptor keeps [key lookups][IndexDescriptor.keyLookups]), a non-empty prefix, or a value
 	 * match on a selective field. Without the key index a key is served by the primary key
-	 * `(_sid, _key)`, which needs the scope to stay eligible.
+	 * `(_sid, _khash)`, which needs the scope to stay eligible.
 	 */
 	private fun hasSelectivePredicate(query: IndexQuery): Boolean =
 		(query.key != null && descriptor.keyLookups) ||
@@ -1783,7 +1856,8 @@ class SQLiteIndex<T : Indexable>(
 
 		fun filterUnlessSelective(field: String) = if (field in selectiveFields) "" else filter
 
-		query.key?.let { and("_key = ?", it) }
+		// The hash narrows to the key; query checks the rebuilt key, as two keys may share a hash.
+		query.key?.let { and("_khash = ?", keyHash(it)) }
 
 		if (sidChunk != null) {
 			val placeholders = sidChunk.joinToString(",") { "?" }
@@ -1802,8 +1876,8 @@ class SQLiteIndex<T : Indexable>(
 				// A value never interned gives NULL, which equals nothing.
 				field in internedFields -> and("$marker$col = (SELECT id FROM $stringsTableName WHERE value = ?)", value)
 
-				// The lowercased column's index serves it; the exact value only filters.
-				lowerCol != null -> and("$marker$lowerCol = ? AND $col = ?", value.lowercase(), value)
+				// The NOCASE index serves it; the exact value only filters.
+				lowerCol != null -> and("$marker$lowerCol = ? AND $col = ?", asciiLowercase(value), value)
 
 				else -> and("$marker$col = ?", value)
 			}
@@ -1827,7 +1901,7 @@ class SQLiteIndex<T : Indexable>(
 					*distinct.toTypedArray(),
 				)
 			} else if (lowerCol != null) {
-				val lowered = distinct.map { it.lowercase() }.distinct()
+				val lowered = distinct.map(::asciiLowercase).distinct()
 				and("$marker$lowerCol IN (${placeholders(lowered.size)})", *lowered.toTypedArray())
 				and("$col IN (${placeholders(distinct.size)})", *distinct.toTypedArray())
 			} else {
@@ -1839,10 +1913,10 @@ class SQLiteIndex<T : Indexable>(
 			require(field !in codedFields) { "Field $field is stored as codes and has no prefix match" }
 			require(field !in internedFields) { "Field $field is interned and has no prefix match" }
 			val lowerCol = prefixColumns[field]
-			// Prefix-searchable fields match case-insensitively through their pre-lowercased column;
+			// Prefix-searchable fields match case-insensitively through their NOCASE form;
 			// everything else matches the stored value as-is.
 			val col = lowerCol ?: fieldColumns.getValue(field)
-			val value = if (lowerCol != null) prefix.lowercase() else prefix
+			val value = if (lowerCol != null) asciiLowercase(prefix) else prefix
 
 			if (value.isEmpty()) {
 				// An empty prefix means the field must simply be present.
@@ -1851,9 +1925,9 @@ class SQLiteIndex<T : Indexable>(
 			}
 
 			/*
-			 * The range bounds are what make this use the column's index: SQLite only optimises LIKE
-			 * into a range scan when case_sensitive_like is on or the column collates NOCASE, and
-			 * neither holds here, so a bare LIKE scans the whole table. The range already rejects a
+			 * The range bounds are what make this use the column's index: Android overrides LIKE with
+			 * ICU's, which SQLite never turns into a range scan, so a bare LIKE scans the whole table
+			 * even though the index collates NOCASE. The range already rejects a
 			 * literal '_' or '%' substituted for another character -- e.g. prefix "my_f" against a row
 			 * "myXfield" -- because that changes the value's ordering, not just what a LIKE wildcard
 			 * would match. The escaped LIKE stays as a second guard for the rare case the range alone

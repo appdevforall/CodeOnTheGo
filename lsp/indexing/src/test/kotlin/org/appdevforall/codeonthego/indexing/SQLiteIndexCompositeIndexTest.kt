@@ -205,7 +205,7 @@ class SQLiteIndexCompositeIndexTest {
 
 		assertThat(plan).contains(composite)
 		assertThat(rawStrings("SELECT sql FROM sqlite_master WHERE name = '$composite'").single())
-			.endsWith("WHERE f_name_lower IS NOT NULL")
+			.endsWith("WHERE f_name COLLATE NOCASE IS NOT NULL")
 	}
 
 	@Test
