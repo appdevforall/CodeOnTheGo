@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,6 +25,7 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Paths
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Base [IndexingService] for a persistent [JvmSymbolIndex] over a set of JARs derived from the
@@ -175,11 +177,16 @@ abstract class JarIndexingService(
 		for (jarPath in jars) {
 			val fingerprint = jarFingerprint(File(jarPath))
 			if (indexedFingerprints[jarPath] != fingerprint) {
+				val classFiles = CombinedJarScanner.countClassFiles(Paths.get(jarPath))
 				val job =
 					index.indexSource(jarPath, skipIfExists = true, fingerprint = fingerprint) { sourceId ->
-						scanTrackingUnreadable(jarPath, sourceId, unreadableJars)
+						val classFilesDone = AtomicInteger()
+						val symbolsDone = AtomicInteger()
+						scanTrackingUnreadable(jarPath, sourceId, unreadableJars) {
+							pass.reportWork(jarPath, classFilesDone.incrementAndGet(), symbolsDone.get())
+						}.onEach { symbolsDone.incrementAndGet() }
 					}
-				pass.track(jarPath, job)
+				pass.track(jarPath, job, classFiles)
 				jobs += job
 			}
 		}
@@ -201,14 +208,15 @@ abstract class JarIndexingService(
 	/**
 	 * Scans [jarPath], adding it to [unreadableJars] and rethrowing if the scan throws
 	 * [UnreadableJarException]. The caller's collection of the returned flow, not this call
-	 * itself, is what actually runs the scan.
+	 * itself, is what actually runs the scan. [onClassFile] is called per class file scanned.
 	 */
 	private fun scanTrackingUnreadable(
 		jarPath: String,
 		sourceId: String,
 		unreadableJars: MutableSet<String>,
+		onClassFile: () -> Unit,
 	): Flow<JvmSymbol> =
-		CombinedJarScanner.scan(Paths.get(jarPath), sourceId).catch { e ->
+		CombinedJarScanner.scan(Paths.get(jarPath), sourceId, onClassFile).catch { e ->
 			if (e is UnreadableJarException) unreadableJars += jarPath
 			throw e
 		}
