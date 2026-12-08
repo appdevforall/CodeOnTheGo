@@ -13,13 +13,13 @@ import java.util.zip.ZipFile
  * shared with ADFA-7441's pre-built index; change it only with a new prefix.
  *
  * A non-regular file, an unreadable zip, or an entry without size or CRC gets [pathIdentity], shared
- * with nothing. Does file I/O, so never call it on the main thread.
+ * with nothing and changing with the file's size and modified time. Does file I/O, so never call it on the main thread.
  */
 internal object JarContentIdentity {
 	/** Prefix and scheme version of a content identity. */
 	const val CONTENT_PREFIX = "c1:"
 
-	/** Prefix of [pathIdentity]. */
+	/** Prefix of [pathIdentity], followed by the file's length, modified time and absolute path. */
 	const val PATH_PREFIX = "p:"
 
 	fun identityOf(jar: File): String {
@@ -50,7 +50,7 @@ internal object JarContentIdentity {
 		return CONTENT_PREFIX + digest.digest().take(16).joinToString("") { "%02x".format(it) }
 	}
 
-	fun pathIdentity(jar: File): String = PATH_PREFIX + jar.absolutePath
+	fun pathIdentity(jar: File): String = PATH_PREFIX + "${jar.length()}:${jar.lastModified()}:" + jar.absolutePath
 
 	private fun longBytes(value: Long) = ByteArray(8) { i -> (value ushr (56 - 8 * i)).toByte() }
 }

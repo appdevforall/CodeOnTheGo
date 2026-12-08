@@ -60,7 +60,20 @@ class JarContentIdentityTest {
 		val directory = file("dir.jar").apply { mkdirs() }
 
 		for (f in listOf(garbage, directory, file("missing.jar"))) assertThat(identityOf(f)).isEqualTo(pathIdentity(f))
-		assertThat(pathIdentity(garbage)).isEqualTo("p:" + garbage.absolutePath)
+		assertThat(pathIdentity(garbage)).isEqualTo("p:4:${garbage.lastModified()}:" + garbage.absolutePath)
+	}
+
+	@Test
+	fun `a changed unreadable file gets a new path identity`() {
+		val f = file("garbage.jar").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+		val before = identityOf(f)
+
+		f.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6))
+		val after = identityOf(f)
+
+		assertThat(before).startsWith("p:")
+		assertThat(after).startsWith("p:")
+		assertThat(after).isNotEqualTo(before)
 	}
 
 	@Test
