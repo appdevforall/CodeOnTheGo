@@ -31,13 +31,14 @@ class SQLiteIndexCompositeIndexTest {
 	private fun descriptorOf(
 		flagSelective: Boolean = true,
 		composite: List<CompositeIndex> = listOf(CompositeIndex(listOf(FLAG, NAME), partialOn = FLAG)),
+		extraFields: List<IndexField> = emptyList(),
 	) = object : IndexDescriptor<Entry> {
 		override val name = TABLE
 		override val fields =
 			listOf(
 				IndexField(NAME, prefixSearchable = true),
 				IndexField(FLAG, selective = flagSelective, sparse = true, codes = FLAG_CODES),
-			)
+			) + extraFields
 		override val compositeIndexes = composite
 
 		override fun fieldValues(entry: Entry) = mapOf(NAME to entry.name, FLAG to entry.flag)
@@ -190,6 +191,30 @@ class SQLiteIndexCompositeIndexTest {
 			assertThat(read).containsExactlyElementsIn(names)
 			assertThat(read.map { it.lowercase() }).isInOrder()
 		}
+
+	@Test
+	fun `a composite index partial on a prefix-searchable leader serves a prefix query`() {
+		val composite = "idx_${TABLE}_f_name_lower_f_flag"
+		val plan =
+			open(descriptorOf(composite = listOf(CompositeIndex(listOf(NAME, FLAG), partialOn = NAME)))).explainQuery(
+				indexQuery {
+					prefix(NAME, "ab")
+					limit = 300
+				},
+			)
+
+		assertThat(plan).contains(composite)
+		assertThat(rawStrings("SELECT sql FROM sqlite_master WHERE name = '$composite'").single())
+			.endsWith("WHERE f_name_lower IS NOT NULL")
+	}
+
+	@Test
+	fun `a composite index whose name another index already has fails`() {
+		// The field flag_f_name_lower gets the index idx_<table>_f_flag_f_name_lower, the composite's name.
+		val error = failureOf(descriptorOf(extraFields = listOf(IndexField("${FLAG}_f_${NAME}_lower"))))
+		assertThat(error).contains("same name")
+		assertThat(error).contains("[$FLAG, $NAME]")
+	}
 
 	@Test
 	fun `a composite index on an undeclared field fails`() {

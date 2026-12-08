@@ -20,9 +20,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.indexing.api.CompositeIndex
 import org.appdevforall.codeonthego.indexing.api.ContentAddressedSources
 import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
+import org.appdevforall.codeonthego.indexing.api.IndexField
 import org.appdevforall.codeonthego.indexing.api.IndexQuery
 import org.appdevforall.codeonthego.indexing.api.Indexable
 import org.appdevforall.codeonthego.indexing.api.PackageTree
@@ -280,6 +282,13 @@ class SQLiteIndex<T : Indexable>(
 				// The index name leaves out partialOn, so two with the same fields would merge.
 				require(seen.add(index.fields)) { "$label is declared twice" }
 				leaders.add(leader)
+			}
+			// CREATE INDEX IF NOT EXISTS silently skips an index whose generated name is already taken.
+			val names = descriptor.fields.filter(::hasFieldIndex).mapTo(HashSet()) { fieldIndexName(it.name) }
+			for (index in descriptor.compositeIndexes) {
+				require(names.add(compositeIndexName(index))) {
+					"Composite index ${index.fields} of ${descriptor.name} has the same name as another index"
+				}
 			}
 		}
 
@@ -1116,26 +1125,31 @@ class SQLiteIndex<T : Indexable>(
 		)
 
 		for (field in descriptor.fields) {
-			// Prefix-searchable: the lowercased column serves exact matches too. Non-selective: never chosen.
-			if (!field.prefixSearchable && !field.selective) continue
-			if (field.name in compositeLeaders) continue
+			if (!hasFieldIndex(field) || field.name in compositeLeaders) continue
 			val col = indexColumn(field.name)
 			val where = if (field.sparse) " WHERE $col IS NOT NULL" else ""
-			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_$col ON $tableName($col)$where")
+			db.execSQL("CREATE INDEX IF NOT EXISTS ${fieldIndexName(field.name)} ON $tableName($col)$where")
 		}
 
 		for (index in descriptor.compositeIndexes) {
 			val cols = index.fields.map(::indexColumn)
-			val where = index.partialOn?.let { " WHERE ${fieldColumns.getValue(it)} IS NOT NULL" } ?: ""
+			// The indexed column, so a prefix query on a lowercased leader can prove the predicate.
+			val where = index.partialOn?.let { " WHERE ${indexColumn(it)} IS NOT NULL" } ?: ""
 			db.execSQL(
-				"CREATE INDEX IF NOT EXISTS idx_${tableName}_${cols.joinToString("_")} " +
-					"ON $tableName(${cols.joinToString(", ")})$where",
+				"CREATE INDEX IF NOT EXISTS ${compositeIndexName(index)} ON $tableName(${cols.joinToString(", ")})$where",
 			)
 		}
 	}
 
 	/** The column a field's SQL index holds: the lowercased one for a prefix-searchable field. */
 	private fun indexColumn(field: String): String = prefixColumns[field] ?: fieldColumns.getValue(field)
+
+	/** Prefix-searchable: the lowercased column serves exact matches too. Non-selective: never chosen. */
+	private fun hasFieldIndex(field: IndexField): Boolean = field.prefixSearchable || field.selective
+
+	private fun fieldIndexName(field: String): String = "idx_${tableName}_${indexColumn(field)}"
+
+	private fun compositeIndexName(index: CompositeIndex): String = "idx_${tableName}_${index.fields.joinToString("_") { indexColumn(it) }}"
 
 	/** Starts a pass: gets or creates the sources row, clears its fingerprint, picks the next generation. */
 	private fun beginPassLocked(
