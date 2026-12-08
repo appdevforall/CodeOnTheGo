@@ -17,6 +17,7 @@ import com.itsaky.androidide.roomData.recentproject.RecentProjectMaintenance
 import com.itsaky.androidide.roomData.recentproject.RecentProjectRoomDatabase
 import com.itsaky.androidide.services.builder.BuildOutputLocation
 import com.itsaky.androidide.templates.Language
+import com.itsaky.androidide.utils.FileUtils
 import com.itsaky.androidide.utils.canonicalProjectLocation
 import com.itsaky.androidide.utils.getCreatedTime
 import com.itsaky.androidide.utils.getLastModifiedTime
@@ -300,7 +301,7 @@ class RecentProjectsViewModel(
 						val projectToDelete =
 							recentProjectDao.getProjectByLocation(projectLocation)
 								?: return@withContext null
-						val isDeleted = File(projectToDelete.location).deleteRecursively()
+						val isDeleted = FileUtils.delete(projectToDelete.location)
 
 						if (isDeleted) {
 							recentProjectDao.deleteByLocation(projectToDelete.location)
@@ -398,7 +399,7 @@ class RecentProjectsViewModel(
 
 					for (project in projectsToDelete) {
 						// Delete from storage
-						val isDeletedFromStorage = File(project.location).deleteRecursively()
+						val isDeletedFromStorage = FileUtils.delete(project.location)
 
 						if (isDeletedFromStorage) {
 							successfullyDeletedLocations.add(project.location)
