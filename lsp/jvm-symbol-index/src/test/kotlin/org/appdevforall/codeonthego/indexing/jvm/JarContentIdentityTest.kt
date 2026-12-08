@@ -84,6 +84,22 @@ class JarContentIdentityTest {
 		assertThat(identityOf(aar)).isEqualTo(identityOf(empty))
 	}
 
+	@Test
+	fun `the identity of a fixed JAR is pinned`() {
+		val jar =
+			writeJar(
+				file("pinned.jar"),
+				listOf(
+					"p/Zed.class" to classBytes("p/Zed"),
+					"p/Alpha.class" to classBytes("p/Alpha"),
+					"q/r/Beta.class" to classBytes("q/r/Beta"),
+					"README.txt" to byteArrayOf(1, 2, 3),
+				),
+			)
+
+		assertThat(identityOf(jar)).isEqualTo("c1:193f1ac4a6e563812d7e9e5344bcc8d7")
+	}
+
 	private companion object {
 		const val T1 = 1_600_000_000_000L
 		const val T2 = 1_650_000_000_000L
