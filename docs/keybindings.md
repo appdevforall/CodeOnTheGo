@@ -1,7 +1,8 @@
 # Keybindings
 
 Code On The Go reads an optional keymap file that adds, changes and removes keyboard
-shortcuts. Without the file you get the built-in defaults listed below.
+shortcuts. Without the file you get the built-in defaults listed below, which follow
+Android Studio's default Windows/Linux keymap.
 
 ## Where the file lives
 
@@ -21,11 +22,11 @@ IDE.
 {
   "version": 1,
   "bindings": [
-    { "key": "alt+1", "command": "ide.command.sidebar.show",
-      "args": { "destination": "ide.editor.sidebar.fileTree" }, "inTextInput": true },
+    { "key": "alt+6", "command": "ide.command.bottomPanel.show",
+      "args": { "tab": "diagnostics" }, "inTextInput": true },
     { "key": "ctrl+shift+l", "command": "ide.command.bottomPanel.show",
       "args": { "tab": "ideLogs" }, "when": ["editor"] },
-    { "key": "ctrl+w", "command": "-ide.editor.fileTab.close.current" }
+    { "key": "ctrl+f4", "command": "-ide.editor.fileTab.close.current" }
   ]
 }
 ```
@@ -83,7 +84,7 @@ The defaults for the five `ide.command.*` shortcuts below opt in.
 - To add a binding, write an entry. To change a default, add a new binding on the same
   key; yours takes precedence.
 - To remove a default, give the same key and the target ID prefixed with `-`:
-  `{ "key": "ctrl+w", "command": "-ide.editor.fileTab.close.current" }`.
+  `{ "key": "ctrl+f4", "command": "-ide.editor.fileTab.close.current" }`.
   Without `when` it is removed in every context; with `when` only in the listed
   contexts. A removal only affects the built-in defaults, not other entries in your
   own file.
@@ -110,23 +111,27 @@ key is pressed.
 | Key | Target | Context |
 |---|---|---|
 | Ctrl+S | `ide.editor.files.saveAll` | editor |
-| Ctrl+W | `ide.editor.fileTab.close.current` | editor |
 | Ctrl+F4 | `ide.editor.fileTab.close.current` | editor |
 | Ctrl+F | `ide.editor.find.inFile` | editor |
 | Ctrl+Shift+F | `ide.editor.find.inProject` | editor |
 | Ctrl+Shift+R | `ide.editor.replace.inProject` | editor |
-| Ctrl+Alt+T | `ide.editor.sidebar.terminal` | editor |
-| Ctrl+Comma | `ide.editor.sidebar.preferences` | editor |
+| Alt+F12 | `ide.editor.sidebar.terminal` | editor |
+| Ctrl+Alt+S | `ide.editor.sidebar.preferences` | editor |
 | Ctrl+N | `ide.main.createProject` | main |
 | Ctrl+O | `ide.main.openProject` | main |
 | Ctrl+Shift+O | `ide.main.cloneRepository` | main |
-| Ctrl+Alt+T | `ide.main.openTerminal` | main |
-| Ctrl+Comma | `ide.main.preferences` | main |
-| Ctrl+Shift+E | `ide.command.sidebar.show` with `destination` `ide.editor.sidebar.fileTree` | editor, works in text fields |
-| Ctrl+Shift+U | `ide.command.bottomPanel.show` with `tab` `buildOutput` | editor, works in text fields |
-| Ctrl+P | `ide.command.fileTree.findFiles` | editor, works in text fields |
+| Alt+F12 | `ide.main.openTerminal` | main |
+| Ctrl+Alt+S | `ide.main.preferences` | main |
+| Alt+1 | `ide.command.sidebar.show` with `destination` `ide.editor.sidebar.fileTree` | editor, works in text fields |
+| Alt+4 | `ide.command.bottomPanel.show` with `tab` `buildOutput` | editor, works in text fields |
+| Ctrl+Shift+N | `ide.command.fileTree.findFiles` | editor, works in text fields |
 | Escape | `ide.command.dismiss` | editor, works in text fields |
 | Ctrl+Shift+Comma | `ide.command.keymap.openFile` | editor, works in text fields |
+
+Ctrl+N, Ctrl+O and Ctrl+Shift+O on the project list and Ctrl+Shift+Comma have no
+Android Studio counterpart. Ctrl+W is left to the editor, which selects the word at the
+cursor, as Android Studio's Ctrl+W does. Android Studio has no key for its Build window, so
+build output takes Alt+4, its Run window.
 
 Holding a shortcut down fires it once; key repeats are ignored.
 
