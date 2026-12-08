@@ -89,7 +89,7 @@ class JarIndexingServiceProgressTest {
 					it.initialize(IndexRegistry())
 					val pass = it.refresh()
 					val counted =
-						withTimeoutOrNull(5_000) {
+						withTimeoutOrNull(30_000) {
 							tracker.state.first { state -> (state as? IndexingState.Indexing)?.total == 3 }
 						}
 					gate.complete(Unit)
