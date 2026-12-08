@@ -5,11 +5,19 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.projects.api.Workspace
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.appdevforall.codeonthego.indexing.SQLiteIndex
+import org.appdevforall.codeonthego.indexing.api.ContentAddressedSources
+import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.jvm.JarContentIdentity.identityOf
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
 import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
+import org.appdevforall.codeonthego.indexing.util.BackgroundIndexer
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -113,9 +121,74 @@ class JarIndexingServicePruneTest {
 		}
 	}
 
+	@Test
+	fun `a prune during another pass's scan keeps that pass's source`() {
+		val x = jar("x.jar", "p/Xx")
+		val y = jar("y.jar", "p/Yy")
+		val idY = identityOf(y)
+		val gate = CompletableDeferred<Unit>()
+		TestService(wrap = { SeamIndex(it, holdIdentity = idY, gate = gate) }).use { service ->
+			val index = service.pass(x)
+
+			// Pass B submits y, whose scan then waits on the gate.
+			jars = setOf(x.absolutePath, y.absolutePath)
+			val passB = service.refresh()
+			runBlocking { withTimeout(10_000) { while (y.absolutePath !in index.paths()) delay(10) } }
+
+			// Another pass drops y from the workspace and prunes while y is still being scanned.
+			jars = setOf(x.absolutePath)
+			runBlocking { service.refresh().join() }
+
+			gate.complete(Unit)
+			runBlocking { passB.join() }
+
+			// y is out of the workspace now, but its finished source must still be there to show.
+			assertThat(index.has(idY)).isTrue()
+			assertThat(service.pass(x, y).findTopLevelClassesNamed("Yy", listOf(y.absolutePath)).count()).isEqualTo(1)
+		}
+	}
+
+	@Test
+	fun `a prune that fails partway finishes after the next pass`() {
+		val a = jar("a.jar", "p/Aa")
+		val b = jar("b.jar", "p/Bb")
+		lateinit var seam: SeamIndex
+		TestService(wrap = { SeamIndex(it, failFirstDrop = true).also { s -> seam = s } }).use { service ->
+			service.pass(a, b)
+			b.delete()
+			service.pass(a)
+			val interrupted = seam.detached.single()
+			assertThat(seam.finished).doesNotContain(interrupted)
+
+			service.pass(a)
+
+			assertThat(seam.finished).contains(interrupted)
+		}
+	}
+
 	private inner class TestService(
 		workspace: Workspace? = mockk<Workspace>(),
-	) : JarIndexingService(context, IndexingProgressTracker(), workspaceSupplier = { workspace }, clock = { now }) {
+		wrap: (SQLiteIndex<JvmSymbol>) -> Index<JvmSymbol> = { it },
+	) : JarIndexingService(
+			context,
+			IndexingProgressTracker(),
+			workspaceSupplier = { workspace },
+			clock = { now },
+			indexFactory = { c, d, n, l ->
+				val backing =
+					SQLiteIndex(
+						descriptor = JvmSymbolDescriptor,
+						context = c,
+						dbName = d,
+						formatVersion = JvmSymbolIndex.FORMAT_VERSION,
+						name = n,
+						lifetime = l,
+						contentIdentity = true,
+					)
+				val wrapped = wrap(backing)
+				JvmSymbolIndex(wrapped, BackgroundIndexer(wrapped))
+			},
+		) {
 		override val id = "jar-indexing-service-prune-test"
 		override val indexKey = KEY
 		override val dbName = DB_NAME
@@ -124,6 +197,44 @@ class JarIndexingServicePruneTest {
 		val index: JvmSymbolIndex by lazy { IndexRegistry().also { runBlocking { initialize(it) } }.require(KEY) }
 
 		override fun jarsToIndex(workspace: Workspace): Set<String> = jars
+	}
+
+	/**
+	 * Delegates to the SQLite index, holding the scan of [holdIdentity] until [gate] completes and
+	 * failing the first [dropDetachedChunk] when [failFirstDrop] is set; records each detached `_sid` and
+	 * each one whose rows are gone.
+	 */
+	private class SeamIndex(
+		private val backing: SQLiteIndex<JvmSymbol>,
+		private val holdIdentity: String? = null,
+		private val gate: CompletableDeferred<Unit> = CompletableDeferred(),
+		private var failFirstDrop: Boolean = false,
+	) : Index<JvmSymbol> by backing,
+		ContentAddressedSources by backing {
+		val detached = java.util.Collections.synchronizedSet(linkedSetOf<Long>())
+		val finished = java.util.Collections.synchronizedSet(linkedSetOf<Long>())
+
+		override suspend fun insertSource(
+			sourceId: String,
+			fingerprint: String,
+			entries: Flow<JvmSymbol>,
+		) {
+			if (sourceId == holdIdentity) gate.await()
+			backing.insertSource(sourceId, fingerprint, entries)
+		}
+
+		override suspend fun detachPrunable(
+			protectPaths: Set<String>,
+			cutoff: Long,
+		): List<Long> = backing.detachPrunable(protectPaths, cutoff).also { detached += it }
+
+		override suspend fun dropDetachedChunk(sid: Long): Boolean {
+			if (failFirstDrop) {
+				failFirstDrop = false
+				error("drop failed")
+			}
+			return backing.dropDetachedChunk(sid).also { if (it) finished += sid }
+		}
 	}
 
 	private companion object {
