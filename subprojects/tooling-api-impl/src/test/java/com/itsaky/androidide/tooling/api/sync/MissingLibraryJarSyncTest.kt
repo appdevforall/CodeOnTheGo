@@ -13,92 +13,41 @@ import org.junit.runners.JUnit4
 import java.io.File
 
 /**
- * Tests that opening a project whose saved model names a library JAR that has since been deleted
- * (for example by Gradle pruning its transforms cache) syncs, instead of reusing that model.
+ * Tests that opening a project whose saved model names a library JAR Gradle pruned from its
+ * transforms cache syncs, instead of reusing that model, and that nothing a sync can't rebuild
+ * offline forces one.
  */
 @RunWith(JUnit4::class)
 class MissingLibraryJarSyncTest {
 	@get:Rule
 	val temporaryFolder = TemporaryFolder()
 
-	private val gradleCache: File by lazy { temporaryFolder.newFolder("gradle-cache") }
+	private val gradleHome: File by lazy { temporaryFolder.newFolder("home", ".gradle") }
 
 	@Test
 	fun `sync is not needed when every library JAR in the saved model exists`() {
 		val projectDir = seedProject()
-		val model =
-			androidModel(
-				projectDir,
-				aarJar = existing("transforms/a/jars/classes.jar"),
-				aarManifest = existing("transforms/a/AndroidManifest.xml"),
-			)
-		seedSyncFiles(projectDir, model)
+		val jar = existing(TRANSFORMS + "a/jars/classes.jar")
+		val manifest = existing(TRANSFORMS + "a/AndroidManifest.xml")
+		seedSyncFiles(projectDir, androidModel(aar(jar = jar, manifest = manifest)))
 
 		assertThat(checkSyncNeeded(projectDir)).isFalse()
 	}
 
 	@Test
-	fun `sync is needed when an AAR compile JAR in the saved model is missing`() {
+	fun `sync is needed when an AAR's transformed JARs are pruned and the AAR is still there`() {
 		val projectDir = seedProject()
-		val missing = missing("transforms/a/jars/classes.jar")
-		seedSyncFiles(projectDir, androidModel(projectDir, aarJar = missing, aarManifest = missing("transforms/a/AndroidManifest.xml")))
+		seedSyncFiles(projectDir, androidModel(aar(jar = missing(TRANSFORMS + "a/jars/classes.jar"))))
 
 		assertThat(checkSyncNeeded(projectDir)).isTrue()
 	}
 
 	@Test
-	fun `sync is needed when an external JAR in the saved model is missing`() {
+	fun `pruned transforms of an AAR whose download is gone too do not force a sync`() {
+		// Rebuilding them would need the network; offline the sync fails and loads no model.
 		val projectDir = seedProject()
-		val missing = missing("modules-2/b.jar")
-		seedSyncFiles(projectDir, androidModel(projectDir, externalJar = missing))
-
-		assertThat(checkSyncNeeded(projectDir)).isTrue()
-	}
-
-	@Test
-	fun `sync is needed when a Java project dependency JAR in the saved model is missing`() {
-		val projectDir = seedProject()
-		val java =
-			JavaModels.JavaProject
-				.newBuilder()
-				.addDependency(JavaModels.JavaDependency.newBuilder().setJarFilePath(missing("modules-2/c.jar").path))
-				.build()
-		val model =
-			GradleModels.GradleBuild
-				.newBuilder()
-				.setRootProject(GradleModels.GradleProject.newBuilder().setJavaProject(java))
-				.build()
-		seedSyncFiles(projectDir, model)
-
-		assertThat(checkSyncNeeded(projectDir)).isTrue()
-	}
-
-	@Test
-	fun `the first missing JAR in the saved model is the one reported`() {
-		val projectDir = seedProject()
-		val missing = missing("modules-2/named-in-log.jar")
-		seedSyncFiles(projectDir, androidModel(projectDir, externalJar = missing))
-
-		val found = runBlocking { ProjectSyncHelper.findMissingLibraryJar(ProjectSyncHelper.cacheFileForProject(projectDir)) }
-
-		assertThat(found).isEqualTo(missing)
-	}
-
-	@Test
-	fun `a missing module build output does not force a sync`() {
-		val projectDir = seedProject()
-		val buildOutputs = missing("app/build/intermediates/R.jar")
-		val model = androidModel(projectDir, classesJar = buildOutputs, classJar = missing("app/build/classes.jar"))
-		seedSyncFiles(projectDir, model)
-
-		assertThat(checkSyncNeeded(projectDir)).isFalse()
-	}
-
-	@Test
-	fun `a missing boot classpath JAR does not force a sync`() {
-		// A sync can't restore the SDK's android.jar, so syncing for it would repeat on every open.
-		val projectDir = seedProject()
-		seedSyncFiles(projectDir, androidModel(projectDir, bootJar = missing("sdk/android.jar")))
+		val jar = missing(TRANSFORMS + "a/jars/classes.jar")
+		seedSyncFiles(projectDir, androidModel(aar(jar = jar, artifact = missing(MODULES + "a.aar"))))
 
 		assertThat(checkSyncNeeded(projectDir)).isFalse()
 	}
@@ -106,14 +55,151 @@ class MissingLibraryJarSyncTest {
 	@Test
 	fun `a JAR missing from an AAR whose extracted directory is still there does not force a sync`() {
 		val projectDir = seedProject()
-		val model =
-			androidModel(
-				projectDir,
-				aarJar = missing("transforms/res-only/jars/classes.jar"),
-				aarManifest = existing("transforms/res-only/AndroidManifest.xml"),
-			)
-		seedSyncFiles(projectDir, model)
+		val jar = missing(TRANSFORMS + "res-only/jars/classes.jar")
+		val manifest = existing(TRANSFORMS + "res-only/AndroidManifest.xml")
+		seedSyncFiles(projectDir, androidModel(aar(jar = jar, manifest = manifest)))
+
 		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `sync is needed when a transformed external JAR is pruned`() {
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing("caches/transforms-4/b/transformed/b.jar"))))
+
+		assertThat(checkSyncNeeded(projectDir)).isTrue()
+	}
+
+	@Test
+	fun `a pruned download outside the transforms cache does not force a sync`() {
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(MODULES + "b.jar"))))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `a missing local files() JAR does not force a sync`() {
+		// A sync writes the same path again, so syncing for it would repeat on every open.
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(projectDir.resolve("app/libs/local.jar"))))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `a Java project's dependency JAR counts only when it is a transform output`() {
+		val inCache = seedProject("in-cache")
+		seedSyncFiles(inCache, javaModel(missing(TRANSFORMS + "c/c.jar")))
+		val outside = seedProject("outside")
+		seedSyncFiles(outside, javaModel(missing(MODULES + "c.jar")))
+
+		assertThat(checkSyncNeeded(inCache)).isTrue()
+		assertThat(checkSyncNeeded(outside)).isFalse()
+	}
+
+	@Test
+	fun `the first missing JAR in the saved model is the one reported`() {
+		val projectDir = seedProject()
+		val first = missing(TRANSFORMS + "first/first.jar")
+		val second = missing(TRANSFORMS + "second/second.jar")
+		seedSyncFiles(projectDir, androidModel(javaLib(first, key = "a"), javaLib(second, key = "b")))
+
+		val found = runBlocking { ProjectSyncHelper.findMissingLibraryJar(ProjectSyncHelper.cacheFileForProject(projectDir)) }
+
+		assertThat(found).isEqualTo(first)
+	}
+
+	@Test
+	fun `module build outputs and the boot classpath do not force a sync`() {
+		val projectDir = seedProject()
+		val classesJar = projectDir.resolve("app/build/classes.jar").path
+		val android =
+			AndroidModels.AndroidProject
+				.newBuilder()
+				.addBootClassPaths(missing("sdk/android.jar").path)
+				.setClassesJarPath(projectDir.resolve("app/build/intermediates/R.jar").path)
+				.addVariant(
+					AndroidModels.AndroidVariant
+						.newBuilder()
+						.setMainArtifact(AndroidModels.AndroidArtifact.newBuilder().addClassJarPaths(classesJar)),
+				)
+		val app =
+			GradleModels.GradleProject
+				.newBuilder()
+				.setPath(":app")
+				.setAndroidProject(android)
+		seedSyncFiles(projectDir, build(subProject = app))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `a missing transform output that isn't a JAR or AAR does not force a sync`() {
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "d/res.zip"))))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `an upper-case JAR extension counts too`() {
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "e/vendor.JAR"))))
+
+		assertThat(checkSyncNeeded(projectDir)).isTrue()
+	}
+
+	@Test
+	fun `an external library without an artifact path does not force a sync`() {
+		// An unset path would read as File(""), which never exists. The transforms-only rule
+		// already drops it; the explicit guard is belt and braces.
+		val projectDir = seedProject()
+		val library =
+			AndroidModels.Library
+				.newBuilder()
+				.setKey("no-artifact")
+				.setType(AndroidModels.LibraryType.ExternalJavaLibrary)
+				.build()
+		seedSyncFiles(projectDir, androidModel(library))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `a project library does not force a sync`() {
+		val projectDir = seedProject()
+		val library =
+			AndroidModels.Library
+				.newBuilder()
+				.setKey(":lib")
+				.setType(AndroidModels.LibraryType.Project)
+				.setArtifactPath(missing(TRANSFORMS + "lib/lib.jar").path)
+				.build()
+		seedSyncFiles(projectDir, androidModel(library))
+
+		assertThat(checkSyncNeeded(projectDir)).isFalse()
+	}
+
+	@Test
+	fun `an Android root project is checked too`() {
+		val projectDir = seedProject()
+		val deps = AndroidModels.VariantDependencies.newBuilder().putLibraries("b", javaLib(missing(TRANSFORMS + "b/b.jar")))
+		val android = AndroidModels.AndroidProject.newBuilder().setVariantDependencies(deps)
+		val root =
+			GradleModels.GradleProject
+				.newBuilder()
+				.setPath(":")
+				.setAndroidProject(android)
+		seedSyncFiles(
+			projectDir,
+			GradleModels.GradleBuild
+				.newBuilder()
+				.setRootProject(root)
+				.build(),
+		)
+
+		assertThat(checkSyncNeeded(projectDir)).isTrue()
 	}
 
 	@Test
@@ -127,74 +213,79 @@ class MissingLibraryJarSyncTest {
 
 	private fun checkSyncNeeded(projectDir: File) = runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }
 
-	private fun existing(path: String): File = File(gradleCache, path).apply { parentFile.mkdirs() }.also { it.writeText("x") }
+	private fun existing(path: String): File = File(gradleHome, path).apply { parentFile.mkdirs() }.also { it.writeText("x") }
 
-	private fun missing(path: String): File = File(gradleCache, path)
+	private fun missing(path: String): File = File(gradleHome, path)
 
-	private fun androidModel(
-		projectDir: File,
-		aarJar: File? = null,
-		aarManifest: File? = null,
-		externalJar: File? = null,
-		classesJar: File? = null,
-		classJar: File? = null,
-		bootJar: File = existing("sdk/android.jar"),
-	): GradleModels.GradleBuild {
-		val deps = AndroidModels.VariantDependencies.newBuilder()
-		aarJar?.let {
-			val data =
+	/** An external AAR: by default its download exists and its extracted directory is gone. */
+	private fun aar(
+		jar: File,
+		manifest: File = File(jar.parentFile.parentFile, "AndroidManifest.xml"),
+		artifact: File = existing(MODULES + "${jar.parentFile.parentFile.name}.aar"),
+	): AndroidModels.Library =
+		AndroidModels.Library
+			.newBuilder()
+			.setKey(jar.path)
+			.setType(AndroidModels.LibraryType.ExternalAndroidLibrary)
+			.setArtifactPath(artifact.path)
+			.setAndroidLibraryData(
 				AndroidModels.AndroidLibraryData
 					.newBuilder()
-					.addCompileJarFilePaths(it.path)
-					.setManifestFilePath((aarManifest ?: existing("transforms/default/AndroidManifest.xml")).path)
-			deps.putLibraries(
-				"aar",
-				AndroidModels.Library
-					.newBuilder()
-					.setKey("aar")
-					.setType(AndroidModels.LibraryType.ExternalAndroidLibrary)
-					.setAndroidLibraryData(data)
-					.build(),
-			)
-		}
-		externalJar?.let {
-			deps.putLibraries(
-				"jar",
-				AndroidModels.Library
-					.newBuilder()
-					.setKey("jar")
-					.setType(AndroidModels.LibraryType.ExternalJavaLibrary)
-					.setArtifactPath(it.path)
-					.build(),
-			)
-		}
+					.addCompileJarFilePaths(jar.path)
+					.setManifestFilePath(manifest.path),
+			).build()
+
+	private fun javaLib(
+		jar: File,
+		key: String = jar.path,
+	): AndroidModels.Library =
+		AndroidModels.Library
+			.newBuilder()
+			.setKey(key)
+			.setType(AndroidModels.LibraryType.ExternalJavaLibrary)
+			.setArtifactPath(jar.path)
+			.build()
+
+	private fun androidModel(vararg libraries: AndroidModels.Library): GradleModels.GradleBuild {
+		val deps = AndroidModels.VariantDependencies.newBuilder()
+		libraries.forEach { deps.putLibraries(it.key, it) }
 		val android =
 			AndroidModels.AndroidProject
 				.newBuilder()
 				.setVariantDependencies(deps)
-				.addBootClassPaths(bootJar.path)
-		classesJar?.let { android.setClassesJarPath(it.path) }
-		classJar?.let {
-			android.addVariant(
-				AndroidModels.AndroidVariant
-					.newBuilder()
-					.setMainArtifact(AndroidModels.AndroidArtifact.newBuilder().addClassJarPaths(it.path)),
-			)
-		}
-		return GradleModels.GradleBuild
-			.newBuilder()
-			.setRootProject(GradleModels.GradleProject.newBuilder().setPath(":"))
-			.addSubProject(
+				.addBootClassPaths(existing("sdk/android.jar").path)
+		return build(
+			subProject =
 				GradleModels.GradleProject
 					.newBuilder()
 					.setPath(":app")
-					.setProjectDirPath(projectDir.path)
 					.setAndroidProject(android),
-			).build()
+		)
 	}
 
-	private fun seedProject(): File {
-		val projectDir = temporaryFolder.newFolder("project")
+	private fun javaModel(jar: File): GradleModels.GradleBuild {
+		val java =
+			JavaModels.JavaProject
+				.newBuilder()
+				.addDependency(JavaModels.JavaDependency.newBuilder().setJarFilePath(jar.path))
+		return build(
+			subProject =
+				GradleModels.GradleProject
+					.newBuilder()
+					.setPath(":lib")
+					.setJavaProject(java),
+		)
+	}
+
+	private fun build(subProject: GradleModels.GradleProject.Builder): GradleModels.GradleBuild =
+		GradleModels.GradleBuild
+			.newBuilder()
+			.setRootProject(GradleModels.GradleProject.newBuilder().setPath(":"))
+			.addSubProject(subProject)
+			.build()
+
+	private fun seedProject(name: String = "project"): File {
+		val projectDir = temporaryFolder.newFolder(name)
 		projectDir.resolve("build.gradle").writeText("plugins { id 'java' }")
 		return projectDir
 	}
@@ -209,5 +300,10 @@ class MissingLibraryJarSyncTest {
 		ProjectSyncHelper.writeGradleBuildSync(model, ProjectSyncHelper.cacheFileForProject(projectDir))
 		val meta = runBlocking { ProjectSyncHelper.createSyncMeta(projectDir, includeChecksum = true) }
 		ProjectSyncHelper.writeSyncMetaSync(meta, metaFile)
+	}
+
+	private companion object {
+		const val TRANSFORMS = "caches/9.6.1/transforms/"
+		const val MODULES = "caches/modules-2/files-2.1/"
 	}
 }

@@ -612,9 +612,15 @@ object ProjectSyncHelper {
 	}
 
 	/**
-	 * Find a library JAR the saved project model names that no longer exists, for example because
-	 * Gradle pruned its transforms cache. Reusing such a model leaves those libraries out of the
-	 * symbol index with nothing to say why, so the caller syncs instead.
+	 * Find a library JAR the saved project model names that no longer exists but that a sync can
+	 * rebuild offline, for example because Gradle pruned its transforms cache. Reusing such a model
+	 * leaves those libraries out of the symbol index with nothing to say why, so the caller syncs
+	 * instead.
+	 *
+	 * Only a sync that can succeed is worth starting: when an init sync fails, the open loads no
+	 * model at all, which is worse than reusing one with libraries missing. So only Gradle's
+	 * transform outputs count (see [rebuildableLibraryJarsOf]), which a sync rebuilds from files
+	 * still on the device.
 	 *
 	 * An unreadable cache yields `null`: [checkSyncNeeded] already ends in a sync or a cache read
 	 * error for it, and a second policy here would only hide which one applies.
@@ -623,48 +629,66 @@ object ProjectSyncHelper {
 	 * @return The first missing JAR in model order, or `null` if none is missing.
 	 */
 	suspend fun findMissingLibraryJar(cacheFile: File): File? =
-		readGradleBuild(cacheFile)
-			.getOrNull()
-			?.let { build -> libraryJarsOf(build).firstOrNull { !it.exists() } }
+		withContext(Dispatchers.IO) {
+			readGradleBuild(cacheFile)
+				.getOrNull()
+				?.let { build -> rebuildableLibraryJarsOf(build).firstOrNull { !it.exists() } }
+		}
 
 	/**
-	 * The library JARs [build] points at: the ones the library symbol index would index, before
-	 * its `exists()` filter. Walks the proto fields rather than the `ModuleProject` classes
-	 * because those drop missing files on the way (`JavaModule.getDependencyClassPaths`) and need
-	 * the live workspace.
+	 * The library JARs in every module's selected-variant dependencies (Android) or dependencies
+	 * (Java) that a sync rebuilds without the network: files under Gradle's transforms cache
+	 * (`caches/<version>/transforms` or `caches/transforms-N`).
 	 *
-	 * Left out, because a sync does not create them and a missing one would make every open sync:
-	 * a module's own build output (`classesJarPath`, each artifact's `classJarPaths`), absent until
-	 * the project is first built, and the boot classpath (the SDK's `android.jar`).
-	 *
-	 * An AAR's compile JARs only count once its extracted directory is gone, shown by its manifest
-	 * being gone too. While the directory is there, a missing JAR may just be one the AAR does not
-	 * contain, which a sync cannot create, so it would resync on every open.
+	 * Not counted, because a sync can't create them or needs the network, so every open would
+	 * sync or fail:
+	 * - anything outside the transforms cache: a pruned `modules-2` download, a local
+	 *   `files(...)` JAR, a JAR another task builds, the SDK's boot classpath, a module's own
+	 *   build output;
+	 * - an AAR's compile JARs while its extracted directory is still there (its manifest exists;
+	 *   the JAR may be one the AAR never had), or once the `.aar` itself is gone (rebuilding them
+	 *   would need the download).
 	 */
-	private fun libraryJarsOf(build: GradleModels.GradleBuild): Sequence<File> =
+	private fun rebuildableLibraryJarsOf(build: GradleModels.GradleBuild): Sequence<File> =
 		sequence {
 			for (project in listOf(build.rootProject) + build.subProjectList) {
 				if (project.hasAndroidProject()) {
-					val android = project.androidProject
-					for (library in android.variantDependencies.librariesMap.values) {
-						if (library.type == AndroidModels.LibraryType.ExternalJavaLibrary && library.hasArtifactPath()) {
-							yield(File(library.artifactPath))
-						} else if (library.type == AndroidModels.LibraryType.ExternalAndroidLibrary &&
-							library.hasAndroidLibraryData() &&
-							!File(library.androidLibraryData.manifestFilePath).exists()
-						) {
-							library.androidLibraryData.compileJarFilePathsList.forEach { yield(File(it)) }
+					for (library in project.androidProject.variantDependencies.librariesMap.values) {
+						when (library.type) {
+							AndroidModels.LibraryType.ExternalJavaLibrary -> {
+								if (library.hasArtifactPath()) yield(File(library.artifactPath))
+							}
+
+							AndroidModels.LibraryType.ExternalAndroidLibrary -> {
+								val data = library.androidLibraryData
+								if (library.hasAndroidLibraryData() &&
+									library.hasArtifactPath() &&
+									File(library.artifactPath).exists() &&
+									!File(data.manifestFilePath).exists()
+								) {
+									data.compileJarFilePathsList.forEach { yield(File(it)) }
+								}
+							}
+
+							else -> {}
 						}
 					}
 				} else if (project.hasJavaProject()) {
 					for (dependency in project.javaProject.dependencyList) {
-						if (dependency.hasJarFilePath()) {
-							yield(File(dependency.jarFilePath))
-						}
+						if (dependency.hasJarFilePath()) yield(File(dependency.jarFilePath))
 					}
 				}
 			}
-		}.filter { it.extension == "jar" || it.extension == "aar" }
+		}.filter { file ->
+			// Case-insensitive, as the library index matches extensions.
+			val extension = file.extension.lowercase()
+			(extension == "jar" || extension == "aar") && isGradleTransformOutput(file)
+		}
+
+	private val TRANSFORMS_DIR = Regex("""[/\\]caches[/\\](?:transforms-\d+|[^/\\]+[/\\]transforms)[/\\]""")
+
+	/** Whether [file] is under Gradle's transforms cache, which a sync rebuilds offline. */
+	private fun isGradleTransformOutput(file: File): Boolean = TRANSFORMS_DIR.containsMatchIn(file.path)
 
 	/**
 	 * Delete the sync metadata and project model cache files for the given project directory.
