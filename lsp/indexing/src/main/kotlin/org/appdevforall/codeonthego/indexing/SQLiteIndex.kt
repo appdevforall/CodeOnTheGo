@@ -1315,8 +1315,9 @@ class SQLiteIndex<T : Indexable>(
 
 	/**
 	 * Reads a [rowColumns] row once per path in [scope] for its `_sid`, so a source several paths reach
-	 * is reported under each. Without a scope, a single row under its first path. Empty if no path
-	 * reaches the `_sid`. The copies share the decoded fields and payload.
+	 * is reported under each. A null scope occurs only in path mode, where each `_sid` has one path, so
+	 * a single row under its first path; in content-identity mode an unscoped read is scoped to every
+	 * linked path. Empty if no path reaches the `_sid`. The copies share the decoded fields and payload.
 	 */
 	private fun readRows(
 		cursor: Cursor,

@@ -14,6 +14,7 @@ import java.util.TreeSet
 internal class SourceMap {
 	private val sidByPath = HashMap<String, Long>()
 	private val pathsBySid = HashMap<Long, TreeSet<String>>()
+	/** The smallest path of each `_sid`; read only where a null scope means path mode (one path per `_sid`). */
 	private val firstPathBySid = HashMap<Long, String>()
 
 	/** The `_sid` [path] reaches, or null. */
@@ -57,7 +58,7 @@ internal class SourceMap {
 		return out.mapValues { it.value.toList() }
 	}
 
-	/** The path [sid]'s rows are reported under in an unscoped read, or null if no path reaches it. */
+	/** The path [sid]'s rows are reported under when the scope is null (path mode), or null if no path reaches it. */
 	fun firstPathOf(sid: Long): String? = firstPathBySid[sid]
 
 	/** Every `_sid` some path reaches, each with all its paths, sorted; a copy. */
