@@ -67,6 +67,9 @@ import kotlin.collections.iterator
  * With `contentIdentity` (the JAR indexes) a source's `_source_id` is the identity of its content, and
  * `{name}_paths` maps each path to the `_sid` it shows; several paths may share one. [sourceMap] then
  * holds those paths, and a row is reported once under each path it was asked through. See [ContentAddressedSources].
+ * In that mode `containsSource`, `query`, `distinctValues`, `subpackages` and `containsPackage` take
+ * paths; `sourceFingerprint(s)`, `insertSource` and `removeBySource(s)` take identities, so
+ * `removeBySources(listOf(path))` deletes nothing.
  *
  * `_gen` is the [insertSource] pass that wrote the row. Re-indexing a source overwrites its rows in
  * place and only then deletes the ones the pass did not write, so a reader never finds the source

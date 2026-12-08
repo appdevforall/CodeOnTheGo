@@ -5,6 +5,10 @@ package org.appdevforall.codeonthego.indexing.api
  * is stored once. Queries still take paths. A path that reaches nothing, shows an incomplete source, or
  * whose new source is complete links at once; one that shows another complete source keeps it until the
  * new source's pass completes.
+ *
+ * The members of [Index] split by what they take: `containsSource`, `query`, `distinctValues`,
+ * `subpackages` and `containsPackage` take paths; `sourceFingerprint(s)`, `insertSource` and
+ * `removeBySource(s)` take identities, so `removeBySources(listOf(path))` deletes nothing.
  */
 interface ContentAddressedSources {
 	/** Whether sources are keyed by content; when false, every other member throws. */
