@@ -150,4 +150,6 @@ A mistake in the file never removes the defaults and never crashes the IDE.
 - Each load shows one error message naming the file and the first problem. Every problem
   is written to the IDE log (`keybindings.json: ...`).
 - If a binding refers to an ID that does not exist or an invalid argument is only found
-  when the key is pressed, nothing happens and a warning goes to the log.
+  when the key is pressed, that binding is skipped with a warning in the log and the next
+  binding on the key runs instead, such as the default. If none can run, the key does what
+  it would without a shortcut.
