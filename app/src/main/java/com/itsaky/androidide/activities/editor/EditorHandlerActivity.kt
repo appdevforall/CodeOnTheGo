@@ -71,6 +71,7 @@ import com.itsaky.androidide.app.EditorProviderImpl
 import com.itsaky.androidide.app.IDEApplication
 import com.itsaky.androidide.commands.CommandContext
 import com.itsaky.androidide.commands.Dismissible
+import com.itsaky.androidide.commands.EditorDismissOrder
 import com.itsaky.androidide.commands.EditorFileOpener
 import com.itsaky.androidide.commands.FileSearchController
 import com.itsaky.androidide.commands.SidebarNavigator
@@ -265,25 +266,36 @@ open class EditorHandlerActivity :
 
 	private fun isStartDrawerOpen(): Boolean = _binding?.editorDrawerLayout?.isDrawerOpen(GravityCompat.START) == true
 
-	// Esc closes only the first showing entry, so the order is the spec's: innermost first.
 	private fun editorDismissibles(
 		sidebar: SidebarNavigator,
 		fileSearch: FileSearchController,
-	): List<Dismissible> =
-		listOf(
-			dismissible({ currentIdeEditor()?.isShowingPopupWindow == true }) {
-				currentIdeEditor()?.ensureWindowsDismissed()
-			},
-			dismissible({ getCurrentEditor()?.isSearchActive == true }, ::closeFindInFile),
-			dismissible(
-				{ sidebar.isOpenOn(FileTreeSidebarAction.ID) && fileSearch.isSearchOpen },
-				::closeFileTreeSearch,
-			),
-			dismissible(::isStartDrawerOpen, ::closeStartDrawer),
-			dismissible(::isBottomPanelExpanded) {
-				bottomSheetViewModel.setSheetState(sheetState = BottomSheetBehavior.STATE_COLLAPSED)
-			},
-		)
+	): List<Dismissible> {
+		val order =
+			EditorDismissOrder(
+				editorEntries =
+					listOf(
+						dismissible({ currentIdeEditor()?.isShowingPopupWindow == true }) {
+							currentIdeEditor()?.ensureWindowsDismissed()
+						},
+						dismissible({ getCurrentEditor()?.isSearchActive == true }, ::closeFindInFile),
+					),
+				drawerEntries =
+					listOf(
+						dismissible(
+							{ sidebar.isOpenOn(FileTreeSidebarAction.ID) && fileSearch.isSearchOpen },
+							::closeFileTreeSearch,
+						),
+						dismissible(::isStartDrawerOpen, ::closeStartDrawer),
+					),
+				screenEntries =
+					listOf(
+						dismissible(::isBottomPanelExpanded) {
+							bottomSheetViewModel.setSheetState(sheetState = BottomSheetBehavior.STATE_COLLAPSED)
+						},
+					),
+			)
+		return if (isStartDrawerOpen()) order.whileDrawerOpen() else order.whileDrawerClosed()
+	}
 
 	private fun currentIdeEditor(): IDEEditor? = getCurrentEditor()?.editor
 

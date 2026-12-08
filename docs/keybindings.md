@@ -105,7 +105,7 @@ key is pressed.
 | `ide.command.bottomPanel.show` | `tab` (required): `buildOutput`, `appLogs`, `ideLogs`, `diagnostics`, `searchResults`, `debugger`, `git` or `profiler` | Expands the bottom panel on that tab. Collapses it if it is already expanded on that tab. |
 | `ide.command.fileTree.findFiles` | none | Opens the drawer on the file tree and focuses its search. Never closes. |
 | `ide.command.keymap.openFile` | none | Creates the keymap file if missing and opens it in the editor. |
-| `ide.command.dismiss` | none | Closes the innermost thing showing, one per press: editor popups (completion, signature help, diagnostics, text-actions menu), the find-in-file bar, the file tree search (also closing the drawer and returning focus to the editor), the drawer, the bottom panel. Does nothing, and passes the key through, when none is showing. |
+| `ide.command.dismiss` | none | Closes the innermost thing showing, one per press: editor popups (completion, signature help, diagnostics, text-actions menu), the find-in-file bar, the file tree search (also closing the drawer and returning focus to the editor), the drawer, the bottom panel. While the drawer is open, the file tree search and the drawer come first, since the drawer covers the editor. Does nothing, and passes the key through, when none is showing. |
 
 ## Default shortcuts
 
