@@ -35,8 +35,8 @@ trap 'rm -rf "$WORK"' EXIT
 # Archives given on the command line are copied in first, so the bytes checked are the bytes extracted
 REQUERY_TARBALL=$WORK/sqlite-android-$REQUERY_VERSION.tar.gz
 SQLITE_ZIP=$WORK/sqlite-amalgamation-$SQLITE_VERSION.zip
-if [ -n "${1:-}" ]; then cp -- "$1" "$REQUERY_TARBALL"; else curl -fsSL -o "$REQUERY_TARBALL" "$REQUERY_URL"; fi
-if [ -n "${2:-}" ]; then cp -- "$2" "$SQLITE_ZIP"; else curl -fsSL -o "$SQLITE_ZIP" "$SQLITE_URL"; fi
+if [ -n "${1:-}" ]; then cp -- "$1" "$REQUERY_TARBALL"; else curl -fsSL --retry 3 -o "$REQUERY_TARBALL" "$REQUERY_URL"; fi
+if [ -n "${2:-}" ]; then cp -- "$2" "$SQLITE_ZIP"; else curl -fsSL --retry 3 -o "$SQLITE_ZIP" "$SQLITE_URL"; fi
 for archive in "$REQUERY_SHA256 $REQUERY_TARBALL" "$SQLITE_SHA256 $SQLITE_ZIP"; do
 	actual=$("${SHA256SUM[@]}" "${archive#* }" | cut -d' ' -f1)
 	[ "$actual" = "${archive%% *}" ] || { echo "${archive#* } has SHA-256 $actual, not ${archive%% *}" >&2; exit 1; }
@@ -48,7 +48,7 @@ mkdir -p "$SRC/requery" "$SRC/sqlite" "$SRC/aosp"
 # Gitiles serves a file's raw bytes only as base64, with ?format=TEXT
 for entry in $AOSP_FILES; do
 	f=${entry%%=*}
-	curl -fsSL "$AOSP_URL/$f?format=TEXT" | base64 -d >"$SRC/aosp/$f"
+	curl -fsSL --retry 3 "$AOSP_URL/$f?format=TEXT" | base64 -d >"$SRC/aosp/$f"
 	actual=$("${SHA256SUM[@]}" "$SRC/aosp/$f" | cut -d' ' -f1)
 	[ "$actual" = "${entry#*=}" ] || { echo "AOSP's android/$f has SHA-256 $actual, not ${entry#*=}" >&2; exit 1; }
 done
