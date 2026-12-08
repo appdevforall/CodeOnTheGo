@@ -79,6 +79,24 @@ class CommandArgumentSchemaTest {
 		assertThat(result).isInstanceOf(Invalid::class.java)
 	}
 
+	// Requirement: a whole number that does not fit in a Long is rejected, not clamped to Long.MAX_VALUE.
+	@Test
+	fun wholeNumberBeyondLongRangeIsInvalid() {
+		assertThat(schema.validate(mapOf("destination" to "x", "count" to 1e20))).isInstanceOf(Invalid::class.java)
+		assertThat(schema.validate(mapOf("destination" to "x", "count" to -1e20))).isInstanceOf(Invalid::class.java)
+		assertThat(schema.validate(mapOf("destination" to "x", "count" to 9.223372036854775807E18)))
+			.isInstanceOf(Invalid::class.java)
+	}
+
+	@Test
+	fun longExtremesAreAcceptedExactly() {
+		val max = schema.validate(mapOf("destination" to "x", "count" to Long.MAX_VALUE)) as Valid
+		val min = schema.validate(mapOf("destination" to "x", "count" to Long.MIN_VALUE.toDouble())) as Valid
+
+		assertThat(max.arguments.wholeNumber("count")).isEqualTo(Long.MAX_VALUE)
+		assertThat(min.arguments.wholeNumber("count")).isEqualTo(Long.MIN_VALUE)
+	}
+
 	@Test
 	fun valueOutsideOneOfIsInvalid() {
 		val result = schema.validate(mapOf("destination" to "x", "tab" to "filetre"))

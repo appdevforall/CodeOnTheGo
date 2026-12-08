@@ -115,13 +115,18 @@ class CommandArgumentSchema(
 		}
 
 	private fun toWholeNumber(number: Number): Long? {
+		if (number is Long || number is Int || number is Short || number is Byte) return number.toLong()
 		val asDouble = number.toDouble()
-		return if (asDouble.isFinite() && asDouble == Math.rint(asDouble)) number.toLong() else null
+		// Double.toLong() clamps instead of failing, and 2^63 is the first double past Long.MAX_VALUE.
+		val fitsInLong = asDouble >= -TWO_TO_THE_63 && asDouble < TWO_TO_THE_63
+		return if (fitsInLong && asDouble == Math.rint(asDouble)) number.toLong() else null
 	}
 
 	companion object {
 		/** A schema that accepts no arguments. */
 		val NONE = CommandArgumentSchema(emptyList())
+
+		private const val TWO_TO_THE_63 = 9.223372036854775808E18
 	}
 }
 
