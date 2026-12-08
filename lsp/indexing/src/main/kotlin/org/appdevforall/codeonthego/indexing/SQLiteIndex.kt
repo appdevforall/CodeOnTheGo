@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDoneException
 import android.database.sqlite.SQLiteException
 import android.os.Looper
 import androidx.annotation.VisibleForTesting
@@ -78,12 +79,16 @@ import kotlin.collections.iterator
  * missing or half-loaded while it is re-indexed: it sees the old rows, the new ones, or both.
  *
  * SQL indexes are created on:
- * - `(_key, _sid)` (for key lookups)
+ * - `(_key, _sid)` (for key lookups), unless the descriptor turns off [IndexDescriptor.keyLookups]
  * - Each selective `f_{field}` that is not prefix-searchable (partial if the field is sparse)
  * - Each `f_{field}_lower` (for prefix and exact matches; an exact match then checks `f_{field}`)
  * - Each of [IndexDescriptor.compositeIndexes]; a field that leads one gets none of the above
  *
  * A coded field's column is INTEGER and holds the code its [IndexField] gives each value.
+ *
+ * An [interned][IndexField.interned] field's column is INTEGER too and holds the `id` of its value in
+ * `{name}_strings (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE)`. A value keeps its `id` until
+ * [clear]; removing a source leaves its values behind, as they are few and likely to come back.
  *
  * The [PackageTree] lives in a second table, filled from [IndexDescriptor.packageOf]:
  * ```
@@ -163,6 +168,9 @@ class SQLiteIndex<T : Indexable>(
 		 */
 		private const val DELETE_CHUNK_SIZE = 900
 
+		/** Interned values whose `id` stays cached between write transactions: android.jar has about 6,400. */
+		private const val INTERNED_CACHE_LIMIT = 20_000
+
 		/**
 		 * Rows [dropDetachedChunk] deletes per table per transaction by default. A query waits behind each
 		 * chunk's transaction, and a chunk costs more the more rows it deletes, since each row also leaves
@@ -232,6 +240,9 @@ class SQLiteIndex<T : Indexable>(
 	/** One row per package per source, see [PackageTree]. */
 	private val packagesTableName = "${tableName}_packages"
 
+	/** Each value of an interned field, once; see [IndexField.interned]. */
+	private val stringsTableName = "${tableName}_strings"
+
 	/** Field column names: `f_{fieldName}`. */
 	private val fieldColumns =
 		descriptor.fields.associate { field ->
@@ -258,6 +269,27 @@ class SQLiteIndex<T : Indexable>(
 			require(codes.values.toSet().size == codes.size) { "Coded field ${field.name} repeats a code" }
 			field.name to codes
 		}
+
+	/** Fields stored as the `id` of their value in [stringsTableName]; see [IndexField.interned]. */
+	private val internedFields: Set<String> =
+		descriptor.fields.filter { it.interned }.mapTo(HashSet()) { field ->
+			require(!field.prefixSearchable) { "Interned field ${field.name} cannot be prefix-searchable" }
+			require(field.codes == null) { "Interned field ${field.name} cannot be coded" }
+			field.name
+		}
+
+	/**
+	 * The `id` of values interned by committed transactions; emptied by [clear] and when it grows past
+	 * [INTERNED_CACHE_LIMIT]. It assumes this instance is the only writer of its table, as for the rows.
+	 */
+	private val committedIds = HashMap<String, Long>()
+
+	/** The `id` of values interned by the current write transaction, kept only if it commits. */
+	private val pendingIds = HashMap<String, Long>()
+
+	/** Looks up and adds interned values; compiled on first use, used and closed only under [mutex]. */
+	private var internedSelect: SupportSQLiteStatement? = null
+	private var internedInsert: SupportSQLiteStatement? = null
 
 	/** Fields that lead a composite index, which serves them instead of a single-column index. */
 	private val compositeLeaders: Set<String> =
@@ -299,12 +331,12 @@ class SQLiteIndex<T : Indexable>(
 	/** Fields read back with each row and passed to [IndexDescriptor.deserialize]; see [readRows]. */
 	private val restoredFields =
 		descriptor.restoredFields.onEach {
-			require(it in fieldColumns && it !in codedFields) { "Restored field $it must be declared and not coded" }
+			require(it in fieldColumns) { "Restored field $it must be declared" }
 		}
 
 	/** The columns [query] reads: the source number, the key, the restored fields, the payload. */
 	private val rowColumns =
-		(listOf("_sid", "_key") + restoredFields.map { fieldColumns.getValue(it) } + "_payload").joinToString(", ")
+		(listOf("_sid", "_key") + restoredFields.map(::valueColumn) + "_payload").joinToString(", ")
 
 	/** The row insert, with a placeholder per column in the order [insertRowLocked] binds them. */
 	private val insertSql =
@@ -640,6 +672,8 @@ class SQLiteIndex<T : Indexable>(
 					db.execSQL("DELETE FROM $sourcesTableName")
 					db.execSQL("DELETE FROM $packagesTableName")
 					if (contentIdentity) db.execSQL("DELETE FROM $pathsTableName")
+					if (internedFields.isNotEmpty()) db.execSQL("DELETE FROM $stringsTableName")
+					committedIds.clear()
 					db.setTransactionSuccessful()
 				} finally {
 					db.endTransaction()
@@ -941,6 +975,10 @@ class SQLiteIndex<T : Indexable>(
 				closed = true
 				insertStatement?.close()
 				insertStatement = null
+				internedSelect?.close()
+				internedSelect = null
+				internedInsert?.close()
+				internedInsert = null
 				db.close()
 			}
 		}
@@ -1079,7 +1117,7 @@ class SQLiteIndex<T : Indexable>(
 
 				for (field in descriptor.fields) {
 					val col = fieldColumns[field.name]!!
-					append(if (field.name in codedFields) "$col INTEGER, " else "$col TEXT, ")
+					append(if (field.name in codedFields || field.name in internedFields) "$col INTEGER, " else "$col TEXT, ")
 
 					if (field.prefixSearchable) {
 						val lowerCol = prefixColumns[field.name]!!
@@ -1120,9 +1158,15 @@ class SQLiteIndex<T : Indexable>(
 			"CREATE INDEX IF NOT EXISTS idx_${packagesTableName}_parent ON $packagesTableName(parent, _sid)",
 		)
 
-		db.execSQL(
-			"CREATE INDEX IF NOT EXISTS idx_${tableName}_key ON $tableName(_key, _sid)",
-		)
+		if (internedFields.isNotEmpty()) {
+			db.execSQL(
+				"CREATE TABLE IF NOT EXISTS $stringsTableName (id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE)",
+			)
+		}
+
+		if (descriptor.keyLookups) {
+			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_key ON $tableName(_key, _sid)")
+		}
 
 		for (field in descriptor.fields) {
 			if (!hasFieldIndex(field) || field.name in compositeLeaders) continue
@@ -1220,6 +1264,7 @@ class SQLiteIndex<T : Indexable>(
 		val created = HashMap<String, Long>()
 		var moved = emptyMap<String, Long>()
 		db.beginTransaction()
+		pendingIds.clear()
 		try {
 			if (pass != null) checkPassSourceLocked(pass)
 			for (entry in entries) {
@@ -1231,6 +1276,10 @@ class SQLiteIndex<T : Indexable>(
 		} finally {
 			db.endTransaction()
 		}
+		// Reached only once the transaction committed: a rolled-back one leaves no `id` behind.
+		if (committedIds.size + pendingIds.size > INTERNED_CACHE_LIMIT) committedIds.clear()
+		committedIds.putAll(pendingIds)
+		pendingIds.clear()
 		sourcesAddedLocked(created)
 		sourceMap.addAll(moved)
 	}
@@ -1254,6 +1303,7 @@ class SQLiteIndex<T : Indexable>(
 			when {
 				value == null -> stmt.bindNull(i)
 				field.name in codedFields -> stmt.bindLong(i, codeOf(field.name, value).toLong())
+				field.name in internedFields -> stmt.bindLong(i, internedIdLocked(value))
 				else -> stmt.bindString(i, value)
 			}
 			i++
@@ -1386,7 +1436,15 @@ class SQLiteIndex<T : Indexable>(
 		val paths = if (scope == null) listOfNotNull(sourceMap.firstPathOf(sid)) else scope[sid].orEmpty()
 		if (paths.isEmpty()) return emptyList()
 		val restored = HashMap<String, String?>(restoredFields.size)
-		restoredFields.forEachIndexed { i, field -> restored[field] = cursor.getString(2 + i) }
+		restoredFields.forEachIndexed { i, field ->
+			val decoded = decodedFields[field]
+			restored[field] =
+				when {
+					cursor.isNull(2 + i) -> null
+					decoded != null -> decoded.getValue(cursor.getLong(2 + i))
+					else -> cursor.getString(2 + i)
+				}
+		}
 		val key = cursor.getString(1)
 		val payload = cursor.getBlob(2 + restoredFields.size)
 		return paths.map { StoredRow(it, key, restored, payload) }
@@ -1395,6 +1453,33 @@ class SQLiteIndex<T : Indexable>(
 	private fun decode(row: StoredRow): T = descriptor.deserialize(row.payload, row.key, row.sourceId, row.restored)
 
 	private fun effectiveLimit(query: IndexQuery) = if (query.limit > 0) query.limit else Int.MAX_VALUE
+
+	/** The columns of the interned fields. */
+	private val internedColumns: Set<String> by lazy { internedFields.mapTo(HashSet()) { fieldColumns.getValue(it) } }
+
+	/** What a query selects for [field]'s value: the column, or for an interned field the value its `id` stands for. */
+	private fun valueColumn(field: String): String {
+		val col = fieldColumns.getValue(field)
+		return if (field in internedFields) "(SELECT value FROM $stringsTableName WHERE id = $tableName.$col)" else col
+	}
+
+	/** The `id` of [value] in [stringsTableName], interning it if it is new; inside a write transaction only. */
+	private fun internedIdLocked(value: String): Long {
+		committedIds[value]?.let { return it }
+		return pendingIds.getOrPut(value) {
+			val select =
+				internedSelect ?: db.compileStatement("SELECT id FROM $stringsTableName WHERE value = ?").also { internedSelect = it }
+			select.bindString(1, value)
+			try {
+				select.simpleQueryForLong()
+			} catch (_: SQLiteDoneException) {
+				val insert =
+					internedInsert ?: db.compileStatement("INSERT INTO $stringsTableName (value) VALUES (?)").also { internedInsert = it }
+				insert.bindString(1, value)
+				insert.executeInsert()
+			}
+		}
+	}
 
 	/** The code [value] of coded field [fieldName] is stored as. */
 	private fun codeOf(
@@ -1549,6 +1634,8 @@ class SQLiteIndex<T : Indexable>(
 					append(" LIMIT $limit")
 				}
 			}
+		// Distinct ids first, then their values: one lookup per value, not one per row.
+		if (column in internedColumns) return SqlQuery("SELECT value FROM $stringsTableName WHERE id IN ($sql)", args)
 		return SqlQuery(sql, args)
 	}
 
@@ -1710,6 +1797,9 @@ class SQLiteIndex<T : Indexable>(
 				// No row stores an unknown value. Bind as Long: `+` strips affinity, and 2 never equals '2'.
 				codes != null -> codes[value]?.let { and("$marker$col = ?", it.toLong()) } ?: and("0 = 1")
 
+				// A value never interned gives NULL, which equals nothing.
+				field in internedFields -> and("$marker$col = (SELECT id FROM $stringsTableName WHERE value = ?)", value)
+
 				// The lowercased column's index serves it; the exact value only filters.
 				lowerCol != null -> and("$marker$lowerCol = ? AND $col = ?", value.lowercase(), value)
 
@@ -1729,7 +1819,12 @@ class SQLiteIndex<T : Indexable>(
 				and("0 = 1")
 				continue
 			}
-			if (lowerCol != null) {
+			if (field in internedFields) {
+				and(
+					"$marker$col IN (SELECT id FROM $stringsTableName WHERE value IN (${placeholders(distinct.size)}))",
+					*distinct.toTypedArray(),
+				)
+			} else if (lowerCol != null) {
 				val lowered = distinct.map { it.lowercase() }.distinct()
 				and("$marker$lowerCol IN (${placeholders(lowered.size)})", *lowered.toTypedArray())
 				and("$col IN (${placeholders(distinct.size)})", *distinct.toTypedArray())
@@ -1740,6 +1835,7 @@ class SQLiteIndex<T : Indexable>(
 
 		for ((field, prefix) in query.prefixMatch) {
 			require(field !in codedFields) { "Field $field is stored as codes and has no prefix match" }
+			require(field !in internedFields) { "Field $field is interned and has no prefix match" }
 			val lowerCol = prefixColumns[field]
 			// Prefix-searchable fields match case-insensitively through their pre-lowercased column;
 			// everything else matches the stored value as-is.

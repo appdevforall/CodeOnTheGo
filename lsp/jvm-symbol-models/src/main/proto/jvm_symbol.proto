@@ -8,16 +8,17 @@ option java_multiple_files = false;
 
 message JvmSymbolData {
 
+  // Set only when name_form is NAME_EXPLICIT; otherwise the name is rebuilt from the key (ADFA-7485).
   string name = 1;
+  NameForm name_form = 10;
 
-  JvmSymbolKind kind = 5;
-  JvmSourceLanguage language = 6;
   JvmVisibility visibility = 7;
   bool is_deprecated = 8;
 
-  // SQLiteIndex restores the key, source id, short name and package from its columns (ADFA-7436).
-  reserved 2, 3, 4, 9;
-  reserved "short_name", "package_name", "source_id", "key";
+  // SQLiteIndex restores the key, source id, short name and package from its columns (ADFA-7436), and the
+  // kind and language from theirs (ADFA-7485).
+  reserved 2, 3, 4, 5, 6, 9;
+  reserved "short_name", "package_name", "source_id", "key", "kind", "language";
 
   oneof data {
     ClassData class_data = 20;
@@ -30,8 +31,9 @@ message JvmSymbolData {
 
 message ClassData {
 
-  // FQN of the enclosing class (empty for top-level classes)
-  string containing_class_name = 1;
+  // SQLiteIndex restores the containing class from its column (ADFA-7485).
+  reserved 1;
+  reserved "containing_class_name";
 
   // Direct supertypes
   repeated string supertype_names = 2;
@@ -44,6 +46,9 @@ message ClassData {
   bool is_final = 5;
   bool is_inner = 6;
   bool is_static = 7;  // static nested class in Java
+
+  // Set only when it differs from the key, which every scanner uses as the class's internal name (ADFA-7485).
+  optional string internal_name = 8;
 
   KotlinClassData kotlin = 10;
 }
@@ -66,8 +71,9 @@ message KotlinClassData {
 
 message FunctionData {
 
-  // FQN of the containing class (empty for top-level functions)
-  string containing_class_name = 1;
+  // SQLiteIndex restores the containing class from its column (ADFA-7485).
+  reserved 1;
+  reserved "containing_class_name";
 
   // Return type
   string return_type_name = 2;
@@ -103,8 +109,9 @@ message ParameterData {
 }
 
 message KotlinFunctionData {
-  // Extension receiver type
-  string receiver_type_name = 1;
+  // SQLiteIndex restores the receiver type from its column (ADFA-7485).
+  reserved 1;
+  reserved "receiver_type_name";
   string receiver_type_display_name = 2;
 
   // Modifiers
@@ -122,8 +129,9 @@ message KotlinFunctionData {
 
 message FieldData {
 
-  // FQN of the containing class (empty for top-level properties)
-  string containing_class_name = 1;
+  // SQLiteIndex restores the containing class from its column (ADFA-7485).
+  reserved 1;
+  reserved "containing_class_name";
 
   // Type of the field/property
   string type_name = 2;
@@ -140,8 +148,9 @@ message FieldData {
 }
 
 message KotlinPropertyData {
-  // Extension receiver type
-  string receiver_type_name = 1;
+  // SQLiteIndex restores the receiver type from its column (ADFA-7485).
+  reserved 1;
+  reserved "receiver_type_name";
   string receiver_type_display_name = 2;
 
   bool is_const = 3;
@@ -157,8 +166,9 @@ message KotlinPropertyData {
 }
 
 message EnumEntryData {
-  // FQN of the containing enum class
-  string containing_enum_name = 1;
+  // SQLiteIndex restores the containing class from its column (ADFA-7485).
+  reserved 1;
+  reserved "containing_enum_name";
 
   // Ordinal position
   int32 ordinal = 2;
@@ -220,4 +230,13 @@ message KtFileData {
   int64 modificationStamp = 4;
   bool indexed = 5;
   repeated string symbolKeys = 6;
+}
+
+
+// How JvmSymbolData.name relates to the key, so the payload need not repeat it (ADFA-7485).
+enum NameForm {
+  NAME_EXPLICIT = 0;    // the name field holds it
+  NAME_KEY = 1;         // the key itself
+  NAME_KEY_DOTTED = 2;  // the key with '/' and '$' read as '.'
+  NAME_KEY_MEMBER = 3;  // the key up to the first '(' or '@' after its '#'
 }

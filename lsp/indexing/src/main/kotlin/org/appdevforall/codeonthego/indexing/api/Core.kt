@@ -87,10 +87,19 @@ interface IndexDescriptor<T : Indexable> {
 	/**
 	 * Fields whose column values [SQLiteIndex][org.appdevforall.codeonthego.indexing.SQLiteIndex] reads
 	 * back with each row and passes to the four-argument [deserialize], so [serialize] can leave them
-	 * out of the payload. Each must be one of [fields], and not a coded one.
+	 * out of the payload. Each must be one of [fields]; a coded one is passed as the value its code
+	 * stands for, as [fieldValues] gives it.
 	 */
 	val restoredFields: List<String>
 		get() = emptyList()
+
+	/**
+	 * Whether [SQLiteIndex][org.appdevforall.codeonthego.indexing.SQLiteIndex] keeps an SQL index on the
+	 * key, for queries by key alone. Without one, such a query scans the table; leave it on unless no
+	 * caller looks entries up by key, since the index stores every key a second time.
+	 */
+	val keyLookups: Boolean
+		get() = true
 
 	/**
 	 * SQL indexes over several fields, which [SQLiteIndex][org.appdevforall.codeonthego.indexing.SQLiteIndex]
@@ -133,6 +142,11 @@ interface IndexDescriptor<T : Indexable> {
  *                          of values such as a kind. Queries still name values; a value with no code
  *                          matches nothing, and inserting one fails. A coded field cannot be
  *                          prefix-searchable.
+ * @param interned          Whether each distinct value is stored once, in a strings table, and the
+ *                          row holds its number: for a long value many entries repeat, such as a
+ *                          package or a containing class. Value matches and [Index.distinctValues]
+ *                          give the same values, though distinct values may come in another order; an
+ *                          interned field has no prefix match and cannot be coded or prefix-searchable.
  */
 data class IndexField(
 	val name: String,
@@ -140,6 +154,7 @@ data class IndexField(
 	val selective: Boolean = true,
 	val sparse: Boolean = false,
 	val codes: Map<String, Int>? = null,
+	val interned: Boolean = false,
 )
 
 /**
