@@ -5,6 +5,7 @@ import com.itsaky.androidide.activities.areIdeToolsInstalled
 import com.itsaky.androidide.assets.AssetsInstaller
 import com.itsaky.androidide.assets.BundledAssetsInstaller
 import com.itsaky.androidide.plugins.manager.core.PluginManager
+import com.itsaky.androidide.plugins.manager.core.addonFailureReason
 import com.itsaky.androidide.plugins.manager.loaders.PluginLoader
 import com.itsaky.androidide.utils.Environment
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +16,7 @@ import java.util.zip.ZipFile
 
 /**
  * Runs [BundleSync] at most once per process, from the plugin system's start-up, before plugins
- * load: the synced set then loads once. [state] tells the main screen when to show a progress bar
+ * load: the synced set then loads once. [state] tells the screen in front when to show a progress bar
  * and when the bundle's failures are recorded.
  */
 object BundleSyncAtStart {
@@ -31,7 +32,7 @@ object BundleSyncAtStart {
 	fun begin() = startup.begin()
 
 	/**
-	 * Call once the check or sync is over and plugins start to load: the main screen takes its progress
+	 * Call once the check or sync is over and plugins start to load: the screen in front takes its progress
 	 * bar down, and waits for [end] before it reads the failures (ADFA-7383).
 	 */
 	fun loading() = startup.loading()
@@ -67,7 +68,7 @@ object BundleSyncAtStart {
 			onError = { e ->
 				logger.error("Could not apply the bundled add-ons", e)
 				// Only lands when a record exists; without one there is no installed bundle to fail.
-				runCatching { record.recordFailures(mapOf(SYNC_FAILURE_KEY to (e.message ?: e.toString()))) }
+				runCatching { record.recordFailures(mapOf(SYNC_FAILURE_KEY to addonFailureReason(e))) }
 			},
 		)
 	}

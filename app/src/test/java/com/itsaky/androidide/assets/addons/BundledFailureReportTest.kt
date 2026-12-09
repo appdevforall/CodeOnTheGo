@@ -39,6 +39,13 @@ class BundledFailureReportTest {
 		override suspend fun awaitShown() = true
 
 		override suspend fun awaitDismissed() = dismissed.await()
+
+		var dismissCalls = 0
+
+		override fun dismiss() {
+			dismissCalls++
+			dismissed.complete(false)
+		}
 	}
 
 	@Before
@@ -73,6 +80,20 @@ class BundledFailureReportTest {
 			assertThat(bars).hasSize(2)
 			assertThat(bars[1].failures).containsExactly(BundledPluginFailure("com.example.one", "boom"))
 			next.cancel()
+		}
+
+	@Test
+	fun `ending the report takes its bar away, so a covered screen leaves none behind the screen on top`() =
+		runTest {
+			val report = startReport()
+			assertThat(bars.single().dismissCalls).isEqualTo(0)
+
+			// Another screen covers this one: its report ends, as repeatOnLifecycle cancels it on pause.
+			report.cancel()
+			runCurrent()
+
+			assertThat(bars.single().dismissCalls).isEqualTo(1)
+			assertThat(record.unreportedFailures()).containsExactly(BundledPluginFailure("com.example.one", "boom"))
 		}
 
 	@Test

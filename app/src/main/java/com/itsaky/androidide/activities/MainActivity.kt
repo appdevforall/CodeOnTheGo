@@ -48,14 +48,9 @@ import com.itsaky.androidide.analytics.IAnalyticsManager
 import com.itsaky.androidide.analytics.depth
 import com.itsaky.androidide.analytics.selector
 import com.itsaky.androidide.app.EdgeToEdgeIDEActivity
-import com.itsaky.androidide.assets.addons.BundleSyncAtStart
-import com.itsaky.androidide.assets.addons.BundledAddonsRecord
-import com.itsaky.androidide.assets.addons.PluginLoadFailureRecord
-import com.itsaky.androidide.assets.addons.awaitBundleSync
-import com.itsaky.androidide.assets.addons.reportFailures
+import com.itsaky.androidide.assets.addons.reportAddonFailuresWhileInFront
 import com.itsaky.androidide.databinding.ActivityMainBinding
 import com.itsaky.androidide.deeplink.ConsumedRequests
-import com.itsaky.androidide.flashbar.Flashbar
 import com.itsaky.androidide.fragments.MainFragment
 import com.itsaky.androidide.fragments.PackageNameChangeDialogFragment
 import com.itsaky.androidide.fragments.RecentProjectsFragment
@@ -87,9 +82,7 @@ import com.itsaky.androidide.utils.UrlManager
 import com.itsaky.androidide.utils.applyBottomWindowInsetsPadding
 import com.itsaky.androidide.utils.findValidProjects
 import com.itsaky.androidide.utils.flashError
-import com.itsaky.androidide.utils.flashErrorTracked
 import com.itsaky.androidide.utils.flashInfo
-import com.itsaky.androidide.utils.flashProgress
 import com.itsaky.androidide.utils.hasVisibleDialog
 import com.itsaky.androidide.utils.recordProjectOpenedBookkeeping
 import com.itsaky.androidide.utils.resolveDeepLinkProject
@@ -102,7 +95,6 @@ import com.itsaky.androidide.viewmodel.MainViewModel.Companion.SCREEN_TEMPLATE_D
 import com.itsaky.androidide.viewmodel.MainViewModel.Companion.SCREEN_TEMPLATE_LIST
 import com.itsaky.androidide.viewmodel.MainViewModel.Companion.TOOLTIPS_WEB_VIEW
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
@@ -121,7 +113,6 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	private val analyticsManager: IAnalyticsManager by inject()
 	private val recentProjectRepository: RecentProjectRepository by inject()
 	private var feedbackButtonManager: FeedbackButtonManager? = null
-	private var reportingAddonFailures = false
 
 	// Where the current touch on the toolbar began; null outside a touch (e.g. a TalkBack
 	// long-press), which counts as the app name.
@@ -204,6 +195,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onCreate(savedInstanceState)
 
 		MainScreenActions.register(this)
+		reportAddonFailuresWhileInFront()
 
 		// Start WebServer after installation is complete
 		startWebServer()
@@ -371,56 +363,6 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onResume()
 		MainScreenActions.register(this)
 		feedbackButtonManager?.loadFabPosition()
-		reportAddonFailures()
-	}
-
-	/**
-	 * Tells the user once which plugins did not load at start-up, bundled or not (ADFA-7383), and which
-	 * bundled add-ons could not be installed. The failures are
-	 * marked reported only when the user taps the bar's Dismiss button ([reportFailures]); a screen that goes
-	 * away first, as a font scale change recreates it, shows them again next time. The report runs
-	 * until the dismissal, and [reportingAddonFailures] keeps a resume during the report from
-	 * starting a second one.
-	 *
-	 * Waits for the start-up first, showing a progress bar while it installs a new bundle (ADFA-7239),
-	 * so the failures of this start's load are recorded before they are read.
-	 */
-	private fun reportAddonFailures() {
-		if (reportingAddonFailures) return
-		reportingAddonFailures = true
-		lifecycleScope.launch {
-			try {
-				awaitBundleSync()
-				// inFilesDir resolves a canonical path, a disk read that stays off the main thread.
-				val logs =
-					withContext(Dispatchers.IO) {
-						listOf(PluginLoadFailureRecord.inFilesDir(filesDir), BundledAddonsRecord.inFilesDir(filesDir))
-					}
-				logs.reportFailures { failures ->
-					flashErrorTracked(
-						getString(
-							string.msg_addons_failed,
-							failures.joinToString("\n") { "${it.pluginId}: ${it.message}" },
-						),
-					)
-				}
-			} finally {
-				reportingAddonFailures = false
-			}
-		}
-	}
-
-	private suspend fun awaitBundleSync() {
-		// The screen can resume before the plugin system starts. If it never does (a failed
-		// start-up that is retried later), stop waiting and report what is recorded.
-		var bar: Flashbar? = null
-		awaitBundleSync(
-			state = BundleSyncAtStart.state,
-			startTimeoutMs = BUNDLE_SYNC_START_TIMEOUT_MS,
-			loadTimeoutMs = BUNDLE_LOAD_TIMEOUT_MS,
-			showProgress = { bar = this@MainActivity.flashProgress { message(getString(string.msg_updating_bundled_addons)) } },
-			hideProgress = { withContext(NonCancellable + Dispatchers.Main) { bar?.dismiss() } },
-		)
 	}
 
 	override fun onPause() {
@@ -895,12 +837,5 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	companion object {
 		private const val KEY_CONSUMED_DEEP_LINK_REQUESTS = "consumedDeepLinkRequests"
 		private const val KEY_UNRESOLVED_DEEP_LINK_REQUESTS = "unresolvedDeepLinkRequests"
-
-		/** How long the main screen waits for the plugin system to begin its bundle check. */
-		private const val BUNDLE_SYNC_START_TIMEOUT_MS = 30_000L
-
-		// Loading plugins after a sync can hang in a plugin's own start-up; the failures recorded by
-		// then are reported anyway.
-		private const val BUNDLE_LOAD_TIMEOUT_MS = 60_000L
 	}
 }

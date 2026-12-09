@@ -180,6 +180,9 @@ interface TrackedFlashbar {
 	 * as its lifecycleScope.
 	 */
 	suspend fun awaitDismissed(): Boolean
+
+	/** Takes the bar away, as a tap would: [awaitDismissed] then returns false. Safe from any thread. */
+	fun dismiss()
 }
 
 /**
@@ -233,11 +236,15 @@ private fun Activity.showTrackedFlashBar(
 		},
 	)
 
-	runOnUiThread { builder.build().show() }
+	// Built and shown on the UI thread; dismiss() runs there after this, so it always finds the bar.
+	var bar: Flashbar? = null
+	runOnUiThread { bar = builder.build().also { it.show() } }
 	return object : TrackedFlashbar {
 		override suspend fun awaitShown() = withTimeoutOrNull(FLASH_SHOWN_TIMEOUT_MS) { shown.await() } != null
 
 		override suspend fun awaitDismissed() = dismissed.await()
+
+		override fun dismiss() = runOnUiThread { bar?.dismiss() }
 	}
 }
 

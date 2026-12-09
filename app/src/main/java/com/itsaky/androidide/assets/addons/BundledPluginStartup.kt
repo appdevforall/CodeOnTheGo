@@ -1,5 +1,6 @@
 package com.itsaky.androidide.assets.addons
 
+import com.itsaky.androidide.plugins.manager.core.addonFailureReason
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -26,7 +27,7 @@ class BundledPluginStartup(
 			} catch (e: CancellationException) {
 				throw e
 			} catch (e: Exception) {
-				e.message ?: e.toString()
+				addonFailureReason(e)
 			}
 		record.recordFailures(pluginIds.associateWith { reloadFailure })
 		return false

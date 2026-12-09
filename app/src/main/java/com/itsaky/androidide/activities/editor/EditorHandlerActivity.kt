@@ -65,6 +65,7 @@ import com.itsaky.androidide.app.BaseApplication
 import com.itsaky.androidide.app.EditorEvents
 import com.itsaky.androidide.app.EditorProviderImpl
 import com.itsaky.androidide.app.IDEApplication
+import com.itsaky.androidide.assets.addons.reportAddonFailuresWhileInFront
 import com.itsaky.androidide.databinding.FileActionPopupWindowBinding
 import com.itsaky.androidide.databinding.FileActionPopupWindowItemBinding
 import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
@@ -323,6 +324,8 @@ open class EditorHandlerActivity :
 			return
 		}
 		didCompleteLiveOnCreate = true
+		// With "Open last project" on, this screen opens over the main screen at start-up and hides its bar.
+		reportAddonFailuresWhileInFront()
 
 		// Registered here (right after super.onCreate() finishes wiring the toolbar/action registry),
 		// not just onResume (see there too), so this instance is discoverable via

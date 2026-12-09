@@ -1,6 +1,7 @@
 package com.itsaky.androidide.assets.addons
 
 import com.itsaky.androidide.utils.TrackedFlashbar
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -13,10 +14,10 @@ import kotlin.coroutines.CoroutineContext
  * touch-dismiss experiment allows and which can happen by accident, closes it but leaves the
  * failures unreported, so the next report shows them again.
  *
- * If the caller's scope ends first - the screen went away, say recreated by a font scale change - the
- * failures stay unreported and the next report shows them again. Destroying an activity fires no
- * dismiss callback, so only the user ends the wait. A failure recorded while the bar is up is not
- * marked: it was not on the bar.
+ * If the caller's scope ends first - the screen went away, say recreated by a font scale change, or
+ * another screen covered it - the bar is taken away, the failures stay unreported, and the next
+ * report shows them again. Destroying an activity fires no dismiss callback, so only the user or the
+ * scope ends the wait. A failure recorded while the bar is up is not marked: it was not on the bar.
  */
 suspend fun FailureLog.reportFailures(
 	io: CoroutineContext = Dispatchers.IO,
@@ -39,7 +40,15 @@ suspend fun List<FailureLog>.reportFailures(
 		}
 	if (failures.isEmpty()) return
 	val bar = show(failures) ?: return
-	if (!bar.awaitDismissed()) return
+	val byDismissButton =
+		try {
+			bar.awaitDismissed()
+		} catch (e: CancellationException) {
+			// A covered screen keeps its bar up behind the screen on top (ADFA-7383, device check).
+			bar.dismiss()
+			throw e
+		}
+	if (!byDismissButton) return
 	// The user dismissed the bar: record that even if the screen goes away now.
 	withContext(NonCancellable + io) { forEach { log -> runCatching { log.markReported(failures) } } }
 }
