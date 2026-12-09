@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.asFlow
@@ -282,6 +283,8 @@ class CompletionCandidateQueryTest {
 				backing.insertAll(librarySymbols(source).asSequence())
 			}
 			backing.optimize()
+			// optimize() skips ANALYZE on SQLite older than 3.32, which would leave this test planning without statistics.
+			assertThat(statisticsRows()).isGreaterThan(0)
 
 			val prefixPlan =
 				backing.explainQuery(
@@ -306,6 +309,17 @@ class CompletionCandidateQueryTest {
 			assertThat(exactPlan).contains(CANDIDATE_INDEX)
 		}
 
+	/** Counts the symbols table's `sqlite_stat1` rows over a second connection; 0 without the table. */
+	private fun statisticsRows(): Int =
+		SQLiteDatabase.openDatabase(context.getDatabasePath(DB_NAME).path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+			val hasStatTable =
+				db.rawQuery("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'", null).use { it.moveToFirst() }
+			if (!hasStatTable) return@use 0
+			db.rawQuery("SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = '$SYMBOLS_TABLE'", null).use {
+				if (it.moveToFirst()) it.getInt(0) else 0
+			}
+		}
+
 	/** 100 symbols: 10 classes, 5 top-level functions, 45 member functions and 40 fields. */
 	private fun librarySymbols(sourceId: String): List<JvmSymbol> =
 		buildList {
@@ -326,5 +340,6 @@ class CompletionCandidateQueryTest {
 		const val A = "/a.jar"
 		const val B = "/b.jar"
 		const val CANDIDATE_INDEX = "idx_jvm_symbols_f_completion_f_name_lower"
+		const val SYMBOLS_TABLE = "jvm_symbols"
 	}
 }
