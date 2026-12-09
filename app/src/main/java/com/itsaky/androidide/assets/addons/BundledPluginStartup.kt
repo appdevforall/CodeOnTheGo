@@ -15,11 +15,15 @@ class BundledPluginStartup(
 	/** What the user reads for a reload that failed ([com.itsaky.androidide.plugins.manager.core.addonFailureReason]). */
 	private val reason: (Exception) -> String,
 ) {
-	/** True when there was nothing to start or the reload finished, so its failures can be read. */
+	/**
+	 * True only when the reload finished, so its failures can be read. With nothing to start there was
+	 * no reload: the plugin manager's list may still be filling from the start-up load, which records
+	 * its own list when it finishes.
+	 */
 	suspend fun start(): Boolean {
 		val pluginIds = record.read()?.pluginIds.orEmpty()
 		// A thin build copied no plugin, so there is nothing to start.
-		if (pluginIds.isEmpty()) return true
+		if (pluginIds.isEmpty()) return false
 
 		val reloadFailure =
 			try {

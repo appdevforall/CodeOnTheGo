@@ -17,8 +17,14 @@ private val DEX_CLASS_NOT_FOUND = Regex("""Didn't find class "([^"]+)"""")
 // ART names a class it could not link in its descriptor form.
 private val FAILED_RESOLUTION = Regex("""Failed resolution of: L([^;]+);""")
 
-// Not the path of a URL: https://host/a/b keeps its host.
-private val ABSOLUTE_PATH = Regex("""(?<![\w.:/])/(?:[^\s"'\[\],:;/]+/)+([^\s"'\[\],:;/]+)""")
+// Group 1 is a whole URL, kept as it is; group 2 the file name of an absolute path. A folder name may
+// hold single spaces (/storage/emulated/0/My Plugins/x.cgp) but not end with one, so "/a/x.cgp and /b/y"
+// stays two paths.
+private val URL_OR_ABSOLUTE_PATH =
+	Regex(
+		"""([A-Za-z][\w+.-]*://[^\s"'\[\]]*)""" +
+			"""|(?<![\w.:/])/(?:[^\s"'\[\],:;/]+(?: [^\s"'\[\],:;/]+)*/)+([^\s"'\[\],:;/]+)""",
+	)
 
 /** The sentences [addonFailureReason] writes itself, so they can be given in the user's language. */
 interface AddonFailureTexts {
@@ -46,7 +52,9 @@ fun addonFailureReason(
 	}
 	val firstLine = error.message?.substringBefore('\n')?.trim()
 	val message = if (firstLine.isNullOrEmpty()) error.javaClass.simpleName else firstLine
-	return message.replace(ABSOLUTE_PATH) { it.groupValues[1] }.take(MAX_REASON_LENGTH)
+	return message
+		.replace(URL_OR_ABSOLUTE_PATH) { match -> match.groupValues[1].ifEmpty { match.groupValues[2] } }
+		.take(MAX_REASON_LENGTH)
 }
 
 /** Whether Code on the Go, not the plugin, provides the class [name]. */

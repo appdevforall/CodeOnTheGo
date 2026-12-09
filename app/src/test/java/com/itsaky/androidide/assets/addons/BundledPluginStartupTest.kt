@@ -28,11 +28,11 @@ class BundledPluginStartupTest {
 	private fun writeBundle(vararg pluginIds: String) = record.write(BundledAddonsState("fp", pluginIds.toList()))
 
 	@Test
-	fun `no record or a thin one starts nothing`() {
+	fun `no record or a thin one starts nothing, and gives no failures to read`() {
 		runBlocking {
-			assertThat(startup().start()).isTrue()
+			assertThat(startup().start()).isFalse()
 			record.write(BundledAddonsState("fp"))
-			assertThat(startup().start()).isTrue()
+			assertThat(startup().start()).isFalse()
 
 			assertThat(reloads).isEqualTo(0)
 		}

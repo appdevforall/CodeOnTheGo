@@ -76,6 +76,27 @@ class AddonFailureReasonTest {
 	}
 
 	@Test
+	fun `a URL keeps its whole path, even after a dash`() {
+		val url = "https://addons.appdevforall.org/releases-/v1/plugin.cgp"
+
+		assertThat(addonFailureReason(java.io.IOException("Unable to fetch $url"))).isEqualTo("Unable to fetch $url")
+	}
+
+	@Test
+	fun `a path through folders with spaces is cut to its file name`() {
+		val reason = addonFailureReason(java.io.IOException("/storage/emulated/0/My Plugins/cache/x.cgp: open failed: EACCES"))
+
+		assertThat(reason).isEqualTo("x.cgp: open failed: EACCES")
+	}
+
+	@Test
+	fun `two paths separated by words stay two paths`() {
+		val reason = addonFailureReason(java.io.IOException("cannot move /data/a/x.cgp to /data/b/y.cgp"))
+
+		assertThat(reason).isEqualTo("cannot move x.cgp to y.cgp")
+	}
+
+	@Test
 	fun `any other message keeps its first line, with each path cut to its file name`() {
 		val reason =
 			addonFailureReason(
