@@ -21,7 +21,6 @@ android {
 
 kotlin {
 	compilerOptions {
-		jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 		// Emit metadata every supported on-device Kotlin compiler can read (<= 2.0.0), so a
 		// device still on an older bundled toolchain keeps working after a KOTLIN_VERSION bump.
 		// This jar ships in the plugin-api coordinate on-device plugins compile against.
@@ -29,6 +28,13 @@ kotlin {
 		languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
 		jvmDefault.set(org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode.ENABLE)
 	}
+}
+
+// Set on the tasks, not the extension: the root build sets every KotlinCompile task to
+// BuildConfig.JAVA_VERSION, and a task value beats the extension's. This published jar stays
+// on Java 17 so plugin authors building on a JDK 17 can still compile against it.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+	compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 }
 
 configureApiDump("release") {

@@ -29,8 +29,8 @@ plugins {
 allprojects {
 	plugins.withId("java-library") {
 		extensions.configure<JavaPluginExtension> {
-			sourceCompatibility = JavaVersion.VERSION_17
-			targetCompatibility = JavaVersion.VERSION_17
+			sourceCompatibility = JavaVersion.VERSION_21
+			targetCompatibility = JavaVersion.VERSION_21
 		}
 	}
 
@@ -39,6 +39,6 @@ allprojects {
 	}
 
 	tasks.withType<KotlinCompile> {
-		compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+		compilerOptions.jvmTarget.set(JvmTarget.JVM_21)
 	}
 }
