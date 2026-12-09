@@ -3,12 +3,16 @@ package org.appdevforall.codeonthego.indexing.jvm
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.indexing.jvm.JarContentIdentity.identityOf
 import org.appdevforall.codeonthego.indexing.jvm.JarContentIdentity.pathIdentity
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import java.io.File
+import java.util.Enumeration
+import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 @RunWith(JUnit4::class)
@@ -62,6 +66,17 @@ class JarContentIdentityTest {
 
 		for (f in listOf(garbage, directory, file("missing.jar"))) assertThat(identityOf(f)).isEqualTo(pathIdentity(f))
 		assertThat(pathIdentity(garbage)).isEqualTo("p:4:${garbage.lastModified()}:" + garbage.absolutePath)
+	}
+
+	@Test
+	fun `an open zip whose entries cannot be read rethrows instead of giving a path identity`() {
+		val jar = writeClassesJar(file("lib.jar"), "p/A")
+		val broken =
+			object : ZipFile(jar) {
+				override fun entries(): Enumeration<out ZipEntry> = throw ZipException("central directory unreadable")
+			}
+
+		broken.use { zip -> assertThrows(ZipException::class.java) { identityOf(zip, jar) } }
 	}
 
 	@Test

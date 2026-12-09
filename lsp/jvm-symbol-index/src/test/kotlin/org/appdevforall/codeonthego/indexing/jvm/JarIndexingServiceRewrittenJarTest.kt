@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.projects.api.Workspace
 import io.mockk.mockk
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
 import org.appdevforall.codeonthego.indexing.service.IndexKey
@@ -18,6 +19,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -87,15 +89,20 @@ class JarIndexingServiceRewrittenJarTest {
 					)
 				JvmSymbolIndex(backing, BackgroundIndexer(backing))
 			},
-			jarScanner = { jarPath, sourceId, identity ->
-				if (rewriteBeforeFirstScan.getAndSet(false)) {
-					val jar = jarPath.toFile()
-					writeClassesJar(jar, "p/Zz")
-					jar.setLastModified(jar.lastModified() + 10_000L)
-				}
-				CombinedJarScanner.scan(jarPath, sourceId, expectedIdentity = identity)
-			},
 		) {
+		override fun scanJar(
+			jarPath: Path,
+			sourceId: String,
+			identity: String,
+		): Flow<JvmSymbol> {
+			if (rewriteBeforeFirstScan.getAndSet(false)) {
+				val jar = jarPath.toFile()
+				writeClassesJar(jar, "p/Zz")
+				jar.setLastModified(jar.lastModified() + 10_000L)
+			}
+			return super.scanJar(jarPath, sourceId, identity)
+		}
+
 		override val id = "jar-indexing-service-rewritten-jar-test"
 		override val indexKey = KEY
 		override val dbName = DB_NAME

@@ -37,22 +37,19 @@ internal object JarContentIdentity {
 	 * The identity of [zip], already open on [jar], equal to [identityOf] of [jar] while the file is
 	 * unchanged. [CombinedJarScanner.scan] checks it against the identity a scan was submitted under,
 	 * so the identity and the rows come from the same open file even when the path is rewritten.
+	 * Rethrows a failure to read [zip]'s entries, which [identityOf] of [jar] turns into [pathIdentity].
 	 */
 	fun identityOf(
 		zip: ZipFile,
 		jar: File,
 	): String {
 		val entries = ArrayList<Entry>()
-		try {
-			val all = zip.entries()
-			while (all.hasMoreElements()) {
-				val e = all.nextElement()
-				if (!CombinedJarScanner.isIndexableClassEntry(e.name)) continue
-				if (e.size < 0 || e.crc < 0) return pathIdentity(jar)
-				entries.add(Entry(e.name, e.name.toByteArray(Charsets.UTF_8), e.size, e.crc))
-			}
-		} catch (_: Exception) {
-			return pathIdentity(jar)
+		val all = zip.entries()
+		while (all.hasMoreElements()) {
+			val e = all.nextElement()
+			if (!CombinedJarScanner.isIndexableClassEntry(e.name)) continue
+			if (e.size < 0 || e.crc < 0) return pathIdentity(jar)
+			entries.add(Entry(e.name, e.name.toByteArray(Charsets.UTF_8), e.size, e.crc))
 		}
 		entries.sortWith(compareBy<Entry>({ it.name }, { it.size }, { it.crc }))
 
