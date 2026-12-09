@@ -57,21 +57,38 @@ object CombinedJarScanner {
 	 * corrupt file, etc.). A per-entry parse failure is logged and skipped instead, since the JAR as
 	 * a whole is still readable. A JAR that no longer exists (deleted after the caller listed it)
 	 * rethrows the open failure unwrapped instead, since the file is gone rather than unreadable.
+	 * @throws JarChangedException with an [expectedIdentity], if the open JAR's
+	 * [identity][JarContentIdentity] is another, before anything is emitted, or if the file's
+	 * [stat][jarFingerprint] changed while it was read, after the last emit. The scan reads the file
+	 * it opened, which a rewrite of the path after the identity was read may have replaced, so this
+	 * keeps rows of other classes from being stored under [expectedIdentity] and shown for every
+	 * path with that identity. The source then gets no fingerprint, and the next pass reads the
+	 * path's identity again.
 	 */
 	fun scan(
 		jarPath: Path,
 		sourceId: String = jarPath.pathString,
+		expectedIdentity: String? = null,
 	): Flow<JvmSymbol> =
 		flow {
+			val file = jarPath.toFile()
+			// Taken before the open, so a rewrite in place at any time after it changes the stat.
+			val statBefore = if (expectedIdentity != null) jarFingerprint(file) else null
 			val jar =
 				try {
-					JarFile(jarPath.toFile())
+					JarFile(file)
 				} catch (e: Exception) {
 					if (jarPath.notExists()) throw e
 					throw UnreadableJarException(jarPath, e)
 				}
 
 			jar.use {
+				if (expectedIdentity != null) {
+					val identity = JarContentIdentity.identityOf(jar, file)
+					if (identity != expectedIdentity) {
+						throw JarChangedException(jarPath, "identity $identity, expected $expectedIdentity")
+					}
+				}
 				val entries = jar.entries()
 				while (entries.hasMoreElements()) {
 					val entry = entries.nextElement()
@@ -99,6 +116,10 @@ object CombinedJarScanner {
 
 					symbols?.forEach { emit(it) }
 				}
+			}
+			if (statBefore != null) {
+				val statAfter = jarFingerprint(file)
+				if (statAfter != statBefore) throw JarChangedException(jarPath, "stat $statAfter, was $statBefore")
 			}
 		}
 
@@ -145,3 +166,12 @@ class UnreadableJarException(
 	val path: Path,
 	cause: Throwable,
 ) : Exception("Failed to open JAR: $path", cause)
+
+/**
+ * Thrown by [CombinedJarScanner.scan] when the JAR at [path] no longer has the identity its scan was
+ * submitted under, or was rewritten while the scan read it.
+ */
+class JarChangedException(
+	val path: Path,
+	message: String,
+) : Exception("JAR changed since it was identified: $path ($message)")

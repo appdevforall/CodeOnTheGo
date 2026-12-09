@@ -26,16 +26,30 @@ internal object JarContentIdentity {
 	fun identityOf(jar: File): String {
 		// Not opened: opening a FIFO for reading blocks until a writer appears.
 		if (!jar.isFile) return pathIdentity(jar)
+		return try {
+			ZipFile(jar).use { zip -> identityOf(zip, jar) }
+		} catch (_: Exception) {
+			pathIdentity(jar)
+		}
+	}
+
+	/**
+	 * The identity of [zip], already open on [jar], equal to [identityOf] of [jar] while the file is
+	 * unchanged. [CombinedJarScanner.scan] checks it against the identity a scan was submitted under,
+	 * so the identity and the rows come from the same open file even when the path is rewritten.
+	 */
+	fun identityOf(
+		zip: ZipFile,
+		jar: File,
+	): String {
 		val entries = ArrayList<Entry>()
 		try {
-			ZipFile(jar).use { zip ->
-				val all = zip.entries()
-				while (all.hasMoreElements()) {
-					val e = all.nextElement()
-					if (!CombinedJarScanner.isIndexableClassEntry(e.name)) continue
-					if (e.size < 0 || e.crc < 0) return pathIdentity(jar)
-					entries.add(Entry(e.name, e.name.toByteArray(Charsets.UTF_8), e.size, e.crc))
-				}
+			val all = zip.entries()
+			while (all.hasMoreElements()) {
+				val e = all.nextElement()
+				if (!CombinedJarScanner.isIndexableClassEntry(e.name)) continue
+				if (e.size < 0 || e.crc < 0) return pathIdentity(jar)
+				entries.add(Entry(e.name, e.name.toByteArray(Charsets.UTF_8), e.size, e.crc))
 			}
 		} catch (_: Exception) {
 			return pathIdentity(jar)
