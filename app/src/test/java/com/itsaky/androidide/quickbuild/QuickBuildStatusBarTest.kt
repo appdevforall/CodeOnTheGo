@@ -306,9 +306,9 @@ class QuickBuildStatusBarTest {
 		assertThat(update(null, QuickBuildStatus.from(refused))).isEqualTo(off)
 		assertThat(update(QuickBuildStatus.Provisioning(), QuickBuildStatus.from(failed)))
 			.isEqualTo(QuickBuildStatusBarUpdate.Show(R.string.quick_build_status_start_failed))
-		// A save clears the carried refusal as it does a failure.
+		// A save keeps the carried refusal: the next tap is refused the same way (4af438c06d).
 		assertThat(QuickBuildStatus.from(reducer.reduce(refused, SessionEvent.FileSaved).state))
-			.isEqualTo(QuickBuildStatus.Hidden())
+			.isEqualTo(QuickBuildStatus.Hidden(lastStartFailed = true, startRefused = true))
 	}
 
 	@Test
