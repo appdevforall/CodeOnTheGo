@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.indexing.jvm
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import org.appdevforall.codeonthego.indexing.util.SourceChangedException
 import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
 import org.jetbrains.kotlin.analysis.api.impl.base.util.LibraryUtils
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VfsUtilCore
@@ -57,18 +58,30 @@ object CombinedJarScanner {
 	 * corrupt file, etc.). A per-entry parse failure is logged and skipped instead, since the JAR as
 	 * a whole is still readable. A JAR that no longer exists (deleted after the caller listed it)
 	 * rethrows the open failure unwrapped instead, since the file is gone rather than unreadable.
+	 */
+	fun scan(
+		jarPath: Path,
+		sourceId: String = jarPath.pathString,
+	): Flow<JvmSymbol> = scan(jarPath, sourceId, expectedIdentity = null)
+
+	/**
+	 * [scan], and with an [expectedIdentity], also checks that the JAR it reads still has it.
+	 *
+	 * @throws UnreadableJarException as [scan] does, and also if the open JAR's entries cannot be read
+	 * to compute its identity.
 	 * @throws JarChangedException with an [expectedIdentity], if the open JAR's
 	 * [identity][JarContentIdentity] is another, before anything is emitted, or if the file's
 	 * [stat][jarFingerprint] changed while it was read, after the last emit. The scan reads the file
 	 * it opened, which a rewrite of the path after the identity was read may have replaced, so this
 	 * keeps rows of other classes from being stored under [expectedIdentity] and shown for every
 	 * path with that identity. The source then gets no fingerprint, and the next pass reads the
-	 * path's identity again.
+	 * path's identity again. A JAR replaced by a rename during the scan fails the stat check the same
+	 * way, and is rescanned on the next refresh.
 	 */
-	fun scan(
+	internal fun scan(
 		jarPath: Path,
-		sourceId: String = jarPath.pathString,
-		expectedIdentity: String? = null,
+		sourceId: String,
+		expectedIdentity: String?,
 	): Flow<JvmSymbol> =
 		flow {
 			val file = jarPath.toFile()
@@ -84,7 +97,12 @@ object CombinedJarScanner {
 
 			jar.use {
 				if (expectedIdentity != null) {
-					val identity = JarContentIdentity.identityOf(jar, file)
+					val identity =
+						try {
+							JarContentIdentity.identityOf(jar, file)
+						} catch (e: Exception) {
+							throw UnreadableJarException(jarPath, e)
+						}
 					if (identity != expectedIdentity) {
 						throw JarChangedException(jarPath, "identity $identity, expected $expectedIdentity")
 					}
@@ -171,7 +189,7 @@ class UnreadableJarException(
  * Thrown by [CombinedJarScanner.scan] when the JAR at [path] no longer has the identity its scan was
  * submitted under, or was rewritten while the scan read it.
  */
-class JarChangedException(
+internal class JarChangedException(
 	val path: Path,
 	message: String,
-) : Exception("JAR changed since it was identified: $path ($message)")
+) : SourceChangedException("JAR changed since it was identified: $path ($message)")
