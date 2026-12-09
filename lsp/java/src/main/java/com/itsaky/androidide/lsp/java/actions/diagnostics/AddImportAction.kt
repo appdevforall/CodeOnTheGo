@@ -159,7 +159,13 @@ class AddImportAction : BaseJavaCodeAction() {
 		}
 
 		val client = data.getLanguageClient() ?: return
-		val compiler = JavaCompilerProvider.get(module, data.requireFile())
+		// postExec runs on the main thread, so it must not wait for a project reset. One is pending only
+		// if the project re-synced since execAction looked the candidates up.
+		val compiler = JavaCompilerProvider.getIfReady(module, data.requirePath())
+		if (compiler == null) {
+			log.warn("Java compilers not ready; cannot add the import")
+			return
+		}
 		val actions = mutableListOf<CodeActionItem>()
 
 		for (index in result.rewrites.indices) {

@@ -41,7 +41,8 @@ abstract class AdvancedJavaEditHandler(
 		column: Int,
 		index: Int,
 	) {
-		val compiler = JavaCompilerProvider.forFile(file) ?: return
+		// Runs on the main thread when a completion is applied, so it must not wait for a project reset.
+		val compiler = JavaCompilerProvider.forFileIfReady(file) ?: return
 		performEdits(compiler, editor, item)
 
 		executeCommand(editor, item.command)

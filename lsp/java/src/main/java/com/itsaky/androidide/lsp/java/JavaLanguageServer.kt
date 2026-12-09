@@ -94,6 +94,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
+import java.util.function.Supplier
 import kotlin.concurrent.withLock
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -145,6 +146,11 @@ class JavaLanguageServer : ILanguageServer {
 	internal val hasUsedJavac: Boolean
 		get() = compilerLifecycleLock.withLock { javacUsed }
 
+	/** Whether this thread holds the lifecycle lock; lets a test see that a destroy runs under it. */
+	@VisibleForTesting
+	internal val holdsCompilerLifecycleLock: Boolean
+		get() = compilerLifecycleLock.isHeldByCurrentThread
+
 	/**
 	 * Whether [shutdown] has run. Exposed because the lifecycle is otherwise unobservable from
 	 * outside -- every path returns `NO_MODULE_COMPILER` for its own reasons, so a test cannot tell
@@ -170,8 +176,58 @@ class JavaLanguageServer : ILanguageServer {
 		private val log = LoggerFactory.getLogger(JavaLanguageServer::class.java)
 	}
 
+	// Code actions, the debugger and edit handlers get compilers from JavaCompilerProvider's static
+	// lookups; this puts them through the same lifecycle as getCompiler(). Unlike getCompiler(), a
+	// failed reset returns nothing instead of throwing: those callers have no failure handling.
+	private val compilerLookupLifecycle =
+		object : JavaCompilerProvider.Lifecycle {
+			override fun <T> lookup(
+				lookup: Supplier<T>,
+				whenClosed: Supplier<T>,
+			): T =
+				compilerLifecycleLock.withLock {
+					if (compilerLifecycle == CompilerLifecycle.SHUTDOWN) {
+						return@withLock whenClosed.get()
+					}
+					javacUsed = true
+					try {
+						ensureProjectReset()
+					} catch (e: CancellationException) {
+						throw e
+					} catch (e: Throwable) {
+						// ensureProjectReset() logged it and re-queued the workspace.
+						log.warn("Project reset failed; no compiler for this lookup")
+						return@withLock whenClosed.get()
+					}
+					lookup.get()
+				}
+
+			override fun <T> lookupIfReady(
+				lookup: Supplier<T>,
+				whenNotReady: Supplier<T>,
+			): T {
+				if (!compilerLifecycleLock.tryLock()) {
+					return whenNotReady.get()
+				}
+				try {
+					val resetPending = compilerLifecycle == CompilerLifecycle.PENDING && pendingWorkspace != null
+					if (compilerLifecycle == CompilerLifecycle.SHUTDOWN ||
+						compilerLifecycle == CompilerLifecycle.RESETTING ||
+						resetPending
+					) {
+						return whenNotReady.get()
+					}
+					javacUsed = true
+					return lookup.get()
+				} finally {
+					compilerLifecycleLock.unlock()
+				}
+			}
+		}
+
 	init {
 		applySettings(JavaServerSettings.getInstance())
+		JavaCompilerProvider.setLifecycle(compilerLookupLifecycle)
 
 		if (!EventBus.getDefault().isRegistered(this)) {
 			EventBus.getDefault().register(this)
@@ -501,7 +557,9 @@ class JavaLanguageServer : ILanguageServer {
 				if (isCancelled(failure.error)) {
 					return true
 				}
-				JavaCompilerProvider.getInstance().destroy()
+				// Under the lock, like every other destroy: getCompiler() and onContentChange() may be
+				// using these compilers.
+				compilerLifecycleLock.withLock { JavaCompilerProvider.getInstance().destroy() }
 				true
 			}
 		}
