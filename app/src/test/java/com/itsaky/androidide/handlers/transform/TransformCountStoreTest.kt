@@ -39,8 +39,47 @@ class TransformCountStoreTest {
 		store().record(BUILD_KEY, 871)
 		assertThat(store().record(BUILD_KEY, 435)).isFalse()
 		assertThat(store().expectedTotal(BUILD_KEY)).isEqualTo(871)
+		// Half or more lowers the total only on the second such run in a row.
+		assertThat(store().record(BUILD_KEY, 436)).isFalse()
 		assertThat(store().record(BUILD_KEY, 436)).isTrue()
 		assertThat(store().expectedTotal(BUILD_KEY)).isEqualTo(436)
+	}
+
+	@Test
+	fun `a partial run after a cancelled one keeps the true total`() {
+		// The first full build was cancelled at 60%; the next one transforms the other 40% and a little more.
+		store().record(BUILD_KEY, 871)
+		assertThat(store().record(BUILD_KEY, 500)).isFalse()
+		assertThat(store().expectedTotal(BUILD_KEY)).isEqualTo(871)
+	}
+
+	@Test
+	fun `a project that really shrank lowers its total on the second lower run`() {
+		store().record(BUILD_KEY, 871)
+		assertThat(store().record(BUILD_KEY, 500)).isFalse()
+		assertThat(store().record(BUILD_KEY, 480)).isTrue()
+		// The larger of the two lower runs, since either may have missed a few transforms.
+		assertThat(store().expectedTotal(BUILD_KEY)).isEqualTo(500)
+		assertThat(store().expectedTotal("sync")).isNull()
+	}
+
+	@Test
+	fun `a full run between two lower runs keeps the true total`() {
+		store().record(BUILD_KEY, 871)
+		store().record(BUILD_KEY, 500)
+		// The total is unchanged, but the lower run waiting for a second is forgotten.
+		assertThat(store().record(BUILD_KEY, 871)).isFalse()
+		assertThat(store().record(BUILD_KEY, 500)).isFalse()
+		assertThat(store().expectedTotal(BUILD_KEY)).isEqualTo(871)
+	}
+
+	@Test
+	fun `a lower run of one key does not count toward another`() {
+		store().record(BUILD_KEY, 871)
+		store().record("sync", 406)
+		store().record("sync", 300)
+		assertThat(store().record(BUILD_KEY, 500)).isFalse()
+		assertThat(store().expectedTotal(BUILD_KEY)).isEqualTo(871)
 	}
 
 	@Test
