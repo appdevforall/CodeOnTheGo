@@ -358,10 +358,14 @@ class SQLiteIndex<T : Indexable>(
 			}
 			// CREATE INDEX IF NOT EXISTS silently skips an index whose generated name is already taken.
 			// Only indexes that are created count, so a leader's suppressed field index does not.
-			val names =
-				descriptor.fields
-					.filter { hasFieldIndex(it) && it.name !in leaders }
-					.mapTo(HashSet()) { sqlNameKey(fieldIndexName(it.name)) }
+			val names = HashSet<String>()
+			for (field in descriptor.fields) {
+				if (!hasFieldIndex(field) || field.name in leaders) continue
+				// A NOCASE field's index ends in _lower, so a field named x_lower would take x's name.
+				require(names.add(sqlNameKey(fieldIndexName(field.name)))) {
+					"Field ${field.name} of ${descriptor.name} has the same index name as another field"
+				}
+			}
 			for (index in descriptor.compositeIndexes) {
 				require(names.add(sqlNameKey(compositeIndexName(index)))) {
 					"Composite index ${index.fields} of ${descriptor.name} has the same name as another index"
@@ -517,8 +521,10 @@ class SQLiteIndex<T : Indexable>(
 	override fun distinctValues(
 		fieldName: String,
 		query: IndexQuery,
-	): Sequence<String> =
-		runBlocking {
+	): Sequence<String> {
+		// A key's text is checked only after decoding (two keys may share a hash), which this does not do.
+		require(query.key == null) { "distinctValues does not filter by key" }
+		return runBlocking {
 			ifOpen("distinctValues", emptySequence()) {
 				val col =
 					fieldColumns[fieldName]
@@ -556,6 +562,7 @@ class SQLiteIndex<T : Indexable>(
 				values.asSequence()
 			}
 		}
+	}
 
 	override suspend fun insertAll(entries: Sequence<T>) = insertBatched(entries.asFlow(), pass = null)
 

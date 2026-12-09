@@ -220,6 +220,15 @@ class SQLiteIndexKeyHashTest {
 		}
 
 	@Test
+	fun `distinctValues rejects a key, which only a decoded row can check`() {
+		open().use { index ->
+			assertThrows(IllegalArgumentException::class.java) {
+				index.distinctValues(NAME, indexQuery { key = "com.example.Foo.bar" })
+			}
+		}
+	}
+
+	@Test
 	fun `asciiLowercase folds only A to Z`() {
 		assertThat(SQLiteIndex.asciiLowercase("AbZÉİ")).isEqualTo("abzÉİ")
 		assertThat(SQLiteIndex.asciiLowercase("abc")).isEqualTo("abc")
