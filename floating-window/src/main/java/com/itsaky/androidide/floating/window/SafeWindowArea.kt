@@ -6,7 +6,6 @@ import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
-import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowManager
 import kotlin.math.roundToInt
@@ -146,58 +145,41 @@ internal data class SafeWindowArea(
 			val display =
 				(context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
 					.getDisplay(Display.DEFAULT_DISPLAY)
-			if (display == null) {
-				val metrics = context.resources.displayMetrics
-				return fromDisplayAndInsets(
-					displayWidth = metrics.widthPixels,
-					displayHeight = metrics.heightPixels,
-					leftInset = 0,
-					topInset = statusBarHeightFallback(context),
-					rightInset = 0,
-					bottomInset = 0,
-				)
-			}
-			val realSize = Point()
 			val usableSize = Point()
-			@Suppress("DEPRECATION")
-			display.getRealSize(realSize)
-			@Suppress("DEPRECATION")
-			display.getSize(usableSize)
+			if (display != null) {
+				@Suppress("DEPRECATION")
+				display.getSize(usableSize)
+			} else {
+				val metrics = context.resources.displayMetrics
+				usableSize.set(metrics.widthPixels, metrics.heightPixels)
+			}
 			return fromLegacyDisplay(
-				realWidth = realSize.x,
-				realHeight = realSize.y,
 				usableWidth = usableSize.x,
 				usableHeight = usableSize.y,
-				rotation = display.rotation,
 				statusBarHeight = statusBarHeightFallback(context),
 			)
 		}
 
 		/**
-		 * Safe area from the pre-API-30 display sizes: the navigation bar is the gap between the real
-		 * and usable size, at the bottom in portrait and on the side in landscape (left when the
-		 * display is rotated 270 degrees).
+		 * Safe area from the pre-API-30 usable display size (`display.getSize`, which already
+		 * excludes the navigation bar). On API < 30, `WindowManager` lays out
+		 * `FLAG_LAYOUT_IN_SCREEN` overlays relative to the restricted screen frame (already offset
+		 * past a left-side navigation bar in `ROTATION_270`), so `left` stays `0` and only the
+		 * status bar needs to be inset from the top.
 		 */
 		fun fromLegacyDisplay(
-			realWidth: Int,
-			realHeight: Int,
 			usableWidth: Int,
 			usableHeight: Int,
-			rotation: Int,
 			statusBarHeight: Int,
-		): SafeWindowArea {
-			val sideNav = (realWidth - usableWidth).coerceAtLeast(0)
-			val bottomNav = (realHeight - usableHeight).coerceAtLeast(0)
-			val navOnLeft = rotation == Surface.ROTATION_270
-			return fromDisplayAndInsets(
-				displayWidth = realWidth,
-				displayHeight = realHeight,
-				leftInset = if (navOnLeft) sideNav else 0,
+		): SafeWindowArea =
+			fromDisplayAndInsets(
+				displayWidth = usableWidth,
+				displayHeight = usableHeight,
+				leftInset = 0,
 				topInset = statusBarHeight,
-				rightInset = if (navOnLeft) 0 else sideNav,
-				bottomInset = bottomNav,
+				rightInset = 0,
+				bottomInset = 0,
 			)
-		}
 
 		@SuppressLint("DiscouragedApi", "InternalInsetResource")
 		private fun statusBarHeightFallback(context: Context): Int {

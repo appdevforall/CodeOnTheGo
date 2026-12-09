@@ -39,4 +39,6 @@ dependencies {
 	implementation(projects.common)
 	implementation(projects.resources)
 	implementation(projects.logger)
+
+	testImplementation(projects.testing.unit)
 }
