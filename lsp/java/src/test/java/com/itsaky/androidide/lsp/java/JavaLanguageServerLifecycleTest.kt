@@ -61,6 +61,8 @@ class JavaLanguageServerLifecycleTest {
 		// JavaCompilerService's static initializer reads ANDROID_JAR, and these tests reach it. Unset,
 		// the initializer fails, and the class stays unusable for every later test class in this JVM
 		// (JavaLSPTest and the completion tests), which happens whenever this class runs first.
+		// Restoring it afterwards can't undo that initialization: if this class runs first,
+		// NO_MODULE_COMPILER keeps this placeholder's (empty) boot classpath for the whole JVM.
 		@JvmStatic
 		@BeforeClass
 		fun setUpEnvironment() {
@@ -210,7 +212,7 @@ class JavaLanguageServerLifecycleTest {
 	// classes unusable, so shutdown's javac teardown throws NoClassDefFoundError. The rest of
 	// shutdown must still run. The teardown is made to throw here.
 	@Test
-	fun `shutdown after a failed reset still completes`() {
+	fun `shutdown completes when the javac teardown throws`() {
 		val jar = temporaryFolder.newFile("lib.jar")
 		ZipOutputStream(jar.outputStream()).use { zip ->
 			zip.putNextEntry(ZipEntry("a/A.class"))
