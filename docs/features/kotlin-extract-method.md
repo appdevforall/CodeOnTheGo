@@ -107,15 +107,15 @@ When the region's first statement mentioning the `var` is a plain `total = value
 
 The write-back is unconditional. If nothing after the call reads the `var`, the compiler reports the call site's assignment as never read; that is the user's own dead accumulator, and proving it dead would need liveness analysis.
 
-The copy is only faithful while nothing else can see the original, so these still decline (`ReassignsOuterVar`, naming the variable):
+The copy is only faithful while nothing else can see the original, so these still decline (`ReassignsOuterVar`, naming the variable and, through its cause, what is in the way):
 
-- an **expression** region, whose return value is the expression and cannot carry the variable as well;
+- an **expression** region, whose return value is the expression and cannot carry the variable as well. The same holds for a statement range whose last statement is a **value the surrounding code uses**, such as the end of `items.map { total += it; total * 2 }`: the call site `total = extracted(...)` is an assignment, so the lambda would return `Unit` instead. A last statement of type `Unit` is fine;
 - a `var` **declared without an initializer** (including `lateinit`), which has no value to hand in;
 - a `var` that a **closure outside the region** also references - a lambda, local function or object that is not passed straight to an inline function - since it would read the stale original during the call;
-- a `var` the region references from a closure that is **not inlined** (`later { clicks++ }`), which can run after the copy is handed back. A lambda passed to an inline function's ordinary parameter, `forEach { total += it }` or `forEach loop@{ ... }`, runs during the call and is fine;
+- a `var` the region references from a closure that is **not inlined** (`later { clicks++ }`), which can run after the copy is handed back. A lambda passed to an inline function's ordinary, non-nullable function-typed parameter, `forEach { total += it }` or `forEach loop@{ ... }`, runs during the call and is fine. A lambda an inline function takes as a plain value - a `vararg` element or a type parameter, as `arrayOf({ clicks++ })` does - is stored rather than inlined and declines;
 - a region inside a closure that is **not inlined**, even one that contains the whole region: it can be called inside a `try` the region cannot see, or call itself before the write-back, and either way the original misses writes the copy made;
 - a region inside a **`try`** below the `var`'s declaration: if the region throws after writing the copy, the write-back never runs, and a `catch` or the code after it would see the old value. Only a `try` written in the source is seen; a region inside `runCatching { }` is not detected;
-- code after the region that reads the `var`, including `n++` and `n += 1`, through a **smart cast the region made** (`text = "hello"` then `text.length`): the returned value has the declared type, so the call-site write-back would lose the cast. A read is fine when a check or assignment after the region runs on every path to it, as in `if (found != null) found.length`;
+- code after the region that reads the `var`, including `n++` and `n += 1`, through a **smart cast the region made** (`text = "hello"` then `text.length`): the returned value has the declared type, so the call-site write-back would lose the cast. A read is fine when a check or assignment after the region runs on every path to it, as in `if (found != null) found.length`. A read whose type the analysis cannot produce counts as narrowed, so an incomplete analysis declines rather than emitting code that may not compile;
 - a read inside the region that leans on a **smart cast made before it** (`if (name == null) return` above the selection, then `name.length` inside it): the copy starts at the declared type. Again a check or assignment inside the region that runs on every path to the read makes it fine;
 - a region that **declares a namesake** of the `var`, which the body would then declare twice;
 - a `var` whose **name needs backticks**.
@@ -169,7 +169,7 @@ Including inherited names is a correctness requirement, not a nicety: a private 
 | `CouldNotAnalyse` | the analysis could not run - deliberately neutral, since the selection may have been fine |
 | `MultipleOutputs` | the selection produces more than one value |
 | `OutputNotReturnable` | the selection produces `<name>`, which cannot be handed back as a return value |
-| `ReassignsOuterVar` | the selection assigns to `<name>`, declared outside it, in a way the new function cannot hand back (R7) |
+| `ReassignsOuterVar` | the selection assigns to `<name>`, declared outside it, in a way the new function cannot hand back (R7). The cause picks the message: the selection also produces a value, a lambda or local function that may run at another time uses `<name>`, the selection is inside a `try`, or a smart cast would not survive the move; anything else keeps the plain message |
 | `ExitsRegion` | the selection jumps out of itself (`return`/`break`/`continue`) |
 | `AnonymousExtensionFunction` | the selection is inside an anonymous extension function |
 | `InnerImplicitReceiver` | the selection uses members of an enclosing `with`/`apply` receiver |

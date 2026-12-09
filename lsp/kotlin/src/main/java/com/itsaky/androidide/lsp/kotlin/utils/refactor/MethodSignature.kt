@@ -1,5 +1,6 @@
 package com.itsaky.androidide.lsp.kotlin.utils.refactor
 
+import com.itsaky.androidide.lsp.kotlin.utils.refactor.ExtractionRefusal.ReassignsOuterVar.Cause
 import com.itsaky.androidide.lsp.refactor.TextSpan
 import com.itsaky.androidide.lsp.refactor.leadingIndentAt
 import com.itsaky.androidide.lsp.refactor.uniqueName
@@ -135,7 +136,7 @@ internal fun KaSession.buildCandidate(
 	innerImplicitReceiver(enclosing, elements, span)?.let { return refuse(ExtractionRefusal.InnerImplicitReceiver(it)) }
 	val reassigned = reassignedOuterVars(enclosing, elements, span)
 	if (isExpression) {
-		reassigned.firstOrNull()?.let { return refuse(ExtractionRefusal.ReassignsOuterVar(it.name.orEmpty())) }
+		reassigned.firstOrNull()?.let { return refuse(ExtractionRefusal.ReassignsOuterVar(it.name.orEmpty(), Cause.VALUE_USED)) }
 	}
 
 	val tailReturn = !isExpression && isTailReturn(elements, span, enclosing)
@@ -155,7 +156,10 @@ internal fun KaSession.buildCandidate(
 	}
 	val handBack =
 		reassigned.singleOrNull()?.let {
-			handBackOf(it, elements, span) ?: return refuse(ExtractionRefusal.ReassignsOuterVar(it.name.orEmpty()))
+			when (val result = handBackOf(it, elements, span)) {
+				is HandBack -> result
+				is HandBackDeclined -> return refuse(ExtractionRefusal.ReassignsOuterVar(it.name.orEmpty(), result.cause))
+			}
 		}
 	val returned: KtProperty? = declared ?: handBack?.variable
 	// The tail-return exception holds only when nothing else flows out (R8).
@@ -508,13 +512,13 @@ private sealed interface UsedType {
 	) : UsedType
 }
 
-private fun KaSession.usedTypeOf(expression: KtExpression): UsedType = usedType(runCatching { expression.expressionType }.getOrNull())
+private fun KaSession.usedTypeOf(expression: KtExpression): UsedType = usedType(resolvingOrNull { expression.expressionType })
 
 private fun KaSession.usedType(type: KaType?): UsedType {
 	if (type == null) return UsedType.Absent
 	return runCatching { typeTextOrNull(type) }.fold(
 		onSuccess = { rendered -> rendered?.let { UsedType.Rendered(it) } ?: UsedType.Unrenderable },
-		onFailure = { UsedType.Absent },
+		onFailure = { if (it is CancellationException) throw it else UsedType.Absent },
 	)
 }
 
@@ -592,12 +596,12 @@ private fun KaSession.outputsOf(
 }
 
 private fun KaSession.resolvedPsi(reference: KtSimpleNameExpression): PsiElement? =
-	runCatching {
+	resolvingOrNull {
 		reference.mainReference
 			.resolveToSymbols()
 			.firstOrNull()
 			?.psi
-	}.getOrNull()
+	}
 
 /**
  * The `var`s declared inside the enclosing declaration but outside the region that the region assigns,
@@ -623,11 +627,17 @@ private fun KaSession.reassignedOuterVars(
 	return found.toList()
 }
 
+private sealed interface HandBackResult
+
 private class HandBack(
 	val variable: KtProperty,
 	val handsIn: Boolean,
 	val writeCount: Int,
-)
+) : HandBackResult
+
+private class HandBackDeclined(
+	val cause: Cause,
+) : HandBackResult
 
 /**
  * How the outer `var` [declaration] is handed in as a parameter and back as the return value (R7), or
@@ -641,39 +651,50 @@ private class HandBack(
  * inside a `try` the region cannot see, or call itself before the write-back.
  *
  * Also declined: a name that needs backticks, a region that declares a namesake (the body would declare
- * it twice), a region inside a `try` (a catch would see writes the copy never hands back), and a read
- * that may lean on a smart cast made across an edge of the region: one inside it on a cast made before
- * it (the copy starts at the declared type), or one after it on a cast the region made (the returned
- * value has the declared type).
+ * it twice), a region whose last statement is a value the surrounding code uses (the write-back call
+ * site is an assignment, so that value would become `Unit`), a region inside a `try` (a catch would see
+ * writes the copy never hands back), and a read that may lean on a smart cast made across an edge of
+ * the region: one inside it on a cast made before it (the copy starts at the declared type), or one
+ * after it on a cast the region made (the returned value has the declared type). Each decline carries
+ * the [Cause] its message names.
  */
 private fun KaSession.handBackOf(
 	declaration: KtNamedDeclaration,
 	elements: List<KtExpression>,
 	span: TextSpan,
-): HandBack? {
-	if (declaration !is KtProperty || !declaration.hasInitializer()) return null
-	if (declaration.nameIdentifier?.text != declaration.name) return null
-	if (descendantsOf(elements, KtNamedDeclaration::class.java).any { it.name == declaration.name }) return null
-	val scope = declaration.parent ?: return null
+): HandBackResult {
+	val other = HandBackDeclined(Cause.OTHER)
+	if (declaration !is KtProperty || !declaration.hasInitializer()) return other
+	if (declaration.nameIdentifier?.text != declaration.name) return other
+	if (descendantsOf(elements, KtNamedDeclaration::class.java).any { it.name == declaration.name }) return other
+	if (producesUsedValue(elements.last())) return HandBackDeclined(Cause.VALUE_USED)
+	val scope = declaration.parent ?: return other
 	if (generateSequence(elements.first().parent) { it.parent }.takeWhile { it !== scope }.any { it is KtTryExpression }) {
-		return null
+		return HandBackDeclined(Cause.INSIDE_TRY)
 	}
 	val references =
 		PsiTreeUtil
 			.collectElementsOfType(scope, KtSimpleNameExpression::class.java)
 			.filter { it.getReferencedName() == declaration.name && resolvedPsi(it) == declaration }
-	if (references.any { escapesTheCall(it, scope) }) return null
-	val declaredType = renderedDeclarationType(declaration) ?: return null
+	if (references.any { escapesTheCall(it, scope) }) return HandBackDeclined(Cause.SHARED_WITH_CLOSURE)
+	val declaredType = renderedDeclarationType(declaration) ?: return other
 	val inRegion = references.filter { inRegion(it, span) }
 	val after = references.filter { it.textRange.startOffset >= span.end }
-	if (inRegion.any { isNarrowedAcross(it, span.start, inRegion, declaredType) }) return null
-	if (after.any { isNarrowedAcross(it, span.end, after, declaredType) }) return null
+	if (inRegion.any { isNarrowedAcross(it, span.start, inRegion, declaredType) }) return HandBackDeclined(Cause.SMART_CAST)
+	if (after.any { isNarrowedAcross(it, span.end, after, declaredType) }) return HandBackDeclined(Cause.SMART_CAST)
 	return HandBack(
 		variable = declaration,
 		handsIn = !isWrittenBeforeRead(elements, inRegion),
 		writeCount = inRegion.count { it.isWriteTarget() },
 	)
 }
+
+/**
+ * Whether [statement] is a value the surrounding code uses, such as a lambda's result. The write-back
+ * call site is an assignment, so that value would become `Unit`. A `Unit` value loses nothing.
+ */
+private fun KaSession.producesUsedValue(statement: KtExpression): Boolean =
+	resolvingOrNull { statement.isUsedAsExpression && statement.expressionType?.isUnitType != true } ?: true
 
 private fun KaSession.isNarrowedAcross(
 	read: KtSimpleNameExpression,
@@ -682,9 +703,10 @@ private fun KaSession.isNarrowedAcross(
 	declaredType: String,
 ): Boolean {
 	if (read.isPlainAssignmentTarget()) return false
+	// A read whose type analysis could not produce may lean on a cast; declining is the safe answer.
 	val narrowed =
 		when (val used = readTypeOf(read)) {
-			UsedType.Absent -> false
+			UsedType.Absent -> true
 			UsedType.Unrenderable -> true
 			is UsedType.Rendered -> used.text != declaredType
 		}
@@ -813,14 +835,24 @@ private fun KaSession.escapesTheCall(
 	return false
 }
 
-/** Whether [lambda] is passed straight to an inline function's ordinary (not `noinline` or `crossinline`) parameter. */
+/**
+ * Whether [lambda] is passed straight to an inline function's ordinary (not `noinline` or `crossinline`)
+ * parameter of a non-nullable function type. Only those are inlined: a lambda bound to a `vararg` or a
+ * type parameter, as in `arrayOf({ ... })`, is an ordinary object the callee can store.
+ */
 private fun KaSession.isInlined(lambda: KtFunctionLiteral): Boolean {
 	val expression = lambda.parent as? KtLambdaExpression ?: return false
 	val call = callOwning(expression) ?: return false
 	return resolvingOrNull {
 		val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return false
 		val parameter = resolved.argumentMapping[argumentOf(expression)]?.symbol ?: return false
-		(resolved.symbol as? KaNamedFunctionSymbol)?.isInline == true && !parameter.isNoinline && !parameter.isCrossinline
+		val type = parameter.returnType
+		(resolved.symbol as? KaNamedFunctionSymbol)?.isInline == true &&
+			!parameter.isNoinline &&
+			!parameter.isCrossinline &&
+			!parameter.isVararg &&
+			type is KaFunctionType &&
+			!type.isMarkedNullable
 	} == true
 }
 

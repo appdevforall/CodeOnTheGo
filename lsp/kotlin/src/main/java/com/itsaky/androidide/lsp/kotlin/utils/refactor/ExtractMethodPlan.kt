@@ -118,10 +118,32 @@ sealed interface ExtractionRefusal {
 		val name: String,
 	) : ExtractionRefusal
 
-	/** A `var` declared outside the region is assigned inside it. ADFA-5082 lifts this (R7). */
+	/**
+	 * A `var` declared outside the region is assigned inside it, and the new function cannot hand it
+	 * back (R7). [cause] says what is in the way, since an accumulator is otherwise extracted fine.
+	 */
 	data class ReassignsOuterVar(
 		val name: String,
-	) : ExtractionRefusal
+		val cause: Cause,
+	) : ExtractionRefusal {
+		/** What keeps the region's copy of the variable from being handed back faithfully. */
+		enum class Cause {
+			/** The region's own value is used, and one return cannot carry both it and the variable. */
+			VALUE_USED,
+
+			/** A lambda, local function or object that may run at another time also sees the variable. */
+			SHARED_WITH_CLOSURE,
+
+			/** A `try` around the region would see writes the copy has not handed back yet. */
+			INSIDE_TRY,
+
+			/** A read on one side of the region leans on a smart cast made on the other. */
+			SMART_CAST,
+
+			/** No initializer, a name that needs backticks, a namesake in the region, or an unrenderable type. */
+			OTHER,
+		}
+	}
 
 	/** A `return`, `break` or `continue` whose target is outside the region (R8). */
 	data object ExitsRegion : ExtractionRefusal

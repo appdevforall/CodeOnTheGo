@@ -2,6 +2,7 @@ package com.itsaky.androidide.lsp.kotlin.utils.refactor
 
 import com.itsaky.androidide.lsp.kotlin.compiler.modules.ScheduledCancelChecker
 import com.itsaky.androidide.lsp.kotlin.fixtures.KtLspTest
+import com.itsaky.androidide.lsp.kotlin.utils.refactor.ExtractionRefusal.ReassignsOuterVar.Cause
 import com.itsaky.androidide.lsp.refactor.RewriteSpan
 import com.itsaky.androidide.progress.ICancelChecker
 import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
@@ -334,7 +335,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 		val result = plan(content, content.indexOf("++") + 1)
 
 		assertTrue(result.candidates.isEmpty())
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), result.refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.VALUE_USED), result.refusal)
 	}
 
 	@Test
@@ -350,7 +351,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "if (flag)", "label = \"off\"")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("label"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("label", Cause.OTHER), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -367,7 +368,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "later {", "clicks++ }")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("clicks"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("clicks", Cause.SHARED_WITH_CLOSURE), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -385,7 +386,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "total += 1", "show()")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.SHARED_WITH_CLOSURE), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -404,7 +405,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 		val start = content.indexOf("text = \"hello\"")
 		val end = content.lastIndexOf("println(text)") + "println(text)".length
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("text"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("text", Cause.SMART_CAST), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -450,7 +451,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "total += 1", "\t\trisky()")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.INSIDE_TRY), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -468,7 +469,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "for (item in items)", "\t}")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("when"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("when", Cause.OTHER), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -488,7 +489,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "total += 1", "println(total)")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.OTHER), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -505,7 +506,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "if (flag)", "println(name.length)")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("name"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("name", Cause.SMART_CAST), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -551,7 +552,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val start = content.indexOf("t = \"x\"")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("t"), plan(content, start, start + "t = \"x\"".length).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("t", Cause.SMART_CAST), plan(content, start, start + "t = \"x\"".length).refusal)
 	}
 
 	@Test
@@ -571,7 +572,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 		val start = content.indexOf("n = 5")
 		val end = content.lastIndexOf("println(n)") + "println(n)".length
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("n"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("n", Cause.SMART_CAST), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -591,7 +592,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 		val start = content.indexOf("n = 5")
 		val end = content.lastIndexOf("println(n)") + "println(n)".length
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("n"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("n", Cause.SMART_CAST), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -610,7 +611,7 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 		val start = content.indexOf("total += 1")
 		val end = content.indexOf("risky() }") + "risky()".length
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.SHARED_WITH_CLOSURE), plan(content, start, end).refusal)
 	}
 
 	@Test
@@ -631,7 +632,68 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 			""".trimIndent()
 		val (start, end) = selection(content, "total += 1", "if (again) step(false)")
 
-		assertEquals(ExtractionRefusal.ReassignsOuterVar("total"), plan(content, start, end).refusal)
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.SHARED_WITH_CLOSURE), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an outer var whose region ends a lambda that produces a value is declined, since the write-back would replace that value`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>): List<Int> {
+				var total = 0
+				val doubled = items.map { total += it; total * 2 }
+				println(total)
+				return doubled
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += it", "total * 2")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.VALUE_USED), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an outer var written in an inline lambda that ends with a Unit call is still handed back`() {
+		val content =
+			"""
+			package p
+			fun demo(items: List<Int>): Int {
+				var total = 0
+				items.forEach {
+					total += it
+					println(total)
+				}
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += it", "println(total)")
+
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
+
+		assertEquals(CallSiteForm.ReassignOutput("total"), candidate.callSite)
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `an outer var written in a lambda an inline function stores rather than calls is declined`() {
+		val content =
+			"""
+			package p
+			val handlers = mutableListOf<() -> Int>()
+			fun register(blocks: Array<() -> Int>) { handlers += blocks }
+			fun demo(): Int {
+				var clicks = 0
+				clicks += 1
+				register(arrayOf({ clicks++ }))
+				handlers.forEach { it() }
+				return clicks
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "clicks += 1", "register(arrayOf({ clicks++ }))")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("clicks", Cause.SHARED_WITH_CLOSURE), plan(content, start, end).refusal)
 	}
 
 	@Test
