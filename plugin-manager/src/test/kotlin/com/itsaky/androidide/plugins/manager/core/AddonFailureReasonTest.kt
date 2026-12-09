@@ -37,6 +37,26 @@ class AddonFailureReasonTest {
 	}
 
 	@Test
+	fun `a first-party plugin's own class under the plugin package is not a plugin API class`() {
+		val reason =
+			addonFailureReason(
+				ClassNotFoundException("Didn't find class \"com.itsaky.androidide.plugins.aiagentclaude.plugin.Main\" on path: x"),
+			)
+
+		assertThat(reason)
+			.isEqualTo(
+				"Its code could not be loaded: class com.itsaky.androidide.plugins.aiagentclaude.plugin.Main was not found in the plugin file.",
+			)
+	}
+
+	@Test
+	fun `a URL keeps its host`() {
+		val reason = addonFailureReason(java.io.IOException("Unable to fetch https://addons.appdevforall.org/a/b.json"))
+
+		assertThat(reason).isEqualTo("Unable to fetch https://addons.appdevforall.org/a/b.json")
+	}
+
+	@Test
 	fun `any other message keeps its first line, with each path cut to its file name`() {
 		val reason =
 			addonFailureReason(

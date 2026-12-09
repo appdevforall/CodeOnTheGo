@@ -44,11 +44,17 @@ suspend fun List<FailureLog>.reportFailures(
 		try {
 			bar.awaitDismissed()
 		} catch (e: CancellationException) {
+			// The user tapped Dismiss, then left the screen before the bar finished going.
+			if (bar.dismissedByButton()) markReported(io, failures)
 			// A covered screen keeps its bar up behind the screen on top (ADFA-7383, device check).
 			bar.dismiss()
 			throw e
 		}
-	if (!byDismissButton) return
-	// The user dismissed the bar: record that even if the screen goes away now.
-	withContext(NonCancellable + io) { forEach { log -> runCatching { log.markReported(failures) } } }
+	if (byDismissButton) markReported(io, failures)
 }
+
+/** Records the user's dismissal even if the screen goes away now. */
+private suspend fun List<FailureLog>.markReported(
+	io: CoroutineContext,
+	failures: List<BundledPluginFailure>,
+) = withContext(NonCancellable + io) { forEach { log -> runCatching { log.markReported(failures) } } }

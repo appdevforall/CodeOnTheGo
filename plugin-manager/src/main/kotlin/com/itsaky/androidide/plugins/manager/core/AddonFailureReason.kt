@@ -1,7 +1,10 @@
 package com.itsaky.androidide.plugins.manager.core
 
-/** The package of the plugin API, whose classes Code on the Go provides rather than the plugin file. */
-private const val PLUGIN_API_PACKAGE = "com.itsaky.androidide.plugins."
+private const val PLUGIN_API_ROOT = "com.itsaky.androidide.plugins"
+
+// The plugin API's packages, whose classes Code on the Go provides rather than the plugin file. Not the
+// whole root: first-party plugins put their own classes under it, as com.itsaky.androidide.plugins.aicore.
+private val PLUGIN_API_SUBPACKAGES = listOf("ai", "base", "extensions", "net", "security", "services", "templates")
 
 private const val MAX_REASON_LENGTH = 300
 
@@ -11,7 +14,8 @@ private val DEX_CLASS_NOT_FOUND = Regex("""Didn't find class "([^"]+)"""")
 // ART names a class it could not link in its descriptor form.
 private val FAILED_RESOLUTION = Regex("""Failed resolution of: L([^;]+);""")
 
-private val ABSOLUTE_PATH = Regex("""(?<![\w.])/(?:[^\s"'\[\],:;/]+/)+([^\s"'\[\],:;/]+)""")
+// Not the path of a URL: https://host/a/b keeps its host.
+private val ABSOLUTE_PATH = Regex("""(?<![\w.:/])/(?:[^\s"'\[\],:;/]+/)+([^\s"'\[\],:;/]+)""")
 
 /**
  * Why an add-on failed to install, load or activate, as the user reads it on the start-up bar and in
@@ -21,7 +25,7 @@ private val ABSOLUTE_PATH = Regex("""(?<![\w.])/(?:[^\s"'\[\],:;/]+/)+([^\s"'\[\
  */
 fun addonFailureReason(error: Throwable): String {
 	missingClass(error)?.let { name ->
-		return if (name.startsWith(PLUGIN_API_PACKAGE)) {
+		return if (isPluginApiClass(name)) {
 			"It needs a newer Code on the Go: class $name is missing."
 		} else {
 			"Its code could not be loaded: class $name was not found in the plugin file."
@@ -30,6 +34,12 @@ fun addonFailureReason(error: Throwable): String {
 	val firstLine = error.message?.substringBefore('\n')?.trim()
 	val message = if (firstLine.isNullOrEmpty()) error.javaClass.simpleName else firstLine
 	return message.replace(ABSOLUTE_PATH) { it.groupValues[1] }.take(MAX_REASON_LENGTH)
+}
+
+private fun isPluginApiClass(name: String): Boolean {
+	val pkg = name.substringBeforeLast('.', "")
+	return pkg == PLUGIN_API_ROOT ||
+		PLUGIN_API_SUBPACKAGES.any { sub -> "$PLUGIN_API_ROOT.$sub".let { pkg == it || pkg.startsWith("$it.") } }
 }
 
 /** The class whose absence caused [error], looking through its causes; null if none did. */

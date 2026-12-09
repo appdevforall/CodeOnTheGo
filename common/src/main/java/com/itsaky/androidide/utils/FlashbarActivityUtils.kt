@@ -183,6 +183,12 @@ interface TrackedFlashbar {
 
 	/** Takes the bar away, as a tap would: [awaitDismissed] then returns false. Safe from any thread. */
 	fun dismiss()
+
+	/**
+	 * Whether the user has tapped the Dismiss button. True from the tap, before the exit animation ends
+	 * and [awaitDismissed] returns, so a caller cancelled in between still sees it. Read on the UI thread.
+	 */
+	fun dismissedByButton(): Boolean
 }
 
 /**
@@ -245,6 +251,8 @@ private fun Activity.showTrackedFlashBar(
 		override suspend fun awaitDismissed() = dismissed.await()
 
 		override fun dismiss() = runOnUiThread { bar?.dismiss() }
+
+		override fun dismissedByButton() = byDismissButton
 	}
 }
 

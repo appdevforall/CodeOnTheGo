@@ -42,6 +42,11 @@ class BundledFailureReportTest {
 
 		var dismissCalls = 0
 
+		/** Set by a Dismiss tap whose exit animation has not ended yet. */
+		var buttonTapped = false
+
+		override fun dismissedByButton() = buttonTapped
+
 		override fun dismiss() {
 			dismissCalls++
 			dismissed.complete(false)
@@ -94,6 +99,19 @@ class BundledFailureReportTest {
 
 			assertThat(bars.single().dismissCalls).isEqualTo(1)
 			assertThat(record.unreportedFailures()).containsExactly(BundledPluginFailure("com.example.one", "boom"))
+		}
+
+	@Test
+	fun `a Dismiss tap counts even if the screen goes away before the bar has finished going`() =
+		runTest {
+			val report = startReport()
+
+			// Dismiss tapped, then a project opened over the screen during the exit animation.
+			bars.single().buttonTapped = true
+			report.cancel()
+			runCurrent()
+
+			assertThat(record.unreportedFailures()).isEmpty()
 		}
 
 	@Test
