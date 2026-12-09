@@ -22,8 +22,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import com.itsaky.androidide.floating.model.DockingManager
 import com.itsaky.androidide.floating.model.FloatingTab
 import com.itsaky.androidide.floating.ui.FloatingTheme
@@ -40,18 +38,22 @@ import kotlin.math.roundToInt
  * behind) until tapped, then becomes focusable so the editor's IME attaches. Minimize/maximize/dock
  * transitions are animated.
  */
-class FloatingWindow(
+class FloatingWindow internal constructor(
 	private val windowContext: Context,
 	private val tab: FloatingTab,
+	private val safeAreaProvider: (() -> SafeWindowArea)?,
 ) {
+	constructor(
+		windowContext: Context,
+		tab: FloatingTab,
+	) : this(windowContext, tab, safeAreaProvider = null)
+
 	private val windowManager: WindowManager =
 		windowContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 	private val host = FloatingWindowHost()
 	private val density = windowContext.resources.displayMetrics.density
 	private val minWidthPx = (MIN_WIDTH_DP * density).roundToInt()
 	private val minHeightPx = (MIN_HEIGHT_DP * density).roundToInt()
-	private val screenWidth = windowContext.resources.displayMetrics.widthPixels
-	private val screenHeight = windowContext.resources.displayMetrics.heightPixels
 	private val bubbleWidthPx = (BUBBLE_WIDTH_DP * density).roundToInt()
 	private val bubbleHeightPx = (BUBBLE_HEIGHT_DP * density).roundToInt()
 
@@ -94,8 +96,27 @@ class FloatingWindow(
 	val id: String
 		get() = tab.id
 
+	internal val currentBounds: WindowBounds
+		get() = WindowBounds(params.x, params.y, params.width, params.height)
+
 	fun show() {
 		if (added) return
+		val safeArea = currentSafeArea()
+		if (safeArea.width > 0 && safeArea.height > 0) {
+			val target =
+				when (modeState.value) {
+					WindowMode.MAXIMIZED -> safeArea.asBounds()
+					WindowMode.MINIMIZED -> clampBubbleBounds(safeArea)
+					WindowMode.NORMAL -> safeArea.clampBounds(bounds, minWidthPx, minHeightPx)
+				}
+			applyBounds(target)
+			restoreBounds =
+				if (modeState.value == WindowMode.NORMAL) {
+					target
+				} else {
+					safeArea.clampBounds(restoreBounds, minWidthPx, minHeightPx)
+				}
+		}
 		host.attach(rootView)
 		runCatching { windowManager.addView(rootView, params) }
 			.onSuccess { added = true }
@@ -113,20 +134,21 @@ class FloatingWindow(
 		tab.content.onDestroyView()
 	}
 
-	private fun moveBy(
+	private fun currentSafeArea(): SafeWindowArea =
+		safeAreaProvider?.invoke() ?: SafeWindowArea.from(
+			context = windowContext,
+			windowManager = windowManager,
+			rootView = rootView,
+		)
+
+	internal fun moveBy(
 		dx: Float,
 		dy: Float,
 	) {
 		if (modeState.value == WindowMode.MAXIMIZED) return
-		val topInset =
-			ViewCompat
-				.getRootWindowInsets(rootView)
-				?.getInsets(WindowInsetsCompat.Type.statusBars())
-				?.top ?: 0
-		val maxX = (screenWidth - params.width).coerceAtLeast(0)
-		val maxY = (screenHeight - params.height).coerceAtLeast(topInset)
-		params.x = (params.x + dx.roundToInt()).coerceIn(0, maxX)
-		params.y = (params.y + dy.roundToInt()).coerceIn(topInset, maxY)
+		val moved = currentSafeArea().clampDrag(currentResolvedBounds(), dx, dy)
+		params.x = moved.x
+		params.y = moved.y
 		bounds = bounds.copy(x = params.x, y = params.y)
 		if (modeState.value == WindowMode.MINIMIZED) {
 			restoreBounds = restoreBounds.copy(x = params.x, y = params.y)
@@ -134,13 +156,15 @@ class FloatingWindow(
 		safeUpdate()
 	}
 
-	private fun resizeBy(
+	internal fun resizeBy(
 		dw: Float,
 		dh: Float,
 	) {
 		if (modeState.value != WindowMode.NORMAL) return
-		params.width = (params.width + dw.roundToInt()).coerceAtLeast(minWidthPx)
-		params.height = (params.height + dh.roundToInt()).coerceAtLeast(minHeightPx)
+		val current = currentResolvedBounds()
+		val resized = currentSafeArea().clampResize(current, dw, dh, minWidthPx, minHeightPx)
+		params.width = resized.width
+		params.height = resized.height
 		bounds = bounds.copy(width = params.width, height = params.height)
 		safeUpdate()
 	}
@@ -151,23 +175,33 @@ class FloatingWindow(
 		}
 	}
 
-	private fun minimize() {
+	internal fun minimize() {
 		if (modeState.value == WindowMode.NORMAL) {
 			restoreBounds = bounds
 		}
 		setFocusable(false)
 		modeState.value = WindowMode.MINIMIZED
 		DockingManager.setMode(id, WindowMode.MINIMIZED)
-		animateBoundsTo(WindowBounds(params.x, params.y, bubbleWidthPx, bubbleHeightPx))
+		animateBoundsTo(clampBubbleBounds(currentSafeArea()))
 	}
 
-	private fun restore() {
+	private fun clampBubbleBounds(safeArea: SafeWindowArea): WindowBounds {
+		val bubble = WindowBounds(params.x, params.y, bubbleWidthPx, bubbleHeightPx)
+		return safeArea.clampBounds(bubble, bubbleWidthPx, bubbleHeightPx)
+	}
+
+	internal fun restore() {
 		modeState.value = WindowMode.NORMAL
+		val target = currentSafeArea().clampBounds(restoreBounds, minWidthPx, minHeightPx)
+		restoreBounds = target
 		DockingManager.setMode(id, WindowMode.NORMAL)
-		animateBoundsTo(restoreBounds) { bounds = restoreBounds }
+		animateBoundsTo(target) {
+			bounds = target
+			DockingManager.updateBounds(id, target)
+		}
 	}
 
-	private fun toggleMaximize() {
+	internal fun toggleMaximize() {
 		if (modeState.value == WindowMode.MAXIMIZED) {
 			restore()
 			return
@@ -177,7 +211,8 @@ class FloatingWindow(
 		}
 		modeState.value = WindowMode.MAXIMIZED
 		DockingManager.setMode(id, WindowMode.MAXIMIZED)
-		animateBoundsTo(WindowBounds(0, 0, screenWidth, screenHeight))
+		val target = currentSafeArea().asBounds()
+		animateBoundsTo(target) { bounds = target }
 	}
 
 	private fun applyBounds(target: WindowBounds) {
@@ -190,8 +225,9 @@ class FloatingWindow(
 	}
 
 	private fun currentResolvedBounds(): WindowBounds {
-		val w = if (params.width >= 0) params.width else screenWidth
-		val h = if (params.height >= 0) params.height else screenHeight
+		val safeArea = currentSafeArea()
+		val w = if (params.width >= 0) params.width else safeArea.width
+		val h = if (params.height >= 0) params.height else safeArea.height
 		return WindowBounds(params.x, params.y, w, h)
 	}
 
