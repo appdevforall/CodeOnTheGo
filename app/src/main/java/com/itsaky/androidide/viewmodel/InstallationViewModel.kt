@@ -13,6 +13,7 @@ import com.itsaky.androidide.assets.addons.recordLoadFailures
 import com.itsaky.androidide.events.InstallationEvent
 import com.itsaky.androidide.models.StorageInfo
 import com.itsaky.androidide.plugins.manager.core.PluginManager
+import com.itsaky.androidide.plugins.manager.core.addonFailureReason
 import com.itsaky.androidide.resources.R
 import com.itsaky.androidide.utils.Environment
 import com.itsaky.androidide.utils.bytesToGigabytes
@@ -199,6 +200,7 @@ private suspend fun startBundledPluginsWithManager(context: Context) {
 		BundledPluginStartup(
 			record = BundledAddonsRecord.inFilesDir(context.filesDir),
 			reloadPlugins = { manager.loadPlugins() },
+			reason = { addonFailureReason(it, context) },
 		).start()
 	// The start-up's list, so dismissing a failure once covers the next start too (ADFA-7383).
 	if (reloaded) recordLoadFailures(context, manager)

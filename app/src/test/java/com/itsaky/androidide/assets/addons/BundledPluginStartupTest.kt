@@ -23,7 +23,7 @@ class BundledPluginStartupTest {
 		reloads = 0
 	}
 
-	private fun startup(reload: suspend () -> Unit = { reloads++ }) = BundledPluginStartup(record, reload)
+	private fun startup(reload: suspend () -> Unit = { reloads++ }) = BundledPluginStartup(record, reload) { it.message.orEmpty() }
 
 	private fun writeBundle(vararg pluginIds: String) = record.write(BundledAddonsState("fp", pluginIds.toList()))
 

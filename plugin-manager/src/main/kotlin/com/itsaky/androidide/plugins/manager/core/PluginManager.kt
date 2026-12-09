@@ -860,7 +860,7 @@ class PluginManager private constructor(
 			loadFailures.remove(manifest.id)
 		}.onFailure { e ->
 			logger.error("Failed to activate  plugin: ${manifest.id}", e)
-			loadFailures[manifest.id] = addonFailureReason(e)
+			loadFailures[manifest.id] = addonFailureReason(e, context)
 			markDisabled(loadedPlugin)
 			savePluginState(manifest.id, false)
 			// activate() may have registered workspace listeners before it failed.
@@ -1058,7 +1058,7 @@ class PluginManager private constructor(
 	) {
 		logger.error("Failed to load plugin from ${pluginFile.name}", error)
 		val id = loadAndValidate(pluginFile).getOrNull()?.first?.id ?: pluginFile.nameWithoutExtension
-		loadFailures[id] = addonFailureReason(error)
+		loadFailures[id] = addonFailureReason(error, context)
 	}
 
 	fun getAllPlugins(): List<PluginInfo> =

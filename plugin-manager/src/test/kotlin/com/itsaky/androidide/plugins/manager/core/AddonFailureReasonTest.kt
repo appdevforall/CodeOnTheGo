@@ -8,6 +8,16 @@ import org.junit.Test
  * followed by every private folder the loader searched (ADFA-7383, device check).
  */
 class AddonFailureReasonTest {
+	// The real sentences are string resources; these show which one was chosen, and for which class.
+	private val texts =
+		object : AddonFailureTexts {
+			override fun missingAppClass(name: String) = "may need a newer app: $name"
+
+			override fun missingClass(name: String) = "missing: $name"
+		}
+
+	private fun addonFailureReason(error: Throwable) = addonFailureReason(error, texts)
+
 	private val dexMessage =
 		"Didn't find class \"org.appdevforall.randomxkcd.RandomXkcdPlugin\" on path: DexPathList[[zip file " +
 			"\"/data/user/0/com.itsaky.androidide/files/home/.cg/plugins/random-xkcd.cgp\"]," +
@@ -18,14 +28,14 @@ class AddonFailureReasonTest {
 		val reason = addonFailureReason(ClassNotFoundException(dexMessage))
 
 		assertThat(reason)
-			.isEqualTo("Its code could not be loaded: class org.appdevforall.randomxkcd.RandomXkcdPlugin is missing.")
+			.isEqualTo("missing: org.appdevforall.randomxkcd.RandomXkcdPlugin")
 	}
 
 	@Test
 	fun `a missing class is found through the errors that wrap it`() {
 		val reason = addonFailureReason(RuntimeException("Failed to load", ClassNotFoundException(dexMessage)))
 
-		assertThat(reason).contains("class org.appdevforall.randomxkcd.RandomXkcdPlugin is missing")
+		assertThat(reason).isEqualTo("missing: org.appdevforall.randomxkcd.RandomXkcdPlugin")
 	}
 
 	@Test
@@ -34,7 +44,7 @@ class AddonFailureReasonTest {
 			addonFailureReason(NoClassDefFoundError("Failed resolution of: Lcom/itsaky/androidide/plugins/extensions/NewThing;"))
 
 		assertThat(reason)
-			.isEqualTo("It may need a newer Code on the Go: class com.itsaky.androidide.plugins.extensions.NewThing is missing.")
+			.isEqualTo("may need a newer app: com.itsaky.androidide.plugins.extensions.NewThing")
 	}
 
 	@Test
@@ -46,7 +56,7 @@ class AddonFailureReasonTest {
 
 		assertThat(reason)
 			.isEqualTo(
-				"Its code could not be loaded: class com.itsaky.androidide.plugins.aiagentclaude.plugin.Main is missing.",
+				"missing: com.itsaky.androidide.plugins.aiagentclaude.plugin.Main",
 			)
 	}
 
@@ -55,7 +65,7 @@ class AddonFailureReasonTest {
 		val reason =
 			addonFailureReason(NoClassDefFoundError("Failed resolution of: Lcom/itsaky/androidide/eventbus/events/NewEvent;"))
 
-		assertThat(reason).startsWith("It may need a newer Code on the Go: class com.itsaky.androidide.eventbus.events.NewEvent")
+		assertThat(reason).isEqualTo("may need a newer app: com.itsaky.androidide.eventbus.events.NewEvent")
 	}
 
 	@Test

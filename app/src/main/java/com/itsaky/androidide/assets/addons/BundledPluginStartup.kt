@@ -1,6 +1,5 @@
 package com.itsaky.androidide.assets.addons
 
-import com.itsaky.androidide.plugins.manager.core.addonFailureReason
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -13,6 +12,8 @@ import kotlin.coroutines.cancellation.CancellationException
 class BundledPluginStartup(
 	private val record: BundledAddonsRecord,
 	private val reloadPlugins: suspend () -> Unit,
+	/** What the user reads for a reload that failed ([com.itsaky.androidide.plugins.manager.core.addonFailureReason]). */
+	private val reason: (Exception) -> String,
 ) {
 	/** True when there was nothing to start or the reload finished, so its failures can be read. */
 	suspend fun start(): Boolean {
@@ -27,7 +28,7 @@ class BundledPluginStartup(
 			} catch (e: CancellationException) {
 				throw e
 			} catch (e: Exception) {
-				addonFailureReason(e)
+				reason(e)
 			}
 		record.recordFailures(pluginIds.associateWith { reloadFailure })
 		return false

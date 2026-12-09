@@ -20,21 +20,29 @@ private val FAILED_RESOLUTION = Regex("""Failed resolution of: L([^;]+);""")
 // Not the path of a URL: https://host/a/b keeps its host.
 private val ABSOLUTE_PATH = Regex("""(?<![\w.:/])/(?:[^\s"'\[\],:;/]+/)+([^\s"'\[\],:;/]+)""")
 
+/** The sentences [addonFailureReason] writes itself, so they can be given in the user's language. */
+interface AddonFailureTexts {
+	/** A class Code on the Go provides is missing: the plugin may need a newer Code on the Go. */
+	fun missingAppClass(name: String): String
+
+	/** Any other class is missing. */
+	fun missingClass(name: String): String
+}
+
 /**
  * Why an add-on failed to install, load or activate, as the user reads it on the start-up bar and in
  * the Plugin Manager: a missing class in words, and otherwise the error's first line with each
  * absolute path cut to its file name. A class loader's message lists the app's private folders, which
  * say nothing to the user and run the line over several screens (ADFA-7383, device check).
  */
-fun addonFailureReason(error: Throwable): String {
+fun addonFailureReason(
+	error: Throwable,
+	texts: AddonFailureTexts,
+): String {
 	missingClass(error)?.let { name ->
 		// A class missing from the app usually means the plugin was built for a newer one. One missing
 		// elsewhere could be the plugin's own or a library's, so say no more than that it is missing.
-		return if (isAppClass(name)) {
-			"It may need a newer Code on the Go: class $name is missing."
-		} else {
-			"Its code could not be loaded: class $name is missing."
-		}
+		return if (isAppClass(name)) texts.missingAppClass(name) else texts.missingClass(name)
 	}
 	val firstLine = error.message?.substringBefore('\n')?.trim()
 	val message = if (firstLine.isNullOrEmpty()) error.javaClass.simpleName else firstLine
