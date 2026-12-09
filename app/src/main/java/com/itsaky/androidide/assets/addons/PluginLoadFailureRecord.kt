@@ -53,11 +53,17 @@ class PluginLoadFailureRecord(
 		}
 	}
 
-	/** Replaces the list with [current] (plugin ID to message), the failures of the load just finished. */
+	/**
+	 * Replaces the list with [current] (plugin ID to message), the failures of the load just finished.
+	 * A failure in [alsoTold], told and recorded elsewhere, counts as told as well.
+	 */
 	@Synchronized
-	fun update(current: Map<String, String>) {
+	fun update(
+		current: Map<String, String>,
+		alsoTold: Collection<BundledPluginFailure> = emptyList(),
+	) {
 		val before = read()
-		val told = before.filter { it.reported }.mapTo(HashSet()) { it.pluginId to it.message }
+		val told = (before + alsoTold).filter { it.reported }.mapTo(HashSet()) { it.pluginId to it.message }
 		val after =
 			current.entries
 				.sortedBy { it.key }
@@ -97,6 +103,27 @@ class PluginLoadFailureRecord(
 	}
 
 	companion object {
+		/**
+		 * Records the failures of the load just finished, read from [failures], in [filesDir], and moves
+		 * the bundled plugins' load failures out of [BundledAddonsRecord], keeping a failure the user
+		 * dismissed there as told. Returns the error that stopped it, if any: the plugins are unaffected.
+		 * A [BundledAddonsRecord] failure stays until this record holds the load's failures.
+		 */
+		fun recordLoad(
+			filesDir: File,
+			failures: () -> Map<String, String>,
+		): Exception? =
+			try {
+				val bundle = BundledAddonsRecord.inFilesDir(filesDir)
+				val current = failures()
+				inFilesDir(filesDir).update(current, alsoTold = bundle.read()?.failures.orEmpty())
+				bundle.dropLoadFailures()
+				null
+			} catch (e: Exception) {
+				// Not only IOException: an unexpected error here must not stop the rest of start-up.
+				e
+			}
+
 		const val FILE_NAME = "plugin_load_failures.properties"
 
 		private const val FAILURE = "failure"

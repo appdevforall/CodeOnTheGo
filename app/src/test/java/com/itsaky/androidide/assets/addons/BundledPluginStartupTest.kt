@@ -23,45 +23,30 @@ class BundledPluginStartupTest {
 		reloads = 0
 	}
 
-	private fun startup(
-		reload: suspend () -> Unit = { reloads++ },
-		loadError: (String) -> String? = { null },
-	) = BundledPluginStartup(record, reload, loadError)
+	private fun startup(reload: suspend () -> Unit = { reloads++ }) = BundledPluginStartup(record, reload)
 
 	private fun writeBundle(vararg pluginIds: String) = record.write(BundledAddonsState("fp", pluginIds.toList()))
 
 	@Test
 	fun `no record or a thin one starts nothing`() {
 		runBlocking {
-			startup().start()
+			assertThat(startup().start()).isTrue()
 			record.write(BundledAddonsState("fp"))
-			startup().start()
+			assertThat(startup().start()).isTrue()
 
 			assertThat(reloads).isEqualTo(0)
 		}
 	}
 
 	@Test
-	fun `a bundle with plugins reloads once and records nothing when all load`() {
+	fun `a reload that finishes records nothing here, whatever the plugins did`() {
 		runBlocking {
 			writeBundle("a", "b")
 
-			startup().start()
+			assertThat(startup().start()).isTrue()
 
 			assertThat(reloads).isEqualTo(1)
 			assertThat(record.unreportedFailures()).isEmpty()
-		}
-	}
-
-	@Test
-	fun `only bundled plugins that report a load error are recorded, unreported`() {
-		runBlocking {
-			writeBundle("a", "b")
-			val errors = mapOf("b" to "needs a newer IDE", "other" to "not ours")
-
-			startup(loadError = errors::get).start()
-
-			assertThat(record.unreportedFailures()).containsExactly(BundledPluginFailure("b", "needs a newer IDE", reported = false))
 		}
 	}
 
@@ -70,7 +55,7 @@ class BundledPluginStartupTest {
 		runBlocking {
 			writeBundle("a", "b")
 
-			startup(reload = { throw IllegalStateException("registry broken") }).start()
+			assertThat(startup(reload = { throw IllegalStateException("registry broken") }).start()).isFalse()
 
 			assertThat(record.unreportedFailures().map { it.pluginId to it.message })
 				.containsExactly("a" to "registry broken", "b" to "registry broken")
@@ -85,20 +70,5 @@ class BundledPluginStartupTest {
 			runBlocking { startup(reload = { throw CancellationException("stop") }).start() }
 		}
 		assertThat(record.unreportedFailures()).isEmpty()
-	}
-
-	@Test
-	fun `a failure is reported once`() {
-		runBlocking {
-			writeBundle("a")
-			startup(loadError = { "boom" }).start()
-
-			val told = record.unreportedFailures()
-			val first = record.markReported(told)
-			val second = record.markReported(told)
-
-			assertThat(first.map { it.pluginId }).containsExactly("a")
-			assertThat(second).isEmpty()
-		}
 	}
 }

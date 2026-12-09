@@ -7,15 +7,11 @@ import com.itsaky.androidide.assets.BundledAssetsInstaller
 import com.itsaky.androidide.plugins.manager.core.PluginManager
 import com.itsaky.androidide.plugins.manager.loaders.PluginLoader
 import com.itsaky.androidide.utils.Environment
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Runs [BundleSync] at most once per process, from the plugin system's start-up, before plugins
@@ -27,33 +23,27 @@ object BundleSyncAtStart {
 	const val SYNC_FAILURE_KEY = "bundled add-ons"
 
 	private val logger = LoggerFactory.getLogger(BundleSyncAtStart::class.java)
-	private val mutableState = MutableStateFlow(BundleSyncState.NOT_STARTED)
+	private val startup = StartupSync()
 	private val claimed = AtomicBoolean(false)
-	val state: StateFlow<BundleSyncState> = mutableState.asStateFlow()
+	val state: StateFlow<BundleSyncState> = startup.state
 
 	/** Call before launching the start-up coroutine. */
-	fun begin() {
-		mutableState.value = BundleSyncState.CHECKING
-	}
+	fun begin() = startup.begin()
 
 	/**
 	 * Call once the check or sync is over and plugins start to load: the main screen takes its progress
 	 * bar down, and waits for [end] before it reads the failures (ADFA-7383).
 	 */
-	fun loading() {
-		mutableState.update { it.afterSync() }
-	}
+	fun loading() = startup.loading()
 
 	/** Call when start-up is over, or when the plugin system fails to start, whatever happened. */
-	fun end() {
-		mutableState.value = BundleSyncState.IDLE
-	}
+	fun end() = startup.end()
 
 	/**
 	 * Syncs the build's bundle when it is not the recorded one. True when it synced. Never throws
 	 * but for cancellation: on an error the old record stays, so the sync runs again next start,
-	 * and the error is recorded for the error bar. Leaves [state] at [BundleSyncState.CHECKING], or
-	 * [BundleSyncState.SYNCING] after a sync, for [loading] and then [end] to move on.
+	 * and the error is recorded for the error bar. Leaves [state] for [loading] and then [end] to move
+	 * on ([StartupSync.run]).
 	 */
 	fun run(
 		context: Context,
@@ -62,24 +52,24 @@ object BundleSyncAtStart {
 		// A retried start-up (the loader un-claims itself on a failure) must not sync a second time.
 		if (!claimed.compareAndSet(false, true)) return false
 		val record = BundledAddonsRecord.inFilesDir(context.filesDir)
-		return try {
-			// Before setup has finished, the asset phase installs the bundle (ADFA-7238).
-			if (!areIdeToolsInstalled()) {
-				false
-			} else {
-				val release = AssetsInstaller.CURRENT_INSTALLER is BundledAssetsInstaller
-				withBundleSource(release, Environment.SPLIT_ASSETS_ZIP, { AssetManagerBundleSource(context.assets) }) { source ->
-					syncIfNeeded(context, manager, record, source)
-				} ?: false
-			}
-		} catch (e: CancellationException) {
-			throw e
-		} catch (e: Exception) {
-			logger.error("Could not apply the bundled add-ons", e)
-			// Only lands when a record exists; without one there is no installed bundle to fail.
-			runCatching { record.recordFailures(mapOf(SYNC_FAILURE_KEY to (e.message ?: e.toString()))) }
-			false
-		}
+		return startup.run(
+			sync = {
+				// Before setup has finished, the asset phase installs the bundle (ADFA-7238).
+				if (!areIdeToolsInstalled()) {
+					false
+				} else {
+					val release = AssetsInstaller.CURRENT_INSTALLER is BundledAssetsInstaller
+					withBundleSource(release, Environment.SPLIT_ASSETS_ZIP, { AssetManagerBundleSource(context.assets) }) { source ->
+						syncIfNeeded(context, manager, record, source)
+					} ?: false
+				}
+			},
+			onError = { e ->
+				logger.error("Could not apply the bundled add-ons", e)
+				// Only lands when a record exists; without one there is no installed bundle to fail.
+				runCatching { record.recordFailures(mapOf(SYNC_FAILURE_KEY to (e.message ?: e.toString()))) }
+			},
+		)
 	}
 
 	private fun syncIfNeeded(
@@ -99,7 +89,7 @@ object BundleSyncAtStart {
 			)
 		val entries = BundledAddons.list(source)
 		if (!sync.isNeeded(entries)) return false
-		mutableState.value = BundleSyncState.SYNCING
+		startup.syncing()
 		val state = sync.sync(source, entries)
 		logger.info("Applied the bundled add-ons: {} plugins, {} templates", state.pluginIds.size, state.templateFiles.size)
 		return true

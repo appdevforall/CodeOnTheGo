@@ -89,6 +89,20 @@ class BundledAddonsRecord(
 		write(state.copy(failures = kept + failures.map { (id, message) -> BundledPluginFailure(id, message) }))
 	}
 
+	/**
+	 * Drops the bundled plugins' load failures and returns them; the rejected copies, recorded under
+	 * their file names, and a failed sync stay. [PluginLoadFailureRecord] holds load failures from
+	 * ADFA-7383 on, so a plugin that loads again drops out of the error bar.
+	 */
+	@Synchronized
+	fun dropLoadFailures(): List<BundledPluginFailure> {
+		val state = read() ?: return emptyList()
+		val ids = state.pluginIds.toHashSet()
+		val (dropped, kept) = state.failures.partition { it.pluginId in ids }
+		if (dropped.isNotEmpty()) write(state.copy(failures = kept))
+		return dropped
+	}
+
 	@Synchronized
 	override fun unreportedFailures(): List<BundledPluginFailure> = read()?.failures.orEmpty().filterNot { it.reported }
 

@@ -25,7 +25,8 @@ suspend fun FailureLog.reportFailures(
 
 /**
  * As the single-log [reportFailures], for the failures of every log on one bar. A failure in two logs
- * (a bundled plugin that failed to load is in both) is listed once and marked in both.
+ * (a bundled plugin's load failure, before [PluginLoadFailureRecord.recordLoad] moves it) is listed
+ * once and marked in both.
  */
 suspend fun List<FailureLog>.reportFailures(
 	io: CoroutineContext = Dispatchers.IO,

@@ -195,11 +195,11 @@ class InstallationViewModel(
 /** Without the plugin system (not initialized yet) there is nothing to start; the files stay for the next start. */
 private suspend fun startBundledPluginsWithManager(context: Context) {
 	val manager = PluginManager.getInstance() ?: return
-	BundledPluginStartup(
-		record = BundledAddonsRecord.inFilesDir(context.filesDir),
-		reloadPlugins = { manager.loadPlugins() },
-		loadError = manager::getLoadError,
-	).start()
-	// The same failures in the start-up's list, so dismissing them once covers the next start too.
-	recordLoadFailures(context, manager)
+	val reloaded =
+		BundledPluginStartup(
+			record = BundledAddonsRecord.inFilesDir(context.filesDir),
+			reloadPlugins = { manager.loadPlugins() },
+		).start()
+	// The start-up's list, so dismissing a failure once covers the next start too (ADFA-7383).
+	if (reloaded) recordLoadFailures(context, manager)
 }

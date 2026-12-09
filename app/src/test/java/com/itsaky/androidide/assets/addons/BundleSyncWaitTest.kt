@@ -1,12 +1,15 @@
 package com.itsaky.androidide.assets.addons
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.IOException
 
 class BundleSyncWaitTest {
 	private val state = MutableStateFlow(BundleSyncState.CHECKING)
@@ -87,5 +90,60 @@ class BundleSyncWaitTest {
 		assertThat(BundleSyncState.SYNCING.afterSync()).isEqualTo(BundleSyncState.LOADING)
 		assertThat(BundleSyncState.NOT_STARTED.afterSync()).isEqualTo(BundleSyncState.NOT_STARTED)
 		assertThat(BundleSyncState.IDLE.afterSync()).isEqualTo(BundleSyncState.IDLE)
+	}
+
+	@Test
+	fun `a check that finds nothing to sync waits for loading, not idle`() {
+		val startup = StartupSync()
+		startup.begin()
+
+		assertThat(startup.run(sync = { false }, onError = { throw it })).isFalse()
+		assertThat(startup.state.value).isEqualTo(BundleSyncState.CHECKING)
+
+		startup.loading()
+		assertThat(startup.state.value).isEqualTo(BundleSyncState.LOADING)
+	}
+
+	@Test
+	fun `a check that fails counts as no sync, hands on the error, and still waits for loading`() {
+		val startup = StartupSync()
+		val errors = mutableListOf<Exception>()
+		startup.begin()
+
+		assertThat(startup.run(sync = { throw IOException("disk full") }, onError = { errors += it })).isFalse()
+
+		assertThat(errors.single()).hasMessageThat().isEqualTo("disk full")
+		assertThat(startup.state.value).isEqualTo(BundleSyncState.CHECKING)
+	}
+
+	@Test
+	fun `a sync stays SYNCING until loading starts, then ends at IDLE`() {
+		val startup = StartupSync()
+		startup.begin()
+
+		val synced =
+			startup.run(
+				sync = {
+					startup.syncing()
+					true
+				},
+				onError = { throw it },
+			)
+		assertThat(synced).isTrue()
+		assertThat(startup.state.value).isEqualTo(BundleSyncState.SYNCING)
+
+		startup.loading()
+		assertThat(startup.state.value).isEqualTo(BundleSyncState.LOADING)
+		startup.end()
+		assertThat(startup.state.value).isEqualTo(BundleSyncState.IDLE)
+	}
+
+	@Test
+	fun `cancellation is not handed to onError`() {
+		val startup = StartupSync()
+
+		assertThrows(CancellationException::class.java) {
+			startup.run(sync = { throw CancellationException("stop") }, onError = { throw AssertionError(it) })
+		}
 	}
 }

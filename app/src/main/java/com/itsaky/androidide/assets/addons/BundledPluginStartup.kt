@@ -3,37 +3,32 @@ package com.itsaky.androidide.assets.addons
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Starts the plugins a first installation copied from the bundle, and records those that did not
- * load, for the main screen to report once ([BundledAddonsRecord.markReported]).
+ * Starts the plugins a first installation copied from the bundle. A reload that fails is recorded
+ * against every bundled plugin, for the main screen to report once ([BundledAddonsRecord.markReported]);
+ * the failures of a reload that finishes go to [PluginLoadFailureRecord] (ADFA-7383).
  *
  * A failure here never fails the setup: [start] returns normally whatever the plugins do.
  */
 class BundledPluginStartup(
 	private val record: BundledAddonsRecord,
 	private val reloadPlugins: suspend () -> Unit,
-	private val loadError: (pluginId: String) -> String?,
 ) {
-	suspend fun start() {
+	/** True when there was nothing to start or the reload finished, so its failures can be read. */
+	suspend fun start(): Boolean {
 		val pluginIds = record.read()?.pluginIds.orEmpty()
 		// A thin build copied no plugin, so there is nothing to start.
-		if (pluginIds.isEmpty()) return
+		if (pluginIds.isEmpty()) return true
 
 		val reloadFailure =
 			try {
 				reloadPlugins()
-				null
+				return true
 			} catch (e: CancellationException) {
 				throw e
 			} catch (e: Exception) {
 				e.message ?: e.toString()
 			}
-
-		val failures =
-			pluginIds
-				.mapNotNull { id -> (reloadFailure ?: loadError(id))?.let { id to it } }
-				.toMap()
-		if (failures.isNotEmpty()) {
-			record.recordFailures(failures)
-		}
+		record.recordFailures(pluginIds.associateWith { reloadFailure })
+		return false
 	}
 }

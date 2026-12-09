@@ -109,7 +109,7 @@
 	<string name="err_missing_or_corrupt_assets">Missing installation files. %1$s installation might be corrupt or incomplete.</string>
 	<!-- Debug and profileable builds only, which install from a separately downloaded assets zip. %1$s is the zip file name, %2$s the folder it must be copied to, %3$s the app name. -->
 	<string name="err_missing_split_assets_zip">Assets file \'%1$s\' not found. Copy it to %2$s, then restart %3$s.</string>
-	<!-- %1$s is a list with one line per plugin that came with the app and did not start: its ID, a colon and the reason. -->
+	<!-- %1$s is a list with one line per add-on that could not be installed or started (a plugin, bundled or user-installed, or a bundled template): its ID or file name, a colon and the reason. -->
 	<string name="msg_addons_failed">Some plugins or templates could not be installed or started:\n%1$s</string>
 	<string name="msg_updating_bundled_addons">Updating the plugins and templates that came with the app…</string>
 	<string name="msg_picked_isnt_dir">The picked file is not a directory.</string>

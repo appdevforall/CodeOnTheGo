@@ -15,8 +15,6 @@ import com.itsaky.androidide.activities.editor.IDELogcatReader
 import com.itsaky.androidide.api.BuildOutputProvider
 import com.itsaky.androidide.api.LogsProvider
 import com.itsaky.androidide.assets.addons.BundleSyncAtStart
-import com.itsaky.androidide.assets.addons.BundledAddonsRecord
-import com.itsaky.androidide.assets.addons.BundledPluginStartup
 import com.itsaky.androidide.assets.addons.recordLoadFailures
 import com.itsaky.androidide.editor.schemes.IDEColorSchemeProvider
 import com.itsaky.androidide.eventbus.events.plugin.PluginCrashedEvent
@@ -403,18 +401,9 @@ internal object CredentialProtectedApplicationLoader :
 					val manager = pluginManager
 					if (manager != null) {
 						// Under the load lock, as Add-ons Manager installs are: the sync replaces plugin files.
-						val synced =
-							manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
+						manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
 						BundleSyncAtStart.loading()
 						manager.loadPlugins()
-						if (synced) {
-							// Plugins are loaded already; this only records the bundled ones that failed.
-							BundledPluginStartup(
-								record = BundledAddonsRecord.inFilesDir(context.filesDir),
-								reloadPlugins = {},
-								loadError = manager::getLoadError,
-							).start()
-						}
 						// Every plugin that failed, bundled or not, for the main screen's error bar (ADFA-7383).
 						recordLoadFailures(context, manager)
 					}

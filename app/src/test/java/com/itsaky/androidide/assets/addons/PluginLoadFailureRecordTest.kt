@@ -68,4 +68,57 @@ class PluginLoadFailureRecordTest {
 		record.update(mapOf("com.example.a" to "boom"))
 		assertThat(record.unreportedFailures()).containsExactly(BundledPluginFailure("com.example.a", "boom"))
 	}
+
+	private val bundle by lazy { BundledAddonsRecord.inFilesDir(tempFolder.root) }
+
+	private fun writeBundle(vararg failures: BundledPluginFailure) =
+		bundle.write(BundledAddonsState("fp", listOf("com.example.one", "com.example.two"), failures = failures.toList()))
+
+	private fun recordLoad(failures: () -> Map<String, String>) = PluginLoadFailureRecord.recordLoad(tempFolder.root, failures)
+
+	@Test
+	fun `recording a load moves the bundled plugins' load failures out of the bundle record`() {
+		val rejected = BundledPluginFailure("two.cgp", "signed with another key")
+		val sync = BundledPluginFailure(BundleSyncAtStart.SYNC_FAILURE_KEY, "disk full")
+		writeBundle(BundledPluginFailure("com.example.one", "boom"), rejected, sync)
+
+		val error = recordLoad { mapOf("com.example.one" to "boom", "com.example.user" to "bad dex") }
+
+		assertThat(error).isNull()
+		assertThat(bundle.read()!!.failures).containsExactly(rejected, sync).inOrder()
+		assertThat(PluginLoadFailureRecord.inFilesDir(tempFolder.root).unreportedFailures())
+			.containsExactly(BundledPluginFailure("com.example.one", "boom"), BundledPluginFailure("com.example.user", "bad dex"))
+	}
+
+	@Test
+	fun `a bundled plugin that loads again leaves the bar, though a swipe left it unreported`() {
+		writeBundle(BundledPluginFailure("com.example.one", "boom"))
+
+		recordLoad { emptyMap() }
+
+		assertThat(bundle.unreportedFailures()).isEmpty()
+		assertThat(PluginLoadFailureRecord.inFilesDir(tempFolder.root).unreportedFailures()).isEmpty()
+	}
+
+	@Test
+	fun `a bundled plugin's failure dismissed in the bundle record stays told`() {
+		writeBundle(BundledPluginFailure("com.example.one", "boom", reported = true))
+
+		recordLoad { mapOf("com.example.one" to "boom") }
+
+		assertThat(PluginLoadFailureRecord.inFilesDir(tempFolder.root).read())
+			.containsExactly(BundledPluginFailure("com.example.one", "boom", reported = true))
+	}
+
+	@Test
+	fun `any error is returned, not thrown, and leaves both records as they were`() {
+		val failure = BundledPluginFailure("com.example.one", "boom")
+		writeBundle(failure)
+
+		val error = recordLoad { throw IllegalStateException("registry broken") }
+
+		assertThat(error).isInstanceOf(IllegalStateException::class.java)
+		assertThat(bundle.read()!!.failures).containsExactly(failure)
+		assertThat(PluginLoadFailureRecord.inFilesDir(tempFolder.root).read()).isEmpty()
+	}
 }
