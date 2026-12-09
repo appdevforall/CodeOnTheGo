@@ -3,12 +3,11 @@ package org.appdevforall.cotg.quickbuild.daemon.dex
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.cotg.quickbuild.daemon.TestSdk
 import org.appdevforall.cotg.quickbuild.daemon.compile.JavaCompileStep
+import org.appdevforall.cotg.quickbuild.daemon.greeterLibJar
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIf
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.util.jar.JarEntry
-import java.util.jar.JarOutputStream
 
 /**
  * The dex paths that need a host SDK are guarded per-test: build-tools' d8.jar carries the
@@ -68,6 +67,24 @@ class DexToolTest {
 	}
 
 	/**
+	 * Compiles `demo.Hello`, which implements [greeterLibJar]'s `lib.Greeter` without overriding its
+	 * default method.
+	 *
+	 * @return the lib jar and the classes dir holding `demo/Hello.class`.
+	 */
+	private fun greeterUser(): Pair<File, File> {
+		val libJar = greeterLibJar(tempDir)
+		val userSource =
+			File(tempDir, "Hello.java").apply {
+				writeText("package demo;\n\npublic class Hello implements lib.Greeter {}\n")
+			}
+		val userClasses = File(tempDir, "classes").apply { mkdirs() }
+		val compiled = JavaCompileStep.compile(listOf(userSource), listOf(libJar), userClasses)
+		check(compiled.success) { "fixture compile failed: ${compiled.diagnostics}" }
+		return libJar to userClasses
+	}
+
+	/**
 	 * ADFA-5425. Below API 24 AGP desugars a library interface's default method into an abstract
 	 * method plus a static one on `Greeter$-CC`, and every class implementing the interface must
 	 * carry a forwarding method to it. d8 can only write that forwarding method when it sees the
@@ -76,30 +93,31 @@ class DexToolTest {
 	@Test
 	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#dexToolchainAvailable")
 	fun `a class implementing a library default method forwards to the desugared companion below API 24`() {
-		val libSource =
-			File(tempDir, "Greeter.java").apply {
-				writeText("package lib;\n\npublic interface Greeter {\n\tdefault String greet() { return \"hi\"; }\n}\n")
-			}
-		val libClasses = File(tempDir, "lib-classes").apply { mkdirs() }
-		check(JavaCompileStep.compile(listOf(libSource), emptyList(), libClasses).success)
-		val libJar = File(tempDir, "lib.jar")
-		JarOutputStream(libJar.outputStream()).use { jar ->
-			jar.putNextEntry(JarEntry("lib/Greeter.class"))
-			jar.write(File(libClasses, "lib/Greeter.class").readBytes())
-			jar.closeEntry()
-		}
-		val userSource =
-			File(tempDir, "Hello.java").apply {
-				writeText("package demo;\n\npublic class Hello implements lib.Greeter {}\n")
-			}
-		val userClasses = File(tempDir, "classes").apply { mkdirs() }
-		check(JavaCompileStep.compile(listOf(userSource), listOf(libJar), userClasses).success)
+		val (libJar, userClasses) = greeterUser()
 
 		DexTool(TestSdk.d8Jar()!!, TestSdk.androidJar()!!, minApi = 21, classpath = listOf(libJar)).use { tool ->
 			val result = tool.dex(listOf(userClasses), File(tempDir, "dex")) as DexTool.Result.Success
 
 			assertThat(String(result.dexFile.readBytes(), Charsets.ISO_8859_1)).contains("Llib/Greeter\$-CC;")
 		}
+	}
+
+	/**
+	 * d8 only warns when the interface is missing from its classpath, skips the forwarding method and
+	 * still succeeds, so the warning is the only sign before the device's AbstractMethodError.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#dexToolchainAvailable")
+	fun `a desugaring warning about a type missing from the classpath reaches the log`() {
+		val (_, userClasses) = greeterUser()
+		val logged = mutableListOf<String>()
+
+		DexTool(TestSdk.d8Jar()!!, TestSdk.androidJar()!!, minApi = 21, classpath = emptyList(), warn = { logged += it }).use { tool ->
+			assertThat(tool.dex(listOf(userClasses), File(tempDir, "dex"))).isInstanceOf(DexTool.Result.Success::class.java)
+		}
+
+		assertThat(logged).hasSize(1)
+		assertThat(logged.single()).contains("lib.Greeter")
 	}
 
 	@Test
