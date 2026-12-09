@@ -371,7 +371,9 @@ class DatabaseTools internal constructor(
 					"application_id, encoding, auto_vacuum, journal_mode, schema_objects (counts by type) and schema_size (bytes " +
 					"of CREATE statements), and header: the header fields no PRAGMA reads (write_format, read_format, " +
 					"reserved_bytes, file_change_counter, schema_format, default_cache_size, autovacuum_top_root, " +
-					"incremental_vacuum, software_version), when SQLite has sqlite_dbpage (else header_unavailable). $NON_WAL_NOTE",
+					"incremental_vacuum, software_version), when SQLite has sqlite_dbpage (else header_unavailable). " +
+					"The .dbinfo fields are read last: when they fail (the call's time limit passing during the row counts, say), " +
+					"those not read are left out and dbinfo_unavailable says why. $NON_WAL_NOTE",
 				databaseSchema(),
 			) { call, args -> getStats(call, args) },
 			tool(
@@ -743,7 +745,9 @@ class DatabaseTools internal constructor(
 	/**
 	 * What sqlite3's .dbinfo adds: PRAGMA values, schema object counts and size, and the header fields no PRAGMA
 	 * reads, from page 1 through sqlite_dbpage when SQLite was built with it. Never from the file itself: closing
-	 * any descriptor to it would drop the app's POSIX locks on it.
+	 * any descriptor to it would drop the app's POSIX locks on it. It runs after the row counts, which can use up the
+	 * call's time limit: a failure here (the time limit, a lock) leaves out the fields not read yet, with the reason in
+	 * dbinfo_unavailable, and keeps what get_stats has already gathered.
 	 */
 	private fun addDbinfo(
 		call: Call,
@@ -752,30 +756,38 @@ class DatabaseTools internal constructor(
 		limits: QueryLimits,
 	) {
 		fun pragma(name: String) = runChecked(call, path, "PRAGMA $name", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull()
-		for (name in listOf("schema_version", "user_version", "application_id", "encoding", "auto_vacuum", "journal_mode")) {
-			out.put(name, encodeValue(pragma(name)))
+		try {
+			for (name in listOf("schema_version", "user_version", "application_id", "encoding", "auto_vacuum", "journal_mode")) {
+				out.put(name, encodeValue(pragma(name)))
+			}
+			val objects =
+				JSONObject()
+					.put("table", 0)
+					.put("index", 0)
+					.put("trigger", 0)
+					.put("view", 0)
+			var schemaSize = 0L
+			for (
+			row in runChecked(
+				call,
+				path,
+				"SELECT type, count(*), total(length(sql)) FROM sqlite_master GROUP BY type",
+				Bind.NONE,
+				0,
+				limits,
+			).rows
+			) {
+				objects.put(row[0] as String, row[1] as Long)
+				schemaSize += (row[2] as Double).toLong()
+			}
+			out.put("schema_objects", objects).put("schema_size", schemaSize)
+		} catch (e: McpToolError) {
+			out.put(
+				"dbinfo_unavailable",
+				"Some .dbinfo fields could not be read (${e.message}), so they and the header fields are left out.",
+			)
+			return
 		}
-		val objects =
-			JSONObject()
-				.put("table", 0)
-				.put("index", 0)
-				.put("trigger", 0)
-				.put("view", 0)
-		var schemaSize = 0L
-		for (
-		row in runChecked(
-			call,
-			path,
-			"SELECT type, count(*), total(length(sql)) FROM sqlite_master GROUP BY type",
-			Bind.NONE,
-			0,
-			limits,
-		).rows
-		) {
-			objects.put(row[0] as String, row[1] as Long)
-			schemaSize += (row[2] as Double).toLong()
-		}
-		out.put("schema_objects", objects).put("schema_size", schemaSize)
 		val page =
 			try {
 				runChecked(call, path, "SELECT data FROM sqlite_dbpage WHERE pgno = 1", Bind.NONE, 0, limits)
@@ -1493,7 +1505,10 @@ class DatabaseTools internal constructor(
 	/**
 	 * The per-value limit for [sql]: the engine always returns a first row whole, so it is lowered with the column
 	 * count, which a LIMIT 0 wrapper gives without running the statement (SQLite stops before its first step). A
-	 * statement that cannot be wrapped (PRAGMA, EXPLAIN) is asked for its first row instead.
+	 * statement that cannot be wrapped (PRAGMA, EXPLAIN) fails to prepare in the wrapper with SQLite's generic error
+	 * (code 1), and is then asked for its first row: one, as the engine refuses a limit of 0 rows. A statement that does
+	 * not prepare at all fails that second try with its own error, as query would report it. Any other failure of the
+	 * wrapper (the time limit, an unknown database) is reported as it is.
 	 */
 	private fun exportCellBytes(
 		call: Call,
@@ -1507,7 +1522,8 @@ class DatabaseTools internal constructor(
 			try {
 				run(call, args, wrapped, bind, 0, probe).columns.size
 			} catch (e: McpToolError) {
-				run(call, args, sql, bind, 0, probe.copy(maxRows = 0)).columns.size
+				if (e.details?.optInt("sqlite_code", -1)?.and(0xff) != DebugEngineException.SQLITE_ERROR) throw e
+				run(call, args, sql, bind, 0, probe).columns.size
 			}
 		return (MAX_TOTAL_BYTES / columns.coerceAtLeast(1)).coerceIn(MAX_TEXT_BYTES, EXPORT_VALUE_BYTES)
 	}

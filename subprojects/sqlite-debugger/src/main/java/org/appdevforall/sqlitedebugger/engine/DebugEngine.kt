@@ -225,7 +225,10 @@ data class QueryLimits(
 	 * it; the rest is [QueryResult.hasMore]. The first row is always returned.
 	 */
 	val maxTotalBytes: Int,
-)
+) {
+	/** Throws [IllegalArgumentException] unless the engine accepts these limits: at least one row, and room for it. */
+	fun requireValid() = require(maxRows > 0 && maxTextBytes >= 0 && maxBlobBytes >= 0 && maxTotalBytes > 0) { "bad limits $this" }
+}
 
 data class QueryResult(
 	val columns: List<String>,
@@ -254,6 +257,8 @@ class DebugEngineException(
 	message: String,
 ) : Exception(message) {
 	companion object {
+		/** SQLite's generic error, as for SQL that does not prepare. */
+		const val SQLITE_ERROR = 1
 		const val SQLITE_AUTH = 23
 		const val SQLITE_INTERRUPT = 9
 		const val SQLITE_MISUSE = 21

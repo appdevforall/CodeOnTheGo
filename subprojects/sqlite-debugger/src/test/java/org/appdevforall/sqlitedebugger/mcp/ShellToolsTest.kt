@@ -616,7 +616,7 @@ class ShellToolsTest {
 		ok("export", JSONObject().put("sql", "PRAGMA table_info(t)").put("format", "csv"))
 		assertEquals(3, engine.queries.size)
 		assertEquals("PRAGMA table_info(t)", engine.queries[1].first)
-		assertEquals(0, engine.queries[1].second.maxRows)
+		assertEquals("the native engine refuses 0 rows", 1, engine.queries[1].second.maxRows)
 		assertEquals(
 			DatabaseTools.MAX_TOTAL_BYTES / 100,
 			engine.queries
@@ -631,6 +631,27 @@ class ShellToolsTest {
 				.DebugEngineException(1, "no such table: zz")
 		}
 		assertTrue(error("export", JSONObject().put("sql", "SELECT * FROM zz").put("format", "csv")).contains("no such table: zz"))
+	}
+
+	@Test fun exportReportsASyntaxErrorAsQueryDoes() {
+		engine.answer = { _, _, _, _ ->
+			throw org.appdevforall.sqlitedebugger.engine
+				.DebugEngineException(1, "near \"SELEC\": syntax error")
+		}
+		val fromQuery = error("query", JSONObject().put("sql", "SELEC 1"))
+		assertTrue(fromQuery, fromQuery.contains("near \"SELEC\": syntax error"))
+		assertEquals(fromQuery, error("export", JSONObject().put("sql", "SELEC 1").put("format", "csv")))
+	}
+
+	@Test fun exportDoesNotRetryUnwrappedWhenTheProbeRunsOutOfTime() {
+		engine.answer = { _, _, _, _ ->
+			throw org.appdevforall.sqlitedebugger.engine
+				.DebugEngineException(9, "interrupted")
+		}
+		engine.queries.clear()
+		val message = error("export", JSONObject().put("sql", "SELECT a FROM t").put("format", "csv"))
+		assertTrue(message, message.contains("interrupted"))
+		assertEquals(1, engine.queries.size)
 	}
 
 	@Test fun exportUsesItsOwnValueLimitAndPassesArgs() {
@@ -689,6 +710,25 @@ class ShellToolsTest {
 		assertEquals(256, header.getInt("default_cache_size"))
 		assertEquals(0x2fc52cL, header.getLong("software_version"))
 		assertFalse(r.has("header_unavailable"))
+	}
+
+	@Test fun getStatsKeepsTheCountsWhenTheDbinfoQueriesRunOutOfTime() {
+		answer(
+			"PRAGMA page_count" to { result(listOf("n"), listOf(10L)) },
+			"PRAGMA page_size" to { result(listOf("n"), listOf(4096L)) },
+			"SELECT name FROM sqlite_master" to { result(listOf("name"), listOf("t")) },
+			"SELECT COUNT(*)" to { result(listOf("n"), listOf(5L)) },
+			"PRAGMA schema_version" to {
+				throw org.appdevforall.sqlitedebugger.engine
+					.DebugEngineException(9, "interrupted")
+			},
+		)
+		val r = ok("get_stats")
+		assertEquals(10, r.getInt("page_count"))
+		assertEquals(40960L, r.getLong("size_bytes"))
+		assertEquals(5, r.getJSONObject("row_counts").getInt("t"))
+		assertTrue(r.getString("dbinfo_unavailable"), r.getString("dbinfo_unavailable").contains("interrupted"))
+		assertFalse(r.has("schema_objects"))
 	}
 
 	@Test fun getStatsSaysWhyTheHeaderIsMissingWithoutSqliteDbpage() {

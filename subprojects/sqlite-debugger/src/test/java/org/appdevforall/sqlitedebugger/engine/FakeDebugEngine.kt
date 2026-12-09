@@ -162,6 +162,8 @@ class FakeDebugEngine(
 				deadlineMillis: Long,
 			): QueryResult {
 				check(!closed) { "closed" }
+				// the native engine's check, so a limit it refuses fails here too
+				limits.requireValid()
 				lastArgNames = argNames
 				queries += sql to limits
 				// A page exactly as given, for an answer the paging rule below cannot produce (an empty page with hasMore).
