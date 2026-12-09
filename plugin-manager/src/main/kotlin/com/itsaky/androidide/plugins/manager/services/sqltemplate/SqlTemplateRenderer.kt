@@ -71,7 +71,9 @@ internal object SqlTemplateRenderer {
 			require(NAME.matches(fn)) { "\"$fn\" is not a valid function name: use letters, digits and _" }
 			require(fn !in PEBBLE_FUNCTIONS && fn != IDENT_FILTER && fn != LITERAL_FILTER) { "\"$fn\" is a built-in name" }
 		}
-		for ((key, value) in variables) checkValue(value, key)
+		// Checked copies: an Iterable that can be walked once is walked only here, and the template walks the copy.
+		val checkedVariables = LinkedHashMap<String, Any?>()
+		for ((key, value) in variables) checkedVariables[key] = checked(value, key)
 
 		val engine =
 			ProjectTemplatePebble
@@ -87,7 +89,7 @@ internal object SqlTemplateRenderer {
 			FutureTask {
 				val template = engine.getTemplate(text)
 				val out = StringWriter()
-				template.evaluate(out, LazyMap(variables))
+				template.evaluate(out, LazyMap(checkedVariables))
 				out.toString()
 			}
 		val thread = Thread(task, "sql-template-render")
@@ -130,34 +132,39 @@ internal object SqlTemplateRenderer {
 		return SqlTemplateException("$name: $message", cause)
 	}
 
-	/** Checks the documented types now, so a wrong one fails the call, not the render. Suppliers are checked when read. */
-	private fun checkValue(
+	/**
+	 * Checks the documented types now, so a wrong one fails the call, not the render, and returns the value with each map
+	 * and Iterable copied (a map to a map, an Iterable to a list): the template reads only the copy, so an Iterable that
+	 * can be walked once, such as a stream's, is walked once, here. Suppliers are checked when read.
+	 */
+	private fun checked(
 		value: Any?,
 		where: String,
-	) {
+	): Any? =
 		when (value) {
 			null, is String, is Number, is Boolean, is RoomSchema, is Supplier<*> -> {
-				Unit
+				value
 			}
 
 			is Map<*, *> -> {
+				val copy = LinkedHashMap<String, Any?>()
 				for ((k, v) in value) {
 					require(k is String) { "$where: a map key must be a String, not ${k?.javaClass?.name}" }
-					checkValue(v, "$where.$k")
+					copy[k] = checked(v, "$where.$k")
 				}
+				copy
 			}
 
 			is Iterable<*> -> {
-				value.forEachIndexed { i, v -> checkValue(v, "$where[$i]") }
+				value.mapIndexed { i, v -> checked(v, "$where[$i]") }
 			}
 
 			else -> {
 				throw IllegalArgumentException("$where: a ${value.javaClass.name} cannot be a template value")
 			}
 		}
-	}
 
-	/** A value as the template sees it: a supplier is read (once, by its holder), maps and lists are wrapped in turn. */
+	/** A checked value as the template sees it: a supplier is read (once, by its holder), maps and lists are wrapped in turn. */
 	private fun wrap(value: Any?): Any? =
 		when (value) {
 			is Map<*, *> -> {
@@ -166,7 +173,8 @@ internal object SqlTemplateRenderer {
 			}
 
 			is Iterable<*> -> {
-				LazyList(value.toList())
+				// a checked copy already, so a List
+				LazyList(value as? List<Any?> ?: value.toList())
 			}
 
 			else -> {
@@ -191,12 +199,13 @@ internal object SqlTemplateRenderer {
 						} catch (e: Exception) {
 							throw FunctionFailure("the value of $where failed: ${e.message ?: e.javaClass.name}", e)
 						}
-					try {
-						checkValue(got, where)
-					} catch (e: IllegalArgumentException) {
-						throw FunctionFailure(e.message ?: "bad value", e)
-					}
-					value = wrap(got)
+					val copy =
+						try {
+							checked(got, where)
+						} catch (e: IllegalArgumentException) {
+							throw FunctionFailure(e.message ?: "bad value", e)
+						}
+					value = wrap(copy)
 				} else {
 					value = wrap(v)
 				}
@@ -298,13 +307,14 @@ internal object SqlTemplateRenderer {
 				} catch (e: Exception) {
 					throw FunctionFailure("$name(...) at line $lineNumber failed: ${e.message ?: e.javaClass.name}", e)
 				}
-			try {
-				checkValue(result, "$name(...)")
-			} catch (e: IllegalArgumentException) {
-				throw FunctionFailure(e.message ?: "bad value", e)
-			}
+			val copy =
+				try {
+					checked(result, "$name(...)")
+				} catch (e: IllegalArgumentException) {
+					throw FunctionFailure(e.message ?: "bad value", e)
+				}
 			// A supplier is read here as a variable's is: once, with the value checked.
-			return Lazy(result, "$name(...)").get()
+			return Lazy(copy, "$name(...)").get()
 		}
 	}
 

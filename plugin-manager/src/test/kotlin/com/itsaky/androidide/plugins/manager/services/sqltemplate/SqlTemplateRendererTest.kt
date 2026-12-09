@@ -367,4 +367,20 @@ class SqlTemplateRendererTest {
 		val bad = mapOf("f" to SqlTemplateFunction { Supplier { Any() } })
 		assertThat(failure("\${{ f() }}", functions = bad)).contains("cannot be a template value")
 	}
+
+	/** An Iterable that gives its values once, as a stream's iterator does; a second walk finds none. */
+	private fun once(vararg values: Any?): Iterable<Any?> {
+		val it = values.iterator()
+		return Iterable { it }
+	}
+
+	@Test
+	fun `an Iterable that can be walked once reaches the template whole`() {
+		val loop = "\${% for t in ts %}\${{ t }}\${% endfor %}"
+		assertThat(render(loop, mapOf("ts" to once("a", "b")))).isEqualTo("ab")
+		assertThat(render(loop, mapOf("ts" to Supplier { once("a", "b") }))).isEqualTo("ab")
+		assertThat(render("\${% for t in f() %}\${{ t }}\${% endfor %}", functions = mapOf("f" to SqlTemplateFunction { once("a", "b") })))
+			.isEqualTo("ab")
+		assertThat(render("\${{ m.ts[1] }}", mapOf("m" to mapOf("ts" to once("a", "b"))))).isEqualTo("b")
+	}
 }
