@@ -29,8 +29,13 @@ internal object SamsungClipboardLeakFix {
 		if (!manufacturer.equals("samsung", ignoreCase = true)) return false
 		return try {
 			context.getSystemService(SEM_CLIPBOARD_SERVICE) != null
-		} catch (err: RuntimeException) {
+		} catch (err: Exception) {
 			// The fix is optional: without it the main menu leaks as before.
+			logger.warn("Could not create Samsung's clipboard manager early", err)
+			false
+		} catch (err: LinkageError) {
+			// A trimmed Samsung ROM can lack a class the constructor needs (for example a Knox
+			// persona class), which throws NoClassDefFoundError; that must not crash startup.
 			logger.warn("Could not create Samsung's clipboard manager early", err)
 			false
 		}

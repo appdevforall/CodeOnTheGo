@@ -44,4 +44,11 @@ class SamsungClipboardLeakFixTest {
 
 		assertThat(SamsungClipboardLeakFix.apply(context, manufacturer = "samsung")).isFalse()
 	}
+
+	@Test
+	fun `a linkage error from the constructor is caught and leaves startup going`() {
+		every { context.getSystemService("semclipboard") } throws NoClassDefFoundError("Knox persona")
+
+		assertThat(SamsungClipboardLeakFix.apply(context, manufacturer = "samsung")).isFalse()
+	}
 }
