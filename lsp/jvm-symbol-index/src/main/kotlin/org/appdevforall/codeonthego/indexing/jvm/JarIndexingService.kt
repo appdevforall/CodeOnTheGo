@@ -29,6 +29,7 @@ import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
 import org.appdevforall.codeonthego.indexing.service.IndexingService
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Collections
 
@@ -55,13 +56,17 @@ import java.util.Collections
  * called once with the names of whatever [unreadableJarFilter] returns, or not at all if that is
  * empty. The JAR is still retried every pass either way, since retry depends only on the missing
  * fingerprint. A JAR deleted between [jarsToIndex] and its scan also gets no fingerprint, but is
- * neither recorded nor reported.
+ * neither recorded nor reported. So does a JAR whose scan finds it rewritten since the pass read its
+ * identity ([JarChangedException]); the next pass reads the identity again.
  *
  * The scope carries a [SupervisorJob] and a [CoroutineExceptionHandler]: a [refresh] whose
  * [jarsToIndex] throws logs the failure instead of cancelling the scope, so a later [refresh]
  * still runs its pass.
  *
  * [clock] gives the time a pass marks its sources used at; pruning compares against it.
+ *
+ * [jarScanner] scans a JAR's path for the identity the pass read; by default
+ * [CombinedJarScanner.scan], which checks that identity against the file it opened.
  */
 abstract class JarIndexingService(
 	protected val context: Context,
@@ -73,6 +78,9 @@ abstract class JarIndexingService(
 		JvmSymbolIndex.createSqliteIndex(c, db, name, lifetime, contentIdentity = true)
 	},
 	private val clock: () -> Long = System::currentTimeMillis,
+	private val jarScanner: (jarPath: Path, sourceId: String, identity: String) -> Flow<JvmSymbol> = { jarPath, sourceId, identity ->
+		CombinedJarScanner.scan(jarPath, sourceId, expectedIdentity = identity)
+	},
 ) : IndexingService {
 	companion object {
 		private val log = LoggerFactory.getLogger(JarIndexingService::class.java)
@@ -259,7 +267,7 @@ abstract class JarIndexingService(
 			log.info("[{}] {} is indexed as {}", id, jarPath, identity)
 			val job =
 				index.indexSource(identity, skipIfExists = true, fingerprint = identity) { sourceId ->
-					scanTrackingUnreadable(jarPath, sourceId, unreadableJars)
+					scanTrackingUnreadable(jarPath, sourceId, identity, unreadableJars)
 				}
 			pass.track(identity, job)
 			jobs += job
@@ -313,9 +321,10 @@ abstract class JarIndexingService(
 	private fun scanTrackingUnreadable(
 		jarPath: String,
 		sourceId: String,
+		identity: String,
 		unreadableJars: MutableSet<String>,
 	): Flow<JvmSymbol> =
-		CombinedJarScanner.scan(Paths.get(jarPath), sourceId).catch { e ->
+		jarScanner(Paths.get(jarPath), sourceId, identity).catch { e ->
 			if (e is UnreadableJarException) unreadableJars += jarPath
 			throw e
 		}

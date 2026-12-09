@@ -9,6 +9,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import java.io.File
+import java.util.zip.ZipFile
 
 @RunWith(JUnit4::class)
 class JarContentIdentityTest {
@@ -84,6 +85,10 @@ class JarContentIdentityTest {
 		assertThat(identityOf(aar)).isEqualTo(identityOf(empty))
 	}
 
+	/**
+	 * ADFA-7441's shipped manifest is keyed by these `c1:` values, so a change to how they are
+	 * computed must fail here, and the open-ZipFile path the scan checks must give the same value.
+	 */
 	@Test
 	fun `the identity of a fixed JAR is pinned`() {
 		val jar =
@@ -95,13 +100,16 @@ class JarContentIdentityTest {
 					"q/r/Beta.class" to classBytes("q/r/Beta"),
 					"README.txt" to byteArrayOf(1, 2, 3),
 				),
-			)
+				entryTime = T1,
+			).apply { setLastModified(1_000_000L) }
 
-		assertThat(identityOf(jar)).isEqualTo("c1:193f1ac4a6e563812d7e9e5344bcc8d7")
+		assertThat(identityOf(jar)).isEqualTo(PINNED)
+		assertThat(ZipFile(jar).use { identityOf(it, jar) }).isEqualTo(PINNED)
 	}
 
 	private companion object {
 		const val T1 = 1_600_000_000_000L
 		const val T2 = 1_650_000_000_000L
+		const val PINNED = "c1:193f1ac4a6e563812d7e9e5344bcc8d7"
 	}
 }
