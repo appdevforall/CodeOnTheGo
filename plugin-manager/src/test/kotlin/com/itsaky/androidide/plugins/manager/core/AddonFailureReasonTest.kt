@@ -18,22 +18,23 @@ class AddonFailureReasonTest {
 		val reason = addonFailureReason(ClassNotFoundException(dexMessage))
 
 		assertThat(reason)
-			.isEqualTo("Its code could not be loaded: class org.appdevforall.randomxkcd.RandomXkcdPlugin was not found in the plugin file.")
+			.isEqualTo("Its code could not be loaded: class org.appdevforall.randomxkcd.RandomXkcdPlugin is missing.")
 	}
 
 	@Test
 	fun `a missing class is found through the errors that wrap it`() {
 		val reason = addonFailureReason(RuntimeException("Failed to load", ClassNotFoundException(dexMessage)))
 
-		assertThat(reason).contains("class org.appdevforall.randomxkcd.RandomXkcdPlugin was not found")
+		assertThat(reason).contains("class org.appdevforall.randomxkcd.RandomXkcdPlugin is missing")
 	}
 
 	@Test
-	fun `a missing plugin API class says the plugin needs a newer Code on the Go`() {
+	fun `a missing plugin API class says the plugin may need a newer Code on the Go`() {
 		val reason =
 			addonFailureReason(NoClassDefFoundError("Failed resolution of: Lcom/itsaky/androidide/plugins/extensions/NewThing;"))
 
-		assertThat(reason).isEqualTo("It needs a newer Code on the Go: class com.itsaky.androidide.plugins.extensions.NewThing is missing.")
+		assertThat(reason)
+			.isEqualTo("It may need a newer Code on the Go: class com.itsaky.androidide.plugins.extensions.NewThing is missing.")
 	}
 
 	@Test
@@ -45,8 +46,16 @@ class AddonFailureReasonTest {
 
 		assertThat(reason)
 			.isEqualTo(
-				"Its code could not be loaded: class com.itsaky.androidide.plugins.aiagentclaude.plugin.Main was not found in the plugin file.",
+				"Its code could not be loaded: class com.itsaky.androidide.plugins.aiagentclaude.plugin.Main is missing.",
 			)
+	}
+
+	@Test
+	fun `a missing app class outside the plugin API also says the plugin may need a newer Code on the Go`() {
+		val reason =
+			addonFailureReason(NoClassDefFoundError("Failed resolution of: Lcom/itsaky/androidide/eventbus/events/NewEvent;"))
+
+		assertThat(reason).startsWith("It may need a newer Code on the Go: class com.itsaky.androidide.eventbus.events.NewEvent")
 	}
 
 	@Test

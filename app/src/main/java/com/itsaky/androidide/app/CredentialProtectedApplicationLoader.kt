@@ -404,7 +404,7 @@ internal object CredentialProtectedApplicationLoader :
 						manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
 						BundleSyncAtStart.loading()
 						manager.loadPlugins()
-						// Every plugin that failed, bundled or not, for the main screen's error bar (ADFA-7383).
+						// Every plugin that failed, bundled or not, for the error bar (ADFA-7383).
 						recordLoadFailures(context, manager)
 					}
 					EditorDecorationBridge.init()
@@ -418,7 +418,7 @@ internal object CredentialProtectedApplicationLoader :
 		} catch (e: Exception) {
 			Sentry.captureException(e)
 			logger.error("Failed to initialize plugin system", e)
-			// No start-up coroutine will end the bundle check, so the main screen must not wait for it.
+			// No start-up coroutine will end the bundle check, so the screen in front must not wait for it.
 			BundleSyncAtStart.end()
 		}
 	}

@@ -5,7 +5,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Starts the plugins a first installation copied from the bundle. A reload that fails is recorded
- * against every bundled plugin, for the main screen to report once ([BundledAddonsRecord.markReported]);
+ * against every bundled plugin, for the screen in front to report once ([BundledAddonsRecord.markReported]);
  * the failures of a reload that finishes go to [PluginLoadFailureRecord] (ADFA-7383).
  *
  * A failure here never fails the setup: [start] returns normally whatever the plugins do.

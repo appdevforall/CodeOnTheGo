@@ -1,9 +1,12 @@
 package com.itsaky.androidide.plugins.manager.core
 
-private const val PLUGIN_API_ROOT = "com.itsaky.androidide.plugins"
+private const val APP_ROOT = "com.itsaky.androidide"
 
-// The plugin API's packages, whose classes Code on the Go provides rather than the plugin file. Not the
-// whole root: first-party plugins put their own classes under it, as com.itsaky.androidide.plugins.aicore.
+private const val PLUGIN_API_ROOT = "$APP_ROOT.plugins"
+
+// The plugin API's packages. Code on the Go provides their classes, as it does every other class under
+// APP_ROOT, which first-party plugins compile against (eventbus-events, common). But not the rest of
+// PLUGIN_API_ROOT: first-party plugins put their own classes there, as com.itsaky.androidide.plugins.aicore.
 private val PLUGIN_API_SUBPACKAGES = listOf("ai", "base", "extensions", "net", "security", "services", "templates")
 
 private const val MAX_REASON_LENGTH = 300
@@ -25,10 +28,12 @@ private val ABSOLUTE_PATH = Regex("""(?<![\w.:/])/(?:[^\s"'\[\],:;/]+/)+([^\s"'\
  */
 fun addonFailureReason(error: Throwable): String {
 	missingClass(error)?.let { name ->
-		return if (isPluginApiClass(name)) {
-			"It needs a newer Code on the Go: class $name is missing."
+		// A class missing from the app usually means the plugin was built for a newer one. One missing
+		// elsewhere could be the plugin's own or a library's, so say no more than that it is missing.
+		return if (isAppClass(name)) {
+			"It may need a newer Code on the Go: class $name is missing."
 		} else {
-			"Its code could not be loaded: class $name was not found in the plugin file."
+			"Its code could not be loaded: class $name is missing."
 		}
 	}
 	val firstLine = error.message?.substringBefore('\n')?.trim()
@@ -36,10 +41,15 @@ fun addonFailureReason(error: Throwable): String {
 	return message.replace(ABSOLUTE_PATH) { it.groupValues[1] }.take(MAX_REASON_LENGTH)
 }
 
-private fun isPluginApiClass(name: String): Boolean {
+/** Whether Code on the Go, not the plugin, provides the class [name]. */
+private fun isAppClass(name: String): Boolean {
 	val pkg = name.substringBeforeLast('.', "")
-	return pkg == PLUGIN_API_ROOT ||
-		PLUGIN_API_SUBPACKAGES.any { sub -> "$PLUGIN_API_ROOT.$sub".let { pkg == it || pkg.startsWith("$it.") } }
+
+	fun under(root: String) = pkg == root || pkg.startsWith("$root.")
+
+	if (!under(APP_ROOT)) return false
+	if (!under(PLUGIN_API_ROOT) || pkg == PLUGIN_API_ROOT) return true
+	return PLUGIN_API_SUBPACKAGES.any { under("$PLUGIN_API_ROOT.$it") }
 }
 
 /** The class whose absence caused [error], looking through its causes; null if none did. */

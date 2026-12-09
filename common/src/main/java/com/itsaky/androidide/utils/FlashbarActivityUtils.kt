@@ -181,7 +181,10 @@ interface TrackedFlashbar {
 	 */
 	suspend fun awaitDismissed(): Boolean
 
-	/** Takes the bar away, as a tap would: [awaitDismissed] then returns false. Safe from any thread. */
+	/**
+	 * Takes the bar away, as a tap would: [awaitDismissed] then returns false, unless the Dismiss button
+	 * was already tapped. Safe from any thread.
+	 */
 	fun dismiss()
 
 	/**

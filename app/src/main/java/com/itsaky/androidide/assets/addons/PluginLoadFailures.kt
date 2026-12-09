@@ -9,7 +9,7 @@ import org.slf4j.LoggerFactory
 private val logger = LoggerFactory.getLogger("PluginLoadFailures")
 
 /**
- * Records the plugins that failed in [manager]'s last load, for the main screen's error bar
+ * Records the plugins that failed in [manager]'s last load, for the error bar
  * ([PluginLoadFailureRecord.recordLoad]). Call only after a load that finished. A record that can't be
  * written is logged: the failures then go unreported, and the plugins are unaffected.
  */

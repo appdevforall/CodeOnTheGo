@@ -6,7 +6,7 @@ import java.util.Properties
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** Failures the main screen's error bar tells the user about once ([reportFailures]). */
+/** Failures the error bar tells the user about once ([reportFailures]). */
 interface FailureLog {
 	/** The failures the user has not been told about, in the order recorded. */
 	fun unreportedFailures(): List<BundledPluginFailure>
@@ -128,7 +128,7 @@ class PluginLoadFailureRecord(
 
 		private const val FAILURE = "failure"
 
-		// One instance per file, so @Synchronized serializes the start-up, the setup and the main screen.
+		// One instance per file, so @Synchronized serializes the start-up, the setup and the screen in front.
 		private val instances = ConcurrentHashMap<String, PluginLoadFailureRecord>()
 
 		/** The record for [filesDir]. Never throws, as [BundledAddonsRecord.inFilesDir]. */

@@ -10,7 +10,7 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /** Where start-up is in applying the build's bundle ([BundleSyncAtStart.state]). */
 enum class BundleSyncState {
-	/** The plugin system has not started yet; the main screen waits, up to a limit. */
+	/** The plugin system has not started yet; the screen in front waits, up to a limit. */
 	NOT_STARTED,
 
 	/** Comparing the build's bundle with the record. */
@@ -42,7 +42,7 @@ internal class StartupSync {
 		mutableState.value = BundleSyncState.CHECKING
 	}
 
-	/** A sync is installing files: the main screen shows its progress bar. */
+	/** A sync is installing files: the screen in front shows its progress bar. */
 	fun syncing() {
 		mutableState.value = BundleSyncState.SYNCING
 	}
@@ -58,7 +58,7 @@ internal class StartupSync {
 	/**
 	 * Runs [sync], true when it synced. Never throws but for cancellation: an error goes to [onError]
 	 * and counts as no sync. Leaves [state] at [BundleSyncState.CHECKING], or [BundleSyncState.SYNCING]
-	 * after a sync, even on an error: plugins have yet to load, and the main screen waits for that
+	 * after a sync, even on an error: plugins have yet to load, and the screen in front waits for that
 	 * load's failures, so only [loading] and then [end] move on (ADFA-7383).
 	 */
 	fun run(
@@ -76,7 +76,7 @@ internal class StartupSync {
 }
 
 /**
- * What the main screen waits for before it reads the bundled add-ons' failures. [showProgress] runs
+ * What the screen in front waits for before it reads the add-on failures. [showProgress] runs
  * while a sync installs files, and [hideProgress] when it ends. Loading the plugins can hang in a
  * plugin's own start-up, so that wait stops after [loadTimeoutMs] and the failures recorded so far
  * are read. A plugin system that has not started after [startTimeoutMs] is not waited for at all.

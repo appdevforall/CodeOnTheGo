@@ -150,7 +150,7 @@ class BundledAddonsRecord(
 		private const val TEMPLATE = "template"
 		private const val FAILURE = "failure"
 
-		// One instance per file, so @Synchronized serializes every caller: the setup and the main screen
+		// One instance per file, so @Synchronized serializes every caller: the setup and the screen in front
 		// both read, change and rewrite the file.
 		private val instances = ConcurrentHashMap<String, BundledAddonsRecord>()
 
