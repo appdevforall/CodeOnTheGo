@@ -24,6 +24,7 @@ import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex.Companion.DB_NAM
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex.Companion.INDEX_NAME_LIBRARY
 import org.appdevforall.codeonthego.indexing.util.BackgroundIndexer
 import java.io.Closeable
+import java.io.File
 
 /**
  * An index of symbols from JVM source and binary files.
@@ -130,6 +131,7 @@ open class JvmSymbolIndex(
 	 * @param provider     Lambda returning a [Flow] of entries. Resources the flow opens
 	 *                     (e.g. a JAR) are released when collection completes, fails or is
 	 *                     cancelled, so Flow operators such as `.filter {}` are safe.
+	 * @param importer     Writes the source from prebuilt rows instead, falling back to [provider] if it fails.
 	 * @return The launched job, or the already-running job for the same fingerprint if one exists.
 	 * @see BackgroundIndexer.indexSource
 	 */
@@ -137,8 +139,22 @@ open class JvmSymbolIndex(
 		sourceId: String,
 		skipIfExists: Boolean = true,
 		fingerprint: String? = null,
+		importer: (suspend (sourceId: String) -> Int)? = null,
 		provider: (sourceId: String) -> Flow<JvmSymbol>,
-	): Job = indexer.indexSource(sourceId, skipIfExists, fingerprint, provider)
+	): Job = indexer.indexSource(sourceId, skipIfExists, fingerprint, importer, provider)
+
+	/**
+	 * Replaces [sourceId]'s rows with those exported to [file] (ADFA-7441); see [SQLiteIndex.importSource].
+	 * Returns the number of rows, and throws [UnsupportedOperationException] unless the backing index is SQLite.
+	 */
+	suspend fun importSource(
+		sourceId: String,
+		fingerprint: String,
+		file: File,
+	): Int {
+		val sqlite = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Only a SQLite index imports")
+		return sqlite.importSource(sourceId, fingerprint, file)
+	}
 
 	/** Returns the fingerprint [sourceId] was last indexed with, or `null` if it has none. */
 	suspend fun sourceFingerprint(sourceId: String): String? = backing.sourceFingerprint(sourceId)
