@@ -23,11 +23,13 @@ import kotlin.io.path.extension
  *   retained, so the caller may not swap it without a new [DexTool].
  * @property androidJar the platform jar, passed to d8 as library (not program) input.
  * @property minApi the payload's `minSdkVersion`, which decides what d8 desugars.
+ * @property classpath the app's compile classpath jars, passed to d8 as classpath input.
  */
 class DexTool(
 	d8Jar: File,
 	private val androidJar: File,
 	private val minApi: Int,
+	private val classpath: List<File>,
 ) : AutoCloseable {
 	/** Outcome of one dex run. */
 	sealed interface Result {
@@ -180,6 +182,12 @@ class DexTool(
 		builderClass
 			.getMethod("addLibraryFiles", Collection::class.java)
 			.invoke(builder, listOf(androidJar.toPath()))
+		// Below API 24 AGP desugared the APK's libraries, so a payload class implementing a
+		// library interface needs forwarding methods that d8 can only write when it sees that
+		// interface here.
+		builderClass
+			.getMethod("addClasspathFiles", Collection::class.java)
+			.invoke(builder, classpath.map { it.toPath() })
 		builderClass
 			.getMethod("setMinApiLevel", Int::class.javaPrimitiveType)
 			.invoke(builder, minApi)
