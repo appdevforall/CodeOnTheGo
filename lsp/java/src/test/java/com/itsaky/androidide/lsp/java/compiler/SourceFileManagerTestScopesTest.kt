@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.eventbus.events.file.FileCreationEvent
 import com.itsaky.androidide.eventbus.events.file.FileDeletionEvent
 import com.itsaky.androidide.lsp.java.JavaCompilerProvider
+import com.itsaky.androidide.lsp.java.parser.Parser
 import com.itsaky.androidide.project.AndroidModels
 import com.itsaky.androidide.project.GradleModels
 import com.itsaky.androidide.projects.ProjectManagerImpl
@@ -12,8 +13,10 @@ import com.itsaky.androidide.projects.api.GradleProject
 import com.itsaky.androidide.projects.api.Workspace
 import com.itsaky.androidide.projects.models.ArtifactScope
 import com.itsaky.androidide.utils.Environment
+import jdkx.tools.JavaFileManager
 import jdkx.tools.JavaFileObject
 import jdkx.tools.StandardLocation
+import openjdk.tools.javac.api.BasicJavacTask
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -212,6 +215,28 @@ class SourceFileManagerTestScopesTest {
 			assertThat(main.isStale).isFalse()
 			assertThat(fixtures.isStale).isFalse()
 		}
+	}
+
+	@Test
+	fun `a parse task does not run on the module's compile file manager`() {
+		val file = File(mainDir, "com/app/Main.java")
+		val compileManager = SourceFileManager.forModule(module)
+
+		val task = Parser.parseFile(file.toPath()).task as BasicJavacTask
+		val used = unwrapClientManager(task.context.get(JavaFileManager::class.java))
+
+		assertThat(used).isNotNull()
+		assertThat(used).isNotSameInstanceAs(compileManager)
+	}
+
+	/** javac wraps the manager a task is given; this is the one the caller passed in. */
+	private fun unwrapClientManager(wrapped: JavaFileManager): JavaFileManager {
+		val field =
+			generateSequence<Class<*>>(wrapped.javaClass) { it.superclass }.firstNotNullOfOrNull {
+				runCatching { it.getDeclaredField("clientJavaFileManager") }.getOrNull()
+			} ?: return wrapped
+		field.isAccessible = true
+		return field.get(wrapped) as JavaFileManager
 	}
 
 	/** The scopes whose trie holds `com.app.[name]`. */
