@@ -152,6 +152,10 @@ internal class QuickBuildRunTracker(
 			// Nothing to build: the app still runs the last build, which failed.
 			current is QuickBuildStatus.Failed -> current.failure.toResult()
 
+			// A refused save keeps Hidden(startRefused); the conflated status can hide the Provisioning
+			// step, so the quiet window still owes the refusal's reason.
+			current is QuickBuildStatus.Hidden && current.startRefused -> QuickBuildResult.Refused(refusalReason())
+
 			current is QuickBuildStatus.Hidden -> QuickBuildResult.Refused("Quick Build did not start.")
 
 			// Still parked or still down: the tap retried, and the conflated status hid the attempt.

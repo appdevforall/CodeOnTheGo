@@ -174,6 +174,16 @@ class QuickBuildRunTrackerTest {
 	}
 
 	@Test
+	fun `a refused start whose Provisioning step was conflated away still gets the refusal's reason`() {
+		val hidden = QuickBuildStatus.Hidden(lastStartFailed = true, startRefused = true)
+		val tracker = tracker(hidden)
+
+		// The run starts and ends on the same Hidden status, with no Provisioning seen.
+		assertThat(tracker.run(hidden)).isNull()
+		assertThat(tracker.onQuiet(hidden)).isEqualTo(QuickBuildResult.Refused("off while the SQLite debugger is on"))
+	}
+
+	@Test
 	fun `a full build that parks fails`() {
 		val tracker = tracker(upToDate)
 		val reason = InvalidationReason.MANIFEST_CHANGED
