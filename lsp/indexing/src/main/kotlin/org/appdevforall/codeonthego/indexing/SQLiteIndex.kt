@@ -35,6 +35,7 @@ import org.appdevforall.codeonthego.indexing.api.packageWithAncestors
 import org.appdevforall.codeonthego.indexing.api.parentPackage
 import org.appdevforall.codeonthego.indexing.api.requireDeclaredFields
 import org.slf4j.LoggerFactory
+import java.io.File
 import kotlin.collections.iterator
 
 /**
@@ -150,7 +151,7 @@ class SQLiteIndex<T : Indexable>(
 	override val descriptor: IndexDescriptor<T>,
 	context: Context,
 	dbName: String?,
-	formatVersion: Int,
+	private val formatVersion: Int,
 	override val name: String = "sqlite:${descriptor.name}",
 	private val writeSettings: IndexWriteSettings = IndexWriteSettings(),
 	@param:VisibleForTesting internal val sourceIdChunkSize: Int = SOURCE_ID_CHUNK_SIZE,
@@ -179,6 +180,12 @@ class SQLiteIndex<T : Indexable>(
 
 		/** Marks a stored key kept whole although its row has a key prefix; see [storedKey]. */
 		private const val WHOLE_KEY = "\u0001"
+
+		/** The tables of an [exportSource] file. */
+		private const val EXPORT_META = "meta"
+		private const val EXPORT_ROWS = "rows"
+		private const val EXPORT_STRINGS = "strings"
+		private const val EXPORT_PACKAGES = "packages"
 
 		/**
 		 * The 64-bit hash `_khash` holds: FNV-1a over the key's UTF-16 units, then MurmurHash3's
@@ -581,6 +588,288 @@ class SQLiteIndex<T : Indexable>(
 	) = withContext(Dispatchers.IO) {
 		val pass = ifOpen("insertSource", null) { beginPassLocked(sourceId, fingerprint) } ?: return@withContext
 		insertBatched(entries, pass)
+	}
+
+	/**
+	 * Writes the rows and packages of [sourceId], which must be completely indexed, to [file], a new
+	 * SQLite file that [importSource] reads (ADFA-7441). It holds what a pass would write except what the
+	 * importing index derives: no `_khash`, `_sid` or `_gen` column and no SQL index. Interned values go
+	 * into the file's own `strings` table, and rows are ordered by key hash, so an import fills the primary
+	 * key in order. A `meta` table records the table name, [formatVersion] and the columns, which
+	 * [importSource] checks. An existing [file] is replaced. Returns the number of rows written.
+	 */
+	suspend fun exportSource(
+		sourceId: String,
+		file: File,
+	): Int =
+		withContext(Dispatchers.IO) {
+			ifOpen("exportSource", 0) {
+				val sql = "SELECT _sid FROM $sourcesTableName WHERE _source_id = ? AND _fingerprint IS NOT NULL"
+				val sid =
+					db.query(sql, arrayOf(sourceId)).use {
+						require(it.moveToFirst()) { "Source $sourceId is not completely indexed" }
+						it.getLong(0)
+					}
+				SQLiteDatabase.deleteDatabase(file)
+				val flags = SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+				SQLiteDatabase.openDatabase(file.path, null, flags).use { out ->
+					out.beginTransaction()
+					val rows =
+						try {
+							writeExportLocked(out, sid).also { out.setTransactionSuccessful() }
+						} finally {
+							out.endTransaction()
+						}
+					out.execSQL("VACUUM")
+					rows
+				}
+			}
+		}
+
+	private fun writeExportLocked(
+		out: SQLiteDatabase,
+		sid: Long,
+	): Int {
+		out.execSQL("CREATE TABLE $EXPORT_META (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+		for ((name, value) in exportMeta) {
+			val values =
+				ContentValues().apply {
+					put("name", name)
+					put("value", value)
+				}
+			out.insertOrThrow(EXPORT_META, null, values)
+		}
+		val columns =
+			exportColumns.joinToString(", ") { col ->
+				when {
+					col == "_key" -> "_key TEXT NOT NULL"
+					col == "_payload" -> "_payload BLOB NOT NULL"
+					col in codedColumns || col in internedColumns -> "$col INTEGER"
+					else -> "$col TEXT"
+				}
+			}
+		out.execSQL("CREATE TABLE $EXPORT_ROWS ($columns)")
+		out.execSQL("CREATE TABLE $EXPORT_STRINGS (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+		out.execSQL("CREATE TABLE $EXPORT_PACKAGES (name TEXT NOT NULL, parent TEXT NOT NULL)")
+
+		val rowInsert = out.compileStatement("INSERT INTO $EXPORT_ROWS VALUES (${placeholders(exportColumns.size)})")
+		val usedIds = HashSet<Long>()
+		var rows = 0
+		val args = arrayOf<Any>(sid)
+		db.query("SELECT ${exportColumns.joinToString(", ")} FROM $tableName WHERE _sid = ? ORDER BY _khash", args).use { c ->
+			while (c.moveToNext()) {
+				rowInsert.clearBindings()
+				for (i in exportColumns.indices) {
+					val col = exportColumns[i]
+					when {
+						c.isNull(i) -> {
+							rowInsert.bindNull(i + 1)
+						}
+
+						col == "_payload" -> {
+							rowInsert.bindBlob(i + 1, c.getBlob(i))
+						}
+
+						col in internedColumns -> {
+							val id = c.getLong(i)
+							usedIds.add(id)
+							rowInsert.bindLong(i + 1, id)
+						}
+
+						col in codedColumns -> {
+							rowInsert.bindLong(i + 1, c.getLong(i))
+						}
+
+						else -> {
+							rowInsert.bindString(i + 1, c.getString(i))
+						}
+					}
+				}
+				rowInsert.executeInsert()
+				rows++
+			}
+		}
+		rowInsert.close()
+		for (chunk in usedIds.sorted().chunked(DELETE_CHUNK_SIZE)) {
+			val sql = "SELECT id, value FROM $stringsTableName WHERE id IN (${placeholders(chunk.size)})"
+			db.query(sql, chunk.toTypedArray()).use { c ->
+				while (c.moveToNext()) {
+					val values =
+						ContentValues().apply {
+							put("id", c.getLong(0))
+							put("value", c.getString(1))
+						}
+					out.insertOrThrow(EXPORT_STRINGS, null, values)
+				}
+			}
+		}
+		db.query("SELECT name, parent FROM $packagesTableName WHERE _sid = ? ORDER BY name", args).use { c ->
+			while (c.moveToNext()) {
+				val values =
+					ContentValues().apply {
+						put("name", c.getString(0))
+						put("parent", c.getString(1))
+					}
+				out.insertOrThrow(EXPORT_PACKAGES, null, values)
+			}
+		}
+		return rows
+	}
+
+	/**
+	 * Replaces [sourceId]'s rows and packages with those in [file], written by [exportSource] of an index
+	 * with the same table, [formatVersion] and columns, and records [fingerprint]. It runs as an
+	 * [insertSource] pass: the source stays in view, each batch of [IndexWriteSettings.batchSize] rows is
+	 * one transaction, and the last records the fingerprint and moves the paths waiting for the source.
+	 * Each row's key hash is computed here, and each interned value gets this index's `id`.
+	 *
+	 * Throws [IllegalArgumentException] for a file whose `meta` does not match, and nothing is written
+	 * then. A pass that fails or is cancelled part-way leaves no fingerprint, so the source is indexed
+	 * again by the next pass, as with [insertSource]. Returns the number of rows imported.
+	 */
+	suspend fun importSource(
+		sourceId: String,
+		fingerprint: String,
+		file: File,
+	): Int =
+		withContext(Dispatchers.IO) {
+			val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+			SQLiteDatabase.openDatabase(file.path, null, flags).use { src ->
+				val meta =
+					src.rawQuery("SELECT name, value FROM $EXPORT_META", null).use { c ->
+						buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
+					}
+				require(meta == exportMeta) { "${file.name} does not match index $name: $meta" }
+				val strings = HashMap<Long, String>()
+				src.rawQuery("SELECT id, value FROM $EXPORT_STRINGS", null).use { c ->
+					while (c.moveToNext()) strings[c.getLong(0)] = c.getString(1)
+				}
+				val packages =
+					src.rawQuery("SELECT name, parent FROM $EXPORT_PACKAGES", null).use { c ->
+						buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
+					}
+				val pass = ifOpen("importSource", null) { beginPassLocked(sourceId, fingerprint) } ?: return@withContext 0
+				var rows = 0
+				src.rawQuery("SELECT ${exportColumns.joinToString(", ")} FROM $EXPORT_ROWS", null).use { cursor ->
+					var done = false
+					while (!done) {
+						ensureActive()
+						done =
+							ifOpen("importSource", true) {
+								importBatchLocked(cursor, strings, packages, pass).let { (count, last) ->
+									rows += count
+									last
+								}
+							}
+					}
+				}
+				rows
+			}
+		}
+
+	/**
+	 * Imports up to [IndexWriteSettings.batchSize] rows of [cursor] in one transaction under [pass]'s
+	 * generation. Once the cursor is exhausted, the same transaction writes [packages] and completes the
+	 * pass. Returns the rows written and whether the pass completed.
+	 */
+	private fun importBatchLocked(
+		cursor: Cursor,
+		strings: Map<Long, String>,
+		packages: List<Pair<String, String>>,
+		pass: SourcePass,
+	): Pair<Int, Boolean> {
+		var moved = emptyMap<String, Long>()
+		var count = 0
+		var last = false
+		db.beginTransaction()
+		pendingIds.clear()
+		try {
+			checkPassSourceLocked(pass)
+			val stmt = insertStatement ?: db.compileStatement(insertSql).also { insertStatement = it }
+			while (count < writeSettings.batchSize) {
+				if (!cursor.moveToNext()) {
+					last = true
+					break
+				}
+				importRowLocked(stmt, cursor, strings, pass)
+				count++
+			}
+			if (last) {
+				for ((pkg, parent) in packages) {
+					val cv =
+						ContentValues().apply {
+							put("_sid", pass.sid)
+							put("name", pkg)
+							put("parent", parent)
+							put("_gen", pass.generation)
+						}
+					db.insert(packagesTableName, SQLiteDatabase.CONFLICT_REPLACE, cv)
+				}
+				moved = completePassLocked(pass)
+			}
+			db.setTransactionSuccessful()
+		} finally {
+			db.endTransaction()
+		}
+		if (committedIds.size + pendingIds.size > INTERNED_CACHE_LIMIT) committedIds.clear()
+		committedIds.putAll(pendingIds)
+		pendingIds.clear()
+		sourceMap.addAll(moved)
+		return count to last
+	}
+
+	/** Writes the [exportColumns] row at [cursor] through [stmt], the [insertSql] statement. */
+	private fun importRowLocked(
+		stmt: SupportSQLiteStatement,
+		cursor: Cursor,
+		strings: Map<Long, String>,
+		pass: SourcePass,
+	) {
+		// Column 0 is the stored key; field j is column 1 + j.
+		fun text(field: String): String? {
+			val i = 1 + fieldPositions.getValue(field)
+			if (cursor.isNull(i)) return null
+			return when (field) {
+				in internedFields -> strings[cursor.getLong(i)] ?: error("Interned id ${cursor.getLong(i)} has no value")
+				in codedFields -> decodedFields.getValue(field).getValue(cursor.getLong(i))
+				else -> cursor.getString(i)
+			}
+		}
+		val stored = cursor.getString(0)
+		val key = fullKey(stored, keyPrefixField?.let { mapOf(it to text(it)) }.orEmpty())
+		stmt.bindString(1, stored)
+		stmt.bindLong(2, keyHash(key))
+		stmt.bindLong(3, pass.sid)
+		var i = 4
+		for ((j, field) in descriptor.fields.withIndex()) {
+			val col = 1 + j
+			when {
+				cursor.isNull(col) -> stmt.bindNull(i)
+				field.name in internedFields -> stmt.bindLong(i, internedIdLocked(checkNotNull(text(field.name))))
+				field.name in codedFields -> stmt.bindLong(i, cursor.getLong(col))
+				else -> stmt.bindString(i, cursor.getString(col))
+			}
+			i++
+		}
+		stmt.bindBlob(i++, cursor.getBlob(exportColumns.size - 1))
+		stmt.bindLong(i, pass.generation)
+		stmt.executeInsert()
+	}
+
+	/** The columns an [exportSource] file stores per row, in order: the stored key, each field, the payload. */
+	private val exportColumns: List<String> by lazy {
+		listOf("_key") + descriptor.fields.map { fieldColumns.getValue(it.name) } + "_payload"
+	}
+
+	/** Each field's position in [IndexDescriptor.fields]. */
+	private val fieldPositions: Map<String, Int> by lazy { descriptor.fields.withIndex().associate { (i, f) -> f.name to i } }
+
+	/** The columns of the coded fields. */
+	private val codedColumns: Set<String> by lazy { codedFields.keys.mapTo(HashSet()) { fieldColumns.getValue(it) } }
+
+	/** What an [exportSource] file's `meta` table holds; [importSource] requires the same. */
+	private val exportMeta: Map<String, String> by lazy {
+		mapOf("table" to tableName, "format" to formatVersion.toString(), "columns" to exportColumns.joinToString(","))
 	}
 
 	override suspend fun sourceFingerprint(sourceId: String): String? =
