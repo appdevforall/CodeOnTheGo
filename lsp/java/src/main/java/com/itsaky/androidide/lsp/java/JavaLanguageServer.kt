@@ -314,7 +314,7 @@ class JavaLanguageServer : ILanguageServer {
 			}
 		}
 
-		// Re-armed here as well as in ensureProjectReset(). A .java tab restored from the tab cache
+		// Re-armed here, not in ensureProjectReset(). A .java tab restored from the tab cache
 		// opens before the Gradle sync posts this event, and AnalyzeTimer fires once: that shot lands
 		// while pendingWorkspace is still null, finds no module, and returns NO_UPDATE. Without this
 		// the restored file then shows no diagnostics until the user types. Arming the timer builds
@@ -365,7 +365,10 @@ class JavaLanguageServer : ILanguageServer {
 					}
 					SourceFileManager.forModule(subModule)
 				}
-				startOrRestartAnalyzeTimer()
+				// No re-arm here: setupWithProject() and onContentChange() arm the timer, and the analysis
+				// that usually runs this reset is the one a re-arm would schedule. Re-arming started a
+				// second analysis 400 ms into the first one's javac start, and the two raced on the
+				// module's shared JavacFileManager (ConcurrentModificationException, ADFA-5052).
 			} catch (e: Throwable) {
 				// Throwable, not Exception: the class-init this whole change defers is exactly what
 				// fails as an Error -- OutOfMemoryError, or ExceptionInInitializerError /
