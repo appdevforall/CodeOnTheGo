@@ -268,6 +268,59 @@ class CompletionCandidateQueryTest {
 			assertThat(plan).contains(CANDIDATE_INDEX)
 		}
 
+	/**
+	 * A library index on a phone: about 60 sources in the IN list, statistics from `optimize()`, and
+	 * mostly members and fields, so only about 15% of rows are candidates (ADFA-7439). The planner must
+	 * still prefer the partial index to the `(_sid, _key)` primary key.
+	 */
+	@Test
+	fun `completion queries use the candidate index for a realistic library after optimize`() =
+		runTest {
+			val backing = backing()
+			val sources = (0 until 60).map { "/lib$it.jar" }
+			for (source in sources) {
+				backing.insertAll(librarySymbols(source).asSequence())
+			}
+			backing.optimize()
+
+			val prefixPlan =
+				backing.explainQuery(
+					indexQuery {
+						eq(KEY_COMPLETION, CompletionCandidate.ANYWHERE.name)
+						prefix(KEY_NAME, "na")
+						sourceIds = sources
+						limit = 300
+					},
+				)
+			val exactPlan =
+				backing.explainQuery(
+					indexQuery {
+						eq(KEY_COMPLETION, CompletionCandidate.TOP_LEVEL.name)
+						eq(KEY_NAME, "name7")
+						sourceIds = sources
+						limit = 300
+					},
+				)
+
+			assertThat(prefixPlan).contains(CANDIDATE_INDEX)
+			assertThat(exactPlan).contains(CANDIDATE_INDEX)
+		}
+
+	/** 100 symbols: 10 classes, 5 top-level functions, 45 member functions and 40 fields. */
+	private fun librarySymbols(sourceId: String): List<JvmSymbol> =
+		buildList {
+			for (i in 0 until 100) {
+				val (kind, containing) =
+					when {
+						i < 10 -> JvmSymbolKind.CLASS to ""
+						i < 15 -> JvmSymbolKind.FUNCTION to ""
+						i < 60 -> JvmSymbolKind.FUNCTION to "com/example/Outer"
+						else -> JvmSymbolKind.FIELD to "com/example/Outer"
+					}
+				add(symbol(sourceId, "$sourceId.$i", "name${i % 25}", kind, containing))
+			}
+		}
+
 	private companion object {
 		const val DB_NAME = "completion_candidate_test.db"
 		const val A = "/a.jar"
