@@ -87,6 +87,7 @@ Capabilities of the sqlite3 shell, in the server so every client has them. All a
 - **`get_stats` (`.dbinfo`).**
   - It adds `schema_version`, `user_version`, `application_id`, `encoding`, `auto_vacuum`, `journal_mode`, the schema object counts and the schema size.
   - The header fields no PRAGMA reads come from page 1 through `sqlite_dbpage`, when SQLite has it; otherwise `header_unavailable` says why. The host SQLite in `test.sh` has no `sqlite_dbpage`; whether requery's has it is unchecked.
+  - The `.dbinfo` fields are read after the row counts. When reading them fails (the call's time limit passing, say), the fields not read yet are left out and `dbinfo_unavailable` says why; the page counts and row counts already gathered are kept.
   - Never from the file itself: closing any descriptor to it would drop the app's POSIX locks.
 
 ## Decisions that shape it

@@ -712,6 +712,25 @@ class ShellToolsTest {
 		assertFalse(r.has("header_unavailable"))
 	}
 
+	@Test fun getStatsKeepsTheCountsWhenTheDbinfoQueriesRunOutOfTime() {
+		answer(
+			"PRAGMA page_count" to { result(listOf("n"), listOf(10L)) },
+			"PRAGMA page_size" to { result(listOf("n"), listOf(4096L)) },
+			"SELECT name FROM sqlite_master" to { result(listOf("name"), listOf("t")) },
+			"SELECT COUNT(*)" to { result(listOf("n"), listOf(5L)) },
+			"PRAGMA schema_version" to {
+				throw org.appdevforall.sqlitedebugger.engine
+					.DebugEngineException(9, "interrupted")
+			},
+		)
+		val r = ok("get_stats")
+		assertEquals(10, r.getInt("page_count"))
+		assertEquals(40960L, r.getLong("size_bytes"))
+		assertEquals(5, r.getJSONObject("row_counts").getInt("t"))
+		assertTrue(r.getString("dbinfo_unavailable"), r.getString("dbinfo_unavailable").contains("interrupted"))
+		assertFalse(r.has("schema_objects"))
+	}
+
 	@Test fun getStatsSaysWhyTheHeaderIsMissingWithoutSqliteDbpage() {
 		engine.answer = { _, _, sql, _ ->
 			if (sql.contains("sqlite_dbpage")) {
