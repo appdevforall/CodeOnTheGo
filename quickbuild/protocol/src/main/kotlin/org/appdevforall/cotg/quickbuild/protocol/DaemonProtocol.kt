@@ -89,6 +89,9 @@ data class DexRequest(
  * @property libraryResources pre-compiled `.flat` units from the proxy app build, passed as `-R`
  *   overlays so a library-provided reference still resolves; optional, and omitting it relinks
  *   against the project's res/ alone.
+ * @property namespace the app module's namespace; when given, the relink also writes that
+ *   package's R classes for the session's later compiles, so code can read a resource added
+ *   since the proxy app build. Optional, and omitting it leaves compiles on the build's R.
  */
 data class RelinkRequest(
 	override val id: Long,
@@ -96,6 +99,7 @@ data class RelinkRequest(
 	val manifest: String,
 	val stableIds: String? = null,
 	val libraryResources: List<String> = emptyList(),
+	val namespace: String? = null,
 ) : DaemonRequest
 
 /**
@@ -226,6 +230,9 @@ object RequestKeys {
 
 	/** [RelinkRequest.libraryResources]. */
 	const val LIBRARY_RESOURCES = "libraryResources"
+
+	/** [RelinkRequest.namespace]. */
+	const val NAMESPACE = "namespace"
 }
 
 /**

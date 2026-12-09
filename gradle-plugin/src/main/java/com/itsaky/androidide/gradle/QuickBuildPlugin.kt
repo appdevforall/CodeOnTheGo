@@ -327,6 +327,7 @@ class QuickBuildPlugin : Plugin<Project> {
 					buildDirectory.dir("intermediates/merged_res/${variant.name}"),
 				)
 				task.dependencyResourceDirs.from(compiledDependencyResources(variant, project))
+				task.namespace.set(variant.namespace)
 				// Variant-scoped: a report task is registered per debuggable variant, so a fixed
 				// `quickbuild/setup.json` would make them all declare the same output and CoGo
 				// would install whichever flavor finished last.

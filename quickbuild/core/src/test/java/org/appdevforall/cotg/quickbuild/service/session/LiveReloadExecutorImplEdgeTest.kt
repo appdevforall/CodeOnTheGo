@@ -62,6 +62,7 @@ class LiveReloadExecutorImplEdgeTest {
 		clock: () -> Long = { 1000L },
 		proxyAppManifest: File? = null,
 		deployPolicy: DeployPolicy? = null,
+		proxyAppNamespace: String? = null,
 	) = LiveReloadExecutorImpl(
 		daemon = daemon,
 		deploy = deploy,
@@ -70,6 +71,7 @@ class LiveReloadExecutorImplEdgeTest {
 		generations = tracker,
 		workDir = File(projectRoot, ".androidide/quickbuild"),
 		proxyAppManifest = proxyAppManifest,
+		proxyAppNamespace = proxyAppNamespace,
 		deployPolicy = deployPolicy,
 		clock = clock,
 	)
@@ -117,7 +119,7 @@ class LiveReloadExecutorImplEdgeTest {
 		}
 
 	@Test
-	fun `a mixed route whose relink fails surfaces the failure after a green compile`() =
+	fun `a mixed route whose relink fails surfaces the failure before compiling`() =
 		runTest {
 			daemon.relinkReply = DaemonReply.Failed("relink socket closed", daemonDied = true)
 
@@ -126,8 +128,9 @@ class LiveReloadExecutorImplEdgeTest {
 					request(BuildRoute.CodeAndResources, ChangedFiles.Known(setOf(sourceFile, resFile))),
 				)
 
-			// The compile ran (its half is green) but nothing may deploy on a half-built payload.
-			assertThat(daemon.compileCalls).hasSize(1)
+			// The relink runs first because the compile reads the R it regenerates, so a failed
+			// relink ends the build there, and nothing may deploy on a half-built payload.
+			assertThat(daemon.compileCalls).isEmpty()
 			val failure = outcome as BuildOutcome.InfrastructureFailure
 			assertThat(failure.message).isEqualTo("relink socket closed")
 			assertThat(failure.daemonDied).isTrue()
@@ -205,6 +208,39 @@ class LiveReloadExecutorImplEdgeTest {
 				.execute(request(BuildRoute.ResourcesOnly, ChangedFiles.Known(setOf(resFile))))
 
 			assertThat(daemon.relinkCalls.single().manifest).isEqualTo(transformed)
+		}
+
+	@Test
+	fun `relinks name the proxy app's namespace, the package the daemon generates R in`() =
+		runTest {
+			executor(proxyAppNamespace = "com.example")
+				.execute(request(BuildRoute.ResourcesOnly, ChangedFiles.Known(setOf(resFile))))
+
+			assertThat(daemon.relinkCalls.single().namespace).isEqualTo("com.example")
+		}
+
+	@Test
+	fun `a save that changes code and resources relinks first, so the compile reads the R it regenerated`() =
+		runTest {
+			var relinksWhenCompiling = -1
+			daemon.onCompile = { relinksWhenCompiling = daemon.relinkCalls.size }
+
+			executor().execute(
+				request(BuildRoute.CodeAndResources, ChangedFiles.Known(setOf(sourceFile, resFile))),
+			)
+
+			assertThat(relinksWhenCompiling).isEqualTo(1)
+		}
+
+	@Test
+	fun `a forced rebuild relinks first, so the compile reads the R it regenerated`() =
+		runTest {
+			var relinksWhenCompiling = -1
+			daemon.onCompile = { relinksWhenCompiling = daemon.relinkCalls.size }
+
+			executor().execute(BuildRequest(buildId = 1, changes = ChangedFiles.Known.EMPTY, route = BuildRoute.NoOp, forced = true))
+
+			assertThat(relinksWhenCompiling).isEqualTo(1)
 		}
 
 	@Test

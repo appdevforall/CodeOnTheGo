@@ -137,6 +137,18 @@ class ProtocolCodecTest {
 	}
 
 	@Test
+	fun `relink request carries the namespace R is generated for when present, null otherwise`() {
+		val withNamespace =
+			ProtocolCodec.parse("""{"id": 12, "op": "relink", "resDirs": ["/res"], "manifest": "/M.xml", "namespace": "demo.app"}""")
+		val withoutNamespace = ProtocolCodec.parse("""{"id": 13, "op": "relink", "resDirs": ["/res"], "manifest": "/M.xml"}""")
+
+		assertThat((withNamespace as ParseResult.Parsed).request)
+			.isEqualTo(RelinkRequest(12, listOf("/res"), "/M.xml", namespace = "demo.app"))
+		assertThat((withoutNamespace as ParseResult.Parsed).request)
+			.isEqualTo(RelinkRequest(13, listOf("/res"), "/M.xml"))
+	}
+
+	@Test
 	fun `invalid JSON is malformed with unknown id, never a throw`() {
 		val parsed = ProtocolCodec.parse("this is not json {")
 

@@ -4,6 +4,7 @@ import org.appdevforall.cotg.quickbuild.daemon.compile.IncrementalCompiler
 import org.appdevforall.cotg.quickbuild.daemon.dex.DexTool
 import org.appdevforall.cotg.quickbuild.daemon.protocol.DaemonHandlers
 import org.appdevforall.cotg.quickbuild.daemon.res.Aapt2Link
+import org.appdevforall.cotg.quickbuild.daemon.res.RClassGenerator
 import org.appdevforall.cotg.quickbuild.protocol.CompileRequest
 import org.appdevforall.cotg.quickbuild.protocol.ConfigureRequest
 import org.appdevforall.cotg.quickbuild.protocol.DaemonResponse
@@ -42,7 +43,10 @@ class DaemonService(
 		val dexTool: DexTool,
 		val aapt2Link: Aapt2Link,
 		val outDir: File,
-	)
+	) {
+		/** Where a relink writes the app's R classes; first on the compile classpath. */
+		val rClassesDir = File(outDir, R_CLASSES_DIR)
+	}
 
 	private var session: Session? = null
 
@@ -89,6 +93,12 @@ class DaemonService(
 		}
 		val outDir = File(request.outDir)
 		Files.createDirectories(outDir.toPath())
+		// A configure follows a proxy app build, whose ids the previous session's R and emitted
+		// ids may contradict; a constant inlined from either would name the wrong resource.
+		val rClassesDir = File(outDir, R_CLASSES_DIR)
+		rClassesDir.deleteRecursively()
+		Files.createDirectories(rClassesDir.toPath())
+		File(File(outDir, RES_DIR), Aapt2Link.EMITTED_IDS_NAME).delete()
 
 		// Re-configure replaces the session (e.g. classpath changed -> new snapshots). Build the
 		// replacement BEFORE releasing the old one's tools: this can throw, and closing first
@@ -100,9 +110,11 @@ class DaemonService(
 			Session(
 				// androidJar goes on the compile classpath too: the variant compile
 				// classpath from setup.json carries libraries but not the boot jar.
+				// The generated R goes first so it shadows the build's R, which lacks every
+				// resource added since; it starts empty and the first relink fills it.
 				compiler =
 					IncrementalCompiler(
-						(request.classpath + androidJarPath).map(::File),
+						listOf(rClassesDir) + (request.classpath + androidJarPath).map(::File),
 						outDir.toPath(),
 						compilerPluginJars = request.compilerPlugins.map(::File),
 						// Only the compiler's own warnings about the build (an output stem it
@@ -299,7 +311,7 @@ class DaemonService(
 	override fun relink(request: RelinkRequest): DaemonResponse {
 		val session = session ?: return notConfigured(request.id)
 		val startedAt = System.currentTimeMillis()
-		val workDir = File(session.outDir, "res")
+		val workDir = File(session.outDir, RES_DIR)
 		Files.createDirectories(workDir.toPath())
 		val result =
 			session.aapt2Link.relink(
@@ -313,6 +325,13 @@ class DaemonService(
 		val durationMillis = System.currentTimeMillis() - startedAt
 		return when (result) {
 			is Aapt2Link.Result.Success -> {
+				request.namespace?.takeUnless { it.isBlank() }?.let { namespace ->
+					try {
+						RClassGenerator.generate(result.textSymbols, namespace, session.rClassesDir)
+					} catch (e: IllegalArgumentException) {
+						return DaemonResponse.failure(request.id, "relink: could not generate R: ${e.message}")
+					}
+				}
 				log(
 					"relink ok: ${result.resourceApk} in ${durationMillis}ms " +
 						"(aapt2compile=${result.compileMillis}ms link=${result.linkMillis}ms)",
@@ -339,4 +358,9 @@ class DaemonService(
 
 	private fun notConfigured(id: Long): DaemonResponse =
 		DaemonResponse.failure(id, "daemon is not configured: send a 'configure' request first")
+
+	private companion object {
+		const val RES_DIR = "res"
+		const val R_CLASSES_DIR = "r-classes"
+	}
 }

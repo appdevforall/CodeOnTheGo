@@ -298,6 +298,45 @@ class Aapt2LinkTest {
 		assertThat(dumpResourceId(apk, "string/app_name")).isEqualTo(pinnedId)
 	}
 
+	/**
+	 * ADFA-5426. Code compiled after a relink carries each new id as a constant, so a resource the
+	 * session added must keep its id for the rest of the session. aapt2 numbers a type's entries
+	 * by name, so without feeding its own assignments forward, adding `apple` would move `zebra`.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `a resource added mid-session keeps its id when a later relink adds one that sorts before it`() {
+		val stableIds = File(tempDir, "stableIds.txt").apply { writeText("demo.quickbuild:string/app_name = 0x7f010000\n") }
+		val link = Aapt2Link(TestSdk.aapt2()!!, TestSdk.androidJar()!!)
+		writeStrings(
+			"<resources>\n\t<string name=\"app_name\">Demo</string>\n\t<string name=\"zebra\">Z</string>\n</resources>\n",
+		)
+		val first = link.relink(listOf(resDir), manifest, workDir, stableIds = stableIds) as Aapt2Link.Result.Success
+		val zebraId = dumpResourceId(first.resourceApk, "string/zebra")
+		assertThat(zebraId).isNotNull()
+
+		writeStrings(
+			"<resources>\n\t<string name=\"app_name\">Demo</string>\n\t<string name=\"apple\">A</string>\n" +
+				"\t<string name=\"zebra\">Z</string>\n</resources>\n",
+		)
+		val second = link.relink(listOf(resDir), manifest, workDir, stableIds = stableIds) as Aapt2Link.Result.Success
+
+		assertThat(dumpResourceId(second.resourceApk, "string/zebra")).isEqualTo(zebraId)
+		assertThat(dumpResourceId(second.resourceApk, "string/app_name")).isEqualTo("0x7f010000")
+	}
+
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `relink writes the symbol table R is generated from, with the ids it linked`() {
+		writeStrings("<resources>\n\t<string name=\"app_name\">Demo</string>\n\t<string name=\"fresh\">F</string>\n</resources>\n")
+		val link = Aapt2Link(TestSdk.aapt2()!!, TestSdk.androidJar()!!)
+
+		val result = link.relink(listOf(resDir), manifest, workDir) as Aapt2Link.Result.Success
+
+		val freshId = dumpResourceId(result.resourceApk, "string/fresh")
+		assertThat(result.textSymbols.readLines()).contains("int string fresh $freshId")
+	}
+
 	// A relink of the project's own res/ alone can't resolve a resource a dependency AAR provides
 	// (e.g. Material3's Theme.Material3.DayNight.NoActionBar), so the daemon feeds pre-compiled
 	// library-resource units back in as `-R` overlays.

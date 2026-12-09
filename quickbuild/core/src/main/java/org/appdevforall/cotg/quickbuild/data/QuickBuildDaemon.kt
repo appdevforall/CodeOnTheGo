@@ -160,12 +160,15 @@ data class DexOutput(
  *   ([QuickBuildProjectLayout.libraryResourceFlats]), letting a relink resolve resources the
  *   project's own res/ never declares (Material3's `Theme.Material3.DayNight.NoActionBar` and
  *   kin); empty relinks against the project's own res/ alone.
+ * @property namespace the variant's namespace, the package the daemon generates R in so a
+ *   compile after this relink can read a resource the save added; null generates no R.
  */
 data class RelinkInputs(
 	val resDirs: List<File>,
 	val manifest: File,
 	val stableIdsFile: File? = null,
 	val libraryResources: List<File> = emptyList(),
+	val namespace: String? = null,
 )
 
 /**

@@ -76,6 +76,9 @@ class Aapt2Link(
 		/** Name of the `@argfile` written beside the link output. */
 		internal const val ARGFILE_NAME = "link-inputs.txt"
 
+		/** The ids one relink assigned (`--emit-ids`), pinned again by the next one in the same dir. */
+		internal const val EMITTED_IDS_NAME = "emitted-ids.txt"
+
 		/**
 		 * Force-kills [process] when the watchdog's wait expired while it was still running.
 		 *
@@ -174,11 +177,13 @@ class Aapt2Link(
 		 *
 		 * @property resourceApk the whole linked apk, verified to contain a `resources.arsc`;
 		 *   this is the payload, not a bare table (see class KDoc).
+		 * @property textSymbols aapt2's `R.txt` for the linked table, which R is generated from.
 		 * @property compileMillis wall time of the per-dir `aapt2 compile` loop.
 		 * @property linkMillis wall time of the `aapt2 link` run.
 		 */
 		data class Success(
 			val resourceApk: File,
+			val textSymbols: File,
 			val compileMillis: Long = 0,
 			val linkMillis: Long = 0,
 		) : Result
@@ -202,11 +207,12 @@ class Aapt2Link(
 	 * @param manifest the proxy app's manifest, already compiled against the baseline table -
 	 *   which is why [stableIds] matters (see class KDoc, rule 1).
 	 * @param workDir the daemon-owned scratch dir; its `res-compiled` subdir is wiped on every
-	 *   call and `linked-res.apk` is overwritten.
+	 *   call, `linked-res.apk` and `R.txt` are overwritten, and `emitted-ids.txt` carries the ids
+	 *   of one relink into the next.
 	 * @param stableIds AGP's `stableIds.txt` mapping (`pkg:type/name = 0x7f0xxxxx`) from the proxy
-	 *   app build, passed as `--stable-ids`. A non-null path that is missing on disk FAILS the
-	 *   relink (see class KDoc, rule 1); only an explicit null links unpinned,
-	 *   declaration-order ids.
+	 *   app build, passed as `--stable-ids` together with the ids earlier relinks in [workDir]
+	 *   assigned. A non-null path that is missing on disk FAILS the relink (see class KDoc,
+	 *   rule 1); only an explicit null links unpinned, declaration-order ids.
 	 * @param libraryResources pre-compiled `.flat` units from the proxy app build - the
 	 *   `intermediates/merged_res/` closure plus each AAR's separately-compiled file-based
 	 *   resources - without which a library-provided reference fails to link (see class KDoc).
@@ -294,10 +300,13 @@ class Aapt2Link(
 
 		val flatFiles = compiledDir.listFiles { file -> file.name.endsWith(".flat") }.orEmpty()
 		val linkedApk = File(workDir, "linked-res.apk")
+		val textSymbols = File(workDir, "R.txt")
 		linkedApk.delete()
+		textSymbols.delete()
 		val linkArguments =
 			try {
-				buildLinkArguments(linkedApk, manifest, flatFiles.toList(), stableIds, libraryResources)
+				buildLinkArguments(linkedApk, manifest, flatFiles.toList(), sessionStableIds(workDir, stableIds), libraryResources) +
+					listOf("--emit-ids", File(workDir, EMITTED_IDS_NAME).absolutePath, "--output-text-symbols", textSymbols.absolutePath)
 			} catch (e: IOException) {
 				return Result.Failed(
 					listOf(Diagnostic(Diagnostic.Severity.ERROR, "failed to write aapt2 argfile: ${e.message}")),
@@ -311,12 +320,47 @@ class Aapt2Link(
 		}
 
 		return try {
-			Result.Success(verifyHasTable(linkedApk), compileMillis = compileMillis, linkMillis = linkMillis)
+			Result.Success(verifyHasTable(linkedApk), textSymbols, compileMillis = compileMillis, linkMillis = linkMillis)
 		} catch (e: Exception) {
 			Result.Failed(
 				listOf(Diagnostic(Diagnostic.Severity.ERROR, "linked apk has no resources.arsc: ${e.message}")),
 			)
 		}
+	}
+
+	/**
+	 * The `--stable-ids` input for one relink: [proxyStableIds] plus the ids earlier relinks in
+	 * [workDir] emitted.
+	 *
+	 * Code compiled after a relink inlines each id it reads, so a resource the session added must
+	 * keep its id for the rest of the session, and aapt2 numbers unpinned entries by name: adding
+	 * `apple` would otherwise move `zebra`. The proxy app's pins win any clash, by name or by id,
+	 * because the installed APK was built with them.
+	 *
+	 * @param workDir the relink's scratch dir, where the previous link emitted its ids.
+	 * @param proxyStableIds AGP's mapping from the proxy app build; null when the session has none.
+	 * @return the file to pass as `--stable-ids`, or null when neither source exists.
+	 */
+	private fun sessionStableIds(
+		workDir: File,
+		proxyStableIds: File?,
+	): File? {
+		val emitted = File(workDir, EMITTED_IDS_NAME)
+		if (!emitted.isFile) return proxyStableIds
+		val pinned = proxyStableIds?.readLines()?.mapNotNull(::stableIdEntry).orEmpty()
+		val pinnedNames = pinned.map { it.first }.toSet()
+		val pinnedIds = pinned.map { it.second }.toSet()
+		val carried = emitted.readLines().mapNotNull(::stableIdEntry).filter { it.first !in pinnedNames && it.second !in pinnedIds }
+		return File(workDir, "session-stable-ids.txt").apply {
+			writeText((pinned + carried).joinToString("") { "${it.first} = ${it.second}\n" })
+		}
+	}
+
+	/** Splits a `pkg:type/name = 0x7f..` line; null for a line that is not one. */
+	private fun stableIdEntry(line: String): Pair<String, String>? {
+		val separator = line.indexOf(" = ")
+		if (separator < 0) return null
+		return line.substring(0, separator).trim() to line.substring(separator + 3).trim()
 	}
 
 	/**

@@ -174,6 +174,63 @@ class DaemonServiceOpsTest {
 		assertThat((response.values["aapt2LinkMillis"] as Long)).isAtLeast(0)
 	}
 
+	/**
+	 * ADFA-5426: one save adds a string and the code reading it, so the relink must leave R
+	 * where the following compile resolves it. The relink comes first because the executor
+	 * relinks before it compiles whenever a save touches both.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `a relink that names the namespace lets the next compile read a string added in the same save`() {
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!)
+		val resDir = File(tempDir, "res/values").apply { mkdirs() }.parentFile
+		File(resDir, "values/strings.xml").writeText(
+			"<resources>\n\t<string name=\"app_name\">Demo</string>\n\t<string name=\"fresh\">Fresh</string>\n</resources>\n",
+		)
+		val manifest =
+			File(tempDir, "AndroidManifest.xml").apply {
+				writeText(
+					"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"demo.app.debug\">\n" +
+						"\t<application android:label=\"@string/app_name\" />\n</manifest>\n",
+				)
+			}
+		val source =
+			File(tempDir, "src/Use.kt").apply {
+				parentFile.mkdirs()
+				writeText("package demo.app\n\nconst val FRESH = R.string.fresh\n")
+			}
+
+		val relink = service.relink(RelinkRequest(2, listOf(resDir.absolutePath), manifest.absolutePath, namespace = "demo.app"))
+		val compile = service.compile(CompileRequest(3, listOf(source.absolutePath), listOf(source.absolutePath)))
+
+		assertThat(relink.ok).isTrue()
+		assertThat(compile.diagnostics).isEmpty()
+		assertThat(compile.ok).isTrue()
+	}
+
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `a fresh configure drops the previous session's generated R`() {
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!)
+		val resDir = File(tempDir, "res/values").apply { mkdirs() }.parentFile
+		File(resDir, "values/strings.xml").writeText("<resources>\n\t<string name=\"fresh\">Fresh</string>\n</resources>\n")
+		val manifest = File(tempDir, "AndroidManifest.xml").apply { writeText("<manifest package=\"demo.app\" />\n") }
+		check(service.relink(RelinkRequest(2, listOf(resDir.absolutePath), manifest.absolutePath, namespace = "demo.app")).ok)
+		val source =
+			File(tempDir, "src/Use.kt").apply {
+				parentFile.mkdirs()
+				writeText("package demo.app\n\nconst val FRESH = R.string.fresh\n")
+			}
+
+		// A new configure means a new proxy app build, whose ids may differ: a constant inlined
+		// from the old session's R would point at the wrong resource.
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!)
+		val compile = service.compile(CompileRequest(3, listOf(source.absolutePath), listOf(source.absolutePath)))
+
+		assertThat(compile.ok).isFalse()
+		assertThat(compile.diagnostics.joinToString { it.message }).contains("R")
+	}
+
 	@Test
 	fun `configure accepts session-fixed compiler plugins that exist on disk`() {
 		// The jar's content is irrelevant at configure time - only existence is validated;

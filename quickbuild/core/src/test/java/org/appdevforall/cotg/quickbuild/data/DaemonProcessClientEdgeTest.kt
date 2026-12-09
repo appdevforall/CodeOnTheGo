@@ -1035,6 +1035,7 @@ class DaemonProcessClientEdgeTest {
 						manifest = File(tmp, "AndroidManifest.xml"),
 						stableIdsFile = File(tmp, "stableIds.txt"),
 						libraryResources = listOf(File(tmp, "lib.flat")),
+						namespace = "demo.app",
 					),
 				) is DaemonReply.Ok,
 			)
@@ -1049,6 +1050,7 @@ class DaemonProcessClientEdgeTest {
 		val relinkRequest = File(tmp, "relink-request.txt").readText()
 		assertThat(relinkRequest).contains("stableIds")
 		assertThat(relinkRequest).contains("libraryResources")
+		assertThat(relinkRequest).contains("\"namespace\":\"demo.app\"")
 	}
 
 	@Test
@@ -1088,6 +1090,7 @@ class DaemonProcessClientEdgeTest {
 		val relinkRequest = File(tmp, "relink-request.txt").readText()
 		assertThat(relinkRequest).doesNotContain("stableIds")
 		assertThat(relinkRequest).doesNotContain("libraryResources")
+		assertThat(relinkRequest).doesNotContain("namespace")
 	}
 
 	@Test

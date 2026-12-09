@@ -22,7 +22,7 @@ Quick Build never consumes the Gradle build's output. The cost of pipeline 2 is 
 | The running app           | Quick Build's aapt2 relink. A new id declared and referenced in XML resolves inside the same relink that allocates it (verified in manual QA: new `res_label` string referenced from a layout - see manual-qa.md) | No                                                           |
 | Java language server      | The intermediates R.jar. A successful `generateSources` posts the same `ProjectInitializedEvent` a sync posts, and `JavaLanguageServer.setupWithProject` clears its R.jar cache on it (verified: a new id resolves in a `.java` file with no sync) | Yes                                                          |
 | Kotlin language server    | Nothing after first init. The sync-update listener body is `= Unit` and no code path re-reads a regenerated R.jar; only an IDE restart refreshes it (verified: a new id stays flagged before and after a sync) | No - the build has no effect. Pre-existing CoGo bug, ticketed separately |
-| Quick Build's hot compile | A payload R.jar copied at provisioning. A new resource id referenced from code mid-session may not compile until a rebaseline | Unverified - open item below                                 |
+| Quick Build's hot compile | The `R` the daemon regenerates on each relink, ahead of the payload R.jar on the classpath, with `static final` ids. A new resource referenced from code compiles in the same save, because a save that changes both relinks first | No                                                           |
 
 ## Design decisions
 
@@ -34,12 +34,12 @@ Quick Build never consumes the Gradle build's output. The cost of pipeline 2 is 
 
 ## Open items
 
-- **Probe: does a new resource referenced from code compile mid-session?** The hot compile
+- **A new styleable stays out of reach at runtime.** Styleable arrays are not constants, so code
 
-  resolves `R.*` from the payload R.jar snapshotted at provisioning, which suggests it fails until rebaseline - but this has not been observed. Manual QA only covered the XML-reference case, which works.
+  reads them from the app's own `R`, which lacks a styleable added mid-session and any attr added to an existing one. Such an edit compiles and then misbehaves when it runs, until a rebaseline.
+- **A deleted resource still referenced from unedited code goes unnoticed.** The compile only
+
+  revisits changed sources, so a file that still names the deleted resource keeps its inlined id until it is next edited.
 - **Kotlin's frozen jar view.** Separate CoGo bug, independent of Quick Build; no Gradle run
 
   helps until the Kotlin LSP re-reads jars. Ticket drafted with repro.
-- **Alternative: Quick Build emits its own R at aapt2 link time.** Would let code reference a
-
-  new resource mid-session without Gradle. Feasible per AGP 8.8.2 source (AGP generates R bytecode with ASM from aapt2's text symbol table; ids are inlined constants, so `--emit-ids` fed forward as the next `--stable-ids` is mandatory), but the daemon's `IncrementalCompiler` snapshots its classpath once per session, so a fresh R jar means a compiler rebuild (~2.7 s full app-module recompile on mybasic/A56) per new-resource edit. Does not help the editor either way - the language servers read the Gradle-owned R.jar. Gated on the probe above plus a rebuild-cost measurement on target hardware.

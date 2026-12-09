@@ -101,16 +101,17 @@ sequenceDiagram
     alt live-reload route (CodeOnly / ResourcesOnly / CodeAndResources / AssetsOnly)
         C-->>O: BuildRoute (live-reload)
         O->>S: BuildStarted, executor.execute(request)
+        opt resources changed
+            S->>D: relink(resDirs, manifest, --stable-ids, namespace)
+            Note over D: Aapt2Link, then RClassGenerator<br/>regenerates the R the compile reads
+            D-->>S: relinked resource apk
+        end
         S->>D: compile(allSources, changed, removed)
         Note over D: IncrementalCompiler (Kotlin BTA),<br/>then JavaCompileStep (javac)
         D-->>S: classesDir + classesChanged
         S->>D: dex(classesDirs)
         Note over D: FinalStripper -> DexTool (d8)
         D-->>S: classes.dex
-        opt resources changed
-            S->>D: relink(resDirs, manifest, --stable-ids)
-            D-->>S: relinked resource apk
-        end
         Note over S: GenerationTracker.next() -> gen N<br/>(allocated ONLY after compile+dex succeed)
         Note over S: DeployPolicy.decide()<br/>keys on the app's declared components,<br/>not on what this build recompiled<br/>-> Recreate (hot swap)
         S->>Ch: deploy(gen N, dex, arsc?, assets?, meta)
@@ -634,6 +635,8 @@ The compile chain:
 - [KotlincDiagnosticsParser](../daemon/src/main/kotlin/org/appdevforall/cotg/quickbuild/daemon/compile/KotlincDiagnosticsParser.kt) parses rendered kotlinc text leniently; anything unrecognized degrades to a location-less diagnostic rather than being dropped. javac needs no parsing - its structured diagnostics map onto the protocol shape directly.
 
 Resources are relinked by [Aapt2Link](../daemon/src/main/kotlin/org/appdevforall/cotg/quickbuild/daemon/res/Aapt2Link.kt), which recompiles and relinks everything on every call. Its KDoc is the reference; the three rules that make a partial relink safe are `--stable-ids` (mandatory - without it a missing resource type shifts every later type's id and the manifest's numeric `android:icon` resolves wrong), carrying **both** of AGP's library-resource mechanisms, and passing the fresh project resources as the last `-R` argument.
+
+A relink that names the variant's namespace also regenerates `R`. The running app reads ids from its own APK's `R` (AGP builds with non-final ids), which lacks anything added mid-session, so code can only use a new resource through a constant inlined at compile time. [RClassGenerator](../daemon/src/main/kotlin/org/appdevforall/cotg/quickbuild/daemon/res/RClassGenerator.kt) writes `R` classes with `static final` ids from aapt2's `--output-text-symbols` table into a directory first on the compile classpath, which is why the executor relinks before it compiles. Inlined ids must never move, so each relink's `--emit-ids` output is merged into the next relink's `--stable-ids` (the proxy build's ids win), and `configure` drops both, since a new proxy build may assign different ids.
 
 ### Shrinking the daemon: what works, and what breaks it
 

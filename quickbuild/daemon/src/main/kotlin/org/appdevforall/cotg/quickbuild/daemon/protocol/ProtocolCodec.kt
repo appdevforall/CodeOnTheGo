@@ -91,6 +91,7 @@ object ProtocolCodec {
 							manifest = root.requireString(RequestKeys.MANIFEST),
 							stableIds = root.stringOrNull(RequestKeys.STABLE_IDS),
 							libraryResources = root.optionalStringList(RequestKeys.LIBRARY_RESOURCES),
+							namespace = root.stringOrNull(RequestKeys.NAMESPACE),
 						),
 					)
 				}
