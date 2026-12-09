@@ -81,7 +81,8 @@ public class JavaCompilerService implements CompilerProvider {
 	protected final List<Diagnostic<? extends JavaFileObject>> diagnostics = new ArrayList<>();
 	protected final Map<JavaFileObject, Long> cachedModified = new HashMap<>();
 	protected final Cache<Void, List<String>> cacheFileImports = new Cache<>();
-	protected final SynchronizedTask synchronizedTask = new SynchronizedTask();
+	// Holds the file manager's lock, shared with every compiler for this module and scope (ADFA-7537).
+	protected final SynchronizedTask synchronizedTask;
 	protected final SourceFileManager fileManager;
 	protected final ModuleProject module;
 	@NonNull
@@ -113,6 +114,7 @@ public class JavaCompilerService implements CompilerProvider {
 			this.fileManager = SourceFileManager.forModule(module, scope);
 			this.bootClasspathClasses = Collections.unmodifiableSet(getBootclasspathClasses());
 		}
+		this.synchronizedTask = new SynchronizedTask(this.fileManager.compileLock());
 		this.types = ClasspathTypeLookup.forModule(module, scope, () -> this.bootClasspathClasses);
 	}
 
@@ -134,6 +136,7 @@ public class JavaCompilerService implements CompilerProvider {
 		this.module = module;
 		this.scope = scope;
 		this.fileManager = fileManager;
+		this.synchronizedTask = new SynchronizedTask(fileManager.compileLock());
 		this.bootClasspathClasses = bootClasspathClasses;
 		this.types = types;
 	}
@@ -393,11 +396,15 @@ public class JavaCompilerService implements CompilerProvider {
 
 	private Path findPublicTypeDeclaration(String className) {
 		JavaFileObject source;
+		// A miss in the module's sources falls through to the shared JavacFileManager, so take its lock.
+		fileManager.compileLock().lock();
 		try {
 			source = fileManager.getJavaFileForInput(
 					StandardLocation.SOURCE_PATH, className, JavaFileObject.Kind.SOURCE);
 		} catch (IOException e) {
 			throw new RuntimeException(e);
+		} finally {
+			fileManager.compileLock().unlock();
 		}
 		if (source == null) {
 			return NOT_FOUND;

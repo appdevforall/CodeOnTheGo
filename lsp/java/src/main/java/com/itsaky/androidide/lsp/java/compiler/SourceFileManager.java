@@ -47,6 +47,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 import jdkx.tools.DiagnosticListener;
 import jdkx.tools.FileObject;
@@ -110,6 +111,10 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 		LOG.info("Creating source file manager instance for module: {}, test scope: {}", key.module(), key.scope());
 		return new SourceFileManager(key.module(), key.scope());
 	}
+
+	// The JavacFileManager behind this is not thread-safe, and every compiler for this module and scope shares it
+	// (ADFA-7537). Each compiler's SynchronizedTask holds this lock, not its own, so their compiles take turns.
+	private final ReentrantLock compileLock = new ReentrantLock();
 
 	private final ModuleProject module;
 
@@ -226,6 +231,11 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 		}
 
 		return super.list(location, packageName, kinds, recurse);
+	}
+
+	/** The lock every compile against this file manager holds. Reentrant, so code already holding it may take it again. */
+	public ReentrantLock compileLock() {
+		return compileLock;
 	}
 
 	public void setContext(final Context context) {
