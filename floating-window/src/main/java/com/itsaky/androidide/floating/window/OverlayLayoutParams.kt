@@ -43,13 +43,19 @@ object OverlayLayoutParams {
 				// through WindowManager.addView does not have.
 				@Suppress("DEPRECATION")
 				softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+					fitInsetsTypes = 0
+					layoutInDisplayCutoutMode =
+						WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+				}
 			}
 
 	fun flagsFor(focusable: Boolean): Int {
 		val common =
 			WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
 				WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-				WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+				WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+				WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
 		return if (focusable) {
 			common
 		} else {

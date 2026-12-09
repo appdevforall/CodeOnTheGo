@@ -1,6 +1,5 @@
 package com.itsaky.androidide.floating.window
 
-import android.app.Activity
 import android.content.Context
 import android.view.WindowManager
 import kotlin.math.roundToInt
@@ -17,8 +16,7 @@ object InitialBounds {
 		index: Int,
 	): WindowBounds {
 		val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-		val rootView = (context as? Activity)?.window?.decorView
-		val safeArea = SafeWindowArea.from(context, windowManager, rootView)
+		val safeArea = SafeWindowArea.from(context, windowManager)
 		return cascaded(safeArea, context.resources.displayMetrics.density, index)
 	}
 

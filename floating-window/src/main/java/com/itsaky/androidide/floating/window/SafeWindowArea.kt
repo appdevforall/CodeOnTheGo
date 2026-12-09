@@ -3,12 +3,12 @@ package com.itsaky.androidide.floating.window
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Point
+import android.hardware.display.DisplayManager
 import android.os.Build
-import android.view.View
+import android.view.Display
+import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowManager
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import kotlin.math.roundToInt
 
 /**
@@ -125,7 +125,6 @@ internal data class SafeWindowArea(
 		fun from(
 			context: Context,
 			windowManager: WindowManager,
-			rootView: View? = null,
 		): SafeWindowArea {
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 				val metrics = windowManager.currentWindowMetrics
@@ -144,41 +143,59 @@ internal data class SafeWindowArea(
 				)
 			}
 
-			val realSize = Point()
-
-			@Suppress("DEPRECATION")
-			val display = windowManager.defaultDisplay
-			@Suppress("DEPRECATION")
-			display.getRealSize(realSize)
-
-			val rootInsets =
-				rootView
-					?.let(ViewCompat::getRootWindowInsets)
-					?.getInsets(
-						WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
-					)
-			if (rootInsets != null) {
+			val display =
+				(context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+					.getDisplay(Display.DEFAULT_DISPLAY)
+			if (display == null) {
+				val metrics = context.resources.displayMetrics
 				return fromDisplayAndInsets(
-					displayWidth = realSize.x,
-					displayHeight = realSize.y,
-					leftInset = rootInsets.left,
-					topInset = rootInsets.top,
-					rightInset = rootInsets.right,
-					bottomInset = rootInsets.bottom,
+					displayWidth = metrics.widthPixels,
+					displayHeight = metrics.heightPixels,
+					leftInset = 0,
+					topInset = statusBarHeightFallback(context),
+					rightInset = 0,
+					bottomInset = 0,
 				)
 			}
-
-			// Fallback before a view is attached on API < 30: display.getSize excludes the
-			// persistent navigation bar, and the system dimen supplies the status bar height.
+			val realSize = Point()
 			val usableSize = Point()
 			@Suppress("DEPRECATION")
+			display.getRealSize(realSize)
+			@Suppress("DEPRECATION")
 			display.getSize(usableSize)
-			val topInset = statusBarHeightFallback(context)
-			return SafeWindowArea(
-				left = 0,
-				top = topInset.coerceIn(0, usableSize.y.coerceAtLeast(0)),
-				right = usableSize.x.coerceAtLeast(0),
-				bottom = usableSize.y.coerceAtLeast(topInset),
+			return fromLegacyDisplay(
+				realWidth = realSize.x,
+				realHeight = realSize.y,
+				usableWidth = usableSize.x,
+				usableHeight = usableSize.y,
+				rotation = display.rotation,
+				statusBarHeight = statusBarHeightFallback(context),
+			)
+		}
+
+		/**
+		 * Safe area from the pre-API-30 display sizes: the navigation bar is the gap between the real
+		 * and usable size, at the bottom in portrait and on the side in landscape (left when the
+		 * display is rotated 270 degrees).
+		 */
+		fun fromLegacyDisplay(
+			realWidth: Int,
+			realHeight: Int,
+			usableWidth: Int,
+			usableHeight: Int,
+			rotation: Int,
+			statusBarHeight: Int,
+		): SafeWindowArea {
+			val sideNav = (realWidth - usableWidth).coerceAtLeast(0)
+			val bottomNav = (realHeight - usableHeight).coerceAtLeast(0)
+			val navOnLeft = rotation == Surface.ROTATION_270
+			return fromDisplayAndInsets(
+				displayWidth = realWidth,
+				displayHeight = realHeight,
+				leftInset = if (navOnLeft) sideNav else 0,
+				topInset = statusBarHeight,
+				rightInset = if (navOnLeft) 0 else sideNav,
+				bottomInset = bottomNav,
 			)
 		}
 

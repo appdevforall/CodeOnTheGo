@@ -175,12 +175,7 @@ class FloatingWindow internal constructor(
 			WindowMode.NORMAL -> safeArea.clampBounds(bounds, minWidthPx, minHeightPx)
 		}
 
-	private fun currentSafeArea(): SafeWindowArea =
-		safeAreaProvider?.invoke() ?: SafeWindowArea.from(
-			context = windowContext,
-			windowManager = windowManager,
-			rootView = rootView,
-		)
+	private fun currentSafeArea(): SafeWindowArea = safeAreaProvider?.invoke() ?: SafeWindowArea.from(windowContext, windowManager)
 
 	internal fun moveBy(
 		dx: Float,
