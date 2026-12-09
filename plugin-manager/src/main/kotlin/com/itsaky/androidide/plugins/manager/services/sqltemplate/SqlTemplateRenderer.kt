@@ -17,6 +17,8 @@ import io.pebbletemplates.pebble.tokenParser.TokenParser
 import java.io.StringWriter
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -36,6 +38,12 @@ internal object SqlTemplateRenderer {
 	/** The most characters a render writes, as the documentation pages' renderer allows. */
 	const val MAX_RENDERED_CHARS = 4 * 1024 * 1024
 
+	/** The deepest a caller's maps and lists may nest, as a Room schema file's JSON may (ProjectSqlFiles.MAX_JSON_DEPTH). */
+	const val MAX_VALUE_DEPTH = 64
+
+	/** The most entries a caller's maps and lists may hold in all, in one variable list or one function's result. */
+	const val MAX_VALUE_ENTRIES = SqlLimits.MAX_ENTRIES
+
 	/** Names a caller cannot use: what every render adds. */
 	val RESERVED_VARIABLES = setOf("project", "render_time")
 
@@ -50,7 +58,8 @@ internal object SqlTemplateRenderer {
 	/**
 	 * Renders [text] (the template [name], for messages). [variables] must already include the reserved ones.
 	 *
-	 * The render runs on a daemon thread, and the time limit interrupts it. The template's loops, macros and includes
+	 * The render runs on a daemon thread, and the time limit interrupts it. The variables are checked on that thread too, so
+	 * an Iterable that never ends its walk is stopped by the time limit. The template's loops, macros and includes
 	 * honour that, but a caller's function that ignores the interrupt keeps running on that thread after this throws (the
 	 * approved behaviour: nothing can force a thread to stop), so the function's effects go on until it returns.
 	 *
@@ -71,9 +80,6 @@ internal object SqlTemplateRenderer {
 			require(NAME.matches(fn)) { "\"$fn\" is not a valid function name: use letters, digits and _" }
 			require(fn !in PEBBLE_FUNCTIONS && fn != IDENT_FILTER && fn != LITERAL_FILTER) { "\"$fn\" is a built-in name" }
 		}
-		// Checked copies: an Iterable that can be walked once is walked only here, and the template walks the copy.
-		val checkedVariables = LinkedHashMap<String, Any?>()
-		for ((key, value) in variables) checkedVariables[key] = checked(value, key)
 
 		val engine =
 			ProjectTemplatePebble
@@ -87,6 +93,14 @@ internal object SqlTemplateRenderer {
 				.build()
 		val task =
 			FutureTask {
+				// Checked copies: an Iterable that can be walked once is walked only here, and the template walks the copy.
+				val checker = Checker()
+				val checkedVariables = LinkedHashMap<String, Any?>()
+				try {
+					for ((key, value) in variables) checkedVariables[key] = checker.checked(value, key)
+				} catch (e: IllegalArgumentException) {
+					throw BadVariable(e)
+				}
 				val template = engine.getTemplate(text)
 				val out = StringWriter()
 				template.evaluate(out, LazyMap(checkedVariables))
@@ -104,7 +118,9 @@ internal object SqlTemplateRenderer {
 			task.cancel(true)
 			throw e
 		} catch (e: ExecutionException) {
-			throw failure(name, e.cause ?: e)
+			val cause = e.cause
+			if (cause is BadVariable) throw cause.cause
+			throw failure(name, cause ?: e)
 		}
 	}
 
@@ -132,37 +148,74 @@ internal object SqlTemplateRenderer {
 		return SqlTemplateException("$name: $message", cause)
 	}
 
-	/**
-	 * Checks the documented types now, so a wrong one fails the call, not the render, and returns the value with each map
-	 * and Iterable copied (a map to a map, an Iterable to a list): the template reads only the copy, so an Iterable that
-	 * can be walked once, such as a stream's, is walked once, here. Suppliers are checked when read.
-	 */
+	/** The checked copy of one function result or supplier value ([Checker.checked]). */
 	private fun checked(
 		value: Any?,
 		where: String,
-	): Any? =
-		when (value) {
-			null, is String, is Number, is Boolean, is RoomSchema, is Supplier<*> -> {
-				value
-			}
+	): Any? = Checker().checked(value, where)
 
-			is Map<*, *> -> {
-				val copy = LinkedHashMap<String, Any?>()
-				for ((k, v) in value) {
-					require(k is String) { "$where: a map key must be a String, not ${k?.javaClass?.name}" }
-					copy[k] = checked(v, "$where.$k")
+	/**
+	 * Checks the documented types before the template reads a value, so a wrong one fails the call (or the function or
+	 * supplier that gave it), and returns the value with each map and Iterable copied (a map to a map, an Iterable to a
+	 * list): the template reads only the copy, so an Iterable that can be walked once, such as a stream's, is walked once,
+	 * here. Suppliers are checked when read. A map or list that holds itself, nesting past [MAX_VALUE_DEPTH], or more than
+	 * [MAX_VALUE_ENTRIES] entries in all (an endless Iterable, say) is refused with an IllegalArgumentException, not a
+	 * StackOverflowError or a walk that never ends. One checker counts the entries of everything it checks.
+	 */
+	private class Checker {
+		private var entries = 0
+
+		/** The maps and lists being copied, by identity: a cyclic list's own hashCode would never return. */
+		private val open: MutableSet<Any> = Collections.newSetFromMap(IdentityHashMap())
+
+		fun checked(
+			value: Any?,
+			where: String,
+			depth: Int = 0,
+		): Any? =
+			when (value) {
+				null, is String, is Number, is Boolean, is RoomSchema, is Supplier<*> -> {
+					value
 				}
-				copy
+
+				is Map<*, *>, is Iterable<*> -> {
+					require(depth < MAX_VALUE_DEPTH) { "$where: maps and lists nest more than $MAX_VALUE_DEPTH deep" }
+					require(open.add(value)) { "$where: the value holds itself" }
+					try {
+						if (value is Map<*, *>) {
+							val copy = LinkedHashMap<String, Any?>()
+							for ((k, v) in value) {
+								count(where)
+								require(k is String) { "$where: a map key must be a String, not ${k?.javaClass?.name}" }
+								copy[k] = checked(v, "$where.$k", depth + 1)
+							}
+							copy
+						} else {
+							val copy = ArrayList<Any?>()
+							for (v in value as Iterable<*>) {
+								count(where)
+								copy += checked(v, "$where[${copy.size}]", depth + 1)
+							}
+							copy
+						}
+					} finally {
+						open.remove(value)
+					}
+				}
+
+				else -> {
+					throw IllegalArgumentException("$where: a ${value.javaClass.name} cannot be a template value")
+				}
 			}
 
-			is Iterable<*> -> {
-				value.mapIndexed { i, v -> checked(v, "$where[$i]") }
-			}
+		private fun count(where: String) =
+			require(++entries <= MAX_VALUE_ENTRIES) { "$where: maps and lists hold more than $MAX_VALUE_ENTRIES entries in all" }
+	}
 
-			else -> {
-				throw IllegalArgumentException("$where: a ${value.javaClass.name} cannot be a template value")
-			}
-		}
+	/** Carries a variable's [IllegalArgumentException] from the render thread to the caller, unchanged. */
+	private class BadVariable(
+		override val cause: IllegalArgumentException,
+	) : RuntimeException(cause)
 
 	/** A checked value as the template sees it: a supplier is read (once, by its holder), maps and lists are wrapped in turn. */
 	private fun wrap(value: Any?): Any? =

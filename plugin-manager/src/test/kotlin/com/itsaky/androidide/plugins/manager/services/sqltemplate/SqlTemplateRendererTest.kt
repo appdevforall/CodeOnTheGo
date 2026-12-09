@@ -383,4 +383,35 @@ class SqlTemplateRendererTest {
 			.isEqualTo("ab")
 		assertThat(render("\${{ m.ts[1] }}", mapOf("m" to mapOf("ts" to once("a", "b"))))).isEqualTo("b")
 	}
+
+	@Test(timeout = 20_000)
+	fun `a value that holds itself is refused as a bad value`() {
+		val m = HashMap<String, Any?>()
+		m["self"] = m
+		assertThat(assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("m" to m)) }.message).contains("holds itself")
+		val l = ArrayList<Any?>()
+		l.add(l)
+		assertThat(assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("l" to l)) }.message).contains("holds itself")
+		// The same list twice, side by side, is not a cycle.
+		val shared = listOf(1L)
+		assertThat(render("\${{ p[0][0] }}\${{ p[1][0] }}", mapOf("p" to listOf(shared, shared)))).isEqualTo("11")
+		assertThat(failure("\${{ f() }}", functions = mapOf("f" to SqlTemplateFunction { m }))).contains("holds itself")
+	}
+
+	@Test(timeout = 20_000)
+	fun `values nested too deep or too many are refused as bad values`() {
+		var deep: Any? = 1L
+		repeat(100_000) { deep = listOf(deep) }
+		assertThat(assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("d" to deep)) }.message).contains("deep")
+		val endless = Iterable { generateSequence(0L) { it + 1 }.iterator() }
+		assertThat(assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("e" to endless)) }.message).contains("entries")
+	}
+
+	@Test(timeout = 20_000)
+	fun `an Iterable that never ends its walk is stopped by the time limit`() {
+		val stuck = CountDownLatch(1)
+		val blocking = Iterable { generateSequence { stuck.await() }.iterator() }
+		assertThat(failure("x", mapOf("b" to blocking), timeoutMillis = 200)).contains("did not finish within 200 ms")
+		stuck.countDown()
+	}
 }
