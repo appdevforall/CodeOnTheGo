@@ -7,6 +7,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
 import com.itsaky.androidide.floating.model.DockingManager
 import com.itsaky.androidide.floating.model.FloatingTab
 import com.itsaky.androidide.floating.ui.FloatingTheme
@@ -90,6 +92,7 @@ class FloatingWindow internal constructor(
 		rootView.onInsideTouch = { setFocusable(true) }
 		rootView.isContentTouch = { rawX, rawY -> isWithinContent(rawX, rawY) }
 		rootView.onContentTap = { rootView.post { focusContentAndShowIme() } }
+		rootView.onViewportChanged = { onViewportChanged() }
 		composeView.setContent { this@FloatingWindow.Content() }
 	}
 
@@ -103,12 +106,7 @@ class FloatingWindow internal constructor(
 		if (added) return
 		val safeArea = currentSafeArea()
 		if (safeArea.width > 0 && safeArea.height > 0) {
-			val target =
-				when (modeState.value) {
-					WindowMode.MAXIMIZED -> safeArea.asBounds()
-					WindowMode.MINIMIZED -> clampBubbleBounds(safeArea)
-					WindowMode.NORMAL -> safeArea.clampBounds(bounds, minWidthPx, minHeightPx)
-				}
+			val target = targetBoundsForMode(safeArea)
 			applyBounds(target)
 			restoreBounds =
 				if (modeState.value == WindowMode.NORMAL) {
@@ -118,13 +116,22 @@ class FloatingWindow internal constructor(
 				}
 		}
 		host.attach(rootView)
+		ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
+			onViewportChanged()
+			insets
+		}
 		runCatching { windowManager.addView(rootView, params) }
 			.onSuccess { added = true }
-			.onFailure { log.error("Failed to add floating window {}", id, it) }
+			.onFailure {
+				ViewCompat.setOnApplyWindowInsetsListener(rootView, null)
+				log.error("Failed to add floating window {}", id, it)
+			}
 	}
 
 	fun dismiss() {
 		transition?.cancel()
+		ViewCompat.setOnApplyWindowInsetsListener(rootView, null)
+		rootView.onViewportChanged = null
 		if (added) {
 			runCatching { windowManager.removeView(rootView) }
 			added = false
@@ -133,6 +140,36 @@ class FloatingWindow internal constructor(
 		host.destroy()
 		tab.content.onDestroyView()
 	}
+
+	/**
+	 * Re-fits this window into the current safe area after a rotation, configuration change, or
+	 * system-bar inset change.
+	 */
+	internal fun onViewportChanged() {
+		if (!added) return
+		val safeArea = currentSafeArea()
+		if (safeArea.width <= 0 || safeArea.height <= 0) return
+		val target = targetBoundsForMode(safeArea)
+		restoreBounds =
+			if (modeState.value == WindowMode.NORMAL) {
+				target
+			} else {
+				safeArea.clampBounds(restoreBounds, minWidthPx, minHeightPx)
+			}
+		if (target == currentBounds && target == bounds) return
+		transition?.cancel()
+		applyBounds(target)
+		if (modeState.value == WindowMode.NORMAL) {
+			DockingManager.updateBounds(id, target)
+		}
+	}
+
+	private fun targetBoundsForMode(safeArea: SafeWindowArea): WindowBounds =
+		when (modeState.value) {
+			WindowMode.MAXIMIZED -> safeArea.asBounds()
+			WindowMode.MINIMIZED -> clampBubbleBounds(safeArea)
+			WindowMode.NORMAL -> safeArea.clampBounds(bounds, minWidthPx, minHeightPx)
+		}
 
 	private fun currentSafeArea(): SafeWindowArea =
 		safeAreaProvider?.invoke() ?: SafeWindowArea.from(
@@ -420,6 +457,12 @@ internal class OverlayRootView(
 	var onInsideTouch: (() -> Unit)? = null
 	var isContentTouch: ((Float, Float) -> Boolean)? = null
 	var onContentTap: (() -> Unit)? = null
+	var onViewportChanged: (() -> Unit)? = null
+
+	override fun onConfigurationChanged(newConfig: Configuration) {
+		super.onConfigurationChanged(newConfig)
+		onViewportChanged?.invoke()
+	}
 
 	override fun dispatchTouchEvent(event: MotionEvent): Boolean {
 		if (event.action == MotionEvent.ACTION_DOWN) {
