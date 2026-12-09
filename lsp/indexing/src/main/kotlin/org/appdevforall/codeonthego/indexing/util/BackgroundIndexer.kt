@@ -53,8 +53,21 @@ sealed class IndexingEvent {
 		val error: Throwable,
 	) : IndexingEvent()
 
+	/**
+	 * The source was not indexed: it already was, or it changed while it was read
+	 * ([SourceChangedException]) and is left for the next pass.
+	 */
 	data object Skipped : IndexingEvent()
 }
+
+/**
+ * Thrown by a provider's flow when its source changed while it was read, an expected race rather than
+ * a failure. [BackgroundIndexer] logs it at INFO without a stack trace and reports
+ * [IndexingEvent.Skipped]; the source's fingerprint is not recorded, so the next pass indexes it again.
+ */
+open class SourceChangedException(
+	message: String,
+) : Exception(message)
 
 /**
  * Runs indexing operations in the background.
@@ -190,6 +203,9 @@ class BackgroundIndexer<T : Indexable>(
 				} catch (e: CancellationException) {
 					log.debug("Indexing cancelled: {}", sourceId)
 					throw e
+				} catch (e: SourceChangedException) {
+					log.info("Source changed while indexing, left for the next pass: {} ({})", sourceId, e.message)
+					progressListener?.onProgress(sourceId, IndexingEvent.Skipped)
 				} catch (e: Exception) {
 					log.error("Indexing failed: {}", sourceId, e)
 					progressListener?.onProgress(sourceId, IndexingEvent.Failed(e))
