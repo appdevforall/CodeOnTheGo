@@ -228,12 +228,16 @@ abstract class CollectPrebuiltJarsTask : DefaultTask() {
 	 * resolved.
 	 */
 	private fun pomDependencies(pom: File): List<String> {
-		val project =
-			DocumentBuilderFactory
-				.newInstance()
-				.newDocumentBuilder()
-				.parse(pom)
-				.documentElement
+		// A .pom is outside input: parse it without reading external entities or DTDs.
+		val factory =
+			DocumentBuilderFactory.newInstance().apply {
+				setFeature("http://xml.org/sax/features/external-general-entities", false)
+				setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+				setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+				isXIncludeAware = false
+				isExpandEntityReferences = false
+			}
+		val project = factory.newDocumentBuilder().parse(pom).documentElement
 		val parent = child(project, "parent")
 		val properties = mutableMapOf<String, String?>()
 		child(project, "properties")?.let { element ->

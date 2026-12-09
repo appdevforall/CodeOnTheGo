@@ -4,6 +4,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.aayushatharva.brotli4j.Brotli4jLoader
 import com.aayushatharva.brotli4j.decoder.BrotliInputStream
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.FileNotFoundException
@@ -16,7 +18,7 @@ import java.io.InputStream
  * Brotli-compressed; the [manifest][MANIFEST] lists each library's identity, file and row count.
  *
  * An import decompresses only its own library, to a temporary file in [tempDir] that it deletes
- * afterwards, so the phone never holds the whole set uncompressed.
+ * afterwards, and imports run one at a time, so the phone holds at most one library uncompressed.
  *
  * @param open Opens a library's file, decompressed, by the name the manifest gives.
  */
@@ -47,13 +49,15 @@ class PrebuiltLibraries internal constructor(
 		identity: String,
 	): Int {
 		val library = libraries[identity] ?: throw FileNotFoundException("No prebuilt library $identity")
-		tempDir.mkdirs()
-		val temp = File.createTempFile("prebuilt-", ".db", tempDir)
-		try {
-			open(library.file).use { input -> temp.outputStream().use { input.copyTo(it) } }
-			return index.importSource(identity, identity, temp)
-		} finally {
-			SQLiteDatabase.deleteDatabase(temp)
+		return importMutex.withLock {
+			tempDir.mkdirs()
+			val temp = File.createTempFile("prebuilt-", ".db", tempDir)
+			try {
+				open(library.file).use { input -> temp.outputStream().use { input.copyTo(it) } }
+				index.importSource(identity, identity, temp)
+			} finally {
+				SQLiteDatabase.deleteDatabase(temp)
+			}
 		}
 	}
 
@@ -61,6 +65,12 @@ class PrebuiltLibraries internal constructor(
 		private val log = LoggerFactory.getLogger(PrebuiltLibraries::class.java)
 
 		private var tempSwept = false
+
+		/**
+		 * Held for an import's whole temporary file lifetime: each source indexes in its own job, and a
+		 * re-created language server may build another instance while the old one still imports.
+		 */
+		private val importMutex = Mutex()
 
 		/** The asset directory the build writes the manifest and library files into. */
 		const val ASSET_DIR = "prebuilt-jvm-symbols"

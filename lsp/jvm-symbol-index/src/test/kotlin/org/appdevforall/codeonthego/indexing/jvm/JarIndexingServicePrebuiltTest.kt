@@ -5,6 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.projects.api.Workspace
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
@@ -19,6 +22,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /** ADFA-7441: a library CoGo ships prebuilt is imported instead of scanned. */
 @RunWith(RobolectricTestRunner::class)
@@ -142,6 +147,29 @@ class JarIndexingServicePrebuiltTest {
 			}
 			context.deleteDatabase(DB_NAME)
 		}
+	}
+
+	@Test
+	fun `imports run one at a time, so only one library is decompressed at once`() {
+		val active = AtomicInteger()
+		val most = AtomicInteger()
+		val libraries =
+			PrebuiltLibraries.parse(manifest("c1:a\ta.db\t1", "c1:b\tb.db\t1"), JvmSymbolIndex.FORMAT_VERSION, importTemp) {
+				most.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+				Thread.sleep(200)
+				active.decrementAndGet()
+				throw IOException("measured")
+			}!!
+		val index = mockk<JvmSymbolIndex>()
+
+		runBlocking(Dispatchers.IO) {
+			listOf("c1:a", "c1:b")
+				.map { identity -> async { runCatching { libraries.importInto(index, identity) } } }
+				.awaitAll()
+		}
+
+		assertThat(most.get()).isEqualTo(1)
+		assertThat(importTemp.listFiles().orEmpty()).isEmpty()
 	}
 
 	private fun TestService.refreshAndAwait(): JvmSymbolIndex {
