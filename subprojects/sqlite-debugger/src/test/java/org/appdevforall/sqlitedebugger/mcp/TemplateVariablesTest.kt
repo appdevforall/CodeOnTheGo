@@ -459,4 +459,77 @@ class TemplateVariablesTest {
 		}
 		assertTrue(call(JSONObject().put("database", "/data/app.db")).getBoolean("truncated"))
 	}
+	/** [answer], with each TEXT value cut at the query's limit and marked, as the native engine does (ASCII here). */
+	private fun cutAtTheTextLimit(answer: (String, Boolean, String, List<Any?>) -> QueryResult): (String, Boolean, String, List<Any?>) -> QueryResult =
+		{ path, w, sql, a ->
+			val all = answer(path, w, sql, a)
+			val limit = engine.queries.last().second.maxTextBytes
+			val cut = HashSet<Long>()
+			val rows =
+				all.rows.mapIndexed { r, row ->
+					row.mapIndexed { c, v ->
+						if (v is String && v.length > limit) {
+							cut += r.toLong() * all.columns.size + c
+							v.substring(0, limit)
+						} else {
+							v
+						}
+					}
+				}
+			all.copy(rows = rows, truncatedCells = cut.size, truncatedCellIndexes = cut)
+		}
+
+	/** [roomSchema], with p.name's default replaced by [default]. */
+	private fun withDefault(default: String): (String, Boolean, String, List<Any?>) -> QueryResult =
+		{ path, w, sql, a ->
+			val all = roomSchema(path, w, sql, a)
+			if (path == "/data/app.db" && sql.startsWith("SELECT t.name, c.name")) {
+				all.copy(rows = all.rows.map { if (it[0] == "p" && it[1] == "name") it.toMutableList().also { r -> r[4] = default } else it })
+			} else {
+				all
+			}
+		}
+
+	private fun pNameDefault(out: JSONObject) =
+		out
+			.getJSONArray("databases")
+			.getJSONObject(0)
+			.getJSONArray("tables")
+			.objects()
+			.first { it.getString("name") == "p" }
+			.getJSONArray("columns")
+			.objects()
+			.first { it.getString("name") == "name" }
+			.getString("default")
+
+	@Test fun aDefaultLongerThanQuerysTextLimitComesWhole() {
+		val default = "'" + "x".repeat(5000) + "'"
+		engine.answer = cutAtTheTextLimit(withDefault(default))
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		assertEquals(default, pNameDefault(out))
+		assertFalse(out.getBoolean("truncated"))
+	}
+
+	@Test fun aValueCutAtTheTextLimitMarksTheResultTruncated() {
+		val default = "'" + "x".repeat(DatabaseTools.MAX_SCHEMA_SQL_BYTES) + "'"
+		engine.answer = cutAtTheTextLimit(withDefault(default))
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		assertTrue(pNameDefault(out).length < default.length)
+		assertTrue(out.getBoolean("truncated"))
+	}
+
+	@Test fun aCutVirtualTableStatementWhoseModuleIsReadIsNotTruncation() {
+		val long = "CREATE VIRTUAL TABLE f USING fts4(content='p', name, tokenize=unicode61 \"" + "x".repeat(DatabaseTools.MAX_SCHEMA_SQL_BYTES) + "\")"
+		engine.answer =
+			cutAtTheTextLimit { path, w, sql, a ->
+				if (path == "/data/app.db" && sql.startsWith("SELECT type, name, tbl_name")) {
+					rows(listOf("table", "f", "f", long))
+				} else {
+					roomSchema(path, w, sql, a)
+				}
+			}
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		assertEquals(listOf("f"), out.getJSONArray("databases").getJSONObject(0).getJSONArray("fts_tables").values())
+		assertFalse(out.getBoolean("truncated"))
+	}
 }

@@ -431,7 +431,8 @@ class DatabaseTools internal constructor(
 					"when present) and fts_sync_triggers " +
 					"(room_fts_content_sync_ triggers). sqlite_ tables are left out. A database that cannot be read is in " +
 					"errors with the message, and so is each database left unread because the call's time limit passed " +
-					"(\"not read: ...\"). truncated is true when a list stopped at $MAX_TEMPLATE_ROWS rows. Row counts " +
+					"(\"not read: ...\"). truncated is true when a list stopped at $MAX_TEMPLATE_ROWS rows, or when a value " +
+					"(a name, declared type or default) was longer than ${MAX_SCHEMA_SQL_BYTES / 1024} KiB and was cut. Row counts " +
 					"and other reads of the data are not here: a template calls them as functions. The lists are read in separate " +
 					"queries, so they are not one snapshot: if the app changes its schema during the call, a list can miss a row or " +
 					"repeat one, or disagree with another list. $NON_WAL_NOTE",
@@ -985,13 +986,25 @@ class DatabaseTools internal constructor(
 	) {
 		var truncated = false
 
-		private val limits = QueryLimits(MAX_ROWS, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+		// Names, declared types, defaults and CREATE VIRTUAL TABLE statements as long as get_schema reads a statement:
+		// query's 4 KiB would cut a long DEFAULT literal, which a template splices into SQL.
+		private val limits = QueryLimits(MAX_ROWS, MAX_SCHEMA_SQL_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
 
-		/** Every row of [sql], page by page, up to [MAX_TEMPLATE_ROWS]. */
-		private fun rows(sql: String): List<List<Any?>> {
+		/**
+		 * Every row of [sql], page by page, up to [MAX_TEMPLATE_ROWS]. A value cut at the text limit sets [truncated] unless
+		 * [cutIsWhole] says the cut part is all this reads of it (row, column).
+		 */
+		private fun rows(
+			sql: String,
+			cutIsWhole: (List<Any?>, Int) -> Boolean = { _, _ -> false },
+		): List<List<Any?>> {
 			val all = ArrayList<List<Any?>>()
 			while (true) {
 				val page = runChecked(call, path, sql, Bind.NONE, all.size.toLong(), limits)
+				for (cell in page.truncatedCellIndexes) {
+					val row = (cell / page.columns.size).toInt()
+					if (!cutIsWhole(page.rows[row], (cell % page.columns.size).toInt())) truncated = true
+				}
 				all.addAll(page.rows)
 				if (!page.hasMore) return all
 				if (page.rows.isEmpty()) {
@@ -1157,11 +1170,12 @@ class DatabaseTools internal constructor(
 			val triggers = JSONArray()
 			val ftsTables = JSONArray()
 			val ftsSyncTriggers = JSONArray()
-			// A virtual table's module is the word after USING; the statement is cut at MAX_TEXT_BYTES, well past it.
+			// A virtual table's module is the word after USING: only that is read of the statement, so a statement cut past it
+			// gives the whole answer.
 			for (row in rows(
 				"SELECT type, name, tbl_name, CASE WHEN type = 'table' THEN sql END FROM sqlite_master " +
 					"WHERE type IN ('view', 'trigger') OR (type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%') ORDER BY type, name",
-			)) {
+			) { row, column -> column == 3 && virtualModule(row[3] as String?) != null }) {
 				val name = row[1] as String
 				when (row[0]) {
 					"view" -> {
