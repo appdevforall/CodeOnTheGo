@@ -728,7 +728,10 @@ class DatabaseTools internal constructor(
 			}
 			out.put("schema_objects", objects).put("schema_size", schemaSize)
 		} catch (e: McpToolError) {
-			out.put("dbinfo_unavailable", "Some .dbinfo fields could not be read (${e.message}), so they and the header fields are left out.")
+			out.put(
+				"dbinfo_unavailable",
+				"Some .dbinfo fields could not be read (${e.message}), so they and the header fields are left out.",
+			)
 			return
 		}
 		val page =

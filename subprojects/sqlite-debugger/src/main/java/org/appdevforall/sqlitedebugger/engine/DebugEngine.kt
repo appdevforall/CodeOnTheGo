@@ -227,8 +227,7 @@ data class QueryLimits(
 	val maxTotalBytes: Int,
 ) {
 	/** Throws [IllegalArgumentException] unless the engine accepts these limits: at least one row, and room for it. */
-	fun requireValid() =
-		require(maxRows > 0 && maxTextBytes >= 0 && maxBlobBytes >= 0 && maxTotalBytes > 0) { "bad limits $this" }
+	fun requireValid() = require(maxRows > 0 && maxTextBytes >= 0 && maxBlobBytes >= 0 && maxTotalBytes > 0) { "bad limits $this" }
 }
 
 data class QueryResult(
