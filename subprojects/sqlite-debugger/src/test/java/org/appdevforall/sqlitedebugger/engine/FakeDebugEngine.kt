@@ -160,6 +160,8 @@ class FakeDebugEngine(
 				deadlineMillis: Long,
 			): QueryResult {
 				check(!closed) { "closed" }
+				// the native engine's check, so a limit it refuses fails here too
+				limits.requireValid()
 				lastArgNames = argNames
 				queries += sql to limits
 				val all = answer(path, writable, sql, args)

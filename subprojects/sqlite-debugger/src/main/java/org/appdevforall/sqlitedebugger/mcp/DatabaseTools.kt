@@ -1137,7 +1137,10 @@ class DatabaseTools internal constructor(
 	/**
 	 * The per-value limit for [sql]: the engine always returns a first row whole, so it is lowered with the column
 	 * count, which a LIMIT 0 wrapper gives without running the statement (SQLite stops before its first step). A
-	 * statement that cannot be wrapped (PRAGMA, EXPLAIN) is asked for its first row instead.
+	 * statement that cannot be wrapped (PRAGMA, EXPLAIN) fails to prepare in the wrapper with SQLite's generic error
+	 * (code 1), and is then asked for its first row: one, as the engine refuses a limit of 0 rows. A statement that does
+	 * not prepare at all fails that second try with its own error, as query would report it. Any other failure of the
+	 * wrapper (the time limit, an unknown database) is reported as it is.
 	 */
 	private fun exportCellBytes(
 		call: Call,
@@ -1151,7 +1154,8 @@ class DatabaseTools internal constructor(
 			try {
 				run(call, args, wrapped, bind, 0, probe).columns.size
 			} catch (e: McpToolError) {
-				run(call, args, sql, bind, 0, probe.copy(maxRows = 0)).columns.size
+				if (e.details?.optInt("sqlite_code", -1)?.and(0xff) != DebugEngineException.SQLITE_ERROR) throw e
+				run(call, args, sql, bind, 0, probe).columns.size
 			}
 		return (MAX_TOTAL_BYTES / columns.coerceAtLeast(1)).coerceIn(MAX_TEXT_BYTES, EXPORT_VALUE_BYTES)
 	}

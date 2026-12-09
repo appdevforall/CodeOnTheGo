@@ -616,7 +616,7 @@ class ShellToolsTest {
 		ok("export", JSONObject().put("sql", "PRAGMA table_info(t)").put("format", "csv"))
 		assertEquals(3, engine.queries.size)
 		assertEquals("PRAGMA table_info(t)", engine.queries[1].first)
-		assertEquals(0, engine.queries[1].second.maxRows)
+		assertEquals("the native engine refuses 0 rows", 1, engine.queries[1].second.maxRows)
 		assertEquals(
 			DatabaseTools.MAX_TOTAL_BYTES / 100,
 			engine.queries
@@ -631,6 +631,27 @@ class ShellToolsTest {
 				.DebugEngineException(1, "no such table: zz")
 		}
 		assertTrue(error("export", JSONObject().put("sql", "SELECT * FROM zz").put("format", "csv")).contains("no such table: zz"))
+	}
+
+	@Test fun exportReportsASyntaxErrorAsQueryDoes() {
+		engine.answer = { _, _, _, _ ->
+			throw org.appdevforall.sqlitedebugger.engine
+				.DebugEngineException(1, "near \"SELEC\": syntax error")
+		}
+		val fromQuery = error("query", JSONObject().put("sql", "SELEC 1"))
+		assertTrue(fromQuery, fromQuery.contains("near \"SELEC\": syntax error"))
+		assertEquals(fromQuery, error("export", JSONObject().put("sql", "SELEC 1").put("format", "csv")))
+	}
+
+	@Test fun exportDoesNotRetryUnwrappedWhenTheProbeRunsOutOfTime() {
+		engine.answer = { _, _, _, _ ->
+			throw org.appdevforall.sqlitedebugger.engine
+				.DebugEngineException(9, "interrupted")
+		}
+		engine.queries.clear()
+		val message = error("export", JSONObject().put("sql", "SELECT a FROM t").put("format", "csv"))
+		assertTrue(message, message.contains("interrupted"))
+		assertEquals(1, engine.queries.size)
 	}
 
 	@Test fun exportUsesItsOwnValueLimitAndPassesArgs() {
