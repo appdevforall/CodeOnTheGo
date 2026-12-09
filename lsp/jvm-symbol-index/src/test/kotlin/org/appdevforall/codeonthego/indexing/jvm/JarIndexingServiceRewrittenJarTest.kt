@@ -42,8 +42,7 @@ class JarIndexingServiceRewrittenJarTest {
 		context.deleteDatabase(DB_NAME)
 	}
 
-	private fun JvmSymbolIndex.classesAt(path: String) =
-		listOf("Aa", "Zz").filter { findTopLevelClassesNamed(it, listOf(path)).any() }
+	private fun JvmSymbolIndex.classesAt(path: String) = listOf("Aa", "Zz").filter { findTopLevelClassesNamed(it, listOf(path)).any() }
 
 	@Test
 	fun `classes of a JAR rewritten before its scan are not stored under its old identity`() {
