@@ -61,6 +61,7 @@ class FloatingWindow internal constructor(
 
 	private var bounds: WindowBounds = tab.state.bounds
 	private var restoreBounds: WindowBounds = tab.state.restoreBounds
+	private var lastSafeArea: SafeWindowArea? = null
 	private var focusable: Boolean = false
 	private var added: Boolean = false
 	private var transition: ValueAnimator? = null
@@ -106,6 +107,7 @@ class FloatingWindow internal constructor(
 		if (added) return
 		val safeArea = currentSafeArea()
 		if (safeArea.width > 0 && safeArea.height > 0) {
+			lastSafeArea = safeArea
 			val target = targetBoundsForMode(safeArea)
 			applyBounds(target)
 			restoreBounds =
@@ -149,6 +151,8 @@ class FloatingWindow internal constructor(
 		if (!added) return
 		val safeArea = currentSafeArea()
 		if (safeArea.width <= 0 || safeArea.height <= 0) return
+		if (safeArea == lastSafeArea) return
+		lastSafeArea = safeArea
 		val target = targetBoundsForMode(safeArea)
 		restoreBounds =
 			if (modeState.value == WindowMode.NORMAL) {
@@ -219,7 +223,9 @@ class FloatingWindow internal constructor(
 		setFocusable(false)
 		modeState.value = WindowMode.MINIMIZED
 		DockingManager.setMode(id, WindowMode.MINIMIZED)
-		animateBoundsTo(clampBubbleBounds(currentSafeArea()))
+		val target = clampBubbleBounds(currentSafeArea())
+		bounds = target
+		animateBoundsTo(target)
 	}
 
 	private fun clampBubbleBounds(safeArea: SafeWindowArea): WindowBounds {
@@ -231,9 +237,9 @@ class FloatingWindow internal constructor(
 		modeState.value = WindowMode.NORMAL
 		val target = currentSafeArea().clampBounds(restoreBounds, minWidthPx, minHeightPx)
 		restoreBounds = target
+		bounds = target
 		DockingManager.setMode(id, WindowMode.NORMAL)
 		animateBoundsTo(target) {
-			bounds = target
 			DockingManager.updateBounds(id, target)
 		}
 	}
@@ -249,7 +255,8 @@ class FloatingWindow internal constructor(
 		modeState.value = WindowMode.MAXIMIZED
 		DockingManager.setMode(id, WindowMode.MAXIMIZED)
 		val target = currentSafeArea().asBounds()
-		animateBoundsTo(target) { bounds = target }
+		bounds = target
+		animateBoundsTo(target)
 	}
 
 	private fun applyBounds(target: WindowBounds) {
