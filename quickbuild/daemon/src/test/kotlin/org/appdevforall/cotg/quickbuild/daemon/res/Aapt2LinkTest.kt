@@ -325,6 +325,28 @@ class Aapt2LinkTest {
 		assertThat(dumpResourceId(second.resourceApk, "string/app_name")).isEqualTo("0x7f010000")
 	}
 
+	/**
+	 * ADFA-5426. A deleted resource drops out of the next link's emitted ids, while unedited code
+	 * may still inline its id, so a resource added on a later save must not be handed that id.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `a resource deleted mid-session does not give its id to one a later relink adds`() {
+		val stableIds = File(tempDir, "stableIds.txt").apply { writeText("demo.quickbuild:string/app_name = 0x7f010000\n") }
+		val link = Aapt2Link(TestSdk.aapt2()!!, TestSdk.androidJar()!!)
+		writeStrings("<resources>\n\t<string name=\"app_name\">Demo</string>\n\t<string name=\"fresh\">F</string>\n</resources>\n")
+		val first = link.relink(listOf(resDir), manifest, workDir, stableIds = stableIds) as Aapt2Link.Result.Success
+		val freshId = dumpResourceId(first.resourceApk, "string/fresh")
+		assertThat(freshId).isNotNull()
+		writeStrings("<resources>\n\t<string name=\"app_name\">Demo</string>\n</resources>\n")
+		check(link.relink(listOf(resDir), manifest, workDir, stableIds = stableIds) is Aapt2Link.Result.Success)
+
+		writeStrings("<resources>\n\t<string name=\"app_name\">Demo</string>\n\t<string name=\"banner\">B</string>\n</resources>\n")
+		val third = link.relink(listOf(resDir), manifest, workDir, stableIds = stableIds) as Aapt2Link.Result.Success
+
+		assertThat(dumpResourceId(third.resourceApk, "string/banner")).isNotEqualTo(freshId)
+	}
+
 	@Test
 	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
 	fun `relink writes the symbol table R is generated from, with the ids it linked`() {

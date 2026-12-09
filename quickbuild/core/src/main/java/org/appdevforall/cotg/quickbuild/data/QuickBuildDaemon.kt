@@ -204,6 +204,9 @@ data class RelinkOutput(
  * @property minApi API level the daemon dexes at, taken from the proxy app build's setup.json so
  *   increments are desugared exactly like the baseline they patch. Defaults to the protocol floor,
  *   which is what an older setup.json (carrying no such field) means.
+ * @property sameBaseline true when this restarts a dead daemon against the proxy app build it ran
+ *   on, so the daemon keeps the R and resource ids the session's relinks produced; see
+ *   [ConfigureRequest.sameBaseline].
  */
 data class DaemonConfig(
 	val projectRoot: File,
@@ -214,6 +217,7 @@ data class DaemonConfig(
 	val androidJar: File,
 	val compilerPlugins: List<File> = emptyList(),
 	val minApi: Int = ConfigureRequest.DEFAULT_MIN_API,
+	val sameBaseline: Boolean = false,
 )
 
 /**

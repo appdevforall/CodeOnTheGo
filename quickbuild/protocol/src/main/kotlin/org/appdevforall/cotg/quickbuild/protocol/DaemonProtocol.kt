@@ -29,6 +29,9 @@ sealed interface DaemonRequest {
  * @property minApi min API level for d8; 30 is the quick-build floor.
  * @property compilerPlugins Kotlin compiler plugin jars passed as `-Xplugin=` to every compile of
  *   the session, e.g. the Compose compiler plugin.
+ * @property sameBaseline true when this restarts a dead daemon against the proxy app build the
+ *   previous one ran on, which keeps the R and resource ids earlier relinks produced; false, the
+ *   default, drops them, since a new proxy app build may assign different ids.
  */
 data class ConfigureRequest(
 	override val id: Long,
@@ -40,6 +43,7 @@ data class ConfigureRequest(
 	val androidJar: String? = null,
 	val minApi: Int = DEFAULT_MIN_API,
 	val compilerPlugins: List<String> = emptyList(),
+	val sameBaseline: Boolean = false,
 ) : DaemonRequest {
 	companion object {
 		/** Default [minApi]: the lowest API level quick build supports. */
@@ -91,7 +95,7 @@ data class DexRequest(
  *   against the project's res/ alone.
  * @property namespace the app module's namespace; when given, the relink also writes that
  *   package's R classes for the session's later compiles, so code can read a resource added
- *   since the proxy app build. Optional, and omitting it leaves compiles on the build's R.
+ *   since the proxy app build. Optional, and omitting it leaves the session's R unchanged.
  */
 data class RelinkRequest(
 	override val id: Long,
@@ -206,6 +210,9 @@ object RequestKeys {
 
 	/** [ConfigureRequest.compilerPlugins]. */
 	const val COMPILER_PLUGINS = "compilerPlugins"
+
+	/** [ConfigureRequest.sameBaseline]. */
+	const val SAME_BASELINE = "sameBaseline"
 
 	/** [CompileRequest.allSources]. */
 	const val ALL_SOURCES = "allSources"

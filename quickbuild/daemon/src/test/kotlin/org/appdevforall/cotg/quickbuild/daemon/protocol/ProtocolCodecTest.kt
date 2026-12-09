@@ -21,7 +21,7 @@ class ProtocolCodecTest {
 		val line =
 			"""{"id": 1, "op": "configure", "projectRoot": "/p", "classpath": ["/a.jar", "/b.jar"],
 			"outDir": "/out", "aapt2": "/aapt2", "d8Jar": "/r8.jar", "androidJar": "/android.jar",
-			"minApi": 26, "compilerPlugins": ["/compose-compiler-plugin.jar"]}""".replace("\n", "")
+			"minApi": 26, "compilerPlugins": ["/compose-compiler-plugin.jar"], "sameBaseline": true}""".replace("\n", "")
 
 		val parsed = ProtocolCodec.parse(line)
 
@@ -36,6 +36,7 @@ class ProtocolCodecTest {
 		assertThat(request.androidJar).isEqualTo("/android.jar")
 		assertThat(request.minApi).isEqualTo(26)
 		assertThat(request.compilerPlugins).containsExactly("/compose-compiler-plugin.jar")
+		assertThat(request.sameBaseline).isTrue()
 	}
 
 	@Test
@@ -48,6 +49,7 @@ class ProtocolCodecTest {
 
 		assertThat(request.minApi).isEqualTo(30)
 		assertThat(request.compilerPlugins).isEmpty()
+		assertThat(request.sameBaseline).isFalse()
 	}
 
 	@Test

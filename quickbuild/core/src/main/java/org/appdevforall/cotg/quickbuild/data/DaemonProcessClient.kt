@@ -217,6 +217,7 @@ class DaemonProcessClient(
 				addProperty(RequestKeys.D8_JAR, config.d8Jar.absolutePath)
 				addProperty(RequestKeys.ANDROID_JAR, config.androidJar.absolutePath)
 				addProperty(RequestKeys.MIN_API, config.minApi)
+				addProperty(RequestKeys.SAME_BASELINE, config.sameBaseline)
 				if (config.compilerPlugins.isNotEmpty()) {
 					add(RequestKeys.COMPILER_PLUGINS, config.compilerPlugins.toJsonPaths())
 				}

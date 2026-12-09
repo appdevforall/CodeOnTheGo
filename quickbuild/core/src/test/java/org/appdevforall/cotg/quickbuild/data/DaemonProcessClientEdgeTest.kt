@@ -105,6 +105,7 @@ class DaemonProcessClientEdgeTest {
 	private fun config(
 		compilerPlugins: List<File> = emptyList(),
 		minApi: Int = ConfigureRequest.DEFAULT_MIN_API,
+		sameBaseline: Boolean = false,
 	): DaemonConfig =
 		DaemonConfig(
 			projectRoot = tmp,
@@ -115,6 +116,7 @@ class DaemonProcessClientEdgeTest {
 			androidJar = File(tmp, "android.jar"),
 			compilerPlugins = compilerPlugins,
 			minApi = minApi,
+			sameBaseline = sameBaseline,
 		)
 
 	private fun <T> withClient(
@@ -1494,6 +1496,28 @@ class DaemonProcessClientEdgeTest {
 
 		assertThat(File(tmp, "configure-request.txt").readText())
 			.contains("\"minApi\":${ConfigureRequest.DEFAULT_MIN_API}")
+	}
+
+	@Test
+	fun `the configure request says when the baseline is unchanged`() {
+		// The daemon drops the session's generated R and resource ids unless told the baseline
+		// is the one they were made against, so a respawn's flag has to reach the wire.
+		val paths =
+			scriptedPaths(
+				"""
+				read line
+				printf '%s' "${'$'}line" > '$tmp/configure-request.txt'
+				printf '%s\n' '${okConfigure()}'
+				read line
+				printf '%s\n' '{"id":2,"ok":true}'
+				""".trimIndent(),
+			)
+
+		withClient(paths) { client ->
+			check(client.start(config(sameBaseline = true)) is DaemonReply.Ok)
+		}
+
+		assertThat(File(tmp, "configure-request.txt").readText()).contains("\"sameBaseline\":true")
 	}
 
 	/**

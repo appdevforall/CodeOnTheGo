@@ -77,7 +77,17 @@ class Aapt2Link(
 		internal const val ARGFILE_NAME = "link-inputs.txt"
 
 		/** The ids one relink assigned (`--emit-ids`), pinned again by the next one in the same dir. */
-		internal const val EMITTED_IDS_NAME = "emitted-ids.txt"
+		private const val EMITTED_IDS_NAME = "emitted-ids.txt"
+
+		/**
+		 * Forgets the ids the relinks in [workDir] assigned, for a proxy app build that may have
+		 * numbered the same resources differently.
+		 *
+		 * @param workDir a relink scratch dir, as passed to [relink]; an absent file is fine.
+		 */
+		internal fun resetSessionIds(workDir: File) {
+			File(workDir, EMITTED_IDS_NAME).delete()
+		}
 
 		/**
 		 * Force-kills [process] when the watchdog's wait expired while it was still running.
@@ -207,8 +217,8 @@ class Aapt2Link(
 	 * @param manifest the proxy app's manifest, already compiled against the baseline table -
 	 *   which is why [stableIds] matters (see class KDoc, rule 1).
 	 * @param workDir the daemon-owned scratch dir; its `res-compiled` subdir is wiped on every
-	 *   call, `linked-res.apk` and `R.txt` are overwritten, and `emitted-ids.txt` carries the ids
-	 *   of one relink into the next.
+	 *   call, `linked-res.apk` and `R.txt` are overwritten, and the ids each relink assigns are
+	 *   carried into every later one until [resetSessionIds].
 	 * @param stableIds AGP's `stableIds.txt` mapping (`pkg:type/name = 0x7f0xxxxx`) from the proxy
 	 *   app build, passed as `--stable-ids` together with the ids earlier relinks in [workDir]
 	 *   assigned. A non-null path that is missing on disk FAILS the relink (see class KDoc,
@@ -334,8 +344,10 @@ class Aapt2Link(
 	 *
 	 * Code compiled after a relink inlines each id it reads, so a resource the session added must
 	 * keep its id for the rest of the session, and aapt2 numbers unpinned entries by name: adding
-	 * `apple` would otherwise move `zebra`. The proxy app's pins win any clash, by name or by id,
-	 * because the installed APK was built with them.
+	 * `apple` would otherwise move `zebra`. The carry is cumulative because `--emit-ids` repeats
+	 * every `--stable-ids` entry, even one whose resource is gone, so a deleted resource's id is
+	 * never handed to one added later while unedited code may still inline it. The proxy app's
+	 * pins win any clash, by name or by id, because the installed APK was built with them.
 	 *
 	 * @param workDir the relink's scratch dir, where the previous link emitted its ids.
 	 * @param proxyStableIds AGP's mapping from the proxy app build; null when the session has none.

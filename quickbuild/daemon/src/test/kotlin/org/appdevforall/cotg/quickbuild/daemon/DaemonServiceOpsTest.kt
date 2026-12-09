@@ -43,6 +43,7 @@ class DaemonServiceOpsTest {
 		androidJar: File = TestSdk.kotlinStdlib(),
 		compilerPlugins: List<String> = emptyList(),
 		service: DaemonService = this.service,
+		sameBaseline: Boolean = false,
 	) {
 		val response =
 			service.configure(
@@ -55,10 +56,34 @@ class DaemonServiceOpsTest {
 					d8Jar = d8Jar.absolutePath,
 					androidJar = androidJar.absolutePath,
 					compilerPlugins = compilerPlugins,
+					sameBaseline = sameBaseline,
 				),
 			)
 		check(response.ok) { "fixture configure failed: ${response.diagnostics}" }
 	}
+
+	/**
+	 * Relinks a strings.xml declaring [names] with R generated in `demo.app`.
+	 *
+	 * @return the id the relink gave `fresh`, read from the symbol table R is generated from.
+	 */
+	private fun relinkStrings(vararg names: String): String {
+		val resDir = File(tempDir, "res")
+		File(resDir, "values").mkdirs()
+		File(resDir, "values/strings.xml").writeText(
+			names.joinToString("", "<resources>\n", "</resources>\n") { "\t<string name=\"$it\">$it</string>\n" },
+		)
+		val manifest = File(tempDir, "AndroidManifest.xml").apply { writeText("<manifest package=\"demo.app\" />\n") }
+		val relink = service.relink(RelinkRequest(2, listOf(resDir.absolutePath), manifest.absolutePath, namespace = "demo.app"))
+		check(relink.ok) { "fixture relink failed: ${relink.diagnostics}" }
+		return File(tempDir, "out/res/R.txt").readLines().single { it.startsWith("int string fresh ") }.substringAfterLast(' ')
+	}
+
+	private fun readsFresh(): File =
+		File(tempDir, "src/Use.kt").apply {
+			parentFile.mkdirs()
+			writeText("package demo.app\n\nconst val FRESH = R.string.fresh\n")
+		}
 
 	@Test
 	fun `a compile failure responds ok-false with the compiler's diagnostics`() {
@@ -210,25 +235,42 @@ class DaemonServiceOpsTest {
 
 	@Test
 	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
-	fun `a fresh configure drops the previous session's generated R`() {
+	fun `a fresh configure drops the previous session's generated R and the ids its relinks assigned`() {
 		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!)
-		val resDir = File(tempDir, "res/values").apply { mkdirs() }.parentFile
-		File(resDir, "values/strings.xml").writeText("<resources>\n\t<string name=\"fresh\">Fresh</string>\n</resources>\n")
-		val manifest = File(tempDir, "AndroidManifest.xml").apply { writeText("<manifest package=\"demo.app\" />\n") }
-		check(service.relink(RelinkRequest(2, listOf(resDir.absolutePath), manifest.absolutePath, namespace = "demo.app")).ok)
-		val source =
-			File(tempDir, "src/Use.kt").apply {
-				parentFile.mkdirs()
-				writeText("package demo.app\n\nconst val FRESH = R.string.fresh\n")
-			}
+		val freshId = relinkStrings("fresh")
+		val source = readsFresh()
 
 		// A new configure means a new proxy app build, whose ids may differ: a constant inlined
-		// from the old session's R would point at the wrong resource.
+		// from the old session's R, or an id carried from its relinks, would name the wrong resource.
 		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!)
 		val compile = service.compile(CompileRequest(3, listOf(source.absolutePath), listOf(source.absolutePath)))
+		val relinkedFreshId = relinkStrings("apple", "fresh")
 
 		assertThat(compile.ok).isFalse()
-		assertThat(compile.diagnostics.joinToString { it.message }).contains("R")
+		// The fixture's classpath has no build R.jar, so with the generated R gone R itself is unresolved.
+		assertThat(compile.diagnostics.joinToString { it.message }).contains("Unresolved reference 'R'")
+		assertThat(relinkedFreshId).isNotEqualTo(freshId)
+	}
+
+	/**
+	 * ADFA-5426: a respawn re-sends configure against the baseline the dead daemon ran on. Code
+	 * deployed before the death inlined the generated R's ids, so the new daemon must keep that R
+	 * for the recovery compile and keep every id the session's relinks assigned.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `a respawn against the same baseline keeps the generated R and the ids its relinks assigned`() {
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!)
+		val freshId = relinkStrings("fresh")
+		val source = readsFresh()
+
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!, sameBaseline = true)
+		val compile = service.compile(CompileRequest(3, listOf(source.absolutePath), listOf(source.absolutePath)))
+		val relinkedFreshId = relinkStrings("apple", "fresh")
+
+		assertThat(compile.diagnostics).isEmpty()
+		assertThat(compile.ok).isTrue()
+		assertThat(relinkedFreshId).isEqualTo(freshId)
 	}
 
 	@Test

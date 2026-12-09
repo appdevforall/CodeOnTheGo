@@ -93,12 +93,16 @@ class DaemonService(
 		}
 		val outDir = File(request.outDir)
 		Files.createDirectories(outDir.toPath())
-		// A configure follows a proxy app build, whose ids the previous session's R and emitted
-		// ids may contradict; a constant inlined from either would name the wrong resource.
+		// Unless this is a respawn against the same proxy app build, that build's ids may contradict
+		// the previous session's R and carried ids, and a constant inlined from either would name
+		// the wrong resource. Cleared before the compiler is built: it fingerprints this dir to
+		// decide whether its incremental caches still hold, and must not see the old R there.
 		val rClassesDir = File(outDir, R_CLASSES_DIR)
-		rClassesDir.deleteRecursively()
+		if (!request.sameBaseline) {
+			rClassesDir.deleteRecursively()
+			Aapt2Link.resetSessionIds(File(outDir, RES_DIR))
+		}
 		Files.createDirectories(rClassesDir.toPath())
-		File(File(outDir, RES_DIR), Aapt2Link.EMITTED_IDS_NAME).delete()
 
 		// Re-configure replaces the session (e.g. classpath changed -> new snapshots). Build the
 		// replacement BEFORE releasing the old one's tools: this can throw, and closing first
@@ -111,7 +115,8 @@ class DaemonService(
 				// androidJar goes on the compile classpath too: the variant compile
 				// classpath from setup.json carries libraries but not the boot jar.
 				// The generated R goes first so it shadows the build's R, which lacks every
-				// resource added since; it starts empty and the first relink fills it.
+				// resource added since; it starts empty, or as the dead daemon left it on a
+				// respawn, and each relink rewrites it.
 				compiler =
 					IncrementalCompiler(
 						listOf(rClassesDir) + (request.classpath + androidJarPath).map(::File),
@@ -304,9 +309,10 @@ class DaemonService(
 	 * @param request `stableIds` and `libraryResources` are optional on the wire but omitting
 	 *   either risks a wrong-id crash or an unresolvable reference - see [Aapt2Link]'s KDoc.
 	 *   A `stableIds` path that is supplied but missing on disk fails the relink rather than
-	 *   silently linking unpinned.
+	 *   silently linking unpinned. A `namespace` also regenerates the session's R from the link.
 	 * @return ok with `resourcesArsc` (the full relinked apk) and the aapt2 timings, or ok:false
-	 *   carrying the aapt2 diagnostics; ok:false if no `configure` ran first.
+	 *   carrying the aapt2 diagnostics or naming why R could not be generated; ok:false if no
+	 *   `configure` ran first.
 	 */
 	override fun relink(request: RelinkRequest): DaemonResponse {
 		val session = session ?: return notConfigured(request.id)
