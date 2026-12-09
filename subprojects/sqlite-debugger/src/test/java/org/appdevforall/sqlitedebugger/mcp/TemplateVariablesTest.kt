@@ -11,6 +11,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** An engine answer: path, writable, SQL, args. */
+private typealias Answer = (String, Boolean, String, List<Any?>) -> QueryResult
+
 /**
  * get_template_variables (ADFA-7302). The engine's answers are the rows SQLite 3.53 gave for the same SQL on this
  * schema (a Room-like database with an FTS4 table kept in step by Room's triggers):
@@ -459,11 +462,15 @@ class TemplateVariablesTest {
 		}
 		assertTrue(call(JSONObject().put("database", "/data/app.db")).getBoolean("truncated"))
 	}
+
 	/** [answer], with each TEXT value cut at the query's limit and marked, as the native engine does (ASCII here). */
-	private fun cutAtTheTextLimit(answer: (String, Boolean, String, List<Any?>) -> QueryResult): (String, Boolean, String, List<Any?>) -> QueryResult =
+	private fun cutAtTheTextLimit(answer: Answer): Answer =
 		{ path, w, sql, a ->
 			val all = answer(path, w, sql, a)
-			val limit = engine.queries.last().second.maxTextBytes
+			val limit =
+				engine.queries
+					.last()
+					.second.maxTextBytes
 			val cut = HashSet<Long>()
 			val rows =
 				all.rows.mapIndexed { r, row ->
@@ -480,11 +487,13 @@ class TemplateVariablesTest {
 		}
 
 	/** [roomSchema], with p.name's default replaced by [default]. */
-	private fun withDefault(default: String): (String, Boolean, String, List<Any?>) -> QueryResult =
+	private fun withDefault(default: String): Answer =
 		{ path, w, sql, a ->
 			val all = roomSchema(path, w, sql, a)
 			if (path == "/data/app.db" && sql.startsWith("SELECT t.name, c.name")) {
-				all.copy(rows = all.rows.map { if (it[0] == "p" && it[1] == "name") it.toMutableList().also { r -> r[4] = default } else it })
+				all.copy(
+					rows = all.rows.map { if (it[0] == "p" && it[1] == "name") it.toMutableList().also { r -> r[4] = default } else it },
+				)
 			} else {
 				all
 			}
@@ -519,7 +528,9 @@ class TemplateVariablesTest {
 	}
 
 	@Test fun aCutVirtualTableStatementWhoseModuleIsReadIsNotTruncation() {
-		val long = "CREATE VIRTUAL TABLE f USING fts4(content='p', name, tokenize=unicode61 \"" + "x".repeat(DatabaseTools.MAX_SCHEMA_SQL_BYTES) + "\")"
+		val long =
+			"CREATE VIRTUAL TABLE f USING fts4(content='p', name, tokenize=unicode61 \"" +
+				"x".repeat(DatabaseTools.MAX_SCHEMA_SQL_BYTES) + "\")"
 		engine.answer =
 			cutAtTheTextLimit { path, w, sql, a ->
 				if (path == "/data/app.db" && sql.startsWith("SELECT type, name, tbl_name")) {
@@ -529,7 +540,14 @@ class TemplateVariablesTest {
 				}
 			}
 		val out = call(JSONObject().put("database", "/data/app.db"))
-		assertEquals(listOf("f"), out.getJSONArray("databases").getJSONObject(0).getJSONArray("fts_tables").values())
+		assertEquals(
+			listOf("f"),
+			out
+				.getJSONArray("databases")
+				.getJSONObject(0)
+				.getJSONArray("fts_tables")
+				.values(),
+		)
 		assertFalse(out.getBoolean("truncated"))
 	}
 }
