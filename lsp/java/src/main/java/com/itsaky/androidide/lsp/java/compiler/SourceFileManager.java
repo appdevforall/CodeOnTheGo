@@ -141,6 +141,11 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 		listLocations(EnumSet.of(StandardLocation.CLASS_PATH, StandardLocation.PLATFORM_CLASS_PATH));
 	}
 
+	/** The lock every compile against this file manager holds. Reentrant, so code already holding it may take it again. */
+	public ReentrantLock compileLock() {
+		return compileLock;
+	}
+
 	@Override
 	public boolean contains(Location location, FileObject file) throws IOException {
 		if (location == StandardLocation.SOURCE_PATH) {
@@ -231,11 +236,6 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 		}
 
 		return super.list(location, packageName, kinds, recurse);
-	}
-
-	/** The lock every compile against this file manager holds. Reentrant, so code already holding it may take it again. */
-	public ReentrantLock compileLock() {
-		return compileLock;
 	}
 
 	public void setContext(final Context context) {

@@ -45,7 +45,6 @@ import java.util.concurrent.locks.ReentrantLock
 class SynchronizedTask(
 	@PublishedApi internal val lock: ReentrantLock = ReentrantLock(),
 ) {
-
 	@Volatile
 	@PublishedApi
 	internal var isCompiling = false
@@ -60,7 +59,6 @@ class SynchronizedTask(
 		private set
 
 	companion object {
-
 		@PublishedApi
 		internal val log = LoggerFactory.getLogger(SynchronizedTask::class.java)
 	}
