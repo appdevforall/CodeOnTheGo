@@ -26,6 +26,7 @@ import com.itsaky.androidide.javac.services.compiler.ReusableCompiler;
 import com.itsaky.androidide.javac.services.partial.CompilationInfo;
 import com.itsaky.androidide.javac.services.partial.PartialReparser;
 import com.itsaky.androidide.javac.services.partial.PartialReparserImpl;
+import com.itsaky.androidide.lsp.java.CompilationCancellationException;
 import com.itsaky.androidide.lsp.java.models.CompilationRequest;
 import com.itsaky.androidide.lsp.java.models.PartialReparseRequest;
 import com.itsaky.androidide.lsp.java.parser.ParseTask;
@@ -397,7 +398,11 @@ public class JavaCompilerService implements CompilerProvider {
 	private Path findPublicTypeDeclaration(String className) {
 		JavaFileObject source;
 		// A miss in the module's sources falls through to the shared JavacFileManager, so take its lock.
-		fileManager.compileLock().lock();
+		try {
+			fileManager.compileLock().lockInterruptibly();
+		} catch (InterruptedException e) {
+			throw new CompilationCancellationException(e);
+		}
 		try {
 			source = fileManager.getJavaFileForInput(
 					StandardLocation.SOURCE_PATH, className, JavaFileObject.Kind.SOURCE);

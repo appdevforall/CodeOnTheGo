@@ -55,9 +55,9 @@ public class ReferenceProvider extends CancelableServiceProvider {
 		abortIfCancelled();
 		final SynchronizedTask synchronizedTask = compiler.compile(file);
 
-		// findTypeReferences and findMemberReferences initiate another compilation task
-		// However, initiating a compilation task while another compilation is in progress will result in a deadlock
-		// Therefore, we return a supplier from the current synchronized task and
+		// findTypeReferences and findMemberReferences start another compile on this compiler. Started inside get(),
+		// it would close the CompileTask get() is still reading (the lock is reentrant, so it would not block), so
+		// get() returns a supplier and the search runs after it.
 		final Supplier<List<Location>> result = synchronizedTask.get(
 				task -> {
 					abortIfCancelled();
