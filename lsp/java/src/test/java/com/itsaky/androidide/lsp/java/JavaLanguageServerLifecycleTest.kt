@@ -21,8 +21,12 @@ import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.javac.services.fs.CacheFSInfoSingleton
 import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider
 import com.itsaky.androidide.lsp.api.IServerSettings
+import com.itsaky.androidide.lsp.java.compiler.JavaCompilerService
 import com.itsaky.androidide.lsp.java.compiler.SourceFileManager
 import com.itsaky.androidide.lsp.models.DiagnosticResult
+import com.itsaky.androidide.lsp.models.FailureType
+import com.itsaky.androidide.lsp.models.LSPFailure
+import com.itsaky.androidide.projects.IProjectManager
 import com.itsaky.androidide.projects.api.Workspace
 import com.itsaky.androidide.utils.Environment
 import io.mockk.every
@@ -45,8 +49,12 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 
 /**
  * ADFA-5052 defers the javac reset to the first real Java interaction, which makes the server's
@@ -93,6 +101,7 @@ class JavaLanguageServerLifecycleTest {
 	fun tearDown() {
 		servers.forEach { it.shutdown() }
 		servers.clear()
+		JavaCompilerProvider.setLifecycle(null)
 	}
 
 	private fun newServer() = JavaLanguageServer().also { servers += it }
@@ -249,6 +258,174 @@ class JavaLanguageServerLifecycleTest {
 		assertThat(result).isSameInstanceAs(DiagnosticResult.NO_UPDATE)
 		// The analysis reached the reset; NO_UPDATE is not from an earlier exit.
 		assertThat(server.hasUsedJavac).isTrue()
+	}
+
+	// ADFA-7498: code actions, the debugger and edit handlers use JavaCompilerProvider's static lookups.
+	@Test
+	fun `a compiler lookup after shutdown gets nothing`() {
+		val server = newServer()
+		server.shutdown()
+		val projectManager = mockk<IProjectManager>(relaxed = true)
+		mockkObject(IProjectManager.Companion)
+		try {
+			every { IProjectManager.getInstance() } returns projectManager
+
+			assertThat(JavaCompilerProvider.forFile(temporaryFolder.newFile("A.java").toPath())).isNull()
+
+			verify(exactly = 0) { projectManager.findModuleForFile(any<java.nio.file.Path>(), any()) }
+		} finally {
+			unmockkObject(IProjectManager.Companion)
+		}
+	}
+
+	@Test
+	fun `a compiler lookup runs the deferred reset and counts as javac use`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		// No module for the file, so the lookup itself builds nothing.
+		val projectManager = mockk<IProjectManager>(relaxed = true)
+		every { projectManager.findModuleForFile(any<java.nio.file.Path>(), any()) } returns null
+		mockkObject(IProjectManager.Companion)
+		try {
+			every { IProjectManager.getInstance() } returns projectManager
+
+			assertThat(JavaCompilerProvider.forFile(temporaryFolder.newFile("A.java").toPath())).isNull()
+
+			verify { projectManager.findModuleForFile(any<java.nio.file.Path>(), any()) }
+		} finally {
+			unmockkObject(IProjectManager.Companion)
+		}
+
+		assertThat(server.hasUsedJavac).isTrue()
+	}
+
+	// The callers outside the server have no failure handling, so a failed reset must not throw out
+	// of the lookup.
+	@Test
+	fun `a compiler lookup whose reset fails gets nothing instead of throwing`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		val projectManager = mockk<IProjectManager>(relaxed = true)
+		mockkObject(IProjectManager.Companion)
+		mockkStatic(SourceFileManager::class)
+		try {
+			every { IProjectManager.getInstance() } returns projectManager
+			every { SourceFileManager.clearCache() } throws NoClassDefFoundError("SourceFileManager")
+
+			assertThat(JavaCompilerProvider.forFile(temporaryFolder.newFile("A.java").toPath())).isNull()
+
+			verify(exactly = 0) { projectManager.findModuleForFile(any<java.nio.file.Path>(), any()) }
+		} finally {
+			unmockkStatic(SourceFileManager::class)
+			unmockkObject(IProjectManager.Companion)
+		}
+
+		assertThat(server.hasUsedJavac).isTrue()
+	}
+
+	// Applying a completion and the import chooser look compilers up on the main thread, which must
+	// not run a project reset.
+	@Test
+	fun `a main-thread lookup does not run a pending reset`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		val projectManager = mockk<IProjectManager>(relaxed = true)
+		mockkObject(IProjectManager.Companion)
+		try {
+			every { IProjectManager.getInstance() } returns projectManager
+
+			assertThat(JavaCompilerProvider.forFileIfReady(temporaryFolder.newFile("A.java").toPath())).isNull()
+
+			verify(exactly = 0) { projectManager.findModuleForFile(any<java.nio.file.Path>(), any()) }
+		} finally {
+			unmockkObject(IProjectManager.Companion)
+		}
+
+		assertThat(server.hasUsedJavac).isFalse()
+	}
+
+	// Nor wait for one that another thread is running.
+	@Test
+	fun `a main-thread lookup does not wait for a running reset`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		val resetEntered = CountDownLatch(1)
+		val releaseReset = CountDownLatch(1)
+		mockkStatic(SourceFileManager::class)
+		val executor = Executors.newSingleThreadExecutor()
+		try {
+			every { SourceFileManager.clearCache() } answers {
+				resetEntered.countDown()
+				releaseReset.await(10, TimeUnit.SECONDS)
+			}
+			val file = temporaryFolder.newFile("A.java").toPath()
+			val resetting = thread { runCatching { server.getCompiler(file) } }
+			assertThat(resetEntered.await(10, TimeUnit.SECONDS)).isTrue()
+
+			val lookup = executor.submit<JavaCompilerService?> { JavaCompilerProvider.forFileIfReady(file) }
+
+			assertThat(lookup.get(5, TimeUnit.SECONDS)).isNull()
+			releaseReset.countDown()
+			resetting.join(10_000)
+		} finally {
+			releaseReset.countDown()
+			executor.shutdownNow()
+			unmockkStatic(SourceFileManager::class)
+		}
+	}
+
+	@Test
+	fun `a main-thread lookup with no reset pending looks the compiler up`() {
+		val server = newServer()
+		val projectManager = mockk<IProjectManager>(relaxed = true)
+		every { projectManager.findModuleForFile(any<java.nio.file.Path>(), any()) } returns null
+		mockkObject(IProjectManager.Companion)
+		try {
+			every { IProjectManager.getInstance() } returns projectManager
+
+			JavaCompilerProvider.forFileIfReady(temporaryFolder.newFile("A.java").toPath())
+
+			verify { projectManager.findModuleForFile(any<java.nio.file.Path>(), any()) }
+		} finally {
+			unmockkObject(IProjectManager.Companion)
+		}
+
+		assertThat(server.hasUsedJavac).isTrue()
+	}
+
+	@Test
+	fun `a main-thread lookup after shutdown gets nothing`() {
+		val server = newServer()
+		server.shutdown()
+		val projectManager = mockk<IProjectManager>(relaxed = true)
+		mockkObject(IProjectManager.Companion)
+		try {
+			every { IProjectManager.getInstance() } returns projectManager
+
+			assertThat(JavaCompilerProvider.forFileIfReady(temporaryFolder.newFile("A.java").toPath())).isNull()
+
+			verify(exactly = 0) { projectManager.findModuleForFile(any<java.nio.file.Path>(), any()) }
+		} finally {
+			unmockkObject(IProjectManager.Companion)
+		}
+	}
+
+	@Test
+	fun `a completion failure destroys compilers under the lifecycle lock`() {
+		val server = newServer()
+		val provider = mockk<JavaCompilerProvider>()
+		var lockHeld: Boolean? = null
+		every { provider.destroy() } answers { lockHeld = server.holdsCompilerLifecycleLock }
+		mockkStatic(JavaCompilerProvider::class)
+		try {
+			every { JavaCompilerProvider.getInstance() } returns provider
+
+			server.handleFailure(LSPFailure(FailureType.COMPLETION, IllegalStateException("test")))
+		} finally {
+			unmockkStatic(JavaCompilerProvider::class)
+		}
+
+		assertThat(lockHeld).isTrue()
 	}
 
 	@Test
