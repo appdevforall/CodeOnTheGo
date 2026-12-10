@@ -78,11 +78,14 @@ class PrebuiltIndexBuilderTest {
 		return identity
 	}
 
+	private fun manifest() =
+		(listOf(PrebuiltLibraries.MANIFEST_HEADER, "format ${JvmSymbolIndex.FORMAT_VERSION}") + manifestLines).joinToString("\n")
+
 	/** The shipped libraries; each file opened is added to [opened]. */
 	private fun libraries(opened: MutableList<String> = mutableListOf()): PrebuiltLibraries =
 		checkNotNull(
 			PrebuiltLibraries.parse(
-				(listOf(PrebuiltLibraries.MANIFEST_HEADER, "format ${JvmSymbolIndex.FORMAT_VERSION}") + manifestLines).joinToString("\n"),
+				manifest(),
 				JvmSymbolIndex.FORMAT_VERSION,
 				importTemp,
 			) { file ->
@@ -179,6 +182,29 @@ class PrebuiltIndexBuilderTest {
 		assertThat(sources()[a]).isEqualTo(a to libraries.bundle)
 		assertThat(sources()[b]?.first).isNull()
 		assertThat(pass(libraries())).containsExactly("a", setOf("Za"), "b", setOf("Bb"))
+	}
+
+	@Test
+	fun `an index created while the build runs is kept`() {
+		ship("a", "p/Aa", "p/Za")
+		// Creates the index while the build imports, as a project opened meanwhile would.
+		val racing =
+			checkNotNull(
+				PrebuiltLibraries.parse(
+					manifest(),
+					JvmSymbolIndex.FORMAT_VERSION,
+					importTemp,
+				) { file ->
+					JvmSymbolIndex.createSqliteIndex(context, DB_NAME, JvmSymbolIndex.INDEX_NAME_LIBRARY, contentIdentity = true).close()
+					File(shipped, file).inputStream()
+				},
+			)
+
+		assertThat(build(racing)).isEqualTo(0)
+
+		assertThat(target.exists()).isTrue()
+		assertThat(sources()).isEmpty()
+		assertThat(building.exists()).isFalse()
 	}
 
 	@Test

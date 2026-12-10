@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -50,6 +51,9 @@ object PrebuiltIndexBuilder {
 				return@withContext 0
 			}
 			val tempName = dbName + BUILDING_SUFFIX
+			// Files a deleted index left beside its name would otherwise apply to the one built. Only these:
+			// the index itself may be created while the build runs, and is then kept.
+			for (suffix in listOf("-journal", "-wal", "-shm")) File(target.path + suffix).delete()
 			val temp = context.getDatabasePath(tempName)
 			SQLiteDatabase.deleteDatabase(temp)
 			try {
@@ -86,8 +90,6 @@ object PrebuiltIndexBuilder {
 				}
 				// Written without syncs: make it durable before it becomes the index.
 				FileChannel.open(temp.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
-				// Files a deleted database left beside its name would otherwise apply to this one.
-				SQLiteDatabase.deleteDatabase(target)
 				// A link, unlike a rename, never replaces a database something opened meanwhile.
 				try {
 					Files.createLink(target.toPath(), temp.toPath())
