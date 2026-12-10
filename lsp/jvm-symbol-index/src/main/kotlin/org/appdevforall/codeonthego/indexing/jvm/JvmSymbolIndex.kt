@@ -9,6 +9,7 @@ import org.appdevforall.codeonthego.indexing.FilteredIndex
 import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
 import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
+import org.appdevforall.codeonthego.indexing.api.ContentAddressedSources
 import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.api.IndexQueryBuilder
 import org.appdevforall.codeonthego.indexing.api.WritableIndex
@@ -66,8 +67,11 @@ open class JvmSymbolIndex(
 		 * Version 6 (ADFA-7436) stores integer source numbers, integer
 		 * kinds and languages, and a payload without the key, source id, short name and package, and
 		 * drops the kind, language and exact-name indexes.
+		 *
+		 * Version 7 (ADFA-7435) keys the JAR indexes' sources by content identity, adds the paths table
+		 * that maps each JAR path to its source, and the `_last_used` column that pruning reads.
 		 */
-		const val FORMAT_VERSION = 6
+		const val FORMAT_VERSION = 7
 
 		/**
 		 * Create (or get) a JVM symbol index backed by SQLite.
@@ -76,12 +80,14 @@ open class JvmSymbolIndex(
 		 * @param dbName The name of the database. Defaults to [DB_NAME_DEFAULT].
 		 * @param indexName The name of the index. Defaults to [INDEX_NAME_LIBRARY].
 		 * @param lifetime The project session owning the index, or null if it has none.
+		 * @param contentIdentity Whether sources are keyed by content; true for the JAR indexes.
 		 */
 		fun createSqliteIndex(
 			context: Context,
 			dbName: String,
 			indexName: String,
 			lifetime: IndexSessionLifetime? = null,
+			contentIdentity: Boolean = false,
 		): JvmSymbolIndex {
 			val cache =
 				SQLiteIndex(
@@ -92,6 +98,7 @@ open class JvmSymbolIndex(
 					name = indexName,
 					writeSettings = IndexWriteSettings.BULK,
 					lifetime = lifetime,
+					contentIdentity = contentIdentity,
 				)
 
 			val indexer = BackgroundIndexer(cache)
@@ -128,6 +135,13 @@ open class JvmSymbolIndex(
 
 	/** Returns every source's last-indexed fingerprint, keyed by source id. */
 	suspend fun sourceFingerprints(): Map<String, String> = backing.sourceFingerprints()
+
+	/** The backing index's content-addressed view, or null when its sources are paths. */
+	val contentSources: ContentAddressedSources?
+		get() = (backing as? ContentAddressedSources)?.takeIf { it.isContentAddressed }
+
+	/** Optimizes the backing index now, which also truncates its write-ahead log; see [optimizeAfter]. */
+	suspend fun optimize() = backing.optimize()
 
 	/**
 	 * Find symbols matching the given prefix.

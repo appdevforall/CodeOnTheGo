@@ -55,8 +55,9 @@ class JarIndexingServiceUnreadableJarTest {
 
 			assertThat(reported).containsExactly(listOf("garbage.jar"))
 			runBlocking {
-				assertThat(index.sourceFingerprint(good)).isNotNull()
-				assertThat(index.sourceFingerprint(garbage)).isNull()
+				val records = index.contentSources!!.pathRecords()
+				assertThat(records[good]?.indexed).isTrue()
+				assertThat(records[garbage]?.indexed).isFalse()
 			}
 		} finally {
 			service.close()
@@ -95,7 +96,15 @@ class JarIndexingServiceUnreadableJarTest {
 			}
 
 			assertThat(reported).isEmpty()
-			runBlocking { assertThat(registry.require(indexKey).sourceFingerprint(deleted)).isNull() }
+			runBlocking {
+				assertThat(
+					registry
+						.require(indexKey)
+						.contentSources!!
+						.pathRecords()[deleted]
+						?.indexed,
+				).isFalse()
+			}
 		} finally {
 			service.close()
 		}
