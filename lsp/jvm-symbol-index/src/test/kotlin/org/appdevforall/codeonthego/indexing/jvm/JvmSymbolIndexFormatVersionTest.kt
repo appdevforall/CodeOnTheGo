@@ -80,7 +80,7 @@ class JvmSymbolIndexFormatVersionTest {
 
 				it.insert(widget())
 				assertThat(it.findTopLevelClassesNamed("Widget", sourceIds = null).toList())
-					.containsExactly(widget().copy(data = JvmClassInfo()))
+					.containsExactly(widget())
 			}
 		}
 

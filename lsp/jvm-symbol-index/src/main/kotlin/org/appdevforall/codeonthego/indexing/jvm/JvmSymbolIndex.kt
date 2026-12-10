@@ -73,8 +73,12 @@ open class JvmSymbolIndex(
 		 * that maps each JAR path to its source, and the `_last_used` column that pruning reads.
 		 *
 		 * Version 8 (ADFA-7439) stores each row's [CompletionCandidate] and indexes candidates by name.
+		 *
+		 * Version 9 (ADFA-7485) drops the key index, which no query used, and a payload that repeated
+		 * the kind, language, containing class and receiver type columns, and the name the key spells.
+		 * It stores each package and containing class once and refers to it by number.
 		 */
-		const val FORMAT_VERSION = 8
+		const val FORMAT_VERSION = 9
 
 		/**
 		 * Create (or get) a JVM symbol index backed by SQLite.
