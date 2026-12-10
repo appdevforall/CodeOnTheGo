@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.database.Cursor
 import android.net.Uri
+import android.os.Process
 import android.util.Log
 import org.appdevforall.sqlitedebugger.engine.NativeDebugEngine
 import org.appdevforall.sqlitedebugger.mcp.DatabaseTools
@@ -52,14 +53,15 @@ class DebuggerStartup : ContentProvider() {
 		engine: NativeDebugEngine,
 		databaseDir: File,
 	) {
-		val tools = DatabaseTools(engine, databaseDir)
+		// One line per tool call (name, timings, outcome), so a slow or cancelled call can be traced in logcat.
+		val tools = DatabaseTools(engine, databaseDir, log = { Log.i(TAG, it) })
 		val token = McpHttp.newToken()
 		val protocol = McpProtocol(tools.tools(), "1", { UUID.randomUUID().toString() }, postTimeLimitMs = DatabaseTools.DEADLINE_MS)
 		val http = McpHttp(protocol, { token }, log = { Log.w(TAG, it) })
 		http.start()
 		port = http.boundPort
 		endpointToken = token
-		Log.i(TAG, "listening on 127.0.0.1:${http.boundPort}")
+		Log.i(TAG, "listening on 127.0.0.1:${http.boundPort} (pid ${Process.myPid()})")
 		EndpointBroadcast.sendAndListen(context, token, http.boundPort)
 	}
 

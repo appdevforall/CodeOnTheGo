@@ -481,9 +481,9 @@ class DatabaseToolsTest {
 			slow.start()
 			assertTrue("the slow call never reached the engine", holding.await(10, TimeUnit.SECONDS))
 			queued.start()
-			// BLOCKED is a wait to enter a monitor; the slow call holds the tools' lock, and has already loaded every class on the path
+			// The slow call holds the tools' lock, and has already loaded every class on the path, so a wait is the lock's
 			val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-			while (queued.state != Thread.State.BLOCKED) {
+			while (!waitsForTheLock(queued)) {
 				assertTrue("the queued call never blocked on the lock: ${queued.state}", System.nanoTime() < giveUp)
 				Thread.sleep(5)
 			}
@@ -497,6 +497,9 @@ class DatabaseToolsTest {
 		assertFalse("the slow call did not finish", slow.isAlive)
 		return result!!
 	}
+
+	private fun waitsForTheLock(t: Thread) =
+		t.state == Thread.State.TIMED_WAITING || t.state == Thread.State.WAITING || t.state == Thread.State.BLOCKED
 
 	/**
 	 * [engine] with queries that each take [runMs] of the fake clock, as the native one stops a query at its deadline
@@ -1160,5 +1163,128 @@ class DatabaseToolsTest {
 		t.onServerStopped()
 		ok("get_stats", db(), t)
 		assertEquals(2, engine.openedServerConnections.size)
+	}
+
+	private fun toolNamed(
+		t: DatabaseTools,
+		name: String,
+	) = t.tools().first { it.name == name }
+
+	/** Runs [block] on a thread; [result] holds what it returned or threw. */
+	private class Running(
+		block: () -> JSONObject,
+	) {
+		@Volatile var result: Any? = null
+		val thread = Thread { result = runCatching(block).let { it.getOrNull() ?: it.exceptionOrNull() } }.also { it.start() }
+
+		fun finishesWithin(ms: Long): Boolean {
+			thread.join(ms)
+			return !thread.isAlive
+		}
+	}
+
+	/** Starts a query that waits on [FakeDebugEngine.queryGate] until interrupted or the gate opens. */
+	private fun blockedQuery(
+		t: DatabaseTools,
+		cancel: McpCancel,
+	): Running {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.queryGate = CountDownLatch(1)
+		val running = Running { toolNamed(t, "query").run(db().put("sql", "slow"), null, cancel) }
+		assertTrue("the query never reached the engine", engine.queriesWaiting.tryAcquire(5, TimeUnit.SECONDS))
+		return running
+	}
+
+	@Test(timeout = 20_000)
+	fun aCancelledQueryIsInterruptedAndTheNextCallDoesNotWaitForIt() {
+		val t = tools
+		val cancel = McpCancel()
+		val gate: CountDownLatch
+		val first = blockedQuery(t, cancel)
+		gate = engine.queryGate!!
+		engine.queryGate = null
+		try {
+			val next = Running { toolNamed(t, "query").run(db().put("sql", "select 1"), null, McpCancel()) }
+			cancel.cancel("the client closed the connection")
+			assertTrue("the cancelled query did not stop within 1 s", first.finishesWithin(1_000))
+			assertTrue("the next query still waited after the cancel", next.finishesWithin(1_000))
+			val e = first.result as McpToolError
+			assertTrue(e.details.toString(), e.details!!.getBoolean("cancelled"))
+			assertEquals(1, engine.interrupts.get())
+			assertTrue(next.result.toString(), next.result is JSONObject)
+		} finally {
+			gate.countDown()
+		}
+	}
+
+	@Test(timeout = 20_000)
+	fun aCallWaitingForTheLockGivesUpWhenCancelledAndTheRunningOneIsNotInterrupted() {
+		val t = tools
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			val cancel = McpCancel()
+			val waiting = Running { toolNamed(t, "get_stats").run(db(), null, cancel) }
+			val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (!waitsForTheLock(waiting.thread)) {
+				assertTrue("the second call never waited", System.nanoTime() < giveUp)
+				Thread.sleep(5)
+			}
+			cancel.cancel("the client closed the connection")
+			assertTrue("the waiting call did not give up within 1 s", waiting.finishesWithin(1_000))
+			assertTrue((waiting.result as McpToolError).details!!.getBoolean("cancelled"))
+			assertEquals("the running query was not interrupted", 0, engine.interrupts.get())
+			assertTrue(first.thread.isAlive)
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(first.finishesWithin(5_000))
+		assertTrue(first.result.toString(), first.result is JSONObject)
+	}
+
+	@Test(timeout = 20_000)
+	fun theToolsThatRunNoSqlAnswerWhileAQueryRuns() {
+		val t = tools
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			for (name in listOf("list_databases", "list_connections", "get_events")) {
+				val r = Running { toolNamed(t, name).run(JSONObject(), null, McpCancel()) }
+				assertTrue("$name waited for the running query", r.finishesWithin(1_000))
+				assertTrue("$name: ${r.result}", r.result is JSONObject)
+			}
+			assertTrue(engine.clientConnected)
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(first.finishesWithin(5_000))
+	}
+
+	@Test fun eachCallIsLoggedWithItsNameTimingsAndOutcomeButNotItsSqlOrArguments() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val lines = mutableListOf<String>()
+		val t = DatabaseTools(engine, dir, { now }, log = { lines += it })
+		ok("query", db().put("sql", "SELECT secret_column FROM t WHERE x = ?").put("args", JSONArray().put("hunter2")), t)
+		runTool(t, "query", db("/data/nope.db").put("sql", "SELECT secret_column"))
+		assertEquals(2, lines.size)
+		assertTrue(lines[0], lines[0].startsWith("query: waited 0 ms for the lock, ran 0 ms, ok"))
+		assertTrue(lines[1], lines[1].endsWith(", error"))
+		for (l in lines) assertFalse(l, l.contains("secret") || l.contains("hunter2") || l.contains("nope"))
+	}
+
+	@Test(timeout = 20_000)
+	fun stoppingTheServerInterruptsARunningQueryInsteadOfWaitingForIt() {
+		val t = tools
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			val stop = Thread { t.onServerStopped() }.also { it.start() }
+			stop.join(1_000)
+			assertFalse("onServerStopped waited for the query", stop.isAlive)
+			assertTrue(first.finishesWithin(1_000))
+			assertEquals(1, engine.interrupts.get())
+		} finally {
+			gate.countDown()
+		}
 	}
 }

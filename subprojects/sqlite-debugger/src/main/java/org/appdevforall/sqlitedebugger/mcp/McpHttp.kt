@@ -15,6 +15,8 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -29,7 +31,8 @@ import kotlin.concurrent.thread
  *
  * POST /mcp carries JSON-RPC; DELETE /mcp ends a session; GET gets 405, since this server never
  * opens an event stream. Each connection has its own thread, as a tool may wait a while; at most
- * [MAX_CONNECTIONS] at once. Plain Kotlin, so unit tests can run it without Android.
+ * [MAX_CONNECTIONS] at once. While a POST runs, its connection is watched: a client that closes it
+ * has stopped waiting, and the POST's [McpCancel] fires. Plain Kotlin, so unit tests can run it without Android.
  */
 class McpHttp(
 	private val protocol: McpProtocol,
@@ -107,6 +110,9 @@ class McpHttp(
 		/** After a failed accept the loop sleeps this long, doubling up to the maximum while failures continue. */
 		const val ACCEPT_BACKOFF_MIN_MS = 100L
 		const val ACCEPT_BACKOFF_MAX_MS = 2_000L
+
+		/** While a POST runs, how often its connection is checked for a client that left. */
+		const val WATCH_POLL_MS = 100L
 		private val STATUS =
 			mapOf(
 				200 to "OK",
@@ -277,7 +283,7 @@ class McpHttp(
 					respond(out, e.status, rpcError(e.message ?: "Bad request."), emptyMap(), close = true)
 					return true
 				}
-			if (!handle(req, out)) return false
+			if (!handle(req, out, c, input)) return false
 		}
 		return false
 	}
@@ -314,6 +320,8 @@ class McpHttp(
 	private fun handle(
 		r: Request,
 		out: OutputStream,
+		c: Socket,
+		input: BufferedInputStream,
 	): Boolean {
 		val close = r.version == "HTTP/1.0" || r.headers["connection"]?.lowercase()?.contains("close") == true
 
@@ -335,11 +343,19 @@ class McpHttp(
 							?.trim()
 							?.lowercase()
 					if (type != null && type != "application/json") return send(415, rpcError("Send the request as application/json."))
+					val cancel = McpCancel()
+					val watch =
+						ClientWatch(c, input) {
+							log("the client closed its connection during a POST; cancelling it")
+							cancel.cancel("the client closed the connection")
+						}
 					try {
-						protocol.post(String(r.body, Charsets.UTF_8), session, r.headers["mcp-protocol-version"])
+						protocol.post(String(r.body, Charsets.UTF_8), session, r.headers["mcp-protocol-version"], cancel)
 					} catch (t: Throwable) {
 						log("a request failed: ${t.javaClass.simpleName}: ${t.message}")
 						McpProtocol.Reply(500, rpcError("The server failed: ${t.message ?: t.javaClass.simpleName}"))
+					} finally {
+						watch.stop()
 					}
 				}
 
@@ -356,6 +372,52 @@ class McpHttp(
 				}
 			}
 		return send(reply.status, reply.body, reply.headers)
+	}
+
+	/**
+	 * Watches a connection while its POST runs, on a thread of its own, and calls [onClose] once if the
+	 * client closes it: a read returns end of stream, or fails. Each check reads with a 1 ms timeout every
+	 * [WATCH_POLL_MS], so [stop] returns within about a millisecond and the reply is not held up. A byte
+	 * that arrives is a pipelined request, not a close: it is put back ([BufferedInputStream.reset]) and
+	 * watching ends. A client that half-closes its side after sending looks like one that left; MCP
+	 * clients don't. [serve] sets the socket's timeout again before its next read.
+	 */
+	private class ClientWatch(
+		private val c: Socket,
+		private val input: BufferedInputStream,
+		private val onClose: () -> Unit,
+	) {
+		private val stopped = CountDownLatch(1)
+		private val thread = thread(name = "mcp-watch", isDaemon = true) { watch() }
+
+		private fun watch() {
+			while (!stopped.await(WATCH_POLL_MS, TimeUnit.MILLISECONDS)) {
+				val left =
+					try {
+						c.soTimeout = 1
+						input.mark(1)
+						val b = input.read()
+						if (b >= 0) {
+							input.reset()
+							return
+						}
+						true
+					} catch (e: SocketTimeoutException) {
+						false
+					} catch (e: IOException) {
+						true
+					}
+				if (left) {
+					onClose()
+					return
+				}
+			}
+		}
+
+		fun stop() {
+			stopped.countDown()
+			thread.join()
+		}
 	}
 
 	/** 127.0.0.1 or localhost, on any port: adb forward may bring the request in from another port. */
