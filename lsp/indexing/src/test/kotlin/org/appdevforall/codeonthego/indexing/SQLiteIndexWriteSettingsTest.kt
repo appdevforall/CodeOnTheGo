@@ -286,30 +286,33 @@ class SQLiteIndexWriteSettingsTest {
 		}
 
 	@Test
-	fun `the table's indexes are dropped while the block runs and created again after it, even when it throws`() =
+	fun `deferred table indexes are left out until created, then match an index that does not defer them`() =
 		runTest {
-			open().use { index ->
-				index.insert(Entry("k1", JAR_A, "Early"))
-				val before = tableIndexes()
-				assertThat(before).isNotEmpty()
+			open().use { it.insert(Entry("k0", JAR_A, "Plain")) }
+			val created = tableIndexes()
+			assertThat(created).isNotEmpty()
+			context.deleteDatabase(DB_NAME)
 
-				val during =
-					index.withoutTableIndexes {
-						index.insert(Entry("k2", JAR_A, "Late"))
-						tableIndexes()
-					}
-
-				assertThat(during).isEmpty()
-				assertThat(tableIndexes()).isEqualTo(before)
-				assertThat(index.query(indexQuery { prefix(NAME, "late") }).toList()).hasSize(1)
-
-				val failed = runCatching { index.withoutTableIndexes { error("failed") } }
-				assertThat(failed.exceptionOrNull()).hasMessageThat().isEqualTo("failed")
-				assertThat(tableIndexes()).isEqualTo(before)
-
-				runCatching { index.withoutTableIndexes(restoreOnFailure = false) { error("failed") } }
+			open(IndexWriteSettings(deferTableIndexes = true)).use { index ->
+				index.insert(Entry("k1", JAR_A, "Late"))
 				assertThat(tableIndexes()).isEmpty()
+
+				index.createTableIndexes()
+
+				assertThat(tableIndexes()).isEqualTo(created)
+				assertThat(index.query(indexQuery { prefix(NAME, "late") }).toList()).hasSize(1)
 			}
+		}
+
+	@Test
+	fun `an index opened without deferring creates the table indexes a deferred one left out`() =
+		runTest {
+			open(IndexWriteSettings(deferTableIndexes = true)).use { it.insert(Entry("k1", JAR_A, "Late")) }
+			assertThat(tableIndexes()).isEmpty()
+
+			open().use { }
+
+			assertThat(tableIndexes()).isNotEmpty()
 		}
 
 	private companion object {

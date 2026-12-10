@@ -159,15 +159,17 @@ class PrebuiltIndexBuilderTest {
 	}
 
 	@Test
-	fun `an index that exists is left as it is`() {
-		ship("a", "p/Aa", "p/Za")
-		JvmSymbolIndex.createSqliteIndex(context, DB_NAME, JvmSymbolIndex.INDEX_NAME_LIBRARY, contentIdentity = true).close()
-		val opened = mutableListOf<String>()
+	fun `an index an earlier setup left is replaced`() {
+		val old = ship("old", "p/Oo", "p/Zo")
+		build()
+		manifestLines.clear()
+		jars.clear()
+		val a = ship("a", "p/Aa", "p/Za")
 
-		assertThat(build(libraries(opened))).isEqualTo(0)
+		assertThat(build()).isEqualTo(1)
 
-		assertThat(opened).isEmpty()
-		assertThat(sources()).isEmpty()
+		assertThat(sources().keys).containsExactly(a)
+		assertThat(sources().keys).doesNotContain(old)
 	}
 
 	@Test
@@ -176,9 +178,12 @@ class PrebuiltIndexBuilderTest {
 		val b = ship("b", "p/Bb", "p/Zb")
 		File(shipped, "b.db").writeText("not a database")
 		val libraries = libraries()
+		val failed = mutableListOf<String>()
 
-		assertThat(build(libraries)).isEqualTo(1)
+		assertThat(runBlocking { PrebuiltIndexBuilder.build(context, libraries, DB_NAME) { library, _ -> failed += library.file } })
+			.isEqualTo(1)
 
+		assertThat(failed).containsExactly("b.db")
 		assertThat(sources()[a]).isEqualTo(a to libraries.bundle)
 		assertThat(sources()[b]?.first).isNull()
 		assertThat(pass(libraries())).containsExactly("a", setOf("Za"), "b", setOf("Bb"))

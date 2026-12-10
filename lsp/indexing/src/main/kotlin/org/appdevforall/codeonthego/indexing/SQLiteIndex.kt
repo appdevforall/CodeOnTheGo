@@ -13,7 +13,6 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.SupportSQLiteStatement
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
@@ -1263,40 +1262,15 @@ class SQLiteIndex<T : Indexable>(
 	}
 
 	/**
-	 * Runs [block] with this index's table holding none of its secondary indexes, then creates them again.
-	 * Inserting rows and then indexing them all at once is faster than keeping every index current row by
-	 * row. Queries on the table scan it meanwhile, so this is for a database nothing else reads yet, such as
-	 * one built while CoGo installs its assets (ADFA-7441). If [block] throws, the indexes are created again
-	 * only with [restoreOnFailure]; a caller that then deletes the database skips that work.
+	 * Creates the table's secondary indexes, which an index opened with
+	 * [IndexWriteSettings.deferTableIndexes] does not: indexing rows all at once, after they are inserted,
+	 * is faster than keeping every index current row by row. An index opened without that setting creates
+	 * any that are missing, so a database whose build stopped before this still gets them.
 	 */
-	suspend fun <R> withoutTableIndexes(
-		restoreOnFailure: Boolean = true,
-		block: suspend () -> R,
-	): R {
-		val indexes =
-			withContext(Dispatchers.IO) {
-				ifOpen("withoutTableIndexes", emptyList()) {
-					val found =
-						db
-							.query(
-								"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL",
-								arrayOf(tableName),
-							).use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
-					for ((index, _) in found) db.execSQL("DROP INDEX \"$index\"")
-					found.map { it.second }
-				}
-			}
-		var completed = false
-		try {
-			return block().also { completed = true }
-		} finally {
-			if (completed || restoreOnFailure) {
-				withContext(NonCancellable + Dispatchers.IO) {
-					ifOpen("withoutTableIndexes") { indexes.forEach { db.execSQL(it) } }
-				}
-			}
+	suspend fun createTableIndexes() =
+		withContext(Dispatchers.IO) {
+			ifOpen("createTableIndexes") { createTableIndexes(db) }
 		}
-	}
 
 	/**
 	 * Collects the statistics SQLite's query planner uses to choose between this table's indexes.
@@ -1546,6 +1520,14 @@ class SQLiteIndex<T : Indexable>(
 			)
 		}
 
+		if (!writeSettings.deferTableIndexes) createTableIndexes(db)
+	}
+
+	/**
+	 * Creates the table's secondary indexes: the key index, each field's and each composite one. The side
+	 * tables' indexes are created with the tables.
+	 */
+	private fun createTableIndexes(db: SupportSQLiteDatabase) {
 		if (descriptor.keyLookups) {
 			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_key ON $tableName(_khash, _sid)")
 		}

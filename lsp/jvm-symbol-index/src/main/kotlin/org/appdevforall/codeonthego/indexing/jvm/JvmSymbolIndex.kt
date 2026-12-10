@@ -158,11 +158,8 @@ open class JvmSymbolIndex(
 		return sqlite.importSource(sourceId, fingerprint, file)
 	}
 
-	/** See [SQLiteIndex.withoutTableIndexes]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
-	suspend fun <R> withoutTableIndexes(
-		restoreOnFailure: Boolean = true,
-		block: suspend () -> R,
-	): R = sqlite().withoutTableIndexes(restoreOnFailure, block)
+	/** See [SQLiteIndex.createTableIndexes]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun createTableIndexes() = sqlite().createTableIndexes()
 
 	/** See [SQLiteIndex.setPinned]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
 	suspend fun setPinned(

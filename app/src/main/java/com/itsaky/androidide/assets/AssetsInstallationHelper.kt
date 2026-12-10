@@ -10,6 +10,7 @@ import com.itsaky.androidide.utils.ContainedPathResolver
 import com.itsaky.androidide.utils.ContainedPathResolver.Resolution
 import com.itsaky.androidide.utils.Environment.DEFAULT_ROOT
 import com.itsaky.androidide.utils.useEntriesEach
+import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -262,8 +263,9 @@ object AssetsInstallationHelper {
 	/**
 	 * Builds the JVM symbol index from the libraries CoGo ships prebuilt (ADFA-7441), shown in the progress
 	 * as one more entry. A failure does not fail the installation: it only costs speed, as the index then
-	 * imports or scans each library when a project first needs it. [LinkageError] is caught too: Brotli's
-	 * native library failing to load throws one.
+	 * imports or scans each library when a project first needs it. It is reported to GlitchTip, since it
+	 * means a shipped file or the device is at fault. [LinkageError] is caught too: Brotli's native library
+	 * failing to load throws one.
 	 */
 	private suspend fun buildPrebuiltSymbolIndex(
 		context: Context,
@@ -271,13 +273,19 @@ object AssetsInstallationHelper {
 	) {
 		status[PrebuiltLibraries.ASSET_DIR] = STATUS_INSTALLING
 		try {
-			PrebuiltLibraries.fromAssets(context)?.let { PrebuiltIndexBuilder.build(context, it) }
+			PrebuiltLibraries.fromAssets(context)?.let { libraries ->
+				PrebuiltIndexBuilder.build(context, libraries) { library, e ->
+					Sentry.captureException(IllegalStateException("Prebuilt library ${library.file} not imported", e))
+				}
+			}
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
 			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
+			Sentry.captureException(e)
 		} catch (e: LinkageError) {
 			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
+			Sentry.captureException(e)
 		}
 		status[PrebuiltLibraries.ASSET_DIR] = STATUS_FINISHED
 	}
