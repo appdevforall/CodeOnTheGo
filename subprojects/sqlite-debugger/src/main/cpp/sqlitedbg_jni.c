@@ -484,12 +484,24 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 	int64_t total = 0;
 	jlong skipped = 0;
 	// A statement that ends within 1,000 VM steps never reaches progress_cb, and its first step clears
-	// sqlite3_interrupt's flag: a cancel that came before it would otherwise be ignored.
+	// sqlite3_interrupt's flag: a cancel that came before it would otherwise be ignored. This check stops
+	// one that came before here; the check of each row below stops one that came between here and the
+	// first step. A statement that ends with no row after such a late cancel has finished and keeps its
+	// result.
 	if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
 		throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
 		goto done;
 	}
+#ifdef SQLITEDBG_JNI_TEST
+	// Host JNI test only (test.sh defines it; the CMake build never does): a cancel that lands between the
+	// check above and the first step, which a race reaches only by chance.
+	if (strncmp(sqlite3_sql(st), "/*cancel-before-first-step*/", 28) == 0) bridge_interrupt(env, cls, handle);
+#endif
 	while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+		if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+			goto done;
+		}
 		if (skipped < offset) {
 			skipped++;
 			continue;

@@ -239,6 +239,33 @@ public class JniQueryTest {
 		Helper.close(app);
 	}
 
+	/**
+	 * ADFA-7558 F957: a cancel that lands after bridge_query's check of the flag and before the first step
+	 * still cancels a statement too short to reach the progress handler; SQLite drops an interrupt that
+	 * comes before a statement starts. The SQL marker makes the test build's hook (SQLITEDBG_JNI_TEST)
+	 * call interrupt at exactly that point, so no race is needed.
+	 */
+	static void cancelBeforeFirstStep(Path dir) throws Exception {
+		String path = dir.resolve("cancel-first-step.db").toString();
+		long app = Helper.open(path);
+		eq(Helper.exec(app, "CREATE TABLE t(id INTEGER)"), 0, "first step: create");
+		long srv = NativeBridge.openServer(path.getBytes(StandardCharsets.UTF_8), false);
+		try {
+			Result r = q(srv, "/*cancel-before-first-step*/ SELECT 1");
+			check(false, "a cancel just before the first step was lost: the query returned " + r.rows.size() + " row(s)");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 9, "a cancel just before the first step: SQLITE_INTERRUPT");
+			check(e.getMessage().contains("cancelled"), "the message says cancelled: " + e.getMessage());
+		}
+		eq(NativeBridge.interrupt(srv), false, "the cancelled call is gone");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "the next query is not cancelled");
+		// One that finishes with no row has nothing to stop and keeps its (empty) result.
+		eq(q(srv, "/*cancel-before-first-step*/ SELECT id FROM t").rows.size(), 0, "a late cancel of a statement with no row");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "and the query after it is not cancelled");
+		NativeBridge.close(srv);
+		Helper.close(app);
+	}
+
 	public static void main(String[] a) throws Exception {
 		System.loadLibrary("sqlite3x");
 		System.loadLibrary("sqlitedbg");
@@ -459,6 +486,7 @@ public class JniQueryTest {
 
 		nonWalCap(dir, path);
 		interruptStopsARunningQuery(dir);
+		cancelBeforeFirstStep(dir);
 
 		try {
 			NativeBridge.openServer(dir.resolve("none.db").toString().getBytes(StandardCharsets.UTF_8), false);
