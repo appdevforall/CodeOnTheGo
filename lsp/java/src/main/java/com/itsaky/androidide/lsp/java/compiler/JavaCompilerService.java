@@ -543,6 +543,10 @@ public class JavaCompilerService implements CompilerProvider {
 
 	private synchronized void recompile(CompilationRequest request) {
 		close();
+		// Forget the closed batch first: if this compile throws (it is cancelled, say), the next request
+		// for the same unchanged files must recompile, not be handed the closed batch as a cached compile.
+		this.cachedCompile = null;
+		cachedModified.clear();
 		this.cachedCompile = performCompilation(request);
 		this.changeDelta = 0;
 		updateModificationCache(request);
