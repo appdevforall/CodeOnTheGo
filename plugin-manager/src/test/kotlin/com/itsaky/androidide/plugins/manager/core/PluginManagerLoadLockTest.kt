@@ -53,6 +53,20 @@ class PluginManagerLoadLockTest {
 			}
 		}
 
+	/** The failure record is written there: a load that started in between would clear failures first. */
+	@Test
+	fun whatRunsAfterALoadStillHoldsTheLock() =
+		runBlocking {
+			val manager = PluginManager.getInstance(RuntimeEnvironment.getApplication(), Any(), SilentLogger)
+			val swapped = CompletableDeferred<Unit>()
+			manager.loadPlugins {
+				launch(Dispatchers.Default) { manager.whileNotLoading { swapped.complete(Unit) } }
+				delay(500)
+				assertWithMessage("a file swap ran while afterLoad ran").that(swapped.isCompleted).isFalse()
+			}
+			withTimeout(10_000) { swapped.await() }
+		}
+
 	@Test
 	fun aLoadStuckHoldingTheLockDoesNotBlockTheNextForever() =
 		runBlocking {

@@ -403,9 +403,9 @@ internal object CredentialProtectedApplicationLoader :
 						// Under the load lock, as Add-ons Manager installs are: the sync replaces plugin files.
 						manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
 						BundleSyncAtStart.loading()
-						manager.loadPlugins()
-						// Every plugin that failed, bundled or not, for the error bar (ADFA-7383).
-						recordLoadFailures(context, manager)
+						// Every plugin that failed, bundled or not, for the error bar, read under the load
+						// lock so another load can't change the list (ADFA-7383).
+						manager.loadPlugins { recordLoadFailures(context, manager) }
 					}
 					EditorDecorationBridge.init()
 					logger.info("Plugin system initialized successfully")

@@ -454,6 +454,17 @@ class PluginManager private constructor(
 	suspend fun loadPlugins() = withLoadLock("load plugins") { loadAllPlugins() }
 
 	/**
+	 * As [loadPlugins], then runs [afterLoad] still holding the load lock, so another load can't
+	 * change [getLoadFailures] while it reads them. Skipped when the load throws. [afterLoad] must not
+	 * load or call [whileNotLoading]: the lock is not reentrant, so that would wait out [loadLockWaitMs].
+	 */
+	suspend fun loadPlugins(afterLoad: suspend () -> Unit) =
+		withLoadLock("load plugins") {
+			loadAllPlugins()
+			afterLoad()
+		}
+
+	/**
 	 * Runs [block] while no plugin load is under way. Install swaps a plugin's file in it, so a load
 	 * that started first can't load the old file after the old version was unloaded. See [withLoadLock].
 	 */
