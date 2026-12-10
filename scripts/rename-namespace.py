@@ -31,6 +31,7 @@ EXCLUDE = (
 	"docs/adr/0008-",
 	"docs/adr/0017-",
 	"docs/adr/README.md",
+	"docs/PLUGIN_API_CHANGELOG.md",  # history: older entries keep the names they shipped with
 	"docs/process/adfa-174-handoff/",
 	"E2E_TESTING_REPORT.md",
 	"app/v8/debug/output-metadata.json",
