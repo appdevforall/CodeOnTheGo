@@ -48,8 +48,11 @@ class FakeDebugEngine(
 	/** Released by each query that starts waiting on [queryGate]. */
 	val queriesWaiting = Semaphore(0)
 
-	/** Interrupts that reached a waiting query. */
+	/** Interrupts that reached a running query. */
 	val interrupts = AtomicInteger()
+
+	/** Runs at the start of each query, before it takes a pending interrupt: a test seam for a cancel that comes just then. */
+	@Volatile var beforeQuery: (() -> Unit)? = null
 
 	/** How many server connections were closed. */
 	var closedServerConnections = 0
@@ -118,15 +121,28 @@ class FakeDebugEngine(
 		return object : ServerConnection {
 			private var closed = false
 
-			@Volatile private var waitingOn: CountDownLatch? = null
+			// As the native connection: an interrupt while no query runs is kept for the next query.
+			private val state = Any()
+			private var querying = false
+			private var pendingInterrupt = false
+			private var waitingOn: CountDownLatch? = null
 
 			@Volatile private var interrupted = false
 
 			override fun interrupt() {
-				val gate = waitingOn ?: return
-				interrupted = true
-				interrupts.incrementAndGet()
-				gate.countDown()
+				synchronized(state) {
+					if (!querying) {
+						pendingInterrupt = true
+						return
+					}
+					interrupted = true
+					interrupts.incrementAndGet()
+					waitingOn?.countDown()
+				}
+			}
+
+			override fun clearInterrupt() {
+				synchronized(state) { pendingInterrupt = false }
 			}
 
 			override fun query(
@@ -137,15 +153,35 @@ class FakeDebugEngine(
 				deadlineMillis: Long,
 			): QueryResult {
 				check(!closed) { "closed" }
-				queryGate?.let { gate ->
+				beforeQuery?.invoke()
+				synchronized(state) {
+					if (pendingInterrupt) {
+						pendingInterrupt = false
+						throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+					}
+					querying = true
 					interrupted = false
-					waitingOn = gate
-					queriesWaiting.release()
-					try {
-						gate.await()
-					} finally {
+				}
+				try {
+					return answerQuery(sql, args, offset, limits)
+				} finally {
+					synchronized(state) {
+						querying = false
 						waitingOn = null
 					}
+				}
+			}
+
+			private fun answerQuery(
+				sql: String,
+				args: List<Any?>,
+				offset: Long,
+				limits: QueryLimits,
+			): QueryResult {
+				queryGate?.let { gate ->
+					synchronized(state) { waitingOn = gate }
+					queriesWaiting.release()
+					if (!interrupted) gate.await()
 					if (interrupted) throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
 				}
 				val all = answer(path, writable, sql, args)

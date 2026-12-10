@@ -199,24 +199,41 @@ public class JniQueryTest {
 		eq(NativeBridge.interrupt(srv), false, "interrupt after the query returned reaches nothing");
 		eq(q(srv, "SELECT count(*) FROM t").rows.get(0)[0], 300L, "and a later query is not cancelled");
 
-		// interrupts racing many short queries on another thread: each query either finishes or is cancelled
+		// An interrupt reaches only the query running when it is called: one that found no query (false)
+		// must not cancel the query that starts next, and none may outlive its query. Each round races one
+		// interrupt against a query starting on another thread, then runs a query nobody interrupts.
 		final long h = srv;
-		final int[] outcomes = new int[2];
-		Thread runner = new Thread(() -> {
-			for (int i = 0; i < 2000; i++) {
+		final String medium = "SELECT count(*) FROM t a, t b";
+		int missedButCancelled = 0, leaked = 0, cancelled = 0;
+		java.util.Random random = new java.util.Random(7558);
+		for (int i = 0; i < 1000; i++) {
+			final Ran r = new Ran();
+			Thread runner = new Thread(() -> {
 				try {
-					query(h, "SELECT count(*) FROM t", new Object[0], 0, 10, 4096, 1024, MAX, FAR);
-					outcomes[0]++;
+					query(h, medium, new Object[0], 0, 10, 4096, 1024, MAX, FAR);
 				} catch (DebugEngineException e) {
-					if (e.sqliteCode == 9 && e.getMessage().contains("cancelled")) outcomes[1]++;
-					else check(false, "unexpected error during the race: " + e.sqliteCode + " " + e.getMessage());
+					r.code = e.sqliteCode;
+					r.message = e.getMessage();
 				}
+			});
+			runner.start();
+			long spinUntil = System.nanoTime() + random.nextInt(300_000);
+			while (System.nanoTime() < spinUntil) Thread.onSpinWait();
+			boolean hit = NativeBridge.interrupt(srv);
+			runner.join();
+			if (r.code != 0) {
+				if (r.code != 9 || !r.message.contains("cancelled")) check(false, "unexpected error during the race: " + r.code + " " + r.message);
+				else if (!hit) missedButCancelled++;
+				else cancelled++;
 			}
-		});
-		runner.start();
-		while (runner.isAlive()) NativeBridge.interrupt(srv);
-		runner.join();
-		eq(outcomes[0] + outcomes[1], 2000, "every raced query finished or was cancelled (" + outcomes[1] + " cancelled)");
+			try {
+				query(h, "SELECT 41 + 1", new Object[0], 0, 10, 4096, 1024, MAX, FAR);
+			} catch (DebugEngineException e) {
+				leaked++;
+			}
+		}
+		eq(missedButCancelled, 0, "an interrupt that reached no query cancelled none (" + cancelled + " of 1000 were hit and cancelled)");
+		eq(leaked, 0, "no interrupt outlived its query: the next query always ran");
 		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "usable after the race");
 		NativeBridge.close(srv);
 		Helper.close(app);

@@ -113,6 +113,9 @@ class McpHttp(
 
 		/** While a POST runs, how often its connection is checked for a client that left. */
 		const val WATCH_POLL_MS = 100L
+
+		/** The most of a pipelined request read ahead while watching; past it a close is no longer seen. */
+		private const val PIPELINE_AHEAD_BYTES = 64 * 1024
 		private val STATUS =
 			mapOf(
 				200 to "OK",
@@ -377,9 +380,10 @@ class McpHttp(
 	/**
 	 * Watches a connection while its POST runs, on a thread of its own, and calls [onClose] once if the
 	 * client closes it: a read returns end of stream, or fails. Each check reads with a 1 ms timeout every
-	 * [WATCH_POLL_MS], so [stop] returns within about a millisecond and the reply is not held up. A byte
-	 * that arrives is a pipelined request, not a close: it is put back ([BufferedInputStream.reset]) and
-	 * watching ends. A client that half-closes its side after sending looks like one that left; MCP
+	 * [WATCH_POLL_MS], so [stop] returns within about a millisecond and the reply is not held up. Bytes
+	 * that arrive are a pipelined request, not a close: they are read ahead, so a close after them is still
+	 * seen, and put back ([BufferedInputStream.reset]) when watching ends. Past [PIPELINE_AHEAD_BYTES] of
+	 * them watching ends. A client that half-closes its side after sending looks like one that left; MCP
 	 * clients don't. [serve] sets the socket's timeout again before its next read.
 	 */
 	private class ClientWatch(
@@ -391,25 +395,31 @@ class McpHttp(
 		private val thread = thread(name = "mcp-watch", isDaemon = true) { watch() }
 
 		private fun watch() {
-			while (!stopped.await(WATCH_POLL_MS, TimeUnit.MILLISECONDS)) {
-				val left =
-					try {
-						c.soTimeout = 1
-						input.mark(1)
-						val b = input.read()
-						if (b >= 0) {
-							input.reset()
-							return
+			input.mark(PIPELINE_AHEAD_BYTES)
+			val scratch = ByteArray(4096)
+			var ahead = 0
+			try {
+				while (!stopped.await(WATCH_POLL_MS, TimeUnit.MILLISECONDS)) {
+					val n =
+						try {
+							c.soTimeout = 1
+							input.read(scratch, 0, minOf(scratch.size, PIPELINE_AHEAD_BYTES - ahead))
+						} catch (e: SocketTimeoutException) {
+							0
+						} catch (e: IOException) {
+							-1
 						}
-						true
-					} catch (e: SocketTimeoutException) {
-						false
-					} catch (e: IOException) {
-						true
+					if (n < 0) {
+						onClose()
+						return
 					}
-				if (left) {
-					onClose()
-					return
+					ahead += n
+					if (ahead >= PIPELINE_AHEAD_BYTES) return
+				}
+			} finally {
+				try {
+					input.reset()
+				} catch (ignored: IOException) {
 				}
 			}
 		}

@@ -1283,8 +1283,104 @@ class DatabaseToolsTest {
 			assertFalse("onServerStopped waited for the query", stop.isAlive)
 			assertTrue(first.finishesWithin(1_000))
 			assertEquals(1, engine.interrupts.get())
+			val e = first.result as McpToolError
+			assertTrue("reported as the server stopping, not a time limit: ${e.details}", e.details!!.optBoolean("server_stopping"))
 		} finally {
 			gate.countDown()
 		}
+	}
+
+	/** [engine], running [hook] when a server connection is opened: inside the lock, before the query starts. */
+	private fun onOpen(hook: () -> Unit) =
+		object : DebugEngine by engine {
+			override fun openServerConnection(
+				path: String,
+				writable: Boolean,
+			): ServerConnection {
+				hook()
+				return engine.openServerConnection(path, writable)
+			}
+		}
+
+	@Test(timeout = 20_000)
+	fun aCancelThatComesAfterTheLockButBeforeTheQueryRegistersItsInterruptIsNotLost() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.queryGate = CountDownLatch(1)
+		val cancel = McpCancel()
+		val t = DatabaseTools(onOpen { cancel.cancel("the client closed the connection") }, dir, { now })
+		val gate = engine.queryGate!!
+		try {
+			val r = Running { toolNamed(t, "query").run(db().put("sql", "slow"), null, cancel) }
+			assertTrue("a cancel before the query started was lost: the query ran", r.finishesWithin(1_000))
+			assertTrue((r.result as McpToolError).details!!.getBoolean("cancelled"))
+		} finally {
+			gate.countDown()
+		}
+	}
+
+	@Test(timeout = 20_000)
+	fun aCancelThatComesAsTheQueryStartsIsKeptByTheEngineAndNotLeftForTheNextQuery() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.queryGate = CountDownLatch(1)
+		val gate = engine.queryGate!!
+		val cancel = McpCancel()
+		engine.beforeQuery = { cancel.cancel("the client closed the connection") }
+		val t = tools
+		try {
+			val r = Running { toolNamed(t, "query").run(db().put("sql", "slow"), null, cancel) }
+			assertTrue("a cancel just before the engine's query was lost: the query ran", r.finishesWithin(1_000))
+			assertTrue((r.result as McpToolError).details!!.getBoolean("cancelled"))
+		} finally {
+			gate.countDown()
+		}
+		engine.beforeQuery = null
+		engine.queryGate = null
+		assertTrue("the next query on the connection ran", ok("query", db().put("sql", "select 1"), t).has("rows"))
+	}
+
+	@Test(timeout = 20_000)
+	fun aStopThatComesBeforeTheQueryStartsStopsItInsteadOfWaitingForIt() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.queryGate = CountDownLatch(1)
+		val gate = engine.queryGate!!
+		var stop: Thread? = null
+		lateinit var t: DatabaseTools
+		t =
+			DatabaseTools(
+				onOpen {
+					// The stop begins while this call holds the lock and has not started its query.
+					stop = Thread { t.onServerStopped() }.also { it.start() }
+					val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+					while (!waitsForTheLock(stop!!)) {
+						assertTrue("the stop never waited for the lock", System.nanoTime() < giveUp)
+						Thread.sleep(5)
+					}
+				},
+				dir,
+				{ now },
+			)
+		try {
+			val r = Running { toolNamed(t, "query").run(db().put("sql", "slow"), null, McpCancel()) }
+			assertTrue("the query started although the server was stopping", r.finishesWithin(1_000))
+			assertTrue(r.result.toString(), (r.result as McpToolError).details!!.optBoolean("server_stopping"))
+			stop!!.join(1_000)
+			assertFalse(stop!!.isAlive)
+		} finally {
+			gate.countDown()
+		}
+	}
+
+	@Test fun aStoppedQueryIsLoggedAsServerStopping() {
+		val lines = mutableListOf<String>()
+		val t = DatabaseTools(engine, dir, { now }, log = { synchronized(lines) { lines += it } })
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			t.onServerStopped()
+			assertTrue(first.finishesWithin(1_000))
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(lines.toString(), synchronized(lines) { lines.single() }.endsWith(", server stopping"))
 	}
 }

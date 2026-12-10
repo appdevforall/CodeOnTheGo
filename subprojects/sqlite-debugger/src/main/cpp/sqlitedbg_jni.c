@@ -483,6 +483,12 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 	int has_more = 0, row_count = 0;
 	int64_t total = 0;
 	jlong skipped = 0;
+	// A statement that ends within 1,000 VM steps never reaches progress_cb, and its first step clears
+	// sqlite3_interrupt's flag: a cancel that came before it would otherwise be ignored.
+	if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+		throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		goto done;
+	}
 	while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
 		if (skipped < offset) {
 			skipped++;

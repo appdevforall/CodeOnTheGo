@@ -161,6 +161,12 @@ class DatabaseTools internal constructor(
 	@Volatile private var runningConnection: ServerConnection? = null
 
 	/**
+	 * Set while [onServerStopped] runs: a statement about to start fails instead, as one already running is
+	 * interrupted. Set before [runningConnection] is read, and read after it is set, so one of the two sees the other.
+	 */
+	@Volatile private var stopping = false
+
+	/**
 	 * Guards the idle-client state below, apart from [lock] so get_events and the idle timer never wait for a
 	 * query. The engine's setClientConnected is an atomic store, safe while a statement runs.
 	 */
@@ -210,6 +216,12 @@ class DatabaseTools internal constructor(
 		}
 	}
 
+	private fun stoppingError() =
+		McpToolError(
+			"The call was stopped: the server is stopping.",
+			sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT).put("server_stopping", true),
+		)
+
 	private fun cancelledError() =
 		McpToolError(
 			"The call was cancelled: the client stopped waiting for it.",
@@ -232,12 +244,14 @@ class DatabaseTools internal constructor(
 	/** Closes the server connections and tells the engine no client is watching. Call when the server stops. */
 	fun onServerStopped() {
 		// Stops a running statement first, so this doesn't wait for it.
+		stopping = true
 		runningConnection?.interrupt()
 		lock.lock()
 		try {
 			serverConnections.values.forEach { runCatching { it.connection.close() } }
 			serverConnections.clear()
 		} finally {
+			stopping = false
 			lock.unlock()
 		}
 		synchronized(stateLock) {
@@ -399,6 +413,7 @@ class DatabaseTools internal constructor(
 			outcome =
 				when {
 					e.details?.optBoolean("cancelled") == true -> "cancelled"
+					e.details?.optBoolean("server_stopping") == true -> "server stopping"
 					e.details?.optInt("sqlite_code") == DebugEngineException.SQLITE_INTERRUPT -> "time limit"
 					else -> "error"
 				}
@@ -747,7 +762,17 @@ class DatabaseTools internal constructor(
 						}.connection
 				runningConnection = conn
 				try {
-					call.cancel.onCancel { conn.interrupt() }.use { conn.query(sql, bind, offset, limits, call.deadline) }
+					if (stopping) throw stoppingError()
+					// A cancel from here on reaches the query: the engine keeps one that comes before it starts.
+					// Once this block is closed no cancel action runs, so clearInterrupt drops any it left behind.
+					try {
+						call.cancel.onCancel { conn.interrupt() }.use {
+							if (call.cancel.cancelled) throw cancelledError()
+							conn.query(sql, bind, offset, limits, call.deadline)
+						}
+					} finally {
+						conn.clearInterrupt()
+					}
 				} finally {
 					runningConnection = null
 				}
@@ -755,6 +780,7 @@ class DatabaseTools internal constructor(
 				val error = engineError(e)
 				// Only an interrupted statement counts as cancelled: one that finished first keeps its own result or error.
 				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && call.cancel.cancelled) throw cancelledError()
+				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && stopping) throw stoppingError()
 				// The time limit counts the call's waits for the lock, so a quick query can run out of time
 				// behind a slow call: say so, for the agent to retry, not simplify it.
 				val waited = call.waitedMs

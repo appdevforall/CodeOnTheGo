@@ -68,10 +68,14 @@ interface ServerConnection : Closeable {
 
 	/**
 	 * Stops the statement [query] is running, which then throws [DebugEngineException] with
-	 * [DebugEngineException.SQLITE_INTERRUPT] (best effort, like the deadline). Safe from any thread;
-	 * does nothing when no query is running, so it never fails a later one.
+	 * [DebugEngineException.SQLITE_INTERRUPT] (best effort, like the deadline). Safe from any thread.
+	 * When no query is running it is kept, and the next [query] throws at once without running, so a
+	 * cancel that comes just before its query starts is not lost; [clearInterrupt] drops it.
 	 */
 	fun interrupt()
+
+	/** Drops an [interrupt] that no query has taken, so it cannot stop a later, unrelated query. */
+	fun clearInterrupt()
 }
 
 data class AppConnection(

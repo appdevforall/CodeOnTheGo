@@ -822,6 +822,26 @@ class McpProtocolTest {
 		assertEquals(1L, blocker.cancelled.count)
 	}
 
+	@Test(timeout = 20_000)
+	fun httpAClientThatClosesAfterPipeliningARequestStillCancelsItsPost() {
+		val blocker = Blocker()
+		val port = startServer(McpProtocol(listOf(blocker.tool), "test", { "s${++sessionNumber}" }))
+		val session = httpSession(port)
+		val call = request(2, "tools/call", JSONObject().put("name", "blocks")).toString()
+		Socket("127.0.0.1", port).use { s ->
+			s.getOutputStream().apply {
+				write(postHead(port, session, call, close = false).toByteArray(Charsets.UTF_8))
+				flush()
+				assertTrue("the tool never started", blocker.entered.await(5, TimeUnit.SECONDS))
+				write(postHead(port, session, request(3, "ping").toString(), close = true).toByteArray(Charsets.UTF_8))
+				flush()
+			}
+			// let the watcher see the pipelined request before the close
+			Thread.sleep(3 * McpHttp.WATCH_POLL_MS)
+		}
+		assertTrue("a close after a pipelined request did not cancel the call within 1 s", blocker.cancelled.await(1, TimeUnit.SECONDS))
+	}
+
 	@Test fun aBatchRunsNoMoreCallsOnceItsClientStopsWaiting() {
 		val cancel = McpCancel()
 		val echoes = AtomicInteger()
@@ -869,8 +889,10 @@ class McpProtocolTest {
 		assertEquals("another session cannot cancel it", 202, p.post(cancelOf(7), other, null).status)
 		assertEquals("a string id is another request", 202, p.post(cancelOf("7"), s, null).status)
 		assertFalse(blocker.cancelled.await(200, TimeUnit.MILLISECONDS))
-		assertEquals(202, p.post(cancelOf(7), s, null).status)
-		assertTrue("notifications/cancelled did not reach the call", blocker.cancelled.await(1, TimeUnit.SECONDS))
+		// 7.0 is the same JSON number as 7; written by hand, as org.json would write 7
+		val asDecimal = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7.0}}"
+		assertEquals(202, p.post(asDecimal, s, null).status)
+		assertTrue("notifications/cancelled for 7.0 did not reach call 7", blocker.cancelled.await(1, TimeUnit.SECONDS))
 		t.join(5_000)
 		assertTrue(reply!!, JSONObject(reply!!).getJSONObject("result").getJSONObject("structuredContent").getBoolean("cancelled"))
 	}

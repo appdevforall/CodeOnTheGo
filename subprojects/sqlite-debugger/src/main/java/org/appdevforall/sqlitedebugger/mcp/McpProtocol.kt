@@ -3,6 +3,7 @@ package org.appdevforall.sqlitedebugger.mcp
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.math.BigDecimal
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -280,10 +281,19 @@ class McpProtocol(
 		return error(if (validId(id)) id else null, REQUEST_CANCELLED, "Cancelled: ${cancel.reason ?: "the client stopped waiting"}.")
 	}
 
+	/** A string id and a number id never match; numbers match by value, so 7 and 7.0 are one id. */
 	private fun runningKey(
 		session: String,
 		id: Any,
-	) = session + (if (id is String) "\u0000s:" else "\u0000n:") + id
+	): String {
+		val norm =
+			if (id is String) {
+				"s:$id"
+			} else {
+				"n:" + (runCatching { BigDecimal(id.toString()).stripTrailingZeros().toPlainString() }.getOrNull() ?: id.toString())
+			}
+		return session + "\u0000" + norm
+	}
 
 	/** One message of a POST; null when it needs no answer. */
 	private fun handle(
