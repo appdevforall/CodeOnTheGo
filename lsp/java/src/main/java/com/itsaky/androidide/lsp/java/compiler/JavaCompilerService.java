@@ -552,16 +552,20 @@ public class JavaCompilerService implements CompilerProvider {
 	}
 
 	private synchronized void recompile(CompilationRequest request) {
-		close();
-		// Forget the closed batch first: if this compile throws (it is cancelled, say), the next request
-		// for the same unchanged files must recompile, not be handed the closed batch as a cached compile.
-		this.cachedCompile = null;
-		cachedModified.clear();
 		try {
+			try {
+				close();
+			} finally {
+				// Forget the closed batch first: if closing it or this compile throws (it is cancelled, say), the
+				// next request for the same unchanged files must recompile, not be handed the closed batch.
+				this.cachedCompile = null;
+				cachedModified.clear();
+			}
 			this.cachedCompile = performCompilation(request);
 		} catch (Throwable e) {
 			// The failed compile may still hold the compiler's borrow, and an abort (a cancel) can leave javac's
-			// context half-updated: start the next compile on a fresh compiler.
+			// context half-updated, as can closing a batch an abort interrupted: start the next compile on a
+			// fresh compiler.
 			compiler = new JCReusableCompiler();
 			throw e;
 		}
