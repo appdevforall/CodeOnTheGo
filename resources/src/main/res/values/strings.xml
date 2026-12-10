@@ -110,8 +110,12 @@
 	<string name="err_missing_or_corrupt_assets">Missing installation files. %1$s installation might be corrupt or incomplete.</string>
 	<!-- Debug and profileable builds only, which install from a separately downloaded assets zip. %1$s is the zip file name, %2$s the folder it must be copied to, %3$s the app name. -->
 	<string name="err_missing_split_assets_zip">Assets file \'%1$s\' not found. Copy it to %2$s, then restart %3$s.</string>
-	<!-- %1$s is a list with one line per plugin that came with the app and did not start: its ID, a colon and the reason. -->
-	<string name="msg_bundled_plugins_failed">Some plugins or templates that came with the app could not be installed or started:\n%1$s</string>
+	<!-- %1$s is a list with one line per add-on that could not be installed or started (a plugin, bundled or user-installed, or a bundled template): its ID or file name, a colon and the reason. -->
+	<string name="msg_addons_failed">Some plugins or templates could not be installed or started:\n%1$s</string>
+	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: the plugin uses a class of the app that this version lacks. %1$s is the class name, such as com.itsaky.androidide.plugins.extensions.NewThing. -->
+	<string name="msg_addon_may_need_newer_app">It may need a newer Code on the Go: class %1$s is missing.</string>
+	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: a class of the plugin's own, or of a library, could not be found. %1$s is the class name. -->
+	<string name="msg_addon_class_missing">Its code could not be loaded: class %1$s is missing.</string>
 	<string name="msg_updating_bundled_addons">Updating the plugins and templates that came with the app…</string>
 	<string name="msg_picked_isnt_dir">The picked file is not a directory.</string>
 	<string name="please_wait">Please wait for a moment.</string>

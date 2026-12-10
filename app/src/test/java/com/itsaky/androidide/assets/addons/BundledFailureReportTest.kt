@@ -39,6 +39,18 @@ class BundledFailureReportTest {
 		override suspend fun awaitShown() = true
 
 		override suspend fun awaitDismissed() = dismissed.await()
+
+		var dismissCalls = 0
+
+		/** Set by a Dismiss tap whose exit animation has not ended yet. */
+		var buttonTapped = false
+
+		override fun dismissedByButton() = buttonTapped
+
+		override fun dismiss() {
+			dismissCalls++
+			dismissed.complete(false)
+		}
 	}
 
 	@Before
@@ -73,6 +85,33 @@ class BundledFailureReportTest {
 			assertThat(bars).hasSize(2)
 			assertThat(bars[1].failures).containsExactly(BundledPluginFailure("com.example.one", "boom"))
 			next.cancel()
+		}
+
+	@Test
+	fun `ending the report takes its bar away, so a covered screen leaves none behind the screen on top`() =
+		runTest {
+			val report = startReport()
+			assertThat(bars.single().dismissCalls).isEqualTo(0)
+
+			// Another screen covers this one: its report ends, as repeatOnLifecycle cancels it on pause.
+			report.cancel()
+			runCurrent()
+
+			assertThat(bars.single().dismissCalls).isEqualTo(1)
+			assertThat(record.unreportedFailures()).containsExactly(BundledPluginFailure("com.example.one", "boom"))
+		}
+
+	@Test
+	fun `a Dismiss tap counts even if the screen goes away before the bar has finished going`() =
+		runTest {
+			val report = startReport()
+
+			// Dismiss tapped, then a project opened over the screen during the exit animation.
+			bars.single().buttonTapped = true
+			report.cancel()
+			runCurrent()
+
+			assertThat(record.unreportedFailures()).isEmpty()
 		}
 
 	@Test
@@ -129,5 +168,24 @@ class BundledFailureReportTest {
 
 			assertThat(bars).isEmpty()
 			assertThat(report.isCompleted).isTrue()
+		}
+
+	@Test
+	fun `a failure in both logs is listed once, and dismissing the bar marks it in both`() =
+		runTest {
+			val loads = PluginLoadFailureRecord(File(tempFolder.root, "plugin_load_failures.properties"))
+			loads.update(mapOf("com.example.one" to "boom", "com.example.user" to "bad dex"))
+
+			val report = launch { listOf(loads, record).reportFailures(EmptyCoroutineContext) { FakeBar(it).also(bars::add) } }
+			runCurrent()
+			assertThat(bars.single().failures)
+				.containsExactly(BundledPluginFailure("com.example.one", "boom"), BundledPluginFailure("com.example.user", "bad dex"))
+
+			bars.single().dismissed.complete(true)
+			runCurrent()
+
+			assertThat(report.isCompleted).isTrue()
+			assertThat(loads.unreportedFailures()).isEmpty()
+			assertThat(record.unreportedFailures()).isEmpty()
 		}
 }

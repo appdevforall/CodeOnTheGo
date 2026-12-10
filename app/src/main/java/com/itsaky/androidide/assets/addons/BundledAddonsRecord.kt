@@ -32,7 +32,7 @@ data class BundledAddonsState(
  */
 class BundledAddonsRecord(
 	private val file: File,
-) {
+) : FailureLog {
 	@Synchronized
 	fun read(): BundledAddonsState? {
 		if (!file.isFile) return null
@@ -89,16 +89,29 @@ class BundledAddonsRecord(
 		write(state.copy(failures = kept + failures.map { (id, message) -> BundledPluginFailure(id, message) }))
 	}
 
-	/** The failures the user has not been told about, in the order recorded. */
+	/**
+	 * Drops the bundled plugins' load failures and returns them; the rejected copies, recorded under
+	 * their file names, and a failed sync stay. [PluginLoadFailureRecord] holds load failures from
+	 * ADFA-7383 on, so a plugin that loads again drops out of the error bar.
+	 */
 	@Synchronized
-	fun unreportedFailures(): List<BundledPluginFailure> = read()?.failures.orEmpty().filterNot { it.reported }
+	fun dropLoadFailures(): List<BundledPluginFailure> {
+		val state = read() ?: return emptyList()
+		val ids = state.pluginIds.toHashSet()
+		val (dropped, kept) = state.failures.partition { it.pluginId in ids }
+		if (dropped.isNotEmpty()) write(state.copy(failures = kept))
+		return dropped
+	}
+
+	@Synchronized
+	override fun unreportedFailures(): List<BundledPluginFailure> = read()?.failures.orEmpty().filterNot { it.reported }
 
 	/**
 	 * Marks [told] as told, and returns those that were not before. A failure recorded since [told]
 	 * was read, or recorded again with another message, stays unreported.
 	 */
 	@Synchronized
-	fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure> {
+	override fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure> {
 		val state = read() ?: return emptyList()
 		val keys = told.mapTo(HashSet()) { it.pluginId to it.message }
 		val pending = state.failures.filter { !it.reported && (it.pluginId to it.message) in keys }
@@ -137,7 +150,7 @@ class BundledAddonsRecord(
 		private const val TEMPLATE = "template"
 		private const val FAILURE = "failure"
 
-		// One instance per file, so @Synchronized serializes every caller: the setup and the main screen
+		// One instance per file, so @Synchronized serializes every caller: the setup and the screen in front
 		// both read, change and rewrite the file.
 		private val instances = ConcurrentHashMap<String, BundledAddonsRecord>()
 

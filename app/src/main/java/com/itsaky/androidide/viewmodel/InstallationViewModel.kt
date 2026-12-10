@@ -9,9 +9,11 @@ import com.itsaky.androidide.app.configuration.IJdkDistributionProvider
 import com.itsaky.androidide.assets.AssetsInstallationHelper
 import com.itsaky.androidide.assets.addons.BundledAddonsRecord
 import com.itsaky.androidide.assets.addons.BundledPluginStartup
+import com.itsaky.androidide.assets.addons.recordLoadFailures
 import com.itsaky.androidide.events.InstallationEvent
 import com.itsaky.androidide.models.StorageInfo
 import com.itsaky.androidide.plugins.manager.core.PluginManager
+import com.itsaky.androidide.plugins.manager.core.addonFailureReason
 import com.itsaky.androidide.resources.R
 import com.itsaky.androidide.utils.Environment
 import com.itsaky.androidide.utils.bytesToGigabytes
@@ -203,7 +205,9 @@ private suspend fun startBundledPluginsWithManager(context: Context) {
 	val manager = PluginManager.getInstance() ?: return
 	BundledPluginStartup(
 		record = BundledAddonsRecord.inFilesDir(context.filesDir),
-		reloadPlugins = { manager.loadPlugins() },
-		loadError = manager::getLoadError,
+		// Recorded as the start-up's list is, so dismissing a failure once covers the next start too,
+		// and under the load lock, so another load can't change the list it reads (ADFA-7383).
+		reloadPlugins = { manager.loadPlugins { recordLoadFailures(context, manager) } },
+		reason = ::addonFailureReason,
 	).start()
 }

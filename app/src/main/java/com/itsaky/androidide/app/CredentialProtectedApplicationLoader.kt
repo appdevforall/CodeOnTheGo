@@ -15,8 +15,7 @@ import com.itsaky.androidide.activities.editor.IDELogcatReader
 import com.itsaky.androidide.api.BuildOutputProvider
 import com.itsaky.androidide.api.LogsProvider
 import com.itsaky.androidide.assets.addons.BundleSyncAtStart
-import com.itsaky.androidide.assets.addons.BundledAddonsRecord
-import com.itsaky.androidide.assets.addons.BundledPluginStartup
+import com.itsaky.androidide.assets.addons.recordLoadFailures
 import com.itsaky.androidide.editor.schemes.IDEColorSchemeProvider
 import com.itsaky.androidide.eventbus.events.plugin.PluginCrashedEvent
 import com.itsaky.androidide.eventbus.events.preferences.PreferenceChangeEvent
@@ -402,18 +401,11 @@ internal object CredentialProtectedApplicationLoader :
 					val manager = pluginManager
 					if (manager != null) {
 						// Under the load lock, as Add-ons Manager installs are: the sync replaces plugin files.
-						val synced =
-							manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
+						manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
 						BundleSyncAtStart.loading()
-						manager.loadPlugins()
-						if (synced) {
-							// Plugins are loaded already; this only records the bundled ones that failed.
-							BundledPluginStartup(
-								record = BundledAddonsRecord.inFilesDir(context.filesDir),
-								reloadPlugins = {},
-								loadError = manager::getLoadError,
-							).start()
-						}
+						// Every plugin that failed, bundled or not, for the error bar, read under the load
+						// lock so another load can't change the list (ADFA-7383).
+						manager.loadPlugins { recordLoadFailures(context, manager) }
 					}
 					EditorDecorationBridge.init()
 					logger.info("Plugin system initialized successfully")
@@ -426,7 +418,7 @@ internal object CredentialProtectedApplicationLoader :
 		} catch (e: Exception) {
 			Sentry.captureException(e)
 			logger.error("Failed to initialize plugin system", e)
-			// No start-up coroutine will end the bundle check, so the main screen must not wait for it.
+			// No start-up coroutine will end the bundle check, so the screen in front must not wait for it.
 			BundleSyncAtStart.end()
 		}
 	}
