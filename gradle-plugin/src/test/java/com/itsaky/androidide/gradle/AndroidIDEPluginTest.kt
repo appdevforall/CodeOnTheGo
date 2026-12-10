@@ -19,7 +19,6 @@ package com.itsaky.androidide.gradle
 
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_ENABLED
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -34,13 +33,6 @@ class AndroidIDEPluginTest {
 		assertThat(result.output).doesNotContain("LogSender is disabled")
 	}
 
-	@Disabled(
-		"LogSenderPlugin reads ApplicationVariantBuilder.debuggable inside an AGP beforeVariants " +
-			"callback, which AGP forbids with PropertyAccessNotAllowedException, so enabling " +
-			"LogSender fails to configure ':app'. Same LogSenderPlugin/AGP issue that disables the " +
-			"debuggable-variants test in AndroidIDEInitScriptPluginTest. The fix (move the read to " +
-			"onVariants, which also covers JdwpPlugin) is ADFA-5433; re-enabling this test is ADFA-5459.",
-	)
 	@Test
 	fun `test logsender must be enabled if specified explicitly`(
 		@TempDir dir: File,
