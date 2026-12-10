@@ -48,12 +48,12 @@ class ShortcutActivity : ComponentActivity() {
 		super.onCreate(savedInstanceState)
 
 		// Rule 1: like DeepLinkActivity, never act before the IDE is usable. MainActivity sits past
-		// SplashActivity and OnboardingActivity, which enforce the terms, permissions, JDK and SDK
-		// install and the storage check, so SplashActivity decides what the user needs first.
+		// LauncherActivity and OnboardingActivity, which enforce the terms, permissions, JDK and SDK
+		// install and the storage check, so LauncherActivity decides what the user needs first.
 		if (!isIdeSetupComplete()) {
 			Toast.makeText(applicationContext, getString(string.msg_shortcut_setup_incomplete), Toast.LENGTH_LONG).show()
 			startActivity(
-				Intent(this, SplashActivity::class.java).apply {
+				Intent(this, LauncherActivity::class.java).apply {
 					addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 				},
 			)
