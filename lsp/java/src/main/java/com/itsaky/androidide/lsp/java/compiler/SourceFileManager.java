@@ -41,12 +41,14 @@ import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
@@ -75,12 +77,17 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 		NO_MODULE = new SourceFileManager(null, null);
 	}
 
-	public static void clearCache() {
+	/**
+	 * Closes every cached file manager and forgets them. Never waits; the returned future completes once all of them are closed, which for a manager whose compile is still running is when that compile ends (see closeOnceFree). Until then that compile reads class files through the cached JAR file systems, so those must stay open until it completes.
+	 */
+	public static CompletableFuture<Void> clearCache() {
+		final List<CompletableFuture<Void>> closes = new ArrayList<>();
 		for (final SourceFileManager fileManager : cachedFileManagers.values()) {
-			fileManager.closeOnceFree();
+			closes.add(fileManager.closeOnceFree());
 		}
 
 		cachedFileManagers.clear();
+		return CompletableFuture.allOf(closes.toArray(new CompletableFuture[0]));
 	}
 
 	public static SourceFileManager forModule(@NonNull ModuleProject project) {
@@ -280,22 +287,24 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 	/**
 	 * Closes this manager under its compile lock, so the close never overlaps a compile step (post, get or run) or a compiler's teardown on it; it can still land between a compile's post and its get. Never waits: clearCache() runs at shutdown, which must not block (ILanguageServer.shutdown), so while a compile holds the lock the close runs on a thread of its own once the lock is free.
 	 */
-	private void closeOnceFree() {
+	private CompletableFuture<Void> closeOnceFree() {
 		if (compileLock.tryLock()) {
 			try {
 				closeLogError();
 			} finally {
 				compileLock.unlock();
 			}
-			return;
+			return CompletableFuture.completedFuture(null);
 		}
 
-		final Thread deferred = new Thread(this::closeWhenLockFree, "SourceFileManagerClose");
+		final CompletableFuture<Void> closed = new CompletableFuture<>();
+		final Thread deferred = new Thread(() -> closeWhenLockFree(closed), "SourceFileManagerClose");
 		deferred.setDaemon(true);
 		deferred.start();
+		return closed;
 	}
 
-	private void closeWhenLockFree() {
+	private void closeWhenLockFree(final CompletableFuture<Void> closed) {
 		compileLock.lock();
 		try {
 			closeLogError();
@@ -304,6 +313,7 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 			LOG.warn("Failed to close SourceFileManager", err);
 		} finally {
 			compileLock.unlock();
+			closed.complete(null);
 		}
 	}
 
