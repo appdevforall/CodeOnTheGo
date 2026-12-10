@@ -182,9 +182,6 @@ jobs:
         if: env.nix_installed == 'false'
         uses: flox/install-flox-action@v2
 
-      - name: Require a Flox that can activate flox/base
-        uses: ./.github/actions/require-flox-version
-
       - name: Create google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -294,9 +291,6 @@ jobs:
       - name: Install Flox
         if: env.nix_installed == 'false'
         uses: flox/install-flox-action@v2
-
-      - name: Require a Flox that can activate flox/base
-        uses: ./.github/actions/require-flox-version
 
       - name: Create google-services.json
         env:

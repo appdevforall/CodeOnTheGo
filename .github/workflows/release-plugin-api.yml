@@ -22,9 +22,6 @@ jobs:
           ref: main
           persist-credentials: false
 
-      - name: Require a Flox that can activate flox/base
-        uses: ./.github/actions/require-flox-version
-
       - name: Build plugin-api jar
         run: |
           flox activate -d flox/base -- \

@@ -56,9 +56,6 @@ jobs:
         if: env.nix_installed == 'false'
         uses: flox/install-flox-action@v2
 
-      - name: Require a Flox that can activate flox/base
-        uses: ./.github/actions/require-flox-version
-
       - name: Run spotlessApply
         run: |
           flox activate -d flox/base -- ./gradlew spotlessApply --no-daemon

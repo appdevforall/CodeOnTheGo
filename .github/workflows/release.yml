@@ -167,9 +167,6 @@ jobs:
         if: env.nix_installed == 'false'
         uses: flox/install-flox-action@v2
 
-      - name: Require a Flox that can activate flox/base
-        uses: ./.github/actions/require-flox-version
-
       - name: Download release assets
         run: |
           flox activate -d flox/base -- ./gradlew :app:assetsDownloadRelease --no-daemon \
@@ -414,9 +411,6 @@ jobs:
       - name: Install Flox
         if: env.nix_installed == 'false'
         uses: flox/install-flox-action@v2
-
-      - name: Require a Flox that can activate flox/base
-        uses: ./.github/actions/require-flox-version
 
       - name: Create google-services.json
         env:
