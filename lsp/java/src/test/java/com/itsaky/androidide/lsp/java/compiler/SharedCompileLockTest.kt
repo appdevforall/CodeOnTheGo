@@ -95,6 +95,15 @@ class SharedCompileLockTest {
 	}
 
 	@Test
+	fun `destroy tears down at once when no compile holds the lock`() {
+		val before = second.compiler
+
+		second.destroy()
+
+		assertThat(second.compiler).isNotSameInstanceAs(before)
+	}
+
+	@Test
 	fun `destroy does not wait for another compiler's compile on the same file manager`() {
 		val firstEntered = CountDownLatch(1)
 		val finishFirst = CountDownLatch(1)

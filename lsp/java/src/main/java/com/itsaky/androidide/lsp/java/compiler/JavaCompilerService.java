@@ -180,9 +180,7 @@ public class JavaCompilerService implements CompilerProvider {
 	}
 
 	/**
-	 * Releases this compiler's cached compile. Never waits for another compiler's compile: shutdown calls this and must not block
-	 * (ILanguageServer.shutdown), so while another compiler on the shared file manager holds the lock, the teardown runs on a thread
-	 * of its own once the lock is free.
+	 * Releases this compiler's cached compile. Never waits for another compiler's compile: shutdown calls this and must not block (ILanguageServer.shutdown), so while another compiler on the shared file manager holds the lock, the teardown runs on a thread of its own once the lock is free.
 	 */
 	public void destroy() {
 		final ReentrantLock lock = fileManager.compileLock();
@@ -570,9 +568,8 @@ public class JavaCompilerService implements CompilerProvider {
 	private void tearDownWhenFree() {
 		try {
 			synchronizedTask.post(this::tearDown);
-		} catch (Throwable err) {
-			// Uncaught, it would end the process.
-			LOG.warn("Deferred compiler teardown failed", err);
+		} catch (Throwable ignored) {
+			// SynchronizedTask.post has logged it. Uncaught, it would end the process.
 		}
 	}
 
