@@ -126,14 +126,19 @@ class BackgroundIndexer<T : Indexable>(
 	 * @param fingerprint  Identifies the source's current content, or `null` to not track it.
 	 * @param provider     Lambda returning a [Flow] of entries. Resources the flow opens
 	 *                     are released when collection completes, fails or is cancelled.
+	 * @param importer     With a [fingerprint], writes the source some other way than [provider] (an
+	 *                     import of prebuilt rows, ADFA-7441) and returns how many entries it wrote. If it
+	 *                     throws anything but a cancellation, the failure is logged and [provider] runs instead.
 	 * @return The launched job, or the already-running one this call was folded into.
 	 */
 	fun indexSource(
 		sourceId: String,
 		skipIfExists: Boolean = true,
 		fingerprint: String? = null,
+		importer: (suspend (sourceId: String) -> Int)? = null,
 		provider: (sourceId: String) -> Flow<T>,
 	): Job {
+		require(importer == null || fingerprint != null) { "An importer needs a fingerprint" }
 		val existing = activeJobs[sourceId]
 		if (existing != null && fingerprint != null && fingerprint == existing.fingerprint && existing.job.isActive) {
 			log.debug("Skipping resubmit of already-running: {}", sourceId)
@@ -183,10 +188,11 @@ class BackgroundIndexer<T : Indexable>(
 					// this source's share. Duration and entry count are this source's own.
 					Memprof.section("Index library source", sourceId) { span ->
 						withContext(Dispatchers.IO) {
-							if (fingerprint != null) {
-								index.insertSource(sourceId, fingerprint, entries)
-							} else {
-								insertInBatches(entries)
+							val imported = importer?.let { tryImport(sourceId, it) }
+							when {
+								imported != null -> count = imported
+								fingerprint != null -> index.insertSource(sourceId, fingerprint, entries)
+								else -> insertInBatches(entries)
 							}
 						}
 						span.put("entries", count.toLong())
@@ -217,6 +223,20 @@ class BackgroundIndexer<T : Indexable>(
 		job.start()
 		return job
 	}
+
+	/** Runs [importer] for [sourceId]; returns its entry count, or null after logging a failure other than cancellation. */
+	private suspend fun tryImport(
+		sourceId: String,
+		importer: suspend (String) -> Int,
+	): Int? =
+		try {
+			importer(sourceId)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			log.warn("Import failed, indexing {} from its source instead", sourceId, e)
+			null
+		}
 
 	/** Inserts [entries] through [Index.insertAll] in batches of [BATCH_SIZE]. */
 	private suspend fun insertInBatches(entries: Flow<T>) {

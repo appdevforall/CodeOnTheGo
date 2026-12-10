@@ -24,6 +24,7 @@ import com.itsaky.androidide.build.config.downloadVersion
 import com.itsaky.androidide.plugins.conf.hasBundledAssets
 import com.itsaky.androidide.plugins.tasks.AddBrotliFileToAssetsTask
 import com.itsaky.androidide.plugins.tasks.AddFileToAssetsTask
+import com.itsaky.androidide.plugins.tasks.CompressPrebuiltJvmSymbolsTask
 import com.itsaky.androidide.plugins.tasks.GenerateInitScriptTask
 import com.itsaky.androidide.plugins.tasks.GradleWrapperGeneratorTask
 import com.itsaky.androidide.plugins.util.capitalized
@@ -52,11 +53,27 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 			val androidComponentsExtension =
 				extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
 
+			// ADFA-7441: the library symbols the app ships prebuilt, the same for every variant.
+			evaluationDependsOn(":lsp:jvm-symbol-index")
+			val prebuiltJvmSymbols =
+				tasks.register("compressPrebuiltJvmSymbols", CompressPrebuiltJvmSymbolsTask::class.java) {
+					val generator = ":lsp:jvm-symbol-index:generatePrebuiltJvmSymbols"
+					dependsOn(generator)
+					val symbolIndexBuild = rootProject.project(":lsp:jvm-symbol-index").layout.buildDirectory
+					inputDirectory.set(symbolIndexBuild.dir("prebuilt-jvm-symbols/generated"))
+					jarList.set(symbolIndexBuild.file("prebuilt-jvm-symbols/jars/jars.txt"))
+				}
+
 			androidComponentsExtension.onVariants { variant ->
 				val variantNameCapitalized = variant.name.capitalized()
 				variant.sources.assets?.addGeneratedSourceDirectory(
 					wrapperGeneratorTaskProvider,
 					GradleWrapperGeneratorTask::outputDirectory,
+				)
+
+				variant.sources.assets?.addGeneratedSourceDirectory(
+					prebuiltJvmSymbols,
+					CompressPrebuiltJvmSymbolsTask::outputDirectory,
 				)
 
 				// Add android-init.gradle to assets
