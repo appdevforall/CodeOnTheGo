@@ -47,6 +47,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -136,18 +138,68 @@ class JavaLanguageServerLifecycleTest {
 	// language, so shutdown closes them even when no Java file was used.
 	@Test
 	fun `shutdown closes cached JAR file systems even when no Java file was used`() {
-		val jar = temporaryFolder.newFile("lib.jar")
-		ZipOutputStream(jar.outputStream()).use { zip ->
-			zip.putNextEntry(ZipEntry("a/A.class"))
-			zip.write(byteArrayOf(0))
-			zip.closeEntry()
-		}
-		val fileSystem = CachingJarFileSystemProvider.newFileSystem(jar.toPath())!!
+		val fileSystem = CachingJarFileSystemProvider.newFileSystem(newJar())!!
 		val server = newServer()
 
 		server.shutdown()
 
 		assertThat(fileSystem.isOpen).isFalse()
+	}
+
+	// A file manager still compiling at shutdown closes only when its compile ends, and the compile
+	// reads class files through the cached JAR file systems until then: closing them at once failed
+	// it with a ClosedFileSystemException (moto g, a project closed during an analysis).
+	@Test
+	fun `shutdown closes the JAR file systems only once the file managers are closed`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
+		val jar = newJar()
+		val fileSystem = CachingJarFileSystemProvider.newFileSystem(jar)!!
+		val fileManagersClosed = CompletableFuture<Void>()
+		mockkStatic(SourceFileManager::class)
+		try {
+			every { SourceFileManager.clearCache() } returns fileManagersClosed
+
+			server.shutdown()
+
+			assertThat(fileSystem.isOpen).isTrue()
+			// The next project must not get the file system that is waiting to close.
+			assertThat(CachingJarFileSystemProvider.newFileSystem(jar)).isNotSameInstanceAs(fileSystem)
+			fileManagersClosed.complete(null)
+			assertThat(fileSystem.isOpen).isFalse()
+		} finally {
+			unmockkStatic(SourceFileManager::class)
+		}
+	}
+
+	// The re-sync reset drops R.jar's file system so completions see new resources, and closes it, with
+	// the retired ones, only once the file managers it cleared are closed: a compile still running on
+	// one of them reads class files through it.
+	@Test
+	fun `a re-sync closes R jar's file system only once the file managers are closed`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		val rJar = newJar("R.jar")
+		val lib = newJar()
+		val resources = CachingJarFileSystemProvider.newFileSystem(rJar)!!
+		val library = CachingJarFileSystemProvider.newFileSystem(lib)!!
+		val fileManagersClosed = CompletableFuture<Void>()
+		mockkStatic(SourceFileManager::class)
+		try {
+			every { SourceFileManager.clearCache() } returns fileManagersClosed
+
+			server.getCompiler(temporaryFolder.newFile("A.java").toPath())
+
+			assertThat(CachingJarFileSystemProvider.newFileSystem(rJar)).isNotSameInstanceAs(resources)
+			assertThat(resources.isOpen).isTrue()
+			assertThat(CachingJarFileSystemProvider.newFileSystem(lib)).isSameInstanceAs(library)
+			fileManagersClosed.complete(null)
+			assertThat(resources.isOpen).isFalse()
+			assertThat(library.isOpen).isTrue()
+		} finally {
+			unmockkStatic(SourceFileManager::class)
+		}
 	}
 
 	// A re-sync sets the lifecycle back to PENDING while the last project's compilers are alive,
@@ -174,7 +226,7 @@ class JavaLanguageServerLifecycleTest {
 		server.setupWithProject(emptyWorkspace())
 		mockkStatic(SourceFileManager::class)
 		try {
-			every { SourceFileManager.clearCache() } returns Unit
+			every { SourceFileManager.clearCache() } returns CompletableFuture.completedFuture(null)
 
 			server.shutdown()
 
@@ -436,6 +488,16 @@ class JavaLanguageServerLifecycleTest {
 		} finally {
 			unmockkObject(CacheFSInfoSingleton)
 		}
+	}
+
+	private fun newJar(name: String = "lib.jar"): Path {
+		val jar = temporaryFolder.newFile(name)
+		ZipOutputStream(jar.outputStream()).use { zip ->
+			zip.putNextEntry(ZipEntry("a/A.class"))
+			zip.write(byteArrayOf(0))
+			zip.closeEntry()
+		}
+		return jar.toPath()
 	}
 
 	private fun emptyWorkspace(): Workspace = mockk(relaxed = true) { every { subProjects } returns emptyList() }

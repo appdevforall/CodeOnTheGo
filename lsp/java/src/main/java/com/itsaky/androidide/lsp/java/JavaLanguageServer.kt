@@ -24,9 +24,10 @@ import com.itsaky.androidide.eventbus.events.editor.DocumentCloseEvent
 import com.itsaky.androidide.eventbus.events.editor.DocumentOpenEvent
 import com.itsaky.androidide.eventbus.events.editor.DocumentSelectedEvent
 import com.itsaky.androidide.javac.services.fs.CacheFSInfoSingleton
-import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.clearCache
-import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.clearCachesForPaths
-import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.closeRetired
+import com.itsaky.androidide.javac.services.fs.CachedJarFileSystem
+import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.closeAll
+import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.detachAll
+import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider.detachForPaths
 import com.itsaky.androidide.lsp.api.ILanguageClient
 import com.itsaky.androidide.lsp.api.ILanguageServer
 import com.itsaky.androidide.lsp.api.IServerSettings
@@ -92,6 +93,7 @@ import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import java.util.function.Supplier
@@ -271,16 +273,16 @@ class JavaLanguageServer : ILanguageServer {
 			// Blocks here if a reset is in flight (RESETTING can only be observed by another
 			// thread while the lock is held, never by us once we've acquired it), so this never
 			// races ensureProjectReset()'s own destroy/rebuild.
+			var fileManagersClosed: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
 			if (javacUsed) {
 				tearDown("javac compilers") { JavaCompilerProvider.getInstance().destroy() }
-				tearDown("source file managers") { SourceFileManager.clearCache() }
+				tearDown("source file managers") { fileManagersClosed = SourceFileManager.clearCache() }
 			}
 			// Whatever the lifecycle: project open fills this file-attribute cache and reads the boot
 			// classpath through the cached JAR file systems (ModuleProject.indexClasspaths()) even when
-			// no Java file is ever used, and a JAR whose listing changed leaves a retired file system
-			// that only clearCache() closes. No file manager is left to read them by now.
+			// no Java file is ever used, and a JAR whose listing changed leaves a retired file system.
 			tearDown("file attribute cache") { CacheFSInfoSingleton.clearCache() }
-			tearDown("JAR file systems") { clearCache() }
+			tearDown("JAR file systems") { closeOnceUnread(detachAll(), fileManagersClosed) }
 			compilerLifecycle = CompilerLifecycle.SHUTDOWN
 		}
 		EventBus.getDefault().unregister(this)
@@ -288,6 +290,20 @@ class JavaLanguageServer : ILanguageServer {
 		serverScope.cancel()
 		// Last, so a throwing listener cannot skip the rest; the listings would otherwise outlive the project.
 		JarListingCache.SHARED.clear()
+	}
+
+	/**
+	 * Closes JAR file systems already taken out of the cache once [fileManagersClosed] completes. A
+	 * file manager whose compile is still running closes only when that compile ends
+	 * (SourceFileManager.clearCache()), and until then the compile reads class files through these;
+	 * closing them at once failed it with a ClosedFileSystemException. The next project opens fresh
+	 * ones meanwhile.
+	 */
+	private fun closeOnceUnread(
+		fileSystems: List<CachedJarFileSystem>,
+		fileManagersClosed: CompletableFuture<Void>,
+	) {
+		fileManagersClosed.whenComplete { _, _ -> closeAll(fileSystems) }
 	}
 
 	/**
@@ -370,7 +386,7 @@ class JavaLanguageServer : ILanguageServer {
 			}
 		}
 
-		// Re-armed here as well as in ensureProjectReset(). A .java tab restored from the tab cache
+		// Re-armed here, not in ensureProjectReset(). A .java tab restored from the tab cache
 		// opens before the Gradle sync posts this event, and AnalyzeTimer fires once: that shot lands
 		// while pendingWorkspace is still null, finds no module, and returns NO_UPDATE. Without this
 		// the restored file then shows no diagnostics until the user types. Arming the timer builds
@@ -400,16 +416,14 @@ class JavaLanguageServer : ILanguageServer {
 				JavaCompilerService.NO_MODULE_COMPILER.destroy()
 
 				// Clear cached file managers
-				SourceFileManager.clearCache()
+				val fileManagersClosed = SourceFileManager.clearCache()
 
 				// Clear cached JAR file system for R.jar
 				// Using the cached instance will result in completions not being updated for updated resources
 				// TODO Clearing caches for JAR files ending with '/R.jar' is probably not a good idea
 				//    Maybe this could be improved by using data from the AndroidModule project model
-				clearCachesForPaths { path: String -> path.endsWith("/R.jar") }
-
-				// The file managers that held the superseded JAR file systems were closed above
-				closeRetired()
+				// With them go the superseded file systems, which the managers closed above may hold.
+				closeOnceUnread(detachForPaths { path: String -> path.endsWith("/R.jar") }, fileManagersClosed)
 
 				// Clear cached module-specific compilers
 				JavaCompilerProvider.getInstance().destroy()
@@ -421,7 +435,10 @@ class JavaLanguageServer : ILanguageServer {
 					}
 					SourceFileManager.forModule(subModule)
 				}
-				startOrRestartAnalyzeTimer()
+				// No re-arm here: setupWithProject() and onContentChange() arm the timer, and the analysis
+				// that usually runs this reset is the one a re-arm would schedule. Re-arming started a
+				// second analysis 400 ms into the first one's javac start, and the two raced on the
+				// module's shared JavacFileManager (ConcurrentModificationException, ADFA-5052).
 			} catch (e: Throwable) {
 				// Throwable, not Exception: the class-init this whole change defers is exactly what
 				// fails as an Error -- OutOfMemoryError, or ExceptionInInitializerError /
