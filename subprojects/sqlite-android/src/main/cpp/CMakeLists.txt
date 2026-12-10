@@ -5,6 +5,8 @@ project(sqlite3x C CXX)
 # requery's JNI glue and the SQLite amalgamation; see ../../../README.md and ../../../vendor.sh
 set(GLUE ${CMAKE_CURRENT_SOURCE_DIR}/../../../upstream/requery/sqlite-android/src/main/jni/sqlite)
 set(SQLITE ${CMAKE_CURRENT_SOURCE_DIR}/../../../upstream/sqlite)
+# Android's phone-number comparison, from AOSP (ADFA-7457)
+set(AOSP ${CMAKE_CURRENT_SOURCE_DIR}/../../../upstream/aosp)
 
 # The library keeps requery's name: apps load it by that name, and the SQLite debugger looks for
 # sqlite3_auto_extension in it.
@@ -18,9 +20,13 @@ add_library(sqlite3x SHARED
 	${GLUE}/CursorWindow.cpp
 	${GLUE}/JNIHelp.cpp
 	${GLUE}/JNIString.cpp
-	${SQLITE}/sqlite3.c)
+	${SQLITE}/sqlite3.c
+	# Android's own SQL functions (ADFA-7457)
+	cogo_android.cpp
+	${AOSP}/PhoneNumberUtils.cpp
+	${AOSP}/OldPhoneNumberUtils.cpp)
 
-target_include_directories(sqlite3x PRIVATE ${GLUE} ${SQLITE})
+target_include_directories(sqlite3x PRIVATE ${GLUE} ${SQLITE} ${AOSP} ${CMAKE_CURRENT_SOURCE_DIR})
 
 # flox sets CPATH to the host JDK's headers, and the compiler searches it before the NDK's, so
 # "jni.h" would be the desktop JDK's, which lacks the C_JNIEnv that requery's JNIHelp.h uses.
