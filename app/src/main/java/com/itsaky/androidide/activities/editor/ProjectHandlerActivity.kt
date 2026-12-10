@@ -748,8 +748,8 @@ abstract class ProjectHandlerActivity :
 	 * the archive cannot be parsed, which the caller treats as an unknown occupant and asks about.
 	 *
 	 * It parses with the application's package manager, as [pendingInstallNote] does: it runs on an IO
-	 * thread, and the activity's package manager holds the activity, which the platform parser may keep
-	 * on that thread (ADFA-7564).
+	 * thread, and the activity's package manager holds the activity's context, which the platform parser
+	 * may keep on that thread (ADFA-7564).
 	 *
 	 * @param apk the built APK; parsed with the package manager, so it must exist on disk.
 	 */
