@@ -2946,8 +2946,8 @@ open class EditorHandlerActivity :
 				// callback when its lookup finishes (see the identity checks in the deep-link path).
 				latestDeepLinkRequest = null
 				// As the wildcard path does: roll back what a named link still resolving had captured, unless
-				// a close dialog is up, which then owns the capture.
-				if (!confirmCloseInProgress) restoreIntentToStayingProject()
+				// a close dialog is up, which then owns the capture, or a close is committed (see there).
+				if (!confirmCloseInProgress && !closeCommitted) restoreIntentToStayingProject()
 				when (request) {
 					// The existing project-switch path: asks with the close-project dialog, which also
 					// deals with unsaved files, and does nothing when that project is already open.
@@ -3095,7 +3095,11 @@ open class EditorHandlerActivity :
 			// "superseded" without restoring anything, so nothing else ever clears the capture and the
 			// next real switch would skip its own. Roll it back here. When a close dialog is already up
 			// for that switch it owns the capture, and its cancel or confirm path is what resolves it.
-			if (!confirmCloseInProgress) restoreIntentToStayingProject()
+			// Once a close is committed nothing is rolled back either: "Save and close" has already reset
+			// confirmCloseInProgress, and the roll-back would point the project manager and
+			// lastOpenedProject back at the project being left while the confirmed switch still opens, with
+			// bookkeeping it already recorded, so a cold start would reopen the old project.
+			if (!confirmCloseInProgress && !closeCommitted) restoreIntentToStayingProject()
 			openInCurrentProject(request)
 			return
 		}

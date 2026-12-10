@@ -27,6 +27,7 @@ import com.itsaky.androidide.databinding.ActivityEditorBinding
 import com.itsaky.androidide.databinding.ContentEditorBinding
 import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
 import com.itsaky.androidide.models.DeepLinkRequest
+import com.itsaky.androidide.models.EditorIntentExtras
 import com.itsaky.androidide.models.PendingFileRequest
 import com.itsaky.androidide.projects.IProjectManager
 import io.mockk.every
@@ -292,6 +293,21 @@ class WildcardDeepLinkEditorTest {
 
 		assertThat(activity.field("capturedPendingFileRequestBeforeSwitch").getBoolean(activity)).isTrue()
 		assertThat(activity.field("stayingProjectPathBeforeSwitch").get(activity)).isEqualTo("/anywhere/MyApp")
+	}
+
+	// "Save and close" has committed, which resets confirmCloseInProgress, and the confirmed switch
+	// still opens. Rolling the capture back here would point the bookkeeping at the project being left.
+	@Test
+	fun `a wildcard leaves the capture alone once a close is committed`() {
+		projectManager("/anywhere/MyApp", ready = true)
+		val activity = activity()
+		activity.captureForSwitch()
+		activity.field("closeCommitted").setBoolean(activity, true)
+
+		activity.deliver(wildcard)
+
+		assertThat(activity.field("stayingProjectPathBeforeSwitch").get(activity)).isEqualTo("/anywhere/MyApp")
+		assertThat(activity.intent.hasExtra(EditorIntentExtras.EXTRA_PROJECT_PATH)).isFalse()
 	}
 
 	// The project path is read once, on the calling thread: a switch landing before the IO thread
