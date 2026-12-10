@@ -366,7 +366,7 @@ class JavaLanguageServer : ILanguageServer {
 				// Using the cached instance will result in completions not being updated for updated resources
 				// TODO Clearing caches for JAR files ending with '/R.jar' is probably not a good idea
 				//    Maybe this could be improved by using data from the AndroidModule project model
-				// With them go the superseded file systems, which only the managers closed above held.
+				// With them go the superseded file systems, which the managers closed above may hold.
 				closeOnceUnread(detachForPaths { path: String -> path.endsWith("/R.jar") }, fileManagersClosed)
 
 				// Clear cached module-specific compilers

@@ -41,8 +41,10 @@ import kotlin.io.path.pathString
  * Every open checks the JAR against [JarListingCache.SHARED]; when the JAR changed on disk, a new
  * file system is opened on the new listing. The superseded one is retired, not closed: javac's
  * archive containers keep the file system they opened until their file manager is closed, and a
- * closed one throws an unchecked `ClosedFileSystemException` from `Files.exists`. Retired file
- * systems are closed by [closeRetired] and [clearCache], once the file managers are gone.
+ * closed one throws an unchecked `ClosedFileSystemException` from `Files.exists`. The language
+ * server takes retired and cached file systems out with [detachForPaths] and closes them with
+ * [closeAll] once the file managers that may read them are closed; [clearCache] and
+ * [closeRetired] close at once.
  *
  * @author Akash Yadav
  */
