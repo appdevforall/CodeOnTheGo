@@ -79,7 +79,8 @@ internal class StartupSync {
  * What the screen in front waits for before it reads the add-on failures. [showProgress] runs
  * while a sync installs files, and [hideProgress] when it ends. Loading the plugins can hang in a
  * plugin's own start-up, so that wait stops after [loadTimeoutMs] and the failures recorded so far
- * are read. A plugin system that has not started after [startTimeoutMs] is not waited for at all.
+ * are read. The hung plugin is not among them: failures are recorded only once loading returns, and
+ * until it does, every call waits [loadTimeoutMs] again. A plugin system that has not started after [startTimeoutMs] is not waited for at all.
  */
 suspend fun awaitBundleSync(
 	state: StateFlow<BundleSyncState>,

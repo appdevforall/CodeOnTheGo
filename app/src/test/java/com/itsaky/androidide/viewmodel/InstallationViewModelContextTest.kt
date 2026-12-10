@@ -1,6 +1,7 @@
 package com.itsaky.androidide.viewmodel
 
 import android.content.Context
+import android.content.res.Configuration
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.app.configuration.IJdkDistributionProvider
 import com.itsaky.androidide.assets.AssetsInstallationHelper
@@ -31,15 +32,20 @@ class InstallationViewModelContextTest {
 	private val appContext: Context = mockk(relaxed = true)
 	private val setupContext: Context = mockk(relaxed = true)
 
+	// The screen's configuration carries the in-app language, which below Android 13 only activities have.
+	private val screenConfiguration: Configuration = mockk()
+
 	@After
 	fun tearDown() {
 		unmockkAll()
 	}
 
 	@Test
-	fun `setup work gets an application-based context, not the screen's`() {
+	fun `setup work gets an application-based context with the screen's configuration`() {
 		every { screenContext.applicationContext } returns appContext
-		every { appContext.createConfigurationContext(any()) } returns setupContext
+		every { screenContext.resources.configuration } returns screenConfiguration
+		// Any other configuration gets the relaxed mock's default context, which the checks below reject.
+		every { appContext.createConfigurationContext(screenConfiguration) } returns setupContext
 
 		val startedWith = mutableListOf<Context>()
 		val viewModel =
