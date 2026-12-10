@@ -273,6 +273,37 @@ class McpProtocolTest {
 		assertEquals(McpProtocol.MAX_BATCH_MESSAGES, JSONArray(p.post(atLimit.toString(), s, null).body!!).length())
 	}
 
+	@Test(timeout = 20_000)
+	fun notificationsCancelledIsActedOnInABatchPastItsReplyBudget() {
+		val blocker = Blocker()
+		val echoes = McpTool("echo", "Echo", "Returns its arguments.") { args, _, _ -> JSONObject().put("got", args) }
+		val p = McpProtocol(listOf(blocker.tool, echoes), "test", { "s${++sessionNumber}" })
+		val s = p.post(initBody(), null, null).headers[McpProtocol.SESSION_HEADER]!!
+		val t = Thread { p.post(request(7, "tools/call", JSONObject().put("name", "blocks")).toString(), s, null) }
+		t.start()
+		assertTrue("the tool never started", blocker.entered.await(5, TimeUnit.SECONDS))
+		// one echo of half the budget replies with twice that, so the cancel comes past the budget
+		val big = "x".repeat(McpProtocol.MAX_BATCH_REPLY_CHARS / 2)
+		val batch =
+			JSONArray()
+				.put(request(1, "tools/call", JSONObject().put("name", "echo").put("arguments", JSONObject().put("v", big))))
+				.put(request(2, "ping"))
+				.put(
+					JSONObject()
+						.put("jsonrpc", "2.0")
+						.put("method", "notifications/cancelled")
+						.put("params", JSONObject().put("requestId", 7)),
+				)
+		val replies = JSONArray(p.post(batch.toString(), s, null).body!!)
+		assertEquals(
+			"the ping past the budget is still skipped",
+			McpProtocol.BATCH_BUDGET_EXCEEDED,
+			replies.getJSONObject(1).getJSONObject("error").getInt("code"),
+		)
+		assertTrue("a cancel past the reply budget was dropped", blocker.cancelled.await(1, TimeUnit.SECONDS))
+		t.join(5_000)
+	}
+
 	@Test fun batchPastTheReplyBudgetAnswersTheRestWithAnErrorWithoutRunningThem() {
 		val p = protocol()
 		val s = session(p)
@@ -888,7 +919,9 @@ class McpProtocolTest {
 				.toString()
 		assertEquals("another session cannot cancel it", 202, p.post(cancelOf(7), other, null).status)
 		assertEquals("a string id is another request", 202, p.post(cancelOf("7"), s, null).status)
-		assertFalse(blocker.cancelled.await(200, TimeUnit.MILLISECONDS))
+		val notJsonRpc2 = "{\"jsonrpc\":\"1.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}"
+		assertEquals(202, p.post(notJsonRpc2, s, null).status)
+		assertFalse("a message that is not JSON-RPC 2.0 cancelled the call", blocker.cancelled.await(200, TimeUnit.MILLISECONDS))
 		// 7.0 is the same JSON number as 7; written by hand, as org.json would write 7
 		val asDecimal = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7.0}}"
 		assertEquals(202, p.post(asDecimal, s, null).status)

@@ -1370,6 +1370,56 @@ class DatabaseToolsTest {
 		}
 	}
 
+	@Test(timeout = 20_000)
+	fun aCallCancelledWhileWaitingForTheLockLogsItsWait() {
+		val time = AtomicLong(now)
+		val lines = mutableListOf<String>()
+		val t = DatabaseTools(engine, dir, time::get, log = { synchronized(lines) { lines += it } })
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			val cancel = McpCancel()
+			val waiting = Running { toolNamed(t, "get_stats").run(db(), null, cancel) }
+			val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (!waitsForTheLock(waiting.thread)) {
+				assertTrue("the second call never waited", System.nanoTime() < giveUp)
+				Thread.sleep(5)
+			}
+			time.addAndGet(5_000)
+			cancel.cancel("the client closed the connection")
+			assertTrue(waiting.finishesWithin(1_000))
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(first.finishesWithin(5_000))
+		val line = synchronized(lines) { lines.first { it.startsWith("get_stats") } }
+		assertTrue(line, line.startsWith("get_stats: waited 5000 ms for the lock") && line.endsWith(", cancelled"))
+	}
+
+	@Test fun getStatsEndsWhenCancelledDuringATableCountInsteadOfReportingItAsTheCount() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val cancel = McpCancel()
+		engine.answer = { _, _, sql, _ ->
+			when {
+				sql.startsWith("SELECT name FROM sqlite_master") -> {
+					QueryResult(listOf("name"), listOf(listOf("t")), 0, false)
+				}
+
+				sql.startsWith("SELECT COUNT(*)") -> {
+					cancel.cancel("the client closed the connection")
+					throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+				}
+
+				else -> {
+					QueryResult(listOf("x"), listOf(listOf(1L)), 0, false)
+				}
+			}
+		}
+		val outcome = runCatching { toolNamed(tools, "get_stats").run(db(), null, cancel) }
+		val e = outcome.exceptionOrNull()
+		assertTrue("a cancelled get_stats returned ${outcome.getOrNull()}", e is McpToolError && e.details!!.getBoolean("cancelled"))
+	}
+
 	@Test fun aStoppedQueryIsLoggedAsServerStopping() {
 		val lines = mutableListOf<String>()
 		val t = DatabaseTools(engine, dir, { now }, log = { synchronized(lines) { lines += it } })

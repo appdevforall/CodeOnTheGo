@@ -201,8 +201,13 @@ class McpProtocol(
 		val replies = mutableListOf<JSONObject>()
 		var chars = 0L
 		for (message in messages) {
+			// A notification is always handled: it is cheap and gets no reply, and notifications/cancelled
+			// must reach its call even in a batch that is past its budget or whose client left.
+			val notification = (message as? JSONObject)?.let { it.opt("method") is String && !it.has("id") } == true
 			val reply =
-				if (cancel.cancelled) {
+				if (notification) {
+					handle(message, deadline, sessionId, cancel)
+				} else if (cancel.cancelled) {
 					cancelled(message, cancel)
 				} else if (chars >= MAX_BATCH_REPLY_CHARS) {
 					skipped(message)
@@ -314,7 +319,7 @@ class McpProtocol(
 		if (!hasId) {
 			// A notification, such as notifications/initialized: no answer. notifications/cancelled names a
 			// call of the same session that may be running on another connection.
-			if (method == "notifications/cancelled") {
+			if (method == "notifications/cancelled" && m.optString("jsonrpc") == "2.0") {
 				val requestId = m.optJSONObject("params")?.opt("requestId")
 				if (requestId != null && validId(requestId)) {
 					running[runningKey(session, requestId)]?.cancel("the client cancelled the request")

@@ -198,7 +198,10 @@ class DatabaseTools internal constructor(
 			val before = clock()
 			if (cancel.cancelled) throw cancelledError()
 			while (!lock.tryLock(LOCK_POLL_MS, TimeUnit.MILLISECONDS)) {
-				if (cancel.cancelled) throw cancelledError()
+				if (cancel.cancelled) {
+					waitedMs += clock() - before
+					throw cancelledError()
+				}
 				if (clock() >= deadline) {
 					// The same error as the engine's for a query that starts past its deadline.
 					waitedMs += clock() - before
@@ -583,6 +586,8 @@ class DatabaseTools internal constructor(
 							limits,
 						).rows.firstOrNull()?.firstOrNull()
 					} catch (e: McpToolError) {
+						// One table's failure is its count's text; a cancel or a server stop ends the call.
+						if (e.details?.optBoolean("cancelled") == true || e.details?.optBoolean("server_stopping") == true) throw e
 						e.message
 					}
 				counts.put(t, encodeValue(n))
