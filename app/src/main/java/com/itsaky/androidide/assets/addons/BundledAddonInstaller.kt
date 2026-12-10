@@ -7,8 +7,11 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * A bundled add-on after installation. [pluginId] is set for a plugin that reached its folder. A
@@ -97,34 +100,45 @@ class BundledAddonInstaller(
 		checkContent: () -> Unit,
 	): InstalledAddon {
 		var pluginId: String? = null
+		// Copies of the builds this one replaces, kept until it lands.
+		val backups = mutableListOf<Backup>()
 		val file =
 			try {
 				// The scan for other builds of the ID and the move into place must not interleave with another
 				// plugin's: setup installs add-ons in parallel, and two bundled plugins of one ID would both land.
 				synchronized(pluginInstallLock) {
-					AtomicFiles.writeInto(
-						pluginsDir,
-						{ input.copyToFile(it) },
-						{ copy ->
-							checkContent()
-							val id =
-								try {
-									readPluginId(copy)
-								} catch (e: Exception) {
-									logger.warn("Could not read the manifest of bundled plugin {}", fileName, e)
-									null
-								} ?: throw RejectedAddonException(UNREADABLE_MANIFEST)
-							checkPluginId(id).onFailure { throw RejectedAddonException(it.message ?: "invalid plugin ID") }
-							val name = "${PluginBuildFiles.fileStem(id, copy)}.$PLUGIN_ARCHIVE_EXTENSION"
-							// 255 bytes is the longest file name the file system takes.
-							if (name.toByteArray(Charsets.UTF_8).size > MAX_FILE_NAME_BYTES) {
-								throw RejectedAddonException("its plugin ID is too long")
-							}
-							replaceOtherBuilds(id, name, copy)
-							pluginId = id
-							name
-						},
-					)
+					val landed =
+						try {
+							AtomicFiles.writeInto(
+								pluginsDir,
+								{ input.copyToFile(it) },
+								{ copy ->
+									checkContent()
+									val id =
+										try {
+											readPluginId(copy)
+										} catch (e: Exception) {
+											logger.warn("Could not read the manifest of bundled plugin {}", fileName, e)
+											null
+										} ?: throw RejectedAddonException(UNREADABLE_MANIFEST)
+									checkPluginId(id).onFailure { throw RejectedAddonException(it.message ?: "invalid plugin ID") }
+									val name = "${PluginBuildFiles.fileStem(id, copy)}.$PLUGIN_ARCHIVE_EXTENSION"
+									// 255 bytes is the longest file name the file system takes.
+									if (name.toByteArray(Charsets.UTF_8).size > MAX_FILE_NAME_BYTES) {
+										throw RejectedAddonException("its plugin ID is too long")
+									}
+									replaceOtherBuilds(id, name, copy, backups)
+									pluginId = id
+									name
+								},
+							)
+						} catch (e: Throwable) {
+							// The new build did not land: put back the builds it was to replace, so the ID keeps one.
+							restore(backups, e)
+							throw e
+						}
+					backups.forEach { it.copy.delete() }
+					landed
 				}
 			} catch (e: RejectedAddonException) {
 				// writeInto has deleted the scratch copy. A write error (disk full) still propagates.
@@ -137,12 +151,14 @@ class BundledAddonInstaller(
 	 * Before [copy] of [pluginId] lands as [fileName]: removes the other installed builds of that ID if
 	 * replacing them is allowed (see the class), and rejects [copy] otherwise. A build of the same name
 	 * is the same bytes and is overwritten in place. Throws an I/O error when a build stays after
-	 * removal, so the two never load together.
+	 * removal, so the two never load together. Each removed build is first copied into [backups], for
+	 * the caller to put back if [copy] does not land.
 	 */
 	private fun replaceOtherBuilds(
 		pluginId: String,
 		fileName: String,
 		copy: File,
+		backups: MutableList<Backup>,
 	) {
 		val others = otherBuilds(pluginId, fileName)
 		if (others.isEmpty()) return
@@ -150,12 +166,60 @@ class BundledAddonInstaller(
 			val incoming = signatureOf(copy)
 			others.forEach { installed -> signatureVerdict(incoming, signatureOf(installed))?.let { throw RejectedAddonException(it) } }
 		}
+		others.forEach { backups += backUp(it) }
 		removeOtherBuilds(pluginId, others)
 		val left = otherBuilds(pluginId, fileName)
 		if (left.isNotEmpty()) {
 			throw IOException("Could not remove the installed build of $pluginId: ${left.joinToString { it.name }}")
 		}
 	}
+
+	/**
+	 * A copy of [build] under a hidden name that does not end in `.cgp`, so nothing loads it: a hard link
+	 * where the file system has them, else a full copy.
+	 */
+	private fun backUp(build: File): Backup {
+		val copy = File(pluginsDir, ".${UUID.randomUUID()}$BACKUP_SUFFIX")
+		try {
+			Files.createLink(copy.toPath(), build.toPath())
+		} catch (e: Exception) {
+			try {
+				Files.copy(build.toPath(), copy.toPath(), StandardCopyOption.COPY_ATTRIBUTES)
+			} catch (copyError: IOException) {
+				copy.delete()
+				copyError.addSuppressed(e)
+				throw copyError
+			}
+		}
+		return Backup(build, copy)
+	}
+
+	/**
+	 * Puts each of [backups] back under its build's name, unless that build is still there. A backup that
+	 * can't be put back is left in place and logged, and its error added to [cause].
+	 */
+	private fun restore(
+		backups: List<Backup>,
+		cause: Throwable,
+	) {
+		backups.forEach { backup ->
+			try {
+				if (backup.original.exists()) {
+					backup.copy.delete()
+				} else {
+					AtomicFiles.moveInto(backup.copy, backup.original)
+				}
+			} catch (e: IOException) {
+				logger.error("Could not put back {}; its copy stays as {}", backup.original.name, backup.copy.name, e)
+				cause.addSuppressed(e)
+			}
+		}
+	}
+
+	private class Backup(
+		val original: File,
+		val copy: File,
+	)
 
 	/** Null when a build signed [installed] may be replaced by one signed [incoming]; else why not. */
 	private fun signatureVerdict(
@@ -184,6 +248,9 @@ class BundledAddonInstaller(
 
 	internal companion object {
 		private const val MAX_FILE_NAME_BYTES = 255
+
+		// Not `.cgp`, so no loader reads a backup, and not `.partial`, the scratch copies' suffix.
+		private const val BACKUP_SUFFIX = ".replaced"
 
 		private val logger = LoggerFactory.getLogger(BundledAddonInstaller::class.java)
 
