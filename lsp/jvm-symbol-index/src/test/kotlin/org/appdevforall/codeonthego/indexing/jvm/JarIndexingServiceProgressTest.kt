@@ -3,8 +3,8 @@ package org.appdevforall.codeonthego.indexing.jvm
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.memprof.Memprof
-import com.itsaky.androidide.projects.api.Workspace
+import org.appdevforall.codeonthego.memprof.Memprof
+import org.appdevforall.codeonthego.projects.api.Workspace
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job

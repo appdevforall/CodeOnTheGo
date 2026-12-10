@@ -3,7 +3,7 @@ package org.appdevforall.codeonthego.indexing
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.logging.provider.IdeLogRouter
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
 import org.appdevforall.codeonthego.indexing.api.IndexField

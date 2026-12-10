@@ -1,12 +1,12 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import android.content.Context
-import com.itsaky.androidide.memprof.Memprof
-import com.itsaky.androidide.projects.ProjectManagerImpl
-import com.itsaky.androidide.projects.api.AndroidModule
-import com.itsaky.androidide.projects.api.ModuleProject
-import com.itsaky.androidide.projects.api.Workspace
-import com.itsaky.androidide.projects.models.bootClassPaths
+import org.appdevforall.codeonthego.memprof.Memprof
+import org.appdevforall.codeonthego.projects.ProjectManagerImpl
+import org.appdevforall.codeonthego.projects.api.AndroidModule
+import org.appdevforall.codeonthego.projects.api.ModuleProject
+import org.appdevforall.codeonthego.projects.api.Workspace
+import org.appdevforall.codeonthego.projects.models.bootClassPaths
 import kotlinx.coroutines.Job
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry

@@ -17,7 +17,7 @@
 
 package com.itsaky.androidide.treesitter.api
 
-import com.itsaky.androidide.utils.RecyclableObjectPool
+import org.appdevforall.codeonthego.utils.RecyclableObjectPool
 
 /**
  * Returns this [RecyclableObjectPool.Recyclable] object to the pool from the [TreeSitterObjectPoolProvider].

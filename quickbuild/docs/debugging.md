@@ -19,7 +19,7 @@ sections 5 and 6 need it, sections 1 to 4 do not.
 
 **Flag files are read once per process.** `FeatureFlags.initialize()` caches on first call; only
 startup (`refresh()` after unlock) and tests re-read, so creating or deleting a flag file changes nothing until CoGo restarts
-([`FeatureFlags.kt`](../../common/src/main/java/com/itsaky/androidide/utils/FeatureFlags.kt)).
+([`FeatureFlags.kt`](../../common/src/main/java/org/appdevforall/codeonthego/utils/FeatureFlags.kt)).
 
 ## 1. My edit did not show up: work down this list
 
@@ -45,7 +45,7 @@ answers.
 6. **Is the app on screen actually the proxy app?** A Standard Run install occupies the same
    package slot, so both look identical from the launcher. Three markers:
    - the installed package declares `android:appComponentFactory` =
-     `com.itsaky.androidide.quickbuild.runtime.QuickBuildAppComponentFactory`
+     `org.appdevforall.codeonthego.quickbuild.runtime.QuickBuildAppComponentFactory`
      ([`RealIdInstall.kt`](../core/src/main/java/org/appdevforall/cotg/quickbuild/domain/reload/RealIdInstall.kt));
    - it logs under the tag `QB-Runtime`;
    - it has a `files/quickbuild/payload/` directory once a deploy has landed.
@@ -106,12 +106,12 @@ guessed. Each tag is still usable on its own (`adb logcat -s QB-SessionManager`)
 the current set rather than trust a doc:
 
 ```bash
-grep -rn 'getLogger("QB-' quickbuild app/src/main/java/com/itsaky/androidide
+grep -rn 'getLogger("QB-' quickbuild app/src/main/java/org/appdevforall/codeonthego
 ```
 
 The prefix exists because CoGo's slf4j binding trims any tag over **23 characters** to its
 last 23, overwriting the first two with `..`
-([`LogTagUtils.java`](../../logger/src/main/java/com/itsaky/androidide/utils/LogTagUtils.java),
+([`LogTagUtils.java`](../../logger/src/main/java/org/appdevforall/codeonthego/utils/LogTagUtils.java),
 `LogUtils.MAX_TAG_LENGTH = 23`). Class-derived names used to blow that limit and arrive
 unsearchable, e.g. `QuickBuildSessionManager` as `..ckBuildSessionManager`. So a new logger
 must be an explicit name of 23 characters or fewer, prefix included; `LogUtilsTest` pins both
@@ -195,7 +195,7 @@ Four traps in that table:
 - **The scratch tree is deleted on session teardown**, so inspect it while the session is
   live. Its directory name is `<sanitized project basename>-<first 16 hex of SHA-256 of the
   normalized absolute project path>`
-  ([`ProjectStorageKey.kt`](../../shared/src/main/java/com/itsaky/androidide/utils/ProjectStorageKey.kt),
+  ([`ProjectStorageKey.kt`](../../shared/src/main/java/org/appdevforall/codeonthego/utils/ProjectStorageKey.kt),
   shared with relocated Gradle build output), so `ls` the parent rather than trying to compute it.
 - **The generation counter's directory is `.androidide`, not `.cg`.** CoGo's project cache dir
   was renamed to `.cg`; this one path is hardcoded to the old name in
@@ -204,7 +204,7 @@ Four traps in that table:
   what is running.
 - **`resources.arsc` is not a resource table.** It holds the whole relinked resource apk;
   the filename is historical
-  ([`PayloadPersistence.java`](../runtime/src/main/java/com/itsaky/androidide/quickbuild/runtime/PayloadPersistence.java)).
+  ([`PayloadPersistence.java`](../runtime/src/main/java/org/appdevforall/codeonthego/quickbuild/runtime/PayloadPersistence.java)).
 - **The baseline is inside the APK, not on disk** - `assets/quickbuild/gen-0.dex`, with its
   stamped generation beside it at `assets/quickbuild/baseline-generation.txt`. Component names
   reach CoGo through the `manifest-info.json`/`setup.json` build intermediates, not an APK asset.
@@ -215,7 +215,7 @@ With `CodeOnTheGo.qbbench` present on a **debug** build, two extra listeners run
 shipping analytics sink and append to a JSON-lines file. (The whole benchmark surface lives in
 `app/src/debug/`, so a release APK has none of it, flag or no flag.) One object per line, each carrying `"v":1` and a
 wall-clock `wallMs`
-([`BenchEventsFile.kt`](../../app/src/debug/java/com/itsaky/androidide/quickbuild/BenchEventsFile.kt)).
+([`BenchEventsFile.kt`](../../app/src/debug/java/org/appdevforall/codeonthego/quickbuild/BenchEventsFile.kt)).
 
 ```bash
 adb shell run-as com.itsaky.androidide \
@@ -238,8 +238,8 @@ Seven event types:
 
 The harness string-compares these literals and historical files carry them, so a rename in
 code must not change them
-([`BenchQuickBuildMetricsSink.kt`](../../app/src/debug/java/com/itsaky/androidide/quickbuild/BenchQuickBuildMetricsSink.kt),
-[`BenchStateRecorder.kt`](../../app/src/debug/java/com/itsaky/androidide/quickbuild/BenchStateRecorder.kt)).
+([`BenchQuickBuildMetricsSink.kt`](../../app/src/debug/java/org/appdevforall/codeonthego/quickbuild/BenchQuickBuildMetricsSink.kt),
+[`BenchStateRecorder.kt`](../../app/src/debug/java/org/appdevforall/codeonthego/quickbuild/BenchStateRecorder.kt)).
 Three will trip you up when grepping:
 
 | In code | On the wire |
@@ -295,20 +295,20 @@ double-gated on both flags. It opens a project and
 fires the first Quick Build tap as the editor initializes, replacing the human's tap. It
 accepts only an existing directory inside the projects folder, so a hostile sender can at
 worst open one of the user's own projects
-([`QuickBuildBenchActivity.kt`](../../app/src/debug/java/com/itsaky/androidide/quickbuild/QuickBuildBenchActivity.kt)).
+([`QuickBuildBenchActivity.kt`](../../app/src/debug/java/org/appdevforall/codeonthego/quickbuild/QuickBuildBenchActivity.kt)).
 
 ```bash
 adb shell am start-activity \
-  -a com.itsaky.androidide.quickbuild.action.BENCH_OPEN_PROJECT \
+  -a org.appdevforall.codeonthego.quickbuild.action.BENCH_OPEN_PROJECT \
   -n com.itsaky.androidide/.quickbuild.QuickBuildBenchActivity \
-  --es com.itsaky.androidide.quickbuild.extra.PROJECT_PATH \
+  --es org.appdevforall.codeonthego.quickbuild.extra.PROJECT_PATH \
      /storage/emulated/0/CodeOnTheGoProjects/<project>
 ```
 
 - **Idempotent.** Re-sending for the already-open, already-initialized project just taps Quick
   Build again, so a session can be retried (after an install-confirm timeout, say) without a
   force-stop and full re-open.
-- **Optional `--es com.itsaky.androidide.quickbuild.extra.MODE <mode>`**, either `quickbuild`
+- **Optional `--es org.appdevforall.codeonthego.quickbuild.extra.MODE <mode>`**, either `quickbuild`
   (the default) or `standard`. `standard` fires the normal Run button instead, which is how a
   standard build is measured on the same warm daemon. An unknown value rejects the intent
   outright.

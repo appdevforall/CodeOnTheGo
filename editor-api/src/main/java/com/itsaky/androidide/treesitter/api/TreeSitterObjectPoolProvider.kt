@@ -17,11 +17,11 @@
 
 package com.itsaky.androidide.treesitter.api
 
-import com.itsaky.androidide.utils.RecyclableObjectPool
-import com.itsaky.androidide.utils.RecyclableObjectPool.Companion.CAPACITY_DEFAULT
-import com.itsaky.androidide.utils.RecyclableObjectPool.Companion.CAPACITY_MINI
-import com.itsaky.androidide.utils.newRecyclableObjectPool
-import com.itsaky.androidide.utils.uncheckedCast
+import org.appdevforall.codeonthego.utils.RecyclableObjectPool
+import org.appdevforall.codeonthego.utils.RecyclableObjectPool.Companion.CAPACITY_DEFAULT
+import org.appdevforall.codeonthego.utils.RecyclableObjectPool.Companion.CAPACITY_MINI
+import org.appdevforall.codeonthego.utils.newRecyclableObjectPool
+import org.appdevforall.codeonthego.utils.uncheckedCast
 import java.util.concurrent.ConcurrentHashMap
 
 /**

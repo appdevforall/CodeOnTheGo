@@ -87,7 +87,7 @@ android {
 	defaultConfig {
 		applicationId = BuildConfig.PACKAGE_NAME
 		vectorDrawables.useSupportLibrary = true
-		testInstrumentationRunnerArguments["class"] = "com.itsaky.androidide.OrderedTestSuite"
+		testInstrumentationRunnerArguments["class"] = "org.appdevforall.codeonthego.OrderedTestSuite"
 	}
 
 	signingConfigs {
@@ -928,10 +928,10 @@ val pluginApiKeepRules =
 		fatJar.set(pluginApiFatJar.flatMap { it.archiveFile })
 		sentinelClasses.set(
 			mapOf(
-				":plugin-api" to "com.itsaky.androidide.plugins.IPlugin",
-				":common" to "com.itsaky.androidide.utils.Environment",
-				":eventbus-events" to "com.itsaky.androidide.eventbus.events.Event",
-				":idetooltips" to "com.itsaky.androidide.idetooltips.IDETooltipItem",
+				":plugin-api" to "org.appdevforall.codeonthego.plugins.IPlugin",
+				":common" to "org.appdevforall.codeonthego.utils.Environment",
+				":eventbus-events" to "org.appdevforall.codeonthego.eventbus.events.Event",
+				":idetooltips" to "org.appdevforall.codeonthego.idetooltips.IDETooltipItem",
 			),
 		)
 		keepRules.set(layout.buildDirectory.file("generated/proguard/plugin-api-keep.pro"))
@@ -983,11 +983,11 @@ tasks.register<Zip>("createPluginMavenRepoZip") {
 	archiveFileName.set("plugin-maven-repo.zip")
 	destinationDirectory.set(rootProject.file("assets"))
 
-	into("com/itsaky/androidide/plugin-api/1.0.0") {
+	into("org/appdevforall/codeonthego/plugin-api/1.0.0") {
 		from(layout.buildDirectory.file("plugin-maven-repo-staging/plugin-api-1.0.0.jar"))
 		from(layout.buildDirectory.file("plugin-maven-repo-staging/plugin-api-1.0.0.pom"))
 	}
-	// Builder tree is already in Maven layout (com/itsaky/androidide/plugins/...).
+	// Builder tree is already in Maven layout (org/appdevforall/codeonthego/plugins/...).
 	from(rootProject.file("plugin-api/plugin-builder/build/plugin-maven-repo"))
 }
 

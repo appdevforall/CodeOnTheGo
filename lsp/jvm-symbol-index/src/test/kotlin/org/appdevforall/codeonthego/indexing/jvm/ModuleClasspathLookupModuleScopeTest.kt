@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.projects.ProjectManagerImpl
+import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import kotlinx.coroutines.test.runTest
 import org.appdevforall.codeonthego.indexing.InMemoryIndex
 import org.appdevforall.codeonthego.indexing.util.BackgroundIndexer

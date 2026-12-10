@@ -33,14 +33,14 @@ my-plugin/
         └── values/
 ```
 
-The build is wired up by applying `com.itsaky.androidide.plugins.build`
+The build is wired up by applying `org.appdevforall.codeonthego.plugins.build`
 in `build.gradle.kts`:
 
 ```kotlin
 plugins {
     id("com.android.application") version "8.8.2"
     id("org.jetbrains.kotlin.android") version "2.3.0"
-    id("com.itsaky.androidide.plugins.build")
+    id("org.appdevforall.codeonthego.plugins.build")
 }
 
 pluginBuilder {
@@ -64,7 +64,7 @@ dependencies {
 `plugin-api:1.0.0` is a single jar bundling the API surface plugins compile
 against — the `:plugin-api` module plus `common`, `eventbus-events`, and
 `idetooltips`. The builder plugin applied above resolves the same way, from the
-injected `com.itsaky.androidide.plugins.build` `1.0.0` marker.
+injected `org.appdevforall.codeonthego.plugins.build` `1.0.0` marker.
 
 #### Building on-device (offline) pins the AGP/Kotlin/Gradle versions
 
@@ -108,7 +108,7 @@ buildscript classpath, so a root without AGP fails configuration with
 All plugin metadata is declared as `<meta-data>` tags inside
 `<application>` in `src/main/AndroidManifest.xml`. The loader reads
 these in `PluginLoader.getPluginMetadata()`
-(`plugin-manager/src/main/kotlin/com/itsaky/androidide/plugins/manager/loaders/PluginLoader.kt`).
+(`plugin-manager/src/main/kotlin/org/appdevforall/codeonthego/plugins/manager/loaders/PluginLoader.kt`).
 
 | Key                       | Type                    | Required | Notes                                                                 |
 |---------------------------|-------------------------|----------|-----------------------------------------------------------------------|
@@ -331,7 +331,7 @@ up.
 ## Permissions
 
 Declare permissions as a comma-separated list in `plugin.permissions`.
-Defined by `PluginPermission` in `plugin-api/src/main/kotlin/com/itsaky/androidide/plugins/IPlugin.kt`:
+Defined by `PluginPermission` in `plugin-api/src/main/kotlin/org/appdevforall/codeonthego/plugins/IPlugin.kt`:
 
 | Key                      | Grants                                                                          |
 |--------------------------|---------------------------------------------------------------------------------|

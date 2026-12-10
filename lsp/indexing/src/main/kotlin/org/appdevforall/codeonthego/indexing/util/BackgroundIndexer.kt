@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.indexing.util
 
-import com.itsaky.androidide.memprof.Memprof
+import org.appdevforall.codeonthego.memprof.Memprof
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

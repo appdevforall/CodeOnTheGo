@@ -19,8 +19,8 @@ package com.itsaky.androidide.treesitter.api
 
 import com.itsaky.androidide.treesitter.TSNode
 import com.itsaky.androidide.treesitter.TSQueryCapture
-import com.itsaky.androidide.utils.DefaultRecyclable
-import com.itsaky.androidide.utils.RecyclableObjectPool
+import org.appdevforall.codeonthego.utils.DefaultRecyclable
+import org.appdevforall.codeonthego.utils.RecyclableObjectPool
 
 /**
  * @author Akash Yadav

@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.projects.classpath.JarFsClasspathReader
+import org.appdevforall.codeonthego.projects.classpath.JarFsClasspathReader
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking

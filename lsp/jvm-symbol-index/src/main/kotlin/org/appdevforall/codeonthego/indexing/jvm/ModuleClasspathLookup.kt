@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
-import com.itsaky.androidide.projects.api.ModuleProject
+import org.appdevforall.codeonthego.projects.api.ModuleProject
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
 
 /**
