@@ -17,6 +17,7 @@ import jdkx.tools.JavaFileManager
 import jdkx.tools.JavaFileObject
 import jdkx.tools.StandardLocation
 import openjdk.tools.javac.api.BasicJavacTask
+import openjdk.tools.javac.file.JavacFileManager
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -227,16 +228,25 @@ class SourceFileManagerTestScopesTest {
 
 		assertThat(used).isNotNull()
 		assertThat(used).isNotSameInstanceAs(compileManager)
+		// Not only this module's main manager: no cached manager of any module or scope. And a plain
+		// JavacFileManager, so a wrapper the unwrap missed can't pass.
+		assertThat(used).isNotInstanceOf(SourceFileManager::class.java)
+		assertThat(used).isInstanceOf(JavacFileManager::class.java)
 	}
 
-	/** javac wraps the manager a task is given; this is the one the caller passed in. */
-	private fun unwrapClientManager(wrapped: JavaFileManager): JavaFileManager {
-		val field =
-			generateSequence<Class<*>>(wrapped.javaClass) { it.superclass }.firstNotNullOfOrNull {
-				runCatching { it.getDeclaredField("clientJavaFileManager") }.getOrNull()
-			} ?: return wrapped
+	/**
+	 * javac wraps a manager it did not create (such as a SourceFileManager) in
+	 * ClientCodeWrapper.WrappedJavaFileManager or a subclass; this is the one the caller passed in. A plain
+	 * JavacFileManager is not wrapped. A wrapper without the field fails here, so a javac rename
+	 * can't make the test above pass without looking inside.
+	 */
+	private fun unwrapClientManager(manager: JavaFileManager): JavaFileManager {
+		val wrapper =
+			generateSequence<Class<*>>(manager.javaClass) { it.superclass }
+				.firstOrNull { it.name.endsWith("ClientCodeWrapper\$WrappedJavaFileManager") } ?: return manager
+		val field = wrapper.getDeclaredField("clientJavaFileManager")
 		field.isAccessible = true
-		return field.get(wrapped) as JavaFileManager
+		return field.get(manager) as JavaFileManager
 	}
 
 	/** The scopes whose trie holds `com.app.[name]`. */
