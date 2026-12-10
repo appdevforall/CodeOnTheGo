@@ -123,7 +123,7 @@ class HelpActivity : BaseIDEActivity() {
 
 		with(binding) {
 			setSupportActionBar(toolbar)
-			supportActionBar!!.setDisplayHomeAsUpEnabled(true)
+			supportActionBar?.setDisplayHomeAsUpEnabled(false)
 			toolbar.setNavigationOnClickListener { handleBackNavigation() }
 
 			// Set status bar icons to be dark in light mode and light in dark mode
@@ -171,7 +171,7 @@ class HelpActivity : BaseIDEActivity() {
 						url: String?,
 					) {
 						super.onPageFinished(view, url)
-						invalidateOptionsMenu()
+						updateBackArrowVisibility()
 
 						if (pageLoadStartMillis != 0L) {
 							// The summary's counters are process-cumulative, so they are labelled as
@@ -203,7 +203,7 @@ class HelpActivity : BaseIDEActivity() {
 						isReload: Boolean,
 					) {
 						super.doUpdateVisitedHistory(view, url, isReload)
-						invalidateOptionsMenu()
+						updateBackArrowVisibility()
 					}
 
 					override fun shouldOverrideUrlLoading(
@@ -320,15 +320,11 @@ class HelpActivity : BaseIDEActivity() {
 	}
 
 	/**
-	 * Updates the close-help menu action based on whether the WebView can navigate backward.
-	 *
-	 * @param menu The options menu to prepare.
-	 * @return Whether the options menu preparation completed successfully.
+	 * Shows the toolbar back arrow only when the WebView has history to navigate back to.
 	 */
-	override fun onPrepareOptionsMenu(menu: Menu): Boolean {
-		menu.findItem(CommonR.id.action_close_help)?.isVisible =
-			_binding != null && binding.webView.canGoBack()
-		return super.onPrepareOptionsMenu(menu)
+	private fun updateBackArrowVisibility() {
+		val canGoBack = _binding != null && binding.webView.canGoBack()
+		supportActionBar?.setDisplayHomeAsUpEnabled(canGoBack)
 	}
 
 	override fun onOptionsItemSelected(item: MenuItem): Boolean =
