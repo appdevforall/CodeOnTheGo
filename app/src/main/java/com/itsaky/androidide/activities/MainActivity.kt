@@ -24,6 +24,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
@@ -49,6 +50,7 @@ import com.itsaky.androidide.analytics.depth
 import com.itsaky.androidide.analytics.selector
 import com.itsaky.androidide.app.EdgeToEdgeIDEActivity
 import com.itsaky.androidide.assets.addons.reportAddonFailuresWhileInFront
+import com.itsaky.androidide.commands.CommandContext
 import com.itsaky.androidide.databinding.ActivityMainBinding
 import com.itsaky.androidide.deeplink.ConsumedRequests
 import com.itsaky.androidide.fragments.MainFragment
@@ -67,10 +69,11 @@ import com.itsaky.androidide.projects.IProjectManager
 import com.itsaky.androidide.repositories.RecentProjectRepository
 import com.itsaky.androidide.resources.R.string
 import com.itsaky.androidide.roomData.recentproject.RecentProject
-import com.itsaky.androidide.shortcuts.IdeShortcutActions
+import com.itsaky.androidide.shortcuts.KeyDispatchRequest
+import com.itsaky.androidide.shortcuts.KeymapStore
 import com.itsaky.androidide.shortcuts.ShortcutContext
-import com.itsaky.androidide.shortcuts.ShortcutExecutionContext
-import com.itsaky.androidide.shortcuts.ShortcutManager
+import com.itsaky.androidide.shortcuts.keyShortcutDispatcherFor
+import com.itsaky.androidide.shortcuts.reloadKeymap
 import com.itsaky.androidide.templates.ITemplateProvider
 import com.itsaky.androidide.utils.DeepLinkProjectLookup
 import com.itsaky.androidide.utils.DialogUtils
@@ -129,7 +132,8 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 			SCREEN_DELETE_PROJECTS,
 		)
 	private var webServer: WebServer? = null
-	private val shortcutManager by lazy { ShortcutManager(applicationContext) }
+	private val keymapStore: KeymapStore by inject()
+	private val keyShortcutDispatcher by lazy { keyShortcutDispatcherFor(keymapStore) }
 
 	// Tracked so a slower, older deep-link resolve (still in flight when a second, faster-resolving
 	// deep link arrives) can tell it's been superseded -- see handleDeepLinkRequest.
@@ -195,6 +199,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onCreate(savedInstanceState)
 
 		MainScreenActions.register(this)
+		reloadKeymap(keymapStore)
 		reportAddonFailuresWhileInFront()
 
 		// Start WebServer after installation is complete
@@ -281,22 +286,14 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	}
 
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-		shortcutManager.dispatch(
-			event = event,
-			context = ShortcutContext.MAIN,
-			focusView = currentFocus,
-			hasModal = supportFragmentManager.hasVisibleDialog(),
-			executionContext = mainShortcutExecutionContext,
-		) || super.dispatchKeyEvent(event)
-
-	private val mainShortcutExecutionContext by lazy {
-		ShortcutExecutionContext(
-			ideShortcutActions =
-				IdeShortcutActions {
-					ActionData.create(this)
-				},
-		)
-	}
+		keyShortcutDispatcher.dispatch(
+			event,
+			KeyDispatchRequest(
+				screen = ShortcutContext.MAIN,
+				hasModal = supportFragmentManager.hasVisibleDialog(),
+				focusIsTextInput = currentFocus is EditText,
+			),
+		) { CommandContext(ActionData.create(this), emptyList()) } || super.dispatchKeyEvent(event)
 
 	fun showCreateProject(): Boolean {
 		viewModel.setScreen(SCREEN_TEMPLATE_LIST)
@@ -363,6 +360,8 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onResume()
 		MainScreenActions.register(this)
 		feedbackButtonManager?.loadFabPosition()
+		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
+		reloadKeymap(keymapStore)
 	}
 
 	override fun onPause() {

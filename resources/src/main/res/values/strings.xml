@@ -17,6 +17,7 @@
 	<string name="msg_need_help">If you\'re facing issues while using Code on the Go or with building Android apps, you can join our Discussions forum and ask for help there.\n\nYou can also send suggestions on our email.</string>
 	<string name="download_codeonthego_message">Download Code on the Go from the official website to get the latest features and updates.</string>
 	<string name="download_codeonthego_url">https://appdevforall.org/codeonthego</string>
+	<string name="msg_keymap_file_problem">%1$s: %2$s</string>
 	<string name="msg_invalid_url">Invalid URL provided.</string>
 	<string name="msg_no_browser_found">No browser found to handle the request.</string>
 	<string name="need_help">Need Help?</string>
@@ -363,6 +364,11 @@
     <string name="shortcut_open_preferences">Open preferences</string>
     <string name="shortcut_find_in_project">Find in project</string>
     <string name="shortcut_open_terminal">Open terminal</string>
+	<string name="command_show_sidebar">Show sidebar</string>
+	<string name="command_show_bottom_panel">Show bottom panel</string>
+	<string name="command_find_files">Find files</string>
+	<string name="command_dismiss">Dismiss</string>
+	<string name="command_open_keymap_file">Open keymap file</string>
 
 	<!-- Code Editor -->
 	<string name="open_with">Open with…</string>
