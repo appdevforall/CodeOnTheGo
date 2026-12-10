@@ -2,7 +2,7 @@
 
 Rename Code On The Go from `com.itsaky.androidide` to `org.appdevforall.codeonthego`. Ticket: https://appdevforall.atlassian.net/browse/ADFA-174.
 
-Window: **Wed 2026-12-09 to Mon 2026-12-14**, every phase.
+Window: **Wed 2026-12-09 to Mon 2026-12-14 20:00 PT**, every phase. The release build (26.51, Jira release date 2026-12-15) runs Tue 2026-12-15 around 05:00 PT from `main`.
 
 Snapshot: CoGo `origin/stage` = `6a94d14068`, #2136 head `1b377a97c8`, #2179 head `d5c84d377d`.
 
@@ -31,11 +31,15 @@ ADR 0017 itself has 4 steps, without numbers: unblock, rename, flip, re-wiring p
 - **CoGo:** rebuild on fresh stage, force-push into #2136, fold in #2179 and close it, merge with a one-time merge commit.
 - **Old apt repo:** `apt/termux-main` moves to archive.appdevforall.org. Old installs lose `apt`; the release notes must say so.
 - **addons:** an agent starts fresh from `main` on ADFA-7369; Jim's unpushed work is not used. ADFA-6791 is closed as a duplicate.
-- **Archive site:** `https://archive.appdevforall.org`, a new R2 bucket. Layout: `/apt/termux-main/`, `/addons/` (old `.cgp`s and `catalog.json`), `/plugin-api/` (old jars), `/dev-assets/` (old bootstraps and `core.cgt`). It must exist before Mon 2026-12-14.
+- **Archive site:** `https://archive.appdevforall.org` (R2 bucket, live). Two folders:
+  - `/terminal-packages/` holds the old apt repo, with its tree kept as `apt/termux-main/...`.
+  - `/addons/` holds the old `.cgp`s and `catalog.json`.
+  - Old plugin-api jars are frozen as a CoGo GitHub release tag `plugin-api-androidide-final`.
+  - Old dev-assets stay at their current paths.
 - **CoGo catch-up:** done by Claude in Hal's session; `50` is the plan.
 - **Dec 14 release:** stage merged into `main` the same day, plus the new Firebase client/secrets and `assetlinks.json`. No store listings.
 - **Deferred:** PebbleCustomFunctions, PebbleSyntaxChecker, tools, OfflineDocumentationTools/documentation.db, PCFTemplateInstallerPlugin, ShareYourApps.
-- **GitHub only.** `terminal-packages/.gitlab-ci.yml` is a 2025 leftover (Akash, "fix: add GitLab CI"). PR #3 edited it, but no pipeline runs it.
+- **CI is GitHub Actions only.**
 
 ## Cutover order
 

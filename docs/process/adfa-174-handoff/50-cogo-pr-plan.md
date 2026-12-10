@@ -51,7 +51,7 @@ Build on a local branch from `origin/stage`. It is force-pushed into #2136's bra
 
 Verify:
 - `:app:assembleV8Debug`, all flavored unit tests, the instrumentation workflow.
-- On a phone: install alongside an old-id build, first-run bootstrap from the new dev-assets, `apt install`, create/build/run a template project, debugger, sqlite-debugger, a renamed plugin from the staging catalog.
+- On the `Pixel9_AOSP` emulator (`emulator-5554`): install alongside an old-id build, first-run bootstrap from the new dev-assets, `apt install`, create/build/run a template project, debugger, sqlite-debugger, a renamed plugin from the staging catalog.
 - Grep the APK for the old id.
 
 ### Step 3. Freeze stage (Mon 2026-12-14 morning)
@@ -69,7 +69,7 @@ Verify:
   - Rejected alternative: squash, which works but leaves one unreviewable commit forever.
 - #2179 is already closed (step 2). Answer each open review thread on #2136 with its row from the table below.
 
-### Step 5. Unfreeze and release (Mon 2026-12-14, same day)
+### Step 5. Unfreeze and release (Mon 2026-12-14, all done by 20:00 PT; the 26.51 build runs Tue ~05:00 PT)
 
 1. Republish `plugin-api-latest` from the new stage, after freezing a copy of the old jars to a tag.
 2. Merge the addons PR and the TemplateManagerPlugin / template-examples PRs, then publish the catalog. Merge the dev-assets jar-tag bump and deploy.

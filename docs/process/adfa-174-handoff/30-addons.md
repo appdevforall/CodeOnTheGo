@@ -6,7 +6,7 @@ Repo: appdevforall/addons (public, default branch `main`, head `fdb29bc8` on 202
 
 ## Goal
 
-A branch that builds every plugin against the **renamed** CoGo API (#2136 + #2179), with **all plugin ids and own packages renamed** to `org.appdevforall.codeonthego.plugins.*`. It is ready to merge on Mon 2026-12-14, the day CoGo republishes `plugin-api-latest`; the catalog is republished the same day. The old `.cgp`s and `catalog.json` are frozen to archive.appdevforall.org first.
+A branch that builds every plugin against the **renamed** CoGo API (#2136 + #2179), with **all plugin ids and own packages renamed** to `org.appdevforall.codeonthego.plugins.*`. It is ready to merge on Mon 2026-12-14, the day CoGo republishes `plugin-api-latest`; the catalog is republished the same day. The old `.cgp`s and `catalog.json` are frozen to `archive.appdevforall.org/addons/` first. Everything must be merged and published by Mon 2026-12-14 20:00 PT.
 
 ## Current references (origin/main, 2,912 lines in 793 files)
 
@@ -45,7 +45,7 @@ A branch that builds every plugin against the **renamed** CoGo API (#2136 + #217
 5. Rename the ProGuard rules in place instead of duplicating them, and delete rules for packages that don't exist.
 6. **Phase 3 items:** fix the `/data/data` paths, deriving them from the app (`context.dataDir`, `$PREFIX`) where possible. Set the Share-Your-Apps `CALLER` to the new id only.
 7. `scripts/update-libs.sh`: make it also build and copy `common.jar`, `eventbus-events.jar` and `idetooltips.jar` from the CoGo ref. Find the Gradle tasks in CoGo for the `common`, `eventbus-events` and `idetooltips` modules; don't guess them.
-8. **Versions:** MAJOR-bump every plugin. Set `plugin.min_ide_version` to `26.51`, the week of 2026-12-14; confirm this with Hal.
+8. **Versions:** MAJOR-bump every plugin. Set `plugin.min_ide_version` to `26.51`: the Jira release dated 2026-12-15, the first to ship the rename.
 9. **Docs:** update the Gradle id and the adb/`run-as` package names.
 
 ## How to build before CoGo merges

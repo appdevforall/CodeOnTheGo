@@ -5,7 +5,7 @@ Repo: appdevforall/terminal-packages (GitHub, default branch `main`). Read `00-R
 ## Goal
 
 1. `main` builds and publishes packages for `/data/data/org.appdevforall.codeonthego` to `https://packages.appdevforall.org/apt/codeonthego-main` by default.
-2. The old `apt/termux-main` is never overwritten. A human moves it to archive.appdevforall.org at cutover.
+2. The old `apt/termux-main` is never overwritten. A human moves it to `archive.appdevforall.org/terminal-packages/` at cutover.
 
 ## Current state (verified 2026-12-09)
 
@@ -16,7 +16,6 @@ Repo: appdevforall/terminal-packages (GitHub, default branch `main`). Read `00-R
 - brotli requirement in `generate-bootstrap-archive.sh`
 - `utils.sh` `err` -> `scribe_error`
 - README
-- `.gitlab-ci.yml` edits (dead)
 
 **CI** is `.github/workflows/build-packages.yml` (ADFA-6666, PR #4):
 - Manual `workflow_dispatch`.
@@ -33,7 +32,6 @@ Repo: appdevforall/terminal-packages (GitHub, default branch `main`). Read `00-R
 **Open review on #3** (Daniel-ADFA):
 - IMPORTANT: an already-patched tree silently keeps the old name and repo, because of the `.scribe-patched` skip combined with a sed that matches only `com.termux`.
 - MINOR: the `ct.sym` repack in `patches/scripts-generate-bootstraps-CoGo-changes.patch` can fail silently.
-- MINORs about the GitLab job; they are moot once it is deleted.
 
 ## Tasks
 
@@ -42,14 +40,14 @@ Repo: appdevforall/terminal-packages (GitHub, default branch `main`). Read `00-R
    - Record the package name and repo in the marker, and refuse or re-patch from clean when they differ.
    - Add a post-build check that fails if any built `.deb` or the prefix contains `com.itsaky.androidide`.
 3. Make the `ct.sym` repack fail loudly.
-4. Delete `.gitlab-ci.yml` in its own commit (dead since GitHub Actions took over).
+4. Keep CI changes in `.github/workflows/` only; drop any other CI-file edits from #3.
 5. `publish-apt-repo.sh`: add an explicit `init` input for the first publish into an empty repo. Keep refusing by default.
 6. Confirm the `sources.list` written into the bootstrap points at `codeonthego-main`, and fix the existing `termux-main//` double slash.
 7. Update the README.
 
 ## For a human
 
-- **Archive `apt/termux-main` (decided).** Copy it to archive.appdevforall.org, then remove it from `packages.appdevforall.org`. Accepted consequence: `apt update`/`apt install` inside every old-id install fails from then on, and the release notes must say so. Do this at the Mon cutover, not before.
+- **Archive `apt/termux-main` (decided).** Copy it to `archive.appdevforall.org/terminal-packages/apt/termux-main/`, then remove it from `packages.appdevforall.org`. Accepted consequence: `apt update`/`apt install` inside every old-id install fails from then on, and the release notes must say so. Do it on Mon 2026-12-14 before 20:00 PT, not earlier.
 - **Run `build-packages.yml`** with `init`, for `aarch64` and `arm`, full package list: staging first, then prod.
 - **Device test:** a #2179 build plus a new bootstrap, then `apt update && apt install <pkg>` (never tested so far).
 
