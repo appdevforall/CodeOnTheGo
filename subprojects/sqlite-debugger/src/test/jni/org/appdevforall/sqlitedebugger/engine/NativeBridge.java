@@ -22,5 +22,7 @@ public final class NativeBridge {
 			int maxBlobBytes, int maxTotalBytes, long deadlineMillis)
 			throws DebugEngineException;
 
+	public static native boolean interrupt(long handle);
+
 	public static native void close(long handle);
 }

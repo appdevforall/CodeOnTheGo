@@ -168,6 +168,60 @@ public class JniQueryTest {
 		Helper.close(walApp);
 	}
 
+	/**
+	 * ADFA-7558: interrupt stops a running read at once, far before its deadline, and leaves the
+	 * connection usable; on an idle handle it does nothing, so the next query is not cancelled.
+	 */
+	static void interruptStopsARunningQuery(Path dir) throws Exception {
+		String path = dir.resolve("cancel.db").toString();
+		long app = Helper.open(path);
+		eq(Helper.exec(app, "PRAGMA journal_mode=WAL"), 0, "cancel: WAL on, so no 1.5 s cap");
+		eq(Helper.exec(app, "CREATE TABLE t(id INTEGER)"), 0, "cancel: create");
+		eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<300) INSERT INTO t SELECT x FROM c"), 0,
+				"cancel: insert");
+		long srv = NativeBridge.openServer(path.getBytes(StandardCharsets.UTF_8), false);
+		eq(NativeBridge.interrupt(srv), false, "interrupt on an idle handle reaches no query");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "a query after an idle interrupt is not cancelled");
+
+		Ran ran = new Ran();
+		Thread th = longRead(srv, System.currentTimeMillis() + 30_000, ran);
+		Thread.sleep(300);
+		long t0 = System.currentTimeMillis();
+		eq(NativeBridge.interrupt(srv), true, "interrupt reaches the running query");
+		th.join(5_000);
+		long stopMs = System.currentTimeMillis() - t0;
+		check(!th.isAlive(), "the cancelled read returned");
+		eq(ran.code, 9, "cancelled: SQLITE_INTERRUPT");
+		check(ran.message != null && ran.message.contains("cancelled") && !ran.message.contains("time limit"),
+				"the message says cancelled: " + ran.message);
+		check(stopMs < 1000, "the read stopped " + stopMs + " ms after the interrupt, not at its 30 s deadline");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "the connection is usable after a cancel");
+		eq(NativeBridge.interrupt(srv), false, "interrupt after the query returned reaches nothing");
+		eq(q(srv, "SELECT count(*) FROM t").rows.get(0)[0], 300L, "and a later query is not cancelled");
+
+		// interrupts racing many short queries on another thread: each query either finishes or is cancelled
+		final long h = srv;
+		final int[] outcomes = new int[2];
+		Thread runner = new Thread(() -> {
+			for (int i = 0; i < 2000; i++) {
+				try {
+					query(h, "SELECT count(*) FROM t", new Object[0], 0, 10, 4096, 1024, MAX, FAR);
+					outcomes[0]++;
+				} catch (DebugEngineException e) {
+					if (e.sqliteCode == 9 && e.getMessage().contains("cancelled")) outcomes[1]++;
+					else check(false, "unexpected error during the race: " + e.sqliteCode + " " + e.getMessage());
+				}
+			}
+		});
+		runner.start();
+		while (runner.isAlive()) NativeBridge.interrupt(srv);
+		runner.join();
+		eq(outcomes[0] + outcomes[1], 2000, "every raced query finished or was cancelled (" + outcomes[1] + " cancelled)");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "usable after the race");
+		NativeBridge.close(srv);
+		Helper.close(app);
+	}
+
 	public static void main(String[] a) throws Exception {
 		System.loadLibrary("sqlite3x");
 		System.loadLibrary("sqlitedbg");
@@ -387,6 +441,7 @@ public class JniQueryTest {
 		Helper.exec(app, "DELETE FROM t WHERE id = 4245");
 
 		nonWalCap(dir, path);
+		interruptStopsARunningQuery(dir);
 
 		try {
 			NativeBridge.openServer(dir.resolve("none.db").toString().getBytes(StandardCharsets.UTF_8), false);

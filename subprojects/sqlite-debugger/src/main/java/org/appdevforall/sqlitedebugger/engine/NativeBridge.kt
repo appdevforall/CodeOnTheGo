@@ -49,6 +49,13 @@ internal object NativeBridge {
 		deadlineMillis: Long,
 	): Array<Any?>
 
+	/**
+	 * Interrupts the query running on [handle] from another thread. Returns false, doing nothing, when no
+	 * query is running on it (also before [query] has registered its call).
+	 */
+	@JvmStatic
+	external fun interrupt(handle: Long): Boolean
+
 	@JvmStatic
 	external fun close(handle: Long)
 }

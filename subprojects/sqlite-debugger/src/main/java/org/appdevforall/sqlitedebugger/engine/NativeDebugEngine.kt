@@ -78,6 +78,12 @@ class NativeDebugEngine : DebugEngine {
 	private class NativeServerConnection(
 		private var handle: Long,
 	) : ServerConnection {
+		/** Guards [handle] against [close] while [interrupt] uses it from another thread. */
+		private val state = Any()
+
+		/** From before [NativeBridge.query] is called until it returns. */
+		@Volatile private var querying = false
+
 		override fun query(
 			sql: String,
 			args: List<Any?>,
@@ -90,18 +96,24 @@ class NativeDebugEngine : DebugEngine {
 			require(limits.maxRows > 0 && limits.maxTextBytes >= 0 && limits.maxBlobBytes >= 0 && limits.maxTotalBytes > 0) {
 				"bad limits $limits"
 			}
+			val bound = Array(args.size) { bindable(args[it]) }
+			querying = true
 			val result =
-				NativeBridge.query(
-					handle,
-					sql,
-					Array(args.size) { bindable(args[it]) },
-					offset,
-					limits.maxRows,
-					limits.maxTextBytes,
-					limits.maxBlobBytes,
-					limits.maxTotalBytes,
-					deadlineMillis,
-				)
+				try {
+					NativeBridge.query(
+						handle,
+						sql,
+						bound,
+						offset,
+						limits.maxRows,
+						limits.maxTextBytes,
+						limits.maxBlobBytes,
+						limits.maxTotalBytes,
+						deadlineMillis,
+					)
+				} finally {
+					querying = false
+				}
 
 			@Suppress("UNCHECKED_CAST")
 			val columns = (result[0] as Array<String>).asList()
@@ -114,10 +126,28 @@ class NativeDebugEngine : DebugEngine {
 			return QueryResult(columns, rows, truncatedCells = counts[0].toInt(), hasMore = counts[1] != 0L, truncatedCellIndexes = cut)
 		}
 
+		override fun interrupt() {
+			// The native side only reaches a query once NativeBridge.query has registered it, a few
+			// microseconds after querying is set: retry across that gap. It ends when the query returns.
+			while (true) {
+				synchronized(state) {
+					if (handle == 0L || !querying || NativeBridge.interrupt(handle)) return
+				}
+				try {
+					Thread.sleep(1)
+				} catch (e: InterruptedException) {
+					Thread.currentThread().interrupt()
+					return
+				}
+			}
+		}
+
 		override fun close() {
-			val h = handle
-			handle = 0
-			if (h != 0L) NativeBridge.close(h)
+			synchronized(state) {
+				val h = handle
+				handle = 0
+				if (h != 0L) NativeBridge.close(h)
+			}
 		}
 
 		private fun bindable(value: Any?): Any? =
