@@ -2971,13 +2971,18 @@ open class EditorHandlerActivity :
 								DeepLinkOpenRequest(projectRoot = "", fileRequest = null, shortcut = request),
 							)
 						}
-						// With no content left there is no dialog to show, and confirmProjectClose would
-						// silently do nothing, so the hand-off is armed and this activity finishes.
-						if (contentOrNull == null) {
-							handOff()
-							finish()
-						} else {
-							confirmProjectClose(handOff)
+						when {
+							// A close the user already confirmed is under way and its finish() is pending:
+							// replace the hand-off it armed. Calling finish() here would cancel the floating
+							// tabs' save that is still running before it.
+							closeCommitted -> handOff()
+							// With no content left there is no dialog to show, and confirmProjectClose would
+							// silently do nothing, so the hand-off is armed and this activity finishes.
+							contentOrNull == null -> {
+								handOff()
+								finish()
+							}
+							else -> confirmProjectClose(handOff)
 						}
 					}
 				}
@@ -3263,7 +3268,14 @@ open class EditorHandlerActivity :
 			// same-project no-op when it isn't. Superseding the earlier pending open (last request
 			// wins, matching handlePlainProjectSwitch's own reasoning) is unconditionally correct
 			// here since this instance can't do anything else with a new request anyway.
-			isFinishing -> {
+			//
+			// closeCommitted covers the window before that: the user confirmed a close (a project switch
+			// is already armed) but the deferred finish() has not run yet, because the floating tabs are
+			// still being closed. A same-project request there used to take the no-op branch below and
+			// leave the earlier switch armed, so it opened over the project just asked for; a different
+			// project got a fresh close dialog on an editor that is already closing. The newest request
+			// replaces the armed one instead, and the hand-off opens it once this instance is destroyed.
+			isFinishing || closeCommitted -> {
 				pendingDeepLinkOpen.arm(
 					handoffOwner,
 					DeepLinkOpenRequest(
