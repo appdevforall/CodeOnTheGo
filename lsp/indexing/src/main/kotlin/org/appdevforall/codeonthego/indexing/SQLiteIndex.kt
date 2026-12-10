@@ -13,6 +13,7 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.SupportSQLiteStatement
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
@@ -460,7 +461,7 @@ class SQLiteIndex<T : Indexable>(
 
 		val helper = FrameworkSQLiteOpenHelperFactory().create(config)
 		// androidx disables WAL unless asked, and it only takes effect if set before the first open.
-		helper.setWriteAheadLoggingEnabled(true)
+		helper.setWriteAheadLoggingEnabled(writeSettings.writeAheadLog)
 		db = helper.writableDatabase
 		checkSecureDeleteOff()
 
@@ -1248,14 +1249,45 @@ class SQLiteIndex<T : Indexable>(
 		return true
 	}
 
-	/** Sets [identity]'s `_pinned` to [bundle] (0 unpins). ADFA-7441's unpacker owns pinning; tests use this. */
-	@VisibleForTesting
-	internal suspend fun setPinned(
+	/**
+	 * Sets [identity]'s `_pinned` to [bundle], the shipped bundle that holds it, so pruning keeps it; 0 unpins.
+	 * ADFA-7441's build of the prebuilt index pins the libraries it imports.
+	 */
+	suspend fun setPinned(
 		identity: String,
 		bundle: Int,
 	) = withContext(Dispatchers.IO) {
 		ifOpen("setPinned") {
 			db.execSQL("UPDATE $sourcesTableName SET _pinned = ? WHERE _source_id = ?", arrayOf<Any>(bundle, identity))
+		}
+	}
+
+	/**
+	 * Runs [block] with this index's table holding none of its secondary indexes, then creates them again,
+	 * whether [block] completes or not. Inserting rows and then indexing them all at once is faster than
+	 * keeping every index current row by row. Queries on the table scan it meanwhile, so this is for a
+	 * database nothing else reads yet, such as one built while CoGo installs its assets (ADFA-7441).
+	 */
+	suspend fun <R> withoutTableIndexes(block: suspend () -> R): R {
+		val indexes =
+			withContext(Dispatchers.IO) {
+				ifOpen("withoutTableIndexes", emptyList()) {
+					val found =
+						db
+							.query(
+								"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL",
+								arrayOf(tableName),
+							).use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
+					for ((index, _) in found) db.execSQL("DROP INDEX \"$index\"")
+					found.map { it.second }
+				}
+			}
+		try {
+			return block()
+		} finally {
+			withContext(NonCancellable + Dispatchers.IO) {
+				ifOpen("withoutTableIndexes") { indexes.forEach { db.execSQL(it) } }
+			}
 		}
 	}
 
@@ -1430,6 +1462,11 @@ class SQLiteIndex<T : Indexable>(
 		writeSettings.cacheSizeKiB?.let { kib ->
 			// A negative cache_size is in KiB rather than pages.
 			connection.query("PRAGMA cache_size = -$kib").use { it.moveToFirst() }
+		}
+		if (!writeSettings.durable) {
+			// After Android has set its own journal mode on the new connection, so this one stands.
+			connection.query("PRAGMA journal_mode = MEMORY").use { it.moveToFirst() }
+			connection.query("PRAGMA synchronous = OFF").use { it.moveToFirst() }
 		}
 	}
 

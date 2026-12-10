@@ -92,6 +92,7 @@ open class JvmSymbolIndex(
 		 * @param indexName The name of the index. Defaults to [INDEX_NAME_LIBRARY].
 		 * @param lifetime The project session owning the index, or null if it has none.
 		 * @param contentIdentity Whether sources are keyed by content; true for the JAR indexes.
+		 * @param writeSettings How the index writes; [IndexWriteSettings.BUILD] for a new database built in one go.
 		 */
 		fun createSqliteIndex(
 			context: Context,
@@ -99,6 +100,7 @@ open class JvmSymbolIndex(
 			indexName: String,
 			lifetime: IndexSessionLifetime? = null,
 			contentIdentity: Boolean = false,
+			writeSettings: IndexWriteSettings = IndexWriteSettings.BULK,
 		): JvmSymbolIndex {
 			val cache =
 				SQLiteIndex(
@@ -107,7 +109,7 @@ open class JvmSymbolIndex(
 					dbName = dbName,
 					formatVersion = FORMAT_VERSION,
 					name = indexName,
-					writeSettings = IndexWriteSettings.BULK,
+					writeSettings = writeSettings,
 					lifetime = lifetime,
 					contentIdentity = contentIdentity,
 				)
@@ -155,6 +157,17 @@ open class JvmSymbolIndex(
 		val sqlite = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Only a SQLite index imports")
 		return sqlite.importSource(sourceId, fingerprint, file)
 	}
+
+	/** See [SQLiteIndex.withoutTableIndexes]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun <R> withoutTableIndexes(block: suspend () -> R): R = sqlite().withoutTableIndexes(block)
+
+	/** See [SQLiteIndex.setPinned]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun setPinned(
+		identity: String,
+		bundle: Int,
+	) = sqlite().setPinned(identity, bundle)
+
+	private fun sqlite(): SQLiteIndex<*> = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Not a SQLite index")
 
 	/** Returns the fingerprint [sourceId] was last indexed with, or `null` if it has none. */
 	suspend fun sourceFingerprint(sourceId: String): String? = backing.sourceFingerprint(sourceId)

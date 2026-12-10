@@ -25,6 +25,8 @@ import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
 import org.adfa.constants.LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME
 import org.adfa.constants.TEMPLATE_CORE_ARCHIVE
+import org.appdevforall.codeonthego.indexing.jvm.PrebuiltIndexBuilder
+import org.appdevforall.codeonthego.indexing.jvm.PrebuiltLibraries
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.FileNotFoundException
@@ -185,6 +187,9 @@ object AssetsInstallationHelper {
 					}
 				}
 
+			// From the APK's own assets, so it needs none of the entries and runs beside them.
+			val prebuiltIndexJob = async { buildPrebuiltSymbolIndex(context, entryStatusMap) }
+
 			val progressUpdater =
 				launch {
 					var previousSnapshot = ""
@@ -229,7 +234,7 @@ object AssetsInstallationHelper {
 				}
 
 			// wait for all jobs to complete
-			installerJobs.joinAll()
+			(installerJobs + prebuiltIndexJob).joinAll()
 
 			// then cancel progress updater
 			progressUpdater.cancel()
@@ -252,6 +257,29 @@ object AssetsInstallationHelper {
 			runCatching { stagingDir.deleteRecursively() }
 				.onFailure { e -> logger.warn("Failed to delete staging directory {}", stagingDir, e) }
 		}
+	}
+
+	/**
+	 * Builds the JVM symbol index from the libraries CoGo ships prebuilt (ADFA-7441), shown in the progress
+	 * as one more entry. A failure does not fail the installation: it only costs speed, as the index then
+	 * imports or scans each library when a project first needs it. [LinkageError] is caught too: Brotli's
+	 * native library failing to load throws one.
+	 */
+	private suspend fun buildPrebuiltSymbolIndex(
+		context: Context,
+		status: MutableMap<String, String>,
+	) {
+		status[PrebuiltLibraries.ASSET_DIR] = STATUS_INSTALLING
+		try {
+			PrebuiltLibraries.fromAssets(context)?.let { PrebuiltIndexBuilder.build(context, it) }
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
+		} catch (e: LinkageError) {
+			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
+		}
+		status[PrebuiltLibraries.ASSET_DIR] = STATUS_FINISHED
 	}
 
 	/** Logs [e] with [prefix], then rethrows it -- never swallow-and-return here. */
