@@ -190,6 +190,50 @@ class PrebuiltIndexBuilderTest {
 	}
 
 	@Test
+	fun `a failure report that throws does not end the build`() {
+		ship("a", "p/Aa", "p/Za")
+		val b = ship("b", "p/Bb", "p/Zb")
+		val c = ship("c", "p/Cc", "p/Zc")
+		File(shipped, "b.db").writeText("not a database")
+
+		val built = runBlocking { PrebuiltIndexBuilder.build(context, libraries(), DB_NAME) { _, _ -> error("report failed") } }
+
+		assertThat(built).isEqualTo(2)
+		assertThat(sources()[c]?.second).isNotEqualTo(0)
+		assertThat(sources()[b]?.first).isNull()
+	}
+
+	@Test
+	fun `files an old index left beside its name are deleted with it`() {
+		ship("a", "p/Aa", "p/Za")
+		val sidecars = listOf("-journal", "-wal", "-shm").map { File(target.path + it) }
+		target.parentFile?.mkdirs()
+		sidecars.forEach { it.writeText("left by an old index") }
+
+		assertThat(build()).isEqualTo(1)
+
+		sidecars.forEach { assertThat(it.exists()).isFalse() }
+		assertThat(pass(libraries())).containsExactly("a", setOf("Za"))
+	}
+
+	@Test
+	fun `a cancelled build leaves no index and no temporary file`() {
+		ship("a", "p/Aa", "p/Za")
+		val cancelling =
+			checkNotNull(
+				PrebuiltLibraries.parse(manifest(), JvmSymbolIndex.FORMAT_VERSION, importTemp) {
+					throw kotlinx.coroutines.CancellationException("install cancelled")
+				},
+			)
+
+		val thrown = runCatching { build(cancelling) }.exceptionOrNull()
+
+		assertThat(thrown).isInstanceOf(kotlinx.coroutines.CancellationException::class.java)
+		assertThat(target.exists()).isFalse()
+		assertThat(building.exists()).isFalse()
+	}
+
+	@Test
 	fun `an index created while the build runs is kept`() {
 		ship("a", "p/Aa", "p/Za")
 		// Creates the index while the build imports, as a project opened meanwhile would.

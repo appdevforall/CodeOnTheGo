@@ -36,7 +36,8 @@ object PrebuiltIndexBuilder {
 
 	/**
 	 * Builds database [dbName] from [libraries] and returns how many libraries it imported, calling
-	 * [onLibraryFailure] for each library that failed to import.
+	 * [onLibraryFailure] for each library that failed to import. An exception [onLibraryFailure] throws is
+	 * logged, and the build goes on.
 	 *
 	 * A database already at [dbName] is deleted first: the build runs while CoGo installs its assets, before
 	 * any project opens the index, so one there was left by an earlier setup, such as an installation that
@@ -78,7 +79,12 @@ object PrebuiltIndexBuilder {
 								throw e
 							} catch (e: Exception) {
 								log.warn("Prebuilt library {} not imported; a project needing it imports or scans it", library.file, e)
-								onLibraryFailure(library, e)
+								// A failing report must not end the build.
+								try {
+									onLibraryFailure(library, e)
+								} catch (reportFailure: Exception) {
+									log.warn("Could not report that {} was not imported", library.file, reportFailure)
+								}
 							}
 						}
 						index.createTableIndexes()
