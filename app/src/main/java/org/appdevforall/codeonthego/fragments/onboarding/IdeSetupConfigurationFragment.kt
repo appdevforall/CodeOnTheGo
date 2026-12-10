@@ -38,10 +38,10 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import androidx.core.content.getSystemService
 import androidx.core.view.isVisible
+import com.github.appintro.SlidePolicy
 import org.adfa.constants.ARM_KEY
 import org.adfa.constants.V7_KEY
 import org.adfa.constants.V8_KEY
-import com.github.appintro.SlidePolicy
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.LayoutOnboardngSetupConfigBinding
 import org.appdevforall.codeonthego.models.IdeSetupArgument
@@ -55,249 +55,281 @@ import org.appdevforall.codeonthego.utils.getConnectionInfo
 /**
  * @author Akash Yadav
  */
-class IdeSetupConfigurationFragment : OnboardingFragment(), SlidePolicy {
+class IdeSetupConfigurationFragment :
+	OnboardingFragment(),
+	SlidePolicy {
+	@Suppress("ktlint:standard:backing-property-naming")
+	private var _content: LayoutOnboardngSetupConfigBinding? = null
+	private val content: LayoutOnboardngSetupConfigBinding
+		get() = checkNotNull(_content) { "Fragment has been destroyed" }
 
-  private var _content: LayoutOnboardngSetupConfigBinding? = null
-  private val content: LayoutOnboardngSetupConfigBinding
-    get() = checkNotNull(_content) { "Fragment has been destroyed" }
+	private var backgroundDataRestrictionReceiver: BroadcastReceiver? = null
+	private var networkStateChangeCallback: NetworkCallback? = null
 
-  private var backgroundDataRestrictionReceiver: BroadcastReceiver? = null
-  private var networkStateChangeCallback: NetworkCallback? = null
+	companion object {
+		@JvmStatic
+		fun newInstance(context: Context): IdeSetupConfigurationFragment =
+			IdeSetupConfigurationFragment().also {
+				it.arguments =
+					Bundle().apply {
+						putCharSequence(KEY_ONBOARDING_TITLE, context.getString(R.string.title_install_tools))
+						putCharSequence(
+							KEY_ONBOARDING_SUBTITLE,
+							context.getString(R.string.subtitle_install_tools),
+						)
+						putCharSequence(
+							KEY_ONBOARDING_EXTRA_INFO,
+							Html.fromHtml(
+								context.getString(R.string.msg_install_tools),
+								Html.FROM_HTML_MODE_COMPACT,
+							),
+						)
+					}
+			}
+	}
 
-  companion object {
+	@SuppressLint("PrivateResource")
+	override fun createContentView(
+		parent: ViewGroup,
+		attachToParent: Boolean,
+	) {
+		_content = LayoutOnboardngSetupConfigBinding.inflate(layoutInflater, parent, attachToParent)
 
-    @JvmStatic
-    fun newInstance(context: Context): IdeSetupConfigurationFragment {
-      return IdeSetupConfigurationFragment().also {
-        it.arguments = Bundle().apply {
-          putCharSequence(KEY_ONBOARDING_TITLE, context.getString(R.string.title_install_tools))
-          putCharSequence(KEY_ONBOARDING_SUBTITLE,
-            context.getString(R.string.subtitle_install_tools))
-          putCharSequence(KEY_ONBOARDING_EXTRA_INFO,
-            Html.fromHtml(context.getString(R.string.msg_install_tools),
-              Html.FROM_HTML_MODE_COMPACT))
-        }
-      }
-    }
-  }
+		content.apply {
+			noConnection.root.setText(R.string.msg_no_internet)
+			cellularConnection.root.setText(R.string.msg_connected_to_cellular)
+			meteredConnection.root.setText(R.string.msg_connected_to_metered_connection)
+			backgroundDataRestricted.root.setText(R.string.msg_disable_background_data_restriction)
 
-  @SuppressLint("PrivateResource")
-  override fun createContentView(parent: ViewGroup, attachToParent: Boolean) {
-    _content = LayoutOnboardngSetupConfigBinding.inflate(layoutInflater, parent, attachToParent)
+			sdkVersionLayout.isEnabled = true
+			jdkVersionLayout.isEnabled = true
+			installGit.isEnabled = true
+			installOpenssh.isEnabled = true
 
-    content.apply {
-      noConnection.root.setText(R.string.msg_no_internet)
-      cellularConnection.root.setText(R.string.msg_connected_to_cellular)
-      meteredConnection.root.setText(R.string.msg_connected_to_metered_connection)
-      backgroundDataRestricted.root.setText(R.string.msg_disable_background_data_restriction)
+			val sdkVersions = SdkVersion.entries.map { "SDK ${it.version}" }.reversed()
+			sdkVersion.setText(sdkVersions[0])
+			sdkVersion.setAdapter(
+				ArrayAdapter(
+					requireContext(),
+					com.google.android.material.R.layout.m3_auto_complete_simple_item,
+					sdkVersions,
+				),
+			)
 
-      sdkVersionLayout.isEnabled = true
-      jdkVersionLayout.isEnabled = true
-      installGit.isEnabled = true
-      installOpenssh.isEnabled = true
+			val jdkVersions = JdkVersion.entries.map { "JDK ${it.version}" }
+			jdkVersion.setText(jdkVersions[0])
+			jdkVersion.setAdapter(
+				ArrayAdapter(
+					requireContext(),
+					com.google.android.material.R.layout.m3_auto_complete_simple_item,
+					jdkVersions,
+				),
+			)
+		}
 
-      val sdkVersions = SdkVersion.entries.map { "SDK ${it.version}" }.reversed()
-      sdkVersion.setText(sdkVersions[0])
-      sdkVersion.setAdapter(ArrayAdapter(
-        requireContext(),
-        com.google.android.material.R.layout.m3_auto_complete_simple_item,
-        sdkVersions)
-      )
+		updateConnectionStatus()
+	}
 
-      val jdkVersions = JdkVersion.entries.map { "JDK ${it.version}" }
-      jdkVersion.setText(jdkVersions[0])
-      jdkVersion.setAdapter(ArrayAdapter(
-        requireContext(),
-        com.google.android.material.R.layout.m3_auto_complete_simple_item,
-        jdkVersions)
-      )
-    }
+	fun buildIdeSetupArguments(): Array<String> {
+		val args = mutableListOf<String>()
+		// this is unused due to idesetup.sh changes
+		// I want to keep this as an example in case we will need termux bash scrip arguments in the future.
 
-    updateConnectionStatus()
-  }
+		args.setArgument(IdeSetupArgument.INSTALL_DIR, Environment.HOME.absolutePath)
+		args.setArgument(
+			IdeSetupArgument.SDK_VERSION,
+			SdkVersion.fromDisplayName(content.sdkVersion.text).version,
+		)
+		args.setArgument(
+			IdeSetupArgument.JDK_VERSION,
+			JdkVersion.fromDisplayName(content.jdkVersion.text).version,
+		)
+		args.setArgument(IdeSetupArgument.ASSUME_YES)
+		if (content.installGit.isChecked) {
+			args.setArgument(IdeSetupArgument.WITH_GIT)
+		}
+		if (content.installOpenssh.isChecked) {
+			args.setArgument(IdeSetupArgument.WITH_OPENSSH)
+		}
+		args.setArgument(IdeSetupArgument.OFFLINE_MODE, true)
+		args.setArgument(IdeSetupArgument.CACHE_DIR, "../../cache/apt/archives")
+		args.setArgument(IdeSetupArgument.ABI_FOLDER, getAbiFolder(Build.SUPPORTED_ABIS[0]))
+		return args.toTypedArray()
+	}
 
-  fun buildIdeSetupArguments(): Array<String> {
-    val args = mutableListOf<String>()
-    // this is unused due to idesetup.sh changes
-    // I want to keep this as an example in case we will need termux bash scrip arguments in the future.
+	private fun MutableList<String>.setArgument(
+		argument: IdeSetupArgument,
+		value: Any? = null,
+	) {
+		val strVal = value?.toString() ?: ""
+		if (argument.requiresValue && strVal.isBlank()) {
+			throw IllegalArgumentException("${argument.name} requires a value")
+		}
 
-    args.setArgument(IdeSetupArgument.INSTALL_DIR, Environment.HOME.absolutePath)
-    args.setArgument(IdeSetupArgument.SDK_VERSION,
-      SdkVersion.fromDisplayName(content.sdkVersion.text).version)
-    args.setArgument(IdeSetupArgument.JDK_VERSION,
-      JdkVersion.fromDisplayName(content.jdkVersion.text).version)
-    args.setArgument(IdeSetupArgument.ASSUME_YES)
-    if (content.installGit.isChecked) {
-      args.setArgument(IdeSetupArgument.WITH_GIT)
-    }
-    if (content.installOpenssh.isChecked) {
-      args.setArgument(IdeSetupArgument.WITH_OPENSSH)
-    }
-    args.setArgument(IdeSetupArgument.OFFLINE_MODE, true)
-    args.setArgument(IdeSetupArgument.CACHE_DIR, "../../cache/apt/archives")
-    args.setArgument(IdeSetupArgument.ABI_FOLDER, getAbiFolder(Build.SUPPORTED_ABIS[0]))
-    return args.toTypedArray()
-  }
+		add(argument.argumentName)
+		add(strVal)
+	}
 
-  private fun MutableList<String>.setArgument(argument: IdeSetupArgument, value: Any? = null) {
-    val strVal = value?.toString() ?: ""
-    if (argument.requiresValue && strVal.isBlank()) {
-      throw IllegalArgumentException("${argument.name} requires a value")
-    }
+	private fun getAbiFolder(deviceAbi: String): String {
+		val abiList = listOf(V8_KEY, V7_KEY, ARM_KEY) // List of substrings to check for
 
-    add(argument.argumentName)
-    add(strVal)
-  }
+		val index = abiList.indexOfFirst { deviceAbi.contains(it) }
+		return abiList[index]
+	}
 
-  private fun getAbiFolder(deviceAbi:String) : String {
-    val abiList = listOf(V8_KEY, V7_KEY, ARM_KEY)  // List of substrings to check for
+	override fun onStart() {
+		super.onStart()
+		updateConnectionStatus()
+		monitorNetworkState()
+	}
 
-    val index = abiList.indexOfFirst { deviceAbi.contains(it) }
-    return abiList[index]
-  }
+	override fun onStop() {
+		super.onStop()
+		removeNetworkMonitors()
+	}
 
-  override fun onStart() {
-    super.onStart()
-    updateConnectionStatus()
-    monitorNetworkState()
-  }
+	private fun updateConnectionStatus(networkCapabilities: NetworkCapabilities? = null) =
+		updateConnectionStatus(getConnectionInfo(requireContext(), networkCapabilities))
 
-  override fun onStop() {
-    super.onStop()
-    removeNetworkMonitors()
-  }
+	private fun updateConnectionStatus(connectionInfo: ConnectionInfo) =
+		runOnUiThread {
+			content.noConnection.root.isVisible = false
+			content.cellularConnection.root.isVisible = false
+			content.meteredConnection.root.isVisible = false
+			content.backgroundDataRestricted.root.isVisible = false
 
-  private fun updateConnectionStatus(networkCapabilities: NetworkCapabilities? = null) =
-    updateConnectionStatus(getConnectionInfo(requireContext(), networkCapabilities))
+			if (connectionInfo === ConnectionInfo.UNKNOWN || !connectionInfo.isConnected) {
+				showNoConnectionWarning()
+				return@runOnUiThread
+			}
 
-  private fun updateConnectionStatus(connectionInfo: ConnectionInfo) = runOnUiThread {
-    content.noConnection.root.isVisible = false
-    content.cellularConnection.root.isVisible = false
-    content.meteredConnection.root.isVisible = false
-    content.backgroundDataRestricted.root.isVisible = false
+			if (connectionInfo.isCellularTransport) {
+				addCellularTransportWarning()
+			}
 
-    if (connectionInfo === ConnectionInfo.UNKNOWN || !connectionInfo.isConnected) {
-      showNoConnectionWarning()
-      return@runOnUiThread
-    }
+			if (connectionInfo.isMeteredConnection && !connectionInfo.isCellularTransport) {
+				addMeteredConnectionWarning()
+			}
 
-    if (connectionInfo.isCellularTransport) {
-      addCellularTransportWarning()
-    }
+			if (connectionInfo.isBackgroundDataRestricted) {
+				addBackgroundDataRestrictedWarning()
+			}
+		}
 
-    if (connectionInfo.isMeteredConnection && !connectionInfo.isCellularTransport) {
-      addMeteredConnectionWarning()
-    }
+	private fun addBackgroundDataRestrictedWarning() {
+		content.backgroundDataRestricted.root.apply {
+			setText(R.string.msg_disable_background_data_restriction)
+			isVisible = true
+		}
+	}
 
-    if (connectionInfo.isBackgroundDataRestricted) {
-      addBackgroundDataRestrictedWarning()
-    }
-  }
+	private fun addMeteredConnectionWarning() {
+		content.meteredConnection.root.apply {
+			setText(R.string.msg_connected_to_metered_connection)
+			isVisible = true
+		}
+	}
 
-  private fun addBackgroundDataRestrictedWarning() {
-    content.backgroundDataRestricted.root.apply {
-      setText(R.string.msg_disable_background_data_restriction)
-      isVisible = true
-    }
-  }
+	private fun addCellularTransportWarning() {
+		content.cellularConnection.root.apply {
+			setText(R.string.msg_connected_to_cellular)
+			isVisible = true
+		}
+	}
 
-  private fun addMeteredConnectionWarning() {
-    content.meteredConnection.root.apply {
-      setText(R.string.msg_connected_to_metered_connection)
-      isVisible = true
-    }
-  }
+	private fun showNoConnectionWarning() {
+		val msg = SpannableStringBuilder(getString(R.string.msg_no_internet))
+		msg.append(" ")
+		msg.append(
+			getString(R.string.action_open_settings),
+			URLSpan(""),
+			Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
+		)
 
-  private fun addCellularTransportWarning() {
-    content.cellularConnection.root.apply {
-      setText(R.string.msg_connected_to_cellular)
-      isVisible = true
-    }
-  }
+		content.noConnection.root.apply {
+			isVisible = true
+			setOnClickListener {
+				it.context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+			}
+		}
+	}
 
-  private fun showNoConnectionWarning() {
-    val msg = SpannableStringBuilder(getString(R.string.msg_no_internet))
-    msg.append(" ")
-    msg.append(getString(R.string.action_open_settings), URLSpan(""),
-      Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-    )
+	override fun onDestroyView() {
+		super.onDestroyView()
+		backgroundDataRestrictionReceiver = null
+		networkStateChangeCallback = null
+	}
 
-    content.noConnection.root.apply {
-      isVisible = true
-      setOnClickListener {
-        it.context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-      }
-    }
-  }
+	override val isPolicyRespected: Boolean
+		get() = getConnectionInfo(requireContext()).isConnected
 
-  override fun onDestroyView() {
-    super.onDestroyView()
-    backgroundDataRestrictionReceiver = null
-    networkStateChangeCallback = null
-  }
+	override fun onUserIllegallyRequestedNextPage() {
+		flashError(string.msg_no_internet)
+	}
 
-  override val isPolicyRespected: Boolean
-    get() = getConnectionInfo(requireContext()).isConnected
+	private fun monitorNetworkState() {
+		val connectivityManager = requireContext().getSystemService<ConnectivityManager>() ?: return
+		networkStateChangeCallback?.also {
+			connectivityManager.registerDefaultNetworkCallback(it)
+		}
 
-  override fun onUserIllegallyRequestedNextPage() {
-    flashError(string.msg_no_internet)
-  }
+		networkStateChangeCallback =
+			object : NetworkCallback() {
+				override fun onCapabilitiesChanged(
+					network: Network,
+					networkCapabilities: NetworkCapabilities,
+				) {
+					updateConnectionStatus(networkCapabilities)
+				}
 
-  private fun monitorNetworkState() {
-    val connectivityManager = requireContext().getSystemService<ConnectivityManager>() ?: return
-    networkStateChangeCallback?.also {
-      connectivityManager.registerDefaultNetworkCallback(it)
-    }
+				override fun onLost(network: Network) {
+					updateConnectionStatus(ConnectionInfo.UNKNOWN)
+				}
+			}
 
-    networkStateChangeCallback = object : NetworkCallback() {
+		val networkRequest =
+			NetworkRequest
+				.Builder()
+				.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+				.addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+				.addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+				.addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+				.build()
+		connectivityManager.registerNetworkCallback(networkRequest, networkStateChangeCallback!!)
 
-      override fun onCapabilitiesChanged(
-        network: Network,
-        networkCapabilities: NetworkCapabilities
-      ) {
-        updateConnectionStatus(networkCapabilities)
-      }
+		backgroundDataRestrictionReceiver?.also {
+			try {
+				requireContext().unregisterReceiver(it)
+			} catch (err: Throwable) {
+				// ignored
+			}
+		}
 
-      override fun onLost(network: Network) {
-        updateConnectionStatus(ConnectionInfo.UNKNOWN)
-      }
-    }
+		backgroundDataRestrictionReceiver =
+			object : BroadcastReceiver() {
+				override fun onReceive(
+					context: Context?,
+					intent: Intent?,
+				) {
+					updateConnectionStatus()
+				}
+			}
 
-    val networkRequest = NetworkRequest.Builder()
-      .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-      .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-      .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
-      .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-      .build()
-    connectivityManager.registerNetworkCallback(networkRequest, networkStateChangeCallback!!)
+		requireContext().registerReceiver(
+			backgroundDataRestrictionReceiver!!,
+			IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED),
+		)
+	}
 
-    backgroundDataRestrictionReceiver?.also {
-      try {
-        requireContext().unregisterReceiver(it)
-      } catch (err: Throwable) { /*ignored*/
-      }
-    }
+	private fun removeNetworkMonitors() {
+		networkStateChangeCallback?.also {
+			requireContext().getSystemService<ConnectivityManager>()?.unregisterNetworkCallback(it)
+			networkStateChangeCallback = null
+		}
 
-    backgroundDataRestrictionReceiver = object : BroadcastReceiver() {
-      override fun onReceive(context: Context?, intent: Intent?) {
-        updateConnectionStatus()
-      }
-    }
-
-    requireContext().registerReceiver(backgroundDataRestrictionReceiver!!,
-      IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED))
-  }
-
-  private fun removeNetworkMonitors() {
-    networkStateChangeCallback?.also {
-      requireContext().getSystemService<ConnectivityManager>()?.unregisterNetworkCallback(it)
-      networkStateChangeCallback = null
-    }
-
-    backgroundDataRestrictionReceiver?.also {
-      requireContext().unregisterReceiver(it)
-      backgroundDataRestrictionReceiver = null
-    }
-  }
-
+		backgroundDataRestrictionReceiver?.also {
+			requireContext().unregisterReceiver(it)
+			backgroundDataRestrictionReceiver = null
+		}
+	}
 }

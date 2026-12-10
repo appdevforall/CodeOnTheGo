@@ -1,3 +1,5 @@
+@file:Suppress("ktlint:standard:max-line-length")
+
 /*
  *  This file is part of AndroidIDE.
  *
@@ -33,7 +35,6 @@ import org.appdevforall.codeonthego.resources.R.string
 @ViewAdapter(WebView::class)
 @IncludeInDesigner(group = WIDGETS)
 open class WebViewAdapter<T : WebView> : AbsoluteLayoutAdapter<T>() {
-  override fun createUiWidgets(): List<UiWidget> {
-    return listOf(UiWidget(WebView::class.java, string.widget_webview, drawable.ic_widget_webview))
-  }
+	override fun createUiWidgets(): List<UiWidget> =
+		listOf(UiWidget(WebView::class.java, string.widget_webview, drawable.ic_widget_webview))
 }

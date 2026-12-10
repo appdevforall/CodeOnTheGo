@@ -1,3 +1,5 @@
+@file:Suppress("ktlint:standard:max-line-length")
+
 /*
  *  This file is part of AndroidIDE.
  *
@@ -71,7 +73,9 @@ import org.gradle.tooling.model.ProjectIdentifier
 class EventTransformer {
 	companion object {
 		// ------------------------ COMMON -------------------------
-		private fun operationDescriptor(descriptor: OperationDescriptor?): org.appdevforall.codeonthego.tooling.events.OperationDescriptor? =
+		private fun operationDescriptor(
+			descriptor: OperationDescriptor?,
+		): org.appdevforall.codeonthego.tooling.events.OperationDescriptor? =
 			when (descriptor) {
 				null -> {
 					null
@@ -203,7 +207,9 @@ class EventTransformer {
 				result = fileDownloadResult(event.result),
 			)
 
-		private fun fileDownloadResult(result: FileDownloadResult): org.appdevforall.codeonthego.tooling.events.download.FileDownloadResult =
+		private fun fileDownloadResult(
+			result: FileDownloadResult,
+		): org.appdevforall.codeonthego.tooling.events.download.FileDownloadResult =
 			org.appdevforall.codeonthego.tooling.events.download.FileDownloadResult(
 				bytesDownloaded = result.bytesDownloaded,
 				startTime = result.startTime,
@@ -289,7 +295,9 @@ class EventTransformer {
 			)
 		}
 
-		private fun taskDescriptor(descriptor: TaskOperationDescriptor): org.appdevforall.codeonthego.tooling.events.task.TaskOperationDescriptor =
+		private fun taskDescriptor(
+			descriptor: TaskOperationDescriptor,
+		): org.appdevforall.codeonthego.tooling.events.task.TaskOperationDescriptor =
 			org.appdevforall.codeonthego.tooling.events.task.TaskOperationDescriptor(
 				dependencies = dependencyPaths(descriptor.dependencies),
 				originPlugin = PluginIdentifier(descriptor.originPlugin?.displayName ?: "Unknown plugin"),
@@ -331,7 +339,9 @@ class EventTransformer {
 				success = result is TestSuccessResult,
 			)
 
-		private fun testDescriptor(descriptor: TestOperationDescriptor): org.appdevforall.codeonthego.tooling.events.test.TestOperationDescriptor =
+		private fun testDescriptor(
+			descriptor: TestOperationDescriptor,
+		): org.appdevforall.codeonthego.tooling.events.test.TestOperationDescriptor =
 			org.appdevforall.codeonthego.tooling.events.test.TestOperationDescriptor(
 				name = descriptor.name,
 				displayName = descriptor.displayName,
