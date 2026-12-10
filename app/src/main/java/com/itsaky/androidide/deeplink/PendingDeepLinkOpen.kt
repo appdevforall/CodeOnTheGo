@@ -54,6 +54,16 @@ internal class PendingDeepLinkOpen {
 	}
 
 	/**
+	 * Drops any armed request, whoever armed it: a newer request has taken its place. A launcher
+	 * shortcut handed to MainActivity uses it, so a project switch confirmed earlier does not open
+	 * over the screen the shortcut asked for once the closing editor is destroyed.
+	 */
+	fun supersede() {
+		owner = null
+		request = null
+	}
+
+	/**
 	 * Hands back and clears the request [owner] armed, or null if it armed none -- so an instance
 	 * only ever performs its own hand-off.
 	 *

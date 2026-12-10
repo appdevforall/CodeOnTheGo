@@ -50,9 +50,10 @@ class ShortcutActivityTest {
 	}
 
 	@Test
-	fun `MainActivity hand-off clears the top so a request is delivered over Preferences`() {
+	fun `MainActivity hand-off moves it to the front without finishing the screens above it`() {
 		val flags = shortcutHandOffFlags(toEditor = false)
-		assertThat(flags and Intent.FLAG_ACTIVITY_CLEAR_TOP).isNotEqualTo(0)
+		assertThat(flags and Intent.FLAG_ACTIVITY_REORDER_TO_FRONT).isNotEqualTo(0)
+		assertThat(flags and Intent.FLAG_ACTIVITY_CLEAR_TOP).isEqualTo(0)
 		assertThat(flags and Intent.FLAG_ACTIVITY_SINGLE_TOP).isNotEqualTo(0)
 		assertThat(flags and Intent.FLAG_ACTIVITY_NEW_TASK).isNotEqualTo(0)
 	}
@@ -61,6 +62,7 @@ class ShortcutActivityTest {
 	fun `editor hand-off never clears the top, to protect unsaved work`() {
 		val flags = shortcutHandOffFlags(toEditor = true)
 		assertThat(flags and Intent.FLAG_ACTIVITY_CLEAR_TOP).isEqualTo(0)
+		assertThat(flags and Intent.FLAG_ACTIVITY_REORDER_TO_FRONT).isEqualTo(0)
 		assertThat(flags and Intent.FLAG_ACTIVITY_SINGLE_TOP).isNotEqualTo(0)
 		assertThat(flags and Intent.FLAG_ACTIVITY_NEW_TASK).isNotEqualTo(0)
 	}

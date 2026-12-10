@@ -24,6 +24,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.itsaky.androidide.activities.editor.EditorActivityKt
 import com.itsaky.androidide.api.ActionContextProvider
+import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
 import com.itsaky.androidide.launchershortcuts.isOpenableFromShortcut
 import com.itsaky.androidide.models.ShortcutRequest
 import com.itsaky.androidide.repositories.RecentProjectRepository
@@ -41,6 +42,7 @@ import org.koin.android.ext.android.inject
  */
 class ShortcutActivity : ComponentActivity() {
 	private val recentProjects: RecentProjectRepository by inject()
+	private val pendingDeepLinkOpen: PendingDeepLinkOpen by inject()
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
@@ -93,16 +95,23 @@ class ShortcutActivity : ComponentActivity() {
 		// task, so Android only brings the task forward. ActionContextProvider tracks the live editor
 		// instance, as DeepLinkActivity relies on.
 		//
-		// Rule 5: with no editor the target is MainActivity, and it may not be on top: Preferences or
-		// the Add-ons manager can sit above it, and MainActivity is standard launch mode, so without
-		// CLEAR_TOP Android would only bring the task forward and the request would never arrive. See
-		// [shortcutHandOffFlags] for the flags. CLEAR_TOP would destroy any editor above MainActivity,
-		// and getLiveActivity() can miss a live one, so any editor instance that is not finishing, live
-		// or not, sends the request to the editor instead (singleTask, so it reuses that instance). A
-		// shortcut fired after a project is tapped but before the editor's onCreate goes to MainActivity;
-		// no editor exists yet, so nothing is lost.
+		// Rule 5: with no editor the target is MainActivity, and it may not be on top: Preferences, the
+		// Add-ons manager, the terminal or a plugin screen can sit above it, and MainActivity is standard
+		// launch mode, so Android would only bring the task forward and the request would never arrive.
+		// REORDER_TO_FRONT moves the existing MainActivity above them and delivers the request to its
+		// onNewIntent, and closes none of them, so their state is kept (see [shortcutHandOffFlags]). Any
+		// editor instance that is not finishing, live or not (getLiveActivity() can miss a live one), gets
+		// the request instead (singleTask, so it reuses that instance). A shortcut fired after a project is
+		// tapped but before the editor's onCreate goes to MainActivity; no editor exists yet, so nothing is
+		// lost.
 		val toEditor = ActionContextProvider.getLiveActivity() != null || ActionContextProvider.hasEditorInstance()
 		val target = if (toEditor) EditorActivityKt::class.java else MainActivity::class.java
+		// Rule 6: the newest request wins. An editor that is finishing may hold a project switch the user
+		// confirmed earlier, which it opens once it is destroyed, over the screen this shortcut shows. A
+		// finishing editor never gets the shortcut (both checks above skip it), so the request is dropped
+		// here. A request armed by an editor that is not finishing is left to that editor, which gets the
+		// shortcut.
+		if (!toEditor) pendingDeepLinkOpen.supersede()
 
 		startActivity(
 			Intent(this, target).apply {
@@ -116,14 +125,13 @@ class ShortcutActivity : ComponentActivity() {
 /**
  * The flags for the hand-off Intent: NEW_TASK and SINGLE_TOP, as DeepLinkActivity uses.
  *
- * CLEAR_TOP is added only for MainActivity, which is the target only when no editor instance exists
- * that is not finishing.
- * With SINGLE_TOP, an existing MainActivity gets [MainActivity.onNewIntent] instead of being
- * recreated, and anything above it (Preferences, the Add-ons manager) is finished. It is left out
- * for the editor: CLEAR_TOP could destroy a live editor and its unsaved work, and the editor is
- * singleTask, so it reuses its instance through onNewIntent anyway.
+ * REORDER_TO_FRONT is added only for MainActivity, which is the target only when no editor instance
+ * exists that is not finishing. It brings an existing MainActivity to the front of its task, where
+ * [MainActivity.onNewIntent] gets the request, without finishing what was above it: CLEAR_TOP did
+ * that and lost the state of a terminal or a plugin screen. It is left out for the editor, which is
+ * singleTask and reuses its instance through onNewIntent anyway.
  */
 internal fun shortcutHandOffFlags(toEditor: Boolean): Int {
 	val base = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-	return if (toEditor) base else base or Intent.FLAG_ACTIVITY_CLEAR_TOP
+	return if (toEditor) base else base or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
 }
