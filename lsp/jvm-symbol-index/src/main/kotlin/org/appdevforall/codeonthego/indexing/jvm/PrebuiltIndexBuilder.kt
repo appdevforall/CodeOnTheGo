@@ -9,8 +9,8 @@ import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.slf4j.LoggerFactory
 import java.nio.channels.FileChannel
-import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 /**
@@ -96,13 +96,14 @@ object PrebuiltIndexBuilder {
 				}
 				// Written without syncs: make it durable before it becomes the index.
 				FileChannel.open(temp.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
-				// A link, unlike a rename, never replaces a database something opened meanwhile.
-				try {
-					Files.createLink(target.toPath(), temp.toPath())
-				} catch (_: FileAlreadyExistsException) {
+				// Android denies apps hard links in their data (SELinux), so the file is renamed, which would
+				// replace an index created since the build started: keep that one instead. No project can open
+				// the index during the install, so the time between the check and the rename does not matter.
+				if (target.exists()) {
 					log.info("{} appeared while it was built; keeping it", dbName)
 					return@withContext 0
 				}
+				Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
 				log.info("Built {} from {} prebuilt libraries in {} ms", dbName, imported, (System.nanoTime() - started) / 1_000_000)
 				imported
 			} finally {
