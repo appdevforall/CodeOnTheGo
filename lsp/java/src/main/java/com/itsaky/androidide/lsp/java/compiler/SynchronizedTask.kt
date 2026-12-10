@@ -18,6 +18,7 @@ package com.itsaky.androidide.lsp.java.compiler
 
 import com.itsaky.androidide.lsp.java.CompilationCancellationException
 import com.itsaky.androidide.lsp.java.utils.CancelChecker.Companion.isCancelled
+import openjdk.tools.javac.util.Abort
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
@@ -41,6 +42,13 @@ class SynchronizedTask(
 	@PublishedApi
 	internal var task: CompileTask? = null
 		private set
+
+	/**
+	 * Called, still under [lock], when javac aborts (a cancel, say) inside [run] or [get]. Their task may then be
+	 * half-attributed, so its owner must not hand it out again.
+	 */
+	@Volatile
+	var onJavacAbort: Runnable? = null
 
 	companion object {
 		@PublishedApi
@@ -71,6 +79,7 @@ class SynchronizedTask(
 			if (!isCancelled(err)) {
 				log.error("An error occurred while working with compilation task", err)
 			}
+			onFailure(err)
 			throw err
 		} finally {
 			release()
@@ -85,9 +94,17 @@ class SynchronizedTask(
 			if (!isCancelled(err)) {
 				log.error("An error occurred while working with compilation task", err)
 			}
+			onFailure(err)
 			throw err
 		} finally {
 			release()
+		}
+	}
+
+	@PublishedApi
+	internal fun onFailure(err: Throwable) {
+		if (generateSequence(err) { it.cause }.any { it is Abort }) {
+			onJavacAbort?.run()
 		}
 	}
 

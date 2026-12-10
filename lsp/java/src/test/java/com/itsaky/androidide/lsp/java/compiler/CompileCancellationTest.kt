@@ -2,6 +2,7 @@ package com.itsaky.androidide.lsp.java.compiler
 
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.javac.services.CancelAbort
+import com.itsaky.androidide.javac.services.CancelService
 import com.itsaky.androidide.lsp.java.JavaLSPTest
 import com.itsaky.androidide.progress.ProgressManager
 import org.junit.Before
@@ -72,5 +73,28 @@ class CompileCancellationTest {
 		assertThat(error).isNull()
 		assertThat(batchClosed).isFalse()
 		assertThat(roots).isGreaterThan(0)
+	}
+
+	@Test
+	fun `a javac abort while reading a compile makes the next request recompile`() {
+		val compiler = JavaLSPTest.getCompiler()
+		var aborted: CompileBatch? = null
+		val error =
+			thrownOnFreshThread {
+				compiler.compile(JavaLSPTest.file!!).get {
+					aborted = it.compileBatch
+					// What completion's attribution (Trees.getScope) hits when its thread is cancelled.
+					ProgressManager.instance.cancel(Thread.currentThread())
+					CancelService.instance(it.task.context).abortIfCanceled()
+				}
+			}
+		assertThat(causes(error).any { it is CancelAbort }).isTrue()
+
+		var next: CompileBatch? = null
+		assertThat(thrownOnFreshThread { compiler.compile(JavaLSPTest.file!!).run { next = it.compileBatch } }).isNull()
+
+		// Unchanged files would otherwise be served the aborted, possibly half-attributed batch from cache.
+		assertThat(next).isNotSameInstanceAs(aborted)
+		assertThat(next!!.closed).isFalse()
 	}
 }

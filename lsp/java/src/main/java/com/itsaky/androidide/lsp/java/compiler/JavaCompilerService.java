@@ -117,6 +117,7 @@ public class JavaCompilerService implements CompilerProvider {
 			this.bootClasspathClasses = Collections.unmodifiableSet(getBootclasspathClasses());
 		}
 		this.synchronizedTask = new SynchronizedTask(this.fileManager.compileLock());
+		this.synchronizedTask.setOnJavacAbort(this::discardAbortedCompile);
 		this.types = ClasspathTypeLookup.forModule(module, scope, () -> this.bootClasspathClasses);
 	}
 
@@ -139,6 +140,7 @@ public class JavaCompilerService implements CompilerProvider {
 		this.scope = scope;
 		this.fileManager = fileManager;
 		this.synchronizedTask = new SynchronizedTask(fileManager.compileLock());
+		this.synchronizedTask.setOnJavacAbort(this::discardAbortedCompile);
 		this.bootClasspathClasses = bootClasspathClasses;
 		this.types = types;
 	}
@@ -405,6 +407,14 @@ public class JavaCompilerService implements CompilerProvider {
 		return cacheContainsWord.get(file, word);
 	}
 
+	/**
+	 * Runs under the compile lock when javac aborts (a cancel, say) inside {@link SynchronizedTask#get} or {@link SynchronizedTask#run}: the cached compile may be half-attributed, and its context half-updated, so neither may be reused.
+	 */
+	private void discardAbortedCompile() {
+		stale = true;
+		compiler = new JCReusableCompiler();
+	}
+
 	private Path findPublicTypeDeclaration(String className) {
 		JavaFileObject source;
 		// A miss in the module's sources falls through to the shared JavacFileManager, so take its lock.
@@ -547,7 +557,14 @@ public class JavaCompilerService implements CompilerProvider {
 		// for the same unchanged files must recompile, not be handed the closed batch as a cached compile.
 		this.cachedCompile = null;
 		cachedModified.clear();
-		this.cachedCompile = performCompilation(request);
+		try {
+			this.cachedCompile = performCompilation(request);
+		} catch (Throwable e) {
+			// The failed compile may still hold the compiler's borrow, and an abort (a cancel) can leave javac's
+			// context half-updated: start the next compile on a fresh compiler.
+			compiler = new JCReusableCompiler();
+			throw e;
+		}
 		this.changeDelta = 0;
 		updateModificationCache(request);
 	}

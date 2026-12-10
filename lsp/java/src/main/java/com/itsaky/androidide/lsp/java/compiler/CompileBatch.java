@@ -84,27 +84,19 @@ public class CompileBatch implements AutoCloseable {
 		final var config = JavaCompilerConfig.instance(context);
 		config.setFiles(files);
 
+		if (compilationRequest.configureContext != null) {
+			compilationRequest.configureContext.accept(context);
+		}
+
+		Objects.requireNonNull(compilationRequest, "A task processor is required");
+
 		try {
-			if (compilationRequest.configureContext != null) {
-				compilationRequest.configureContext.accept(context);
-			}
-
-			Objects.requireNonNull(compilationRequest, "A task processor is required");
-
 			compilationRequest.compilationTaskProcessor.process(borrow.task, this::processCompilationUnit);
 		} catch (Throwable e) {
-			// Hand the compiler back, or every later compile fails with "Compiler is already in-use!".
-			// A cancelled compile (CancelAbort) ends here.
-			closed = true;
-			try {
-				borrow.close();
-			} catch (Throwable closeError) {
-				e.addSuppressed(closeError);
-			}
 			throw new RuntimeException(e);
-		} finally {
-			config.setFiles(null);
 		}
+
+		config.setFiles(null);
 	}
 
 	@Override
