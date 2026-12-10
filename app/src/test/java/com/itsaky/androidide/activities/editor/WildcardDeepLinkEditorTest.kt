@@ -189,6 +189,22 @@ class WildcardDeepLinkEditorTest {
 	}
 
 	@Test
+	fun `an editor whose confirmed close has not finished yet reports no project and opens nothing`() {
+		projectManager("/anywhere/MyApp", ready = true)
+		val activity = activity()
+		EditorHandlerActivity::class.java
+			.getDeclaredField("closeCommitted")
+			.apply { isAccessible = true }
+			.setBoolean(activity, true)
+
+		activity.open(wildcard)
+
+		verify(exactly = 0) { pending.arm(any(), any()) }
+		assertThat(activity.intent.hasExtra(PendingFileRequest.EXTRA_KEY)).isFalse()
+		assertNoProjectOpenReported()
+	}
+
+	@Test
 	fun `an editor with no project path reports no project, arms nothing and does not finish`() {
 		projectManager("", ready = false)
 		val activity = activity()

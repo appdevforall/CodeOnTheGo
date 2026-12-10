@@ -3171,7 +3171,10 @@ open class EditorHandlerActivity :
 	 */
 	private fun openInCurrentProject(request: DeepLinkRequest) {
 		val projectPath = IProjectManager.getInstance().projectDirPath
-		if (isFinishing || projectPath.isBlank() || contentOrNull == null) {
+		// closeCommitted: the user confirmed closing this project and its files are already closed, but
+		// finish() is still waiting on the floating tabs. Opening a file there would show it for a moment
+		// in an editor about to go away, so it is treated like an editor that is finishing.
+		if (isFinishing || closeCommitted || projectPath.isBlank() || contentOrNull == null) {
 			analyticsManager.trackDeepLink(
 				DeepLinkMetric(request.depth(), DeepLinkOutcome.NO_PROJECT_OPEN, selector = request.selector()),
 			)
