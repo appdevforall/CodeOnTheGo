@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.joinAll
 import org.appdevforall.codeonthego.indexing.FilteredIndex
 import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
+import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
 import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.api.IndexQueryBuilder
@@ -89,6 +90,7 @@ open class JvmSymbolIndex(
 					dbName = dbName,
 					formatVersion = FORMAT_VERSION,
 					name = indexName,
+					writeSettings = IndexWriteSettings.BULK,
 					lifetime = lifetime,
 				)
 
