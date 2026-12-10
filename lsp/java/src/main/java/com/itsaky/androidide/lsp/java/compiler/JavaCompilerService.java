@@ -60,6 +60,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import jdkx.tools.Diagnostic;
@@ -178,14 +179,25 @@ public class JavaCompilerService implements CompilerProvider {
 		return compiler;
 	}
 
+	/**
+	 * Releases this compiler's cached compile. Never waits for another compiler's compile: shutdown calls this and must not block
+	 * (ILanguageServer.shutdown), so while another compiler on the shared file manager holds the lock, the teardown runs on a thread
+	 * of its own once the lock is free.
+	 */
 	public void destroy() {
-		synchronizedTask.post(
-				() -> {
-					close();
-					cachedCompile = null;
-					cachedModified.clear();
-					compiler = new ReusableCompiler();
-				});
+		final ReentrantLock lock = fileManager.compileLock();
+		if (lock.tryLock()) {
+			try {
+				synchronizedTask.post(this::tearDown);
+			} finally {
+				lock.unlock();
+			}
+			return;
+		}
+
+		final Thread deferred = new Thread(this::tearDownWhenFree, "JavaCompilerTeardown");
+		deferred.setDaemon(true);
+		deferred.start();
 	}
 
 	@Override
@@ -546,6 +558,22 @@ public class JavaCompilerService implements CompilerProvider {
 		// LOG.debug("Trying to perform a reparse...");
 		// tryReparse(request);
 		// }
+	}
+
+	private void tearDown() {
+		close();
+		cachedCompile = null;
+		cachedModified.clear();
+		compiler = new ReusableCompiler();
+	}
+
+	private void tearDownWhenFree() {
+		try {
+			synchronizedTask.post(this::tearDown);
+		} catch (Throwable err) {
+			// Uncaught, it would end the process.
+			LOG.warn("Deferred compiler teardown failed", err);
+		}
 	}
 
 	private void tryReparse(@NonNull final CompilationRequest request) {

@@ -95,6 +95,47 @@ class SharedCompileLockTest {
 	}
 
 	@Test
+	fun `destroy does not wait for another compiler's compile on the same file manager`() {
+		val firstEntered = CountDownLatch(1)
+		val finishFirst = CountDownLatch(1)
+		val lock = SourceFileManager.NO_MODULE.compileLock()
+		val before = second.compiler
+
+		val firstThread =
+			thread(isDaemon = true) {
+				first.synchronizedTask.post {
+					firstEntered.countDown()
+					finishFirst.await(10, TimeUnit.SECONDS)
+				}
+			}
+		try {
+			assertThat(firstEntered.await(5, TimeUnit.SECONDS)).isTrue()
+			// Shutdown calls destroy() and must not block (ILanguageServer.shutdown).
+			val destroyer = thread(isDaemon = true) { second.destroy() }
+			destroyer.join(2_000)
+			assertThat(destroyer.isAlive).isFalse()
+			assertThat(second.compiler).isSameInstanceAs(before)
+		} finally {
+			finishFirst.countDown()
+		}
+		firstThread.join(5_000)
+
+		// The teardown still runs once the lock is free. Read under the lock so the write is visible.
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+		var after = before
+		while (after === before && System.nanoTime() < deadline) {
+			lock.lock()
+			try {
+				after = second.compiler
+			} finally {
+				lock.unlock()
+			}
+			if (after === before) Thread.sleep(10)
+		}
+		assertThat(after).isNotSameInstanceAs(before)
+	}
+
+	@Test
 	fun `a compile may start another on the same file manager from inside it`() {
 		var nestedRan = false
 		val outer =
