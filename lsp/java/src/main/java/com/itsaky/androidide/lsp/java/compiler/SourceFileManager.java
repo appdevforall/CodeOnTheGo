@@ -142,8 +142,8 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 
 	@Override
 	public void close() throws IOException {
-		closed = true;
 		super.close();
+		closed = true;
 	}
 
 	/** The lock every compile against this file manager holds. Reentrant, so code already holding it may take it again. */
