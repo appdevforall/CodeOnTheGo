@@ -8,8 +8,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.slf4j.LoggerFactory
+import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 
 /**
  * Builds the JVM library index from the libraries CoGo ships prebuilt while CoGo installs its assets
@@ -18,9 +20,12 @@ import java.nio.file.Files
  *
  * The build writes a new database under a temporary name with [IndexWriteSettings.BUILD]: each library in
  * one transaction, with no journal on disk and no sync, its rows inserted before the table's indexes are
- * created. It pins every library it imports, so pruning keeps them, and only once all are in does it give
- * the file the index's name. A build that is killed leaves only the temporary file, which the next build
- * deletes. A library that fails to import is left out; the index imports or scans it when a project needs it.
+ * created. It pins every library it imports, so pruning keeps them, and only once all are in, and the file
+ * is synced to disk, does it give the file the index's name. A build that is killed leaves only the
+ * temporary file, which the next build deletes. A library that fails to import is left out; the index
+ * imports or scans it when a project needs it. A build that imports nothing leaves no index.
+ *
+ * Cancellation takes effect between libraries: each library's import is one transaction.
  */
 object PrebuiltIndexBuilder {
 	private val log = LoggerFactory.getLogger(PrebuiltIndexBuilder::class.java)
@@ -58,7 +63,8 @@ object PrebuiltIndexBuilder {
 						contentIdentity = true,
 						writeSettings = IndexWriteSettings.BUILD,
 					).use { index ->
-						index.withoutTableIndexes {
+						// On failure the file is deleted, so the indexes need not be created again.
+						index.withoutTableIndexes(restoreOnFailure = false) {
 							for (library in libraries.all.sortedByDescending { it.rows }) {
 								ensureActive()
 								try {
@@ -74,6 +80,14 @@ object PrebuiltIndexBuilder {
 						}
 						index.optimize()
 					}
+				if (imported == 0) {
+					log.warn("No prebuilt library imported; not building {}", dbName)
+					return@withContext 0
+				}
+				// Written without syncs: make it durable before it becomes the index.
+				FileChannel.open(temp.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
+				// Files a deleted database left beside its name would otherwise apply to this one.
+				SQLiteDatabase.deleteDatabase(target)
 				// A link, unlike a rename, never replaces a database something opened meanwhile.
 				try {
 					Files.createLink(target.toPath(), temp.toPath())

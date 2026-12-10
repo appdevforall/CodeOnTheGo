@@ -41,7 +41,8 @@ class PrebuiltIndexBuilderTest {
 
 	@After
 	fun tearDown() {
-		listOf(DB_NAME, DB_NAME + PrebuiltIndexBuilder.BUILDING_SUFFIX, EXPORT_DB, PLAIN_DB).forEach(context::deleteDatabase)
+		val building = DB_NAME + PrebuiltIndexBuilder.BUILDING_SUFFIX
+		listOf(DB_NAME, building, building + PrebuiltIndexBuilder.BUILDING_SUFFIX, EXPORT_DB, PLAIN_DB).forEach(context::deleteDatabase)
 	}
 
 	/**
@@ -181,14 +182,31 @@ class PrebuiltIndexBuilderTest {
 	}
 
 	@Test
-	fun `a file a killed build left is replaced`() {
+	fun `a build that imports nothing leaves no index`() {
 		ship("a", "p/Aa", "p/Za")
-		building.parentFile?.mkdirs()
-		building.writeText("left by a killed build")
+		File(shipped, "a.db").writeText("not a database")
+
+		assertThat(build()).isEqualTo(0)
+
+		assertThat(target.exists()).isFalse()
+		assertThat(building.exists()).isFalse()
+	}
+
+	@Test
+	fun `a database a killed build left is not built on`() {
+		val old = ship("old", "p/Oo", "p/Zo")
+		// A valid database under the temporary name, as a build killed after importing "old" leaves it.
+		runBlocking { PrebuiltIndexBuilder.build(context, libraries(), building.name) }
+		assertThat(building.exists()).isTrue()
+		manifestLines.clear()
+		jars.clear()
+		val a = ship("a", "p/Aa", "p/Za")
 
 		assertThat(build()).isEqualTo(1)
 
 		assertThat(building.exists()).isFalse()
+		assertThat(sources().keys).containsExactly(a)
+		assertThat(sources().keys).doesNotContain(old)
 		assertThat(pass(libraries())).containsExactly("a", setOf("Za"))
 	}
 

@@ -159,7 +159,10 @@ open class JvmSymbolIndex(
 	}
 
 	/** See [SQLiteIndex.withoutTableIndexes]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
-	suspend fun <R> withoutTableIndexes(block: suspend () -> R): R = sqlite().withoutTableIndexes(block)
+	suspend fun <R> withoutTableIndexes(
+		restoreOnFailure: Boolean = true,
+		block: suspend () -> R,
+	): R = sqlite().withoutTableIndexes(restoreOnFailure, block)
 
 	/** See [SQLiteIndex.setPinned]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
 	suspend fun setPinned(

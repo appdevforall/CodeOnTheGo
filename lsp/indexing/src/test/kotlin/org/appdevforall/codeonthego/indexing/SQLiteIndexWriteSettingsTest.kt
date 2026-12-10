@@ -266,6 +266,8 @@ class SQLiteIndexWriteSettingsTest {
 				assertThat(it.writerPragma("journal_mode")).isEqualTo("memory")
 				assertThat(it.writerPragma("synchronous")).isEqualTo("0")
 			}
+			// Robolectric's SQLite gives a connection without a write-ahead log these values anyway, so this
+			// pins only the result; the J7 run checks the build's speed (ADFA-7441).
 			context.deleteDatabase(DB_NAME)
 			open().use { assertThat(it.writerPragma("journal_mode")).isEqualTo("wal") }
 		}
@@ -304,6 +306,9 @@ class SQLiteIndexWriteSettingsTest {
 				val failed = runCatching { index.withoutTableIndexes { error("failed") } }
 				assertThat(failed.exceptionOrNull()).hasMessageThat().isEqualTo("failed")
 				assertThat(tableIndexes()).isEqualTo(before)
+
+				runCatching { index.withoutTableIndexes(restoreOnFailure = false) { error("failed") } }
+				assertThat(tableIndexes()).isEmpty()
 			}
 		}
 

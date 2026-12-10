@@ -1263,12 +1263,16 @@ class SQLiteIndex<T : Indexable>(
 	}
 
 	/**
-	 * Runs [block] with this index's table holding none of its secondary indexes, then creates them again,
-	 * whether [block] completes or not. Inserting rows and then indexing them all at once is faster than
-	 * keeping every index current row by row. Queries on the table scan it meanwhile, so this is for a
-	 * database nothing else reads yet, such as one built while CoGo installs its assets (ADFA-7441).
+	 * Runs [block] with this index's table holding none of its secondary indexes, then creates them again.
+	 * Inserting rows and then indexing them all at once is faster than keeping every index current row by
+	 * row. Queries on the table scan it meanwhile, so this is for a database nothing else reads yet, such as
+	 * one built while CoGo installs its assets (ADFA-7441). If [block] throws, the indexes are created again
+	 * only with [restoreOnFailure]; a caller that then deletes the database skips that work.
 	 */
-	suspend fun <R> withoutTableIndexes(block: suspend () -> R): R {
+	suspend fun <R> withoutTableIndexes(
+		restoreOnFailure: Boolean = true,
+		block: suspend () -> R,
+	): R {
 		val indexes =
 			withContext(Dispatchers.IO) {
 				ifOpen("withoutTableIndexes", emptyList()) {
@@ -1282,11 +1286,14 @@ class SQLiteIndex<T : Indexable>(
 					found.map { it.second }
 				}
 			}
+		var completed = false
 		try {
-			return block()
+			return block().also { completed = true }
 		} finally {
-			withContext(NonCancellable + Dispatchers.IO) {
-				ifOpen("withoutTableIndexes") { indexes.forEach { db.execSQL(it) } }
+			if (completed || restoreOnFailure) {
+				withContext(NonCancellable + Dispatchers.IO) {
+					ifOpen("withoutTableIndexes") { indexes.forEach { db.execSQL(it) } }
+				}
 			}
 		}
 	}
