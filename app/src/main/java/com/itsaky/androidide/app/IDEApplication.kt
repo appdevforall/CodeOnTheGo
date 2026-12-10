@@ -27,6 +27,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.work.Configuration
 import com.itsaky.androidide.BuildConfig
+import com.itsaky.androidide.commands.CommandRegistry
+import com.itsaky.androidide.commands.IdeCommands
 import com.itsaky.androidide.di.coreModule
 import com.itsaky.androidide.di.pluginModule
 import com.itsaky.androidide.di.quickBuildModule
@@ -232,6 +234,7 @@ class IDEApplication :
 		}
 
 		ensureKoinStarted()
+		IdeCommands.registerAll(this, CommandRegistry.instance, GlobalContext.get())
 
 		coroutineScope.launch(Dispatchers.Default) {
 			// load common stuff, which doesn't depend on access to
