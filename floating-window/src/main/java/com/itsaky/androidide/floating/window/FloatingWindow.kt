@@ -65,6 +65,7 @@ class FloatingWindow internal constructor(
 	private var focusable: Boolean = false
 	private var added: Boolean = false
 	private var transition: ValueAnimator? = null
+	private var exiting: Boolean = false
 
 	private val modeState = mutableStateOf(tab.state.mode)
 	private val focusedState = mutableStateOf(false)
@@ -148,7 +149,7 @@ class FloatingWindow internal constructor(
 	 * system-bar inset change.
 	 */
 	internal fun onViewportChanged() {
-		if (!added) return
+		if (!added || exiting) return
 		val safeArea = currentSafeArea()
 		if (safeArea.width <= 0 || safeArea.height <= 0) return
 		if (safeArea == lastSafeArea) return
@@ -298,11 +299,14 @@ class FloatingWindow internal constructor(
 			}
 	}
 
+	internal fun close() = animateExit { DockingManager.close(id) }
+
 	private fun animateExit(onEnd: () -> Unit) {
 		if (!added) {
 			onEnd()
 			return
 		}
+		exiting = true
 		transition?.cancel()
 		transition =
 			ValueAnimator.ofFloat(params.alpha, 0f).apply {
@@ -414,7 +418,7 @@ class FloatingWindow internal constructor(
 						onMinimize = ::minimize,
 						onToggleMaximize = ::toggleMaximize,
 						onDock = { animateExit { DockingManager.dock(id) } },
-						onClose = { animateExit { DockingManager.close(id) } },
+						onClose = ::close,
 						actions = tab.content.actions,
 						onControlLongPress = tab.content.onChromeControlLongPress,
 						busy = tab.content.busy,

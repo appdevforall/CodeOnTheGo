@@ -3,6 +3,7 @@ package com.itsaky.androidide.floating.window
 import android.content.Context
 import android.os.Looper
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -16,8 +17,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import kotlin.math.roundToInt
 
-/** ADFA-7440: a live floating window keeps to the area between the system bars. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class FloatingWindowBoundsTest {
@@ -111,44 +112,61 @@ class FloatingWindowBoundsTest {
 	}
 
 	@Test
-	fun `restoring a maximized window completes when onViewportChanged fires mid-animation`() {
-		val initial = WindowBounds(100, 600, 600, 800)
-		val window = showWindow(initial)
+	fun `rotating mid-restore fits the restored window into the new area`() {
+		val window = showWindow(WindowBounds(100, 600, 600, 800))
 		window.toggleMaximize()
 		idle()
 
 		window.toggleMaximize()
+		area = landscape
 		window.onViewportChanged()
 		idle()
 
-		assertThat(window.currentBounds).isEqualTo(initial)
+		val expected = WindowBounds(100, 280, 600, 800)
+		assertThat(window.currentBounds).isEqualTo(expected)
+		assertThat(DockingManager.find(CONTENT_ID)?.state?.bounds).isEqualTo(expected)
 		assertThat(DockingManager.find(CONTENT_ID)?.state?.mode).isEqualTo(WindowMode.NORMAL)
 	}
 
 	@Test
-	fun `minimizing a maximized window completes when onViewportChanged fires mid-animation`() {
+	fun `rotating mid-minimize keeps the bubble in the new area`() {
 		val window = showWindow()
 		window.toggleMaximize()
 		idle()
 
 		window.minimize()
+		area = SafeWindowArea.fromDisplayAndInsets(2400, 1080, 0, 200, 120, 0)
 		window.onViewportChanged()
 		idle()
 
-		assertThat(window.currentBounds.width).isLessThan(area.width)
-		assertThat(window.currentBounds.height).isLessThan(area.height)
+		val density = context.resources.displayMetrics.density
+		val bubble = WindowBounds(0, 200, (200 * density).roundToInt(), (52 * density).roundToInt())
+		assertThat(window.currentBounds).isEqualTo(bubble)
 		assertThat(DockingManager.find(CONTENT_ID)?.state?.mode).isEqualTo(WindowMode.MINIMIZED)
 	}
 
 	@Test
-	fun `overlay is laid out in absolute screen coordinates`() {
+	fun `rotating during the close fade still closes the window`() {
+		val window = showWindow()
+
+		window.close()
+		area = landscape
+		window.onViewportChanged()
+		idle()
+
+		assertThat(DockingManager.find(CONTENT_ID)).isNull()
+	}
+
+	@Test
+	fun `overlay is laid out in absolute screen coordinates and still fits the keyboard`() {
 		val params = OverlayLayoutParams.create(FloatingWindowState(WindowBounds(0, 80, 10, 10)), false)
 
 		assertThat(params.flags and WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN).isNotEqualTo(0)
-		assertThat(params.fitInsetsTypes).isEqualTo(0)
+		assertThat(params.fitInsetsTypes).isEqualTo(WindowInsets.Type.ime())
 	}
 
 	private companion object {
+		val landscape = SafeWindowArea.fromDisplayAndInsets(2400, 1080, 0, 80, 120, 0)
 		const val CONTENT_ID = "floating-window-bounds-test"
 	}
 }

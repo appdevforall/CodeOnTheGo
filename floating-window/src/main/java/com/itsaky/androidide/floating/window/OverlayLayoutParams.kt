@@ -5,6 +5,7 @@ package com.itsaky.androidide.floating.window
 import android.graphics.PixelFormat
 import android.os.Build
 import android.view.Gravity
+import android.view.WindowInsets
 import android.view.WindowManager
 
 /**
@@ -44,7 +45,7 @@ object OverlayLayoutParams {
 				@Suppress("DEPRECATION")
 				softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
 				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-					fitInsetsTypes = 0
+					fitInsetsTypes = WindowInsets.Type.ime()
 					layoutInDisplayCutoutMode =
 						WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
 				}

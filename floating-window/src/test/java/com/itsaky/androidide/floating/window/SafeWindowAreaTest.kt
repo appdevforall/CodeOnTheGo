@@ -3,12 +3,9 @@ package com.itsaky.androidide.floating.window
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
-/** ADFA-7440: floating windows stay between the status bar and the navigation bar. */
 class SafeWindowAreaTest {
-	// 1080x2400 portrait: 80px status bar, 120px bottom navigation bar.
 	private val portrait = SafeWindowArea.fromDisplayAndInsets(1080, 2400, 0, 80, 0, 120)
 
-	// The same display in landscape: status bar on top, navigation bar on the right.
 	private val landscapeRightNav = SafeWindowArea.fromDisplayAndInsets(2400, 1080, 0, 80, 120, 0)
 
 	@Test
