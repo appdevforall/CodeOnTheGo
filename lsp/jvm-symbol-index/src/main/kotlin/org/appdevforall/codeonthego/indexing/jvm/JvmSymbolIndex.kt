@@ -42,7 +42,8 @@ open class JvmSymbolIndex(
 		private val CALLABLE_KIND_NAMES = JvmSymbolKind.CALLABLE_KINDS.map { it.name }
 		private val JVM_CLASS_KIND_NAMES = JvmSymbolKind.JVM_CLASS_KINDS.map { it.name }
 
-		const val DB_NAME_DEFAULT = "jvm_symbol_index.db"
+		/** Under our SQLite (ADFA-7451); Android's SQLite wrote `jvm_symbol_index.db`. */
+		const val DB_NAME_DEFAULT = "jvm_symbol_index_requery.db"
 		const val INDEX_NAME_LIBRARY = "jvm-library-cache"
 
 		/**

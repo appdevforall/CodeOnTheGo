@@ -14,8 +14,9 @@ package org.appdevforall.codeonthego.indexing
  *   while the writer waits for the lock or commits. 0 turns it off. When on, it must be at least
  *   [batchSize], so that the scan can produce the whole next batch while the writer writes this one.
  * @param walAutocheckpointPages `PRAGMA wal_autocheckpoint`: write-ahead log pages a commit may
- *   leave before SQLite checkpoints them into the database. `null` keeps the connection's own value,
- *   which Android's `SQLiteDatabase` sets (100 on the Galaxy J7).
+ *   leave before SQLite checkpoints them into the database. `null` keeps the connection's own value:
+ *   requery's `SQLiteConnection` sets 1000 (`SQLiteGlobal.getWALAutoCheckpoint`), where Android's
+ *   `SQLiteDatabase` set 100 on the Galaxy J7.
  * @param cacheSizeKiB `PRAGMA cache_size`, in KiB, of the connection that writes. `null` keeps the
  *   connection's own value.
  */

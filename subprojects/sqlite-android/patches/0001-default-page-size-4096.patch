@@ -1,0 +1,14 @@
+--- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteGlobal.java
++++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteGlobal.java
+@@ -68,7 +68,10 @@
+             if (sDefaultPageSize == 0) {
+                 sDefaultPageSize = new StatFs("/data").getBlockSize();
+             }
+-            return 1024;
++            // Code on the Go (ADFA-7451): SQLite's own default, and the page size of the phone's SQLite.
++            // At 1024, Code on the Go's symbol index was 37% larger (ADFA-7436).
++            // The block size read above is left as requery has it, though nothing uses it now.
++            return 4096;
+         }
+     }
+ 

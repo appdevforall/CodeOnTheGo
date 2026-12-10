@@ -53,6 +53,7 @@ class JvmLibraryIndexingService(
 	override val id = ID
 	override val indexKey = JVM_LIBRARY_SYMBOL_INDEX
 	override val dbName = JvmSymbolIndex.DB_NAME_DEFAULT
+	override val androidSQLiteDbName = "jvm_symbol_index.db"
 	override val indexName = JvmSymbolIndex.INDEX_NAME_LIBRARY
 
 	override suspend fun initialize(registry: IndexRegistry) {

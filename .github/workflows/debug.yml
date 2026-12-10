@@ -224,6 +224,11 @@ jobs:
             exit "$status"
           fi
 
+      # ADFA-7451: CoGo's own databases use our SQLite build, never the phone's. Reads sources only.
+      - name: Check that first-party code doesn't use Android's SQLite
+        run: |
+          flox activate -d flox/base -- ./gradlew checkAndroidSQLiteUses --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS"
+
       - name: Cleanup google-services.json
         if: always()
         run: |

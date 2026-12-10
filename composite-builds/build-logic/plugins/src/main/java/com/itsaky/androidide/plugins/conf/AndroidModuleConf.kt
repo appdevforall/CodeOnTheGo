@@ -56,15 +56,17 @@ private val disableCoreLibDesugaringForModules =
 		":subprojects:sqlite-js",
 		// Injected into debug builds of apps built with CoGo like :logsender (ADFA-7131).
 		":subprojects:sqlite-debugger",
+		// The SQLite of CoGo's own databases and of apps built with CoGo (ADFA-7451).
+		":subprojects:sqlite-android",
 	)
 
 /**
  * Modules without the v7/v8 flavors: libraries for other projects, which need one artifact.
  * :subprojects:sqlite-js and :subprojects:sqlite-debugger are AARs for apps built with CoGo, with
- * all the ABIs they run on.
+ * all the ABIs they run on. :subprojects:sqlite-android is too, and CoGo uses it as well, through :cogo-sqlite (ADFA-7451).
  */
 private val modulesWithoutAbiFlavors =
-	setOf(":plugin-api", ":subprojects:sqlite-js", ":subprojects:sqlite-debugger")
+	setOf(":plugin-api", ":subprojects:sqlite-js", ":subprojects:sqlite-debugger", ":subprojects:sqlite-android")
 
 /**
  * The name of the build type used for automated testing.
