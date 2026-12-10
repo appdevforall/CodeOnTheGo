@@ -43,6 +43,10 @@ class LexerGeneratorPlugin : Plugin<Project> {
 			return
 		}
 
+		// src/main/java is git-ignored generator output; clear it so lexers generated under an
+		// earlier package (e.g. before the ADFA-174 rename) are not compiled alongside the new ones.
+		target.file("src/main/java").deleteRecursively()
+
 		grammarDir.listFiles()?.filter { it.isDirectory }?.forEach { target.generateGrammar(it) }
 			?: run {
 				target.logger.error("Failed to list files in $grammarDir")
