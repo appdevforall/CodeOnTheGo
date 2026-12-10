@@ -23,7 +23,7 @@ import org.appdevforall.codeonthego.lsp.models.DocumentChange
 import org.appdevforall.codeonthego.lsp.refactor.toTextEdit
 import org.appdevforall.codeonthego.lsp.ui.findFragmentActivity
 import org.appdevforall.codeonthego.projects.FileManager
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tasks.createJobCancelChecker
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo

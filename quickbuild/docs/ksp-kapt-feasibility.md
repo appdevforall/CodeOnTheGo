@@ -6,7 +6,7 @@ needs an 83 MB standalone jar bundling its own Analysis API session - a lot to s
 offline devices this product targets.
 
 **Next step: one ~1-hour A56 experiment.** Everything else hangs on it. Run a plain JVM as the
-app's uid (`adb shell run-as com.itsaky.androidide`, CoGo's bundled OpenJDK), open
+app's uid (`adb shell run-as org.appdevforall.codeonthego`, CoGo's bundled OpenJDK), open
 `jdbc:sqlite::memory:` through xerial sqlite-jdbc with `org.sqlite.lib.path` pointed at an
 extracted `Linux-Android/aarch64/libsqlitejdbc.so`, and see whether the connection opens.
 

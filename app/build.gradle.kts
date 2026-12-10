@@ -804,7 +804,7 @@ tasks.register<Zip>("createPluginArtifactsZip") {
 	destinationDirectory.set(rootProject.file("assets"))
 }
 
-// Fat compile-only jar published as com.itsaky.androidide:plugin-api:1.0.0.
+// Fat compile-only jar published as org.appdevforall.codeonthego:plugin-api:1.0.0.
 // Merges the API surface plugins already compile against (plugin-api + common +
 // eventbus-events + idetooltips) into one coordinate. The three add-ons are
 // v7/v8-flavored (unlike plugin-api); their classes are ABI-neutral so v8 is used.
@@ -960,7 +960,7 @@ tasks.register("writePluginApiPom") {
 		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 		xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
-	<groupId>com.itsaky.androidide</groupId>
+	<groupId>org.appdevforall.codeonthego</groupId>
 	<artifactId>plugin-api</artifactId>
 	<version>1.0.0</version>
 	<packaging>jar</packaging>

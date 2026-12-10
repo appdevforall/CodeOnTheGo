@@ -29,7 +29,7 @@ import org.appdevforall.codeonthego.lsp.api.ILanguageClient
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.java.JavaCompilerProvider
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
-import com.itsaky.androidide.lsp.java.R
+import org.appdevforall.codeonthego.lsp.java.R
 import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService
 import org.appdevforall.codeonthego.lsp.java.rewrite.Rewrite
 import org.appdevforall.codeonthego.projects.IProjectManager

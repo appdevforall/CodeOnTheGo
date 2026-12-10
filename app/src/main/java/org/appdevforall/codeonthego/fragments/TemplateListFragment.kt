@@ -23,9 +23,9 @@ import android.content.res.Configuration
 import androidx.lifecycle.lifecycleScope
 import org.koin.androidx.viewmodel.ext.android.activityViewModel
 import androidx.recyclerview.widget.GridLayoutManager
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.adapters.TemplateListAdapter
-import com.itsaky.androidide.databinding.FragmentTemplateListBinding
+import org.appdevforall.codeonthego.databinding.FragmentTemplateListBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.EXIT_TO_MAIN
 import org.appdevforall.codeonthego.templates.ITemplateProvider

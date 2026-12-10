@@ -3,7 +3,7 @@ package org.appdevforall.codeonthego.viewmodels
 import android.util.Log
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.repositories.TemplateRepository
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.templates.manager.models.CgtFileItem
 import org.appdevforall.codeonthego.templates.manager.models.TemplateMetadata
 import org.appdevforall.codeonthego.templates.manager.models.TemplateProvenance

@@ -17,7 +17,7 @@ import org.appdevforall.codeonthego.git.core.models.GitBranch
 import org.appdevforall.codeonthego.git.core.models.GitStatus
 import org.appdevforall.codeonthego.preferences.internal.GitPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.isNetworkConnected
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

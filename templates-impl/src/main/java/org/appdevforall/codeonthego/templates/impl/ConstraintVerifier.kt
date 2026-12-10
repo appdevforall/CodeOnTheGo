@@ -29,7 +29,7 @@ import org.appdevforall.codeonthego.templates.ParameterConstraint.MODULE_NAME
 import org.appdevforall.codeonthego.templates.ParameterConstraint.NONEMPTY
 import org.appdevforall.codeonthego.templates.ParameterConstraint.PACKAGE
 import org.appdevforall.codeonthego.templates.base.util.isValidModuleName
-import com.itsaky.androidide.templates.impl.R.string
+import org.appdevforall.codeonthego.templates.impl.R.string
 import org.appdevforall.codeonthego.utils.AndroidUtils
 import jdkx.lang.model.SourceVersion
 import java.io.File

@@ -18,7 +18,7 @@
 package org.appdevforall.codeonthego.editor.language
 
 import org.appdevforall.codeonthego.app.BaseApplication
-import com.itsaky.androidide.editor.R
+import org.appdevforall.codeonthego.editor.R
 import org.appdevforall.codeonthego.lsp.api.ILanguageServer
 import org.appdevforall.codeonthego.lsp.models.CodeFormatException
 import org.appdevforall.codeonthego.lsp.models.CodeFormatResult

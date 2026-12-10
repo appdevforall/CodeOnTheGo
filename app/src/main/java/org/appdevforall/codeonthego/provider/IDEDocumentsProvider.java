@@ -28,7 +28,7 @@ import android.provider.DocumentsContract.Root;
 import android.provider.DocumentsProvider;
 import android.webkit.MimeTypeMap;
 import androidx.annotation.NonNull;
-import com.itsaky.androidide.resources.R;
+import org.appdevforall.codeonthego.resources.R;
 import org.appdevforall.codeonthego.utils.Environment;
 import java.io.File;
 import java.io.FileNotFoundException;

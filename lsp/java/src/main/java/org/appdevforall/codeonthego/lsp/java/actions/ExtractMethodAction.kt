@@ -23,7 +23,7 @@ import org.appdevforall.codeonthego.lsp.ui.ExtractMethodSelection
 import org.appdevforall.codeonthego.lsp.ui.ExtractMethodSheet
 import org.appdevforall.codeonthego.lsp.ui.findFragmentActivity
 import org.appdevforall.codeonthego.projects.FileManager
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo
 import org.slf4j.LoggerFactory

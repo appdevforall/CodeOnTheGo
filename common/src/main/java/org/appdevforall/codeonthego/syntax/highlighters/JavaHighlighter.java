@@ -19,7 +19,7 @@ package org.appdevforall.codeonthego.syntax.highlighters;
 import android.text.SpannableStringBuilder;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
-import com.itsaky.androidide.lexers.java.JavaLexer;
+import org.appdevforall.codeonthego.lexers.java.JavaLexer;
 import org.appdevforall.codeonthego.syntax.colorschemes.SchemeAndroidIDE;
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme;
 import java.io.StringReader;

@@ -26,7 +26,7 @@ import org.appdevforall.codeonthego.actions.markInvisible
 import org.appdevforall.codeonthego.actions.requireContext
 import org.appdevforall.codeonthego.actions.requireEditor
 import org.appdevforall.codeonthego.actions.requireFile
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import io.github.rosemoe.sora.text.batchEdit
 import java.io.File
 

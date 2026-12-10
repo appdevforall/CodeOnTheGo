@@ -29,7 +29,7 @@ import androidx.annotation.FloatRange
 import androidx.annotation.StringRes
 import org.appdevforall.codeonthego.flashbar.Flashbar
 import org.appdevforall.codeonthego.flashbar.Flashbar.Gravity.TOP
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tasks.runOnUiThread
 import org.appdevforall.codeonthego.utils.FlashType.ERROR
 import org.appdevforall.codeonthego.utils.FlashType.INFO

@@ -36,7 +36,7 @@ import androidx.appcompat.widget.LinearLayoutCompat
 import androidx.core.view.isVisible
 import org.appdevforall.codeonthego.activities.editor.BaseEditorActivity
 import org.appdevforall.codeonthego.editor.api.IEditor
-import com.itsaky.androidide.editor.databinding.LayoutCodeEditorBinding
+import org.appdevforall.codeonthego.editor.databinding.LayoutCodeEditorBinding
 import org.appdevforall.codeonthego.editor.events.FileUpdateEvent
 import org.appdevforall.codeonthego.editor.events.LanguageUpdateEvent
 import org.appdevforall.codeonthego.editor.language.IDELanguage

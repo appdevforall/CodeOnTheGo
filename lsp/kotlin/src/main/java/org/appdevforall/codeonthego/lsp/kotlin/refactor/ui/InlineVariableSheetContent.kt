@@ -23,7 +23,7 @@ import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineVariablePlan
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.labelFor
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.substitutionTextFor
 import org.appdevforall.codeonthego.lsp.ui.LabelledSection
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 
 /** What the sheet reports back up; it never touches the document itself. */
 sealed interface InlineVariableUiEvent {

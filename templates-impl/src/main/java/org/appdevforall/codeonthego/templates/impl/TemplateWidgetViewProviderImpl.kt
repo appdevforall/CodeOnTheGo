@@ -33,7 +33,7 @@ import androidx.core.content.ContextCompat
 import com.google.android.material.textfield.TextInputLayout
 import com.google.auto.service.AutoService
 import org.appdevforall.codeonthego.resources.ITooltipView
-import com.itsaky.androidide.resources.databinding.LayoutSpinnerBinding
+import org.appdevforall.codeonthego.resources.databinding.LayoutSpinnerBinding
 import org.appdevforall.codeonthego.templates.BooleanParameter
 import org.appdevforall.codeonthego.templates.CheckBoxWidget
 import org.appdevforall.codeonthego.templates.EnumParameter
@@ -46,8 +46,8 @@ import org.appdevforall.codeonthego.templates.StringParameter
 import org.appdevforall.codeonthego.templates.TextFieldParameter
 import org.appdevforall.codeonthego.templates.TextFieldWidget
 import org.appdevforall.codeonthego.templates.Widget
-import com.itsaky.androidide.templates.impl.databinding.LayoutCheckboxBinding
-import com.itsaky.androidide.templates.impl.databinding.LayoutTextfieldBinding
+import org.appdevforall.codeonthego.templates.impl.databinding.LayoutCheckboxBinding
+import org.appdevforall.codeonthego.templates.impl.databinding.LayoutTextfieldBinding
 import org.appdevforall.codeonthego.utils.ServiceLoader
 import org.appdevforall.codeonthego.utils.SingleTextWatcher
 import androidx.core.graphics.drawable.toDrawable

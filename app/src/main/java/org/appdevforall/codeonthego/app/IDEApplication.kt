@@ -26,7 +26,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.work.Configuration
-import com.itsaky.androidide.BuildConfig
+import org.appdevforall.codeonthego.BuildConfig
 import org.appdevforall.codeonthego.commands.CommandRegistry
 import org.appdevforall.codeonthego.commands.IdeCommands
 import org.appdevforall.codeonthego.di.coreModule

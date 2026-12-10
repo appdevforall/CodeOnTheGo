@@ -21,7 +21,7 @@ import org.appdevforall.codeonthego.lsp.models.CodeActionItem
 import org.appdevforall.codeonthego.lsp.models.CodeActionKind
 import org.appdevforall.codeonthego.lsp.models.Command
 import org.appdevforall.codeonthego.lsp.models.DocumentChange
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.applyLongPressRecursively
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

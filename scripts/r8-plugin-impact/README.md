@@ -41,7 +41,7 @@ uv run --no-project analyze-plugin-impact.py impact \
 To pull the reference APK off a device:
 
 ```bash
-adb shell pm path com.itsaky.androidide            # -> /data/app/.../base.apk
+adb shell pm path org.appdevforall.codeonthego            # -> /data/app/.../base.apk
 adb pull <that path> baseline.apk
 ```
 

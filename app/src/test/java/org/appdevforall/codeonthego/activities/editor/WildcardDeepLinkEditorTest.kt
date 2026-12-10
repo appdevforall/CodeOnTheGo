@@ -23,8 +23,8 @@ import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.analytics.DeepLinkMetric
 import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.app.BaseApplication
-import com.itsaky.androidide.databinding.ActivityEditorBinding
-import com.itsaky.androidide.databinding.ContentEditorBinding
+import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
+import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.models.DeepLinkRequest
 import org.appdevforall.codeonthego.models.PendingFileRequest

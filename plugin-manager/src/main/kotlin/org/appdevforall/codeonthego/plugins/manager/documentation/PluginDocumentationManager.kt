@@ -9,7 +9,7 @@ import android.util.Log
 import org.appdevforall.codeonthego.plugins.extensions.DocumentationExtension
 import org.appdevforall.codeonthego.plugins.extensions.PluginTooltipEntry
 import org.appdevforall.codeonthego.plugins.manager.pluginCategory
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.BrotliDictionaryCodec
 import org.appdevforall.codeonthego.utils.expectsCompressionDictionary
 import org.appdevforall.codeonthego.utils.loadCompressionDictionary

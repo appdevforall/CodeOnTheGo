@@ -11,7 +11,7 @@ import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.permission.OverlayPermission
 import org.appdevforall.codeonthego.floating.service.FloatingTabService
 import org.appdevforall.codeonthego.floating.window.InitialBounds
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch

@@ -23,7 +23,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import com.google.android.material.color.MaterialColors
-import com.itsaky.androidide.common.R
+import org.appdevforall.codeonthego.common.R
 import org.appdevforall.codeonthego.tasks.cancelIfActive
 import org.appdevforall.codeonthego.ui.themes.IThemeManager
 import org.appdevforall.codeonthego.utils.OrientationUtilities

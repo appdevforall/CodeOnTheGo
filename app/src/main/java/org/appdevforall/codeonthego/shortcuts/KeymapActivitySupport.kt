@@ -3,7 +3,7 @@ package org.appdevforall.codeonthego.shortcuts
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import org.appdevforall.codeonthego.commands.CommandRegistry
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

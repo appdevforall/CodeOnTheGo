@@ -36,7 +36,7 @@ import org.appdevforall.codeonthego.actions.FillMenuParams
 import org.appdevforall.codeonthego.app.BaseIDEActivity
 import org.appdevforall.codeonthego.uidesigner.actions.clearUiDesignerActions
 import org.appdevforall.codeonthego.uidesigner.actions.registerUiDesignerActions
-import com.itsaky.androidide.uidesigner.databinding.ActivityUiDesignerBinding
+import org.appdevforall.codeonthego.uidesigner.databinding.ActivityUiDesignerBinding
 import org.appdevforall.codeonthego.uidesigner.fragments.DesignerWorkspaceFragment
 import org.appdevforall.codeonthego.uidesigner.utils.ViewToXml
 import org.appdevforall.codeonthego.uidesigner.viewmodel.WorkspaceViewModel

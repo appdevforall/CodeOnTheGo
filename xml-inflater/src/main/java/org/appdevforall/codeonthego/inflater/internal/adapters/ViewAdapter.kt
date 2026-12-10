@@ -62,7 +62,7 @@ import org.appdevforall.codeonthego.inflater.IViewAdapter
 import org.appdevforall.codeonthego.inflater.internal.IncludeView
 import org.appdevforall.codeonthego.inflater.models.UiWidget
 import org.appdevforall.codeonthego.inflater.utils.newAttribute
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 
 /**
  * Attribute adapter for [View].

@@ -9,13 +9,13 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.core.text.PrecomputedTextCompat
 import androidx.core.widget.TextViewCompat
-import com.itsaky.androidide.databinding.DebuggerSetVariableValueBinding
-import com.itsaky.androidide.databinding.DebuggerVariableItemBinding
+import org.appdevforall.codeonthego.databinding.DebuggerSetVariableValueBinding
+import org.appdevforall.codeonthego.databinding.DebuggerVariableItemBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DEBUG_OUTPUT_VARIABLES
 import org.appdevforall.codeonthego.lsp.debug.model.VariableDescriptor
 import org.appdevforall.codeonthego.lsp.debug.model.VariableKind
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.DialogUtils
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.isSystemInDarkMode

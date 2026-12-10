@@ -4,8 +4,8 @@ import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 
-import com.itsaky.androidide.R;
-import com.itsaky.androidide.databinding.LayoutFiletreeItemSelectableBinding;
+import org.appdevforall.codeonthego.R;
+import org.appdevforall.codeonthego.databinding.LayoutFiletreeItemSelectableBinding;
 import org.appdevforall.codeonthego.models.FileExtension;
 import com.unnamed.b.atv.model.TreeNode;
 

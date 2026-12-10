@@ -36,7 +36,7 @@ import org.appdevforall.codeonthego.lsp.java.compiler.CompileTask
 import org.appdevforall.codeonthego.lsp.java.visitors.FindTypeDeclarationAt
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.projects.IProjectManager
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tasks.runOnUiThread
 import org.appdevforall.codeonthego.utils.applyLongPressRecursively
 import org.appdevforall.codeonthego.utils.flashError

@@ -3,8 +3,8 @@ package org.appdevforall.codeonthego.activities.editor
 import android.view.View
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
-import com.itsaky.androidide.databinding.ActivityEditorBinding
-import com.itsaky.androidide.databinding.ContentEditorBinding
+import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
+import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.ui.CodeEditorView
 import io.mockk.every
 import io.mockk.mockk

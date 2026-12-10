@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.screens
 
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import com.kaspersky.kaspresso.screens.KScreen
 import io.github.kakaocup.kakao.text.KButton
 import io.github.kakaocup.kakao.text.KTextView

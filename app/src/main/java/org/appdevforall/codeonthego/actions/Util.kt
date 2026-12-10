@@ -19,7 +19,7 @@ import androidx.core.view.setPadding
 import com.google.android.material.textview.MaterialTextView
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.activities.editor.HelpActivity
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.DialogUtils
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.appdevforall.codeonthego.utils.appendHtmlWithLinks

@@ -9,7 +9,7 @@ import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
 import org.appdevforall.codeonthego.events.InstallationEvent
 import org.appdevforall.codeonthego.models.StorageInfo
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.bytesToGigabytes
 import org.appdevforall.codeonthego.utils.getMinimumStorageNeeded

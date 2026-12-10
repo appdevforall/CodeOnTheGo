@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.screens
 
 import android.view.View
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import com.kaspersky.kaspresso.screens.KScreen
 import io.github.kakaocup.kakao.recycler.KRecyclerItem
 import io.github.kakaocup.kakao.recycler.KRecyclerView

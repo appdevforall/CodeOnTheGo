@@ -21,7 +21,7 @@ import androidx.transition.ChangeBounds
 import androidx.transition.TransitionManager
 import org.appdevforall.codeonthego.inflater.IViewGroup
 import org.appdevforall.codeonthego.inflater.viewGroup
-import com.itsaky.androidide.uidesigner.R
+import org.appdevforall.codeonthego.uidesigner.R
 import org.appdevforall.codeonthego.uidesigner.models.PlaceholderView
 import org.appdevforall.codeonthego.uidesigner.undo.ViewAddedAction
 import org.appdevforall.codeonthego.uidesigner.undo.ViewMovedAction

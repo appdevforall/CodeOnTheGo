@@ -20,7 +20,7 @@ package org.appdevforall.codeonthego.templates.impl
 import com.google.auto.service.AutoService
 import com.google.common.collect.ImmutableList
 import org.appdevforall.codeonthego.templates.ITemplateProvider
-import com.itsaky.androidide.templates.R
+import org.appdevforall.codeonthego.templates.R
 import org.appdevforall.codeonthego.templates.Template
 import org.appdevforall.codeonthego.templates.impl.zip.ZipRecipeExecutor
 import org.appdevforall.codeonthego.templates.impl.zip.ZipTemplateReader

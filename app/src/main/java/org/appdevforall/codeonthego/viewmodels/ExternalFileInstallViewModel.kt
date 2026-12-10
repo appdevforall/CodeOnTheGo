@@ -7,7 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import org.appdevforall.codeonthego.repositories.PluginRepository
 import org.appdevforall.codeonthego.repositories.TemplateCollectionRepository
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.models.ExternalFileInstallUiEffect
 import org.appdevforall.codeonthego.ui.models.ExternalFileInstallUiEvent
 import org.appdevforall.codeonthego.utils.InstallTempFiles

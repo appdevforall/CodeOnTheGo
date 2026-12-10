@@ -6,7 +6,7 @@ import org.appdevforall.codeonthego.plugins.services.QuickBuildResult
 import org.appdevforall.codeonthego.plugins.services.QuickBuildState
 import org.appdevforall.codeonthego.plugins.services.QuickBuildUnavailableReason
 import org.appdevforall.codeonthego.quickbuild.QuickBuildRunTracker
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -8,7 +8,7 @@ import org.appdevforall.codeonthego.projects.api.AndroidModule
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.projects.isPluginProject
 import org.appdevforall.codeonthego.projects.models.buildDir
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.services.builder.GradleBuildService
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig
 import org.appdevforall.codeonthego.tooling.api.messages.BuildRunType

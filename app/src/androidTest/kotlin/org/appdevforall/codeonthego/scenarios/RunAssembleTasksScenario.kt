@@ -4,7 +4,7 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiScrollable
 import androidx.test.uiautomator.UiSelector
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.helper.clickFirstAccessibilityNodeByDescription
 import org.appdevforall.codeonthego.helper.clickFirstAccessibilityNodeParentByText
 import com.kaspersky.kaspresso.testcases.api.scenario.Scenario

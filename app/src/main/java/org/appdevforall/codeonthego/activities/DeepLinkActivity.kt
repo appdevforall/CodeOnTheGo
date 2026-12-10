@@ -30,7 +30,7 @@ import org.appdevforall.codeonthego.analytics.depth
 import org.appdevforall.codeonthego.analytics.selector
 import org.appdevforall.codeonthego.api.ActionContextProvider
 import org.appdevforall.codeonthego.models.DeepLinkRequest
-import com.itsaky.androidide.resources.R.string
+import org.appdevforall.codeonthego.resources.R.string
 import org.koin.android.ext.android.inject
 
 /**

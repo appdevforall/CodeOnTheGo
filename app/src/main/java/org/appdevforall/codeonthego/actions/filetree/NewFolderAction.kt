@@ -24,8 +24,8 @@ import org.appdevforall.codeonthego.actions.requireFile
 import org.appdevforall.codeonthego.adapters.viewholders.FileTreeViewHolder
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.idetooltips.attachTooltip
-import com.itsaky.androidide.preferences.databinding.LayoutDialogTextInputBinding
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.preferences.databinding.LayoutDialogTextInputBinding
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.DialogUtils
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess

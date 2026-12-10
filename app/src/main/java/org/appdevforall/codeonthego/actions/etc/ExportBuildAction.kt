@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.Environment
 import android.view.MenuItem
 import androidx.core.content.ContextCompat
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.EditorActivityAction
 import org.appdevforall.codeonthego.actions.markInvisible

@@ -36,8 +36,8 @@ import android.view.inputmethod.InputConnection
 import android.widget.EditText
 import androidx.annotation.StringRes
 import androidx.annotation.VisibleForTesting
-import com.itsaky.androidide.editor.R
-import com.itsaky.androidide.editor.R.string
+import org.appdevforall.codeonthego.editor.R
+import org.appdevforall.codeonthego.editor.R.string
 import org.appdevforall.codeonthego.editor.adapters.CompletionListAdapter
 import org.appdevforall.codeonthego.editor.api.IEditor
 import org.appdevforall.codeonthego.editor.api.ILspEditor

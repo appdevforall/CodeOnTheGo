@@ -21,7 +21,7 @@ import androidx.annotation.NonNull;
 import org.appdevforall.codeonthego.editor.language.IDELanguage;
 import org.appdevforall.codeonthego.editor.language.newline.BracketsNewlineHandler;
 import org.appdevforall.codeonthego.editor.language.utils.CommonSymbolPairs;
-import com.itsaky.androidide.lexers.groovy.GroovyLexer;
+import org.appdevforall.codeonthego.lexers.groovy.GroovyLexer;
 import org.appdevforall.codeonthego.utils.CharSequenceReader;
 import io.github.rosemoe.sora.lang.analysis.AnalyzeManager;
 import io.github.rosemoe.sora.lang.completion.CompletionCancelledException;

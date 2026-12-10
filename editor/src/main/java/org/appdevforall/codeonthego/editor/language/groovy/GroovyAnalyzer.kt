@@ -20,7 +20,7 @@ package org.appdevforall.codeonthego.editor.language.groovy
 import org.appdevforall.codeonthego.editor.language.incremental.BaseIncrementalAnalyzeManager
 import org.appdevforall.codeonthego.editor.language.incremental.IncrementalToken
 import org.appdevforall.codeonthego.editor.language.incremental.LineState
-import com.itsaky.androidide.lexers.groovy.GroovyLexer
+import org.appdevforall.codeonthego.lexers.groovy.GroovyLexer
 import org.appdevforall.codeonthego.syntax.colorschemes.SchemeAndroidIDE
 import io.github.rosemoe.sora.lang.analysis.IncrementalAnalyzeManager.LineTokenizeResult
 import io.github.rosemoe.sora.lang.styling.Span

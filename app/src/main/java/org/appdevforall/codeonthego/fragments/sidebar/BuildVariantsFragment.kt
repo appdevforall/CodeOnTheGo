@@ -23,7 +23,7 @@ import androidx.fragment.app.viewModels
 import androidx.recyclerview.widget.DividerItemDecoration
 import org.appdevforall.codeonthego.activities.editor.ProjectHandlerActivity
 import org.appdevforall.codeonthego.adapters.BuildVariantsAdapter
-import com.itsaky.androidide.databinding.FragmentBuildVariantsBinding
+import org.appdevforall.codeonthego.databinding.FragmentBuildVariantsBinding
 import org.appdevforall.codeonthego.fragments.EmptyStateFragment
 import org.appdevforall.codeonthego.tooling.api.models.BuildVariantInfo
 import org.appdevforall.codeonthego.viewmodel.BuildVariantsViewModel

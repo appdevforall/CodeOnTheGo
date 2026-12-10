@@ -23,7 +23,7 @@ import android.widget.EditText
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import org.appdevforall.codeonthego.editor.ui.IDEEditor
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.editor.adapters.IdeEditorAdapter
 
 /** @author Akash Yadav */

@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.screens
 
 import androidx.test.uiautomator.UiSelector
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.helper.clickFirstAccessibilityNodeByText
 import org.appdevforall.codeonthego.helper.setAccessibilityEditText
 import com.kaspersky.kaspresso.screens.KScreen

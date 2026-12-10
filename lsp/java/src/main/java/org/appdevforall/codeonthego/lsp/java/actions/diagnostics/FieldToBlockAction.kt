@@ -28,7 +28,7 @@ import org.appdevforall.codeonthego.lsp.java.rewrite.ConvertFieldToBlock
 import org.appdevforall.codeonthego.lsp.java.utils.CodeActionUtils.findPosition
 import org.appdevforall.codeonthego.lsp.models.DiagnosticItem
 import org.appdevforall.codeonthego.projects.IProjectManager
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.slf4j.LoggerFactory
 
 /** @author Akash Yadav */

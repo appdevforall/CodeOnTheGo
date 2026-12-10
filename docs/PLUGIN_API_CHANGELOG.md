@@ -577,7 +577,7 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   The plugin API and the builder Gradle plugin are injected into the on-device
   local Maven repository at onboarding, so a plugin resolves them by coordinate,
   offline, without committing `libs/*.jar`:
-  `compileOnly("com.itsaky.androidide:plugin-api:1.0.0")` and
+  `compileOnly("org.appdevforall.codeonthego:plugin-api:1.0.0")` and
   `plugins { id("org.appdevforall.codeonthego.plugins.build") version "1.0.0" }`.
   `plugin-api:1.0.0` bundles `:plugin-api` + `common` + `eventbus-events` +
   `idetooltips`. (No-`libs/` project detection lands separately in ADFA-4913.)

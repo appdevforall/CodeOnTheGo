@@ -20,7 +20,7 @@ package org.appdevforall.codeonthego.utils
 import android.content.Context
 import android.system.Os
 import android.system.OsConstants
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import com.termux.app.TermuxInstaller
 import com.termux.shared.android.PackageUtils
 import com.termux.shared.errors.Error

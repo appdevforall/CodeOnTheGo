@@ -29,7 +29,7 @@ import android.view.ViewGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
-import com.itsaky.androidide.resources.R;
+import org.appdevforall.codeonthego.resources.R;
 import org.appdevforall.codeonthego.utils.ContextUtilsKt;
 import io.github.rosemoe.sora.widget.base.EditorPopupWindow;
 

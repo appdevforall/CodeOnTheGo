@@ -16,7 +16,7 @@ import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.projects.isPluginProject
 import org.appdevforall.codeonthego.projects.models.assembleTaskOutputListingFile
 import org.appdevforall.codeonthego.projects.models.buildDir
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tooling.api.messages.BuildRunType
 import org.appdevforall.codeonthego.tooling.api.messages.GradleBuildParams
 import org.appdevforall.codeonthego.tooling.api.messages.TaskExecutionMessage

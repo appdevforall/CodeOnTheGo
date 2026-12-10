@@ -5,7 +5,7 @@ import org.appdevforall.codeonthego.actions.hasRequiredData
 import org.appdevforall.codeonthego.actions.markInvisible
 import org.appdevforall.codeonthego.editor.api.ILspEditor
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import io.github.rosemoe.sora.widget.CodeEditor
 
 /**

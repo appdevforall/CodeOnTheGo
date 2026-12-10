@@ -25,8 +25,8 @@ import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertWithMessage
-import com.itsaky.androidide.R
-import com.itsaky.androidide.common.databinding.LayoutIconTitleDescriptionBinding
+import org.appdevforall.codeonthego.R
+import org.appdevforall.codeonthego.common.databinding.LayoutIconTitleDescriptionBinding
 import org.appdevforall.codeonthego.models.SimpleIconTitleDescriptionItem
 import org.junit.Test
 import org.junit.runner.RunWith

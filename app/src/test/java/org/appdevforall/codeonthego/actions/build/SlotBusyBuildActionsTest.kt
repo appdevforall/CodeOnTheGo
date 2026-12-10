@@ -9,7 +9,7 @@ import org.appdevforall.codeonthego.fragments.RunTasksDialogFragment
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.FakeBuildService
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashInfoLong
 import io.mockk.coVerify
 import io.mockk.every

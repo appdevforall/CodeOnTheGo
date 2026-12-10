@@ -60,6 +60,6 @@ workflow with `deploy` enabled, which also verifies the served result. By hand:
 
 ```bash
 curl -sSI https://www.appdevforall.org/.well-known/assetlinks.json   # 200, application/json, no 3xx
-adb shell pm verify-app-links --re-verify com.itsaky.androidide
-adb shell pm get-app-links com.itsaky.androidide
+adb shell pm verify-app-links --re-verify org.appdevforall.codeonthego
+adb shell pm get-app-links org.appdevforall.codeonthego
 ```

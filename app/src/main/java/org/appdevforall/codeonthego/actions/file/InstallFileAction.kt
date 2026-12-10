@@ -27,7 +27,7 @@ import org.appdevforall.codeonthego.activities.ExternalFileInstallActivity
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.repositories.PluginRepository
 import org.appdevforall.codeonthego.repositories.PluginStillLoadedException
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.DialogUtils
 import org.appdevforall.codeonthego.utils.fileProviderUriFor
 import org.appdevforall.codeonthego.utils.flashError

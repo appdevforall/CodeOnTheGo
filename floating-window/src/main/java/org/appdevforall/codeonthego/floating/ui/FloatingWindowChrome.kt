@@ -55,7 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.appdevforall.codeonthego.floating.model.ChromeControl
 import org.appdevforall.codeonthego.floating.model.DockAction
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

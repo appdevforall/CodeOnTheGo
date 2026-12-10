@@ -7,7 +7,7 @@ import org.appdevforall.codeonthego.lsp.ui.CandidateView
 import org.appdevforall.codeonthego.lsp.ui.ExtractVariableSelection
 import org.appdevforall.codeonthego.lsp.ui.NameMessages
 import org.appdevforall.codeonthego.lsp.ui.ScopeView
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 
 /**
  * Kotlin's wording for the four name problems the shared sheet can report.

@@ -10,7 +10,7 @@ import org.appdevforall.codeonthego.templates.ProjectTemplateData
 import org.appdevforall.codeonthego.templates.ProjectTemplateRecipeResult
 import org.appdevforall.codeonthego.templates.RecipeExecutor
 import org.appdevforall.codeonthego.templates.TemplateRecipe
-import com.itsaky.androidide.templates.impl.R
+import org.appdevforall.codeonthego.templates.impl.R
 import org.appdevforall.codeonthego.templates.impl.base.ProjectTemplateRecipeResultImpl
 import org.appdevforall.codeonthego.utils.Environment
 import dalvik.system.DexClassLoader

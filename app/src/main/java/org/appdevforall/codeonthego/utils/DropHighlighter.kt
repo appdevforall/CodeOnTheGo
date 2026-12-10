@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.drawable.Drawable
 import android.view.View
 import androidx.core.content.ContextCompat
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import androidx.core.graphics.drawable.toDrawable
 
 object DropHighlighter {

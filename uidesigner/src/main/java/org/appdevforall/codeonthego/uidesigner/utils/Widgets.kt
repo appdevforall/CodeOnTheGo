@@ -21,7 +21,7 @@ import org.appdevforall.codeonthego.annotations.uidesigner.IncludeInDesigner.Gro
 import org.appdevforall.codeonthego.annotations.uidesigner.IncludeInDesigner.Group.WIDGETS
 import org.appdevforall.codeonthego.inflater.IViewAdapterIndex
 import org.appdevforall.codeonthego.inflater.internal.utils.simpleName
-import com.itsaky.androidide.uidesigner.R.string
+import org.appdevforall.codeonthego.uidesigner.R.string
 import org.appdevforall.codeonthego.uidesigner.models.UiWidgetCategory
 
 internal object Widgets {

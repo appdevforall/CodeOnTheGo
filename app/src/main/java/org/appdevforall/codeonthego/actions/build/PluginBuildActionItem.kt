@@ -21,7 +21,7 @@ import org.appdevforall.codeonthego.plugins.manager.build.RegisteredBuildAction
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.plugins.manager.ui.PluginDrawableResolver
 import org.appdevforall.codeonthego.plugins.services.IdeCommandService
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.resolveAttr
 import org.appdevforall.codeonthego.viewmodel.BottomSheetViewModel
 import kotlinx.coroutines.CancellationException

@@ -6,7 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.utils.BasicBuildInfo
 import org.appdevforall.codeonthego.activities.editor.HelpActivity
 import org.appdevforall.codeonthego.adapters.MainActionsListAdapter
@@ -14,7 +14,7 @@ import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionsRegistry
 import org.appdevforall.codeonthego.actions.internal.DefaultActionsRegistry
-import com.itsaky.androidide.databinding.FragmentMainBinding
+import org.appdevforall.codeonthego.databinding.FragmentMainBinding
 import org.appdevforall.codeonthego.dnd.handleGitUrlDrop
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.MAIN_GET_STARTED

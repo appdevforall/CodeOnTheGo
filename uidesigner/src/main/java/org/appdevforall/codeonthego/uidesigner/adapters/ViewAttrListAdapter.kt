@@ -24,9 +24,9 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import org.appdevforall.codeonthego.inflater.IView.SingleAttributeChangeListener
-import com.itsaky.androidide.uidesigner.R
+import org.appdevforall.codeonthego.uidesigner.R
 import org.appdevforall.codeonthego.uidesigner.adapters.ViewAttrListAdapter.VH
-import com.itsaky.androidide.uidesigner.databinding.LayoutViewattrItemBinding
+import org.appdevforall.codeonthego.uidesigner.databinding.LayoutViewattrItemBinding
 import org.appdevforall.codeonthego.uidesigner.models.UiAttribute
 import org.appdevforall.codeonthego.uidesigner.viewmodel.WorkspaceViewModel
 import org.appdevforall.codeonthego.utils.DialogUtils

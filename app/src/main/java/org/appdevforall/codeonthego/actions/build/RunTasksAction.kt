@@ -23,7 +23,7 @@ import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.BaseBuildAction
 import org.appdevforall.codeonthego.fragments.RunTasksDialogFragment
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 
 /** @author Akash Yadav */
 class RunTasksAction(

@@ -19,7 +19,7 @@ package org.appdevforall.codeonthego.actions
 
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.projects.builder.BuildService
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashInfoLong
 
 /**

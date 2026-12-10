@@ -35,8 +35,8 @@ import com.github.appintro.AppIntro2
 import com.github.appintro.AppIntroPageTransformerType
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import org.appdevforall.codeonthego.FeedbackButtonManager
-import com.itsaky.androidide.R
-import com.itsaky.androidide.R.string
+import org.appdevforall.codeonthego.R
+import org.appdevforall.codeonthego.R.string
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.fragments.onboarding.GreetingFragment

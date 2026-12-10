@@ -10,7 +10,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import org.appdevforall.codeonthego.adapters.RecentProjectsAdapter
 import org.appdevforall.codeonthego.models.ProjectFile
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProject
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectDao
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectMaintenance

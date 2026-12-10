@@ -8,7 +8,7 @@ import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionsRegistry
 import org.appdevforall.codeonthego.actions.internal.DefaultActionsRegistry
-import com.itsaky.androidide.editor.databinding.LayoutPopupMenuItemBinding
+import org.appdevforall.codeonthego.editor.databinding.LayoutPopupMenuItemBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 
 /**

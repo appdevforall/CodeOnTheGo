@@ -29,7 +29,7 @@ import org.appdevforall.codeonthego.inflater.internal.utils.simpleName
 import org.appdevforall.codeonthego.inflater.internal.utils.tagName
 import org.appdevforall.codeonthego.inflater.utils.newAttribute
 import org.appdevforall.codeonthego.inflater.viewAdapter
-import com.itsaky.androidide.resources.R.drawable
+import org.appdevforall.codeonthego.resources.R.drawable
 import org.slf4j.LoggerFactory
 
 open class ViewImpl

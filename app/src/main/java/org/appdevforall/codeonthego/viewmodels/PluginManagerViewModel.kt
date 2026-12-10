@@ -9,7 +9,7 @@ import androidx.lifecycle.viewModelScope
 import org.appdevforall.codeonthego.plugins.PluginInfo
 import org.appdevforall.codeonthego.repositories.PluginRepository
 import org.appdevforall.codeonthego.repositories.PluginStillLoadedException
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.models.PluginInstallSource
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiEffect
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiEvent

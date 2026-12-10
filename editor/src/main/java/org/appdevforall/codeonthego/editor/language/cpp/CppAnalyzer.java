@@ -29,7 +29,7 @@ import static io.github.rosemoe.sora.lang.styling.TextStyle.makeStyle;
 import org.appdevforall.codeonthego.editor.language.incremental.BaseIncrementalAnalyzeManager;
 import org.appdevforall.codeonthego.editor.language.incremental.IncrementalToken;
 import org.appdevforall.codeonthego.editor.language.incremental.LineState;
-import com.itsaky.androidide.lexers.cpp.CPP14Lexer;
+import org.appdevforall.codeonthego.lexers.cpp.CPP14Lexer;
 import io.github.rosemoe.sora.lang.styling.Span;
 import java.util.ArrayList;
 import java.util.List;

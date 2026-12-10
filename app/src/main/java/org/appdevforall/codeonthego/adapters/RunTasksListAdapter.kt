@@ -21,7 +21,7 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import org.appdevforall.codeonthego.adapters.RunTasksListAdapter.VH
-import com.itsaky.androidide.databinding.LayoutRunTaskItemBinding
+import org.appdevforall.codeonthego.databinding.LayoutRunTaskItemBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.models.Checkable

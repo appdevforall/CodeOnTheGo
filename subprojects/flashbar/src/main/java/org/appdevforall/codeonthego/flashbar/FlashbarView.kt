@@ -56,7 +56,7 @@ import org.appdevforall.codeonthego.flashbar.Flashbar.ProgressPosition.LEFT
 import org.appdevforall.codeonthego.flashbar.Flashbar.ProgressPosition.RIGHT
 import org.appdevforall.codeonthego.flashbar.SwipeDismissTouchListener.DismissCallbacks
 import org.appdevforall.codeonthego.flashbar.anim.FlashAnimIconBuilder
-import com.itsaky.androidide.flashbar.databinding.FlashBarViewBinding
+import org.appdevforall.codeonthego.flashbar.databinding.FlashBarViewBinding
 import org.appdevforall.codeonthego.flashbar.util.getStatusBarHeightInPx
 
 /**

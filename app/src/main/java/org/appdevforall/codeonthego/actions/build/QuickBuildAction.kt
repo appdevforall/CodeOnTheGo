@@ -22,7 +22,7 @@ import org.appdevforall.codeonthego.projects.isPluginProject
 import org.appdevforall.codeonthego.quickbuild.GradleQuickBuildProvisioner
 import org.appdevforall.codeonthego.quickbuild.QuickBuildGraphWarmUp
 import org.appdevforall.codeonthego.quickbuild.QuickBuildProjectSupport
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.resolveAttr

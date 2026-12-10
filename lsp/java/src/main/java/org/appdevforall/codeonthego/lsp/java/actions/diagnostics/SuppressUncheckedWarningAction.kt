@@ -27,7 +27,7 @@ import org.appdevforall.codeonthego.lsp.java.models.DiagnosticCode
 import org.appdevforall.codeonthego.lsp.java.rewrite.AddSuppressWarningAnnotation
 import org.appdevforall.codeonthego.lsp.java.utils.CodeActionUtils
 import org.appdevforall.codeonthego.projects.IProjectManager
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.slf4j.LoggerFactory
 
 /** @author Akash Yadav */

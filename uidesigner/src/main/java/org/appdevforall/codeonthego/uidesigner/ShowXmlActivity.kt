@@ -27,7 +27,7 @@ import org.appdevforall.codeonthego.editor.schemes.IDEColorSchemeProvider
 import org.appdevforall.codeonthego.editor.ui.IDEEditor
 import org.appdevforall.codeonthego.preferences.internal.EditorPreferences
 import org.appdevforall.codeonthego.syntax.colorschemes.SchemeAndroidIDE
-import com.itsaky.androidide.uidesigner.databinding.ActivityShowXmlBinding
+import org.appdevforall.codeonthego.uidesigner.databinding.ActivityShowXmlBinding
 import org.appdevforall.codeonthego.utils.flashInfo
 import org.appdevforall.codeonthego.utils.jetbrainsMono
 import io.github.rosemoe.sora.event.Unsubscribe

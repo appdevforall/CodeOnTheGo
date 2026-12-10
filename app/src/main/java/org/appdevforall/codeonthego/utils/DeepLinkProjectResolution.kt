@@ -19,7 +19,7 @@ package org.appdevforall.codeonthego.utils
 
 import android.app.Activity
 import org.appdevforall.codeonthego.models.DeepLinkRequest
-import com.itsaky.androidide.resources.R.string
+import org.appdevforall.codeonthego.resources.R.string
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

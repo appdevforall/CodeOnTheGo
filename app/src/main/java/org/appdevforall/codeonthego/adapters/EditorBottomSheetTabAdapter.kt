@@ -35,7 +35,7 @@ import org.appdevforall.codeonthego.plugins.extensions.UIExtension
 import org.appdevforall.codeonthego.plugins.manager.fragment.PluginFragmentFactory
 import org.appdevforall.codeonthego.plugins.manager.pluginCategory
 import org.appdevforall.codeonthego.plugins.manager.pluginTooltipTag
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.cotg.profiler.ProfilerFragment

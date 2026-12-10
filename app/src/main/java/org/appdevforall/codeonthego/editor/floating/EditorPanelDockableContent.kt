@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.Toast
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.api.ActionContextProvider
 import org.appdevforall.codeonthego.api.IDEApiFacade
 import org.appdevforall.codeonthego.floating.model.ChromeControl
@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
-import com.itsaky.androidide.resources.R as ResR
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Adapts an editor file tab to [DockableContent] for a floating window. Builds a [CodeEditorView]

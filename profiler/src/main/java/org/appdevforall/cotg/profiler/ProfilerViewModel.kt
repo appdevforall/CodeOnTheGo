@@ -5,7 +5,7 @@ import android.os.ParcelFileDescriptor
 import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.itsaky.androidide.profiler.R
+import org.appdevforall.codeonthego.profiler.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive

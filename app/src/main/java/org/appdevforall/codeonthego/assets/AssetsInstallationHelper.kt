@@ -5,7 +5,7 @@ import android.os.StatFs
 import androidx.annotation.WorkerThread
 import com.aayushatharva.brotli4j.Brotli4jLoader
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.ContainedPathResolver
 import org.appdevforall.codeonthego.utils.ContainedPathResolver.Resolution
 import org.appdevforall.codeonthego.utils.Environment.DEFAULT_ROOT

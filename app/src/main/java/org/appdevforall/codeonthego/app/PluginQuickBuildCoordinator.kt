@@ -19,7 +19,7 @@ import org.appdevforall.codeonthego.quickbuild.GradleQuickBuildProvisioner
 import org.appdevforall.codeonthego.quickbuild.QuickBuildGraphWarmUp
 import org.appdevforall.codeonthego.quickbuild.QuickBuildProjectSupport
 import org.appdevforall.codeonthego.quickbuild.QuickBuildRunTracker
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import kotlinx.coroutines.CancellationException

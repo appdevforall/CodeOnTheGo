@@ -21,7 +21,7 @@ import androidx.core.net.toUri
 import androidx.core.text.HtmlCompat
 import androidx.lifecycle.lifecycleScope
 import org.appdevforall.codeonthego.eventbus.events.editor.ReportCaughtExceptionEvent
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

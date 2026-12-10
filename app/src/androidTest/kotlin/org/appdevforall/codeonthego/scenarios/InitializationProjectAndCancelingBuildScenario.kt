@@ -3,7 +3,7 @@ package org.appdevforall.codeonthego.scenarios
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiSelector
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.helper.clickFirstAccessibilityNodeByDescription
 import org.appdevforall.codeonthego.helper.clickFirstAccessibilityNodeByText
 import com.kaspersky.kaspresso.testcases.api.scenario.Scenario

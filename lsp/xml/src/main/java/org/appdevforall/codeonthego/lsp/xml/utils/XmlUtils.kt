@@ -16,7 +16,7 @@
  */
 package org.appdevforall.codeonthego.lsp.xml.utils
 
-import com.itsaky.androidide.lexers.xml.XMLLexer
+import org.appdevforall.codeonthego.lexers.xml.XMLLexer
 import org.appdevforall.codeonthego.lsp.xml.utils.XmlUtils.NodeType.ATTRIBUTE
 import org.appdevforall.codeonthego.lsp.xml.utils.XmlUtils.NodeType.ATTRIBUTE_VALUE
 import org.appdevforall.codeonthego.lsp.xml.utils.XmlUtils.NodeType.TAG

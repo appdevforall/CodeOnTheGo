@@ -5,7 +5,7 @@ import android.os.Looper
 import android.view.View
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
-import com.itsaky.androidide.editor.R
+import org.appdevforall.codeonthego.editor.R
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,7 +13,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import com.itsaky.androidide.resources.R as ResourcesR
+import org.appdevforall.codeonthego.resources.R as ResourcesR
 
 /**
  * Requirement: Esc can close the find bar's options popup on its own, and closing the find bar

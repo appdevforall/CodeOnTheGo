@@ -19,10 +19,10 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.MainActivity
 import org.appdevforall.codeonthego.adapters.RecentProjectsAdapter
-import com.itsaky.androidide.databinding.FragmentSavedProjectsBinding
+import org.appdevforall.codeonthego.databinding.FragmentSavedProjectsBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.EXIT_TO_MAIN
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_NEW

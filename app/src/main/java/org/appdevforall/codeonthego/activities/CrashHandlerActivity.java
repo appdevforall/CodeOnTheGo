@@ -23,7 +23,7 @@ import android.view.View;
 import androidx.annotation.NonNull;
 
 import org.appdevforall.codeonthego.app.IDEActivity;
-import com.itsaky.androidide.databinding.ActivityCrashHandlerBinding;
+import org.appdevforall.codeonthego.databinding.ActivityCrashHandlerBinding;
 import org.appdevforall.codeonthego.fragments.CrashReportFragment;
 
 public class CrashHandlerActivity extends IDEActivity {

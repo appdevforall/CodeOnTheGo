@@ -22,7 +22,7 @@ import android.os.Bundle
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import org.appdevforall.codeonthego.adapters.onboarding.DefaultOnboardingItemAdapter
-import com.itsaky.androidide.databinding.LayoutOnboardingMultiactionBinding
+import org.appdevforall.codeonthego.databinding.LayoutOnboardingMultiactionBinding
 import org.appdevforall.codeonthego.models.OnboardingItem
 import org.appdevforall.codeonthego.utils.uncheckedCast
 

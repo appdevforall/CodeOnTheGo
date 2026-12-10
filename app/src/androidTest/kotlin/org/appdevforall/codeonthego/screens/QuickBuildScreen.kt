@@ -4,7 +4,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiObject
 import androidx.test.uiautomator.UiSelector
 import org.appdevforall.codeonthego.helper.clickFirstAccessibilityNodeByText
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import com.kaspersky.kaspresso.screens.KScreen
 import com.kaspersky.kaspresso.testcases.core.testcontext.TestContext
 import org.junit.Assert.assertTrue

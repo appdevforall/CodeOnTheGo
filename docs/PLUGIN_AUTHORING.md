@@ -57,7 +57,7 @@ resolves offline, with no `libs/*.jar` to commit:
 
 ```kotlin
 dependencies {
-    compileOnly("com.itsaky.androidide:plugin-api:1.0.0")
+    compileOnly("org.appdevforall.codeonthego:plugin-api:1.0.0")
 }
 ```
 

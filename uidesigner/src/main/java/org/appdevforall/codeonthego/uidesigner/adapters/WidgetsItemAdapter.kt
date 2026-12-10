@@ -23,7 +23,7 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import org.appdevforall.codeonthego.inflater.models.UiWidget
 import org.appdevforall.codeonthego.uidesigner.adapters.WidgetsItemAdapter.VH
-import com.itsaky.androidide.uidesigner.databinding.LayoutUiWidgetsItemBinding
+import org.appdevforall.codeonthego.uidesigner.databinding.LayoutUiWidgetsItemBinding
 import org.appdevforall.codeonthego.uidesigner.drag.WidgetDragShadowBuilder
 import org.appdevforall.codeonthego.uidesigner.fragments.DesignerWorkspaceFragment
 import org.appdevforall.codeonthego.uidesigner.viewmodel.WorkspaceViewModel

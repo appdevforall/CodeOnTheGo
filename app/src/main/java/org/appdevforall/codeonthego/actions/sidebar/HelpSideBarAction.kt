@@ -24,7 +24,7 @@ import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.requireContext
 import org.appdevforall.codeonthego.activities.editor.BaseEditorActivity
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import kotlin.reflect.KClass
 
 /**

@@ -33,7 +33,7 @@ import org.appdevforall.codeonthego.lsp.java.utils.ShortTypePrinter.NO_PACKAGE
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.preferences.utils.indentationString
 import org.appdevforall.codeonthego.projects.IProjectManager
-import com.itsaky.androidide.resources.R.string
+import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.tasks.runOnUiThread
 import org.appdevforall.codeonthego.utils.StopWatch
 import org.appdevforall.codeonthego.utils.flashError

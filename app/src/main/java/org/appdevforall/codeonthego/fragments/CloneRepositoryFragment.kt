@@ -13,11 +13,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputLayout
 import org.appdevforall.codeonthego.activities.MainActivity
-import com.itsaky.androidide.databinding.FragmentCloneRepositoryBinding
+import org.appdevforall.codeonthego.databinding.FragmentCloneRepositoryBinding
 import org.appdevforall.codeonthego.viewmodel.CloneRepositoryViewModel
 import org.appdevforall.codeonthego.viewmodel.MainViewModel
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.dnd.handleGitUrlDrop
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag

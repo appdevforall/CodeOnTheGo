@@ -5,7 +5,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import org.appdevforall.codeonthego.lsp.refactor.RewriteSpan
 import org.appdevforall.codeonthego.lsp.ui.NameProblem
 import org.appdevforall.codeonthego.lsp.ui.validateVariableName
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith

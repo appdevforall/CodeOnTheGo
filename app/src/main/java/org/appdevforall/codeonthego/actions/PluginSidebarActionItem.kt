@@ -10,7 +10,7 @@ import org.appdevforall.codeonthego.plugins.extensions.NavigationItem
 import org.appdevforall.codeonthego.plugins.manager.pluginCategory
 import org.appdevforall.codeonthego.plugins.manager.pluginTooltipTag
 import org.appdevforall.codeonthego.plugins.manager.ui.PluginDrawableResolver
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.reflect.KClass

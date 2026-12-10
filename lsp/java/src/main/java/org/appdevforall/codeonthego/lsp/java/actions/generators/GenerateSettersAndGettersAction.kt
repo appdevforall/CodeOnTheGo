@@ -37,7 +37,7 @@ import org.appdevforall.codeonthego.lsp.java.utils.TypeUtils.toType
 import org.appdevforall.codeonthego.preferences.internal.EditorPreferences
 import org.appdevforall.codeonthego.preferences.utils.indentationString
 import org.appdevforall.codeonthego.projects.IProjectManager
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tasks.runOnUiThread
 import org.appdevforall.codeonthego.utils.flashError
 import io.github.rosemoe.sora.widget.CodeEditor

@@ -3,7 +3,7 @@ package org.appdevforall.codeonthego.assets
 import android.content.Context
 import androidx.annotation.WorkerThread
 import org.appdevforall.codeonthego.app.configuration.CpuArch
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.TerminalInstaller
 import org.appdevforall.codeonthego.utils.retryOnceOnNoSuchFile

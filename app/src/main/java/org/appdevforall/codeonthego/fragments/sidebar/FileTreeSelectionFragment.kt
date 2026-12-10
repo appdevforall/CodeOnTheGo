@@ -8,9 +8,9 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.setFragmentResult
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.adapters.viewholders.MultiSelectFileTreeViewHolder
-import com.itsaky.androidide.databinding.FragmentFileTreeSelectionBinding
+import org.appdevforall.codeonthego.databinding.FragmentFileTreeSelectionBinding
 import org.appdevforall.codeonthego.projects.IProjectManager
 import com.unnamed.b.atv.model.TreeNode
 import com.unnamed.b.atv.view.AndroidTreeView

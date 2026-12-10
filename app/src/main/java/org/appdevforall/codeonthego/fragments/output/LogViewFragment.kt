@@ -23,10 +23,10 @@ import android.widget.LinearLayout
 import androidx.annotation.UiThread
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.editor.BaseEditorActivity
-import com.itsaky.androidide.databinding.FragmentLogBinding
-import com.itsaky.androidide.databinding.LayoutLogFilterBarBinding
+import org.appdevforall.codeonthego.databinding.FragmentLogBinding
+import org.appdevforall.codeonthego.databinding.LayoutLogFilterBarBinding
 import org.appdevforall.codeonthego.editor.language.treesitter.LogLanguage
 import org.appdevforall.codeonthego.editor.language.treesitter.TreeSitterLanguageProvider
 import org.appdevforall.codeonthego.editor.schemes.IDEColorScheme
