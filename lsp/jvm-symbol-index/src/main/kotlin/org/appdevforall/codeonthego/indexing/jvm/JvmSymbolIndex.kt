@@ -167,6 +167,12 @@ open class JvmSymbolIndex(
 		bundle: Int,
 	) = sqlite().setPinned(identity, bundle)
 
+	/** See [SQLiteIndex.updatePins]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun updatePins(
+		bundle: Int,
+		shipped: Set<String>,
+	) = sqlite().updatePins(bundle, shipped)
+
 	private fun sqlite(): SQLiteIndex<*> = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Not a SQLite index")
 
 	/** Returns the fingerprint [sourceId] was last indexed with, or `null` if it has none. */

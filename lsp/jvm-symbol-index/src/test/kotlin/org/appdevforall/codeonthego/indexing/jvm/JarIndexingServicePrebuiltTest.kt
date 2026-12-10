@@ -139,6 +139,35 @@ class JarIndexingServicePrebuiltTest {
 	}
 
 	@Test
+	fun `the first pass releases the pins of libraries CoGo no longer ships`() {
+		ship(identity, "p/Zz")
+		val libraries = checkNotNull(prebuilt(manifest("$identity\tlib.db\t1")))
+		val dropped = "c1:00000000000000000000000000000000"
+		runBlocking {
+			SQLiteIndex(
+				JvmSymbolDescriptor,
+				context,
+				DB_NAME,
+				JvmSymbolIndex.FORMAT_VERSION,
+				name = INDEX_NAME,
+				contentIdentity = true,
+			).use { old ->
+				old.linkPaths(listOf(PathLink("/old/dropped.jar", "s", dropped)), 0L)
+				old.insertSource(dropped, dropped, CombinedJarScanner.scan(File(jar).toPath(), dropped))
+				old.setPinned(dropped, libraries.bundle + 1)
+			}
+		}
+		jars = setOf(jar)
+
+		TestService(libraries).use { service ->
+			val index = service.refreshAndAwait()
+
+			// Nothing left for a second update to release: the pass released it.
+			assertThat(runBlocking { index.updatePins(libraries.bundle, setOf(identity)) }).isEqualTo(0)
+		}
+	}
+
+	@Test
 	fun `prebuilt libraries failing to load leave every JAR scanned`() {
 		jars = setOf(jar)
 		for (error in listOf(IllegalStateException("no assets"), UnsatisfiedLinkError("no brotli"))) {
@@ -193,7 +222,7 @@ class JarIndexingServicePrebuiltTest {
 		override val id = "jar-indexing-service-prebuilt-test"
 		override val indexKey = KEY
 		override val dbName = DB_NAME
-		override val indexName = "jar-indexing-service-prebuilt-test-index"
+		override val indexName = INDEX_NAME
 
 		override fun jarsToIndex(workspace: Workspace): Set<String> = jars
 	}
@@ -201,6 +230,7 @@ class JarIndexingServicePrebuiltTest {
 	private companion object {
 		const val DB_NAME = "jar_indexing_service_prebuilt_test.db"
 		const val BUILT_DB = "jar_indexing_service_prebuilt_built.db"
+		const val INDEX_NAME = "jar-indexing-service-prebuilt-test-index"
 		val KEY = IndexKey<JvmSymbolIndex>("jar-indexing-service-prebuilt-test")
 	}
 }

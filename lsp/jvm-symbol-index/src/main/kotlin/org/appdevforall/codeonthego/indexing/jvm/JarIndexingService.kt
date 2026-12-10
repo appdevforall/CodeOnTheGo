@@ -127,6 +127,29 @@ abstract class JarIndexingService(
 	}
 	private val indexingMutex = Mutex()
 
+	/** Whether this service brought the index's pins up to date with the shipped bundle; once is enough. */
+	@Volatile
+	private var pinsUpdated = false
+
+	/**
+	 * Unpins the libraries an earlier bundle pinned that [prebuilt] no longer ships, and moves the pins of
+	 * those it still ships to it. Only a fresh install builds the index and pins, so after an app update
+	 * this is what lets pruning remove a library the update dropped. A failure only delays that.
+	 */
+	private suspend fun updatePins(
+		index: JvmSymbolIndex,
+		prebuilt: PrebuiltLibraries,
+	) {
+		try {
+			val unpinned = index.updatePins(prebuilt.bundle, prebuilt.all.mapTo(HashSet()) { it.identity })
+			if (unpinned > 0) log.info("[{}] Unpinned {} libraries CoGo no longer ships", id, unpinned)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			log.warn("[{}] Could not update the pins of prebuilt libraries", id, e)
+		}
+	}
+
 	/** The JARs of the last pass that linked them; pruning never removes their sources. */
 	@Volatile
 	private var activeJars: Set<String> = emptySet()
@@ -281,6 +304,10 @@ abstract class JarIndexingService(
 		activeJars = jars
 		val jobs = mutableListOf<Job>()
 		val prebuilt = prebuilt
+		if (prebuilt != null && !pinsUpdated) {
+			pinsUpdated = true
+			updatePins(index, prebuilt)
+		}
 		val toIndex =
 			links
 				.filter { it.identity in notIndexed }

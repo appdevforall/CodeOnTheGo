@@ -1262,6 +1262,40 @@ class SQLiteIndex<T : Indexable>(
 	}
 
 	/**
+	 * Brings the pins another bundle set up to date with [bundle], the one CoGo now ships, whose identities are
+	 * [shipped]: a source an earlier bundle pinned stays pinned, now to [bundle], if [bundle] still ships it, and is
+	 * unpinned otherwise, so pruning can remove it once no project uses it. Returns how many sources it unpinned.
+	 */
+	suspend fun updatePins(
+		bundle: Int,
+		shipped: Set<String>,
+	): Int =
+		withContext(Dispatchers.IO) {
+			ifOpen("updatePins", 0) {
+				val stale =
+					db
+						.query(
+							"SELECT _sid, _source_id FROM $sourcesTableName WHERE _pinned <> 0 AND _pinned <> ?",
+							arrayOf<Any>(bundle),
+						).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) } }
+				if (stale.isEmpty()) return@ifOpen 0
+				var unpinned = 0
+				db.beginTransaction()
+				try {
+					for ((sid, identity) in stale) {
+						val pin = if (identity in shipped) bundle else 0
+						if (pin == 0) unpinned++
+						db.execSQL("UPDATE $sourcesTableName SET _pinned = ? WHERE _sid = ?", arrayOf<Any>(pin, sid))
+					}
+					db.setTransactionSuccessful()
+				} finally {
+					db.endTransaction()
+				}
+				unpinned
+			}
+		}
+
+	/**
 	 * Creates the table's secondary indexes, which an index opened with
 	 * [IndexWriteSettings.deferTableIndexes] does not: indexing rows all at once, after they are inserted,
 	 * is faster than keeping every index current row by row. An index opened without that setting creates
