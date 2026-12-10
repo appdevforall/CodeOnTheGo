@@ -120,7 +120,7 @@ class SQLiteIndexQueryPlanTest {
 				},
 			)
 
-		assertThat(plan).contains("$NAME_INDEX (f_name_lower=?)")
+		assertThat(plan).contains("$NAME_INDEX (f_name=?)")
 	}
 
 	@Test

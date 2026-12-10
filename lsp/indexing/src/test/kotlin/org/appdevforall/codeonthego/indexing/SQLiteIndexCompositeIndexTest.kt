@@ -135,6 +135,13 @@ class SQLiteIndexCompositeIndexTest {
 	}
 
 	@Test
+	fun `two field indexes with the same generated name fail`() {
+		// NAME's NOCASE index is named idx_T_f_name_lower, the same as an index on the field name_lower.
+		val error = failureOf(descriptorOf(extraFields = listOf(IndexField("${NAME}_lower"))))
+		assertThat(error).contains("same index name")
+	}
+
+	@Test
 	fun `a composite index with fewer than two fields fails`() {
 		val error = failureOf(descriptorOf(composite = listOf(CompositeIndex(listOf(FLAG)))))
 		assertThat(error).contains("two fields")
@@ -205,7 +212,7 @@ class SQLiteIndexCompositeIndexTest {
 
 		assertThat(plan).contains(composite)
 		assertThat(rawStrings("SELECT sql FROM sqlite_master WHERE name = '$composite'").single())
-			.endsWith("WHERE f_name_lower IS NOT NULL")
+			.endsWith("WHERE f_name COLLATE NOCASE IS NOT NULL")
 	}
 
 	@Test
