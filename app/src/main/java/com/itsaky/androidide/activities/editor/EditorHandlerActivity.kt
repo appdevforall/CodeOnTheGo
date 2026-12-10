@@ -2975,14 +2975,20 @@ open class EditorHandlerActivity :
 							// A close the user already confirmed is under way and its finish() is pending:
 							// replace the hand-off it armed. Calling finish() here would cancel the floating
 							// tabs' save that is still running before it.
-							closeCommitted -> handOff()
+							closeCommitted -> {
+								handOff()
+							}
+
 							// With no content left there is no dialog to show, and confirmProjectClose would
 							// silently do nothing, so the hand-off is armed and this activity finishes.
 							contentOrNull == null -> {
 								handOff()
 								finish()
 							}
-							else -> confirmProjectClose(handOff)
+
+							else -> {
+								confirmProjectClose(handOff)
+							}
 						}
 					}
 				}

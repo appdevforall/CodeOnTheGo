@@ -143,6 +143,7 @@ class CommittedCloseNewestRequestTest {
 	@Test
 	fun `after a committed close, a shortcut does not roll the switch's bookkeeping back`() {
 		val (activity, _) = editorSwitchingToB(committed = true)
+
 		// What onNewIntent captured when the switch to B arrived; a roll-back puts it back on the intent
 		// and clears it.
 		fun field(name: String) = EditorHandlerActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
