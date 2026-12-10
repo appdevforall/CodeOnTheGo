@@ -91,7 +91,14 @@ android {
 	}
 
 	signingConfigs {
+		// SigningConfigPlugin replaces this with the CI key when IDE_SIGNING_* is set. Without it,
+		// every CoGo debug build, including one made in CoGo on a device, shares this public key,
+		// so it installs over the others.
 		getByName("debug") {
+			storeFile = rootProject.file("signing/debug.keystore")
+			storePassword = "android"
+			keyAlias = "AndroidDebugKey"
+			keyPassword = "android"
 			enableV2Signing = true
 			enableV3Signing = true
 		}
