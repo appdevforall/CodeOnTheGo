@@ -60,7 +60,10 @@ class PluginManagerLoadLockTest {
 			val manager = PluginManager.getInstance(RuntimeEnvironment.getApplication(), Any(), SilentLogger)
 			val swapped = CompletableDeferred<Unit>()
 			manager.loadPlugins {
-				launch(Dispatchers.Default) { manager.whileNotLoading { swapped.complete(Unit) } }
+				// Undispatched, so the swap has asked for the lock before the wait below starts.
+				launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+					manager.whileNotLoading { swapped.complete(Unit) }
+				}
 				delay(500)
 				assertWithMessage("a file swap ran while afterLoad ran").that(swapped.isCompleted).isFalse()
 			}
