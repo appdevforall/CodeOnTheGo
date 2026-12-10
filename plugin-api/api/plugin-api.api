@@ -227,8 +227,8 @@ public final class org/appdevforall/codeonthego/plugins/ai/prompt/PromptTemplate
 	public static final field FIRST Ljava/lang/String;
 	public static final field INSTANCE Lorg/appdevforall/codeonthego/plugins/ai/prompt/PromptTemplateEngine;
 	public static final field LAST Ljava/lang/String;
-	public final fun render (Lorg/appdevforall/codeonthego/plugins/ai/prompt/PromptText;Ljava/util/Map;)Ljava/lang/String;
 	public final fun render (Ljava/lang/String;Ljava/util/Map;)Ljava/lang/String;
+	public final fun render (Lorg/appdevforall/codeonthego/plugins/ai/prompt/PromptText;Ljava/util/Map;)Ljava/lang/String;
 }
 
 public final class org/appdevforall/codeonthego/plugins/ai/prompt/PromptTemplateEngine$RenderException : java/lang/IllegalArgumentException {
