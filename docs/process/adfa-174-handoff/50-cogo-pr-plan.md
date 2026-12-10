@@ -117,3 +117,36 @@ Rehearse the recipe on 2-3 real open PRs in step 2 before promising it works.
 | F26 | `GlitchTipDiagnosticsContextTest`, `WebServerTest` literals. |
 | F28 | `app/v8/debug/output-metadata.json` (committed build artifact): delete it, or regenerate it. |
 | F29 | Firebase client and `GOOGLE_SERVICES_JSON` / `FIREBASE_APP_ID` secrets for the new id (Hal). |
+
+## Rehearsal status (2026-12-09, branch `feature/ADFA-174-rename`, base stage `6a94d14068`)
+
+Commits, in the order they are replayed on Monday. Cherry-pick the hand commits; re-run the script for the mechanical ones.
+
+| Commit | Kind |
+|---|---|
+| Add `scripts/rename-namespace.py` | cherry-pick |
+| Phase 2: `--phase 2` (2,814 moves, 2,966 files) | re-run |
+| Phase 3: `--phase 3` (541 files); `--check` reports 0 | re-run |
+| ARCHITECTURE.md / CLAUDE.md prose | cherry-pick |
+| ADR 0017 (`76bea7d8b7`), index conflict resolved | cherry-pick |
+| PLUGIN_API_CHANGELOG 26.51 entry; changelog excluded from the script | cherry-pick |
+| `SYNC_META_VERSION` 3 -> 4 + test (fails without the fix) | cherry-pick |
+| `:plugin-api:apiDump` | re-run |
+| ktlint fixes, 49 files (reuses `b9e6916dce`) | cherry-pick, then fix any new violations |
+| `spotlessApply` | re-run |
+| dev-assets `codeonthego/` URLs in `app/build.gradle.kts` | cherry-pick |
+| `LexerGeneratorPlugin` clears stale generated lexers (duplicate classes found in the APK) | cherry-pick |
+
+Verified:
+- `:app:assembleV8Debug` passes. The local build used a git-ignored `google-services.json` with the package name swapped; CI needs the real Firebase client.
+- `spotlessCheck` and `:plugin-api:apiCheck` pass.
+- Unit tests: every `testV8DebugUnitTest` plus the flavorless modules. The only failure, `BuildOutputLocationTest`, also fails on stage `6a94d14068` (pre-existing).
+- Emulator `Pixel9_AOSP`: installs beside `com.itsaky.androidide` (no provider conflict), and SplashActivity -> OnboardingActivity launches with no crash.
+- APK dex: old references only for allow-listed packages (treesitter, zipfs2, layoutlib, fuzzysearch, diffutils, desugaring, buildinfo, javac.config).
+
+Not yet verified (blocked on new-id dev-assets and `apt/codeonthego-main`):
+- first-run bootstrap and `apt install`;
+- template build and run, debugger, sqlite-debugger;
+- installing a renamed plugin.
+
+Gotcha: a test run regenerates `testing/resources/test-project/app/src/main/res/layout/*.xml` with tabs. Restore them (`git checkout -- testing/resources/test-project/app/src/main/res/layout/`) before committing.
