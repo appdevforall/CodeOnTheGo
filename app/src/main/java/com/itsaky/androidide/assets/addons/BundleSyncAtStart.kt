@@ -68,7 +68,7 @@ object BundleSyncAtStart {
 			onError = { e ->
 				logger.error("Could not apply the bundled add-ons", e)
 				// Only lands when a record exists; without one there is no installed bundle to fail.
-				runCatching { record.recordFailures(mapOf(SYNC_FAILURE_KEY to addonFailureReason(e, context))) }
+				runCatching { record.recordFailures(mapOf(SYNC_FAILURE_KEY to addonFailureReason(e))) }
 			},
 		)
 	}

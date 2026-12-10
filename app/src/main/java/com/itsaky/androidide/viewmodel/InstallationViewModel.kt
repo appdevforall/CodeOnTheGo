@@ -207,7 +207,7 @@ private suspend fun startBundledPluginsWithManager(context: Context) {
 		BundledPluginStartup(
 			record = BundledAddonsRecord.inFilesDir(context.filesDir),
 			reloadPlugins = { manager.loadPlugins() },
-			reason = { addonFailureReason(it, context) },
+			reason = ::addonFailureReason,
 		).start()
 	// The start-up's list, so dismissing a failure once covers the next start too (ADFA-7383).
 	if (reloaded) recordLoadFailures(context, manager)

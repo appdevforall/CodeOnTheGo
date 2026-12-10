@@ -12,7 +12,7 @@ import kotlin.coroutines.cancellation.CancellationException
 class BundledPluginStartup(
 	private val record: BundledAddonsRecord,
 	private val reloadPlugins: suspend () -> Unit,
-	/** What the user reads for a reload that failed ([com.itsaky.androidide.plugins.manager.core.addonFailureReason]). */
+	/** What is recorded for a reload that failed ([com.itsaky.androidide.plugins.manager.core.addonFailureReason]). */
 	private val reason: (Exception) -> String,
 ) {
 	/**

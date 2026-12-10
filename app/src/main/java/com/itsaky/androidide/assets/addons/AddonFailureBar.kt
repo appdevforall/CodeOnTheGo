@@ -6,6 +6,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.itsaky.androidide.flashbar.Flashbar
+import com.itsaky.androidide.plugins.manager.core.addonFailureText
 import com.itsaky.androidide.resources.R.string
 import com.itsaky.androidide.utils.flashErrorTracked
 import com.itsaky.androidide.utils.flashProgress
@@ -48,7 +49,7 @@ fun <T> T.reportAddonFailuresWhileInFront() where T : Activity, T : LifecycleOwn
 				flashErrorTracked(
 					getString(
 						string.msg_addons_failed,
-						failures.joinToString("\n") { "${it.pluginId}: ${it.message}" },
+						failures.joinToString("\n") { "${it.pluginId}: ${addonFailureText(it.message)}" },
 					),
 				)
 			}

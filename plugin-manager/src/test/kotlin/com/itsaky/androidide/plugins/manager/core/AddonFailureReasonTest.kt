@@ -16,7 +16,8 @@ class AddonFailureReasonTest {
 			override fun missingClass(name: String) = "missing: $name"
 		}
 
-	private fun addonFailureReason(error: Throwable) = addonFailureReason(error, texts)
+	// What the user reads: the stored reason, put in words.
+	private fun reason(error: Throwable) = addonFailureText(addonFailureReason(error), texts)
 
 	private val dexMessage =
 		"Didn't find class \"org.appdevforall.randomxkcd.RandomXkcdPlugin\" on path: DexPathList[[zip file " +
@@ -25,7 +26,7 @@ class AddonFailureReasonTest {
 
 	@Test
 	fun `a class the plugin file lacks is named, without the folders the loader searched`() {
-		val reason = addonFailureReason(ClassNotFoundException(dexMessage))
+		val reason = reason(ClassNotFoundException(dexMessage))
 
 		assertThat(reason)
 			.isEqualTo("missing: org.appdevforall.randomxkcd.RandomXkcdPlugin")
@@ -33,7 +34,7 @@ class AddonFailureReasonTest {
 
 	@Test
 	fun `a missing class is found through the errors that wrap it`() {
-		val reason = addonFailureReason(RuntimeException("Failed to load", ClassNotFoundException(dexMessage)))
+		val reason = reason(RuntimeException("Failed to load", ClassNotFoundException(dexMessage)))
 
 		assertThat(reason).isEqualTo("missing: org.appdevforall.randomxkcd.RandomXkcdPlugin")
 	}
@@ -41,7 +42,7 @@ class AddonFailureReasonTest {
 	@Test
 	fun `a missing plugin API class says the plugin may need a newer Code on the Go`() {
 		val reason =
-			addonFailureReason(NoClassDefFoundError("Failed resolution of: Lcom/itsaky/androidide/plugins/extensions/NewThing;"))
+			reason(NoClassDefFoundError("Failed resolution of: Lcom/itsaky/androidide/plugins/extensions/NewThing;"))
 
 		assertThat(reason)
 			.isEqualTo("may need a newer app: com.itsaky.androidide.plugins.extensions.NewThing")
@@ -50,7 +51,7 @@ class AddonFailureReasonTest {
 	@Test
 	fun `a first-party plugin's own class under the plugin package is not a plugin API class`() {
 		val reason =
-			addonFailureReason(
+			reason(
 				ClassNotFoundException("Didn't find class \"com.itsaky.androidide.plugins.aiagentclaude.plugin.Main\" on path: x"),
 			)
 
@@ -63,14 +64,14 @@ class AddonFailureReasonTest {
 	@Test
 	fun `a missing app class outside the plugin API also says the plugin may need a newer Code on the Go`() {
 		val reason =
-			addonFailureReason(NoClassDefFoundError("Failed resolution of: Lcom/itsaky/androidide/eventbus/events/NewEvent;"))
+			reason(NoClassDefFoundError("Failed resolution of: Lcom/itsaky/androidide/eventbus/events/NewEvent;"))
 
 		assertThat(reason).isEqualTo("may need a newer app: com.itsaky.androidide.eventbus.events.NewEvent")
 	}
 
 	@Test
 	fun `a URL keeps its host`() {
-		val reason = addonFailureReason(java.io.IOException("Unable to fetch https://addons.appdevforall.org/a/b.json"))
+		val reason = reason(java.io.IOException("Unable to fetch https://addons.appdevforall.org/a/b.json"))
 
 		assertThat(reason).isEqualTo("Unable to fetch https://addons.appdevforall.org/a/b.json")
 	}
@@ -79,19 +80,19 @@ class AddonFailureReasonTest {
 	fun `a URL keeps its whole path, even after a dash`() {
 		val url = "https://addons.appdevforall.org/releases-/v1/plugin.cgp"
 
-		assertThat(addonFailureReason(java.io.IOException("Unable to fetch $url"))).isEqualTo("Unable to fetch $url")
+		assertThat(reason(java.io.IOException("Unable to fetch $url"))).isEqualTo("Unable to fetch $url")
 	}
 
 	@Test
 	fun `a path through folders with spaces is cut to its file name`() {
-		val reason = addonFailureReason(java.io.IOException("/storage/emulated/0/My Plugins/cache/x.cgp: open failed: EACCES"))
+		val reason = reason(java.io.IOException("/storage/emulated/0/My Plugins/cache/x.cgp: open failed: EACCES"))
 
 		assertThat(reason).isEqualTo("x.cgp: open failed: EACCES")
 	}
 
 	@Test
 	fun `two paths separated by words stay two paths`() {
-		val reason = addonFailureReason(java.io.IOException("cannot move /data/a/x.cgp to /data/b/y.cgp"))
+		val reason = reason(java.io.IOException("cannot move /data/a/x.cgp to /data/b/y.cgp"))
 
 		assertThat(reason).isEqualTo("cannot move x.cgp to y.cgp")
 	}
@@ -99,7 +100,7 @@ class AddonFailureReasonTest {
 	@Test
 	fun `any other message keeps its first line, with each path cut to its file name`() {
 		val reason =
-			addonFailureReason(
+			reason(
 				java.io.IOException("/data/user/0/com.itsaky.androidide/files/plugins/x.cgp: open failed: ENOSPC\n\tat somewhere"),
 			)
 
@@ -110,11 +111,72 @@ class AddonFailureReasonTest {
 	fun `a message with no path is kept as it is`() {
 		val message = "Plugin 'X' bundles native libraries but does not declare 'native.code' permission."
 
-		assertThat(addonFailureReason(SecurityException(message))).isEqualTo(message)
+		assertThat(reason(SecurityException(message))).isEqualTo(message)
 	}
 
 	@Test
 	fun `an error without a message is named by its type`() {
-		assertThat(addonFailureReason(IllegalStateException())).isEqualTo("IllegalStateException")
+		assertThat(reason(IllegalStateException())).isEqualTo("IllegalStateException")
+	}
+
+	@Test
+	fun `a stored reason holds no sentence, so the screen that shows it picks the language`() {
+		val stored = addonFailureReason(ClassNotFoundException(dexMessage))
+		val spanish =
+			object : AddonFailureTexts {
+				override fun missingAppClass(name: String) = "puede necesitar una app nueva: $name"
+
+				override fun missingClass(name: String) = "falta: $name"
+			}
+
+		assertThat(stored).doesNotContain("missing: ")
+		assertThat(addonFailureText(stored, spanish)).isEqualTo("falta: org.appdevforall.randomxkcd.RandomXkcdPlugin")
+	}
+
+	@Test
+	fun `a stored reason without a missing class is shown as it is`() {
+		assertThat(addonFailureText("x.cgp: open failed: ENOSPC", texts)).isEqualTo("x.cgp: open failed: ENOSPC")
+	}
+
+	@Test
+	fun `a file URL is cut to its file name`() {
+		val reason = reason(java.io.IOException("Unable to open file:///data/user/0/com.itsaky.androidide/files/plugins/x.cgp"))
+
+		assertThat(reason).isEqualTo("Unable to open x.cgp")
+	}
+
+	@Test
+	fun `a jar entry keeps the plugin file's name and the entry`() {
+		val reason = reason(java.io.IOException("jar:file:/data/user/0/com.itsaky.androidide/files/plugins/x.cgp!/plugin.json not found"))
+
+		assertThat(reason).isEqualTo("x.cgp!/plugin.json not found")
+	}
+
+	@Test
+	fun `every path in a colon-separated list is cut to its file name`() {
+		val reason = reason(java.io.IOException("classpath /data/app/a/x.apk:/data/user/0/b/y.apk"))
+
+		assertThat(reason).isEqualTo("classpath x.apk:y.apk")
+	}
+
+	@Test
+	fun `words after a file name are not taken for a folder`() {
+		val reason = reason(java.util.zip.ZipException("File /data/user/0/a/x.cgp is not a valid zip/jar file"))
+
+		assertThat(reason).isEqualTo("File x.cgp is not a valid zip/jar file")
+	}
+
+	@Test
+	fun `a relative path after words is not joined to the path before it`() {
+		val reason = reason(java.io.IOException("copy /data/user/0/a/x.cgp to dir/y.cgp"))
+
+		assertThat(reason).isEqualTo("copy x.cgp to dir/y.cgp")
+	}
+
+	@Test
+	fun `a content URI is kept whole`() {
+		val uri = "content://com.android.providers.downloads.documents/document/42"
+
+		assertThat(reason(java.io.IOException("Unable to read $uri"))).isEqualTo("Unable to read $uri")
 	}
 }

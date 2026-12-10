@@ -860,7 +860,7 @@ class PluginManager private constructor(
 			loadFailures.remove(manifest.id)
 		}.onFailure { e ->
 			logger.error("Failed to activate  plugin: ${manifest.id}", e)
-			loadFailures[manifest.id] = addonFailureReason(e, context)
+			loadFailures[manifest.id] = addonFailureReason(e)
 			markDisabled(loadedPlugin)
 			savePluginState(manifest.id, false)
 			// activate() may have registered workspace listeners before it failed.
@@ -1047,9 +1047,13 @@ class PluginManager private constructor(
 
 	fun getPlugin(pluginId: String): IPlugin? = loadedPlugins[pluginId]?.plugin
 
-	fun getLoadError(pluginId: String): String? = loadFailures[pluginId]
+	/** Why [pluginId] failed to load, in the in-app language. */
+	fun getLoadError(pluginId: String): String? = loadFailures[pluginId]?.let { context.inAppLanguage().addonFailureText(it) }
 
-	/** Every plugin that failed to load or activate, by plugin ID (or file name, when its manifest can't be read). */
+	/**
+	 * Every plugin that failed to load or activate, by plugin ID (or file name, when its manifest can't be
+	 * read). Each reason is in [addonFailureReason]'s stored form: show it with [addonFailureText].
+	 */
 	fun getLoadFailures(): Map<String, String> = HashMap(loadFailures)
 
 	private fun recordLoadFailure(
@@ -1058,7 +1062,7 @@ class PluginManager private constructor(
 	) {
 		logger.error("Failed to load plugin from ${pluginFile.name}", error)
 		val id = loadAndValidate(pluginFile).getOrNull()?.first?.id ?: pluginFile.nameWithoutExtension
-		loadFailures[id] = addonFailureReason(error, context)
+		loadFailures[id] = addonFailureReason(error)
 	}
 
 	fun getAllPlugins(): List<PluginInfo> =
