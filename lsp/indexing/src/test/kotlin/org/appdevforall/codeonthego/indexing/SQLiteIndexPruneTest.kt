@@ -128,6 +128,26 @@ class SQLiteIndexPruneTest {
 		}
 
 	@Test
+	fun `pins an earlier bundle set are moved to the shipped bundle or released`() =
+		runTest {
+			indexed("/kept", "KEPT", "k1", now = 1_000)
+			indexed("/dropped", "DROPPED", "k2", now = 1_000)
+			indexed("/current", "CURRENT", "k3", now = 1_000)
+			index.setPinned("KEPT", 1)
+			index.setPinned("DROPPED", 1)
+			index.setPinned("CURRENT", 2)
+			index.unlinkPaths(listOf("/kept", "/dropped", "/current"))
+
+			assertThat(index.updatePins(2, setOf("KEPT", "CURRENT"))).isEqualTo(1)
+
+			val pruned = index.detachPrunable(emptySet(), cutoff = 2_000)
+			assertThat(pruned).hasSize(1)
+			assertThat(index.sourceFingerprint("KEPT")).isEqualTo("KEPT")
+			assertThat(index.sourceFingerprint("CURRENT")).isEqualTo("CURRENT")
+			assertThat(index.updatePins(2, setOf("KEPT", "CURRENT"))).isEqualTo(0)
+		}
+
+	@Test
 	fun `a pass whose source was detached fails instead of writing`() =
 		runBlocking<Unit> {
 			link("/a", "X", now = 1_000)

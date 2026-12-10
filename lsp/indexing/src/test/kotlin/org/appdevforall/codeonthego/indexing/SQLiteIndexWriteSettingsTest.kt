@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.indexing
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -257,6 +258,62 @@ class SQLiteIndexWriteSettingsTest {
 	fun `a read-ahead smaller than a batch is refused`() {
 		assertThrows(IllegalArgumentException::class.java) { IndexWriteSettings(batchSize = 100, readAhead = 50) }
 	}
+
+	@Test
+	fun `the build settings keep the journal in memory and never sync, and the defaults keep the write-ahead log`() =
+		runTest {
+			open(IndexWriteSettings.BUILD).use {
+				assertThat(it.writerPragma("journal_mode")).isEqualTo("memory")
+				assertThat(it.writerPragma("synchronous")).isEqualTo("0")
+			}
+			// Robolectric's SQLite gives a connection without a write-ahead log these values anyway, so this
+			// pins only the result; the J7 run checks the build's speed (ADFA-7441).
+			context.deleteDatabase(DB_NAME)
+			open().use { assertThat(it.writerPragma("journal_mode")).isEqualTo("wal") }
+		}
+
+	@Test
+	fun `a database that is not durable cannot have a write-ahead log`() {
+		assertThrows(IllegalArgumentException::class.java) { IndexWriteSettings(durable = false) }
+	}
+
+	/** The `CREATE INDEX` statements of the test table, read through a connection of their own. */
+	private fun tableIndexes(): Set<String> =
+		SQLiteDatabase.openDatabase(context.getDatabasePath(DB_NAME).path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+			db
+				.rawQuery("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'test_write' AND sql IS NOT NULL", null)
+				.use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+		}
+
+	@Test
+	fun `deferred table indexes are left out until created, then match an index that does not defer them`() =
+		runTest {
+			open().use { it.insert(Entry("k0", JAR_A, "Plain")) }
+			val created = tableIndexes()
+			assertThat(created).isNotEmpty()
+			context.deleteDatabase(DB_NAME)
+
+			open(IndexWriteSettings(deferTableIndexes = true)).use { index ->
+				index.insert(Entry("k1", JAR_A, "Late"))
+				assertThat(tableIndexes()).isEmpty()
+
+				index.createTableIndexes()
+
+				assertThat(tableIndexes()).isEqualTo(created)
+				assertThat(index.query(indexQuery { prefix(NAME, "late") }).toList()).hasSize(1)
+			}
+		}
+
+	@Test
+	fun `an index opened without deferring creates the table indexes a deferred one left out`() =
+		runTest {
+			open(IndexWriteSettings(deferTableIndexes = true)).use { it.insert(Entry("k1", JAR_A, "Late")) }
+			assertThat(tableIndexes()).isEmpty()
+
+			open().use { }
+
+			assertThat(tableIndexes()).isNotEmpty()
+		}
 
 	private companion object {
 		const val DB_NAME = "write_settings_test.db"

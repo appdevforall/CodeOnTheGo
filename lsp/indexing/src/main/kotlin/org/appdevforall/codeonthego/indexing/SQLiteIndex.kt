@@ -460,7 +460,7 @@ class SQLiteIndex<T : Indexable>(
 
 		val helper = FrameworkSQLiteOpenHelperFactory().create(config)
 		// androidx disables WAL unless asked, and it only takes effect if set before the first open.
-		helper.setWriteAheadLoggingEnabled(true)
+		helper.setWriteAheadLoggingEnabled(writeSettings.writeAheadLog)
 		db = helper.writableDatabase
 		checkSecureDeleteOff()
 
@@ -1248,9 +1248,11 @@ class SQLiteIndex<T : Indexable>(
 		return true
 	}
 
-	/** Sets [identity]'s `_pinned` to [bundle] (0 unpins). ADFA-7441's unpacker owns pinning; tests use this. */
-	@VisibleForTesting
-	internal suspend fun setPinned(
+	/**
+	 * Sets [identity]'s `_pinned` to [bundle], the shipped bundle that holds it, so pruning keeps it; 0 unpins.
+	 * ADFA-7441's build of the prebuilt index pins the libraries it imports.
+	 */
+	suspend fun setPinned(
 		identity: String,
 		bundle: Int,
 	) = withContext(Dispatchers.IO) {
@@ -1258,6 +1260,51 @@ class SQLiteIndex<T : Indexable>(
 			db.execSQL("UPDATE $sourcesTableName SET _pinned = ? WHERE _source_id = ?", arrayOf<Any>(bundle, identity))
 		}
 	}
+
+	/**
+	 * Brings the pins another bundle set up to date with [bundle], the one CoGo now ships, whose identities are
+	 * [shipped]: a source an earlier bundle pinned stays pinned, now to [bundle], if [bundle] still ships it, and is
+	 * unpinned otherwise, so pruning can remove it once no project uses it. Returns how many sources it unpinned.
+	 */
+	suspend fun updatePins(
+		bundle: Int,
+		shipped: Set<String>,
+	): Int =
+		withContext(Dispatchers.IO) {
+			ifOpen("updatePins", 0) {
+				val stale =
+					db
+						.query(
+							"SELECT _sid, _source_id FROM $sourcesTableName WHERE _pinned <> 0 AND _pinned <> ?",
+							arrayOf<Any>(bundle),
+						).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) } }
+				if (stale.isEmpty()) return@ifOpen 0
+				var unpinned = 0
+				db.beginTransaction()
+				try {
+					for ((sid, identity) in stale) {
+						val pin = if (identity in shipped) bundle else 0
+						if (pin == 0) unpinned++
+						db.execSQL("UPDATE $sourcesTableName SET _pinned = ? WHERE _sid = ?", arrayOf<Any>(pin, sid))
+					}
+					db.setTransactionSuccessful()
+				} finally {
+					db.endTransaction()
+				}
+				unpinned
+			}
+		}
+
+	/**
+	 * Creates the table's secondary indexes, which an index opened with
+	 * [IndexWriteSettings.deferTableIndexes] does not: indexing rows all at once, after they are inserted,
+	 * is faster than keeping every index current row by row. An index opened without that setting creates
+	 * any that are missing, so a database whose build stopped before this still gets them.
+	 */
+	suspend fun createTableIndexes() =
+		withContext(Dispatchers.IO) {
+			ifOpen("createTableIndexes") { createTableIndexes(db) }
+		}
 
 	/**
 	 * Collects the statistics SQLite's query planner uses to choose between this table's indexes.
@@ -1431,6 +1478,11 @@ class SQLiteIndex<T : Indexable>(
 			// A negative cache_size is in KiB rather than pages.
 			connection.query("PRAGMA cache_size = -$kib").use { it.moveToFirst() }
 		}
+		if (!writeSettings.durable) {
+			// After Android has set its own journal mode on the new connection, so this one stands.
+			connection.query("PRAGMA journal_mode = MEMORY").use { it.moveToFirst() }
+			connection.query("PRAGMA synchronous = OFF").use { it.moveToFirst() }
+		}
 	}
 
 	/**
@@ -1502,6 +1554,14 @@ class SQLiteIndex<T : Indexable>(
 			)
 		}
 
+		if (!writeSettings.deferTableIndexes) createTableIndexes(db)
+	}
+
+	/**
+	 * Creates the table's secondary indexes: the key index, each field's and each composite one. The side
+	 * tables' indexes are created with the tables.
+	 */
+	private fun createTableIndexes(db: SupportSQLiteDatabase) {
 		if (descriptor.keyLookups) {
 			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${tableName}_key ON $tableName(_khash, _sid)")
 		}
