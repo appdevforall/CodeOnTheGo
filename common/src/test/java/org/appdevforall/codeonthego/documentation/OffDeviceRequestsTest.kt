@@ -10,7 +10,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import org.appdevforall.codeonthego.utils.UrlManager
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -20,6 +19,7 @@ import io.mockk.runs
 import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
+import org.appdevforall.codeonthego.utils.UrlManager
 import org.junit.After
 import org.junit.Test
 

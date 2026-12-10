@@ -1,7 +1,6 @@
 package org.appdevforall.codeonthego.plugins.manager.core
 
 import com.google.common.truth.Truth.assertWithMessage
-import org.appdevforall.codeonthego.plugins.PluginLogger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.appdevforall.codeonthego.plugins.PluginLogger
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner

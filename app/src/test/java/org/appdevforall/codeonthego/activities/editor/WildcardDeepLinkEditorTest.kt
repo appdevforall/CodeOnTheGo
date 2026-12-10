@@ -20,6 +20,11 @@ package org.appdevforall.codeonthego.activities.editor
 import android.content.Intent
 import androidx.core.content.IntentCompat
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkAll
+import io.mockk.verify
 import org.appdevforall.codeonthego.analytics.DeepLinkMetric
 import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.app.BaseApplication
@@ -29,11 +34,6 @@ import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.models.DeepLinkRequest
 import org.appdevforall.codeonthego.models.PendingFileRequest
 import org.appdevforall.codeonthego.projects.IProjectManager
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.unmockkAll
-import io.mockk.verify
 import org.junit.After
 import org.junit.Before
 import org.junit.Test

@@ -1,21 +1,21 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler.index
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
-import org.appdevforall.codeonthego.eventbus.events.editor.DocumentOpenEvent
-import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
-import org.appdevforall.codeonthego.projects.FileManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
+import org.appdevforall.codeonthego.eventbus.events.editor.DocumentOpenEvent
 import org.appdevforall.codeonthego.indexing.InMemoryIndex
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex
 import org.appdevforall.codeonthego.indexing.jvm.KtFileMetadataDescriptor
 import org.appdevforall.codeonthego.indexing.jvm.KtFileMetadataIndex
 import org.appdevforall.codeonthego.indexing.util.BackgroundIndexer
+import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
+import org.appdevforall.codeonthego.projects.FileManager
 import org.junit.After
 import org.junit.Test
 import java.nio.file.Path

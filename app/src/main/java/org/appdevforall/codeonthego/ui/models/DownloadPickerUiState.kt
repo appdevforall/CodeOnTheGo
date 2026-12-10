@@ -1,8 +1,8 @@
 package org.appdevforall.codeonthego.ui.models
 
-import org.appdevforall.codeonthego.repositories.DownloadedFile
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
 import org.adfa.constants.TEMPLATE_ARCHIVE_EXTENSION
+import org.appdevforall.codeonthego.repositories.DownloadedFile
 
 /** Which add-on file type the Manager screen's install picker offers. */
 enum class AddonFileKind(

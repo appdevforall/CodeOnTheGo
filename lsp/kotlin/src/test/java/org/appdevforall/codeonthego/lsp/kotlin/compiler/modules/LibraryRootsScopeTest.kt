@@ -1,10 +1,10 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler.modules
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.vfs.ListingJarFileSystem
-import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import com.itsaky.androidide.zipfs2.listing.JarListing
 import com.itsaky.androidide.zipfs2.listing.JarListingCache
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.vfs.ListingJarFileSystem
+import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.junit.Test
 import java.nio.file.Files
 import java.nio.file.Path

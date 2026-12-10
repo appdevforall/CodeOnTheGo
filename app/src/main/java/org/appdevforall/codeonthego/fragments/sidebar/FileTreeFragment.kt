@@ -36,6 +36,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.transition.ChangeBounds
 import androidx.transition.TransitionManager
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.unnamed.b.atv.model.TreeNode
+import com.unnamed.b.atv.model.TreeNode.TreeNodeClickListener
+import com.unnamed.b.atv.model.TreeNode.TreeNodeLongClickListener
+import com.unnamed.b.atv.view.AndroidTreeView
+import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.adapters.FileSearchAdapter
 import org.appdevforall.codeonthego.adapters.viewholders.FileTreeViewHolder
@@ -65,11 +70,6 @@ import org.appdevforall.codeonthego.viewmodel.EditorViewModel
 import org.appdevforall.codeonthego.viewmodel.FileSearchUiState
 import org.appdevforall.codeonthego.viewmodel.FileSearchViewModel
 import org.appdevforall.codeonthego.viewmodel.FileTreeViewModel
-import com.unnamed.b.atv.model.TreeNode
-import com.unnamed.b.atv.model.TreeNode.TreeNodeClickListener
-import com.unnamed.b.atv.model.TreeNode.TreeNodeLongClickListener
-import com.unnamed.b.atv.view.AndroidTreeView
-import kotlinx.coroutines.launch
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode.MAIN

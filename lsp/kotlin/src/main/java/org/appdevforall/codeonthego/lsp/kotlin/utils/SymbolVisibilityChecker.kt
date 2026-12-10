@@ -1,8 +1,8 @@
 package org.appdevforall.codeonthego.lsp.kotlin.utils
 
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.ProjectStructureProvider
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
 import org.appdevforall.codeonthego.indexing.jvm.JvmVisibility
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.ProjectStructureProvider
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaModule
 import org.jetbrains.kotlin.analysis.api.projectStructure.allDirectDependencies
 import org.slf4j.LoggerFactory

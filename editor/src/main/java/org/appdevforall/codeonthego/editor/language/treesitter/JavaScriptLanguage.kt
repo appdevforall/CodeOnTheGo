@@ -1,11 +1,11 @@
 package org.appdevforall.codeonthego.editor.language.treesitter
 
 import android.content.Context
+import com.itsaky.androidide.treesitter.javascript.TSLanguageJavascript
+import io.github.rosemoe.sora.util.MyCharacter
 import org.appdevforall.codeonthego.editor.language.newline.TSBracketsHandler
 import org.appdevforall.codeonthego.lsp.api.ILanguageServer
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
-import com.itsaky.androidide.treesitter.javascript.TSLanguageJavascript
-import io.github.rosemoe.sora.util.MyCharacter
 
 /**
  * [TreeSitterLanguage] for JavaScript: highlighting, brackets, blocks and indentation. The IDE

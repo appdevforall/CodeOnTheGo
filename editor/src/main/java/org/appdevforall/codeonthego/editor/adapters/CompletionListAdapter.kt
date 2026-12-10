@@ -26,6 +26,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.view.isVisible
+import io.github.rosemoe.sora.widget.component.EditorCompletionAdapter
 import org.appdevforall.codeonthego.editor.R
 import org.appdevforall.codeonthego.editor.databinding.LayoutCompletionItemBinding
 import org.appdevforall.codeonthego.lookup.Lookup
@@ -52,7 +53,6 @@ import org.appdevforall.codeonthego.utils.customOrJBMono
 import org.appdevforall.codeonthego.xml.versions.ApiVersion
 import org.appdevforall.codeonthego.xml.versions.ApiVersions
 import org.appdevforall.codeonthego.xml.versions.Info
-import io.github.rosemoe.sora.widget.component.EditorCompletionAdapter
 import org.appdevforall.codeonthego.lsp.models.CompletionItem as LspCompletionItem
 
 class CompletionListAdapter : EditorCompletionAdapter() {

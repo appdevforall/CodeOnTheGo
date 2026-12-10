@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.utils
 
-import org.appdevforall.codeonthego.models.ApkMetadata
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
+import org.appdevforall.codeonthego.models.ApkMetadata
 import org.appdevforall.cotg.quickbuild.data.ProxyAppInfo
 import org.slf4j.LoggerFactory
 import java.io.File

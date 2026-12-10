@@ -23,13 +23,13 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import com.google.android.material.color.MaterialColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.appdevforall.codeonthego.common.R
 import org.appdevforall.codeonthego.tasks.cancelIfActive
 import org.appdevforall.codeonthego.ui.themes.IThemeManager
 import org.appdevforall.codeonthego.utils.OrientationUtilities
 import org.appdevforall.codeonthego.utils.resolveAttr
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import org.greenrobot.eventbus.EventBus
 
 abstract class BaseIDEActivity : AppCompatActivity() {

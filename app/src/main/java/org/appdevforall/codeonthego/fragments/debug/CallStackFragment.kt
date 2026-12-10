@@ -11,6 +11,10 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.DebuggerCallstackItemBinding
 import org.appdevforall.codeonthego.fragments.RecyclerViewFragment
@@ -19,10 +23,6 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag.DEBUG_OUTPUT_CALLSTAC
 import org.appdevforall.codeonthego.utils.resolveAttr
 import org.appdevforall.codeonthego.utils.viewLifecycleScope
 import org.appdevforall.codeonthego.viewmodel.DebuggerViewModel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * @author Akash Yadav

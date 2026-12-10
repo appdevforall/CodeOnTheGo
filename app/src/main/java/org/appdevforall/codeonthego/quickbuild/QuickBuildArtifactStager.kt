@@ -2,8 +2,8 @@ package org.appdevforall.codeonthego.quickbuild
 
 import android.content.Context
 import androidx.core.content.pm.PackageInfoCompat
-import org.appdevforall.codeonthego.utils.Environment
 import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
+import org.appdevforall.codeonthego.utils.Environment
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.FileNotFoundException

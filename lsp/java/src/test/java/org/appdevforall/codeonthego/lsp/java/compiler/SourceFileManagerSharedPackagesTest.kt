@@ -1,10 +1,10 @@
 package org.appdevforall.codeonthego.lsp.java.compiler
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.javac.services.fs.JarPackageProviderImpl
 import jdkx.tools.JavaFileObject
 import jdkx.tools.StandardLocation
 import openjdk.tools.javac.file.JavacFileManager
+import org.appdevforall.codeonthego.javac.services.fs.JarPackageProviderImpl
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder

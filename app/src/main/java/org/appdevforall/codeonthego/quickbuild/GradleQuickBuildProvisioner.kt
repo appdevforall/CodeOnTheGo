@@ -2,6 +2,11 @@ package org.appdevforall.codeonthego.quickbuild
 
 import android.content.Context
 import androidx.annotation.StringRes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.api.AndroidModule
@@ -15,11 +20,6 @@ import org.appdevforall.codeonthego.tooling.api.messages.BuildRunType
 import org.appdevforall.codeonthego.tooling.api.messages.GradleBuildParams
 import org.appdevforall.codeonthego.tooling.api.messages.TaskExecutionMessage
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.future.await
-import kotlinx.coroutines.withContext
 import org.appdevforall.cotg.quickbuild.data.FileGenerationStore
 import org.appdevforall.cotg.quickbuild.data.ProxyAppInfo
 import org.appdevforall.cotg.quickbuild.data.QuickBuildProjectLayout

@@ -1,14 +1,14 @@
 package org.appdevforall.codeonthego.repositories
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.plugins.manager.core.PluginBuildFiles
-import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
-import org.appdevforall.codeonthego.plugins.manager.core.PluginValidation
-import org.appdevforall.codeonthego.plugins.manager.loaders.PluginManifest
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.plugins.manager.core.PluginBuildFiles
+import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
+import org.appdevforall.codeonthego.plugins.manager.core.PluginValidation
+import org.appdevforall.codeonthego.plugins.manager.loaders.PluginManifest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder

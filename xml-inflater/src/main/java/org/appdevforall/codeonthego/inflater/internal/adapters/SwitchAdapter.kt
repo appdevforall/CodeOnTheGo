@@ -35,26 +35,24 @@ import org.appdevforall.codeonthego.resources.R.string
 @ViewAdapter(Switch::class)
 @IncludeInDesigner(group = WIDGETS)
 open class SwitchAdapter<T : Switch> : CompoundButtonAdapter<T>() {
-  override fun createAttrHandlers(create: (String, AttributeHandlerScope<T>.() -> Unit) -> Unit) {
-    super.createAttrHandlers(create)
-    create("showText") { view.showText = parseBoolean(value) }
-    create("splitTrack") { view.splitTrack = parseBoolean(value) }
-    create("switchMinWidth") { view.switchMinWidth = parseDimension(context, value, 0) }
-    create("switchPadding") { view.switchPadding = parseDimension(context, value, 0) }
-    create("textOff") { view.textOff = parseString(value) }
-    create("textOn") { view.textOn = parseString(value) }
-    create("textStyle") { view.setSwitchTypeface(DEFAULT, parseTextStyle(value)) }
-    create("thumb") { view.thumbDrawable = parseDrawable(context, value) }
-    create("thumbTextPadding") { view.thumbTextPadding = parseDimension(context, value, 0) }
-    create("thumbTint") { view.thumbTintList = parseColorStateList(context, value) }
-    create("thumbTintMode") { view.thumbTintMode = parsePorterDuffMode(value) }
-    create("track") { view.trackDrawable = parseDrawable(context, value) }
-    create("trackTint") { view.trackTintList = parseColorStateList(context, value) }
-    create("trackTintMode") { view.trackTintMode = parsePorterDuffMode(value) }
-    create("typeface") { view.setSwitchTypeface(parseTypeface(value)) }
-  }
+	override fun createAttrHandlers(create: (String, AttributeHandlerScope<T>.() -> Unit) -> Unit) {
+		super.createAttrHandlers(create)
+		create("showText") { view.showText = parseBoolean(value) }
+		create("splitTrack") { view.splitTrack = parseBoolean(value) }
+		create("switchMinWidth") { view.switchMinWidth = parseDimension(context, value, 0) }
+		create("switchPadding") { view.switchPadding = parseDimension(context, value, 0) }
+		create("textOff") { view.textOff = parseString(value) }
+		create("textOn") { view.textOn = parseString(value) }
+		create("textStyle") { view.setSwitchTypeface(DEFAULT, parseTextStyle(value)) }
+		create("thumb") { view.thumbDrawable = parseDrawable(context, value) }
+		create("thumbTextPadding") { view.thumbTextPadding = parseDimension(context, value, 0) }
+		create("thumbTint") { view.thumbTintList = parseColorStateList(context, value) }
+		create("thumbTintMode") { view.thumbTintMode = parsePorterDuffMode(value) }
+		create("track") { view.trackDrawable = parseDrawable(context, value) }
+		create("trackTint") { view.trackTintList = parseColorStateList(context, value) }
+		create("trackTintMode") { view.trackTintMode = parsePorterDuffMode(value) }
+		create("typeface") { view.setSwitchTypeface(parseTypeface(value)) }
+	}
 
-  override fun createUiWidgets(): List<UiWidget> {
-    return listOf(UiWidget(Switch::class.java, string.widget_switch, drawable.ic_widget_switch))
-  }
+	override fun createUiWidgets(): List<UiWidget> = listOf(UiWidget(Switch::class.java, string.widget_switch, drawable.ic_widget_switch))
 }

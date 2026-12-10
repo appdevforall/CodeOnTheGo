@@ -1,11 +1,11 @@
 package org.appdevforall.codeonthego.git.core
 
-import org.appdevforall.codeonthego.git.core.models.GitBranch
-import org.appdevforall.codeonthego.git.core.models.GitCommit
-import org.appdevforall.codeonthego.git.core.models.GitStatus
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.appdevforall.codeonthego.git.core.models.GitBranch
+import org.appdevforall.codeonthego.git.core.models.GitCommit
+import org.appdevforall.codeonthego.git.core.models.GitStatus
 import org.eclipse.jgit.api.MergeResult
 import org.eclipse.jgit.api.PullResult
 import org.eclipse.jgit.lib.ProgressMonitor

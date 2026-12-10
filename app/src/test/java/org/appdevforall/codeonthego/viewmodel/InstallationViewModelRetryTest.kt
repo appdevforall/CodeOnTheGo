@@ -2,8 +2,6 @@ package org.appdevforall.codeonthego.viewmodel
 
 import android.content.Context
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
-import org.appdevforall.codeonthego.assets.AssetsInstallerProgressConsumer
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -12,6 +10,8 @@ import io.mockk.spyk
 import io.mockk.unmockkAll
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
+import org.appdevforall.codeonthego.assets.AssetsInstallerProgressConsumer
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test

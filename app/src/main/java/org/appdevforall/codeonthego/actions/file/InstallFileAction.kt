@@ -21,6 +21,9 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
+import org.adfa.constants.TEMPLATE_ARCHIVE_EXTENSION
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.markInvisible
 import org.appdevforall.codeonthego.activities.ExternalFileInstallActivity
@@ -32,9 +35,6 @@ import org.appdevforall.codeonthego.utils.DialogUtils
 import org.appdevforall.codeonthego.utils.fileProviderUriFor
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
-import kotlinx.coroutines.launch
-import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
-import org.adfa.constants.TEMPLATE_ARCHIVE_EXTENSION
 import org.koin.core.context.GlobalContext
 import org.slf4j.LoggerFactory
 import java.io.File

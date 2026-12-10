@@ -9,6 +9,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.adapters.DeleteProjectListAdapter
 import org.appdevforall.codeonthego.databinding.FragmentDeleteProjectBinding
@@ -26,7 +27,6 @@ import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
 import org.appdevforall.codeonthego.viewmodel.MainViewModel
 import org.appdevforall.codeonthego.viewmodel.RecentProjectsViewModel
-import kotlinx.coroutines.launch
 import org.koin.androidx.viewmodel.ext.android.activityViewModel
 
 class DeleteProjectFragment : BaseFragment() {

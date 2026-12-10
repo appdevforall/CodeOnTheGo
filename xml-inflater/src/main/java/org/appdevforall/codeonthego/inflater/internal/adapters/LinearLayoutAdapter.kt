@@ -44,64 +44,72 @@ import org.appdevforall.codeonthego.resources.R.string
 @ViewAdapter(LinearLayout::class)
 @IncludeInDesigner(group = LAYOUTS)
 open class LinearLayoutAdapter<T : LinearLayout> : ViewGroupAdapter<T>() {
+	override fun createAttrHandlers(create: (String, AttributeHandlerScope<T>.() -> Unit) -> Unit) {
+		super.createAttrHandlers(create)
 
-  override fun createAttrHandlers(
-    create: (String, AttributeHandlerScope<T>.() -> Unit) -> Unit
-  ) {
-    super.createAttrHandlers(create)
+		create("baselineAligned") { view.isBaselineAligned = parseBoolean(value) }
+		create("baselineAlignedChildIndex") {
+			view.baselineAlignedChildIndex = parseInteger(value, view.childCount)
+		}
+		create("gravity") { view.gravity = parseGravity(value) }
+		create("measureWithLargestChild") {
+			view.isMeasureWithLargestChildEnabled = parseBoolean(value)
+		}
+		create("orientation") { view.orientation = parseOrientation(value) }
+		create("weightSum") { view.weightSum = parseFloat(value) }
+	}
 
-    create("baselineAligned") { view.isBaselineAligned = parseBoolean(value) }
-    create("baselineAlignedChildIndex") {
-      view.baselineAlignedChildIndex = parseInteger(value, view.childCount)
-    }
-    create("gravity") { view.gravity = parseGravity(value) }
-    create("measureWithLargestChild") {
-      view.isMeasureWithLargestChildEnabled = parseBoolean(value)
-    }
-    create("orientation") { view.orientation = parseOrientation(value) }
-    create("weightSum") { view.weightSum = parseFloat(value) }
-  }
+	override fun createUiWidgets(): List<UiWidget> {
+		val horizontal =
+			LinearLayoutWidget(
+				title = string.widget_linear_layout_horz,
+				icon = drawable.ic_widget_linear_layout_horz,
+				isVertical = false,
+			)
+		val vertical =
+			LinearLayoutWidget(
+				title = string.widget_linear_layout_vert,
+				icon = drawable.ic_widget_linear_layout_vert,
+				isVertical = true,
+			)
+		return listOf(horizontal, vertical)
+	}
 
-  override fun createUiWidgets(): List<UiWidget> {
-    val horizontal =
-      LinearLayoutWidget(title = string.widget_linear_layout_horz,
-        icon = drawable.ic_widget_linear_layout_horz, isVertical = false)
-    val vertical = LinearLayoutWidget(title = string.widget_linear_layout_vert,
-      icon = drawable.ic_widget_linear_layout_vert, isVertical = true)
-    return listOf(horizontal, vertical)
-  }
+	override fun getLayoutStrategy(group: IViewGroup): LayoutStrategy {
+		val orientation = group.findAttribute("orientation", INamespace.ANDROID.uri)
+		return if (orientation?.value == "vertical") LayoutStrategy.VERTICAL else LayoutStrategy.HORIZONTAL
+	}
 
-  override fun getLayoutStrategy(group: IViewGroup): LayoutStrategy {
-    val orientation = group.findAttribute("orientation", INamespace.ANDROID.uri)
-    return if (orientation?.value == "vertical") LayoutStrategy.VERTICAL else LayoutStrategy.HORIZONTAL
-  }
+	protected open fun parseOrientation(value: String): Int =
+		when (value) {
+			"vertical" -> LinearLayout.VERTICAL
+			"horizontal" -> LinearLayout.HORIZONTAL
+			else -> LinearLayout.HORIZONTAL
+		}
 
-  protected open fun parseOrientation(value: String): Int {
-    return when (value) {
-      "vertical" -> LinearLayout.VERTICAL
-      "horizontal" -> LinearLayout.HORIZONTAL
-      else -> LinearLayout.HORIZONTAL
-    }
-  }
+	private class LinearLayoutWidget(
+		@StringRes title: Int,
+		@DrawableRes icon: Int,
+		private val isVertical: Boolean,
+	) : UiWidget(LinearLayout::class.java, title, icon) {
+		companion object {
+			private const val HORIZONTAL = "horizontal"
+			private const val VERTICAL = "vertical"
+		}
 
-  private class LinearLayoutWidget(@StringRes title: Int,
-                                   @DrawableRes icon: Int,
-                                   private val isVertical: Boolean
-  ) : UiWidget(LinearLayout::class.java, title, icon) {
-
-    companion object {
-
-      private const val HORIZONTAL = "horizontal"
-      private const val VERTICAL = "vertical"
-    }
-
-    override fun createView(context: Context, parent: ViewGroup,
-                            layoutFile: LayoutFile
-    ): IView {
-      return super.createView(context, parent, layoutFile).apply {
-        addAttribute(newAttribute(this, name = "orientation",
-          value = if (isVertical) VERTICAL else HORIZONTAL))
-      }
-    }
-  }
+		override fun createView(
+			context: Context,
+			parent: ViewGroup,
+			layoutFile: LayoutFile,
+		): IView =
+			super.createView(context, parent, layoutFile).apply {
+				addAttribute(
+					newAttribute(
+						this,
+						name = "orientation",
+						value = if (isVertical) VERTICAL else HORIZONTAL,
+					),
+				)
+			}
+	}
 }

@@ -9,6 +9,10 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.EditorActivityAction
 import org.appdevforall.codeonthego.actions.getContext
@@ -26,10 +30,6 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.resolveAttr
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildTone
 import org.appdevforall.cotg.quickbuild.domain.session.toTone
 import org.appdevforall.cotg.quickbuild.service.session.QuickBuildSessionManager

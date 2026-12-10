@@ -2,13 +2,13 @@ package org.appdevforall.codeonthego.localWebServer
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
-import org.appdevforall.codeonthego.documentation.DocumentationContentSource
-import org.appdevforall.codeonthego.documentation.DocumentationLookup
-import org.appdevforall.codeonthego.utils.BrotliDictionaryCodec
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import org.appdevforall.codeonthego.documentation.DocumentationContentSource
+import org.appdevforall.codeonthego.documentation.DocumentationLookup
+import org.appdevforall.codeonthego.utils.BrotliDictionaryCodec
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before

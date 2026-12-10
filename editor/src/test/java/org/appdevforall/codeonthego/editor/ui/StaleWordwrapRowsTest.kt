@@ -7,14 +7,14 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.app.BaseApplication
-import org.appdevforall.codeonthego.managers.PreferenceManager
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.layout.WordwrapLayout
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.managers.PreferenceManager
 import org.junit.After
 import org.junit.Before
 import org.junit.Test

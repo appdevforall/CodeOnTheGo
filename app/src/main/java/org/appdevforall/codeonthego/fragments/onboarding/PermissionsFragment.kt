@@ -38,12 +38,18 @@ import androidx.recyclerview.widget.RecyclerView
 import com.github.appintro.SlidePolicy
 import com.github.appintro.SlideSelectionListener
 import com.google.android.material.button.MaterialButton
+import com.itsaky.androidide.buildinfo.BuildInfo
+import io.sentry.Sentry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.OnboardingActivity
 import org.appdevforall.codeonthego.adapters.onboarding.OnboardingPermissionsAdapter
 import org.appdevforall.codeonthego.app.DeviceProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.IDEApplication
-import com.itsaky.androidide.buildinfo.BuildInfo
 import org.appdevforall.codeonthego.databinding.LayoutDialogPrivacyConsentBinding
 import org.appdevforall.codeonthego.databinding.LayoutOnboardingPermissionsBinding
 import org.appdevforall.codeonthego.events.InstallationEvent
@@ -61,12 +67,6 @@ import org.appdevforall.codeonthego.utils.viewLifecycleScope
 import org.appdevforall.codeonthego.utils.viewLifecycleScopeOrNull
 import org.appdevforall.codeonthego.viewmodel.InstallationState
 import org.appdevforall.codeonthego.viewmodel.InstallationViewModel
-import io.sentry.Sentry
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 
 /**

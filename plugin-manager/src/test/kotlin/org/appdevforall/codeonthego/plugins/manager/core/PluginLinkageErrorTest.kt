@@ -1,10 +1,10 @@
 package org.appdevforall.codeonthego.plugins.manager.core
 
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.plugins.PluginContext
 import org.appdevforall.codeonthego.plugins.extensions.DocumentationExtension
 import org.appdevforall.codeonthego.plugins.extensions.PluginTooltipEntry
 import org.appdevforall.codeonthego.plugins.manager.documentation.PluginDocumentationManager
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

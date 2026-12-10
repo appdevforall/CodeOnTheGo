@@ -3,12 +3,12 @@ package org.appdevforall.codeonthego.indexing
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
 import org.appdevforall.codeonthego.indexing.api.IndexField
 import org.appdevforall.codeonthego.indexing.api.IndexQuery
 import org.appdevforall.codeonthego.indexing.api.Indexable
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.junit.After
 import org.junit.Before
 import org.junit.Test

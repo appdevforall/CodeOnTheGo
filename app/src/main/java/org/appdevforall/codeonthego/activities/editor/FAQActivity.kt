@@ -24,12 +24,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.graphics.Insets
+import org.adfa.constants.CONTENT_KEY
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
 import org.appdevforall.codeonthego.databinding.ActivityFaqBinding
 import org.appdevforall.codeonthego.documentation.DocumentationRequestInterceptor
 import org.appdevforall.codeonthego.documentation.OffDeviceRequests
-import org.adfa.constants.CONTENT_KEY
 
 class FAQActivity : EdgeToEdgeIDEActivity() {
 	@Suppress("ktlint:standard:backing-property-naming")

@@ -1,6 +1,8 @@
 package org.appdevforall.codeonthego.actions.profiler
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.build.AbstractRunAction
 import org.appdevforall.codeonthego.actions.canShowPairingNotification
@@ -15,8 +17,6 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_PROFILEABLE_ENABLED
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.isAtLeastR
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 class ProfilerAction(

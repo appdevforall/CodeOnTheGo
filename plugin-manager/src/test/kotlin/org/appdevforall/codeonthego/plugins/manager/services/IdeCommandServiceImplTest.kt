@@ -1,10 +1,10 @@
 package org.appdevforall.codeonthego.plugins.manager.services
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.plugins.PluginPermission
 import org.appdevforall.codeonthego.plugins.extensions.CommandResult
 import org.appdevforall.codeonthego.plugins.extensions.CommandSpec
-import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder

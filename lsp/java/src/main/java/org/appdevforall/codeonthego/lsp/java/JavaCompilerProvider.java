@@ -19,15 +19,15 @@ package org.appdevforall.codeonthego.lsp.java;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService;
-import org.appdevforall.codeonthego.projects.IProjectManager;
-import org.appdevforall.codeonthego.projects.api.ModuleProject;
-import org.appdevforall.codeonthego.projects.models.ArtifactScope;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService;
+import org.appdevforall.codeonthego.projects.IProjectManager;
+import org.appdevforall.codeonthego.projects.api.ModuleProject;
+import org.appdevforall.codeonthego.projects.models.ArtifactScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

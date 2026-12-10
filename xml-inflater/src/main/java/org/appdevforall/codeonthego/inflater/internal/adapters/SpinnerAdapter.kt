@@ -33,22 +33,21 @@ import org.appdevforall.codeonthego.resources.R
 @ViewAdapter(Spinner::class)
 @IncludeInDesigner(group = WIDGETS)
 open class SpinnerAdapter<T : Spinner> : AbsSpinnerAdapter<T>() {
-  override fun createAttrHandlers(create: (String, AttributeHandlerScope<T>.() -> Unit) -> Unit) {
-    super.createAttrHandlers(create)
-    create("dropDownHorizontalOffset") {
-      view.dropDownHorizontalOffset = parseDimension(context, value, 0)
-    }
-    create("dropDownVerticalOffset") {
-      view.dropDownVerticalOffset = parseDimension(context, value, 0)
-    }
-    create("dropDownWidth") { view.dropDownWidth = parseDimension(context, value, 0) }
-    create("gravity") { view.gravity = parseGravity(value) }
-    create("popupBackground") { view.setPopupBackgroundDrawable(parseDrawable(context, value)) }
-  }
+	override fun createAttrHandlers(create: (String, AttributeHandlerScope<T>.() -> Unit) -> Unit) {
+		super.createAttrHandlers(create)
+		create("dropDownHorizontalOffset") {
+			view.dropDownHorizontalOffset = parseDimension(context, value, 0)
+		}
+		create("dropDownVerticalOffset") {
+			view.dropDownVerticalOffset = parseDimension(context, value, 0)
+		}
+		create("dropDownWidth") { view.dropDownWidth = parseDimension(context, value, 0) }
+		create("gravity") { view.gravity = parseGravity(value) }
+		create("popupBackground") { view.setPopupBackgroundDrawable(parseDrawable(context, value)) }
+	}
 
-  override fun createUiWidgets(): List<UiWidget> {
-    return listOf(
-      UiWidget(Spinner::class.java, R.string.widget_spinner, R.drawable.ic_widget_spinner)
-    )
-  }
+	override fun createUiWidgets(): List<UiWidget> =
+		listOf(
+			UiWidget(Spinner::class.java, R.string.widget_spinner, R.drawable.ic_widget_spinner),
+		)
 }

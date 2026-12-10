@@ -17,6 +17,9 @@
 
 package org.appdevforall.codeonthego.lsp.java.providers.definition
 
+import jdkx.lang.model.element.Element
+import jdkx.tools.JavaFileObject
+import openjdk.source.util.Trees
 import org.appdevforall.codeonthego.lsp.api.IServerSettings
 import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService
 import org.appdevforall.codeonthego.lsp.java.compiler.SourceFileObject
@@ -25,9 +28,6 @@ import org.appdevforall.codeonthego.lsp.java.utils.NavigationHelper
 import org.appdevforall.codeonthego.models.Location
 import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.progress.ICancelChecker
-import jdkx.lang.model.element.Element
-import jdkx.tools.JavaFileObject
-import openjdk.source.util.Trees
 import java.nio.file.Path
 
 /**

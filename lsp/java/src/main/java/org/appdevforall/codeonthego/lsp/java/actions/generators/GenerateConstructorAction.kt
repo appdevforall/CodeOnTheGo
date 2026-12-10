@@ -21,6 +21,17 @@ import android.content.Context
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.body.ConstructorDeclaration
+import io.github.rosemoe.sora.widget.CodeEditor
+import openjdk.source.tree.ClassTree
+import openjdk.source.tree.VariableTree
+import openjdk.source.util.TreePath
+import openjdk.tools.javac.api.JavacTrees
+import openjdk.tools.javac.code.Symbol.ClassSymbol
+import openjdk.tools.javac.code.Symbol.VarSymbol
+import openjdk.tools.javac.code.Type
+import openjdk.tools.javac.tree.JCTree
+import openjdk.tools.javac.tree.TreeInfo
+import openjdk.tools.javac.util.ListBuffer
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.requireFile
 import org.appdevforall.codeonthego.actions.requirePath
@@ -37,17 +48,6 @@ import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.tasks.runOnUiThread
 import org.appdevforall.codeonthego.utils.StopWatch
 import org.appdevforall.codeonthego.utils.flashError
-import io.github.rosemoe.sora.widget.CodeEditor
-import openjdk.source.tree.ClassTree
-import openjdk.source.tree.VariableTree
-import openjdk.source.util.TreePath
-import openjdk.tools.javac.api.JavacTrees
-import openjdk.tools.javac.code.Symbol.ClassSymbol
-import openjdk.tools.javac.code.Symbol.VarSymbol
-import openjdk.tools.javac.code.Type
-import openjdk.tools.javac.tree.JCTree
-import openjdk.tools.javac.tree.TreeInfo
-import openjdk.tools.javac.util.ListBuffer
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CompletableFuture
 

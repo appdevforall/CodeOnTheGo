@@ -4,12 +4,12 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.utils.BrotliDictionaryCodec
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import io.mockk.verify
+import org.appdevforall.codeonthego.utils.BrotliDictionaryCodec
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Before

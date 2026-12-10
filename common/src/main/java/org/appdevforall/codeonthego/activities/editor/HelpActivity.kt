@@ -29,6 +29,8 @@ import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
+import org.adfa.constants.CONTENT_KEY
+import org.adfa.constants.CONTENT_TITLE_KEY
 import org.appdevforall.codeonthego.app.BaseIDEActivity
 import org.appdevforall.codeonthego.common.databinding.ActivityHelpBinding
 import org.appdevforall.codeonthego.documentation.DocumentationRequestInterceptor
@@ -38,8 +40,6 @@ import org.appdevforall.codeonthego.utils.DeviceFormFactorUtils
 import org.appdevforall.codeonthego.utils.UrlManager
 import org.appdevforall.codeonthego.utils.applyMultiWindowFlags
 import org.appdevforall.codeonthego.utils.isSystemInDarkMode
-import org.adfa.constants.CONTENT_KEY
-import org.adfa.constants.CONTENT_TITLE_KEY
 import org.slf4j.LoggerFactory
 import org.appdevforall.codeonthego.common.R as CommonR
 

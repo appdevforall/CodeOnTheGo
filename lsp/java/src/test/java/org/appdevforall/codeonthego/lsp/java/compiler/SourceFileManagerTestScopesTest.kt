@@ -1,6 +1,8 @@
 package org.appdevforall.codeonthego.lsp.java.compiler
 
 import com.google.common.truth.Truth.assertThat
+import jdkx.tools.JavaFileObject
+import jdkx.tools.StandardLocation
 import org.appdevforall.codeonthego.eventbus.events.file.FileCreationEvent
 import org.appdevforall.codeonthego.eventbus.events.file.FileDeletionEvent
 import org.appdevforall.codeonthego.lsp.java.JavaCompilerProvider
@@ -12,8 +14,6 @@ import org.appdevforall.codeonthego.projects.api.GradleProject
 import org.appdevforall.codeonthego.projects.api.Workspace
 import org.appdevforall.codeonthego.projects.models.ArtifactScope
 import org.appdevforall.codeonthego.utils.Environment
-import jdkx.tools.JavaFileObject
-import jdkx.tools.StandardLocation
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule

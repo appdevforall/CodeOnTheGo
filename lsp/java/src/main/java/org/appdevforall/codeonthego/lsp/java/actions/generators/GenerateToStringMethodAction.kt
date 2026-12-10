@@ -21,6 +21,17 @@ import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.stmt.ReturnStmt
+import io.github.rosemoe.sora.widget.CodeEditor
+import jdkx.lang.model.element.VariableElement
+import openjdk.source.tree.ClassTree
+import openjdk.source.tree.VariableTree
+import openjdk.source.util.TreePath
+import openjdk.tools.javac.api.JavacTrees
+import openjdk.tools.javac.code.Symbol.ClassSymbol
+import openjdk.tools.javac.code.Symbol.MethodSymbol
+import openjdk.tools.javac.tree.JCTree
+import openjdk.tools.javac.tree.TreeInfo
+import openjdk.tools.javac.util.Names
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.requireFile
 import org.appdevforall.codeonthego.actions.requirePath
@@ -36,17 +47,6 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.tasks.runOnUiThread
 import org.appdevforall.codeonthego.utils.flashError
-import io.github.rosemoe.sora.widget.CodeEditor
-import jdkx.lang.model.element.VariableElement
-import openjdk.source.tree.ClassTree
-import openjdk.source.tree.VariableTree
-import openjdk.source.util.TreePath
-import openjdk.tools.javac.api.JavacTrees
-import openjdk.tools.javac.code.Symbol.ClassSymbol
-import openjdk.tools.javac.code.Symbol.MethodSymbol
-import openjdk.tools.javac.tree.JCTree
-import openjdk.tools.javac.tree.TreeInfo
-import openjdk.tools.javac.util.Names
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CompletableFuture
 

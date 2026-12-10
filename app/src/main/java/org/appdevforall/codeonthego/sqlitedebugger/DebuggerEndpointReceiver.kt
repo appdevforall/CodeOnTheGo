@@ -5,10 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.IntentCompat
-import org.appdevforall.codeonthego.di.APPLICATION_SCOPE
-import org.appdevforall.codeonthego.repositories.DebuggerEndpointRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.appdevforall.codeonthego.di.APPLICATION_SCOPE
+import org.appdevforall.codeonthego.repositories.DebuggerEndpointRepository
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import org.koin.core.qualifier.named

@@ -2,14 +2,6 @@ package org.appdevforall.codeonthego.viewmodels
 
 import android.util.Log
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.repositories.TemplateRepository
-import org.appdevforall.codeonthego.resources.R
-import org.appdevforall.codeonthego.templates.manager.models.CgtFileItem
-import org.appdevforall.codeonthego.templates.manager.models.TemplateMetadata
-import org.appdevforall.codeonthego.templates.manager.models.TemplateProvenance
-import org.appdevforall.codeonthego.ui.models.TemplateManagerUiEffect
-import org.appdevforall.codeonthego.ui.models.TemplateManagerUiEvent
-import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -25,6 +17,14 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.repositories.TemplateRepository
+import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.templates.manager.models.CgtFileItem
+import org.appdevforall.codeonthego.templates.manager.models.TemplateMetadata
+import org.appdevforall.codeonthego.templates.manager.models.TemplateProvenance
+import org.appdevforall.codeonthego.ui.models.TemplateManagerUiEffect
+import org.appdevforall.codeonthego.ui.models.TemplateManagerUiEvent
+import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule

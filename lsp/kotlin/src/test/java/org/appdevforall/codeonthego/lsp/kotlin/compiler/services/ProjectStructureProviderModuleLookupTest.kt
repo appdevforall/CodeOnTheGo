@@ -1,11 +1,11 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler.services
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.index.KtSymbolIndex
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.KtModule
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.index.KtSymbolIndex
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.KtModule
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.com.intellij.mock.MockProject
 import org.junit.Test

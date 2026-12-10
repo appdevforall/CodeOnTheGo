@@ -1,7 +1,5 @@
 package org.appdevforall.codeonthego.lsp.kotlin
 
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.KotlinModuleLayout
-import org.appdevforall.codeonthego.projects.api.Workspace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +8,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.indexing.service.IndexRegistryClosedException
 import org.appdevforall.codeonthego.indexing.service.IndexingServiceManager
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.KotlinModuleLayout
+import org.appdevforall.codeonthego.projects.api.Workspace
 import org.slf4j.LoggerFactory
 
 /** The steps [CompilerSession] runs for each project update, on its own thread. */

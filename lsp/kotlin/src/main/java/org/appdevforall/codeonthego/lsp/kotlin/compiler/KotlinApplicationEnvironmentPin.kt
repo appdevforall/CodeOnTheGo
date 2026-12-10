@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler
 
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.vfs.ListingJarFileSystem
 import com.itsaky.androidide.zipfs2.listing.JarListingCache
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.vfs.ListingJarFileSystem
 import org.jetbrains.kotlin.K1Deprecation
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreApplicationEnvironment
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer

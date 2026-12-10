@@ -1,10 +1,10 @@
 package org.appdevforall.codeonthego.git.core
 
-import org.appdevforall.codeonthego.git.core.models.ChangeType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.git.core.models.ChangeType
 import org.eclipse.jgit.api.Git
 import org.junit.After
 import org.junit.Assert.assertEquals

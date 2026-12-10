@@ -17,12 +17,12 @@
 
 package org.appdevforall.codeonthego.lsp.java.edits
 
+import io.github.rosemoe.sora.text.Content
+import io.github.rosemoe.sora.widget.CodeEditor
 import org.appdevforall.codeonthego.lsp.java.JavaCompilerProvider
 import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService
 import org.appdevforall.codeonthego.lsp.models.CompletionItem
 import org.appdevforall.codeonthego.projects.IProjectManager
-import io.github.rosemoe.sora.text.Content
-import io.github.rosemoe.sora.widget.CodeEditor
 import java.nio.file.Path
 
 /**

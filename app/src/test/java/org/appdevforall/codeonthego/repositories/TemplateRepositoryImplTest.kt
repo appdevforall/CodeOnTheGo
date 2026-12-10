@@ -1,16 +1,16 @@
 package org.appdevforall.codeonthego.repositories
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.templates.ITemplateProvider
-import org.appdevforall.codeonthego.templates.manager.models.CgtFileItem
-import org.appdevforall.codeonthego.templates.manager.models.TemplateMetadata
-import org.appdevforall.codeonthego.templates.manager.models.TemplateProvenance
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import kotlinx.coroutines.test.runTest
 import org.adfa.constants.TEMPLATE_CORE_ARCHIVE
+import org.appdevforall.codeonthego.templates.ITemplateProvider
+import org.appdevforall.codeonthego.templates.manager.models.CgtFileItem
+import org.appdevforall.codeonthego.templates.manager.models.TemplateMetadata
+import org.appdevforall.codeonthego.templates.manager.models.TemplateProvenance
 import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Before

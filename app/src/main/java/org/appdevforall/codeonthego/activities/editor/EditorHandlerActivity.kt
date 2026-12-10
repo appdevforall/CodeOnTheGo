@@ -47,6 +47,13 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayout
 import com.google.gson.Gson
 import com.google.gson.JsonSyntaxException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.adfa.constants.CONTENT_KEY
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.R.string
 import org.appdevforall.codeonthego.actions.ActionData
@@ -152,13 +159,6 @@ import org.appdevforall.codeonthego.utils.isDeepLinkTargetOfOpenProject
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
 import org.appdevforall.codeonthego.utils.resolveDeepLinkProject
 import org.appdevforall.codeonthego.utils.resolveWithinDirectory
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.adfa.constants.CONTENT_KEY
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildTone
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode

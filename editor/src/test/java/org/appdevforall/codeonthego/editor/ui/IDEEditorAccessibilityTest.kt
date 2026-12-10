@@ -28,9 +28,9 @@ import android.widget.EditText
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import io.github.rosemoe.sora.widget.layout.AbstractLayout
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.editor.utils.EditorAccessibilitySegments
-import io.github.rosemoe.sora.widget.layout.AbstractLayout
 import org.junit.After
 import org.junit.Before
 import org.junit.Test

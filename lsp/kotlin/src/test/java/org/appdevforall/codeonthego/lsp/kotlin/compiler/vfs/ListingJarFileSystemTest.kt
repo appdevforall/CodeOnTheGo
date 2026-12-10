@@ -1,9 +1,9 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler.vfs
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import com.itsaky.androidide.zipfs2.listing.JarListing
 import com.itsaky.androidide.zipfs2.listing.JarListingCache
+import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.impl.jar.CoreJarFileSystem
 import org.junit.Test

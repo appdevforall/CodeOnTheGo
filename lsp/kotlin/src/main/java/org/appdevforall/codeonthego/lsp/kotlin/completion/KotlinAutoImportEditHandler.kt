@@ -1,11 +1,11 @@
 package org.appdevforall.codeonthego.lsp.kotlin.completion
 
+import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
 import org.appdevforall.codeonthego.lsp.kotlin.utils.AnalysisContext
 import org.appdevforall.codeonthego.lsp.kotlin.utils.insertImport
 import org.appdevforall.codeonthego.lsp.models.ClassCompletionData
 import org.appdevforall.codeonthego.lsp.models.CompletionItem
 import org.appdevforall.codeonthego.lsp.models.TextEdit
-import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
 import org.jetbrains.kotlin.psi.KtFile
 
 internal class KotlinAutoImportEditHandler(

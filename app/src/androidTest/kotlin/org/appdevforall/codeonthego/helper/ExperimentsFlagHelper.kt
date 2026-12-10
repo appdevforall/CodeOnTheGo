@@ -2,10 +2,10 @@ package org.appdevforall.codeonthego.helper
 
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.FeatureFlags
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 
 private const val EXPERIMENTS_FLAG_PATH = "/sdcard/Download/CodeOnTheGo.exp"

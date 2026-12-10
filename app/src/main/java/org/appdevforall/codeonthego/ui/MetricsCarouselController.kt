@@ -37,6 +37,13 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
 import androidx.viewpager2.widget.ViewPager2
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.databinding.LayoutMemUsageBinding
@@ -57,13 +64,6 @@ import org.appdevforall.codeonthego.utils.PowerUsageWatcher
 import org.appdevforall.codeonthego.utils.clearLongPressHelp
 import org.appdevforall.codeonthego.utils.displayTooltipOnLongPress
 import org.appdevforall.codeonthego.utils.showIdeCategoryTooltipIfPresent
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 
 /**

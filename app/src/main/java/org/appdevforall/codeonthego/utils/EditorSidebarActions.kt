@@ -41,6 +41,7 @@ import androidx.navigation.navOptions
 import com.google.android.material.shape.CornerFamily
 import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.shape.ShapeAppearanceModel
+import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionsRegistry
@@ -62,7 +63,6 @@ import org.appdevforall.codeonthego.fragments.sidebar.EditorSidebarFragment
 import org.appdevforall.codeonthego.plugins.extensions.UIExtension
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.viewmodel.EditorViewModel
-import kotlinx.coroutines.launch
 import org.greenrobot.eventbus.EventBus
 import java.lang.ref.WeakReference
 

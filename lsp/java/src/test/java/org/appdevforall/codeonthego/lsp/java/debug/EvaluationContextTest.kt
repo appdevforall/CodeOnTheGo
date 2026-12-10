@@ -17,7 +17,6 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.lsp.java.debug.utils.EvaluationContext
 import com.sun.jdi.IncompatibleThreadStateException
 import com.sun.jdi.InvalidStackFrameException
 import com.sun.jdi.ObjectCollectedException
@@ -29,6 +28,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import org.appdevforall.codeonthego.lsp.java.debug.utils.EvaluationContext
 import org.junit.After
 import org.junit.Before
 import org.junit.Test

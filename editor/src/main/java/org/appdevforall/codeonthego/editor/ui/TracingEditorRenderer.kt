@@ -24,7 +24,6 @@ import android.graphics.RenderNode
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.collection.MutableIntList
-import org.appdevforall.codeonthego.editor.BuildConfig
 import io.github.rosemoe.sora.lang.styling.CodeBlock
 import io.github.rosemoe.sora.lang.styling.Spans
 import io.github.rosemoe.sora.text.ContentLine
@@ -33,6 +32,7 @@ import io.github.rosemoe.sora.util.MutableInt
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorRenderer
 import io.github.rosemoe.sora.widget.layout.WordwrapLayout
+import org.appdevforall.codeonthego.editor.BuildConfig
 import org.slf4j.LoggerFactory
 
 /**

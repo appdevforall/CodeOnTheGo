@@ -1,6 +1,8 @@
 package org.appdevforall.codeonthego.actions.build
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.canShowPairingNotification
 import org.appdevforall.codeonthego.actions.handleMissingOverlayPermission
@@ -17,8 +19,6 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.isAtLeastR
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 /**
@@ -69,8 +69,7 @@ class DebugAction(
 		val javaLsp =
 			ILanguageServerRegistry.default
 				.getServer(JavaLanguageServer.SERVER_ID)
-		if (javaLsp?.debugAdapter?.isReady != true
-		) {
+		if (javaLsp?.debugAdapter?.isReady != true) {
 			withContext(Dispatchers.Main.immediate) {
 				showDebuggerNotReadyMessage(activity)
 			}

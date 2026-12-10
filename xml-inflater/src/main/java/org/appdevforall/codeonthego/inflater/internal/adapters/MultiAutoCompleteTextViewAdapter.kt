@@ -30,16 +30,13 @@ import org.appdevforall.codeonthego.resources.R
  */
 @org.appdevforall.codeonthego.annotations.inflater.ViewAdapter(forView = MultiAutoCompleteTextView::class)
 @IncludeInDesigner(group = WIDGETS)
-open class MultiAutoCompleteTextViewAdapter<T : MultiAutoCompleteTextView> :
-  AutoCompleteTextViewAdapter<T>() {
-
-  override fun createUiWidgets(): List<UiWidget> {
-    return listOf(
-      UiWidget(
-        MultiAutoCompleteTextView::class.java,
-        R.string.widget_multi_auto_complete_textview,
-        R.drawable.ic_widget_multi_auto_complete_textview
-      )
-    )
-  }
+open class MultiAutoCompleteTextViewAdapter<T : MultiAutoCompleteTextView> : AutoCompleteTextViewAdapter<T>() {
+	override fun createUiWidgets(): List<UiWidget> =
+		listOf(
+			UiWidget(
+				MultiAutoCompleteTextView::class.java,
+				R.string.widget_multi_auto_complete_textview,
+				R.drawable.ic_widget_multi_auto_complete_textview,
+			),
+		)
 }

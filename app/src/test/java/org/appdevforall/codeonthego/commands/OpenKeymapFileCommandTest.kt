@@ -4,14 +4,14 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.actions.ActionData
-import org.appdevforall.codeonthego.shortcuts.KeymapFileParser
-import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.actions.ActionData
+import org.appdevforall.codeonthego.shortcuts.KeymapFileParser
+import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder

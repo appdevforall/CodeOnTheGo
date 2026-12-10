@@ -2,15 +2,15 @@ package org.appdevforall.codeonthego.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import org.appdevforall.codeonthego.repositories.DownloadFilesRepository
-import org.appdevforall.codeonthego.ui.models.AddonFileKind
-import org.appdevforall.codeonthego.ui.models.DownloadPickerUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.appdevforall.codeonthego.repositories.DownloadFilesRepository
+import org.appdevforall.codeonthego.ui.models.AddonFileKind
+import org.appdevforall.codeonthego.ui.models.DownloadPickerUiState
 
 /**
  * State for the Manager screen's install picker: the `.cgp` or `.cgt` files in Downloads,

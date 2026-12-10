@@ -23,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.widget.TooltipCompat
 import androidx.recyclerview.widget.RecyclerView
+import io.github.rosemoe.sora.widget.SelectionMovement
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.LayoutSymbolItemBinding
 import org.appdevforall.codeonthego.editor.ui.IDEEditor
@@ -30,7 +31,6 @@ import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.models.Symbol
 import org.appdevforall.codeonthego.utils.resolveAttr
-import io.github.rosemoe.sora.widget.SelectionMovement
 import java.util.Objects
 
 class SymbolInputAdapter

@@ -18,9 +18,9 @@
 package org.appdevforall.codeonthego.gradle
 
 import com.itsaky.androidide.buildinfo.BuildInfo
-import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_BUILD_OUTPUT_DIR
 import org.adfa.constants.COGO_GRADLE_PLUGIN_JAR_NAME
 import org.adfa.constants.COGO_GRADLE_PLUGIN_PATH
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_BUILD_OUTPUT_DIR
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.invocation.Gradle

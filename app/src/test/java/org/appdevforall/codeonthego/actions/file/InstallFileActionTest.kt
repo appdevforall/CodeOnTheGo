@@ -7,12 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.actions.ActionData
-import org.appdevforall.codeonthego.activities.ExternalFileInstallActivity
-import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
-import org.appdevforall.codeonthego.utils.fileProviderAuthority
-import org.appdevforall.codeonthego.utils.fileProviderUriFor
-import org.appdevforall.codeonthego.utils.flashError
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
@@ -22,6 +16,12 @@ import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.actions.ActionData
+import org.appdevforall.codeonthego.activities.ExternalFileInstallActivity
+import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
+import org.appdevforall.codeonthego.utils.fileProviderAuthority
+import org.appdevforall.codeonthego.utils.fileProviderUriFor
+import org.appdevforall.codeonthego.utils.flashError
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith

@@ -28,6 +28,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.activities.editor.BaseEditorActivity
 import org.appdevforall.codeonthego.adapters.SearchListAdapter
 import org.appdevforall.codeonthego.databinding.FragmentSearchResultsReplaceBarBinding
@@ -36,9 +39,6 @@ import org.appdevforall.codeonthego.models.SearchResult
 import org.appdevforall.codeonthego.search.replace.ReplaceHost
 import org.appdevforall.codeonthego.search.replace.ReplaceSession
 import org.appdevforall.codeonthego.viewmodel.EditorViewModel
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.launch
 import java.io.File
 import org.appdevforall.codeonthego.resources.R as ResR
 

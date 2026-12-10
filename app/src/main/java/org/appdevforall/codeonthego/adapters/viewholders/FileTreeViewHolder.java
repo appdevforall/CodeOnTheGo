@@ -24,17 +24,14 @@ import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.LinearLayout;
-
 import androidx.transition.ChangeImageTransform;
 import androidx.transition.TransitionManager;
-
+import com.unnamed.b.atv.model.TreeNode;
+import java.io.File;
 import org.appdevforall.codeonthego.databinding.LayoutFiletreeItemBinding;
 import org.appdevforall.codeonthego.models.FileExtension;
 import org.appdevforall.codeonthego.resources.R;
 import org.appdevforall.codeonthego.utils.ContextUtilsKt;
-import com.unnamed.b.atv.model.TreeNode;
-
-import java.io.File;
 
 public class FileTreeViewHolder extends TreeNode.BaseNodeViewHolder<File> {
 

@@ -1,12 +1,12 @@
 package org.appdevforall.codeonthego.lsp.java.providers
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.lsp.java.JavaLSPTest
 import org.appdevforall.codeonthego.lsp.models.CompletionParams
 import org.appdevforall.codeonthego.lsp.models.DefinitionParams
 import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.progress.ICancelChecker
-import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith

@@ -1,5 +1,8 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler
 
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.index.KtSymbolIndex
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.AbstractKtModule
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.AnalysisPreemptedException
@@ -20,9 +23,6 @@ import org.appdevforall.codeonthego.lsp.kotlin.compiler.util.SLF4JLogger
 import org.appdevforall.codeonthego.lsp.kotlin.utils.SymbolVisibilityChecker
 import org.appdevforall.codeonthego.lsp.kotlin.utils.toVirtualFileOrNull
 import org.appdevforall.codeonthego.progress.ICancelChecker
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
-import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex
 import org.jetbrains.kotlin.K1Deprecation
 import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
 import org.jetbrains.kotlin.analysis.api.platform.analysisMessageBus

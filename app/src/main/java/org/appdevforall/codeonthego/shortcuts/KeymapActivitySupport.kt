@@ -2,12 +2,12 @@ package org.appdevforall.codeonthego.shortcuts
 
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
-import org.appdevforall.codeonthego.commands.CommandRegistry
-import org.appdevforall.codeonthego.resources.R
-import org.appdevforall.codeonthego.utils.flashError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.commands.CommandRegistry
+import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.flashError
 import org.slf4j.LoggerFactory
 
 private val log = LoggerFactory.getLogger("KeymapActivitySupport")

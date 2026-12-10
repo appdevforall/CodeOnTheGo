@@ -7,8 +7,8 @@ import android.content.pm.PackageManager
 import android.content.res.AssetManager
 import android.content.res.Resources
 import android.os.Bundle
-import org.appdevforall.codeonthego.plugins.manager.core.deleteWithoutFollowingLinks
 import dalvik.system.DexClassLoader
+import org.appdevforall.codeonthego.plugins.manager.core.deleteWithoutFollowingLinks
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.Locale

@@ -38,6 +38,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.transition.TransitionManager
 import androidx.transition.doOnEnd
 import com.google.android.material.transition.MaterialSharedAxis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.BuildConfig
 import org.appdevforall.codeonthego.FeedbackButtonManager
 import org.appdevforall.codeonthego.R
@@ -96,9 +99,6 @@ import org.appdevforall.codeonthego.viewmodel.MainViewModel.Companion.SCREEN_SAV
 import org.appdevforall.codeonthego.viewmodel.MainViewModel.Companion.SCREEN_TEMPLATE_DETAILS
 import org.appdevforall.codeonthego.viewmodel.MainViewModel.Companion.SCREEN_TEMPLATE_LIST
 import org.appdevforall.codeonthego.viewmodel.MainViewModel.Companion.TOOLTIPS_WEB_VIEW
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.slf4j.LoggerFactory

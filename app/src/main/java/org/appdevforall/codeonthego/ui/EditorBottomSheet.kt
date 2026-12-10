@@ -48,6 +48,11 @@ import com.google.android.material.tabs.TabLayout.OnTabSelectedListener
 import com.google.android.material.tabs.TabLayout.Tab
 import com.google.android.material.tabs.TabLayoutMediator
 import com.google.android.material.transition.MaterialSharedAxis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.adapters.DiagnosticsAdapter
 import org.appdevforall.codeonthego.adapters.EditorBottomSheetTabAdapter
@@ -78,11 +83,6 @@ import org.appdevforall.codeonthego.viewmodel.ApkInstallationViewModel
 import org.appdevforall.codeonthego.viewmodel.BottomSheetViewModel
 import org.appdevforall.codeonthego.viewmodel.BuildOutputViewModel
 import org.appdevforall.codeonthego.viewmodel.GitBottomSheetViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.slf4j.LoggerFactory
 import java.io.File

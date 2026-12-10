@@ -31,28 +31,29 @@ import org.appdevforall.codeonthego.uidesigner.R.string
  *
  * @author Akash Yadav
  */
-class ShowHierarchyAction(context: Context) : UiDesignerAction() {
+class ShowHierarchyAction(
+	context: Context,
+) : UiDesignerAction() {
+	override val id: String = "ide.uidesigner.showHierarchy"
 
-  override val id: String = "ide.uidesigner.showHierarchy"
+	init {
+		label = context.getString(string.action_show_hierarchy)
+		icon = ContextCompat.getDrawable(context, R.drawable.ic_tree)
+	}
 
-  init {
-    label = context.getString(string.action_show_hierarchy)
-    icon = ContextCompat.getDrawable(context, R.drawable.ic_tree)
-  }
+	override fun prepare(data: ActionData) {
+		super.prepare(data)
+		if (!data.hasRequiredData(Context::class.java, Fragment::class.java)) {
+			markInvisible()
+			return
+		}
 
-  override fun prepare(data: ActionData) {
-    super.prepare(data)
-    if (!data.hasRequiredData(Context::class.java, Fragment::class.java)) {
-      markInvisible()
-      return
-    }
+		visible = true
+		enabled = true
+	}
 
-    visible = true
-    enabled = true
-  }
-
-  override suspend fun execAction(data: ActionData): Boolean {
-    data.requireActivity().openHierarchyView()
-    return true
-  }
+	override suspend fun execAction(data: ActionData): Boolean {
+		data.requireActivity().openHierarchyView()
+		return true
+	}
 }

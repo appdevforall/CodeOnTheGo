@@ -76,8 +76,6 @@ import com.github.javaparser.ast.type.TypeParameter
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration
 import com.github.javaparser.printer.configuration.PrinterConfiguration
-import org.appdevforall.codeonthego.lsp.java.utils.TypeUtils.toType
-import org.appdevforall.codeonthego.lsp.java.visitors.PrettyPrintingVisitor
 import jdkx.lang.model.element.ExecutableElement
 import jdkx.lang.model.element.Modifier
 import jdkx.lang.model.element.TypeParameterElement
@@ -105,6 +103,8 @@ import openjdk.source.tree.StatementTree
 import openjdk.source.tree.Tree
 import openjdk.source.tree.TypeParameterTree
 import openjdk.source.tree.VariableTree
+import org.appdevforall.codeonthego.lsp.java.utils.TypeUtils.toType
+import org.appdevforall.codeonthego.lsp.java.visitors.PrettyPrintingVisitor
 import org.jetbrains.annotations.Contract
 import java.util.function.Predicate
 import java.util.stream.IntStream

@@ -1,15 +1,15 @@
 package org.appdevforall.codeonthego.viewmodels
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.repositories.PluginRepository
-import org.appdevforall.codeonthego.utils.ConnectivityObserver
-import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.repositories.PluginRepository
+import org.appdevforall.codeonthego.utils.ConnectivityObserver
+import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith

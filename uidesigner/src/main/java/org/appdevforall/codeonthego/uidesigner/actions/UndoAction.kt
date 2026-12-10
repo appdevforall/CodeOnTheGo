@@ -27,24 +27,25 @@ import org.appdevforall.codeonthego.uidesigner.R
  *
  * @author Akash Yadav
  */
-class UndoAction(context: Context) : UiDesignerAction() {
-  
-  override val id: String = "ide.uidesigner.undo"
-  
-  init {
-    label = context.getString(R.string.undo)
-    icon = ContextCompat.getDrawable(context, R.drawable.ic_undo)
-  }
-  
-  override fun prepare(data: ActionData) {
-    super.prepare(data)
-    visible = true
-    enabled = data.requireWorkspace().undoManager.canUndo()
-  }
-  
-  override suspend fun execAction(data: ActionData): Any {
-    data.requireWorkspace().undoManager.undo()
-    data.requireActivity().invalidateOptionsMenu()
-    return true
-  }
+class UndoAction(
+	context: Context,
+) : UiDesignerAction() {
+	override val id: String = "ide.uidesigner.undo"
+
+	init {
+		label = context.getString(R.string.undo)
+		icon = ContextCompat.getDrawable(context, R.drawable.ic_undo)
+	}
+
+	override fun prepare(data: ActionData) {
+		super.prepare(data)
+		visible = true
+		enabled = data.requireWorkspace().undoManager.canUndo()
+	}
+
+	override suspend fun execAction(data: ActionData): Any {
+		data.requireWorkspace().undoManager.undo()
+		data.requireActivity().invalidateOptionsMenu()
+		return true
+	}
 }

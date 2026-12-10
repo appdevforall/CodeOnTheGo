@@ -1,15 +1,15 @@
 package org.appdevforall.codeonthego.services.builder
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.projects.api.GradleProject
-import org.appdevforall.codeonthego.projects.api.Workspace
-import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_BUILD_OUTPUT_DIR
-import org.appdevforall.codeonthego.utils.ProjectStorageKey
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.projects.api.GradleProject
+import org.appdevforall.codeonthego.projects.api.Workspace
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_BUILD_OUTPUT_DIR
+import org.appdevforall.codeonthego.utils.ProjectStorageKey
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder

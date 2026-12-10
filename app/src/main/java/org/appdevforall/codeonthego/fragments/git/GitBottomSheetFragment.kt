@@ -19,6 +19,9 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.PreferencesActivity
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
@@ -42,9 +45,6 @@ import org.appdevforall.codeonthego.viewmodel.BottomSheetViewModel
 import org.appdevforall.codeonthego.viewmodel.GitBottomSheetViewModel
 import org.appdevforall.codeonthego.viewmodel.GitBottomSheetViewModel.BranchesUiState
 import org.appdevforall.codeonthego.viewmodel.GitBottomSheetViewModel.PullUiState
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.launch
 import org.greenrobot.eventbus.EventBus
 import org.koin.androidx.viewmodel.ext.android.activityViewModel
 import java.io.File

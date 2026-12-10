@@ -5,12 +5,6 @@ import android.net.Uri
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.repositories.PluginRepository
-import org.appdevforall.codeonthego.ui.models.PluginInstallSource
-import org.appdevforall.codeonthego.ui.models.PluginManagerUiEffect
-import org.appdevforall.codeonthego.ui.models.PluginManagerUiEvent
-import org.appdevforall.codeonthego.utils.ConnectivityObserver
-import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -23,6 +17,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.appdevforall.codeonthego.repositories.PluginRepository
+import org.appdevforall.codeonthego.ui.models.PluginInstallSource
+import org.appdevforall.codeonthego.ui.models.PluginManagerUiEffect
+import org.appdevforall.codeonthego.ui.models.PluginManagerUiEvent
+import org.appdevforall.codeonthego.utils.ConnectivityObserver
+import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder

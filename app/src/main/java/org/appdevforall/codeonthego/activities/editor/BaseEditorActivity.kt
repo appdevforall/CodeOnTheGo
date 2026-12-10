@@ -72,6 +72,11 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_COLLAPS
 import com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_HIDDEN
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayout.Tab
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.FeedbackButtonManager
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.R.string
@@ -99,6 +104,7 @@ import org.appdevforall.codeonthego.handlers.SnippetHandler.loadUserSnippets
 import org.appdevforall.codeonthego.handlers.SnippetHandler.refreshPluginSnippets
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
+import org.appdevforall.codeonthego.indexing.service.IndexingState
 import org.appdevforall.codeonthego.interfaces.DiagnosticClickListener
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.lsp.models.DiagnosticItem
@@ -162,12 +168,6 @@ import org.appdevforall.codeonthego.viewmodel.WADBConnectionViewModel
 import org.appdevforall.codeonthego.xml.resources.ResourceTableRegistry
 import org.appdevforall.codeonthego.xml.versions.ApiVersionsRegistry
 import org.appdevforall.codeonthego.xml.widgets.WidgetTableRegistry
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.appdevforall.codeonthego.indexing.service.IndexingState
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode.MAIN
 import org.slf4j.Logger

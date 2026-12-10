@@ -1,10 +1,10 @@
 package org.appdevforall.codeonthego.viewmodel
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.projects.api.GradleProject
-import org.appdevforall.codeonthego.projects.api.Workspace
 import io.mockk.every
 import io.mockk.mockk
+import org.appdevforall.codeonthego.projects.api.GradleProject
+import org.appdevforall.codeonthego.projects.api.Workspace
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder

@@ -1,16 +1,16 @@
 package org.appdevforall.codeonthego.viewmodels
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.repositories.DownloadFilesRepository
-import org.appdevforall.codeonthego.repositories.DownloadedFile
-import org.appdevforall.codeonthego.ui.models.AddonFileKind
-import org.appdevforall.codeonthego.ui.models.DownloadPickerUiState
-import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.repositories.DownloadFilesRepository
+import org.appdevforall.codeonthego.repositories.DownloadedFile
+import org.appdevforall.codeonthego.ui.models.AddonFileKind
+import org.appdevforall.codeonthego.ui.models.DownloadPickerUiState
+import org.appdevforall.codeonthego.viewmodel.MainDispatcherRule
 import org.junit.Rule
 import org.junit.Test
 import java.io.File

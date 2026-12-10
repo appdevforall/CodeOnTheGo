@@ -16,6 +16,17 @@
  */
 package org.appdevforall.codeonthego.lsp.java.providers
 
+import jdkx.lang.model.element.Element
+import jdkx.tools.Diagnostic
+import jdkx.tools.JavaFileObject
+import openjdk.source.tree.BlockTree
+import openjdk.source.tree.ClassTree
+import openjdk.source.tree.CompilationUnitTree
+import openjdk.source.tree.LineMap
+import openjdk.source.tree.MethodTree
+import openjdk.source.tree.VariableTree
+import openjdk.source.util.TreePath
+import openjdk.source.util.Trees
 import org.appdevforall.codeonthego.lsp.java.compiler.CompileTask
 import org.appdevforall.codeonthego.lsp.java.models.DiagnosticCode
 import org.appdevforall.codeonthego.lsp.java.models.DiagnosticCode.EMPTY_BLOCK
@@ -28,17 +39,6 @@ import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.progress.ProgressManager.Companion.abortIfCancelled
 import org.appdevforall.codeonthego.projects.FileManager
 import org.appdevforall.codeonthego.utils.DocumentUtils.isSameFile
-import jdkx.lang.model.element.Element
-import jdkx.tools.Diagnostic
-import jdkx.tools.JavaFileObject
-import openjdk.source.tree.BlockTree
-import openjdk.source.tree.ClassTree
-import openjdk.source.tree.CompilationUnitTree
-import openjdk.source.tree.LineMap
-import openjdk.source.tree.MethodTree
-import openjdk.source.tree.VariableTree
-import openjdk.source.util.TreePath
-import openjdk.source.util.Trees
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Locale

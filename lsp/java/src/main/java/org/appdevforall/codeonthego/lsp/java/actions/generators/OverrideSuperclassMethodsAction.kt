@@ -18,6 +18,16 @@ package org.appdevforall.codeonthego.lsp.java.actions.generators
 
 import android.content.Context
 import android.view.View
+import io.github.rosemoe.sora.widget.CodeEditor
+import jdkx.lang.model.element.ElementKind
+import jdkx.lang.model.element.ExecutableElement
+import jdkx.lang.model.element.Modifier
+import jdkx.lang.model.element.TypeElement
+import jdkx.lang.model.type.DeclaredType
+import jdkx.lang.model.type.ExecutableType
+import jdkx.tools.JavaFileObject
+import openjdk.source.tree.MethodTree
+import openjdk.source.util.Trees
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.hasRequiredData
 import org.appdevforall.codeonthego.actions.markInvisible
@@ -45,16 +55,6 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tasks.runOnUiThread
 import org.appdevforall.codeonthego.utils.applyLongPressRecursively
 import org.appdevforall.codeonthego.utils.flashError
-import io.github.rosemoe.sora.widget.CodeEditor
-import jdkx.lang.model.element.ElementKind
-import jdkx.lang.model.element.ExecutableElement
-import jdkx.lang.model.element.Modifier
-import jdkx.lang.model.element.TypeElement
-import jdkx.lang.model.type.DeclaredType
-import jdkx.lang.model.type.ExecutableType
-import jdkx.tools.JavaFileObject
-import openjdk.source.tree.MethodTree
-import openjdk.source.util.Trees
 import org.slf4j.LoggerFactory
 import java.util.Arrays
 import java.util.Optional

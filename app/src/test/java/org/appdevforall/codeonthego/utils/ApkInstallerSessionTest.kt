@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import io.mockk.every
 import io.mockk.justRun
 import io.mockk.mockk
@@ -14,6 +13,7 @@ import io.mockk.spyk
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule

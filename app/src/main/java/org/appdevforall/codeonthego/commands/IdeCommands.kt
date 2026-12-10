@@ -1,10 +1,10 @@
 package org.appdevforall.codeonthego.commands
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.di.APPLICATION_SCOPE
 import org.appdevforall.codeonthego.shortcuts.KeymapStore
-import kotlinx.coroutines.CoroutineScope
 import org.koin.core.Koin
 import org.koin.core.qualifier.named
 

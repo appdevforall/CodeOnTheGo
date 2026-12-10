@@ -1,11 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.KotlinModuleLayout
-import org.appdevforall.codeonthego.lsp.kotlin.fixtures.gradleProject
-import org.appdevforall.codeonthego.projects.api.GradleProject
-import org.appdevforall.codeonthego.projects.api.Workspace
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -15,6 +10,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.appdevforall.codeonthego.indexing.service.IndexRegistryClosedException
 import org.appdevforall.codeonthego.indexing.service.IndexingServiceManager
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.KotlinModuleLayout
+import org.appdevforall.codeonthego.lsp.kotlin.fixtures.gradleProject
+import org.appdevforall.codeonthego.projects.api.GradleProject
+import org.appdevforall.codeonthego.projects.api.Workspace
 import org.junit.After
 import org.junit.Before
 import org.junit.Test

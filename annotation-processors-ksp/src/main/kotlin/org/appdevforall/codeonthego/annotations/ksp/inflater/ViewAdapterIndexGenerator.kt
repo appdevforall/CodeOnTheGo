@@ -26,8 +26,6 @@ import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
-import org.appdevforall.codeonthego.annotations.inflater.ViewAdapter
-import org.appdevforall.codeonthego.annotations.uidesigner.IncludeInDesigner
 import com.squareup.javapoet.AnnotationSpec
 import com.squareup.javapoet.ClassName
 import com.squareup.javapoet.CodeBlock
@@ -38,6 +36,8 @@ import com.squareup.javapoet.ParameterSpec
 import com.squareup.javapoet.ParameterizedTypeName
 import com.squareup.javapoet.TypeSpec
 import com.squareup.javapoet.WildcardTypeName
+import org.appdevforall.codeonthego.annotations.inflater.ViewAdapter
+import org.appdevforall.codeonthego.annotations.uidesigner.IncludeInDesigner
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.util.Collections

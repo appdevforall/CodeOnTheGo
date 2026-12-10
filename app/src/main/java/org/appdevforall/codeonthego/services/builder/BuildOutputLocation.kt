@@ -1,5 +1,10 @@
 package org.appdevforall.codeonthego.services.builder
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.api.Workspace
 import org.appdevforall.codeonthego.projects.models.buildDir
@@ -7,11 +12,6 @@ import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_BUIL
 import org.appdevforall.codeonthego.utils.ProjectStorageKey
 import org.appdevforall.codeonthego.utils.canonicalProjectLocation
 import org.appdevforall.codeonthego.utils.isDeletedProjectDirectory
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files

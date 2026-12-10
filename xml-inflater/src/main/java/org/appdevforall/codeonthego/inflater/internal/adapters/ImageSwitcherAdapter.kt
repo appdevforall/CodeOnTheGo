@@ -33,13 +33,12 @@ import org.appdevforall.codeonthego.resources.R.string
 @ViewAdapter(ImageSwitcher::class)
 @IncludeInDesigner(group = LAYOUTS)
 open class ImageSwitcherAdapter<T : ImageSwitcher> : ViewSwitcherAdapter<T>() {
-  override fun createUiWidgets(): List<UiWidget> {
-    return listOf(
-      UiWidget(
-        ImageSwitcher::class.java,
-        string.widget_imageswitcher,
-        drawable.ic_widget_imageswitcher
-      )
-    )
-  }
+	override fun createUiWidgets(): List<UiWidget> =
+		listOf(
+			UiWidget(
+				ImageSwitcher::class.java,
+				string.widget_imageswitcher,
+				drawable.ic_widget_imageswitcher,
+			),
+		)
 }

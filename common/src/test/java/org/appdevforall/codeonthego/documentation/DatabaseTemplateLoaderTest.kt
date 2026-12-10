@@ -4,10 +4,10 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import io.mockk.every
 import io.mockk.mockk
 import io.pebbletemplates.pebble.error.LoaderException
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.slf4j.event.Level

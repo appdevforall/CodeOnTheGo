@@ -34,6 +34,13 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.RecyclerView.ViewHolder
 import androidx.transition.ChangeBounds
 import androidx.transition.TransitionManager
+import io.github.rosemoe.sora.event.HandleStateChangeEvent
+import io.github.rosemoe.sora.event.ScrollEvent
+import io.github.rosemoe.sora.event.SelectionChangeEvent
+import io.github.rosemoe.sora.event.SubscriptionReceipt
+import io.github.rosemoe.sora.text.Cursor
+import io.github.rosemoe.sora.widget.CodeEditor
+import io.github.rosemoe.sora.widget.EditorTouchEventHandler
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionMenu
@@ -58,13 +65,6 @@ import org.appdevforall.codeonthego.lsp.xml.XMLLanguageServer
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.dpToPx
 import org.appdevforall.codeonthego.utils.resolveAttr
-import io.github.rosemoe.sora.event.HandleStateChangeEvent
-import io.github.rosemoe.sora.event.ScrollEvent
-import io.github.rosemoe.sora.event.SelectionChangeEvent
-import io.github.rosemoe.sora.event.SubscriptionReceipt
-import io.github.rosemoe.sora.text.Cursor
-import io.github.rosemoe.sora.widget.CodeEditor
-import io.github.rosemoe.sora.widget.EditorTouchEventHandler
 import org.slf4j.LoggerFactory
 import java.io.File
 import kotlin.math.max

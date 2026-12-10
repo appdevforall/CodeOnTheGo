@@ -1,7 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.utils
 
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.ProjectStructureProvider
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -10,6 +9,7 @@ import org.appdevforall.codeonthego.indexing.jvm.JvmSourceLanguage
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbol
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolKind
 import org.appdevforall.codeonthego.indexing.jvm.JvmVisibility
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.ProjectStructureProvider
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaModule
 import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
 import org.junit.Test

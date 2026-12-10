@@ -22,6 +22,9 @@ import android.content.DialogInterface
 import android.view.LayoutInflater
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
+import com.unnamed.b.atv.model.TreeNode
+import jdkx.lang.model.SourceVersion
+import kotlinx.coroutines.CancellationException
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.FileActionManager
 import org.appdevforall.codeonthego.actions.observers.FileActionObserver
@@ -45,9 +48,6 @@ import org.appdevforall.codeonthego.utils.ProjectWriter
 import org.appdevforall.codeonthego.utils.SingleTextWatcher
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
-import com.unnamed.b.atv.model.TreeNode
-import jdkx.lang.model.SourceVersion
-import kotlinx.coroutines.CancellationException
 import org.greenrobot.eventbus.EventBus
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get

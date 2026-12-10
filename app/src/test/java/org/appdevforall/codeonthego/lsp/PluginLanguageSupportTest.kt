@@ -2,11 +2,11 @@ package org.appdevforall.codeonthego.lsp
 
 import android.content.res.AssetManager
 import com.google.common.truth.Truth.assertThat
+import io.mockk.mockk
 import org.appdevforall.codeonthego.plugins.extensions.LanguageDefinition
 import org.appdevforall.codeonthego.plugins.extensions.LanguageServerDefinition
 import org.appdevforall.codeonthego.plugins.extensions.TreeSitterGrammar
 import org.appdevforall.codeonthego.plugins.manager.language.PluginLanguageContribution
-import io.mockk.mockk
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder

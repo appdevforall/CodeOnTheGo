@@ -1,12 +1,12 @@
 package org.appdevforall.codeonthego.lsp.kotlin.fixtures
 
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.KotlinModuleLayout
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.kotlinModuleLayout
 import org.appdevforall.codeonthego.project.AndroidModels
 import org.appdevforall.codeonthego.project.GradleModels
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.models.ArtifactScope
-import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 import kotlin.io.path.pathString
 

@@ -4,12 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.application
 import androidx.lifecycle.viewModelScope
-import org.appdevforall.codeonthego.git.core.GitCredentialsManager
-import org.appdevforall.codeonthego.git.core.GitRepositoryManager
-import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
-import org.appdevforall.codeonthego.git.core.parseGitRepositoryUrl
-import org.appdevforall.codeonthego.resources.R
-import org.appdevforall.codeonthego.utils.isNetworkConnected
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +11,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.git.core.GitCredentialsManager
+import org.appdevforall.codeonthego.git.core.GitRepositoryManager
+import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
+import org.appdevforall.codeonthego.git.core.parseGitRepositoryUrl
+import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.isNetworkConnected
 import org.eclipse.jgit.api.errors.TransportException
 import org.eclipse.jgit.lib.ProgressMonitor
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
