@@ -1,6 +1,7 @@
 package com.itsaky.androidide.lsp.kotlin.completion
 
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.indexing.jvm.CompletionCandidate
 import org.appdevforall.codeonthego.indexing.jvm.JvmClassInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmEnumEntryInfo
 import org.appdevforall.codeonthego.indexing.jvm.JvmFunctionInfo
@@ -95,7 +96,7 @@ class UnimportedSymbolCandidateTest {
 
 	@Test
 	fun `the queries ask for exactly the kinds that can be offered`() {
-		assertThat(UNIMPORTED_SYMBOL_KINDS + UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS)
+		assertThat(CompletionCandidate.ANYWHERE_KINDS + CompletionCandidate.TOP_LEVEL_KINDS)
 			.containsExactlyElementsIn(
 				JvmSymbolKind.CLASSIFIER_KINDS - JvmSymbolKind.COMPANION_OBJECT +
 					JvmSymbolKind.CALLABLE_KINDS - JvmSymbolKind.CONSTRUCTOR - JvmSymbolKind.FIELD,

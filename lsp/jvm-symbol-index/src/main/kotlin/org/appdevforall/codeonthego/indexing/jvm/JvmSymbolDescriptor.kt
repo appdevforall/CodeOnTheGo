@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
+import org.appdevforall.codeonthego.indexing.api.CompositeIndex
 import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
 import org.appdevforall.codeonthego.indexing.api.IndexField
 import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos
@@ -16,6 +17,7 @@ import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos.JvmSymbol
  * - `containingClass`: exact, for member lookup; NULL only for top-level symbols, so its partial index
  *   leaves out only those rows
  * - `language`       : exact, for Java-only or Kotlin-only queries; stored as its proto number, no SQL index
+ * - `completion`     : [CompletionCandidate], NULL for rows completion never offers; indexed only with `name`
  *
  * Its [packageOf] makes a package exist for each package holding a top-level class file.
  * The payload leaves out the key, source id, short name and package, which SQLiteIndex restores.
@@ -29,6 +31,7 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 	const val KEY_RECEIVER_TYPE = "receiverType"
 	const val KEY_CONTAINING_CLASS = "containingClass"
 	const val KEY_LANGUAGE = "language"
+	const val KEY_COMPLETION = "completion"
 
 	override val name: String = "jvm_symbols"
 
@@ -44,7 +47,16 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 				selective = false,
 				codes = JvmSourceLanguage.entries.associate { it.name to languageToProto(it).number },
 			),
+			IndexField(
+				name = KEY_COMPLETION,
+				sparse = true,
+				codes = mapOf(CompletionCandidate.ANYWHERE.name to 1, CompletionCandidate.TOP_LEVEL.name to 2),
+			),
 		)
+
+	/** Completion's candidates by name, and nothing else (ADFA-7439): about 20,000 rows on a Galaxy J7. */
+	override val compositeIndexes: List<CompositeIndex> =
+		listOf(CompositeIndex(listOf(KEY_COMPLETION, KEY_NAME), partialOn = KEY_COMPLETION))
 
 	override fun fieldValues(entry: JvmSymbol): Map<String, String?> =
 		mapOf(
@@ -54,6 +66,7 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			KEY_RECEIVER_TYPE to entry.receiverTypeName,
 			KEY_CONTAINING_CLASS to entry.containingClassName.ifEmpty { null },
 			KEY_LANGUAGE to entry.language.name,
+			KEY_COMPLETION to CompletionCandidate.of(entry)?.name,
 		)
 
 	/**

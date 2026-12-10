@@ -15,33 +15,33 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import kotlin.time.Duration.Companion.minutes
 
-/** ADFA-7436's size check: the same symbols at format 6 and in a format 5 replica, by pages in use. */
+/** The size check: the same symbols in the current format and in a format 5 replica, by pages in use (ADFA-7436, ADFA-7439). */
 @RunWith(RobolectricTestRunner::class)
 class SymbolIndexSizeTest {
 	private val context = ApplicationProvider.getApplicationContext<Context>()
 
 	@After
 	fun tearDown() {
-		context.deleteDatabase(FORMAT_6_DB)
+		context.deleteDatabase(CURRENT_DB)
 		context.deleteDatabase(FORMAT_5_DB)
 	}
 
 	@Test
-	fun `format 6 stores the fixed JARs in at most 70 percent of format 5's space`() =
+	fun `the current format stores the fixed JARs in at most 70 percent of format 5's space`() =
 		runTest(timeout = 10.minutes) {
 			val jars = listOf(testClasspathJar(Unit::class.java), testClasspathJar(org.junit.Test::class.java))
 			val sources = jars.mapIndexed { i, jar -> sourceIdOf(i) to CombinedJarScanner.scan(jar.toPath(), sourceIdOf(i)).toList() }
 
-			SQLiteIndex(JvmSymbolDescriptor, context, FORMAT_6_DB, JvmSymbolIndex.FORMAT_VERSION).use { index ->
+			SQLiteIndex(JvmSymbolDescriptor, context, CURRENT_DB, JvmSymbolIndex.FORMAT_VERSION).use { index ->
 				for ((sourceId, symbols) in sources) index.insertSource(sourceId, "fp", symbols.asFlow())
 			}
 			writeFormat5(sources)
 
-			val format6 = usedBytes(FORMAT_6_DB)
+			val current = usedBytes(CURRENT_DB)
 			val format5 = usedBytes(FORMAT_5_DB)
-			println("ADFA-7436 size: ${rows(FORMAT_6_DB)} rows, format 5 $format5, format 6 $format6 bytes")
-			assertThat(rows(FORMAT_6_DB)).isEqualTo(rows(FORMAT_5_DB))
-			assertThat(format6 * 100).isAtMost(format5 * 70)
+			println("ADFA-7439 size: ${rows(CURRENT_DB)} rows, format 5 $format5, current format $current bytes")
+			assertThat(rows(CURRENT_DB)).isEqualTo(rows(FORMAT_5_DB))
+			assertThat(current * 100).isAtMost(format5 * 70)
 		}
 
 	private fun writeFormat5(sources: List<Pair<String, List<JvmSymbol>>>) {
@@ -65,7 +65,10 @@ class SymbolIndexSizeTest {
 						val row = ContentValues()
 						row.put("_key", s.key)
 						row.put("_source_id", sourceId)
-						for ((field, value) in JvmSymbolDescriptor.fieldValues(s)) row.put("f_$field", value)
+						for ((field, value) in JvmSymbolDescriptor.fieldValues(s)) {
+							// Format 5 had no completion flag (ADFA-7439).
+							if (field != JvmSymbolDescriptor.KEY_COMPLETION) row.put("f_$field", value)
+						}
 						row.put("f_name_lower", s.shortName.lowercase())
 						row.put("_payload", JvmSymbolDescriptor.serialize(s) + ByteArray(format5Extra(s)))
 						db.insertWithOnConflict("jvm_symbols", null, row, SQLiteDatabase.CONFLICT_REPLACE)
@@ -122,7 +125,7 @@ class SymbolIndexSizeTest {
 		}
 
 	private companion object {
-		const val FORMAT_6_DB = "size_format6.db"
+		const val CURRENT_DB = "size_current.db"
 		const val FORMAT_5_DB = "size_format5.db"
 
 		/** 111 characters, the J7 library index's average JAR path. */
