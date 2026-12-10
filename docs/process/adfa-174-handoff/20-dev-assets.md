@@ -45,7 +45,13 @@ New-id bootstraps (v7, v8; debug and release) and a new-id `core.cgt` plugin tem
 3. **Flip the plugin template** to `id("org.appdevforall.codeonthego.plugins.build")` and the 14 renamed imports.
 4. **Pin the jars `deploy.yml` uses** to an explicit CoGo release tag instead of `plugin-api-latest`. The tag gets bumped in the same PR that is deployed after CoGo republishes. Otherwise the next deploy pairs the template with whatever jars happen to be latest.
 5. **New paths (decided):**
-   - Commit the new outputs at `debug/codeonthego/bootstrap-{arm64-v8a,armeabi-v7a}.zip` and `release/codeonthego/v{7,8}/bootstrap.zip.br`, and build `codeonthego/core.cgt(.br)` from the flipped template.
+   - Commit the new outputs at exactly these paths. CoGo `feature/ADFA-174-rename` `app/build.gradle.kts` already points at them:
+     - `debug/codeonthego/bootstrap-arm64-v8a.zip`
+     - `debug/codeonthego/bootstrap-armeabi-v7a.zip`
+     - `release/codeonthego/v7/bootstrap.zip.br`
+     - `release/codeonthego/v8/bootstrap.zip.br`
+     - `debug/codeonthego/core.cgt`
+     - `release/codeonthego/core.cgt.br` (both `core.cgt` files built from the flipped template)
    - The old files stay at their current paths, untouched. They are the archive for old-id builds of `main`.
    - Update `assets.yml` and `deploy.yml` so both sets are reassembled and uploaded. `deploy.yml` prunes keys that are not in git.
    - The old `core.cgt` must keep building against the **frozen old** plugin-api jars (the tag from task 4), not the renamed ones.

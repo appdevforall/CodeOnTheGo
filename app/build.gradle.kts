@@ -1641,11 +1641,11 @@ val debugAssets =
 		),
 		Asset(
 			"assets/bootstrap-arm64-v8a.zip",
-			"$devAssetsBaseUrl/debug/bootstrap-arm64-v8a.zip",
+			"$devAssetsBaseUrl/debug/codeonthego/bootstrap-arm64-v8a.zip",
 		),
 		Asset(
 			"assets/bootstrap-armeabi-v7a.zip",
-			"$devAssetsBaseUrl/debug/bootstrap-armeabi-v7a.zip",
+			"$devAssetsBaseUrl/debug/codeonthego/bootstrap-armeabi-v7a.zip",
 		),
 		Asset(
 			"assets/documentation.db",
@@ -1665,7 +1665,7 @@ val debugAssets =
 		),
 		Asset(
 			"assets/core.cgt",
-			"$devAssetsBaseUrl/debug/core.cgt",
+			"$devAssetsBaseUrl/debug/codeonthego/core.cgt",
 		),
 	)
 
@@ -1693,7 +1693,7 @@ val releaseAssets =
 		),
 		Asset(
 			"assets/release/v7/data/common/bootstrap.zip.br",
-			"$devAssetsBaseUrl/release/v7/bootstrap.zip.br",
+			"$devAssetsBaseUrl/release/codeonthego/v7/bootstrap.zip.br",
 		),
 		Asset(
 			"assets/release/v8/data/common/android-sdk.zip.br",
@@ -1701,11 +1701,11 @@ val releaseAssets =
 		),
 		Asset(
 			"assets/release/v8/data/common/bootstrap.zip.br",
-			"$devAssetsBaseUrl/release/v8/bootstrap.zip.br",
+			"$devAssetsBaseUrl/release/codeonthego/v8/bootstrap.zip.br",
 		),
 		Asset(
 			"assets/release/common/data/common/core.cgt.br",
-			"$devAssetsBaseUrl/release/core.cgt.br",
+			"$devAssetsBaseUrl/release/codeonthego/core.cgt.br",
 		),
 	)
 
