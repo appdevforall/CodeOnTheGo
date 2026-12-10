@@ -1,6 +1,7 @@
 package com.itsaky.androidide.activities.editor
 
 import android.content.Intent
+import androidx.appcompat.app.AlertDialog
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.app.BaseApplication
 import com.itsaky.androidide.databinding.ActivityEditorBinding
@@ -15,6 +16,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
+import io.mockk.verify
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -166,5 +168,93 @@ class CommittedCloseNewestRequestTest {
 		switchTo(activity, projectA)
 
 		assertThat(pending.drainArmedBy(owner)?.projectRoot).isEqualTo(projectB)
+	}
+
+	private fun field(name: String) = EditorHandlerActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+	private fun deliver(
+		activity: EditorHandlerActivity,
+		request: ShortcutRequest,
+	) {
+		// Protected in Kotlin, so not callable from this package directly.
+		EditorHandlerActivity::class.java
+			.getDeclaredMethod("onNewIntent", Intent::class.java)
+			.apply { isAccessible = true }
+			.invoke(activity, Intent().putExtra(ShortcutRequest.EXTRA_KEY, request))
+	}
+
+	/**
+	 * An editor showing A with the close dialog up for a switch to B: what onNewIntent captured and
+	 * confirmProjectClose set when the switch arrived. [answered] is a "Save and close" still saving.
+	 * [captured] is a switch that arrived as a link, which captures the staying project; a shortcut's
+	 * switch captures nothing.
+	 */
+	private fun editorAskingToSwitchToB(
+		answered: Boolean,
+		captured: Boolean = true,
+	): Triple<EditorHandlerActivity, Any, AlertDialog> {
+		val (activity, owner) = editorSwitchingToB(committed = false)
+		pending.drainArmedBy(owner)
+		val dialog = mockk<AlertDialog>(relaxed = true)
+		every { dialog.isShowing } returns true
+		field("activeProjectCloseDialog").set(activity, dialog)
+		field("confirmCloseInProgress").setBoolean(activity, true)
+		field("closeDialogAnswered").setBoolean(activity, answered)
+		if (captured) {
+			field("capturedPendingFileRequestBeforeSwitch").setBoolean(activity, true)
+			field("stayingProjectPathBeforeSwitch").set(activity, projectA)
+		}
+		val armB: () -> Unit = { pending.arm(owner, DeepLinkOpenRequest(projectB, null, true, projectA)) }
+		field("pendingCloseCallback").set(activity, armB)
+		return Triple(activity, owner, dialog)
+	}
+
+	@Test
+	fun `with the close dialog up, a shortcut for the open project declines the switch and closes the dialog`() {
+		val (activity, owner, dialog) = editorAskingToSwitchToB(answered = false)
+
+		deliver(activity, ShortcutRequest.OpenRecent(projectA))
+
+		verify { dialog.dismiss() }
+		assertThat(field("activeProjectCloseDialog").get(activity)).isNull()
+		assertThat(field("pendingCloseCallback").get(activity)).isNull()
+		assertThat(field("confirmCloseInProgress").getBoolean(activity)).isFalse()
+		assertThat(pending.drainArmedBy(owner)).isNull()
+		assertThat(activity.intent.getStringExtra(EditorIntentExtras.EXTRA_PROJECT_PATH)).isEqualTo(projectA)
+	}
+
+	@Test
+	fun `with the close dialog up for a shortcut's switch, a shortcut for the open project declines it and leaves the intent alone`() {
+		val (activity, owner, dialog) = editorAskingToSwitchToB(answered = false, captured = false)
+
+		deliver(activity, ShortcutRequest.OpenRecent(projectA))
+
+		verify { dialog.dismiss() }
+		assertThat(field("pendingCloseCallback").get(activity)).isNull()
+		assertThat(pending.drainArmedBy(owner)).isNull()
+		assertThat(activity.intent.hasExtra(EditorIntentExtras.EXTRA_PROJECT_PATH)).isFalse()
+	}
+
+	@Test
+	@Suppress("UNCHECKED_CAST")
+	fun `with the close dialog up, a shortcut for another project replaces the switch and keeps the dialog`() {
+		val (activity, owner, dialog) = editorAskingToSwitchToB(answered = false)
+
+		deliver(activity, ShortcutRequest.OpenRecent("/projects/C"))
+
+		verify(exactly = 0) { dialog.dismiss() }
+		(field("pendingCloseCallback").get(activity) as () -> Unit).invoke()
+		assertThat(pending.drainArmedBy(owner)?.projectRoot).isEqualTo("/projects/C")
+	}
+
+	@Test
+	fun `while Save and close is saving, a shortcut for the open project leaves the close alone`() {
+		val (activity, _, dialog) = editorAskingToSwitchToB(answered = true)
+
+		deliver(activity, ShortcutRequest.OpenRecent(projectA))
+
+		verify(exactly = 0) { dialog.dismiss() }
+		assertThat(field("pendingCloseCallback").get(activity)).isNotNull()
+		assertThat(field("confirmCloseInProgress").getBoolean(activity)).isTrue()
 	}
 }

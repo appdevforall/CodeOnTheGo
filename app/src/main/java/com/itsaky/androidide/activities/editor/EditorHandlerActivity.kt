@@ -3058,11 +3058,20 @@ open class EditorHandlerActivity :
 						// Compared against the project that stays open: while a switch awaits its confirmation the
 						// global path already names the project being switched to, and the captured path is the
 						// one that is still open.
-						switchToProject(
-							request.location,
-							null,
-							previousProjectPath = stayingProjectPathBeforeSwitch ?: IProjectManager.getInstance().projectDirPath,
-						)
+						val stayingPath = stayingProjectPathBeforeSwitch ?: IProjectManager.getInstance().projectDirPath
+						// The newest request wins: a close dialog still waiting for an answer proposes leaving the
+						// project this shortcut asks for (to switch, to create or list projects, or a plain
+						// close), so that close is declined (rolling back a switch's bookkeeping) and the dialog
+						// goes. Left up, confirming it opened the older target over the project just asked for.
+						// dismiss() runs no cancel listener, so no dialog for a superseding request follows.
+						// Not handled: once "Save and close" is tapped and its save is still running, the older
+						// target still opens; replacing it there would ask again to close A if the save fails.
+						if (confirmCloseInProgress && !closeDialogAnswered && request.location == stayingPath) {
+							declineInFlightProjectClose()
+							activeProjectCloseDialog?.dismiss()
+							activeProjectCloseDialog = null
+						}
+						switchToProject(request.location, null, previousProjectPath = stayingPath)
 					}
 
 					// These leave the project, so the user is asked first. The screen opens once this
