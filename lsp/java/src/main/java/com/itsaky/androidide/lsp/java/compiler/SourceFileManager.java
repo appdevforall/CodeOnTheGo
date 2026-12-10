@@ -278,7 +278,7 @@ public class SourceFileManager extends ForwardingJavaFileManager<JavacFileManage
 	}
 
 	/**
-	 * Closes this manager under its compile lock, so the close never overlaps a compile or a compiler's teardown on it. Never waits: clearCache() runs at shutdown, which must not block (ILanguageServer.shutdown), so while a compile holds the lock the close runs on a thread of its own once the lock is free.
+	 * Closes this manager under its compile lock, so the close never overlaps a compile step (post, get or run) or a compiler's teardown on it; it can still land between a compile's post and its get. Never waits: clearCache() runs at shutdown, which must not block (ILanguageServer.shutdown), so while a compile holds the lock the close runs on a thread of its own once the lock is free.
 	 */
 	private void closeOnceFree() {
 		if (compileLock.tryLock()) {
