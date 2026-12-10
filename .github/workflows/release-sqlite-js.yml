@@ -25,6 +25,9 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Require a Flox that can activate flox/base
+        uses: ./.github/actions/require-flox-version
+
       - name: Check the vendored sqlite-js
         run: subprojects/sqlite-js/vendor.sh --check
 

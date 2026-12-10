@@ -30,6 +30,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Require a Flox that can activate flox/base
+        uses: ./.github/actions/require-flox-version
+
       - name: Compute CalVer version
         id: compute
         env:
@@ -205,6 +208,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Require a Flox that can activate flox/base
+        uses: ./.github/actions/require-flox-version
+
       - name: Tag and create GitHub Release (idempotent)
         env:
           GH_TOKEN:     ${{ github.token }}
@@ -248,6 +254,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Require a Flox that can activate flox/base
+        uses: ./.github/actions/require-flox-version
+
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
@@ -290,6 +299,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Require a Flox that can activate flox/base
+        uses: ./.github/actions/require-flox-version
 
       - name: Close Jira version (idempotent)
         env:
