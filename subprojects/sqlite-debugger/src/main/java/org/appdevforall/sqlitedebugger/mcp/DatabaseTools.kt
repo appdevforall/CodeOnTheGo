@@ -193,12 +193,16 @@ class DatabaseTools internal constructor(
 		val deadline = postDeadline ?: (clock() + DEADLINE_MS)
 		var waitedMs = 0L
 
-		/** [ReentrantLock.tryLock] for one poll; a thread interrupt is a cancel, with the flag kept for the caller. */
-		private fun tryLockOrCancel(): Boolean =
+		/**
+		 * [ReentrantLock.tryLock] for one poll; a thread interrupt is a cancel, with the flag kept for the caller.
+		 * [before] is when the wait began, so the wait is counted on that exit too.
+		 */
+		private fun tryLockOrCancel(before: Long): Boolean =
 			try {
 				lock.tryLock(LOCK_POLL_MS, TimeUnit.MILLISECONDS)
 			} catch (e: InterruptedException) {
 				Thread.currentThread().interrupt()
+				waitedMs += clock() - before
 				throw cancelledError()
 			}
 
@@ -206,7 +210,7 @@ class DatabaseTools internal constructor(
 		fun <T> locked(block: () -> T): T {
 			val before = clock()
 			if (cancel.cancelled) throw cancelledError()
-			while (!tryLockOrCancel()) {
+			while (!tryLockOrCancel(before)) {
 				if (cancel.cancelled) {
 					waitedMs += clock() - before
 					throw cancelledError()

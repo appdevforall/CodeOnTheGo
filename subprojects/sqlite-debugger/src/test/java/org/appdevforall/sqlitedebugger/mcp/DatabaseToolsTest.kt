@@ -1266,6 +1266,45 @@ class DatabaseToolsTest {
 	}
 
 	@Test(timeout = 20_000)
+	fun aThreadInterruptWhileWaitingForTheLockIsACancelThatLogsItsWaitAndKeepsTheInterruptFlag() {
+		val time = AtomicLong(now)
+		val lines = mutableListOf<String>()
+		val t = DatabaseTools(engine, dir, time::get, log = { synchronized(lines) { lines += it } })
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		// Thread.join below makes these writes visible here; @Volatile does not apply to locals.
+		var result: Any? = null
+		var flagKept = false
+		val thread =
+			Thread {
+				result =
+					runCatching { toolNamed(t, "get_stats").run(db(), null, McpCancel()) }.let { it.getOrNull() ?: it.exceptionOrNull() }
+				flagKept = Thread.currentThread().isInterrupted
+			}
+		try {
+			thread.start()
+			val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (!waitsForTheLock(thread)) {
+				assertTrue("the second call never waited", System.nanoTime() < giveUp)
+				Thread.sleep(5)
+			}
+			time.addAndGet(5_000)
+			thread.interrupt()
+			thread.join(1_000)
+			assertFalse("the waiting call did not give up within 1 s", thread.isAlive)
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(first.finishesWithin(5_000))
+		val e = result
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+		assertTrue("the interrupt flag was dropped", flagKept)
+		val line = synchronized(lines) { lines.first { it.startsWith("get_stats") } }
+		assertTrue(line, line.startsWith("get_stats: waited 5000 ms for the lock") && line.endsWith(", cancelled"))
+	}
+
+	@Test(timeout = 20_000)
 	fun theToolsThatRunNoSqlAnswerWhileAQueryRuns() {
 		val t = tools
 		val first = blockedQuery(t, McpCancel())
