@@ -714,6 +714,12 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 		goto done;
 	}
 	if (!prepare_bound(env, db, sql, args, names, &st)) goto done;
+	// Preparing can wait on the app's lock to read the schema. A short read would then return its rows
+	// before the progress handler's first callback, so check again before it starts, as execute does.
+	if (now_ms() >= dl.at_ms) {
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
+		goto done;
+	}
 
 	// Every server tool runs its statements here, so this is the one place that bounds a read on a database
 	// that is not in WAL mode: it holds a SHARED lock until the statement ends, and the app's commit gives

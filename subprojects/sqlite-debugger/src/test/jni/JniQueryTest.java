@@ -692,6 +692,34 @@ public class JniQueryTest {
 		long r = NativeBridge.openServer(bytes, false);
 		eq(q(r, "SELECT count(*) FROM t WHERE id = 8001").rows.get(0)[0], 0L, "waits: the INSERT did not run");
 
+		// The same for query: a read too short for a progress callback must not return rows once the deadline
+		// passed while it prepared. The app commits only after the deadline, by the clock; the call started
+		// before the deadline and lasted until the commit, so it passed the check before preparing and waited.
+		long freshRead = NativeBridge.openServer(bytes, false);
+		eq(Helper.exec(a, "BEGIN EXCLUSIVE"), 0, "waits: the app holds the EXCLUSIVE lock again");
+		long readDeadline = System.currentTimeMillis() + 300;
+		long[] readSpan = new long[2];
+		String[] readOutcome = new String[1];
+		Thread rt = new Thread(() -> {
+			readSpan[0] = System.currentTimeMillis();
+			try {
+				query(freshRead, "SELECT count(*) FROM t", new Object[0], 0, 1000, 4096, 1024, MAX, readDeadline);
+				readOutcome[0] = "rows";
+			} catch (DebugEngineException e) {
+				readOutcome[0] = e.sqliteCode + " " + e.getMessage();
+			}
+			readSpan[1] = System.currentTimeMillis();
+		});
+		rt.start();
+		while (System.currentTimeMillis() < readDeadline + 200) Thread.sleep(20);
+		long committedAt = System.currentTimeMillis();
+		eq(Helper.exec(a, "COMMIT"), 0, "waits: the app commits");
+		rt.join();
+		check(readSpan[0] < readDeadline, "waits: the query started before its deadline (" + (readDeadline - readSpan[0]) + " ms left)");
+		check(readSpan[1] >= committedAt, "waits: and preparing waited for the app's lock until it committed");
+		eq(readOutcome[0], "9 the time limit passed before the query started", "waits: a query whose deadline passed while preparing");
+		NativeBridge.close(freshRead);
+
 		// The app holds the write lock for about 1.5 s, then the write needs about 0.4 s: its cap starts once
 		// it has the lock, so it is not stopped for time it spent waiting.
 		long sw = NativeBridge.openServer(bytes, true);
