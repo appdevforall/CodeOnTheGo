@@ -23,10 +23,12 @@ class ToolsManagerToolingJarTest {
 
 	private fun stampFile(): File = File(tempFolder.root, "tooling-api-all.jar.stamp")
 
+	private fun stampWithLength(length: Int): String = "$stamp;$length"
+
 	@Test
 	fun `matching stamp with an extracted jar skips re-extraction`() {
 		jarFile().writeText("jar-bytes")
-		stampFile().writeText(stamp)
+		stampFile().writeText(stampWithLength(9))
 
 		assertThat(ToolsManager.isToolingJarCurrent(jarFile(), stampFile(), stamp)).isTrue()
 	}
@@ -69,7 +71,7 @@ class ToolsManagerToolingJarTest {
 
 		assertThat(jarFile().readBytes()).isEqualTo(content)
 		assertThat(File(tempFolder.root, "tooling-api-all.jar.part").exists()).isFalse()
-		assertThat(stampFile().readText()).isEqualTo(stamp)
+		assertThat(stampFile().readText()).isEqualTo(stampWithLength(content.size))
 		// The freshly-extracted state must satisfy the next launch's skip check.
 		assertThat(ToolsManager.isToolingJarCurrent(jarFile(), stampFile(), stamp)).isTrue()
 	}
@@ -131,7 +133,7 @@ class ToolsManagerToolingJarTest {
 
 		assertThat(ready).isTrue()
 		assertThat(jarFile().readText()).isEqualTo("this-install-bytes")
-		assertThat(stampFile().readText()).isEqualTo(stamp)
+		assertThat(stampFile().readText()).isEqualTo(stampWithLength("this-install-bytes".length))
 	}
 
 	@Test
@@ -139,7 +141,7 @@ class ToolsManagerToolingJarTest {
 		// Cheap enough to call again on the server's launch path, which is what lets the
 		// launch be ordered after extraction without paying for it on every project open.
 		jarFile().writeText("this-install-bytes")
-		stampFile().writeText(stamp)
+		stampFile().writeText(stampWithLength("this-install-bytes".length))
 
 		val ready =
 			ToolsManager.ensureToolingJar(jarFile(), stampFile(), stamp) {
@@ -163,5 +165,54 @@ class ToolsManagerToolingJarTest {
 
 		// False is what lets the caller say so rather than silently run whatever is there.
 		assertThat(ready).isFalse()
+	}
+
+	@Test
+	fun `a jar truncated after extraction is not current and re-extracts`() {
+		jarFile().writeText("jar-bytes")
+		stampFile().writeText(stampWithLength(9))
+		assertThat(ToolsManager.isToolingJarCurrent(jarFile(), stampFile(), stamp)).isTrue()
+
+		jarFile().writeText("jar")
+
+		assertThat(ToolsManager.isToolingJarCurrent(jarFile(), stampFile(), stamp)).isFalse()
+	}
+
+	@Test
+	fun `a stamp recording a different length is not current`() {
+		jarFile().writeText("jar-bytes")
+		stampFile().writeText(stampWithLength(10))
+
+		assertThat(ToolsManager.isToolingJarCurrent(jarFile(), stampFile(), stamp)).isFalse()
+	}
+
+	@Test
+	fun `a stamp written by the current release, without a length, is not current`() {
+		jarFile().writeText("jar-bytes")
+		stampFile().writeText(stamp)
+
+		assertThat(ToolsManager.isToolingJarCurrent(jarFile(), stampFile(), stamp)).isFalse()
+	}
+
+	@Test
+	fun `ensureToolingJar re-extracts once for a stamp without a length, then skips`() {
+		jarFile().writeText("old-bytes")
+		stampFile().writeText(stamp)
+		var opens = 0
+		val newBytes = "this-install-bytes".toByteArray()
+		val source =
+			ExtractedFile.AssetSource {
+				opens++
+				ByteArrayInputStream(newBytes)
+			}
+
+		val firstReady = ToolsManager.ensureToolingJar(jarFile(), stampFile(), stamp, source)
+		val secondReady = ToolsManager.ensureToolingJar(jarFile(), stampFile(), stamp, source)
+
+		assertThat(firstReady).isTrue()
+		assertThat(secondReady).isTrue()
+		assertThat(opens).isEqualTo(1)
+		assertThat(jarFile().readBytes()).isEqualTo(newBytes)
+		assertThat(stampFile().readText()).isEqualTo(stampWithLength(newBytes.size))
 	}
 }

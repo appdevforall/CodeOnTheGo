@@ -33,7 +33,6 @@ import com.itsaky.androidide.app.configuration.IJdkDistributionProvider;
 import com.itsaky.androidide.utils.Environment;
 import com.itsaky.androidide.utils.FileIOUtils;
 import com.itsaky.androidide.utils.FileUtils;
-import com.itsaky.androidide.utils.IoUtilsKt;
 import com.itsaky.androidide.utils.ResourceUtils;
 import com.itsaky.androidide.utils.SelfSignedCertUtils;
 import java.io.File;
@@ -52,7 +51,6 @@ import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import org.jetbrains.annotations.Contract;
@@ -131,9 +129,9 @@ public class ToolsManager {
 			extractLogSender(app);
 
 			writeNoMediaFile();
-			extractCogoPlugin();
+			extractCogoPlugin(app);
 			extractColorScheme(app);
-			writeInitScript();
+			writeInitScript(app);
 			generateKeystore();
 			deleteIdeenv();
 
@@ -155,7 +153,7 @@ public class ToolsManager {
 	 * @return true when the jar at the final path is this install's once this returns
 	 */
 	@VisibleForTesting
-	static boolean ensureToolingJar(File toolingJarFile, File stampFile, String stamp, ToolingJarSource source) {
+	static boolean ensureToolingJar(File toolingJarFile, File stampFile, String stamp, ExtractedFile.AssetSource source) {
 		if (isToolingJarCurrent(toolingJarFile, stampFile, stamp)) {
 			return true;
 		}
@@ -176,16 +174,8 @@ public class ToolsManager {
 	@VisibleForTesting
 	static void extractToolingJar(InputStream toolingJarStream, File toolingJarFile, File stampFile, String stamp) {
 		try {
-			final var tempFile = new File(toolingJarFile.getParentFile(), toolingJarFile.getName() + ".part");
-			Objects.requireNonNull(toolingJarFile.getParentFile()).mkdirs();
-			try (final var fos = new FileOutputStream(tempFile)) {
-				IoUtilsKt.transferToStream(toolingJarStream, fos);
-			}
-			if (!tempFile.renameTo(toolingJarFile)) {
-				LOG.error("Failed to move extracted tooling API jar into place");
-				return;
-			}
-			if (stamp != null && !FileIOUtils.writeFileFromString(stampFile, stamp)) {
+			ExtractedFile.replaceAtomically(toolingJarStream, toolingJarFile);
+			if (stamp != null && !FileIOUtils.writeFileFromString(stampFile, stampFileContent(stamp, toolingJarFile.length()))) {
 				// Fail-safe: a lost stamp just re-extracts next launch, but say so.
 				LOG.warn("Failed to write tooling jar stamp file {}", stampFile);
 			}
@@ -201,11 +191,17 @@ public class ToolsManager {
 	}
 
 	/**
-	 * Whether the jar at the final path was extracted from this exact APK install. True only when the jar exists AND the stamp file holds this install's stamp. The stamp is written only after a complete extraction, so a partial copy from a killed process can never satisfy this check. A null stamp (package lookup failed) always re-extracts.
+	 * Whether the jar at the final path was extracted from this exact APK install. True only when the jar exists AND the stamp file holds this install's stamp. The stamp is written only after a complete extraction, so a partial copy from a killed process can never satisfy this check. A null stamp (package lookup failed) always re-extracts. The stamp file also records the jar's length, so a truncated jar is not current.
 	 */
 	@VisibleForTesting
 	static boolean isToolingJarCurrent(File toolingJarFile, File stampFile, String stamp) {
-		return toolingJarFile.isFile() && stamp != null && stamp.equals(readStampFile(stampFile));
+		return toolingJarFile.isFile() && stamp != null && stampFileContent(stamp, toolingJarFile.length()).equals(readStampFile(stampFile));
+	}
+
+	/** What the stamp file holds: the install's stamp plus the extracted jar's length. A stamp without the length (written by an earlier release) never matches, so the jar re-extracts once. */
+	@VisibleForTesting
+	static String stampFileContent(String stamp, long jarLength) {
+		return stamp + ";" + jarLength;
 	}
 
 	private static void deleteIdeenv() {
@@ -215,13 +211,8 @@ public class ToolsManager {
 		}
 	}
 
-	private static void extractCogoPlugin() {
-		if (Environment.COGO_PLUGIN_JAR.exists()) {
-			FileUtils.delete(Environment.COGO_PLUGIN_JAR);
-		}
-
-		ResourceUtils.copyFileFromAssets(getCommonAsset("cogo-plugin.jar"),
-				Environment.COGO_PLUGIN_JAR.getAbsolutePath());
+	private static void extractCogoPlugin(BaseApplication app) {
+		ExtractedFile.syncIfChanged(() -> app.getAssets().open(getCommonAsset("cogo-plugin.jar")), Environment.COGO_PLUGIN_JAR);
 	}
 
 	private static void extractColorScheme(final BaseApplication app) {
@@ -347,11 +338,6 @@ public class ToolsManager {
 		}
 	}
 
-	@NonNull
-	private static String readInitScript() {
-		return ResourceUtils.readAssets2String(getCommonAsset("androidide.init.gradle"));
-	}
-
 	private static String readStampFile(File stampFile) {
 		try {
 			return stampFile.isFile() ? FileIOUtils.readFile2String(stampFile) : null;
@@ -416,11 +402,8 @@ public class ToolsManager {
 				() -> openToolingJarAsset(context));
 	}
 
-	private static void writeInitScript() {
-		if (Environment.INIT_SCRIPT.exists()) {
-			FileUtils.delete(Environment.INIT_SCRIPT);
-		}
-		FileIOUtils.writeFileFromString(Environment.INIT_SCRIPT, readInitScript());
+	private static void writeInitScript(BaseApplication app) {
+		ExtractedFile.syncIfChanged(() -> app.getAssets().open(getCommonAsset("androidide.init.gradle")), Environment.INIT_SCRIPT);
 	}
 
 	private static void writeNoMediaFile() {
@@ -434,13 +417,6 @@ public class ToolsManager {
 				LOG.error("Failed to create .nomedia file in projects directory");
 			}
 		}
-	}
-
-	/** Opens the bundled tooling jar asset. Called only when the jar on disk is not this install's. */
-	@VisibleForTesting
-	interface ToolingJarSource {
-
-		InputStream open() throws IOException;
 	}
 
 }
