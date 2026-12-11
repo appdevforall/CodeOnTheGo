@@ -19,6 +19,7 @@ package com.itsaky.androidide.repositories
 
 import com.itsaky.androidide.roomData.recentproject.RecentProject
 import com.itsaky.androidide.roomData.recentproject.RecentProjectDao
+import kotlinx.coroutines.flow.Flow
 
 class RecentProjectRepositoryImpl(
 	private val recentProjectDao: RecentProjectDao,
@@ -29,4 +30,15 @@ class RecentProjectRepositoryImpl(
 		location: String,
 		language: String,
 	) = recentProjectDao.updateLanguage(location, language)
+
+	override suspend fun isListed(location: String) = recentProjectDao.getProjectByLocation(location) != null
+
+	override suspend fun allLocations(): Set<String> =
+		recentProjectDao
+			.dumpAll()
+			.orEmpty()
+			.map { it.location }
+			.toSet()
+
+	override fun observeNewest(limit: Int): Flow<List<RecentProject>> = recentProjectDao.observeNewest(limit)
 }

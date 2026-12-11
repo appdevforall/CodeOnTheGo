@@ -56,6 +56,7 @@ import com.itsaky.androidide.actions.ActionsRegistry.Companion.getInstance
 import com.itsaky.androidide.actions.build.QuickBuildAction
 import com.itsaky.androidide.actions.build.QuickRunAction
 import com.itsaky.androidide.actions.internal.DefaultActionsRegistry
+import com.itsaky.androidide.activities.MainActivity
 import com.itsaky.androidide.activities.PluginManagerActivity
 import com.itsaky.androidide.activities.projectsRoot
 import com.itsaky.androidide.analytics.DeepLinkMetric
@@ -112,6 +113,7 @@ import com.itsaky.androidide.models.PendingFileRequest
 import com.itsaky.androidide.models.Position
 import com.itsaky.androidide.models.Range
 import com.itsaky.androidide.models.SaveResult
+import com.itsaky.androidide.models.ShortcutRequest
 import com.itsaky.androidide.plugins.manager.build.PluginBuildActionManager
 import com.itsaky.androidide.plugins.manager.fragment.PluginFragmentFactory
 import com.itsaky.androidide.plugins.manager.ui.PluginDrawableResolver
@@ -389,6 +391,8 @@ open class EditorHandlerActivity :
 	}
 
 	override fun onCreate(savedInstanceState: Bundle?) {
+		// First, so the shortcut hand-off never clears the task down through this instance.
+		ActionContextProvider.editorCreated(this)
 		setupPluginFragmentFactory()
 		mBuildEventListener.setActivity(this)
 		super.onCreate(savedInstanceState)
@@ -544,6 +548,19 @@ open class EditorHandlerActivity :
 	// hand-off waits until here) and confirmProjectClose's "Save and close" completion (the race
 	// case -- see there for why that path can't always rely on onDestroy() running afterward).
 	private fun performPendingDeepLinkOpen(pending: DeepLinkOpenRequest) {
+		// A launcher shortcut that leaves the project: nothing to open here, only the screen to show.
+		// Started now, with this activity gone, so MainActivity is the top of the task and receives the
+		// request in onNewIntent. Started any earlier, Android only brings the task forward and the
+		// request is lost.
+		pending.shortcut?.let { request ->
+			applicationContext.startActivity(
+				Intent(applicationContext, MainActivity::class.java).apply {
+					putExtra(ShortcutRequest.EXTRA_KEY, request)
+					addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+				},
+			)
+			return
+		}
 		val root = File(pending.projectRoot)
 		val ctx = applicationContext
 		// The value carried on the request, NOT the live global. Reading the global here was wrong on
@@ -592,6 +609,7 @@ open class EditorHandlerActivity :
 		super.onDestroy()
 		dismissCrashDialogsAboveFloatingWindows()
 		ActionContextProvider.clearActivity(this)
+		ActionContextProvider.editorDestroyed(this)
 		// Not dismissing this would leak the dialog's window (WindowLeaked) past this activity's
 		// death -- e.g. a rotation while the confirm-close dialog is showing.
 		//
@@ -2743,8 +2761,10 @@ open class EditorHandlerActivity :
 		val abandoned = pendingCloseCallback
 		pendingCloseCallback = null
 		// Only a switch (onClosed != null) put a foreign PROJECT_PATH on the intent and moved the
-		// process-wide bookkeeping; a plain manual close has nothing to roll back, and touching the
-		// intent for one would corrupt whatever legitimate pending state it holds.
+		// process-wide bookkeeping; a plain manual close has nothing of its own to roll back, and
+		// touching the intent for one would corrupt whatever legitimate pending state it holds. A link
+		// still resolving under a plain close's dialog can have captured state; a caller that
+		// supersedes that link restores it (see the OpenRecent shortcut in onNewIntent).
 		if (abandoned != null) {
 			restoreIntentToStayingProject()
 		}
@@ -3020,6 +3040,94 @@ open class EditorHandlerActivity :
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
 
+		// A launcher shortcut (ADFA-3010) arrives here when a project is open, because starting
+		// MainActivity does nothing then: it is the root of this task, so Android only brings the task
+		// forward. Returned before the project-switch bookkeeping below, and setIntent() is deliberately
+		// not called, so a No leaves this activity's own intent exactly as it was.
+		IntentCompat
+			.getParcelableExtra(intent, ShortcutRequest.EXTRA_KEY, ShortcutRequest::class.java)
+			?.let { request ->
+				// The newest request wins: a deep link still resolving must not replace this one's close
+				// callback when its lookup finishes (see the identity checks in the deep-link path).
+				latestDeepLinkRequest = null
+				// As the wildcard path does: roll back what a named link still resolving had captured, unless
+				// a close dialog is up, which then owns the capture, or a close is committed (see there).
+				if (!confirmCloseInProgress && !closeCommitted) restoreIntentToStayingProject()
+				when (request) {
+					// The existing project-switch path: asks with the close-project dialog, which also
+					// deals with unsaved files, and does nothing when that project is already open.
+					is ShortcutRequest.OpenRecent -> {
+						// Compared against the project that stays open: while a switch awaits its confirmation the
+						// global path already names the project being switched to, and the captured path is the
+						// one that is still open.
+						val stayingPath = stayingProjectPathBeforeSwitch ?: IProjectManager.getInstance().projectDirPath
+						// The newest request wins: a close dialog still waiting for an answer proposes leaving the
+						// project this shortcut asks for (to switch, to create or list projects, or a plain
+						// close), so that close is declined (rolling back a switch's bookkeeping) and the dialog
+						// goes. Left up, confirming it opened the older target over the project just asked for.
+						// dismiss() runs no cancel listener, so no dialog for a superseding request follows.
+						// Not handled: once "Save and close" is tapped and its save is still running, the older
+						// target still opens; replacing it there would ask again to close A if the save fails.
+						var restoredRequest: PendingFileRequest? = null
+						if (confirmCloseInProgress && !closeDialogAnswered && request.location == stayingPath) {
+							val restoring = capturedPendingFileRequestBeforeSwitch
+							declineInFlightProjectClose()
+							// A plain close has no callback, so the decline restores nothing, but a deep link
+							// still resolving under its dialog may have captured the staying project's state and
+							// is now superseded. A no-op when nothing was captured.
+							restoreIntentToStayingProject()
+							activeProjectCloseDialog?.dismiss()
+							activeProjectCloseDialog = null
+							// The staying project's own file request, put back on the intent by the restore. Its sync
+							// may have finished while the request was captured, so postProjectInit will not apply
+							// it; handing it to switchToProject applies and drains it if the project is ready, and
+							// leaves it armed for postProjectInit if it is still syncing. getIntent(): `intent` here
+							// is this method's parameter, the shortcut's intent.
+							if (restoring) {
+								restoredRequest =
+									IntentCompat.getParcelableExtra(
+										getIntent(),
+										PendingFileRequest.EXTRA_KEY,
+										PendingFileRequest::class.java,
+									)
+							}
+						}
+						switchToProject(request.location, restoredRequest, previousProjectPath = stayingPath)
+					}
+
+					// These leave the project, so the user is asked first. The screen opens once this
+					// activity is destroyed, through the same hand-off as a project switch.
+					ShortcutRequest.CreateProject, ShortcutRequest.OpenProjectList -> {
+						val handOff = {
+							pendingDeepLinkOpen.arm(
+								handoffOwner,
+								DeepLinkOpenRequest(projectRoot = "", fileRequest = null, shortcut = request),
+							)
+						}
+						when {
+							// A close the user already confirmed is under way and its finish() is pending:
+							// replace the hand-off it armed. Calling finish() here would cancel the floating
+							// tabs' save that is still running before it.
+							closeCommitted -> {
+								handOff()
+							}
+
+							// With no content left there is no dialog to show, and confirmProjectClose would
+							// silently do nothing, so the hand-off is armed and this activity finishes.
+							contentOrNull == null -> {
+								handOff()
+								finish()
+							}
+
+							else -> {
+								confirmProjectClose(handOff)
+							}
+						}
+					}
+				}
+				return
+			}
+
 		val deepLinkRequest =
 			IntentCompat.getParcelableExtra(intent, DeepLinkRequest.EXTRA_KEY, DeepLinkRequest::class.java)
 
@@ -3126,7 +3234,11 @@ open class EditorHandlerActivity :
 			// "superseded" without restoring anything, so nothing else ever clears the capture and the
 			// next real switch would skip its own. Roll it back here. When a close dialog is already up
 			// for that switch it owns the capture, and its cancel or confirm path is what resolves it.
-			if (!confirmCloseInProgress) restoreIntentToStayingProject()
+			// Once a close is committed nothing is rolled back either: "Save and close" has already reset
+			// confirmCloseInProgress, and the roll-back would point the project manager and
+			// lastOpenedProject back at the project being left while the confirmed switch still opens, with
+			// bookkeeping it already recorded, so a cold start would reopen the old project.
+			if (!confirmCloseInProgress && !closeCommitted) restoreIntentToStayingProject()
 			openInCurrentProject(request)
 			return
 		}
@@ -3202,7 +3314,10 @@ open class EditorHandlerActivity :
 	 */
 	private fun openInCurrentProject(request: DeepLinkRequest) {
 		val projectPath = IProjectManager.getInstance().projectDirPath
-		if (isFinishing || projectPath.isBlank() || contentOrNull == null) {
+		// closeCommitted: the user confirmed closing this project and its files are already closed, but
+		// finish() is still waiting on the floating tabs. Opening a file there would show it for a moment
+		// in an editor about to go away, so it is treated like an editor that is finishing.
+		if (isFinishing || closeCommitted || projectPath.isBlank() || contentOrNull == null) {
 			analyticsManager.trackDeepLink(
 				DeepLinkMetric(request.depth(), DeepLinkOutcome.NO_PROJECT_OPEN, selector = request.selector()),
 			)
@@ -3299,7 +3414,14 @@ open class EditorHandlerActivity :
 			// same-project no-op when it isn't. Superseding the earlier pending open (last request
 			// wins, matching handlePlainProjectSwitch's own reasoning) is unconditionally correct
 			// here since this instance can't do anything else with a new request anyway.
-			isFinishing -> {
+			//
+			// closeCommitted covers the window before that: the user confirmed a close (a project switch
+			// is already armed) but the deferred finish() has not run yet, because the floating tabs are
+			// still being closed. A same-project request there used to take the no-op branch below and
+			// leave the earlier switch armed, so it opened over the project just asked for; a different
+			// project got a fresh close dialog on an editor that is already closing. The newest request
+			// replaces the armed one instead, and the hand-off opens it once this instance is destroyed.
+			isFinishing || closeCommitted -> {
 				pendingDeepLinkOpen.arm(
 					handoffOwner,
 					DeepLinkOpenRequest(

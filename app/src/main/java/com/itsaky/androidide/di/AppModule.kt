@@ -8,6 +8,8 @@ import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
 import com.itsaky.androidide.editor.language.outline.OutlineProvider
 import com.itsaky.androidide.editor.language.outline.TreeSitterOutlineProvider
 import com.itsaky.androidide.git.core.GitCredentialsManager
+import com.itsaky.androidide.launchershortcuts.AppShortcutPublisher
+import com.itsaky.androidide.launchershortcuts.ShortcutIds
 import com.itsaky.androidide.plugins.manager.services.DebuggerEndpointSource
 import com.itsaky.androidide.repositories.DebuggerEndpointRepository
 import com.itsaky.androidide.repositories.RecentProjectRepository
@@ -69,6 +71,14 @@ val coreModule =
 
 		single {
 			get<RecentProjectRoomDatabase>().debuggerEndpointDao()
+		}
+
+		single {
+			ShortcutIds(File(androidContext().noBackupFilesDir, ShortcutIds.KEY_FILE_NAME))
+		}
+
+		single {
+			AppShortcutPublisher(androidContext(), get(), get(), get(named(APPLICATION_SCOPE)))
 		}
 
 		single {

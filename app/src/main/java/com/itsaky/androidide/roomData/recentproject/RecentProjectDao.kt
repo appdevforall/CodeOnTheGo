@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface RecentProjectDao {
@@ -22,6 +23,10 @@ interface RecentProjectDao {
 
 	@Query("SELECT * FROM recent_project_table order by last_modified DESC, create_at DESC")
 	suspend fun dumpAll(): List<RecentProject>?
+
+	// Same order as dumpAll(). Emits again whenever the table changes, whoever writes it.
+	@Query("SELECT * FROM recent_project_table order by last_modified DESC, create_at DESC LIMIT :limit")
+	fun observeNewest(limit: Int): Flow<List<RecentProject>>
 
 	@Query("SELECT * FROM recent_project_table WHERE location = :location LIMIT 1")
 	suspend fun getProjectByLocation(location: String): RecentProject?
