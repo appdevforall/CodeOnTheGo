@@ -74,6 +74,11 @@ class ShellToolsTest {
 
 	private fun JSONArray.strings() = (0 until length()).map { getString(it) }
 
+	/** A column's value in a dump's INSERT (dumpWritesTextWithANulAsItsBytes). */
+	private fun value(column: String) =
+		"CASE WHEN typeof(\"$column\") = 'text' AND instr(\"$column\", char(0)) " +
+			"THEN 'CAST(X''' || hex(\"$column\") || ''' AS TEXT)' ELSE quote(\"$column\") END"
+
 	@Test fun suggestIndexesSplitsTheReportIntoLines() {
 		engine.suggestAnswer = { path, sql ->
 			assertEquals("/data/a.db", path)
@@ -222,6 +227,23 @@ class ShellToolsTest {
 		assertTrue("* also spans parentheses", ShellFormat.globMatches("a*b", "a(x)b"))
 		assertTrue("regex characters are literal", ShellFormat.globMatches("SEARCH t.x+ USING*", "SEARCH t.x+ USING y"))
 		assertFalse(ShellFormat.globMatches("SEARCH t.x+ USING*", "SEARCH tax USING y"))
+		assertTrue("? is one character, not one UTF-16 unit", ShellFormat.globMatches("a?b", "a\uD83D\uDE00b"))
+		assertTrue(ShellFormat.globMatches("*", ""))
+		assertFalse(ShellFormat.globMatches("?", ""))
+	}
+
+	@Test fun lintGlobIsFastForAWideKeyThatDoesNotMatch() {
+		// CodeRabbit on #2323: the regex the glob was turned into backtracked through every split between its stars, about
+		// 1 s at 24 columns and longer than 2 minutes at 64. The plan names one column fewer than the key.
+		val columns = 64
+		val glob = "SEARCH c USING COVERING INDEX*(" + List(columns) { "*=?" }.joinToString(" AND ") + ")"
+		val plan = "SEARCH c USING COVERING INDEX i (" + List(columns - 1) { "c$it=?" }.joinToString(" AND ") + ")"
+		val start = System.nanoTime()
+		assertFalse(ShellFormat.globMatches(glob, plan))
+		val ms = (System.nanoTime() - start) / 1_000_000
+		println("globMatches, $columns columns, no match: $ms ms")
+		assertTrue("took $ms ms", ms < 1000)
+		assertTrue(ShellFormat.globMatches(glob, plan.dropLast(1) + " AND c63=?)"))
 	}
 
 	private fun dumpSchema(
@@ -233,10 +255,15 @@ class ShellToolsTest {
 		tablesCut: Set<Long> = emptySet(),
 		othersCut: Set<Long> = emptySet(),
 		shadows: List<String> = emptyList(),
+		encoding: String = "UTF-8",
 	) {
 		engine.answer = { _, _, sql, args ->
 			seen += sql to args
 			when {
+				sql == "PRAGMA encoding" -> {
+					result(listOf("encoding"), listOf(encoding))
+				}
+
 				sql.startsWith("SELECT name, sql FROM sqlite_master") -> {
 					QueryResult(
 						listOf("name", "sql"),
@@ -313,7 +340,7 @@ class ShellToolsTest {
 		assertTrue(r.isNull("next_cursor"))
 		assertEquals(0, r.getJSONArray("truncated_statements").length())
 		val select = seen.first { it.first.startsWith("SELECT 'INSERT INTO ") }.first
-		assertEquals("SELECT 'INSERT INTO \"t\" VALUES(' || quote(\"a\") || ');' FROM \"t\" ORDER BY _rowid_", select)
+		assertEquals("SELECT 'INSERT INTO \"t\" VALUES(' || ${value("a")} || ');' FROM \"t\" ORDER BY _rowid_", select)
 	}
 
 	@Test fun dumpLeavesGeneratedColumnsOutAndKeepsAWithoutRowidTableUnordered() {
@@ -324,7 +351,7 @@ class ShellToolsTest {
 		)
 		ok("dump")
 		val select = seen.first { it.first.startsWith("SELECT 'INSERT INTO ") }.first
-		assertEquals("SELECT 'INSERT INTO \"g\"(\"a\",\"c\") VALUES(' || quote(\"a\") || ',' || quote(\"c\") || ');' FROM \"g\"", select)
+		assertEquals("SELECT 'INSERT INTO \"g\"(\"a\",\"c\") VALUES(' || ${value("a")} || ',' || ${value("c")} || ');' FROM \"g\"", select)
 	}
 
 	@Test fun dumpJoinsTheColumnsOfAWideTableInGroupsOfAHundred() {
@@ -338,7 +365,7 @@ class ShellToolsTest {
 			return seen.first { it.first.startsWith("SELECT 'INSERT INTO ") }.first
 		}
 
-		fun chain(columns: IntRange) = columns.joinToString(" || ',' || ") { "quote(\"c$it\")" }
+		fun chain(columns: IntRange) = columns.joinToString(" || ',' || ") { value("c$it") }
 
 		fun expected(values: String) = "SELECT 'INSERT INTO \"w\" VALUES(' || $values || ');' FROM \"w\" ORDER BY _rowid_"
 		// One chain of || is refused past about 500 columns ("Expression tree is too large (maximum depth 1000)"),
@@ -374,7 +401,8 @@ class ShellToolsTest {
 		dumpSchema(tables = listOf(listOf("t", "CREATE TABLE t(a)"), listOf("u", "CREATE TABLE u(b)")))
 		val sql = ok("dump", JSONObject().put("table", "u")).getJSONArray("sql").strings()
 		assertEquals(listOf("PRAGMA foreign_keys=OFF;", "BEGIN TRANSACTION;", "CREATE TABLE u(b);", "COMMIT;"), sql)
-		assertTrue(seen.single { it.first.startsWith("SELECT sql FROM sqlite_master") }.first.contains("AND tbl_name IN (?)"))
+		val others = seen.single { it.first.startsWith("SELECT sql FROM sqlite_master") }.first
+		assertTrue(others, others.contains("AND tbl_name COLLATE NOCASE IN (?)"))
 		assertEquals("No table named \"zz\".", error("dump", JSONObject().put("table", "zz")))
 	}
 
@@ -676,6 +704,8 @@ class ShellToolsTest {
 		assertEquals("", ShellFormat.csvField(null))
 		assertEquals("\"\"", ShellFormat.csvField(""))
 		assertEquals("a\rb".let { "\"$it\"" }, ShellFormat.csvField("a\rb"))
+		// CodeRabbit on #2323: SQLite ends the SQL text at a NUL, so a string with one is its UTF-8 bytes cast to TEXT
+		assertEquals("CAST(X'61006c27c3a9' AS TEXT)", ShellFormat.sqlLiteral("a\u0000l'\u00e9"))
 	}
 
 	@Test fun getStatsAddsTheDbinfoFields() {
@@ -743,5 +773,162 @@ class ShellToolsTest {
 		assertFalse(r.has("header"))
 		assertTrue(r.getString("header_unavailable"), r.getString("header_unavailable").contains("no such table: sqlite_dbpage"))
 		assertNull(ShellFormat.headerFields(ByteArray(99)))
+	}
+
+	@Test fun getStatsDoesNotBlameSqliteDbpageForAnInterruptedRead() {
+		// CodeRabbit on #2323: any failure was reported as a missing sqlite_dbpage
+		engine.answer = { _, _, sql, _ ->
+			if (sql.contains("sqlite_dbpage")) {
+				throw org.appdevforall.sqlitedebugger.engine
+					.DebugEngineException(9, "interrupted")
+			}
+			QueryResult(emptyList(), emptyList(), 0, false)
+		}
+		val why = ok("get_stats").getString("header_unavailable")
+		assertTrue(why, why.contains("interrupted"))
+		assertFalse(why, why.contains("no sqlite_dbpage"))
+	}
+
+	@Test fun getStatsCountsTheSchemaInBytes() {
+		// CodeRabbit on #2323: length(sql) counts characters, and schema_size is in bytes
+		answer("SELECT type, count(*)" to { result(listOf("type", "n", "size"), listOf("table", 1L, 10.0)) })
+		ok("get_stats")
+		assertTrue(seen.any { it.first.startsWith("SELECT type, count(*), total(length(CAST(sql AS BLOB))) FROM sqlite_master") })
+	}
+
+	@Test fun lintSuggestsAnIndexNameThatIsFree() {
+		// CodeRabbit on #2323: the shell's name, child_column, can already be taken (here by a table and, in any case,
+		// an index), and two keys on the same columns would get the same one
+		answer(
+			"SELECT s.name, f.id" to {
+				result(
+					listOf("name", "id", "table", "from", "to"),
+					listOf("lines", 0L, "orders", "order_id", "id"),
+					listOf("lines", 1L, "archive", "order_id", "id"),
+				)
+			},
+			"SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE" to { args ->
+				val taken = (args[0] as String).lowercase() in setOf("lines_order_id", "lines_order_id_2")
+				if (taken) result(listOf("1"), listOf(1L)) else result(listOf("1"))
+			},
+			"EXPLAIN QUERY PLAN" to { result(listOf("id", "parent", "notused", "detail"), listOf(3L, 0L, 0L, "SCAN lines")) },
+		)
+		val keys = ok("lint_foreign_keys").getJSONArray("foreign_keys")
+		assertEquals("CREATE INDEX \"lines_order_id_3\" ON \"lines\"(\"order_id\");", keys.getJSONObject(0).getString("create_index"))
+		assertEquals("CREATE INDEX \"lines_order_id_4\" ON \"lines\"(\"order_id\");", keys.getJSONObject(1).getString("create_index"))
+	}
+
+	@Test fun dumpFindsATableWhateverTheCaseOfItsName() {
+		// CodeRabbit on #2323: table "orders" missed Orders. The stored name is used after, and a trigger's tbl_name, which
+		// is the name as CREATE TRIGGER wrote it, is matched without case too.
+		engine.answer = { _, _, sql, args ->
+			seen += sql to args
+			when {
+				sql.startsWith("SELECT name, sql FROM sqlite_master") -> {
+					assertTrue(sql, sql.contains("name COLLATE NOCASE IN (?)"))
+					val rows = listOf(listOf<Any?>("Orders", "CREATE TABLE Orders(a)"))
+					val found = rows.filter { r -> args.any { (it as String).equals(r[0] as String, true) } }
+					result(listOf("name", "sql"), *found.toTypedArray())
+				}
+
+				sql.startsWith("SELECT sql FROM sqlite_master") -> {
+					result(listOf("sql"), listOf("CREATE TRIGGER tr AFTER INSERT ON orders BEGIN SELECT 1; END"))
+				}
+
+				sql.startsWith("SELECT name, hidden FROM pragma_table_xinfo") -> {
+					result(listOf("name", "hidden"), listOf("a", 0L))
+				}
+
+				else -> {
+					QueryResult(emptyList(), emptyList(), 0, false)
+				}
+			}
+		}
+		val sql = ok("dump", JSONObject().put("table", "orders")).getJSONArray("sql").strings()
+		assertEquals("CREATE TABLE Orders(a);", sql[2])
+		assertEquals("CREATE TRIGGER tr AFTER INSERT ON orders BEGIN SELECT 1; END;", sql[3])
+		val others = seen.single { it.first.startsWith("SELECT sql FROM sqlite_master") }
+		assertTrue(others.first, others.first.contains("tbl_name COLLATE NOCASE IN (?)"))
+		assertEquals(listOf<Any?>("Orders"), others.second)
+		assertEquals(listOf<Any?>("Orders"), seen.single { it.first.startsWith("SELECT name, hidden FROM pragma_table_xinfo") }.second)
+	}
+
+	@Test fun dumpRefusesAVirtualTableWhoseShadowTablesAreCut() {
+		// CodeRabbit on #2323: a cut list of shadow tables, or of their CREATE statements, made a dump that restores a broken
+		// virtual table. The fake engine says hasMore past the row limit (1000) or the byte budget (4 MiB).
+		var shadows = 1001
+		var bigCreate = false
+		engine.answer = { _, _, sql, args ->
+			when {
+				sql.startsWith("SELECT name, sql FROM sqlite_master") -> {
+					val extra =
+						when {
+							args.size == 1 -> emptyList()
+							bigCreate -> listOf(listOf("docs_0", "CREATE TABLE docs_0(a /* ${"x".repeat(5 shl 20)} */)"))
+							else -> List(shadows) { listOf("docs_$it", "CREATE TABLE docs_$it(a)") }
+						}
+					result(listOf("name", "sql"), listOf("docs", "CREATE VIRTUAL TABLE docs USING fts5(body)"), *extra.toTypedArray())
+				}
+
+				sql.startsWith("SELECT name FROM pragma_table_list") -> {
+					result(listOf("name"), *List(shadows) { listOf("docs_$it") }.toTypedArray())
+				}
+
+				else -> {
+					QueryResult(emptyList(), emptyList(), 0, false)
+				}
+			}
+		}
+		assertTrue(error("dump", JSONObject().put("table", "docs")).contains("more than 1000 shadow tables"))
+		// 1000 shadow tables and the virtual table are 1001 rows: the row limit, not the byte budget
+		shadows = 1000
+		val rows = error("dump", JSONObject().put("table", "docs"))
+		assertTrue(rows, rows.contains("its shadow tables are more than 1000 tables"))
+		shadows = 1
+		bigCreate = true
+		val bytes = error("dump", JSONObject().put("table", "docs"))
+		assertTrue(bytes, bytes.contains("and its shadow tables come to more than 4 MiB"))
+	}
+
+	@Test fun dumpOfAUtf16DatabaseCutsTextAtANulAsTheShellDoes() {
+		// review of #2323, R2: hex() gives UTF-16 bytes there, which a CAST in a UTF-8 database would garble
+		dumpSchema(tables = listOf(listOf("t", "CREATE TABLE t(a)")), encoding = "UTF-16le")
+		ok("dump")
+		val select = seen.first { it.first.startsWith("SELECT 'INSERT INTO ") }.first
+		assertEquals("SELECT 'INSERT INTO \"t\" VALUES(' || quote(\"a\") || ');' FROM \"t\" ORDER BY _rowid_", select)
+	}
+
+	@Test fun dumpRefusesACutColumnName() {
+		// CodeRabbit on #2323: a column name cut at the value limit was quoted as another identifier
+		engine.answer = { _, _, sql, _ ->
+			when {
+				sql.startsWith("SELECT name, sql FROM sqlite_master") -> {
+					result(listOf("name", "sql"), listOf("t", "CREATE TABLE t(...)"))
+				}
+
+				sql.startsWith("SELECT name, hidden FROM pragma_table_xinfo") -> {
+					QueryResult(listOf("name", "hidden"), listOf(listOf("a", 0L), listOf("b".repeat(4096), 0L)), 1, false, setOf(2L))
+				}
+
+				else -> {
+					QueryResult(emptyList(), emptyList(), 0, false)
+				}
+			}
+		}
+		val message = error("dump", JSONObject())
+		assertTrue(message, message.contains("column name longer than 4096 bytes"))
+	}
+
+	@Test fun dumpWritesTextWithANulAsItsBytes() {
+		// CodeRabbit on #2323: quote() cuts TEXT at a NUL. Checked against SQLite: the CASE gives
+		// CAST(X'610062' AS TEXT) for 'a' || char(0) || 'b', which reads back as the same 3 bytes.
+		dumpSchema(tables = listOf(listOf("t", "CREATE TABLE t(a)")))
+		ok("dump")
+		val select = seen.first { it.first.startsWith("SELECT 'INSERT INTO ") }.first
+		assertEquals(
+			"SELECT 'INSERT INTO \"t\" VALUES(' || CASE WHEN typeof(\"a\") = 'text' AND instr(\"a\", char(0)) " +
+				"THEN 'CAST(X''' || hex(\"a\") || ''' AS TEXT)' ELSE quote(\"a\") END || ');' FROM \"t\" ORDER BY _rowid_",
+			select,
+		)
 	}
 }

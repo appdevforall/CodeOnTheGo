@@ -659,7 +659,21 @@ public class JniQueryTest {
 		eq(r.rows.get(1)[0], "INSERT INTO \"lines\" VALUES(2,NULL,1.0e+300);", "dump: and 1e300");
 		r = q(srv, "SELECT 0, CAST(quote(x) AS REAL) = x FROM lines");
 		eq(r.rows.get(0)[1], 1L, "dump: a quoted REAL reads back the same");
-		r = q(srv, "SELECT type, count(*), total(length(sql)) FROM sqlite_master GROUP BY type");
+		// dump: TEXT with a NUL, which quote() cuts, is written as its bytes cast to TEXT (CodeRabbit on #2323); export's
+		// sqlLiteral writes the same form, which reads back as the same value
+		r = q(srv, "SELECT CASE WHEN typeof(v) = 'text' AND instr(v, char(0)) THEN 'CAST(X''' || hex(v) || ''' AS TEXT)' "
+				+ "ELSE quote(v) END, quote(v) FROM (SELECT 'a' || char(0) || 'b' AS v)");
+		eq(r.rows.get(0)[0], "CAST(X'610062' AS TEXT)", "dump: a NUL in TEXT is kept");
+		eq(r.rows.get(0)[1], "'a'", "dump: quote() alone cuts at the NUL");
+		r = q(srv, "SELECT CAST(X'610062' AS TEXT) = 'a' || char(0) || 'b', typeof(CAST(X'610062' AS TEXT))");
+		eq(r.rows.get(0)[0], 1L, "dump: the cast reads back the same");
+		eq(r.rows.get(0)[1], "text", "dump: as TEXT");
+		r = query(srv, "SELECT name FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE IN (?)", new Object[] {"LINES"}, 0, 100,
+				4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[0], "lines", "dump: table is found without ASCII case, by its stored name");
+		r = query(srv, "SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE", new Object[] {"NOTES_PCODE"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.size(), 1, "lint: a suggested index name is checked against the schema without ASCII case");
+		r = q(srv, "SELECT type, count(*), total(length(CAST(sql AS BLOB))) FROM sqlite_master GROUP BY type");
 		check(r.rows.size() >= 2, "get_stats: schema objects by type");
 		eq(refusal(srv, "SELECT data FROM sqlite_dbpage WHERE pgno = 1"), "1 no such table: sqlite_dbpage",
 				"get_stats: this SQLite has no sqlite_dbpage, as requery's may not");

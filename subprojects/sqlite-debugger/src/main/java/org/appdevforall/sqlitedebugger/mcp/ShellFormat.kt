@@ -41,16 +41,23 @@ internal object ShellFormat {
 	/**
 	 * A value as an SQL literal that reads back the same: NULL, an integer, a REAL that round-trips
 	 * (an infinity as 1e999, which SQLite reads as one; NaN as NULL, which is what SQLite stores for
-	 * it), a quoted string with quotes doubled, or X'hex' for a BLOB.
+	 * it), a quoted string with quotes doubled, or X'hex' for a BLOB. A string with a NUL in it is its UTF-8 bytes cast
+	 * to TEXT, as SQLite would end a quoted string's SQL at the NUL; that reads back the same only into a UTF-8 database
+	 * (SQLite's default), as the CAST reads the bytes in the database's encoding.
 	 */
 	fun sqlLiteral(value: Any?): String =
 		when (value) {
 			null -> "NULL"
 			is ByteArray -> "X'" + DatabaseTools.hex(value) + "'"
 			is Double -> if (value.isNaN()) "NULL" else realText(value)
-			is String -> "'" + value.replace("'", "''") + "'"
+			is String -> textLiteral(value)
 			else -> value.toString()
 		}
+
+	private fun textLiteral(value: String): String {
+		if ('\u0000' in value) return "CAST(X'" + DatabaseTools.hex(value.toByteArray(Charsets.UTF_8)) + "' AS TEXT)"
+		return "'" + value.replace("'", "''") + "'"
+	}
 
 	/** A REAL that SQLite reads back as REAL with the same value: always with a point or an exponent. */
 	private fun realText(value: Double): String =
@@ -61,20 +68,58 @@ internal object ShellFormat {
 			else -> value.toString()
 		}
 
-	/** sqlite3_strglob as the shell uses it: `*` any run of characters, `?` any one, everything else literal. */
+	/**
+	 * sqlite3_strglob as the shell uses it: `*` any run of characters, `?` any one, everything else literal, `[` too
+	 * (sqlite3_strglob reads `[...]` as a character class; the shell's patterns have none). Matched
+	 * by code point with one saved position for the last `*` (a later `*` replaces it), so a wide foreign key's
+	 * pattern of many `*=?` against a plan that does not match takes at most glob length times text length steps; the
+	 * regex this replaced backtracked through every split of the text between its stars.
+	 */
 	fun globMatches(
 		glob: String,
 		text: String,
 	): Boolean {
-		val regex = StringBuilder()
-		for (c in glob) {
-			when (c) {
-				'*' -> regex.append(".*")
-				'?' -> regex.append('.')
-				else -> regex.append(Regex.escape(c.toString()))
+		val g = codePoints(glob)
+		val t = codePoints(text)
+		var gi = 0
+		var ti = 0
+		var starG = -1
+		var starT = 0
+		while (ti < t.size) {
+			when {
+				gi < g.size && g[gi] == '*'.code -> {
+					starG = gi++
+					starT = ti
+				}
+
+				gi < g.size && (g[gi] == '?'.code || g[gi] == t[ti]) -> {
+					gi++
+					ti++
+				}
+
+				starG >= 0 -> {
+					gi = starG + 1
+					ti = ++starT
+				}
+
+				else -> {
+					return false
+				}
 			}
 		}
-		return Regex(regex.toString(), RegexOption.DOT_MATCHES_ALL).matches(text)
+		while (gi < g.size && g[gi] == '*'.code) gi++
+		return gi == g.size
+	}
+
+	/** Not String.codePoints(), which Android has only from API 24. */
+	private fun codePoints(s: String): IntArray {
+		val out = IntArray(s.codePointCount(0, s.length))
+		var i = 0
+		for (k in out.indices) {
+			out[k] = s.codePointAt(i)
+			i += Character.charCount(out[k])
+		}
+		return out
 	}
 
 	/**

@@ -844,9 +844,10 @@ static long peak_rss_kb(void) {
 }
 
 // The largest allocation SQLite asked for since reset_largest_alloc. Memory statistics are off in this
-// build (SQLITE_DEFAULT_MEMSTATUS=0), so a test that must show a value was not materialized wraps SQLite's
-// allocator instead; main installs it before SQLite initializes.
-static sqlite3_mem_methods g_default_mem;
+// build (SQLITE_DEFAULT_MEMSTATUS=0), so a test that must show a value was not materialized replaces SQLite's
+// allocator instead; main installs it before SQLite initializes. It also gives each allocation exactly the
+// size asked for: SQLite's own rounds up to 8 bytes, where AddressSanitizer cannot see a write a byte or
+// two past the end (as in ext/expert before 3.55.0, CodeRabbit on #2323).
 static _Atomic int g_largest_alloc;
 
 static void note_alloc(int n) {
@@ -855,21 +856,41 @@ static void note_alloc(int n) {
 	}
 }
 
-static void *counting_malloc(int n) {
+// 8 bytes before each block hold its size (xSize), which keeps the block 8-byte aligned as SQLite needs.
+static void *exact_malloc(int n) {
 	note_alloc(n);
-	return g_default_mem.xMalloc(n);
+	sqlite3_int64 *p = malloc((size_t)n + 8);
+	if (!p) return NULL;
+	p[0] = n;
+	return p + 1;
 }
 
-static void *counting_realloc(void *p, int n) {
-	note_alloc(n);
-	return g_default_mem.xRealloc(p, n);
+static void exact_free(void *p) {
+	if (p) free((sqlite3_int64 *)p - 1);
 }
+
+static void *exact_realloc(void *p, int n) {
+	note_alloc(n);
+	sqlite3_int64 *q = realloc((sqlite3_int64 *)p - 1, (size_t)n + 8);
+	if (!q) return NULL;
+	q[0] = n;
+	return q + 1;
+}
+
+static int exact_size(void *p) { return p ? (int)((sqlite3_int64 *)p)[-1] : 0; }
+
+static int exact_roundup(int n) { return n; }
+
+static int exact_init(void *unused) {
+	(void)unused;
+	return SQLITE_OK;
+}
+
+static void exact_shutdown(void *unused) { (void)unused; }
 
 static void install_counting_allocator(void) {
-	CHECK_EQ(sqlite3_config(SQLITE_CONFIG_GETMALLOC, &g_default_mem), SQLITE_OK);
-	sqlite3_mem_methods m = g_default_mem;
-	m.xMalloc = counting_malloc;
-	m.xRealloc = counting_realloc;
+	static const sqlite3_mem_methods m = {exact_malloc,  exact_free, exact_realloc,  exact_size,
+	                                      exact_roundup, exact_init, exact_shutdown, NULL};
 	CHECK_EQ(sqlite3_config(SQLITE_CONFIG_MALLOC, &m), SQLITE_OK);
 }
 
@@ -1816,6 +1837,8 @@ static int never_stop(void *unused) {
 	return 0;
 }
 
+static int stop_after_two(void *calls) { return ++*(int *)calls > 2; }
+
 // Counts statements run on a connection whose SQL names one of expert's sampling functions.
 static int sampling_trace(unsigned type, void *count, void *stmt, void *unused) {
 	(void)unused;
@@ -1856,7 +1879,8 @@ static void test_expert(void) {
 		CHECK(idx0 && strstr(idx0, "CREATE INDEX") && strstr(idx0, "orders(customer)"));
 		CHECK(idx1 == NULL);  // lines_sku covers it: no suggestion (the shell prints "(no new indexes)")
 		CHECK(plan0 && strstr(plan0, "USING"));
-		CHECK(strstr(sqlite3_expert_report(ex, 0, EXPERT_REPORT_SQL), "customer = 5") != NULL);
+		const char *sql0 = sqlite3_expert_report(ex, 0, EXPERT_REPORT_SQL);
+		CHECK(sql0 && strstr(sql0, "customer = 5"));
 		// while it is open, its two in-memory connections are not the app's
 		CHECK_EQ(list_conns(&l), before);
 		sqlite3_expert_destroy(ex);
@@ -1896,6 +1920,18 @@ static void test_expert(void) {
 	CHECK(sqlitedbg_expert_run(srv, "SELECT * FROM orders WHERE customer = 5", 0, always_stop, NULL, &ex, &err) != SQLITE_OK);
 	CHECK(ex == NULL);
 	sqlite3_free(err);
+	err = NULL;
+	// The deadline passes during the analysis, where each of expert's statements on this small schema runs under the
+	// handler's 1000 steps: the check after it still reports SQLITE_INTERRUPT (review of #2323, R1). The first two
+	// calls are the checks before sqlite3_expert_sql and sqlite3_expert_analyze.
+	int calls = 0;
+	CHECK_EQ(sqlitedbg_expert_run(srv, "SELECT * FROM orders WHERE customer = 5", 0, stop_after_two, &calls, &ex, &err),
+	         SQLITE_INTERRUPT);
+	CHECK(ex == NULL);
+	CHECK(err == NULL);
+	CHECK(calls >= 3);
+	sqlite3_free(err);
+	err = NULL;
 
 	// sample > 0 reads the rows on srv (the opt-in), and still leaves nothing behind on it
 	sampling = 0;
@@ -1947,6 +1983,82 @@ static void test_expert(void) {
 
 	CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
 	CHECK_EQ(list_conns(&l), before);
+}
+
+static int binary_collation(void *unused, int n1, const void *a, int n2, const void *b) {
+	(void)unused;
+	int c = memcmp(a, b, n1 < n2 ? n1 : n2);
+	return c ? c : n1 - n2;
+}
+
+// Fixes that came with ext/expert from SQLite 3.55.0 (CodeRabbit on #2323, ADFA-7301).
+static void test_expert_upstream_fixes(void) {
+	sqlite3 *srv = NULL;
+	sqlite3expert *ex = NULL;
+	char *err = NULL;
+
+	// A table name that starts with a digit is quoted in the candidate (3.49.1 wrote CREATE INDEX ... ON 1t(a), which
+	// does not parse, and the run failed).
+	exec_ok(g_main, "CREATE TABLE \"1t\"(id INTEGER PRIMARY KEY, a INTEGER)");
+	CHECK_EQ(sqlitedbg_open_server(g_db_path, 0, &srv), SQLITE_OK);
+	int rc = sqlitedbg_expert_run(srv, "SELECT * FROM \"1t\" WHERE a = 5", 0, never_stop, NULL, &ex, &err);
+	if (rc != SQLITE_OK) fprintf(stderr, "  digit table: %s\n", err ? err : "?");
+	CHECK_EQ(rc, SQLITE_OK);
+	if (ex) {
+		const char *idx = sqlite3_expert_report(ex, 0, EXPERT_REPORT_INDEXES);
+		CHECK(idx && strstr(idx, "ON \"1t\"(a)"));
+		sqlite3_expert_destroy(ex);
+		ex = NULL;
+	}
+	sqlite3_free(err);
+	err = NULL;
+	CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
+	exec_ok(g_main, "DROP TABLE \"1t\"");
+
+	// Schema text runs on expert's connection as one CREATE statement only. With PRAGMA writable_schema an app can
+	// store more than one statement there; SQLite itself runs only the first, and 3.49.1's expert ran them all, here
+	// an ATTACH that creates a file.
+	char path[400], attached[400];
+	snprintf(path, sizeof path, "%s/doctored.db", g_dir);
+	snprintf(attached, sizeof attached, "%s/attached-by-expert.db", g_dir);
+	sqlite3 *app = open_app(path);
+	exec_ok(app, "CREATE TABLE d(id INTEGER PRIMARY KEY, a INTEGER)");
+	exec_ok(app, "PRAGMA writable_schema=ON");
+	char *doctor = sqlite3_mprintf("UPDATE sqlite_schema SET sql = 'CREATE TABLE d(id INTEGER PRIMARY KEY, a INTEGER); "
+	                               "ATTACH ''%q'' AS z' WHERE name = 'd'",
+	                               attached);
+	exec_ok(app, doctor);
+	sqlite3_free(doctor);
+	CHECK_EQ(sqlite3_close(app), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_open_server(path, 0, &srv), SQLITE_OK);
+	rc = sqlitedbg_expert_run(srv, "SELECT * FROM d WHERE a = 5", 0, never_stop, NULL, &ex, &err);
+	if (rc != SQLITE_OK) fprintf(stderr, "  doctored schema: %s\n", err ? err : "?");
+	CHECK_EQ(rc, SQLITE_OK);
+	struct stat sb;
+	CHECK(stat(attached, &sb) != 0);
+	sqlite3_expert_destroy(ex);
+	ex = NULL;
+	sqlite3_free(err);
+	err = NULL;
+	CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
+
+	// A one-character collation name: 3.49.1 allocated a byte short for the constraint and its name, which the
+	// exact-size test allocator lets AddressSanitizer see.
+	exec_ok(g_main, "CREATE TABLE coll(id INTEGER PRIMARY KEY, a TEXT)");
+	CHECK_EQ(sqlitedbg_open_server(g_db_path, 0, &srv), SQLITE_OK);
+	// expert checks each statement on srv too, so srv needs the collation (an app registers its own)
+	CHECK_EQ(sqlite3_create_collation(srv, "x", SQLITE_UTF8, NULL, binary_collation), SQLITE_OK);
+	rc = sqlitedbg_expert_run(srv, "SELECT * FROM coll WHERE a = 'q' COLLATE x", 0, never_stop, NULL, &ex, &err);
+	if (rc != SQLITE_OK) fprintf(stderr, "  one-character collation: %s\n", err ? err : "?");
+	CHECK_EQ(rc, SQLITE_OK);
+	if (ex) {
+		const char *idx = sqlite3_expert_report(ex, 0, EXPERT_REPORT_INDEXES);
+		CHECK(idx && strstr(idx, "COLLATE x"));
+		sqlite3_expert_destroy(ex);
+	}
+	sqlite3_free(err);
+	CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
+	exec_ok(g_main, "DROP TABLE coll");
 }
 
 // Each of these would let a client keep a lock on the app's database (ADFA-7135 review, H3).
@@ -2492,6 +2604,7 @@ int main(int argc, char **argv) {
 		test_server_waits_for_locks();
 		printf("# expert\n");
 		test_expert();
+		test_expert_upstream_fixes();
 		printf("# threads\n");
 		test_threads();
 		if (argc == 4 && strcmp(argv[1], "--write-fixture") == 0) write_fixture(argv[2], argv[3]);

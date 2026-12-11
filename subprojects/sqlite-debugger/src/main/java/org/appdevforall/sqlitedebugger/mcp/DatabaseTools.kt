@@ -401,10 +401,11 @@ class DatabaseTools internal constructor(
 				"Suggests indexes for one or more SQL statements, as the sqlite3 shell's .expert does (SQLite's ext/expert). " +
 					"The statements are prepared, never run. By default (sample 0) no row of the app's data is read: the " +
 					"suggestions rest on SQLite's default estimates, which assume large tables, so on a small table they can " +
-					"name an index that would not help; check them with explain_query_plan. sample (1 to 100) reads that " +
-					"percentage of the rows of each table with a candidate index first, for estimates from the data: it costs " +
-					"a scan of those tables in the app, and on a database that is not in WAL mode it stops after 1.5 s (use " +
-					"a lower sample, or 0). For each statement, indexes lists the CREATE INDEX statements that would help " +
+					"name an index that would not help; check them with explain_query_plan. sample (1 to 100) first reads " +
+					"every table that has an index, existing or suggested, and keeps that percentage of its rows for estimates " +
+					"from the data: it costs a full scan of those tables in the app, and on a database that is not in WAL mode " +
+					"it stops after 1.5 s (best effort: it can run up to about 3 s longer; use a lower sample, or 0). For each " +
+					"statement, indexes lists the CREATE INDEX statements that would help " +
 					"(empty when the existing ones suffice) and plan the query plan with them; candidates lists every index " +
 					"weighed. Nothing is created. Only read statements can be analysed: an INSERT, UPDATE or DELETE fails with " +
 					"\"not authorized\", because each statement is first prepared on the read-only connection. For an UPDATE or " +
@@ -777,7 +778,8 @@ class DatabaseTools internal constructor(
 			row in runChecked(
 				call,
 				path,
-				"SELECT type, count(*), total(length(sql)) FROM sqlite_master GROUP BY type",
+				// bytes, not characters: length() of TEXT counts characters, of a BLOB bytes
+				"SELECT type, count(*), total(length(CAST(sql AS BLOB))) FROM sqlite_master GROUP BY type",
 				Bind.NONE,
 				0,
 				limits,
@@ -801,7 +803,8 @@ class DatabaseTools internal constructor(
 					.firstOrNull()
 					?.firstOrNull()
 			} catch (e: McpToolError) {
-				out.put("header_unavailable", "SQLite here has no sqlite_dbpage (${e.message}), so the header fields are left out.")
+				// not only a missing sqlite_dbpage: the time limit or a lock fails the read too
+				out.put("header_unavailable", "Page 1 could not be read (${e.message}), so the header fields are left out.")
 				return
 			}
 		val fields = (page as? ByteArray)?.let { ShellFormat.headerFields(it) }
@@ -889,6 +892,7 @@ class DatabaseTools internal constructor(
 		}
 		val out = JSONArray()
 		var uncovered = 0
+		val suggested = mutableSetOf<String>()
 		for (key in keys.values) {
 			// A key naming no parent columns refers to the parent's primary key, as in the shell's LEFT JOIN on pragma_table_info.
 			val parentColumns =
@@ -931,10 +935,10 @@ class DatabaseTools internal constructor(
 					.put("covered", covered)
 			if (!covered) {
 				uncovered++
+				val name = freeIndexName(call, path, key.child + "_" + key.from.joinToString("_"), suggested, limits)
 				item.put(
 					"create_index",
-					"CREATE INDEX ${quoteIdentifier(key.child + "_" + key.from.joinToString("_"))} ON $child(" +
-						key.from.joinToString(", ") { quoteIdentifier(it) } + ");",
+					"CREATE INDEX ${quoteIdentifier(name)} ON $child(" + key.from.joinToString(", ") { quoteIdentifier(it) } + ");",
 				)
 			}
 			out.put(item)
@@ -1273,6 +1277,38 @@ class DatabaseTools internal constructor(
 				?.firstOrNull { it.isNotEmpty() }
 		}
 
+	/**
+	 * [name] as the shell names a suggested index (child table, "_", its columns), or with "_2", "_3" and so on added
+	 * when the schema already has an object of that name (indexes and tables share one namespace, compared without
+	 * ASCII case) or an earlier suggestion in this call took it.
+	 */
+	private fun freeIndexName(
+		call: Call,
+		path: String,
+		name: String,
+		suggested: MutableSet<String>,
+		limits: QueryLimits,
+	): String {
+		// SQLite folds only ASCII letters in names
+		fun folded(s: String) = String(CharArray(s.length) { i -> s[i].let { if (it in 'A'..'Z') it + 32 else it } })
+
+		fun taken(candidate: String) =
+			folded(candidate) in suggested ||
+				runChecked(
+					call,
+					path,
+					"SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE",
+					Bind(listOf(candidate), null),
+					0,
+					limits,
+				).rows.isNotEmpty()
+		var candidate = name
+		var n = 1
+		while (taken(candidate)) candidate = "${name}_${++n}"
+		suggested += folded(candidate)
+		return candidate
+	}
+
 	/** One step of a dump: statements known up front, or a table's rows as INSERTs (see [dump]). */
 	private sealed class DumpUnit {
 		class Fixed(
@@ -1324,8 +1360,9 @@ class DatabaseTools internal constructor(
 		val limits = QueryLimits(MAX_ROWS, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
 		val schemaLimits = QueryLimits(MAX_ROWS, DUMP_STATEMENT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
 
+		// SQLite compares names without ASCII case, so table "orders" finds Orders (and a dump uses the stored name after)
 		fun tablesOf(names: List<String>?): QueryResult {
-			val filter = if (names != null) " AND name IN (${names.joinToString(",") { "?" }})" else ""
+			val filter = if (names != null) " AND name COLLATE NOCASE IN (${names.joinToString(",") { "?" }})" else ""
 			return runChecked(
 				call,
 				path,
@@ -1348,23 +1385,39 @@ class DatabaseTools internal constructor(
 			)
 		}
 		if (only != null && tables.rows.isEmpty()) throw McpToolError("No table named \"$only\".")
+		val table = only?.let { tables.rows[0][0] as String }
 		// The shell's .dump of a virtual table leaves its shadow tables out; they are needed to restore it, so they come too.
 		// SQLite names a shadow table after its virtual table and "_" (type 'shadow' in table_list, from 3.37).
-		var named = only?.let { listOf(it) }
-		if (only != null && isVirtualTable(tables.rows[0][1] as String)) {
-			val shadows =
+		var named = table?.let { listOf(it) }
+		if (table != null && isVirtualTable(tables.rows[0][1] as String)) {
+			val shadowList =
 				runChecked(
 					call,
 					path,
 					"SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow' " +
 						"AND substr(name, 1, length(?) + 1) = ? || '_' ORDER BY name",
-					Bind(listOf(only, only), null),
+					Bind(listOf(table, table), null),
 					0,
 					limits,
-				).rows.map { it[0] as String }
+				)
+			// a dump without some of them would restore a broken virtual table
+			if (shadowList.hasMore) {
+				throw McpToolError("Virtual table \"$table\" has more than $MAX_ROWS shadow tables; dump cannot list them all.")
+			}
+			val shadows = shadowList.rows.map { it[0] as String }
 			if (shadows.isNotEmpty()) {
-				named = listOf(only) + shadows
+				named = listOf(table) + shadows
 				tables = tablesOf(named)
+				if (tables.hasMore) {
+					throw McpToolError(
+						if (tables.rows.size < MAX_ROWS) {
+							"The CREATE statements of virtual table \"$table\" and its shadow tables come to more than " +
+								"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB."
+						} else {
+							"Virtual table \"$table\" and its shadow tables are more than $MAX_ROWS tables; dump cannot list them all."
+						},
+					)
+				}
 			}
 		}
 		val units = mutableListOf<DumpUnit>(DumpUnit.Fixed(listOf("PRAGMA foreign_keys=OFF;", "BEGIN TRANSACTION;")))
@@ -1408,7 +1461,8 @@ class DatabaseTools internal constructor(
 				call,
 				path,
 				"SELECT sql FROM sqlite_master WHERE sql NOT NULL AND type IN ('index', 'trigger', 'view')" +
-					(if (named != null) " AND tbl_name IN (${named.joinToString(",") { "?" }})" else "") + " ORDER BY rowid",
+					// a trigger's tbl_name is the table's name as its CREATE TRIGGER wrote it, in any case
+					(if (named != null) " AND tbl_name COLLATE NOCASE IN (${named.joinToString(",") { "?" }})" else "") + " ORDER BY rowid",
 				if (named != null) Bind(named, null) else Bind.NONE,
 				0,
 				schemaLimits,
@@ -1505,6 +1559,10 @@ class DatabaseTools internal constructor(
 				limits.copy(maxRows = MAX_TABLE_COLUMNS),
 			)
 		if (xinfo.hasMore) throw McpToolError("Table \"$table\" has more than $MAX_TABLE_COLUMNS columns.")
+		// a cut name would be quoted as another identifier, or with SQLITE_DQS read as a string value
+		if (xinfo.rows.indices.any { xinfo.isTruncated(it, 0) }) {
+			throw McpToolError("Table \"$table\" has a column name longer than ${limits.maxTextBytes} bytes, which dump cannot write.")
+		}
 		val all = xinfo.rows
 		// hidden 2 and 3: a virtual and a stored generated column
 		val columns = all.filter { it[1] != 2L && it[1] != 3L }.map { it[0] as String }
@@ -1519,6 +1577,10 @@ class DatabaseTools internal constructor(
 			).rows
 				.firstOrNull()
 				?.firstOrNull() == 1L
+		// hex() gives the bytes in the database's encoding, and the CAST reads them in the restoring database's, which is
+		// UTF-8 unless set otherwise: from a UTF-16 database a NUL is cut as by the shell rather than the text garbled
+		val utf8 =
+			runChecked(call, path, "PRAGMA encoding", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull() == "UTF-8"
 		val target =
 			quoteIdentifier(table) +
 				if (columns.size < all.size) {
@@ -1530,12 +1592,24 @@ class DatabaseTools internal constructor(
 		// at about 500 columns: past DUMP_COLUMN_GROUP columns, each group is a chain of its own, in parentheses.
 		val values =
 			columns.chunked(DUMP_COLUMN_GROUP).joinToString(" || ',' || ") { group ->
-				val chain = group.joinToString(" || ',' || ") { "quote(${quoteIdentifier(it)})" }
+				val chain =
+					group.joinToString(" || ',' || ") {
+						if (utf8) dumpValue(quoteIdentifier(it)) else "quote(${quoteIdentifier(it)})"
+					}
 				if (columns.size > DUMP_COLUMN_GROUP) "($chain)" else chain
 			}
 		return "SELECT ${ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")} || $values || ');' FROM ${quoteIdentifier(table)}" +
 			if (withoutRowid) "" else " ORDER BY _rowid_"
 	}
+
+	/**
+	 * A column's value in a dump's INSERT from a UTF-8 database: quote(), except TEXT with a NUL in it, which quote() cuts
+	 * at the NUL (as the shell's .dump does), is written as its bytes cast back to TEXT. That reads back the same into a
+	 * UTF-8 database, SQLite's default.
+	 */
+	private fun dumpValue(column: String) =
+		"CASE WHEN typeof($column) = 'text' AND instr($column, char(0)) THEN 'CAST(X''' || hex($column) || ''' AS TEXT)' " +
+			"ELSE quote($column) END"
 
 	/**
 	 * The per-value limit for [sql]: the engine always returns a first row whole, so it is lowered with the column
