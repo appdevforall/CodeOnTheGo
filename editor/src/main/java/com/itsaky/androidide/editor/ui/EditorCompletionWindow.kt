@@ -208,6 +208,7 @@ class EditorCompletionWindow(
 						.getComponent(EditorAutoCompletion::class.java)
 						.updateCompletionWindowPosition()
 					setSize(width, min(newHeight, maxHeight.toFloat()).toInt())
+					resetScrollPosition()
 					if (!isShowing) {
 						show()
 					}
@@ -230,4 +231,12 @@ class EditorCompletionWindow(
 
 		completionThread.start()
 	}
+	
+	fun resetScrollPosition() {
+        var list = layout.completionList ?: return
+        if (list.firstVisiblePosition > 0 || (list.childCount > 0 
+               && list.getChildAt(0).top < list.paddingTop)) { 
+            list.adapter = this.adapter
+        } 
+    }
 }
