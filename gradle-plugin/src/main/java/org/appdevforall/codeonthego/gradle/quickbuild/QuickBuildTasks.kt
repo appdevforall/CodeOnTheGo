@@ -289,9 +289,8 @@ abstract class QuickBuildPayloadDexTask : DefaultTask() {
 	abstract val runtimeAar: ConfigurableFileCollection
 
 	/**
-	 * Effective dex min API - the payload floor, NOT the device floor: at least 30 so d8 skips
-	 * desugaring, while the emitted dex format still loads on the API 28+ devices Quick Build
-	 * supports. See QuickBuildPlugin.MIN_PAYLOAD_API.
+	 * The variant's minSdk, the level AGP desugars the APK's libraries at; the payload has to be
+	 * desugared to match them, against [compileClasspath].
 	 */
 	@get:Input
 	abstract val minApiLevel: Property<Int>
@@ -662,7 +661,7 @@ abstract class QuickBuildProxyAppReportTask : DefaultTask() {
 	/**
 	 * The API level [QuickBuildPayloadDexTask] dexed the seed payload at, published so the
 	 * on-device daemon dexes its increments at the same level instead of falling back to the
-	 * protocol's own floor. Set from the same expression as that task's `minApiLevel`.
+	 * protocol's default. Set from the same expression as that task's `minApiLevel`.
 	 */
 	@get:Input
 	abstract val minApiLevel: Property<Int>
