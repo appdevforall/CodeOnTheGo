@@ -304,13 +304,6 @@ private fun Project.configureAppModule() {
 			}
 
 			if (hasBundledAssets(variant)) {
-				// Ship native libs deflate-compressed; the installer extracts them to
-				// nativeLibraryDir at install time. Saves ~5.9 MB per APK (ADFA-2306).
-				// Debug builds keep modern packaging (uncompressed, loaded from the APK)
-				// via the useLegacyPackaging = false default in app/build.gradle.kts.
-				variant.packaging.jniLibs.useLegacyPackaging
-					.set(true)
-
 				// include bundled assets in the APK
 				val assetsDir = rootProject.file("assets/release")
 				variant.sources.assets?.apply {
