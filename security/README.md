@@ -120,7 +120,9 @@ takes two hooks, `onConceal` and `onReveal`; `IDEApplication` points them at `Ap
   with an intent that names no project, then disabled; every dynamic shortcut is removed. Android
   would disable only the pinned copies still in the menu when the default alias goes, and leave a pin
   outside the menu working. The relabel can be refused (rate-limited while the app is in the
-  background); disabling and removing cannot. It also drops a project switch the editor holds, which
+  background); disabling and removing cannot. That split is from AOSP's `ShortcutService`, not yet
+  seen on a phone. A concealed pin carries a mark in its extras, so a refused relabel is retried on
+  the next cold start while hidden. It also drops a project switch the editor holds, which
   would otherwise open as the hide closes the editor.
 - **Gate**: `InstantHide.isConcealed` (hidden, or neutralized by a wipe). While it is true the publisher
   never observes the recent-projects table and never opens its database; `ShortcutActivity` shows the
@@ -136,7 +138,8 @@ takes two hooks, `onConceal` and `onReveal`; `IDEApplication` points them at `Ap
 
 Limits: a pinned copy of a manifest shortcut from an earlier build is immutable, so it stays greyed
 with its label "Create project" or "Open project"; Security settings counts the pinned shortcuts and
-asks the user to remove them. If the relabel is rate-limited, a pinned copy is greyed with its old label.
+asks the user to remove them. If the relabel is rate-limited, a pinned copy is greyed with its old label until the next cold start
+while hidden retries it.
 
 ## Known limits
 

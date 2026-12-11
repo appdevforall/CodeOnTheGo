@@ -25,6 +25,7 @@ import com.itsaky.androidide.app.BaseApplication
 import com.itsaky.androidide.models.ShortcutRequest
 import com.itsaky.androidide.preferences.internal.SecurityPreferences
 import com.itsaky.androidide.security.CryptogramActivity
+import com.itsaky.androidide.security.NeutralizationMarker
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -53,6 +54,7 @@ class ShortcutWhileConcealedTest {
 	@After
 	fun tearDown() {
 		SecurityPreferences.isHiddenStateActive = false
+		NeutralizationMarker.pipFile(context).delete()
 	}
 
 	private fun requestIntent() = Intent().putExtra(ShortcutRequest.EXTRA_KEY, ShortcutRequest.OpenRecent("/p/secret") as ShortcutRequest)
@@ -68,6 +70,18 @@ class ShortcutWhileConcealedTest {
 		assertThat(started.hasExtra(ShortcutRequest.EXTRA_KEY)).isFalse()
 		assertThat(shadowOf(controller.get()).nextStartedActivity).isNull()
 		assertThat(controller.get().isFinishing).isTrue()
+	}
+
+	@Test
+	fun `after a wipe, the shortcut entry point shows the disguise even with the hidden flag clear`() {
+		NeutralizationMarker.pipFile(context).apply { parentFile?.mkdirs() }.createNewFile()
+		val intent = Intent(ShortcutRequest.ACTION_CREATE_PROJECT)
+		val controller = Robolectric.buildActivity(ShortcutActivity::class.java, intent).create()
+
+		assertThat(shadowOf(controller.get()).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+		assertThat(shadowOf(controller.get()).nextStartedActivity).isNull()
+		assertThat(ShortcutRequest.from(context, requestIntent())).isNull()
 	}
 
 	@Test

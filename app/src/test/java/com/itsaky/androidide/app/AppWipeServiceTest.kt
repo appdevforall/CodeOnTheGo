@@ -21,6 +21,7 @@ import android.app.Activity
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.itsaky.androidide.preferences.internal.SecurityPreferences
 import com.itsaky.androidide.security.InstantHide
 import com.itsaky.androidide.security.LauncherAliasManager
 import com.itsaky.androidide.security.WipeManager
@@ -64,7 +65,9 @@ class AppWipeServiceTest {
 	fun `a wipe conceals the launcher shortcuts before the alias swap and before the teardown`() {
 		mockkObject(InstantHide, LauncherAliasManager, WipeManager)
 		try {
-			every { InstantHide.conceal(any()) } just Runs
+			SecurityPreferences.isHiddenStateActive = false
+			var hiddenAtConceal: Boolean? = null
+			every { InstantHide.conceal(any()) } answers { hiddenAtConceal = SecurityPreferences.isHiddenStateActive }
 			every { InstantHide.hideOutsideActivities(any()) } just Runs
 			every { InstantHide.showDisguise(any(), any()) } just Runs
 			every { LauncherAliasManager.setStealthMode(any(), any()) } just Runs
@@ -79,7 +82,10 @@ class AppWipeServiceTest {
 				LauncherAliasManager.setStealthMode(any(), true)
 				WipeManager.wipe(any(), any(), any(), any())
 			}
+			// The hidden flag is set first, so a failure from here on leaves the install hidden.
+			assertThat(hiddenAtConceal).isTrue()
 		} finally {
+			SecurityPreferences.isHiddenStateActive = false
 			unmockkObject(InstantHide, LauncherAliasManager, WipeManager)
 		}
 	}

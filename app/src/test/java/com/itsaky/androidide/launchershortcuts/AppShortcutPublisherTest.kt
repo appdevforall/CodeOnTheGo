@@ -22,6 +22,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.os.PersistableBundle
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -33,6 +34,7 @@ import com.itsaky.androidide.roomData.recentproject.RecentProjectDao
 import com.itsaky.androidide.roomData.recentproject.RecentProjectRoomDatabase
 import com.itsaky.androidide.security.LauncherAliasManager
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -399,13 +401,16 @@ class AppShortcutPublisherTest {
 	private fun pinWithLabel(
 		id: String,
 		label: String,
+		concealed: Boolean = false,
 	) {
 		shadowOf(manager()).setIsRequestPinShortcutSupported(true)
+		val extras = PersistableBundle().apply { putBoolean(AppShortcutPublisher.EXTRA_CONCEALED, concealed) }
 		manager().requestPinShortcut(
 			ShortcutInfo
 				.Builder(context, id)
 				.setShortLabel(label)
 				.setIntent(Intent("x"))
+				.setExtras(extras)
 				.build(),
 			null,
 		)
@@ -495,26 +500,80 @@ class AppShortcutPublisherTest {
 	@Test
 	fun `a reveal gives concealed pins their names back, or a generic label once their project is gone`() {
 		for (i in 1..4) runBlocking { dao.insert(project("p$i", i.toLong())) }
-		pinWithLabel(id("/p/p1"), stealthName)
-		pinWithLabel(id("/p/gone"), stealthName)
+		runBlocking { dao.insert(RecentProject(name = "Named", createdAt = "1", location = "/p/folder", lastModified = "0")) }
+		pinWithLabel(id("/p/p1"), stealthName, concealed = true)
+		pinWithLabel(id("/p/folder"), stealthName, concealed = true)
+		pinWithLabel(id("/p/gone"), stealthName, concealed = true)
 		pinWithLabel(id("/p/never"), "Never concealed")
 		val (spied, spiedPublisher) = spiedPublisher()
-		runBlocking { spiedPublisher.reconcile(listOf(project("p4", 4), project("p3", 3), project("p2", 2))) }
-		verify {
+		spiedPublisher.reveal()
+		verify(timeout = 5_000) {
 			spied.updateShortcuts(
 				match { list ->
 					list.associate { it.id to it.shortLabel.toString() } ==
 						mapOf(
 							id("/p/p1") to "p1",
+							// The label the menu showed, the project's name, not its folder's.
+							id("/p/folder") to "Named",
 							id("/p/gone") to context.getString(com.itsaky.androidide.resources.R.string.shortcut_project_unavailable),
 						) &&
 						list.single { it.id == id("/p/p1") }.intent?.getStringExtra(ShortcutRequest.EXTRA_LOCATION) == "/p/p1" &&
-						list.single { it.id == id("/p/gone") }.intent?.hasExtra(ShortcutRequest.EXTRA_LOCATION) == false
+						list.single { it.id == id("/p/gone") }.intent?.hasExtra(ShortcutRequest.EXTRA_LOCATION) == false &&
+						list.none { it.extras?.getBoolean(AppShortcutPublisher.EXTRA_CONCEALED) == true }
 				},
 			)
 		}
+		waitUntil { id("/p/gone") in disabledPinnedIds() }
 		assertThat(disabledPinnedIds()).contains(id("/p/gone"))
 		assertThat(disabledPinnedIds()).doesNotContain(id("/p/p1"))
+	}
+
+	@Test
+	fun `a project named like the disguise is not taken for a concealed pin`() {
+		for (i in 1..4) runBlocking { dao.insert(project("p$i", i.toLong())) }
+		pinWithLabel(id("/p/p1"), stealthName)
+		val (spied, spiedPublisher) = spiedPublisher()
+		runBlocking { spiedPublisher.reconcile(listOf(project("p4", 4), project("p3", 3), project("p2", 2))) }
+		verify(exactly = 0) { spied.updateShortcuts(any()) }
+	}
+
+	@Test
+	fun `a start after a conceal does not undo it, only a reveal does`() {
+		runBlocking { dao.insert(project("c", 3)) }
+		publisher.conceal()
+		publisher.start()
+		Thread.sleep(300)
+		assertThat(allDynamicIds()).isEmpty()
+		publisher.reveal()
+		waitUntil { allDynamicIds().size == 3 }
+		assertThat(allDynamicIds()).hasSize(3)
+	}
+
+	@Test
+	fun `a cold start while hidden does nothing when no shortcut shows`() {
+		concealedState = true
+		val (spied, spiedPublisher) = spiedPublisher()
+		spiedPublisher.start()
+		Thread.sleep(300)
+		verify(exactly = 0) { spied.removeAllDynamicShortcuts() }
+	}
+
+	@Test
+	fun `a cold start while hidden retries a pin whose relabel was refused`() {
+		// A disabled pin that never got the concealed mark: Robolectric's shadow cannot show a disabled pin
+		// (its pinned copies always read as enabled), so the launcher's answer is stubbed.
+		val refused =
+			mockk<ShortcutInfo> {
+				every { id } returns id("/p/a")
+				every { isEnabled } returns false
+				every { extras } returns null
+			}
+		concealedState = true
+		val (spied, spiedPublisher) = spiedPublisher()
+		every { spied.pinnedShortcuts } returns listOf(refused)
+		every { spied.dynamicShortcuts } returns emptyList()
+		spiedPublisher.start()
+		verify(timeout = 5_000) { spied.updateShortcuts(match { list -> list.any { it.id == id("/p/a") } }) }
 	}
 
 	@Test

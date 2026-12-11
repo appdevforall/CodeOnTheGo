@@ -22,6 +22,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.os.PersistableBundle
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -36,6 +37,9 @@ import com.itsaky.androidide.security.LauncherAliasManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.io.File
@@ -78,18 +82,22 @@ class AppShortcutPublisher(
 	 * would create a new, empty one.
 	 */
 	fun start() {
-		if (isConcealed(context)) {
-			synchronized(lock) {
+		synchronized(lock) {
+			// Decided under the lock, and only reveal() clears the flag: a hide landing between a check made
+			// outside it and the start of the observer would otherwise be undone.
+			if (concealed || isConcealed(context)) {
 				concealed = true
 				job?.cancel()
 				job = null
+				// Off the main thread, and only when a shortcut still shows: every cold start while hidden comes
+				// here. Nothing is done if a reveal came first.
+				scope.launch {
+					synchronized(lock) {
+						if (concealed && isConcealed(context) && anyShowing()) concealLocked()
+					}
+				}
+				return
 			}
-			// Off the main thread, and only when a shortcut still shows: every cold start while hidden comes here.
-			scope.launch { if (anyShowing()) conceal() }
-			return
-		}
-		synchronized(lock) {
-			concealed = false
 			if (job?.isActive == true) return
 			job =
 				scope.launch {
@@ -114,31 +122,36 @@ class AppShortcutPublisher(
 	 * touches the recent-projects database, which a wipe is about to close.
 	 */
 	fun conceal() {
-		synchronized(lock) {
-			concealed = true
-			job?.cancel()
-			job = null
-			val manager = runCatching { context.getSystemService(ShortcutManager::class.java) }.getOrNull() ?: return
-			val pinned = runCatching { manager.pinnedShortcuts.filter { isOurs(it.id) } }.getOrDefault(emptyList())
-			if (pinned.isNotEmpty()) {
-				runCatching {
-					val neutral = pinned.map { neutralShortcut(it.id) }
-					if (!ShortcutManagerCompat.updateShortcuts(context, neutral)) {
-						logger.warn("The launcher did not accept the neutral labels for the pinned shortcuts")
-					}
-				}.onFailure { logger.warn("Could not relabel the pinned shortcuts", it) }
-				runCatching { manager.disableShortcuts(pinned.map { it.id }) }
-					.onFailure { logger.warn("Could not disable the pinned shortcuts", it) }
-			}
-			runCatching { manager.removeAllDynamicShortcuts() }
-				.onFailure { logger.warn("Could not remove the dynamic shortcuts", it) }
-		}
+		synchronized(lock) { concealLocked() }
 	}
 
+	private fun concealLocked() {
+		concealed = true
+		job?.cancel()
+		job = null
+		val manager = runCatching { context.getSystemService(ShortcutManager::class.java) }.getOrNull() ?: return
+		val pinned = runCatching { manager.pinnedShortcuts.filter { isOurs(it.id) } }.getOrDefault(emptyList())
+		if (pinned.isNotEmpty()) {
+			runCatching {
+				val neutral = pinned.map { neutralShortcut(it.id) }
+				if (!ShortcutManagerCompat.updateShortcuts(context, neutral)) {
+					logger.warn("The launcher did not accept the neutral labels for the pinned shortcuts")
+				}
+			}.onFailure { logger.warn("Could not relabel the pinned shortcuts", it) }
+			runCatching { manager.disableShortcuts(pinned.map { it.id }) }
+				.onFailure { logger.warn("Could not disable the pinned shortcuts", it) }
+		}
+		runCatching { manager.removeAllDynamicShortcuts() }
+			.onFailure { logger.warn("Could not remove the dynamic shortcuts", it) }
+	}
+
+	// A pin still enabled, or one whose relabel a rate limit refused (not marked concealed), still shows the
+	// IDE; so does any dynamic shortcut. Every cold start while hidden retries until none does.
 	private fun anyShowing(): Boolean =
 		runCatching {
 			val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
-			manager.dynamicShortcuts.isNotEmpty() || manager.pinnedShortcuts.any { isOurs(it.id) && it.isEnabled }
+			manager.dynamicShortcuts.isNotEmpty() ||
+				manager.pinnedShortcuts.any { isOurs(it.id) && (it.isEnabled || !isConcealedPin(it)) }
 		}.getOrDefault(true)
 
 	/** Ends a [conceal] when the exit gesture ends Instant Hide: the menu and the pinned copies come back. */
@@ -188,10 +201,20 @@ class AppShortcutPublisher(
 			gone = dropped.filter { it !in listed }
 			relisted = dropped.filter { it in listed }.associateWith { listed.getValue(it) }
 		}
+		// A concealed pin of a listed project gets its own label back, as the menu shows it: the whole list is
+		// read only when there is one.
+		val names =
+			if (relisted.keys.any { id -> pinnedOurs.any { it.id == id && isConcealedPin(it) } }) {
+				recentProjects.observeNewest(Int.MAX_VALUE).first().associate { it.location to labelOf(it) }
+			} else {
+				emptyMap()
+			}
 
+		// A cancelled observer (a conceal cancels it) must not reach the launcher after a reveal.
+		currentCoroutineContext().ensureActive()
 		synchronized(lock) {
-			if (concealed) return
-			apply(manager, wanted, wantedIds, relisted, gone, pinnedOurs)
+			if (concealed || isConcealed(context)) return
+			apply(manager, wanted, wantedIds, relisted, gone, pinnedOurs, names)
 		}
 	}
 
@@ -202,14 +225,14 @@ class AppShortcutPublisher(
 		relisted: Map<String, String>,
 		gone: List<String>,
 		pinnedOurs: List<ShortcutInfo>,
+		names: Map<String, String>,
 	) {
 		// A pinned copy outside the menu keeps what a conceal gave it (the disguise's name and icon, an
 		// intent naming no project) until it is restored here: its project's folder name and intent while
 		// still listed, a generic label once its project left the list. A pin never concealed is left as is.
-		val neutralLabel = context.getString(string.stealth_app_name)
-		val concealedPins = pinnedOurs.filter { it.shortLabel?.toString() == neutralLabel }.map { it.id }.toSet()
+		val concealedPins = pinnedOurs.filter(::isConcealedPin).map { it.id }.toSet()
 		val changed =
-			relisted.filterKeys { it in concealedPins }.map { (id, location) -> restoredPin(id, location) } +
+			relisted.filterKeys { it in concealedPins }.map { (id, location) -> restoredPin(id, location, names[location]) } +
 				gone.filter { it in concealedPins }.map { unavailablePin(it) }
 		if (changed.isNotEmpty() && !ShortcutManagerCompat.updateShortcuts(context, changed)) {
 			logger.warn("The launcher did not accept the labels for the pinned shortcuts")
@@ -309,7 +332,8 @@ class AppShortcutPublisher(
 	private fun restoredPin(
 		id: String,
 		location: String,
-	): ShortcutInfoCompat = pinUpdate(id, File(location).name.ifBlank { location }, openRecentIntent(location))
+		label: String?,
+	): ShortcutInfoCompat = pinUpdate(id, label ?: File(location).name.ifBlank { location }, openRecentIntent(location))
 
 	private fun unavailablePin(id: String): ShortcutInfoCompat =
 		pinUpdate(
@@ -329,6 +353,7 @@ class AppShortcutPublisher(
 			.setLongLabel(label)
 			.setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_open_project))
 			.setIntent(intent)
+			.setExtras(PersistableBundle().apply { putBoolean(EXTRA_CONCEALED, false) })
 			.build()
 
 	// What a pinned copy shows while concealed: the disguise's name and icon, and an intent that carries no
@@ -342,6 +367,9 @@ class AppShortcutPublisher(
 			.setLongLabel(label)
 			.setIcon(IconCompat.createWithResource(context, icon))
 			.setIntent(Intent(context, ShortcutActivity::class.java).setAction(Intent.ACTION_MAIN))
+			// The mark, not the label, says a pin is concealed: the label can be translated, and a project can
+			// be named like the disguise.
+			.setExtras(PersistableBundle().apply { putBoolean(EXTRA_CONCEALED, true) })
 			.build()
 	}
 
@@ -359,5 +387,9 @@ class AppShortcutPublisher(
 		val FIXED_IDS = listOf(ID_CREATE_PROJECT, ID_OPEN_PROJECT)
 
 		fun isOurs(id: String) = id.startsWith(ID_PREFIX) || id in FIXED_IDS
+
+		internal const val EXTRA_CONCEALED = "concealed"
+
+		internal fun isConcealedPin(info: ShortcutInfo) = info.extras?.getBoolean(EXTRA_CONCEALED, false) == true
 	}
 }

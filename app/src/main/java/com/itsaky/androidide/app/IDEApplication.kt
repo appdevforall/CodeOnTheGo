@@ -37,6 +37,7 @@ import com.itsaky.androidide.di.templateModule
 import com.itsaky.androidide.floating.model.DockingManager
 import com.itsaky.androidide.handlers.GlitchTipDiagnosticsContext
 import com.itsaky.androidide.launchershortcuts.AppShortcutPublisher
+import com.itsaky.androidide.launchershortcuts.LauncherShortcutHooks
 import com.itsaky.androidide.plugins.manager.core.PluginManager
 import com.itsaky.androidide.security.InstantHide
 import com.itsaky.androidide.security.WipeService
@@ -211,17 +212,15 @@ class IDEApplication :
 		// other apps and would otherwise stay on top of the disguise.
 		// The launcher shortcuts go with every hide and wipe and come back when a hide ends (ADFA-7375); a
 		// project switch the editor holds is dropped, so it cannot open as the editor closes.
+		val shortcutHooks =
+			LauncherShortcutHooks(
+				publisher = { GlobalContext.get().get<AppShortcutPublisher>() },
+				pendingOpen = { GlobalContext.get().get<PendingDeepLinkOpen>() },
+			)
 		InstantHide.register(
 			this,
-			onConceal = {
-				runCatching { GlobalContext.get().get<PendingDeepLinkOpen>().supersede() }
-				runCatching { GlobalContext.get().get<AppShortcutPublisher>().conceal() }
-					.onFailure { logger.warn("Could not conceal the launcher shortcuts", it) }
-			},
-			onReveal = {
-				runCatching { GlobalContext.get().get<AppShortcutPublisher>().reveal() }
-					.onFailure { logger.warn("Could not restore the launcher shortcuts", it) }
-			},
+			onConceal = { shortcutHooks.conceal() },
+			onReveal = { shortcutHooks.reveal() },
 		) {
 			DockingManager.windows.value.forEach { tab -> DockingManager.close(tab.id) }
 		}
