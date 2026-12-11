@@ -26,6 +26,10 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.GsonBuilder
+import com.itsaky.androidide.handlers.transform.TransformCountRepository
+import com.itsaky.androidide.handlers.transform.TransformCountStore
+import com.itsaky.androidide.handlers.transform.TransformProgress
+import com.itsaky.androidide.handlers.transform.TransformRunKind
 import com.itsaky.androidide.models.OpenedFilesCache
 import com.itsaky.androidide.models.SearchResult
 import com.itsaky.androidide.projects.IProjectManager
@@ -64,6 +68,11 @@ class EditorViewModel : ViewModel() {
 	 * one has never seen a failure, so the recovery flash that only fires after one is lost.
 	 */
 	val quickBuildFlashes = QuickBuildFlashes()
+
+	/** The running sync's or build's transform progress (ADFA-7442), here for the reason above. */
+	val transformProgress = TransformProgress()
+
+	private val transformCounts = TransformCountRepository()
 
 	data class SearchResultSection(
 		val title: String?,
@@ -612,6 +621,27 @@ class EditorViewModel : ViewModel() {
 			return ""
 		}
 		return manager.projectDir.name
+	}
+
+	/** Starts a run and loads the project's stored total under [key] off the main thread. */
+	fun startTransformRun(
+		projectDir: File?,
+		kind: TransformRunKind,
+		key: String,
+	) {
+		val generation = transformProgress.start(kind, key)
+		if (projectDir == null) return
+		viewModelScope.launch {
+			transformProgress.setExpectedTotal(generation, transformCounts.expectedTotal(projectDir, key))
+		}
+	}
+
+	/** After a successful run only. */
+	fun saveTransformCount(projectDir: File?) {
+		val key = transformProgress.key ?: return
+		val count = transformProgress.lastCount
+		if (projectDir == null || count < TransformCountStore.MIN_STORED_COUNT) return
+		viewModelScope.launch { transformCounts.record(projectDir, key, count) }
 	}
 }
 

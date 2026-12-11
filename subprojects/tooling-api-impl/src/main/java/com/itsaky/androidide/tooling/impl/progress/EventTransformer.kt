@@ -34,10 +34,7 @@ import com.itsaky.androidide.tooling.events.test.TestFinishEvent
 import com.itsaky.androidide.tooling.events.test.TestOperationResult
 import com.itsaky.androidide.tooling.events.test.TestProgressEvent
 import com.itsaky.androidide.tooling.events.test.TestStartEvent
-import com.itsaky.androidide.tooling.events.transform.TransformFinishEvent
 import com.itsaky.androidide.tooling.events.transform.TransformOperationDescriptor.SubjectDescriptor
-import com.itsaky.androidide.tooling.events.transform.TransformOperationResult
-import com.itsaky.androidide.tooling.events.transform.TransformStartEvent
 import com.itsaky.androidide.tooling.events.work.WorkItemFinishEvent
 import com.itsaky.androidide.tooling.events.work.WorkItemOperationResult
 import com.itsaky.androidide.tooling.events.work.WorkItemProgressEvent
@@ -62,7 +59,6 @@ import org.gradle.tooling.events.task.TaskSuccessResult
 import org.gradle.tooling.events.test.TestOperationDescriptor
 import org.gradle.tooling.events.test.TestSuccessResult
 import org.gradle.tooling.events.transform.TransformOperationDescriptor
-import org.gradle.tooling.events.transform.TransformSuccessResult
 import org.gradle.tooling.events.work.WorkItemOperationDescriptor
 import org.gradle.tooling.events.work.WorkItemSuccessResult
 import org.gradle.tooling.model.ProjectIdentifier
@@ -335,39 +331,6 @@ class EventTransformer {
 			com.itsaky.androidide.tooling.events.test.TestOperationDescriptor(
 				name = descriptor.name,
 				displayName = descriptor.displayName,
-			)
-
-		// ----------------------- TRANSFORM -------------------------
-		@JvmStatic
-		fun transformStart(event: org.gradle.tooling.events.transform.TransformStartEvent): TransformStartEvent =
-			TransformStartEvent(
-				eventTime = event.eventTime,
-				displayName = event.displayName,
-				descriptor = transformDescriptor(event.descriptor),
-			)
-
-		@JvmStatic
-		fun transformProgress(event: org.gradle.tooling.events.transform.TransformProgressEvent): TransformStartEvent =
-			TransformStartEvent(
-				eventTime = event.eventTime,
-				displayName = event.displayName,
-				descriptor = transformDescriptor(event.descriptor),
-			)
-
-		@JvmStatic
-		fun transformFinish(event: org.gradle.tooling.events.transform.TransformFinishEvent): TransformFinishEvent =
-			TransformFinishEvent(
-				eventTime = event.eventTime,
-				displayName = event.displayName,
-				operationDescriptor = transformDescriptor(event.descriptor),
-				result = transformResult(event.result),
-			)
-
-		private fun transformResult(result: org.gradle.tooling.events.transform.TransformOperationResult): TransformOperationResult =
-			TransformOperationResult(
-				success = result is TransformSuccessResult,
-				startTime = result.startTime,
-				endTime = result.endTime,
 			)
 
 		private fun transformDescriptor(

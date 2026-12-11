@@ -67,6 +67,7 @@ import com.itsaky.androidide.tooling.events.test.TestOperationDescriptor
 import com.itsaky.androidide.tooling.events.test.TestOperationResult
 import com.itsaky.androidide.tooling.events.test.TestProgressEvent
 import com.itsaky.androidide.tooling.events.test.TestStartEvent
+import com.itsaky.androidide.tooling.events.transform.TransformCountEvent
 import com.itsaky.androidide.tooling.events.transform.TransformFinishEvent
 import com.itsaky.androidide.tooling.events.transform.TransformOperationDescriptor
 import com.itsaky.androidide.tooling.events.transform.TransformProgressEvent
@@ -163,6 +164,7 @@ object ToolingApiLauncher {
 			TransformProgressEvent::class.java,
 			TransformStartEvent::class.java,
 			TransformFinishEvent::class.java,
+			TransformCountEvent::class.java,
 			WorkItemProgressEvent::class.java,
 			WorkItemStartEvent::class.java,
 			WorkItemFinishEvent::class.java,

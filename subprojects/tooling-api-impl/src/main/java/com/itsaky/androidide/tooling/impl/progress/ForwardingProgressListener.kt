@@ -18,6 +18,8 @@
 package com.itsaky.androidide.tooling.impl.progress
 
 import com.itsaky.androidide.tooling.api.IToolingApiClient
+import com.itsaky.androidide.tooling.events.internal.DefaultOperationDescriptor
+import com.itsaky.androidide.tooling.events.transform.TransformCountEvent
 import com.itsaky.androidide.tooling.impl.Main
 import org.gradle.tooling.events.FinishEvent
 import org.gradle.tooling.events.ProgressEvent
@@ -34,75 +36,109 @@ import org.gradle.tooling.events.task.TaskStartEvent
 import org.gradle.tooling.events.test.TestFinishEvent
 import org.gradle.tooling.events.test.TestProgressEvent
 import org.gradle.tooling.events.test.TestStartEvent
-import org.gradle.tooling.events.transform.TransformFinishEvent
-import org.gradle.tooling.events.transform.TransformProgressEvent
-import org.gradle.tooling.events.transform.TransformStartEvent
 import org.gradle.tooling.events.work.WorkItemFinishEvent
 import org.gradle.tooling.events.work.WorkItemProgressEvent
 import org.gradle.tooling.events.work.WorkItemStartEvent
+import org.slf4j.LoggerFactory
+import java.util.concurrent.Future
 
 /**
- * A [ProgressListener] which forwards all of its event to [IToolingApiClient].
+ * A [ProgressListener] which forwards its events to [IToolingApiClient], and reports the library
+ * transforms its launcher's run, a sync or a build, has finished so far (ADFA-7442). Those come from
+ * [TransformCacheCounter], not from transform events, which these transforms never produce.
  * @author Akash Yadav
  */
-class ForwardingProgressListener : ProgressListener {
+class ForwardingProgressListener internal constructor(
+	countAdded: () -> Int,
+	schedule: (periodMs: Long, task: Runnable) -> Future<*>,
+) : ProgressListener {
+	// Counted from here, before the run starts, so that its first transforms count.
+	constructor() : this(TransformCacheCounter.forThisProcess()::added, TransformCountPoller.sharedTimer)
 
-  override fun statusChanged(event: ProgressEvent?) {
-    if (event == null || Main.client == null) {
-      return
-    }
+	private val transformCounts =
+		TransformCountPoller(
+			countAdded = countAdded,
+			send = { count ->
+				Main.client?.onProgressEvent(TransformCountEvent(count, DISPLAY_NAME, System.currentTimeMillis(), DESCRIPTOR))
+			},
+			schedule = schedule,
+		)
 
-    // File download progress event must not be sent
-    if (event.descriptor is FileDownloadOperationDescriptor) {
-      return
-    }
+	override fun statusChanged(event: ProgressEvent?) {
+		if (event == null || Main.client == null) {
+			return
+		}
 
-    val ideEvent: com.itsaky.androidide.tooling.events.ProgressEvent =
-      when (event) {
-        is ProjectConfigurationProgressEvent ->
-          when (event) {
-            is ProjectConfigurationStartEvent -> EventTransformer.projectConfigurationStart(event)
-            is ProjectConfigurationFinishEvent -> EventTransformer.projectConfigurationFinish(event)
-            else -> EventTransformer.projectConfigurationProgress(event)
-          }
+		// Polls only once the run has started: a launcher that never runs never reaches flush().
+		transformCounts.start()
 
-        is TaskProgressEvent ->
-          when (event) {
-            is TaskStartEvent -> EventTransformer.taskStart(event)
-            is TaskFinishEvent -> EventTransformer.taskFinish(event)
-            else -> EventTransformer.taskProgress(event)
-          }
+		// File download progress event must not be sent
+		if (event.descriptor is FileDownloadOperationDescriptor) {
+			return
+		}
 
-        is TestProgressEvent ->
-          when (event) {
-            is TestStartEvent -> EventTransformer.testStart(event)
-            is TestFinishEvent -> EventTransformer.testFinish(event)
-            else -> EventTransformer.testProgress(event)
-          }
+		val ideEvent: com.itsaky.androidide.tooling.events.ProgressEvent =
+			when (event) {
+				is ProjectConfigurationProgressEvent -> {
+					when (event) {
+						is ProjectConfigurationStartEvent -> EventTransformer.projectConfigurationStart(event)
+						is ProjectConfigurationFinishEvent -> EventTransformer.projectConfigurationFinish(event)
+						else -> EventTransformer.projectConfigurationProgress(event)
+					}
+				}
 
-        is TransformProgressEvent ->
-          when (event) {
-            is TransformStartEvent -> EventTransformer.transformStart(event)
-            is TransformFinishEvent -> EventTransformer.transformFinish(event)
-            else -> EventTransformer.transformProgress(event)
-          }
+				is TaskProgressEvent -> {
+					when (event) {
+						is TaskStartEvent -> EventTransformer.taskStart(event)
+						is TaskFinishEvent -> EventTransformer.taskFinish(event)
+						else -> EventTransformer.taskProgress(event)
+					}
+				}
 
-        is WorkItemProgressEvent ->
-          when (event) {
-            is WorkItemStartEvent -> EventTransformer.workStart(event)
-            is WorkItemFinishEvent -> EventTransformer.workFinish(event)
-            else -> EventTransformer.workProgress(event)
-          }
+				is TestProgressEvent -> {
+					when (event) {
+						is TestStartEvent -> EventTransformer.testStart(event)
+						is TestFinishEvent -> EventTransformer.testFinish(event)
+						else -> EventTransformer.testProgress(event)
+					}
+				}
 
-        is StatusEvent -> EventTransformer.statusEvent(event)
-        else ->
-          when (event) {
-            is StartEvent -> EventTransformer.start(event)
-            is FinishEvent -> EventTransformer.finish(event)
-            else -> EventTransformer.progress(event)
-          }
-      }
+				is WorkItemProgressEvent -> {
+					when (event) {
+						is WorkItemStartEvent -> EventTransformer.workStart(event)
+						is WorkItemFinishEvent -> EventTransformer.workFinish(event)
+						else -> EventTransformer.workProgress(event)
+					}
+				}
 
-    Main.client?.onProgressEvent(ideEvent)
-  }
+				is StatusEvent -> {
+					EventTransformer.statusEvent(event)
+				}
+
+				else -> {
+					when (event) {
+						is StartEvent -> EventTransformer.start(event)
+						is FinishEvent -> EventTransformer.finish(event)
+						else -> EventTransformer.progress(event)
+					}
+				}
+			}
+
+		Main.client?.onProgressEvent(ideEvent)
+	}
+
+	/** Sends the last count and stops polling; call before the run's result is reported. */
+	fun flush() {
+		try {
+			transformCounts.stop()
+		} catch (err: Exception) {
+			log.warn("Could not send the final transform count", err)
+		}
+	}
+
+	private companion object {
+		const val DISPLAY_NAME = "Library transforms"
+		val DESCRIPTOR = DefaultOperationDescriptor(name = "transforms", displayName = DISPLAY_NAME)
+		val log = LoggerFactory.getLogger(ForwardingProgressListener::class.java)
+	}
 }

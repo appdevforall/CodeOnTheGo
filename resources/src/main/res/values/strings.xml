@@ -130,6 +130,24 @@
 	<string name="msg_sync_after_build">A build is running. Sync once it finishes.</string>
 	<string name="preparing">Preparing</string>
 	<string name="preparing_first">Initializing a project may take a few moments.</string>
+	<!-- ADFA-7442: the status line while Gradle transforms a project's libraries. -->
+	<!-- Status line, left part, when the total is unknown. %1$s is the number of preparation steps (Gradle transforms) finished so far; one library can take several, so the line says steps, not libraries. -->
+	<string name="transform_progress_done">Preparing libraries: step %1$s done</string>
+	<!-- Status line, left part, when the total is known. %1$s is the number of the preparation step reached; %2$s is the expected number of steps. Both count steps, not libraries. -->
+	<string name="transform_progress_of_total">Preparing libraries: step %1$s of about %2$s</string>
+	<!-- Status line, right part, shown while the time left is unknown. %1$s is the time since preparing began, as m:ss or h:mm:ss. -->
+	<string name="transform_elapsed">%1$s elapsed</string>
+	<!-- Status line, right part. %1$d is the whole minutes left, 1 or more. -->
+	<plurals name="transform_minutes_left">
+		<item quantity="one">about %1$d min left</item>
+		<item quantity="other">about %1$d min left</item>
+	</plurals>
+	<!-- Status line, right part, when under a minute is left. -->
+	<string name="transform_almost_done">almost done</string>
+	<!-- Status line. %1$s is the left part (progress); %2$s is the right part (time elapsed or left). -->
+	<string name="transform_status_line">%1$s, %2$s</string>
+	<!-- Notice shown once after an app update, while libraries are being prepared again. -->
+	<string name="msg_transform_notice">The first build after this update prepares the project\'s libraries again. This takes several minutes on slower phones.</string>
 	<string name="msg_installing_gradlew">Gradle wrapper is not available.\nInstalling a default one. Gradle v7.4 will be downloaded if necessary.</string>
 	<string name="run">Run</string>
 	<string name="gradle" translatable="false">Gradle</string>
