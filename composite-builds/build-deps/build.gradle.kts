@@ -23,15 +23,14 @@ plugins {
 	id("build-logic.root-project")
 	alias(libs.plugins.android.application) apply false
 	alias(libs.plugins.android.library) apply false
-	alias(libs.plugins.kotlin.android) apply false
 	alias(libs.plugins.kotlin.jvm) apply false
 }
 
 allprojects {
 	plugins.withId("java-library") {
 		extensions.configure<JavaPluginExtension> {
-			sourceCompatibility = JavaVersion.VERSION_17
-			targetCompatibility = JavaVersion.VERSION_17
+			sourceCompatibility = JavaVersion.VERSION_21
+			targetCompatibility = JavaVersion.VERSION_21
 		}
 	}
 
@@ -40,6 +39,6 @@ allprojects {
 	}
 
 	tasks.withType<KotlinCompile> {
-		compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+		compilerOptions.jvmTarget.set(JvmTarget.JVM_21)
 	}
 }

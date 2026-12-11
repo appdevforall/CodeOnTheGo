@@ -1,8 +1,8 @@
+import com.itsaky.androidide.plugins.conf.configureApiDump
+
 plugins {
 	alias(libs.plugins.android.library)
-	alias(libs.plugins.kotlin.android)
 	alias(libs.plugins.kotlin.parcelize)
-	alias(libs.plugins.binary.compatibility.validator)
 }
 
 android {
@@ -21,7 +21,6 @@ android {
 
 kotlin {
 	compilerOptions {
-		jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 		// Emit metadata every supported on-device Kotlin compiler can read (<= 2.0.0), so a
 		// device still on an older bundled toolchain keeps working after a KOTLIN_VERSION bump.
 		// This jar ships in the plugin-api coordinate on-device plugins compile against.
@@ -31,7 +30,14 @@ kotlin {
 	}
 }
 
-apiValidation {
+// Set on the tasks, not the extension: the root build sets every KotlinCompile task to
+// BuildConfig.JAVA_VERSION, and a task value beats the extension's. This published jar stays
+// on Java 17 so plugin authors building on a JDK 17 can still compile against it.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+	compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+}
+
+configureApiDump("release") {
 	ignoredClasses.add("com.itsaky.androidide.plugins.api.BuildConfig")
 	nonPublicMarkers.add("com.itsaky.androidide.plugins.base.InternalPluginApi")
 }

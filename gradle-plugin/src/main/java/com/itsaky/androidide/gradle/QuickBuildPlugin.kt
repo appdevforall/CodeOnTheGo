@@ -161,10 +161,9 @@ class QuickBuildPlugin : Plugin<Project> {
 		// plugin is applied from CoGo's init script (afterEvaluate, before AGP finalizes
 		// the DSL). Wrap it so the getter runs at task-graph time instead.
 		val bootClasspath = target.provider { components.sdkComponents.bootClasspath }.flatMap { it }
-		// Not onDebuggableVariants: that helper reads variantBuilder.debuggable in
-		// beforeVariants, which AGP 8.11 rejects (PropertyAccessNotAllowedException)
-		// when the plugin is applied from CoGo's init script. variant.debuggable in
-		// onVariants is the sanctioned read.
+		// Not onDebuggableVariants: that helper reads the build type DSL so it compiles
+		// against AGP_VERSION_MINIMUM. Quick Build needs a newer AGP anyway, so it can use
+		// variant.debuggable, which also honors a beforeVariants override.
 		components.onVariants { variant ->
 			if (variant.debuggable) {
 				configureVariant(
