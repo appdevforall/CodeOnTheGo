@@ -19,7 +19,9 @@ import java.net.ServerSocket
 import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
@@ -42,6 +44,7 @@ class DownloadUtilsCacheTest {
 	fun restoreState() {
 		DownloadUtils.lockWaitMillis = oldLockWait
 		DownloadUtils.pruneRecheckHook = null
+		DownloadUtils.beforeCopyHook = null
 		children.forEach { it.destroyForcibly() }
 	}
 
@@ -401,8 +404,14 @@ class DownloadUtilsCacheTest {
 		val cp =
 			listOf(
 				System.getProperty("java.class.path"),
-				LockHolderMain::class.java.protectionDomain.codeSource.location.path,
-				Unit::class.java.protectionDomain.codeSource.location.path,
+				File(
+					LockHolderMain::class.java.protectionDomain.codeSource.location
+						.toURI(),
+				).path,
+				File(
+					Unit::class.java.protectionDomain.codeSource.location
+						.toURI(),
+				).path,
 			).joinToString(File.pathSeparator)
 		val process =
 			ProcessBuilder(
@@ -654,6 +663,89 @@ class DownloadUtilsCacheTest {
 		assertThat(dest.readBytes()).isEqualTo(content)
 		assertThat(File(cache, "$sha/x.jar").exists()).isFalse()
 		assertThat(build.listFiles()!!.map { it.name }).containsExactly("x.jar")
+	}
+
+	@Test
+	fun vanishedEntryWithUnusableCacheFallsBackToDestination() {
+		val cache = tmp.newFolder("cache")
+		val build = tmp.newFolder("build")
+		val dest = File(build, "x.jar")
+		// After the first locked section: the entry is pruned and the cache becomes unusable (a directory
+		// where the lock file should be), so the re-download under the lock cannot happen.
+		DownloadUtils.beforeCopyHook = {
+			File(cache, "$sha/x.jar").delete()
+			File(cache, "$sha.lock").apply {
+				delete()
+				mkdirs()
+			}
+		}
+
+		DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
+
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(build.listFiles()!!.map { it.name }).containsExactly("x.jar")
+	}
+
+	@Test
+	fun symlinkedLockFileFallsBackAndLeavesTheLinkTargetAlone() {
+		val cache = tmp.newFolder("cache")
+		val outside = File(tmp.newFolder("outside"), "target")
+		createSymlinkOrSkip(File(cache, "$sha.lock"), outside)
+		val build = tmp.newFolder("build")
+		val dest = File(build, "x.jar")
+
+		DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
+
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(outside.exists()).isFalse()
+		assertThat(File(cache, "$sha/x.jar").exists()).isFalse()
+		assertThat(build.listFiles()!!.map { it.name }).containsExactly("x.jar")
+	}
+
+	/**
+	 * Holds [lockFile] with a channel of this JVM while [block] runs, like another classloader's copy of
+	 * DownloadUtils would. Closing this channel, or any other channel on the file, releases the lock.
+	 */
+	private fun <T> withLockHeldInThisJvm(
+		lockFile: File,
+		block: () -> T,
+	): T =
+		FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+			val lock = channel.lock()
+			val result = block()
+			assertThat(lock.isValid).isTrue()
+			result
+		}
+
+	@Test(timeout = 60_000)
+	fun downloadProceedsWithoutTheLockWhenThisJvmAlreadyHoldsIt() {
+		val cache = tmp.newFolder("cache")
+		val lockFile = File(cache, "$sha.lock")
+		val dest = File(tmp.newFolder("build"), "x.jar")
+
+		withLockHeldInThisJvm(lockFile) {
+			DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
+
+			assertThat(dest.readBytes()).isEqualTo(content)
+			assertThat(File(cache, "$sha/x.jar").readBytes()).isEqualTo(content)
+			// A channel we closed would have dropped the lock of the other holder.
+			assertThat(isHeldElsewhere(lockFile)).isTrue()
+		}
+	}
+
+	@Test(timeout = 60_000)
+	fun pruneSkipsEntryWhenThisJvmAlreadyHoldsItsLock() {
+		val cache = tmp.newFolder("cache")
+		val entry = staleEntry(cache, "busy")
+		val lockFile = File(cache, "busy.lock")
+
+		withLockHeldInThisJvm(lockFile) {
+			DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
+
+			assertThat(entry.exists()).isTrue()
+			assertThat(File(entry, "x.jar").exists()).isTrue()
+			assertThat(isHeldElsewhere(lockFile)).isTrue()
+		}
 	}
 
 	/** An http URL whose connection fails in getInputStream and counts disconnect() calls. */

@@ -83,6 +83,18 @@ object DownloadUtils {
 	/** Runs in [pruneCache] once an entry is locked, before its age is checked again. Tests only. */
 	internal var pruneRecheckHook: ((File) -> Unit)? = null
 
+	/** Runs in [downloadFileCached] after the entry is verified, just before it is copied. Tests only. */
+	internal var beforeCopyHook: (() -> Unit)? = null
+
+	/**
+	 * Lock-file channels kept open on purpose, by canonical lock path. A channel lands here when its file is
+	 * already locked in this JVM by a copy of this class loaded by another classloader (so [entryLocks] did not
+	 * serialize us and [FileChannel.tryLock] threw [OverlappingFileLockException]). Closing ANY channel on the
+	 * file releases ALL locks this process holds on it (POSIX), including the other copy's, so we never close
+	 * these. At most one is kept per lock file and it is reused by later calls, so the cost is one descriptor.
+	 */
+	private val retainedChannels = ConcurrentHashMap<String, FileChannel>()
+
 	/**
 	 * One lock per entry in this JVM, keyed by the canonical path of the lock file. [FileChannel.lock] is per
 	 * process: a second attempt from the same JVM throws [OverlappingFileLockException], and closing any channel
@@ -100,6 +112,8 @@ object DownloadUtils {
 	internal fun resetPruneGuardForTests() {
 		pruned.set(false)
 		requested.clear()
+		retainedChannels.values.forEach { runCatching { it.close() } }
+		retainedChannels.clear()
 	}
 
 	/**
@@ -139,12 +153,13 @@ object DownloadUtils {
 	 * `*.tmp` files left by a killed build are removed by [pruneCache], which skips entries whose lock is held.
 	 *
 	 * Waiting for a lock is bounded by [lockWaitMillis]. On expiry this logs a warning and goes on without the
-	 * lock: a duplicate download is safe, a hang is not.
+	 * lock: a duplicate download is safe, a hang is not. The same applies when this JVM already holds the file
+	 * lock through another classloader's copy of this class ([OverlappingFileLockException]).
 	 *
 	 * If the cache cannot be used at all (the entry directory cannot be created, or the lock file cannot be
-	 * opened or locked: read-only Gradle home, NFS without lock support), this logs a warning and skips the
-	 * cache. A [destination] that already has the expected checksum is used as it is; otherwise the file is
-	 * downloaded straight to [destination].
+	 * opened or locked, or it is a symbolic link: read-only Gradle home, NFS without lock support), this logs a
+	 * warning and skips the cache. A [destination] that already has the expected checksum is used as it is;
+	 * otherwise the file is downloaded straight to [destination].
 	 */
 	fun downloadFileCached(
 		url: URL,
@@ -214,14 +229,21 @@ object DownloadUtils {
 		val tmp = File.createTempFile(tempPrefix(destination), ".tmp", destination.parentFile)
 		try {
 			try {
+				beforeCopyHook?.invoke()
 				Files.copy(cached.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
 			} catch (e: NoSuchFileException) {
 				// The entry vanished between the check and the copy (pruned by another build): fetch it again once.
 				logger.warn("Cache entry {} disappeared; downloading again.", cached)
-				withEntryLock(sharedCacheDir, sha256Checksum, logger) {
-					if (!(cached.isFile && digest.sha256(cached) == sha256Checksum)) {
-						download(url, cached, sha256Checksum, logger)
+				try {
+					withEntryLock(sharedCacheDir, sha256Checksum, logger) {
+						if (!(cached.isFile && digest.sha256(cached) == sha256Checksum)) {
+							download(url, cached, sha256Checksum, logger)
+						}
 					}
+				} catch (u: CacheUnavailableException) {
+					logger.warn("External asset cache {} is unusable ({}); not using it.", sharedCacheDir, u.message)
+					downloadFile(url, destination, sha256Checksum, logger)
+					return
 				}
 				Files.copy(cached.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
 			}
@@ -252,12 +274,30 @@ object DownloadUtils {
 		}
 	}
 
+	/** The retained channel for [key] if there is one, else a new one. */
+	private fun openLockChannel(
+		key: String,
+		lockFile: File,
+	): FileChannel =
+		retainedChannels[key]
+			?: FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+
+	/** Closes [channel] unless it is in [retainedChannels]; see there for why a retained one stays open. */
+	private fun closeUnlessRetained(
+		key: String,
+		channel: FileChannel?,
+	) {
+		if (channel != null && retainedChannels[key] !== channel) runCatching { channel.close() }
+	}
+
 	/**
 	 * Runs [action] holding the in-JVM lock and then an exclusive file lock for the cache entry [sha256Checksum]
 	 * under [cacheRoot]. Waits at most [lockWaitMillis] for each, then goes on without it. Without the in-JVM
 	 * lock no channel is opened at all, because closing a second channel on the lock file would release the file
-	 * lock another thread of this JVM holds. Throws [CacheUnavailableException] if the entry directory or lock
-	 * file cannot be created, opened or locked; exceptions from [action] are not wrapped.
+	 * lock another thread of this JVM holds. If the file lock is already held in this JVM through another
+	 * classloader's copy of this class, [action] runs without the file lock and the channel stays open (see
+	 * [retainedChannels]). Throws [CacheUnavailableException] if the entry directory or lock file cannot be
+	 * created, opened or locked, or the lock file is a symbolic link; exceptions from [action] are not wrapped.
 	 */
 	private fun <T> withEntryLock(
 		cacheRoot: File,
@@ -267,12 +307,17 @@ object DownloadUtils {
 	): T {
 		val entryDir = File(cacheRoot, sha256Checksum)
 		val lockFile = lockFileFor(cacheRoot, sha256Checksum)
+		var key = ""
 		val jvmLock =
 			try {
+				if (Files.isSymbolicLink(lockFile.toPath())) {
+					throw IOException("Lock file $lockFile is a symbolic link")
+				}
 				if (!entryDir.isDirectory && !entryDir.mkdirs() && !entryDir.isDirectory) {
 					throw IOException("Unable to create directory $entryDir")
 				}
-				entryLocks.computeIfAbsent(lockFile.canonicalPath) { ReentrantLock() }
+				key = lockFile.canonicalPath
+				entryLocks.computeIfAbsent(key) { ReentrantLock() }
 			} catch (e: IOException) {
 				throw CacheUnavailableException(e)
 			}
@@ -285,21 +330,26 @@ object DownloadUtils {
 		try {
 			var channel: FileChannel? = null
 			var fileLock: FileLock? = null
+			var overlapping = false
 			try {
 				try {
-					val opened = FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+					val opened = openLockChannel(key, lockFile)
 					channel = opened
 					fileLock = pollUntil(deadline) { opened.tryLock() }
+				} catch (e: OverlappingFileLockException) {
+					overlapping = true
+					retainedChannels.putIfAbsent(key, channel!!)
+					logger.warn("The file lock {} is already held in this JVM; continuing without it.", lockFile)
 				} catch (e: IOException) {
 					throw CacheUnavailableException(e)
 				}
-				if (fileLock == null) {
+				if (fileLock == null && !overlapping) {
 					logger.warn("Timed out waiting for the file lock {}; continuing without it.", lockFile)
 				}
 				return action()
 			} finally {
 				runCatching { fileLock?.release() }
-				runCatching { channel?.close() }
+				closeUnlessRetained(key, channel)
 			}
 		} finally {
 			jvmLock.unlock()
@@ -357,8 +407,10 @@ object DownloadUtils {
 
 	/**
 	 * Runs [action] while holding the in-JVM lock and the file lock of [entry], both taken without waiting.
-	 * Skips the entry if either is held. The channel is opened only after the in-JVM lock is ours: closing a
-	 * second channel on a lock file this JVM already holds would release the other holder's file lock.
+	 * Skips the entry if either is held, or if this JVM already holds the file lock through another classloader's
+	 * copy of this class. The channel is opened only after the in-JVM lock is ours: closing a second channel on a
+	 * lock file this JVM already holds would release the other holder's file lock. For the same reason a channel
+	 * that hit [OverlappingFileLockException] is retained, not closed (see [retainedChannels]).
 	 */
 	private fun withPruneLock(
 		cacheRoot: File,
@@ -372,25 +424,35 @@ object DownloadUtils {
 				logger.warn("Skipping external asset cache entry {}: its lock file is a symbolic link.", entry)
 				return
 			}
-			val jvmLock = entryLocks.computeIfAbsent(lockFile.canonicalPath) { ReentrantLock() }
+			val key = lockFile.canonicalPath
+			val jvmLock = entryLocks.computeIfAbsent(key) { ReentrantLock() }
 			if (!jvmLock.tryLock()) {
 				logger.quiet("Skipping external asset cache entry {}: in use.", entry)
 				return
 			}
+			var channel: FileChannel? = null
 			try {
-				FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-					val fileLock = channel.tryLock()
-					if (fileLock == null) {
-						logger.quiet("Skipping external asset cache entry {}: in use.", entry)
-						return
-					}
+				val opened = openLockChannel(key, lockFile)
+				channel = opened
+				val fileLock =
 					try {
-						action()
-					} finally {
-						runCatching { fileLock.release() }
+						opened.tryLock()
+					} catch (e: OverlappingFileLockException) {
+						// Held through another classloader's copy of this class: in use. Do not close the channel.
+						retainedChannels.putIfAbsent(key, opened)
+						null
 					}
+				if (fileLock == null) {
+					logger.quiet("Skipping external asset cache entry {}: in use.", entry)
+					return
+				}
+				try {
+					action()
+				} finally {
+					runCatching { fileLock.release() }
 				}
 			} finally {
+				closeUnlessRetained(key, channel)
 				jvmLock.unlock()
 			}
 		} catch (e: IOException) {
