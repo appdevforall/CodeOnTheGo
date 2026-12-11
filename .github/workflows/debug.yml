@@ -184,12 +184,12 @@ jobs:
 
       # The build-logic plugins' own tests (DownloadUtilsCacheTest, AppBuildConfigSourceTest). No other
       # workflow runs them (ADFA-7418). Its own step, apart from the checks below, so that changes to
-      # those steps and this one merge cleanly in either order. The count is printed from the result
-      # XML, and zero fails the step, so a task that silently ran nothing cannot pass.
+      # those steps and this one merge cleanly in either order. The count (tests minus skipped) is printed
+      # from the result XML, and zero fails the step, so a task that silently ran nothing cannot pass.
       - name: Run build-logic plugin tests
         run: |
           flox activate -d flox/base -- ./gradlew :build-logic:plugins:test --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS"
-          count=$(cat composite-builds/build-logic/plugins/build/test-results/test/TEST-*.xml | grep -o '<testsuite [^>]*' | grep -o ' tests="[0-9]*"' | grep -o '[0-9]*' | awk '{ s += $1 } END { print s + 0 }')
+          count=$(cat composite-builds/build-logic/plugins/build/test-results/test/TEST-*.xml | grep -o '<testsuite [^>]*' | awk '{ t = 0; k = 0; if (match($0, / tests="[0-9]+"/)) t = substr($0, RSTART + 8, RLENGTH - 9); if (match($0, / skipped="[0-9]+"/)) k = substr($0, RSTART + 10, RLENGTH - 11); s += t - k } END { print s + 0 }')
           echo "build-logic plugin tests run: $count"
           if [ "$count" -eq 0 ]; then
             echo "::error::build-logic:plugins:test ran no tests."
