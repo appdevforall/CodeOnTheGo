@@ -38,8 +38,8 @@ interface RecentProjectRepository {
 	/** Whether Recents has a row for [location]. */
 	suspend fun isListed(location: String): Boolean
 
-	/** The subset of [locations] that Recents has a row for. */
-	suspend fun listedLocations(locations: List<String>): Set<String>
+	/** Every location Recents has a row for. */
+	suspend fun allLocations(): Set<String>
 
 	/** The newest [limit] projects, in the same order as the saved-projects list, again after every change to Recents. */
 	fun observeNewest(limit: Int): Flow<List<RecentProject>>

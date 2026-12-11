@@ -43,6 +43,9 @@ import java.io.File
  * (about ten), so a new writer cannot forget to update the menu. Every failure, from the table or
  * from the shortcut API, is logged and swallowed: a launcher problem must never stop the app.
  *
+ * A recent project's shortcut id is opaque ([ShortcutIds]): a pinned id is permanent and readable
+ * outside the app, so it must not carry the project's path. The path is in the shortcut's intent.
+ *
  * Only shortcuts with ids starting [ID_PREFIX] are changed. Other dynamic shortcuts of this app
  * (LeakCanary publishes one in debug builds) are kept and re-submitted unchanged with every update, and
  * count against the launcher's limit.
@@ -50,6 +53,7 @@ import java.io.File
 class AppShortcutPublisher(
 	private val context: Context,
 	private val recentProjects: RecentProjectRepository,
+	private val ids: ShortcutIds,
 	private val scope: CoroutineScope,
 ) {
 	private var job: Job? = null
@@ -93,7 +97,7 @@ class AppShortcutPublisher(
 		val budget =
 			if (limit > 0) (limit - manager.manifestShortcuts.size - otherDynamic).coerceIn(0, MAX_RECENT) else MAX_RECENT
 		val wanted = newest.take(budget)
-		val wantedIds = wanted.map { idOf(it.location) }
+		val wantedIds = wanted.map { ids.idOf(it.location) }
 
 		// A project that fell out of the newest three but is still in the list only loses its menu
 		// entry; one the user pinned to the home screen keeps working. A project that left the list
@@ -101,7 +105,8 @@ class AppShortcutPublisher(
 		val dropped = ours.map { it.id }.distinct().filter { it !in wantedIds }
 		var relisted = emptyList<String>()
 		if (dropped.isNotEmpty()) {
-			val stillListed = recentProjects.listedLocations(dropped.map(::locationOf)).map(::idOf).toSet()
+			// An id cannot be turned back into a path, so every listed path is hashed instead.
+			val stillListed = recentProjects.allLocations().map(ids::idOf).toSet()
 			val gone = dropped.filter { it !in stillListed }
 			relisted = dropped.filter { it in stillListed }
 			if (gone.isNotEmpty()) {
@@ -124,7 +129,7 @@ class AppShortcutPublisher(
 				.filter { it.id.startsWith(ID_PREFIX) }
 				.sortedBy { it.rank }
 				.map { it.id to it.shortLabel?.toString() }
-		val desired = wanted.map { idOf(it.location) to labelOf(it) }
+		val desired = wanted.map { ids.idOf(it.location) to labelOf(it) }
 		if (current != desired) {
 			val others = manager.dynamicShortcuts.filter { !it.id.startsWith(ID_PREFIX) }
 			val shortcuts = wanted.mapIndexed { rank, project -> shortcutFor(project, rank).toShortcutInfo() }
@@ -140,7 +145,7 @@ class AppShortcutPublisher(
 	): ShortcutInfoCompat {
 		val label = labelOf(project)
 		return ShortcutInfoCompat
-			.Builder(context, idOf(project.location))
+			.Builder(context, ids.idOf(project.location))
 			.setShortLabel(label)
 			.setLongLabel(label)
 			.setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_open_project))
@@ -157,11 +162,7 @@ class AppShortcutPublisher(
 	companion object {
 		private val logger = LoggerFactory.getLogger(AppShortcutPublisher::class.java)
 
-		const val ID_PREFIX = "recent:"
+		const val ID_PREFIX = ShortcutIds.ID_PREFIX
 		const val MAX_RECENT = 3
-
-		fun idOf(location: String) = ID_PREFIX + location
-
-		fun locationOf(id: String) = id.removePrefix(ID_PREFIX)
 	}
 }
