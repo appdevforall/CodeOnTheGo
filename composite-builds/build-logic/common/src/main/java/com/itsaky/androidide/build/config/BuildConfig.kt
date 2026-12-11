@@ -43,9 +43,12 @@ object BuildConfig {
 	/** The target SDK version. */
 	const val TARGET_SDK = 28
 
+	/** The Android SDK build-tools version, matching the one CoGo ships to users. */
+	const val BUILD_TOOLS_VERSION = "36.0.0"
+
 	/** The NDK version. */
 	const val NDK_VERSION = "29.0.14206865"
 
 	/** The source and target Java compatibility. */
-	val JAVA_VERSION = JavaVersion.VERSION_17
+	val JAVA_VERSION = JavaVersion.VERSION_21
 }
