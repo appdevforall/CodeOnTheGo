@@ -58,9 +58,9 @@ class SyncMetaVersionTest {
 	@Test
 	fun `a cache synced under the old application id is resynced`() {
 		val projectDir = seedProject()
-		// "2" is what every build before the org.appdevforall.codeonthego id change wrote; its
+		// "3" is what builds on stage before the org.appdevforall.codeonthego id change wrote; its
 		// models point into the old app's data dir.
-		seedSyncFiles(projectDir, metaVersion = "2")
+		seedSyncFiles(projectDir, metaVersion = "3")
 
 		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isTrue()
 		assertSyncFilesDiscarded(projectDir)

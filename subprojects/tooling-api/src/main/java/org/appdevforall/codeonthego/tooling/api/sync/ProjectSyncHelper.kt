@@ -54,7 +54,7 @@ object ProjectSyncHelper {
 	 * Also bump it when the models' absolute paths move: "3" marks the application id change to
 	 * org.appdevforall.codeonthego, whose data dir differs from the one "2" caches point into.
 	 */
-	const val SYNC_META_VERSION = "3"
+	const val SYNC_META_VERSION = "4"
 
 	private val logger = LoggerFactory.getLogger(ProjectSyncHelper::class.java)
 

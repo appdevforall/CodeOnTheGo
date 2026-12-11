@@ -133,6 +133,7 @@ import org.appdevforall.codeonthego.utils.ActionMenuUtils.showPopupWindow
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
 import org.appdevforall.codeonthego.utils.FileUtils
 import org.appdevforall.codeonthego.utils.FlashType
+import org.appdevforall.codeonthego.utils.InstallationResultHandler
 import org.appdevforall.codeonthego.utils.InstallationResultHandler.onResult
 import org.appdevforall.codeonthego.utils.IntentUtils
 import org.appdevforall.codeonthego.utils.MemoryUsageWatcher
@@ -755,7 +756,13 @@ abstract class BaseEditorActivity :
 			return
 		}
 
-		val packageName = onResult(this, intent) ?: return
+		val packageName = onResult(this, intent)
+		if (packageName == null) {
+			InstallationResultHandler.conflictPackage(intent)?.let { conflictingPackage ->
+				showInstallConflictDialog(conflictingPackage)
+			}
+			return
+		}
 		val isDebugging = event.intent.getBooleanExtra(DebugAction.ID, false)
 		if (!isDebugging) {
 			doLaunchApp(packageName)
@@ -802,6 +809,18 @@ abstract class BaseEditorActivity :
 			performLaunch()
 		}
 		builder.setNegativeButton(string.no, null)
+		builder.show()
+	}
+
+	private fun showInstallConflictDialog(packageName: String) {
+		val builder = newMaterialDialogBuilder(this)
+		builder.setTitle(string.msg_install_conflict_title)
+		builder.setMessage(getString(string.msg_install_conflict_message, packageName))
+		builder.setPositiveButton(string.action_uninstall) { dialog, _ ->
+			dialog.dismiss()
+			startActivity(InstallationResultHandler.createUninstallIntent(packageName))
+		}
+		builder.setNegativeButton(android.R.string.cancel, null)
 		builder.show()
 	}
 

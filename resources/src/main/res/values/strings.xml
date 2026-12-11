@@ -561,6 +561,9 @@
 	<string name="msg_installing_apk">Installing APK…</string>
 	<string name="msg_action_open_application">Your app is installed. Do you want to launch the app?</string>
 	<string name="msg_action_open_title_application">App installed</string>
+	<string name="msg_install_conflict_title">App signature conflict</string>
+	<string name="msg_install_conflict_message">An existing version of %1$s is installed with a different signing key (for example, built by an earlier version of Code on the Go). Uninstall the existing app to continue — this will clear its app data — then run the project again.</string>
+	<string name="action_uninstall">Uninstall</string>
 
 	<string name="title_gradle_service_notification_channel">Code on the Go Gradle build service</string>
 	<string name="msg_hex_color_code">Hex color code</string>
