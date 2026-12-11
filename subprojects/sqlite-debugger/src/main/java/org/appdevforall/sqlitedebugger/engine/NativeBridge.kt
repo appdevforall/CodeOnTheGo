@@ -43,7 +43,7 @@ internal object NativeBridge {
 	): Long
 
 	/**
-	 * `[Array<String>, ArrayList<Array<Any?>>, LongArray, Array<String?>]`: the column names, the rows,
+	 * `[Array<String>, ArrayList<Array<Any?>>, LongArray, Array<String?>]`: the column names (at most 256 bytes), the rows,
 	 * `{truncatedCells, hasMore, then the index of each cut cell}` (row * columns + column), and each
 	 * column's declared type (at most 256 bytes). [names] null binds [args] by position; otherwise `names[i]` (UTF-8) names
 	 * the parameter `args[i]` goes to. Throws [DebugEngineException].

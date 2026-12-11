@@ -297,7 +297,8 @@ class DatabaseTools internal constructor(
 				"query",
 				"Run a query",
 				"Runs one read-only SQL statement. Returns at most max_rows rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS), " +
-					"with each column's declared_type in column_types (null for an expression; cut at 256 bytes). $VALUES_NOTE " +
+					"with each column's declared_type in column_types (null for an expression; cut to at most 256 bytes, " +
+					"as are column names). $VALUES_NOTE " +
 					"TEXT cells are cut at $MAX_TEXT_BYTES bytes and BLOBs at $MAX_BLOB_BYTES: $CUT_CELLS_NOTE " +
 					"A result also stops at about " +
 					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cell bytes (has_more is then true), though the first row always " +

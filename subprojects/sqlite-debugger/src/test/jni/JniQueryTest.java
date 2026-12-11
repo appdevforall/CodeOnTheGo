@@ -447,6 +447,20 @@ public class JniQueryTest {
 		r = q(srv, "SELECT x FROM straddle");
 		eq(r.declaredTypes[0], straddle.substring(0, 255), "a declared type cut before the character across byte 256");
 		check(r.declaredTypes[0].indexOf('\uFFFD') < 0, "the cut declared type has no U+FFFD");
+		String exact = "T" + "z".repeat(255);
+		eq(Helper.exec(app, "CREATE TABLE exacttype(x " + exact + ")"), 0, "a column with a declared type of exactly 256 bytes");
+		eq(q(srv, "SELECT x FROM exacttype").declaredTypes[0], exact, "a declared type of exactly 256 bytes comes back whole");
+		// a column name is cut the same way: a quoted name can be any length, and SELECT * names it per column
+		String longName = "\u65e5".repeat(3500);  // 10500 bytes; 256 bytes would end inside the 86th character
+		eq(Helper.exec(app, "CREATE TABLE longname(\"" + longName + "\")"), 0, "a column with a 10 KB name");
+		r = q(srv, "SELECT " + String.join(", ", java.util.Collections.nCopies(50, "*")) + " FROM longname");
+		eq(r.columns.length, 50, "50 columns");
+		wrong = 0;
+		for (String c : r.columns) {
+			if (!longName.substring(0, 85).equals(c)) wrong++;
+		}
+		eq(wrong, 0, "column names other than the name's first 85 characters (255 bytes; the first is "
+				+ (r.columns[0] == null ? "null" : r.columns[0].length() + " chars") + ")");
 		eq(codeOf(srv, "SELEKT 1", new Object[0], FAR), 1, "syntax error: SQLITE_ERROR");
 
 		// one statement per call: SQLite compiles only the first, so a second is refused, not dropped
