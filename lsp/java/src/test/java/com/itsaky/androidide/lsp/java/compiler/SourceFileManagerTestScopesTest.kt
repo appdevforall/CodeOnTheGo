@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.eventbus.events.file.FileCreationEvent
 import com.itsaky.androidide.eventbus.events.file.FileDeletionEvent
 import com.itsaky.androidide.lsp.java.JavaCompilerProvider
+import com.itsaky.androidide.lsp.java.parser.Parser
 import com.itsaky.androidide.project.AndroidModels
 import com.itsaky.androidide.project.GradleModels
 import com.itsaky.androidide.projects.ProjectManagerImpl
@@ -12,8 +13,11 @@ import com.itsaky.androidide.projects.api.GradleProject
 import com.itsaky.androidide.projects.api.Workspace
 import com.itsaky.androidide.projects.models.ArtifactScope
 import com.itsaky.androidide.utils.Environment
+import jdkx.tools.JavaFileManager
 import jdkx.tools.JavaFileObject
 import jdkx.tools.StandardLocation
+import openjdk.tools.javac.api.BasicJavacTask
+import openjdk.tools.javac.file.JavacFileManager
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -212,6 +216,37 @@ class SourceFileManagerTestScopesTest {
 			assertThat(main.isStale).isFalse()
 			assertThat(fixtures.isStale).isFalse()
 		}
+	}
+
+	@Test
+	fun `a parse task does not run on the module's compile file manager`() {
+		val file = File(mainDir, "com/app/Main.java")
+		val compileManager = SourceFileManager.forModule(module)
+
+		val task = Parser.parseFile(file.toPath()).task as BasicJavacTask
+		val used = unwrapClientManager(task.context.get(JavaFileManager::class.java))
+
+		assertThat(used).isNotNull()
+		assertThat(used).isNotSameInstanceAs(compileManager)
+		// Not only this module's main manager: no cached manager of any module or scope. And a plain
+		// JavacFileManager, so a wrapper the unwrap missed can't pass.
+		assertThat(used).isNotInstanceOf(SourceFileManager::class.java)
+		assertThat(used).isInstanceOf(JavacFileManager::class.java)
+	}
+
+	/**
+	 * javac wraps a manager it did not create (such as a SourceFileManager) in
+	 * ClientCodeWrapper.WrappedJavaFileManager or a subclass; this is the one the caller passed in. A plain
+	 * JavacFileManager is not wrapped. A wrapper without the field fails here, so a javac rename
+	 * can't make the test above pass without looking inside.
+	 */
+	private fun unwrapClientManager(manager: JavaFileManager): JavaFileManager {
+		val wrapper =
+			generateSequence<Class<*>>(manager.javaClass) { it.superclass }
+				.firstOrNull { it.name.endsWith("ClientCodeWrapper\$WrappedJavaFileManager") } ?: return manager
+		val field = wrapper.getDeclaredField("clientJavaFileManager")
+		field.isAccessible = true
+		return field.get(manager) as JavaFileManager
 	}
 
 	/** The scopes whose trie holds `com.app.[name]`. */
