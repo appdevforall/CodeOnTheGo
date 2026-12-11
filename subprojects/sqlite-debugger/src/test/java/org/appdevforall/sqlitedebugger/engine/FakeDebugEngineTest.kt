@@ -59,5 +59,11 @@ class FakeDebugEngineTest {
 		val events = engine.readEvents(0, Int.MAX_VALUE).events
 		assertThat(events.map { it.seq }).containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L).inOrder()
 		assertThat(events.map { it.executionId }).containsExactly(1L, 1L, null, 77L, 1L, 50L, null).inOrder()
+
+		// a new process starts its own numbering: the old process's STATEMENT 77 links nothing there
+		engine.restartProcess("run-2")
+		engine.addEvent(event(EventKind.ROW, 90, 77))
+		val afterRestart = engine.readEvents(0, Int.MAX_VALUE).events
+		assertThat(afterRestart.single().executionId).isEqualTo(77L)
 	}
 }

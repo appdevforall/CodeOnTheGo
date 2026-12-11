@@ -22,6 +22,7 @@ class FakeDebugEngine(
 		runId = newRunId
 		buffered.clear()
 		lastSeq = 0
+		renumbered.clear()
 	}
 
 	/** Events still in the buffer, oldest first; [lastSeq] counts every event made. */
