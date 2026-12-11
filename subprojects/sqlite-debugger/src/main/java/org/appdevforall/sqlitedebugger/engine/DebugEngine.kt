@@ -95,9 +95,9 @@ interface ServerConnection : Closeable {
 	 * cut at the row or size limit is committed in full. A deadline that passes while the statement is prepared
 	 * stops it before it starts. A statement that fails, even after rows came back, returns no rows and SQLite
 	 * rolls it back, except that FAIL conflict resolution keeps the rows changed before the failing one, which the
-	 * error counts, and rows written by triggers may be kept too, which the error warns of. A failure building the
-	 * result after the write finished (an allocation failure) can leave the write committed, so a failed call is
-	 * not always safe to retry. Only a [DebugEngineException] built inside JNI says whether the write was
+	 * error counts, and rows written by triggers or foreign key actions may be kept too, which the error warns of.
+	 * A failure building the result after the write finished (an allocation failure) can leave the write
+	 * committed, so a failed call is not always safe to retry. Only a [DebugEngineException] built inside JNI says whether the write was
 	 * committed or may not have been; an [OutOfMemoryError], such as one while the Kotlin result is built after
 	 * JNI returned, does not, so never retry after one without checking the data. A transaction left open on the
 	 * connection is rolled back before the statement runs.

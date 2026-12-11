@@ -387,7 +387,9 @@ class DatabaseTools internal constructor(
 					"data still exists, which it does not after a DELETE. SQLite makes every change before the first row comes back, " +
 					"so the time limit covers the whole write. A statement that fails returns no rows, and SQLite rolls back " +
 					"its changes, except that FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows " +
-					"changed before the failing one; the error then says how many were kept. $COMMIT_UNCERTAIN_NOTE " +
+					"changed before the failing one; the error then says how many were kept. Rows written by triggers or " +
+					"foreign key actions may also be kept, even when the error counts none, so check the data before " +
+					"retrying a failed write. $COMMIT_UNCERTAIN_NOTE " +
 					"Foreign keys are enforced here whatever the app's own connections do: ON DELETE and ON UPDATE actions " +
 					"run, and a write the app could make with foreign keys off may be refused. " +
 					"Also refused: ATTACH, every PRAGMA that takes a value except user_version (no setting can be " +

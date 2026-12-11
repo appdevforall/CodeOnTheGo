@@ -717,7 +717,7 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 	// Preparing can wait on the app's lock to read the schema. A short read would then return its rows
 	// before the progress handler's first callback, so check again before it starts, as execute does.
 	if (now_ms() >= dl.at_ms) {
-		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed while the query waited to start");
 		goto done;
 	}
 
@@ -828,7 +828,8 @@ static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 // 41621). So a statement stopped at the row limit is reset, which commits all its changes and leaves
 // changes counting every row written. A statement that fails at any step, even after rows came back, returns
 // only the error. SQLite rolls it back whole, except that FAIL conflict resolution keeps the rows changed
-// before the failing one, which the error then counts, and may keep rows triggers wrote, which it cannot.
+// before the failing one, which the error then counts, and may keep rows triggers or foreign key actions wrote,
+// which it cannot.
 static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
                                    jobjectArray names, jint max_rows, jint max_text, jint max_blob, jint max_total,
                                    jlong deadline_ms) {
@@ -852,7 +853,7 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 	// Preparing can wait on the app's lock to read the schema. A short write would then run to its
 	// commit before the progress handler's first callback, so check again before it starts.
 	if (now_ms() >= dl.at_ms) {
-		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the statement started");
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed while the statement waited to start");
 		goto done;
 	}
 	// query is the tool for a read; a statement that changes nothing here would only cost an approval.
@@ -907,14 +908,16 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 			// the trigger wrote before it, with sqlite3_changes64 at 0, so 0 does not prove nothing was kept.
 			sqlite3_int64 kept = sqlite3_changes64(db);
 			char msg[512];
+			// The total also counts what triggers and foreign key actions wrote: only a total past the statement's
+			// own count means they wrote rows that may have been kept with it.
+			int others = sqlite3_total_changes64(db) - total_before > kept;
 			if (kept > 0)
-				snprintf(msg, sizeof msg,
-				         "%.300s. The %lld %s it changed before the failure %s kept: FAIL conflict resolution keeps them, "
-				         "and rows written by triggers may also have been kept",
-				         sqlite3_errmsg(db), (long long)kept, kept == 1 ? "row" : "rows", kept == 1 ? "was" : "were");
+				snprintf(msg, sizeof msg, "%.300s. The %lld %s it changed before the failure %s kept: FAIL conflict resolution keeps them%s",
+				         sqlite3_errmsg(db), (long long)kept, kept == 1 ? "row" : "rows", kept == 1 ? "was" : "were",
+				         others ? ", and rows written by triggers or foreign key actions may also have been kept" : "");
 			else
 				snprintf(msg, sizeof msg,
-				         "%.300s. Rows written by triggers may have been kept: check the data before retrying",
+				         "%.300s. Rows written by triggers or foreign key actions may have been kept: check the data before retrying",
 				         sqlite3_errmsg(db));
 			throw_engine(env, rc, msg);
 		} else throw_engine(env, rc, sqlite3_errmsg(db));

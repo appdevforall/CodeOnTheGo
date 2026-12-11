@@ -1552,6 +1552,8 @@ class DatabaseToolsTest {
 			"or paged (that would write again)",
 			"A statement that fails returns no rows",
 			"FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows",
+			"Rows written by triggers or foreign key actions may also be kept",
+			"check the data before retrying a failed write",
 			"stopped and rolled back after 1.5 s",
 			"the omitted rows cannot be recovered from this result",
 			"which it does not after a DELETE",

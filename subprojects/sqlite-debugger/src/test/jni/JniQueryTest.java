@@ -281,6 +281,7 @@ public class JniQueryTest {
 		} catch (DebugEngineException e) {
 			eq(e.sqliteCode, 19, "OR FAIL on a duplicate: SQLITE_CONSTRAINT");
 			check(e.getMessage().contains("The 2 rows it changed before the failure were kept"), "the error counts what was kept: " + e.getMessage());
+			check(!e.getMessage().contains("triggers"), "with no trigger or foreign key action, no warning of their rows: " + e.getMessage());
 		}
 		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 3L, "and those 2 rows are committed");
 		try {
@@ -336,7 +337,7 @@ public class JniQueryTest {
 		} catch (DebugEngineException e) {
 			eq(e.sqliteCode, 19, "ABORT with an audit trigger: SQLITE_CONSTRAINT");
 			check(!e.getMessage().contains("FAIL conflict resolution"), "ABORT is not reported as FAIL: " + e.getMessage());
-			check(e.getMessage().contains("Rows written by triggers may have been kept: check the data before retrying"),
+			check(e.getMessage().contains("Rows written by triggers or foreign key actions may have been kept: check the data before retrying"),
 					"the moved total is reported as unknown trigger rows: " + e.getMessage());
 		}
 		eq(q(r, "SELECT count(*) FROM audit").rows.get(0)[0], 0L, "ABORT kept none of the trigger's rows");
@@ -347,7 +348,7 @@ public class JniQueryTest {
 		} catch (DebugEngineException e) {
 			eq(e.sqliteCode, 19, "OR FAIL with an audit trigger: SQLITE_CONSTRAINT");
 			check(e.getMessage().contains("The 3 rows it changed before the failure were kept")
-					&& e.getMessage().contains("rows written by triggers may also have been kept"),
+					&& e.getMessage().contains("rows written by triggers or foreign key actions may also have been kept"),
 					"OR FAIL counts its own rows, not the trigger's, and warns of those: " + e.getMessage());
 		}
 		eq(q(r, "SELECT count(*) FROM audit").rows.get(0)[0], 3L, "OR FAIL kept the trigger's 3 rows");
@@ -362,7 +363,7 @@ public class JniQueryTest {
 		} catch (DebugEngineException e) {
 			eq(e.sqliteCode, 19, "RAISE(FAIL): SQLITE_CONSTRAINT");
 			check(!e.getMessage().contains("The 0 rows"), "RAISE(FAIL) before any row changed claims no count: " + e.getMessage());
-			check(e.getMessage().contains("Rows written by triggers may have been kept: check the data before retrying"),
+			check(e.getMessage().contains("Rows written by triggers or foreign key actions may have been kept: check the data before retrying"),
 					"and warns of the trigger's rows: " + e.getMessage());
 		}
 		eq(q(r, "SELECT count(*) FROM audit").rows.get(0)[0], 1L, "RAISE(FAIL) kept the row its trigger wrote");
@@ -376,8 +377,9 @@ public class JniQueryTest {
 		// between lo, the largest size whose copy finished within the limit, and hi, the smallest size whose
 		// first step was too slow: halved while the limit cuts the first step (run with a statement that stops
 		// after one row), doubled while copying every row out finishes within the limit, and the middle once both
-		// bounds are known. A first step that finishes, however slowly, goes on to the traced attempt. Each try that finishes commits, so every try writes a value of its own and the final
-		// check counts only that value. The limit must strike while rows are being copied: a trace on the server connection
+		// bounds are known. A first step that finishes, however slowly, goes on to the traced attempt. Each try
+		// that finishes commits, so every try writes a value of its own and the final check counts only that
+		// value. The limit must strike while rows are being copied: a trace on the server connection
 		// (Helper.traceRows) counts the rows SQLite handed out, and 0 means the first step was cut instead (too
 		// slow: that size is a new hi). If no size fits, the test fails rather than pass without reaching the path.
 		eq(Helper.exec(app, "CREATE TABLE big(id INTEGER PRIMARY KEY, v, a, b, c, d, e, f, g, h)"), 0, "the app creates big");
@@ -687,7 +689,7 @@ public class JniQueryTest {
 		th.join();
 		check(prep.ms >= 700, "waits: preparing waited " + prep.ms + " ms for the app's lock");
 		eq(prep.code, 9, "waits: the deadline passed while preparing: SQLITE_INTERRUPT");
-		check(prep.message != null && prep.message.contains("before the statement started"), "waits: the message: " + prep.message);
+		check(prep.message != null && prep.message.contains("while the statement waited to start"), "waits: the message: " + prep.message);
 		NativeBridge.close(fresh);
 		long r = NativeBridge.openServer(bytes, false);
 		eq(q(r, "SELECT count(*) FROM t WHERE id = 8001").rows.get(0)[0], 0L, "waits: the INSERT did not run");
@@ -717,7 +719,7 @@ public class JniQueryTest {
 		rt.join();
 		check(readSpan[0] < readDeadline, "waits: the query started before its deadline (" + (readDeadline - readSpan[0]) + " ms left)");
 		check(readSpan[1] >= committedAt, "waits: and preparing waited for the app's lock until it committed");
-		eq(readOutcome[0], "9 the time limit passed before the query started", "waits: a query whose deadline passed while preparing");
+		eq(readOutcome[0], "9 the time limit passed while the query waited to start", "waits: a query whose deadline passed while preparing");
 		NativeBridge.close(freshRead);
 
 		// The app holds the write lock for about 1.5 s, then the write needs about 0.4 s: its cap starts once
