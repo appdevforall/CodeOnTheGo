@@ -36,14 +36,15 @@ class D8DiagnosticsCollectorTest {
 	): T = type.cast(Proxy.newProxyInstance(type.classLoader, arrayOf(type), collector))
 
 	@Test
-	fun `a warning is dropped and a proposed level is passed through`() {
+	fun `a warning is kept apart from the errors and a proposed level is passed through`() {
 		val collector = DexTool.D8DiagnosticsCollector()
 		val handler = proxy(FakeHandler::class.java, collector)
 
-		handler.warning("dropped")
+		handler.warning("kept")
 		val level = handler.modifyDiagnosticsLevel("WARNING", "some diagnostic")
 
 		assertThat(level).isEqualTo("WARNING")
+		assertThat(collector.warnings).containsExactly("kept")
 		assertThat(collector.errors).isEmpty()
 	}
 
