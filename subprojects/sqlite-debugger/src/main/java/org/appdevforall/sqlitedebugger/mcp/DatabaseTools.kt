@@ -375,10 +375,11 @@ class DatabaseTools internal constructor(
 				"Suggests indexes for one or more SQL statements, as the sqlite3 shell's .expert does (SQLite's ext/expert). " +
 					"The statements are prepared, never run. By default (sample 0) no row of the app's data is read: the " +
 					"suggestions rest on SQLite's default estimates, which assume large tables, so on a small table they can " +
-					"name an index that would not help; check them with explain_query_plan. sample (1 to 100) reads that " +
-					"percentage of the rows of each table with a candidate index first, for estimates from the data: it costs " +
-					"a scan of those tables in the app, and on a database that is not in WAL mode it stops after 1.5 s (use " +
-					"a lower sample, or 0). For each statement, indexes lists the CREATE INDEX statements that would help " +
+					"name an index that would not help; check them with explain_query_plan. sample (1 to 100) first reads " +
+					"every table that has an index, existing or suggested, and keeps that percentage of its rows for estimates " +
+					"from the data: it costs a full scan of those tables in the app, and on a database that is not in WAL mode " +
+					"it stops after 1.5 s (best effort: it can run up to about 3 s longer; use a lower sample, or 0). For each " +
+					"statement, indexes lists the CREATE INDEX statements that would help " +
 					"(empty when the existing ones suffice) and plan the query plan with them; candidates lists every index " +
 					"weighed. Nothing is created. Only read statements can be analysed: an INSERT, UPDATE or DELETE fails with " +
 					"\"not authorized\", because each statement is first prepared on the read-only connection. For an UPDATE or " +
