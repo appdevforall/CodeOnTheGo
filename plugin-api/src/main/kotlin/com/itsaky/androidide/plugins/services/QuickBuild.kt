@@ -19,7 +19,10 @@ sealed class QuickBuildAvailability {
 
 /** Why Quick Build is [QuickBuildAvailability.Unavailable]. */
 enum class QuickBuildUnavailableReason {
-	/** The IDE predates the Quick Build API, or does not offer it. */
+	/**
+	 * The IDE does not offer Quick Build, or its availability check failed. An IDE older than
+	 * 26.43 has no Quick Build API: a call there fails with `NoSuchMethodError` instead.
+	 */
 	NOT_SUPPORTED,
 
 	/** Quick Build is experimental and the user has experiments turned off. */
