@@ -24,18 +24,23 @@ import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLConnection
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * @author Akash Yadav
@@ -54,6 +59,22 @@ object DownloadUtils {
 
 	/** Every checksum requested in this JVM; their entries are never pruned. */
 	private val requested: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+	/**
+	 * Hang protection only. The read timeout applies to each `read()`, not to the whole transfer, so these do
+	 * NOT bound a slow, trickling download. Internal and mutable so tests can shorten them.
+	 */
+	internal var connectTimeoutMillis = 30_000
+
+	internal var readTimeoutMillis = 60_000
+
+	private const val LOCK_NAME = ".lock"
+
+	/**
+	 * One lock per entry in this JVM. [FileChannel.lock] is per process: a second attempt from the same JVM
+	 * throws [OverlappingFileLockException] instead of waiting, so threads queue here first.
+	 */
+	private val entryLocks = ConcurrentHashMap<String, ReentrantLock>()
 
 	/** Lets tests run the once-per-JVM prune again. */
 	internal fun resetPruneGuardForTests() {
@@ -90,10 +111,12 @@ object DownloadUtils {
 	 * [sha256Checksum], and downloads only when that copy is missing or corrupt. The file is then copied to
 	 * [destination], where the build expects it.
 	 *
-	 * Safe for several builds sharing one [sharedCacheDir]: downloads go to a unique temp file in the cache
-	 * directory and are moved into place atomically after the checksum is verified. Known limitation: several
-	 * builds cold-starting at once may each download the file (the last atomic move wins). Stray `*.tmp` files
-	 * left by a killed build are removed by [pruneCache].
+	 * Safe for several builds (threads or processes) sharing one [sharedCacheDir]: downloads go to a unique temp
+	 * file in the cache directory and are moved into place atomically after the checksum is verified. The
+	 * check -> seed-or-download step runs under an exclusive lock on `<sharedCacheDir>/<sha256>/.lock` (an
+	 * in-JVM lock first, then a file lock), and the cache is re-checked once the lock is held, so concurrent
+	 * misses for one jar download it once per machine. Stray `*.tmp` files left by a killed build are removed by
+	 * [pruneCache], which skips entries whose lock is held.
 	 */
 	fun downloadFileCached(
 		url: URL,
@@ -112,24 +135,26 @@ object DownloadUtils {
 			logger.debug("Unable to update the modification time of {}.", entryDir)
 		}
 
-		if (cached.isFile && digest.sha256(cached) == sha256Checksum) {
-			logger.info("External asset cache hit: {} (sha256 {}), not downloading.", destination.name, sha256Checksum)
-		} else {
-			if (cached.exists()) {
-				logger.quiet("Cached file {} is corrupt. Deleting it.", cached)
-				cached.deleteRecursively()
-			}
-			if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
-				// The build already has a good file (offline build, empty cache): seed the cache, no network needed.
-				logger.info("Seeding external asset cache entry {} from {}.", cached, destination)
-				try {
-					seedCache(destination, cached, sha256Checksum)
-				} catch (e: Exception) {
-					logger.warn("Unable to seed external asset cache entry {}; continuing with {}.", cached, destination, e)
-				}
+		withEntryLock(entryDir) {
+			if (cached.isFile && digest.sha256(cached) == sha256Checksum) {
+				logger.info("External asset cache hit: {} (sha256 {}), not downloading.", destination.name, sha256Checksum)
 			} else {
-				logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
-				download(url, cached, sha256Checksum, logger)
+				if (cached.exists()) {
+					logger.quiet("Cached file {} is corrupt. Deleting it.", cached)
+					cached.deleteRecursively()
+				}
+				if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
+					// The build already has a good file (offline build, empty cache): seed the cache, no network needed.
+					logger.info("Seeding external asset cache entry {} from {}.", cached, destination)
+					try {
+						seedCache(destination, cached, sha256Checksum)
+					} catch (e: Exception) {
+						logger.warn("Unable to seed external asset cache entry {}; continuing with {}.", cached, destination, e)
+					}
+				} else {
+					logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
+					download(url, cached, sha256Checksum, logger)
+				}
 			}
 		}
 
@@ -149,6 +174,9 @@ object DownloadUtils {
 			destination.deleteRecursively()
 		}
 		destination.parentFile?.mkdirs()
+		// Only the cache entry is shared, so only its check/seed/download takes the lock. The copy below reads
+		// a file that is replaced atomically and writes to this build's own destination, so it needs no lock;
+		// the re-download fallback does write the entry and takes it.
 		val tmp = File.createTempFile(tempPrefix(destination), ".tmp", destination.parentFile)
 		try {
 			try {
@@ -156,7 +184,11 @@ object DownloadUtils {
 			} catch (e: NoSuchFileException) {
 				// The entry vanished between the check and the copy (pruned by another build): fetch it again once.
 				logger.warn("Cache entry {} disappeared; downloading again.", cached)
-				download(url, cached, sha256Checksum, logger)
+				withEntryLock(entryDir) {
+					if (!(cached.isFile && digest.sha256(cached) == sha256Checksum)) {
+						download(url, cached, sha256Checksum, logger)
+					}
+				}
 				Files.copy(cached.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
 			}
 			moveAtomically(tmp, destination)
@@ -165,10 +197,35 @@ object DownloadUtils {
 		}
 	}
 
+	/** Runs [action] holding the in-JVM lock and then an exclusive file lock for the cache entry [entryDir]. */
+	private fun <T> withEntryLock(
+		entryDir: File,
+		action: () -> T,
+	): T {
+		if (!entryDir.isDirectory && !entryDir.mkdirs() && !entryDir.isDirectory) {
+			throw GradleException("Unable to create directory $entryDir")
+		}
+		val lockFile = File(entryDir, LOCK_NAME)
+		val jvmLock = entryLocks.computeIfAbsent(lockFile.canonicalPath) { ReentrantLock() }
+		jvmLock.lock()
+		try {
+			FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+				val fileLock = channel.lock()
+				try {
+					return action()
+				} finally {
+					fileLock.release()
+				}
+			}
+		} finally {
+			jvmLock.unlock()
+		}
+	}
+
 	/**
 	 * Delete entries under [cacheRoot] whose modification time is older than [CACHE_RETENTION_DAYS], except
-	 * those named in [keep], and delete `*.tmp` files older than an hour in the directories scanned. Symbolic
-	 * links are never followed. Failures only warn, since another build may be using or deleting the same entry.
+	 * those named in [keep] or whose `.lock` is held by another build, and delete `*.tmp` files older than an hour
+	 * in the directories scanned. Symbolic links are never followed. Failures only warn, since another build may be using or deleting the same entry.
 	 */
 	internal fun pruneCache(
 		cacheRoot: File,
@@ -189,15 +246,42 @@ object DownloadUtils {
 		deleteStaleTmp(cacheRoot)
 		for (entry in cacheRoot.listFiles { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) } ?: return) {
 			if (entry.name !in keep && entry.lastModified() < entryCutoff) {
-				logger.quiet("Deleting unused external asset cache entry {}.", entry)
-				try {
-					deleteTreeWithoutFollowingLinks(entry.toPath())
-				} catch (e: java.io.IOException) {
-					logger.warn("Unable to delete cache entry {}; it may be in use.", entry, e)
-				}
+				deleteStaleEntry(entry, logger)
 			} else {
 				deleteStaleTmp(entry)
 			}
+		}
+	}
+
+	/** Deletes [entry] unless its `.lock` is held (by this JVM or another process); holds the lock while deleting. */
+	private fun deleteStaleEntry(
+		entry: File,
+		logger: Logger,
+	) {
+		val lockFile = File(entry, LOCK_NAME)
+		var channel: FileChannel? = null
+		var fileLock: FileLock? = null
+		try {
+			if (lockFile.isFile && !Files.isSymbolicLink(lockFile.toPath())) {
+				channel = FileChannel.open(lockFile.toPath(), StandardOpenOption.WRITE)
+				fileLock =
+					try {
+						channel.tryLock()
+					} catch (e: OverlappingFileLockException) {
+						null
+					}
+				if (fileLock == null) {
+					logger.quiet("Skipping external asset cache entry {}: in use.", entry)
+					return
+				}
+			}
+			logger.quiet("Deleting unused external asset cache entry {}.", entry)
+			deleteTreeWithoutFollowingLinks(entry.toPath())
+		} catch (e: java.io.IOException) {
+			logger.warn("Unable to delete cache entry {}; it may be in use.", entry, e)
+		} finally {
+			runCatching { fileLock?.release() }
+			runCatching { channel?.close() }
 		}
 	}
 
@@ -249,8 +333,26 @@ object DownloadUtils {
 		}
 	}
 
-	/** Download [url] to a temp file next to [target], verify the checksum, then move it to [target]. */
+	/**
+	 * Download [url] to a temp file next to [target], verify the checksum, then move it to [target]. Retries
+	 * the whole download once on an [java.io.IOException] (not on a checksum mismatch); each attempt uses a
+	 * fresh temp file. See [connectTimeoutMillis] for what the timeouts do and do not cover.
+	 */
 	private fun download(
+		url: URL,
+		target: File,
+		sha256Checksum: String,
+		logger: Logger,
+	) {
+		try {
+			downloadOnce(url, target, sha256Checksum, logger)
+		} catch (e: java.io.IOException) {
+			logger.warn("Download of {} failed ({}); retrying once.", url, e.toString())
+			downloadOnce(url, target, sha256Checksum, logger)
+		}
+	}
+
+	private fun downloadOnce(
 		url: URL,
 		target: File,
 		sha256Checksum: String,
@@ -266,6 +368,8 @@ object DownloadUtils {
 		try {
 			val connection: URLConnection = url.openConnection()
 			(connection as? HttpURLConnection)?.instanceFollowRedirects = true
+			connection.connectTimeout = connectTimeoutMillis
+			connection.readTimeout = readTimeoutMillis
 
 			DigestInputStream(connection.getInputStream(), digest).use { input ->
 				tmp.outputStream().use { output -> input.copyTo(output) }
