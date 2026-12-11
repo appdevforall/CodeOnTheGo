@@ -1246,9 +1246,9 @@ class DatabaseToolsTest {
 	fun aThreadInterruptWhileWaitingForTheLockIsACancelAndKeepsTheInterruptFlag() {
 		engine.appConnections += conn(1, "/data/a.db")
 		val t = tools
-		@Volatile var result: Any? = null
-
-		@Volatile var flagKept = false
+		// Thread.join below makes these writes visible here; @Volatile does not apply to locals.
+		var result: Any? = null
+		var flagKept = false
 		val thread =
 			Thread {
 				Thread.currentThread().interrupt()
