@@ -1,4 +1,5 @@
-// SQLite's ext/expert (expert/, from SQLite 3.49.1, unchanged; public domain like the rest of SQLite),
+// SQLite's ext/expert (expert/, from SQLite 3.55.0, unchanged; public domain like the rest of SQLite; it runs on the
+// 3.49.1 requery ships, as it calls no newer API),
 // compiled into the extension for suggest_indexes. Like sqlitedbg.c it reaches SQLite through the api
 // table (sqlite3ext.h), so it runs on requery's SQLite. Included rather than compiled on its own so
 // that the progress handler can be set on expert's own connections (p->dbv, p->dbm).
