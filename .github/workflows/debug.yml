@@ -234,7 +234,7 @@ jobs:
           echo "google-services.json cleaned up successfully"
 
   build_apk:
-    name: Build Universal APK
+    name: Assemble Universal APK
     runs-on: self-hosted
     # Assembling takes about 11 minutes. The job no longer waits for the checks, so this only has to
     # cover a cold build.
@@ -243,7 +243,7 @@ jobs:
     if: needs.check_changes.outputs.must_build == 'true'
     permissions:
       contents: read
-      # The checks-job lookup in "Assemble Universal APK".
+      # The checks-job lookup in "Assemble the APK".
       actions: read
     # What the deploy job publishes with: the APK, and the facts about the build that its steps
     # report. A step output that is not listed here reaches deploy as an empty string.
@@ -258,7 +258,7 @@ jobs:
       jira_url: ${{ steps.extract_jira.outputs.JIRA_URL }}
     env:
       INCLUDE_LLAMA_ASSETS: "false"
-      # The checks job's name, which the abort in "Assemble Universal APK" looks up. A mismatch
+      # The checks job's name, which the abort in "Assemble the APK" looks up. A mismatch
       # disables the abort without a message.
       CHECKS_JOB: Run checks (API, unit tests, Spotless)
 
@@ -314,7 +314,7 @@ jobs:
         run: |
           command -v advzip || { sudo apt-get update && sudo apt-get install -y advancecomp; }
 
-      # For "Assemble Universal APK", which polls the checks job, and the PR and Jira steps.
+      # For "Assemble the APK", which polls the checks job, and the PR and Jira steps.
       - name: Install jq
         run: command -v jq || { sudo apt-get update && sudo apt-get install -y jq; }
 
@@ -322,7 +322,7 @@ jobs:
       # can no longer be published, so it is stopped instead of holding a self-hosted runner for the
       # rest of its ten minutes (ADFA-6958). When the build finishes first, the deploy job decides
       # whether to publish.
-      - name: Assemble Universal APK
+      - name: Assemble the APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -522,14 +522,16 @@ jobs:
   # that build_apk frees its runner when the APK is built instead of waiting for the checks, which
   # can queue for the other runners behind the builds that wait (ADFA-7581).
   deploy:
-    name: Deploy to Firebase App Distribution
+    # Named for the status check that stage's branch protection requires, so that check goes red
+    # when the build or the checks fail, and green only when the APK was published.
+    name: Build Universal APK
     runs-on: self-hosted
     # Download, Firebase upload, Jira and Slack normally take a few minutes.
     timeout-minutes: 20
     needs: [ check_changes, validate_branch, build_apk, checks ]
     # Runs when the build or the checks failed too, only to fail in "Require the build and the
-    # checks to have passed". Skipped, it would count as passing for a branch protection that
-    # requires it, and a failed check could be merged.
+    # checks to have passed". Skipped, it would count as passing for the branch protection that
+    # requires this job's name, and a failed check could be merged.
     if: ${{ !cancelled() && needs.check_changes.outputs.must_build == 'true' }}
     permissions:
       id-token: write # Workload Identity Federation
@@ -543,7 +545,7 @@ jobs:
           CHECKS_RESULT: ${{ needs.checks.result }}
         run: |
           if [ "$BUILD_RESULT" != success ] || [ "$CHECKS_RESULT" != success ]; then
-            echo "::error::Nothing was published: 'Build Universal APK' ended with '$BUILD_RESULT' and 'Run checks' with '$CHECKS_RESULT'. Their logs show what failed. To retry, use \"Re-run failed jobs\"."
+            echo "::error::Nothing was published: 'Assemble Universal APK' ended with '$BUILD_RESULT' and 'Run checks' with '$CHECKS_RESULT'. Their logs show what failed. To retry, use \"Re-run failed jobs\"."
             exit 1
           fi
 
