@@ -5,8 +5,10 @@
 // that the progress handler can be set on expert's own connections (p->dbv, p->dbm).
 // expert asserts that its lookup of a free index name on its own connection succeeded (assert(rc==SQLITE_OK) in
 // idxCreateFromCons), but the progress handler below interrupts that lookup at the deadline: a build without NDEBUG
-// would abort the app there. With NDEBUG the CREATE INDEX after it is interrupted too and the run returns
-// SQLITE_INTERRUPT. Defined before any include, so <assert.h> sees it.
+// would abort the app there. With NDEBUG the run goes on as if the name were free; the handler counts steps per
+// statement, so the short CREATE INDEX after it can still succeed, or fail with "already exists". The check after
+// sqlite3_expert_analyze in sqlitedbg_expert_run turns either into SQLITE_INTERRUPT. Defined before any include, so
+// <assert.h> sees it.
 #ifndef NDEBUG
 #define NDEBUG
 #endif
@@ -40,6 +42,13 @@ int sqlitedbg_expert_run(sqlite3 *db, const char *sql, int sample, int (*progres
 	// The handler runs every 1000 VM steps, which a small schema may never reach: check between steps too.
 	if (rc == SQLITE_OK) rc = progress(arg) ? SQLITE_INTERRUPT : sqlite3_expert_sql(p, sql, errmsg);
 	if (rc == SQLITE_OK) rc = progress(arg) ? SQLITE_INTERRUPT : sqlite3_expert_analyze(p, errmsg);
+	// Statements that each ran under 1000 steps never met the handler, and an interrupted one can leave expert's later
+	// steps to succeed or fail for another reason (see NDEBUG above): a deadline that passed during the analysis wins.
+	if (progress(arg)) {
+		rc = SQLITE_INTERRUPT;
+		sqlite3_free(*errmsg);
+		*errmsg = NULL;
+	}
 	if (rc != SQLITE_OK) {
 		sqlite3_expert_destroy(p);
 		return rc;

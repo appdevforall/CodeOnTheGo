@@ -1837,6 +1837,8 @@ static int never_stop(void *unused) {
 	return 0;
 }
 
+static int stop_after_two(void *calls) { return ++*(int *)calls > 2; }
+
 // Counts statements run on a connection whose SQL names one of expert's sampling functions.
 static int sampling_trace(unsigned type, void *count, void *stmt, void *unused) {
 	(void)unused;
@@ -1918,6 +1920,18 @@ static void test_expert(void) {
 	CHECK(sqlitedbg_expert_run(srv, "SELECT * FROM orders WHERE customer = 5", 0, always_stop, NULL, &ex, &err) != SQLITE_OK);
 	CHECK(ex == NULL);
 	sqlite3_free(err);
+	err = NULL;
+	// The deadline passes during the analysis, where each of expert's statements on this small schema runs under the
+	// handler's 1000 steps: the check after it still reports SQLITE_INTERRUPT (review of #2323, R1). The first two
+	// calls are the checks before sqlite3_expert_sql and sqlite3_expert_analyze.
+	int calls = 0;
+	CHECK_EQ(sqlitedbg_expert_run(srv, "SELECT * FROM orders WHERE customer = 5", 0, stop_after_two, &calls, &ex, &err),
+	         SQLITE_INTERRUPT);
+	CHECK(ex == NULL);
+	CHECK(err == NULL);
+	CHECK(calls >= 3);
+	sqlite3_free(err);
+	err = NULL;
 
 	// sample > 0 reads the rows on srv (the opt-in), and still leaves nothing behind on it
 	sampling = 0;

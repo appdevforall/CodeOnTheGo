@@ -255,10 +255,15 @@ class ShellToolsTest {
 		tablesCut: Set<Long> = emptySet(),
 		othersCut: Set<Long> = emptySet(),
 		shadows: List<String> = emptyList(),
+		encoding: String = "UTF-8",
 	) {
 		engine.answer = { _, _, sql, args ->
 			seen += sql to args
 			when {
+				sql == "PRAGMA encoding" -> {
+					result(listOf("encoding"), listOf(encoding))
+				}
+
 				sql.startsWith("SELECT name, sql FROM sqlite_master") -> {
 					QueryResult(
 						listOf("name", "sql"),
@@ -850,17 +855,23 @@ class ShellToolsTest {
 
 	@Test fun dumpRefusesAVirtualTableWhoseShadowTablesAreCut() {
 		// CodeRabbit on #2323: a cut list of shadow tables, or of their CREATE statements, made a dump that restores a broken
-		// virtual table. The fake engine says hasMore when there are more rows than the limit (1000).
-		var shadowsCut = true
+		// virtual table. The fake engine says hasMore past the row limit (1000) or the byte budget (4 MiB).
+		var shadows = 1001
+		var bigCreate = false
 		engine.answer = { _, _, sql, args ->
 			when {
 				sql.startsWith("SELECT name, sql FROM sqlite_master") -> {
-					val extra = if (args.size > 1) List(1000) { listOf("docs_$it", "CREATE TABLE docs_$it(a)") } else emptyList()
+					val extra =
+						when {
+							args.size == 1 -> emptyList()
+							bigCreate -> listOf(listOf("docs_0", "CREATE TABLE docs_0(a /* ${"x".repeat(5 shl 20)} */)"))
+							else -> List(shadows) { listOf("docs_$it", "CREATE TABLE docs_$it(a)") }
+						}
 					result(listOf("name", "sql"), listOf("docs", "CREATE VIRTUAL TABLE docs USING fts5(body)"), *extra.toTypedArray())
 				}
 
 				sql.startsWith("SELECT name FROM pragma_table_list") -> {
-					result(listOf("name"), *List(if (shadowsCut) 1001 else 1) { listOf("docs_$it") }.toTypedArray())
+					result(listOf("name"), *List(shadows) { listOf("docs_$it") }.toTypedArray())
 				}
 
 				else -> {
@@ -869,8 +880,22 @@ class ShellToolsTest {
 			}
 		}
 		assertTrue(error("dump", JSONObject().put("table", "docs")).contains("more than 1000 shadow tables"))
-		shadowsCut = false
-		assertTrue(error("dump", JSONObject().put("table", "docs")).contains("and its shadow tables come to more than"))
+		// 1000 shadow tables and the virtual table are 1001 rows: the row limit, not the byte budget
+		shadows = 1000
+		val rows = error("dump", JSONObject().put("table", "docs"))
+		assertTrue(rows, rows.contains("its shadow tables are more than 1000 tables"))
+		shadows = 1
+		bigCreate = true
+		val bytes = error("dump", JSONObject().put("table", "docs"))
+		assertTrue(bytes, bytes.contains("and its shadow tables come to more than 4 MiB"))
+	}
+
+	@Test fun dumpOfAUtf16DatabaseCutsTextAtANulAsTheShellDoes() {
+		// review of #2323, R2: hex() gives UTF-16 bytes there, which a CAST in a UTF-8 database would garble
+		dumpSchema(tables = listOf(listOf("t", "CREATE TABLE t(a)")), encoding = "UTF-16le")
+		ok("dump")
+		val select = seen.first { it.first.startsWith("SELECT 'INSERT INTO ") }.first
+		assertEquals("SELECT 'INSERT INTO \"t\" VALUES(' || quote(\"a\") || ');' FROM \"t\" ORDER BY _rowid_", select)
 	}
 
 	@Test fun dumpRefusesACutColumnName() {

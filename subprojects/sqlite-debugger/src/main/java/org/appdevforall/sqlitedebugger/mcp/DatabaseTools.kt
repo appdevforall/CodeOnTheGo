@@ -1020,8 +1020,12 @@ class DatabaseTools internal constructor(
 				tables = tablesOf(named)
 				if (tables.hasMore) {
 					throw McpToolError(
-						"The CREATE statements of virtual table \"$table\" and its shadow tables come to more than " +
-							"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB.",
+						if (tables.rows.size < MAX_ROWS) {
+							"The CREATE statements of virtual table \"$table\" and its shadow tables come to more than " +
+								"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB."
+						} else {
+							"Virtual table \"$table\" and its shadow tables are more than $MAX_ROWS tables; dump cannot list them all."
+						},
 					)
 				}
 			}
@@ -1183,6 +1187,10 @@ class DatabaseTools internal constructor(
 			).rows
 				.firstOrNull()
 				?.firstOrNull() == 1L
+		// hex() gives the bytes in the database's encoding, and the CAST reads them in the restoring database's, which is
+		// UTF-8 unless set otherwise: from a UTF-16 database a NUL is cut as by the shell rather than the text garbled
+		val utf8 =
+			runChecked(call, path, "PRAGMA encoding", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull() == "UTF-8"
 		val target =
 			quoteIdentifier(table) +
 				if (columns.size < all.size) {
@@ -1194,7 +1202,10 @@ class DatabaseTools internal constructor(
 		// at about 500 columns: past DUMP_COLUMN_GROUP columns, each group is a chain of its own, in parentheses.
 		val values =
 			columns.chunked(DUMP_COLUMN_GROUP).joinToString(" || ',' || ") { group ->
-				val chain = group.joinToString(" || ',' || ") { dumpValue(quoteIdentifier(it)) }
+				val chain =
+					group.joinToString(" || ',' || ") {
+						if (utf8) dumpValue(quoteIdentifier(it)) else "quote(${quoteIdentifier(it)})"
+					}
 				if (columns.size > DUMP_COLUMN_GROUP) "($chain)" else chain
 			}
 		return "SELECT ${ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")} || $values || ');' FROM ${quoteIdentifier(table)}" +
@@ -1202,8 +1213,9 @@ class DatabaseTools internal constructor(
 	}
 
 	/**
-	 * A column's value in a dump's INSERT: quote(), except TEXT with a NUL in it, which quote() cuts at the NUL (as the
-	 * shell's .dump does), is written as its bytes cast back to TEXT.
+	 * A column's value in a dump's INSERT from a UTF-8 database: quote(), except TEXT with a NUL in it, which quote() cuts
+	 * at the NUL (as the shell's .dump does), is written as its bytes cast back to TEXT. That reads back the same into a
+	 * UTF-8 database, SQLite's default.
 	 */
 	private fun dumpValue(column: String) =
 		"CASE WHEN typeof($column) = 'text' AND instr($column, char(0)) THEN 'CAST(X''' || hex($column) || ''' AS TEXT)' " +

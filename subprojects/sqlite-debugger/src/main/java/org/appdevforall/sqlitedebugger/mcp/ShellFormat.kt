@@ -42,7 +42,8 @@ internal object ShellFormat {
 	 * A value as an SQL literal that reads back the same: NULL, an integer, a REAL that round-trips
 	 * (an infinity as 1e999, which SQLite reads as one; NaN as NULL, which is what SQLite stores for
 	 * it), a quoted string with quotes doubled, or X'hex' for a BLOB. A string with a NUL in it is its UTF-8 bytes cast
-	 * to TEXT, as SQLite would end a quoted string's SQL at the NUL.
+	 * to TEXT, as SQLite would end a quoted string's SQL at the NUL; that reads back the same only into a UTF-8 database
+	 * (SQLite's default), as the CAST reads the bytes in the database's encoding.
 	 */
 	fun sqlLiteral(value: Any?): String =
 		when (value) {
@@ -68,7 +69,8 @@ internal object ShellFormat {
 		}
 
 	/**
-	 * sqlite3_strglob as the shell uses it: `*` any run of characters, `?` any one, everything else literal. Matched
+	 * sqlite3_strglob as the shell uses it: `*` any run of characters, `?` any one, everything else literal, `[` too
+	 * (sqlite3_strglob reads `[...]` as a character class; the shell's patterns have none). Matched
 	 * by code point with one saved position for the last `*` (a later `*` replaces it), so a wide foreign key's
 	 * pattern of many `*=?` against a plan that does not match takes at most glob length times text length steps; the
 	 * regex this replaced backtracked through every split of the text between its stars.
