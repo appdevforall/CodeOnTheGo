@@ -57,4 +57,15 @@ class EditorCompletionLayout : DefaultCompletionLayout() {
       }
     }
   }
+  
+  override fun ensureListPositionVisible(position: Int, increment: Int) {
+    // Used for reset scroll position
+    if (position == 0 && increment == 0) {
+        completionList.post {
+            completionList.setSelectionFromTop(0, 0)
+        }
+        return
+    }
+    super.ensureListPositionVisible(position, increment)
+  }
 }
