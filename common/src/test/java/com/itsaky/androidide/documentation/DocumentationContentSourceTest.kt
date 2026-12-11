@@ -5,8 +5,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.utils.BrotliDictionaryCodec
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import io.mockk.verify
@@ -18,6 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 
 /**
  * Covers the pipeline both documentation transports read through (ADFA-5176): what a lookup reports,
@@ -65,7 +68,7 @@ class DocumentationContentSourceTest {
 
 	/** A Content row as the source's query sees it. */
 	private fun contentCursor(
-		bytes: ByteArray = "hello".toByteArray(),
+		bytes: ByteArray? = "hello".toByteArray(),
 		mimeType: String = "text/plain",
 		compression: String = "none",
 		templateId: Int = 0,
@@ -77,6 +80,8 @@ class DocumentationContentSourceTest {
 		every { getString(1) } returns mimeType
 		every { getString(2) } returns compression
 		every { getInt(3) } returns templateId
+		// No ContentBlockItems row, for the query that joins it; the other query has no column 4.
+		every { isNull(4) } returns true
 	}
 
 	private fun database(contentCursor: Cursor): SQLiteDatabase =
@@ -159,6 +164,97 @@ class DocumentationContentSourceTest {
 		}
 	}
 
+	// ADFA-6683: from documentation version 4 some rows are stored in content blocks, which only the
+	// query joining ContentBlockItems finds. The declared version picks the query, never the tables:
+	// these mocks would answer either. Blocked rows themselves are served in :app, by
+	// ContentBlockSourceTest, since a block is Brotli.
+	@Test
+	fun `a database declaring version 4 reads its rows with their block items`() {
+		assertContentQuery(declaredMajorVersion = 4, blocked = true)
+	}
+
+	// The gate is a floor, not a match: a later major is read as 4.
+	@Test
+	fun `a database declaring a version above 4 reads its rows with their block items`() {
+		assertContentQuery(declaredMajorVersion = 5, blocked = true)
+	}
+
+	@Test
+	fun `a database declaring version 3 reads its rows as they are`() {
+		assertContentQuery(declaredMajorVersion = 3, blocked = false)
+	}
+
+	@Test
+	fun `a database declaring no version reads its rows as they are`() {
+		assertContentQuery(declaredMajorVersion = null, blocked = false)
+	}
+
+	@Test
+	fun `the version that picks the query is read once per database`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()), declaredMajorVersion = 4)
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		val source = source()
+		source.lookup("a/page.html")
+		clearMocks(database, answers = false, recordedCalls = true)
+
+		repeat(3) { assertThat(text(source.lookup("a/page.html"))).isEqualTo("page") }
+
+		verify(exactly = 0) { database.rawQuery(match { it.contains("FROM   DocumentationDatabaseVersion") }, any()) }
+		verify(exactly = 3) { database.rawQuery(match { it.contains("LEFT JOIN ContentBlockItems") }, any()) }
+	}
+
+	// Never read as "no blocks", which would serve every blocked row's empty content, and not cached:
+	// the next read asks again.
+	@Test
+	fun `a failure to read the version fails the read, and the next read asks again`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()), declaredMajorVersion = 4)
+		var versionReadable = false
+		every { database.rawQuery(match { it.contains("FROM   DocumentationDatabaseVersion") }, any()) } answers {
+			if (!versionReadable) throw SQLiteException("disk I/O error (code 10)")
+			mockk<Cursor>(relaxed = true) {
+				every { moveToFirst() } returns true
+				every { isNull(0) } returns false
+				every { getInt(0) } returns 4
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		val source = source()
+
+		val failed = source.lookup("a/page.html")
+
+		assertThat(failed).isInstanceOf(DocumentationLookup.Failed::class.java)
+		assertThat((failed as DocumentationLookup.Failed).cause).isInstanceOf(SQLiteException::class.java)
+		verify(exactly = 0) { database.rawQuery(match { it.contains("FROM   Content") }, any()) }
+
+		versionReadable = true
+
+		assertThat(text(source.lookup("a/page.html"))).isEqualTo("page")
+		verify(exactly = 1) { database.rawQuery(match { it.contains("LEFT JOIN ContentBlockItems") }, any()) }
+	}
+
+	private fun assertContentQuery(
+		declaredMajorVersion: Int?,
+		blocked: Boolean,
+	) {
+		val database = database(contentCursor(bytes = "page".toByteArray()), declaredMajorVersion)
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+
+		val lookup = source().use { it.lookup("a/page.html") }
+
+		assertThat(text(lookup)).isEqualTo("page")
+		verify(exactly = if (blocked) 1 else 0) {
+			database.rawQuery(match { it.contains("LEFT JOIN ContentBlockItems") }, any())
+		}
+		verify(exactly = if (blocked) 0 else 1) {
+			database.rawQuery(match { it.contains("FROM   Content") && !it.contains("ContentBlockItems") }, any())
+		}
+	}
+
+	private fun text(lookup: DocumentationLookup): String =
+		((lookup as? DocumentationLookup.Found) ?: throw AssertionError("expected Found, got $lookup"))
+			.content.bytes
+			.toString(Charsets.UTF_8)
+
 	@Test
 	fun `lookup returns the row for a path`() {
 		val database = database(contentCursor(bytes = "page".toByteArray(), mimeType = "text/html"))
@@ -188,8 +284,9 @@ class DocumentationContentSourceTest {
 		assertThat(lookup).isEqualTo(DocumentationLookup.Ambiguous(2))
 	}
 
+	// With the file unchanged, a failure is the read's own, and reading it again would only repeat it.
 	@Test
-	fun `lookup reports a read that throws rather than propagating it`() {
+	fun `lookup reports a read that throws rather than propagating it or reading it again`() {
 		val database =
 			mockk<SQLiteDatabase>(relaxed = true) {
 				every { rawQuery(match { it.contains("FROM   Content") }, any()) } throws IllegalStateException("boom")
@@ -200,6 +297,20 @@ class DocumentationContentSourceTest {
 
 		assertThat(lookup).isInstanceOf(DocumentationLookup.Failed::class.java)
 		assertThat((lookup as DocumentationLookup.Failed).cause).hasMessageThat().isEqualTo("boom")
+		verify(exactly = 1) { database.rawQuery(match { it.contains("FROM   Content") }, any()) }
+	}
+
+	// NOT NULL in the schema, but a debug database can hold one: the page fails, naming the row.
+	@Test
+	fun `a row with NULL content fails the page, naming the row`() {
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database(contentCursor(bytes = null))
+
+		val lookup = source().lookup("a/page.html")
+
+		assertThat(lookup).isInstanceOf(DocumentationLookup.Failed::class.java)
+		assertThat((lookup as DocumentationLookup.Failed).cause)
+			.hasMessageThat()
+			.isEqualTo("Content row 'a/page.html' has NULL content")
 	}
 
 	// Stored Content.path rows in the shipped database are percent-encoded (e.g.
@@ -898,6 +1009,465 @@ class DocumentationContentSourceTest {
 		verify(exactly = 2) { SQLiteDatabase.openDatabase(installedFile.absolutePath, isNull(), any()) }
 		assertThat((source.lookup("p") as DocumentationLookup.Found).content.bytes.toString(Charsets.UTF_8))
 			.isEqualTo("before")
+	}
+
+	// The rewrite lands after the read took the file's state and primed the old file's dictionary,
+	// and before the row's query: the row is the new file's. Decoded with the old dictionary, it can
+	// come out as other bytes without failing (see BrotliDictionaryCodec.decompress), so that decode
+	// must not be served: the page is read again from the new state. The rewrite check is a minute
+	// off, but a read that saw the file change runs it before reading again, so the handle is
+	// reopened in between. In a rollback-journal file, a plugin's commit moves the file the same way
+	// and is read again the same way.
+	@Test
+	fun `a brotli row read across a rewrite in place is read again rather than decoded with the old file's dictionary`() {
+		assertBrotliRowReadAcrossRewrite(declaredMajorVersion = 3)
+	}
+
+	// The same row in a version 4 file, which has no block item and so is decoded as its own content.
+	@Test
+	fun `a version 4 brotli row with no block item read across a rewrite in place is read again the same way`() {
+		assertBrotliRowReadAcrossRewrite(declaredMajorVersion = 4)
+	}
+
+	private fun assertBrotliRowReadAcrossRewrite(declaredMajorVersion: Int) {
+		decodesBrotliAsStored()
+		val old =
+			database(
+				contentCursor(bytes = "old page".toByteArray(), compression = "brotli"),
+				declaredMajorVersion,
+				dictionary = "old-file-dictionary".toByteArray(),
+			)
+		val new =
+			database(
+				contentCursor(bytes = "new page".toByteArray(), compression = "brotli"),
+				declaredMajorVersion,
+				dictionary = "new-file-dictionary".toByteArray(),
+			)
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+			rewrittenInPlace(old, new) { it.contains("FROM   Content") }
+		val source = source(debugCheckIntervalMs = 60_000)
+
+		// The second attempt takes the new state, so it loads the new file's dictionary for the new row.
+		assertThat(text(source.lookup("a/page.html"))).isEqualTo("new page")
+		verify(exactly = 2) { new.rawQuery(match { it.contains("FROM   Content") }, any()) }
+		verify(exactly = 1) { old.rawQuery(match { it.contains("SELECT data FROM CompressionDictionary") }, null) }
+		verify(exactly = 1) { new.rawQuery(match { it.contains("SELECT data FROM CompressionDictionary") }, null) }
+		verify(exactly = 2) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+	}
+
+	// The template's row is read before the rewrite and decoded after it, so the row and the decode
+	// may be from different files. The attempt fails, and the page is read again, loading the
+	// template again. That the failed load is not cached is DatabaseTemplateLoaderTest's to show.
+	@Test
+	fun `a template read across a rewrite in place fails its attempt, and its page is read again`() {
+		val stored = "Hello {{ who }}!".reversed()
+		val database = templatedDatabase("page.peb" to stored)
+		var rewritten = false
+		every { database.rawQuery(match { it.contains("WHERE name = ?") }, arrayOf("page.peb")) } answers {
+			mockk(relaxed = true) {
+				every { count } returns 1
+				every { moveToFirst() } returns true
+				every { getBlob(0) } returns stored.toByteArray()
+				// Closed once its row is read, and before the loader decodes it.
+				every { close() } answers {
+					if (!rewritten) rewriteInstalledFile()
+					rewritten = true
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		val source = source(debugCheckIntervalMs = 60_000, decode = reversing)
+
+		assertThat(text(source.lookup("k/html/basic-syntax.html"))).isEqualTo("Hello Kotlin!")
+		// Once per attempt.
+		verify(exactly = 2) { database.rawQuery(match { it.contains("WHERE name = ?") }, arrayOf("page.peb")) }
+	}
+
+	// The rewrite lands after the page's row is read and decoded, as its template's name is looked
+	// up, so before the loader takes the file's state. The loader then sees no change during its own
+	// read and hands the engine the new file's template, which would render the old file's context
+	// without an error.
+	@Test
+	fun `a page whose template is first loaded after a rewrite in place is read again rather than mixing the two files`() {
+		val old = templatedDatabase("page.peb" to "Hello {{ who }}!")
+		val new = templatedDatabase("page.peb" to "Goodbye {{ who }}!")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+			rewrittenInPlace(old, new) { it.contains("WHERE id = ?") }
+		val source = source(debugCheckIntervalMs = 60_000)
+
+		// The second attempt starts from the new state, and the template compiled is the new file's.
+		assertThat(text(source.lookup("k/html/basic-syntax.html"))).isEqualTo("Goodbye Kotlin!")
+		verify(exactly = 1) { old.rawQuery(match { it.contains("FROM   Content") }, any()) }
+		verify(exactly = 1) { new.rawQuery(match { it.contains("FROM   Content") }, any()) }
+	}
+
+	// The page's template was compiled from the old file by an earlier page, and the rewrite lands
+	// as this page's row is read. Read again with the old file's compiled template, the new file's
+	// page would render with it: the reopen before the second attempt drops it.
+	@Test
+	fun `a page read again after a rewrite in place renders with the new file's template, not the old one's compiled copy`() {
+		val old = templatedDatabase("page.peb" to "Hello {{ who }}!")
+		val new = templatedDatabase("page.peb" to "Goodbye {{ who }}!")
+		var contentQueries = 0
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+			rewrittenInPlace(old, new) { it.contains("FROM   Content") && ++contentQueries == 2 }
+		val source = source(debugCheckIntervalMs = 60_000)
+		assertThat(text(source.lookup("k/html/basic-syntax.html"))).isEqualTo("Hello Kotlin!")
+
+		assertThat(text(source.lookup("k/html/basic-syntax.html"))).isEqualTo("Goodbye Kotlin!")
+		verify(exactly = 2) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+	}
+
+	// The rewrite makes the read fail rather than read wrong: here a block the new file does not
+	// have. The change may be why it failed, so the page is read again, and the second attempt
+	// serves it.
+	@Test
+	fun `a read that fails while the file changes is read again rather than failed`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			if (++contentQueries == 1) {
+				rewriteInstalledFile()
+				throw IllegalStateException("No content block 7 for 'a/page.html'")
+			}
+			contentCursor(bytes = "page".toByteArray())
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+
+		assertThat(text(source(debugCheckIntervalMs = 60_000).lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(2)
+	}
+
+	// A miss while the file changes may be the change's doing: the old file's row, not yet in the
+	// new one. It is read again rather than answered not found.
+	@Test
+	fun `a miss while the file changes is read again rather than answered not found`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			if (++contentQueries == 1) {
+				rewriteInstalledFile()
+				contentCursor(rowCount = 0)
+			} else {
+				contentCursor(bytes = "page".toByteArray())
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+
+		assertThat(text(source(debugCheckIntervalMs = 60_000).lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(2)
+	}
+
+	// As above, but the reopen before the second attempt fails, as it can mid-copy, and the old
+	// handle reads on. The old file's compiled template is dropped anyway.
+	@Test
+	fun `a page read again when the reopen fails still drops the old file's compiled template`() {
+		val old = templatedDatabase("page.peb" to "Hello {{ who }}!")
+		val new = templatedDatabase("page.peb" to "Goodbye {{ who }}!")
+		var contentQueries = 0
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns
+			rewrittenInPlace(old, new) { it.contains("FROM   Content") && ++contentQueries == 2 } andThenThrows
+			IllegalStateException("mid-copy")
+		val source = source(debugCheckIntervalMs = 60_000)
+		assertThat(text(source.lookup("k/html/basic-syntax.html"))).isEqualTo("Hello Kotlin!")
+
+		assertThat(text(source.lookup("k/html/basic-syntax.html"))).isEqualTo("Goodbye Kotlin!")
+		verify(exactly = 2) { SQLiteDatabase.openDatabase(any(), isNull(), any()) }
+	}
+
+	// The reopen before the second attempt fails, mid-copy, so it reads the old handle, which now
+	// reads a file it was not opened on. The copy pauses, so the file does not move during that
+	// attempt, and its read fails: that is the change's doing too, and the page is read again.
+	@Test
+	fun `a read that fails on the old handle after the reopen failed is read again rather than failed`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					throw IllegalStateException("database disk image is malformed")
+				}
+
+				else -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database andThenThrows
+			IllegalStateException("mid-copy")
+
+		assertThat(text(source(debugCheckIntervalMs = 60_000).lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(3)
+	}
+
+	// The same for a miss: the old handle may not find a row the new file has.
+	@Test
+	fun `a miss on the old handle after the reopen failed is read again rather than answered not found`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					contentCursor(rowCount = 0)
+				}
+
+				else -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database andThenThrows
+			IllegalStateException("mid-copy")
+
+		assertThat(text(source(debugCheckIntervalMs = 60_000).lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(3)
+	}
+
+	// On a device the reopen succeeds mid-copy, since a read-only open reads nothing from the file.
+	// The new handle then reads the part-copied file, and if the copy pauses, the file does not move
+	// during the second attempt either. Its miss is read again.
+	@Test
+	fun `a miss on a handle reopened mid-copy is read again rather than answered not found`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					contentCursor(rowCount = 0)
+				}
+
+				else -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		val source = source(debugCheckIntervalMs = 60_000)
+
+		assertThat(text(source.lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(3)
+		assertThat(source.generation).isEqualTo(2)
+	}
+
+	// The same for a failure on that handle.
+	@Test
+	fun `a read that fails on a handle reopened mid-copy is read again rather than failed`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					throw IllegalStateException("database disk image is malformed")
+				}
+
+				else -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		val source = source(debugCheckIntervalMs = 60_000)
+
+		assertThat(text(source.lookup("a/page.html"))).isEqualTo("page")
+		assertThat(contentQueries).isEqualTo(3)
+		assertThat(source.generation).isEqualTo(2)
+	}
+
+	// The last attempt's answer stands: a page that is really missing is still not found, after two
+	// more reads.
+	@Test
+	fun `a page that is really missing is answered not found after the file changed during its read`() {
+		val database = database(contentCursor(rowCount = 0))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			if (++contentQueries == 1) rewriteInstalledFile()
+			contentCursor(rowCount = 0)
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+
+		assertThat(source(debugCheckIntervalMs = 60_000).lookup("a/page.html")).isEqualTo(DocumentationLookup.NotFound)
+		assertThat(contentQueries).isEqualTo(3)
+	}
+
+	// Only within the read that saw the change: the next read, on a handle whose reopen failed,
+	// answers its miss as before.
+	@Test
+	fun `a miss in the read after one whose reopen failed is answered not found`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		var contentQueries = 0
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			when (++contentQueries) {
+				1 -> {
+					rewriteInstalledFile()
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				2 -> {
+					contentCursor(bytes = "page".toByteArray())
+				}
+
+				else -> {
+					contentCursor(rowCount = 0)
+				}
+			}
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database andThenThrows
+			IllegalStateException("mid-copy")
+		val source = source(debugCheckIntervalMs = 60_000)
+		assertThat(text(source.lookup("a/page.html"))).isEqualTo("page")
+
+		assertThat(source.lookup("b/page.html")).isEqualTo(DocumentationLookup.NotFound)
+		assertThat(contentQueries).isEqualTo(3)
+	}
+
+	// Only after a change in the same read: a miss on a handle the file moved under before the read
+	// is a miss, as before. The next swap check reopens it.
+	@Test
+	fun `a miss on a handle the file moved under before the read is answered not found`() {
+		val database = database(contentCursor(rowCount = 0))
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database andThenThrows
+			IllegalStateException("mid-copy")
+		val source = source(debugCheckIntervalMs = 60_000)
+		assertThat(source.lookup("a/page.html")).isEqualTo(DocumentationLookup.NotFound)
+
+		rewriteInstalledFile()
+
+		assertThat(source.lookup("a/page.html")).isEqualTo(DocumentationLookup.NotFound)
+		verify(exactly = 2) { database.rawQuery(match { it.contains("FROM   Content") }, any()) }
+	}
+
+	// An installer's copy moves the file with every write until it ends. A page whose every attempt
+	// spans a move fails, naming the page, after three attempts.
+	@Test
+	fun `a page whose file changes during every attempt fails after three attempts`() {
+		val database = database(contentCursor(bytes = "page".toByteArray()))
+		every { database.rawQuery(match { it.contains("FROM   Content") }, any()) } answers {
+			rewriteInstalledFile()
+			contentCursor(bytes = "page".toByteArray())
+		}
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		val source = source(debugCheckIntervalMs = 60_000)
+
+		val failed = source.lookup("a/page.html")
+
+		assertThat(failed).isInstanceOf(DocumentationLookup.Failed::class.java)
+		assertThat((failed as DocumentationLookup.Failed).cause)
+			.hasMessageThat()
+			.isEqualTo("The documentation database changed while 'a/page.html' was read")
+		verify(exactly = 3) { database.rawQuery(match { it.contains("FROM   Content") }, any()) }
+	}
+
+	// The same for a template rendered by name: the bookshelf's payload is built from the database,
+	// and a change while it is built renders it again.
+	@Test
+	fun `a template rendered by name across a change to the file is rendered again`() {
+		val database = templatedDatabase("bookshelf" to "Books for {{ who }}")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		var payloads = 0
+
+		val rendered =
+			source(debugCheckIntervalMs = 60_000).renderNamedTemplate("bookshelf", "/bookshelf") {
+				if (payloads++ == 0) rewriteInstalledFile()
+				"""{"who": "Kotlin"}""".toByteArray()
+			}
+
+		assertThat(rendered.toString(Charsets.UTF_8)).isEqualTo("Books for Kotlin")
+		assertThat(payloads).isEqualTo(2)
+	}
+
+	// A payload that fails while the file changes is built again with the page, as a read is.
+	@Test
+	fun `a template rendered by name whose payload fails while the file changes is rendered again`() {
+		val database = templatedDatabase("bookshelf" to "Books for {{ who }}")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		var payloads = 0
+
+		val rendered =
+			source(debugCheckIntervalMs = 60_000).renderNamedTemplate("bookshelf", "/bookshelf") {
+				if (payloads++ == 0) {
+					rewriteInstalledFile()
+					throw IllegalStateException("no such table: Bookshelf")
+				}
+				"""{"who": "Kotlin"}""".toByteArray()
+			}
+
+		assertThat(rendered.toString(Charsets.UTF_8)).isEqualTo("Books for Kotlin")
+		assertThat(payloads).isEqualTo(2)
+	}
+
+	// After a change, a payload that fails while the file holds still is built again too.
+	@Test
+	fun `a template rendered by name whose payload fails after the file changed is rendered again`() {
+		val database = templatedDatabase("bookshelf" to "Books for {{ who }}")
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns database
+		var payloads = 0
+
+		val rendered =
+			source(debugCheckIntervalMs = 60_000).renderNamedTemplate("bookshelf", "/bookshelf") {
+				when (payloads++) {
+					0 -> rewriteInstalledFile()
+					1 -> throw IllegalStateException("no such table: Bookshelf")
+				}
+				"""{"who": "Kotlin"}""".toByteArray()
+			}
+
+		assertThat(rendered.toString(Charsets.UTF_8)).isEqualTo("Books for Kotlin")
+		assertThat(payloads).isEqualTo(3)
+	}
+
+	/** An installer's rewrite of the installed file in place, which moves its length and modification time. */
+	private fun rewriteInstalledFile() {
+		installedFile.writeText("rewritten in place")
+		installedFile.setLastModified(installedFile.lastModified() + 60_000)
+	}
+
+	/**
+	 * The installed file's one handle, reading [before] until the first query [rewritesOn] matches,
+	 * and [after] from that query on: the file is rewritten in place just before that query runs.
+	 */
+	private fun rewrittenInPlace(
+		before: SQLiteDatabase,
+		after: SQLiteDatabase,
+		rewritesOn: (String) -> Boolean,
+	): SQLiteDatabase {
+		var current = before
+		return mockk(relaxed = true) {
+			every { rawQuery(any(), any()) } answers {
+				val sql = firstArg<String>()
+				if (current !== after && rewritesOn(sql)) {
+					rewriteInstalledFile()
+					current = after
+				}
+				current.rawQuery(sql, secondArg<Array<String>?>())
+			}
+		}
+	}
+
+	/** Brotli rows decode to their stored bytes, whatever the dictionary: :common's tests have no brotli4j native. */
+	private fun decodesBrotliAsStored() {
+		mockkConstructor(BrotliDictionaryCodec::class)
+		every { anyConstructed<BrotliDictionaryCodec>().decompress(any()) } answers
+			{ firstArg<InputStream>().use { it.readBytes() } }
 	}
 
 	@Test
