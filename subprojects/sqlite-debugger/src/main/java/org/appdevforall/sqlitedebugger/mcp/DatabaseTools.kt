@@ -475,7 +475,8 @@ class DatabaseTools internal constructor(
 					"left out (values then holds fewer than column_count); truncated is true either way. A profile's rows_cut " +
 					"says rows went unrecorded past the limit. " +
 					"$VALUES_NOTE Recording rows costs the app a few microseconds a row, so pass include_rows false when you need " +
-					"only the SQL; it then stops, and row events are left out.",
+					"only the SQL; it then stops, and row events are left out. Recording is one switch shared by every client: the " +
+					"latest get_events call, from any client, sets it for all of them.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)

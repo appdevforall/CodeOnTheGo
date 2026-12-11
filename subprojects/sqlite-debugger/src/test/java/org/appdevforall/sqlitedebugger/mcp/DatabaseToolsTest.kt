@@ -1275,6 +1275,7 @@ class DatabaseToolsTest {
 			"${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
 			"room left in the row's ${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
 			"include_rows false",
+			"the latest get_events call, from any client, sets it for all of them",
 			"changes",
 		)) {
 			assertTrue(text, description.contains(text))
