@@ -531,6 +531,22 @@ public class JniQueryTest {
 		// a statement that does not write belongs to query
 		eq(execRefusal(w, "SELECT 1"), "1 the statement does not write; run it with query", "a SELECT is refused");
 		eq(execRefusal(w, "PRAGMA user_version"), "1 the statement does not write; run it with query", "a PRAGMA read is refused");
+		// an EXPLAIN of a write is classed by the statement it explains: accepted, its rows returned, nothing written
+		Object tBefore = q(r, "SELECT count(*) FROM t").rows.get(0)[0];
+		Object[] ex = run(w, "EXPLAIN INSERT INTO t(id) VALUES(1)", null, 2, 4096, 1024, MAX, FAR);
+		eq(rowsOf(ex).rows.size(), 2, "EXPLAIN of a write: 2 rows, the cap");
+		check(rowsOf(ex).hasMore, "EXPLAIN of a write: has_more past the cap");
+		eq(rowsOf(ex).columns[1], "opcode", "EXPLAIN of a write: its bytecode columns");
+		eq(counts(ex)[0], 0L, "EXPLAIN of a write: changes 0");
+		eq(counts(ex)[1], Long.MIN_VALUE, "EXPLAIN of a write: no last_insert_rowid");
+		eq(q(r, "SELECT count(*) FROM t").rows.get(0)[0], tBefore, "EXPLAIN of a write: t unchanged");
+		ex = run(w, "EXPLAIN QUERY PLAN UPDATE t SET s = 'e' WHERE s = 'never'", null, 1000, 4096, 1024, MAX, FAR);
+		check(!rowsOf(ex).rows.isEmpty() && String.valueOf(rowsOf(ex).rows.get(0)[3]).contains("t"),
+				"EXPLAIN QUERY PLAN of a write: its plan rows: " + (rowsOf(ex).rows.isEmpty() ? "none" : show(rowsOf(ex).rows.get(0)[3])));
+		check(!rowsOf(ex).hasMore, "EXPLAIN QUERY PLAN of a write: every plan row");
+		eq(counts(ex)[0], 0L, "EXPLAIN QUERY PLAN of a write: changes 0");
+		eq(counts(ex)[1], Long.MIN_VALUE, "EXPLAIN QUERY PLAN of a write: no last_insert_rowid");
+		eq(q(r, "SELECT count(*) FROM t").rows.get(0)[0], tBefore, "EXPLAIN QUERY PLAN of a write: t unchanged");
 		// one statement, the same argument rules as query
 		eq(execRefusal(w, "DELETE FROM t WHERE id = -1; DELETE FROM t"),
 				"1 the SQL holds more than one statement; run one statement per call", "a second statement");

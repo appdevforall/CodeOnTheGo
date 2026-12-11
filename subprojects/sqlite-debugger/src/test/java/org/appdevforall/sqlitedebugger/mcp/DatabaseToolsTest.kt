@@ -1293,7 +1293,8 @@ class DatabaseToolsTest {
 		val buffered = engine.readEvents(0, Int.MAX_VALUE).events
 		val events = ok("get_events").getJSONArray("events")
 		assertEquals(decoded.size, events.length())
-		val statementSeqs = HashSet<Long>()
+		// a native STATEMENT's execution_id is its own seq: the new seq of each, by its seq in the fixture, and its connection
+		val statementSeqs = HashMap<Long, Pair<Long, Long>>()
 		var linked = 0
 		decoded.forEachIndexed { i, e ->
 			val json = events.getJSONObject(i)
@@ -1301,10 +1302,15 @@ class DatabaseToolsTest {
 			assertTrue("execution_id is always present", json.has("execution_id"))
 			val executionId = if (json.isNull("execution_id")) null else json.getLong("execution_id")
 			assertEquals(buffered[i].executionId, executionId)
-			if (e.kind == EventKind.STATEMENT) statementSeqs += json.getLong("seq")
-			if (executionId != null && (e.kind == EventKind.ROW || e.kind == EventKind.PROFILE)) {
-				assertTrue("$executionId names an earlier statement event: $json", executionId in statementSeqs)
-				linked++
+			if (e.kind == EventKind.STATEMENT && e.executionId == e.seq) statementSeqs[e.seq] = json.getLong("seq") to e.connectionId
+			if (e.kind == EventKind.ROW || e.kind == EventKind.PROFILE) {
+				// the run's own STATEMENT, the one the fixture's id named, renumbered; null when it is not among the earlier events
+				val named = e.executionId?.let { statementSeqs[it] }
+				assertEquals("execution_id of $json, fixture id ${e.executionId}", named?.first, executionId)
+				if (named != null) {
+					assertEquals("and that statement ran on the same connection: $json", e.connectionId, named.second)
+					linked++
+				}
 			}
 			when (e.kind) {
 				EventKind.ROW -> {
