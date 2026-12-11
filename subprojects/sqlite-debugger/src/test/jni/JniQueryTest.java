@@ -183,6 +183,31 @@ public class JniQueryTest {
 	}
 
 	/**
+	 * Returns once another connection has held path's SHARED lock (a read, on a database not in WAL mode) for
+	 * 20 ms: a probe's BEGIN EXCLUSIVE, with no busy timeout, then fails with SQLITE_BUSY at every try. A read
+	 * that long is not a statement's schema check but the long read itself.
+	 */
+	static void awaitLongRead(String path) throws InterruptedException {
+		long probe = Helper.open(path);
+		try {
+			long giveUp = System.currentTimeMillis() + 5000, busySince = 0;
+			while (System.currentTimeMillis() < giveUp) {
+				if (Helper.exec(probe, "BEGIN EXCLUSIVE") == 5) {
+					if (busySince == 0) busySince = System.currentTimeMillis();
+					if (System.currentTimeMillis() - busySince >= 20) return;
+				} else {
+					Helper.exec(probe, "ROLLBACK");
+					busySince = 0;
+				}
+				Thread.sleep(1);
+			}
+			check(false, "no read took the database's SHARED lock within 5 s");
+		} finally {
+			Helper.close(probe);
+		}
+	}
+
+	/**
 	 * ADFA-7136 acceptance criterion 5: on a database not in WAL mode, a long read does not hold up the
 	 * app's commit past requery's 2500 ms busy timeout. And a WAL database keeps the call's deadline.
 	 */
@@ -213,16 +238,20 @@ public class JniQueryTest {
 		check(shorter.message != null && shorter.message.contains("time limit") && !shorter.message.contains("WAL"),
 				"the call's own deadline is reported as such: " + shorter.message);
 		// suggest_indexes with sampling reads the app's rows: the same cap, with a message about sampling. Without
-		// sampling it reads no rows and has no cap.
-		eq(Helper.exec(app, "CREATE TABLE big(a INTEGER, b INTEGER)"), 0, "a big table");
+		// sampling it reads no rows and has no cap. The cap, not the app's commit, is what stops sampling, so sampling
+		// must still run at 1.5 s on any machine: the query below has 10 candidate indexes, and sampling reads and
+		// sorts all 6,000,000 rows once for each. That took 55 s without the cap on a laptop (one index took 3.4 to
+		// 5.5 s there, and under 1.5 s on a CI runner, which then finished inside the cap: CI run 48737096836).
+		eq(Helper.exec(app, "CREATE TABLE big(a INTEGER, b INTEGER, c INTEGER)"), 0, "a big table");
 		eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 6000000) "
-				+ "INSERT INTO big SELECT x % 1000, x % 977 FROM c"), 0, "6,000,000 rows: sampling 3,000,000 took 1.3 s on a computer");
+				+ "INSERT INTO big SELECT x % 1000, x % 977, x % 991 FROM c"), 0, "6,000,000 rows");
+		byte[] tenIndexes = ("SELECT * FROM big w, big x, big y, big z WHERE w.a = 1 AND w.b > 2 AND x.b = w.c AND x.c > 3 "
+				+ "AND y.c = x.a AND y.a > 4 AND z.a = y.b AND z.b = 5 AND z.c > 6").getBytes(StandardCharsets.UTF_8);
 		Ran sampled = new Ran();
 		Thread sampler = new Thread(() -> {
 			long t = System.currentTimeMillis();
 			try {
-				NativeBridge.suggestIndexes(srv, "SELECT * FROM big WHERE a = 1 AND b = 2".getBytes(StandardCharsets.UTF_8), 100,
-						System.currentTimeMillis() + 8000);
+				NativeBridge.suggestIndexes(srv, tenIndexes, 100, System.currentTimeMillis() + 8000);
 			} catch (DebugEngineException e) {
 				sampled.code = e.sqliteCode;
 				sampled.message = e.getMessage();
@@ -230,7 +259,8 @@ public class JniQueryTest {
 			sampled.ms = System.currentTimeMillis() - t;
 		});
 		sampler.start();
-		Thread.sleep(300);
+		// the app commits while sampling reads, so the commit waits for the cap
+		awaitLongRead(delPath);
 		t0 = System.currentTimeMillis();
 		eq(Helper.exec(app, "INSERT INTO t(id) VALUES(5002)"), 0, "the app commits while suggest_indexes samples");
 		commitMs = System.currentTimeMillis() - t0;
@@ -240,8 +270,7 @@ public class JniQueryTest {
 		check(sampled.message != null && sampled.message.contains("not in WAL mode") && sampled.message.contains("lower sample"),
 				"the message says why and what to do: " + sampled.message);
 		check(sampled.ms < 2500, "sampling stopped after " + sampled.ms + " ms");
-		String[] unsampled = NativeBridge.suggestIndexes(srv, "SELECT * FROM big WHERE a = 1 AND b = 2".getBytes(StandardCharsets.UTF_8), 0,
-				System.currentTimeMillis() + 8000);
+		String[] unsampled = NativeBridge.suggestIndexes(srv, tenIndexes, 0, System.currentTimeMillis() + 8000);
 		check(unsampled[2] != null && unsampled[2].contains("big("), "without sampling: a suggestion, no cap: " + unsampled[2]);
 		Helper.exec(app, "DELETE FROM t WHERE id = 5002");
 		Helper.exec(app, "DROP TABLE big");
