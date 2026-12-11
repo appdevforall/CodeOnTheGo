@@ -718,7 +718,8 @@ class DatabaseTools internal constructor(
 			row in runChecked(
 				call,
 				path,
-				"SELECT type, count(*), total(length(sql)) FROM sqlite_master GROUP BY type",
+				// bytes, not characters: length() of TEXT counts characters, of a BLOB bytes
+				"SELECT type, count(*), total(length(CAST(sql AS BLOB))) FROM sqlite_master GROUP BY type",
 				Bind.NONE,
 				0,
 				limits,
@@ -742,7 +743,8 @@ class DatabaseTools internal constructor(
 					.firstOrNull()
 					?.firstOrNull()
 			} catch (e: McpToolError) {
-				out.put("header_unavailable", "SQLite here has no sqlite_dbpage (${e.message}), so the header fields are left out.")
+				// not only a missing sqlite_dbpage: the time limit or a lock fails the read too
+				out.put("header_unavailable", "Page 1 could not be read (${e.message}), so the header fields are left out.")
 				return
 			}
 		val fields = (page as? ByteArray)?.let { ShellFormat.headerFields(it) }
@@ -830,6 +832,7 @@ class DatabaseTools internal constructor(
 		}
 		val out = JSONArray()
 		var uncovered = 0
+		val suggested = mutableSetOf<String>()
 		for (key in keys.values) {
 			// A key naming no parent columns refers to the parent's primary key, as in the shell's LEFT JOIN on pragma_table_info.
 			val parentColumns =
@@ -872,15 +875,47 @@ class DatabaseTools internal constructor(
 					.put("covered", covered)
 			if (!covered) {
 				uncovered++
+				val name = freeIndexName(call, path, key.child + "_" + key.from.joinToString("_"), suggested, limits)
 				item.put(
 					"create_index",
-					"CREATE INDEX ${quoteIdentifier(key.child + "_" + key.from.joinToString("_"))} ON $child(" +
-						key.from.joinToString(", ") { quoteIdentifier(it) } + ");",
+					"CREATE INDEX ${quoteIdentifier(name)} ON $child(" + key.from.joinToString(", ") { quoteIdentifier(it) } + ");",
 				)
 			}
 			out.put(item)
 		}
 		return JSONObject().put("foreign_keys", out).put("uncovered", uncovered).put("truncated", list.hasMore)
+	}
+
+	/**
+	 * [name] as the shell names a suggested index (child table, "_", its columns), or with "_2", "_3" and so on added
+	 * when the schema already has an object of that name (indexes and tables share one namespace, compared without
+	 * ASCII case) or an earlier suggestion in this call took it.
+	 */
+	private fun freeIndexName(
+		call: Call,
+		path: String,
+		name: String,
+		suggested: MutableSet<String>,
+		limits: QueryLimits,
+	): String {
+		// SQLite folds only ASCII letters in names
+		fun folded(s: String) = String(CharArray(s.length) { i -> s[i].let { if (it in 'A'..'Z') it + 32 else it } })
+
+		fun taken(candidate: String) =
+			folded(candidate) in suggested ||
+				runChecked(
+					call,
+					path,
+					"SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE",
+					Bind(listOf(candidate), null),
+					0,
+					limits,
+				).rows.isNotEmpty()
+		var candidate = name
+		var n = 1
+		while (taken(candidate)) candidate = "${name}_${++n}"
+		suggested += folded(candidate)
+		return candidate
 	}
 
 	/** One step of a dump: statements known up front, or a table's rows as INSERTs (see [dump]). */
@@ -934,8 +969,9 @@ class DatabaseTools internal constructor(
 		val limits = QueryLimits(MAX_ROWS, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
 		val schemaLimits = QueryLimits(MAX_ROWS, DUMP_STATEMENT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
 
+		// SQLite compares names without ASCII case, so table "orders" finds Orders (and a dump uses the stored name after)
 		fun tablesOf(names: List<String>?): QueryResult {
-			val filter = if (names != null) " AND name IN (${names.joinToString(",") { "?" }})" else ""
+			val filter = if (names != null) " AND name COLLATE NOCASE IN (${names.joinToString(",") { "?" }})" else ""
 			return runChecked(
 				call,
 				path,
@@ -958,7 +994,7 @@ class DatabaseTools internal constructor(
 			)
 		}
 		if (only != null && tables.rows.isEmpty()) throw McpToolError("No table named \"$only\".")
-		val table = only
+		val table = only?.let { tables.rows[0][0] as String }
 		// The shell's .dump of a virtual table leaves its shadow tables out; they are needed to restore it, so they come too.
 		// SQLite names a shadow table after its virtual table and "_" (type 'shadow' in table_list, from 3.37).
 		var named = table?.let { listOf(it) }
@@ -1030,7 +1066,8 @@ class DatabaseTools internal constructor(
 				call,
 				path,
 				"SELECT sql FROM sqlite_master WHERE sql NOT NULL AND type IN ('index', 'trigger', 'view')" +
-					(if (named != null) " AND tbl_name IN (${named.joinToString(",") { "?" }})" else "") + " ORDER BY rowid",
+					// a trigger's tbl_name is the table's name as its CREATE TRIGGER wrote it, in any case
+					(if (named != null) " AND tbl_name COLLATE NOCASE IN (${named.joinToString(",") { "?" }})" else "") + " ORDER BY rowid",
 				if (named != null) Bind(named, null) else Bind.NONE,
 				0,
 				schemaLimits,

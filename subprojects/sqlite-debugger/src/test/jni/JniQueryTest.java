@@ -626,7 +626,12 @@ public class JniQueryTest {
 		r = q(srv, "SELECT CAST(X'610062' AS TEXT) = 'a' || char(0) || 'b', typeof(CAST(X'610062' AS TEXT))");
 		eq(r.rows.get(0)[0], 1L, "dump: the cast reads back the same");
 		eq(r.rows.get(0)[1], "text", "dump: as TEXT");
-		r = q(srv, "SELECT type, count(*), total(length(sql)) FROM sqlite_master GROUP BY type");
+		r = query(srv, "SELECT name FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE IN (?)", new Object[] {"LINES"}, 0, 100,
+				4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[0], "lines", "dump: table is found without ASCII case, by its stored name");
+		r = query(srv, "SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE", new Object[] {"NOTES_PCODE"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.size(), 1, "lint: a suggested index name is checked against the schema without ASCII case");
+		r = q(srv, "SELECT type, count(*), total(length(CAST(sql AS BLOB))) FROM sqlite_master GROUP BY type");
 		check(r.rows.size() >= 2, "get_stats: schema objects by type");
 		eq(refusal(srv, "SELECT data FROM sqlite_dbpage WHERE pgno = 1"), "1 no such table: sqlite_dbpage",
 				"get_stats: this SQLite has no sqlite_dbpage, as requery's may not");

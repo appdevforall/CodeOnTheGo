@@ -227,6 +227,23 @@ class ShellToolsTest {
 		assertTrue("* also spans parentheses", ShellFormat.globMatches("a*b", "a(x)b"))
 		assertTrue("regex characters are literal", ShellFormat.globMatches("SEARCH t.x+ USING*", "SEARCH t.x+ USING y"))
 		assertFalse(ShellFormat.globMatches("SEARCH t.x+ USING*", "SEARCH tax USING y"))
+		assertTrue("? is one character, not one UTF-16 unit", ShellFormat.globMatches("a?b", "a\uD83D\uDE00b"))
+		assertTrue(ShellFormat.globMatches("*", ""))
+		assertFalse(ShellFormat.globMatches("?", ""))
+	}
+
+	@Test fun lintGlobIsFastForAWideKeyThatDoesNotMatch() {
+		// CodeRabbit on #2323: the regex the glob was turned into backtracked through every split between its stars, about
+		// 1 s at 24 columns and longer than 2 minutes at 64. The plan names one column fewer than the key.
+		val columns = 64
+		val glob = "SEARCH c USING COVERING INDEX*(" + List(columns) { "*=?" }.joinToString(" AND ") + ")"
+		val plan = "SEARCH c USING COVERING INDEX i (" + List(columns - 1) { "c$it=?" }.joinToString(" AND ") + ")"
+		val start = System.nanoTime()
+		assertFalse(ShellFormat.globMatches(glob, plan))
+		val ms = (System.nanoTime() - start) / 1_000_000
+		println("globMatches, $columns columns, no match: $ms ms")
+		assertTrue("took $ms ms", ms < 1000)
+		assertTrue(ShellFormat.globMatches(glob, plan.dropLast(1) + " AND c63=?)"))
 	}
 
 	private fun dumpSchema(
@@ -380,7 +397,7 @@ class ShellToolsTest {
 		val sql = ok("dump", JSONObject().put("table", "u")).getJSONArray("sql").strings()
 		assertEquals(listOf("PRAGMA foreign_keys=OFF;", "BEGIN TRANSACTION;", "CREATE TABLE u(b);", "COMMIT;"), sql)
 		val others = seen.single { it.first.startsWith("SELECT sql FROM sqlite_master") }.first
-		assertTrue(others, others.contains("AND tbl_name IN (?)"))
+		assertTrue(others, others.contains("AND tbl_name COLLATE NOCASE IN (?)"))
 		assertEquals("No table named \"zz\".", error("dump", JSONObject().put("table", "zz")))
 	}
 
@@ -751,6 +768,84 @@ class ShellToolsTest {
 		assertFalse(r.has("header"))
 		assertTrue(r.getString("header_unavailable"), r.getString("header_unavailable").contains("no such table: sqlite_dbpage"))
 		assertNull(ShellFormat.headerFields(ByteArray(99)))
+	}
+
+	@Test fun getStatsDoesNotBlameSqliteDbpageForAnInterruptedRead() {
+		// CodeRabbit on #2323: any failure was reported as a missing sqlite_dbpage
+		engine.answer = { _, _, sql, _ ->
+			if (sql.contains("sqlite_dbpage")) {
+				throw org.appdevforall.sqlitedebugger.engine
+					.DebugEngineException(9, "interrupted")
+			}
+			QueryResult(emptyList(), emptyList(), 0, false)
+		}
+		val why = ok("get_stats").getString("header_unavailable")
+		assertTrue(why, why.contains("interrupted"))
+		assertFalse(why, why.contains("no sqlite_dbpage"))
+	}
+
+	@Test fun getStatsCountsTheSchemaInBytes() {
+		// CodeRabbit on #2323: length(sql) counts characters, and schema_size is in bytes
+		answer("SELECT type, count(*)" to { result(listOf("type", "n", "size"), listOf("table", 1L, 10.0)) })
+		ok("get_stats")
+		assertTrue(seen.any { it.first.startsWith("SELECT type, count(*), total(length(CAST(sql AS BLOB))) FROM sqlite_master") })
+	}
+
+	@Test fun lintSuggestsAnIndexNameThatIsFree() {
+		// CodeRabbit on #2323: the shell's name, child_column, can already be taken (here by a table and, in any case,
+		// an index), and two keys on the same columns would get the same one
+		answer(
+			"SELECT s.name, f.id" to {
+				result(
+					listOf("name", "id", "table", "from", "to"),
+					listOf("lines", 0L, "orders", "order_id", "id"),
+					listOf("lines", 1L, "archive", "order_id", "id"),
+				)
+			},
+			"SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE" to { args ->
+				val taken = (args[0] as String).lowercase() in setOf("lines_order_id", "lines_order_id_2")
+				if (taken) result(listOf("1"), listOf(1L)) else result(listOf("1"))
+			},
+			"EXPLAIN QUERY PLAN" to { result(listOf("id", "parent", "notused", "detail"), listOf(3L, 0L, 0L, "SCAN lines")) },
+		)
+		val keys = ok("lint_foreign_keys").getJSONArray("foreign_keys")
+		assertEquals("CREATE INDEX \"lines_order_id_3\" ON \"lines\"(\"order_id\");", keys.getJSONObject(0).getString("create_index"))
+		assertEquals("CREATE INDEX \"lines_order_id_4\" ON \"lines\"(\"order_id\");", keys.getJSONObject(1).getString("create_index"))
+	}
+
+	@Test fun dumpFindsATableWhateverTheCaseOfItsName() {
+		// CodeRabbit on #2323: table "orders" missed Orders. The stored name is used after, and a trigger's tbl_name, which
+		// is the name as CREATE TRIGGER wrote it, is matched without case too.
+		engine.answer = { _, _, sql, args ->
+			seen += sql to args
+			when {
+				sql.startsWith("SELECT name, sql FROM sqlite_master") -> {
+					assertTrue(sql, sql.contains("name COLLATE NOCASE IN (?)"))
+					val rows = listOf(listOf<Any?>("Orders", "CREATE TABLE Orders(a)"))
+					val found = rows.filter { r -> args.any { (it as String).equals(r[0] as String, true) } }
+					result(listOf("name", "sql"), *found.toTypedArray())
+				}
+
+				sql.startsWith("SELECT sql FROM sqlite_master") -> {
+					result(listOf("sql"), listOf("CREATE TRIGGER tr AFTER INSERT ON orders BEGIN SELECT 1; END"))
+				}
+
+				sql.startsWith("SELECT name, hidden FROM pragma_table_xinfo") -> {
+					result(listOf("name", "hidden"), listOf("a", 0L))
+				}
+
+				else -> {
+					QueryResult(emptyList(), emptyList(), 0, false)
+				}
+			}
+		}
+		val sql = ok("dump", JSONObject().put("table", "orders")).getJSONArray("sql").strings()
+		assertEquals("CREATE TABLE Orders(a);", sql[2])
+		assertEquals("CREATE TRIGGER tr AFTER INSERT ON orders BEGIN SELECT 1; END;", sql[3])
+		val others = seen.single { it.first.startsWith("SELECT sql FROM sqlite_master") }
+		assertTrue(others.first, others.first.contains("tbl_name COLLATE NOCASE IN (?)"))
+		assertEquals(listOf<Any?>("Orders"), others.second)
+		assertEquals(listOf<Any?>("Orders"), seen.single { it.first.startsWith("SELECT name, hidden FROM pragma_table_xinfo") }.second)
 	}
 
 	@Test fun dumpRefusesAVirtualTableWhoseShadowTablesAreCut() {

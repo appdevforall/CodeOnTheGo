@@ -1877,7 +1877,8 @@ static void test_expert(void) {
 		CHECK(idx0 && strstr(idx0, "CREATE INDEX") && strstr(idx0, "orders(customer)"));
 		CHECK(idx1 == NULL);  // lines_sku covers it: no suggestion (the shell prints "(no new indexes)")
 		CHECK(plan0 && strstr(plan0, "USING"));
-		CHECK(strstr(sqlite3_expert_report(ex, 0, EXPERT_REPORT_SQL), "customer = 5") != NULL);
+		const char *sql0 = sqlite3_expert_report(ex, 0, EXPERT_REPORT_SQL);
+		CHECK(sql0 && strstr(sql0, "customer = 5"));
 		// while it is open, its two in-memory connections are not the app's
 		CHECK_EQ(list_conns(&l), before);
 		sqlite3_expert_destroy(ex);
