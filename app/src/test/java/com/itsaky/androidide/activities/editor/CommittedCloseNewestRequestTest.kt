@@ -7,6 +7,7 @@ import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.app.BaseApplication
 import com.itsaky.androidide.databinding.ActivityEditorBinding
 import com.itsaky.androidide.databinding.ContentEditorBinding
+import com.itsaky.androidide.deeplink.ConsumedRequests
 import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
 import com.itsaky.androidide.models.DeepLinkOpenRequest
 import com.itsaky.androidide.models.EditorIntentExtras
@@ -48,6 +49,7 @@ class CommittedCloseNewestRequestTest {
 	private var startedKoin = false
 	private val projectA = "/projects/A"
 	private val projectB = "/projects/B"
+	private val projectManager = mockk<IProjectManager>(relaxed = true)
 
 	@Before
 	fun setUp() {
@@ -60,7 +62,6 @@ class CommittedCloseNewestRequestTest {
 			existing.loadModules(listOf(binding), allowOverride = true)
 		}
 		mockkObject(IProjectManager.Companion)
-		val projectManager = mockk<IProjectManager>(relaxed = true)
 		every { projectManager.projectDirPath } returns projectA
 		every { IProjectManager.getInstance() } returns projectManager
 	}
@@ -263,6 +264,8 @@ class CommittedCloseNewestRequestTest {
 
 	@Test
 	fun `with a plain close dialog up, a shortcut for the open project restores what a resolving link captured`() {
+		// A still syncing, so the restored request stays armed for postProjectInit.
+		every { projectManager.workspace } returns null
 		val (activity, _, dialog) = editorAskingToSwitchToB(answered = false, plainClose = true)
 		// A's own file request, waiting for its sync, which the link captured before replacing the intent.
 		val stayingRequest = PendingFileRequest("src/A.kt", "3", null)
@@ -276,5 +279,46 @@ class CommittedCloseNewestRequestTest {
 			IntentCompat.getParcelableExtra(activity.intent, PendingFileRequest.EXTRA_KEY, PendingFileRequest::class.java),
 		).isEqualTo(stayingRequest)
 		assertThat(field("capturedPendingFileRequestBeforeSwitch").getBoolean(activity)).isFalse()
+	}
+
+	private fun armedRequest(activity: EditorHandlerActivity) =
+		IntentCompat.getParcelableExtra(activity.intent, PendingFileRequest.EXTRA_KEY, PendingFileRequest::class.java)
+
+	/** The file requests the editor has acted on (BaseEditorActivity's, protected). */
+	private fun consumed(activity: EditorHandlerActivity): List<*> {
+		val requests =
+			BaseEditorActivity::class.java
+				.getDeclaredField("consumedFileRequests")
+				.apply { isAccessible = true }
+				.get(activity) as ConsumedRequests<*>
+		return requests.toSavedList()
+	}
+
+	@Test
+	fun `a restored file request is applied at once when the open project's sync already finished`() {
+		every { projectManager.workspace } returns mockk(relaxed = true)
+		val (activity, _, _) = editorAskingToSwitchToB(answered = false, plainClose = true)
+		val stayingRequest = PendingFileRequest("src/A.kt", "3", null)
+		field("pendingFileRequestBeforeSwitch").set(activity, stayingRequest)
+
+		deliver(activity, ShortcutRequest.OpenRecent(projectA))
+
+		// Applied and drained: left armed, it would wait for a sync that already happened and replay on
+		// a later, unrelated one.
+		assertThat(armedRequest(activity)).isNull()
+		assertThat(consumed(activity)).contains(stayingRequest)
+	}
+
+	@Test
+	fun `declining a switch with the project ready applies the staying project's restored file request`() {
+		every { projectManager.workspace } returns mockk(relaxed = true)
+		val (activity, _, _) = editorAskingToSwitchToB(answered = false)
+		val stayingRequest = PendingFileRequest("src/A.kt", "3", null)
+		field("pendingFileRequestBeforeSwitch").set(activity, stayingRequest)
+
+		deliver(activity, ShortcutRequest.OpenRecent(projectA))
+
+		assertThat(armedRequest(activity)).isNull()
+		assertThat(consumed(activity)).contains(stayingRequest)
 	}
 }

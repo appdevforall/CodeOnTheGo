@@ -3072,7 +3072,9 @@ open class EditorHandlerActivity :
 						// dismiss() runs no cancel listener, so no dialog for a superseding request follows.
 						// Not handled: once "Save and close" is tapped and its save is still running, the older
 						// target still opens; replacing it there would ask again to close A if the save fails.
+						var restoredRequest: PendingFileRequest? = null
 						if (confirmCloseInProgress && !closeDialogAnswered && request.location == stayingPath) {
+							val restoring = capturedPendingFileRequestBeforeSwitch
 							declineInFlightProjectClose()
 							// A plain close has no callback, so the decline restores nothing, but a deep link
 							// still resolving under its dialog may have captured the staying project's state and
@@ -3080,8 +3082,21 @@ open class EditorHandlerActivity :
 							restoreIntentToStayingProject()
 							activeProjectCloseDialog?.dismiss()
 							activeProjectCloseDialog = null
+							// The staying project's own file request, put back on the intent by the restore. Its sync
+							// may have finished while the request was captured, so postProjectInit will not apply
+							// it; handing it to switchToProject applies and drains it if the project is ready, and
+							// leaves it armed for postProjectInit if it is still syncing. getIntent(): `intent` here
+							// is this method's parameter, the shortcut's intent.
+							if (restoring) {
+								restoredRequest =
+									IntentCompat.getParcelableExtra(
+										getIntent(),
+										PendingFileRequest.EXTRA_KEY,
+										PendingFileRequest::class.java,
+									)
+							}
 						}
-						switchToProject(request.location, null, previousProjectPath = stayingPath)
+						switchToProject(request.location, restoredRequest, previousProjectPath = stayingPath)
 					}
 
 					// These leave the project, so the user is asked first. The screen opens once this
