@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -815,22 +816,28 @@ static void test_row_limits(void) {
 	uint32_t columns;
 	rv v[2];
 	if (wide) {
-		CHECK_EQ(parse_row(wide, &columns, v, 2), 1);
-		CHECK_EQ(columns, 2);
-		CHECK_EQ(rv_int(&v[0]), 1);
+		int parsed = parse_row(wide, &columns, v, 2);
+		CHECK_EQ(parsed, 1);
 		CHECK(wide->flags & SQLITEDBG_EVENT_TRUNCATED);
 		CHECK(wide->data_bytes <= 40);
+		if (parsed == 1) {  // otherwise v was not filled in
+			CHECK_EQ(columns, 2);
+			CHECK_EQ(rv_int(&v[0]), 1);
+		}
 	}
 	if (cut) {
-		CHECK_EQ(parse_row(cut, &columns, v, 2), 2);
-		CHECK_EQ(v[0].type, SQLITE_TEXT);
-		CHECK_EQ(v[0].stored, 0);
-		CHECK_EQ(v[0].full, 2);
-		CHECK_EQ(v[1].type, SQLITE_BLOB);
-		CHECK_EQ(v[1].stored, 0);
-		CHECK_EQ(v[1].full, 2);
-		CHECK_EQ(v[1].cut, 1);
+		int parsed = parse_row(cut, &columns, v, 2);
+		CHECK_EQ(parsed, 2);
 		CHECK(cut->flags & SQLITEDBG_EVENT_TRUNCATED);
+		if (parsed == 2) {
+			CHECK_EQ(v[0].type, SQLITE_TEXT);
+			CHECK_EQ(v[0].stored, 0);
+			CHECK_EQ(v[0].full, 2);
+			CHECK_EQ(v[1].type, SQLITE_BLOB);
+			CHECK_EQ(v[1].stored, 0);
+			CHECK_EQ(v[1].full, 2);
+			CHECK_EQ(v[1].cut, 1);
+		}
 	}
 	CHECK(wide && cut);
 	batch_free(&b);
@@ -913,8 +920,10 @@ static void test_blob_over_limit(void) {
 	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 1);
 	for (size_t i = 0; i < b.count; i++) {
 		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
-		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
+		int parsed = parse_row(&b.events[i], &columns, v, 2);
+		CHECK_EQ(parsed, 1);
 		CHECK(b.events[i].flags & SQLITEDBG_EVENT_TRUNCATED);
+		if (parsed != 1) continue;  // v was not filled in
 		CHECK_EQ(v[0].type, SQLITE_BLOB);
 		CHECK_EQ(v[0].cut, 1);
 		CHECK_EQ(v[0].full, 204800u);
@@ -961,12 +970,15 @@ static void test_review_fixes(void) {
 	size_t k = 0;
 	for (size_t i = 0; i < b.count; i++) {
 		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
-		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
+		int parsed = parse_row(&b.events[i], &columns, v, 2);
+		CHECK_EQ(parsed, 1);
 		CHECK(b.events[i].flags & SQLITEDBG_EVENT_TRUNCATED);
-		CHECK_EQ(v[0].type, k == 0 ? SQLITE_BLOB : SQLITE_TEXT);
-		CHECK_EQ(v[0].cut, 1);
-		CHECK_EQ(v[0].full, k == 0 ? 200u << 20 : k == 1 ? 2000000u : 1048576u);
-		CHECK_EQ(v[0].stored, k == 2 ? 256 : 0);
+		if (parsed == 1) {  // otherwise v was not filled in
+			CHECK_EQ(v[0].type, k == 0 ? SQLITE_BLOB : SQLITE_TEXT);
+			CHECK_EQ(v[0].cut, 1);
+			CHECK_EQ(v[0].full, k == 0 ? 200u << 20 : k == 1 ? 2000000u : 1048576u);
+			CHECK_EQ(v[0].stored, k == 2 ? 256 : 0);
+		}
 		k++;
 	}
 	batch_free(&b);
@@ -1027,8 +1039,9 @@ static void test_review_fixes(void) {
 		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
 		rows_seen++;
 		CHECK_EQ(b.events[i].rows, (int64_t)rows_seen);
-		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
-		CHECK_EQ(rv_int(&v[0]), (int64_t)rows_seen);
+		int parsed = parse_row(&b.events[i], &columns, v, 2);
+		CHECK_EQ(parsed, 1);
+		if (parsed == 1) CHECK_EQ(rv_int(&v[0]), (int64_t)rows_seen);
 	}
 	CHECK_EQ(rows_seen, 3);
 	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT a FROM bq");
@@ -1060,23 +1073,26 @@ static void test_review_fixes(void) {
 	batch_free(&b);
 }
 
-// A statement run by an app function, on the connection that called it.
-static sqlite3_stmt *g_inner;
+// The address of the statement an app function ran on the connection that called it, taken before it
+// was finalized.
+static uintptr_t g_inner;
 
 static void nested_fn(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
 	(void)argc;
 	(void)argv;
 	int n = 0;
-	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 100 UNION ALL SELECT 200 /* nested */", -1, &g_inner, NULL), SQLITE_OK);
-	while (sqlite3_step(g_inner) == SQLITE_ROW) n++;
-	sqlite3_finalize(g_inner);
+	sqlite3_stmt *inner;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 100 UNION ALL SELECT 200 /* nested */", -1, &inner, NULL), SQLITE_OK);
+	while (sqlite3_step(inner) == SQLITE_ROW) n++;
+	g_inner = (uintptr_t)inner;  // saved while the statement is live: a freed pointer is not compared
+	sqlite3_finalize(inner);
 	sqlite3_result_int(ctx, n);
 }
 
 // Leaves a slot behind at the address of a finalized statement: a first step that returns SQLITE_BUSY
 // (rows 0, so the slot is kept) and a resumed run to the end, which fires no PROFILE. The address is
-// returned so a test can make another statement land on it.
-static sqlite3_stmt *leave_stale_slot(sqlite3 *other, const char *sql) {
+// returned, taken while the statement was live, so a test can make another statement land on it.
+static uintptr_t leave_stale_slot(sqlite3 *other, const char *sql) {
 	sqlite3_stmt *st;
 	exec_ok(other, "BEGIN EXCLUSIVE");
 	CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &st, NULL), SQLITE_OK);
@@ -1084,8 +1100,9 @@ static sqlite3_stmt *leave_stale_slot(sqlite3 *other, const char *sql) {
 	exec_ok(other, "COMMIT");
 	while (sqlite3_step(st) == SQLITE_ROW) {
 	}
+	uintptr_t addr = (uintptr_t)st;
 	sqlite3_finalize(st);
-	return st;
+	return addr;
 }
 
 static void test_execution_id(void) {
@@ -1203,7 +1220,7 @@ static void test_execution_id(void) {
 
 	// a statement run inside an app function, at the address of a stale slot
 	cur = cursor_now();
-	sqlite3_stmt *stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 1 */");
+	uintptr_t stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 1 */");
 	sqlite3_stmt *filler, *outerst;
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 0 /* filler */", -1, &filler, NULL), SQLITE_OK);
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT nested_fn()", -1, &outerst, NULL), SQLITE_OK);
@@ -1240,7 +1257,7 @@ static void test_execution_id(void) {
 	cur = cursor_now();
 	stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 2 */");
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "EXPLAIN SELECT 1", -1, &st, NULL), SQLITE_OK);
-	CHECK(st == stale);  // else this checks nothing
+	CHECK((uintptr_t)st == stale);  // else this checks nothing
 	while (sqlite3_step(st) == SQLITE_ROW) {
 	}
 	sqlite3_finalize(st);
@@ -1446,6 +1463,7 @@ static void test_ended_slot(void) {
 	batch b;
 	uint64_t cur;
 	sqlite3_stmt *st, *zero;
+	uintptr_t ended;  // zero's address, saved before it is finalized
 	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);
 	sqlitedbg_set_client_connected(1);
 	exec_ok(g_main, "CREATE TABLE ez(a)");
@@ -1453,9 +1471,10 @@ static void test_ended_slot(void) {
 	cur = cursor_now();
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM ez /* ended 1 */", -1, &zero, NULL), SQLITE_OK);
 	step_to_done(zero);
+	ended = (uintptr_t)zero;
 	sqlite3_finalize(zero);
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "EXPLAIN SELECT 1", -1, &st, NULL), SQLITE_OK);
-	CHECK(st == zero);  // else this checks nothing
+	CHECK((uintptr_t)st == ended);  // else this checks nothing
 	step_to_done(st);
 	sqlite3_finalize(st);
 	read_all(cur, &b);
@@ -1475,6 +1494,7 @@ static void test_ended_slot(void) {
 	cur = cursor_now();
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM ez WHERE a < 0 /* ended 2 */", -1, &zero, NULL), SQLITE_OK);
 	step_to_done(zero);
+	ended = (uintptr_t)zero;
 	sqlite3_finalize(zero);
 	sqlite3_stmt *filler, *outerst;
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 0 /* filler */", -1, &filler, NULL), SQLITE_OK);
@@ -1482,7 +1502,7 @@ static void test_ended_slot(void) {
 	sqlite3_finalize(filler);
 	step_to_done(outerst);
 	sqlite3_finalize(outerst);
-	CHECK(g_inner == zero);  // else this checks nothing
+	CHECK(g_inner == ended);  // else this checks nothing
 	read_all(cur, &b);
 	CHECK_EQ(b.dropped, 0);
 	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 100 UNION ALL SELECT 200 /* nested */");
