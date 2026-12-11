@@ -9,7 +9,6 @@ import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.markInvisible
 import org.appdevforall.codeonthego.activities.MainActivity
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
-import org.appdevforall.codeonthego.utils.FeatureFlags
 
 class CloneRepositoryAction(
 	context: Context,

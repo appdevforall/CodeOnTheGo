@@ -71,6 +71,7 @@ object EditorDecorationBridge {
 							}
 						}
 
+						@Deprecated("Deprecated in Java")
 						override fun onLowMemory() {}
 					},
 				)

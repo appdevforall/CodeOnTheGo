@@ -27,6 +27,7 @@ import org.appdevforall.codeonthego.analytics.DeepLinkMetric
 import org.appdevforall.codeonthego.analytics.DeepLinkOutcome
 import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.analytics.depth
+import org.appdevforall.codeonthego.analytics.selector
 import org.appdevforall.codeonthego.api.ActionContextProvider
 import org.appdevforall.codeonthego.models.DeepLinkRequest
 import org.appdevforall.codeonthego.resources.R.string
@@ -94,7 +95,14 @@ class DeepLinkActivity : Activity() {
 		// The one place every accepted link passes through, whichever activity ends up handling it.
 		// Paired with a terminal outcome logged wherever the request is finally resolved, so a link
 		// that is accepted here and then quietly goes nowhere shows up as a gap between the two.
-		analyticsManager.trackDeepLink(DeepLinkMetric(request.depth(), DeepLinkOutcome.RECEIVED, request.projectName))
+		analyticsManager.trackDeepLink(
+			DeepLinkMetric(
+				request.depth(),
+				DeepLinkOutcome.RECEIVED,
+				request.projectName.takeUnless { request.isCurrentProject },
+				request.selector(),
+			),
+		)
 
 		// ActionContextProvider tracks the live EditorHandlerActivity instance (set in its onCreate
 		// and re-asserted in onResume, cleared in onDestroy) -- this reflects "is an editor instance

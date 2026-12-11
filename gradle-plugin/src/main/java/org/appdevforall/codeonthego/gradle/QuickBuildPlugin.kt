@@ -44,14 +44,6 @@ class QuickBuildPlugin : Plugin<Project> {
 			"org.appdevforall.codeonthego.quickbuild.runtime.QuickBuildAppComponentFactory"
 
 		/**
-		 * Floor for the payload dex, NOT the device floor: Quick Build supports API 28+
-		 * (28/29 take the runtime's degraded ResourceSwapStrategy path). Dexing at 30 skips
-		 * desugaring against the runtime classpath, and the dex format it emits (039) loads
-		 * on 28+.
-		 */
-		const val MIN_PAYLOAD_API = 30
-
-		/**
 		 * Configuration names that carry annotation processors: `ksp` / `kapt` (plus their
 		 * per-variant forms) and `annotationProcessor` (plain or variant-prefixed).
 		 */
@@ -169,10 +161,9 @@ class QuickBuildPlugin : Plugin<Project> {
 		// plugin is applied from CoGo's init script (afterEvaluate, before AGP finalizes
 		// the DSL). Wrap it so the getter runs at task-graph time instead.
 		val bootClasspath = target.provider { components.sdkComponents.bootClasspath }.flatMap { it }
-		// Not onDebuggableVariants: that helper reads variantBuilder.debuggable in
-		// beforeVariants, which AGP 8.11 rejects (PropertyAccessNotAllowedException)
-		// when the plugin is applied from CoGo's init script. variant.debuggable in
-		// onVariants is the sanctioned read.
+		// Not onDebuggableVariants: that helper reads the build type DSL so it compiles
+		// against AGP_VERSION_MINIMUM. Quick Build needs a newer AGP anyway, so it can use
+		// variant.debuggable, which also honors a beforeVariants override.
 		components.onVariants { variant ->
 			if (variant.debuggable) {
 				configureVariant(
@@ -244,8 +235,10 @@ class QuickBuildPlugin : Plugin<Project> {
 
 		// One expression, read twice: the seed payload dex and the setup.json the daemon
 		// reads must name the same API level, or the baseline and the increments that
-		// patch it get desugared against different targets.
-		val payloadMinApi = maxOf(variant.minSdk.apiLevel, MIN_PAYLOAD_API)
+		// patch it get desugared against different targets. It is the real minSdk because
+		// AGP desugars the APK's libraries at that level, and below API 24 the payload's
+		// classes must forward to the interface default methods that desugaring removed.
+		val payloadMinApi = variant.minSdk.apiLevel
 		val dex =
 			project.tasks.register(
 				variant.generateTaskName("dex", "QuickBuildPayload"),

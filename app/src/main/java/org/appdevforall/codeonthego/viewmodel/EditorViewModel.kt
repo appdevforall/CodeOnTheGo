@@ -16,6 +16,8 @@
  */
 package org.appdevforall.codeonthego.viewmodel
 
+import android.content.Context
+import android.content.Intent
 import android.view.Gravity.CENTER
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LiveData
@@ -26,9 +28,12 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,6 +44,8 @@ import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.quickbuild.QuickBuildFlashes
 import org.appdevforall.codeonthego.search.replace.ReplaceSession
+import org.appdevforall.codeonthego.services.builder.GradleBuildService
+import org.appdevforall.codeonthego.services.builder.GradleBuildServiceConnnection
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.FileUtils
 import org.appdevforall.codeonthego.utils.ILogger
@@ -221,6 +228,41 @@ class EditorViewModel : ViewModel() {
 			_isBoundToBuildService.value = value
 		}
 
+	private val buildServiceConnection = GradleBuildServiceConnnection()
+
+	private var buildServiceContext: Context? = null
+
+	fun bindBuildService(
+		context: Context,
+		onConnected: (GradleBuildService) -> Unit,
+	): Boolean {
+		val appContext = context.applicationContext
+		buildServiceConnection.onConnected = onConnected
+		buildServiceContext = appContext
+		return appContext.bindService(
+			Intent(appContext, GradleBuildService::class.java),
+			buildServiceConnection,
+			Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+		)
+	}
+
+	fun clearBuildServiceCallback() {
+		buildServiceConnection.onConnected = null
+	}
+
+	fun unbindBuildService() {
+		val context = buildServiceContext ?: return
+		buildServiceContext = null
+		buildServiceConnection.onConnected = null
+		isBoundToBuildSerice = false
+		context.unbindService(buildServiceConnection)
+	}
+
+	override fun onCleared() {
+		unbindBuildService()
+		super.onCleared()
+	}
+
 	var isBuildInProgress: Boolean
 		get() = _isBuildInProgress.value ?: false
 		set(value) {
@@ -232,6 +274,15 @@ class EditorViewModel : ViewModel() {
 		set(value) {
 			_isInternalBuildInProgress.value = value
 		}
+
+	/**
+	 * The project directory this editor last reported open to plugins, as
+	 * `PluginWorkspaceEvents.projectOpened` returned it. Held here rather than on the
+	 * activity so a recreated editor closes the project its predecessor opened, and rather than read
+	 * from the global project path, which a pending project switch may already have changed.
+	 */
+	@Volatile
+	var pluginOpenedProjectDir: File? = null
 
 	var isInitializing: Boolean
 		get() = _isInitializing.value ?: false
@@ -306,6 +357,35 @@ class EditorViewModel : ViewModel() {
 		set(value) {
 			_startDrawerOpened.value = value
 		}
+
+	private val sidebarDestinationRequestChannel = Channel<String>(Channel.CONFLATED)
+
+	/**
+	 * Sidebar destinations commands asked the sidebar to show, by route. Conflated, so a request
+	 * made while no sidebar is collecting waits for it and only the latest one is kept.
+	 */
+	val sidebarDestinationRequests: Flow<String> = sidebarDestinationRequestChannel.receiveAsFlow()
+
+	/** Route of the destination the sidebar currently shows, or null before it first shows one. */
+	var sidebarDestination: String? = null
+
+	/** Asks the sidebar to show the destination with [route]. */
+	fun requestSidebarDestination(route: String) {
+		sidebarDestinationRequestChannel.trySend(route)
+	}
+
+	private val fileSearchRequestChannel = Channel<Unit>(Channel.CONFLATED)
+
+	/**
+	 * Requests to open the file tree's search. Conflated, so a request made before the file tree
+	 * exists waits for it.
+	 */
+	val fileSearchRequests: Flow<Unit> = fileSearchRequestChannel.receiveAsFlow()
+
+	/** Asks the file tree to open its search. */
+	fun requestFileSearch() {
+		fileSearchRequestChannel.trySend(Unit)
+	}
 
 	var isSyncNeeded: Boolean
 		get() = _isSyncNeeded.value ?: false

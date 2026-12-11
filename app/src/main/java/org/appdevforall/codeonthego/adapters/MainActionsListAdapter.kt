@@ -21,7 +21,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.button.MaterialButton
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.databinding.LayoutMainActionItemBinding
 
@@ -68,18 +67,6 @@ class MainActionsListAdapter
 				}
 				setOnLongClickListener {
 					onLongClick?.invoke(action, it) ?: true
-				}
-			}
-			(binding.root as? MaterialButton)
-				?.findViewById<View>(com.google.android.material.R.id.icon)
-				?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-			if (binding.root is ViewGroup) {
-				for (i in 0 until (binding.root as ViewGroup).childCount) {
-					val child = (binding.root as ViewGroup).getChildAt(i)
-					if (child is android.widget.ImageView) {
-						child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-						break
-					}
 				}
 			}
 		}

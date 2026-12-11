@@ -4,6 +4,8 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * Regression tests for behavior differences introduced when replacing
@@ -83,5 +85,29 @@ class FileUtilsTest {
 		val directory = tempFolder.newFolder("not-a-file")
 
 		assertThat(FileIOUtils.readFile2String(directory)).isNull()
+	}
+
+	@Test
+	fun `delete removes a link inside a folder but not the files the link points to`() {
+		val kept = tempFolder.newFolder("elsewhere").resolve("keep.txt").apply { writeText("keep") }
+		val folder = tempFolder.newFolder("project").apply { resolve("main.kt").writeText("") }
+		Files.createSymbolicLink(folder.resolve("shared").toPath(), kept.parentFile.toPath())
+
+		assertThat(FileUtils.delete(folder)).isTrue()
+
+		assertThat(folder.exists()).isFalse()
+		assertThat(kept.exists()).isTrue()
+	}
+
+	@Test
+	fun `delete on a link to a folder removes only the link`() {
+		val kept = tempFolder.newFolder("elsewhere").resolve("keep.txt").apply { writeText("keep") }
+		val link = tempFolder.root.resolve("link").toPath()
+		Files.createSymbolicLink(link, kept.parentFile.toPath())
+
+		assertThat(FileUtils.delete(link.toFile())).isTrue()
+
+		assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).isFalse()
+		assertThat(kept.exists()).isTrue()
 	}
 }

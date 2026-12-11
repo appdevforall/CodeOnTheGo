@@ -20,10 +20,10 @@ import com.itsaky.androidide.build.config.BuildConfig
 
 @Suppress("JavaPluginLanguageLevel")
 plugins {
-	id("com.github.johnrengelman.shadow") version "8.1.1"
+	alias(libs.plugins.shadow)
 	id("java-library")
-	id("kotlin-kapt")
-	id("org.jetbrains.kotlin.jvm")
+	alias(libs.plugins.kotlin.kapt)
+	alias(libs.plugins.kotlin.jvm)
 }
 
 tasks.withType<Jar> {
@@ -37,9 +37,9 @@ tasks.register("deleteExistingJarFiles") {
 }
 
 tasks.register("copyJar") {
+	// Task.project is deprecated at execution time, so resolve the directory while configuring.
+	val libsDir = project.layout.buildDirectory.dir("libs")
 	doLast {
-		val libsDir = project.layout.buildDirectory.dir("libs")
-
 		copy {
 			from(libsDir)
 			into(libsDir)
@@ -63,6 +63,9 @@ project.tasks.getByName<ShadowJar>("shadowJar") {
 	// no code touches Apache HttpClient directly. Guards against ADFA-4202 regressing into this
 	// shadow jar, which app/build.gradle.kts's packaging.resources.excludes cannot reach.
 	exclude("mozilla/public-suffix-list.txt")
+
+	// kotlinx-coroutines debug-agent resource (ADFA-4996); the app packaging excludes cannot reach this jar.
+	exclude("DebugProbesKt.bin")
 }
 
 dependencies {

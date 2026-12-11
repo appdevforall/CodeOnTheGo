@@ -8,7 +8,6 @@ import org.appdevforall.codeonthego.actions.requireEditor
 import org.appdevforall.codeonthego.actions.requireFile
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.kotlin.KotlinLanguageServer
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.ScheduledCancelChecker
 import org.appdevforall.codeonthego.lsp.kotlin.refactor.ui.InlineVariableSheet
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineMode
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineRefusal
@@ -77,7 +76,7 @@ class InlineVariableAction : BaseKotlinCodeAction() {
 			offset = minOf(cursor.left, cursor.right),
 			documentVersion = documentVersionOf(nioPath),
 			// Ties the analysis to this action's coroutine: cancelling the action aborts the analysis.
-			cancelChecker = ScheduledCancelChecker(createJobCancelChecker()),
+			cancelChecker = createJobCancelChecker(),
 		)
 	}
 

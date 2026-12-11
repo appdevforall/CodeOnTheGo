@@ -38,6 +38,7 @@ import org.appdevforall.codeonthego.actions.editor.LongSelectAction
 import org.appdevforall.codeonthego.actions.editor.PasteAction
 import org.appdevforall.codeonthego.actions.editor.SelectAllAction
 import org.appdevforall.codeonthego.actions.etc.DisconnectLogSendersAction
+import org.appdevforall.codeonthego.actions.etc.ExportBuildAction
 import org.appdevforall.codeonthego.actions.etc.FindAction
 import org.appdevforall.codeonthego.actions.etc.FindInFileAction
 import org.appdevforall.codeonthego.actions.etc.FindInProjectAction
@@ -92,7 +93,7 @@ class EditorActivityActions {
 			// Quick Build (ADFA-4128): next to the Run button; experimental. Available
 			// from API 28 - on 28/29 resource reloads take the degraded addAssetPath
 			// shim (ResourceSwapStrategy in :quickbuild:runtime); 30+ uses ResourcesLoader.
-			if (FeatureFlags.isExperimentsEnabled) {
+			if (Experiments.isOn(Experiment.QUICK_BUILD)) {
 				registry.registerAction(QuickBuildAction(context, order++))
 			}
 			registry.registerAction(ProjectSyncAction(context, order++))
@@ -106,6 +107,8 @@ class EditorActivityActions {
 			registry.registerAction(FindInProjectAction(context, order++))
 			registry.registerAction(ReplaceInProjectAction(context, order++))
 			registry.registerAction(LaunchAppAction(context, order++))
+			// ADFA-4930: relocated build output keeps the APK out of the project folder.
+			registry.registerAction(ExportBuildAction(context, order++))
 			registry.registerAction(DisconnectLogSendersAction(context, order++))
 
 			// Plugin contributions
@@ -139,7 +142,7 @@ class EditorActivityActions {
 			registry.registerAction(HelpAction(context, ORDER_HELP))
 
 			// Profiler actions
-			if (FeatureFlags.isExperimentsEnabled) {
+			if (Experiments.isOn(Experiment.PROFILER)) {
 				registry.registerAction(ProfilerAction(context, ORDER_PROFILER))
 			}
 		}

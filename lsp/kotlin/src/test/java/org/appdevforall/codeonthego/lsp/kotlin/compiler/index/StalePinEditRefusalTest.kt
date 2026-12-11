@@ -16,8 +16,10 @@ import org.appdevforall.codeonthego.lsp.kotlin.actions.NullSafetyAction
 import org.appdevforall.codeonthego.lsp.kotlin.actions.OrganizeImportsAction
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal
+import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineRefusal
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildExtractMethodPlan
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildExtractionPlan
+import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildInlineVariablePlan
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.progress.ICancelChecker
 import org.appdevforall.codeonthego.projects.FileManager
@@ -121,6 +123,26 @@ internal class StalePinEditRefusalTest : KtLspTest() {
 		val empty = whileHoldingAStalePin(path, content, plan)
 
 		assertTrue(empty.candidates.isEmpty())
+	}
+
+	@Test
+	fun `inline-variable refuses a plan built on a joined stale pin`() {
+		val content =
+			"""
+			package p
+			fun demo(a: Int, b: Int): Int {
+				val total = a + b
+				return total * 2
+			}
+			""".trimIndent()
+		val path = openDocument("Inline.kt", content)
+		val offset = content.indexOf("total")
+		val plan = { buildInlineVariablePlan(env, path, offset, 2, noopCancelChecker()) }
+
+		assertEquals(null, plan().refusal)
+		val refused = whileHoldingAStalePin(path, content, plan)
+
+		assertEquals(InlineRefusal.CouldNotAnalyse, refused.refusal)
 	}
 
 	@Test

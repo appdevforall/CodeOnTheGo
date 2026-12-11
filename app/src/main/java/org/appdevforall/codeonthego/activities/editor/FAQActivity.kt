@@ -29,6 +29,7 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
 import org.appdevforall.codeonthego.databinding.ActivityFaqBinding
 import org.appdevforall.codeonthego.documentation.DocumentationRequestInterceptor
+import org.appdevforall.codeonthego.documentation.OffDeviceRequests
 
 class FAQActivity : EdgeToEdgeIDEActivity() {
 	@Suppress("ktlint:standard:backing-property-naming")
@@ -66,6 +67,7 @@ class FAQActivity : EdgeToEdgeIDEActivity() {
 //            }
 			// Enable JavaScript if required
 			webView.settings.javaScriptEnabled = true
+			OffDeviceRequests.keepOnDevice(webView.settings)
 
 			// Set WebViewClient to handle page navigation within the WebView. ADFA-5176: it answers
 			// documentation from the database in-process, falling through to the local web server
@@ -84,7 +86,13 @@ class FAQActivity : EdgeToEdgeIDEActivity() {
 						request: WebResourceRequest,
 					): WebResourceResponse? =
 						DocumentationRequestInterceptor.shared?.intercept(request)
+							?: OffDeviceRequests.block(request)
 							?: super.shouldInterceptRequest(view, request)
+
+					override fun shouldOverrideUrlLoading(
+						view: WebView,
+						request: WebResourceRequest,
+					): Boolean = OffDeviceRequests.openWithConsent(this@FAQActivity, request.url.toString())
 				}
 
 			// Load the HTML file from the assets folder

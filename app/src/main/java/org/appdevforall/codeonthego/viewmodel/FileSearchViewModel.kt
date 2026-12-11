@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.utils.FileQuery
 import org.appdevforall.codeonthego.utils.ProjectSearchOptions
@@ -42,8 +41,14 @@ class FileSearchViewModel(
 		query.value = text.trim()
 	}
 
-	fun toggleSearch() {
-		searchOpen.update { !it }
+	/** Shows the search box. */
+	fun openSearch() {
+		searchOpen.value = true
+	}
+
+	/** Hides the search box. */
+	fun closeSearch() {
+		searchOpen.value = false
 	}
 
 	private fun search(text: String): FileSearchUiState {

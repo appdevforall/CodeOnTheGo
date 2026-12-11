@@ -5,6 +5,7 @@ import org.appdevforall.codeonthego.indexing.jvm.JvmVisibility
 import org.appdevforall.codeonthego.indexing.jvm.ModuleClasspathLookup
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.api.ModuleProject
+import org.appdevforall.codeonthego.projects.models.ArtifactScope
 
 /** The packages and top-level classes of one module's compile classpath, as import paths name them. */
 interface ClasspathPackages {
@@ -137,16 +138,18 @@ class ClasspathTypeLookup internal constructor(
 	companion object {
 		/**
 		 * Creates the lookup for [module] over the indexes registered with the project manager, and the
-		 * boot classes [bootClasses] returns. A `null` [module] has no source or classpath classes.
+		 * boot classes [bootClasses] returns. Source classes are [scope]'s. A
+		 * `null` [module] has no source or classpath classes.
 		 */
 		@JvmStatic
 		fun forModule(
 			module: ModuleProject?,
+			scope: ArtifactScope,
 			bootClasses: () -> Collection<String>,
 		) = ClasspathTypeLookup(
 			sourceClasses = {
 				module
-					?.compileJavaSourceClasses
+					?.javaSourceClasses(scope)
 					?.allSources()
 					?.map { it.qualifiedName }
 					.orEmpty()

@@ -9,6 +9,8 @@ import org.appdevforall.codeonthego.models.EditorIntentExtras
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.utils.Environment
+import org.appdevforall.codeonthego.utils.Experiment
+import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.FeatureFlags
 import org.appdevforall.cotg.quickbuild.service.session.QuickBuildSessionManager
 import org.koin.core.context.GlobalContext
@@ -51,7 +53,7 @@ class QuickBuildBenchActivity : Activity() {
 		// the checks are cheap file-exists probes, so blocking briefly is acceptable on a
 		// path that only exists for benchmarking.
 		runBlocking { FeatureFlags.initialize() }
-		if (!FeatureFlags.isExperimentsEnabled || !FeatureFlags.isQuickBuildBenchEnabled) {
+		if (!Experiments.isOn(Experiment.QUICK_BUILD) || !FeatureFlags.isQuickBuildBenchEnabled) {
 			log.warn("Ignoring quick-build bench intent: benchmark flags disabled")
 			return
 		}

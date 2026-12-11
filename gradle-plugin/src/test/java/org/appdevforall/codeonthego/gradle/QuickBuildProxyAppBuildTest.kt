@@ -199,4 +199,46 @@ class QuickBuildProxyAppBuildTest {
 			"QB-BASELINE-GEN stampDemoDebugQuickBuildBaselineGeneration -> 0",
 		)
 	}
+
+	/**
+	 * ADFA-5425. AGP dexes the APK's libraries at the variant's real minSdk, so below API 24 their
+	 * interface default methods are desugared away. The payload has to be desugared at that same
+	 * level to forward to them, or every save of such an app dies with AbstractMethodError. The
+	 * seed dex and setup.json (which sets the daemon's level) must both carry the real minSdk,
+	 * which is 21 in the sample project.
+	 */
+	@Test
+	fun `the payload is dexed at the variant's real minSdk, so it desugars like the APK's libraries`() {
+		val runtimeAar = File.createTempFile("quickbuild-runtime", ".aar").apply { deleteOnExit() }
+		val probe =
+			File.createTempFile("quickbuild-minapi-probe", ".gradle").apply {
+				deleteOnExit()
+				writeText(
+					"""
+					gradle.projectsEvaluated {
+						gradle.rootProject.allprojects { p ->
+							p.tasks.names.findAll { it == 'dexDemoDebugQuickBuildPayload' || it == 'writeDemoDebugQuickBuildProxyAppReport' }.each { n ->
+								println "QB-MIN-API ${'$'}{n} -> ${'$'}{p.tasks.getByName(n).minApiLevel.get()}"
+							}
+						}
+					}
+					""".trimIndent(),
+				)
+			}
+
+		val result =
+			buildProject(
+				task = ":app:assembleDemoDebug",
+				configureArgs = {
+					it.add("-P$PROPERTY_QUICK_BUILD_ENABLED=true")
+					it.add("-P$PROPERTY_QUICK_BUILD_RUNTIME_AAR=${runtimeAar.absolutePath}")
+					it.add("--init-script")
+					it.add(probe.absolutePath)
+					it.add("--dry-run")
+				},
+			)
+
+		assertThat(result.output).contains("QB-MIN-API dexDemoDebugQuickBuildPayload -> 21")
+		assertThat(result.output).contains("QB-MIN-API writeDemoDebugQuickBuildProxyAppReport -> 21")
+	}
 }

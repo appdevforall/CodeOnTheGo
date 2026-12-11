@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.utils
 
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.CompilationEnvironment
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.AbstractCompilationEnvironment
 import org.appdevforall.codeonthego.lsp.kotlin.completion.DeclarationContext
 import org.appdevforall.codeonthego.lsp.kotlin.completion.DeclarationKind
 import org.appdevforall.codeonthego.lsp.models.MatchLevel
@@ -34,7 +34,7 @@ private val logger = LoggerFactory.getLogger("ContextResolver")
  * Defines context at the cursor position.
  */
 internal data class AnalysisContext(
-	val env: CompilationEnvironment,
+	val env: AbstractCompilationEnvironment,
 	val file: Path,
 	val psiElement: PsiElement,
 	val ktFile: KtFile,
@@ -60,7 +60,7 @@ internal data class AnalysisContext(
  * @param partial The partial identifier at the cursor position.
  */
 internal fun KaSession.resolveAnalysisContext(
-	env: CompilationEnvironment,
+	env: AbstractCompilationEnvironment,
 	file: Path,
 	ktFile: KtFile,
 	offset: Int,

@@ -18,7 +18,6 @@
 package org.appdevforall.codeonthego.preferences
 
 import org.appdevforall.codeonthego.resources.R.string
-import org.appdevforall.codeonthego.utils.FeatureFlags
 import kotlinx.parcelize.Parcelize
 
 internal fun IDEPreferences.addRootPreferences() {

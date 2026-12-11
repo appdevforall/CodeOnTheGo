@@ -21,12 +21,14 @@ import kotlinx.coroutines.withContext
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
 import org.appdevforall.codeonthego.plugins.PluginInfo
 import org.appdevforall.codeonthego.repositories.PluginRepository
+import org.appdevforall.codeonthego.repositories.PluginStillLoadedException
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.models.PluginInstallSource
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiEffect
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiEvent
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiState
 import org.appdevforall.codeonthego.ui.models.PluginOperation
+import org.appdevforall.codeonthego.utils.ConnectivityObserver
 import org.appdevforall.codeonthego.utils.EditorDecorationBridge
 import org.appdevforall.codeonthego.utils.InstallTempFiles
 import org.appdevforall.codeonthego.utils.LastValueGate
@@ -42,6 +44,9 @@ class PluginManagerViewModel(
 	private val pluginRepository: PluginRepository,
 	private val contentResolver: ContentResolver,
 	private val filesDir: File,
+	private val connectivityObserver: ConnectivityObserver,
+	// Gradle's offline mode (Build & Run preferences). A function so tests need no preferences.
+	private val isOfflineModeEnabled: () -> Boolean,
 ) : ViewModel() {
 	private companion object {
 		private const val TAG = "PluginManagerViewModel"
@@ -113,6 +118,17 @@ class PluginManagerViewModel(
 
 	init {
 		loadPlugins()
+
+		// The discover-plugins action opens a URL and has no offline fallback (ADFA-5646) - drive
+		// its visibility from live connectivity rather than a one-time check, so it hides the
+		// moment the device goes offline instead of only failing the next time it's tapped.
+		// The preference is read with each value. It is set in Preferences, which is reached only by
+		// leaving this screen, so a change always meets a new ViewModel.
+		viewModelScope.launch {
+			connectivityObserver.observe().collect { online ->
+				_uiState.update { it.copy(isOnline = online, isOfflineModeEnabled = isOfflineModeEnabled()) }
+			}
+		}
 	}
 
 	/**
@@ -153,7 +169,7 @@ class PluginManagerViewModel(
 
 			is PluginManagerUiEvent.CancelPendingInstall -> {
 				// Only a forwarded LocalFile (our own disposable temp copy) is cleaned up here -
-				// nothing was installed, so a user-picked ContentUri source is never touched on
+				// nothing was installed, so a user-picked PickedUri source is never touched on
 				// decline (deletion there only ever happens after a *successful* install,
 				// matching the "delete after install" checkbox's label - there's no flag to
 				// consult here since a decline never installs anything).
@@ -336,13 +352,13 @@ class PluginManagerViewModel(
 			_currentOperation.value = PluginOperation.Installing
 			_uiState.update { it.copy(isInstalling = true) }
 
-			// ownedTempFile (the ContentUri case's own temp copy) is what the `finally` block
+			// ownedTempFile (the PickedUri case's own temp copy) is what the `finally` block
 			// below cleans up unconditionally. Note pluginRepository.installPluginFromFile()
 			// itself unconditionally deletes whatever `pluginFile` it's given once that's copied
 			// into the plugins directory - that's pre-existing behavior this function doesn't
 			// control (it also affects InstallFileAction.kt's direct callers). What
 			// deleteSourceAfterInstall/deleteInstallSource governs below is the *original*
-			// source's lifecycle instead: a user-picked ContentUri is only ever deleted after a
+			// source's lifecycle instead: a user-picked PickedUri is only ever deleted after a
 			// successful install (see the onSuccess/onFailure split below), while a forwarded
 			// LocalFile temp copy is always cleaned up regardless of outcome.
 			var ownedTempFile: File? = null
@@ -361,7 +377,7 @@ class PluginManagerViewModel(
 							source.file
 						}
 
-						is PluginInstallSource.ContentUri -> {
+						is PluginInstallSource.PickedUri -> {
 							withContext(Dispatchers.IO) {
 								val fileName = UriFileImporter.getDisplayName(contentResolver, source.uri)
 								val extension =
@@ -406,13 +422,17 @@ class PluginManagerViewModel(
 					}.onFailure { exception ->
 						Log.e(TAG, "Failed to install plugin", exception)
 						_uiEffect.send(
-							PluginManagerUiEffect.ShowError(
-								R.string.msg_plugin_install_failed,
-								listOf(exception.message ?: ""),
-							),
+							if (exception is PluginStillLoadedException) {
+								PluginManagerUiEffect.ShowError(R.string.msg_plugin_install_still_loaded, listOf(exception.pluginId))
+							} else {
+								PluginManagerUiEffect.ShowError(
+									R.string.msg_plugin_install_failed,
+									listOf(exception.message ?: ""),
+								)
+							},
 						)
 						// A failed install deletes nothing but our own disposable temp copy - a
-						// user-picked ContentUri is preserved so they can retry, matching
+						// user-picked PickedUri is preserved so they can retry, matching
 						// deleteSourceAfterInstall's "delete after install [succeeds]" meaning.
 						deleteIfLocalFile(source)
 					}
@@ -491,7 +511,7 @@ class PluginManagerViewModel(
 		return true
 	}
 
-	/** A user-picked ContentUri is only ever deleted after a successful install (matching the
+	/** A user-picked PickedUri is only ever deleted after a successful install (matching the
 	 * "delete after install" checkbox's label) - a forwarded LocalFile temp copy is disposable
 	 * regardless of outcome, so it's the only source type any non-success path cleans up here. */
 	private suspend fun deleteIfLocalFile(source: PluginInstallSource) {
@@ -510,7 +530,7 @@ class PluginManagerViewModel(
 				}
 			}
 
-			is PluginInstallSource.ContentUri -> {
+			is PluginInstallSource.PickedUri -> {
 				deleteSourceDocument(source.uri)
 			}
 		}
@@ -519,7 +539,15 @@ class PluginManagerViewModel(
 	private suspend fun deleteSourceDocument(uri: Uri) {
 		withContext(Dispatchers.IO) {
 			try {
-				if (!DocumentsContract.deleteDocument(contentResolver, uri)) {
+				// A pick from the Manager screen's Downloads list is a file:// URI, which
+				// DocumentsContract cannot delete (ADFA-6729).
+				val deleted =
+					if (uri.scheme == ContentResolver.SCHEME_FILE) {
+						File(checkNotNull(uri.path) { "file URI without a path: $uri" }).delete()
+					} else {
+						DocumentsContract.deleteDocument(contentResolver, uri)
+					}
+				if (!deleted) {
 					_uiEffect.send(
 						PluginManagerUiEffect.ShowError(R.string.msg_source_delete_failed),
 					)
@@ -539,7 +567,8 @@ class PluginManagerViewModel(
 	 * Validate the picked plugin file's name off the main thread (querying a `content://` URI's
 	 * display name is a `ContentResolver` IPC call) and route to install confirmation or an error.
 	 *
-	 * A SAF pick is always a `content://` URI, so it becomes a [PluginInstallSource.ContentUri];
+	 * A user pick (`content://` from SAF, or `file://` from the Downloads list) becomes a
+	 * [PluginInstallSource.PickedUri];
 	 * the forwarded-file path emits [PluginManagerUiEffect.ShowInstallConfirmation] with a
 	 * [PluginInstallSource.LocalFile] directly and never comes through here.
 	 */
@@ -552,7 +581,7 @@ class PluginManagerViewModel(
 
 			if (isSupported) {
 				_uiEffect.send(
-					PluginManagerUiEffect.ShowInstallConfirmation(PluginInstallSource.ContentUri(uri)),
+					PluginManagerUiEffect.ShowInstallConfirmation(PluginInstallSource.PickedUri(uri)),
 				)
 			} else {
 				_uiEffect.send(PluginManagerUiEffect.ShowError(R.string.msg_unsupported_plugin_file))

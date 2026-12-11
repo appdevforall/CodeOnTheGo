@@ -6,6 +6,7 @@ import io.mockk.spyk
 import org.appdevforall.codeonthego.project.AndroidModels
 import org.appdevforall.codeonthego.project.GradleModels
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
+import org.appdevforall.codeonthego.projects.models.ArtifactScope
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -140,7 +141,8 @@ class ModuleOutputClasspathDeltaTest {
 			)
 		}
 
-		variantDeps.setMainArtifact(
+		variantDeps.putArtifacts(
+			ArtifactScope.Main.key,
 			AndroidModels.ArtifactDependencies
 				.newBuilder()
 				.setCompileGraph(graph.build())

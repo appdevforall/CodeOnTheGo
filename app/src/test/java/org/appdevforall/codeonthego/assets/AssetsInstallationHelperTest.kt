@@ -12,10 +12,12 @@ import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkAll
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.app.configuration.CpuArch
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper.Result.Failure
+import org.appdevforall.codeonthego.resources.R
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +27,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -89,6 +92,25 @@ class AssetsInstallationHelperTest {
 			val failure = assertMissingAssetFailure(helper.install(ctx))
 
 			assertFalse("Should skip GlitchTip report", failure.shouldReportToGlitchTip)
+		}
+
+	@Test
+	fun `install with missing split assets zip names the file and folder`() =
+		runBlocking {
+			every {
+				ctx.getString(R.string.err_missing_split_assets_zip, *anyVararg())
+			} returns "split zip missing"
+			coEvery {
+				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			} throws MissingSplitAssetsZipException(File("/sdcard/Download/assets-arm64-v8a.zip"))
+
+			val failure = assertMissingAssetFailure(helper.install(ctx))
+
+			assertEquals("split zip missing", failure.errorMessage)
+			assertFalse("Should skip GlitchTip report", failure.shouldReportToGlitchTip)
+			verify {
+				ctx.getString(R.string.err_missing_split_assets_zip, "assets-arm64-v8a.zip", "/sdcard/Download", any())
+			}
 		}
 
 	@Test

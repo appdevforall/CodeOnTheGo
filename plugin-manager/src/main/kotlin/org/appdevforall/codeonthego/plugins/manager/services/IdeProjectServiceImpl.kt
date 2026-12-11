@@ -7,6 +7,7 @@ import org.appdevforall.codeonthego.plugins.extensions.IProject
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.plugins.services.IdeProjectService
 import org.appdevforall.codeonthego.plugins.services.ModuleContext
+import org.appdevforall.codeonthego.plugins.services.ProjectLifecycleListener
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.utils.Environment
@@ -24,6 +25,7 @@ class IdeProjectServiceImpl(
 	private val requiredPermissions: Set<PluginPermission> = setOf(PluginPermission.FILESYSTEM_READ),
 	private val pathValidator: PathValidator? = null,
 	private val activityProvider: PluginManager.ActivityProvider? = null,
+	private val workspaceEvents: PluginWorkspaceEvents = PluginWorkspaceEvents.getInstance(),
 ) : IdeProjectService {
 	/**
 	 * Interface for validating project path access
@@ -162,6 +164,17 @@ class IdeProjectServiceImpl(
 			log.error("openProject failed for plugin {}", pluginId, e)
 			false
 		}
+	}
+
+	override fun addProjectLifecycleListener(listener: ProjectLifecycleListener) {
+		if (!hasRequiredPermissions()) {
+			throw SecurityException("Plugin $pluginId does not have required permissions: ${getRequiredPermissionsString()}")
+		}
+		workspaceEvents.addProjectLifecycleListener(pluginId, listener)
+	}
+
+	override fun removeProjectLifecycleListener(listener: ProjectLifecycleListener) {
+		workspaceEvents.removeProjectLifecycleListener(pluginId, listener)
 	}
 
 	private fun resolveProjectDirUnderProjectsDir(path: File): File? {

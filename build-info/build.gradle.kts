@@ -26,11 +26,12 @@ import com.itsaky.androidide.build.config.publishingVersion
 import com.itsaky.androidide.build.config.releaseVersion
 import com.itsaky.androidide.build.config.replaceContents
 import com.itsaky.androidide.build.config.simpleVersionName
+import org.adfa.constants.GRADLE_DISTRIBUTION_VERSION
 
 plugins {
 //noinspection JavaPluginLanguageLevel
 	id("java-library")
-	id("com.vanniktech.maven.publish.base")
+	alias(libs.plugins.maven.publish)
 }
 
 description = "Information about the AndroidIDE build"
@@ -46,6 +47,8 @@ tasks.create("generateBuildInfo") {
 	val buildInfoPath = "com/itsaky/androidide/buildinfo/BuildInfo.java"
 	val buildInfo = buildInfoGenDir.get().file(buildInfoPath)
 	val buildInfoIn = project.file("src/main/java/$buildInfoPath.in")
+	// Task.project is deprecated at execution time, so take it while configuring.
+	val gitProject = project
 
 	doLast {
 		buildInfoIn.replaceContents(
@@ -65,8 +68,8 @@ tasks.create("generateBuildInfo") {
 					"FDROID_BUILD_VERSION_NAME" to (FDroidConfig.fDroidVersionName ?: "null"),
 					"FDROID_BUILD_VERSION_CODE" to (FDroidConfig.fDroidVersionCode ?: -1).toString(),
 					"CI_BUILD" to CI.isCiBuild.toString(),
-					"CI_GIT_BRANCH" to CI.branchName(project),
-					"CI_COMMIT_HASH" to CI.commitHash(project),
+					"CI_GIT_BRANCH" to CI.branchName(gitProject),
+					"CI_COMMIT_HASH" to CI.commitHash(gitProject),
 					"REPO_HOST" to ProjectConfig.REPO_HOST,
 					"REPO_OWNER" to ProjectConfig.REPO_OWNER,
 					"REPO_NAME" to ProjectConfig.REPO_NAME,
@@ -75,11 +78,9 @@ tasks.create("generateBuildInfo") {
 					"AGP_VERSION_LATEST" to
 						libs.versions.agp.tooling
 							.get(),
-					// The Gradle version AGP_VERSION_LATEST gets exercised against: the
-					// distribution the IDE bundles (GRADLE_DISTRIBUTION_VERSION in
-					// composite-builds/build-deps-common). AGP 9.3.1 refuses to configure
-					// on anything older than 9.5.
-					"AGP_VERSION_GRADLE_LATEST" to "9.6.1",
+					// Read from the constant rather than repeated: AGP refuses to configure on a Gradle
+					// distribution older than it expects, so a stale copy here fails every TestKit test.
+					"AGP_VERSION_GRADLE_LATEST" to GRADLE_DISTRIBUTION_VERSION,
 					"SNAPSHOTS_REPOSITORY" to VersionUtils.SONATYPE_SNAPSHOTS_REPO,
 					"PUBLIC_REPOSITORY" to VersionUtils.SONATYPE_PUBLIC_REPO,
 				),
@@ -92,10 +93,10 @@ tasks.withType<Jar> {
 	dependsOn("generateBuildInfo")
 
 	// Jars embed per-entry timestamps by default, so rebuilding identical sources
-	// still produces different bytes. kapt tracks this jar through its
-	// `internalNonAbiClasspath` input -- jar contents, not the ABI -- so a
-	// non-reproducible jar re-runs annotation processing across every kapt module
-	// for no reason. See docs/adr/0012-volatile-build-metadata-out-of-abis.md.
+	// still produces different bytes. Consumers that hash jar contents rather than
+	// the ABI (dexing, shadowJar, test runtime classpaths, and kapt when
+	// kapt.include.compile.classpath=true) would re-run for no reason.
+	// See docs/adr/0012-volatile-build-metadata-out-of-abis.md.
 	isPreserveFileTimestamps = false
 	isReproducibleFileOrder = true
 }

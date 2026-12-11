@@ -56,5 +56,5 @@ class PreferencesSidebarAction(
 		return context.startActivity(Intent(context, PreferencesActivity::class.java))
 	}
 
-	override fun retrieveTooltipTag(isAlternateContext: Boolean) = TooltipTag.PREFERENCES_SIDEBAR
+	override fun retrieveTooltipTag(isReadOnlyContext: Boolean) = TooltipTag.PREFERENCES_SIDEBAR
 }

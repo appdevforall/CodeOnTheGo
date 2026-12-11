@@ -44,5 +44,5 @@ class ExpandSelectionAction(
 
 	override suspend fun execAction(data: ActionData): Any = data.getEditor()?.expandSelection() ?: false
 
-	override fun retrieveTooltipTag(isAlternateContext: Boolean) = TooltipTag.EDITOR_TOOLBAR_EXPAND_SELECTION
+	override fun retrieveTooltipTag(isReadOnlyContext: Boolean) = TooltipTag.EDITOR_TOOLBAR_EXPAND_SELECTION
 }

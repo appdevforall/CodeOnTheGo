@@ -1,8 +1,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
+	alias(libs.plugins.android.library)
 }
 
 android {
@@ -16,6 +15,7 @@ dependencies {
 	api(libs.kotlinx.coroutines.core)
 
 	api(projects.logger)
+	implementation(projects.shared)
 
 	testImplementation(projects.testing.unit)
 	testImplementation(libs.tests.kotlinx.coroutines)

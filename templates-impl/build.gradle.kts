@@ -18,9 +18,8 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("org.jetbrains.kotlin.android")
-	id("kotlin-kapt")
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.android.legacy.kapt)
 }
 
 android {
@@ -41,9 +40,9 @@ dependencies {
 	implementation(libs.androidx.core.ktx)
 	implementation(libs.google.auto.service.annotations)
 
-    implementation(libs.pebble)
+	implementation(projects.subprojects.pebble)
 
-    testImplementation(projects.templatesApi)
+	testImplementation(projects.templatesApi)
 	testImplementation(projects.lsp.api)
 	testImplementation(projects.preferences)
 	testImplementation(projects.testing.unit)

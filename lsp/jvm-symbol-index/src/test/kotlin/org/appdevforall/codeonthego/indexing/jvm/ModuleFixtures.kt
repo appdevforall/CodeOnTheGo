@@ -11,6 +11,7 @@ import org.appdevforall.codeonthego.projects.api.GradleProject
 import org.appdevforall.codeonthego.projects.api.JavaModule
 import org.appdevforall.codeonthego.projects.api.ModuleProject
 import org.appdevforall.codeonthego.projects.api.Workspace
+import org.appdevforall.codeonthego.projects.models.ArtifactScope
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
@@ -90,7 +91,8 @@ internal class ModuleFixtures(
 			)
 		}
 
-		variantDeps.setMainArtifact(
+		variantDeps.putArtifacts(
+			ArtifactScope.Main.key,
 			AndroidModels.ArtifactDependencies
 				.newBuilder()
 				.setCompileGraph(graph.build())

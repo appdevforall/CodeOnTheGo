@@ -2,9 +2,12 @@ package org.appdevforall.codeonthego.lsp
 
 import android.annotation.SuppressLint
 import android.widget.RemoteViews.RemoteView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -34,6 +37,7 @@ import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * @author Akash Yadav
@@ -50,6 +54,7 @@ class IDEDebugClientImpl(
 	private val clientScope = CoroutineScope(clientContext + SupervisorJob())
 	private val clients = CopyOnWriteArraySet<RemoteClient>()
 	val breakpoints = BreakpointHandler()
+	private val threadInfoJob = AtomicReference<Job?>(null)
 
 	companion object {
 		@JvmStatic
@@ -114,7 +119,7 @@ class IDEDebugClientImpl(
 			clientScope.launch {
 				if (client.adapter.suspendClient(client)) {
 					connectionState = DebuggerConnectionState.SUSPENDED
-					updateThreadInfo(client)
+					launchUpdateThreadInfo(client)
 				}
 			}
 		}
@@ -132,10 +137,25 @@ class IDEDebugClientImpl(
 			}
 
 			logger.debug("resuming client: {}", client.name)
+			// Mark running before resuming: a breakpoint hit as soon as the VM resumes
+			// must not be overwritten by this call completing afterwards.
+			val previousState = connectionState
+			connectionState = DebuggerConnectionState.ATTACHED
+			breakpoints.unhighlightHighlightedLocation()
+			launchUpdateThreadInfo(client)
 			clientScope.launch {
-				if (client.adapter.resumeClient(client)) {
-					connectionState = DebuggerConnectionState.ATTACHED
-					updateThreadInfo(client)
+				val resumed =
+					try {
+						client.adapter.resumeClient(client)
+					} catch (e: CancellationException) {
+						throw e
+					} catch (e: Exception) {
+						logger.error("Failed to resume client", e)
+						false
+					}
+				if (!resumed && connectionState == DebuggerConnectionState.ATTACHED) {
+					connectionState = previousState
+					launchUpdateThreadInfo(client)
 				}
 			}
 		}
@@ -174,6 +194,11 @@ class IDEDebugClientImpl(
 			return@withClient
 		}
 
+		cancelThreadInfoJob()
+		val previousState = connectionState
+		connectionState = DebuggerConnectionState.ATTACHED
+		breakpoints.unhighlightHighlightedLocation()
+
 		clientScope.launch {
 			val params =
 				StepRequestParams(
@@ -182,9 +207,22 @@ class IDEDebugClientImpl(
 					countFilter = countFilter,
 				)
 
-			val response = client.adapter.step(params)
-			if (response.result != StepResult.Success) {
-				logger.error("Failed to perform step action, result={}", response.result)
+			val result =
+				try {
+					client.adapter.step(params).result
+				} catch (e: CancellationException) {
+					throw e
+				} catch (e: Exception) {
+					logger.error("Failed to perform step action", e)
+					null
+				}
+			if (result != StepResult.Success) {
+				logger.error("Failed to perform step action, result={}", result)
+				// VM did not move: undo the optimistic ATTACHED unless a stop event already replaced it.
+				if (connectionState == DebuggerConnectionState.ATTACHED) {
+					connectionState = previousState
+					launchUpdateThreadInfo(client)
+				}
 			}
 		}
 	}
@@ -234,23 +272,15 @@ class IDEDebugClientImpl(
 	override fun onBreakpointHit(event: BreakpointHitEvent) {
 		logger.debug("onBreakpointHit: {}", event)
 
-		clientScope.launch {
-			connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
-			updateThreadInfo(event.remoteClient, event.threadId)
-
-			openLocation(event)
-		}
+		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
+		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
 
 	override fun onStep(event: StepEvent) {
 		logger.debug("onStep: {}", event)
 
-		clientScope.launch {
-			updateThreadInfo(event.remoteClient, event.threadId)
-			connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
-
-			openLocation(event)
-		}
+		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
+		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
 
 	override fun onAttach(client: RemoteClient) {
@@ -263,10 +293,9 @@ class IDEDebugClientImpl(
 		clients += client
 		connectionState = DebuggerConnectionState.ATTACHED
 		breakpoints.unhighlightHighlightedLocation()
+		launchUpdateThreadInfo(client)
 
 		clientScope.launch {
-			updateThreadInfo(client)
-
 			val breakpoints = breakpoints.allBreakpoints
 			client.adapter.setBreakpoints(
 				BreakpointRequest(
@@ -282,7 +311,26 @@ class IDEDebugClientImpl(
 		breakpoints.unhighlightHighlightedLocation()
 		clients -= client
 		connectionState = DebuggerConnectionState.DETACHED
-		clientScope.launch { updateThreadInfo(client) }
+		launchUpdateThreadInfo(client)
+	}
+
+	private fun launchUpdateThreadInfo(
+		client: RemoteClient,
+		selectedThreadId: String? = null,
+		then: suspend () -> Unit = {},
+	) {
+		// Swap before starting so the previous job is cancelled before the new one runs.
+		val job =
+			clientScope.launch(start = CoroutineStart.LAZY) {
+				updateThreadInfo(client, selectedThreadId)
+				then()
+			}
+		threadInfoJob.getAndSet(job)?.cancel()
+		job.start()
+	}
+
+	private fun cancelThreadInfoJob() {
+		threadInfoJob.getAndSet(null)?.cancel()
 	}
 
 	suspend fun updateThreadInfo(
@@ -336,6 +384,13 @@ class IDEDebugClientImpl(
 		val file = location.source.path
 		val position = Position(location.line, 0)
 
+		val targetFile = File(file)
+		if (!targetFile.isFile) {
+			logger.debug("Skipping openLocation for non-existent source file: {}", file)
+			breakpoints.unhighlightHighlightedLocation()
+			return
+		}
+
 		if (!IDELanguageClientImpl.isInitialized()) {
 			logger.error("Cannot open {}:{} because language client is not initialized", file, position.line)
 			return
@@ -352,7 +407,7 @@ class IDEDebugClientImpl(
 
 		withContext(Dispatchers.Main.immediate) {
 			activity.openFileAndSelect(
-				file = File(file),
+				file = targetFile,
 				selection =
 					Range(
 						start = position,

@@ -3,7 +3,6 @@ package org.appdevforall.codeonthego.assets
 import android.content.Context
 import com.termux.shared.termux.TermuxConstants
 import org.appdevforall.codeonthego.utils.Environment
-import org.appdevforall.codeonthego.utils.FeatureFlags
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Path

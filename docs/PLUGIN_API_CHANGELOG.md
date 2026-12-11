@@ -35,6 +35,152 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
+### YY.WW — unreleased (the release that ships ADFA-174)
+- **breaking — The plugin API moves to `org.appdevforall.codeonthego.plugins`** _(ADFA-174)_ **[verified]**
+  Every type in `com.itsaky.androidide.plugins` and its subpackages (`ai`, `ai.prompt`,
+  `ai.ui`, `api`, `base`, `extensions`, `net`, `security`, `services`, `templates`) moves to
+  the same name under `org.appdevforall.codeonthego.plugins`, for example
+  `com.itsaky.androidide.plugins.IPlugin` becomes `org.appdevforall.codeonthego.plugins.IPlugin`.
+  Type names, members and signatures do not change: the ABI dump is identical apart from the
+  package. The build tooling moves with it:
+  - Gradle plugin id: `com.itsaky.androidide.plugins.build` becomes
+    `org.appdevforall.codeonthego.plugins.build`.
+  - Library coordinate: `com.itsaky.androidide:plugin-api` becomes
+    `org.appdevforall.codeonthego:plugin-api`.
+  - `IdeUIService.ACTION_OPEN_PLUGIN_SCREEN` is now
+    `"org.appdevforall.codeonthego.plugins.OPEN_PLUGIN_SCREEN"`. Code that uses the constant
+    only needs a recompile; code that spells out the old string must change it.
+
+  **What breaks:** a plugin built for an earlier IDE refers to classes that no longer exist and
+  fails to load on this IDE, and a plugin built for this IDE fails to load on an earlier one.
+  There is no compatibility shim, so every plugin needs a rebuild.
+
+  **What to do:**
+  1. In imports, ProGuard rules and the `plugins { id(...) }` block, replace the
+     `com.itsaky.androidide.plugins` prefix with `org.appdevforall.codeonthego.plugins`.
+     Your plugin's own package does not have to change, even if it sits under
+     `com.itsaky.androidide.plugins`. In that case, keep the old `-keep ... com.itsaky.androidide.plugins.**`
+     rule and add an `org.appdevforall.codeonthego.plugins.**` rule next to it, because
+     the old rule is what keeps your own classes.
+  2. Rebuild against the new `plugin-api.jar` and `gradle-plugin.jar`.
+  3. Set `plugin.min_ide_version` to this release, and increment the plugin's MAJOR version.
+
+  Unchanged: the manifest `plugin.*` meta-data keys, permission keys, the `.cgp` format, and
+  `ServiceRegistry` lookups (they go by class, so a recompile fixes them). The IDE's own
+  modules that some plugins compile against outside the API (`common`, `eventbus-events`,
+  `idetooltips`) are renamed in the same change. For example,
+  `com.itsaky.androidide.eventbus.events` becomes `org.appdevforall.codeonthego.eventbus.events`,
+  so a plugin that imports them must be updated and rebuilt the same way.
+
+### 26.48 — unreleased
+- **added — Show the IDE's own documentation from a plugin** _(ADFA-7134)_
+  `IdeTooltipService.showTooltip(anchorView, category, tag)` now reads the IDE's documentation
+  when `category` is `ide`, `java`, `kotlin` or `xml`, for example
+  `showTooltip(view, "java", "android.widget.TextView")`. Before, every category was replaced
+  with the plugin's own, so those calls found nothing. Any other category still reads the
+  plugin's own entries, so a plugin that passes its own category under another spelling is
+  unaffected. Floor `plugin.min_ide_version` at `26.48` to rely on it.
+- **added — Find the SQLite debugger of the open project's apps** _(ADFA-7139)_ **[verified]**
+  `DebuggerEndpointService.getEndpoints()` returns an unmodifiable `List<DebuggerEndpoint>`, one per app of the open
+  project that has reported to the IDE: `applicationId`, `port` (on `127.0.0.1`), `token` (the bearer
+  token the server requires) and `updatedAtMillis`. The list is empty, never null, when no project is
+  open in the editor (the home screen, even right after a project was closed) or no app has reported. Port and token change every time the app starts, so call again after a
+  refused connection or a 401/403. An app that was uninstalled is left out, but one whose process died stays
+  listed until it reports again (`updatedAtMillis` is when it last reported). The call reads the IDE's database: use a background thread. It needs
+  the new `debugger.endpoints` permission (`PluginPermission.DEBUGGER_ENDPOINTS`) and throws
+  `SecurityException` without it. The token is the server's only credential, so a plugin holding the
+  permission can query the databases of the open project's apps (read-only in this version; a later
+  version may allow writes). The call throws `IllegalStateException` on the main thread, when the database
+  cannot be read, or when the IDE could not set up access to the endpoints at startup (neither failure is
+  reported as an empty list). Once the plugin is disabled
+  or unloaded, a call throws `java.util.concurrent.CancellationException` until it is enabled again, as
+  `IdeTerminalService` calls do. The method declares `InterruptedException`, thrown with the thread's
+  interrupt status set again when the caller is interrupted during the read. Plugins run in Code on the
+  Go's process, so the permission declares intent and cannot stop reflection, as with `IdeLogService`
+  below, and does not stop a plugin from taking another plugin's service from
+  `PluginManager.getInstance().getLoadedPlugin(id).context.services` or `PluginFragmentHelper.getServiceRegistry`
+  (tracked in ADFA-7194). Floor `plugin.min_ide_version`
+  at `26.48`: an IDE of 26.47 or older rejects the unknown `debugger.endpoints` permission when it
+  validates the manifest, so it refuses to install a plugin that declares it.
+- **added — Hear the editor open and close a project, and save a file** _(ADFA-3570)_ **[verified]**
+  `IdeProjectService.addProjectLifecycleListener(ProjectLifecycleListener)` calls
+  `onProjectOpened(projectDir)` when the editor starts opening a project (its sync does not wait
+  for listeners), and
+  `onProjectClosed(projectDir)` when it closes one; a re-sync is not another open, and switching
+  projects reports the close first. `IdeEditorService.addFileSaveListener(FileSaveListener)` calls
+  `onFileSaved(file)` after each file the editor writes, whoever asked for the save. Both need
+  `filesystem.read`. Calls arrive in order on one background thread shared by every plugin, so
+  return quickly. The IDE drops the listeners when the plugin is disabled or unloads, so register
+  them from `activate()`. A listener added while a project is open hears `onProjectOpened` for it
+  first. Paths are canonical, except one the IDE cannot resolve (`getCanonicalFile()` fails),
+  which is absolute instead. Floor `plugin.min_ide_version` at `26.48` to use them.
+
+### 26.43 — unreleased
+- **breaking — JavaScript highlighting and the IDE's grammar names are the IDE's** _(ADFA-7084)_
+  The IDE now highlights `js`, `mjs`, `cjs` and `jsx` itself. A `LanguageDefinition` can still
+  claim them, but only with a language server: its grammar is ignored for them, and its server
+  gives completion and diagnostics. Without a server the claim is refused with a log warning,
+  and a definition left with no extension is not installed. Java, Kotlin, XML and the IDE's
+  other types stay closed to plugins, server or not. A plugin grammar can no longer be named
+  `java`, `javascript`, `json`, `kotlin`, `log` or `xml`, the IDE's own grammars; before, that
+  failed only when the IDE had loaded its grammar first. No published plugin is affected (in
+  appdevforall/addons only Python-Tools contributes a language, for `py`). JS-Tools, unpublished
+  (addons branch `feat/js-tools`), claims these extensions with its `javascript` grammar and a
+  server: it keeps its server and needs no change. A plugin that wants its own JavaScript grammar
+  used claims another extension, and builds the grammar to export `tree_sitter_<name>` under a
+  name of its own.
+- **tooling — Interface bodies are Java default methods again** _(ADFA-6560)_ **[verified]**
+  Since ADFA-4058 (May 2026) pinned `languageVersion`, `plugin-api` compiled each Kotlin interface
+  body as an abstract method plus a `DefaultImpls` static. Plugins built against an earlier
+  `plugin-api` call the interface method itself, so they failed with `AbstractMethodError` (the
+  April Keystore Generator left the editor blank on `UIExtension.getToolbarActions()`), and their
+  calls to `IdeArchiveService.extract` and `IdeCommandService.executeCommand` that omit a defaulted
+  argument failed with `NoSuchMethodError`. `plugin-api` now sets `jvmDefault = ENABLE`: each body
+  is a Java default method, the `$default` helpers are back on the interfaces, and `DefaultImpls`
+  stays for plugins built since May. A plugin that implements an interface now inherits the body
+  of a method added after it was built instead of failing with `AbstractMethodError`.
+
+  A plugin built against this `plugin-api` calls those bodies on the interface, and an IDE built
+  between ADFA-4058 and 26.42 has none: there, any interface method the plugin does not override
+  fails with `AbstractMethodError`. Floor `plugin.min_ide_version` at `26.43`, or override every
+  method of the interfaces you implement.
+
+### 26.42 — unreleased
+- **added — Tell whether a server is on this device, the local network or the internet** _(ADFA-6536)_ **[verified]**
+  `net.ServerUrl.parse(url)` returns `ServerUrlParseResult.Valid(url)` or `Invalid(reason)`, where
+  `Invalid.Reason` is `BLANK`, `MALFORMED`, `UNSUPPORTED_SCHEME` or `NO_HOST` (more may be added). A
+  `ServerUrl` has `scheme` (`HTTP`/`HTTPS`, each with its URL `id` and `isEncrypted`), `host`, `port`, `isCleartext` and a `NetworkLocality`:
+  `LOOPBACK` (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `::`), `PRIVATE_NETWORK` (RFC 1918, link-local, IPv6
+  unique-local, `.local` and dotless names) or `PUBLIC`. It reads the URL as typed and never resolves
+  a name, so it is safe on the main thread. It only classifies; each plugin decides what it allows
+  for each locality. Floor `plugin.min_ide_version` at `26.42` to use it.
+- **added — Start Quick Build and get its result** _(ADFA-6493)_ **[verified]**
+  `IdeBuildService.getQuickBuildAvailability()` returns `QuickBuildAvailability.Available`, or
+  `Unavailable(reason, message)` with a `QuickBuildUnavailableReason`: `EXPERIMENTS_DISABLED`,
+  `NO_PROJECT`, `PROJECT_SYNCING`, `PLUGIN_PROJECT`, `NO_APP_MODULE`, `RELEASE_VARIANT`, or
+  `NOT_SUPPORTED` from a host without Quick Build. `startQuickBuild()` runs the same tap as the
+  toolbar button: it saves open files, asks the user before replacing an app installed under the
+  project's application ID, and shows in the toolbar and Build Output as usual. It completes once
+  with a `QuickBuildResult`: `Reloaded(durationMillis, restarted)`, `UpToDate` (nothing to build),
+  `AppNotRunning(message)`, `Failed(reason, output)`, `Refused(reason)` (unavailable, another build
+  or Quick Build running, no editor in the foreground), `Declined` (the user kept the installed app),
+  or `Cancelled`. `cancelQuickBuild()` asks a running Quick Build to stop like the stop icon, or
+  drops a plugin's start still saving or asking the user; the start's future reports what actually
+  happened, usually `Cancelled`. It needs `system.commands`. `getQuickBuildStatus()` returns a `QuickBuildState`: `READY`, `BUILDING`,
+  `FULL_BUILD_NEXT`, `RECONNECTING`, `ERROR`, or `UNAVAILABLE`. Floor `plugin.min_ide_version` at
+  `26.42`: an older IDE has none of these methods or classes.
+- **added — Context window and typed failures for LLM backends** _(ADFA-6493)_ **[verified]**
+  `LlmInferenceService.ContextWindowReportingBackend.getContextWindowTokens()` lets a backend report
+  the tokens one request may hold (for a local model, the context actually allocated), or 0 while
+  unknown; a consumer asks with `instanceof`. `FailureKind` (`OTHER`, `CONTEXT_TOO_LONG`) says why a
+  generation failed without matching its user-facing wording: `LlmResponse.failure(error, kind)`, a
+  constructor taking `failureKind` for a failure that keeps its partial text and token count, and
+  `LlmResponse.failureKind` (null on success, `OTHER` when the backend did not say), and a default
+  `onError(error, kind)` that falls back to `onError(error)`, so consumers built before it still hear
+  every failure. It lives on a new `ErrorCallback` that `StreamCallback` and `ToolStreamCallback`
+  both extend, so one class can still implement both. Floor
+  `plugin.min_ide_version` at `26.42` to call or implement any of them.
+
 ### 26.41 — unreleased
 - **added — Terminal readiness and visible terminal commands** _(ADFA-6373, ADFA-6385)_ **[verified]**
   `IdeTerminalService.isTerminalReady()` reports whether the terminal environment is installed
@@ -139,10 +285,10 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
     that does not implement it reads as `AVAILABLE`. `isAvailable()` still means only "set up"; a
     configured OpenAI-compatible server that is not running is `DEGRADED`. Same cheap,
     non-blocking rule and unknown-constant reading as for a tool source.
-  - `org.appdevforall.codeonthego.plugins.services.CapabilityStatus` (new top-level enum) is the one
+  - `com.itsaky.androidide.plugins.services.CapabilityStatus` (new top-level enum) is the one
     status both contracts return, so a consumer showing backends and tool sources side by side
     maps one vocabulary, not two identical enums.
-  - `org.appdevforall.codeonthego.plugins.ai.LlmBackendRegistration` keeps a backend plugin's
+  - `com.itsaky.androidide.plugins.ai.LlmBackendRegistration` keeps a backend plugin's
     `LlmBackend` registered with the router: `start(backend)` from `activate`, `stop()` from
     `deactivate` and `dispose`. It re-registers when AI Core restarts, and calls
     `notifyBackendChanged` when one of the `watchedKeys` in the plugin's settings changes, so
@@ -176,7 +322,7 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   config, and the credential screens their own copy of the reveal toggle and pane
   styling, so a fix had to be repeated per plugin and a missed copy made the plugins
   drift. The host now ships one copy.
-  `org.appdevforall.codeonthego.plugins.ai.prompt`: `PromptTemplateEngine` and `PromptText`
+  `com.itsaky.androidide.plugins.ai.prompt`: `PromptTemplateEngine` and `PromptText`
   (the `{{NAME}}` / `{{#NAME}}` / `{{^NAME}}` renderer; names may be in any case and hold
   dots, e.g. `{{fileName}}` or `{{item.name}}`, `{{{{` writes a literal `{{`, and config text keeps its whitespace as YAML
   parsed it); `PromptConfigLoader.load(source,
@@ -189,7 +335,7 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   `val shared = PromptConfigStore(MyParser)`, and calls `shared.reload(source, onLoaded, onFailed)`
   from `activate()` and `shared.clear()` from `deactivate()`. The YAML library (snakeyaml-engine 2.10)
   is on the host side, so a plugin using the loader no longer bundles it.
-  `org.appdevforall.codeonthego.plugins.ai.ui`: `SecretRevealController`, whose two states are
+  `com.itsaky.androidide.plugins.ai.ui`: `SecretRevealController`, whose two states are
   each a `RevealToggle` (icon and content description), and
   `View.applyPaneStyling(PaneStyle, outlinedButtonIds)`, with `PaneStyle` grouping a
   `ButtonColors` per emphasis and a `FieldColors`. Both take the plugin's own resource ids
@@ -468,8 +614,8 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   The plugin API and the builder Gradle plugin are injected into the on-device
   local Maven repository at onboarding, so a plugin resolves them by coordinate,
   offline, without committing `libs/*.jar`:
-  `compileOnly("org.appdevforall.codeonthego:plugin-api:1.0.0")` and
-  `plugins { id("org.appdevforall.codeonthego.plugins.build") version "1.0.0" }`.
+  `compileOnly("com.itsaky.androidide:plugin-api:1.0.0")` and
+  `plugins { id("com.itsaky.androidide.plugins.build") version "1.0.0" }`.
   `plugin-api:1.0.0` bundles `:plugin-api` + `common` + `eventbus-events` +
   `idetooltips`. (No-`libs/` project detection lands separately in ADFA-4913.)
 
@@ -538,7 +684,7 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   Contribute new-project templates in the `.cgt` format.
   `IdeTemplateService`, `CgtTemplateBuilder`.
 - **added — Feature-flag access** _(ADFA-2808, `d924652`)_ **[reconstructed]**
-  `IdeFeatureFlagService.isExperimentsEnabled()`.
+  `IdeFeatureFlagService.isExperimentsEnabled()` - the overall experiments switch; individual experiments are not exposed ([EXPERIMENTS.md](../EXPERIMENTS.md#plugins)).
 
 ### 26.12 — 2026-03-12
 - **added — File-open handling** _(ADFA-3162, `0681d66`)_ **[reconstructed]**

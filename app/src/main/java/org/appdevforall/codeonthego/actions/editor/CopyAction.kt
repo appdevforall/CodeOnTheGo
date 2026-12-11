@@ -61,8 +61,8 @@ class CopyAction(
 		return true
 	}
 
-	override fun retrieveTooltipTag(isAlternateContext: Boolean): String =
-		if (isAlternateContext) {
+	override fun retrieveTooltipTag(isReadOnlyContext: Boolean): String =
+		if (isReadOnlyContext) {
 			TooltipTag.EDITOR_TOOLBAR_OUTPUT_COPY
 		} else {
 			TooltipTag.EDITOR_TOOLBAR_COPY

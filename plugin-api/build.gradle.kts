@@ -1,8 +1,8 @@
+import com.itsaky.androidide.plugins.conf.configureApiDump
+
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
-	id("kotlin-parcelize")
-	alias(libs.plugins.binary.compatibility.validator)
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.kotlin.parcelize)
 }
 
 android {
@@ -21,27 +21,34 @@ android {
 
 kotlin {
 	compilerOptions {
-		jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 		// Emit metadata every supported on-device Kotlin compiler can read (<= 2.0.0), so a
 		// device still on an older bundled toolchain keeps working after a KOTLIN_VERSION bump.
 		// This jar ships in the plugin-api coordinate on-device plugins compile against.
 		apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
 		languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
+		jvmDefault.set(org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode.ENABLE)
 	}
 }
 
-apiValidation {
+// Set on the tasks, not the extension: the root build sets every KotlinCompile task to
+// BuildConfig.JAVA_VERSION, and a task value beats the extension's. This published jar stays
+// on Java 17 so plugin authors building on a JDK 17 can still compile against it.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+	compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+}
+
+configureApiDump("release") {
 	ignoredClasses.add("org.appdevforall.codeonthego.plugins.api.BuildConfig")
 	nonPublicMarkers.add("org.appdevforall.codeonthego.plugins.base.InternalPluginApi")
 }
 
 dependencies {
 	// Only include Android context for basic Android functionality
-	compileOnly("androidx.appcompat:appcompat:1.6.1")
-	compileOnly("androidx.fragment:fragment-ktx:1.6.2")
-	compileOnly("com.google.android.material:material:1.11.0")
+	compileOnly(libs.plugin.api.appcompat)
+	compileOnly(libs.plugin.api.fragment.ktx)
+	compileOnly(libs.plugin.api.material)
 
-	api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+	api(libs.plugin.api.coroutines.core)
 
 	// Logging goes through SLF4J, not android.util.Log. Not `compileOnly` like the Android artifacts
 	// above: these classes run in the host's process, which already resolves slf4j-api and the IDE's
@@ -53,12 +60,13 @@ dependencies {
 	implementation(libs.snakeyaml.engine)
 
 	// Test dependencies
-	testImplementation("junit:junit:4.13.2")
+	testImplementation(libs.tests.junit)
 
 	// KeystoreSecretStore reaches for android.util.Base64 and a real SharedPreferences, so its tests
 	// need the framework on the JVM.
 	testImplementation(libs.tests.robolectric)
 	testImplementation(libs.tests.google.truth)
+	testRuntimeOnly(libs.plugin.api.fragment.ktx)
 }
 
 tasks.register<Copy>("createPluginApiJar") {

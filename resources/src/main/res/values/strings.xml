@@ -17,6 +17,7 @@
 	<string name="msg_need_help">If you\'re facing issues while using Code on the Go or with building Android apps, you can join our Discussions forum and ask for help there.\n\nYou can also send suggestions on our email.</string>
 	<string name="download_codeonthego_message">Download Code on the Go from the official website to get the latest features and updates.</string>
 	<string name="download_codeonthego_url">https://appdevforall.org/codeonthego</string>
+	<string name="msg_keymap_file_problem">%1$s: %2$s</string>
 	<string name="msg_invalid_url">Invalid URL provided.</string>
 	<string name="msg_no_browser_found">No browser found to handle the request.</string>
 	<string name="need_help">Need Help?</string>
@@ -107,6 +108,8 @@
 	<string name="error_installation_failed">Failed to install assets</string>
 	<string name="err_asset_entry_not_found">Entry \'%1$s\' not found in assets zip file</string>
 	<string name="err_missing_or_corrupt_assets">Missing installation files. %1$s installation might be corrupt or incomplete.</string>
+	<!-- Debug and profileable builds only, which install from a separately downloaded assets zip. %1$s is the zip file name, %2$s the folder it must be copied to, %3$s the app name. -->
+	<string name="err_missing_split_assets_zip">Assets file \'%1$s\' not found. Copy it to %2$s, then restart %3$s.</string>
 	<string name="msg_picked_isnt_dir">The picked file is not a directory.</string>
 	<string name="please_wait">Please wait for a moment.</string>
 	<string name="not_enough_storage">Not enough storage available for installation. An additional %1$.1fGB is required on the internal storage partition. You currently have %2$.1fGB available.</string>
@@ -121,6 +124,10 @@
 	<string name="build_output">Build Output</string>
 	<string name="quick_run_debug">Quick run</string>
 	<string name="msg_sync_needed">Gradle files have changed. Sync the project to update dependencies and settings.</string>
+	<string name="msg_sync_build_output_relocate">Sync to move build output to faster storage.</string>
+	<string name="msg_sync_build_output_deferred">A build is running. You\'ll be asked to sync again when it finishes.</string>
+	<string name="msg_old_build_output_removed">Old build output was removed from the project folder. Export gets your latest build.</string>
+	<string name="msg_sync_after_build">A build is running. Sync once it finishes.</string>
 	<string name="preparing">Preparing</string>
 	<string name="preparing_first">Initializing a project may take a few moments.</string>
 	<string name="msg_installing_gradlew">Gradle wrapper is not available.\nInstalling a default one. Gradle v7.4 will be downloaded if necessary.</string>
@@ -146,6 +153,8 @@
 	<string name="msg_deeplink_setup_incomplete">Finish setting up Code on the Go, then open this link again.</string>
 	<string name="msg_deeplink_project_not_found">No project named \"%s\" was found.</string>
 	<string name="msg_deeplink_file_not_found">File \"%s\" was not found in the project.</string>
+	<string name="msg_deeplink_file_not_found_in_project">File \"%1$s\" was not found in project \"%2$s\".</string>
+	<string name="msg_deeplink_no_project_open">No project is open. Open a project, then try this link again.</string>
 	<string name="msg_deeplink_invalid_line">\"%s\" is not a valid line number.</string>
 	<string name="msg_deeplink_invalid_column">\"%s\" is not a valid column number.</string>
 	<string name="msg_deeplink_no_value">(no value given)</string>
@@ -348,6 +357,11 @@
     <string name="shortcut_open_preferences">Open preferences</string>
     <string name="shortcut_find_in_project">Find in project</string>
     <string name="shortcut_open_terminal">Open terminal</string>
+	<string name="command_show_sidebar">Show sidebar</string>
+	<string name="command_show_bottom_panel">Show bottom panel</string>
+	<string name="command_find_files">Find files</string>
+	<string name="command_dismiss">Dismiss</string>
+	<string name="command_open_keymap_file">Open keymap file</string>
 
 	<!-- Code Editor -->
 	<string name="open_with">Open with…</string>
@@ -792,6 +806,7 @@
 
 	<string name="btn_sync">Sync</string>
 	<string name="btn_ignore_changes">Ignore these changes</string>
+	<string name="btn_not_now">Not now</string>
 	<string name="title_fix_imports">Fix imports</string>
 	<string name="msg_no_unresolved_classes">No unresolved class names found</string>
 	<string name="title_class_chooser">Which %1$s?</string>
@@ -875,7 +890,21 @@
 	<string name="err_cannot_determine_package">Cannot run application. Unable to determine package name.</string>
 	<string name="msg_launch_failure_no_app_module">Cannot run application. No application modules found in project.</string>
 	<string name="title_launch_app">Launch app</string>
+	<string name="title_export_build">Export</string>
+	<string name="title_export_kind">Export %1$s</string>
+	<string name="export_kind_apk">APK</string>
+	<string name="export_kind_bundle">App Bundle (.aab)</string>
+	<string name="export_kind_plugin">Plugin (.cgp)</string>
+	<string name="export_share">Share</string>
+	<string name="export_copy_to_download">Copy to Download folder</string>
+	<string name="msg_export_not_built">Nothing built yet. Run the app once to build it.</string>
+	<string name="msg_export_plugin_not_built">No plugin yet. Run the plugin project once to build it.</string>
+	<string name="msg_export_saved">Saved to Download as %1$s</string>
+	<string name="msg_export_failed">Could not copy the file to Download</string>
+	<string name="msg_export_apk_quick_build">The latest APK is Quick Build\'s live-reload app. Run the app once to build a regular APK, then export it.</string>
+	<string name="msg_export_build_running">A build is running. Export when it finishes.</string>
 	<string name="title_experiment_flavor">Experimental</string>
+	<string name="title_experiments_on">Experiments on</string>
 	<string name="msg_experimental_flavor">You are using %1$s variant of Code On The Go on a %2$s device. This configuration may work, but it\'ll result in reduced performance and possible security vulnerabilities. Please avoid using this configuration whenever possible.</string>
 	<string name="idepref_editor_pinLineNumbers_title">Pin line numbers</string>
 	<string name="idepref_editor_pinLineNumbers_summary">Locks line numbers in view so they stay visible when scrolling horizontally.</string>
@@ -1049,8 +1078,8 @@
 
 	<!-- Plugin System -->
 	<string name="plugin_manager">Plugin Manager</string>
-	<string name="plugin_manager_title">Addons Manager</string>
-	<string name="plugin_manager_summary">Manage IDE addons</string>
+	<string name="addons_manager_title">Add-ons Manager</string>
+	<string name="addons_manager_summary">Manage IDE extensions</string>
 	<string name="msg_open_plugin_settings_failed">Could not open this plugin\'s settings</string>
 	<string name="plugins">Plugins</string>
 	<string name="no_plugins_installed">No plugins installed</string>
@@ -1192,7 +1221,7 @@
 	<string name="quick_build_status_failed">Quick Build failed - see Build Output</string>
 	<string name="quick_build_status_deploy_failed">Quick Build: delivery failed - see Build Output</string>
 	<string name="quick_build_status_app_not_running">Quick Build: built - tap to start app</string>
-	<string name="quick_build_status_needs_full_build">Quick Build: tap again to rebuild</string>
+	<string name="quick_build_status_needs_full_build">Quick Build: starting a full build…</string>
 	<string name="quick_build_status_rebuild_failed">Quick Build failed - see Build Output</string>
 	<string name="quick_build_status_start_failed">Quick Build: setup failed - tap to retry</string>
 	<string name="quick_build_flash_failed">Quick Build failed. See the Build Output panel for more details.</string>
@@ -1203,6 +1232,7 @@
 	<string name="quick_build_wont_stay_up_message">Quick Build built your changes, but your app closes before it can receive them - usually a crash while it starts up. Saving again will not help, and neither will reopening the app. Restarting the session rebuilds and reinstalls it from your current code.</string>
 	<string name="quick_build_wont_stay_up_restart">Restart session</string>
 	<string name="quick_build_wont_stay_up_dismiss">Not now</string>
+	<string name="quick_build_tap_in_flight">Quick Build is already starting.</string>
 	<string name="quick_build_unsupported_plugin_project">Quick Build isn\'t available for plugin projects - the build output is a .cgp package, not a runnable app. Use Run/Debug to build the plugin instead.</string>
 	<string name="quick_build_no_launchable_activity">Quick Build needs a launchable Activity in this project - none was found. Use Run/Debug to build and inspect it instead.</string>
 	<string name="quick_build_waiting_for_sync">Quick Build is still waiting for this project to finish syncing. Try again once the sync completes.</string>
@@ -1218,6 +1248,7 @@
 	<string name="quick_build_reinstall_timed_out">Your app needs a reinstall - the install prompt went unanswered for %1$d seconds. Tap Quick Build to try again.</string>
 	<string name="quick_build_reinstall_waiting_for_gradle">Waiting for the current Gradle build to finish - your app still needs a reinstall. Tap Quick Build to retry.</string>
 	<string name="quick_build_install_could_not_start">Quick Build could not start installing your app.</string>
+	<string name="quick_build_too_many_install_sessions">Quick Build could not start installing your app because too many previous install prompts are still open. Tap Quick Build to try again.</string>
 	<string name="quick_build_install_failed">Quick Build could not install your app.</string>
 	<string name="quick_build_installed_but_unresolvable">Quick Build installed %1$s, but Android will not open it. Restarting the session reinstalls it.</string>
 	<string name="quick_build_foreign_app_installed">%1$s is already installed on this device and was not built here, so Quick Build cannot replace it without deleting its data. Back it up and uninstall it yourself first.</string>
@@ -1292,6 +1323,7 @@
 	<string name="msg_restart_for_plugin_changes">Plugin changes will take effect after restarting the app. Do you want to restart now?</string>
 	<string name="btn_restart_now">Restart now</string>
 	<string name="msg_plugin_install_failed">Failed to install plugin: %1$s</string>
+	<string name="msg_plugin_install_still_loaded">Failed to install plugin: the installed version of %1$s could not be unloaded. Restart Code on the Go and try again.</string>
 	<string name="msg_plugin_signature_mismatch">\'%1$s\' was installed from a different build variant. Uninstall it before installing this version.</string>
 	<string name="msg_plugin_error_clip_label">Plugin error</string>
 	<string name="msg_plugin_file_not_found">Plugin file not found</string>
@@ -1311,6 +1343,13 @@
 	<string name="msg_unsupported_plugin_file">Unsupported file type. Please select a .cgp file</string>
 	<string name="msg_unsupported_extension_file">Unsupported file type. Please select a .cgp plugin or .cgt template file</string>
 	<string name="msg_no_file_manager">No file manager found</string>
+	<!-- The Manager screen's + picker: add-on files in Downloads (ADFA-6729). -->
+	<string name="title_choose_plugin_file">Choose a plugin</string>
+	<string name="title_choose_template_file">Choose templates</string>
+	<string name="msg_no_download_files">No %1$s files in Download.</string>
+	<string name="action_browse_other_folders">Browse other folders</string>
+	<!-- %1$s is a file size such as "5.5 MB", %2$s a date such as "Oct 21". -->
+	<string name="label_download_file_details">%1$s · %2$s</string>
 	<string name="msg_plugin_manager_init_failed">Failed to initialize Plugin Manager: %1$s</string>
 	<string name="checkbox_delete_source_after_install">Delete installation file after install</string>
 	<string name="action_discover_plugins">Discover plugins</string>
@@ -1518,14 +1557,13 @@
 	<string name="title_plugin_manager">Plugin Manager</string>
 
 	<!-- Combined Plugin/Template Manager screen (ADFA-4928) -->
-	<string name="title_manager">Addons Manager</string>
+	<string name="title_manager">@string/addons_manager_title</string>
 	<string name="tab_plugins">Plugins</string>
 	<string name="tab_templates">Templates</string>
 	<string name="no_templates_found">No templates found</string>
 	<string name="no_templates_found_hint">Templates you download show up here for installing</string>
 	<string name="status_template_installed">Installed</string>
 	<string name="status_template_not_installed">Not installed</string>
-	<string name="template_provenance_bundled">Bundled</string>
 	<string name="template_provenance_plugin">From plugin</string>
 	<string name="template_provenance_user">Imported</string>
 	<plurals name="template_contains_count">
@@ -1540,6 +1578,8 @@
 	<string name="title_templates_in">Templates in %1$s</string>
 	<string name="title_delete_template">Delete template?</string>
 	<string name="msg_delete_template_confirm">This permanently deletes \'%1$s\' from Downloads.</string>
+	<string name="title_uninstall_template">Uninstall template?</string>
+	<string name="msg_uninstall_template_confirm">This removes \'%1$s\' from your templates. To use it again, reinstall it from its .cgt file, or reinstall the plugin that added it.</string>
 	<string name="label_template_file">File</string>
 	<string name="label_template_status">Status</string>
 	<string name="label_template_location">Location</string>
@@ -1560,6 +1600,7 @@
 	<string name="url_consent_cancel">Cancel</string>
 	<string name="url_consent_proceed">Proceed</string>
 	<string name="url_consent_dont_ask">Don\'t ask again</string>
+	<string name="tooltip_link_cannot_open">This link can\'t be opened from here.</string>
 
 	<!-- Documentation urls -->
 	<string name="layout_editor_url">http://localhost:6174/i/layout-top.html</string>
@@ -1610,6 +1651,7 @@
     <string name="cloning_repo">Cloning repository…</string>
     <string name="pick_folder">Pick folder</string>
     <string name="git_title">Git</string>
+    <string name="git_refresh">Refresh</string>
     <string name="no_uncommitted_changes">No uncommitted changes</string>
     <string name="unable_to_load_diff">Unable to load diff</string>
     <string name="diff_viewer">Diff Viewer</string>
@@ -1852,5 +1894,9 @@
 	<string name="cd_outline_kind_element">Element</string>
     <string name="initialize_git_repository">Initialize Git Repository</string>
     <string name="git_init_failed">Failed to initialize Git repository</string>
+    <string name="msg_got_it">Got it</string>
+	<string name="package_name_change_title">App update notice</string>
+	<string name="package_name_change_message">Code on the Go’s package name will soon change. With this change, Android will treat the new version as a separate app, so this version won’t be updated. After the change, all your projects will still be in the CodeOnTheGoProjects folder.</string>
+	<string name="package_name_change_learn_more_url" translatable="false">https://appdevforall.org/cogos-package-name-will-change-in-december/</string>
 </resources>
 

@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.eventbus.events.file.FileRenameEvent
+import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.projects.FileManager
+import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.FileUtils
 import org.greenrobot.eventbus.EventBus
@@ -41,21 +43,39 @@ class FileManagerViewModel : ViewModel() {
 			val destFile = File(file.parentFile, newName)
 			val renamed =
 				withContext(Dispatchers.IO) {
-					if (file.name.equals(newName, ignoreCase = true)) {
-						val uniqueSuffix = System.currentTimeMillis()
-						val tempFile = File(file.parentFile, "$newName-$uniqueSuffix.cotg")
-						if (file.renameTo(tempFile)) {
-							tempFile.renameTo(destFile).also { success ->
-								if (!success) {
-									tempFile.renameTo(file)
+					val result =
+						if (file.name.equals(newName, ignoreCase = true)) {
+							val uniqueSuffix = System.currentTimeMillis()
+							val tempFile = File(file.parentFile, "$newName-$uniqueSuffix.cotg")
+							if (file.renameTo(tempFile)) {
+								tempFile.renameTo(destFile).also { success ->
+									if (!success) {
+										tempFile.renameTo(file)
+									}
 								}
+							} else {
+								false
 							}
 						} else {
-							false
+							FileUtils.rename(file, newName)
 						}
-					} else {
-						FileUtils.rename(file, newName)
+
+					if (result) {
+						try {
+							val projectDirPath = IProjectManager.getInstance().projectDirPath
+							if (projectDirPath.isNotBlank()) {
+								val projectDir = File(projectDirPath)
+								if (File(projectDir, ".git").exists()) {
+									GitRepositoryManager.openRepository(projectDir)?.use { repo ->
+										repo.renamePath(file, destFile)
+									}
+								}
+							}
+						} catch (e: Exception) {
+							Log.w("FileManagerViewModel", "Failed to update git for rename", e)
+						}
 					}
+					result
 				}
 
 			if (renamed) {

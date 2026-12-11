@@ -18,9 +18,11 @@ import org.appdevforall.codeonthego.models.installTaskRequestsIn
 import org.appdevforall.codeonthego.project.AndroidModels
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.api.AndroidModule
+import org.appdevforall.codeonthego.projects.api.Workspace
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.projects.isPluginProject
 import org.appdevforall.codeonthego.projects.models.assembleTaskOutputListingFile
+import org.appdevforall.codeonthego.projects.models.buildDir
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tooling.api.messages.BuildRunType
 import org.appdevforall.codeonthego.tooling.api.messages.GradleBuildParams
@@ -147,15 +149,14 @@ class BuildViewModel(
 				}
 
 				if (isPluginProject) {
-					val projectRoot = IProjectManager.getInstance().projectDirPath
-					val cgpFile =
-						withContext(Dispatchers.IO) { findPluginCgpFile(projectRoot, variant) }
+					val workspace = IProjectManager.getInstance().workspace
+					val cgpFile = withContext(Dispatchers.IO) { findPluginCgpFile(workspace, variant.name) }
 					if (cgpFile != null) {
 						reporter.finish(BuildState.AwaitingPluginInstall(cgpFile))
 					} else {
-						log.warn("Plugin built successfully but .cgp file not found")
+						log.warn("Plugin built successfully but no .cgp file under {}/plugin", workspace?.rootProject?.buildDir)
 						reporter.finish(
-							BuildState.Error("Plugin built but output file (.cgp) not found in build/plugin"),
+							BuildState.Error("Plugin built but output file (.cgp) not found"),
 						)
 					}
 					return@launch
@@ -319,18 +320,25 @@ class BuildViewModel(
 			_buildState.value = BuildState.Idle
 		}
 	}
+}
 
-	private fun findPluginCgpFile(
-		projectRoot: String,
-		variant: AndroidModels.AndroidVariant,
-	): File? {
-		val pluginDir = File(projectRoot, "build/plugin")
-		if (!pluginDir.exists()) return null
+/**
+ * The newest `.cgp` a plugin build produced for [variantName], under the root project's build
+ * directory as the synced model has it: relocated build output (ADFA-4930) is not under
+ * `<project>/build`, which may still hold a plugin from before the relocation.
+ *
+ * @return null when there is no model or no matching `.cgp`.
+ */
+internal fun findPluginCgpFile(
+	workspace: Workspace?,
+	variantName: String,
+): File? {
+	val pluginDir = File(workspace?.rootProject?.buildDir ?: return null, "plugin")
+	if (!pluginDir.exists()) return null
 
-		val isDebug = variant.name.contains("debug", ignoreCase = true)
-		return pluginDir
-			.listFiles { file -> file.extension.equals(PLUGIN_ARCHIVE_EXTENSION, ignoreCase = true) }
-			?.filter { it.name.contains("-debug") == isDebug }
-			?.maxByOrNull { it.lastModified() }
-	}
+	val isDebug = variantName.contains("debug", ignoreCase = true)
+	return pluginDir
+		.listFiles { file -> file.extension.equals(PLUGIN_ARCHIVE_EXTENSION, ignoreCase = true) }
+		?.filter { it.name.contains("-debug") == isDebug }
+		?.maxByOrNull { it.lastModified() }
 }

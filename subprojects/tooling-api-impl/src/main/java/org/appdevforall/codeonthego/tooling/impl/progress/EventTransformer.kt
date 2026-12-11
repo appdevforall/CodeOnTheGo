@@ -1,5 +1,3 @@
-@file:Suppress("ktlint:standard:max-line-length")
-
 /*
  *  This file is part of AndroidIDE.
  *
@@ -68,14 +66,16 @@ import org.gradle.tooling.events.transform.TransformSuccessResult
 import org.gradle.tooling.events.work.WorkItemOperationDescriptor
 import org.gradle.tooling.events.work.WorkItemSuccessResult
 import org.gradle.tooling.model.ProjectIdentifier
+import org.appdevforall.codeonthego.tooling.events.OperationDescriptor as IdeOperationDescriptor
+import org.appdevforall.codeonthego.tooling.events.download.FileDownloadResult as IdeFileDownloadResult
+import org.appdevforall.codeonthego.tooling.events.task.TaskOperationDescriptor as IdeTaskOperationDescriptor
+import org.appdevforall.codeonthego.tooling.events.test.TestOperationDescriptor as IdeTestOperationDescriptor
 
 /** @author Akash Yadav */
 class EventTransformer {
 	companion object {
 		// ------------------------ COMMON -------------------------
-		private fun operationDescriptor(
-			descriptor: OperationDescriptor?,
-		): org.appdevforall.codeonthego.tooling.events.OperationDescriptor? =
+		private fun operationDescriptor(descriptor: OperationDescriptor?): IdeOperationDescriptor? =
 			when (descriptor) {
 				null -> {
 					null
@@ -104,6 +104,16 @@ class EventTransformer {
 				else -> {
 					DefaultOperationDescriptor(name = descriptor.name, displayName = descriptor.displayName)
 				}
+			}
+
+	/*
+	 * Direct dependencies as task paths only. Converting them to descriptors recursed through the
+	 * whole task graph, and JSON copies a shared subtree once per path to it: a single task event
+	 * for the CoGo app reached 23.7 MB and ran the IDE's message reader out of heap.
+	 */
+		private fun dependencyPaths(dependencies: Set<OperationDescriptor?>): Set<String> =
+			dependencies.filterNotNull().mapTo(LinkedHashSet()) { dependency ->
+				(dependency as? TaskOperationDescriptor)?.taskPath ?: dependency.name
 			}
 
 		// ----------------- PROJECT CONFIGURATION --------------------
@@ -197,9 +207,7 @@ class EventTransformer {
 				result = fileDownloadResult(event.result),
 			)
 
-		private fun fileDownloadResult(
-			result: FileDownloadResult,
-		): org.appdevforall.codeonthego.tooling.events.download.FileDownloadResult =
+		private fun fileDownloadResult(result: FileDownloadResult): IdeFileDownloadResult =
 			org.appdevforall.codeonthego.tooling.events.download.FileDownloadResult(
 				bytesDownloaded = result.bytesDownloaded,
 				startTime = result.startTime,
@@ -285,15 +293,9 @@ class EventTransformer {
 			)
 		}
 
-		private fun taskDescriptor(
-			descriptor: TaskOperationDescriptor,
-		): org.appdevforall.codeonthego.tooling.events.task.TaskOperationDescriptor =
+		private fun taskDescriptor(descriptor: TaskOperationDescriptor): IdeTaskOperationDescriptor =
 			org.appdevforall.codeonthego.tooling.events.task.TaskOperationDescriptor(
-				dependencies =
-					descriptor.dependencies
-						.filterNotNull()
-						.mapNotNull { operationDescriptor(it) }
-						.toSet(),
+				dependencies = dependencyPaths(descriptor.dependencies),
 				originPlugin = PluginIdentifier(descriptor.originPlugin?.displayName ?: "Unknown plugin"),
 				taskPath = descriptor.taskPath,
 				name = descriptor.name,
@@ -333,9 +335,7 @@ class EventTransformer {
 				success = result is TestSuccessResult,
 			)
 
-		private fun testDescriptor(
-			descriptor: TestOperationDescriptor,
-		): org.appdevforall.codeonthego.tooling.events.test.TestOperationDescriptor =
+		private fun testDescriptor(descriptor: TestOperationDescriptor): IdeTestOperationDescriptor =
 			org.appdevforall.codeonthego.tooling.events.test.TestOperationDescriptor(
 				name = descriptor.name,
 				displayName = descriptor.displayName,
@@ -384,7 +384,7 @@ class EventTransformer {
 				transformer =
 					org.appdevforall.codeonthego.tooling.events.transform.TransformOperationDescriptor
 						.TransformerDescriptor(descriptor.transformer.displayName),
-				dependencies = descriptor.dependencies.mapNotNull { operationDescriptor(it) }.toSet(),
+				dependencies = dependencyPaths(descriptor.dependencies),
 			)
 
 		// ----------------------- WORK ITEM -------------------------

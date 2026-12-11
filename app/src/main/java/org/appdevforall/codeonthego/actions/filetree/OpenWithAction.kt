@@ -41,7 +41,7 @@ class OpenWithAction(
 	) {
 	override val id: String = "ide.editor.fileTree.openWith"
 
-	override fun retrieveTooltipTag(isAlternateContext: Boolean): String = TooltipTag.PROJECT_FILE_OPENWITH
+	override fun retrieveTooltipTag(isReadOnlyContext: Boolean): String = TooltipTag.PROJECT_FILE_OPENWITH
 
 	override fun prepare(data: ActionData) {
 		super.prepare(data)

@@ -15,6 +15,10 @@
  *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+// readWriteContext is a CloseableCoroutineDispatcher, which is experimental; every use site
+// would otherwise need its own opt-in.
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package org.appdevforall.codeonthego.ui
 
 import android.annotation.SuppressLint
@@ -74,6 +78,7 @@ import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
 import org.appdevforall.codeonthego.lsp.kotlin.KotlinLanguageServer
 import org.appdevforall.codeonthego.lsp.xml.XMLLanguageServer
 import org.appdevforall.codeonthego.models.Range
+import org.appdevforall.codeonthego.plugins.manager.services.PluginWorkspaceEvents
 import org.appdevforall.codeonthego.preferences.internal.EditorPreferences
 import org.appdevforall.codeonthego.syntax.colorschemes.SchemeAndroidIDE
 import org.appdevforall.codeonthego.tasks.cancelIfActive
@@ -126,7 +131,7 @@ class CodeEditorView(
 	 * read from or written to at a time, but not both. If in future we add support for anything like
 	 * that, the number of thread should probably be increased.
 	 */
-	@OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
+	@OptIn(DelicateCoroutinesApi::class)
 	private val readWriteContext = newSingleThreadContext("CodeEditorView")
 
 	private val binding: LayoutCodeEditorBinding
@@ -366,6 +371,24 @@ class CodeEditorView(
 		searchLayout.beginSearchMode()
 	}
 
+	/** Whether the find-in-file bar is in search mode. */
+	val isSearchActive: Boolean
+		get() = _searchLayout?.isSearchModeActive() == true
+
+	/** Ends search mode and hides the find-in-file bar. */
+	fun endSearch() {
+		_searchLayout?.endSearchMode()
+	}
+
+	/** Whether the find-in-file bar's options popup is showing. */
+	val isSearchOptionsShowing: Boolean
+		get() = _searchLayout?.isOptionsPopupShowing == true
+
+	/** Closes the find-in-file bar's options popup, leaving the bar open. */
+	fun dismissSearchOptions() {
+		_searchLayout?.dismissOptionsPopup()
+	}
+
 	/**
 	 * Mark this files as saved. Even if it not saved.
 	 */
@@ -411,8 +434,17 @@ class CodeEditorView(
 			_binding?.rwProgress?.isVisible = false
 		}
 
-		markUnmodified()
-		notifySaved()
+		try {
+			markUnmodified()
+			notifySaved()
+		} finally {
+			// Here, not from DocumentSaveEvent: the editor also posts that on every Enter, with nothing
+			// written. After markUnmodified(), so a listener asking whether the file is modified hears
+			// no; in finally, because that throws once the tab is closed mid-save, though the file is
+			// written. A failure here must not fail the save.
+			runCatching { PluginWorkspaceEvents.getInstance().fileSaved(file) }
+				.onFailure { log.error("Failed to report a save to plugins", it) }
+		}
 
 		return true
 	}

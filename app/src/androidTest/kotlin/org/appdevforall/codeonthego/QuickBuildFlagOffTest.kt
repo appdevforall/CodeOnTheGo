@@ -8,11 +8,12 @@ import org.appdevforall.codeonthego.activities.SplashActivity
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.helper.isExperimentsFlagSet
-import org.appdevforall.codeonthego.helper.setExperimentsFlagForTest
+import org.appdevforall.codeonthego.helper.setExperimentForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.assertQuickBuildButtonAbsent
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.assertQuickBuildButtonShown
 import org.appdevforall.codeonthego.utils.EditorActivityActions
+import org.appdevforall.codeonthego.utils.Experiment
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -22,7 +23,7 @@ private const val TOOLBAR_TIMEOUT_MS = 15_000L
  * The shipping-state gate for Quick Build (ADFA-4128, manual test T13): with no
  * `CodeOnTheGo.exp` flag file on the device, the feature must be invisible.
  *
- * The gate is a single read of [org.appdevforall.codeonthego.utils.FeatureFlags.isExperimentsEnabled]
+ * The gate is a single [org.appdevforall.codeonthego.utils.Experiments.isOn] check of [Experiment.QUICK_BUILD]
  * at [EditorActivityActions.register], so this drives that decision directly instead of
  * restarting the process: flip the flag, re-register, rebuild the toolbar, look. That also
  * makes the test honest about what it covers - the registration site, not the process-start
@@ -48,7 +49,7 @@ class QuickBuildFlagOffTest : TestCase() {
 			hadExperimentsFlag = isExperimentsFlagSet()
 			IJdkDistributionProvider.getInstance().loadDistributions()
 		}.after {
-			setExperimentsFlagForTest(hadExperimentsFlag)
+			setExperimentForTest(Experiment.QUICK_BUILD, hadExperimentsFlag)
 			// Leave the toolbar matching the restored flag so a later test does not
 			// inherit this one's registry.
 			runCatching { rebuildEditorToolbar() }
@@ -59,13 +60,13 @@ class QuickBuildFlagOffTest : TestCase() {
 			}
 
 			step("Experiments on: the toolbar carries Quick Build") {
-				setExperimentsFlagForTest(true)
+				setExperimentForTest(Experiment.QUICK_BUILD, true)
 				rebuildEditorToolbar()
 				assertQuickBuildButtonShown(TOOLBAR_TIMEOUT_MS)
 			}
 
 			step("Experiments off: the toolbar drops Quick Build") {
-				setExperimentsFlagForTest(false)
+				setExperimentForTest(Experiment.QUICK_BUILD, false)
 				rebuildEditorToolbar()
 				assertQuickBuildButtonAbsent(TOOLBAR_TIMEOUT_MS)
 			}

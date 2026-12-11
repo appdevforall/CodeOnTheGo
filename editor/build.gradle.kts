@@ -1,10 +1,9 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
-	id("kotlin-kapt")
-	id("com.google.devtools.ksp") version libs.versions.ksp
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.android.legacy.kapt)
+	alias(libs.plugins.ksp)
 }
 
 android {
@@ -27,6 +26,7 @@ dependencies {
 	api(libs.androidide.ts.kotlin)
 	api(libs.androidide.ts.log)
 	api(libs.androidide.ts.xml)
+	api(projects.subprojects.treeSitterJavascript)
 	api(libs.androidx.collection)
 	api(platform(libs.sora.bom))
 	api(libs.common.editor)

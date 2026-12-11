@@ -1,7 +1,6 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	alias(libs.plugins.kotlin.android)
 	alias(libs.plugins.android.library)
 }
 
@@ -28,4 +27,5 @@ dependencies {
 	implementation(projects.common)
 
 	testImplementation(libs.tests.junit)
+	testImplementation(libs.tests.robolectric)
 }
