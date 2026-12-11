@@ -321,6 +321,55 @@ public class JniQueryTest {
 		eq(q(r, "SELECT count(*) FROM fr").rows.get(0)[0], 5L, "one in, one out");
 		eq(exec(w, "DROP TABLE fr"), 0L, "drop fr");
 
+		// Triggers move the total change count even when ABORT rolls their rows back, and a trigger's RAISE(FAIL)
+		// keeps what the trigger wrote with the statement's own count at 0: only that count proves FAIL kept rows.
+		// The audit table is read on r, a separate connection, so it sees only what was committed.
+		String seed = "INSERT INTO ta VALUES(1, 1), (2, 2), (3, 3), (4, 40)";
+		String clash = " ta SET v = CASE id WHEN 4 THEN 103 ELSE v + 100 END";
+		exec(w, "CREATE TABLE ta(id INTEGER PRIMARY KEY, v UNIQUE)");
+		exec(w, "CREATE TABLE audit(x)");
+		exec(w, seed);
+		exec(w, "CREATE TRIGGER ta_after AFTER UPDATE ON ta BEGIN INSERT INTO audit VALUES(old.id); END");
+		try {
+			run(w, "UPDATE" + clash, null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "an ABORT write with an audit trigger that failed returned");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "ABORT with an audit trigger: SQLITE_CONSTRAINT");
+			check(!e.getMessage().contains("FAIL conflict resolution"), "ABORT is not reported as FAIL: " + e.getMessage());
+			check(e.getMessage().contains("Rows written by triggers may have been kept: check the data before retrying"),
+					"the moved total is reported as unknown trigger rows: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM audit").rows.get(0)[0], 0L, "ABORT kept none of the trigger's rows");
+		eq(q(r, "SELECT count(*) FROM ta WHERE v > 100").rows.get(0)[0], 0L, "nor any update");
+		try {
+			run(w, "UPDATE OR FAIL" + clash, null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "an OR FAIL write with an audit trigger that failed returned");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "OR FAIL with an audit trigger: SQLITE_CONSTRAINT");
+			check(e.getMessage().contains("The 3 rows it changed before the failure were kept")
+					&& e.getMessage().contains("rows written by triggers may also have been kept"),
+					"OR FAIL counts its own rows, not the trigger's, and warns of those: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM audit").rows.get(0)[0], 3L, "OR FAIL kept the trigger's 3 rows");
+		eq(exec(w, "DROP TRIGGER ta_after"), 0L, "drop the AFTER trigger");
+		exec(w, "DELETE FROM audit");
+		exec(w, "DELETE FROM ta");
+		exec(w, seed);
+		exec(w, "CREATE TRIGGER ta_before BEFORE UPDATE ON ta BEGIN INSERT INTO audit VALUES(old.id); SELECT RAISE(FAIL, 'no'); END");
+		try {
+			run(w, "UPDATE ta SET v = v + 100", null, 1000, 4096, 1024, MAX, FAR);
+			check(false, "a write stopped by RAISE(FAIL) returned");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 19, "RAISE(FAIL): SQLITE_CONSTRAINT");
+			check(!e.getMessage().contains("The 0 rows"), "RAISE(FAIL) before any row changed claims no count: " + e.getMessage());
+			check(e.getMessage().contains("Rows written by triggers may have been kept: check the data before retrying"),
+					"and warns of the trigger's rows: " + e.getMessage());
+		}
+		eq(q(r, "SELECT count(*) FROM audit").rows.get(0)[0], 1L, "RAISE(FAIL) kept the row its trigger wrote");
+		eq(q(r, "SELECT count(*) FROM ta WHERE v > 100").rows.get(0)[0], 0L, "but no update");
+		eq(exec(w, "DROP TABLE ta"), 0L, "drop ta");
+		eq(exec(w, "DROP TABLE audit"), 0L, "drop audit");
+
 		// The time limit after rows came back: the first step (every change) must finish within 1.5 s, and
 		// copying every row out must run past it, and SQLite rolls back the whole statement (41621). The table
 		// is filled on the app's connection, which has no time limit, and sized to this machine by bisection

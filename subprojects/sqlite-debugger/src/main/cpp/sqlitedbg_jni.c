@@ -822,7 +822,7 @@ static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 // 41621). So a statement stopped at the row limit is reset, which commits all its changes and leaves
 // changes counting every row written. A statement that fails at any step, even after rows came back, returns
 // only the error. SQLite rolls it back whole, except that FAIL conflict resolution keeps the rows changed
-// before the failing one, which the error then counts.
+// before the failing one, which the error then counts, and may keep rows triggers wrote, which it cannot.
 static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
                                    jobjectArray names, jint max_rows, jint max_text, jint max_blob, jint max_total,
                                    jlong deadline_ms) {
@@ -895,12 +895,21 @@ static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstrin
 			// reported
 		} else if (sqlite3_total_changes64(db) != total_before) {
 			// FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps, and in autocommit
-			// commits, the rows changed before the failing one; ABORT and ROLLBACK keep none, and leave the
-			// total where it was.
+			// commits, the rows changed before the failing one, and sqlite3_changes64 counts them; ABORT and
+			// ROLLBACK keep none, and set it to 0. The total cannot tell them apart: it also counts the rows
+			// triggers wrote, and moves even when ABORT rolls them back. A trigger's own RAISE(FAIL) keeps what
+			// the trigger wrote before it, with sqlite3_changes64 at 0, so 0 does not prove nothing was kept.
 			sqlite3_int64 kept = sqlite3_changes64(db);
 			char msg[512];
-			snprintf(msg, sizeof msg, "%.300s. The %lld %s it changed before the failure %s kept: FAIL conflict resolution keeps them",
-			         sqlite3_errmsg(db), (long long)kept, kept == 1 ? "row" : "rows", kept == 1 ? "was" : "were");
+			if (kept > 0)
+				snprintf(msg, sizeof msg,
+				         "%.300s. The %lld %s it changed before the failure %s kept: FAIL conflict resolution keeps them, "
+				         "and rows written by triggers may also have been kept",
+				         sqlite3_errmsg(db), (long long)kept, kept == 1 ? "row" : "rows", kept == 1 ? "was" : "were");
+			else
+				snprintf(msg, sizeof msg,
+				         "%.300s. Rows written by triggers may have been kept: check the data before retrying",
+				         sqlite3_errmsg(db));
 			throw_engine(env, rc, msg);
 		} else throw_engine(env, rc, sqlite3_errmsg(db));
 		goto done;

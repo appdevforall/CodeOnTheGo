@@ -94,10 +94,11 @@ interface ServerConnection : Closeable {
 	 * whichever is first: the app's own writes wait for that lock. The limits are best effort, though: a write
 	 * cut at the row or size limit is committed in full. A deadline that passes while the statement is prepared
 	 * stops it before it starts. A statement that fails, even after rows came back, returns no rows and SQLite
-	 * rolls it back, except that FAIL conflict resolution keeps the rows changed before the failing one; the
-	 * error counts them. A failure building the result after the write finished (an allocation failure) can leave
-	 * the write committed, so a failed call is not always safe to retry; that error says whether the write was
-	 * committed or may not have been. A transaction left open on the connection is rolled back before the statement runs.
+	 * rolls it back, except that FAIL conflict resolution keeps the rows changed before the failing one, which the
+	 * error counts, and rows written by triggers may be kept too, which the error warns of. A failure building the
+	 * result after the write finished (an allocation failure) can leave the write committed, so a failed call is
+	 * not always safe to retry; that error says whether the write was committed or may not have been. A
+	 * transaction left open on the connection is rolled back before the statement runs.
 	 *
 	 * @throws DebugEngineException as [query] does, and for a statement that does not write
 	 *   (`sqlite3_stmt_readonly`), a transaction statement, a refused PRAGMA, or a failed commit.
