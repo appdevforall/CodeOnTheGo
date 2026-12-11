@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.StatFs
 import androidx.annotation.WorkerThread
 import com.aayushatharva.brotli4j.Brotli4jLoader
+import com.itsaky.androidide.app.TermuxApplicationLoader
 import com.itsaky.androidide.app.configuration.IDEBuildConfigProvider
 import com.itsaky.androidide.resources.R
 import com.itsaky.androidide.utils.ContainedPathResolver
@@ -112,6 +113,7 @@ object AssetsInstallationHelper {
 				return@withContext Result.Failure(cause, errorMessage = msg, shouldReportToGlitchTip = !isMissingAsset)
 			}
 
+			TermuxApplicationLoader.trustProjectRepositoriesIfPrefixExists()
 			return@withContext Result.Success
 		}
 
