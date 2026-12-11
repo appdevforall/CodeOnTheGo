@@ -91,6 +91,10 @@ class DatabaseTools internal constructor(
 		val ROOM_OWN_TABLES = setOf("room_master_table", "room_table_modification_log")
 		private val FTS_MODULES = setOf("fts3", "fts4", "fts5")
 
+		/** The word after USING, bare or in any of SQLite's quotes ("", '', ``, []): one group each, one of them set. */
+		private val VIRTUAL_MODULE =
+			Regex("\\bUSING\\s+(?:\"(\\w+)\"|'(\\w+)'|`(\\w+)`|\\[(\\w+)]|(\\w+))", RegexOption.IGNORE_CASE)
+
 		/** Bound values stop being recorded this long after the last get_events call. */
 		const val EVENTS_IDLE_MS = 60_000L
 
@@ -1007,15 +1011,16 @@ class DatabaseTools internal constructor(
 					if (!cutIsWhole(page.rows[row], (cell % page.columns.size).toInt())) truncated = true
 				}
 				all.addAll(page.rows)
+				// Pages need not end on the cap (a page stops early at the byte budget), so the last one can cross it too.
+				if (all.size > MAX_TEMPLATE_ROWS || (all.size == MAX_TEMPLATE_ROWS && page.hasMore)) {
+					truncated = true
+					return all.subList(0, MAX_TEMPLATE_ROWS)
+				}
 				if (!page.hasMore) return all
 				if (page.rows.isEmpty()) {
 					// More was promised but none came: the list may be short.
 					truncated = true
 					return all
-				}
-				if (all.size >= MAX_TEMPLATE_ROWS) {
-					truncated = true
-					return all.subList(0, MAX_TEMPLATE_ROWS)
 				}
 			}
 		}
@@ -1129,7 +1134,7 @@ class DatabaseTools internal constructor(
 				{ only ->
 					"SELECT t.name, il.name, il.\"unique\", il.origin, il.partial, ii.name FROM pragma_table_list AS t, " +
 						"pragma_index_list(t.name, t.schema) AS il, pragma_index_xinfo(il.name, t.schema) AS ii " +
-						"WHERE t.schema = 'main' AND t.type = 'table' AND ii.key = 1$only ORDER BY t.name, il.name, ii.seqno"
+						"WHERE t.schema = 'main' AND t.type IN ('table', 'shadow') AND ii.key = 1$only ORDER BY t.name, il.name, ii.seqno"
 				},
 			) { row ->
 				val table = tables[row[0] as String] ?: return@readPerTable
@@ -1201,7 +1206,7 @@ class DatabaseTools internal constructor(
 			db.put("has_sqlite_sequence", hasSqliteSequence)
 			db.put(
 				"room",
-				if ("room_master_table" in tables) {
+				if (isRoomMasterTable(tables["room_master_table"])) {
 					// Room writes its one row with id 42 (RoomMasterTable.DEFAULT_ID).
 					val hash =
 						runChecked(call, path, "SELECT identity_hash FROM room_master_table WHERE id = 42", Bind.NONE, 0, limits)
@@ -1221,6 +1226,15 @@ class DatabaseTools internal constructor(
 		}
 
 		private fun isInternal(name: String) = name.regionMatches(0, "sqlite_", 0, 7, ignoreCase = true)
+
+		/**
+		 * Room's table, by its shape too: an app's own `room_master_table` without the `id` and `identity_hash` columns
+		 * would fail the identity read and with it the whole database, so it is left as an ordinary table.
+		 */
+		private fun isRoomMasterTable(table: TemplateTable?): Boolean {
+			val columns = table?.columns?.map { it.optString("name") } ?: return false
+			return "id" in columns && "identity_hash" in columns
+		}
 	}
 
 	private class TemplateTable(
@@ -1249,9 +1263,15 @@ class DatabaseTools internal constructor(
 				.put("error", error ?: JSONObject.NULL)
 	}
 
-	/** The module of a CREATE VIRTUAL TABLE statement: the word after USING. */
+	/** The module of a CREATE VIRTUAL TABLE statement: the word after USING, without the quotes SQLite allows around it. */
 	private fun virtualModule(sql: String?): String? =
-		sql?.let { Regex("\\bUSING\\s+([A-Za-z0-9_]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1) }
+		sql?.let { text ->
+			VIRTUAL_MODULE
+				.find(text)
+				?.groupValues
+				?.drop(1)
+				?.firstOrNull { it.isNotEmpty() }
+		}
 
 	/** One step of a dump: statements known up front, or a table's rows as INSERTs (see [dump]). */
 	private sealed class DumpUnit {

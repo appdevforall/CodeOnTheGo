@@ -5,6 +5,8 @@ import com.itsaky.androidide.plugins.services.SqlTemplateException
 import com.itsaky.androidide.plugins.services.SqlTemplateFunction
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.lang.reflect.InvocationTargetException
+import java.math.BigInteger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -332,8 +334,8 @@ class SqlTemplateRendererTest {
 		assertThat(render("1-\${{ x | sql_literal }}", mapOf("x" to -2.5))).isEqualTo("1-(-2.5)")
 		assertThat(render("1-\${{ x | sql_literal }}", mapOf("x" to java.math.BigDecimal("-0.50")))).isEqualTo("1-(-0.50)")
 		assertThat(
-			render("1-\${{ x | sql_literal }}", mapOf("x" to java.math.BigInteger("-70000000000000000000"))),
-		).isEqualTo("1-(-70000000000000000000)")
+			render("1-\${{ x | sql_literal }}", mapOf("x" to java.math.BigInteger("-7000000000000000000"))),
+		).isEqualTo("1-(-7000000000000000000)")
 		assertThat(render("\${{ x | sql_literal }}", mapOf("x" to 5L))).isEqualTo("5")
 	}
 
@@ -413,5 +415,86 @@ class SqlTemplateRendererTest {
 		val blocking = Iterable { generateSequence { stuck.await() }.iterator() }
 		assertThat(failure("x", mapOf("b" to blocking), timeoutMillis = 200)).contains("did not finish within 200 ms")
 		stuck.countDown()
+	}
+
+	// T29: SQLite reads an integer literal past 64 bits as a REAL, so it would come back rounded.
+	@Test
+	fun `sql_literal refuses an integer past SQLite's 64-bit range`() {
+		val top = BigInteger.valueOf(Long.MAX_VALUE)
+		val bottom = BigInteger.valueOf(Long.MIN_VALUE)
+		assertThat(render("\${{ a | sql_literal }} \${{ b | sql_literal }}", mapOf("a" to top, "b" to bottom)))
+			.isEqualTo("9223372036854775807 (-9223372036854775808)")
+		assertThat(failure("\${{ x | sql_literal }}", mapOf("x" to top + BigInteger.ONE))).contains("64-bit")
+		assertThat(failure("\${{ x | sql_literal }}", mapOf("x" to bottom - BigInteger.ONE))).contains("64-bit")
+	}
+
+	// T31: Pebble's set writes to the scope that holds the name, which for a caller's variable is the variables' map.
+	@Test
+	fun `set replaces a caller's variable without reading its old value`() {
+		val calls = AtomicInteger()
+		val text = "\${% set x = 2 %}\${{ x }} \${% set m = 'new' %}\${{ m }}"
+		assertThat(render(text, mapOf("x" to Supplier { calls.incrementAndGet() }, "m" to mapOf("k" to 1L)))).isEqualTo("2 new")
+		assertThat(calls.get()).isEqualTo(0)
+	}
+
+	/** Tries to change [value] through Java's List or Map interface, as a Java function would. */
+	private fun change(value: Any?): String =
+		try {
+			when (value) {
+				is List<*> -> MutableList::class.java.getMethod("add", Any::class.java).invoke(value, 3L)
+				is Map<*, *> -> MutableMap::class.java.getMethod("put", Any::class.java, Any::class.java).invoke(value, "b", 2L)
+				else -> error("not a list or map: $value")
+			}
+			"changed"
+		} catch (e: InvocationTargetException) {
+			if (e.cause !is UnsupportedOperationException) throw e
+			"read-only"
+		}
+
+	// T30: what a function gets is read-only, the lists and maps the template built too.
+	@Test
+	fun `a list or map the template built reaches a function read-only`() {
+		val tried = ArrayList<String>()
+		val fn =
+			SqlTemplateFunction { args ->
+				for (arg in args) tried += change(arg)
+				tried += change((args[2] as List<*>)[0])
+				null
+			}
+		render("\${{ f([1, 2], {'a': 1}, [[1]], m) }}", mapOf("m" to mapOf("k" to 1L)), mapOf("f" to fn))
+		assertThat(tried).containsExactly("read-only", "read-only", "read-only", "read-only", "read-only").inOrder()
+	}
+
+	// T28: a map entry the template or a function sees keeps Map.Entry's contract, and is read only when asked.
+	@Test
+	fun `a caller's map has entries that compare by key and value`() {
+		val calls = AtomicInteger()
+		var same = false
+		var hashes = false
+		val fn =
+			SqlTemplateFunction { args ->
+				val m = args[0] as Map<*, *>
+				val entries = m.entries
+				// Building the entry set reads nothing.
+				check(calls.get() == 0)
+				same = entries.contains(java.util.AbstractMap.SimpleImmutableEntry("a", 1L))
+				hashes = m.hashCode() == mapOf("a" to 1L, "s" to 7L).hashCode()
+				null
+			}
+		render("\${{ f(m) }}", mapOf("m" to mapOf("a" to 1L, "s" to Supplier { calls.incrementAndGet().toLong() + 6 })), mapOf("f" to fn))
+		assertThat(same).isTrue()
+		assertThat(hashes).isTrue()
+	}
+
+	// T24: a replace with many pairs checks for a stopped render between them.
+	@Test
+	fun `replace stops at an interrupt`() {
+		val pairs = (0 until 1000).associate { "k$it" to "v" }
+		Thread.currentThread().interrupt()
+		try {
+			assertThrows(RenderStopped::class.java) { BoundedReplaceFilter.apply("k1 k2", mapOf("replace_pairs" to pairs), null, null, 1) }
+		} finally {
+			Thread.interrupted()
+		}
 	}
 }

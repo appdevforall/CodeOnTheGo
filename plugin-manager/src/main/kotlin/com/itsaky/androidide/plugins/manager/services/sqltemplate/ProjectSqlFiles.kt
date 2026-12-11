@@ -9,6 +9,7 @@ import com.itsaky.androidide.plugins.services.RoomSchema
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -22,9 +23,15 @@ internal object ProjectSqlFiles {
 
 	/**
 	 * At most this many entries are returned, so a project full of JSON cannot make a call slow: the first ones in the
-	 * documented order (templates by path; schemas by class, then version), the rest left out.
+	 * documented order (templates by path; schemas by folder name, then the version in the file name), the rest left out.
 	 */
 	const val MAX_MATCHES = 2000
+
+	/**
+	 * At most this many candidate schema files are read, in that order: files that are not Room's do not count toward
+	 * [MAX_MATCHES], so this bounds the reading instead. Reaching it is reported to the caller.
+	 */
+	const val MAX_SCHEMA_FILES_READ = 2 * MAX_MATCHES
 
 	/** Room's schemas nest about six levels; a file nested deeper than this is not read as one. */
 	const val MAX_JSON_DEPTH = 64
@@ -48,31 +55,47 @@ internal object ProjectSqlFiles {
 	): List<String> = walk(root, onSkipped) { it.name.endsWith(TEMPLATE_SUFFIX) }.map { relative(root, it) }.sorted().take(MAX_MATCHES)
 
 	/**
-	 * Every schema Room exported under [root], by class and version, at most [MAX_MATCHES] (the first in that order).
-	 * A file that is not Room's, is unreadable or cannot be parsed (JSON nested too deeply, say) is skipped, and one
-	 * that is unreadable or too large is reported to [onSkipped], as is a link that leads out of the project (see [walk]).
+	 * Every schema Room exported under [root], ordered by file name (the folder, which is the class, then the version in
+	 * the file name, then the path; not the version inside the file), at most [MAX_MATCHES] (the first in that order).
+	 * A file that is not Room's, is unreadable or cannot be parsed (JSON nested too deeply, say) is skipped and does not
+	 * count toward [MAX_MATCHES]; one that is unreadable or too large is reported to [onSkipped], as is a link that leads
+	 * out of the project (see [walk]) and stopping at [MAX_SCHEMA_FILES_READ] files.
+	 *
+	 * @throws InterruptedException when the thread is interrupted, checked before each file is read
 	 */
 	fun roomSchemas(
 		root: File,
 		onSkipped: (String) -> Unit = {},
-	): List<RoomSchema> =
-		walk(root, onSkipped) { VERSION_FILE.matches(it.name) && CLASS_NAME.matches(it.parentFile?.name ?: "") }
-			.sortedWith(compareBy<File>({ it.parentFile!!.name }, { versionOf(it) }, { relative(root, it) }))
-			.take(MAX_MATCHES)
-			.mapNotNull { file ->
-				val path = relative(root, file)
-				try {
-					// walk has checked that a link resolves inside the project, so the file is read by its resolved path.
-					parseRoomSchema(readBounded(file.canonicalFile), file.parentFile!!.name, path)
-				} catch (e: Exception) {
-					onSkipped("$path was skipped: ${e.message ?: e.javaClass.simpleName}")
-					null
-				} catch (e: StackOverflowError) {
-					// Backstop for the depth limit below, as toValue recurses once per level of nesting.
-					onSkipped("$path was skipped: JSON nested too deeply")
-					null
-				}
+	): List<RoomSchema> {
+		val candidates =
+			walk(root, onSkipped) { VERSION_FILE.matches(it.name) && CLASS_NAME.matches(it.parentFile?.name ?: "") }
+				.sortedWith(compareBy<File>({ it.parentFile!!.name }, { versionOf(it) }, { relative(root, it) }))
+		val found = ArrayList<RoomSchema>()
+		for ((read, file) in candidates.withIndex()) {
+			if (found.size >= MAX_MATCHES) break
+			if (read >= MAX_SCHEMA_FILES_READ) {
+				onSkipped("stopped after reading $MAX_SCHEMA_FILES_READ schema files: ${candidates.size - read} more were not read")
+				break
 			}
+			// Outside the per-file recovery below, so an interrupt is never taken for one file's error.
+			if (Thread.interrupted()) throw InterruptedException()
+			val path = relative(root, file)
+			try {
+				// walk has checked that a link resolves inside the project, so the file is read by its resolved path.
+				parseRoomSchema(readBounded(file.canonicalFile), file.parentFile!!.name, path)?.let { found += it }
+			} catch (e: ClosedByInterruptException) {
+				// The read was interrupted: the interrupt, not this file's error. Cleared, as InterruptedException means.
+				Thread.interrupted()
+				throw InterruptedException().apply { initCause(e) }
+			} catch (e: Exception) {
+				onSkipped("$path was skipped: ${e.message ?: e.javaClass.simpleName}")
+			} catch (e: StackOverflowError) {
+				// Backstop for the depth limit below, as toValue recurses once per level of nesting.
+				onSkipped("$path was skipped: JSON nested too deeply")
+			}
+		}
+		return found
+	}
 
 	private fun versionOf(file: File) = VERSION_FILE.matchEntire(file.name)!!.groupValues[1].toInt()
 

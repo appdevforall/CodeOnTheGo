@@ -550,4 +550,114 @@ class TemplateVariablesTest {
 		)
 		assertFalse(out.getBoolean("truncated"))
 	}
+
+	// T41: a page stops early at its byte budget, so pages need not end on the cap and the last one can cross it.
+	@Test fun aLastPageThatCrossesTheLimitIsCutAndSaysSo() {
+		engine.answer = roomSchema
+		var next = 0
+		engine.rawPage = { _, sql ->
+			if (sql.startsWith("SELECT name, type, wr")) {
+				// 500, then 1000 a page: the 21st page ends at 20,500 rows and says there is no more.
+				val size = if (next == 0) 500 else 1000
+				val page = List(size) { listOf("t%05d".format(next + it), "table", 0L) }
+				next += size
+				QueryResult(listOf("name", "type", "wr"), page, 0, next < DatabaseTools.MAX_TEMPLATE_ROWS + 500)
+			} else {
+				null
+			}
+		}
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		assertTrue(out.getBoolean("truncated"))
+		assertEquals(
+			DatabaseTools.MAX_TEMPLATE_ROWS,
+			out
+				.getJSONArray("databases")
+				.getJSONObject(0)
+				.getJSONArray("tables")
+				.length(),
+		)
+	}
+
+	// T40: an app's own room_master_table without Room's columns is an ordinary table, not a failed database.
+	@Test fun aRoomMasterTableWithoutRoomsColumnsIsNotRoom() {
+		engine.answer = { path, w, sql, a ->
+			when {
+				path == "/data/app.db" && sql.startsWith("SELECT t.name, c.name") -> {
+					QueryResult(
+						List(7) { "c$it" },
+						roomSchema(path, w, sql, a).rows.filterNot { it[0] == "room_master_table" && it[1] == "identity_hash" },
+						0,
+						false,
+					)
+				}
+
+				sql.startsWith("SELECT identity_hash FROM room_master_table") -> {
+					throw DebugEngineException(1, "no such column: identity_hash")
+				}
+
+				else -> {
+					roomSchema(path, w, sql, a)
+				}
+			}
+		}
+		val out = call(JSONObject().put("database", "/data/app.db"))
+		assertEquals(0, out.getJSONArray("errors").length())
+		val db = out.getJSONArray("databases").getJSONObject(0)
+		assertTrue(db.isNull("room"))
+		assertTrue(
+			db
+				.getJSONArray("tables")
+				.objects()
+				.any { it.getString("name") == "room_master_table" },
+		)
+	}
+
+	// T44: SQLite takes the module name in quotes too.
+	@Test fun aQuotedModuleNameIsAnFtsTable() {
+		for (module in listOf("\"fts5\"", "'fts4'", "`fts3`", "[fts5]", "FTS5")) {
+			engine.answer = { path, w, sql, a ->
+				if (path == "/data/app.db" && sql.startsWith("SELECT type, name, tbl_name")) {
+					rows(listOf("table", "f", "f", "CREATE VIRTUAL TABLE f USING $module(name)"))
+				} else {
+					roomSchema(path, w, sql, a)
+				}
+			}
+			val db = call(JSONObject().put("database", "/data/app.db")).getJSONArray("databases").getJSONObject(0)
+			assertEquals(module, listOf("f"), db.getJSONArray("fts_tables").values())
+		}
+	}
+
+	// T39: a shadow table's indexes (FTS5's _idx and _config have primary-key ones) are listed as a table's are.
+	@Test fun aShadowTablesIndexesAreListed() {
+		engine.answer = { path, w, sql, a ->
+			if (path == "/data/app.db" && sql.startsWith("SELECT t.name, il.name")) {
+				// SQLite's answer to the type filter: the shadow table's index comes only when the query asks for shadow tables.
+				val shadow = sql.contains("'shadow'")
+				QueryResult(
+					List(6) { "c$it" },
+					roomSchema(path, w, sql, a).rows +
+						(if (shadow) listOf(listOf("f_docsize", "sqlite_autoindex_f_docsize_1", 1L, "pk", 0L, "docid")) else emptyList()),
+					0,
+					false,
+				)
+			} else {
+				roomSchema(path, w, sql, a)
+			}
+		}
+		val tables =
+			call(JSONObject().put("database", "/data/app.db"))
+				.getJSONArray("databases")
+				.getJSONObject(0)
+				.getJSONArray("tables")
+				.objects()
+				.associateBy { it.getString("name") }
+		assertEquals(
+			listOf("sqlite_autoindex_f_docsize_1"),
+			tables
+				.getValue("f_docsize")
+				.getJSONArray("indexes")
+				.objects()
+				.map { it.getString("name") },
+		)
+	}
 }

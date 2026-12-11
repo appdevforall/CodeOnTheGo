@@ -196,4 +196,36 @@ class ProjectSqlFilesTest {
 		assertThat(ProjectSqlFiles.roomSchemas(root.canonicalFile) { notes += it }).isEmpty()
 		assertThat(notes.single()).startsWith("app/schemas/com.example.AppDatabase/1.json was skipped: larger than")
 	}
+
+	// T35: files that are not Room's do not use up the limit, and the files read have a limit of their own, reported.
+	@Test
+	fun `JSON that is not Room's does not crowd out the schemas, and the reading stops at its own limit with a note`() {
+		val junk = """{"not": "room"}"""
+		for (i in 1..ProjectSqlFiles.MAX_MATCHES) write("schemas/a.Junk/$i.json", junk)
+		write("schemas/b.Real/1.json", schema(1, "h1"))
+		val notes = ArrayList<String>()
+		assertThat(ProjectSqlFiles.roomSchemas(root) { notes += it }.map { it.className }).containsExactly("b.Real")
+		assertThat(notes).isEmpty()
+
+		for (i in ProjectSqlFiles.MAX_MATCHES + 1..ProjectSqlFiles.MAX_SCHEMA_FILES_READ) write("schemas/a.Junk/$i.json", junk)
+		assertThat(ProjectSqlFiles.roomSchemas(root) { notes += it }).isEmpty()
+		assertThat(notes).containsExactly(
+			"stopped after reading ${ProjectSqlFiles.MAX_SCHEMA_FILES_READ} schema files: 1 more were not read",
+		)
+	}
+
+	// T37: an interrupt while the schemas are read stops the call, and is not taken for one file's error.
+	@Test
+	fun `an interrupt while the schema files are read throws InterruptedException`() {
+		write("app/schemas/com.example.A/1.json", "a".repeat(ProjectSqlFiles.MAX_FILE_BYTES.toInt() + 1))
+		write("app/schemas/com.example.B/1.json", schema(1, "h1"))
+		try {
+			// The first file is reported as skipped (too large); the interrupt comes then, before the second is read.
+			assertThrows(InterruptedException::class.java) {
+				ProjectSqlFiles.roomSchemas(root.canonicalFile) { Thread.currentThread().interrupt() }
+			}
+		} finally {
+			Thread.interrupted()
+		}
+	}
 }

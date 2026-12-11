@@ -143,7 +143,10 @@ internal class BoundedSetTokenParser : TokenParser {
 	}
 }
 
-/** Pebble's `replace` filter, but it refuses a result past [SqlLimits.MAX_STRING_CHARS] before building it. */
+/**
+ * Pebble's `replace` filter, but it refuses a result past [SqlLimits.MAX_STRING_CHARS] before building it, and checks for
+ * an interrupt before each pair, as a map of many pairs on a long string runs for a while.
+ */
 internal object BoundedReplaceFilter : Filter {
 	private val NAMES = listOf("replace_pairs")
 
@@ -162,6 +165,7 @@ internal object BoundedReplaceFilter : Filter {
 				?: throw PebbleException(null, "The argument 'replace_pairs' is required.", lineNumber, self?.name)
 		var data = input.toString()
 		for ((k, v) in pairs as Map<*, *>) {
+			if (Thread.currentThread().isInterrupted) throw RenderStopped()
 			val target = k.toString()
 			val replacement = v.toString()
 			var count = 0L

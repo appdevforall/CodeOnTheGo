@@ -103,7 +103,9 @@ internal object SqlTemplateRenderer {
 				}
 				val template = engine.getTemplate(text)
 				val out = StringWriter()
-				template.evaluate(out, LazyMap(checkedVariables))
+				// Writable at the top only: `{% set %}` on a caller's name replaces its binding there (Pebble's ScopeChain.set
+				// writes to the scope that holds the name).
+				template.evaluate(out, LazyMap(checkedVariables, writable = true))
 				out.toString()
 			}
 		val thread = Thread(task, "sql-template-render")
@@ -239,9 +241,9 @@ internal object SqlTemplateRenderer {
 	private class Lazy(
 		private var value: Any?,
 		private val where: String,
+		/** True for a value the template set itself: kept as it is, never resolved or wrapped. */
+		private var read: Boolean = false,
 	) {
-		private var read = false
-
 		fun get(): Any? {
 			if (!read) {
 				val v = value
@@ -268,25 +270,63 @@ internal object SqlTemplateRenderer {
 		}
 	}
 
-	/** A map whose values are read lazily; Pebble reaches a variable through [get] and [containsKey]. */
+	/**
+	 * A map whose values are read lazily; Pebble reaches a variable through [get] and [containsKey]. Read-only, except that
+	 * the top-level variables are [writable]: `{% set %}` on a caller's name lands here and replaces the binding without
+	 * reading the old value. Its entries compare and hash by key and value (Map.Entry's contract), reading a value only
+	 * when asked.
+	 */
 	private class LazyMap(
 		source: Map<String, Any?>,
-	) : AbstractMap<String, Any?>() {
+		private val writable: Boolean = false,
+	) : java.util.AbstractMap<String, Any?>() {
 		private val lazies = LinkedHashMap<String, Lazy>().apply { for ((k, v) in source) put(k, Lazy(v, k)) }
 
-		override fun containsKey(key: String): Boolean = lazies.containsKey(key)
+		override fun containsKey(key: String?): Boolean = lazies.containsKey(key)
 
-		override fun get(key: String): Any? = lazies[key]?.get()
+		override fun get(key: String?): Any? = lazies[key]?.get()
 
-		override val entries: Set<Map.Entry<String, Any?>>
+		override fun put(
+			key: String,
+			value: Any?,
+		): Any? {
+			if (!writable) throw UnsupportedOperationException("a template value is read-only")
+			// The old value is not returned, so a supplier the template replaces is never called.
+			lazies[key] = Lazy(value, key, read = true)
+			return null
+		}
+
+		override val entries: MutableSet<MutableMap.MutableEntry<String, Any?>>
 			get() =
-				lazies.entries
-					.map { e ->
-						object : Map.Entry<String, Any?> {
-							override val key = e.key
-							override val value get() = e.value.get()
+				object : java.util.AbstractSet<MutableMap.MutableEntry<String, Any?>>() {
+					override val size get() = lazies.size
+
+					override fun iterator(): MutableIterator<MutableMap.MutableEntry<String, Any?>> {
+						val inner = lazies.entries.iterator()
+						return object : MutableIterator<MutableMap.MutableEntry<String, Any?>> {
+							override fun hasNext() = inner.hasNext()
+
+							override fun next(): MutableMap.MutableEntry<String, Any?> = LazyEntry(inner.next())
+
+							override fun remove() = throw UnsupportedOperationException("a template value is read-only")
 						}
-					}.toSet()
+					}
+				}
+
+		private class LazyEntry(
+			private val e: Map.Entry<String, Lazy>,
+		) : MutableMap.MutableEntry<String, Any?> {
+			override val key get() = e.key
+			override val value get() = e.value.get()
+
+			override fun setValue(newValue: Any?): Any? = throw UnsupportedOperationException("a template value is read-only")
+
+			override fun equals(other: Any?) = other is Map.Entry<*, *> && key == other.key && value == other.value
+
+			override fun hashCode() = key.hashCode() xor (value?.hashCode() ?: 0)
+
+			override fun toString() = "$key=$value"
+		}
 	}
 
 	private class LazyList(
@@ -353,7 +393,8 @@ internal object SqlTemplateRenderer {
 			if (named.isNotEmpty()) {
 				throw FunctionFailure("$name(...) at line $lineNumber: named arguments (${named.joinToString()}) are not supported", null)
 			}
-			val positional = (0 until args.size).map { args[it.toString()] }
+			// A list or map the template built (a literal, say) reaches the function read-only, as a caller's does.
+			val positional = (0 until args.size).map { readOnly(args[it.toString()]) }
 			val result =
 				try {
 					fn.call(positional)
@@ -369,6 +410,50 @@ internal object SqlTemplateRenderer {
 			// A supplier is read here as a variable's is: once, with the value checked.
 			return Lazy(copy, "$name(...)").get()
 		}
+	}
+
+	/**
+	 * [value] with each map and list in it seen through a read-only view, made as it is read (no copy, so a list a template
+	 * nested in itself many times costs nothing here). The caller's own values are read-only already.
+	 */
+	private fun readOnly(value: Any?): Any? =
+		when (value) {
+			is LazyMap, is LazyList -> value
+			is Map<*, *> -> ReadOnlyMap(value)
+			is List<*> -> ReadOnlyList(value)
+			else -> value
+		}
+
+	private class ReadOnlyList(
+		private val source: List<*>,
+	) : AbstractList<Any?>() {
+		override val size get() = source.size
+
+		override fun get(index: Int): Any? = readOnly(source[index])
+	}
+
+	private class ReadOnlyMap(
+		private val source: Map<*, *>,
+	) : AbstractMap<Any?, Any?>() {
+		override fun containsKey(key: Any?) = source.containsKey(key)
+
+		override fun get(key: Any?): Any? = readOnly(source[key])
+
+		override val entries: Set<Map.Entry<Any?, Any?>>
+			get() =
+				object : AbstractSet<Map.Entry<Any?, Any?>>() {
+					override val size get() = source.size
+
+					override fun iterator(): Iterator<Map.Entry<Any?, Any?>> {
+						val inner = source.entries.iterator()
+						return object : Iterator<Map.Entry<Any?, Any?>> {
+							override fun hasNext() = inner.hasNext()
+
+							override fun next(): Map.Entry<Any?, Any?> =
+								inner.next().let { java.util.AbstractMap.SimpleImmutableEntry(it.key, readOnly(it.value)) }
+						}
+					}
+				}
 	}
 
 	private object IdentFilter : Filter {
@@ -427,7 +512,15 @@ internal object SqlTemplateRenderer {
 				if (input) "1" else "0"
 			}
 
-			is Long, is Int, is Short, is Byte, is BigInteger -> {
+			is Long, is Int, is Short, is Byte -> {
+				signed(input.toString())
+			}
+
+			is BigInteger -> {
+				// SQLite reads a longer integer literal as a REAL, so it would come back rounded.
+				if (input.bitLength() > 63) {
+					throw QuoteFailure("$LITERAL_FILTER at line $lineNumber: $input does not fit SQLite's 64-bit INTEGER")
+				}
 				signed(input.toString())
 			}
 
