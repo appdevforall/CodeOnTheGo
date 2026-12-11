@@ -2,6 +2,7 @@ package com.itsaky.androidide.activities.editor
 
 import android.content.Intent
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.IntentCompat
 import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.app.BaseApplication
 import com.itsaky.androidide.databinding.ActivityEditorBinding
@@ -187,11 +188,13 @@ class CommittedCloseNewestRequestTest {
 	 * An editor showing A with the close dialog up for a switch to B: what onNewIntent captured and
 	 * confirmProjectClose set when the switch arrived. [answered] is a "Save and close" still saving.
 	 * [captured] is a switch that arrived as a link, which captures the staying project; a shortcut's
-	 * switch captures nothing.
+	 * switch captures nothing. [plainClose] is the dialog of a plain close (no callback) with a deep
+	 * link to B still resolving under it, which captured the staying project.
 	 */
 	private fun editorAskingToSwitchToB(
 		answered: Boolean,
 		captured: Boolean = true,
+		plainClose: Boolean = false,
 	): Triple<EditorHandlerActivity, Any, AlertDialog> {
 		val (activity, owner) = editorSwitchingToB(committed = false)
 		pending.drainArmedBy(owner)
@@ -205,7 +208,7 @@ class CommittedCloseNewestRequestTest {
 			field("stayingProjectPathBeforeSwitch").set(activity, projectA)
 		}
 		val armB: () -> Unit = { pending.arm(owner, DeepLinkOpenRequest(projectB, null, true, projectA)) }
-		field("pendingCloseCallback").set(activity, armB)
+		field("pendingCloseCallback").set(activity, if (plainClose) null else armB)
 		return Triple(activity, owner, dialog)
 	}
 
@@ -256,5 +259,22 @@ class CommittedCloseNewestRequestTest {
 		verify(exactly = 0) { dialog.dismiss() }
 		assertThat(field("pendingCloseCallback").get(activity)).isNotNull()
 		assertThat(field("confirmCloseInProgress").getBoolean(activity)).isTrue()
+	}
+
+	@Test
+	fun `with a plain close dialog up, a shortcut for the open project restores what a resolving link captured`() {
+		val (activity, _, dialog) = editorAskingToSwitchToB(answered = false, plainClose = true)
+		// A's own file request, waiting for its sync, which the link captured before replacing the intent.
+		val stayingRequest = PendingFileRequest("src/A.kt", "3", null)
+		field("pendingFileRequestBeforeSwitch").set(activity, stayingRequest)
+
+		deliver(activity, ShortcutRequest.OpenRecent(projectA))
+
+		verify { dialog.dismiss() }
+		assertThat(activity.intent.getStringExtra(EditorIntentExtras.EXTRA_PROJECT_PATH)).isEqualTo(projectA)
+		assertThat(
+			IntentCompat.getParcelableExtra(activity.intent, PendingFileRequest.EXTRA_KEY, PendingFileRequest::class.java),
+		).isEqualTo(stayingRequest)
+		assertThat(field("capturedPendingFileRequestBeforeSwitch").getBoolean(activity)).isFalse()
 	}
 }

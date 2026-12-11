@@ -24,6 +24,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import com.itsaky.androidide.BuildConfig
+import com.itsaky.androidide.launchershortcuts.ShortcutIds
 import com.itsaky.androidide.lookup.Lookup
 import com.itsaky.androidide.preferences.internal.GeneralPreferences
 import com.itsaky.androidide.preferences.internal.SecurityPreferences
@@ -114,7 +115,7 @@ class AppWipeService(
 			// the shred stays fast on a multi-GB workspace.
 			// The shortcut-id key too: without it, a shortcut still pinned to the home screen cannot be
 			// matched to a project (ADFA-7375).
-			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles + File(app.noBackupFilesDir, SHORTCUT_ID_KEY_FILE),
+			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles + File(app.noBackupFilesDir, ShortcutIds.KEY_FILE_NAME),
 			secureTargetSkipDirs = setOf("build", ".gradle", ".cg"),
 			// Bulk regenerable caches. Build output lives outside the projects since ADFA-4930, and
 			// Quick Build's scratch beside it; both hold the compiled app, and the build output's folder
@@ -169,8 +170,5 @@ class AppWipeService(
 	companion object {
 		private const val TAG = "AppWipeService"
 		private const val RECENTS_DB = "RecentProject_database"
-
-		// The launcher shortcuts' per-install id key (ADFA-3010), named to match the disguise.
-		internal const val SHORTCUT_ID_KEY_FILE = "quote.key"
 	}
 }

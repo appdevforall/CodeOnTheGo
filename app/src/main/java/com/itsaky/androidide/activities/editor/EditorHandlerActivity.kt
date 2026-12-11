@@ -2765,8 +2765,10 @@ open class EditorHandlerActivity :
 		val abandoned = pendingCloseCallback
 		pendingCloseCallback = null
 		// Only a switch (onClosed != null) put a foreign PROJECT_PATH on the intent and moved the
-		// process-wide bookkeeping; a plain manual close has nothing to roll back, and touching the
-		// intent for one would corrupt whatever legitimate pending state it holds.
+		// process-wide bookkeeping; a plain manual close has nothing of its own to roll back, and
+		// touching the intent for one would corrupt whatever legitimate pending state it holds. A link
+		// still resolving under a plain close's dialog can have captured state; a caller that
+		// supersedes that link restores it (see the OpenRecent shortcut in onNewIntent).
 		if (abandoned != null) {
 			restoreIntentToStayingProject()
 		}
@@ -3072,6 +3074,10 @@ open class EditorHandlerActivity :
 						// target still opens; replacing it there would ask again to close A if the save fails.
 						if (confirmCloseInProgress && !closeDialogAnswered && request.location == stayingPath) {
 							declineInFlightProjectClose()
+							// A plain close has no callback, so the decline restores nothing, but a deep link
+							// still resolving under its dialog may have captured the staying project's state and
+							// is now superseded. A no-op when nothing was captured.
+							restoreIntentToStayingProject()
 							activeProjectCloseDialog?.dismiss()
 							activeProjectCloseDialog = null
 						}

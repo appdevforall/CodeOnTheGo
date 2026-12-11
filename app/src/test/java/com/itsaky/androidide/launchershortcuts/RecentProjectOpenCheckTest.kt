@@ -47,7 +47,7 @@ class RecentProjectOpenCheckTest {
 			return location in listed
 		}
 
-		override suspend fun listedLocations(locations: List<String>) = locations.filter { it in listed }.toSet()
+		override suspend fun allLocations() = listed
 
 		override fun observeNewest(limit: Int): Flow<List<RecentProject>> = error("not used")
 	}
