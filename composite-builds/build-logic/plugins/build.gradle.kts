@@ -33,12 +33,8 @@ dependencies {
 	implementation(projects.buildLogic.desugaring)
 	implementation(projects.buildLogic.propertiesParser)
 
-	implementation("com.android.tools.build:gradle:${libs.versions.agp.asProvider().get()}")
-	implementation(
-		"org.jetbrains.kotlin:kotlin-gradle-plugin:${
-			libs.versions.kotlin.asProvider().get()
-		}",
-	)
+	implementation(libs.android.gradle.plugin)
+	implementation(libs.kotlin.gradle.plugin)
 	implementation(libs.maven.publish)
 
 	implementation(libs.common.jkotlin)
@@ -46,6 +42,8 @@ dependencies {
 	implementation(libs.google.gson)
 	implementation(libs.google.java.format)
 	implementation(libs.google.protobuf.gradle)
+	implementation(libs.binary.compatibility.validator)
+	implementation(libs.kotlinx.metadata)
 
 	val arch = DefaultNativePlatform.getCurrentArchitecture()
 	val brotli4jNatives =

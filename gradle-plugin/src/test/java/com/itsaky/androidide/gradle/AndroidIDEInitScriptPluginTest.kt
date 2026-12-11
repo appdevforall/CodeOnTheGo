@@ -48,14 +48,6 @@ class AndroidIDEInitScriptPluginTest {
 		assertIdePluginApplied(buildProject(gradleVersion = gradleVersion))
 	}
 
-	@Disabled(
-		"LogSenderPlugin reads ApplicationVariantBuilder.debuggable inside an AGP beforeVariants " +
-			"callback, which AGP (the repo's current AGP_VERSION_LATEST) forbids with " +
-			"PropertyAccessNotAllowedException - so enabling LogSender fails to configure ':app' on " +
-			"both 9.5.1 and 9.6.1. That is a LogSenderPlugin/AGP issue (the known-logsender bucket), " +
-			"orthogonal to the init-script plugin injection this suite covers. The fix (move the read " +
-			"to onVariants, which also covers JdwpPlugin) is ADFA-5433; re-enabling this test is ADFA-5459.",
-	)
 	@ParameterizedTest
 	@ValueSource(strings = ["9.5.1", "9.6.1"])
 	fun `test log sender is applied to debuggable variants only`(
