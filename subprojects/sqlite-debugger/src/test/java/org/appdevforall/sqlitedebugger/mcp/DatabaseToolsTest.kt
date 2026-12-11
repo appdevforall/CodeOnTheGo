@@ -1252,14 +1252,16 @@ class DatabaseToolsTest {
 		val thread =
 			Thread {
 				Thread.currentThread().interrupt()
-				result = runCatching { toolNamed(t, "get_stats").run(db(), null, McpCancel()) }.let { it.getOrNull() ?: it.exceptionOrNull() }
+				result =
+					runCatching { toolNamed(t, "get_stats").run(db(), null, McpCancel()) }.let { it.getOrNull() ?: it.exceptionOrNull() }
 				flagKept = Thread.currentThread().isInterrupted
 			}
 		thread.start()
 		thread.join(5_000)
 		assertFalse("the call did not end", thread.isAlive)
-		val e = result as McpToolError
-		assertTrue(e.details.toString(), e.details!!.getBoolean("cancelled"))
+		val e = result
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
 		assertTrue("the interrupt flag was dropped", flagKept)
 	}
 
