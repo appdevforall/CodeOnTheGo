@@ -261,6 +261,7 @@ google-auto-service = { module = "com.google.auto.service:auto-service", version
 google-protobuf-java = { module = "com.google.protobuf:protobuf-javalite", version.ref = "protobuf" }
 google-protobuf-kotlin = { module = "com.google.protobuf:protobuf-kotlin-lite", version.ref = "protobuf" }
 google-protobuf-gradle = { module = "com.google.protobuf:protobuf-gradle-plugin", version.ref = "protobuf-plugin" }
+binary-compatibility-validator = { module = "org.jetbrains.kotlinx:binary-compatibility-validator", version.ref = "binary-compatibility-validator" }
 google-java-format = { module = "com.google.googlejavaformat:google-java-format", version = "1.20.0" }
 ktfmt = { module = "com.facebook:ktfmt", version = "0.64" }
 google-flexbox = { module = "com.google.android.flexbox:flexbox", version = "3.0.0" }
@@ -379,4 +380,3 @@ rikka-refine = { id = "dev.rikka.tools.refine", version.ref = "rikka-refine" }
 
 sonarqube = { id = "org.sonarqube", version.ref = "sonarqube" }
 
-binary-compatibility-validator = { id = "org.jetbrains.kotlinx.binary-compatibility-validator", version.ref = "binary-compatibility-validator" }
