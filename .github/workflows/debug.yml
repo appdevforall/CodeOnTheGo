@@ -534,8 +534,9 @@ jobs:
     # every job before this to have passed". Skipped, it would count as passing for the branch
     # protection that requires this job's name, and an unbuilt or unchecked commit could be merged.
     # That includes a cancelled run and a failed check_changes (its must_build output is then
-    # empty, not 'false'). Only a deliberate must_build == 'false' skips it.
-    if: ${{ always() && needs.check_changes.outputs.must_build != 'false' }}
+    # empty, not 'false'), and a failed validate_branch on a commit with nothing to build. Only a
+    # deliberate must_build == 'false' with a valid branch skips it.
+    if: ${{ always() && !(needs.check_changes.outputs.must_build == 'false' && needs.validate_branch.result == 'success') }}
     permissions:
       id-token: write # Workload Identity Federation
       contents: read
