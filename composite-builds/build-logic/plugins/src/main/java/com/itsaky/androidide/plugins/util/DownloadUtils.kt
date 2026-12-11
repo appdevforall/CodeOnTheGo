@@ -20,6 +20,7 @@ package com.itsaky.androidide.plugins.util
 import org.gradle.api.GradleException
 import org.gradle.api.logging.Logger
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
@@ -68,13 +69,32 @@ object DownloadUtils {
 
 	internal var readTimeoutMillis = 60_000
 
-	private const val LOCK_NAME = ".lock"
+	private const val LOCK_SUFFIX = ".lock"
+
+	private const val LOCK_POLL_MILLIS = 100L
 
 	/**
-	 * One lock per entry in this JVM. [FileChannel.lock] is per process: a second attempt from the same JVM
-	 * throws [OverlappingFileLockException] instead of waiting, so threads queue here first.
+	 * How long to wait for an entry lock held by another thread or build before going on without it. A duplicate
+	 * download is safe (unique temp files, checksum before the atomic move), so a stuck holder must not hang
+	 * this build. Internal and mutable so tests can shorten it.
+	 */
+	internal var lockWaitMillis = 15 * 60 * 1000L
+
+	/** Runs in [pruneCache] once an entry is locked, before its age is checked again. Tests only. */
+	internal var pruneRecheckHook: ((File) -> Unit)? = null
+
+	/**
+	 * One lock per entry in this JVM, keyed by the canonical path of the lock file. [FileChannel.lock] is per
+	 * process: a second attempt from the same JVM throws [OverlappingFileLockException], and closing any channel
+	 * on the lock file releases the locks this process holds on it (POSIX). So every code path takes this lock
+	 * first and opens a channel on the lock file only while holding it.
 	 */
 	private val entryLocks = ConcurrentHashMap<String, ReentrantLock>()
+
+	/** The cache could not be used (cannot create the entry or open or take its file lock); see the fallback. */
+	private class CacheUnavailableException(
+		cause: IOException,
+	) : IOException(cause.toString(), cause)
 
 	/** Lets tests run the once-per-JVM prune again. */
 	internal fun resetPruneGuardForTests() {
@@ -113,10 +133,18 @@ object DownloadUtils {
 	 *
 	 * Safe for several builds (threads or processes) sharing one [sharedCacheDir]: downloads go to a unique temp
 	 * file in the cache directory and are moved into place atomically after the checksum is verified. The
-	 * check -> seed-or-download step runs under an exclusive lock on `<sharedCacheDir>/<sha256>/.lock` (an
-	 * in-JVM lock first, then a file lock), and the cache is re-checked once the lock is held, so concurrent
-	 * misses for one jar download it once per machine. Stray `*.tmp` files left by a killed build are removed by
-	 * [pruneCache], which skips entries whose lock is held.
+	 * check -> seed-or-download step runs under an exclusive lock on `<sharedCacheDir>/<sha256>.lock`, a sibling
+	 * of the entry directory `<sharedCacheDir>/<sha256>` (an in-JVM lock first, then a file lock), and the cache
+	 * is re-checked once the lock is held, so concurrent misses for one jar download it once per machine. Stray
+	 * `*.tmp` files left by a killed build are removed by [pruneCache], which skips entries whose lock is held.
+	 *
+	 * Waiting for a lock is bounded by [lockWaitMillis]. On expiry this logs a warning and goes on without the
+	 * lock: a duplicate download is safe, a hang is not.
+	 *
+	 * If the cache cannot be used at all (the entry directory cannot be created, or the lock file cannot be
+	 * opened or locked: read-only Gradle home, NFS without lock support), this logs a warning and skips the
+	 * cache. A [destination] that already has the expected checksum is used as it is; otherwise the file is
+	 * downloaded straight to [destination].
 	 */
 	fun downloadFileCached(
 		url: URL,
@@ -135,27 +163,33 @@ object DownloadUtils {
 			logger.debug("Unable to update the modification time of {}.", entryDir)
 		}
 
-		withEntryLock(entryDir) {
-			if (cached.isFile && digest.sha256(cached) == sha256Checksum) {
-				logger.info("External asset cache hit: {} (sha256 {}), not downloading.", destination.name, sha256Checksum)
-			} else {
-				if (cached.exists()) {
-					logger.quiet("Cached file {} is corrupt. Deleting it.", cached)
-					cached.deleteRecursively()
-				}
-				if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
-					// The build already has a good file (offline build, empty cache): seed the cache, no network needed.
-					logger.info("Seeding external asset cache entry {} from {}.", cached, destination)
-					try {
-						seedCache(destination, cached, sha256Checksum)
-					} catch (e: Exception) {
-						logger.warn("Unable to seed external asset cache entry {}; continuing with {}.", cached, destination, e)
-					}
+		try {
+			withEntryLock(sharedCacheDir, sha256Checksum, logger) {
+				if (cached.isFile && digest.sha256(cached) == sha256Checksum) {
+					logger.info("External asset cache hit: {} (sha256 {}), not downloading.", destination.name, sha256Checksum)
 				} else {
-					logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
-					download(url, cached, sha256Checksum, logger)
+					if (cached.exists()) {
+						logger.quiet("Cached file {} is corrupt. Deleting it.", cached)
+						cached.deleteRecursively()
+					}
+					if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
+						// The build already has a good file (offline build, empty cache): seed the cache, no network needed.
+						logger.info("Seeding external asset cache entry {} from {}.", cached, destination)
+						try {
+							seedCache(destination, cached, sha256Checksum)
+						} catch (e: Exception) {
+							logger.warn("Unable to seed external asset cache entry {}; continuing with {}.", cached, destination, e)
+						}
+					} else {
+						logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
+						download(url, cached, sha256Checksum, logger)
+					}
 				}
 			}
+		} catch (e: CacheUnavailableException) {
+			logger.warn("External asset cache {} is unusable ({}); not using it.", sharedCacheDir, e.message)
+			downloadFile(url, destination, sha256Checksum, logger)
+			return
 		}
 
 		// Accepted: a rare race with another build pruning an entry over 30 days stale can fail this build once; a rerun succeeds.
@@ -184,7 +218,7 @@ object DownloadUtils {
 			} catch (e: NoSuchFileException) {
 				// The entry vanished between the check and the copy (pruned by another build): fetch it again once.
 				logger.warn("Cache entry {} disappeared; downloading again.", cached)
-				withEntryLock(entryDir) {
+				withEntryLock(sharedCacheDir, sha256Checksum, logger) {
 					if (!(cached.isFile && digest.sha256(cached) == sha256Checksum)) {
 						download(url, cached, sha256Checksum, logger)
 					}
@@ -197,25 +231,75 @@ object DownloadUtils {
 		}
 	}
 
-	/** Runs [action] holding the in-JVM lock and then an exclusive file lock for the cache entry [entryDir]. */
+	private fun lockFileFor(
+		cacheRoot: File,
+		name: String,
+	) = File(cacheRoot, name + LOCK_SUFFIX)
+
+	/**
+	 * Polls [attempt] every [LOCK_POLL_MILLIS] until it returns non-null or [deadline] (a [System.nanoTime] value)
+	 * passes, in which case it returns null.
+	 */
+	private fun <T : Any> pollUntil(
+		deadline: Long,
+		attempt: () -> T?,
+	): T? {
+		while (true) {
+			attempt()?.let { return it }
+			val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+			if (remaining <= 0) return null
+			Thread.sleep(minOf(LOCK_POLL_MILLIS, remaining))
+		}
+	}
+
+	/**
+	 * Runs [action] holding the in-JVM lock and then an exclusive file lock for the cache entry [sha256Checksum]
+	 * under [cacheRoot]. Waits at most [lockWaitMillis] for each, then goes on without it. Without the in-JVM
+	 * lock no channel is opened at all, because closing a second channel on the lock file would release the file
+	 * lock another thread of this JVM holds. Throws [CacheUnavailableException] if the entry directory or lock
+	 * file cannot be created, opened or locked; exceptions from [action] are not wrapped.
+	 */
 	private fun <T> withEntryLock(
-		entryDir: File,
+		cacheRoot: File,
+		sha256Checksum: String,
+		logger: Logger,
 		action: () -> T,
 	): T {
-		if (!entryDir.isDirectory && !entryDir.mkdirs() && !entryDir.isDirectory) {
-			throw GradleException("Unable to create directory $entryDir")
-		}
-		val lockFile = File(entryDir, LOCK_NAME)
-		val jvmLock = entryLocks.computeIfAbsent(lockFile.canonicalPath) { ReentrantLock() }
-		jvmLock.lock()
-		try {
-			FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-				val fileLock = channel.lock()
-				try {
-					return action()
-				} finally {
-					fileLock.release()
+		val entryDir = File(cacheRoot, sha256Checksum)
+		val lockFile = lockFileFor(cacheRoot, sha256Checksum)
+		val jvmLock =
+			try {
+				if (!entryDir.isDirectory && !entryDir.mkdirs() && !entryDir.isDirectory) {
+					throw IOException("Unable to create directory $entryDir")
 				}
+				entryLocks.computeIfAbsent(lockFile.canonicalPath) { ReentrantLock() }
+			} catch (e: IOException) {
+				throw CacheUnavailableException(e)
+			}
+
+		val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(lockWaitMillis)
+		if (pollUntil(deadline) { if (jvmLock.tryLock()) true else null } == null) {
+			logger.warn("Timed out waiting for the in-process lock of {}; continuing without it.", lockFile)
+			return action()
+		}
+		try {
+			var channel: FileChannel? = null
+			var fileLock: FileLock? = null
+			try {
+				try {
+					val opened = FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+					channel = opened
+					fileLock = pollUntil(deadline) { opened.tryLock() }
+				} catch (e: IOException) {
+					throw CacheUnavailableException(e)
+				}
+				if (fileLock == null) {
+					logger.warn("Timed out waiting for the file lock {}; continuing without it.", lockFile)
+				}
+				return action()
+			} finally {
+				runCatching { fileLock?.release() }
+				runCatching { channel?.close() }
 			}
 		} finally {
 			jvmLock.unlock()
@@ -224,8 +308,12 @@ object DownloadUtils {
 
 	/**
 	 * Delete entries under [cacheRoot] whose modification time is older than [CACHE_RETENTION_DAYS], except
-	 * those named in [keep] or whose `.lock` is held by another build, and delete `*.tmp` files older than an hour
-	 * in the directories scanned. Symbolic links are never followed. Failures only warn, since another build may be using or deleting the same entry.
+	 * those named in [keep] or locked by another thread or build, and delete `*.tmp` files older than an hour,
+	 * at the root and inside entries. An entry is only changed while this holds its lock (`<name>.lock` beside
+	 * the entry, taken without waiting; the entry is skipped if it is held), and its age is checked again once
+	 * the lock is held. Lock files are never deleted and only directories count as entries. Nothing is done if
+	 * [cacheRoot] is a symbolic link; other symbolic links are never followed. Failures only warn, since another
+	 * build may be using or deleting the same entry.
 	 */
 	internal fun pruneCache(
 		cacheRoot: File,
@@ -233,55 +321,80 @@ object DownloadUtils {
 		logger: Logger,
 		now: Long = System.currentTimeMillis(),
 	) {
+		if (Files.isSymbolicLink(cacheRoot.toPath())) {
+			logger.warn("Not pruning the external asset cache {}: it is a symbolic link.", cacheRoot)
+			return
+		}
 		val entryCutoff = now - TimeUnit.DAYS.toMillis(CACHE_RETENTION_DAYS)
 		val tmpCutoff = now - TimeUnit.HOURS.toMillis(STALE_TMP_HOURS)
 
-		fun deleteStaleTmp(dir: File) {
+		fun staleTmps(dir: File): List<File> =
 			dir
 				.listFiles { f ->
 					f.name.endsWith(".tmp") && !Files.isSymbolicLink(f.toPath()) && f.isFile && f.lastModified() < tmpCutoff
-				}?.forEach { if (!it.delete() && it.exists()) logger.warn("Unable to delete stale temp file {}.", it) }
+				}?.toList() ?: emptyList()
+
+		fun deleteStaleTmp(dir: File) {
+			staleTmps(dir).forEach { if (!it.delete() && it.exists()) logger.warn("Unable to delete stale temp file {}.", it) }
 		}
+
+		fun isStale(entry: File) = entry.name !in keep && entry.lastModified() < entryCutoff
 
 		deleteStaleTmp(cacheRoot)
 		for (entry in cacheRoot.listFiles { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) } ?: return) {
-			if (entry.name !in keep && entry.lastModified() < entryCutoff) {
-				deleteStaleEntry(entry, logger)
-			} else {
-				deleteStaleTmp(entry)
+			if (!isStale(entry) && staleTmps(entry).isEmpty()) continue
+			withPruneLock(cacheRoot, entry, logger) {
+				pruneRecheckHook?.invoke(entry)
+				if (isStale(entry)) {
+					logger.quiet("Deleting unused external asset cache entry {}.", entry)
+					deleteTreeWithoutFollowingLinks(entry.toPath())
+				} else {
+					deleteStaleTmp(entry)
+				}
 			}
 		}
 	}
 
-	/** Deletes [entry] unless its `.lock` is held (by this JVM or another process); holds the lock while deleting. */
-	private fun deleteStaleEntry(
+	/**
+	 * Runs [action] while holding the in-JVM lock and the file lock of [entry], both taken without waiting.
+	 * Skips the entry if either is held. The channel is opened only after the in-JVM lock is ours: closing a
+	 * second channel on a lock file this JVM already holds would release the other holder's file lock.
+	 */
+	private fun withPruneLock(
+		cacheRoot: File,
 		entry: File,
 		logger: Logger,
+		action: () -> Unit,
 	) {
-		val lockFile = File(entry, LOCK_NAME)
-		var channel: FileChannel? = null
-		var fileLock: FileLock? = null
+		val lockFile = lockFileFor(cacheRoot, entry.name)
 		try {
-			if (lockFile.isFile && !Files.isSymbolicLink(lockFile.toPath())) {
-				channel = FileChannel.open(lockFile.toPath(), StandardOpenOption.WRITE)
-				fileLock =
-					try {
-						channel.tryLock()
-					} catch (e: OverlappingFileLockException) {
-						null
-					}
-				if (fileLock == null) {
-					logger.quiet("Skipping external asset cache entry {}: in use.", entry)
-					return
-				}
+			if (Files.isSymbolicLink(lockFile.toPath())) {
+				logger.warn("Skipping external asset cache entry {}: its lock file is a symbolic link.", entry)
+				return
 			}
-			logger.quiet("Deleting unused external asset cache entry {}.", entry)
-			deleteTreeWithoutFollowingLinks(entry.toPath())
-		} catch (e: java.io.IOException) {
-			logger.warn("Unable to delete cache entry {}; it may be in use.", entry, e)
-		} finally {
-			runCatching { fileLock?.release() }
-			runCatching { channel?.close() }
+			val jvmLock = entryLocks.computeIfAbsent(lockFile.canonicalPath) { ReentrantLock() }
+			if (!jvmLock.tryLock()) {
+				logger.quiet("Skipping external asset cache entry {}: in use.", entry)
+				return
+			}
+			try {
+				FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+					val fileLock = channel.tryLock()
+					if (fileLock == null) {
+						logger.quiet("Skipping external asset cache entry {}: in use.", entry)
+						return
+					}
+					try {
+						action()
+					} finally {
+						runCatching { fileLock.release() }
+					}
+				}
+			} finally {
+				jvmLock.unlock()
+			}
+		} catch (e: IOException) {
+			logger.warn("Unable to clean cache entry {}; it may be in use.", entry, e)
 		}
 	}
 
@@ -299,7 +412,7 @@ object DownloadUtils {
 
 				override fun postVisitDirectory(
 					dir: Path,
-					exc: java.io.IOException?,
+					exc: IOException?,
 				): FileVisitResult {
 					Files.deleteIfExists(dir)
 					return FileVisitResult.CONTINUE
@@ -335,7 +448,7 @@ object DownloadUtils {
 
 	/**
 	 * Download [url] to a temp file next to [target], verify the checksum, then move it to [target]. Retries
-	 * the whole download once on an [java.io.IOException] (not on a checksum mismatch); each attempt uses a
+	 * the whole download once on an [IOException] (not on a checksum mismatch); each attempt uses a
 	 * fresh temp file. See [connectTimeoutMillis] for what the timeouts do and do not cover.
 	 */
 	private fun download(
@@ -346,7 +459,7 @@ object DownloadUtils {
 	) {
 		try {
 			downloadOnce(url, target, sha256Checksum, logger)
-		} catch (e: java.io.IOException) {
+		} catch (e: IOException) {
 			logger.warn("Download of {} failed ({}); retrying once.", url, e.toString())
 			downloadOnce(url, target, sha256Checksum, logger)
 		}
@@ -365,13 +478,15 @@ object DownloadUtils {
 
 		val digest = MessageDigest.getInstance("SHA-256")
 		val tmp = File.createTempFile(tempPrefix(target), ".tmp", dir)
+		var connection: URLConnection? = null
 		try {
-			val connection: URLConnection = url.openConnection()
-			(connection as? HttpURLConnection)?.instanceFollowRedirects = true
-			connection.connectTimeout = connectTimeoutMillis
-			connection.readTimeout = readTimeoutMillis
+			val opened: URLConnection = url.openConnection()
+			connection = opened
+			(opened as? HttpURLConnection)?.instanceFollowRedirects = true
+			opened.connectTimeout = connectTimeoutMillis
+			opened.readTimeout = readTimeoutMillis
 
-			DigestInputStream(connection.getInputStream(), digest).use { input ->
+			DigestInputStream(opened.getInputStream(), digest).use { input ->
 				tmp.outputStream().use { output -> input.copyTo(output) }
 			}
 
@@ -387,6 +502,7 @@ object DownloadUtils {
 
 			moveAtomically(tmp, target)
 		} finally {
+			(connection as? HttpURLConnection)?.disconnect()
 			tmp.delete()
 		}
 	}

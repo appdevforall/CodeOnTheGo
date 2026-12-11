@@ -4,28 +4,46 @@ import com.google.common.truth.Truth.assertThat
 import com.sun.net.httpserver.HttpServer
 import org.gradle.api.GradleException
 import org.gradle.api.logging.Logging
+import org.junit.After
 import org.junit.Assert.assertThrows
+import org.junit.Assume
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URL
+import java.net.URLConnection
+import java.net.URLStreamHandler
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class DownloadUtilsCacheTest {
 	@get:Rule
 	val tmp = TemporaryFolder()
 
+	private val oldLockWait = DownloadUtils.lockWaitMillis
+	private val children = mutableListOf<Process>()
+
 	@Before
 	fun resetPruneGuard() = DownloadUtils.resetPruneGuardForTests()
+
+	@After
+	fun restoreState() {
+		DownloadUtils.lockWaitMillis = oldLockWait
+		DownloadUtils.pruneRecheckHook = null
+		children.forEach { it.destroyForcibly() }
+	}
 
 	private val logger = Logging.getLogger(DownloadUtilsCacheTest::class.java)
 	private val content = "jar-bytes".toByteArray()
@@ -78,7 +96,7 @@ class DownloadUtilsCacheTest {
 			DownloadUtils.downloadFileCached(source(), dest, wrong, cache, logger)
 		}
 		assertThat(dest.exists()).isFalse()
-		assertThat(File(cache, "$wrong").listFiles()?.map { it.name }?.filter { it != ".lock" } ?: emptyList<String>()).isEmpty()
+		assertThat(File(cache, "$wrong").listFiles()?.map { it.name } ?: emptyList<String>()).isEmpty()
 	}
 
 	@Test
@@ -122,6 +140,20 @@ class DownloadUtilsCacheTest {
 
 	private val day = 24L * 60 * 60 * 1000
 
+	/** Skips the test if the platform cannot make symbolic links; the prune assertions after it stay visible. */
+	private fun createSymlinkOrSkip(
+		link: File,
+		target: File,
+	) {
+		try {
+			Files.createSymbolicLink(link.toPath(), target.toPath())
+		} catch (e: UnsupportedOperationException) {
+			Assume.assumeNoException(e)
+		} catch (e: IOException) {
+			Assume.assumeNoException(e)
+		}
+	}
+
 	@Test
 	fun pruneDeletesOldEntriesKeepsRecentAndInUse() {
 		val cache = tmp.newFolder("cache")
@@ -146,6 +178,14 @@ class DownloadUtilsCacheTest {
 				writeText("t")
 				setLastModified(now - 2 * 60 * 60 * 1000)
 			}
+		// Lock files are siblings of the entries; prune must neither delete them nor read them as entries.
+		val locks =
+			listOf("old", "inuse", "recent", "orphan").map { name ->
+				File(cache, "$name.lock").apply {
+					writeText("")
+					setLastModified(now - 90 * day)
+				}
+			}
 		// Set last, so this is the state the prune sees.
 		recent.setLastModified(now - 5 * day)
 
@@ -157,6 +197,7 @@ class DownloadUtilsCacheTest {
 		assertThat(staleTmp.exists()).isFalse()
 		assertThat(freshTmp.exists()).isTrue()
 		assertThat(staleRootTmp.exists()).isFalse()
+		locks.forEach { assertThat(it.exists()).isTrue() }
 	}
 
 	@Test
@@ -164,8 +205,7 @@ class DownloadUtilsCacheTest {
 		val cache = tmp.newFolder("cache")
 		val outside = tmp.newFolder("outside")
 		val target = File(outside, "precious.txt").apply { writeText("keep") }
-		val link = File(cache, "link").toPath()
-		Files.createSymbolicLink(link, outside.toPath())
+		createSymlinkOrSkip(File(cache, "link"), outside)
 		File(cache, "link").setLastModified(0)
 
 		DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
@@ -183,7 +223,7 @@ class DownloadUtilsCacheTest {
 				mkdirs()
 				File(this, "x.jar").writeText("old")
 			}
-		Files.createSymbolicLink(File(entry, "link").toPath(), outside.toPath())
+		createSymlinkOrSkip(File(entry, "link"), outside)
 		entry.setLastModified(System.currentTimeMillis() - 31 * day)
 
 		DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
@@ -211,6 +251,8 @@ class DownloadUtilsCacheTest {
 		val cache = tmp.newFolder("cache")
 		val entry = File(cache, sha).apply { mkdirs() }
 		File(entry, "x.jar").writeBytes(content)
+		// Everything the call may create exists first, so only the call's own touch can make the entry recent.
+		File(cache, "$sha.lock").createNewFile()
 		entry.setLastModified(System.currentTimeMillis() - 40L * 24 * 60 * 60 * 1000)
 		DownloadUtils.downloadFileCached(missingUrl(), File(tmp.newFolder("build"), "x.jar"), sha, cache, logger)
 		assertThat(entry.lastModified()).isGreaterThan(System.currentTimeMillis() - 60_000)
@@ -238,7 +280,7 @@ class DownloadUtilsCacheTest {
 		DownloadUtils.downloadFileCached(missingUrl(), dest, sha, cache, logger)
 		assertThat(dest.readBytes()).isEqualTo(content)
 		assertThat(File(cache, "$sha/x.jar").readBytes()).isEqualTo(content)
-		assertThat(File(cache, sha).listFiles()!!.map { it.name }.filter { it != ".lock" }).containsExactly("x.jar")
+		assertThat(File(cache, sha).listFiles()!!.map { it.name }).containsExactly("x.jar")
 	}
 
 	@Test(timeout = 60_000)
@@ -270,7 +312,7 @@ class DownloadUtilsCacheTest {
 
 			assertThat(requests.get()).isEqualTo(1)
 			dests.forEach { assertThat(it.readBytes()).isEqualTo(content) }
-			val entry = File(cache, sha).listFiles()!!.map { it.name }.filter { it != ".lock" }
+			val entry = File(cache, sha).listFiles()!!.map { it.name }
 			assertThat(entry).containsExactly("x.jar")
 		} finally {
 			pool.shutdownNow()
@@ -282,16 +324,22 @@ class DownloadUtilsCacheTest {
 	@Test(timeout = 20_000)
 	fun hungServerTimesOutAndRetriesOnce() {
 		val connections = AtomicInteger()
+		val stopping = AtomicBoolean(false)
 		val held = java.util.Collections.synchronizedList(mutableListOf<java.net.Socket>())
 		val server = ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
 		val acceptor =
 			Thread {
 				try {
 					while (true) {
-						held.add(server.accept())
-						connections.incrementAndGet()
+						val socket = server.accept()
+						if (stopping.get()) {
+							runCatching { socket.close() }
+						} else {
+							held.add(socket)
+							connections.incrementAndGet()
+						}
 					}
-				} catch (_: java.io.IOException) {
+				} catch (_: IOException) {
 				}
 			}.apply {
 				isDaemon = true
@@ -303,45 +351,342 @@ class DownloadUtilsCacheTest {
 		DownloadUtils.readTimeoutMillis = 1_000
 		try {
 			val url = URL("http://127.0.0.1:${server.localPort}/x.jar")
-			val dest = File(tmp.newFolder("build"), "x.jar")
+			val build = tmp.newFolder("build")
+			val dest = File(build, "x.jar")
+			val cache = tmp.newFolder("cache")
 			val started = System.nanoTime()
-			assertThrows(Exception::class.java) {
-				DownloadUtils.downloadFileCached(url, dest, sha, tmp.newFolder("cache"), logger)
+			assertThrows(IOException::class.java) {
+				DownloadUtils.downloadFileCached(url, dest, sha, cache, logger)
 			}
 			assertThat(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)).isLessThan(10)
 			assertThat(connections.get()).isEqualTo(2)
 			assertThat(dest.exists()).isFalse()
+			assertThat(build.listFiles()!!.toList()).isEmpty()
+			assertThat(File(cache, sha).listFiles()!!.map { it.name }.filter { it.endsWith(".tmp") }).isEmpty()
 		} finally {
 			DownloadUtils.connectTimeoutMillis = oldConnect
 			DownloadUtils.readTimeoutMillis = oldRead
+			stopping.set(true)
 			server.close()
-			held.forEach { runCatching { it.close() } }
 			acceptor.join(2_000)
+			held.forEach { runCatching { it.close() } }
+		}
+	}
+
+	private fun staleEntry(
+		cache: File,
+		name: String,
+		daysOld: Long = 31,
+	) = File(cache, name).apply {
+		mkdirs()
+		File(this, "x.jar").writeText(name)
+		setLastModified(System.currentTimeMillis() - daysOld * day)
+	}
+
+	/** Starts a child JVM that locks [lockFile] and returns once it reports ready. */
+	private fun startHolder(lockFile: File): Process {
+		val ready = File(tmp.root, "ready-${System.nanoTime()}")
+		val process = spawn(lockFile.path, ready.path)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+		while (!ready.exists()) {
+			check(process.isAlive) { "Holder exited early: ${process.inputStream.bufferedReader().readText()}" }
+			check(System.nanoTime() < deadline) { "Holder was not ready in 20 s." }
+			Thread.sleep(20)
+		}
+		return process
+	}
+
+	private fun spawn(vararg args: String): Process {
+		// The worker's java.class.path may not list the test classes or the Kotlin runtime; add both.
+		val cp =
+			listOf(
+				System.getProperty("java.class.path"),
+				LockHolderMain::class.java.protectionDomain.codeSource.location.path,
+				Unit::class.java.protectionDomain.codeSource.location.path,
+			).joinToString(File.pathSeparator)
+		val process =
+			ProcessBuilder(
+				System.getProperty("java.home") + "/bin/java",
+				"-cp",
+				cp,
+				LockHolderMain::class.java.name,
+				*args,
+			).redirectErrorStream(true).start()
+		children.add(process)
+		return process
+	}
+
+	/** True if some other process holds the lock on [lockFile]. */
+	private fun isHeldElsewhere(lockFile: File): Boolean {
+		val process = spawn(lockFile.path)
+		check(process.waitFor(20, TimeUnit.SECONDS)) { "Probe timed out." }
+		return process.inputStream
+			.bufferedReader()
+			.readText()
+			.trim() == "HELD"
+	}
+
+	private fun stop(process: Process) {
+		process.destroyForcibly()
+		process.waitFor(10, TimeUnit.SECONDS)
+	}
+
+	/** A server whose handler blocks on [release]; [started] counts down once a request has arrived. */
+	private class SlowServer(
+		private val body: ByteArray,
+	) {
+		val started = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+		val url get() = URL("http://127.0.0.1:${server.address.port}/x.jar")
+
+		init {
+			server.createContext("/x.jar") { ex ->
+				started.countDown()
+				release.await(30, TimeUnit.SECONDS)
+				ex.sendResponseHeaders(200, body.size.toLong())
+				ex.responseBody.use { it.write(body) }
+			}
+			server.executor = Executors.newCachedThreadPool()
+			server.start()
+		}
+
+		fun stop() {
+			release.countDown()
+			server.stop(0)
+			(server.executor as java.util.concurrent.ExecutorService).shutdownNow()
+		}
+	}
+
+	@Test(timeout = 60_000)
+	fun pruneSkipsEntryHeldByAnotherProcessAndTakesItAfterwards() {
+		val cache = tmp.newFolder("cache")
+		val entry = staleEntry(cache, "busy")
+		val free = staleEntry(cache, "free")
+		val holder = startHolder(File(cache, "busy.lock"))
+
+		DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
+		assertThat(entry.exists()).isTrue()
+		assertThat(free.exists()).isFalse()
+
+		stop(holder)
+		DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
+		assertThat(entry.exists()).isFalse()
+		assertThat(File(cache, "busy.lock").exists()).isTrue()
+	}
+
+	@Test(timeout = 60_000)
+	fun downloadWaitsUntilAnotherProcessReleasesTheLock() {
+		val cache = tmp.newFolder("cache")
+		val holder = startHolder(File(cache, "$sha.lock"))
+		val dest = File(tmp.newFolder("build"), "x.jar")
+		val pool = Executors.newSingleThreadExecutor()
+		try {
+			val call = pool.submit { DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger) }
+			Thread.sleep(1_500)
+			assertThat(call.isDone).isFalse()
+			assertThat(dest.exists()).isFalse()
+			stop(holder)
+			call.get(20, TimeUnit.SECONDS)
+			assertThat(dest.readBytes()).isEqualTo(content)
+			assertThat(File(cache, "$sha/x.jar").readBytes()).isEqualTo(content)
+		} finally {
+			pool.shutdownNow()
+		}
+	}
+
+	@Test(timeout = 60_000)
+	fun downloadProceedsAfterDeadlineWhenAnotherProcessKeepsTheLock() {
+		val cache = tmp.newFolder("cache")
+		val holder = startHolder(File(cache, "$sha.lock"))
+		DownloadUtils.lockWaitMillis = 600
+		val dest = File(tmp.newFolder("build"), "x.jar")
+
+		val started = System.nanoTime()
+		DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
+		val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+		assertThat(holder.isAlive).isTrue()
+		assertThat(elapsedMillis).isAtLeast(500)
+		assertThat(elapsedMillis).isLessThan(10_000)
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(File(cache, "$sha/x.jar").readBytes()).isEqualTo(content)
+	}
+
+	@Test(timeout = 60_000)
+	fun downloadProceedsAfterDeadlineWhenAnotherThreadKeepsTheLock() {
+		val cache = tmp.newFolder("cache")
+		val slow = SlowServer(content)
+		val pool = Executors.newFixedThreadPool(2)
+		try {
+			val holderCall =
+				pool.submit {
+					DownloadUtils.downloadFileCached(slow.url, File(tmp.newFolder("b1"), "x.jar"), sha, cache, logger)
+				}
+			assertThat(slow.started.await(20, TimeUnit.SECONDS)).isTrue()
+			DownloadUtils.lockWaitMillis = 400
+			val dest = File(tmp.newFolder("b2"), "x.jar")
+
+			val started = System.nanoTime()
+			DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
+			val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+			assertThat(holderCall.isDone).isFalse()
+			assertThat(elapsedMillis).isAtLeast(300)
+			assertThat(dest.readBytes()).isEqualTo(content)
+			slow.release.countDown()
+			holderCall.get(20, TimeUnit.SECONDS)
+		} finally {
+			slow.stop()
+			pool.shutdownNow()
+		}
+	}
+
+	@Test(timeout = 60_000)
+	fun pruneDoesNotReleaseTheLockOfADownloaderInThisJvm() {
+		val cache = tmp.newFolder("cache")
+		val slow = SlowServer(content)
+		val pool = Executors.newSingleThreadExecutor()
+		try {
+			val holderCall =
+				pool.submit {
+					DownloadUtils.downloadFileCached(slow.url, File(tmp.newFolder("b1"), "x.jar"), sha, cache, logger)
+				}
+			assertThat(slow.started.await(20, TimeUnit.SECONDS)).isTrue()
+			val entry = File(cache, sha)
+			entry.setLastModified(System.currentTimeMillis() - 40 * day)
+			val lockFile = File(cache, "$sha.lock")
+			assertThat(isHeldElsewhere(lockFile)).isTrue()
+
+			DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
+
+			assertThat(entry.exists()).isTrue()
+			// Closing a second channel on the lock file would have dropped this process's file lock.
+			assertThat(isHeldElsewhere(lockFile)).isTrue()
+			slow.release.countDown()
+			holderCall.get(20, TimeUnit.SECONDS)
+		} finally {
+			slow.stop()
+			pool.shutdownNow()
 		}
 	}
 
 	@Test
-	fun pruneSkipsStaleEntryWhoseLockIsHeld() {
+	fun pruneRechecksEntryAgeOnceLocked() {
 		val cache = tmp.newFolder("cache")
-		val entry = File(cache, "busy").apply { mkdirs() }
-		File(entry, "x.jar").writeText("busy")
-		val lockFile = File(entry, ".lock").apply { writeText("") }
-		val free = File(cache, "free").apply { mkdirs() }
-		File(free, "x.jar").writeText("free")
-		File(free, ".lock").writeText("")
-		val stale = System.currentTimeMillis() - 31 * day
-		entry.setLastModified(stale)
-		free.setLastModified(stale)
+		val entry = staleEntry(cache, "touched")
+		val other = staleEntry(cache, "untouched")
+		DownloadUtils.pruneRecheckHook = { if (it.name == "touched") it.setLastModified(System.currentTimeMillis()) }
 
-		java.nio.channels.FileChannel
-			.open(lockFile.toPath(), java.nio.file.StandardOpenOption.WRITE)
-			.use { ch ->
-				ch.lock().use {
-					DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
-				}
-			}
+		DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
 
 		assertThat(entry.exists()).isTrue()
-		assertThat(free.exists()).isFalse()
+		assertThat(File(entry, "x.jar").exists()).isTrue()
+		assertThat(other.exists()).isFalse()
+	}
+
+	@Test(timeout = 60_000)
+	fun pruneLeavesStaleTmpInLockedEntryAlone() {
+		val cache = tmp.newFolder("cache")
+		val entry = staleEntry(cache, "busy", daysOld = 1)
+		val oldTmp =
+			File(entry, "x.jar.tmp").apply {
+				writeText("t")
+				setLastModified(System.currentTimeMillis() - 3 * 60 * 60 * 1000)
+			}
+		val holder = startHolder(File(cache, "busy.lock"))
+
+		DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
+		assertThat(oldTmp.exists()).isTrue()
+
+		stop(holder)
+		DownloadUtils.pruneCache(cache, keep = emptySet(), logger = logger)
+		assertThat(oldTmp.exists()).isFalse()
+		assertThat(File(entry, "x.jar").exists()).isTrue()
+	}
+
+	@Test
+	fun pruneDoesNothingWhenTheCacheRootIsASymlink() {
+		val real = tmp.newFolder("real")
+		val entry = staleEntry(real, "old")
+		val link = File(tmp.root, "cache-link")
+		createSymlinkOrSkip(link, real)
+
+		DownloadUtils.pruneCache(link, keep = emptySet(), logger = logger)
+
+		assertThat(entry.exists()).isTrue()
+	}
+
+	@Test
+	fun unusableCacheWithValidDestinationUsesItWithoutNetwork() {
+		// A regular file where the cache root should be: the entry directory cannot be created.
+		val cache = tmp.newFile("cache-is-a-file")
+		val dest = File(tmp.newFolder("build"), "x.jar").apply { writeBytes(content) }
+
+		DownloadUtils.downloadFileCached(missingUrl(), dest, sha, cache, logger)
+
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(dest.parentFile.listFiles()!!.map { it.name }).containsExactly("x.jar")
+	}
+
+	@Test
+	fun unusableCacheWithoutValidDestinationDownloadsToDestination() {
+		val cache = tmp.newFile("cache-is-a-file")
+		val build = tmp.newFolder("build")
+		val dest = File(build, "x.jar").apply { writeText("stale") }
+
+		DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
+
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(build.listFiles()!!.map { it.name }).containsExactly("x.jar")
+	}
+
+	@Test
+	fun unopenableLockFileFallsBackToDestination() {
+		val cache = tmp.newFolder("cache")
+		// A directory where the lock file should be: opening it fails with an IOException.
+		File(cache, "$sha.lock").mkdirs()
+		val build = tmp.newFolder("build")
+		val dest = File(build, "x.jar")
+
+		DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
+
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(File(cache, "$sha/x.jar").exists()).isFalse()
+		assertThat(build.listFiles()!!.map { it.name }).containsExactly("x.jar")
+	}
+
+	/** An http URL whose connection fails in getInputStream and counts disconnect() calls. */
+	private fun failingUrl(disconnects: AtomicInteger): URL {
+		val handler =
+			object : URLStreamHandler() {
+				override fun openConnection(u: URL): URLConnection =
+					object : HttpURLConnection(u) {
+						override fun connect() {}
+
+						override fun disconnect() {
+							disconnects.incrementAndGet()
+						}
+
+						override fun usingProxy() = false
+
+						override fun getInputStream(): java.io.InputStream = throw IOException("boom")
+					}
+			}
+		return URL(null, "http://example.invalid/x.jar", handler)
+	}
+
+	@Test
+	fun connectionIsDisconnectedWhenGetInputStreamThrows() {
+		val disconnects = AtomicInteger()
+		val dest = File(tmp.newFolder("build"), "x.jar")
+
+		assertThrows(IOException::class.java) {
+			DownloadUtils.downloadFile(failingUrl(disconnects), dest, sha, logger)
+		}
+
+		// One attempt plus the single retry.
+		assertThat(disconnects.get()).isEqualTo(2)
+		assertThat(dest.parentFile.listFiles()!!.toList()).isEmpty()
 	}
 }
