@@ -1243,6 +1243,27 @@ class DatabaseToolsTest {
 	}
 
 	@Test(timeout = 20_000)
+	fun aThreadInterruptWhileWaitingForTheLockIsACancelAndKeepsTheInterruptFlag() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val t = tools
+		@Volatile var result: Any? = null
+
+		@Volatile var flagKept = false
+		val thread =
+			Thread {
+				Thread.currentThread().interrupt()
+				result = runCatching { toolNamed(t, "get_stats").run(db(), null, McpCancel()) }.let { it.getOrNull() ?: it.exceptionOrNull() }
+				flagKept = Thread.currentThread().isInterrupted
+			}
+		thread.start()
+		thread.join(5_000)
+		assertFalse("the call did not end", thread.isAlive)
+		val e = result as McpToolError
+		assertTrue(e.details.toString(), e.details!!.getBoolean("cancelled"))
+		assertTrue("the interrupt flag was dropped", flagKept)
+	}
+
+	@Test(timeout = 20_000)
 	fun theToolsThatRunNoSqlAnswerWhileAQueryRuns() {
 		val t = tools
 		val first = blockedQuery(t, McpCancel())
