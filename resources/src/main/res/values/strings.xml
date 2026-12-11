@@ -649,6 +649,10 @@
 	<string name="msg_extract_method_multiple_outputs">The selection produces more than one value: %1$s</string>
 	<string name="msg_extract_method_output_not_returnable">The selection produces %1$s, which cannot be handed back as a return value</string>
 	<string name="msg_extract_method_reassigns_outer_var">The selection assigns to %1$s, which is declared outside it</string>
+	<string name="msg_extract_method_reassigns_outer_var_value_used">The selection assigns to %1$s and also produces a value, and the new function can return only one</string>
+	<string name="msg_extract_method_reassigns_outer_var_closure">The selection assigns to %1$s, which a lambda or local function that may run at another time also uses</string>
+	<string name="msg_extract_method_reassigns_outer_var_try">The selection assigns to %1$s inside a try block, so a catch would see the old value if the selection throws</string>
+	<string name="msg_extract_method_reassigns_outer_var_smart_cast">The selection assigns to %1$s, which is used under a smart cast that would not survive the move</string>
 	<string name="msg_extract_method_exits_region">The selection jumps out of itself with return, break or continue</string>
 	<string name="msg_extract_method_anonymous_extension_function">The selection is inside an anonymous extension function</string>
 	<string name="msg_extract_method_inner_implicit_receiver">The selection uses members of the enclosing %1$s receiver</string>
