@@ -374,9 +374,9 @@ public class JniQueryTest {
 		// copying every row out must run past it, and SQLite rolls back the whole statement (41621). The table
 		// is filled on the app's connection, which has no time limit, and sized to this machine by bisection
 		// between lo, the largest size whose copy finished within the limit, and hi, the smallest size whose
-		// first step was too slow: halved while the first step (timed with a statement that stops after one row)
-		// takes over 1 s, doubled while copying every row out finishes within the limit, and the middle once both
-		// bounds are known. Each try that finishes commits, so every try writes a value of its own and the final
+		// first step was too slow: halved while the limit cuts the first step (run with a statement that stops
+		// after one row), doubled while copying every row out finishes within the limit, and the middle once both
+		// bounds are known. A first step that finishes, however slowly, goes on to the traced attempt. Each try that finishes commits, so every try writes a value of its own and the final
 		// check counts only that value. The limit must strike while rows are being copied: a trace on the server connection
 		// (Helper.traceRows) counts the rows SQLite handed out, and 0 means the first step was cut instead (too
 		// slow: that size is a new hi). If no size fits, the test fails rather than pass without reaching the path.
@@ -409,7 +409,7 @@ public class JniQueryTest {
 				firstStep = Long.MAX_VALUE;
 			}
 			sizes.append(bigRows).append(" rows: first step ").append(firstStep == Long.MAX_VALUE ? "cut" : firstStep + " ms");
-			if (firstStep > 1000) {
+			if (firstStep == Long.MAX_VALUE) {
 				hi = bigRows;
 				if (bigRows < 25000) break;
 				target = lo > 0 ? (lo + hi) / 2 : bigRows / 2;
