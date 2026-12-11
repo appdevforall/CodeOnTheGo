@@ -157,6 +157,58 @@ class FloatingWindowProjectCloseTest {
 			verify { queued.release() }
 		}
 
+	/**
+	 * ADFA-7576: "Save and close" saves the floating panels before it commits the close. A panel
+	 * that fails to save must keep its window and its edits, so the close can be aborted instead
+	 * of discarding them with the project.
+	 */
+	@Test
+	fun `a panel that fails to save before the close keeps its window and its edits`() =
+		runTest {
+			val failing = floatingPanel("/tmp/adfa7576/Gone.kt", modified = true)
+			coEvery { failing.save() } returns false
+			DockingManager.undock(failing, BOUNDS)
+
+			val allSaved = controller.saveAll()
+
+			assertThat(allSaved).isFalse()
+			assertThat(DockingManager.windows.value.map { it.id }).containsExactly(failing.id)
+			verify(exactly = 0) { failing.release() }
+		}
+
+	/** One failure must not stop the panels after it from being saved, nor save an unmodified one. */
+	@Test
+	fun `saving before the close attempts every modified panel`() =
+		runTest {
+			val throwing = floatingPanel("/tmp/adfa7576/Throws.kt", modified = true)
+			coEvery { throwing.save() } throws RuntimeException("parent directory deleted")
+			val saved = floatingPanel("/tmp/adfa7576/Saved.kt", modified = true)
+			coEvery { saved.save() } returns true
+			val unmodified = floatingPanel("/tmp/adfa7576/Clean.kt", modified = false)
+			DockingManager.undock(throwing, BOUNDS)
+			DockingManager.undock(saved, BOUNDS)
+			DockingManager.undock(unmodified, BOUNDS)
+
+			val allSaved = controller.saveAll()
+
+			assertThat(allSaved).isFalse()
+			coVerify { saved.save() }
+			coVerify(exactly = 0) { unmodified.save() }
+			assertThat(DockingManager.windows.value).hasSize(3)
+		}
+
+	@Test
+	fun `saving before the close succeeds when every modified panel saves`() =
+		runTest {
+			val panel = floatingPanel("/tmp/adfa7576/Main.kt", modified = true)
+			coEvery { panel.save() } returns true
+			DockingManager.undock(panel, BOUNDS)
+			DockingManager.undock(PluginTabDockableContent("keygen.tab", "Keystore Generator"), BOUNDS)
+
+			assertThat(controller.saveAll()).isTrue()
+			assertThat(DockingManager.windows.value).hasSize(2)
+		}
+
 	private fun floatingPanel(
 		path: String,
 		modified: Boolean,

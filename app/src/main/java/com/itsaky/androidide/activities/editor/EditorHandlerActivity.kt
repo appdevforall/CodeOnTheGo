@@ -215,8 +215,8 @@ open class EditorHandlerActivity :
 	private val recentProjectRepository: RecentProjectRepository by inject()
 	private val pendingDeepLinkOpen: PendingDeepLinkOpen by inject()
 
-	// The process-wide scope from AppModule, used only by saveAllAsync -- see there for why the
-	// activity's own scope is not enough.
+	// The process-wide scope from AppModule, used by saveAllAsync and by "Save and close" after it --
+	// see saveAllAsync for why the activity's own scope is not enough.
 	private val appScope: CoroutineScope by inject(named(APPLICATION_SCOPE))
 
 	private var pluginEditorProvider: EditorProviderImpl? = null
@@ -2881,7 +2881,15 @@ open class EditorHandlerActivity :
 			closeDialogAnswered = true
 
 			saveAllAsync(notify = false) { saveSucceeded ->
-				runOnUiThread {
+				// A coroutine rather than runOnUiThread because the floating save below suspends, and on
+				// appScope for the reason saveAllAsync gives: it must still run if this activity is torn
+				// down meanwhile.
+				appScope.launch(Dispatchers.Main.immediate) {
+					// Saved before the decision below, so a floating file that fails to save aborts the
+					// close just as a docked one does. closeProject's closeAll(save = true) comes too late
+					// for that: the project is already closing, so it can only discard the edits.
+					val floatingSaved = floatingTabController.saveAll()
+
 					confirmCloseInProgress = false
 
 					// The save outcome is decided FIRST, before any teardown branching. It used to be
@@ -2894,7 +2902,7 @@ open class EditorHandlerActivity :
 					// retained ViewModel's areFilesModified once the binding is gone; it previously
 					// resolved every file through the binding and so reported "nothing failed" for a
 					// whole set of unwritten buffers.
-					if (!saveSucceeded || hasFilesThatFailedToSave()) {
+					if (!saveSucceeded || !floatingSaved || hasFilesThatFailedToSave()) {
 						// closeCommitted stays false, so onDestroy's drain leaves the callback alone.
 						val superseding = pendingCloseCallback
 						pendingCloseCallback = null
@@ -2908,7 +2916,7 @@ open class EditorHandlerActivity :
 								isFinishing,
 								isDestroyed,
 							)
-							return@runOnUiThread
+							return@launch
 						}
 						flashError(getString(string.save_failed))
 						// A later, superseding request (e.g. a third deep link arriving while this save
@@ -2922,7 +2930,7 @@ open class EditorHandlerActivity :
 							// close" is itself a decline of the switch, and nothing superseded it.
 							restoreIntentToStayingProject()
 						}
-						return@runOnUiThread
+						return@launch
 					}
 
 					// The save landed, so the close is now genuinely committed and onDestroy may act
@@ -2960,7 +2968,7 @@ open class EditorHandlerActivity :
 						// onDestroy has already run for this instance (isDestroyed), so its own
 						// ownership-keyed drain is behind us and nothing else will fire this.
 						drainPendingDeepLinkOpen()
-						return@runOnUiThread
+						return@launch
 					}
 					if (isFinishing) {
 						val onClosedDuringTeardown = pendingCloseCallback
@@ -2978,7 +2986,7 @@ open class EditorHandlerActivity :
 						// While it has not, onDestroy's own drain is still ahead of us and doing it here
 						// would fire the handoff twice.
 						if (isDestroyed) drainPendingDeepLinkOpen()
-						return@runOnUiThread
+						return@launch
 					}
 					recentProjectsViewModel.updateProjectModifiedDate(
 						ProjectManagerImpl.getInstance().projectDirPath,
