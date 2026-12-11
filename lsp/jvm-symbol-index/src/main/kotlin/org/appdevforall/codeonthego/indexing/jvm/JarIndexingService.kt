@@ -10,11 +10,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
@@ -24,6 +28,8 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Paths
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Base [IndexingService] for a persistent [JvmSymbolIndex] over a set of JARs derived from the
@@ -171,15 +177,37 @@ abstract class JarIndexingService(
 		 * the submission of 404 JARs to minutes and grew the progress total one JAR at a time.
 		 */
 		val indexedFingerprints = index.sourceFingerprints()
+		val toIndex =
+			jars.mapNotNull { jarPath ->
+				val fingerprint = jarFingerprint(File(jarPath))
+				if (indexedFingerprints[jarPath] != fingerprint) jarPath to fingerprint else null
+			}
+		// Every total is known before the first job runs: counting inside the submit loop would grow
+		// the total one JAR at a time while earlier jobs report, and the percent, which never falls,
+		// would latch against a partial total.
+		val classFiles =
+			withContext(Dispatchers.IO) {
+				toIndex.map { (jarPath, _) -> async { CombinedJarScanner.countClassFiles(Paths.get(jarPath)) } }.awaitAll()
+			}
 		val jobs = mutableListOf<Job>()
-		for (jarPath in jars) {
-			val fingerprint = jarFingerprint(File(jarPath))
-			if (indexedFingerprints[jarPath] != fingerprint) {
+		// Every total is registered before any publish, so a job finishing mid-loop can't latch the percent.
+		pass.submitting {
+			for ((i, entry) in toIndex.withIndex()) {
+				val (jarPath, fingerprint) = entry
+				// Set once the job exists; until then (a job can start before indexSource returns) its
+				// reports are skipped, which costs nothing since counts are absolute.
+				val ownJob = AtomicReference<Job?>()
 				val job =
 					index.indexSource(jarPath, skipIfExists = true, fingerprint = fingerprint) { sourceId ->
-						scanTrackingUnreadable(jarPath, sourceId, unreadableJars)
+						val classFilesDone = AtomicInteger()
+						val symbolsDone = AtomicInteger()
+						scanTrackingUnreadable(jarPath, sourceId, unreadableJars) {
+							val classes = classFilesDone.incrementAndGet()
+							ownJob.get()?.let { pass.reportWork(jarPath, classes, symbolsDone.get(), it) }
+						}.onEach { symbolsDone.incrementAndGet() }
 					}
-				pass.track(jarPath, job)
+				ownJob.set(job)
+				pass.track(jarPath, job, classFiles[i])
 				jobs += job
 			}
 		}
@@ -201,14 +229,15 @@ abstract class JarIndexingService(
 	/**
 	 * Scans [jarPath], adding it to [unreadableJars] and rethrowing if the scan throws
 	 * [UnreadableJarException]. The caller's collection of the returned flow, not this call
-	 * itself, is what actually runs the scan.
+	 * itself, is what actually runs the scan. [onClassFile] is called per class file scanned.
 	 */
 	private fun scanTrackingUnreadable(
 		jarPath: String,
 		sourceId: String,
 		unreadableJars: MutableSet<String>,
+		onClassFile: () -> Unit,
 	): Flow<JvmSymbol> =
-		CombinedJarScanner.scan(Paths.get(jarPath), sourceId).catch { e ->
+		CombinedJarScanner.scan(Paths.get(jarPath), sourceId, onClassFile).catch { e ->
 			if (e is UnreadableJarException) unreadableJars += jarPath
 			throw e
 		}

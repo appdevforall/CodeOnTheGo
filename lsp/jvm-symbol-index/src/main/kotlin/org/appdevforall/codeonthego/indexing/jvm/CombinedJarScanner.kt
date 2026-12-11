@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.util.jar.JarFile
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.notExists
 import kotlin.io.path.pathString
 
@@ -57,10 +58,15 @@ object CombinedJarScanner {
 	 * corrupt file, etc.). A per-entry parse failure is logged and skipped instead, since the JAR as
 	 * a whole is still readable. A JAR that no longer exists (deleted after the caller listed it)
 	 * rethrows the open failure unwrapped instead, since the file is gone rather than unreadable.
+	 *
+	 * [onClassFile], if given, is called once per indexable class entry after its symbols are
+	 * emitted, including an entry whose parse failed, so a caller can count work done as its
+	 * collector consumes the symbols.
 	 */
 	fun scan(
 		jarPath: Path,
 		sourceId: String = jarPath.pathString,
+		onClassFile: (() -> Unit)? = null,
 	): Flow<JvmSymbol> =
 		flow {
 			val jar =
@@ -98,7 +104,25 @@ object CombinedJarScanner {
 						}
 
 					symbols?.forEach { emit(it) }
+					onClassFile?.invoke()
 				}
+			}
+		}
+
+	/**
+	 * Counts the class entries [scan] would visit in [jarPath], reading only the zip central
+	 * directory, never a class. Returns 0 if the JAR cannot be opened, or is not a regular file (opening
+	 * a FIFO would block); [scan] reports an unreadable JAR itself.
+	 */
+	fun countClassFiles(jarPath: Path): Int =
+		if (!jarPath.isRegularFile()) {
+			0
+		} else {
+			try {
+				JarFile(jarPath.toFile()).use { jar -> jar.entries().asSequence().count { isIndexableClassEntry(it.name) } }
+			} catch (e: Exception) {
+				log.debug("Cannot count class files in {}: {}", jarPath, e.message)
+				0
 			}
 		}
 
