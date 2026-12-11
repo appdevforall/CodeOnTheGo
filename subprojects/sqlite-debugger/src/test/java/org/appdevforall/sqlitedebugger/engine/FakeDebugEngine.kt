@@ -79,12 +79,13 @@ class FakeDebugEngine(
 	fun addEvent(event: Event) {
 		lastSeq++
 		// A native STATEMENT's execution id is its own seq: keep it so when the seq changes, and move the ROW and
-		// PROFILE events added after it that name its old seq along with it. Null ids, and ids of no STATEMENT
-		// added this way, stay as given.
+		// PROFILE events added after it that name its old seq along with it. A ROW or PROFILE whose STATEMENT was
+		// not added this way gets null, as its old id could equal a new seq and link it to the wrong run. Other
+		// ids, null or a STATEMENT's that is not its own seq, stay as given.
 		val own = event.kind == EventKind.STATEMENT && event.executionId == event.seq
 		if (own) renumbered[event.seq] = lastSeq
 		val child = event.kind == EventKind.ROW || event.kind == EventKind.PROFILE
-		val id = event.executionId?.let { if (child) renumbered[it] ?: it else it }
+		val id = if (child) event.executionId?.let { renumbered[it] } else event.executionId
 		buffered.addLast(event.copy(seq = lastSeq, executionId = if (own) lastSeq else id))
 	}
 

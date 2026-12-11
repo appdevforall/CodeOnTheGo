@@ -1288,14 +1288,24 @@ class DatabaseToolsTest {
 		assertTrue("the fixture has row events", decoded.any { it.kind == EventKind.ROW })
 		assertTrue("and execution ids", decoded.any { it.kind == EventKind.ROW && it.executionId != null })
 		assertTrue("and a change count", decoded.any { it.changes != null })
-		decoded.forEach { e -> engine.addEvent { e.copy(seq = it) } }
+		// renumbered as the native buffer would number them, with each run's events keeping its STATEMENT's seq
+		decoded.forEach { engine.addEvent(it) }
+		val buffered = engine.readEvents(0, Int.MAX_VALUE).events
 		val events = ok("get_events").getJSONArray("events")
 		assertEquals(decoded.size, events.length())
+		val statementSeqs = HashSet<Long>()
+		var linked = 0
 		decoded.forEachIndexed { i, e ->
 			val json = events.getJSONObject(i)
 			assertEquals(e.kind.name.lowercase(), json.getString("kind"))
 			assertTrue("execution_id is always present", json.has("execution_id"))
-			assertEquals(e.executionId, if (json.isNull("execution_id")) null else json.getLong("execution_id"))
+			val executionId = if (json.isNull("execution_id")) null else json.getLong("execution_id")
+			assertEquals(buffered[i].executionId, executionId)
+			if (e.kind == EventKind.STATEMENT) statementSeqs += json.getLong("seq")
+			if (executionId != null && (e.kind == EventKind.ROW || e.kind == EventKind.PROFILE)) {
+				assertTrue("$executionId names an earlier statement event: $json", executionId in statementSeqs)
+				linked++
+			}
 			when (e.kind) {
 				EventKind.ROW -> {
 					val row = e.row!!
@@ -1330,6 +1340,7 @@ class DatabaseToolsTest {
 				}
 			}
 		}
+		assertTrue("row and profile events link to their statements", linked > 0)
 	}
 
 	@Test fun hexIsLowercaseAndCoversEveryByte() {
