@@ -634,6 +634,10 @@ static jobjectArray read_rows(JNIEnv *env, sqlite3_stmt *st, jlong offset, jint 
 	int64_t total = 0;
 	jlong skipped = 0;
 	while ((*rc = sqlite3_step(st)) == SQLITE_ROW) {
+		// A statement with no result columns, such as PRAGMA incremental_vacuum (one empty row per page it
+		// frees), does its work row by row: it runs to SQLITE_DONE, uncounted and uncapped, as a reset would
+		// stop it part way. The progress handler still bounds it.
+		if (ncols == 0) continue;
 		if (skipped < offset) {
 			skipped++;
 			continue;
@@ -833,8 +837,10 @@ static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 // never assigns that rowid itself, so only a row inserted explicitly with it reads as none (accepted), while
 // 0 and other negative rowids are reported as they are. Inserts made by a trigger do not count: SQLite
 // restores the value when the trigger ends.
-// SQLite makes every change, and buffers every RETURNING row, in the first sqlite3_step (ADFA-7304 comment
-// 41621). So a statement stopped at the row limit is reset, which commits all its changes and leaves
+// With RETURNING, SQLite makes every change, and buffers every returned row, in the first sqlite3_step
+// (ADFA-7304 comment 41621). A statement with no result columns that steps once per change, such as
+// PRAGMA incremental_vacuum, is not capped: read_rows runs it to SQLITE_DONE. So a statement stopped at the
+// row limit is reset, which commits all its changes and leaves
 // changes counting every row written. A statement that fails at any step, even after rows came back, returns
 // only the error. SQLite rolls it back whole, except that FAIL conflict resolution keeps the rows changed
 // before the failing one, which the error then counts, and may keep rows triggers or foreign key actions wrote,

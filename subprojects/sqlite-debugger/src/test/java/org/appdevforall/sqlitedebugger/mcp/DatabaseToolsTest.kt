@@ -1547,7 +1547,7 @@ class DatabaseToolsTest {
 			"committed at once and cannot be undone",
 			"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused",
 			"does not write is refused: use query",
-			"Rows from RETURNING come back as query returns them",
+			"Rows the statement returns (from RETURNING, or an EXPLAIN of a write) come back as query returns them",
 			"truncated_cell_indexes lists each as [row, column]",
 			"or paged (that would write again)",
 			"A statement that fails returns no rows",

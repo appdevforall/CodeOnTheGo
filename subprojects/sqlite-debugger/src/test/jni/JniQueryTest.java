@@ -666,6 +666,29 @@ public class JniQueryTest {
 	}
 
 	/**
+	 * #2332 review: a statement with no result columns is not capped at max_rows. PRAGMA incremental_vacuum
+	 * returns one empty row per page it frees, and a reset at the cap would stop it part way.
+	 */
+	static void vacuumRows(Path dir) throws Exception {
+		String p = dir.resolve("vacuum.db").toString();
+		long a = Helper.open(p);
+		eq(Helper.exec(a, "PRAGMA auto_vacuum = INCREMENTAL; CREATE TABLE v(b BLOB); "
+				+ "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 20) INSERT INTO v SELECT randomblob(3000) FROM c; "
+				+ "DELETE FROM v"), 0, "vacuum: a database with free pages");
+		long w = NativeBridge.openServer(p.getBytes(StandardCharsets.UTF_8), true);
+		long r = NativeBridge.openServer(p.getBytes(StandardCharsets.UTF_8), false);
+		long free = (Long) q(r, "PRAGMA freelist_count").rows.get(0)[0];
+		check(free >= 8, "vacuum: " + free + " free pages, more than the row cap");
+		Object[] ret = run(w, "PRAGMA incremental_vacuum", null, 2, 4096, 1024, MAX, FAR);
+		eq(rowsOf(ret).rows.size(), 0, "vacuum: no rows back");
+		check(!rowsOf(ret).hasMore, "vacuum: and no has_more");
+		eq(q(r, "PRAGMA freelist_count").rows.get(0)[0], 0L, "vacuum: every free page freed, past the row cap of 2");
+		NativeBridge.close(r);
+		NativeBridge.close(w);
+		Helper.close(a);
+	}
+
+	/**
 	 * #2312 review: the waits for a lock around execute. The cap bounds the time a write holds the write lock,
 	 * so a wait for the app's lock before that does not count, the wait to commit does, and a deadline that
 	 * passes while preparing stops the write before it starts. Rollback-journal databases, where these waits happen.
@@ -1260,6 +1283,7 @@ public class JniQueryTest {
 
 		lockWaits(dir);
 		unfinishedWrites(dir);
+		vacuumRows(dir);
 
 		nonWalCap(dir, path);
 

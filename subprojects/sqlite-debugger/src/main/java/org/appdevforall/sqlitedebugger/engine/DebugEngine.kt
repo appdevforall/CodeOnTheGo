@@ -73,7 +73,9 @@ interface ServerConnection : Closeable {
 	 * any of `:`, `@` and `$`). Every parameter must get exactly one value and every name must be used.
 	 *
 	 * @throws DebugEngineException for SQLite errors, SQL with no statement or more than one, a
-	 *   refused write, the deadline, or arguments that do not match the parameters (SQLITE_RANGE).
+	 *   refused write, the deadline, or arguments that do not match the SQL's parameters (SQLITE_RANGE).
+	 * @throws IllegalArgumentException when [argNames] is not null and its size differs from [args]'s, before
+	 *   any native code runs.
 	 */
 	fun query(
 		sql: String,
@@ -86,9 +88,11 @@ interface ServerConnection : Closeable {
 
 	/**
 	 * Runs [sql], one statement that writes, in autocommit, with [args] bound as in [query] (by name when
-	 * [argNames] is not null), and returns the rows it returns (RETURNING) within [limits] as [query] does,
-	 * from the first row, with no offset: paging would run the write again. Every change is committed
-	 * however many rows are returned ([ExecuteResult.rows] has hasMore). Needs a connection opened with
+	 * [argNames] is not null), and returns the rows it returns within [limits] as [query] does, from the first
+	 * row, with no offset: paging would run the write again. Any statement accepted here may return rows, such
+	 * as RETURNING or an EXPLAIN of a write, and a statement with no result columns (PRAGMA incremental_vacuum)
+	 * runs to its end. Every change is committed however many rows are returned ([ExecuteResult.rows] has
+	 * hasMore). Needs a connection opened with
 	 * `writable = true`. The statement is stopped, and SQLite rolls it back, once [deadlineMillis] has passed,
 	 * or once it has held the write lock for SQLITEDBG_SERVER_NON_WAL_MS (1.5 s), waiting to commit included,
 	 * whichever is first: the app's own writes wait for that lock. The limits are best effort, though: a write
@@ -104,6 +108,7 @@ interface ServerConnection : Closeable {
 	 *
 	 * @throws DebugEngineException as [query] does, and for a statement that does not write
 	 *   (`sqlite3_stmt_readonly`), a transaction statement, a refused PRAGMA, or a failed commit.
+	 * @throws IllegalArgumentException as [query] does, for [argNames] and [args] of different sizes.
 	 */
 	fun execute(
 		sql: String,
@@ -127,7 +132,11 @@ data class ExecuteResult(
 	 * assigns itself, reads as null; 0 and other negative rowids are reported.
 	 */
 	val lastInsertRowid: Long?,
-	/** The rows from RETURNING, as [ServerConnection.query] returns rows; no columns without RETURNING. */
+	/**
+	 * The rows the statement returned, as [ServerConnection.query] returns rows: those of RETURNING, or of any
+	 * other statement accepted that returns rows (an EXPLAIN of a write, say), within the row limit; no columns
+	 * when it returns none.
+	 */
 	val rows: QueryResult = QueryResult(emptyList(), emptyList(), 0, false),
 )
 

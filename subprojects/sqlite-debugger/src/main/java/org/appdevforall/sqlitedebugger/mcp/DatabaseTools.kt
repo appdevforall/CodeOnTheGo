@@ -379,14 +379,16 @@ class DatabaseTools internal constructor(
 					"the rowid of the last row it inserted into a rowid table, or null when it inserted none (an UPDATE, " +
 					"a WITHOUT ROWID table, an ignored row; rows inserted by triggers do not count). One statement per call; " +
 					"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused, so several statements cannot be made atomic. " +
-					"A statement that does not write is refused: use query. Rows from RETURNING come back as query returns " +
-					"them (columns, column_types, rows, storage_classes, has_more, truncated_cells, truncated_cell_indexes), at " +
+					"A statement that does not write is refused: use query. Rows the statement returns (from RETURNING, or an " +
+					"EXPLAIN of a write) come back as query returns them (columns, column_types, rows, storage_classes, " +
+					"has_more, truncated_cells, truncated_cell_indexes), at " +
 					"most max_rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS) and about " +
 					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cells; $CUT_CELLS_NOTE Every change is committed whatever is returned: " +
-					"has_more true means RETURNING produced more rows than came back, and the omitted rows cannot be " +
+					"has_more true means the statement returned more rows than came back, and the omitted rows cannot be " +
 					"recovered from this result or paged (that would write again); a follow-up query returns them only if the " +
-					"data still exists, which it does not after a DELETE. SQLite makes every change before the first row comes back, " +
-					"so the time limit covers the whole write. A statement that fails returns no rows, and SQLite rolls back " +
+					"data still exists, which it does not after a DELETE. With RETURNING, SQLite makes every change before the " +
+					"first row comes back, so the time limit covers the whole write. A statement that fails returns no rows, " +
+					"and SQLite rolls back " +
 					"its changes, except that FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows " +
 					"changed before the failing one; the error then says how many were kept. Rows written by triggers or " +
 					"foreign key actions may also be kept, even when the error counts none, so check the data before " +
@@ -401,7 +403,8 @@ class DatabaseTools internal constructor(
 				databaseSchema(
 					"sql" to prop("string", "The SQL statement."),
 					"args" to argsSchema(),
-					"max_rows" to prop("integer", "RETURNING rows to return. Default $DEFAULT_MAX_ROWS, at most $MAX_ROWS."),
+					"max_rows" to
+						prop("integer", "Rows to return, from RETURNING or EXPLAIN. Default $DEFAULT_MAX_ROWS, at most $MAX_ROWS."),
 					"acknowledge_room" to
 						prop(
 							"boolean",
@@ -633,7 +636,7 @@ class DatabaseTools internal constructor(
 		}
 		val limits = QueryLimits(maxRows, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
 		val result = withConnection(call, path, writable = true) { it.execute(sql, bind.values, bind.names, limits, call.deadline) }
-		// Rows only for a statement with RETURNING; there is no offset to page with.
+		// Rows only for a statement with result columns (RETURNING, EXPLAIN); there is no offset to page with.
 		val out =
 			if (result.rows.columns.isEmpty()) {
 				JSONObject()
