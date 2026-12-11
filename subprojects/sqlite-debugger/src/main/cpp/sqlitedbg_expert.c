@@ -3,10 +3,21 @@
 // compiled into the extension for suggest_indexes. Like sqlitedbg.c it reaches SQLite through the api
 // table (sqlite3ext.h), so it runs on requery's SQLite. Included rather than compiled on its own so
 // that the progress handler can be set on expert's own connections (p->dbv, p->dbm).
+// expert asserts that its lookup of a free index name on its own connection succeeded (assert(rc==SQLITE_OK) in
+// idxCreateFromCons), but the progress handler below interrupts that lookup at the deadline: a build without NDEBUG
+// would abort the app there. With NDEBUG the CREATE INDEX after it is interrupted too and the run returns
+// SQLITE_INTERRUPT. Defined before any include, so <assert.h> sees it.
+#ifndef NDEBUG
+#define NDEBUG
+#endif
 #include "sqlite3ext.h"
 SQLITE_EXTENSION_INIT3
 
+// Under NDEBUG two of its functions use argc only in an assert.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 #include "expert/sqlite3expert.c"
+#pragma GCC diagnostic pop
 #include "sqlitedbg.h"
 
 int sqlitedbg_expert_run(sqlite3 *db, const char *sql, int sample, int (*progress)(void *), void *arg,
