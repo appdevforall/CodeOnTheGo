@@ -12,6 +12,7 @@ import com.itsaky.androidide.floating.permission.OverlayPermission
 import com.itsaky.androidide.floating.service.FloatingTabService
 import com.itsaky.androidide.floating.window.InitialBounds
 import com.itsaky.androidide.resources.R
+import com.itsaky.androidide.security.InstantHide
 import com.itsaky.androidide.ui.MetricsCarouselController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -49,6 +50,10 @@ class IdeFloatingTabController(
 		activity.lifecycleScope.launch {
 			val wasModified = panel.isModified
 			val saved = panel.save()
+			// Instant Hide may have started while the file was saving. Its clean-up closed only the
+			// floating windows that existed then, so floating this one now would put the editor above
+			// the disguise. The file stays docked, in an activity the hide is finishing.
+			if (InstantHide.isHidden) return@launch
 			if (wasModified && !saved) {
 				Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
 				return@launch
