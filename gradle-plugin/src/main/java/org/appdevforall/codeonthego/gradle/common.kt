@@ -87,16 +87,19 @@ fun DependencyHandler.ideDependency(artifact: String, testEnv: Boolean): Depende
  * Perform the given [action] on debuggable variants in this [ApplicationAndroidComponentsExtension].
  */
 fun ApplicationAndroidComponentsExtension.onDebuggableVariants(action: (ApplicationVariant) -> Unit) {
-	val debuggableBuilds = hashSetOf<String>()
+	// Read from the build type DSL: AGP_VERSION_MINIMUM (7.3) has no variant.debuggable, and
+	// AGP 9 dropped variantBuilder.debuggable. This misses a debuggable override set by
+	// another plugin in beforeVariants.
+	val debuggableBuildTypes = hashSetOf<String>()
 
-	beforeVariants { variantBuilder ->
-		if (variantBuilder.debuggable) {
-			debuggableBuilds.add(variantBuilder.name)
-		}
+	finalizeDsl { extension ->
+		extension.buildTypes
+			.filter { it.isDebuggable }
+			.mapTo(debuggableBuildTypes) { it.name }
 	}
 
 	onVariants { variant ->
-		if (variant.name !in debuggableBuilds) {
+		if (variant.buildType !in debuggableBuildTypes) {
 			return@onVariants
 		}
 
