@@ -94,7 +94,7 @@ Capabilities of the sqlite3 shell, in the server so every client has them. All a
 
 `.read` with a Pebble template: AI-Agent-MCP fetches the variables here, Code on the Go renders the template (its `SqlTemplateService`), and the functions a template calls are tool calls back to this server.
 - **`get_template_variables`.** What a template can use without reading the app's rows, in one call:
-  - **App and device**, from `DebuggerStartup`: package, `version_name`, `version_code`; API level, ABI, ABIs and locale (read on each call).
+  - **App and device**, from `DebuggerStartup`: package, `version_name`, `version_code`; API level, ABI, ABIs and locale (read on each call). When the package manager lookup fails, `app` holds only `package`; when it succeeds for an app with no version name, `version_name` is null.
   - **Per database:** path, name, `user_version`, journal mode, page size and count, and `library` for a database a library owns, by file name (only `androidx.work.workdb` so far).
   - **Per table:** type (`table`, `virtual`, `shadow`), WITHOUT ROWID, columns (declared type, NOT NULL, default, primary key position, generated), primary key, indexes and foreign keys, and `error` (null, or why one of those lists could not be read).
   - **Schema objects:** views (`name`), triggers (`name`, `table`), FTS tables and `sqlite_sequence`.

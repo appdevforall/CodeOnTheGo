@@ -42,12 +42,13 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   most 4 Mi characters. It uses the engine and settings of Code on the Go's project templates: the `${{ }}`, `${% %}`
   and `${# #}` delimiters, strict variables and Pebble's newline trimming. One difference: autoescaping is off. Two
   filters quote what a template splices in: `sql_ident` (`"..."`) and `sql_literal` (`'...'`, a number as is but a
-  negative one in parentheses, a boolean as 1 or 0, null as `NULL`). Every render gets `project` (`name`, `path`) and
+  negative one in parentheses and an integer past 64 bits refused, a boolean as 1 or 0, null as `NULL`). Every render gets `project` (`name`, `path`) and
   `render_time` (ISO 8601, UTC); a caller may not pass those names. A variable may be a `java.util.function.Supplier`,
   read the first time the template uses it and never when it does not, and a `SqlTemplateFunction` runs each time the
   template calls it, with its arguments in order (a named argument fails the render). The render runs on a thread of its
   own under one time limit (at most `MAX_TIMEOUT_MILLIS`, 120 s); when it passes, the thread is interrupted (a function
-  that ignores that keeps running). A function that fails, or a template error, throws the checked
+  that ignores that keeps running). The limit starts once the service has read the template file and built the engine,
+  so it bounds the render, not the whole call. A function that fails, or a template error, throws the checked
   `SqlTemplateException` with a message to show as it is. Pebble's `range` is limited to 100,000 values here (more fails
   the render), so is a string a template builds past 4 MiB (4,194,304 characters) or a list or map past 1,000,000
   entries (the render fails, naming the operation and the limit). That does not make a render safe: chaining filters in one
