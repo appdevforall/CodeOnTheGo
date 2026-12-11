@@ -590,7 +590,13 @@ public class JniQueryTest {
 		eq(r.rows.get(0)[3], "SEARCH notes USING COVERING INDEX notes_pcode (pcode=?)", "lint: a covered key, as the shell's glob expects");
 		r = query(srv, "SELECT name, hidden FROM pragma_table_xinfo(?)", new Object[] {"g"}, 0, 100, 4096, 1024, MAX, FAR);
 		eq(r.rows.get(1)[1], 2L, "dump: a virtual generated column is hidden 2");
-		// get_template_variables (ADFA-7302): its SQL, as DatabaseTools.TemplateReader sends it, through the authorizer
+		// get_template_variables (ADFA-7302): its SQL, as DatabaseTools.TemplateReader sends it, through the authorizer, on a
+		// schema with a view, a trigger and FTS5 tables (one whose module name is quoted, as SQLite allows)
+		eq(Helper.exec(app, "CREATE VIEW lines_v AS SELECT id FROM lines"), 0, "a view");
+		eq(Helper.exec(app, "CREATE TRIGGER lines_ai AFTER INSERT ON lines BEGIN SELECT 1; END"), 0, "a trigger");
+		eq(Helper.exec(app, "CREATE VIRTUAL TABLE docs USING fts5(body)"), 0, "fts5 table");
+		eq(Helper.exec(app, "CREATE VIRTUAL TABLE dq USING \"fts5\"(body)"), 0, "fts5 table with a quoted module name");
+		eq(Helper.exec(app, "CREATE TABLE docs_extra(a)"), 0, "a plain table that starts with the virtual table's name");
 		r = q(srv, "SELECT name, type, wr FROM pragma_table_list WHERE schema = 'main' AND type <> 'view' ORDER BY name");
 		List<Object> listed = new ArrayList<>();
 		for (Object[] tl : r.rows) listed.add(tl[0] + ":" + tl[1] + ":" + tl[2]);
@@ -602,11 +608,12 @@ public class JniQueryTest {
 		check(sawGenerated, "template: columns, a generated one hidden 2");
 		r = q(srv, "SELECT t.name, il.name, il.\"unique\", il.origin, il.partial, ii.name FROM pragma_table_list AS t, "
 				+ "pragma_index_list(t.name, t.schema) AS il, pragma_index_xinfo(il.name, t.schema) AS ii "
-				+ "WHERE t.schema = 'main' AND t.type = 'table' AND ii.key = 1 ORDER BY t.name, il.name, ii.seqno");
+				+ "WHERE t.schema = 'main' AND t.type IN ('table', 'shadow') AND ii.key = 1 ORDER BY t.name, il.name, ii.seqno");
 		List<Object> indexed = new ArrayList<>();
 		for (Object[] ix : r.rows) indexed.add(ix[0] + "." + ix[1] + "." + ix[3] + "." + ix[5]);
 		check(indexed.contains("notes.notes_pcode.c.pcode") && indexed.contains("parent.sqlite_autoindex_parent_1.u.code"),
 				"template: index columns " + indexed);
+		check(indexed.contains("docs_idx.sqlite_autoindex_docs_idx_1.pk.segid"), "template: a shadow table's index " + indexed);
 		r = q(srv, "SELECT t.name, f.id, f.\"table\", f.\"from\", f.\"to\", f.on_update, f.on_delete FROM pragma_table_list AS t, "
 				+ "pragma_foreign_key_list(t.name, t.schema) AS f WHERE t.schema = 'main' AND t.type = 'table' "
 				+ "ORDER BY t.name, f.id, f.seq");
@@ -617,10 +624,14 @@ public class JniQueryTest {
 		}
 		r = q(srv, "SELECT type, name, tbl_name, CASE WHEN type = 'table' THEN sql END FROM sqlite_master "
 				+ "WHERE type IN ('view', 'trigger') OR (type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%') ORDER BY type, name");
-		check(r.rows.isEmpty() || r.rows.get(0).length == 4, "template: views, triggers and virtual tables");
+		List<Object> objects = new ArrayList<>();
+		for (Object[] o : r.rows) objects.add(Arrays.asList(o));
+		eq(objects, Arrays.asList(
+				Arrays.asList("table", "docs", "docs", "CREATE VIRTUAL TABLE docs USING fts5(body)"),
+				Arrays.asList("table", "dq", "dq", "CREATE VIRTUAL TABLE dq USING \"fts5\"(body)"),
+				Arrays.asList("trigger", "lines_ai", "lines", null),
+				Arrays.asList("view", "lines_v", "lines_v", null)), "template: views, triggers and virtual tables, as written");
 		// dump of a virtual table: its shadow tables are found by name and type 'shadow', and the server's authorizer allows it
-		eq(Helper.exec(app, "CREATE VIRTUAL TABLE docs USING fts5(body)"), 0, "fts5 table");
-		eq(Helper.exec(app, "CREATE TABLE docs_extra(a)"), 0, "a plain table that starts with the virtual table's name");
 		r = query(srv, "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow' "
 				+ "AND substr(name, 1, length(?) + 1) = ? || '_' ORDER BY name", new Object[] {"docs", "docs"}, 0, 100, 4096, 1024, MAX, FAR);
 		List<Object> shadowNames = new ArrayList<>();
@@ -629,6 +640,9 @@ public class JniQueryTest {
 				"dump: the shadow tables of a virtual table, and not docs_extra");
 		eq(Helper.exec(app, "DROP TABLE docs"), 0, "drop the fts5 table");
 		eq(Helper.exec(app, "DROP TABLE docs_extra"), 0, "drop the plain table");
+		eq(Helper.exec(app, "DROP TABLE dq"), 0, "drop the quoted fts5 table");
+		eq(Helper.exec(app, "DROP TRIGGER lines_ai"), 0, "drop the trigger");
+		eq(Helper.exec(app, "DROP VIEW lines_v"), 0, "drop the view");
 		// export asks for the column count with a LIMIT 0 wrapper: SQLite must stop before stepping the inner query, so
 		// an endless one (here a recursive CTE with no end) returns at once, with its columns and no rows
 		long probeStart = System.currentTimeMillis();

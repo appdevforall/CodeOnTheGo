@@ -150,9 +150,11 @@ class SqlTemplateRendererTest {
 
 	@Test
 	fun `the time limit covers the whole render and interrupts a function`() {
+		val entered = CountDownLatch(1)
 		val interrupted = CountDownLatch(1)
 		val slow =
 			SqlTemplateFunction {
+				entered.countDown()
 				try {
 					Thread.sleep(10_000)
 				} catch (e: InterruptedException) {
@@ -163,9 +165,45 @@ class SqlTemplateRendererTest {
 			}
 		val started = System.nanoTime()
 		val message = failure("\${{ slow() }}", functions = mapOf("slow" to slow), timeoutMillis = 200)
+		// The message does not depend on when the render thread ran: before the function, or inside it.
 		assertThat(message).contains("did not finish within 200 ms")
 		assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)).isLessThan(5_000L)
-		assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue()
+		// A render thread scheduled late never calls the function; one that did must have been interrupted in it.
+		if (entered.count == 0L) assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue()
+	}
+
+	@Test(timeout = 20_000)
+	fun `a stopped render interrupts the function in progress`() {
+		// Deterministic: the render is stopped only once the function has started (by interrupting the caller, which
+		// cancels the render as the time limit does).
+		val entered = CountDownLatch(1)
+		val interrupted = CountDownLatch(1)
+		val slow =
+			SqlTemplateFunction {
+				entered.countDown()
+				try {
+					Thread.sleep(60_000)
+				} catch (e: InterruptedException) {
+					interrupted.countDown()
+					throw e
+				}
+				1L
+			}
+		var thrown: Throwable? = null
+		val caller =
+			Thread {
+				try {
+					render("\${{ slow() }}", functions = mapOf("slow" to slow), timeoutMillis = 60_000)
+				} catch (t: Throwable) {
+					thrown = t
+				}
+			}
+		caller.start()
+		assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue()
+		caller.interrupt()
+		caller.join(10_000)
+		assertThat(thrown).isInstanceOf(InterruptedException::class.java)
+		assertThat(interrupted.await(10, TimeUnit.SECONDS)).isTrue()
 	}
 
 	@Test
@@ -412,9 +450,32 @@ class SqlTemplateRendererTest {
 	@Test(timeout = 20_000)
 	fun `an Iterable that never ends its walk is stopped by the time limit`() {
 		val stuck = CountDownLatch(1)
-		val blocking = Iterable { generateSequence { stuck.await() }.iterator() }
-		assertThat(failure("x", mapOf("b" to blocking), timeoutMillis = 200)).contains("did not finish within 200 ms")
-		stuck.countDown()
+		val waiting = CountDownLatch(1)
+		val interrupted = CountDownLatch(1)
+		val blocking =
+			Iterable {
+				object : Iterator<Any?> {
+					override fun hasNext(): Boolean {
+						waiting.countDown()
+						try {
+							stuck.await()
+						} catch (e: InterruptedException) {
+							interrupted.countDown()
+							throw e
+						}
+						return false
+					}
+
+					override fun next(): Any? = throw NoSuchElementException()
+				}
+			}
+		try {
+			assertThat(failure("x", mapOf("b" to blocking), timeoutMillis = 1_000)).contains("did not finish within 1000 ms")
+			// The walk was interrupted, not left blocked, whenever the render thread reached it before the limit.
+			if (waiting.count == 0L) assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue()
+		} finally {
+			stuck.countDown()
+		}
 	}
 
 	// T29: SQLite reads an integer literal past 64 bits as a REAL, so it would come back rounded.

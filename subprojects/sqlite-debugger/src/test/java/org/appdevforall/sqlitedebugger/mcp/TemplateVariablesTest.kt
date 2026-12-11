@@ -308,11 +308,16 @@ class TemplateVariablesTest {
 			DebugEngineException(1, "near \"FROM\": syntax error"),
 		)) {
 			failColumnsWith(error)
+			engine.queries.clear()
 			val out = call(JSONObject().put("database", "/data/app.db"))
 			assertEquals(0, out.getJSONArray("databases").length())
 			val e = out.getJSONArray("errors").getJSONObject(0)
 			assertEquals("/data/app.db", e.getString("database"))
 			assertTrue(e.getString("error"), e.getString("error").contains(error.message!!))
+			// No table-by-table read was tried: the one columns query, with no table filter.
+			val columnQueries = engine.queries.map { it.first }.filter { it.startsWith("SELECT t.name, c.name") }
+			assertEquals(error.message, 1, columnQueries.size)
+			assertFalse(columnQueries.single(), columnQueries.single().contains("AND t.name = "))
 		}
 	}
 
