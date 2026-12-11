@@ -838,10 +838,9 @@ static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 // 0 and other negative rowids are reported as they are. Inserts made by a trigger do not count: SQLite
 // restores the value when the trigger ends.
 // With RETURNING, SQLite makes every change, and buffers every returned row, in the first sqlite3_step
-// (ADFA-7304 comment 41621). A statement with no result columns that steps once per change, such as
-// PRAGMA incremental_vacuum, is not capped: read_rows runs it to SQLITE_DONE. So a statement stopped at the
-// row limit is reset, which commits all its changes and leaves
-// changes counting every row written. A statement that fails at any step, even after rows came back, returns
+// (ADFA-7304 comment 41621). So a statement stopped at the row limit is reset, which commits all its changes
+// and leaves changes counting every row written. A statement with no result columns that steps once per change,
+// such as PRAGMA incremental_vacuum, is not capped: read_rows runs it to SQLITE_DONE. A statement that fails at any step, even after rows came back, returns
 // only the error. SQLite rolls it back whole, except that FAIL conflict resolution keeps the rows changed
 // before the failing one, which the error then counts, and may keep rows triggers or foreign key actions wrote,
 // which it cannot.

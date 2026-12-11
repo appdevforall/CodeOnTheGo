@@ -74,8 +74,10 @@ interface ServerConnection : Closeable {
 	 *
 	 * @throws DebugEngineException for SQLite errors, SQL with no statement or more than one, a
 	 *   refused write, the deadline, or arguments that do not match the SQL's parameters (SQLITE_RANGE).
-	 * @throws IllegalArgumentException when [argNames] is not null and its size differs from [args]'s, before
-	 *   any native code runs.
+	 * @throws IllegalArgumentException for invalid arguments, before any native code runs, such as [argNames] not null
+	 *   and of a different size from [args], a negative [offset], a [limits] row cap or byte budget not above 0 (or a
+	 *   negative cell cap), or a value in [args] of a type it cannot bind (other than null, Long, Int, Short,
+	 *   Byte, Double, Float, String and ByteArray).
 	 */
 	fun query(
 		sql: String,
@@ -108,7 +110,8 @@ interface ServerConnection : Closeable {
 	 *
 	 * @throws DebugEngineException as [query] does, and for a statement that does not write
 	 *   (`sqlite3_stmt_readonly`), a transaction statement, a refused PRAGMA, or a failed commit.
-	 * @throws IllegalArgumentException as [query] does, for [argNames] and [args] of different sizes.
+	 * @throws IllegalArgumentException as [query] does, for invalid arguments, such as [argNames] and [args] of
+	 *   different sizes, bad [limits], or a value in [args] of a type it cannot bind.
 	 */
 	fun execute(
 		sql: String,
