@@ -185,9 +185,16 @@ public class JniQueryTest {
 
 		Ran ran = new Ran();
 		Thread th = longRead(srv, System.currentTimeMillis() + 30_000, ran);
-		Thread.sleep(300);
+		// Retry until the read has registered: an interrupt that finds no query does nothing, so a
+		// slow start can't fail this, and the stop time is measured from the interrupt that landed.
+		long until = System.currentTimeMillis() + 5_000;
+		boolean landed = NativeBridge.interrupt(srv);
+		while (!landed && System.currentTimeMillis() < until) {
+			Thread.sleep(5);
+			landed = NativeBridge.interrupt(srv);
+		}
 		long t0 = System.currentTimeMillis();
-		eq(NativeBridge.interrupt(srv), true, "interrupt reaches the running query");
+		eq(landed, true, "interrupt reaches the running query");
 		th.join(5_000);
 		long stopMs = System.currentTimeMillis() - t0;
 		check(!th.isAlive(), "the cancelled read returned");
