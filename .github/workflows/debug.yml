@@ -494,14 +494,15 @@ jobs:
           echo "JIRA_URL=$JIRA_URL" >> $GITHUB_OUTPUT
 
       # The deploy job downloads this. A job on another runner cannot see this workspace. An APK is
-      # already compressed, so none is spent on it here.
+      # already compressed, so none is spent on it here. It is kept 7 days so "Re-run failed jobs" on
+      # a failed deploy still finds it after a weekend; deploy deletes it once the publish succeeded.
       - name: Upload APK for the deploy job
         uses: actions/upload-artifact@v4
         with:
           name: apk
           path: ${{ steps.find_apk.outputs.APK_PATH }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
 
       - name: Clean up APK output after upload
@@ -538,6 +539,7 @@ jobs:
       id-token: write # Workload Identity Federation
       contents: read
       pull-requests: read # commits/{sha}/pulls in "Update Jira Fix Version"
+      actions: write # "Delete the APK artifact" removes the run's apk artifact
     steps:
 
       - name: Require the build and the checks to have passed
@@ -857,6 +859,33 @@ jobs:
           curl -X POST -H "Content-type: application/json" --data @payload.json "$SLACK_WEBHOOK"
 
           rm -f payload.json
+
+      # Last of the publish steps, and only when all of them succeeded (the default success()), so
+      # an APK that failed to reach Firebase, Jira or Slack stays for "Re-run failed jobs". After
+      # Slack rather than after Firebase: a re-run of a failed Jira or Slack step still needs it.
+      # A failed delete only warns; the 7-day retention removes the artifact anyway.
+      - name: Delete the APK artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
+          ids=$(curl -fsS --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$api/runs/$GITHUB_RUN_ID/artifacts?name=apk" | jq -r '.artifacts[] | select(.expired | not) | .id') || ids="ERR"
+          if [ "$ids" = "ERR" ]; then
+            echo "::warning::Could not list this run's artifacts, so the APK artifact was left to expire after 7 days."
+            exit 0
+          fi
+          if [ -z "$ids" ]; then
+            echo "No apk artifact to delete."
+            exit 0
+          fi
+          for id in $ids; do
+            if curl -fsS --max-time 30 -X DELETE -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api/artifacts/$id"; then
+              echo "Deleted the apk artifact $id."
+            else
+              echo "::warning::Could not delete the apk artifact $id; it expires after 7 days."
+            fi
+          done
 
       - name: Remove the downloaded APK
         if: always()
