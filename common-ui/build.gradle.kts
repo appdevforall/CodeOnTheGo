@@ -1,17 +1,16 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-    alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.android.library)
-    id("kotlin-kapt")
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.android.legacy.kapt)
 }
 
 android {
-    namespace = "${BuildConfig.PACKAGE_NAME}.common.ui"
+	namespace = "${BuildConfig.PACKAGE_NAME}.common.ui"
 }
 
 dependencies {
-    implementation(libs.google.material)
-    implementation(projects.common)
-    implementation(projects.idetooltips)
+	implementation(libs.google.material)
+	implementation(projects.common)
+	implementation(projects.idetooltips)
 }
