@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.IBinder
@@ -64,6 +65,11 @@ class FloatingTabService : Service() {
 	): Int = START_NOT_STICKY
 
 	override fun onBind(intent: Intent?): IBinder? = null
+
+	override fun onConfigurationChanged(newConfig: Configuration) {
+		super.onConfigurationChanged(newConfig)
+		windows.values.forEach(FloatingWindow::onViewportChanged)
+	}
 
 	override fun onDestroy() {
 		collectJob?.cancel()
