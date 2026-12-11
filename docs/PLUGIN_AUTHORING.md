@@ -94,9 +94,9 @@ plugins {
 }
 ```
 
-CoGo injects `LogSenderPlugin` (via its build init script) into every module; that
-plugin references AGP's `ApplicationVariant` and is loaded from the root buildscript
-classpath, so a root without AGP fails configuration with
+CoGo injects `LogSenderPlugin` (via its build init script) into every Android application
+module; that plugin references AGP's `ApplicationVariant` and is loaded from the root
+buildscript classpath, so a root without AGP fails configuration with
 `NoClassDefFoundError: com/android/build/api/variant/ApplicationVariant`.
 
 > The in-app plugin-project detector still recognizes a project by a
@@ -112,7 +112,7 @@ these in `PluginLoader.getPluginMetadata()`
 
 | Key                       | Type                    | Required | Notes                                                                 |
 |---------------------------|-------------------------|----------|-----------------------------------------------------------------------|
-| `plugin.id`               | string                  | yes\*    | Unique plugin identifier. Falls back to the APK's package name.       |
+| `plugin.id`               | string                  | yes\*    | Unique plugin identifier. Falls back to the APK's package name. It names files, so it can't be empty, `.` or `..`, or contain `/`, `\` or NUL, and it can't be `oat` or end in `.cgp` (any case), which CoGo uses for its own files; CoGo refuses such a plugin. |
 | `plugin.name`             | string                  | yes\*    | Display name.                                                         |
 | `plugin.version`          | string                  | yes\*    | Defaults to `"1.0.0"`. Prefer `${pluginVersion}` from `pluginBuilder`. |
 | `plugin.description`      | string                  | no       | Shown in the plugin list.                                             |
@@ -343,6 +343,11 @@ Defined by `PluginPermission` in `plugin-api/src/main/kotlin/org/appdevforall/co
 | `project.structure`      | Modify project structure                                                        |
 | `native.code`            | Execute native machine code                                                     |
 | `ide.environment.write`  | Write to IDE-managed directories (Android SDK, NDK, cache)                      |
+| `debugger.endpoints`     | Read the port and token of the open project's SQLite debugger servers, and so query the apps' databases (read-only for now) |
+
+Plugins run in Code on the Go's process. A permission declares what a plugin means to do, and the
+services check it on every call, but it cannot stop a plugin that reaches into the host by
+reflection.
 
 ## Contributing a language
 
@@ -365,6 +370,62 @@ override fun getLanguages() = listOf(
 - If the grammar library will not load or a query does not parse, the IDE logs the error and opens the file without tree-sitter highlighting.
 - Files that are already open switch to the language when the plugin is loaded, enabled or disabled; the user does not need to reopen them.
 - File extensions the IDE already handles cannot be claimed. Set `plugin.min_ide_version` to `26.41` or later.
+
+## Porting an Android Studio plugin
+
+Code on the Go cannot load Android Studio or IntelliJ plugins ([ADR 0018](adr/0018-android-studio-plugins-are-ported-not-run.md)): they are built on Swing and on IntelliJ's IDE layer, neither of which exists here. A port keeps the plugin's logic and replaces what touches the platform. Swing UI becomes Android `Fragment`s, and each `plugin.xml` extension maps to an extension interface or service:
+
+| Android Studio (`plugin.xml`) | Code on the Go |
+|---|---|
+| `<action>` in a main-menu group | `UIExtension.getMainMenuItems()` returning `MenuItem`s |
+| `<action>` in a toolbar group | `UIExtension.getToolbarActions()` returning `ToolbarAction`s |
+| `<action>` in the editor-tab popup menu | `FileOpenExtension.getFileTabMenuItems()` |
+| `toolWindow` (`ToolWindowFactory`) | `UIExtension.getEditorTabs()` for a tab in the editor's bottom sheet, or `getSideMenuItems()` for a sidebar entry |
+| `fileEditorProvider` | `FileOpenExtension.canHandleFileOpen`/`handleFileOpen`, showing the file in an `EditorTabExtension` tab selected with `IdeEditorTabService.selectPluginTab` - `apk-viewer-plugin` does this |
+| `applicationConfigurable` / `projectConfigurable` | `SettingsExtension` returning a `PluginSettingsEntry` that names your settings `Fragment` |
+| `DialogWrapper` or another full-screen Swing UI | A `Fragment` opened with `IdeUIService.openPluginScreen` |
+| `defaultLiveTemplates` | `SnippetExtension` returning `SnippetContribution`s. Bodies use TextMate syntax: rewrite `$NAME$` variables as `${1:NAME}` and `$END$` as `$0` |
+| `fileType`, `lang.parserDefinition`, `lang.syntaxHighlighterFactory` | `LanguageExtension` with a `TreeSitterGrammar` - see [Contributing a language](#contributing-a-language) |
+| `completion.contributor`, `annotator`, `localInspection`, `gotoDeclarationHandler`, `lang.formatter` | A language server in `LanguageServerDefinition`. The IDE uses its completion, diagnostics, go-to-definition, references, signature help, selection expansion and formatting |
+| Highlighting layered over a language (e.g. rainbow brackets) | `EditorDecorationProvider`, which adds foreground colours only |
+| `searchEverywhereContributor` | `ProjectSearchExtension`, which appends sections to Search Results |
+| `runConfigurationType`, external tools | `BuildActionExtension` returning `PluginBuildAction`s that run a `CommandSpec` |
+| `projectListeners` for project open and close, `FileDocumentManagerListener` for saves | `IdeProjectService.addProjectLifecycleListener` and `IdeEditorService.addFileSaveListener`. A save is reported after the file is written, so there is no `beforeDocumentSaving` |
+| Project or module wizard | A `.cgt` template, built with `IdeTemplateService.createTemplateBuilder` and added with `registerTemplate` |
+| `applicationService` / `projectService` | Objects your plugin owns. Offer one to other plugins with `PluginContext.registerService`; reach IDE services with `PluginContext.services.get(...)` |
+
+No equivalent yet:
+
+- **Editor context-menu actions.** `UIExtension.getContextMenuItems()` exists, but the IDE does not call it.
+- **Quick fixes, intention actions and hover documentation.** The language-server bridge does not request code actions or hover.
+- **Other message-bus listeners** (`applicationListeners`, and `projectListeners` beyond project open, close and file save). `PluginContext.eventBus` is the IDE's EventBus, typed `Any`; its events are not part of the [plugin API contract](plugin-api.md), so a subscriber can break on any release.
+- **Anything that depends on the Android plugin** bundled with Android Studio (`org.jetbrains.android`).
+
+## Porting a VS Code extension
+
+Code on the Go does not host VS Code's extension API ([ADR 0019](adr/0019-vscode-extensions-are-ported-not-hosted.md)): extensions run on Node.js, which Code on the Go's package repository does not carry, against a `vscode` API that does not exist here. A port keeps the open standards the extension is built on and rewrites the rest. Much of what `package.json` declares maps to an extension interface:
+
+| VS Code (`package.json` / API) | Code on the Go |
+|---|---|
+| A language client that starts a language server | `LanguageServerDefinition` with the server's command - see [Contributing a language](#contributing-a-language). The server must run on the device: a native Termux build, or a Java or Python server on the bundled runtimes. Node.js servers do not run |
+| `contributes.languages`, `contributes.grammars` | `LanguageExtension` with a `TreeSitterGrammar`. TextMate grammars are not supported; use the language's tree-sitter grammar |
+| `contributes.snippets` | `SnippetExtension`. The body syntax is the same; map each entry's `prefix`, `body` and `description`, adding one `SnippetContribution` per prefix when `prefix` is a list. Set `scope` to one the target language defines, such as Kotlin's `global` |
+| `contributes.commands` in `menus.commandPalette` or `menus["editor/title"]` | `UIExtension.getMainMenuItems()` or `getToolbarActions()` |
+| `menus["editor/title/context"]` | `FileOpenExtension.getFileTabMenuItems()` |
+| `contributes.viewsContainers`, `contributes.views` | `UIExtension.getSideMenuItems()` for a sidebar entry, or `getEditorTabs()` for a tab in the editor's bottom sheet |
+| `contributes.customEditors` | `FileOpenExtension` plus an `EditorTabExtension` tab, as for an Android Studio `fileEditorProvider` |
+| `window.createWebviewPanel` | A `Fragment` hosting an Android `WebView`, shown as an `EditorTabExtension` tab - `markdown-preview-plugin` does this |
+| `contributes.configuration` | `SettingsExtension`, storing values with `PluginContext.getPluginSharedPreferences` |
+| `contributes.taskDefinitions` | `BuildActionExtension` returning `PluginBuildAction`s that run a `CommandSpec` |
+| `workspace.onDidSaveTextDocument` | `IdeEditorService.addFileSaveListener` |
+
+No equivalent yet:
+
+- **Colour themes** (`contributes.themes`). Colour schemes are built in; a plugin cannot add one.
+- **Debuggers** (`contributes.debuggers`). The IDE's debugger does not speak the Debug Adapter Protocol.
+- **Explorer and editor context menus** (`menus["explorer/context"]`, `menus["editor/context"]`). `UIExtension.getContextMenuItems()` exists, but the IDE does not call it.
+- **In-process language providers** (`languages.registerCompletionItemProvider` and the like). Put the logic in a language server instead.
+- **Other workspace events** (`workspace.onDidCreateFiles`, `onDidRenameFiles` and the like). As for Android Studio's message-bus listeners, `PluginContext.eventBus` is not part of the plugin API contract.
 
 ## Troubleshooting
 

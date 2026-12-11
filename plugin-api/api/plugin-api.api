@@ -107,6 +107,7 @@ public final class org/appdevforall/codeonthego/plugins/PluginMetadata : android
 }
 
 public final class org/appdevforall/codeonthego/plugins/PluginPermission : java/lang/Enum {
+	public static final field DEBUGGER_ENDPOINTS Lorg/appdevforall/codeonthego/plugins/PluginPermission;
 	public static final field FILESYSTEM_READ Lorg/appdevforall/codeonthego/plugins/PluginPermission;
 	public static final field FILESYSTEM_WRITE Lorg/appdevforall/codeonthego/plugins/PluginPermission;
 	public static final field IDE_ENVIRONMENT_WRITE Lorg/appdevforall/codeonthego/plugins/PluginPermission;
@@ -409,9 +410,9 @@ public final class org/appdevforall/codeonthego/plugins/extensions/BuildActionCa
 
 public abstract interface class org/appdevforall/codeonthego/plugins/extensions/BuildActionExtension : org/appdevforall/codeonthego/plugins/IPlugin {
 	public abstract fun getBuildActions ()Ljava/util/List;
-	public abstract fun onActionCompleted (Ljava/lang/String;Lorg/appdevforall/codeonthego/plugins/extensions/CommandResult;)V
-	public abstract fun onActionStarted (Ljava/lang/String;)V
-	public abstract fun toolbarActionsToHide ()Ljava/util/Set;
+	public fun onActionCompleted (Ljava/lang/String;Lorg/appdevforall/codeonthego/plugins/extensions/CommandResult;)V
+	public fun onActionStarted (Ljava/lang/String;)V
+	public fun toolbarActionsToHide ()Ljava/util/Set;
 }
 
 public final class org/appdevforall/codeonthego/plugins/extensions/BuildActionExtension$DefaultImpls {
@@ -743,11 +744,11 @@ public final class org/appdevforall/codeonthego/plugins/extensions/DiagnosticSev
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/extensions/DocumentationExtension : org/appdevforall/codeonthego/plugins/IPlugin {
-	public abstract fun getTier3DocsAssetPath ()Ljava/lang/String;
+	public fun getTier3DocsAssetPath ()Ljava/lang/String;
 	public abstract fun getTooltipCategory ()Ljava/lang/String;
 	public abstract fun getTooltipEntries ()Ljava/util/List;
-	public abstract fun onDocumentationInstall ()Z
-	public abstract fun onDocumentationUninstall ()V
+	public fun onDocumentationInstall ()Z
+	public fun onDocumentationUninstall ()V
 }
 
 public final class org/appdevforall/codeonthego/plugins/extensions/DocumentationExtension$DefaultImpls {
@@ -768,10 +769,10 @@ public abstract interface class org/appdevforall/codeonthego/plugins/extensions/
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/extensions/EditorTabExtension : org/appdevforall/codeonthego/plugins/IPlugin {
-	public abstract fun canCloseEditorTab (Ljava/lang/String;)Z
-	public abstract fun getMainEditorTabs ()Ljava/util/List;
-	public abstract fun onEditorTabClosed (Ljava/lang/String;)V
-	public abstract fun onEditorTabSelected (Ljava/lang/String;Landroidx/fragment/app/Fragment;)V
+	public fun canCloseEditorTab (Ljava/lang/String;)Z
+	public fun getMainEditorTabs ()Ljava/util/List;
+	public fun onEditorTabClosed (Ljava/lang/String;)V
+	public fun onEditorTabSelected (Ljava/lang/String;Landroidx/fragment/app/Fragment;)V
 }
 
 public final class org/appdevforall/codeonthego/plugins/extensions/EditorTabExtension$DefaultImpls {
@@ -836,11 +837,11 @@ public final class org/appdevforall/codeonthego/plugins/extensions/FabAction {
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/extensions/FileOpenExtension : org/appdevforall/codeonthego/plugins/IPlugin {
-	public abstract fun canHandleFileOpen (Ljava/io/File;)Z
-	public abstract fun getFileTabMenuItems (Ljava/io/File;)Ljava/util/List;
-	public abstract fun handleFileOpen (Ljava/io/File;)Z
-	public abstract fun onFileClosed (Ljava/io/File;)V
-	public abstract fun onFileOpened (Ljava/io/File;)V
+	public fun canHandleFileOpen (Ljava/io/File;)Z
+	public fun getFileTabMenuItems (Ljava/io/File;)Ljava/util/List;
+	public fun handleFileOpen (Ljava/io/File;)Z
+	public fun onFileClosed (Ljava/io/File;)V
+	public fun onFileOpened (Ljava/io/File;)V
 }
 
 public final class org/appdevforall/codeonthego/plugins/extensions/FileOpenExtension$DefaultImpls {
@@ -854,6 +855,8 @@ public final class org/appdevforall/codeonthego/plugins/extensions/FileOpenExten
 public final class org/appdevforall/codeonthego/plugins/extensions/FileTabMenuItem {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ZZILjava/lang/String;Lkotlin/jvm/functions/Function0;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ZZILjava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ZZILkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ZZILkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/Integer;
@@ -978,6 +981,7 @@ public final class org/appdevforall/codeonthego/plugins/extensions/MenuItem {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/Integer;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -1022,6 +1026,8 @@ public final class org/appdevforall/codeonthego/plugins/extensions/ModuleType : 
 public final class org/appdevforall/codeonthego/plugins/extensions/NavigationItem {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ZZLjava/lang/String;ILjava/lang/String;Lkotlin/jvm/functions/Function0;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ZZLjava/lang/String;ILjava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ZZLjava/lang/String;ILkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ZZLjava/lang/String;ILkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/Integer;
@@ -1094,6 +1100,8 @@ public final class org/appdevforall/codeonthego/plugins/extensions/PluginSetting
 }
 
 public final class org/appdevforall/codeonthego/plugins/extensions/PluginTooltipButton {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;I)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;IZ)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -1274,7 +1282,7 @@ public final class org/appdevforall/codeonthego/plugins/extensions/ProjectType :
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/extensions/SettingsExtension : org/appdevforall/codeonthego/plugins/IPlugin {
-	public abstract fun getSettingsEntries ()Ljava/util/List;
+	public fun getSettingsEntries ()Ljava/util/List;
 }
 
 public final class org/appdevforall/codeonthego/plugins/extensions/SettingsExtension$DefaultImpls {
@@ -1335,6 +1343,8 @@ public abstract interface class org/appdevforall/codeonthego/plugins/extensions/
 }
 
 public final class org/appdevforall/codeonthego/plugins/extensions/TabItem {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ZZI)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ZZIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ZZILjava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ZZILjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -1457,13 +1467,13 @@ public final class org/appdevforall/codeonthego/plugins/extensions/TreeSitterGra
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/extensions/UIExtension : org/appdevforall/codeonthego/plugins/IPlugin {
-	public abstract fun getContextMenuItems (Lorg/appdevforall/codeonthego/plugins/extensions/ContextMenuContext;)Ljava/util/List;
-	public abstract fun getEditorTabs ()Ljava/util/List;
-	public abstract fun getFabActions ()Ljava/util/List;
-	public abstract fun getHiddenToolbarActionIds ()Ljava/util/Set;
-	public abstract fun getMainMenuItems ()Ljava/util/List;
-	public abstract fun getSideMenuItems ()Ljava/util/List;
-	public abstract fun getToolbarActions ()Ljava/util/List;
+	public fun getContextMenuItems (Lorg/appdevforall/codeonthego/plugins/extensions/ContextMenuContext;)Ljava/util/List;
+	public fun getEditorTabs ()Ljava/util/List;
+	public fun getFabActions ()Ljava/util/List;
+	public fun getHiddenToolbarActionIds ()Ljava/util/Set;
+	public fun getMainMenuItems ()Ljava/util/List;
+	public fun getSideMenuItems ()Ljava/util/List;
+	public fun getToolbarActions ()Ljava/util/List;
 }
 
 public final class org/appdevforall/codeonthego/plugins/extensions/UIExtension$DefaultImpls {
@@ -1474,6 +1484,77 @@ public final class org/appdevforall/codeonthego/plugins/extensions/UIExtension$D
 	public static fun getMainMenuItems (Lorg/appdevforall/codeonthego/plugins/extensions/UIExtension;)Ljava/util/List;
 	public static fun getSideMenuItems (Lorg/appdevforall/codeonthego/plugins/extensions/UIExtension;)Ljava/util/List;
 	public static fun getToolbarActions (Lorg/appdevforall/codeonthego/plugins/extensions/UIExtension;)Ljava/util/List;
+}
+
+public final class org/appdevforall/codeonthego/plugins/net/NetworkLocality : java/lang/Enum {
+	public static final field LOOPBACK Lorg/appdevforall/codeonthego/plugins/net/NetworkLocality;
+	public static final field PRIVATE_NETWORK Lorg/appdevforall/codeonthego/plugins/net/NetworkLocality;
+	public static final field PUBLIC Lorg/appdevforall/codeonthego/plugins/net/NetworkLocality;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/net/NetworkLocality;
+	public static fun values ()[Lorg/appdevforall/codeonthego/plugins/net/NetworkLocality;
+}
+
+public final class org/appdevforall/codeonthego/plugins/net/ServerUrl {
+	public static final field Companion Lorg/appdevforall/codeonthego/plugins/net/ServerUrl$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHost ()Ljava/lang/String;
+	public final fun getLocality ()Lorg/appdevforall/codeonthego/plugins/net/NetworkLocality;
+	public final fun getPort ()Ljava/lang/Integer;
+	public final fun getScheme ()Lorg/appdevforall/codeonthego/plugins/net/ServerUrl$Scheme;
+	public fun hashCode ()I
+	public final fun isCleartext ()Z
+	public static final fun parse (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/net/ServerUrl$Companion {
+	public final fun parse (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult;
+}
+
+public final class org/appdevforall/codeonthego/plugins/net/ServerUrl$Scheme : java/lang/Enum {
+	public static final field HTTP Lorg/appdevforall/codeonthego/plugins/net/ServerUrl$Scheme;
+	public static final field HTTPS Lorg/appdevforall/codeonthego/plugins/net/ServerUrl$Scheme;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getId ()Ljava/lang/String;
+	public final fun isEncrypted ()Z
+	public static fun valueOf (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/net/ServerUrl$Scheme;
+	public static fun values ()[Lorg/appdevforall/codeonthego/plugins/net/ServerUrl$Scheme;
+}
+
+public abstract interface class org/appdevforall/codeonthego/plugins/net/ServerUrlParseResult {
+}
+
+public final class org/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid : org/appdevforall/codeonthego/plugins/net/ServerUrlParseResult {
+	public fun <init> (Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;)V
+	public final fun component1 ()Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;
+	public final fun copy (Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;)Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid;
+	public static synthetic fun copy$default (Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid;Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;ILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason : java/lang/Enum {
+	public static final field BLANK Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;
+	public static final field MALFORMED Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;
+	public static final field NO_HOST Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;
+	public static final field UNSUPPORTED_SCHEME Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;
+	public static fun values ()[Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Invalid$Reason;
+}
+
+public final class org/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Valid : org/appdevforall/codeonthego/plugins/net/ServerUrlParseResult {
+	public fun <init> (Lorg/appdevforall/codeonthego/plugins/net/ServerUrl;)V
+	public final fun component1 ()Lorg/appdevforall/codeonthego/plugins/net/ServerUrl;
+	public final fun copy (Lorg/appdevforall/codeonthego/plugins/net/ServerUrl;)Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Valid;
+	public static synthetic fun copy$default (Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Valid;Lorg/appdevforall/codeonthego/plugins/net/ServerUrl;ILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/net/ServerUrlParseResult$Valid;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getUrl ()Lorg/appdevforall/codeonthego/plugins/net/ServerUrl;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class org/appdevforall/codeonthego/plugins/security/KeystoreSecretStore {
@@ -1571,6 +1652,22 @@ public final class org/appdevforall/codeonthego/plugins/services/CursorPosition 
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class org/appdevforall/codeonthego/plugins/services/DebuggerEndpoint {
+	public fun <init> (Ljava/lang/String;ILjava/lang/String;J)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getApplicationId ()Ljava/lang/String;
+	public fun getPort ()I
+	public fun getToken ()Ljava/lang/String;
+	public fun getUpdatedAtMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class org/appdevforall/codeonthego/plugins/services/DebuggerEndpointService {
+	public static final field CONTRACT_VERSION I
+	public abstract fun getEndpoints ()Ljava/util/List;
+}
+
 public abstract interface class org/appdevforall/codeonthego/plugins/services/EditorContentChangeListener {
 	public abstract fun onContentChanged (Ljava/lang/String;IILjava/lang/String;)V
 }
@@ -1604,6 +1701,10 @@ public final class org/appdevforall/codeonthego/plugins/services/ExtractResult$S
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/FileChangeListener {
 	public abstract fun onFileChanged (Ljava/io/File;)V
+}
+
+public abstract interface class org/appdevforall/codeonthego/plugins/services/FileSaveListener {
+	public abstract fun onFileSaved (Ljava/io/File;)V
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/GradleSyncCallback {
@@ -1670,6 +1771,7 @@ public final class org/appdevforall/codeonthego/plugins/services/GradleTaskResul
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/IdeArchiveService {
 	public abstract fun extract (Ljava/io/InputStream;Lorg/appdevforall/codeonthego/plugins/services/ArchiveFormat;Ljava/io/File;Lkotlin/jvm/functions/Function2;)Lorg/appdevforall/codeonthego/plugins/services/ExtractResult;
+	public static synthetic fun extract$default (Lorg/appdevforall/codeonthego/plugins/services/IdeArchiveService;Ljava/io/InputStream;Lorg/appdevforall/codeonthego/plugins/services/ArchiveFormat;Ljava/io/File;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/services/ExtractResult;
 }
 
 public final class org/appdevforall/codeonthego/plugins/services/IdeArchiveService$DefaultImpls {
@@ -1678,32 +1780,42 @@ public final class org/appdevforall/codeonthego/plugins/services/IdeArchiveServi
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/IdeBuildService {
 	public abstract fun addBuildStatusListener (Lorg/appdevforall/codeonthego/plugins/services/BuildStatusListener;)V
-	public abstract fun cancelBuild ()Ljava/util/concurrent/CompletableFuture;
-	public abstract fun executeTasks (Ljava/util/List;Ljava/util/List;)Ljava/util/concurrent/CompletableFuture;
-	public abstract fun executeTasks ([Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
-	public abstract fun getBuildOutput ()Ljava/lang/String;
-	public abstract fun getTasks ()Ljava/util/List;
+	public fun cancelBuild ()Ljava/util/concurrent/CompletableFuture;
+	public fun cancelQuickBuild ()Ljava/util/concurrent/CompletableFuture;
+	public fun executeTasks (Ljava/util/List;Ljava/util/List;)Ljava/util/concurrent/CompletableFuture;
+	public fun executeTasks ([Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
+	public static synthetic fun executeTasks$default (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/concurrent/CompletableFuture;
+	public fun getBuildOutput ()Ljava/lang/String;
+	public fun getQuickBuildAvailability ()Lorg/appdevforall/codeonthego/plugins/services/QuickBuildAvailability;
+	public fun getQuickBuildStatus ()Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+	public fun getTasks ()Ljava/util/List;
 	public abstract fun isBuildInProgress ()Z
 	public abstract fun isToolingServerStarted ()Z
 	public abstract fun removeBuildStatusListener (Lorg/appdevforall/codeonthego/plugins/services/BuildStatusListener;)V
-	public abstract fun runApp (Lorg/appdevforall/codeonthego/plugins/services/BuildAndLaunchCallback;)V
-	public abstract fun triggerGradleSync (Lorg/appdevforall/codeonthego/plugins/services/GradleSyncCallback;)V
+	public fun runApp (Lorg/appdevforall/codeonthego/plugins/services/BuildAndLaunchCallback;)V
+	public fun startQuickBuild ()Ljava/util/concurrent/CompletableFuture;
+	public fun triggerGradleSync (Lorg/appdevforall/codeonthego/plugins/services/GradleSyncCallback;)V
 }
 
 public final class org/appdevforall/codeonthego/plugins/services/IdeBuildService$DefaultImpls {
 	public static fun cancelBuild (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;)Ljava/util/concurrent/CompletableFuture;
+	public static fun cancelQuickBuild (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;)Ljava/util/concurrent/CompletableFuture;
 	public static fun executeTasks (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;Ljava/util/List;Ljava/util/List;)Ljava/util/concurrent/CompletableFuture;
 	public static fun executeTasks (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;[Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
 	public static synthetic fun executeTasks$default (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/concurrent/CompletableFuture;
 	public static fun getBuildOutput (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;)Ljava/lang/String;
+	public static fun getQuickBuildAvailability (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildAvailability;
+	public static fun getQuickBuildStatus (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
 	public static fun getTasks (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;)Ljava/util/List;
 	public static fun runApp (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;Lorg/appdevforall/codeonthego/plugins/services/BuildAndLaunchCallback;)V
+	public static fun startQuickBuild (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;)Ljava/util/concurrent/CompletableFuture;
 	public static fun triggerGradleSync (Lorg/appdevforall/codeonthego/plugins/services/IdeBuildService;Lorg/appdevforall/codeonthego/plugins/services/GradleSyncCallback;)V
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/IdeCommandService {
 	public abstract fun cancelCommand (Ljava/lang/String;)Z
 	public abstract fun executeCommand (Lorg/appdevforall/codeonthego/plugins/extensions/CommandSpec;J)Lorg/appdevforall/codeonthego/plugins/services/CommandExecution;
+	public static synthetic fun executeCommand$default (Lorg/appdevforall/codeonthego/plugins/services/IdeCommandService;Lorg/appdevforall/codeonthego/plugins/extensions/CommandSpec;JILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/services/CommandExecution;
 	public abstract fun getRunningCommandCount ()I
 	public abstract fun isCommandRunning (Ljava/lang/String;)Z
 }
@@ -1713,12 +1825,13 @@ public final class org/appdevforall/codeonthego/plugins/services/IdeCommandServi
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/IdeEditorService {
-	public abstract fun addContentChangeListener (Lorg/appdevforall/codeonthego/plugins/services/EditorContentChangeListener;)V
+	public fun addContentChangeListener (Lorg/appdevforall/codeonthego/plugins/services/EditorContentChangeListener;)V
 	public abstract fun addFileChangeListener (Lorg/appdevforall/codeonthego/plugins/services/FileChangeListener;)V
+	public fun addFileSaveListener (Lorg/appdevforall/codeonthego/plugins/services/FileSaveListener;)V
 	public abstract fun appendToLine (Ljava/io/File;ILjava/lang/String;)Z
-	public abstract fun clearPeerCursors (Ljava/io/File;)V
+	public fun clearPeerCursors (Ljava/io/File;)V
 	public abstract fun deleteLine (Ljava/io/File;I)Z
-	public abstract fun dismissInlineSuggestion ()V
+	public fun dismissInlineSuggestion ()V
 	public abstract fun getCurrentCursorPosition ()Lorg/appdevforall/codeonthego/plugins/services/CursorPosition;
 	public abstract fun getCurrentFile ()Ljava/io/File;
 	public abstract fun getCurrentFileContent ()Ljava/lang/String;
@@ -1733,7 +1846,7 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Id
 	public abstract fun getModifiedFiles ()Ljava/util/List;
 	public abstract fun getOpenFiles ()Ljava/util/List;
 	public abstract fun getWordAtCursor ()Ljava/lang/String;
-	public abstract fun hidePeerCursor (Ljava/io/File;Ljava/lang/String;)Z
+	public fun hidePeerCursor (Ljava/io/File;Ljava/lang/String;)Z
 	public abstract fun insertLineBefore (Ljava/io/File;ILjava/lang/String;)Z
 	public abstract fun insertTextAtCursor (Ljava/lang/String;)Z
 	public abstract fun isFileModified (Ljava/io/File;)Z
@@ -1741,23 +1854,26 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Id
 	public abstract fun openFile (Ljava/io/File;)Z
 	public abstract fun openFileAt (Ljava/io/File;II)Z
 	public abstract fun prependToLine (Ljava/io/File;ILjava/lang/String;)Z
-	public abstract fun removeContentChangeListener (Lorg/appdevforall/codeonthego/plugins/services/EditorContentChangeListener;)V
+	public fun removeContentChangeListener (Lorg/appdevforall/codeonthego/plugins/services/EditorContentChangeListener;)V
 	public abstract fun removeFileChangeListener (Lorg/appdevforall/codeonthego/plugins/services/FileChangeListener;)V
+	public fun removeFileSaveListener (Lorg/appdevforall/codeonthego/plugins/services/FileSaveListener;)V
 	public abstract fun replaceLine (Ljava/io/File;ILjava/lang/String;)Z
 	public abstract fun replaceRange (Ljava/io/File;Lorg/appdevforall/codeonthego/plugins/services/SelectionRange;Ljava/lang/String;)Z
 	public abstract fun replaceSelection (Ljava/lang/String;)Z
 	public abstract fun saveCurrentFile ()Z
-	public abstract fun saveFile (Ljava/io/File;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun showInlineSuggestion (Ljava/lang/String;)V
-	public abstract fun showPeerCursor (Ljava/io/File;IILjava/lang/String;Ljava/lang/String;I)Z
+	public fun saveFile (Ljava/io/File;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun showInlineSuggestion (Ljava/lang/String;)V
+	public fun showPeerCursor (Ljava/io/File;IILjava/lang/String;Ljava/lang/String;I)Z
 }
 
 public final class org/appdevforall/codeonthego/plugins/services/IdeEditorService$DefaultImpls {
 	public static fun addContentChangeListener (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Lorg/appdevforall/codeonthego/plugins/services/EditorContentChangeListener;)V
+	public static fun addFileSaveListener (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Lorg/appdevforall/codeonthego/plugins/services/FileSaveListener;)V
 	public static fun clearPeerCursors (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Ljava/io/File;)V
 	public static fun dismissInlineSuggestion (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;)V
 	public static fun hidePeerCursor (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Ljava/io/File;Ljava/lang/String;)Z
 	public static fun removeContentChangeListener (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Lorg/appdevforall/codeonthego/plugins/services/EditorContentChangeListener;)V
+	public static fun removeFileSaveListener (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Lorg/appdevforall/codeonthego/plugins/services/FileSaveListener;)V
 	public static fun saveFile (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Ljava/io/File;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun showInlineSuggestion (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Ljava/lang/String;)V
 	public static fun showPeerCursor (Lorg/appdevforall/codeonthego/plugins/services/IdeEditorService;Ljava/io/File;IILjava/lang/String;Ljava/lang/String;I)Z
@@ -1787,6 +1903,7 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Id
 	public abstract fun delete (Ljava/io/File;)Z
 	public abstract fun insertAfterPattern (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;)Z
 	public abstract fun listFiles (Ljava/io/File;Z)Ljava/util/List;
+	public static synthetic fun listFiles$default (Lorg/appdevforall/codeonthego/plugins/services/IdeFileService;Ljava/io/File;ZILjava/lang/Object;)Ljava/util/List;
 	public abstract fun readFile (Ljava/io/File;)Ljava/lang/String;
 	public abstract fun replaceInFile (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;)Z
 	public abstract fun writeBinary (Ljava/io/File;[B)Z
@@ -1803,9 +1920,9 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Id
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/IdeProjectManipulationService {
-	public abstract fun addDependency (Ljava/lang/String;Ljava/lang/String;)Z
-	public abstract fun addStringResource (Ljava/lang/String;Ljava/lang/String;)Z
-	public abstract fun deleteFile (Ljava/lang/String;)Z
+	public fun addDependency (Ljava/lang/String;Ljava/lang/String;)Z
+	public fun addStringResource (Ljava/lang/String;Ljava/lang/String;)Z
+	public fun deleteFile (Ljava/lang/String;)Z
 }
 
 public final class org/appdevforall/codeonthego/plugins/services/IdeProjectManipulationService$DefaultImpls {
@@ -1815,16 +1932,20 @@ public final class org/appdevforall/codeonthego/plugins/services/IdeProjectManip
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/IdeProjectService {
+	public fun addProjectLifecycleListener (Lorg/appdevforall/codeonthego/plugins/services/ProjectLifecycleListener;)V
 	public abstract fun getAllProjects ()Ljava/util/List;
 	public abstract fun getCurrentProject ()Lorg/appdevforall/codeonthego/plugins/extensions/IProject;
-	public abstract fun getModuleContext (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/ModuleContext;
+	public fun getModuleContext (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/ModuleContext;
 	public abstract fun getProjectByPath (Ljava/io/File;)Lorg/appdevforall/codeonthego/plugins/extensions/IProject;
-	public abstract fun openProject (Ljava/io/File;)Z
+	public fun openProject (Ljava/io/File;)Z
+	public fun removeProjectLifecycleListener (Lorg/appdevforall/codeonthego/plugins/services/ProjectLifecycleListener;)V
 }
 
 public final class org/appdevforall/codeonthego/plugins/services/IdeProjectService$DefaultImpls {
+	public static fun addProjectLifecycleListener (Lorg/appdevforall/codeonthego/plugins/services/IdeProjectService;Lorg/appdevforall/codeonthego/plugins/services/ProjectLifecycleListener;)V
 	public static fun getModuleContext (Lorg/appdevforall/codeonthego/plugins/services/IdeProjectService;Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/ModuleContext;
 	public static fun openProject (Lorg/appdevforall/codeonthego/plugins/services/IdeProjectService;Ljava/io/File;)Z
+	public static fun removeProjectLifecycleListener (Lorg/appdevforall/codeonthego/plugins/services/IdeProjectService;Lorg/appdevforall/codeonthego/plugins/services/ProjectLifecycleListener;)V
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/IdeSidebarService {
@@ -1855,7 +1976,9 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Id
 	public abstract fun isTerminalReady (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun readCommand (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun runInTerminal (Ljava/lang/String;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun runInTerminal$default (Lorg/appdevforall/codeonthego/plugins/services/IdeTerminalService;Ljava/lang/String;Ljava/lang/String;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun stopCommand (Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun stopCommand$default (Lorg/appdevforall/codeonthego/plugins/services/IdeTerminalService;Ljava/lang/String;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public final class org/appdevforall/codeonthego/plugins/services/IdeTerminalService$Companion {
@@ -1887,8 +2010,9 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Id
 	public static final field EXTRA_TITLE Ljava/lang/String;
 	public abstract fun getCurrentActivity ()Landroid/app/Activity;
 	public abstract fun isUIAvailable ()Z
-	public abstract fun openPluginScreen (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z
-	public abstract fun refreshToolbarActions ()V
+	public fun openPluginScreen (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z
+	public static synthetic fun openPluginScreen$default (Lorg/appdevforall/codeonthego/plugins/services/IdeUIService;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Z
+	public fun refreshToolbarActions ()V
 }
 
 public final class org/appdevforall/codeonthego/plugins/services/IdeUIService$Companion {
@@ -1956,6 +2080,10 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Ll
 	public abstract fun getSettingsFragmentClassName ()Ljava/lang/String;
 }
 
+public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$ContextWindowReportingBackend : org/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmBackend {
+	public abstract fun getContextWindowTokens ()I
+}
+
 public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$EmbeddingBackend : org/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmBackend {
 	public abstract fun embed (Ljava/util/List;)Ljava/util/concurrent/CompletableFuture;
 	public abstract fun getEmbeddingDimensions ()I
@@ -1966,6 +2094,19 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Ll
 public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$EmbeddingModelSelectable : org/appdevforall/codeonthego/plugins/services/LlmInferenceService$EmbeddingBackend {
 	public abstract fun listEmbeddingModels ()Ljava/util/concurrent/CompletableFuture;
 	public abstract fun setEmbeddingModelId (Ljava/lang/String;)V
+}
+
+public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$ErrorCallback {
+	public abstract fun onError (Ljava/lang/String;)V
+	public fun onError (Ljava/lang/String;Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;)V
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind : java/lang/Enum {
+	public static final field CONFIGURATION Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;
+	public static final field CONTEXT_TOO_LONG Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;
+	public static final field OTHER Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;
+	public static fun valueOf (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;
+	public static fun values ()[Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;
 }
 
 public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$HistoryCapableBackend : org/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmBackend {
@@ -1996,12 +2137,15 @@ public class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$L
 
 public class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmResponse {
 	public final field error Ljava/lang/String;
+	public final field failureKind Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;
 	public final field success Z
 	public final field text Ljava/lang/String;
 	public final field timeMs J
 	public final field tokensGenerated I
 	public fun <init> (ZLjava/lang/String;Ljava/lang/String;IJ)V
+	public fun <init> (ZLjava/lang/String;Ljava/lang/String;IJLorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;)V
 	public static fun failure (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmResponse;
+	public static fun failure (Ljava/lang/String;Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$FailureKind;)Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmResponse;
 	public static fun success (Ljava/lang/String;IJ)Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmResponse;
 }
 
@@ -2010,9 +2154,8 @@ public abstract interface class org/appdevforall/codeonthego/plugins/services/Ll
 	public abstract fun getStatusMessage ()Ljava/lang/String;
 }
 
-public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$StreamCallback {
+public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$StreamCallback : org/appdevforall/codeonthego/plugins/services/LlmInferenceService$ErrorCallback {
 	public abstract fun onComplete (Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmResponse;)V
-	public abstract fun onError (Ljava/lang/String;)V
 	public abstract fun onToken (Ljava/lang/String;)V
 }
 
@@ -2042,9 +2185,8 @@ public class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$T
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;)V
 }
 
-public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$ToolStreamCallback {
+public abstract interface class org/appdevforall/codeonthego/plugins/services/LlmInferenceService$ToolStreamCallback : org/appdevforall/codeonthego/plugins/services/LlmInferenceService$ErrorCallback {
 	public abstract fun onComplete (Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$LlmResponse;)V
-	public abstract fun onError (Ljava/lang/String;)V
 	public abstract fun onToken (Ljava/lang/String;)V
 	public abstract fun onToolCall (Lorg/appdevforall/codeonthego/plugins/services/LlmInferenceService$ToolCallRequest;)V
 }
@@ -2152,6 +2294,131 @@ public final class org/appdevforall/codeonthego/plugins/services/ModuleContext {
 	public final fun getVariantName ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class org/appdevforall/codeonthego/plugins/services/ProjectLifecycleListener {
+	public abstract fun onProjectClosed (Ljava/io/File;)V
+	public abstract fun onProjectOpened (Ljava/io/File;)V
+}
+
+public abstract class org/appdevforall/codeonthego/plugins/services/QuickBuildAvailability {
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildAvailability$Available : org/appdevforall/codeonthego/plugins/services/QuickBuildAvailability {
+	public static final field INSTANCE Lorg/appdevforall/codeonthego/plugins/services/QuickBuildAvailability$Available;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildAvailability$Unavailable : org/appdevforall/codeonthego/plugins/services/QuickBuildAvailability {
+	public fun <init> (Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;Ljava/lang/String;)V
+	public final fun component1 ()Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildAvailability$Unavailable;
+	public static synthetic fun copy$default (Lorg/appdevforall/codeonthego/plugins/services/QuickBuildAvailability$Unavailable;Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;Ljava/lang/String;ILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildAvailability$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getReason ()Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class org/appdevforall/codeonthego/plugins/services/QuickBuildResult {
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildResult$AppNotRunning : org/appdevforall/codeonthego/plugins/services/QuickBuildResult {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$AppNotRunning;
+	public static synthetic fun copy$default (Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$AppNotRunning;Ljava/lang/String;ILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$AppNotRunning;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildResult$Cancelled : org/appdevforall/codeonthego/plugins/services/QuickBuildResult {
+	public static final field INSTANCE Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Cancelled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildResult$Declined : org/appdevforall/codeonthego/plugins/services/QuickBuildResult {
+	public static final field INSTANCE Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Declined;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildResult$Failed : org/appdevforall/codeonthego/plugins/services/QuickBuildResult {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Failed;
+	public static synthetic fun copy$default (Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Failed;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Failed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOutput ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildResult$Refused : org/appdevforall/codeonthego/plugins/services/QuickBuildResult {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Refused;
+	public static synthetic fun copy$default (Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Refused;Ljava/lang/String;ILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildResult$Reloaded : org/appdevforall/codeonthego/plugins/services/QuickBuildResult {
+	public fun <init> (JZ)V
+	public final fun component1 ()J
+	public final fun component2 ()Z
+	public final fun copy (JZ)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Reloaded;
+	public static synthetic fun copy$default (Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Reloaded;JZILjava/lang/Object;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$Reloaded;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDurationMillis ()J
+	public final fun getRestarted ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildResult$UpToDate : org/appdevforall/codeonthego/plugins/services/QuickBuildResult {
+	public static final field INSTANCE Lorg/appdevforall/codeonthego/plugins/services/QuickBuildResult$UpToDate;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildState : java/lang/Enum {
+	public static final field BUILDING Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+	public static final field ERROR Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+	public static final field FULL_BUILD_NEXT Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+	public static final field READY Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+	public static final field RECONNECTING Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+	public static final field UNAVAILABLE Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+	public static fun values ()[Lorg/appdevforall/codeonthego/plugins/services/QuickBuildState;
+}
+
+public final class org/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason : java/lang/Enum {
+	public static final field EXPERIMENTS_DISABLED Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public static final field NOT_SUPPORTED Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public static final field NO_APP_MODULE Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public static final field NO_PROJECT Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public static final field PLUGIN_PROJECT Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public static final field PROJECT_SYNCING Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public static final field RELEASE_VARIANT Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
+	public static fun values ()[Lorg/appdevforall/codeonthego/plugins/services/QuickBuildUnavailableReason;
 }
 
 public final class org/appdevforall/codeonthego/plugins/services/SelectionRange {

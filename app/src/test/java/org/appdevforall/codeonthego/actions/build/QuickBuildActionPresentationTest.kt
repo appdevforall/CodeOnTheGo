@@ -12,14 +12,11 @@ import org.junit.Test
  */
 class QuickBuildActionPresentationTest {
 	@Test
-	fun `a running build shows a spinning stop icon, not a bolt variant`() {
-		// The stop square AbstractCancellableRunAction swaps in, inside a spinning ring: the
-		// two buttons still look like they stop the same kind of thing, and the ring answers
-		// the manual-QA reading of a static icon as a hung app. Any bolt variant here (the
-		// previous ic_quick_build_outline) fails the spec, because it did not communicate
-		// "a build is running" to anyone.
+	fun `a running build shows the Run button's stop icon, not a bolt variant`() {
+		// The same static ring and square AbstractCancellableRunAction swaps in, so the two buttons
+		// present a running build identically; any bolt variant fails the spec.
 		assertThat(QuickBuildAction.iconResFor(QuickBuildTone.BUILDING))
-			.isEqualTo(R.drawable.ic_quick_build_building)
+			.isEqualTo(R.drawable.ic_stop_daemons)
 	}
 
 	@Test
@@ -124,5 +121,51 @@ class QuickBuildActionPresentationTest {
 			assertThat(QuickBuildAction.blockedByStandardBuild(tone, standardBuildInProgress = false))
 				.isFalse()
 		}
+	}
+
+	@Test
+	fun `a release variant greys the bolt out and says why`() {
+		// ADFA-6574: Quick Build only builds debuggable variants, so the button says so before
+		// the tap instead of refusing after it.
+		QuickBuildTone.entries
+			.filter { it != QuickBuildTone.BUILDING }
+			.forEach { tone ->
+				listOf("release", "freeRelease").forEach { variant ->
+					assertThat(QuickBuildAction.unsupportedProjectMessage(tone, isPluginProject = false, variantName = variant))
+						.isEqualTo(R.string.quick_build_non_debuggable_variant)
+				}
+			}
+	}
+
+	@Test
+	fun `a plugin project greys the bolt out and says why`() {
+		assertThat(
+			QuickBuildAction.unsupportedProjectMessage(QuickBuildTone.READY, isPluginProject = true, variantName = "debug"),
+		).isEqualTo(R.string.quick_build_unsupported_plugin_project)
+	}
+
+	@Test
+	fun `a debug variant of an app project leaves the bolt enabled`() {
+		QuickBuildTone.entries.forEach { tone ->
+			listOf("debug", "freeDebug").forEach { variant ->
+				assertThat(QuickBuildAction.unsupportedProjectMessage(tone, isPluginProject = false, variantName = variant))
+					.isNull()
+			}
+		}
+	}
+
+	@Test
+	fun `an unknown variant leaves the bolt enabled`() {
+		// Mid-sync the project model has no selection to read; the tap itself waits for the model.
+		assertThat(
+			QuickBuildAction.unsupportedProjectMessage(QuickBuildTone.READY, isPluginProject = false, variantName = null),
+		).isNull()
+	}
+
+	@Test
+	fun `the stop affordance stays tappable after a switch to release`() {
+		assertThat(
+			QuickBuildAction.unsupportedProjectMessage(QuickBuildTone.BUILDING, isPluginProject = false, variantName = "release"),
+		).isNull()
 	}
 }

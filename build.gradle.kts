@@ -22,6 +22,7 @@ import com.diffplug.spotless.extra.wtp.EclipseWtpFormatterStep
 import com.itsaky.androidide.build.config.BuildConfig
 import com.itsaky.androidide.build.config.FDroidConfig
 import com.itsaky.androidide.build.config.publishingVersion
+import com.itsaky.androidide.build.maven.renameFilesToModuleUrls
 import com.itsaky.androidide.plugins.AndroidIDEPlugin
 import com.itsaky.androidide.plugins.conf.configureAndroidModule
 import com.itsaky.androidide.plugins.conf.configureJavaModule
@@ -62,6 +63,8 @@ jacoco {
 
 buildscript {
 	dependencies {
+		// Must stay first: pins a D8/R8 that understands the Kotlin metadata version (ADFA-6822).
+		classpath(libs.android.r8)
 		classpath(libs.kotlin.gradle.plugin)
 		classpath(libs.nav.safe.args.gradle.plugin)
 	}
@@ -171,6 +174,7 @@ spotless {
 			"subprojects/aaptcompiler/src/*/java/com/android/**/*",
 			"subprojects/builder-model-impl/src/*/java/com/android/**/*",
 			"subprojects/flashbar/**/*",
+			"subprojects/pebble/src/main/java/io/pebbletemplates/**/*",
 			"subprojects/xml-dom/**/*",
 			"termux/**/*",
 		)
@@ -661,6 +665,9 @@ fun convertCacheToLocalMavenRepo(
 			Files.copy(filePath, targetFile, StandardCopyOption.REPLACE_EXISTING)
 			logger.lifecycle("Copied ${filePath.relativeTo(normalizedSource)} -> ${targetFile.relativeTo(normalizedDestination)}")
 		}
+
+	// The cache keeps a file under its .module "name"; builds ask for its "url" (ADFA-7220).
+	renameFilesToModuleUrls(normalizedDestination).forEach(logger::lifecycle)
 }
 
 fun zeroCompressMavenRepo(

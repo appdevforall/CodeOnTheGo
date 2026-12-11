@@ -8,6 +8,7 @@ import org.appdevforall.codeonthego.plugins.PluginPermission
 import org.appdevforall.codeonthego.plugins.services.CursorPosition
 import org.appdevforall.codeonthego.plugins.services.EditorContentChangeListener
 import org.appdevforall.codeonthego.plugins.services.FileChangeListener
+import org.appdevforall.codeonthego.plugins.services.FileSaveListener
 import org.appdevforall.codeonthego.plugins.services.IdeEditorService
 import org.appdevforall.codeonthego.plugins.services.SelectionRange
 import org.appdevforall.codeonthego.utils.Environment
@@ -22,6 +23,7 @@ class IdeEditorServiceImpl(
 	private val readPermissions: Set<PluginPermission> = setOf(PluginPermission.FILESYSTEM_READ),
 	private val writePermissions: Set<PluginPermission> = setOf(PluginPermission.FILESYSTEM_WRITE),
 	private val pathValidator: PathValidator? = null,
+	private val workspaceEvents: PluginWorkspaceEvents = PluginWorkspaceEvents.getInstance(),
 ) : IdeEditorService {
 	interface PathValidator {
 		fun isPathAllowed(file: File): Boolean
@@ -448,6 +450,15 @@ class IdeEditorServiceImpl(
 
 	override fun removeContentChangeListener(listener: EditorContentChangeListener) {
 		contentChangeListeners.remove(listener)
+	}
+
+	override fun addFileSaveListener(listener: FileSaveListener) {
+		requireRead()
+		workspaceEvents.addFileSaveListener(pluginId, listener)
+	}
+
+	override fun removeFileSaveListener(listener: FileSaveListener) {
+		workspaceEvents.removeFileSaveListener(pluginId, listener)
 	}
 
 	override fun showInlineSuggestion(text: String) {

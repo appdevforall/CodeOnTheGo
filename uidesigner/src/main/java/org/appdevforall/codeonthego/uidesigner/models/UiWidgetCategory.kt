@@ -21,7 +21,7 @@ import androidx.annotation.StringRes
 import org.appdevforall.codeonthego.inflater.models.UiWidget
 
 data class UiWidgetCategory(
-	@StringRes val label: Int,
+	@param:StringRes val label: Int,
 	var widgets: List<UiWidget> = emptyList(),
 	var isExpanded: Boolean = false,
 )

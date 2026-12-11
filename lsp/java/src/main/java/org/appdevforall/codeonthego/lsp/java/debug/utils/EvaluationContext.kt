@@ -1,6 +1,10 @@
 package org.appdevforall.codeonthego.lsp.java.debug.utils
 
+import com.sun.jdi.IncompatibleThreadStateException
+import com.sun.jdi.InvalidStackFrameException
+import com.sun.jdi.ObjectCollectedException
 import com.sun.jdi.ThreadReference
+import com.sun.jdi.VMDisconnectedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +31,10 @@ private sealed interface EvaluationMessage {
 		}
 	}
 
+	data class CancelPending(
+		val thread: ThreadReference? = null,
+	) : EvaluationMessage
+
 	data object Shutdown : EvaluationMessage
 }
 
@@ -38,6 +46,14 @@ class EvaluationContext : AutoCloseable {
 	override fun close() {
 		evaluationActor.trySend(EvaluationMessage.Shutdown)
 		evaluationActor.close()
+	}
+
+	fun cancelPendingForThread(thread: ThreadReference) {
+		evaluationActor.trySend(EvaluationMessage.CancelPending(thread))
+	}
+
+	fun cancelAllPending() {
+		evaluationActor.trySend(EvaluationMessage.CancelPending(null))
 	}
 
 	private val sequentialDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -57,11 +73,15 @@ class EvaluationContext : AutoCloseable {
 						delay(10) // Small delay to allow batching
 
 						if (channel.isEmpty) {
-							try {
-								processBatches(threadBatches)
-							} catch (e: Throwable) {
-								logger.error("Failed to process evaluator batches", e)
-							}
+							processBatches(threadBatches)
+						}
+					}
+
+					is EvaluationMessage.CancelPending -> {
+						dropPendingRequests(threadBatches, message.thread)
+						// Other threads' batches may have been deferred behind this message.
+						if (channel.isEmpty) {
+							processBatches(threadBatches)
 						}
 					}
 
@@ -80,16 +100,29 @@ class EvaluationContext : AutoCloseable {
 		val deferred = CompletableDeferred<R?>()
 		val request = EvaluationMessage.EvaluateRequest(thread, evaluator, deferred)
 
-		evaluationActor.send(request)
+		val sendResult = evaluationActor.trySend(request)
+		if (sendResult.isFailure) {
+			return null
+		}
 		return deferred.await()
 	}
 
 	private suspend fun processBatches(threadBatches: MutableMap<ThreadReference, MutableList<EvaluationMessage.EvaluateRequest<*>>>) {
-		threadBatches.forEach { (thread, requests) ->
-			if (requests.isNotEmpty()) {
-				processBatchForThread(thread, requests)
+		try {
+			threadBatches.forEach { (thread, requests) ->
+				if (requests.isNotEmpty()) {
+					processBatchForThread(thread, requests)
+					requests.clear()
+				}
+			}
+		} catch (e: CancellationException) {
+			threadBatches.values.forEach { requests ->
+				requests.forEach { it.deferred.complete(null) }
 				requests.clear()
 			}
+			throw e
+		} catch (e: Throwable) {
+			logger.error("Failed to process evaluator batches", e)
 		}
 	}
 
@@ -97,7 +130,7 @@ class EvaluationContext : AutoCloseable {
 		thread: ThreadReference,
 		requests: List<EvaluationMessage.EvaluateRequest<*>>,
 	) {
-		val threadName = thread.name()
+		val threadName = runCatching { thread.name() }.getOrDefault("<unknown>")
 		logger.debug(
 			"Processing batch of {} requests for thread {}",
 			requests.size,
@@ -105,26 +138,69 @@ class EvaluationContext : AutoCloseable {
 		)
 
 		// Ensure thread is still suspended
-		if (!thread.isSuspended) {
-			logger.warn("Thread $threadName is not suspended, failing batch for thread {}", threadName)
-			val exception = IllegalStateException("Thread $threadName is not suspended")
+		val isSuspended = runCatching { thread.isSuspended }.getOrDefault(false)
+		if (!isSuspended) {
+			logger.warn("Thread {} is not suspended, skipping batch of {} requests", threadName, requests.size)
 			requests.forEach { request ->
-				request.deferred.completeExceptionally(exception)
+				request.deferred.complete(null)
 			}
 			return
 		}
 
 		// Process each request sequentially
 		requests.forEach { request ->
+			if (!runCatching { thread.isSuspended }.getOrDefault(false)) {
+				logger.warn("Thread {} resumed during batch, skipping remaining request", threadName)
+				request.deferred.complete(null)
+				return@forEach
+			}
+
 			try {
 				@Suppress("UNCHECKED_CAST")
 				val typedRequest = request as EvaluationMessage.EvaluateRequest<Any?>
 				val result = typedRequest.evaluator()
 				typedRequest.deferred.complete(result)
+			} catch (e: CancellationException) {
+				request.deferred.cancel(e)
+				throw e
 			} catch (e: Exception) {
-				logger.error("Failed to execute evaluation for thread {}", threadName, e)
-				request.deferred.completeExceptionally(e)
+				when (e) {
+					is InvalidStackFrameException,
+					is IncompatibleThreadStateException,
+					is ObjectCollectedException,
+					is VMDisconnectedException,
+					-> {
+						logger.warn("Skipping stale evaluation for thread {}: {}", threadName, e.message)
+					}
+
+					else -> {
+						logger.error("Failed to execute evaluation for thread {}", threadName, e)
+					}
+				}
+				request.deferred.complete(null)
 			}
+		}
+	}
+
+	private fun dropPendingRequests(
+		threadBatches: MutableMap<ThreadReference, MutableList<EvaluationMessage.EvaluateRequest<*>>>,
+		targetThread: ThreadReference?,
+	) {
+		if (targetThread != null) {
+			val requests = threadBatches.remove(targetThread) ?: return
+			if (requests.isNotEmpty()) {
+				logger.debug("Dropping {} pending evaluation requests for resumed thread", requests.size)
+				requests.forEach { it.deferred.complete(null) }
+			}
+		} else {
+			val totalDropped = threadBatches.values.sumOf { it.size }
+			if (totalDropped > 0) {
+				logger.debug("Dropping {} pending evaluation requests across all threads", totalDropped)
+			}
+			threadBatches.values.forEach { requests ->
+				requests.forEach { it.deferred.complete(null) }
+			}
+			threadBatches.clear()
 		}
 	}
 

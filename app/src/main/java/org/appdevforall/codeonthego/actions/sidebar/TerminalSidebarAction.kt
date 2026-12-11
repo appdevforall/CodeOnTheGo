@@ -83,5 +83,5 @@ class TerminalSidebarAction(
 		return true
 	}
 
-	override fun retrieveTooltipTag(isAlternateContext: Boolean) = TooltipTag.TERMINAL_SIDEBAR
+	override fun retrieveTooltipTag(isReadOnlyContext: Boolean) = TooltipTag.TERMINAL_SIDEBAR
 }

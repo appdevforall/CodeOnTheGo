@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.signaturehelp
 
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.CompilationEnvironment
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.AbstractCompilationEnvironment
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.AnalysisPreemptedException
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.AnalysisPriority
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.ScheduledCancelChecker
@@ -84,7 +84,7 @@ private val logger = LoggerFactory.getLogger("KotlinSignatureHelp")
  * Computes [SignatureHelp] for the request described by [params], using the given
  * [CompilationEnvironment] to resolve the enclosing call and analyze it.
  */
-context(env: CompilationEnvironment)
+context(env: AbstractCompilationEnvironment)
 internal suspend fun doSignatureHelp(params: SignatureHelpParams): SignatureHelp {
 	logger.debug("doSignatureHelp requested for file={} position={}", params.file, params.position)
 

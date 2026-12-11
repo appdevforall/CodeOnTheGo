@@ -24,9 +24,11 @@ import androidx.annotation.StringRes
  */
 data class OnboardingPermissionItem(
 	val permission: String,
-	@StringRes
+	@param:StringRes
+	@get:StringRes
 	val title: Int,
-	@StringRes
+	@param:StringRes
+	@get:StringRes
 	val description: Int,
 	var isGranted: Boolean,
 	var isOptional: Boolean = false,

@@ -1,21 +1,26 @@
 package org.appdevforall.codeonthego.plugins.manager.services
 
 import org.appdevforall.codeonthego.plugins.PluginPermission
+import org.appdevforall.codeonthego.plugins.manager.project.isTemplateOf
 import org.appdevforall.codeonthego.plugins.services.IdeTemplateService
 import org.appdevforall.codeonthego.plugins.templates.CgtTemplateBuilder
 import org.appdevforall.codeonthego.utils.Environment
 import org.slf4j.LoggerFactory
+import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
 
 class IdeTemplateServiceImpl(
 	private val pluginId: String,
 	private val permissions: Set<PluginPermission>,
 	private val onTemplatesChanged: () -> Unit,
+	private val loadedPluginIds: () -> Collection<String>,
 ) : IdeTemplateService {
 	companion object {
 		private val log = LoggerFactory.getLogger(IdeTemplateServiceImpl::class.java)
 		private const val PLUGIN_PREFIX = "plugin_"
 		private const val CGT_EXTENSION = "cgt"
+		private const val COMPARE_CHUNK = 8192
 	}
 
 	private fun prefixedName(fileName: String): String = "${PLUGIN_PREFIX}${pluginId}_$fileName"
@@ -35,6 +40,12 @@ class IdeTemplateServiceImpl(
 
 		val destFile = File(Environment.TEMPLATES_DIR, prefixedName(cgtFile.name))
 		return try {
+			// Plugins register their templates on every activation. An identical copy is left
+			// alone, and there is no change to report (ADFA-7287).
+			if (destFile.hasSameContentAs(cgtFile)) {
+				log.debug("Plugin {} template unchanged: {}", pluginId, destFile.name)
+				return true
+			}
 			cgtFile.copyTo(destFile, overwrite = true)
 			log.info("Plugin $pluginId registered template: ${destFile.name}")
 			runCatching { onTemplatesChanged() }
@@ -66,21 +77,55 @@ class IdeTemplateServiceImpl(
 
 	override fun getRegisteredTemplates(): List<String> {
 		val prefix = prefixedName("")
+		val others = otherPluginIds()
 		return Environment.TEMPLATES_DIR
-			.listFiles { file -> file.name.startsWith(prefix) && file.extension == CGT_EXTENSION }
+			.listFiles { file -> isTemplateOf(pluginId, file.name, others) }
 			?.map { it.name.removePrefix(prefix) }
 			?: emptyList()
 	}
+
+	private fun otherPluginIds() = loadedPluginIds() - pluginId
+
+	// Compared in chunks, not read whole: a plugin may register a template of any size, such as one
+	// built from the user's project. A failed read counts as a difference, so the copy is made.
+	private fun File.hasSameContentAs(other: File): Boolean =
+		try {
+			isFile && length() == other.length() && sameBytes(this, other)
+		} catch (e: IOException) {
+			log.debug("Cannot compare {} with {}, so it is copied", this, other, e)
+			false
+		}
+
+	private fun sameBytes(
+		x: File,
+		y: File,
+	): Boolean =
+		DataInputStream(x.inputStream().buffered()).use { a ->
+			DataInputStream(y.inputStream().buffered()).use { b ->
+				val bufA = ByteArray(COMPARE_CHUNK)
+				val bufB = ByteArray(COMPARE_CHUNK)
+				var n = a.read(bufA)
+				while (n != -1) {
+					b.readFully(bufB, 0, n)
+					for (i in 0 until n) {
+						if (bufA[i] != bufB[i]) return false
+					}
+					n = a.read(bufA)
+				}
+				// y may have grown since its length was read.
+				b.read() == -1
+			}
+		}
 
 	override fun reloadTemplates() {
 		onTemplatesChanged()
 	}
 
 	fun cleanupAllTemplates() {
-		val prefix = prefixedName("")
+		val others = otherPluginIds()
 		val deleted =
 			Environment.TEMPLATES_DIR
-				.listFiles { file -> file.name.startsWith(prefix) && file.extension == CGT_EXTENSION }
+				.listFiles { file -> isTemplateOf(pluginId, file.name, others) }
 				?.count { it.delete() }
 				?: 0
 

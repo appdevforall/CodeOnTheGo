@@ -16,7 +16,7 @@ import org.appdevforall.codeonthego.templates.booleanParameter
 import org.appdevforall.codeonthego.templates.impl.TemplateWarning
 import org.appdevforall.codeonthego.templates.projectNameParameter
 import org.appdevforall.codeonthego.templates.stringParameter
-import org.appdevforall.codeonthego.utils.FeatureFlags
+import org.appdevforall.codeonthego.utils.Experiments
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.zip.ZipFile
@@ -63,7 +63,7 @@ object ZipTemplateReader {
 						val basePath = templateRef.path
 						log.debug("basePath: $basePath")
 
-						if (templateRef.experimental && !FeatureFlags.isExperimentsEnabled) {
+						if (templateRef.experimental && !Experiments.enabled) {
 							log.debug("Skipping experimental template: $basePath")
 							continue
 						}
@@ -83,11 +83,12 @@ object ZipTemplateReader {
 						val userWidgets = mutableListOf<Widget<*>>()
 						val params = mutableMapOf<String, Parameter<*>>()
 
+						// Gson ignores Kotlin nullability, so a parameter without a label leaves `label` null.
 						metaJson.parameters?.user?.text?.forEach { textParam ->
 							val param =
 								stringParameter {
 									name = 0
-									nameStr = textParam.label ?: ""
+									nameStr = textParam.label.orEmpty()
 									default = textParam.default ?: ""
 								}
 							userWidgets.add(TextFieldWidget(param))
@@ -98,7 +99,7 @@ object ZipTemplateReader {
 							val param =
 								booleanParameter {
 									name = 0
-									nameStr = checkboxParam.label ?: ""
+									nameStr = checkboxParam.label.orEmpty()
 									default = checkboxParam.default ?: false
 								}
 							userWidgets.add(CheckBoxWidget(param))

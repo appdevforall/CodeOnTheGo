@@ -28,6 +28,7 @@ import androidx.core.view.WindowInsetsCompat.Type.statusBars
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
+import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -65,6 +66,7 @@ import org.appdevforall.codeonthego.utils.doOnApplyWindowInsets
 import org.appdevforall.codeonthego.utils.dpToPx
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
+import org.appdevforall.codeonthego.viewmodel.EditorViewModel
 import org.appdevforall.codeonthego.viewmodel.FileSearchUiState
 import org.appdevforall.codeonthego.viewmodel.FileSearchViewModel
 import org.appdevforall.codeonthego.viewmodel.FileTreeViewModel
@@ -94,6 +96,7 @@ class FileTreeFragment :
 
 	private val viewModel by viewModels<FileTreeViewModel>(ownerProducer = { requireActivity() })
 	private val searchViewModel by viewModels<FileSearchViewModel>()
+	private val editorViewModel by activityViewModels<EditorViewModel>()
 	private var searchAdapter: FileSearchAdapter? = null
 	private val fileDragStarter by lazy(LazyThreadSafetyMode.NONE) {
 		FileDragStarter(requireContext())
@@ -175,23 +178,36 @@ class FileTreeFragment :
 		viewLifecycleOwner.lifecycleScope.launch {
 			viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
 				launch { searchViewModel.isSearchOpen.collect { binding.searchLayout.isVisible = it } }
+				launch { editorViewModel.fileSearchRequests.collect { openSearch() } }
 				searchViewModel.uiState.collect(::renderSearch)
 			}
 		}
 	}
 
+	/** Whether the file search is open; false while this fragment has no view. */
+	val isSearchOpen: Boolean
+		get() = binding != null && searchViewModel.isSearchOpen.value
+
 	fun toggleSearch() {
+		if (searchViewModel.isSearchOpen.value) closeSearch() else openSearch()
+	}
+
+	/** Opens the file search and focuses its input. */
+	fun openSearch() {
 		val searchInput = binding?.searchInput ?: return
-		searchViewModel.toggleSearch()
-		if (searchViewModel.isSearchOpen.value) {
-			searchInput.post {
-				searchInput.requestFocus()
-				KeyboardUtils.showSoftInput(searchInput)
-			}
-		} else {
-			searchInput.text?.clear()
-			KeyboardUtils.hideSoftInput(searchInput)
+		searchViewModel.openSearch()
+		searchInput.post {
+			searchInput.requestFocus()
+			KeyboardUtils.showSoftInput(searchInput)
 		}
+	}
+
+	/** Closes the file search and clears its query. */
+	fun closeSearch() {
+		val searchInput = binding?.searchInput ?: return
+		searchViewModel.closeSearch()
+		searchInput.text?.clear()
+		KeyboardUtils.hideSoftInput(searchInput)
 	}
 
 	private fun renderSearch(state: FileSearchUiState) {

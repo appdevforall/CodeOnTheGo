@@ -50,5 +50,5 @@ class CloseProjectSidebarAction(
 		return true
 	}
 
-	override fun retrieveTooltipTag(isAlternateContext: Boolean) = TooltipTag.CLOSE_PROJECT_SIDEBAR
+	override fun retrieveTooltipTag(isReadOnlyContext: Boolean) = TooltipTag.CLOSE_PROJECT_SIDEBAR
 }

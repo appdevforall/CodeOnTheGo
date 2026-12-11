@@ -9,7 +9,6 @@ import org.appdevforall.codeonthego.actions.requireEditor
 import org.appdevforall.codeonthego.actions.requireFile
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.kotlin.KotlinLanguageServer
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.ScheduledCancelChecker
 import org.appdevforall.codeonthego.lsp.kotlin.refactor.KOTLIN_NAME_MESSAGES
 import org.appdevforall.codeonthego.lsp.kotlin.refactor.candidateFor
 import org.appdevforall.codeonthego.lsp.kotlin.refactor.toMethodCandidateViews
@@ -78,7 +77,7 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 			selectionEnd = maxOf(cursor.left, cursor.right),
 			documentVersion = documentVersionOf(nioPath),
 			// Ties the analysis to this action's coroutine: cancelling the action aborts the analysis.
-			cancelChecker = ScheduledCancelChecker(createJobCancelChecker()),
+			cancelChecker = createJobCancelChecker(),
 		)
 	}
 

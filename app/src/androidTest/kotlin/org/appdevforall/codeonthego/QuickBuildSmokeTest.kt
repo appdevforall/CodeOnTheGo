@@ -1,12 +1,15 @@
 package org.appdevforall.codeonthego
 
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiSelector
 import com.itsaky.androidide.R
 import com.kaspersky.kaspresso.testcases.api.testcase.TestCase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -18,7 +21,7 @@ import org.appdevforall.codeonthego.helper.ensureOnHomeScreenBeforeCreateProject
 import org.appdevforall.codeonthego.helper.isExperimentsFlagSet
 import org.appdevforall.codeonthego.helper.selectProjectTemplate
 import org.appdevforall.codeonthego.helper.setAccessibilityEditText
-import org.appdevforall.codeonthego.helper.setExperimentsFlagForTest
+import org.appdevforall.codeonthego.helper.setExperimentForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.quickbuild.AndroidInstalledPackages
@@ -39,6 +42,7 @@ import org.appdevforall.codeonthego.screens.QuickBuildScreen.dismissQuickBuildDr
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.longPressOpensQuickBuildDropdown
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.restartSessionViaDropdown
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.tapQuickBuildButton
+import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildStatus
 import org.appdevforall.cotg.quickbuild.service.provision.InstalledPackages
@@ -79,7 +83,7 @@ private const val BANNER_MESSAGE = "Quick Build smoke: injected error banner"
  * - the indefinite error banner (the surface `userMessages` renders through `flashError`)
  *   and its three dismiss paths: Dismiss button, tap-anywhere, swipe;
  * - the confirm-on-switch ("proxy app rebuild / reinstall") dialog, driven through
- *   [EditorHandlerActivity.ensureQuickBuildClobberConfirmed] with a fake
+ *   [EditorHandlerActivity.awaitQuickBuildClobberConfirmed] with a fake
  *   [InstalledPackages] so it renders deterministically without installing anything;
  * - a real tap on the button: the session leaves Idle (status -> Provisioning) and the
  *   button flips to the stop affordance, then the dropdown's "Restart session" restarts it
@@ -112,14 +116,14 @@ class QuickBuildSmokeTest : TestCase() {
 			// the pre-test flag state so the after-block restores it - a dev device may
 			// legitimately have experiments enabled outside this test.
 			hadExperimentsFlag = isExperimentsFlagSet()
-			setExperimentsFlagForTest(true)
+			setExperimentForTest(Experiment.QUICK_BUILD, true)
 			// On an already-provisioned device, OnboardingActivity skips its async
 			// JDK-distribution reload in test mode (onResume), so isSetupCompleted()
 			// would stay false and the app would park on the welcome slide forever.
 			// Load synchronously up front; harmless when run after EndToEndTest.
 			IJdkDistributionProvider.getInstance().loadDistributions()
 		}.after {
-			setExperimentsFlagForTest(hadExperimentsFlag)
+			setExperimentForTest(Experiment.QUICK_BUILD, hadExperimentsFlag)
 			// Leave no live session behind: harmless no-op from Idle.
 			runCatching { GlobalContext.get().get<QuickBuildSessionManager>().restartSession() }
 			if (clobberCheckOverridden) {
@@ -216,14 +220,18 @@ class QuickBuildSmokeTest : TestCase() {
 				val confirmed = AtomicBoolean(false)
 
 				instrumentation.runOnMainSync {
-					activity.ensureQuickBuildClobberConfirmed { confirmed.set(true) }
+					activity.lifecycleScope.launch(Dispatchers.Main.immediate) {
+						if (activity.awaitQuickBuildClobberConfirmed()) confirmed.set(true)
+					}
 				}
 				assertClobberConfirmShown()
 				declineClobberConfirm()
 				assertFalse("Decline must not run the confirmed continuation", confirmed.get())
 
 				instrumentation.runOnMainSync {
-					activity.ensureQuickBuildClobberConfirmed { confirmed.set(true) }
+					activity.lifecycleScope.launch(Dispatchers.Main.immediate) {
+						if (activity.awaitQuickBuildClobberConfirmed()) confirmed.set(true)
+					}
 				}
 				assertClobberConfirmShown()
 				acceptClobberConfirm()

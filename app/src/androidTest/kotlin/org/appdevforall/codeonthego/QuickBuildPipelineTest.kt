@@ -21,7 +21,7 @@ import org.appdevforall.codeonthego.helper.ensureOnHomeScreenBeforeCreateProject
 import org.appdevforall.codeonthego.helper.isExperimentsFlagSet
 import org.appdevforall.codeonthego.helper.selectProjectTemplate
 import org.appdevforall.codeonthego.helper.setAccessibilityEditText
-import org.appdevforall.codeonthego.helper.setExperimentsFlagForTest
+import org.appdevforall.codeonthego.helper.setExperimentForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.quickbuild.AndroidInstalledPackages
@@ -32,6 +32,7 @@ import org.appdevforall.codeonthego.screens.ProjectSettingsScreen.setProjectName
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.assertQuickBuildButtonShown
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.dismissFirstBuildNoticeIfShown
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.tapQuickBuildButton
+import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildSessionState
 import org.appdevforall.cotg.quickbuild.domain.session.SessionFailure
 import org.appdevforall.cotg.quickbuild.service.deploy.ProxyAppConnections
@@ -344,13 +345,13 @@ class QuickBuildPipelineTest : TestCase() {
 	 */
 	private fun enableExperimentsForTest() {
 		hadExperimentsFlag = isExperimentsFlagSet()
-		setExperimentsFlagForTest(true)
+		setExperimentForTest(Experiment.QUICK_BUILD, true)
 		IJdkDistributionProvider.getInstance().loadDistributions()
 	}
 
 	/** Restores the flag, leaves no live session behind, and re-binds the real clobber check. */
 	private fun restoreAfterQuickBuildTest() {
-		setExperimentsFlagForTest(hadExperimentsFlag)
+		setExperimentForTest(Experiment.QUICK_BUILD, hadExperimentsFlag)
 		runCatching { GlobalContext.get().get<QuickBuildSessionManager>().restartSession() }
 		restoreRealClobberCheckIfOverridden()
 	}

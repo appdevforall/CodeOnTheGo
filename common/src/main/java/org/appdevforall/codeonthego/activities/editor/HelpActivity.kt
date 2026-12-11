@@ -35,6 +35,7 @@ import org.adfa.constants.CONTENT_KEY
 import org.adfa.constants.CONTENT_TITLE_KEY
 import org.appdevforall.codeonthego.app.BaseIDEActivity
 import org.appdevforall.codeonthego.documentation.DocumentationRequestInterceptor
+import org.appdevforall.codeonthego.documentation.OffDeviceRequests
 import org.appdevforall.codeonthego.utils.DeviceFormFactorUtils
 import org.appdevforall.codeonthego.utils.UrlManager
 import org.appdevforall.codeonthego.utils.applyMultiWindowFlags
@@ -122,7 +123,7 @@ class HelpActivity : BaseIDEActivity() {
 
 		with(binding) {
 			setSupportActionBar(toolbar)
-			supportActionBar!!.setDisplayHomeAsUpEnabled(true)
+			supportActionBar?.setDisplayHomeAsUpEnabled(false)
 			toolbar.setNavigationOnClickListener { handleBackNavigation() }
 
 			// Set status bar icons to be dark in light mode and light in dark mode
@@ -143,6 +144,7 @@ class HelpActivity : BaseIDEActivity() {
 			webView.settings.domStorageEnabled = true
 			webView.settings.databaseEnabled = true
 			webView.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+			OffDeviceRequests.keepOnDevice(webView.settings)
 
 			// Set WebViewClient to handle page navigation within the WebView
 			webView.webViewClient =
@@ -152,7 +154,7 @@ class HelpActivity : BaseIDEActivity() {
 						request: android.webkit.WebResourceRequest,
 					): android.webkit.WebResourceResponse? {
 						val intercepted = documentation?.intercept(request)
-						return intercepted ?: super.shouldInterceptRequest(view, request)
+						return intercepted ?: OffDeviceRequests.block(request) ?: super.shouldInterceptRequest(view, request)
 					}
 
 					override fun onPageStarted(
@@ -169,7 +171,7 @@ class HelpActivity : BaseIDEActivity() {
 						url: String?,
 					) {
 						super.onPageFinished(view, url)
-						invalidateOptionsMenu()
+						updateBackArrowVisibility()
 
 						if (pageLoadStartMillis != 0L) {
 							// The summary's counters are process-cumulative, so they are labelled as
@@ -201,7 +203,7 @@ class HelpActivity : BaseIDEActivity() {
 						isReload: Boolean,
 					) {
 						super.doUpdateVisitedHistory(view, url, isReload)
-						invalidateOptionsMenu()
+						updateBackArrowVisibility()
 					}
 
 					override fun shouldOverrideUrlLoading(
@@ -268,12 +270,17 @@ class HelpActivity : BaseIDEActivity() {
 		supportActionBar?.title = pageTitle ?: getString(R.string.help)
 
 		currentIntent.getStringExtra(CONTENT_KEY)?.let { url ->
-			binding.webView.loadUrl(url)
+			// Nothing passes an off-device URL here today (ToolTipManager asks first itself); this keeps
+			// a future caller from loading one.
+			if (!OffDeviceRequests.openWithConsent(this, url)) {
+				binding.webView.loadUrl(url)
+			}
 		}
 	}
 
 	/**
-	 * Handles external links and localhost documentation URLs for the help WebView.
+	 * Handles external links and localhost documentation URLs for the help WebView. An off-device web
+	 * link goes through [OffDeviceRequests.openWithConsent], which asks before opening it outside the app.
 	 *
 	 * @param view The WebView used to reload localhost documentation URLs.
 	 * @param url The URL to handle.
@@ -296,7 +303,7 @@ class HelpActivity : BaseIDEActivity() {
 			}
 
 			else -> {
-				false
+				OffDeviceRequests.openWithConsent(this, url)
 			}
 		}
 	}
@@ -313,15 +320,11 @@ class HelpActivity : BaseIDEActivity() {
 	}
 
 	/**
-	 * Updates the close-help menu action based on whether the WebView can navigate backward.
-	 *
-	 * @param menu The options menu to prepare.
-	 * @return Whether the options menu preparation completed successfully.
+	 * Shows the toolbar back arrow only when the WebView has history to navigate back to.
 	 */
-	override fun onPrepareOptionsMenu(menu: Menu): Boolean {
-		menu.findItem(CommonR.id.action_close_help)?.isVisible =
-			_binding != null && binding.webView.canGoBack()
-		return super.onPrepareOptionsMenu(menu)
+	private fun updateBackArrowVisibility() {
+		val canGoBack = _binding != null && binding.webView.canGoBack()
+		supportActionBar?.setDisplayHomeAsUpEnabled(canGoBack)
 	}
 
 	override fun onOptionsItemSelected(item: MenuItem): Boolean =

@@ -24,7 +24,6 @@ import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
 import org.appdevforall.codeonthego.lsp.kotlin.KotlinLanguageServer
 import org.appdevforall.codeonthego.lsp.xml.XMLLanguageServer
-import org.appdevforall.codeonthego.utils.FeatureFlags
 
 /**
  *

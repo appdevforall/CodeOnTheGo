@@ -19,8 +19,12 @@ package org.appdevforall.codeonthego.lsp.java.providers.definition
 
 import jdkx.lang.model.element.Element
 import jdkx.tools.JavaFileObject
+import openjdk.source.util.Trees
 import org.appdevforall.codeonthego.lsp.api.IServerSettings
 import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService
+import org.appdevforall.codeonthego.lsp.java.compiler.SourceFileObject
+import org.appdevforall.codeonthego.lsp.java.utils.FindHelper
+import org.appdevforall.codeonthego.lsp.java.utils.NavigationHelper
 import org.appdevforall.codeonthego.models.Location
 import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.progress.ICancelChecker
@@ -45,11 +49,17 @@ class RemoteDefinitionProvider(
 		return this
 	}
 
-	override fun doFindDefinition(element: Element): List<Location> {
-//    val task = compiler.compile(listOf(SourceFileObject(file), otherFile))
-		val provider = LocalDefinitionProvider(position, file, compiler, settings, this)
-		return provider.findDefinition(element)
-//    return provider
-//      .findDefinition(task.get { NavigationHelper.findElement(it, file, line, column) })
-	}
+	// The compiler reuses one javac context: a class an earlier request compiled stays known without its
+	// tree, so the declaration only has a path when its file is compiled together with this one.
+	override fun doFindDefinition(element: Element): List<Location> =
+		compiler.compile(listOf(SourceFileObject(file), otherFile)).get { task ->
+			val inBatch = NavigationHelper.findElement(task, file, line, column, this) ?: return@get emptyList()
+			val path = Trees.instance(task.task).getPath(inBatch)
+			if (path == null) {
+				log.error("TreePath of element is null. Cannot find definition. Element is {}", inBatch)
+				return@get emptyList()
+			}
+			val name = if (inBatch.simpleName.contentEquals("<init>")) inBatch.enclosingElement.simpleName else inBatch.simpleName
+			listOf(FindHelper.location(task, path, name))
+		}
 }

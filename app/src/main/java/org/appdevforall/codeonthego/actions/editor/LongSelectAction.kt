@@ -50,5 +50,5 @@ class LongSelectAction(
 
 	override suspend fun execAction(data: ActionData): Any = data.getEditor()?.beginLongSelect() ?: false
 
-	override fun retrieveTooltipTag(isAlternateContext: Boolean) = TooltipTag.EDITOR_TOOLBAR_LONG_SELECT
+	override fun retrieveTooltipTag(isReadOnlyContext: Boolean) = TooltipTag.EDITOR_TOOLBAR_LONG_SELECT
 }

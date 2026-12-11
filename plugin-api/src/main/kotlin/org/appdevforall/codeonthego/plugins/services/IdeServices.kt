@@ -63,6 +63,56 @@ interface IdeProjectService {
 	 * @return The module context, or null if no module can be resolved
 	 */
 	fun getModuleContext(filePath: String): ModuleContext? = null
+
+	/**
+	 * Registers [listener] to hear when the editor opens and closes a project. A listener added
+	 * while a project is open hears [ProjectLifecycleListener.onProjectOpened] for it first, since
+	 * plugins often load after the editor reopened the last project. Registering the same listener
+	 * twice has no effect. The IDE drops
+	 * the listener when the plugin is disabled or unloads, so register it from
+	 * [org.appdevforall.codeonthego.plugins.IPlugin.activate]. Available since 26.48.
+	 *
+	 * Requires the FILESYSTEM_READ permission.
+	 *
+	 * @throws SecurityException if the plugin lacks FILESYSTEM_READ.
+	 */
+	fun addProjectLifecycleListener(listener: ProjectLifecycleListener) {}
+
+	/** Unregisters a listener added with [addProjectLifecycleListener]. Available since 26.48. */
+	fun removeProjectLifecycleListener(listener: ProjectLifecycleListener) {}
+}
+
+/**
+ * Hears the editor open and close a project. Calls arrive in order on one background thread
+ * shared by every plugin, so return quickly and hand slow work to your own thread.
+ * Available since 26.48.
+ */
+interface ProjectLifecycleListener {
+	/**
+	 * The editor started opening the project rooted at [projectDir], or the project was already open
+	 * when this listener was added. The IDE does not wait for this call: the project's sync may
+	 * already be running, so do not rely on finishing work before it starts. A later sync or build
+	 * of the same project does not call this again. [projectDir] is canonical, or absolute if the
+	 * IDE could not resolve it.
+	 */
+	fun onProjectOpened(projectDir: File)
+
+	/** The editor closed the project rooted at [projectDir], as given to [onProjectOpened]. */
+	fun onProjectClosed(projectDir: File)
+}
+
+/**
+ * Hears the editor write a file to disk: the user saving, the IDE saving before a build, or a
+ * plugin calling [IdeEditorService.saveFile]. Typing alone, without a save, is never reported.
+ * Calls arrive in order on one background thread shared by every plugin, so return quickly.
+ * Available since 26.48.
+ */
+fun interface FileSaveListener {
+	/**
+	 * [file] is canonical, the same form as a project directory, so `file.startsWith(dir)` works. A
+	 * path the IDE could not resolve is absolute instead, and may not match.
+	 */
+	fun onFileSaved(file: File)
 }
 
 /**
@@ -198,11 +248,9 @@ interface IdeEditorService {
 	 * allowed roots.
 	 *
 	 * The default body is a convenience for the host's own implementers, not a compatibility
-	 * shim: this module sets no `-Xjvm-default`, so it compiles to an abstract interface method
-	 * plus a `DefaultImpls` static rather than a Java default method. An older IDE ships an
-	 * `IdeEditorService` with no `saveFile` at all, so a call there fails with
-	 * `NoSuchMethodError`. Floor `plugin.min_ide_version` at the release that introduced this -
-	 * see PLUGIN_API_CHANGELOG.md.
+	 * shim for callers: an older IDE ships an `IdeEditorService` with no `saveFile` at all, so a
+	 * call there fails with `NoSuchMethodError`. Floor `plugin.min_ide_version` at the release
+	 * that introduced this - see PLUGIN_API_CHANGELOG.md.
 	 */
 	suspend fun saveFile(file: File): Boolean = false
 
@@ -288,6 +336,20 @@ interface IdeEditorService {
 	 * @param listener The listener to unregister
 	 */
 	fun removeContentChangeListener(listener: EditorContentChangeListener) {}
+
+	/**
+	 * Registers [listener] to hear each file the editor saves. Registering the same listener twice
+	 * has no effect. The IDE drops the listener when the plugin is disabled or unloads, so register
+	 * it from [org.appdevforall.codeonthego.plugins.IPlugin.activate]. Available since 26.48.
+	 *
+	 * Requires the FILESYSTEM_READ permission.
+	 *
+	 * @throws SecurityException if the plugin lacks FILESYSTEM_READ.
+	 */
+	fun addFileSaveListener(listener: FileSaveListener) {}
+
+	/** Unregisters a listener added with [addFileSaveListener]. Available since 26.48. */
+	fun removeFileSaveListener(listener: FileSaveListener) {}
 
 	/**
 	 * Shows an inline suggestion (ghost text) at the cursor position.
@@ -409,9 +471,9 @@ interface IdeBuildService {
 	 * Non-empty [arguments] need the `system.commands` permission (`--init-script` runs any code
 	 * in the IDE's Gradle daemon); without it this throws [SecurityException].
 	 *
-	 * The default body is not a compatibility shim: this module sets no `-Xjvm-default`, so an
-	 * IDE older than 26.41 has no such method and the call fails with `NoSuchMethodError`. Floor
-	 * `plugin.min_ide_version` at 26.41 to use it.
+	 * The default body is not a compatibility shim: an IDE older than 26.41 has no such method
+	 * and the call fails with `NoSuchMethodError`. Floor `plugin.min_ide_version` at 26.41 to use
+	 * it.
 	 */
 	fun executeTasks(
 		tasks: List<String>,
@@ -459,6 +521,43 @@ interface IdeBuildService {
 	 * Floor `plugin.min_ide_version` at 26.41 to use it (see [executeTasks]).
 	 */
 	fun getTasks(): List<GradleTaskInfo> = emptyList()
+
+	/**
+	 * Whether [startQuickBuild] can run for the open project, and if not, why. Needs no permission.
+	 *
+	 * The default body is not a compatibility shim (see [executeTasks]): floor
+	 * `plugin.min_ide_version` at 26.42 to use the Quick Build methods.
+	 */
+	fun getQuickBuildAvailability(): QuickBuildAvailability =
+		QuickBuildAvailability.Unavailable(QuickBuildUnavailableReason.NOT_SUPPORTED, "Quick Build is not supported")
+
+	/**
+	 * Starts Quick Build exactly as a tap on its toolbar button does: open files are saved first,
+	 * the user is asked before an app installed under the project's application ID is replaced,
+	 * and the run shows in the toolbar, Build Output and on-screen messages like any other.
+	 *
+	 * The future completes once, with a [QuickBuildResult]. It completes with
+	 * [QuickBuildResult.Refused] at once when Quick Build is unavailable
+	 * ([getQuickBuildAvailability]), another build or Quick Build is running, or no editor is in
+	 * the foreground. A run that has not settled after 30 minutes completes with
+	 * [QuickBuildResult.Failed], or [QuickBuildResult.Cancelled] if it was asked to stop. Needs no
+	 * permission, like [runApp].
+	 */
+	fun startQuickBuild(): CompletableFuture<QuickBuildResult> =
+		CompletableFuture.completedFuture(QuickBuildResult.Refused("Quick Build is not supported"))
+
+	/**
+	 * Asks the running Quick Build to stop, whoever started it, as a tap on its stop icon does, or
+	 * drops a [startQuickBuild] still saving the open files or asking the user. Completes with true
+	 * if one was running and was asked to stop. Its [startQuickBuild] future, if any, reports what
+	 * actually happened: usually [QuickBuildResult.Cancelled], but a stop that comes too late
+	 * to stop the build lets it finish, as [QuickBuildResult.Reloaded] for example. Needs the
+	 * `system.commands` permission, like [cancelBuild]; without it this throws [SecurityException].
+	 */
+	fun cancelQuickBuild(): CompletableFuture<Boolean> = CompletableFuture.completedFuture(false)
+
+	/** What the Quick Build button shows now. Needs no permission. */
+	fun getQuickBuildStatus(): QuickBuildState = QuickBuildState.UNAVAILABLE
 }
 
 /**

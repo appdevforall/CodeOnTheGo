@@ -27,7 +27,9 @@ import org.appdevforall.codeonthego.roomData.recentproject.RecentProject
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectDao
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectMaintenance
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
+import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.templates.Language
+import org.appdevforall.codeonthego.utils.FileUtils
 import org.appdevforall.codeonthego.utils.canonicalProjectLocation
 import org.appdevforall.codeonthego.utils.getCreatedTime
 import org.appdevforall.codeonthego.utils.getLastModifiedTime
@@ -284,6 +286,12 @@ class RecentProjectsViewModel(
 			}
 		}
 
+	/** ADFA-4930: the project's relocated build output goes with it. Call on [Dispatchers.IO]. */
+	private fun removeBuildOutput(location: String) {
+		val removed = BuildOutputLocation.removeTreesOf(getApplication<Application>().noBackupFilesDir, File(location))
+		if (removed > 0) logger.info("Deleted {} build output tree(s) of {}", removed, location)
+	}
+
 	fun deleteProjectByLocation(location: String) =
 		viewModelScope.launch {
 			try {
@@ -293,10 +301,11 @@ class RecentProjectsViewModel(
 						val projectToDelete =
 							recentProjectDao.getProjectByLocation(projectLocation)
 								?: return@withContext null
-						val isDeleted = File(projectToDelete.location).deleteRecursively()
+						val isDeleted = FileUtils.delete(projectToDelete.location)
 
 						if (isDeleted) {
 							recentProjectDao.deleteByLocation(projectToDelete.location)
+							removeBuildOutput(projectToDelete.location)
 						}
 						projectToDelete.takeIf { isDeleted }
 					}
@@ -390,10 +399,11 @@ class RecentProjectsViewModel(
 
 					for (project in projectsToDelete) {
 						// Delete from storage
-						val isDeletedFromStorage = File(project.location).deleteRecursively()
+						val isDeletedFromStorage = FileUtils.delete(project.location)
 
 						if (isDeletedFromStorage) {
 							successfullyDeletedLocations.add(project.location)
+							removeBuildOutput(project.location)
 						} else {
 							logger.warn("Failed to delete project files from storage: ${project.location}")
 							allDeletionsSucceeded = false

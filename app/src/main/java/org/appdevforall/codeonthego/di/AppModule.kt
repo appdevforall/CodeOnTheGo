@@ -3,16 +3,25 @@ package org.appdevforall.codeonthego.di
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.actions.FileActionManager
 import org.appdevforall.codeonthego.analytics.AnalyticsManager
 import org.appdevforall.codeonthego.analytics.IAnalyticsManager
+import org.appdevforall.codeonthego.commands.CommandRegistry
 import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.editor.language.outline.OutlineProvider
 import org.appdevforall.codeonthego.editor.language.outline.TreeSitterOutlineProvider
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
+import org.appdevforall.codeonthego.plugins.manager.services.DebuggerEndpointSource
+import org.appdevforall.codeonthego.repositories.DebuggerEndpointRepository
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.repositories.RecentProjectRepositoryImpl
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
+import org.appdevforall.codeonthego.shortcuts.DefaultKeymap
+import org.appdevforall.codeonthego.shortcuts.KeymapFileParser
+import org.appdevforall.codeonthego.shortcuts.KeymapStore
+import org.appdevforall.codeonthego.sqlitedebugger.DebuggerEndpointAnnounce
+import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.viewmodel.CloneRepositoryViewModel
 import org.appdevforall.codeonthego.viewmodel.GitBottomSheetViewModel
 import org.appdevforall.codeonthego.viewmodel.MainViewModel
@@ -22,6 +31,7 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import java.io.File
 
 /** Qualifier for the process-lifetime [CoroutineScope]; see the binding for why it is named. */
 const val APPLICATION_SCOPE = "applicationScope"
@@ -57,6 +67,27 @@ val coreModule =
 			get<RecentProjectRoomDatabase>().recentProjectDao()
 		}
 
+		single {
+			get<RecentProjectRoomDatabase>().debuggerEndpointDao()
+		}
+
+		single {
+			val context = androidContext()
+			val packageManager = context.packageManager
+			DebuggerEndpointRepository(
+				get(),
+				get(named(APPLICATION_SCOPE)),
+				isInstalled = { DebuggerEndpointRepository.isPackageInstalled(packageManager, it) },
+				announce = { DebuggerEndpointAnnounce.send(context, it) },
+			)
+		}
+
+		// What DebuggerEndpointService reads. Plugins call it off the main thread, so blocking on Room is fine.
+		single<DebuggerEndpointSource> {
+			val repository = get<DebuggerEndpointRepository>()
+			DebuggerEndpointSource { location -> runBlocking { repository.reportedEndpoints(File(location)) } }
+		}
+
 		single<RecentProjectRepository> {
 			RecentProjectRepositoryImpl(get())
 		}
@@ -64,4 +95,12 @@ val coreModule =
 		single { GitCredentialsManager(get()) }
 
 		single { PendingDeepLinkOpen() }
+
+		single {
+			KeymapStore(
+				{ Environment.ANDROIDIDE_HOME?.let { File(it, "keybindings.json") } },
+				DefaultKeymap.layer(),
+				KeymapFileParser(CommandRegistry.instance::find),
+			)
+		}
 	}

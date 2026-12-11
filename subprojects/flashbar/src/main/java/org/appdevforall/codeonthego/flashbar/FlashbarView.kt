@@ -46,6 +46,7 @@ import androidx.core.view.marginLeft
 import androidx.core.view.marginRight
 import androidx.core.view.marginTop
 import androidx.core.view.updateLayoutParams
+import com.google.android.flexbox.FlexboxLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.progressindicator.CircularProgressIndicator
 import org.appdevforall.codeonthego.flashbar.Flashbar.Gravity
@@ -108,7 +109,7 @@ class FlashbarView(context: Context) : LinearLayout(context) {
   private val fbNegativeAction: MaterialButton
     get() = this.binding.fbNegativeAction
 
-  private val fbSecondaryActionContainer: LinearLayout
+  private val fbSecondaryActionContainer: FlexboxLayout
     get() = this.binding.fbSecondaryActionContainer
 
   private val fbTitle: TextView

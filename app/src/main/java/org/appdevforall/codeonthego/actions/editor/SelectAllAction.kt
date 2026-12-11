@@ -60,8 +60,8 @@ class SelectAllAction(
 
 	override fun dismissOnAction() = false
 
-	override fun retrieveTooltipTag(isAlternateContext: Boolean): String =
-		if (isAlternateContext) {
+	override fun retrieveTooltipTag(isReadOnlyContext: Boolean): String =
+		if (isReadOnlyContext) {
 			TooltipTag.EDITOR_TOOLBAR_OUTPUT_SELECT_ALL
 		} else {
 			TooltipTag.EDITOR_TOOLBAR_SELECT_ALL

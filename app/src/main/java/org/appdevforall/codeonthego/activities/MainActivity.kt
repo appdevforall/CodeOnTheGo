@@ -17,22 +17,28 @@
 
 package org.appdevforall.codeonthego.activities
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.widget.EditText
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.IntentCompat
 import androidx.core.graphics.Insets
 import androidx.core.os.BundleCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.transition.TransitionManager
 import androidx.transition.doOnEnd
 import com.google.android.material.transition.MaterialSharedAxis
+import com.itsaky.androidide.BuildConfig
 import com.itsaky.androidide.R
 import com.itsaky.androidide.databinding.ActivityMainBinding
 import com.itsaky.androidide.resources.R.string
@@ -46,12 +52,15 @@ import org.appdevforall.codeonthego.analytics.DeepLinkMetric
 import org.appdevforall.codeonthego.analytics.DeepLinkOutcome
 import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.analytics.depth
+import org.appdevforall.codeonthego.analytics.selector
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
+import org.appdevforall.codeonthego.commands.CommandContext
 import org.appdevforall.codeonthego.deeplink.ConsumedRequests
 import org.appdevforall.codeonthego.fragments.MainFragment
+import org.appdevforall.codeonthego.fragments.PackageNameChangeDialogFragment
 import org.appdevforall.codeonthego.fragments.RecentProjectsFragment
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
-import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RECENT_TOP
+import org.appdevforall.codeonthego.idetooltips.TooltipTag.MAIN_GET_STARTED
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.SETUP_OVERVIEW
 import org.appdevforall.codeonthego.localWebServer.ServerConfig
 import org.appdevforall.codeonthego.localWebServer.WebServer
@@ -62,15 +71,17 @@ import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProject
-import org.appdevforall.codeonthego.shortcuts.IdeShortcutActions
+import org.appdevforall.codeonthego.shortcuts.KeyDispatchRequest
+import org.appdevforall.codeonthego.shortcuts.KeymapStore
 import org.appdevforall.codeonthego.shortcuts.ShortcutContext
-import org.appdevforall.codeonthego.shortcuts.ShortcutExecutionContext
-import org.appdevforall.codeonthego.shortcuts.ShortcutManager
+import org.appdevforall.codeonthego.shortcuts.keyShortcutDispatcherFor
+import org.appdevforall.codeonthego.shortcuts.reloadKeymap
 import org.appdevforall.codeonthego.templates.ITemplateProvider
 import org.appdevforall.codeonthego.utils.DeepLinkProjectLookup
 import org.appdevforall.codeonthego.utils.DialogUtils
 import org.appdevforall.codeonthego.utils.Environment
-import org.appdevforall.codeonthego.utils.FeatureFlags
+import org.appdevforall.codeonthego.utils.Experiment
+import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.MainScreenActions
 import org.appdevforall.codeonthego.utils.UrlManager
 import org.appdevforall.codeonthego.utils.applyBottomWindowInsetsPadding
@@ -92,6 +103,7 @@ import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 class MainActivity : EdgeToEdgeIDEActivity() {
 	private val log = LoggerFactory.getLogger(MainActivity::class.java)
@@ -103,8 +115,24 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	private val analyticsManager: IAnalyticsManager by inject()
 	private val recentProjectRepository: RecentProjectRepository by inject()
 	private var feedbackButtonManager: FeedbackButtonManager? = null
+
+	// Where the current touch on the toolbar began; null outside a touch (e.g. a TalkBack
+	// long-press), which counts as the app name.
+	private var titleTouchRegion: TitleRegion? = null
+
+	// Screens whose toolbar title long-press shows MAIN_GET_STARTED.
+	private val getStartedTitleScreens =
+		setOf(
+			SCREEN_MAIN,
+			SCREEN_TEMPLATE_LIST,
+			SCREEN_TEMPLATE_DETAILS,
+			SCREEN_SAVED_PROJECTS,
+			SCREEN_CLONE_REPO,
+			SCREEN_DELETE_PROJECTS,
+		)
 	private var webServer: WebServer? = null
-	private val shortcutManager by lazy { ShortcutManager(applicationContext) }
+	private val keymapStore: KeymapStore by inject()
+	private val keyShortcutDispatcher by lazy { keyShortcutDispatcherFor(keymapStore) }
 
 	// Tracked so a slower, older deep-link resolve (still in flight when a second, faster-resolving
 	// deep link arrives) can tell it's been superseded -- see handleDeepLinkRequest.
@@ -170,6 +198,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onCreate(savedInstanceState)
 
 		MainScreenActions.register(this)
+		reloadKeymap(keymapStore)
 
 		// Start WebServer after installation is complete
 		startWebServer()
@@ -194,15 +223,26 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		// rather than just checking deepLinkRequest != null is what tells a genuinely new/not-yet-acted-
 		// on request apart from the system redelivering the same original launch Intent verbatim after
 		// this same request was already fully handled (see consumedDeepLinkRequests' own docs).
-		if (deepLinkRequest != null && deepLinkRequest !in consumedDeepLinkRequests) {
-			handleDeepLinkRequest(deepLinkRequest)
-		} else if (savedInstanceState == null) {
+		supportFragmentManager.setFragmentResultListener(
+			PackageNameChangeDialogFragment.REQUEST_KEY,
+			this,
+		) { _, _ ->
 			openLastProject()
 		}
 
-		if (FeatureFlags.isExperimentsEnabled) {
-			binding.codeOnTheGoLabel.title = getString(R.string.app_name) + "."
+		if (deepLinkRequest != null && deepLinkRequest !in consumedDeepLinkRequests) {
+			handleDeepLinkRequest(deepLinkRequest)
+		} else if (savedInstanceState == null && !shouldShowPackageNameChangeDialog()) {
+			openLastProject()
 		}
+
+		if (Experiments.enabled) {
+			binding.codeOnTheGoLabel.title = getString(R.string.app_name) + "."
+			// Whole toolbar, not just the ".": the Toolbar's title view has no LinkMovementMethod.
+			binding.codeOnTheGoLabel.setOnClickListener { showExperiments() }
+		}
+
+		trackTitleTouches()
 
 		feedbackButtonManager =
 			FeedbackButtonManager(
@@ -244,22 +284,14 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	}
 
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-		shortcutManager.dispatch(
-			event = event,
-			context = ShortcutContext.MAIN,
-			focusView = currentFocus,
-			hasModal = supportFragmentManager.hasVisibleDialog(),
-			executionContext = mainShortcutExecutionContext,
-		) || super.dispatchKeyEvent(event)
-
-	private val mainShortcutExecutionContext by lazy {
-		ShortcutExecutionContext(
-			ideShortcutActions =
-				IdeShortcutActions {
-					ActionData.create(this)
-				},
-		)
-	}
+		keyShortcutDispatcher.dispatch(
+			event,
+			KeyDispatchRequest(
+				screen = ShortcutContext.MAIN,
+				hasModal = supportFragmentManager.hasVisibleDialog(),
+				focusIsTextInput = currentFocus is EditText,
+			),
+		) { CommandContext(ActionData.create(this), emptyList()) } || super.dispatchKeyEvent(event)
 
 	fun showCreateProject(): Boolean {
 		viewModel.setScreen(SCREEN_TEMPLATE_LIST)
@@ -274,6 +306,15 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	fun showCloneRepository(): Boolean {
 		viewModel.setScreen(SCREEN_CLONE_REPO)
 		return true
+	}
+
+	private fun showExperiments() {
+		DialogUtils
+			.newMaterialDialogBuilder(this)
+			.setTitle(string.title_experiments_on)
+			.setItems(Experiment.entries.map { "${it.label} (${it.jiraKey.removePrefix("ADFA-")})" }.toTypedArray(), null)
+			.setPositiveButton(android.R.string.ok, null)
+			.show()
 	}
 
 	private fun showWarningDialog() {
@@ -293,6 +334,21 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		builder.show()
 	}
 
+	private fun shouldShowPackageNameChangeDialog(): Boolean {
+		if (BuildConfig.APPLICATION_ID == "org.appdevforall.codeonthego" ||
+			System.currentTimeMillis() - GeneralPreferences.packageNameChangeNoticeDismissedAt < TimeUnit.DAYS.toMillis(7)
+		) {
+			return false
+		}
+		if (supportFragmentManager.findFragmentByTag(PackageNameChangeDialogFragment.TAG) == null) {
+			PackageNameChangeDialogFragment().show(
+				supportFragmentManager,
+				PackageNameChangeDialogFragment.TAG,
+			)
+		}
+		return true
+	}
+
 	override fun onConfigurationChanged(newConfig: Configuration) {
 		super.onConfigurationChanged(newConfig)
 		recreateVisibleFragmentView()
@@ -302,6 +358,8 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		super.onResume()
 		MainScreenActions.register(this)
 		feedbackButtonManager?.loadFabPosition()
+		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
+		reloadKeymap(keymapStore)
 	}
 
 	override fun onPause() {
@@ -412,9 +470,10 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		}
 
 		binding.codeOnTheGoLabel.setOnLongClickListener {
-			when (screen) {
-				SCREEN_SAVED_PROJECTS -> showToolTip(PROJECT_RECENT_TOP)
-				SCREEN_TEMPLATE_DETAILS -> showToolTip(SETUP_OVERVIEW)
+			when (titleTouchRegion ?: TitleRegion.APP_NAME) {
+				TitleRegion.APP_NAME -> if (screen in getStartedTitleScreens) showToolTip(MAIN_GET_STARTED)
+				TitleRegion.ELSEWHERE -> if (screen == SCREEN_TEMPLATE_DETAILS) showToolTip(SETUP_OVERVIEW)
+				TitleRegion.DOT -> Unit
 			}
 			true
 		}
@@ -429,6 +488,42 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	private fun showToolTip(tag: String) {
 		TooltipManager.showIdeCategoryTooltip(this, binding.root, tag)
 	}
+
+	// Observes only (returns false), so the toolbar's own click handling is unaffected.
+	@SuppressLint("ClickableViewAccessibility")
+	private fun trackTitleTouches() {
+		binding.codeOnTheGoLabel.setOnTouchListener { _, event ->
+			when (event.actionMasked) {
+				MotionEvent.ACTION_DOWN -> {
+					if (viewModel.currentScreen.value in getStartedTitleScreens) titleTouchRegion = titleRegionAt(event)
+				}
+
+				MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+					titleTouchRegion = null
+				}
+			}
+			false
+		}
+	}
+
+	// The experiments dot shares the title TextView but is reserved for ADFA-6388, so the
+	// app-name glyphs, the dot, and the rest of the toolbar are told apart.
+	private fun titleRegionAt(event: MotionEvent): TitleRegion {
+		val toolbar = binding.codeOnTheGoLabel
+		val titleText = toolbar.title?.toString() ?: return TitleRegion.ELSEWHERE
+		val title = toolbar.children.filterIsInstance<TextView>().firstOrNull { it.text.toString() == titleText }
+		val layout = title?.layout ?: return TitleRegion.ELSEWHERE
+		if (event.y < title.top || event.y >= title.bottom) return TitleRegion.ELSEWHERE
+		val x = event.x - title.left - title.totalPaddingLeft
+		return when {
+			x < layout.getLineLeft(0) -> TitleRegion.ELSEWHERE
+			x < layout.getPrimaryHorizontal(getString(R.string.app_name).length) -> TitleRegion.APP_NAME
+			x < layout.getLineRight(0) -> TitleRegion.DOT
+			else -> TitleRegion.ELSEWHERE
+		}
+	}
+
+	private enum class TitleRegion { APP_NAME, DOT, ELSEWHERE }
 
 	private fun openLastProject() {
 		// bindLayout() is called by super.onCreate() before this method runs
@@ -673,24 +768,29 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 					analyticsManager.trackDeepLink(
 						DeepLinkMetric(
 							request.depth(),
-							if (lookup is DeepLinkProjectLookup.NotFound) {
-								DeepLinkOutcome.PROJECT_NOT_FOUND
-							} else {
-								DeepLinkOutcome.PROJECT_UNVERIFIABLE
+							when (lookup) {
+								DeepLinkProjectLookup.NotFound -> DeepLinkOutcome.PROJECT_NOT_FOUND
+								DeepLinkProjectLookup.NoProjectOpen -> DeepLinkOutcome.NO_PROJECT_OPEN
+								else -> DeepLinkOutcome.PROJECT_UNVERIFIABLE
 							},
-							request.projectName,
+							// A wildcard resolves to nothing here, so there is no name to hash.
+							request.projectName.takeUnless { request.isCurrentProject },
+							request.selector(),
 						),
 					)
+					if (lookup is DeepLinkProjectLookup.NoProjectOpen) {
+						flashError(getString(string.msg_deeplink_no_project_open))
+					}
 					// Consumed even though nothing opened: the project does not exist, so retrying on
 					// every recreate only re-shows "No project named X was found" indefinitely. Recorded
 					// only when this request is still the current one, so a superseded slow resolve
 					// cannot consume the newer request's slot.
 					//
-					// NotFound only. An Unverifiable result -- an EACCES straight after a
-					// storage-permission change, an EIO on a flaky SD/FUSE mount -- says nothing about
-					// whether the project exists, and recording it made a momentary filesystem failure
-					// silence a valid link on every later delivery (ADFA-5067 review).
-					if (lookup is DeepLinkProjectLookup.NotFound && latestDeepLinkRequest === request) {
+					// NotFound and NoProjectOpen only, both definitive. An Unverifiable result -- an EACCES
+					// straight after a storage-permission change, an EIO on a flaky SD/FUSE mount -- says
+					// nothing about whether the project exists, and recording it made a momentary
+					// filesystem failure silence a valid link on every later delivery (ADFA-5067 review).
+					if (lookup !is DeepLinkProjectLookup.Unverifiable && latestDeepLinkRequest === request) {
 						consumedDeepLinkRequests.add(request)
 						// Tracked apart from the general consumed set so the re-forward gate in
 						// onNewIntent can let this request through again -- see the field's docs.

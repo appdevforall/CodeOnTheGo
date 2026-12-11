@@ -12,7 +12,7 @@ import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
  * @author Akash Yadav
  */
 abstract class AbstractDebuggerAction(
-	@DrawableRes private val iconRes: Int,
+	@param:DrawableRes private val iconRes: Int,
 ) : ActionItem {
 	// debugger actions must always be executed in a background thread
 	override var requiresUIThread = false

@@ -1,10 +1,11 @@
 package org.appdevforall.codeonthego.di
 
+import org.appdevforall.codeonthego.repositories.TemplateCollectionRepository
 import org.appdevforall.codeonthego.repositories.TemplateRepository
 import org.appdevforall.codeonthego.repositories.TemplateRepositoryImpl
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.viewmodels.TemplateManagerViewModel
-import org.koin.androidx.viewmodel.dsl.viewModel
+import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 /**
@@ -25,6 +26,7 @@ val templateModule =
 		viewModel {
 			TemplateManagerViewModel(
 				templateRepository = get(),
+				collectionInstalls = get<TemplateCollectionRepository>().installs,
 			)
 		}
 	}

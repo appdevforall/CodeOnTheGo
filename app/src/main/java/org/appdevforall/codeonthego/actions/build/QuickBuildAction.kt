@@ -12,22 +12,30 @@ import androidx.lifecycle.lifecycleScope
 import com.itsaky.androidide.resources.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.EditorActivityAction
 import org.appdevforall.codeonthego.actions.getContext
+import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lookup.Lookup
+import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.builder.BuildService
+import org.appdevforall.codeonthego.projects.isPluginProject
+import org.appdevforall.codeonthego.quickbuild.GradleQuickBuildProvisioner
 import org.appdevforall.codeonthego.quickbuild.QuickBuildGraphWarmUp
+import org.appdevforall.codeonthego.quickbuild.QuickBuildProjectSupport
 import org.appdevforall.codeonthego.utils.flashError
+import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.resolveAttr
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildTone
 import org.appdevforall.cotg.quickbuild.domain.session.toTone
 import org.appdevforall.cotg.quickbuild.service.session.QuickBuildSessionManager
 import org.koin.core.context.GlobalContext
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The Quick Build toolbar action (ADFA-4128, plan 2.6): the first tap starts the session, later taps
@@ -58,6 +66,7 @@ class QuickBuildAction(
 		// Behaviour 5: while the button shows the stop icon, a tap stops. Keyed off exactly the
 		// tone that drew that icon, so the two cannot drift apart.
 		if (currentTone() == QuickBuildTone.BUILDING) {
+			onStopTapped?.invoke()
 			sessionManager.onCancelRequested()
 			return true
 		}
@@ -67,51 +76,10 @@ class QuickBuildAction(
 		// the user never agreed to give up. No caller reaches this today - getActivity() is
 		// non-null on every toolbar path - so refusing is cheaper than defending the branch.
 		val activity = data.getActivity() ?: return false
-
-		// The rest of the tap runs on the ACTIVITY's scope, not this action's: execAction
-		// runs on the actions registry's process-lifetime dispatcher, so an awaited save that
-		// outlived the activity would then post a dialog onto a dead window
-		// (WindowManager$BadTokenException) or provision against whatever project opened next.
-		activity.lifecycleScope.launch(Dispatchers.Main.immediate) {
-			// Flush unsaved editor buffers BEFORE triggering the build. The Quick Build
-			// watcher is filesystem-based, so an unflushed buffer means the build silently
-			// uses stale on-disk content while the editor shows the user's edit. Awaited,
-			// not fire-and-forget: the tap must build what the user sees.
-			val wroteSomething: Boolean
-			try {
-				wroteSomething =
-					sampleDirtyThenSaveAll(
-						areFilesModified = activity::areFilesModified,
-						saveAll = { activity.saveAllResult() },
-					)
-			} catch (e: CancellationException) {
-				// The activity is going away; the tap goes with it. Rethrown rather than
-				// swallowed so the coroutine really unwinds instead of building on.
-				throw e
-			} catch (e: Throwable) {
-				// Do NOT fall through to a build: building stale content is the exact bug
-				// saving first exists to prevent. Tell the user why nothing happened - a
-				// silent `return false` reads as "the button is broken".
-				log.error("Quick Build: could not save open files; not building stale state", e)
-				activity.flashError(R.string.save_failed)
-				return@launch
-			}
-			if (activity.isDestroyed || activity.isFinishing) {
-				log.info("Quick Build: the activity went away during the save; dropping the tap")
-				return@launch
-			}
-			// Confirm-on-switch gate (ADFA-4128): Quick Build installs the proxy app under the
-			// project's real applicationId. If the Standard Run build currently occupies that
-			// id, a tap replaces it, so the activity confirms the clobber first and the build
-			// proceeds only on accept.
-			activity.ensureQuickBuildClobberConfirmed {
-				// Counted here and nowhere earlier, so the event means a Quick Build ran: a stop
-				// tap, a failed save-all and a declined clobber all end without one. Best-effort:
-				// analytics must never block or fail the build action (REVIEW.md section 11).
-				runCatching { GlobalContext.get().get<IAnalyticsManager>().trackFeatureUsed(FEATURE_NAME) }
-					.onFailure { log.warn("Quick Build analytics unavailable", it) }
-				sessionManager.onQuickBuildTapped(wroteSomething)
-			}
+		if (launchTap(activity, sessionManager) == null) {
+			// A plugin's tap is still saving, and it builds the same thing; say so, or the press
+			// reads as a broken button.
+			activity.flashInfoLong(activity.getString(R.string.quick_build_tap_in_flight))
 		}
 		return true
 	}
@@ -127,7 +95,7 @@ class QuickBuildAction(
 		// long-press dropdown row is one line and "Standard build in progress" was cut off at 2x
 		// font scale. The full reason stays on the content description and the blocked-tap flash.
 		val blocked = blockedByStandardBuild(tone, standardBuildInProgress())
-		enabled = !blocked
+		enabled = !blocked && unsupportedProjectReason(context) == null
 		// The label moves with the icon: it is what the long-press dropdown and the
 		// overflow menu read, so leaving it on "Quick Build" while the icon says stop would
 		// offer the user two different actions for one button.
@@ -154,6 +122,118 @@ class QuickBuildAction(
 
 		/** Low-cardinality feature name for [IAnalyticsManager.trackFeatureUsed]. */
 		const val FEATURE_NAME = "quick_build"
+
+		/** How a tap that got past the stop check ended, for a caller that started it (ADFA-6493). */
+		internal enum class TapOutcome {
+			/** The tap was handed to the session; an event sent to it from here on is reduced after the tap. */
+			STARTED,
+
+			/** Saving the open files failed, so nothing was built. */
+			SAVE_FAILED,
+
+			/** The activity went away during the save. */
+			ACTIVITY_GONE,
+
+			/** The user declined to replace the app installed under the project's application ID. */
+			DECLINED,
+		}
+
+		/** Told of a stop tapped here, for a plugin-started run to report as cancelled (ADFA-6493). */
+		@Volatile
+		internal var onStopTapped: (() -> Unit)? = null
+
+		/**
+		 * Set while a tap is saving or asking about the installed app. The toolbar and a plugin
+		 * tap from different threads, and two taps at once would each save, each ask, and each
+		 * build.
+		 */
+		private val tapInFlight = AtomicBoolean(false)
+
+		/**
+		 * Runs a Quick Build tap: save the open files, confirm replacing an installed app, then
+		 * hand the tap to [sessionManager]. The toolbar button and the plugin API both start
+		 * Quick Build here, so they cannot drift apart.
+		 *
+		 * @param beforeSession asked on the main thread just before the tap reaches the session;
+		 *   false drops it, for a caller that cancelled while the tap was saving or asking.
+		 * @param onOutcome told once how the tap ended, unless the activity is destroyed or
+		 *   [beforeSession] drops the tap; the returned job then completes without it.
+		 * @return the tap's job, or null when another tap is still in flight and this one is dropped.
+		 */
+		internal fun launchTap(
+			activity: EditorHandlerActivity,
+			sessionManager: QuickBuildSessionManager,
+			beforeSession: () -> Boolean = { true },
+			onOutcome: (TapOutcome) -> Unit = {},
+		): Job? {
+			if (!tapInFlight.compareAndSet(false, true)) {
+				log.info("Quick Build: a tap is already in flight; dropping this one")
+				return null
+			}
+			return startTap(activity, sessionManager, beforeSession, onOutcome)
+				.also { it.invokeOnCompletion { tapInFlight.set(false) } }
+		}
+
+		private fun startTap(
+			activity: EditorHandlerActivity,
+			sessionManager: QuickBuildSessionManager,
+			beforeSession: () -> Boolean,
+			onOutcome: (TapOutcome) -> Unit,
+		): Job =
+			// The tap runs on the ACTIVITY's scope, not the action's: execAction runs on the
+			// actions registry's process-lifetime dispatcher, so an awaited save that outlived
+			// the activity would then post a dialog onto a dead window
+			// (WindowManager$BadTokenException) or provision against whatever project opened next.
+			activity.lifecycleScope.launch(Dispatchers.Main.immediate) {
+				// Flush unsaved editor buffers BEFORE triggering the build. The Quick Build
+				// watcher is filesystem-based, so an unflushed buffer means the build silently
+				// uses stale on-disk content while the editor shows the user's edit. Awaited,
+				// not fire-and-forget: the tap must build what the user sees.
+				val wroteSomething: Boolean
+				try {
+					wroteSomething =
+						sampleDirtyThenSaveAll(
+							areFilesModified = activity::areFilesModified,
+							saveAll = { activity.saveAllResult() },
+						)
+				} catch (e: CancellationException) {
+					// The activity is going away; the tap goes with it. Rethrown rather than
+					// swallowed so the coroutine really unwinds instead of building on.
+					throw e
+				} catch (e: Throwable) {
+					// Do NOT fall through to a build: building stale content is the exact bug
+					// saving first exists to prevent. Tell the user why nothing happened - a
+					// silent `return false` reads as "the button is broken".
+					log.error("Quick Build: could not save open files; not building stale state", e)
+					activity.flashError(R.string.save_failed)
+					onOutcome(TapOutcome.SAVE_FAILED)
+					return@launch
+				}
+				if (activity.isDestroyed || activity.isFinishing) {
+					log.info("Quick Build: the activity went away during the save; dropping the tap")
+					onOutcome(TapOutcome.ACTIVITY_GONE)
+					return@launch
+				}
+				// Confirm-on-switch gate (ADFA-4128): Quick Build installs the proxy app under the
+				// project's real applicationId. If the Standard Run build currently occupies that
+				// id, a tap replaces it, so the activity confirms the clobber first and the build
+				// proceeds only on accept.
+				if (!activity.awaitQuickBuildClobberConfirmed()) {
+					onOutcome(TapOutcome.DECLINED)
+					return@launch
+				}
+				if (!beforeSession()) {
+					log.info("Quick Build: the tap was cancelled before it started")
+					return@launch
+				}
+				// Counted here and nowhere earlier, so the event means a Quick Build ran: a stop
+				// tap, a failed save-all and a declined clobber all end without one. Best-effort:
+				// analytics must never block or fail the build action (REVIEW.md section 11).
+				runCatching { GlobalContext.get().get<IAnalyticsManager>().trackFeatureUsed(FEATURE_NAME) }
+					.onFailure { log.warn("Quick Build analytics unavailable", it) }
+				sessionManager.onQuickBuildTapped(wroteSomething)
+				onOutcome(TapOutcome.STARTED)
+			}
 
 		/**
 		 * The one bit the tap carries across the save/watch boundary: whether the save-all
@@ -201,6 +281,54 @@ class QuickBuildAction(
 		fun isBlockedByStandardBuild(): Boolean = blockedByStandardBuild(currentTone(), standardBuildInProgress())
 
 		/**
+		 * Why the bolt is greyed out for the open project, or null when Quick Build can run it:
+		 * a plugin project builds no runnable app, and a release variant is not debuggable.
+		 *
+		 * @param tone what the button is presenting; the stop button of a running Quick Build
+		 *   stays tappable whatever is selected now.
+		 * @param isPluginProject whether the open project builds a plugin package.
+		 * @param variantName the Build Variants selection, or null while the project model has none.
+		 */
+		@StringRes
+		internal fun unsupportedProjectMessage(
+			tone: QuickBuildTone,
+			isPluginProject: Boolean,
+			variantName: String?,
+		): Int? =
+			if (tone == QuickBuildTone.BUILDING) {
+				null
+			} else {
+				QuickBuildProjectSupport.unsupportedProjectTypeMessage(isPluginProject)
+					?: variantName?.let(QuickBuildProjectSupport::nonDebuggableVariantMessage)
+			}
+
+		/**
+		 * The live reading of [unsupportedProjectMessage] as text, so the toolbar's spoken label
+		 * gives the same reason the button is greyed for.
+		 */
+		fun unsupportedProjectReason(context: Context): String? {
+			val variantName = GradleQuickBuildProvisioner.selectedVariantName()
+			val message =
+				unsupportedProjectMessage(
+					currentTone(),
+					IProjectManager.getInstance().isPluginProject(),
+					variantName,
+				) ?: return null
+			return context.getString(message, variantName)
+		}
+
+		/**
+		 * Why the bolt is greyed out right now, for the toolbar to show when it is tapped anyway;
+		 * null when the bolt is enabled.
+		 */
+		fun disabledReason(context: Context): String? =
+			if (isBlockedByStandardBuild()) {
+				context.getString(R.string.quick_build_standard_build_in_progress)
+			} else {
+				unsupportedProjectReason(context)
+			}
+
+		/**
 		 * Whether a build the USER started is running - [BuildService.isUserVisibleBuildInProgress],
 		 * not the raw flag, which an internal Quick Build build also sets.
 		 */
@@ -227,11 +355,8 @@ class QuickBuildAction(
 			when (tone) {
 				QuickBuildTone.READY -> R.drawable.ic_quick_build
 
-				// Behaviour 1: a running build shows the STANDARD build's stop button, not a
-				// variant of the bolt, which reads as "a build is running" to someone who does
-				// not already know the feature. The stop square spins inside a ring rather than
-				// sitting still, so the ~90 s a proxy app build takes does not read as a hang.
-				QuickBuildTone.BUILDING -> R.drawable.ic_quick_build_building
+				// Behaviour 1: the Run button's own stop icon, so both buttons say "a build is running" the same way.
+				QuickBuildTone.BUILDING -> R.drawable.ic_stop_daemons
 
 				// The hollow bolt: still plainly the Quick Build button, but not the filled
 				// "ready and fast" one. A full build during ordinary editing is normal work,

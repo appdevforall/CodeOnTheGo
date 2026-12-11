@@ -56,13 +56,14 @@
         android:enableOnBackInvokedCallback="true"
         android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher_cogo"
         android:label="@string/app_name"
         android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:preserveLegacyExternalStorage="true"
         android:requestLegacyExternalStorage="true"
         android:resizeableActivity="true"
+        android:roundIcon="@mipmap/ic_launcher_cogo_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.AndroidIDE"
         android:usesCleartextTraffic="true"
@@ -162,7 +163,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-        <!-- Receives a .cgp/.cgt file opened from outside the app (e.g. an email attachment).
+        <!-- Receives a .cgp/.cgt file opened from outside the app (e.g. an email attachment), and a .cgt
+             handed over by the editor's Install action (an explicit intent with a FileProvider Uri).
              Neither extension has a registered MIME type, so the incoming intent may be typed
              (e.g. "application/octet-stream") or untyped (a bare Uri with no type) depending on
              the sending app. Within a single <intent-filter>, a mimeType on any <data> element
@@ -356,6 +358,18 @@
             tools:ignore="ExportedReceiver">
             <intent-filter>
                 <action android:name="org.appdevforall.codeonthego.installer.INSTALL_PACKAGE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The SQLite debugger library in an app built here reports its token and port. The sender
+         is another app, so it is exported; the receiver ignores apps it has no pairing row for. -->
+        <receiver
+            android:name="org.appdevforall.codeonthego.sqlitedebugger.DebuggerEndpointReceiver"
+            android:enabled="true"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="org.appdevforall.codeonthego.SQLITE_DEBUGGER_ENDPOINT" />
             </intent-filter>
         </receiver>
 

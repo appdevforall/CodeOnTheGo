@@ -1,75 +1,38 @@
 package org.appdevforall.codeonthego.shortcuts.groups
 
-import android.content.Context
 import android.view.KeyEvent
 import com.itsaky.androidide.resources.R
 import org.appdevforall.codeonthego.actions.main.OpenTerminalAction
 import org.appdevforall.codeonthego.actions.main.PreferencesAction
+import org.appdevforall.codeonthego.actions.sidebar.FileTreeSidebarAction
 import org.appdevforall.codeonthego.actions.sidebar.PreferencesSidebarAction
 import org.appdevforall.codeonthego.actions.sidebar.TerminalSidebarAction
-import org.appdevforall.codeonthego.shortcuts.KeyShortcut
-import org.appdevforall.codeonthego.shortcuts.ShortcutCategory
+import org.appdevforall.codeonthego.commands.DismissCommand
+import org.appdevforall.codeonthego.commands.OpenKeymapFileCommand
+import org.appdevforall.codeonthego.commands.ShowBottomPanelCommand
+import org.appdevforall.codeonthego.commands.ShowSidebarCommand
+import org.appdevforall.codeonthego.shortcuts.Keybinding
 import org.appdevforall.codeonthego.shortcuts.ShortcutContext
-import org.appdevforall.codeonthego.shortcuts.ShortcutDefinition
 
 internal class WindowsAndDisplayGroup : ShortcutGroup {
-	override fun shortcuts(context: Context): List<ShortcutDefinition> =
+	override fun shortcuts(): List<Keybinding> =
 		listOf(
-			ShortcutDefinition(
-				id = ShortcutDefinitionIds.OPEN_TERMINAL,
-				title = context.getString(R.string.shortcut_open_terminal),
-				bindings =
-					listOf(
-						KeyShortcut.ctrlAlt(KeyEvent.KEYCODE_T),
-					),
-				category = ShortcutCategory.WINDOWS_AND_DISPLAY,
-				contexts =
-					setOf(
-						ShortcutContext.EDITOR,
-					),
-				actionId = TerminalSidebarAction.ID,
+			defaultBinding(alt(KeyEvent.KEYCODE_F12), TerminalSidebarAction.ID, ShortcutContext.EDITOR),
+			defaultBinding(alt(KeyEvent.KEYCODE_F12), OpenTerminalAction.ID, ShortcutContext.MAIN),
+			defaultBinding(ctrlAlt(KeyEvent.KEYCODE_S), PreferencesSidebarAction.ID, ShortcutContext.EDITOR),
+			defaultBinding(ctrlAlt(KeyEvent.KEYCODE_S), PreferencesAction.ID, ShortcutContext.MAIN),
+			editorCommandBinding(
+				alt(KeyEvent.KEYCODE_1),
+				ShowSidebarCommand.ID,
+				mapOf(ShowSidebarCommand.PARAM_DESTINATION to FileTreeSidebarAction.ID),
 			),
-			ShortcutDefinition(
-				id = ShortcutDefinitionIds.OPEN_TERMINAL_MAIN,
-				title = context.getString(R.string.shortcut_open_terminal),
-				bindings =
-					listOf(
-						KeyShortcut.ctrlAlt(KeyEvent.KEYCODE_T),
-					),
-				category = ShortcutCategory.WINDOWS_AND_DISPLAY,
-				contexts =
-					setOf(
-						ShortcutContext.MAIN,
-					),
-				actionId = OpenTerminalAction.ID,
+			editorCommandBinding(
+				// Android Studio binds no key to its Build window; Alt+4 is its Run window, where build output shows.
+				alt(KeyEvent.KEYCODE_4),
+				ShowBottomPanelCommand.ID,
+				mapOf(ShowBottomPanelCommand.PARAM_TAB to "buildOutput"),
 			),
-			ShortcutDefinition(
-				id = ShortcutDefinitionIds.OPEN_PREFERENCES,
-				title = context.getString(R.string.shortcut_open_preferences),
-				bindings =
-					listOf(
-						KeyShortcut.ctrl(KeyEvent.KEYCODE_COMMA),
-					),
-				category = ShortcutCategory.WINDOWS_AND_DISPLAY,
-				contexts =
-					setOf(
-						ShortcutContext.EDITOR,
-					),
-				actionId = PreferencesSidebarAction.ID,
-			),
-			ShortcutDefinition(
-				id = ShortcutDefinitionIds.OPEN_PREFERENCES_MAIN,
-				title = context.getString(R.string.shortcut_open_preferences),
-				bindings =
-					listOf(
-						KeyShortcut.ctrl(KeyEvent.KEYCODE_COMMA),
-					),
-				category = ShortcutCategory.WINDOWS_AND_DISPLAY,
-				contexts =
-					setOf(
-						ShortcutContext.MAIN,
-					),
-				actionId = PreferencesAction.ID,
-			),
+			editorCommandBinding(unmodified(KeyEvent.KEYCODE_ESCAPE), DismissCommand.ID, emptyMap()),
+			editorCommandBinding(ctrlShift(KeyEvent.KEYCODE_COMMA), OpenKeymapFileCommand.ID, emptyMap()),
 		)
 }

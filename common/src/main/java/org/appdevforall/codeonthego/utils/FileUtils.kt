@@ -24,6 +24,12 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 
 private const val UTF8_SNIFF_LENGTH = 24
 
@@ -38,6 +44,8 @@ private const val UTF8_SNIFF_LENGTH = 24
  * bitmap-decoding helpers ([FileUtil.decodeSampleBitmapFromPath], [FileUtil.getScaledBitmap]).
  */
 object FileUtils {
+	private val log = LoggerFactory.getLogger(FileUtils::class.java)
+
 	/**
 	 * Sniffs whether [file] looks like valid UTF-8 by decoding only its first
 	 * [UTF8_SNIFF_LENGTH] bytes; a large file with invalid bytes past that sample still passes.
@@ -95,9 +103,50 @@ object FileUtils {
 		return result
 	}
 
-	/** Deletes [file], recursing into directories. Returns whether everything was removed. */
+	/**
+	 * Deletes [file], recursing into directories, without following links: a link, [file] included,
+	 * is deleted as a link and the files it points to are left alone.
+	 *
+	 * Returns whether [file] is gone, so `true` for a path that doesn't exist. Keeps going past an
+	 * entry it can't delete.
+	 */
 	@JvmStatic
-	fun delete(file: File): Boolean = file.deleteRecursively()
+	fun delete(file: File): Boolean {
+		val root = file.toPath()
+		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return true
+		val visitor =
+			object : SimpleFileVisitor<Path>() {
+				override fun visitFile(
+					file: Path,
+					attrs: BasicFileAttributes,
+				) = tryDelete(file)
+
+				override fun visitFileFailed(
+					file: Path,
+					exc: IOException,
+				) = tryDelete(file)
+
+				override fun postVisitDirectory(
+					dir: Path,
+					exc: IOException?,
+				) = tryDelete(dir)
+
+				private fun tryDelete(path: Path): FileVisitResult {
+					try {
+						Files.deleteIfExists(path)
+					} catch (e: IOException) {
+						log.debug("Could not delete {}", path, e)
+					}
+					return FileVisitResult.CONTINUE
+				}
+			}
+		try {
+			Files.walkFileTree(root, visitor)
+		} catch (e: IOException) {
+			log.debug("Could not walk {}", root, e)
+		}
+		return !Files.exists(root, LinkOption.NOFOLLOW_LINKS)
+	}
 
 	/** @see delete */
 	@JvmStatic
