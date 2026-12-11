@@ -247,6 +247,7 @@ data class QueryLimits(
 )
 
 data class QueryResult(
+	/** Each column's name, as `sqlite3_column_name` gives it, cut to at most 256 bytes on a character boundary. */
 	val columns: List<String>,
 	/** Each value is null, [Long], [Double], [String] or [ByteArray]. Doubles may be NaN or infinite. */
 	val rows: List<List<Any?>>,
@@ -258,7 +259,10 @@ data class QueryResult(
 	 * is whole and not listed, one byte more is. [truncatedCells] is its size.
 	 */
 	val truncatedCellIndexes: Set<Long> = emptySet(),
-	/** Each column's declared type, as `sqlite3_column_decltype` gives it; null for an expression. */
+	/**
+	 * Each column's declared type, as `sqlite3_column_decltype` gives it, cut to at most 256 bytes on a
+	 * character boundary; null for an expression.
+	 */
 	val declaredTypes: List<String?> = List(columns.size) { null },
 ) {
 	fun isTruncated(
