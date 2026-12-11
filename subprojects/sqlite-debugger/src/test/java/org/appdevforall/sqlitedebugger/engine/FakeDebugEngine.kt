@@ -28,6 +28,9 @@ class FakeDebugEngine(
 	private val buffered = ArrayDeque<Event>()
 	private var lastSeq = 0L
 
+	/** The new seq of each STATEMENT [addEvent] renumbered, by its old seq. */
+	private val renumbered = HashMap<Long, Long>()
+
 	var clientConnected = false
 		private set
 
@@ -74,10 +77,14 @@ class FakeDebugEngine(
 	/** Adds [event] as the next one, numbered after the events before it whatever its own [Event.seq]. */
 	fun addEvent(event: Event) {
 		lastSeq++
-		// A native STATEMENT's execution id is its own seq: keep it so when the seq changes. Null ids, and the
-		// parent ids of ROW and PROFILE events, stay as given.
+		// A native STATEMENT's execution id is its own seq: keep it so when the seq changes, and move the ROW and
+		// PROFILE events added after it that name its old seq along with it. Null ids, and ids of no STATEMENT
+		// added this way, stay as given.
 		val own = event.kind == EventKind.STATEMENT && event.executionId == event.seq
-		buffered.addLast(event.copy(seq = lastSeq, executionId = if (own) lastSeq else event.executionId))
+		if (own) renumbered[event.seq] = lastSeq
+		val child = event.kind == EventKind.ROW || event.kind == EventKind.PROFILE
+		val id = event.executionId?.let { if (child) renumbered[it] ?: it else it }
+		buffered.addLast(event.copy(seq = lastSeq, executionId = if (own) lastSeq else id))
 	}
 
 	/** Drops the [count] oldest buffered events, as a full native buffer would. */

@@ -35,11 +35,12 @@ class FakeDebugEngineTest {
 	}
 
 	/**
-	 * The native STATEMENT's execution id is its own seq, so the fake's renumbering moves it along. Null ids
-	 * and the parent ids of other kinds are left as given.
+	 * The native STATEMENT's execution id is its own seq, so the fake's renumbering moves it along, and its
+	 * ROW and PROFILE events with it. Null ids, ids of no renumbered STATEMENT, and a STATEMENT's id that is
+	 * not its own seq are left as given.
 	 */
 	@Test
-	fun `renumbering a STATEMENT keeps its execution id equal to its seq`() {
+	fun `renumbering a STATEMENT keeps its execution id equal to its seq and its events linked`() {
 		val engine = FakeDebugEngine()
 
 		fun event(
@@ -51,9 +52,12 @@ class FakeDebugEngineTest {
 		engine.addEvent(event(EventKind.ROW, 78, 77))
 		engine.addEvent(event(EventKind.STATEMENT, 79, null))
 		engine.addEvent(event(EventKind.STATEMENT, 80, 77))
+		engine.addEvent(event(EventKind.PROFILE, 81, 77))
+		engine.addEvent(event(EventKind.ROW, 82, 50))
+		engine.addEvent(event(EventKind.PROFILE, 83, null))
 
 		val events = engine.readEvents(0, Int.MAX_VALUE).events
-		assertThat(events.map { it.seq }).containsExactly(1L, 2L, 3L, 4L).inOrder()
-		assertThat(events.map { it.executionId }).containsExactly(1L, 77L, null, 77L).inOrder()
+		assertThat(events.map { it.seq }).containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L).inOrder()
+		assertThat(events.map { it.executionId }).containsExactly(1L, 1L, null, 77L, 1L, 50L, null).inOrder()
 	}
 }
