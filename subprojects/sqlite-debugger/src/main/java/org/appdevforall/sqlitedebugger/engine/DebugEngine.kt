@@ -29,8 +29,19 @@ interface DebugEngine {
 		maxBytes: Int,
 	): EventBatch
 
-	/** While true, statements are recorded with their bound values written in. */
+	/** While true, statements are recorded with their bound values written in, and rows if [setRowCapture] is on. */
 	fun setClientConnected(connected: Boolean)
+
+	/**
+	 * Records the first [maxRowsPerStatement] rows of each statement as [EventKind.ROW] events while a
+	 * client is connected; 0 turns it off, as at install. A TEXT value is cut at [maxValueBytes], a longer
+	 * BLOB keeps no bytes, and a row's data stops at [maxRowBytes] (`sqlitedbg_set_row_capture`).
+	 */
+	fun setRowCapture(
+		maxRowsPerStatement: Int,
+		maxValueBytes: Int,
+		maxRowBytes: Int,
+	)
 
 	/**
 	 * Opens [path] for the server: read-only (an authorizer refuses writes) unless [writable]. Either
@@ -57,30 +68,56 @@ interface ServerConnection : Closeable {
 	 * progress handler on this server connection) once [deadlineMillis] (System.currentTimeMillis
 	 * clock) has passed.
 	 *
+	 * [argNames] null binds [args] by position, `?NNN` by its number; otherwise `argNames[i]` names the
+	 * parameter `args[i]` goes to, written as in the SQL (`:id`, `@id`, `$id`, `?3`) or bare (`id`, for
+	 * any of `:`, `@` and `$`). Every parameter must get exactly one value and every name must be used.
+	 *
 	 * @throws DebugEngineException for SQLite errors, SQL with no statement or more than one, a
-	 *   refused write, or the deadline.
+	 *   refused write, the deadline, or arguments that do not match the SQL's parameters (SQLITE_RANGE).
+	 * @throws IllegalArgumentException for invalid arguments, before any native code runs, such as [argNames] not null
+	 *   and of a different size from [args], a negative [offset], a [limits] row cap or byte budget not above 0 (or a
+	 *   negative cell cap), or a value in [args] of a type it cannot bind (other than null, Long, Int, Short,
+	 *   Byte, Double, Float, String and ByteArray).
 	 */
 	fun query(
 		sql: String,
 		args: List<Any?>,
+		argNames: List<String>?,
 		offset: Long,
 		limits: QueryLimits,
 		deadlineMillis: Long,
 	): QueryResult
 
 	/**
-	 * Runs [sql], one statement that writes, to its end in autocommit, with [args] bound as in [query]; rows it
-	 * returns (RETURNING) are dropped. Needs a connection opened with `writable = true`. The statement is
-	 * stopped and rolled back once [deadlineMillis] has passed, or once it has held the write lock for
-	 * SQLITEDBG_SERVER_NON_WAL_MS (1.5 s), waiting to commit included, whichever is first: the app's own writes
-	 * wait for that lock. A deadline that passes while the statement is prepared stops it before it starts.
+	 * Runs [sql], one statement that writes, in autocommit, with [args] bound as in [query] (by name when
+	 * [argNames] is not null), and returns the rows it returns within [limits] as [query] does, from the first
+	 * row, with no offset: paging would run the write again. Any statement accepted here may return rows, such
+	 * as RETURNING or an EXPLAIN of a write, and a statement with no result columns (PRAGMA incremental_vacuum)
+	 * runs to its end. Every change is committed however many rows are returned ([ExecuteResult.rows] has
+	 * hasMore). Needs a connection opened with
+	 * `writable = true`. The statement is stopped, and SQLite rolls it back, once [deadlineMillis] has passed,
+	 * or once it has held the write lock for SQLITEDBG_SERVER_NON_WAL_MS (1.5 s), waiting to commit included,
+	 * whichever is first: the app's own writes wait for that lock. The limits are best effort, though: a write
+	 * cut at the row or size limit is committed in full. A deadline that passes while the statement is prepared
+	 * stops it before it starts. A statement that fails, even after rows came back, returns no rows and SQLite
+	 * rolls it back, except that FAIL conflict resolution keeps the rows changed before the failing one, which the
+	 * error counts, and rows written by triggers or foreign key actions may be kept too, which the error warns of.
+	 * A failure building the result after the write finished (an allocation failure) can leave the write
+	 * committed, so a failed call is not always safe to retry. Only a [DebugEngineException] built inside JNI says whether the write was
+	 * committed or may not have been; an [OutOfMemoryError], such as one while the Kotlin result is built after
+	 * JNI returned, does not, so never retry after one without checking the data. A transaction left open on the
+	 * connection is rolled back before the statement runs.
 	 *
 	 * @throws DebugEngineException as [query] does, and for a statement that does not write
-	 *   (`sqlite3_stmt_readonly`), a transaction statement, or a refused PRAGMA.
+	 *   (`sqlite3_stmt_readonly`), a transaction statement, a refused PRAGMA, or a failed commit.
+	 * @throws IllegalArgumentException as [query] does, for invalid arguments, such as [argNames] and [args] of
+	 *   different sizes, bad [limits], or a value in [args] of a type it cannot bind.
 	 */
 	fun execute(
 		sql: String,
 		args: List<Any?>,
+		argNames: List<String>?,
+		limits: QueryLimits,
 		deadlineMillis: Long,
 	): ExecuteResult
 }
@@ -98,6 +135,12 @@ data class ExecuteResult(
 	 * assigns itself, reads as null; 0 and other negative rowids are reported.
 	 */
 	val lastInsertRowid: Long?,
+	/**
+	 * The rows the statement returned, as [ServerConnection.query] returns rows: those of RETURNING, or of any
+	 * other statement accepted that returns rows (an EXPLAIN of a write, say), within the row limit; no columns
+	 * when it returns none.
+	 */
+	val rows: QueryResult = QueryResult(emptyList(), emptyList(), 0, false),
 )
 
 data class AppConnection(
@@ -124,6 +167,12 @@ enum class EventKind(
 
 	/** The app asked SQLite to close the connection; [Event.sql] is empty. */
 	CLOSE(3),
+
+	/**
+	 * A statement returned a row, recorded only while a client is connected and row recording is on.
+	 * [Event.row] holds its values, [Event.rows] its number in the statement; [Event.sql] is empty.
+	 */
+	ROW(4),
 }
 
 data class Event(
@@ -136,10 +185,53 @@ data class Event(
 	/** Set for [EventKind.PROFILE] only. */
 	val durationNanos: Long?,
 	val sql: String,
-	/** [sql] was cut at the extension's limit. */
+	/** [sql] was cut at the extension's limit, or for [EventKind.ROW], [row] was (see [RowValues]). */
 	val truncated: Boolean,
 	/** [sql] has its bound values written in. */
 	val expanded: Boolean,
+	/**
+	 * [EventKind.PROFILE]: the rows the statement returned, recorded or not. [EventKind.ROW]: the row's
+	 * number in its statement, from 1. Null otherwise, and for a statement the extension did not see start.
+	 */
+	val rows: Long? = null,
+	/**
+	 * [EventKind.PROFILE] of a statement that may write: the rows it changed itself, as
+	 * `sqlite3_changes64` counts them (not those changed by triggers); 0 when it changed none. Null for a
+	 * read-only statement, for the other kinds, and when the statement had not finished (reset or finalized
+	 * part way, or its step returned `SQLITE_BUSY`), as the count is then unknown.
+	 */
+	val changes: Long? = null,
+	/**
+	 * [EventKind.PROFILE]: rows went unrecorded while row recording was on, because the statement returned
+	 * more than the per-statement limit, or because the producer could not record a row (the byte budget
+	 * was below a row header, or an allocation failed).
+	 */
+	val rowsCut: Boolean = false,
+	/** [EventKind.ROW] only: the row's values. */
+	val row: RowValues? = null,
+	/**
+	 * The run of a statement this event belongs to: the [seq] of its [EventKind.STATEMENT] event, on that
+	 * event and on the [EventKind.PROFILE] and [EventKind.ROW] events of the run. Null when there is none or
+	 * it is unknown, and for [EventKind.CLOSE].
+	 */
+	val executionId: Long? = null,
+)
+
+data class RowValues(
+	/** The statement's column count. */
+	val columnCount: Int,
+	/**
+	 * The values kept, in column order: null, [Long], [Double], [String] or [ByteArray]. Fewer than
+	 * [columnCount] when the row's data reached its limit.
+	 */
+	val values: List<Any?>,
+	/** Indexes into [values] of TEXT and BLOB values over the value limit: a TEXT keeps a prefix, a BLOB an empty [ByteArray]. */
+	val cutIndexes: Set<Int>,
+	/**
+	 * The whole size in bytes (`sqlite3_column_bytes`) of each value in [cutIndexes], by index. A cut BLOB
+	 * keeps no bytes, so this is all that is known of it. Empty when the source does not record sizes.
+	 */
+	val cutSizes: Map<Int, Int> = emptyMap(),
 )
 
 data class EventBatch(
@@ -167,6 +259,7 @@ data class QueryLimits(
 )
 
 data class QueryResult(
+	/** Each column's name, as `sqlite3_column_name` gives it, cut to at most 256 bytes on a character boundary. */
 	val columns: List<String>,
 	/** Each value is null, [Long], [Double], [String] or [ByteArray]. Doubles may be NaN or infinite. */
 	val rows: List<List<Any?>>,
@@ -178,6 +271,11 @@ data class QueryResult(
 	 * is whole and not listed, one byte more is. [truncatedCells] is its size.
 	 */
 	val truncatedCellIndexes: Set<Long> = emptySet(),
+	/**
+	 * Each column's declared type, as `sqlite3_column_decltype` gives it, cut to at most 256 bytes on a
+	 * character boundary; null for an expression.
+	 */
+	val declaredTypes: List<String?> = List(columns.size) { null },
 ) {
 	fun isTruncated(
 		row: Int,

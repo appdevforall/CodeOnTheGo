@@ -21,6 +21,11 @@ SQLITE_EXTENSION_INIT3
 
 #define BRIDGE_CLASS "org/appdevforall/sqlitedebugger/engine/NativeBridge"
 #define EXCEPTION_CLASS "org/appdevforall/sqlitedebugger/engine/DebugEngineException"
+// The most bytes of a column's name or declared type a query returns. A quoted name can be any length,
+// SQLite keeps any run of identifiers, or one quoted identifier of any length, as the type, and neither
+// is counted in max_total, so a short query naming such a column many times would otherwise copy it
+// each time.
+#define SQLITEDBG_MAX_COLUMN_META_BYTES 256
 
 static jclass g_object, g_string, g_array_list, g_long, g_double, g_exception;
 static jmethodID g_string_from_bytes, g_list_init, g_list_add, g_long_value_of, g_double_value_of, g_exception_init;
@@ -167,6 +172,13 @@ static void bridge_set_client_connected(JNIEnv *env, jclass cls, jboolean connec
 	sqlitedbg_set_client_connected(connected ? 1 : 0);
 }
 
+static void bridge_set_row_capture(JNIEnv *env, jclass cls, jint max_rows, jint max_value_bytes, jint max_row_bytes) {
+	(void)env;
+	(void)cls;
+	sqlitedbg_set_row_capture(max_rows > 0 ? (uint32_t)max_rows : 0, max_value_bytes > 0 ? (uint32_t)max_value_bytes : 0,
+	                          max_row_bytes > 0 ? (uint32_t)max_row_bytes : 0);
+}
+
 // server connections
 
 static jlong bridge_open_server(JNIEnv *env, jclass cls, jbyteArray path, jboolean writable) {
@@ -266,49 +278,79 @@ static int busy_cb(void *p, int count) {
 	return 1;
 }
 
-// Binds args[i] to parameter i + 1. Returns SQLITE_OK or a code with *message set.
-static int bind_args(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, jobjectArray args, const char **message) {
+// Binds v (null, Long, Double, String or byte[]) to parameter idx (from 1).
+static int bind_value(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, int idx, jobject v, const char **message) {
+	int rc;
+	if (!v) {
+		rc = sqlite3_bind_null(st, idx);
+	} else if ((*env)->IsInstanceOf(env, v, g_long)) {
+		jmethodID m = (*env)->GetMethodID(env, g_long, "longValue", "()J");
+		rc = sqlite3_bind_int64(st, idx, (sqlite3_int64)(*env)->CallLongMethod(env, v, m));
+	} else if ((*env)->IsInstanceOf(env, v, g_double)) {
+		jmethodID m = (*env)->GetMethodID(env, g_double, "doubleValue", "()D");
+		rc = sqlite3_bind_double(st, idx, (*env)->CallDoubleMethod(env, v, m));
+	} else if ((*env)->IsInstanceOf(env, v, g_string)) {
+		jsize len = (*env)->GetStringLength(env, (jstring)v);
+		const jchar *chars = (*env)->GetStringChars(env, (jstring)v, NULL);
+		if (!chars) return SQLITE_NOMEM;
+		rc = sqlite3_bind_text16(st, idx, chars, len * 2, SQLITE_TRANSIENT);
+		(*env)->ReleaseStringChars(env, (jstring)v, chars);
+	} else {
+		jclass bytes_class = (*env)->FindClass(env, "[B");
+		int is_bytes = bytes_class && (*env)->IsInstanceOf(env, v, bytes_class);
+		if (bytes_class) (*env)->DeleteLocalRef(env, bytes_class);
+		if (!is_bytes) {
+			*message = "unsupported argument type";
+			return SQLITE_MISUSE;
+		}
+		jsize len = (*env)->GetArrayLength(env, (jbyteArray)v);
+		void *copy = malloc(len ? (size_t)len : 1);
+		if (!copy) return SQLITE_NOMEM;
+		(*env)->GetByteArrayRegion(env, (jbyteArray)v, 0, len, (jbyte *)copy);
+		rc = sqlite3_bind_blob64(st, idx, copy, (sqlite3_uint64)len, SQLITE_TRANSIENT);
+		free(copy);
+	}
+	if (rc != SQLITE_OK) {
+		*message = sqlite3_errmsg(db);
+		return rc;
+	}
+	return (*env)->ExceptionCheck(env) ? SQLITE_ERROR : SQLITE_OK;
+}
+
+// Binds args by position, ? and ?NNN alike: args[i] to parameter i + 1. Their number must be the
+// statement's parameter count: a missing one would be bound as NULL and the query would run,
+// returning a plausible empty result.
+static int bind_positional(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, jobjectArray args, const char **message) {
+	int wanted = sqlite3_bind_parameter_count(st);
 	jsize count = (*env)->GetArrayLength(env, args);
+	if (count != wanted) {
+		char msg[96];
+		snprintf(msg, sizeof msg, "the statement has %d parameter(s) but %d argument(s) were given", wanted, (int)count);
+		throw_engine(env, SQLITE_RANGE, msg);
+		return SQLITE_RANGE;
+	}
 	for (jsize i = 0; i < count; i++) {
 		jobject v = (*env)->GetObjectArrayElement(env, args, i);
-		int rc;
-		if (!v) {
-			rc = sqlite3_bind_null(st, i + 1);
-		} else if ((*env)->IsInstanceOf(env, v, g_long)) {
-			jmethodID m = (*env)->GetMethodID(env, g_long, "longValue", "()J");
-			rc = sqlite3_bind_int64(st, i + 1, (sqlite3_int64)(*env)->CallLongMethod(env, v, m));
-		} else if ((*env)->IsInstanceOf(env, v, g_double)) {
-			jmethodID m = (*env)->GetMethodID(env, g_double, "doubleValue", "()D");
-			rc = sqlite3_bind_double(st, i + 1, (*env)->CallDoubleMethod(env, v, m));
-		} else if ((*env)->IsInstanceOf(env, v, g_string)) {
-			jsize len = (*env)->GetStringLength(env, (jstring)v);
-			const jchar *chars = (*env)->GetStringChars(env, (jstring)v, NULL);
-			if (!chars) return SQLITE_NOMEM;
-			rc = sqlite3_bind_text16(st, i + 1, chars, len * 2, SQLITE_TRANSIENT);
-			(*env)->ReleaseStringChars(env, (jstring)v, chars);
-		} else {
-			jclass bytes_class = (*env)->FindClass(env, "[B");
-			int is_bytes = bytes_class && (*env)->IsInstanceOf(env, v, bytes_class);
-			if (bytes_class) (*env)->DeleteLocalRef(env, bytes_class);
-			if (!is_bytes) {
-				*message = "unsupported argument type";
-				return SQLITE_MISUSE;
-			}
-			jsize len = (*env)->GetArrayLength(env, (jbyteArray)v);
-			void *copy = malloc(len ? (size_t)len : 1);
-			if (!copy) return SQLITE_NOMEM;
-			(*env)->GetByteArrayRegion(env, (jbyteArray)v, 0, len, (jbyte *)copy);
-			rc = sqlite3_bind_blob64(st, i + 1, copy, (sqlite3_uint64)len, SQLITE_TRANSIENT);
-			free(copy);
-		}
+		int rc = bind_value(env, db, st, i + 1, v, message);
 		if (v) (*env)->DeleteLocalRef(env, v);
-		if (rc != SQLITE_OK) {
-			*message = sqlite3_errmsg(db);
-			return rc;
-		}
-		if ((*env)->ExceptionCheck(env)) return SQLITE_ERROR;
+		if (rc != SQLITE_OK) return rc;
 	}
 	return SQLITE_OK;
+}
+
+typedef struct {
+	char *name;  // UTF-8, not terminated
+	size_t len;
+	int used;
+} bind_key;
+
+// Whether SQLite's parameter name (":id", "@id", "$id" or "?3") is key: written the same, or key
+// without the prefix (":", "@" or "$").
+static int key_matches(const char *param, const bind_key *key) {
+	size_t plen = strlen(param);
+	if (plen == key->len && memcmp(param, key->name, plen) == 0) return 1;
+	if (key->len == 0 || strchr(":@$?", key->name[0])) return 0;
+	return strchr(":@$", param[0]) && plen - 1 == key->len && memcmp(param + 1, key->name, key->len) == 0;
 }
 
 // A UTF-8 prefix of at most max bytes ending on a character boundary.
@@ -316,6 +358,96 @@ static int utf8_prefix(const unsigned char *s, int len, int max) {
 	if (len <= max) return len;
 	while (max > 0 && (s[max] & 0xC0) == 0x80) max--;
 	return max;
+}
+
+// Binds args by name: names[i] (UTF-8) names the parameter args[i] goes to. Every parameter must
+// get exactly one value and every name must be used, so a misspelt name fails instead of leaving a
+// NULL. The error names a name that matches no parameter even when a parameter also has no value,
+// since that name is most likely the parameter's, misspelt.
+static int bind_named(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, jobjectArray args, jobjectArray names,
+                      const char **message) {
+	jsize n = (*env)->GetArrayLength(env, names);
+	if ((*env)->GetArrayLength(env, args) != n) {
+		*message = "names and args differ in length";
+		return SQLITE_MISUSE;
+	}
+	bind_key *keys = calloc(n ? (size_t)n : 1, sizeof *keys);
+	if (!keys) return SQLITE_NOMEM;
+	int rc = SQLITE_OK;
+	char msg[320];
+	const char *missing = NULL;  // the first parameter with no value; SQLite owns the string
+	for (jsize i = 0; i < n && rc == SQLITE_OK; i++) {
+		jbyteArray b = (jbyteArray)(*env)->GetObjectArrayElement(env, names, i);
+		if (!b) {
+			*message = "a parameter name is null";
+			rc = SQLITE_MISUSE;
+			break;
+		}
+		jsize len = (*env)->GetArrayLength(env, b);
+		keys[i].name = malloc(len ? (size_t)len : 1);
+		if (!keys[i].name) rc = SQLITE_NOMEM;
+		else {
+			(*env)->GetByteArrayRegion(env, b, 0, len, (jbyte *)keys[i].name);
+			keys[i].len = (size_t)len;
+		}
+		(*env)->DeleteLocalRef(env, b);
+	}
+	int count = sqlite3_bind_parameter_count(st);
+	for (int p = 1; p <= count && rc == SQLITE_OK; p++) {
+		const char *param = sqlite3_bind_parameter_name(st, p);
+		if (!param) {
+			snprintf(msg, sizeof msg,
+			         "parameter %d has no name (a ? or a gap in the ?NNN numbers): pass args as an array instead", p);
+			throw_engine(env, SQLITE_RANGE, msg);
+			rc = SQLITE_RANGE;
+			break;
+		}
+		jsize found = -1;
+		for (jsize i = 0; i < n; i++) {
+			if (!key_matches(param, &keys[i])) continue;
+			if (found >= 0) {
+				snprintf(msg, sizeof msg, "parameter %.*s is given more than once",
+				         utf8_prefix((const unsigned char *)param, (int)strlen(param), 100), param);
+				throw_engine(env, SQLITE_RANGE, msg);
+				rc = SQLITE_RANGE;
+				break;
+			}
+			found = i;
+		}
+		if (rc != SQLITE_OK) break;
+		if (found < 0) {
+			if (!missing) missing = param;
+			continue;
+		}
+		keys[found].used = 1;
+		jobject v = (*env)->GetObjectArrayElement(env, args, found);
+		rc = bind_value(env, db, st, p, v, message);
+		if (v) (*env)->DeleteLocalRef(env, v);
+	}
+	jsize unused = -1;
+	for (jsize i = 0; i < n && unused < 0; i++) {
+		if (!keys[i].used) unused = i;
+	}
+	if (rc == SQLITE_OK && unused >= 0) {
+		int shown = utf8_prefix((const unsigned char *)keys[unused].name, (int)keys[unused].len, 100);
+		int shown_missing = missing ? utf8_prefix((const unsigned char *)missing, (int)strlen(missing), 100) : 0;
+		if (missing) {
+			snprintf(msg, sizeof msg, "the statement has no parameter named %.*s, and no value was given for parameter %.*s",
+			         shown, keys[unused].name, shown_missing, missing);
+		} else {
+			snprintf(msg, sizeof msg, "the statement has no parameter named %.*s", shown, keys[unused].name);
+		}
+		throw_engine(env, SQLITE_RANGE, msg);
+		rc = SQLITE_RANGE;
+	} else if (rc == SQLITE_OK && missing) {
+		snprintf(msg, sizeof msg, "no value was given for parameter %.*s",
+		         utf8_prefix((const unsigned char *)missing, (int)strlen(missing), 100), missing);
+		throw_engine(env, SQLITE_RANGE, msg);
+		rc = SQLITE_RANGE;
+	}
+	for (jsize i = 0; i < n; i++) free(keys[i].name);
+	free(keys);
+	return rc;
 }
 
 // Prepares sql, which must hold exactly one statement: SQLite compiles only the first statement of a
@@ -352,7 +484,8 @@ static int prepare_one(sqlite3 *db, const jchar *sql, jsize len, sqlite3_stmt **
 
 // Prepares sql (one statement, see prepare_one) and binds args to it. Returns 1 with *st set, or 0
 // with an exception pending and *st NULL.
-static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray args, sqlite3_stmt **st) {
+static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray args, jobjectArray names,
+                         sqlite3_stmt **st) {
 	*st = NULL;
 	const char *message = NULL;
 	jsize sql_len = (*env)->GetStringLength(env, sql);
@@ -364,17 +497,10 @@ static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray arg
 		throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
 		return 0;
 	}
-	// A missing argument would be bound as NULL and the statement would run, with a plausible result.
-	int wanted = sqlite3_bind_parameter_count(*st);
-	jsize given = (*env)->GetArrayLength(env, args);
-	if (given != wanted) {
-		char msg[96];
-		snprintf(msg, sizeof msg, "the statement has %d parameter(s) but %d argument(s) were given", wanted, (int)given);
-		throw_engine(env, SQLITE_RANGE, msg);
-	} else {
-		rc = bind_args(env, db, *st, args, &message);
-		if (rc != SQLITE_OK && !(*env)->ExceptionCheck(env)) throw_engine(env, rc, message ? message : "cannot bind");
-	}
+	// Both check that every parameter gets a value: a missing one would be bound as NULL and the statement
+	// would run, with a plausible result.
+	rc = names ? bind_named(env, db, *st, args, names, &message) : bind_positional(env, db, *st, args, &message);
+	if (rc != SQLITE_OK && !(*env)->ExceptionCheck(env)) throw_engine(env, rc, message ? message : "cannot bind");
 	if ((*env)->ExceptionCheck(env)) {
 		sqlite3_finalize(*st);
 		*st = NULL;
@@ -439,58 +565,90 @@ static jobject cell_value(JNIEnv *env, sqlite3_stmt *st, int col, jint max_text,
 	}
 }
 
-static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args, jlong offset,
-                                 jint max_rows, jint max_text, jint max_blob, jint max_total, jlong deadline_ms) {
-	(void)cls;
-	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
-	sqlite3_stmt *st = NULL;
+// Steps st, skipping offset rows, and collects at most max_rows rows within max_total bytes of cells (the
+// first row always goes in, so a page makes progress), each TEXT and BLOB cut at max_text and max_blob.
+// Returns [columns, rows, counts, decltypes] as NativeBridge.query describes, with *rc the last
+// sqlite3_step result and *has_more set when rows were left unread. When *has_more is 0 and *rc is not
+// SQLITE_DONE the statement failed: the caller reports it and drops the result. NULL with an exception
+// pending when a JNI allocation failed.
+#ifdef SQLITEDBG_TEST
+enum { TEST_FAIL_NONE, TEST_FAIL_NAMES, TEST_FAIL_ROW, TEST_FAIL_RESULT };
+// Host tests: a column named sqlitedbg_test_oom_names, _row or _result makes read_rows fail as a JNI
+// allocation would: before the first step, at the first row it keeps, or after the last step.
+static int test_fail_point(sqlite3_stmt *st) {
+	static const char *const names[] = {"sqlitedbg_test_oom_names", "sqlitedbg_test_oom_row",
+	                                    "sqlitedbg_test_oom_result"};
+	for (int c = 0; c < sqlite3_column_count(st); c++) {
+		const char *name = sqlite3_column_name(st, c);
+		for (int i = 0; name && i < 3; i++)
+			if (strcmp(name, names[i]) == 0) return i + 1;
+	}
+	return TEST_FAIL_NONE;
+}
+#define TEST_FAILS_AT(point) (fail_at == (point))
+#else
+#define TEST_FAILS_AT(point) 0
+#endif
+
+static jobjectArray read_rows(JNIEnv *env, sqlite3_stmt *st, jlong offset, jint max_rows, jint max_text, jint max_blob,
+                              jint max_total, int *rc, int *has_more) {
 	jobjectArray result = NULL;
 	jlong *cut_cells = NULL;  // row * columns + column of each cut cell
 	size_t cut_n = 0, cut_cap = 0;
-	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
-	int handler_set = 0;
-	int rc;
-
-	if (now_ms() >= dl.at_ms) {
-		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
-		goto done;
+	*rc = SQLITE_OK;
+	*has_more = 0;
+#ifdef SQLITEDBG_TEST
+	int fail_at = test_fail_point(st);
+	if (TEST_FAILS_AT(TEST_FAIL_NAMES)) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		return NULL;
 	}
-	if (!prepare_bound(env, db, sql, args, &st)) goto done;
-
-	// Every server tool runs its statements here, so this is the one place that bounds a read on a database
-	// that is not in WAL mode: it holds a SHARED lock until the statement ends, and the app's commit gives
-	// up after requery's 2500 ms busy timeout (see SQLITEDBG_SERVER_NON_WAL_MS). The mode is read per call.
-	// The cap starts once the read holds its lock (start_cap_once_locked).
-	if (now_ms() + SQLITEDBG_SERVER_NON_WAL_MS < dl.at_ms && !is_wal_mode(db)) dl.cap_ms = SQLITEDBG_SERVER_NON_WAL_MS;
-
-	// SQLite checks the handler every 1000 virtual machine steps and stops the statement when it
-	// returns non-zero; it is cleared before this returns, so it never outlives `dl`.
-	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
-	handler_set = 1;
+#endif
 
 	int ncols = sqlite3_column_count(st);
-	jobjectArray names = (*env)->NewObjectArray(env, ncols, g_string, NULL);
-	jobject rows = names ? (*env)->NewObject(env, g_array_list, g_list_init) : NULL;
+	jobjectArray columns = (*env)->NewObjectArray(env, ncols, g_string, NULL);
+	// The declared type of each column, null for an expression (sqlite3_column_decltype), cut on a
+	// character boundary to SQLITEDBG_MAX_COLUMN_META_BYTES, as is each name
+	jobjectArray decltypes = columns ? (*env)->NewObjectArray(env, ncols, g_string, NULL) : NULL;
+	jobject rows = decltypes ? (*env)->NewObject(env, g_array_list, g_list_init) : NULL;
 	if (!rows) goto done;
 	for (int c = 0; c < ncols; c++) {
 		const char *name = sqlite3_column_name(st, c);
-		jstring s = utf8_string(env, name ? name : "", name ? (int)strlen(name) : 0);
+		int name_keep =
+		    name ? utf8_prefix((const unsigned char *)name, (int)strlen(name), SQLITEDBG_MAX_COLUMN_META_BYTES) : 0;
+		jstring s = utf8_string(env, name ? name : "", name_keep);
 		if (!s) goto done;
-		(*env)->SetObjectArrayElement(env, names, c, s);
+		(*env)->SetObjectArrayElement(env, columns, c, s);
 		(*env)->DeleteLocalRef(env, s);
+		const char *decl = sqlite3_column_decltype(st, c);
+		if (decl) {
+			int keep = utf8_prefix((const unsigned char *)decl, (int)strlen(decl), SQLITEDBG_MAX_COLUMN_META_BYTES);
+			jstring d = utf8_string(env, decl, keep);
+			if (!d) goto done;
+			(*env)->SetObjectArrayElement(env, decltypes, c, d);
+			(*env)->DeleteLocalRef(env, d);
+		}
 	}
 
-	int has_more = 0, row_count = 0;
+	int row_count = 0;
 	int64_t total = 0;
 	jlong skipped = 0;
-	while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+	while ((*rc = sqlite3_step(st)) == SQLITE_ROW) {
+		// A statement with no result columns, such as PRAGMA incremental_vacuum (one empty row per page it
+		// frees), does its work row by row: it runs to SQLITE_DONE, uncounted and uncapped, as a reset would
+		// stop it part way. The progress handler still bounds it.
+		if (ncols == 0) continue;
 		if (skipped < offset) {
 			skipped++;
 			continue;
 		}
 		if (row_count >= max_rows) {
-			has_more = 1;
+			*has_more = 1;
 			break;
+		}
+		if (TEST_FAILS_AT(TEST_FAIL_ROW)) {
+			throw_engine(env, SQLITE_NOMEM, "out of memory");
+			goto done;
 		}
 		jobjectArray row = (*env)->NewObjectArray(env, ncols, g_object, NULL);
 		if (!row) goto done;
@@ -518,12 +676,11 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 				(*env)->DeleteLocalRef(env, cell);
 			}
 		}
-		// The total bounds the host app's heap. The first row always goes in, so a page makes
-		// progress; one row is bounded by the per-cell limits.
+		// The total bounds the host app's heap. One row is bounded by the per-cell limits.
 		if (row_count > 0 && total + row_bytes > max_total) {
 			(*env)->DeleteLocalRef(env, row);
 			cut_n = cut_before;
-			has_more = 1;
+			*has_more = 1;
 			break;
 		}
 		total += row_bytes;
@@ -532,7 +689,65 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 		if ((*env)->ExceptionCheck(env)) goto done;
 		row_count++;
 	}
-	if (!has_more && rc != SQLITE_DONE) {
+
+	if (TEST_FAILS_AT(TEST_FAIL_RESULT)) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		goto done;
+	}
+	// {cut cell count, hasMore, then the index of each cut cell}
+	jlongArray counts = (*env)->NewLongArray(env, (jsize)(2 + cut_n));
+	result = counts ? (*env)->NewObjectArray(env, 4, g_object, NULL) : NULL;
+	if (!result) goto done;
+	jlong head[2] = {(jlong)cut_n, *has_more};
+	(*env)->SetLongArrayRegion(env, counts, 0, 2, head);
+	if (cut_n) (*env)->SetLongArrayRegion(env, counts, 2, (jsize)cut_n, cut_cells);
+	(*env)->SetObjectArrayElement(env, result, 0, columns);
+	(*env)->SetObjectArrayElement(env, result, 1, rows);
+	(*env)->SetObjectArrayElement(env, result, 2, counts);
+	(*env)->SetObjectArrayElement(env, result, 3, decltypes);
+
+done:
+	free(cut_cells);
+	return result;
+}
+
+static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
+                                 jobjectArray names, jlong offset,
+                                 jint max_rows, jint max_text, jint max_blob, jint max_total, jlong deadline_ms) {
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
+	sqlite3_stmt *st = NULL;
+	jobjectArray result = NULL;
+	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
+	int handler_set = 0;
+	int rc, has_more;
+
+	if (now_ms() >= dl.at_ms) {
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
+		goto done;
+	}
+	if (!prepare_bound(env, db, sql, args, names, &st)) goto done;
+	// Preparing can wait on the app's lock to read the schema. A short read would then return its rows
+	// before the progress handler's first callback, so check again before it starts, as execute does.
+	if (now_ms() >= dl.at_ms) {
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed while the query waited to start");
+		goto done;
+	}
+
+	// Every server tool runs its statements here, so this is the one place that bounds a read on a database
+	// that is not in WAL mode: it holds a SHARED lock until the statement ends, and the app's commit gives
+	// up after requery's 2500 ms busy timeout (see SQLITEDBG_SERVER_NON_WAL_MS). The mode is read per call.
+	// The cap starts once the read holds its lock (start_cap_once_locked).
+	if (now_ms() + SQLITEDBG_SERVER_NON_WAL_MS < dl.at_ms && !is_wal_mode(db)) dl.cap_ms = SQLITEDBG_SERVER_NON_WAL_MS;
+
+	// SQLite checks the handler every 1000 virtual machine steps and stops the statement when it
+	// returns non-zero; it is cleared before this returns, so it never outlives `dl`.
+	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
+	handler_set = 1;
+
+	result = read_rows(env, st, offset, max_rows, max_text, max_blob, max_total, &rc, &has_more);
+	if (result && !has_more && rc != SQLITE_DONE) {
+		result = NULL;
 		if (dl.hit && rc == SQLITE_INTERRUPT && dl.capped) {
 			char msg[256];
 			snprintf(msg, sizeof msg,
@@ -542,54 +757,117 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 			throw_engine(env, SQLITE_INTERRUPT, msg);
 		} else if (dl.hit && rc == SQLITE_INTERRUPT) throw_engine(env, SQLITE_INTERRUPT, "the query ran past its time limit");
 		else throw_engine(env, rc, sqlite3_errmsg(db));
-		goto done;
 	}
-
-	// {cut cell count, hasMore, then the index of each cut cell}
-	jlongArray counts = (*env)->NewLongArray(env, (jsize)(2 + cut_n));
-	result = counts ? (*env)->NewObjectArray(env, 3, g_object, NULL) : NULL;
-	if (!result) goto done;
-	jlong head[2] = {(jlong)cut_n, has_more};
-	(*env)->SetLongArrayRegion(env, counts, 0, 2, head);
-	if (cut_n) (*env)->SetLongArrayRegion(env, counts, 2, (jsize)cut_n, cut_cells);
-	(*env)->SetObjectArrayElement(env, result, 0, names);
-	(*env)->SetObjectArrayElement(env, result, 1, rows);
-	(*env)->SetObjectArrayElement(env, result, 2, counts);
 
 done:
 	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
 	sqlite3_finalize(st);
-	free(cut_cells);
 	if (!end_transaction_backstop(env, db)) result = NULL;
 	return result;
 }
 
-// Runs one statement that writes, to its end, on a writable server connection (ADFA-7298). Rows it
-// returns (RETURNING) are read and dropped. Returns {changes, last_insert_rowid}: changes is the rows the
-// statement itself inserted, updated or deleted (sqlite3_changes64), or 0 when it changed none, such as
-// CREATE TABLE, which leaves sqlite3_changes64 at the previous write's count (ADFA-7131 comment 41489).
-// last_insert_rowid is the rowid of the last row the statement inserted into a rowid table, and INT64_MIN
-// when it inserted none: SQLite never assigns that rowid itself, so only a row inserted explicitly with
-// it reads as none (accepted), while 0 and other negative rowids are reported as they are. Inserts made
-// by a trigger do not count: SQLite restores the value when the trigger ends.
-static jlongArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args, jlong deadline_ms) {
+// Reports a statement that the time limit or the cap stopped, as execute's error, and returns 1; returns 0
+// when rc is not that, for the caller to report. Used for a failed step and for a failed commit at reset.
+static int throw_if_stopped(JNIEnv *env, const deadline *dl, int rc) {
+	// busy_cb giving up makes the step or the commit fail with SQLITE_BUSY; SQLite then rolls back
+	if (dl->busy_hit && rc == SQLITE_BUSY && dl->capped) {
+		char msg[320];
+		snprintf(msg, sizeof msg,
+		         "the statement was stopped after %.1f s and rolled back: it was waiting for another connection to finish "
+		         "reading the database, and a write holds the database's write lock, so waiting longer would make the "
+		         "app's own writes fail. Try it again",
+		         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+		throw_engine(env, SQLITE_INTERRUPT, msg);
+	} else if (dl->hit && rc == SQLITE_INTERRUPT && dl->capped) {
+		char msg[256];
+		snprintf(msg, sizeof msg,
+		         "the statement was stopped after %.1f s and rolled back: a write holds the database's write lock, so a "
+		         "longer one would make the app's own writes fail. Change fewer rows per call",
+		         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+		throw_engine(env, SQLITE_INTERRUPT, msg);
+	} else if (dl->hit && (rc == SQLITE_INTERRUPT || rc == SQLITE_BUSY)) {
+		throw_engine(env, SQLITE_INTERRUPT, "the statement ran past its time limit");
+	} else return 0;
+	return 1;
+}
+
+// Whether SQLite rolled back a writing statement whose commit failed with rc: it does for a lock, a
+// constraint, a full disk or an interrupt; after an I/O error or corruption it cannot say what reached the file.
+static int commit_failure_rolled_back(int rc) {
+	int primary = rc & 0xff;
+	return primary == SQLITE_BUSY || primary == SQLITE_LOCKED || primary == SQLITE_CONSTRAINT || primary == SQLITE_FULL ||
+	       primary == SQLITE_INTERRUPT;
+}
+
+// Replaces the exception pending from a failed allocation while execute built its result, for one that also
+// says what became of the write, so a caller can tell whether a retry repeats it. The statement had run, and
+// finalize (finalize_rc) commits what an unfinished one changed: execute runs only in autocommit, so a
+// finalize that succeeds has committed it. The code stays SQLITE_NOMEM, so no caller takes finalize_rc (an
+// interrupt, say) for the cause. If the replacement cannot be built either, the OutOfMemoryError from building
+// it is pending instead, and does not say what became of the write: accepted, as that takes a second
+// allocation failure right after the first, and reserving the replacement would mean building it before every
+// write. The pending exception is put back only if building the replacement fails without an exception.
+static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
+	char msg[256];
+	if (finalize_rc == SQLITE_OK)
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; the write was committed, so do not repeat it");
+	else if (commit_failure_rolled_back(finalize_rc))
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; committing the write failed (%.100s), "
+		         "and nothing it changed was kept",
+		         sqlite3_errstr(finalize_rc));
+	else
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; finishing the write failed (%.100s), "
+		         "so it may not have been committed",
+		         sqlite3_errstr(finalize_rc));
+	jthrowable pending = (*env)->ExceptionOccurred(env);
+	(*env)->ExceptionClear(env);
+	throw_engine(env, SQLITE_NOMEM, msg);
+	if (pending && !(*env)->ExceptionCheck(env)) (*env)->Throw(env, pending);
+}
+
+// Runs one statement that writes on a writable server connection (ADFA-7298), and returns the rows it
+// returns (RETURNING) as read_rows does, within the same limits (ADFA-7304): [columns, rows, counts,
+// decltypes, {changes, last_insert_rowid}]. changes is the rows the statement itself inserted, updated or
+// deleted (sqlite3_changes64), or 0 when it changed none, such as CREATE TABLE, which leaves
+// sqlite3_changes64 at the previous write's count (ADFA-7131 comment 41489). last_insert_rowid is the rowid
+// of the last row the statement inserted into a rowid table, and INT64_MIN when it inserted none: SQLite
+// never assigns that rowid itself, so only a row inserted explicitly with it reads as none (accepted), while
+// 0 and other negative rowids are reported as they are. Inserts made by a trigger do not count: SQLite
+// restores the value when the trigger ends.
+// With RETURNING, SQLite makes every change, and buffers every returned row, in the first sqlite3_step
+// (ADFA-7304 comment 41621). So a statement stopped at the row limit is reset, which commits all its changes
+// and leaves changes counting every row written. A statement with no result columns that steps once per change,
+// such as PRAGMA incremental_vacuum, is not capped: read_rows runs it to SQLITE_DONE. A statement that fails at any step, even after rows came back, returns
+// only the error. SQLite rolls it back whole, except that FAIL conflict resolution keeps the rows changed
+// before the failing one, which the error then counts, and may keep rows triggers or foreign key actions wrote,
+// which it cannot.
+static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
+                                   jobjectArray names, jint max_rows, jint max_text, jint max_blob, jint max_total,
+                                   jlong deadline_ms) {
 	(void)cls;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	sqlite3_stmt *st = NULL;
-	jlongArray result = NULL;
+	jobjectArray result = NULL;
 	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
 	int handler_set = 0;
-	int rc;
+	int report_write_outcome = 0;  // building the result failed with an exception pending: say what became of the write
+	int rc, has_more;
 
 	if (now_ms() >= dl.at_ms) {
 		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the statement started");
 		goto done;
 	}
-	if (!prepare_bound(env, db, sql, args, &st)) goto done;
+	// A transaction left open (a way past the authorizer, then a refused rollback) would hold this write
+	// uncommitted until the backstop below rolled it back, after the call reported it as written.
+	if (!end_transaction_backstop(env, db)) goto done;
+	if (!prepare_bound(env, db, sql, args, names, &st)) goto done;
 	// Preparing can wait on the app's lock to read the schema. A short write would then run to its
 	// commit before the progress handler's first callback, so check again before it starts.
 	if (now_ms() >= dl.at_ms) {
-		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the statement started");
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed while the statement waited to start");
 		goto done;
 	}
 	// query is the tool for a read; a statement that changes nothing here would only cost an approval.
@@ -610,41 +888,82 @@ static jlongArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring 
 	// the connection is cached and keeps its value across statements: without this an UPDATE would
 	// report the rowid of an earlier execute's INSERT. Not 0, SQLite's own "none": 0 is a valid rowid.
 	sqlite3_set_last_insert_rowid(db, INT64_MIN);
-	while ((rc = sqlite3_step(st)) == SQLITE_ROW) {}
-	if (rc != SQLITE_DONE) {
-		// busy_cb giving up makes the step fail with SQLITE_BUSY; at the commit SQLite then rolls back
-		if (dl.busy_hit && rc == SQLITE_BUSY && dl.capped) {
-			char msg[320];
-			snprintf(msg, sizeof msg,
-			         "the statement was stopped after %.1f s and rolled back: it was waiting for another connection to finish "
-			         "reading the database, and a write holds the database's write lock, so waiting longer would make the "
-			         "app's own writes fail. Try it again",
-			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
-			throw_engine(env, SQLITE_INTERRUPT, msg);
-		} else if (dl.hit && rc == SQLITE_INTERRUPT && dl.capped) {
+	jobjectArray rows = read_rows(env, st, 0, max_rows, max_text, max_blob, max_total, &rc, &has_more);
+	if (!rows) {
+		if (rc == SQLITE_OK || rc == SQLITE_ROW || rc == SQLITE_DONE) {
+			report_write_outcome = 1;
+			goto done;
+		}
+		// The statement failed before its result was built: that failure, and what SQLite kept of the
+		// write, are the outcome, not the allocation.
+		(*env)->ExceptionClear(env);
+	}
+	if (rows && has_more) {
+		// Commits every change, not only those of the rows read; the commit itself can fail.
+		rc = sqlite3_reset(st);
+		if (rc != SQLITE_OK) {
+			if (throw_if_stopped(env, &dl, rc)) goto done;
+			int rolled_back = commit_failure_rolled_back(rc);
 			char msg[256];
-			snprintf(msg, sizeof msg,
-			         "the statement was stopped after %.1f s and rolled back: a write holds the database's write lock, so a "
-			         "longer one would make the app's own writes fail. Change fewer rows per call",
-			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
-			throw_engine(env, SQLITE_INTERRUPT, msg);
-		} else if (dl.hit && (rc == SQLITE_INTERRUPT || rc == SQLITE_BUSY)) {
-			throw_engine(env, SQLITE_INTERRUPT, "the statement ran past its time limit");
+			snprintf(msg, sizeof msg, "the statement could not be committed, and %s: %s",
+			         rolled_back ? "nothing it changed was kept" : "what it changed may not have been kept",
+			         sqlite3_errmsg(db));
+			throw_engine(env, rc, msg);
+			goto done;
+		}
+	} else if (rc != SQLITE_DONE) {
+		if (throw_if_stopped(env, &dl, rc)) {
+			// reported
+		} else if (sqlite3_total_changes64(db) != total_before) {
+			// FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps, and in autocommit
+			// commits, the rows changed before the failing one, and sqlite3_changes64 counts them; ABORT and
+			// ROLLBACK keep none, and set it to 0. The total cannot tell them apart: it also counts the rows
+			// triggers wrote, and moves even when ABORT rolls them back. A trigger's own RAISE(FAIL) keeps what
+			// the trigger wrote before it, with sqlite3_changes64 at 0, so 0 does not prove nothing was kept.
+			sqlite3_int64 kept = sqlite3_changes64(db);
+			char msg[512];
+			// The total also counts what triggers and foreign key actions wrote: only a total past the statement's
+			// own count means they wrote rows that may have been kept with it.
+			int others = sqlite3_total_changes64(db) - total_before > kept;
+			if (kept > 0)
+				snprintf(msg, sizeof msg, "%.300s. The %lld %s it changed before the failure %s kept: FAIL conflict resolution keeps them%s",
+				         sqlite3_errmsg(db), (long long)kept, kept == 1 ? "row" : "rows", kept == 1 ? "was" : "were",
+				         others ? ", and rows written by triggers or foreign key actions may also have been kept" : "");
+			else
+				snprintf(msg, sizeof msg,
+				         "%.300s. Rows written by triggers or foreign key actions may have been kept: check the data before retrying",
+				         sqlite3_errmsg(db));
+			throw_engine(env, rc, msg);
 		} else throw_engine(env, rc, sqlite3_errmsg(db));
 		goto done;
 	}
 	jlong out[2];
 	out[0] = sqlite3_total_changes64(db) == total_before ? 0 : (jlong)sqlite3_changes64(db);
 	out[1] = (jlong)sqlite3_last_insert_rowid(db);
-	result = (*env)->NewLongArray(env, 2);
-	if (result) (*env)->SetLongArrayRegion(env, result, 0, 2, out);
+	jlongArray counts = (*env)->NewLongArray(env, 2);
+	result = counts ? (*env)->NewObjectArray(env, 5, g_object, NULL) : NULL;
+	if (!result) {
+		report_write_outcome = 1;
+		goto done;
+	}
+	(*env)->SetLongArrayRegion(env, counts, 0, 2, out);
+	for (int i = 0; i < 4; i++) {
+		jobject part = (*env)->GetObjectArrayElement(env, rows, i);
+		(*env)->SetObjectArrayElement(env, result, i, part);
+		(*env)->DeleteLocalRef(env, part);
+	}
+	(*env)->SetObjectArrayElement(env, result, 4, counts);
 
 done:
-	if (handler_set) {
-		sqlite3_progress_handler(db, 0, NULL, NULL);
-		sqlite3_busy_timeout(db, SQLITEDBG_SERVER_BUSY_MS);  // as sqlitedbg_open_server set it; dl is gone
-	}
-	sqlite3_finalize(st);
+	// The progress handler goes first, as it can no longer matter. Finalizing commits a statement that is
+	// unfinished (a JNI or SQLite allocation failed while rows were read), and busy_cb, still set, bounds
+	// that commit's wait; only then is the connection's busy timeout restored, as sqlitedbg_open_server set it.
+	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
+	// A statement that ran and was left unfinished is committed by finalize, whose result says whether it was.
+	int ran = st && sqlite3_stmt_status(st, SQLITE_STMTSTATUS_RUN, 0) > 0;
+	int finalize_rc = sqlite3_finalize(st);
+	if (handler_set) sqlite3_busy_timeout(db, SQLITEDBG_SERVER_BUSY_MS);
+	if (report_write_outcome && ran) report_unfinished_write(env, finalize_rc);
 	if (!end_transaction_backstop(env, db)) result = NULL;
 	return result;
 }
@@ -687,8 +1006,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"readEvents", "(J[B[J)V", (void *)bridge_read_events},
 	    {"setClientConnected", "(Z)V", (void *)bridge_set_client_connected},
 	    {"openServer", "([BZ)J", (void *)bridge_open_server},
-	    {"query", "(JLjava/lang/String;[Ljava/lang/Object;JIIIIJ)[Ljava/lang/Object;", (void *)bridge_query},
-	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;J)[J", (void *)bridge_execute},
+	    {"setRowCapture", "(III)V", (void *)bridge_set_row_capture},
+	    {"query", "(JLjava/lang/String;[Ljava/lang/Object;[[BJIIIIJ)[Ljava/lang/Object;", (void *)bridge_query},
+	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;[[BIIIIJ)[Ljava/lang/Object;", (void *)bridge_execute},
 	    {"close", "(J)V", (void *)bridge_close},
 	};
 	jclass bridge = (*env)->FindClass(env, BRIDGE_CLASS);
