@@ -1,5 +1,7 @@
 package com.itsaky.androidide.tooling.api.sync
 
+import com.itsaky.androidide.project.AndroidModels
+import com.itsaky.androidide.project.Common
 import com.itsaky.androidide.project.FileInfo
 import com.itsaky.androidide.project.GradleModels
 import com.itsaky.androidide.project.SyncMeta
@@ -599,8 +601,146 @@ object ProjectSyncHelper {
 			}
 		}
 
+		// Last, because it parses the whole project cache: only a project that would otherwise
+		// reuse its saved model pays for it.
+		val missingJar = findMissingLibraryJar(projectCacheFile)
+		if (missingJar != null) {
+			logger.debug("NEED_SYNC: library JAR named by the saved project model is missing: {}", missingJar)
+			return true
+		}
+
 		return false
 	}
+
+	/**
+	 * Find a library JAR the saved project model names that no longer exists but that a sync can
+	 * rebuild offline, for example because Gradle pruned its transforms cache. Reusing such a model
+	 * leaves those libraries out of the symbol index with nothing to say why, so the caller syncs
+	 * instead.
+	 *
+	 * Only a sync that can succeed is worth starting: when an init sync fails, the open loads no
+	 * model at all, which is worse than reusing one with libraries missing. So only Gradle's
+	 * transform outputs count (see [rebuildableLibraryJarsOf]), which a sync rebuilds from files
+	 * still on the device.
+	 *
+	 * An unreadable cache yields `null`: [checkSyncNeeded] already ends in a sync or a cache read
+	 * error for it, and a second policy here would only hide which one applies.
+	 *
+	 * @param cacheFile The project cache file.
+	 * @return The first missing JAR in model order, or `null` if none is missing.
+	 */
+	suspend fun findMissingLibraryJar(cacheFile: File): File? =
+		withContext(Dispatchers.IO) {
+			readGradleBuild(cacheFile)
+				.getOrNull()
+				?.let { build -> rebuildableLibraryJarsOf(build).firstOrNull { !it.exists() } }
+		}
+
+	/**
+	 * The library JARs in every module's selected-variant dependencies (Android) or dependencies
+	 * (Java) that a sync rebuilds without the network: files under Gradle's transforms cache
+	 * (`caches/<version>/transforms` or `caches/transforms-N`).
+	 *
+	 * Not counted, because a sync can't create them or needs the network, so every open would
+	 * sync or fail:
+	 * - anything outside the transforms cache: a pruned `modules-2` download, a local
+	 *   `files(...)` JAR, a JAR another task builds, the SDK's boot classpath, a module's own
+	 *   build output;
+	 * - an AAR's compile JARs while its extracted directory is still there (its manifest exists;
+	 *   the JAR may be one the AAR never had), or once the `.aar` itself is gone (rebuilding them
+	 *   would need the download);
+	 * - an external JAR (Android or Java module) whose download is gone from `modules-2` too, or
+	 *   that has no Maven coordinates to find it by (see [hasDownloadedJar]).
+	 *   Gradle prunes unused transform outputs after 7 days and unused downloads after 30, so a
+	 *   project left unopened for a month can lose both.
+	 */
+	private fun rebuildableLibraryJarsOf(build: GradleModels.GradleBuild): Sequence<File> =
+		sequence {
+			for (project in listOf(build.rootProject) + build.subProjectList) {
+				if (project.hasAndroidProject()) {
+					for (library in project.androidProject.variantDependencies.librariesMap.values) {
+						when (library.type) {
+							AndroidModels.LibraryType.ExternalJavaLibrary -> {
+								val jar = File(library.artifactPath)
+								val coordinates = if (library.hasLibraryInfo()) library.libraryInfo else null
+								if (library.hasArtifactPath() && (jar.exists() || hasDownloadedJar(coordinates, jar))) yield(jar)
+							}
+
+							AndroidModels.LibraryType.ExternalAndroidLibrary -> {
+								val data = library.androidLibraryData
+								if (library.hasAndroidLibraryData() &&
+									library.hasArtifactPath() &&
+									File(library.artifactPath).exists() &&
+									!File(data.manifestFilePath).exists()
+								) {
+									data.compileJarFilePathsList.forEach { yield(File(it)) }
+								}
+							}
+
+							else -> {}
+						}
+					}
+				} else if (project.hasJavaProject()) {
+					for (dependency in project.javaProject.dependencyList) {
+						val jar = File(dependency.jarFilePath)
+						val external = dependency.externalLibrary
+						val coordinates =
+							if (dependency.hasExternalLibrary() && external.hasLibraryInfo()) external.libraryInfo else null
+						if (dependency.hasJarFilePath() && (jar.exists() || hasDownloadedJar(coordinates, jar))) yield(jar)
+					}
+				}
+			}
+		}.filter { file ->
+			// Case-insensitive, as the library index matches extensions.
+			val extension = file.extension.lowercase()
+			(extension == "jar" || extension == "aar") && isGradleTransformOutput(file)
+		}
+
+	private val TRANSFORMS_DIR = Regex("""[/\\]caches[/\\](?:transforms-\d+|[^/\\]+[/\\]transforms)[/\\]""")
+
+	/** Whether [file] is under Gradle's transforms cache, which a sync rebuilds offline. */
+	private fun isGradleTransformOutput(file: File): Boolean = TRANSFORMS_DIR.containsMatchIn(file.path)
+
+	/**
+	 * Whether the download that Gradle transformed into [transformed] is still in `modules-2`, so a
+	 * sync can rebuild [transformed] offline. Looked up by the library's Maven [coordinates] under
+	 * the same Gradle user home as [transformed], as the file the transform read:
+	 * `caches/modules-2/files-2.1/<group>/<name>/<version>/<hash>/<input>`.
+	 *
+	 * The saved model records no classifier, so the input's file name comes from [transformed]'s
+	 * own: a transform keeps its input's name, behind a prefix for some (see [transformInputName]).
+	 * That makes a classified (`-jdk8`) or SNAPSHOT (timestamped) input count only when that exact
+	 * file is there, not when the plain `<name>-<version>.jar` or a `-sources` JAR is left beside
+	 * it. A sync would still need the network for a missing input, so anything else doesn't count:
+	 * no coordinates, no file of that name, or a JAR outside the transforms cache. Callers look
+	 * only when [transformed] is missing, so a normal open lists no download directories.
+	 */
+	private fun hasDownloadedJar(
+		coordinates: Common.LibraryInfo?,
+		transformed: File,
+	): Boolean {
+		val match = TRANSFORMS_DIR.find(transformed.path) ?: return false
+		val info = coordinates ?: return false
+		val versionDir =
+			File(transformed.path.substring(0, match.range.first), "caches/modules-2/files-2.1")
+				.resolve(info.group)
+				.resolve(info.name)
+				.resolve(info.version)
+		val inputName = transformInputName(transformed.name)
+		return versionDir.listFiles().orEmpty().any { hashDir -> File(hashDir, inputName).isFile }
+	}
+
+	/**
+	 * Prefixes some transforms put before their input's file name; the rest keep it as is. Jetifier
+	 * writes `jetified-`; `instrumented-` is defensive, since only Gradle's own build-script JARs carry
+	 * it on the J7 and this check never reads those. A name that doesn't match fails safe: no file of
+	 * that name, so no sync.
+	 */
+	private val TRANSFORM_PREFIXES = listOf("jetified-", "instrumented-")
+
+	/** The file name a transform read, given the name of what it wrote. */
+	private fun transformInputName(outputName: String): String =
+		TRANSFORM_PREFIXES.firstOrNull { outputName.startsWith(it) }?.let { outputName.removePrefix(it) } ?: outputName
 
 	/**
 	 * Delete the sync metadata and project model cache files for the given project directory.
