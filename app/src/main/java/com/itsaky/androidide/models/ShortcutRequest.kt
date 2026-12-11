@@ -17,7 +17,11 @@
 
 package com.itsaky.androidide.models
 
+import android.content.Context
+import android.content.Intent
 import android.os.Parcelable
+import androidx.core.content.IntentCompat
+import com.itsaky.androidide.security.InstantHide
 import kotlinx.parcelize.Parcelize
 
 /**
@@ -49,6 +53,18 @@ sealed interface ShortcutRequest : Parcelable {
 		const val ACTION_OPEN_PROJECT = "com.itsaky.androidide.shortcut.OPEN_PROJECT"
 		const val ACTION_OPEN_RECENT = "com.itsaky.androidide.shortcut.OPEN_RECENT"
 		const val EXTRA_LOCATION = "com.itsaky.androidide.shortcut.LOCATION"
+
+		/**
+		 * The request [intent] carries, or null while Instant Hide or Instant Wipe conceals the IDE
+		 * (ADFA-7375): a leftover shortcut must never open a screen or a project then.
+		 */
+		fun from(
+			context: Context,
+			intent: Intent?,
+		): ShortcutRequest? {
+			if (intent == null || InstantHide.isConcealed(context)) return null
+			return IntentCompat.getParcelableExtra(intent, EXTRA_KEY, ShortcutRequest::class.java)
+		}
 
 		/**
 		 * The request for an intent action, or null for any action this app did not define, or for

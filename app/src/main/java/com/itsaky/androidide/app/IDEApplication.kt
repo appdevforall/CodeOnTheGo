@@ -29,6 +29,7 @@ import androidx.work.Configuration
 import com.itsaky.androidide.BuildConfig
 import com.itsaky.androidide.commands.CommandRegistry
 import com.itsaky.androidide.commands.IdeCommands
+import com.itsaky.androidide.deeplink.PendingDeepLinkOpen
 import com.itsaky.androidide.di.coreModule
 import com.itsaky.androidide.di.pluginModule
 import com.itsaky.androidide.di.quickBuildModule
@@ -36,6 +37,7 @@ import com.itsaky.androidide.di.templateModule
 import com.itsaky.androidide.floating.model.DockingManager
 import com.itsaky.androidide.handlers.GlitchTipDiagnosticsContext
 import com.itsaky.androidide.launchershortcuts.AppShortcutPublisher
+import com.itsaky.androidide.launchershortcuts.LauncherShortcutHooks
 import com.itsaky.androidide.plugins.manager.core.PluginManager
 import com.itsaky.androidide.security.InstantHide
 import com.itsaky.androidide.security.WipeService
@@ -208,7 +210,18 @@ class IDEApplication :
 		registerActivityLifecycleCallbacks(this)
 		// Instant Hide (ADFA-40) on every activity. A hide closes the floating windows, which draw over
 		// other apps and would otherwise stay on top of the disguise.
-		InstantHide.register(this) {
+		// The launcher shortcuts go with every hide and wipe and come back when a hide ends (ADFA-7375); a
+		// project switch the editor holds is dropped, so it cannot open as the editor closes.
+		val shortcutHooks =
+			LauncherShortcutHooks(
+				publisher = { GlobalContext.get().get<AppShortcutPublisher>() },
+				pendingOpen = { GlobalContext.get().get<PendingDeepLinkOpen>() },
+			)
+		InstantHide.register(
+			this,
+			onConceal = { shortcutHooks.conceal() },
+			onReveal = { shortcutHooks.reveal() },
+		) {
 			DockingManager.windows.value.forEach { tab -> DockingManager.close(tab.id) }
 		}
 

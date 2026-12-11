@@ -57,17 +57,43 @@ object InstantHide {
 
 	private val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (Context) -> Unit = {}
+	private var onConceal: (Context) -> Unit = {}
+	private var onReveal: (Context) -> Unit = {}
 
 	/**
+	 * @param onConceal removes what would show the IDE from outside the app, such as launcher
+	 *   shortcuts (ADFA-7375); runs on every hide and wipe, right after the hidden flag is set and
+	 *   before the launcher aliases are swapped, so nothing that can fail runs before it.
+	 * @param onReveal brings back what [onConceal] removed; runs when the exit gesture ends a hide,
+	 *   after the default alias is restored.
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
 	 *   every hide, before the disguise starts.
 	 */
 	fun register(
 		application: Application,
+		onConceal: (Context) -> Unit = {},
+		onReveal: (Context) -> Unit = {},
 		onHide: (Context) -> Unit,
 	) {
+		this.onConceal = onConceal
+		this.onReveal = onReveal
 		this.onHide = onHide
 		application.registerActivityLifecycleCallbacks(Callbacks)
+	}
+
+	/**
+	 * Whether the IDE must not show itself: the disguise is engaged, or the install is neutralized
+	 * (ADFA-6510). Code outside the activities, such as the launcher shortcuts, checks this.
+	 */
+	fun isConcealed(context: Context): Boolean = state.hidden || state.neutralized(context)
+
+	/** Runs the [register]ed `onConceal`. A failure is swallowed: it must never stop a hide or a wipe. */
+	fun conceal(context: Context) {
+		runCatching { onConceal(context) }
+	}
+
+	internal fun reveal(context: Context) {
+		runCatching { onReveal(context) }
 	}
 
 	/**

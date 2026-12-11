@@ -21,6 +21,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ShortcutManager
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.itsaky.androidide.resources.R
@@ -55,6 +56,7 @@ class EmergencyHidingConfig(
 	init {
 		addPreference(InstantHide())
 		addPreference(InstantWipe())
+		addPreference(PinnedShortcuts())
 	}
 }
 
@@ -110,9 +112,13 @@ class InstantWipe(
 		// Arming is destructive and has no per-trigger confirmation, so gate it behind an explicit,
 		// non-dismissable warning. Reject the toggle now; only the dialog's positive button actually
 		// arms and re-checks the switch.
-		MaterialAlertDialogBuilder(preference.context)
+		val context = preference.context
+		val message =
+			listOfNotNull(context.getString(R.string.instant_wipe_arm_message), pinnedShortcutsWarning(context))
+				.joinToString("\n\n")
+		MaterialAlertDialogBuilder(context)
 			.setTitle(R.string.instant_wipe_arm_title)
-			.setMessage(R.string.instant_wipe_arm_message)
+			.setMessage(message)
 			.setCancelable(false)
 			.setNegativeButton(android.R.string.cancel) { _, _ -> switch?.isChecked = false }
 			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->
@@ -124,6 +130,38 @@ class InstantWipe(
 			.show()
 		return false
 	}
+}
+
+/**
+ * Says how many of this app's launcher shortcuts are pinned to the home screen, which Instant Hide and
+ * Instant Wipe can grey out but not remove (ADFA-7375). Shown only when there are some; the summary is
+ * read each time the screen opens, so a shortcut pinned after arming still shows here.
+ */
+@Parcelize
+class PinnedShortcuts(
+	override val key: String = "idepref_security_pinned_shortcuts",
+	override val title: Int = R.string.idepref_security_pinnedShortcuts_title,
+) : SimplePreference() {
+	override fun onCreateView(context: Context): Preference {
+		val pref = super.onCreateView(context)
+		val warning = pinnedShortcutsWarning(context)
+		pref.summary = warning
+		pref.isVisible = warning != null
+		pref.isSelectable = false
+		return pref
+	}
+}
+
+/**
+ * The warning about pinned shortcuts, or null when none is pinned. "At least": the count is of
+ * shortcuts, and a launcher can pin one shortcut more than once.
+ */
+internal fun pinnedShortcutsWarning(context: Context): String? {
+	val count =
+		runCatching { context.getSystemService(ShortcutManager::class.java)?.pinnedShortcuts?.size ?: 0 }
+			.getOrDefault(0)
+	if (count == 0) return null
+	return context.resources.getQuantityString(R.plurals.idepref_security_pinnedShortcuts_summary, count, count)
 }
 
 /**

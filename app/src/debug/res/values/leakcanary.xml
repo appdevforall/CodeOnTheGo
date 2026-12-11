@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<!-- LeakCanary's "Leaks" launcher shortcut would attach to the disguise's icon while Instant Hide is on and come back
+		on every start (ADFA-7375). Debug builds only; release builds have no LeakCanary. -->
+	<bool name="leak_canary_add_dynamic_shortcut">false</bool>
+	<!-- Its "Leaks" icon in the app drawer would sit next to the disguise while Instant Hide is on (ADFA-7375). Leaks are
+		still reported through LeakCanary's notification, which opens the same screen. -->
+	<bool name="leak_canary_add_launcher_icon">false</bool>
+</resources>

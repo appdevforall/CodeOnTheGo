@@ -29,6 +29,7 @@ import com.itsaky.androidide.launchershortcuts.isOpenableFromShortcut
 import com.itsaky.androidide.models.ShortcutRequest
 import com.itsaky.androidide.repositories.RecentProjectRepository
 import com.itsaky.androidide.resources.R.string
+import com.itsaky.androidide.security.InstantHide
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
@@ -46,6 +47,10 @@ class ShortcutActivity : ComponentActivity() {
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+
+		// Rule 0 (ADFA-7375): while Instant Hide or Instant Wipe conceals the IDE, a leftover pinned shortcut
+		// shows the disguise and nothing else, as LauncherActivity and DeepLinkActivity do.
+		if (InstantHide.redirectIfHidden(this)) return
 
 		// Rule 1: like DeepLinkActivity, never act before the IDE is usable. MainActivity sits past
 		// LauncherActivity and OnboardingActivity, which enforce the terms, permissions, JDK and SDK
@@ -74,6 +79,11 @@ class ShortcutActivity : ComponentActivity() {
 		if (request is ShortcutRequest.OpenRecent) {
 			lifecycleScope.launch {
 				val openable = recentProjects.isOpenableFromShortcut(request.location)
+				// A hide can land while the lookup runs: then neither the hand-off nor the toast may happen.
+				if (InstantHide.isConcealed(this@ShortcutActivity)) {
+					finish()
+					return@launch
+				}
 				if (openable) {
 					handOff(request)
 				} else {
