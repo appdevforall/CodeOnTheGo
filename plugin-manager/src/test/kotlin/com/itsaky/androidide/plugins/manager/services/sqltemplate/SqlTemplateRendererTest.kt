@@ -6,6 +6,7 @@ import com.itsaky.androidide.plugins.services.SqlTemplateFunction
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.lang.reflect.InvocationTargetException
+import java.math.BigDecimal
 import java.math.BigInteger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -487,6 +488,12 @@ class SqlTemplateRendererTest {
 			.isEqualTo("9223372036854775807 (-9223372036854775808)")
 		assertThat(failure("\${{ x | sql_literal }}", mapOf("x" to top + BigInteger.ONE))).contains("64-bit")
 		assertThat(failure("\${{ x | sql_literal }}", mapOf("x" to bottom - BigInteger.ONE))).contains("64-bit")
+		// A whole BigDecimal (scale 0) is written as bare digits too; one with a fraction or an exponent reads as a REAL.
+		assertThat(failure("\${{ x | sql_literal }}", mapOf("x" to BigDecimal("70000000000000000000")))).contains("64-bit")
+		assertThat(failure("\${{ x | sql_literal }}", mapOf("x" to BigDecimal("-9223372036854775809")))).contains("64-bit")
+		val fine = mapOf("a" to BigDecimal("-9223372036854775808"), "b" to BigDecimal("7E+19"), "c" to BigDecimal("70000000000000000000.5"))
+		assertThat(render("\${{ a | sql_literal }} \${{ b | sql_literal }} \${{ c | sql_literal }}", fine))
+			.isEqualTo("(-9223372036854775808) 7E+19 70000000000000000000.5")
 	}
 
 	// T31: Pebble's set writes to the scope that holds the name, which for a caller's variable is the variables' map.

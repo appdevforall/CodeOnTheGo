@@ -532,6 +532,11 @@ internal object SqlTemplateRenderer {
 			}
 
 			is BigDecimal -> {
+				// Scale 0 writes bare digits, which SQLite reads as an integer literal: past 64 bits it becomes a rounded REAL.
+				// Any other scale writes a '.' or an exponent, which SQLite reads as the REAL it is.
+				if (input.scale() == 0 && input.unscaledValue().bitLength() > 63) {
+					throw QuoteFailure("$LITERAL_FILTER at line $lineNumber: $input does not fit SQLite's 64-bit INTEGER")
+				}
 				signed(input.toString())
 			}
 
