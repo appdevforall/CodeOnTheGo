@@ -141,6 +141,47 @@ class QuickBuildProxyAppBuildTest {
 	}
 
 	/**
+	 * The daemon generates R in the namespace setup.json names, and only the variant knows it: the
+	 * merged manifest's package is the applicationId. The input is read via a probe init script
+	 * because writing a real setup.json needs a real runtime AAR.
+	 */
+	@Test
+	fun `the proxy app report publishes the variant's namespace`() {
+		val runtimeAar = File.createTempFile("quickbuild-runtime", ".aar").apply { deleteOnExit() }
+		val probe =
+			File.createTempFile("quickbuild-namespace-probe", ".gradle").apply {
+				deleteOnExit()
+				writeText(
+					"""
+					gradle.projectsEvaluated {
+						gradle.rootProject.allprojects { p ->
+							p.tasks.names.findAll { it.endsWith('QuickBuildProxyAppReport') }.each { n ->
+								println "QB-REPORT-NAMESPACE ${'$'}{n} -> ${'$'}{p.tasks.getByName(n).namespace.get()}"
+							}
+						}
+					}
+					""".trimIndent(),
+				)
+			}
+
+		val result =
+			buildProject(
+				task = ":app:assembleDemoDebug",
+				configureArgs = {
+					it.add("-P$PROPERTY_QUICK_BUILD_ENABLED=true")
+					it.add("-P$PROPERTY_QUICK_BUILD_RUNTIME_AAR=${runtimeAar.absolutePath}")
+					it.add("--init-script")
+					it.add(probe.absolutePath)
+					it.add("--dry-run")
+				},
+			)
+
+		assertThat(result.output).contains(
+			"QB-REPORT-NAMESPACE writeDemoDebugQuickBuildProxyAppReport -> com.example.myapplication2",
+		)
+	}
+
+	/**
 	 * The `-P` baseline-generation property must reach the stamp task's `generation` input, and a
 	 * build without the property must stamp 0 (a host older than the stamping change passes no
 	 * property; the runtime treats a 0 stamp as its pre-stamp constant baseline). Probed via an

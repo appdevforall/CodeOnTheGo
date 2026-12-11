@@ -667,6 +667,10 @@ abstract class QuickBuildProxyAppReportTask : DefaultTask() {
 	@get:Input
 	abstract val minApiLevel: Property<Int>
 
+	/** The variant's namespace, published so the daemon generates R in the package code imports it from. */
+	@get:Input
+	abstract val namespace: Property<String>
+
 	/**
 	 * `build/quickbuild/<variant>/setup.json` - the file CoGo reads after the proxy app build,
 	 * scoped to this variant so a flavored project's report tasks never share one output.
@@ -729,6 +733,7 @@ abstract class QuickBuildProxyAppReportTask : DefaultTask() {
 				stableIdsPath = stableIdsPath,
 				libraryResourcePaths = libraryResourcePaths,
 				minApi = minApiLevel.get(),
+				namespace = namespace.get(),
 			),
 		)
 		if (stableIdsPath == null) {

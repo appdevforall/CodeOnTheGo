@@ -4,6 +4,8 @@ import org.appdevforall.cotg.quickbuild.protocol.Diagnostic
 import java.io.File
 import java.io.IOException
 import java.io.Reader
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
@@ -75,6 +77,21 @@ class Aapt2Link(
 
 		/** Name of the `@argfile` written beside the link output. */
 		internal const val ARGFILE_NAME = "link-inputs.txt"
+
+		/** The ids one relink assigned (`--emit-ids`), pinned again by the next one in the same dir. */
+		private const val EMITTED_IDS_NAME = "emitted-ids.txt"
+
+		/**
+		 * Forgets the ids the relinks in [workDir] assigned, for a proxy app build that may have
+		 * numbered the same resources differently.
+		 *
+		 * @param workDir a relink scratch dir, as passed to [relink]; an absent file is fine.
+		 * @throws IOException when the ids cannot be deleted.
+		 */
+		internal fun resetSessionIds(workDir: File) {
+			val emitted = File(workDir, EMITTED_IDS_NAME)
+			if (!emitted.delete() && emitted.exists()) throw IOException("could not delete ${emitted.absolutePath}")
+		}
 
 		/**
 		 * Force-kills [process] when the watchdog's wait expired while it was still running.
@@ -174,11 +191,13 @@ class Aapt2Link(
 		 *
 		 * @property resourceApk the whole linked apk, verified to contain a `resources.arsc`;
 		 *   this is the payload, not a bare table (see class KDoc).
+		 * @property textSymbols aapt2's `R.txt` for the linked table, which R is generated from.
 		 * @property compileMillis wall time of the per-dir `aapt2 compile` loop.
 		 * @property linkMillis wall time of the `aapt2 link` run.
 		 */
 		data class Success(
 			val resourceApk: File,
+			val textSymbols: File,
 			val compileMillis: Long = 0,
 			val linkMillis: Long = 0,
 		) : Result
@@ -202,17 +221,19 @@ class Aapt2Link(
 	 * @param manifest the proxy app's manifest, already compiled against the baseline table -
 	 *   which is why [stableIds] matters (see class KDoc, rule 1).
 	 * @param workDir the daemon-owned scratch dir; its `res-compiled` subdir is wiped on every
-	 *   call and `linked-res.apk` is overwritten.
+	 *   call, `linked-res.apk` and `R.txt` are overwritten, and the ids each relink assigns are
+	 *   carried into every later one until [resetSessionIds].
 	 * @param stableIds AGP's `stableIds.txt` mapping (`pkg:type/name = 0x7f0xxxxx`) from the proxy
-	 *   app build, passed as `--stable-ids`. A non-null path that is missing on disk FAILS the
-	 *   relink (see class KDoc, rule 1); only an explicit null links unpinned,
-	 *   declaration-order ids.
+	 *   app build, passed as `--stable-ids` together with the ids earlier relinks in [workDir]
+	 *   assigned. A non-null path that is missing on disk FAILS the relink (see class KDoc,
+	 *   rule 1); only an explicit null links unpinned, declaration-order ids.
 	 * @param libraryResources pre-compiled `.flat` units from the proxy app build - the
 	 *   `intermediates/merged_res/` closure plus each AAR's separately-compiled file-based
 	 *   resources - without which a library-provided reference fails to link (see class KDoc).
 	 * @return [Result.Failed] when more than one [resDirs] entry is given, when a named
-	 *   [stableIds] file is absent, when the scratch dir could not be reset, when either aapt2
-	 *   phase exited non-zero, or when the output carries no resource table.
+	 *   [stableIds] file is absent, when the scratch dir could not be reset, when the session's
+	 *   ids cannot be merged or kept, when either aapt2 phase exited non-zero, or when the output
+	 *   carries no resource table.
 	 */
 	fun relink(
 		resDirs: List<File>,
@@ -294,10 +315,24 @@ class Aapt2Link(
 
 		val flatFiles = compiledDir.listFiles { file -> file.name.endsWith(".flat") }.orEmpty()
 		val linkedApk = File(workDir, "linked-res.apk")
+		val textSymbols = File(workDir, "R.txt")
 		linkedApk.delete()
+		textSymbols.delete()
+		val linkStableIds =
+			try {
+				sessionStableIds(workDir, stableIds)
+			} catch (e: IOException) {
+				return Result.Failed(
+					listOf(Diagnostic(Diagnostic.Severity.ERROR, "failed to merge the session's stable ids: ${e.message}")),
+				)
+			}
+		// aapt2 writes its ids in place, so a link killed mid-write would truncate the carry; they
+		// replace the carried ids only once the link has succeeded.
+		val emittingIds = File(workDir, "$EMITTED_IDS_NAME.new")
 		val linkArguments =
 			try {
-				buildLinkArguments(linkedApk, manifest, flatFiles.toList(), stableIds, libraryResources)
+				buildLinkArguments(linkedApk, manifest, flatFiles.toList(), linkStableIds, libraryResources) +
+					listOf("--emit-ids", emittingIds.absolutePath, "--output-text-symbols", textSymbols.absolutePath)
 			} catch (e: IOException) {
 				return Result.Failed(
 					listOf(Diagnostic(Diagnostic.Severity.ERROR, "failed to write aapt2 argfile: ${e.message}")),
@@ -310,14 +345,68 @@ class Aapt2Link(
 			return Result.Failed(parseDiagnostics(linkResult.output, "aapt2 link failed"))
 		}
 
-		return try {
-			Result.Success(verifyHasTable(linkedApk), compileMillis = compileMillis, linkMillis = linkMillis)
-		} catch (e: Exception) {
-			Result.Failed(
-				listOf(Diagnostic(Diagnostic.Severity.ERROR, "linked apk has no resources.arsc: ${e.message}")),
+		val resourceApk =
+			try {
+				verifyHasTable(linkedApk)
+			} catch (e: Exception) {
+				return Result.Failed(
+					listOf(Diagnostic(Diagnostic.Severity.ERROR, "linked apk has no resources.arsc: ${e.message}")),
+				)
+			}
+		try {
+			Files.move(emittingIds.toPath(), File(workDir, EMITTED_IDS_NAME).toPath(), StandardCopyOption.ATOMIC_MOVE)
+		} catch (e: IOException) {
+			return Result.Failed(
+				listOf(Diagnostic(Diagnostic.Severity.ERROR, "failed to keep the ids the link assigned: ${e.message}")),
 			)
 		}
+		return Result.Success(resourceApk, textSymbols, compileMillis = compileMillis, linkMillis = linkMillis)
 	}
+
+	/**
+	 * The `--stable-ids` input for one relink: [proxyStableIds] plus the ids earlier relinks in
+	 * [workDir] emitted.
+	 *
+	 * Code compiled after a relink inlines each id it reads, so a resource the session added must
+	 * keep its id for the rest of the session, and aapt2 numbers unpinned entries by name: adding
+	 * `apple` would otherwise move `zebra`. The carry is cumulative because `--emit-ids` repeats
+	 * every `--stable-ids` entry, even one whose resource is gone, so a deleted resource's id is
+	 * never handed to one added later while unedited code may still inline it. The proxy app's
+	 * pins win any clash, by name or by id, because the installed APK was built with them.
+	 *
+	 * @param workDir the relink's scratch dir, where the previous link emitted its ids.
+	 * @param proxyStableIds AGP's mapping from the proxy app build; null when the session has none.
+	 * @return the file to pass as `--stable-ids`, or null when neither source exists.
+	 * @throws IOException when either file cannot be read, holds a line that is not an entry, or
+	 *   the merge cannot be written.
+	 */
+	private fun sessionStableIds(
+		workDir: File,
+		proxyStableIds: File?,
+	): File? {
+		val emitted = File(workDir, EMITTED_IDS_NAME)
+		if (!emitted.isFile) return proxyStableIds
+		val pinned = proxyStableIds?.let(::stableIdEntries).orEmpty()
+		val pinnedNames = pinned.map { it.first }.toSet()
+		val pinnedIds = pinned.map { it.second }.toSet()
+		val carried = stableIdEntries(emitted).filter { it.first !in pinnedNames && it.second !in pinnedIds }
+		return File(workDir, "session-stable-ids.txt").apply {
+			writeText((pinned + carried).joinToString("") { "${it.first} = ${it.second}\n" })
+		}
+	}
+
+	/**
+	 * Splits each `pkg:type/name = 0x7f..` line of [file], skipping blank lines.
+	 *
+	 * @throws IOException for any other line, so a damaged file fails the relink rather than
+	 *   silently unpinning what it lost.
+	 */
+	private fun stableIdEntries(file: File): List<Pair<String, String>> =
+		file.readLines().filter { it.isNotBlank() }.map { line ->
+			val separator = line.indexOf(" = ")
+			if (separator < 0) throw IOException("unreadable stable id in ${file.absolutePath}: $line")
+			line.substring(0, separator).trim() to line.substring(separator + 3).trim()
+		}
 
 	/**
 	 * Assembles the `aapt2 link` command line, with every resource input passed as `-R` and

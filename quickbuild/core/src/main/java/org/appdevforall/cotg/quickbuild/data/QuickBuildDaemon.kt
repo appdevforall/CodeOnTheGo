@@ -160,12 +160,15 @@ data class DexOutput(
  *   ([QuickBuildProjectLayout.libraryResourceFlats]), letting a relink resolve resources the
  *   project's own res/ never declares (Material3's `Theme.Material3.DayNight.NoActionBar` and
  *   kin); empty relinks against the project's own res/ alone.
+ * @property namespace the variant's namespace, the package the daemon generates R in so a
+ *   compile after this relink can read a resource the save added; null generates no R.
  */
 data class RelinkInputs(
 	val resDirs: List<File>,
 	val manifest: File,
 	val stableIdsFile: File? = null,
 	val libraryResources: List<File> = emptyList(),
+	val namespace: String? = null,
 )
 
 /**
@@ -201,6 +204,9 @@ data class RelinkOutput(
  * @property minApi API level the daemon dexes at, taken from the proxy app build's setup.json so
  *   increments are desugared exactly like the baseline they patch. Defaults to the protocol floor,
  *   which is what an older setup.json (carrying no such field) means.
+ * @property sameBaseline true when this restarts a dead daemon against the proxy app build it ran
+ *   on, so the daemon keeps the R and resource ids the session's relinks produced; see
+ *   [ConfigureRequest.sameBaseline].
  */
 data class DaemonConfig(
 	val projectRoot: File,
@@ -211,6 +217,7 @@ data class DaemonConfig(
 	val androidJar: File,
 	val compilerPlugins: List<File> = emptyList(),
 	val minApi: Int = ConfigureRequest.DEFAULT_MIN_API,
+	val sameBaseline: Boolean = false,
 )
 
 /**
