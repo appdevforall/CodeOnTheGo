@@ -10,12 +10,13 @@ on:
 
   workflow_dispatch: { }
 
-# A newer run on a branch cancels that branch's older ones, queued or running, so a queued run does
-# not take a runner for a commit that was already superseded (ADFA-7581). Both triggers run on a
-# branch ref, so github.ref is the branch for either.
+# A newer run on a branch cancels that branch's older ones, so a queued run does not take a runner
+# for a commit that was already superseded (ADFA-7581). On stage only the queued run is replaced,
+# never one in progress: a cancel mid-deploy can upload to Firebase without setting the Jira fix
+# version. Both triggers run on a branch ref, so github.ref is the branch for either.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/stage' }}
 
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -554,6 +555,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
 
       - name: Install jq
         run: command -v jq || { sudo apt-get update && sudo apt-get install -y jq; }
