@@ -103,7 +103,10 @@ object DownloadUtils {
 	 */
 	private val entryLocks = ConcurrentHashMap<String, ReentrantLock>()
 
-	/** The cache could not be used (cannot create the entry or open or take its file lock); see the fallback. */
+	/**
+	 * The cache could not be used (cannot create or write into the entry, or open or take its file lock); see the
+	 * fallback.
+	 */
 	private class CacheUnavailableException(
 		cause: IOException,
 	) : IOException(cause.toString(), cause)
@@ -157,9 +160,9 @@ object DownloadUtils {
 	 * lock through another classloader's copy of this class ([OverlappingFileLockException]).
 	 *
 	 * If the cache cannot be used at all (the entry directory cannot be created, or the lock file cannot be
-	 * opened or locked, or it is a symbolic link: read-only Gradle home, NFS without lock support), this logs a
-	 * warning and skips the cache. A [destination] that already has the expected checksum is used as it is;
-	 * otherwise the file is downloaded straight to [destination].
+	 * opened or locked, it is a symbolic link, or the entry is not writable: read-only Gradle home, NFS without
+	 * lock support), this logs a warning and skips the cache. A [destination] that already has the expected
+	 * checksum is used as it is; otherwise the file is downloaded straight to [destination].
 	 */
 	fun downloadFileCached(
 		url: URL,
@@ -197,7 +200,7 @@ object DownloadUtils {
 						}
 					} else {
 						logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
-						download(url, cached, sha256Checksum, logger)
+						download(url, cached, sha256Checksum, logger, cacheWrite = true)
 					}
 				}
 			}
@@ -237,7 +240,7 @@ object DownloadUtils {
 				try {
 					withEntryLock(sharedCacheDir, sha256Checksum, logger) {
 						if (!(cached.isFile && digest.sha256(cached) == sha256Checksum)) {
-							download(url, cached, sha256Checksum, logger)
+							download(url, cached, sha256Checksum, logger, cacheWrite = true)
 						}
 					}
 				} catch (u: CacheUnavailableException) {
@@ -512,18 +515,25 @@ object DownloadUtils {
 	 * Download [url] to a temp file next to [target], verify the checksum, then move it to [target]. Retries
 	 * the whole download once on an [IOException] (not on a checksum mismatch); each attempt uses a
 	 * fresh temp file. See [connectTimeoutMillis] for what the timeouts do and do not cover.
+	 *
+	 * With [cacheWrite], a local failure to write into the cache entry (create its directory or a temp file, or
+	 * move the file into place) is a [CacheUnavailableException] and is not retried, so the caller falls back to
+	 * the destination. Network failures and checksum mismatches are unchanged.
 	 */
 	private fun download(
 		url: URL,
 		target: File,
 		sha256Checksum: String,
 		logger: Logger,
+		cacheWrite: Boolean = false,
 	) {
 		try {
-			downloadOnce(url, target, sha256Checksum, logger)
+			downloadOnce(url, target, sha256Checksum, logger, cacheWrite)
+		} catch (e: CacheUnavailableException) {
+			throw e
 		} catch (e: IOException) {
 			logger.warn("Download of {} failed ({}); retrying once.", url, e.toString())
-			downloadOnce(url, target, sha256Checksum, logger)
+			downloadOnce(url, target, sha256Checksum, logger, cacheWrite)
 		}
 	}
 
@@ -532,14 +542,21 @@ object DownloadUtils {
 		target: File,
 		sha256Checksum: String,
 		logger: Logger,
+		cacheWrite: Boolean,
 	) {
 		val dir = target.parentFile!!
 		if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
-			throw GradleException("Unable to create directory $dir")
+			val message = "Unable to create directory $dir"
+			throw if (cacheWrite) CacheUnavailableException(IOException(message)) else GradleException(message)
 		}
 
 		val digest = MessageDigest.getInstance("SHA-256")
-		val tmp = File.createTempFile(tempPrefix(target), ".tmp", dir)
+		val tmp =
+			try {
+				File.createTempFile(tempPrefix(target), ".tmp", dir)
+			} catch (e: IOException) {
+				throw if (cacheWrite) CacheUnavailableException(e) else e
+			}
 		var connection: URLConnection? = null
 		try {
 			val opened: URLConnection = url.openConnection()
@@ -562,7 +579,11 @@ object DownloadUtils {
 				throw GradleException("Unable to download file $url. Checksum mismatch. expected=$sha256Checksum actual=$checksum.")
 			}
 
-			moveAtomically(tmp, target)
+			try {
+				moveAtomically(tmp, target)
+			} catch (e: IOException) {
+				throw if (cacheWrite) CacheUnavailableException(e) else e
+			}
 		} finally {
 			(connection as? HttpURLConnection)?.disconnect()
 			tmp.delete()

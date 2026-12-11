@@ -20,6 +20,8 @@ import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
 import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
@@ -143,7 +145,12 @@ class DownloadUtilsCacheTest {
 
 	private val day = 24L * 60 * 60 * 1000
 
-	/** Skips the test if the platform cannot make symbolic links; the prune assertions after it stay visible. */
+	/**
+	 * Skips the test only if the platform cannot make symbolic links or denies it (unsupported, access denied, or
+	 * a [FileSystemException] whose reason names a privilege or permission). Anything else, such as
+	 * FileAlreadyExistsException or NoSuchFileException, is rethrown. Ambiguous Windows cases: a generic
+	 * FileSystemException with no such reason is rethrown, not skipped.
+	 */
 	private fun createSymlinkOrSkip(
 		link: File,
 		target: File,
@@ -152,8 +159,16 @@ class DownloadUtilsCacheTest {
 			Files.createSymbolicLink(link.toPath(), target.toPath())
 		} catch (e: UnsupportedOperationException) {
 			Assume.assumeNoException(e)
-		} catch (e: IOException) {
+		} catch (e: AccessDeniedException) {
 			Assume.assumeNoException(e)
+		} catch (e: FileSystemException) {
+			// Windows without the symlink privilege reports "A required privilege is not held by the client".
+			// Other reasons (file exists, missing parent, ...) are real failures and are rethrown.
+			val reason = e.reason.orEmpty()
+			if (reason.contains("privilege", ignoreCase = true) || reason.contains("permission", ignoreCase = true)) {
+				Assume.assumeNoException(e)
+			}
+			throw e
 		}
 	}
 
@@ -327,19 +342,22 @@ class DownloadUtilsCacheTest {
 	@Test(timeout = 20_000)
 	fun hungServerTimesOutAndRetriesOnce() {
 		val connections = AtomicInteger()
-		val stopping = AtomicBoolean(false)
-		val held = java.util.Collections.synchronizedList(mutableListOf<java.net.Socket>())
+		var stopping = false
+		val held = mutableListOf<java.net.Socket>()
+		val lock = Any()
 		val server = ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
 		val acceptor =
 			Thread {
 				try {
 					while (true) {
 						val socket = server.accept()
-						if (stopping.get()) {
-							runCatching { socket.close() }
-						} else {
-							held.add(socket)
-							connections.incrementAndGet()
+						synchronized(lock) {
+							if (stopping) {
+								runCatching { socket.close() }
+							} else {
+								held.add(socket)
+								connections.incrementAndGet()
+							}
 						}
 					}
 				} catch (_: IOException) {
@@ -369,10 +387,12 @@ class DownloadUtilsCacheTest {
 		} finally {
 			DownloadUtils.connectTimeoutMillis = oldConnect
 			DownloadUtils.readTimeoutMillis = oldRead
-			stopping.set(true)
+			synchronized(lock) {
+				stopping = true
+				held.forEach { runCatching { it.close() } }
+			}
 			server.close()
 			acceptor.join(2_000)
-			held.forEach { runCatching { it.close() } }
 		}
 	}
 
@@ -684,6 +704,37 @@ class DownloadUtilsCacheTest {
 
 		assertThat(dest.readBytes()).isEqualTo(content)
 		assertThat(build.listFiles()!!.map { it.name }).containsExactly("x.jar")
+	}
+
+	@Test
+	fun readOnlyEntryDirFallsBackToDestinationWithoutRetryingTheLocalWrite() {
+		val requests = AtomicInteger()
+		val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+		server.createContext("/x.jar") { ex ->
+			requests.incrementAndGet()
+			ex.sendResponseHeaders(200, content.size.toLong())
+			ex.responseBody.use { it.write(content) }
+		}
+		server.start()
+		val cache = tmp.newFolder("cache")
+		val entry = File(cache, sha).apply { mkdirs() }
+		val build = tmp.newFolder("build")
+		val dest = File(build, "x.jar")
+		try {
+			entry.setWritable(false)
+			Assume.assumeFalse("directory is still writable (running as root?)", entry.canWrite())
+
+			DownloadUtils.downloadFileCached(URL("http://127.0.0.1:${server.address.port}/x.jar"), dest, sha, cache, logger)
+
+			assertThat(dest.readBytes()).isEqualTo(content)
+			assertThat(build.listFiles()!!.map { it.name }).containsExactly("x.jar")
+			// The local write fails before any connection and is not retried; the fallback downloadFile makes the
+			// only request.
+			assertThat(requests.get()).isEqualTo(1)
+		} finally {
+			entry.setWritable(true)
+			server.stop(0)
+		}
 	}
 
 	@Test
