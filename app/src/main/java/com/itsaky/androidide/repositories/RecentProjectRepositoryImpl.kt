@@ -33,8 +33,12 @@ class RecentProjectRepositoryImpl(
 
 	override suspend fun isListed(location: String) = recentProjectDao.getProjectByLocation(location) != null
 
-	override suspend fun listedLocations(locations: List<String>): Set<String> =
-		if (locations.isEmpty()) emptySet() else recentProjectDao.getProjectsByLocations(locations).map { it.location }.toSet()
+	override suspend fun allLocations(): Set<String> =
+		recentProjectDao
+			.dumpAll()
+			.orEmpty()
+			.map { it.location }
+			.toSet()
 
 	override fun observeNewest(limit: Int): Flow<List<RecentProject>> = recentProjectDao.observeNewest(limit)
 }
