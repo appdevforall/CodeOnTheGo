@@ -14,6 +14,7 @@ import org.appdevforall.cotg.quickbuild.protocol.RelinkRequest
 import org.appdevforall.cotg.quickbuild.protocol.RequestKeys
 import org.appdevforall.cotg.quickbuild.protocol.ResponseKeys
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 /**
@@ -37,15 +38,23 @@ class DaemonService(
 	 *   compiler when the session is replaced or shut down, see [release].
 	 * @property aapt2Link wraps the resolved aapt2 binary and android.jar.
 	 * @property outDir the daemon's scratch root; the `dex` and `res` work dirs hang off it.
+	 * @param classpath the configure request's classpath, where the build's R is looked up.
 	 */
 	private class Session(
 		val compiler: IncrementalCompiler,
 		val dexTool: DexTool,
 		val aapt2Link: Aapt2Link,
 		val outDir: File,
+		private val classpath: List<File>,
 	) {
 		/** Where a relink writes the app's R classes; first on the compile classpath. */
 		val rClassesDir = File(outDir, R_CLASSES_DIR)
+
+		private val buildSymbolsByNamespace = HashMap<String, Map<String, Boolean>>()
+
+		/** The build's R for [namespace], read once: the classpath is fixed for the session. */
+		fun buildSymbols(namespace: String): Map<String, Boolean> =
+			buildSymbolsByNamespace.getOrPut(namespace) { RClassGenerator.readBuildSymbols(classpath, namespace) }
 	}
 
 	private var session: Session? = null
@@ -95,10 +104,12 @@ class DaemonService(
 		Files.createDirectories(outDir.toPath())
 		// Unless this is a respawn against the same proxy app build, that build's ids may contradict
 		// the previous session's R and carried ids, and a constant inlined from either would name
-		// the wrong resource. Cleared before the compiler is built: it fingerprints this dir to
-		// decide whether its incremental caches still hold, and must not see the old R there.
+		// the wrong resource. A respawn keeps both, finishing any R swap the dead daemon was killed
+		// in. Done before the compiler is built, which snapshots this dir once at construction.
 		val rClassesDir = File(outDir, R_CLASSES_DIR)
-		if (!request.sameBaseline) {
+		if (request.sameBaseline) {
+			RClassGenerator.recover(rClassesDir)
+		} else {
 			rClassesDir.deleteRecursively()
 			Aapt2Link.resetSessionIds(File(outDir, RES_DIR))
 		}
@@ -127,10 +138,12 @@ class DaemonService(
 						// alone: it carries kotlinc's verbose channel, which would bury the
 						// daemon log.
 						warn = log,
+						sessionWrittenClasspath = setOf(rClassesDir),
 					),
 				dexTool = DexTool(File(d8JarPath), File(androidJarPath), request.minApi),
 				aapt2Link = Aapt2Link(File(aapt2Path), File(androidJarPath)),
 				outDir = outDir,
+				classpath = request.classpath.map(::File),
 			)
 		val durationMillis = System.currentTimeMillis() - startedAt
 		session?.let(::release)
@@ -333,8 +346,10 @@ class DaemonService(
 			is Aapt2Link.Result.Success -> {
 				request.namespace?.takeUnless { it.isBlank() }?.let { namespace ->
 					try {
-						RClassGenerator.generate(result.textSymbols, namespace, session.rClassesDir)
+						RClassGenerator.generate(result.textSymbols, namespace, session.buildSymbols(namespace), session.rClassesDir)
 					} catch (e: IllegalArgumentException) {
+						return DaemonResponse.failure(request.id, "relink: could not generate R: ${e.message}")
+					} catch (e: IOException) {
 						return DaemonResponse.failure(request.id, "relink: could not generate R: ${e.message}")
 					}
 				}

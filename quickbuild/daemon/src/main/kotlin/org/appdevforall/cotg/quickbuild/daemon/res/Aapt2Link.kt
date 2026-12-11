@@ -313,9 +313,17 @@ class Aapt2Link(
 		val textSymbols = File(workDir, "R.txt")
 		linkedApk.delete()
 		textSymbols.delete()
+		val linkStableIds =
+			try {
+				sessionStableIds(workDir, stableIds)
+			} catch (e: IOException) {
+				return Result.Failed(
+					listOf(Diagnostic(Diagnostic.Severity.ERROR, "failed to merge the session's stable ids: ${e.message}")),
+				)
+			}
 		val linkArguments =
 			try {
-				buildLinkArguments(linkedApk, manifest, flatFiles.toList(), sessionStableIds(workDir, stableIds), libraryResources) +
+				buildLinkArguments(linkedApk, manifest, flatFiles.toList(), linkStableIds, libraryResources) +
 					listOf("--emit-ids", File(workDir, EMITTED_IDS_NAME).absolutePath, "--output-text-symbols", textSymbols.absolutePath)
 			} catch (e: IOException) {
 				return Result.Failed(

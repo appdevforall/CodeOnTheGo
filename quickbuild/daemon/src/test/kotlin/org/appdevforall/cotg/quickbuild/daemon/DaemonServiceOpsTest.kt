@@ -1,6 +1,7 @@
 package org.appdevforall.cotg.quickbuild.daemon
 
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.cotg.quickbuild.daemon.res.RClassGenerator
 import org.appdevforall.cotg.quickbuild.protocol.CompileRequest
 import org.appdevforall.cotg.quickbuild.protocol.ConfigureRequest
 import org.appdevforall.cotg.quickbuild.protocol.DexRequest
@@ -44,13 +45,14 @@ class DaemonServiceOpsTest {
 		compilerPlugins: List<String> = emptyList(),
 		service: DaemonService = this.service,
 		sameBaseline: Boolean = false,
+		classpath: List<File> = listOf(TestSdk.kotlinStdlib()),
 	) {
 		val response =
 			service.configure(
 				ConfigureRequest(
 					id = 1,
 					projectRoot = tempDir.absolutePath,
-					classpath = listOf(TestSdk.kotlinStdlib().absolutePath),
+					classpath = classpath.map { it.absolutePath },
 					outDir = File(tempDir, "out").absolutePath,
 					aapt2 = aapt2.absolutePath,
 					d8Jar = d8Jar.absolutePath,
@@ -271,6 +273,71 @@ class DaemonServiceOpsTest {
 		assertThat(compile.diagnostics).isEmpty()
 		assertThat(compile.ok).isTrue()
 		assertThat(relinkedFreshId).isEqualTo(freshId)
+	}
+
+	/**
+	 * ADFA-5426: the generated R shadows the build's for the rest of the session, so it must keep
+	 * the build's non-final ids non-final, or Quick Build deploys a `const val` the next Gradle
+	 * build rejects.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `an id the build's R declares non-final stays non-final after a relink`() {
+		val buildR = File(tempDir, "build-r")
+		val buildSymbols = File(tempDir, "build-R.txt").apply { writeText("int string app_name 0x7f0e0001\n") }
+		RClassGenerator.generate(buildSymbols, "demo.app", mapOf("string/app_name" to false), buildR)
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!, classpath = listOf(TestSdk.kotlinStdlib(), buildR))
+		relinkStrings("app_name", "fresh")
+		val source =
+			File(tempDir, "src/Use.kt").apply {
+				parentFile.mkdirs()
+				writeText("package demo.app\n\nconst val NAME = R.string.app_name\n")
+			}
+
+		val compile = service.compile(CompileRequest(3, listOf(source.absolutePath), listOf(source.absolutePath)))
+
+		assertThat(compile.ok).isFalse()
+		assertThat(compile.diagnostics.joinToString { it.message }).contains("constant")
+	}
+
+	/**
+	 * ADFA-5426: a daemon killed between the renames that swap a regenerated R in leaves no R in
+	 * place and a fully written one beside it. The respawn keeps the session's R, so it must
+	 * finish that swap rather than keep an empty dir.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `a respawn finishes an R swap the dead daemon was killed in`() {
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!)
+		relinkStrings("fresh")
+		val rClasses = File(tempDir, "out/r-classes")
+		check(rClasses.renameTo(RClassGenerator.stagingDir(rClasses)))
+		val source = readsFresh()
+
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!, sameBaseline = true)
+		val compile = service.compile(CompileRequest(3, listOf(source.absolutePath), listOf(source.absolutePath)))
+
+		assertThat(compile.diagnostics).isEmpty()
+		assertThat(compile.ok).isTrue()
+	}
+
+	/**
+	 * ADFA-5426: a relink rewrites the generated R between compiles, as an uninterrupted session
+	 * does without losing its incremental caches, so a respawn after one must keep them too.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
+	fun `a respawn after a relink keeps the compiler's incremental caches`() {
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!)
+		relinkStrings("fresh")
+		val source = readsFresh()
+		check(service.compile(CompileRequest(3, listOf(source.absolutePath), listOf(source.absolutePath))).ok)
+		val shrunkSnapshot = File(tempDir, "out/shrunk-classpath-snapshot.bin")
+		check(shrunkSnapshot.isFile) { "fixture compile left no shrunk snapshot" }
+
+		configure(aapt2 = TestSdk.aapt2()!!, androidJar = TestSdk.androidJar()!!, sameBaseline = true)
+
+		assertThat(shrunkSnapshot.isFile).isTrue()
 	}
 
 	@Test

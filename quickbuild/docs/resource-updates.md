@@ -22,7 +22,7 @@ Quick Build never consumes the Gradle build's output. The cost of pipeline 2 is 
 | The running app           | Quick Build's aapt2 relink. A new id declared and referenced in XML resolves inside the same relink that allocates it (verified in manual QA: new `res_label` string referenced from a layout - see manual-qa.md) | No                                                           |
 | Java language server      | The intermediates R.jar. A successful `generateSources` posts the same `ProjectInitializedEvent` a sync posts, and `JavaLanguageServer.setupWithProject` clears its R.jar cache on it (verified: a new id resolves in a `.java` file with no sync) | Yes                                                          |
 | Kotlin language server    | Nothing after first init. The sync-update listener body is `= Unit` and no code path re-reads a regenerated R.jar; only an IDE restart refreshes it (verified: a new id stays flagged before and after a sync) | No - the build has no effect. Pre-existing CoGo bug, ticketed separately |
-| Quick Build's hot compile | The `R` the daemon regenerates on each relink, ahead of the payload R.jar on the classpath, with `static final` ids. A new resource referenced from code compiles in the same save, because a save that changes both relinks first | No                                                           |
+| Quick Build's hot compile | The `R` the daemon regenerates on each relink, ahead of the payload R.jar on the classpath. Ids the build's R lacks are `static final`; the rest keep the build's modifiers. A new resource referenced from code compiles in the same save, because a save that changes both relinks first | No                                                           |
 
 ## Design decisions
 
