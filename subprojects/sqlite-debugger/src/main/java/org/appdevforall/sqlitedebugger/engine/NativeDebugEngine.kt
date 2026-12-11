@@ -75,8 +75,51 @@ class NativeDebugEngine : DebugEngine {
 		writable: Boolean,
 	): ServerConnection = NativeServerConnection(NativeBridge.openServer(path.toByteArray(Charsets.UTF_8), writable))
 
-	private class NativeServerConnection(
+	/** The per-connection calls [NativeServerConnection] makes into [NativeBridge]; a seam for tests. */
+	internal interface ConnectionCalls {
+		fun query(
+			handle: Long,
+			sql: String,
+			args: Array<Any?>,
+			offset: Long,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+		): Array<Any?>
+
+		fun interrupt(handle: Long): Boolean
+
+		fun close(handle: Long)
+	}
+
+	private object NativeCalls : ConnectionCalls {
+		override fun query(
+			handle: Long,
+			sql: String,
+			args: Array<Any?>,
+			offset: Long,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+		): Array<Any?> =
+			NativeBridge.query(
+				handle,
+				sql,
+				args,
+				offset,
+				limits.maxRows,
+				limits.maxTextBytes,
+				limits.maxBlobBytes,
+				limits.maxTotalBytes,
+				deadlineMillis,
+			)
+
+		override fun interrupt(handle: Long): Boolean = NativeBridge.interrupt(handle)
+
+		override fun close(handle: Long) = NativeBridge.close(handle)
+	}
+
+	internal class NativeServerConnection(
 		private var handle: Long,
+		private val calls: ConnectionCalls = NativeCalls,
 	) : ServerConnection {
 		/** Guards [handle] against [close] while [interrupt] uses it from another thread. */
 		private val state = Any()
@@ -109,17 +152,7 @@ class NativeDebugEngine : DebugEngine {
 			}
 			val result =
 				try {
-					NativeBridge.query(
-						handle,
-						sql,
-						bound,
-						offset,
-						limits.maxRows,
-						limits.maxTextBytes,
-						limits.maxBlobBytes,
-						limits.maxTotalBytes,
-						deadlineMillis,
-					)
+					calls.query(handle, sql, bound, offset, limits, deadlineMillis)
 				} finally {
 					querying = false
 				}
@@ -147,7 +180,7 @@ class NativeDebugEngine : DebugEngine {
 			// microseconds after querying is set: retry across that gap. It ends when the query returns.
 			while (true) {
 				synchronized(state) {
-					if (handle == 0L || !querying || NativeBridge.interrupt(handle)) return
+					if (handle == 0L || !querying || calls.interrupt(handle)) return
 				}
 				try {
 					Thread.sleep(1)
@@ -166,7 +199,7 @@ class NativeDebugEngine : DebugEngine {
 			synchronized(state) {
 				val h = handle
 				handle = 0
-				if (h != 0L) NativeBridge.close(h)
+				if (h != 0L) calls.close(h)
 			}
 		}
 
