@@ -108,6 +108,36 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   (`WipePracticeOverlayView` / `HidePracticeOverlayView`) that recognises the real gestures but never
   hides or wipes.
 
+## Launcher shortcuts (ADFA-7375)
+
+The app's launcher shortcuts (ADFA-3010: Create project, Open project, the newest recent projects) would
+show the IDE, and project names, on the disguise's icon and on the home screen. `InstantHide.register`
+takes two hooks, `onConceal` and `onReveal`; `IDEApplication` points them at `AppShortcutPublisher`.
+
+- **Conceal** runs on every hide and wipe right after the hidden flag is set and before the alias swap,
+  so nothing that can fail runs before it, and before a wipe closes the recent-projects database.
+  Pinned copies cannot be removed by an app, so each is relabelled with the disguise's name and icon,
+  with an intent that names no project, then disabled; every dynamic shortcut is removed. Android
+  would disable only the pinned copies still in the menu when the default alias goes, and leave a pin
+  outside the menu working. The relabel can be refused (rate-limited while the app is in the
+  background); disabling and removing cannot. It also drops a project switch the editor holds, which
+  would otherwise open as the hide closes the editor.
+- **Gate**: `InstantHide.isConcealed` (hidden, or neutralized by a wipe). While it is true the publisher
+  never observes the recent-projects table and never opens its database; `ShortcutActivity` shows the
+  disguise; `MainActivity` and the editor ignore a `ShortcutRequest`.
+- **Reveal** runs when the exit gesture ends a hide, after the default alias is restored: the menu is
+  published again, pinned copies of listed projects get their names back, and a pin whose project left
+  the list gets a generic label.
+- Every shortcut names the default alias as its activity; Android would otherwise attach it to the
+  first enabled launcher activity, the disguise's while hidden. Ids name the disguise, not the IDE.
+- Wipe deletes the shortcut-id key (`quote.key` in `noBackupFilesDir`), so a pin left on the home
+  screen cannot be matched to a project.
+- Debug builds turn off LeakCanary's own dynamic shortcut, which would show on the disguise's icon.
+
+Limits: a pinned copy of a manifest shortcut from an earlier build is immutable, so it stays greyed
+with its label "Create project" or "Open project"; Security settings counts the pinned shortcuts and
+asks the user to remove them. If the relabel is rate-limited, a pinned copy is greyed with its old label.
+
 ## Known limits
 
 The app's own name, `<application android:label>`, is fixed at install; only the launcher entry's name

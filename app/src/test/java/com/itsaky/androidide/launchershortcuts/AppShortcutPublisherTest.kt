@@ -31,6 +31,7 @@ import com.itsaky.androidide.repositories.RecentProjectRepositoryImpl
 import com.itsaky.androidide.roomData.recentproject.RecentProject
 import com.itsaky.androidide.roomData.recentproject.RecentProjectDao
 import com.itsaky.androidide.roomData.recentproject.RecentProjectRoomDatabase
+import com.itsaky.androidide.security.LauncherAliasManager
 import io.mockk.every
 import io.mockk.spyk
 import io.mockk.verify
@@ -61,6 +62,7 @@ class AppShortcutPublisherTest {
 	private lateinit var repository: RecentProjectRepository
 	private lateinit var scope: CoroutineScope
 	private lateinit var publisher: AppShortcutPublisher
+	private var concealedState = false
 
 	@Before
 	fun setUp() {
@@ -69,7 +71,7 @@ class AppShortcutPublisherTest {
 		dao = db.recentProjectDao()
 		repository = RecentProjectRepositoryImpl(dao)
 		scope = CoroutineScope(Dispatchers.IO)
-		publisher = AppShortcutPublisher(context, repository, scope)
+		publisher = AppShortcutPublisher(context, repository, scope) { concealedState }
 	}
 
 	@After
@@ -84,12 +86,15 @@ class AppShortcutPublisherTest {
 		modified: Long,
 	) = RecentProject(name = name, createdAt = "1", location = "/p/$name", lastModified = modified.toString())
 
-	private fun dynamicIds() =
+	private fun allDynamicIds() =
 		context
 			.getSystemService(ShortcutManager::class.java)
 			.dynamicShortcuts
 			.sortedBy { it.rank }
 			.map { it.id }
+
+	// The recent projects only; the fixed pair is published with every update and checked on its own.
+	private fun dynamicIds() = allDynamicIds().filter { it.startsWith(AppShortcutPublisher.ID_PREFIX) }
 
 	private fun reconcile(vararg projects: RecentProject) = runBlocking { publisher.reconcile(projects.toList()) }
 
@@ -138,7 +143,7 @@ class AppShortcutPublisherTest {
 			context
 				.getSystemService(ShortcutManager::class.java)
 				.dynamicShortcuts
-				.single()
+				.single { it.id.startsWith(AppShortcutPublisher.ID_PREFIX) }
 		val intent = info.intent!!
 		assertThat(intent.action).isEqualTo(ShortcutRequest.ACTION_OPEN_RECENT)
 		assertThat(intent.getStringExtra(ShortcutRequest.EXTRA_LOCATION)).isEqualTo("/p/x")
@@ -173,24 +178,31 @@ class AppShortcutPublisherTest {
 
 	@Test
 	fun `with the fixed shortcuts and one from another source, two slots are left for recents`() {
-		launcherWith(limit = 5, manifest = 2, otherDynamic = 1)
+		launcherWith(limit = 5, manifest = 0, otherDynamic = 1)
 		reconcile(project("c", 3), project("b", 2), project("a", 1))
-		assertThat(dynamicIds()).containsExactly("recent:/p/c", "recent:/p/b", "other1")
+		assertThat(allDynamicIds()).containsExactly("puzzle:new", "puzzle:list", "recent:/p/c", "recent:/p/b", "other1")
+	}
+
+	@Test
+	fun `a manifest shortcut still counts against the limit`() {
+		launcherWith(limit = 5, manifest = 1, otherDynamic = 0)
+		reconcile(project("c", 3), project("b", 2), project("a", 1))
+		assertThat(dynamicIds()).containsExactly("recent:/p/c", "recent:/p/b").inOrder()
 	}
 
 	@Test
 	fun `with only the fixed shortcuts, three recents fit`() {
-		launcherWith(limit = 5, manifest = 2, otherDynamic = 0)
+		launcherWith(limit = 5, manifest = 0, otherDynamic = 0)
 		reconcile(project("c", 3), project("b", 2), project("a", 1))
 		assertThat(dynamicIds()).containsExactly("recent:/p/c", "recent:/p/b", "recent:/p/a").inOrder()
 	}
 
 	@Test
 	fun `another source's dynamic shortcut is left alone`() {
-		launcherWith(limit = 5, manifest = 2, otherDynamic = 1)
+		launcherWith(limit = 5, manifest = 0, otherDynamic = 1)
 		reconcile(project("c", 3))
 		reconcile()
-		assertThat(dynamicIds()).containsExactly("other1")
+		assertThat(allDynamicIds()).containsExactly("puzzle:new", "puzzle:list", "other1")
 	}
 
 	private fun manager() = context.getSystemService(ShortcutManager::class.java)
@@ -302,7 +314,7 @@ class AppShortcutPublisherTest {
 			}
 		val refusingPublisher = AppShortcutPublisher(refusingContext, repository, scope)
 		runBlocking { refusingPublisher.reconcile(listOf(project("p4", 4), project("p2", 2), project("p1", 1))) }
-		verify { refusing.setDynamicShortcuts(match { list -> list.size == 3 }) }
+		verify { refusing.setDynamicShortcuts(match { list -> list.size == 5 }) }
 		assertThat(dynamicIds()).containsExactly("recent:/p/p3", "recent:/p/p2", "recent:/p/p1")
 	}
 
@@ -315,9 +327,14 @@ class AppShortcutPublisherTest {
 		assertThat(labels).containsExactly("New name")
 	}
 
-	private fun spiedPublisher(refuse: Boolean = false): Pair<ShortcutManager, AppShortcutPublisher> {
+	private fun spiedPublisher(
+		refuse: Boolean = false,
+		refuseUpdate: Boolean = false,
+		repo: RecentProjectRepository = repository,
+	): Pair<ShortcutManager, AppShortcutPublisher> {
 		val spied = spyk(manager())
 		if (refuse) every { spied.setDynamicShortcuts(any()) } returns false
+		if (refuseUpdate) every { spied.updateShortcuts(any()) } returns false
 		val spiedContext =
 			object : ContextWrapper(context) {
 				override fun getSystemService(name: String): Any? {
@@ -325,7 +342,7 @@ class AppShortcutPublisherTest {
 					return super.getSystemService(name)
 				}
 			}
-		return spied to AppShortcutPublisher(spiedContext, repository, scope)
+		return spied to AppShortcutPublisher(spiedContext, repo, scope) { concealedState }
 	}
 
 	@Test
@@ -354,7 +371,7 @@ class AppShortcutPublisherTest {
 			object : RecentProjectRepository by repository {
 				override fun observeNewest(limit: Int) = brokenFlow
 			}
-		AppShortcutPublisher(context, failing, scope).start()
+		AppShortcutPublisher(context, failing, scope) { false }.start()
 		assertThat(errors).isEmpty()
 	}
 
@@ -366,6 +383,137 @@ class AppShortcutPublisherTest {
 			}
 		val broken = AppShortcutPublisher(failing, repository, CoroutineScope(Dispatchers.IO))
 		runBlocking { broken.reconcile(listOf(project("a", 1))) }
+	}
+
+	private val stealthName get() = context.getString(com.itsaky.androidide.resources.R.string.stealth_app_name)
+
+	private fun pinWithLabel(
+		id: String,
+		label: String,
+	) {
+		shadowOf(manager()).setIsRequestPinShortcutSupported(true)
+		manager().requestPinShortcut(
+			ShortcutInfo
+				.Builder(context, id)
+				.setShortLabel(label)
+				.setIntent(Intent("x"))
+				.build(),
+			null,
+		)
+	}
+
+	@Test
+	fun `create project and open project are published first, under the disguise's ids`() {
+		reconcile(project("c", 3))
+		assertThat(allDynamicIds()).containsExactly("puzzle:new", "puzzle:list", "recent:/p/c").inOrder()
+		val actions =
+			manager()
+				.dynamicShortcuts
+				.sortedBy { it.rank }
+				.take(2)
+				.map { it.intent!!.action }
+		assertThat(actions).containsExactly(ShortcutRequest.ACTION_CREATE_PROJECT, ShortcutRequest.ACTION_OPEN_PROJECT).inOrder()
+	}
+
+	@Test
+	fun `every published shortcut belongs to the default launcher alias`() {
+		reconcile(project("c", 3), project("b", 2))
+		val activities = manager().dynamicShortcuts.map { it.activity?.className }.toSet()
+		assertThat(activities).containsExactly(LauncherAliasManager.DEFAULT_ALIAS)
+	}
+
+	@Test
+	fun `a conceal relabels every pinned copy, disables them, and removes every dynamic shortcut`() {
+		launcherWith(limit = 5, manifest = 0, otherDynamic = 1)
+		for (i in 1..4) runBlocking { dao.insert(project("p$i", i.toLong())) }
+		val (spied, spiedPublisher) = spiedPublisher()
+		runBlocking { spiedPublisher.reconcile(listOf(project("p4", 4), project("p3", 3), project("p2", 2))) }
+		pin(project("p4", 4))
+		pin(project("p1", 1))
+		spiedPublisher.conceal()
+		verify {
+			spied.updateShortcuts(
+				match { list ->
+					list.map { it.id }.toSet() == setOf("recent:/p/p4", "recent:/p/p1") &&
+						list.all { it.shortLabel.toString() == stealthName && it.intent?.hasExtra(ShortcutRequest.EXTRA_LOCATION) == false }
+				},
+			)
+		}
+		assertThat(disabledPinnedIds()).containsAtLeast("recent:/p/p4", "recent:/p/p1")
+		assertThat(allDynamicIds()).isEmpty()
+	}
+
+	@Test
+	fun `a refused relabel still disables and removes`() {
+		reconcile(project("a", 1))
+		pin(project("a", 1))
+		val (_, spiedPublisher) = spiedPublisher(refuseUpdate = true)
+		spiedPublisher.conceal()
+		assertThat(disabledPinnedIds()).contains("recent:/p/a")
+		assertThat(allDynamicIds()).isEmpty()
+	}
+
+	@Test
+	fun `a reconcile after a conceal publishes nothing`() {
+		publisher.conceal()
+		reconcile(project("c", 3))
+		assertThat(allDynamicIds()).isEmpty()
+	}
+
+	@Test
+	fun `a start while concealed never reads the recent projects and conceals`() {
+		reconcile(project("c", 3))
+		concealedState = true
+		var reads = 0
+		val counting =
+			object : RecentProjectRepository by repository {
+				override fun observeNewest(limit: Int): Flow<List<RecentProject>> {
+					reads++
+					return repository.observeNewest(limit)
+				}
+
+				override suspend fun listedLocations(locations: List<String>): Set<String> {
+					reads++
+					return repository.listedLocations(locations)
+				}
+			}
+		AppShortcutPublisher(context, counting, scope) { concealedState }.start()
+		waitUntil { allDynamicIds().isEmpty() }
+		assertThat(allDynamicIds()).isEmpty()
+		assertThat(reads).isEqualTo(0)
+	}
+
+	@Test
+	fun `a reveal gives concealed pins their names back, or a generic label once their project is gone`() {
+		for (i in 1..4) runBlocking { dao.insert(project("p$i", i.toLong())) }
+		pinWithLabel("recent:/p/p1", stealthName)
+		pinWithLabel("recent:/p/gone", stealthName)
+		pinWithLabel("recent:/p/never", "Never concealed")
+		val (spied, spiedPublisher) = spiedPublisher()
+		runBlocking { spiedPublisher.reconcile(listOf(project("p4", 4), project("p3", 3), project("p2", 2))) }
+		verify {
+			spied.updateShortcuts(
+				match { list ->
+					list.associate { it.id to it.shortLabel.toString() } ==
+						mapOf(
+							"recent:/p/p1" to "p1",
+							"recent:/p/gone" to context.getString(com.itsaky.androidide.resources.R.string.shortcut_project_unavailable),
+						)
+				},
+			)
+		}
+		assertThat(disabledPinnedIds()).contains("recent:/p/gone")
+		assertThat(disabledPinnedIds()).doesNotContain("recent:/p/p1")
+	}
+
+	@Test
+	fun `a reveal publishes the menu again`() {
+		runBlocking { dao.insert(project("c", 3)) }
+		publisher.conceal()
+		assertThat(allDynamicIds()).isEmpty()
+		publisher.reveal()
+		waitUntil { allDynamicIds().size == 3 }
+		assertThat(allDynamicIds()).containsExactly("puzzle:new", "puzzle:list", "recent:/p/c").inOrder()
 	}
 
 	@Test

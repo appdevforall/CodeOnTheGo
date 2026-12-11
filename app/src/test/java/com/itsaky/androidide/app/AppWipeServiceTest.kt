@@ -17,11 +17,24 @@
 
 package com.itsaky.androidide.app
 
+import android.app.Activity
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.itsaky.androidide.security.InstantHide
+import com.itsaky.androidide.security.LauncherAliasManager
+import com.itsaky.androidide.security.WipeManager
+import com.itsaky.androidide.security.WipeResult
+import io.mockk.Runs
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
+import io.mockk.verifyOrder
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
@@ -39,5 +52,35 @@ class AppWipeServiceTest {
 			File(context.noBackupFilesDir, "gradle-build"),
 			File(context.noBackupFilesDir, "quickbuild-scratch"),
 		)
+	}
+
+	@Test
+	fun `the wipe deletes the launcher shortcuts' id key`() {
+		val targets = AppWipeService(context).buildPlan().secureTargets
+		assertThat(targets).contains(File(context.noBackupFilesDir, "quote.key"))
+	}
+
+	@Test
+	fun `a wipe conceals the launcher shortcuts before the alias swap and before the teardown`() {
+		mockkObject(InstantHide, LauncherAliasManager, WipeManager)
+		try {
+			every { InstantHide.conceal(any()) } just Runs
+			every { InstantHide.hideOutsideActivities(any()) } just Runs
+			every { InstantHide.showDisguise(any(), any()) } just Runs
+			every { LauncherAliasManager.setStealthMode(any(), any()) } just Runs
+			every { WipeManager.wipe(any(), any(), any(), any()) } returns WipeResult(true, 0, 0, 0, emptyList())
+			val activity = Robolectric.buildActivity(Activity::class.java).get()
+
+			AppWipeService(context).trigger(activity)
+
+			verify(timeout = 5_000) { WipeManager.wipe(any(), any(), any(), any()) }
+			verifyOrder {
+				InstantHide.conceal(any())
+				LauncherAliasManager.setStealthMode(any(), true)
+				WipeManager.wipe(any(), any(), any(), any())
+			}
+		} finally {
+			unmockkObject(InstantHide, LauncherAliasManager, WipeManager)
+		}
 	}
 }

@@ -127,6 +127,7 @@ import com.itsaky.androidide.projects.ProjectManagerImpl
 import com.itsaky.androidide.projects.builder.BuildResult
 import com.itsaky.androidide.quickbuild.GenerateSourcesDeferral
 import com.itsaky.androidide.repositories.RecentProjectRepository
+import com.itsaky.androidide.security.InstantHide
 import com.itsaky.androidide.shortcuts.KeyDispatchRequest
 import com.itsaky.androidide.shortcuts.KeymapStore
 import com.itsaky.androidide.shortcuts.ShortcutContext
@@ -548,6 +549,9 @@ open class EditorHandlerActivity :
 	// hand-off waits until here) and confirmProjectClose's "Save and close" completion (the race
 	// case -- see there for why that path can't always rely on onDestroy() running afterward).
 	private fun performPendingDeepLinkOpen(pending: DeepLinkOpenRequest) {
+		// A hide or a wipe finishes this activity; a switch confirmed before it must not open over the
+		// disguise (ADFA-7375). The conceal also drops the armed request; this covers one drained first.
+		if (InstantHide.isConcealed(applicationContext)) return
 		// A launcher shortcut that leaves the project: nothing to open here, only the screen to show.
 		// Started now, with this activity gone, so MainActivity is the top of the task and receives the
 		// request in onNewIntent. Started any earlier, Android only brings the task forward and the
@@ -3042,8 +3046,8 @@ open class EditorHandlerActivity :
 		// MainActivity does nothing then: it is the root of this task, so Android only brings the task
 		// forward. Returned before the project-switch bookkeeping below, and setIntent() is deliberately
 		// not called, so a No leaves this activity's own intent exactly as it was.
-		IntentCompat
-			.getParcelableExtra(intent, ShortcutRequest.EXTRA_KEY, ShortcutRequest::class.java)
+		ShortcutRequest
+			.from(this, intent)
 			?.let { request ->
 				// The newest request wins: a deep link still resolving must not replace this one's close
 				// callback when its lookup finishes (see the identity checks in the deep-link path).

@@ -73,6 +73,9 @@ class AppWipeService(
 		// covers the screen while the destroy pass runs behind it. Shown in dry-run too, so the whole
 		// flow is exercised; the exit gesture restores it since dry-run writes no marker.
 		SecurityPreferences.isHiddenStateActive = true
+		// The launcher shortcuts go before the alias swap and before the teardown closes the recent-projects
+		// database they are built from (ADFA-7375).
+		InstantHide.conceal(app)
 		runCatching { LauncherAliasManager.setStealthMode(activity, true) }
 		// As a hide does: floating windows and notifications outlive the activity and would show the IDE
 		// over the disguise until the teardown below reaches them.
@@ -109,7 +112,9 @@ class AppWipeService(
 			// names/paths). The DB is closed first in a real wipe (see teardown), so shredding its files
 			// carries no open-fd hazard. Cache dirs inside each project are fast-deleted (skipDirs) so
 			// the shred stays fast on a multi-GB workspace.
-			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles,
+			// The shortcut-id key too: without it, a shortcut still pinned to the home screen cannot be
+			// matched to a project (ADFA-7375).
+			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles + File(app.noBackupFilesDir, SHORTCUT_ID_KEY_FILE),
 			secureTargetSkipDirs = setOf("build", ".gradle", ".cg"),
 			// Bulk regenerable caches. Build output lives outside the projects since ADFA-4930, and
 			// Quick Build's scratch beside it; both hold the compiled app, and the build output's folder
@@ -164,5 +169,8 @@ class AppWipeService(
 	companion object {
 		private const val TAG = "AppWipeService"
 		private const val RECENTS_DB = "RecentProject_database"
+
+		// The launcher shortcuts' per-install id key (ADFA-3010), named to match the disguise.
+		internal const val SHORTCUT_ID_KEY_FILE = "quote.key"
 	}
 }

@@ -17,8 +17,10 @@
 
 package com.itsaky.androidide.launchershortcuts
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -29,6 +31,8 @@ import com.itsaky.androidide.models.ShortcutRequest
 import com.itsaky.androidide.repositories.RecentProjectRepository
 import com.itsaky.androidide.resources.R.string
 import com.itsaky.androidide.roomData.recentproject.RecentProject
+import com.itsaky.androidide.security.InstantHide
+import com.itsaky.androidide.security.LauncherAliasManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -37,38 +41,106 @@ import org.slf4j.LoggerFactory
 import java.io.File
 
 /**
- * Keeps the launcher's long-press menu in step with the newest recent projects (ADFA-3010).
+ * Keeps the launcher's long-press menu in step with the newest recent projects (ADFA-3010), and takes
+ * it away while Instant Hide or Instant Wipe conceals the IDE (ADFA-7375).
  *
  * It observes the recent-projects table instead of being called from the places that write it
  * (about ten), so a new writer cannot forget to update the menu. Every failure, from the table or
  * from the shortcut API, is logged and swallowed: a launcher problem must never stop the app.
  *
- * Only shortcuts with ids starting [ID_PREFIX] are changed. Other dynamic shortcuts of this app
- * (LeakCanary publishes one in debug builds) are kept and re-submitted unchanged with every update, and
- * count against the launcher's limit.
+ * Create project and Open project are dynamic too, not manifest shortcuts: a manifest shortcut is
+ * immutable, so a pinned copy of one could not be relabelled or disabled when the IDE hides.
+ *
+ * Only this app's own shortcuts ([isOurs]) are changed in the normal state. Other dynamic shortcuts
+ * (LeakCanary publishes one in debug builds) are kept and re-submitted unchanged with every update,
+ * and count against the launcher's limit. A conceal removes every dynamic shortcut, theirs included.
  */
 class AppShortcutPublisher(
 	private val context: Context,
 	private val recentProjects: RecentProjectRepository,
 	private val scope: CoroutineScope,
+	private val isConcealed: (Context) -> Boolean = InstantHide::isConcealed,
 ) {
 	private var job: Job? = null
 
-	/** Starts observing. Calling it again while it is running does nothing. */
+	// Guards [concealed] and every change to the launcher's shortcuts, so a reconcile that computed its
+	// update before a conceal cannot apply it after.
+	private val lock = Any()
+	private var concealed = false
+
+	/**
+	 * Starts observing. Calling it again while it is running does nothing. While the IDE is concealed
+	 * it conceals instead, and never opens the recent-projects database: on a wiped install that
+	 * would create a new, empty one.
+	 */
 	fun start() {
-		if (job?.isActive == true) return
-		job =
-			scope.launch {
-				try {
-					// No distinctUntilChanged: a project outside the newest three can have a pinned copy, so a
-					// change to the list that leaves the newest three as they are still needs a reconcile.
-					recentProjects.observeNewest(MAX_RECENT).collect { reconcile(it) }
-				} catch (e: CancellationException) {
-					throw e
-				} catch (e: Exception) {
-					logger.warn("Stopped following the recent projects for the launcher shortcuts", e)
-				}
+		if (isConcealed(context)) {
+			synchronized(lock) {
+				concealed = true
+				job?.cancel()
+				job = null
 			}
+			// Off the main thread, and only when a shortcut still shows: every cold start while hidden comes here.
+			scope.launch { if (anyShowing()) conceal() }
+			return
+		}
+		synchronized(lock) {
+			concealed = false
+			if (job?.isActive == true) return
+			job =
+				scope.launch {
+					try {
+						// No distinctUntilChanged: a project outside the newest three can have a pinned copy, so a
+						// change to the list that leaves the newest three as they are still needs a reconcile.
+						recentProjects.observeNewest(MAX_RECENT).collect { reconcile(it) }
+					} catch (e: CancellationException) {
+						throw e
+					} catch (e: Exception) {
+						logger.warn("Stopped following the recent projects for the launcher shortcuts", e)
+					}
+				}
+		}
+	}
+
+	/**
+	 * Takes every shortcut of this app off the launcher, for Instant Hide and Instant Wipe (ADFA-7375).
+	 * Runs on the hide's own thread, before the launcher aliases are swapped. Pinned copies cannot be
+	 * removed, so they are relabelled with the disguise's name and disabled. The relabel can be refused
+	 * (rate-limited in the background); disabling and removing cannot, so those always happen. Never
+	 * touches the recent-projects database, which a wipe is about to close.
+	 */
+	fun conceal() {
+		synchronized(lock) {
+			concealed = true
+			job?.cancel()
+			job = null
+			val manager = runCatching { context.getSystemService(ShortcutManager::class.java) }.getOrNull() ?: return
+			val pinned = runCatching { manager.pinnedShortcuts.filter { isOurs(it.id) } }.getOrDefault(emptyList())
+			if (pinned.isNotEmpty()) {
+				runCatching {
+					val neutral = pinned.map { neutralShortcut(it.id) }
+					if (!ShortcutManagerCompat.updateShortcuts(context, neutral)) {
+						logger.warn("The launcher did not accept the neutral labels for the pinned shortcuts")
+					}
+				}.onFailure { logger.warn("Could not relabel the pinned shortcuts", it) }
+				runCatching { manager.disableShortcuts(pinned.map { it.id }) }
+					.onFailure { logger.warn("Could not disable the pinned shortcuts", it) }
+			}
+			runCatching { manager.removeAllDynamicShortcuts() }
+				.onFailure { logger.warn("Could not remove the dynamic shortcuts", it) }
+		}
+	}
+
+	private fun anyShowing(): Boolean =
+		runCatching {
+			val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
+			manager.dynamicShortcuts.isNotEmpty() || manager.pinnedShortcuts.any { isOurs(it.id) && it.isEnabled }
+		}.getOrDefault(true)
+
+	/** Ends a [conceal] when the exit gesture ends Instant Hide: the menu and the pinned copies come back. */
+	fun reveal() {
+		synchronized(lock) { concealed = false }
+		start()
 	}
 
 	internal suspend fun reconcile(newest: List<RecentProject>) {
@@ -84,14 +156,19 @@ class AppShortcutPublisher(
 	private suspend fun publish(newest: List<RecentProject>) {
 		val manager = context.getSystemService(ShortcutManager::class.java) ?: return
 
-		val ours = (manager.dynamicShortcuts + manager.pinnedShortcuts).filter { it.id.startsWith(ID_PREFIX) }
-		val otherDynamic = manager.dynamicShortcuts.count { !it.id.startsWith(ID_PREFIX) }
+		val pinnedOurs = manager.pinnedShortcuts.filter { it.id.startsWith(ID_PREFIX) }
+		val ours = (manager.dynamicShortcuts.filter { it.id.startsWith(ID_PREFIX) } + pinnedOurs)
+		val otherDynamic = manager.dynamicShortcuts.count { !isOurs(it.id) }
 
-		// The launcher's limit counts the manifest shortcuts and every other dynamic one of this app
-		// too. When it is short, the oldest recent projects are the ones left out.
+		// The launcher's limit counts the manifest shortcuts, the fixed pair and every other dynamic one of
+		// this app too. When it is short, the oldest recent projects are the ones left out.
 		val limit = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)
 		val budget =
-			if (limit > 0) (limit - manager.manifestShortcuts.size - otherDynamic).coerceIn(0, MAX_RECENT) else MAX_RECENT
+			if (limit > 0) {
+				(limit - manager.manifestShortcuts.size - FIXED_IDS.size - otherDynamic).coerceIn(0, MAX_RECENT)
+			} else {
+				MAX_RECENT
+			}
 		val wanted = newest.take(budget)
 		val wantedIds = wanted.map { idOf(it.location) }
 
@@ -100,19 +177,45 @@ class AppShortcutPublisher(
 		// altogether (deleted, renamed) is disabled, so a pinned icon explains itself.
 		val dropped = ours.map { it.id }.distinct().filter { it !in wantedIds }
 		var relisted = emptyList<String>()
+		var gone = emptyList<String>()
 		if (dropped.isNotEmpty()) {
 			val stillListed = recentProjects.listedLocations(dropped.map(::locationOf)).map(::idOf).toSet()
-			val gone = dropped.filter { it !in stillListed }
+			gone = dropped.filter { it !in stillListed }
 			relisted = dropped.filter { it in stillListed }
-			if (gone.isNotEmpty()) {
-				ShortcutManagerCompat.disableShortcuts(context, gone, context.getString(string.msg_shortcut_project_missing))
-			}
 		}
 
-		// A pinned copy disabled when its project left the list works again if the project returns, even
-		// when the project is not among the newest three.
-		val reenable = wantedIds + relisted
-		if (reenable.isNotEmpty()) manager.enableShortcuts(reenable)
+		synchronized(lock) {
+			if (concealed) return
+			apply(manager, wanted, wantedIds, relisted, gone, pinnedOurs)
+		}
+	}
+
+	private fun apply(
+		manager: ShortcutManager,
+		wanted: List<RecentProject>,
+		wantedIds: List<String>,
+		relisted: List<String>,
+		gone: List<String>,
+		pinnedOurs: List<ShortcutInfo>,
+	) {
+		// A pinned copy outside the menu keeps the disguise's name a conceal gave it until it is relabelled
+		// here: with its project's folder name while still listed, with a generic label once its project
+		// left the list. A pinned copy never concealed keeps the label it has.
+		val neutralLabel = context.getString(string.stealth_app_name)
+		val concealedPins = pinnedOurs.filter { it.shortLabel?.toString() == neutralLabel }.map { it.id }.toSet()
+		val changed =
+			relisted.filter { it in concealedPins }.map { pinnedShortcut(it, File(locationOf(it)).name) } +
+				gone.filter { it in concealedPins }.map { pinnedShortcut(it, context.getString(string.shortcut_project_unavailable)) }
+		if (changed.isNotEmpty() && !ShortcutManagerCompat.updateShortcuts(context, changed)) {
+			logger.warn("The launcher did not accept the labels for the pinned shortcuts")
+		}
+		if (gone.isNotEmpty()) {
+			ShortcutManagerCompat.disableShortcuts(context, gone, context.getString(string.msg_shortcut_project_missing))
+		}
+
+		// A pinned copy disabled when its project left the list, or by a conceal, works again if the project
+		// returns, even when the project is not among the newest three.
+		manager.enableShortcuts(FIXED_IDS + wantedIds + relisted)
 
 		// The dynamic list is replaced in one call, with the other dynamic shortcuts of this app kept, so
 		// a launcher that rate-limits an app in the background (the call then returns false) leaves the
@@ -121,26 +224,61 @@ class AppShortcutPublisher(
 		// other dynamic shortcuts, and the rank here is only the position.
 		val current =
 			manager.dynamicShortcuts
-				.filter { it.id.startsWith(ID_PREFIX) }
+				.filter { isOurs(it.id) }
 				.sortedBy { it.rank }
 				.map { it.id to it.shortLabel?.toString() }
-		val desired = wanted.map { idOf(it.location) to labelOf(it) }
+		val fixed = fixedShortcuts()
+		val recents = wanted.mapIndexed { i, project -> recentShortcut(project, fixed.size + i) }
+		val desired = (fixed + recents).map { it.id to it.shortLabel.toString() }
 		if (current != desired) {
-			val others = manager.dynamicShortcuts.filter { !it.id.startsWith(ID_PREFIX) }
-			val shortcuts = wanted.mapIndexed { rank, project -> shortcutFor(project, rank).toShortcutInfo() }
-			if (!manager.setDynamicShortcuts(others + shortcuts)) {
+			val others = manager.dynamicShortcuts.filter { !isOurs(it.id) }
+			if (!manager.setDynamicShortcuts(others + (fixed + recents).map { it.toShortcutInfo() })) {
 				logger.warn("The launcher did not accept the shortcuts; the menu keeps its earlier entries")
 			}
 		}
 	}
 
-	private fun shortcutFor(
+	private fun fixedShortcuts(): List<ShortcutInfoCompat> =
+		listOf(
+			menuShortcut(
+				ID_CREATE_PROJECT,
+				string.shortcut_create_project,
+				R.drawable.ic_shortcut_create_project,
+				ShortcutRequest.ACTION_CREATE_PROJECT,
+				rank = 0,
+			),
+			menuShortcut(
+				ID_OPEN_PROJECT,
+				string.shortcut_open_project,
+				R.drawable.ic_shortcut_open_project,
+				ShortcutRequest.ACTION_OPEN_PROJECT,
+				rank = 1,
+			),
+		)
+
+	private fun menuShortcut(
+		id: String,
+		label: Int,
+		icon: Int,
+		action: String,
+		rank: Int,
+	): ShortcutInfoCompat {
+		val text = context.getString(label)
+		return builder(id)
+			.setShortLabel(text)
+			.setLongLabel(text)
+			.setIcon(IconCompat.createWithResource(context, icon))
+			.setRank(rank)
+			.setIntent(Intent(context, ShortcutActivity::class.java).setAction(action))
+			.build()
+	}
+
+	private fun recentShortcut(
 		project: RecentProject,
 		rank: Int,
 	): ShortcutInfoCompat {
 		val label = labelOf(project)
-		return ShortcutInfoCompat
-			.Builder(context, idOf(project.location))
+		return builder(idOf(project.location))
 			.setShortLabel(label)
 			.setLongLabel(label)
 			.setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_open_project))
@@ -152,6 +290,38 @@ class AppShortcutPublisher(
 			).build()
 	}
 
+	// Published shortcuts belong to the default alias. Left unset, Android would use the package's first
+	// enabled launcher activity, which while hidden is the disguise's.
+	private fun builder(id: String) =
+		ShortcutInfoCompat
+			.Builder(context, id)
+			.setActivity(ComponentName(context, LauncherAliasManager.DEFAULT_ALIAS))
+
+	// An update to a pinned copy outside the menu. No activity: the default alias may be disabled.
+	private fun pinnedShortcut(
+		id: String,
+		label: String,
+	): ShortcutInfoCompat =
+		ShortcutInfoCompat
+			.Builder(context, id)
+			.setShortLabel(label)
+			.setLongLabel(label)
+			.build()
+
+	// What a pinned copy shows while concealed: the disguise's name and icon, and an intent that carries no
+	// project. No activity: the default alias may already be disabled.
+	private fun neutralShortcut(id: String): ShortcutInfoCompat {
+		val label = context.getString(string.stealth_app_name)
+		val icon = LauncherAliasManager.stealthIcon(context).takeIf { it != 0 } ?: R.drawable.ic_shortcut_open_project
+		return ShortcutInfoCompat
+			.Builder(context, id)
+			.setShortLabel(label)
+			.setLongLabel(label)
+			.setIcon(IconCompat.createWithResource(context, icon))
+			.setIntent(Intent(context, ShortcutActivity::class.java).setAction(Intent.ACTION_MAIN))
+			.build()
+	}
+
 	private fun labelOf(project: RecentProject) = project.name.ifBlank { File(project.location).name }.ifBlank { project.location }
 
 	companion object {
@@ -159,6 +329,13 @@ class AppShortcutPublisher(
 
 		const val ID_PREFIX = "recent:"
 		const val MAX_RECENT = 3
+
+		// Named to match the disguise rather than the IDE, as the recent-project ids are (ADFA-7375).
+		const val ID_CREATE_PROJECT = "puzzle:new"
+		const val ID_OPEN_PROJECT = "puzzle:list"
+		val FIXED_IDS = listOf(ID_CREATE_PROJECT, ID_OPEN_PROJECT)
+
+		fun isOurs(id: String) = id.startsWith(ID_PREFIX) || id in FIXED_IDS
 
 		fun idOf(location: String) = ID_PREFIX + location
 

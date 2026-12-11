@@ -212,6 +212,8 @@ internal class SecurityController(
 		// the first hides, and a second would restart the disguise and reset its puzzle.
 		if (!enabled || state.hidden || activity.isFinishing) return
 		state.hidden = true
+		// Before the alias swap: the launcher shortcuts go first, while nothing has failed yet (ADFA-7375).
+		InstantHide.conceal(activity.applicationContext)
 		LauncherAliasManager.setStealthMode(activity, true)
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
 		runCatching { onHide(activity.applicationContext) }
