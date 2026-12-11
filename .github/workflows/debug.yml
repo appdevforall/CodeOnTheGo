@@ -10,6 +10,13 @@ on:
 
   workflow_dispatch: { }
 
+# A newer run on a branch cancels that branch's older ones, queued or running, so a queued run does
+# not take a runner for a commit that was already superseded (ADFA-7581). Both triggers run on a
+# branch ref, so github.ref is the branch for either.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   IDE_SIGNING_ALIAS: ${{ secrets.IDE_SIGNING_ALIAS }}
@@ -236,8 +243,8 @@ jobs:
     if: needs.check_changes.outputs.must_build == 'true'
     permissions:
       contents: read
-      # Cancel previous runs, and the checks-job lookup in "Assemble Universal APK".
-      actions: write
+      # The checks-job lookup in "Assemble Universal APK".
+      actions: read
     # What the deploy job publishes with: the APK, and the facts about the build that its steps
     # report. A step output that is not listed here reaches deploy as an empty string.
     outputs:
@@ -256,11 +263,6 @@ jobs:
       CHECKS_JOB: Run checks (API, unit tests, Spotless)
 
     steps:
-
-      - name: Cancel previous runs
-        uses: styfle/cancel-workflow-action@0.12.1
-        with:
-          access_token: ${{ github.token }}
 
       - name: Checkout PR branch
         uses: actions/checkout@v4
