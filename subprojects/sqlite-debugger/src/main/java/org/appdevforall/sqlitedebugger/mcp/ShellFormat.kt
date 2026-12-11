@@ -41,16 +41,22 @@ internal object ShellFormat {
 	/**
 	 * A value as an SQL literal that reads back the same: NULL, an integer, a REAL that round-trips
 	 * (an infinity as 1e999, which SQLite reads as one; NaN as NULL, which is what SQLite stores for
-	 * it), a quoted string with quotes doubled, or X'hex' for a BLOB.
+	 * it), a quoted string with quotes doubled, or X'hex' for a BLOB. A string with a NUL in it is its UTF-8 bytes cast
+	 * to TEXT, as SQLite would end a quoted string's SQL at the NUL.
 	 */
 	fun sqlLiteral(value: Any?): String =
 		when (value) {
 			null -> "NULL"
 			is ByteArray -> "X'" + DatabaseTools.hex(value) + "'"
 			is Double -> if (value.isNaN()) "NULL" else realText(value)
-			is String -> "'" + value.replace("'", "''") + "'"
+			is String -> textLiteral(value)
 			else -> value.toString()
 		}
+
+	private fun textLiteral(value: String): String {
+		if ('\u0000' in value) return "CAST(X'" + DatabaseTools.hex(value.toByteArray(Charsets.UTF_8)) + "' AS TEXT)"
+		return "'" + value.replace("'", "''") + "'"
+	}
 
 	/** A REAL that SQLite reads back as REAL with the same value: always with a point or an exponent. */
 	private fun realText(value: Double): String =

@@ -958,23 +958,35 @@ class DatabaseTools internal constructor(
 			)
 		}
 		if (only != null && tables.rows.isEmpty()) throw McpToolError("No table named \"$only\".")
+		val table = only
 		// The shell's .dump of a virtual table leaves its shadow tables out; they are needed to restore it, so they come too.
 		// SQLite names a shadow table after its virtual table and "_" (type 'shadow' in table_list, from 3.37).
-		var named = only?.let { listOf(it) }
-		if (only != null && isVirtualTable(tables.rows[0][1] as String)) {
-			val shadows =
+		var named = table?.let { listOf(it) }
+		if (table != null && isVirtualTable(tables.rows[0][1] as String)) {
+			val shadowList =
 				runChecked(
 					call,
 					path,
 					"SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow' " +
 						"AND substr(name, 1, length(?) + 1) = ? || '_' ORDER BY name",
-					Bind(listOf(only, only), null),
+					Bind(listOf(table, table), null),
 					0,
 					limits,
-				).rows.map { it[0] as String }
+				)
+			// a dump without some of them would restore a broken virtual table
+			if (shadowList.hasMore) {
+				throw McpToolError("Virtual table \"$table\" has more than $MAX_ROWS shadow tables; dump cannot list them all.")
+			}
+			val shadows = shadowList.rows.map { it[0] as String }
 			if (shadows.isNotEmpty()) {
-				named = listOf(only) + shadows
+				named = listOf(table) + shadows
 				tables = tablesOf(named)
+				if (tables.hasMore) {
+					throw McpToolError(
+						"The CREATE statements of virtual table \"$table\" and its shadow tables come to more than " +
+							"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB.",
+					)
+				}
 			}
 		}
 		val units = mutableListOf<DumpUnit>(DumpUnit.Fixed(listOf("PRAGMA foreign_keys=OFF;", "BEGIN TRANSACTION;")))
@@ -1115,6 +1127,10 @@ class DatabaseTools internal constructor(
 				limits.copy(maxRows = MAX_TABLE_COLUMNS),
 			)
 		if (xinfo.hasMore) throw McpToolError("Table \"$table\" has more than $MAX_TABLE_COLUMNS columns.")
+		// a cut name would be quoted as another identifier, or with SQLITE_DQS read as a string value
+		if (xinfo.rows.indices.any { xinfo.isTruncated(it, 0) }) {
+			throw McpToolError("Table \"$table\" has a column name longer than ${limits.maxTextBytes} bytes, which dump cannot write.")
+		}
 		val all = xinfo.rows
 		// hidden 2 and 3: a virtual and a stored generated column
 		val columns = all.filter { it[1] != 2L && it[1] != 3L }.map { it[0] as String }
@@ -1140,12 +1156,20 @@ class DatabaseTools internal constructor(
 		// at about 500 columns: past DUMP_COLUMN_GROUP columns, each group is a chain of its own, in parentheses.
 		val values =
 			columns.chunked(DUMP_COLUMN_GROUP).joinToString(" || ',' || ") { group ->
-				val chain = group.joinToString(" || ',' || ") { "quote(${quoteIdentifier(it)})" }
+				val chain = group.joinToString(" || ',' || ") { dumpValue(quoteIdentifier(it)) }
 				if (columns.size > DUMP_COLUMN_GROUP) "($chain)" else chain
 			}
 		return "SELECT ${ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")} || $values || ');' FROM ${quoteIdentifier(table)}" +
 			if (withoutRowid) "" else " ORDER BY _rowid_"
 	}
+
+	/**
+	 * A column's value in a dump's INSERT: quote(), except TEXT with a NUL in it, which quote() cuts at the NUL (as the
+	 * shell's .dump does), is written as its bytes cast back to TEXT.
+	 */
+	private fun dumpValue(column: String) =
+		"CASE WHEN typeof($column) = 'text' AND instr($column, char(0)) THEN 'CAST(X''' || hex($column) || ''' AS TEXT)' " +
+			"ELSE quote($column) END"
 
 	/**
 	 * The per-value limit for [sql]: the engine always returns a first row whole, so it is lowered with the column
