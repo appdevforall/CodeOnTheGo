@@ -26,6 +26,7 @@ import com.google.gson.reflect.TypeToken
 import com.itsaky.androidide.utils.BrotliDictionaryCodec
 import com.itsaky.androidide.utils.expectsCompressedTemplates
 import com.itsaky.androidide.utils.loadCompressionDictionary
+import com.itsaky.androidide.utils.openDatabaseKeepingFile
 import io.pebbletemplates.pebble.PebbleEngine
 import io.pebbletemplates.pebble.error.PebbleException
 import org.slf4j.LoggerFactory
@@ -846,7 +847,7 @@ class DocumentationContentSource internal constructor(
 		// past its own closed check when close() took the lock still cannot reopen a handle.
 		check(!closed) { "documentation content source for '$databaseFile' is closed" }
 
-		val opened = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
+		val opened = openDatabaseKeepingFile(path, SQLiteDatabase.OPEN_READONLY)
 		val previous = database
 
 		database = opened

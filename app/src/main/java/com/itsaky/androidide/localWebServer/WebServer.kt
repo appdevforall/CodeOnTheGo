@@ -13,6 +13,7 @@ import com.itsaky.androidide.documentation.DocumentationRequestInterceptor
 import com.itsaky.androidide.documentation.TemplateRenderException
 import com.itsaky.androidide.utils.ContentTypeHeaders
 import com.itsaky.androidide.utils.DatabaseVersionResolver
+import com.itsaky.androidide.utils.openDatabaseKeepingFile
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -831,9 +832,8 @@ class WebServer(
 
 		try {
 			projectDatabase =
-				SQLiteDatabase.openDatabase(
+				openDatabaseKeepingFile(
 					config.projectDatabasePath,
-					null,
 					SQLiteDatabase.OPEN_READONLY,
 				)
 

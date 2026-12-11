@@ -13,6 +13,7 @@ import com.itsaky.androidide.resources.R
 import com.itsaky.androidide.utils.BrotliDictionaryCodec
 import com.itsaky.androidide.utils.expectsCompressionDictionary
 import com.itsaky.androidide.utils.loadCompressionDictionary
+import com.itsaky.androidide.utils.openDatabaseKeepingFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -54,7 +55,19 @@ class PluginDocumentationManager(
 					Log.w(TAG, "documentation.db not yet available at: ${dbFile.absolutePath}")
 					return@withContext null
 				}
-				SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+				// Two writes before any check, into a file an installer may be copying, unless asked
+				// not to. Without NO_LOCALIZED_COLLATORS, a read-write open creates android_metadata,
+				// which the shipped file lacks, and writes the locale into it; documentation.db uses no
+				// localized collation. Without a journal mode, Android 9 switches the shipped file from
+				// its rollback journal to WAL. TRUNCATE is AOSP's default, which stock Android 10 and later
+				// use here. Setting it keeps a device with another default or WAL flags the same. A file
+				// an earlier build left in WAL is switched back by the first open with no other connection.
+				// Read-write, not read-only, so a check can roll back a hot journal.
+				openDatabaseKeepingFile(
+					dbFile.absolutePath,
+					SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+					journalMode = "TRUNCATE",
+				)
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to open documentation.db for plugin writes", e)
@@ -423,7 +436,12 @@ class PluginDocumentationManager(
 				Log.d(TAG, "documentation.db not available yet for Tier 3 verify of $pluginId")
 				return@withContext false
 			}
-			if (isPluginTier3DocumentationInstalled(pluginId) && installedGeneration(pluginId) == TIER3_COMPRESSION_GENERATION) {
+			val installed = pluginTier3State(pluginId)
+			if (installed == null) {
+				Log.w(TAG, "Cannot check Tier 3 docs for $pluginId; not writing to documentation.db now")
+				return@withContext false
+			}
+			if (installed && installedGeneration(pluginId) == TIER3_COMPRESSION_GENERATION) {
 				Log.d(TAG, "Tier 3 docs already present for $pluginId")
 				return@withContext true
 			}
@@ -466,11 +484,15 @@ class PluginDocumentationManager(
 	private fun tier3Preferences(): SharedPreferences = context.getSharedPreferences(TIER3_PREFS, Context.MODE_PRIVATE)
 
 	/**
-	 * Check if any Tier 3 content rows exist for this plugin.
+	 * Check if any Tier 3 content rows exist for this plugin. False too when the check cannot tell:
+	 * see [pluginTier3State].
 	 */
-	suspend fun isPluginTier3DocumentationInstalled(pluginId: String): Boolean =
+	suspend fun isPluginTier3DocumentationInstalled(pluginId: String): Boolean = pluginTier3State(pluginId) == true
+
+	/** As [pluginDocumentationState], for [pluginId]'s Tier 3 rows. */
+	private suspend fun pluginTier3State(pluginId: String): Boolean? =
 		withContext(Dispatchers.IO) {
-			val db = getPluginDatabase() ?: return@withContext false
+			val db = getPluginDatabase() ?: return@withContext null
 			try {
 				val prefix = "plugin/$pluginId"
 				db
@@ -481,7 +503,7 @@ class PluginDocumentationManager(
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to probe Tier 3 installation for $pluginId", e)
-				false
+				null
 			} finally {
 				db.close()
 			}
@@ -607,25 +629,36 @@ class PluginDocumentationManager(
 		}
 
 	/**
-	 * Check if documentation for a specific plugin exists in documentation.db.
+	 * Check if documentation for a specific plugin exists in documentation.db. False too when the
+	 * check cannot tell: see [pluginDocumentationState].
 	 */
-	suspend fun isPluginDocumentationInstalled(pluginId: String): Boolean =
+	suspend fun isPluginDocumentationInstalled(pluginId: String): Boolean = pluginDocumentationState(pluginId) == true
+
+	/**
+	 * Whether [pluginId]'s tooltips are in documentation.db, or null when the file cannot be opened or
+	 * the check fails. An installer rewriting the file in place is the likely cause (ADFA-7399), so the
+	 * verify calls write nothing then: rows written into a file mid-copy could leave the new one
+	 * damaged. The next verify, at the next app start or plugin activation, installs them. This
+	 * narrows the window rather than closing it: a check can also succeed on a part-copied file and
+	 * answer missing, and a removal writes with no check. Replacing the file atomically instead of
+	 * rewriting it in place (ADFA-7288) closes it, if it also clears a leftover -journal or -wal,
+	 * which SQLite pairs with whatever file then has the name.
+	 */
+	private suspend fun pluginDocumentationState(pluginId: String): Boolean? =
 		withContext(Dispatchers.IO) {
-			val db = getPluginDatabase() ?: return@withContext false
+			val db = getPluginDatabase() ?: return@withContext null
 
 			try {
-				val cursor =
-					db.rawQuery(
+				// use closes the cursor when the query throws too, as one mid-copy can.
+				db
+					.rawQuery(
 						"SELECT COUNT(*) FROM TooltipCategories WHERE category = ?",
 						arrayOf(pluginCategory(pluginId)),
-					)
-				val installed = cursor.moveToFirst() && cursor.getInt(0) > 0
-				cursor.close()
-				installed
+					).use { cursor -> cursor.moveToFirst() && cursor.getInt(0) > 0 }
 			} catch (e: Exception) {
 				if (e is CancellationException) throw e
 				Log.e(TAG, "Failed to check plugin documentation for $pluginId", e)
-				false
+				null
 			} finally {
 				db.close()
 			}
@@ -644,9 +677,18 @@ class PluginDocumentationManager(
 				return@withContext false
 			}
 
-			if (!isPluginDocumentationInstalled(pluginId)) {
-				Log.d(TAG, "Plugin documentation missing for $pluginId, recreating...")
-				return@withContext installPluginDocumentation(pluginId, plugin)
+			when (pluginDocumentationState(pluginId)) {
+				null -> {
+					Log.w(TAG, "Cannot check plugin documentation for $pluginId; not writing to documentation.db now")
+					return@withContext false
+				}
+
+				false -> {
+					Log.d(TAG, "Plugin documentation missing for $pluginId, recreating...")
+					return@withContext installPluginDocumentation(pluginId, plugin)
+				}
+
+				true -> {}
 			}
 
 			Log.d(TAG, "Plugin documentation already exists for $pluginId")
@@ -669,11 +711,19 @@ class PluginDocumentationManager(
 
 			for ((pluginId, plugin) in plugins) {
 				try {
-					if (!isPluginDocumentationInstalled(pluginId)) {
-						Log.d(TAG, "Recreating missing documentation for plugin: $pluginId")
-						if (installPluginDocumentation(pluginId, plugin)) {
-							recreatedCount++
+					when (pluginDocumentationState(pluginId)) {
+						null -> {
+							Log.w(TAG, "Cannot check documentation for plugin $pluginId; not writing to documentation.db now")
 						}
+
+						false -> {
+							Log.d(TAG, "Recreating missing documentation for plugin: $pluginId")
+							if (installPluginDocumentation(pluginId, plugin)) {
+								recreatedCount++
+							}
+						}
+
+						true -> {}
 					}
 				} catch (e: Throwable) {
 					if (e is CancellationException) throw e

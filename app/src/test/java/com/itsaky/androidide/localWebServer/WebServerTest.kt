@@ -4,6 +4,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.net.TrafficStats
 import com.itsaky.androidide.utils.DatabaseVersionResolver
+import com.itsaky.androidide.utils.KeepFileOnCorruption
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -38,7 +39,7 @@ class WebServerTest {
 		// HTTP-serving behavior that depends on real database content.
 		mockkStatic(SQLiteDatabase::class)
 		every {
-			SQLiteDatabase.openDatabase(any(), isNull(), any())
+			SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption)
 		} returns mockk<SQLiteDatabase>(relaxed = true)
 	}
 
@@ -149,7 +150,7 @@ class WebServerTest {
 			}
 
 		val db = mockk<SQLiteDatabase>(relaxed = true)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns db
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns db
 		stubDeclaredMajorVersion(db)
 		every {
 			db.rawQuery(match { it.contains("FROM sqlite_master") && it.contains("CompressionDictionary") }, null)
@@ -247,8 +248,8 @@ class WebServerTest {
 				debugDatabasePath = debugDbFile.absolutePath,
 				debugDatabaseCheckIntervalMs = 0,
 			)
-		every { SQLiteDatabase.openDatabase(config.databasePath, isNull(), any()) } returns primaryDb
-		every { SQLiteDatabase.openDatabase(config.debugDatabasePath, isNull(), any()) } returns debugDb
+		every { SQLiteDatabase.openDatabase(config.databasePath, isNull(), any(), KeepFileOnCorruption) } returns primaryDb
+		every { SQLiteDatabase.openDatabase(config.debugDatabasePath, isNull(), any(), KeepFileOnCorruption) } returns debugDb
 
 		val server = WebServer(config)
 		val serverThread = Thread { server.start() }.apply { isDaemon = true }
@@ -328,7 +329,7 @@ class WebServerTest {
 	) {
 		val port = freePort()
 		val db = mockk<SQLiteDatabase>(relaxed = true)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns db
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns db
 		val queried = mutableListOf<Array<String>>()
 		every { db.rawQuery(match { it.contains("FROM   Content") }, any()) } answers
 			{
@@ -350,6 +351,35 @@ class WebServerTest {
 		}
 	}
 
+	// The recent-projects database holds the user's list: a corruption error while /pr/pr reads it
+	// must not let Android's default error handler delete it (ADFA-7399).
+	@Test
+	fun `the project database is opened with the handler that keeps the file`() {
+		val port = freePort()
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns
+			mockk<SQLiteDatabase>(relaxed = true)
+
+		val server = WebServer(testConfig(port))
+		val serverThread = Thread { server.start() }.apply { isDaemon = true }
+		serverThread.start()
+		try {
+			awaitPortBound(port)
+			sendRawGetRequest(port, "/pr/pr")
+		} finally {
+			server.stop()
+			serverThread.join(2_000)
+		}
+
+		verify {
+			SQLiteDatabase.openDatabase(
+				"/nonexistent/recent-projects.db",
+				isNull(),
+				SQLiteDatabase.OPEN_READONLY,
+				KeepFileOnCorruption,
+			)
+		}
+	}
+
 	// ADFA-5179 rewrote the bookshelf query: the old JSON1/group_concat version turned an empty join
 	// into a 500 (group_concat over no rows is NULL, and reading that as a blob threw). The contract
 	// now is a normal page -- 200, rendered from the empty-shelf {"result":[]} payload. The sibling
@@ -359,7 +389,7 @@ class WebServerTest {
 	fun `an empty bookshelf join answers 200 with an empty shelf`() {
 		val port = freePort()
 		val db = mockk<SQLiteDatabase>(relaxed = true)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns db
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns db
 		// The bookshelf join matches nothing: a cursor whose moveToNext() is immediately false.
 		every { db.rawQuery(match { it.contains("FROM Content AS C") }, any()) } returns
 			mockk<Cursor>(relaxed = true) { every { moveToNext() } returns false }
@@ -393,7 +423,7 @@ class WebServerTest {
 	fun `a bookshelf template that is not in the database answers 500 naming it`() {
 		val port = freePort()
 		val db = mockk<SQLiteDatabase>(relaxed = true)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns db
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns db
 		every { db.rawQuery(match { it.contains("FROM Content AS C") }, any()) } returns
 			mockk<Cursor>(relaxed = true) { every { moveToNext() } returns false }
 		// No bookshelf row: a relaxed cursor's moveToFirst() is already false.
@@ -432,7 +462,7 @@ class WebServerTest {
 	fun `a failure that is not a template failure answers 500 without leaking internals`() {
 		val port = freePort()
 		val db = mockk<SQLiteDatabase>(relaxed = true)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns db
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns db
 		// Thrown from inside the handler rather than from openDatabase, which would fail start()
 		// before the port is bound. The type matters more than the origin: this is the same
 		// IllegalStateException that withDatabase's check() raises, which used to be
@@ -471,7 +501,7 @@ class WebServerTest {
 	fun `a documentation request that fails answers 500 without leaking internals`() {
 		val port = freePort()
 		val db = mockk<SQLiteDatabase>(relaxed = true)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns db
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns db
 		every { db.rawQuery(match { it.contains("FROM   Content") }, any()) } throws
 			IllegalStateException(
 				"unable to open database file /data/user/0/com.itsaky.androidide/databases/documentation.db " +
@@ -509,7 +539,7 @@ class WebServerTest {
 	) {
 		val port = freePort()
 		val db = mockk<SQLiteDatabase>(relaxed = true)
-		every { SQLiteDatabase.openDatabase(any(), isNull(), any()) } returns db
+		every { SQLiteDatabase.openDatabase(any(), isNull(), any(), KeepFileOnCorruption) } returns db
 		// Deliberately no version stub: this row is compression = "none", so nothing decodes and no
 		// dictionary is consulted. Declaring one would couple the assertion to a lazy-load path it
 		// does not exercise.
