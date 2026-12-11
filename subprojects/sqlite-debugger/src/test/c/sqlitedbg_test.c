@@ -531,8 +531,13 @@ static void test_rows(void) {
 
 	batch b;
 	read_all(cur, &b);
-	// the statement, its first three rows, its profile
+	// the statement, its first three rows, its profile; with any other count the indexes below would read
+	// past the batch or parse a PROFILE as a row, so stop here
 	CHECK_EQ(b.count, 5);
+	if (b.count != 5) {
+		batch_free(&b);
+		return;
+	}
 	CHECK_EQ(b.events[0].kind, SQLITEDBG_EVENT_STATEMENT);
 	for (int k = 1; k <= 3; k++) {
 		const ev *e = &b.events[k];
@@ -544,7 +549,9 @@ static void test_rows(void) {
 		CHECK_EQ(e->tid, tid());
 		uint32_t columns = 0;
 		rv v[5];
-		CHECK_EQ(parse_row(e, &columns, v, 5), 5);
+		int parsed = parse_row(e, &columns, v, 5);
+		CHECK_EQ(parsed, 5);
+		if (parsed != 5) continue;  // the values below were not filled in
 		CHECK_EQ(columns, 5);
 		CHECK_EQ(v[0].type, SQLITE_INTEGER);
 		CHECK_EQ(rv_int(&v[0]), k);
@@ -572,7 +579,8 @@ static void test_rows(void) {
 			CHECK_EQ(v[3].cut, 0);
 		}
 	}
-	CHECK(memcmp(b.events[1].sql + 8 + 12 + 8 + 12 + 8 + 12 + 3 + 12, "\x01\x02", 2) == 0);
+	CHECK(b.events[1].data_bytes >= 8 + 12 + 8 + 12 + 8 + 12 + 3 + 12 + 2 &&
+	      memcmp(b.events[1].sql + 8 + 12 + 8 + 12 + 8 + 12 + 3 + 12, "\x01\x02", 2) == 0);
 	const ev *prof = &b.events[4];
 	CHECK_EQ(prof->kind, SQLITEDBG_EVENT_PROFILE);
 	// all five rows counted, two left unrecorded by the limit; a read changes nothing
