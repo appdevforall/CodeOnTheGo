@@ -4,6 +4,7 @@ import org.appdevforall.cotg.quickbuild.daemon.compile.IncrementalCompiler
 import org.appdevforall.cotg.quickbuild.daemon.dex.DexTool
 import org.appdevforall.cotg.quickbuild.daemon.protocol.DaemonHandlers
 import org.appdevforall.cotg.quickbuild.daemon.res.Aapt2Link
+import org.appdevforall.cotg.quickbuild.daemon.res.BuildR
 import org.appdevforall.cotg.quickbuild.daemon.res.RClassGenerator
 import org.appdevforall.cotg.quickbuild.protocol.CompileRequest
 import org.appdevforall.cotg.quickbuild.protocol.ConfigureRequest
@@ -16,6 +17,7 @@ import org.appdevforall.cotg.quickbuild.protocol.ResponseKeys
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Implements the build ops, holding the warm state between them: `configure` builds the
@@ -50,11 +52,47 @@ class DaemonService(
 		/** Where a relink writes the app's R classes; first on the compile classpath. */
 		val rClassesDir = File(outDir, R_CLASSES_DIR)
 
-		private val buildSymbolsByNamespace = HashMap<String, Map<String, Boolean>>()
+		// The first relink against a proxy app build copies its stable ids and R here. A later
+		// Gradle build, such as the deferred generateSources, rewrites both in place: without
+		// stable ids it renumbers every resource, and its R lists the session's own resources
+		// as the build's.
+		private val baselineDir = File(outDir, BASELINE_DIR)
 
-		/** The build's R for [namespace], read once: the classpath is fixed for the session. */
-		fun buildSymbols(namespace: String): Map<String, Boolean> =
-			buildSymbolsByNamespace.getOrPut(namespace) { RClassGenerator.readBuildSymbols(classpath, namespace) }
+		private val buildRByNamespace = HashMap<String, BuildR>()
+
+		/**
+		 * [requested] as it was at the first relink against this proxy app build.
+		 *
+		 * @return null when the session has no stable ids; [requested] itself when it is missing
+		 *   and nothing was copied, for the relink to refuse.
+		 * @throws IOException when the copy cannot be made.
+		 */
+		fun stableIds(requested: File?): File? {
+			if (requested == null) return null
+			val copy = File(baselineDir, STABLE_IDS_NAME)
+			if (copy.isFile) return copy
+			if (!requested.isFile) return requested
+			Files.createDirectories(baselineDir.toPath())
+			val staged = File(baselineDir, "$STABLE_IDS_NAME.tmp")
+			Files.copy(requested.toPath(), staged.toPath(), StandardCopyOption.REPLACE_EXISTING)
+			Files.move(staged.toPath(), copy.toPath(), StandardCopyOption.ATOMIC_MOVE)
+			return copy
+		}
+
+		/**
+		 * The build's R for [namespace] as it was at the first relink against this proxy app build.
+		 *
+		 * @throws IOException when it cannot be read or recorded.
+		 */
+		fun buildR(namespace: String): BuildR =
+			buildRByNamespace.getOrPut(namespace) {
+				val copy = File(baselineDir, "build-r-$namespace.txt")
+				if (copy.isFile) {
+					BuildR.read(copy)
+				} else {
+					RClassGenerator.readBuildR(classpath, namespace).also { it.writeTo(copy) }
+				}
+			}
 	}
 
 	private var session: Session? = null
@@ -103,15 +141,21 @@ class DaemonService(
 		val outDir = File(request.outDir)
 		Files.createDirectories(outDir.toPath())
 		// Unless this is a respawn against the same proxy app build, that build's ids may contradict
-		// the previous session's R and carried ids, and a constant inlined from either would name
-		// the wrong resource. A respawn keeps both, finishing any R swap the dead daemon was killed
-		// in. Done before the compiler is built, which snapshots this dir once at construction.
+		// the previous session's R, carried ids and baseline copies, and a constant inlined from
+		// any of them would name the wrong resource. A respawn keeps all three, finishing any R
+		// swap the dead daemon was killed in. Done before the compiler is built, which snapshots
+		// this dir once at construction.
 		val rClassesDir = File(outDir, R_CLASSES_DIR)
-		if (request.sameBaseline) {
-			RClassGenerator.recover(rClassesDir)
-		} else {
-			rClassesDir.deleteRecursively()
-			Aapt2Link.resetSessionIds(File(outDir, RES_DIR))
+		try {
+			if (request.sameBaseline) {
+				RClassGenerator.recover(rClassesDir)
+			} else {
+				deleteOrThrow(rClassesDir)
+				deleteOrThrow(File(outDir, BASELINE_DIR))
+				Aapt2Link.resetSessionIds(File(outDir, RES_DIR))
+			}
+		} catch (e: IOException) {
+			return DaemonResponse.failure(request.id, "configure: could not prepare the session's generated R and ids: ${e.message}")
 		}
 		Files.createDirectories(rClassesDir.toPath())
 
@@ -323,6 +367,8 @@ class DaemonService(
 	 *   either risks a wrong-id crash or an unresolvable reference - see [Aapt2Link]'s KDoc.
 	 *   A `stableIds` path that is supplied but missing on disk fails the relink rather than
 	 *   silently linking unpinned. A `namespace` also regenerates the session's R from the link.
+	 *   `stableIds` and the build's R are read from copies the first relink against the proxy
+	 *   app build made.
 	 * @return ok with `resourcesArsc` (the full relinked apk) and the aapt2 timings, or ok:false
 	 *   carrying the aapt2 diagnostics or naming why R could not be generated; ok:false if no
 	 *   `configure` ran first.
@@ -332,21 +378,30 @@ class DaemonService(
 		val startedAt = System.currentTimeMillis()
 		val workDir = File(session.outDir, RES_DIR)
 		Files.createDirectories(workDir.toPath())
+		// Read before aapt2 runs, so the first relink copies the proxy app build's ids and R
+		// before the Gradle build this resource save defers can rewrite them.
+		val (stableIds, rTarget) =
+			try {
+				// Blank-normalised like configure's tool paths: a blank is unsupplied, not File("").
+				session.stableIds(request.stableIds?.takeUnless { it.isBlank() }?.let(::File)) to
+					request.namespace?.takeUnless { it.isBlank() }?.let { it to session.buildR(it) }
+			} catch (e: IOException) {
+				return DaemonResponse.failure(request.id, "relink: could not read the proxy app build's ids and R: ${e.message}")
+			}
 		val result =
 			session.aapt2Link.relink(
 				request.resDirs.map(::File),
 				File(request.manifest),
 				workDir,
-				// Blank-normalised like configure's tool paths: a blank is unsupplied, not File("").
-				stableIds = request.stableIds?.takeUnless { it.isBlank() }?.let(::File),
+				stableIds = stableIds,
 				libraryResources = request.libraryResources.map(::File),
 			)
 		val durationMillis = System.currentTimeMillis() - startedAt
 		return when (result) {
 			is Aapt2Link.Result.Success -> {
-				request.namespace?.takeUnless { it.isBlank() }?.let { namespace ->
+				rTarget?.let { (namespace, buildR) ->
 					try {
-						RClassGenerator.generate(result.textSymbols, namespace, session.buildSymbols(namespace), session.rClassesDir)
+						RClassGenerator.generate(result.textSymbols, namespace, buildR, session.rClassesDir)
 					} catch (e: IllegalArgumentException) {
 						return DaemonResponse.failure(request.id, "relink: could not generate R: ${e.message}")
 					} catch (e: IOException) {
@@ -380,8 +435,14 @@ class DaemonService(
 	private fun notConfigured(id: Long): DaemonResponse =
 		DaemonResponse.failure(id, "daemon is not configured: send a 'configure' request first")
 
+	private fun deleteOrThrow(file: File) {
+		if (!file.deleteRecursively()) throw IOException("could not delete ${file.absolutePath}")
+	}
+
 	private companion object {
 		const val RES_DIR = "res"
 		const val R_CLASSES_DIR = "r-classes"
+		const val BASELINE_DIR = "baseline"
+		const val STABLE_IDS_NAME = "stableIds.txt"
 	}
 }

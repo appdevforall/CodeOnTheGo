@@ -326,8 +326,9 @@ class Aapt2LinkTest {
 	}
 
 	/**
-	 * ADFA-5426. A deleted resource drops out of the next link's emitted ids, while unedited code
-	 * may still inline its id, so a resource added on a later save must not be handed that id.
+	 * ADFA-5426. Unedited code may still inline a deleted resource's id, so a resource added on a
+	 * later save must not be handed it. The deleted resource keeps its id because aapt2 re-emits
+	 * every entry it was pinned to, its resource gone or not.
 	 */
 	@Test
 	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#aapt2ToolchainAvailable")
@@ -345,6 +346,44 @@ class Aapt2LinkTest {
 		val third = link.relink(listOf(resDir), manifest, workDir, stableIds = stableIds) as Aapt2Link.Result.Success
 
 		assertThat(dumpResourceId(third.resourceApk, "string/banner")).isNotEqualTo(freshId)
+	}
+
+	/**
+	 * A fake aapt2 whose compile succeeds and whose link writes half an id line to its
+	 * `--emit-ids` path before failing, as a link the watchdog or a low-memory kill cut short does.
+	 */
+	private fun aapt2KilledMidEmit(): File =
+		File(tempDir, "aapt2-killed").apply {
+			writeText(
+				"#!/bin/sh\n[ \"$1\" = compile ] && exit 0\n" +
+					"while [ $# -gt 0 ]; do [ \"$1\" = --emit-ids ] && printf 'demo.quickbuild:string/fre' > \"$2\"; shift; done\n" +
+					"echo 'error: killed' >&2\nexit 1\n",
+			)
+			setExecutable(true)
+		}
+
+	/** ADFA-5426. The next relink pins only what the carried ids hold, so a cut-short link must not touch them. */
+	@Test
+	fun `a link cut short leaves the ids earlier relinks carried whole`() {
+		val carried = File(workDir, "emitted-ids.txt").apply { writeText("demo.quickbuild:string/fresh = 0x7f010001\n") }
+		val link = Aapt2Link(aapt2KilledMidEmit(), File(tempDir, "android.jar"))
+
+		val result = link.relink(listOf(resDir), manifest, workDir)
+
+		assertThat(result).isInstanceOf(Aapt2Link.Result.Failed::class.java)
+		assertThat(carried.readText()).isEqualTo("demo.quickbuild:string/fresh = 0x7f010001\n")
+	}
+
+	/** ADFA-5426. Skipping a damaged line would unpin its resource, letting aapt2 move an inlined id. */
+	@Test
+	fun `a carried id line that does not parse fails the relink`() {
+		File(workDir, "emitted-ids.txt").writeText("demo.quickbuild:string/fre")
+		val link = Aapt2Link(aapt2KilledMidEmit(), File(tempDir, "android.jar"))
+
+		val result = link.relink(listOf(resDir), manifest, workDir)
+
+		assertThat(result).isInstanceOf(Aapt2Link.Result.Failed::class.java)
+		assertThat((result as Aapt2Link.Result.Failed).diagnostics.single().message).contains("unreadable stable id")
 	}
 
 	@Test
