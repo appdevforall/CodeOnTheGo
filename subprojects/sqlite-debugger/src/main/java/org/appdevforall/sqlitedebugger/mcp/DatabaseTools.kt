@@ -461,11 +461,13 @@ class DatabaseTools internal constructor(
 					"end. " +
 					"With include_rows true (the default), the app's statements " +
 					"after the call also record their first $EVENT_ROWS_PER_STATEMENT rows as row events: row_number (from 1), " +
-					"column_count, values, storage_classes, cut_values (indexes of values over the $EVENT_VALUE_BYTES-byte " +
-					"limit: a TEXT keeps at most its first $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so " +
-					"its hex is empty and its bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of " +
-					"cut_values); a row's data stops at ${EVENT_ROW_BYTES / 1024} KiB, and then values holds fewer " +
-					"than column_count and truncated is true. A profile's rows_cut says rows went unrecorded past the limit. " +
+					"column_count, values, storage_classes, cut_values (indexes of values cut, by the $EVENT_VALUE_BYTES-byte " +
+					"limit or by the room left in the row's ${EVENT_ROW_BYTES / 1024} KiB: a TEXT keeps the first bytes that " +
+					"fit, at most $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so its hex is empty and its " +
+					"bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of cut_values); a row's data " +
+					"stops at ${EVENT_ROW_BYTES / 1024} KiB, so the value that reaches it can be cut and the columns after it " +
+					"left out (values then holds fewer than column_count); truncated is true either way. A profile's rows_cut " +
+					"says rows went unrecorded past the limit. " +
 					"$VALUES_NOTE Recording rows costs the app a few microseconds a row, so pass include_rows false when you need " +
 					"only the SQL; it then stops, and row events are left out.",
 				JSONObject()

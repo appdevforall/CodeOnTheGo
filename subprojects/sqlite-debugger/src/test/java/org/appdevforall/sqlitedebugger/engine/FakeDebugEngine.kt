@@ -90,7 +90,10 @@ class FakeDebugEngine(
 	/** Drops the [count] oldest buffered events, as a full native buffer would. */
 	fun dropOldest(count: Int) = repeat(count) { buffered.removeFirstOrNull() }
 
-	/** A record's data as [EventDecoder] reads it: the SQL, or a ROW event's values, each with its header. */
+	/**
+	 * A record's data as [EventDecoder] reads it: the SQL, or a ROW event's values, each with its header.
+	 * TEXT is measured by re-encoding it, which matches the native size only for valid UTF-8.
+	 */
 	private fun dataBytes(event: Event): Int {
 		val row = event.row ?: return event.sql.toByteArray().size
 		return EventDecoder.ROW_HEADER_BYTES + row.values.sumOf { EventDecoder.ROW_VALUE_BYTES + cellBytes(it).toInt() }

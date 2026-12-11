@@ -1273,6 +1273,7 @@ class DatabaseToolsTest {
 			"first ${DatabaseTools.EVENT_ROWS_PER_STATEMENT} rows",
 			"${DatabaseTools.EVENT_VALUE_BYTES} bytes",
 			"${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
+			"room left in the row's ${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
 			"include_rows false",
 			"changes",
 		)) {
