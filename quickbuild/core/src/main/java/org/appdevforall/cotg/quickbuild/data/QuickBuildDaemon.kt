@@ -199,7 +199,7 @@ data class RelinkOutput(
  * @property androidJar `android.jar` of the bundled compile SDK, the bootclasspath for compiles.
  * @property compilerPlugins session-fixed Kotlin compiler plugin jars (-Xplugin), such as Compose.
  * @property minApi API level the daemon dexes at, taken from the proxy app build's setup.json so
- *   increments are desugared exactly like the baseline they patch. Defaults to the protocol floor,
+ *   increments are desugared exactly like the baseline they patch. Defaults to the protocol default,
  *   which is what an older setup.json (carrying no such field) means.
  */
 data class DaemonConfig(

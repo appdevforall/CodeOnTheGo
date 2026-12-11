@@ -519,6 +519,14 @@ open class IDEEditor
 			}?.logError("expand selection request")
 		}
 
+		/** Whether the diagnostic, signature help, actions menu or completion popup is showing. */
+		val isShowingPopupWindow: Boolean
+			get() =
+				_diagnosticWindow?.isShowing == true ||
+					_signatureHelpWindow?.isShowing == true ||
+					actionsMenu?.isShowing == true ||
+					getComponent(EditorAutoCompletion::class.java).isShowing
+
 		override fun ensureWindowsDismissed() {
 			if (_diagnosticWindow?.isShowing == true) {
 				_diagnosticWindow?.dismiss()

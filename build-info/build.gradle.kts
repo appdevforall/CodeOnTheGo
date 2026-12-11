@@ -31,7 +31,7 @@ import org.adfa.constants.GRADLE_DISTRIBUTION_VERSION
 plugins {
 //noinspection JavaPluginLanguageLevel
 	id("java-library")
-	id("com.vanniktech.maven.publish.base")
+	alias(libs.plugins.maven.publish)
 }
 
 description = "Information about the AndroidIDE build"
@@ -93,10 +93,10 @@ tasks.withType<Jar> {
 	dependsOn("generateBuildInfo")
 
 	// Jars embed per-entry timestamps by default, so rebuilding identical sources
-	// still produces different bytes. kapt tracks this jar through its
-	// `internalNonAbiClasspath` input -- jar contents, not the ABI -- so a
-	// non-reproducible jar re-runs annotation processing across every kapt module
-	// for no reason. See docs/adr/0012-volatile-build-metadata-out-of-abis.md.
+	// still produces different bytes. Consumers that hash jar contents rather than
+	// the ABI (dexing, shadowJar, test runtime classpaths, and kapt when
+	// kapt.include.compile.classpath=true) would re-run for no reason.
+	// See docs/adr/0012-volatile-build-metadata-out-of-abis.md.
 	isPreserveFileTimestamps = false
 	isReproducibleFileOrder = true
 }
