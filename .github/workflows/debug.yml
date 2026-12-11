@@ -508,9 +508,8 @@ jobs:
       - name: Clean up APK output after upload
         run: |
           echo "Removing built APK(s) after upload..."
-          # Only remove the packaged APKs (prevents 'Find APK file' from picking a
-          # stale APK on the next run). Compiled intermediates are preserved so the
-          # next build compiles :app incrementally instead of from scratch.
+          # Only the packaged APKs go (so 'Find APK file' cannot pick a stale one). Checkout runs
+          # 'git clean -ffdx', so build intermediates do not survive to the next run anyway.
           rm -rf app/build/outputs/apk/
           echo "APK output cleanup completed"
 
@@ -531,10 +530,12 @@ jobs:
     # Download, Firebase upload, Jira and Slack normally take a few minutes.
     timeout-minutes: 20
     needs: [ check_changes, validate_branch, build_apk, checks ]
-    # Runs when the build or the checks failed too, only to fail in "Require the build and the
-    # checks to have passed". Skipped, it would count as passing for the branch protection that
-    # requires this job's name, and a failed check could be merged.
-    if: ${{ !cancelled() && needs.check_changes.outputs.must_build == 'true' }}
+    # Runs whenever any job it needs failed, was skipped or was cancelled, only to fail in "Require
+    # every job before this to have passed". Skipped, it would count as passing for the branch
+    # protection that requires this job's name, and an unbuilt or unchecked commit could be merged.
+    # That includes a cancelled run and a failed check_changes (its must_build output is then
+    # empty, not 'false'). Only a deliberate must_build == 'false' skips it.
+    if: ${{ always() && needs.check_changes.outputs.must_build != 'false' }}
     permissions:
       id-token: write # Workload Identity Federation
       contents: read
@@ -542,13 +543,15 @@ jobs:
       actions: write # "Delete the APK artifact" removes the run's apk artifact
     steps:
 
-      - name: Require the build and the checks to have passed
+      - name: Require every job before this to have passed
         env:
+          CHANGES_RESULT: ${{ needs.check_changes.result }}
+          BRANCH_RESULT: ${{ needs.validate_branch.result }}
           BUILD_RESULT: ${{ needs.build_apk.result }}
           CHECKS_RESULT: ${{ needs.checks.result }}
         run: |
-          if [ "$BUILD_RESULT" != success ] || [ "$CHECKS_RESULT" != success ]; then
-            echo "::error::Nothing was published: 'Assemble Universal APK' ended with '$BUILD_RESULT' and 'Run checks' with '$CHECKS_RESULT'. Their logs show what failed. To retry, use \"Re-run failed jobs\"."
+          if [ "$CHANGES_RESULT" != success ] || [ "$BRANCH_RESULT" != success ] || [ "$BUILD_RESULT" != success ] || [ "$CHECKS_RESULT" != success ]; then
+            echo "::error::Nothing was published. 'Check for meaningful changes' ended with '$CHANGES_RESULT', 'Validate branch and Jira ticket' with '$BRANCH_RESULT', 'Assemble Universal APK' with '$BUILD_RESULT' and 'Run checks' with '$CHECKS_RESULT'. Their logs show what failed. To retry, use \"Re-run failed jobs\"."
             exit 1
           fi
 
@@ -856,13 +859,20 @@ jobs:
               ]
             }' > payload.json
           
-          curl -X POST -H "Content-type: application/json" --data @payload.json "$SLACK_WEBHOOK"
-
+          # -f fails on HTTP 4xx/5xx. Slack answers 200 with a body other than "ok" for some errors.
+          status=0
+          response=$(curl -fsS --max-time 30 -X POST -H "Content-type: application/json" --data @payload.json "$SLACK_WEBHOOK") || status=$?
           rm -f payload.json
+          echo "Slack response: $response"
+          if [ "$status" -ne 0 ] || [ "$response" != ok ]; then
+            echo "::error::The Slack notification failed (curl exit $status)."
+            exit 1
+          fi
 
       # Last of the publish steps, and only when all of them succeeded (the default success()), so
-      # an APK that failed to reach Firebase, Jira or Slack stays for "Re-run failed jobs". After
-      # Slack rather than after Firebase: a re-run of a failed Jira or Slack step still needs it.
+      # an APK that failed to reach Firebase, Jira or Slack (a Slack HTTP error or a reply other than
+      # "ok" fails its step) stays for "Re-run failed jobs". After Slack rather than after Firebase:
+      # a re-run of a failed Jira or Slack step still needs it.
       # A failed delete only warns; the 7-day retention removes the artifact anyway.
       - name: Delete the APK artifact
         env:
