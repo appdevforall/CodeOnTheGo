@@ -2,7 +2,6 @@ import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
 	alias(libs.plugins.android.library)
-	alias(libs.plugins.kotlin.android)
 }
 
 description = "SQLite debugger for debug builds of apps built with Code on the Go (ADFA-7131)"
