@@ -21,6 +21,11 @@ SQLITE_EXTENSION_INIT3
 
 #define BRIDGE_CLASS "org/appdevforall/sqlitedebugger/engine/NativeBridge"
 #define EXCEPTION_CLASS "org/appdevforall/sqlitedebugger/engine/DebugEngineException"
+// The most bytes of a column's name or declared type a query returns. A quoted name can be any length,
+// SQLite keeps any run of identifiers, or one quoted identifier of any length, as the type, and neither
+// is counted in max_total, so a short query naming such a column many times would otherwise copy it
+// each time.
+#define SQLITEDBG_MAX_COLUMN_META_BYTES 256
 
 static jclass g_object, g_string, g_array_list, g_long, g_double, g_exception;
 static jmethodID g_string_from_bytes, g_list_init, g_list_add, g_long_value_of, g_double_value_of, g_exception_init;
@@ -534,19 +539,23 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 
 	int ncols = sqlite3_column_count(st);
 	jobjectArray columns = (*env)->NewObjectArray(env, ncols, g_string, NULL);
-	// The declared type of each column, null for an expression (sqlite3_column_decltype)
+	// The declared type of each column, null for an expression (sqlite3_column_decltype), cut on a
+	// character boundary to SQLITEDBG_MAX_COLUMN_META_BYTES, as is each name
 	jobjectArray decltypes = columns ? (*env)->NewObjectArray(env, ncols, g_string, NULL) : NULL;
 	jobject rows = decltypes ? (*env)->NewObject(env, g_array_list, g_list_init) : NULL;
 	if (!rows) goto done;
 	for (int c = 0; c < ncols; c++) {
 		const char *name = sqlite3_column_name(st, c);
-		jstring s = utf8_string(env, name ? name : "", name ? (int)strlen(name) : 0);
+		int name_keep =
+		    name ? utf8_prefix((const unsigned char *)name, (int)strlen(name), SQLITEDBG_MAX_COLUMN_META_BYTES) : 0;
+		jstring s = utf8_string(env, name ? name : "", name_keep);
 		if (!s) goto done;
 		(*env)->SetObjectArrayElement(env, columns, c, s);
 		(*env)->DeleteLocalRef(env, s);
 		const char *decl = sqlite3_column_decltype(st, c);
 		if (decl) {
-			jstring d = utf8_string(env, decl, (int)strlen(decl));
+			int keep = utf8_prefix((const unsigned char *)decl, (int)strlen(decl), SQLITEDBG_MAX_COLUMN_META_BYTES);
+			jstring d = utf8_string(env, decl, keep);
 			if (!d) goto done;
 			(*env)->SetObjectArrayElement(env, decltypes, c, d);
 			(*env)->DeleteLocalRef(env, d);
