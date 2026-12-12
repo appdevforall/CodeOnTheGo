@@ -28,9 +28,9 @@ public interface SqlTemplateService {
 	long MAX_TIMEOUT_MILLIS = 120_000L;
 
 	/**
-	 * Gets Room's exported schemas in the open project: every {@code <class>/<version>.json} file with {@code database.version} and {@code database.identityHash}, outside build output and hidden folders; folders more than 12 levels below the project root are not searched. Room writes them only when {@code exportSchema} is on, so the list can be empty. The file for version N records the schema at version N; it does not mean a migration from N exists.
+	 * Gets Room's exported schemas in the open project: every {@code <class>/<version>.json} file with {@code database.version} and {@code database.identityHash}, outside build output, {@code node_modules} and hidden folders; a folder name must be a Java class name (Unicode letters allowed); folders more than 12 levels below the project root are not searched. Room writes them only when {@code exportSchema} is on, so the list can be empty. The file for version N records the schema at version N; it does not mean a migration from N exists.
 	 *
-	 * @return the schemas, ordered by file name: the folder (the class name), then the version in the file name (not {@code database.version}), then the path; at most 2,000 (the first in that order; the host logs a warning when it stops there, or when it has read 4,000 candidate files; past 50,000 candidate files the set is cut in walk order, then sorted, so the cut is not in this order), in a list the caller cannot modify (never null; empty when no project is open). A file Room did not write, cannot be read or cannot be parsed (JSON nested more than 64 levels, say) is skipped
+	 * @return the schemas, ordered by file name: the folder (the class name), then the version in the file name (not {@code database.version}), then the path; at most 2,000 (the first in that order; the host logs a warning when it stops there, or when it has read 4,000 candidate files or kept 32 Mi characters of schema files; past 50,000 candidate files the set is cut in walk order, then sorted, so the cut is not in this order), in a list the caller cannot modify (never null; empty when no project is open). A file Room did not write (a {@code database.version} that is not an int, say), cannot be read or cannot be parsed is skipped, as is one whose {@code entities} or {@code views} nest more than 64 levels below those arrays (the other fields are not checked for depth)
 	 * @throws SecurityException
 	 *             if the plugin lacks the {@code debugger.endpoints} permission
 	 * @throws IllegalStateException
@@ -44,7 +44,7 @@ public interface SqlTemplateService {
 	List<RoomSchema> getRoomSchemas() throws InterruptedException;
 
 	/**
-	 * Lists the SQL templates in the open project: the files whose names end in {@code .sql.peb}, outside build output and hidden folders; folders more than 12 levels below the project root are not searched.
+	 * Lists the SQL templates in the open project: the files whose names end in {@code .sql.peb}, outside build output, {@code node_modules} and hidden folders; folders more than 12 levels below the project root are not searched.
 	 *
 	 * @return their paths relative to the project root, with {@code /} separators, sorted, at most 2,000 (the first in that order; the host logs a warning when it stops there; past 50,000 candidate files the set is cut in walk order, then sorted, so the cut is not in this order), in a list the caller cannot modify (never null; empty when no project is open)
 	 * @throws SecurityException
@@ -94,7 +94,7 @@ public interface SqlTemplateService {
 	 * @throws java.util.concurrent.CancellationException
 	 *             if the plugin has been disabled or unloaded, until it is enabled again; also when a call already running finds it so at its end
 	 * @throws InterruptedException
-	 *             if the calling thread is interrupted while it waits for the render, which is then stopped
+	 *             if the calling thread is interrupted while it waits for the render. The render is then asked to stop and this throws at once, without waiting for it: as with the time limit, a function that ignores the interrupt can still be running
 	 */
 	@NonNull
 	String render(@NonNull String templatePath, @NonNull Map<String, ?> variables, @NonNull Map<String, SqlTemplateFunction> functions, long timeoutMillis) throws SqlTemplateException, InterruptedException;
