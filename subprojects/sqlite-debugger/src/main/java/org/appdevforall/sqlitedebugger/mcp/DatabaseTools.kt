@@ -882,6 +882,15 @@ class DatabaseTools internal constructor(
 			val last = rows.last()
 			rows = rows.dropLastWhile { it[0] == last[0] && it[1] == last[1] }
 		}
+		// a cut table or column name would be checked, or suggested in CREATE INDEX, as another identifier
+		for (r in rows.indices) {
+			if (listOf(0, 2, 3, 4).any { list.isTruncated(r, it) }) {
+				throw McpToolError(
+					"Table \"${rows[r][0]}\" has a foreign key that names a table or column longer than ${limits.maxTextBytes} " +
+						"bytes, which lint_foreign_keys cannot check.",
+				)
+			}
+		}
 		val keys = LinkedHashMap<Pair<String, Any?>, ForeignKey>()
 		for (row in rows) {
 			val key = keys.getOrPut((row[0] as String) to row[1]) { ForeignKey(row[0] as String, row[2] as String) }
@@ -897,15 +906,22 @@ class DatabaseTools internal constructor(
 				if (key.to.all { it != null }) {
 					key.to.map { it!! }
 				} else {
-					runChecked(
-						call,
-						path,
-						"SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
-						Bind(listOf(key.parent), null),
-						0,
-						limits,
-					).rows
-						.map { it[0] as String }
+					val pk =
+						runChecked(
+							call,
+							path,
+							"SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
+							Bind(listOf(key.parent), null),
+							0,
+							limits,
+						)
+					if (pk.rows.indices.any { pk.isTruncated(it, 0) }) {
+						throw McpToolError(
+							"Table \"${key.parent}\" has a primary key column name longer than ${limits.maxTextBytes} bytes, " +
+								"which lint_foreign_keys cannot report.",
+						)
+					}
+					pk.rows.map { it[0] as String }
 				}
 			val child = quoteIdentifier(key.child)
 			val plan =
@@ -1489,6 +1505,12 @@ class DatabaseTools internal constructor(
 			)
 		}
 		if (only != null && tables.rows.isEmpty()) throw McpToolError("No table named \"$only\".")
+		// a cut name would be written, and its rows read, as another table
+		if (tables.rows.indices.any { tables.isTruncated(it, 0) }) {
+			throw McpToolError(
+				"The database has a table name longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB, which dump cannot write.",
+			)
+		}
 		val table = only?.let { tables.rows[0][0] as String }
 		// The shell's .dump of a virtual table leaves its shadow tables out; they are needed to restore it, so they come too.
 		// SQLite names a shadow table after its virtual table and "_" (type 'shadow' in table_list, from 3.37).
@@ -1502,11 +1524,18 @@ class DatabaseTools internal constructor(
 						"AND substr(name, 1, length(?) + 1) = ? || '_' ORDER BY name",
 					Bind(listOf(table, table), null),
 					0,
-					limits,
+					// names, with the same per-value limit as the tables' names above
+					schemaLimits,
 				)
 			// a dump without some of them would restore a broken virtual table
 			if (shadowList.hasMore) {
 				throw McpToolError("Virtual table \"$table\" has more than $MAX_ROWS shadow tables; dump cannot list them all.")
+			}
+			if (shadowList.rows.indices.any { shadowList.isTruncated(it, 0) }) {
+				throw McpToolError(
+					"Virtual table \"$table\" has a shadow table name longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB, " +
+						"which dump cannot write.",
+				)
 			}
 			val shadows = shadowList.rows.map { it[0] as String }
 			if (shadows.isNotEmpty()) {

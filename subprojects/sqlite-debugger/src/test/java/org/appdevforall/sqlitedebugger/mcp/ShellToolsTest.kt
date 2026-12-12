@@ -951,4 +951,64 @@ class ShellToolsTest {
 			select,
 		)
 	}
+
+	@Test fun lintRefusesACutIdentifier() {
+		// CodeRabbit on #2323: a column name cut at the value limit was checked, and suggested, as another column
+		val long = "c".repeat(4096)
+		answer(
+			"SELECT s.name, f.id" to {
+				val row = listOf<Any?>("lines", 0L, "orders", long, "id")
+				QueryResult(listOf("name", "id", "table", "from", "to"), listOf(row), 1, false, setOf(3L))
+			},
+		)
+		val message = error("lint_foreign_keys", JSONObject())
+		assertTrue(message, message.contains("Table \"lines\" has a foreign key that names a table or column longer than 4096 bytes"))
+		// and the parent's primary key column, read when the key names none
+		answer(
+			"SELECT s.name, f.id" to {
+				result(listOf("name", "id", "table", "from", "to"), listOf("lines", 0L, "orders", "order_id", null))
+			},
+			"SELECT name FROM pragma_table_info" to { QueryResult(listOf("name"), listOf(listOf(long)), 1, false, setOf(0L)) },
+		)
+		val pk = error("lint_foreign_keys", JSONObject())
+		assertTrue(pk, pk.contains("Table \"orders\" has a primary key column name longer than 4096 bytes"))
+	}
+
+	@Test fun dumpRefusesACutTableOrShadowTableName() {
+		// CodeRabbit on #2323: names cut at a value limit were used as other tables
+		var cutShadow = false
+		val longName = "docs_" + "d".repeat(4095)
+		engine.answer = { _, _, sql, args ->
+			when {
+				sql.startsWith("SELECT name, sql FROM sqlite_master") && args.isEmpty() -> {
+					QueryResult(listOf("name", "sql"), listOf(listOf("t", "CREATE TABLE t(a)")), 1, false, setOf(0L))
+				}
+
+				sql.startsWith("SELECT name, sql FROM sqlite_master") -> {
+					result(listOf("name", "sql"), listOf("docs", "CREATE VIRTUAL TABLE docs USING fts5(body)"))
+				}
+
+				sql.startsWith("SELECT name FROM pragma_table_list") && cutShadow -> {
+					QueryResult(listOf("name"), listOf(listOf("docs_" + "d".repeat(5 shl 20))), 1, false, setOf(0L))
+				}
+
+				sql.startsWith("SELECT name FROM pragma_table_list") -> {
+					result(listOf("name"), listOf(longName))
+				}
+
+				else -> {
+					QueryResult(emptyList(), emptyList(), 0, false)
+				}
+			}
+		}
+		// a 4,100-byte shadow table name is read whole, with the same limit as a table's name (review of #2323, R5)
+		ok("dump", JSONObject().put("table", "docs"))
+		val shadowQuery = engine.queries.single { it.first.startsWith("SELECT name FROM pragma_table_list") }
+		assertTrue(shadowQuery.second.toString(), shadowQuery.second.maxTextBytes >= longName.length)
+		val table = error("dump", JSONObject())
+		assertTrue(table, table.contains("a table name longer than 4 MiB"))
+		cutShadow = true
+		val shadow = error("dump", JSONObject().put("table", "docs"))
+		assertTrue(shadow, shadow.contains("Virtual table \"docs\" has a shadow table name longer than 4 MiB"))
+	}
 }
