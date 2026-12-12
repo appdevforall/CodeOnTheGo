@@ -94,6 +94,17 @@ class ProjectSqlFilesTest {
 		assertThat(ProjectSqlFiles.parseRoomSchema("not json", "a.B", "1.json")).isNull()
 	}
 
+	// U9: Room writes formatVersion as a number; null or a string is not Room's.
+	@Test
+	fun `a file whose formatVersion is not a number is not a schema`() {
+		val room = schema(3, "abc")
+		assertThat(ProjectSqlFiles.parseRoomSchema(room, "c.D", "p")).isNotNull()
+		for (bad in listOf("null", "\"1\"")) {
+			val text = room.replace("\"formatVersion\": 1", "\"formatVersion\": $bad")
+			assertThat(ProjectSqlFiles.parseRoomSchema(text, "c.D", "p")).isNull()
+		}
+	}
+
 	@Test
 	fun `finds the exported schemas, skipping build output and hidden folders`() {
 		write("app/schemas/com.example.AppDatabase/1.json", schema(1, "h1"))

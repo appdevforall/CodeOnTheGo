@@ -665,4 +665,23 @@ class TemplateVariablesTest {
 				.map { it.getString("name") },
 		)
 	}
+
+	// U16: the module is read after the table name, so a quoted name holding USING is not taken for it.
+	@Test fun aTableNameHoldingUsingIsNotReadAsTheModule() {
+		for (create in listOf(
+			"CREATE VIRTUAL TABLE \"USING other\" USING fts5(name)",
+			"CREATE VIRTUAL TABLE [x using y] USING fts4(name)",
+			"CREATE VIRTUAL TABLE main.'USING z' USING \"fts5\"(name)",
+		)) {
+			engine.answer = { path, w, sql, a ->
+				if (path == "/data/app.db" && sql.startsWith("SELECT type, name, tbl_name")) {
+					rows(listOf("table", "f", "f", create))
+				} else {
+					roomSchema(path, w, sql, a)
+				}
+			}
+			val db = call(JSONObject().put("database", "/data/app.db")).getJSONArray("databases").getJSONObject(0)
+			assertEquals(create, listOf("f"), db.getJSONArray("fts_tables").values())
+		}
+	}
 }

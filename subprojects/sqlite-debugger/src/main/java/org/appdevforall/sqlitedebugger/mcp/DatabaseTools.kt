@@ -91,9 +91,19 @@ class DatabaseTools internal constructor(
 		val ROOM_OWN_TABLES = setOf("room_master_table", "room_table_modification_log")
 		private val FTS_MODULES = setOf("fts3", "fts4", "fts5")
 
-		/** The word after USING, bare or in any of SQLite's quotes ("", '', ``, []): one group each, one of them set. */
+		/** A name in a CREATE statement: bare, or in any of SQLite's quotes ("", '', ``, []). */
+		private const val SQL_NAME = "(?:\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\\[[^\\]]*]|\\w+)"
+
+		/**
+		 * The module of a CREATE VIRTUAL TABLE statement: the table name (and schema) is skipped first, so a quoted name
+		 * holding "USING" is not read as the module. One group per quoting of the module, one of them set.
+		 */
 		private val VIRTUAL_MODULE =
-			Regex("\\bUSING\\s+(?:\"(\\w+)\"|'(\\w+)'|`(\\w+)`|\\[(\\w+)]|(\\w+))", RegexOption.IGNORE_CASE)
+			Regex(
+				"^\\s*CREATE\\s+VIRTUAL\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:$SQL_NAME\\s*\\.\\s*)?$SQL_NAME\\s*" +
+					"\\bUSING\\s+(?:\"(\\w+)\"|'(\\w+)'|`(\\w+)`|\\[(\\w+)]|(\\w+))",
+				RegexOption.IGNORE_CASE,
+			)
 
 		/** Bound values stop being recorded this long after the last get_events call. */
 		const val EVENTS_IDLE_MS = 60_000L
@@ -1267,7 +1277,7 @@ class DatabaseTools internal constructor(
 				.put("error", error ?: JSONObject.NULL)
 	}
 
-	/** The module of a CREATE VIRTUAL TABLE statement: the word after USING, without the quotes SQLite allows around it. */
+	/** The module of a CREATE VIRTUAL TABLE statement: the word after the name and USING, without the quotes SQLite allows around it. */
 	private fun virtualModule(sql: String?): String? =
 		sql?.let { text ->
 			VIRTUAL_MODULE

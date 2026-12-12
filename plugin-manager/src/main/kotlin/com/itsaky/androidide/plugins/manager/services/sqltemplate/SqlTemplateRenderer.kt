@@ -55,6 +55,16 @@ internal object SqlTemplateRenderer {
 
 	private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
+	/** The filters this engine adds or replaces; a caller's function may not take one of these names (the API reserves them). */
+	private val SQL_FILTERS: Map<String, Filter> =
+		mapOf(
+			IDENT_FILTER to IdentFilter,
+			LITERAL_FILTER to LiteralFilter,
+			"replace" to BoundedReplaceFilter,
+			"join" to BoundedJoinFilter,
+			"split" to BoundedSplitFilter,
+		)
+
 	/**
 	 * Renders [text] (the template [name], for messages). [variables] must already include the reserved ones.
 	 *
@@ -78,7 +88,7 @@ internal object SqlTemplateRenderer {
 		}
 		for (fn in functions.keys) {
 			require(NAME.matches(fn)) { "\"$fn\" is not a valid function name: use letters, digits and _" }
-			require(fn !in PEBBLE_FUNCTIONS && fn != IDENT_FILTER && fn != LITERAL_FILTER) { "\"$fn\" is a built-in name" }
+			require(fn !in PEBBLE_FUNCTIONS && fn !in SQL_FILTERS) { "\"$fn\" is a built-in name" }
 		}
 
 		val engine =
@@ -248,6 +258,8 @@ internal object SqlTemplateRenderer {
 			if (!read) {
 				val v = value
 				if (v is Supplier<*>) {
+					// A stopped render calls no more suppliers (a join or loop over lazy values would go on otherwise).
+					if (Thread.currentThread().isInterrupted) throw RenderStopped()
 					val got =
 						try {
 							v.get()
@@ -353,14 +365,7 @@ internal object SqlTemplateRenderer {
 	private class SqlExtension(
 		private val callerFunctions: Map<String, SqlTemplateFunction>,
 	) : AbstractExtension() {
-		override fun getFilters(): Map<String, Filter> =
-			mapOf(
-				IDENT_FILTER to IdentFilter,
-				LITERAL_FILTER to LiteralFilter,
-				"replace" to BoundedReplaceFilter,
-				"join" to BoundedJoinFilter,
-				"split" to BoundedSplitFilter,
-			)
+		override fun getFilters(): Map<String, Filter> = SQL_FILTERS
 
 		override fun getBinaryOperators(): List<BinaryOperator> = SqlLimits.binaryOperators
 

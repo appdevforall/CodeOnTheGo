@@ -213,6 +213,10 @@ class SqlTemplateRendererTest {
 		assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf("row-count" to fn)) }
 		assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf("range" to fn)) }
 		assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf("sql_literal" to fn)) }
+		// U6: the names of the filters this engine replaces are reserved too, as the API says.
+		for (filter in listOf("replace", "join", "split")) {
+			assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf(filter to fn)) }
+		}
 		assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("when" to java.util.Date())) }
 		assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("m" to mapOf(1 to "a"))) }
 		assertThrows(IllegalArgumentException::class.java) { render("x", timeoutMillis = 0) }
@@ -472,11 +476,29 @@ class SqlTemplateRendererTest {
 			}
 		try {
 			assertThat(failure("x", mapOf("b" to blocking), timeoutMillis = 1_000)).contains("did not finish within 1000 ms")
-			// The walk was interrupted, not left blocked, whenever the render thread reached it before the limit.
-			if (waiting.count == 0L) assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue()
+			// U15: the render thread reaches the walk well within the 1 s limit, and the time limit interrupts it there.
+			assertThat(waiting.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue()
 		} finally {
 			stuck.countDown()
 		}
+	}
+
+	// U10: once the render is stopped, a lazy value not read yet is not read (its supplier is not called).
+	@Test
+	fun `a stopped render calls no more suppliers`() {
+		val calls = AtomicInteger()
+		val stop =
+			SqlTemplateFunction {
+				Thread.currentThread().interrupt()
+				null
+			}
+		failure(
+			"\${{ stop() }}\${{ s }}",
+			mapOf("s" to Supplier { calls.incrementAndGet().toLong() }),
+			mapOf("stop" to stop),
+		)
+		assertThat(calls.get()).isEqualTo(0)
 	}
 
 	// T29: SQLite reads an integer literal past 64 bits as a REAL, so it would come back rounded.

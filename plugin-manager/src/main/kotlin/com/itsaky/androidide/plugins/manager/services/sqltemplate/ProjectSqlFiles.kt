@@ -153,7 +153,7 @@ internal object ProjectSqlFiles {
 		path: String,
 	): RoomSchema? {
 		val json = runCatching { JsonParser.parseString(text) }.getOrNull() as? JsonObject ?: return null
-		if (!json.has("formatVersion")) return null
+		if ((json.get("formatVersion") as? JsonPrimitive)?.isNumber != true) return null
 		val database = json.get("database") as? JsonObject ?: return null
 		val version = (database.get("version") as? JsonPrimitive)?.takeIf { it.isNumber }?.asInt ?: return null
 		val hash = (database.get("identityHash") as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return null
