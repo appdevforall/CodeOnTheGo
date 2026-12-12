@@ -76,6 +76,16 @@ class ProgressManager private constructor() {
 		}
 	}
 
+	/**
+	 * Whether [thread] has been cancelled. Unlike [abortIfCancelled] it neither throws nor clears the
+	 * cancellation, so a caller that only polls (javac's cancel service) leaves it for the thread's own
+	 * [abortIfCancelled] to consume.
+	 */
+	fun isCancelled(thread: Thread): Boolean =
+		synchronized(threads) {
+			threads[thread]?.isCancelled() == true
+		}
+
 	@JvmName("internalAbortIfCancelled")
 	private fun abortIfCancelled() {
 		val thisThread = Thread.currentThread()
