@@ -23,8 +23,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 
 /**
  * Java test sources compile in their own scope (ADFA-7115): a unit test sees main and its own
@@ -84,6 +87,51 @@ class SourceFileManagerTestScopesTest {
 		SourceFileManager.clearCache()
 		ProjectManagerImpl.getInstance().workspace = previousWorkspace
 		Environment.JAVA_HOME = previousJavaHome
+	}
+
+	@Test
+	fun `clearCache closes an idle manager at once`() {
+		val manager = SourceFileManager.forModule(module)
+
+		SourceFileManager.clearCache()
+
+		assertThat(manager.isClosed).isTrue()
+	}
+
+	@Test
+	fun `clearCache closes a manager only once no compile holds its lock, without waiting for it`() {
+		val manager = SourceFileManager.forModule(module)
+		val held = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val holder =
+			thread(isDaemon = true) {
+				manager.compileLock().lock()
+				try {
+					held.countDown()
+					release.await(10, TimeUnit.SECONDS)
+				} finally {
+					manager.compileLock().unlock()
+				}
+			}
+		try {
+			assertThat(held.await(5, TimeUnit.SECONDS)).isTrue()
+			// Shutdown calls clearCache() and must not block (ILanguageServer.shutdown).
+			val clearer = thread(isDaemon = true) { SourceFileManager.clearCache() }
+			clearer.join(2_000)
+			assertThat(clearer.isAlive).isFalse()
+			// Not closed under a running compile (ADFA-7537); the next compile gets a new manager.
+			assertThat(manager.isClosed).isFalse()
+			assertThat(SourceFileManager.forModule(module)).isNotSameInstanceAs(manager)
+		} finally {
+			release.countDown()
+		}
+		holder.join(5_000)
+
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+		while (!manager.isClosed && System.nanoTime() < deadline) {
+			Thread.sleep(10)
+		}
+		assertThat(manager.isClosed).isTrue()
 	}
 
 	@Test
