@@ -2,7 +2,6 @@ import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
 	alias(libs.plugins.android.library)
-	id("kotlin-android")
 }
 
 android {
