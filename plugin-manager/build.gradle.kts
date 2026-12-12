@@ -1,8 +1,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
+	alias(libs.plugins.android.library)
 }
 
 android {
@@ -15,7 +14,7 @@ android {
 
 kotlin {
 	compilerOptions {
-		optIn.add("com.itsaky.androidide.plugins.base.InternalPluginApi")
+		optIn.add("org.appdevforall.codeonthego.plugins.base.InternalPluginApi")
 	}
 }
 

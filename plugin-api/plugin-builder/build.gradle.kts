@@ -3,7 +3,7 @@ plugins {
 	`maven-publish`
 }
 
-group = "com.itsaky.androidide.plugins"
+group = "org.appdevforall.codeonthego.plugins"
 version = "1.0.0"
 
 dependencies {
@@ -15,9 +15,9 @@ dependencies {
 	compileOnly(libs.tooling.agp)
 
 	// Test-only, so it never reaches the published POM the on-device build resolves.
-	testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
-	testImplementation("com.google.truth:truth:1.4.1")
-	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+	testImplementation(libs.tests.junit.jupiter)
+	testImplementation(libs.tests.google.truth)
+	testRuntimeOnly(libs.tests.junit.platformLauncher)
 }
 
 tasks.withType<Test>().configureEach {
@@ -27,8 +27,8 @@ tasks.withType<Test>().configureEach {
 gradlePlugin {
 	plugins {
 		create("pluginBuilder") {
-			id = "com.itsaky.androidide.plugins.build"
-			implementationClass = "com.itsaky.androidide.plugins.build.PluginBuilder"
+			id = "org.appdevforall.codeonthego.plugins.build"
+			implementationClass = "org.appdevforall.codeonthego.plugins.build.PluginBuilder"
 			displayName = "Code on the Go Plugin Builder"
 			description = "Gradle plugin for building Code on the Go plugins"
 		}
