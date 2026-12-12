@@ -79,7 +79,7 @@ public interface SqlTemplateService {
 	 * @param variables
 	 *            the variables, by name (not {@code project} or {@code render_time})
 	 * @param functions
-	 *            the functions, by name: letters, digits and {@code _}, not starting with a digit, and not a Pebble built-in function or the name of a filter this engine adds ({@code sql_ident}, {@code sql_literal}, {@code replace}, {@code join}, {@code split})
+	 *            the functions, by name: letters, digits and {@code _}, not starting with a digit, and not a Pebble built-in function or the name of a filter this engine adds ({@code sql_ident}, {@code sql_literal}, {@code replace}, {@code join}, {@code split}), and not one of Pebble's literals ({@code true}, {@code TRUE}, {@code false}, {@code FALSE}, {@code null}, {@code NULL}, {@code none}, {@code NONE}), which a template could never call
 	 * @param timeoutMillis
 	 *            the time limit, from 1 to {@link #MAX_TIMEOUT_MILLIS}
 	 * @return the SQL, at most 4 Mi characters

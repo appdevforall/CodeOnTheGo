@@ -50,8 +50,8 @@ internal object SqlTemplateRenderer {
 	/** Pebble's own functions (`max`, `min`, `range`; `block` and `parent` are parsed specially, `i18n` is an extension). */
 	private val PEBBLE_FUNCTIONS = setOf("max", "min", "range", "block", "parent", "i18n")
 
-	/** Pebble's literals: `true()` reads as the literal and never calls a function of that name. Compared ignoring case. */
-	private val PEBBLE_LITERALS = setOf("true", "false", "null", "none")
+	/** Pebble's literals, exactly as its ExpressionParser spells them: `true()` reads as the literal, never a call. */
+	private val PEBBLE_LITERALS = setOf("true", "TRUE", "false", "FALSE", "null", "NULL", "none", "NONE")
 
 	const val IDENT_FILTER = "sql_ident"
 	const val LITERAL_FILTER = "sql_literal"
@@ -91,7 +91,7 @@ internal object SqlTemplateRenderer {
 		}
 		for (fn in functions.keys) {
 			require(NAME.matches(fn)) { "\"$fn\" is not a valid function name: use letters, digits and _" }
-			require(fn !in PEBBLE_FUNCTIONS && fn !in SQL_FILTERS && fn.lowercase() !in PEBBLE_LITERALS) { "\"$fn\" is a built-in name" }
+			require(fn !in PEBBLE_FUNCTIONS && fn !in SQL_FILTERS && fn !in PEBBLE_LITERALS) { "\"$fn\" is a built-in name" }
 		}
 
 		val engine =

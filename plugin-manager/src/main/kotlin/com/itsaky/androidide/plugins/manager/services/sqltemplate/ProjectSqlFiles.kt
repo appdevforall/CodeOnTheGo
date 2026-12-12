@@ -51,6 +51,8 @@ internal object ProjectSqlFiles {
 	/** Build output holds copies of the schemas (and of nothing a user edits); hidden folders hold Git, Gradle and IDE state. */
 	private val SKIPPED = setOf("build", "node_modules")
 
+	private val INT_TEXT = Regex("-?\\d{1,10}")
+
 	private val VERSION_FILE = Regex("(\\d{1,9})\\.json")
 
 	/** A qualified Java class name, as Room names the folder: Java identifier rules, so Unicode letters too. */
@@ -102,7 +104,9 @@ internal object ProjectSqlFiles {
 				val schema = parseRoomSchema(text, file.parentFile!!.name, path)
 				if (schema != null) {
 					if (found.isNotEmpty() && kept + text.length > maxSchemaChars) {
-						onSkipped("stopped at $kept characters of schemas kept: ${candidates.size - read} more files were not read")
+						val rest = candidates.size - read - 1
+						val files = if (rest == 1) "file was" else "files were"
+						onSkipped("stopped at $kept characters of schemas kept: $path was not kept, and $rest more $files not read")
 						break
 					}
 					kept += text.length
@@ -180,11 +184,16 @@ internal object ProjectSqlFiles {
 		val json = runCatching { JsonParser.parseString(text) }.getOrNull() as? JsonObject ?: return null
 		if ((json.get("formatVersion") as? JsonPrimitive)?.isNumber != true) return null
 		val database = json.get("database") as? JsonObject ?: return null
-		// Exactly: asInt would narrow 4294967297 to 1.
+		// Plain digits that fit an Int, checked on the text: asInt would narrow 4294967297 to 1, and an exact BigDecimal
+		// conversion of 1e2000000000 can allocate without bound on Android.
 		val version =
 			(database.get("version") as? JsonPrimitive)
 				?.takeIf { it.isNumber }
-				?.let { runCatching { it.asBigDecimal.intValueExact() }.getOrNull() }
+				?.asString
+				?.takeIf { INT_TEXT.matches(it) }
+				?.toLongOrNull()
+				?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }
+				?.toInt()
 				?: return null
 		val hash = (database.get("identityHash") as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return null
 

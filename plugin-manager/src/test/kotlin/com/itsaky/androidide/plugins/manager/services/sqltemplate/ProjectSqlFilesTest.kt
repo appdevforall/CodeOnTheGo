@@ -95,10 +95,11 @@ class ProjectSqlFilesTest {
 	}
 
 	// F1089: a version past Int is not narrowed to another version, and a fraction is not a version.
-	@Test
+	@Test(timeout = 10_000)
 	fun `a database version that is not an exact Int is not a schema`() {
 		val room = schema(3, "abc")
-		for (bad in listOf("4294967297", "1.5")) {
+		// F1101: 1e2000000000 is refused on its text, at once, with no exact conversion.
+		for (bad in listOf("4294967297", "1.5", "1e2000000000", "-1e2000000000", "1E2")) {
 			val text = room.replace("\"version\": 3", "\"version\": $bad")
 			assertThat(ProjectSqlFiles.parseRoomSchema(text, "c.D", "p")).isNull()
 		}
@@ -120,7 +121,9 @@ class ProjectSqlFilesTest {
 		val notes = ArrayList<String>()
 		val found = ProjectSqlFiles.roomSchemas(root, maxSchemaChars = 2 * size) { notes += it }
 		assertThat(found.map { it.version }).containsExactly(1, 2).inOrder()
-		assertThat(notes).containsExactly("stopped at ${2 * size} characters of schemas kept: 1 more files were not read")
+		assertThat(notes).containsExactly(
+			"stopped at ${2 * size} characters of schemas kept: app/schemas/com.example.Db/3.json was not kept, and 0 more files were not read",
+		)
 	}
 
 	// U9: Room writes formatVersion as a number; null or a string is not Room's.

@@ -46,7 +46,9 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   exponent, like a `Double`, is written as a REAL and can round as 0.1 does), a boolean as 1 or 0, null as `NULL`). Every render gets `project` (`name`, `path`) and
   `render_time` (ISO 8601, UTC); a caller may not pass those names. A variable may be a `java.util.function.Supplier`,
   read the first time the template uses it and never when it does not, and a `SqlTemplateFunction` runs each time the
-  template calls it, with its arguments in order (a named argument fails the render). The render runs on a thread of its
+  template calls it, with its arguments in order (a named argument fails the render). A function may not be named
+  after Pebble's literals (`true`, `TRUE`, `false`, `FALSE`, `null`, `NULL`, `none`, `NONE`), which a template cannot
+  call, or after a filter this engine adds (`sql_ident`, `sql_literal`, `replace`, `join`, `split`). The render runs on a thread of its
   own under one time limit (at most `MAX_TIMEOUT_MILLIS`, 120 s); when it passes, the thread is interrupted (a function
   that ignores that keeps running). The limit starts once the service has read the template file and built the engine,
   so it bounds the render, not the whole call. A function that fails, or a template error, throws the checked

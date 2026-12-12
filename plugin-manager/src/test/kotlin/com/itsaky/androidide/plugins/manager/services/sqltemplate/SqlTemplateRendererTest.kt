@@ -219,9 +219,12 @@ class SqlTemplateRendererTest {
 			assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf(filter to fn)) }
 		}
 		// F1093: Pebble reads these as literals, so a function of that name could never be called.
-		for (literal in listOf("true", "FALSE", "null", "None")) {
+		for (literal in listOf("true", "TRUE", "false", "FALSE", "null", "NULL", "none", "NONE")) {
 			assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf(literal to fn)) }
 		}
+		// F1102: other spellings are not Pebble literals, so they are ordinary function names.
+		val named = SqlTemplateFunction { "called" }
+		assertThat(render("\${{ None() }} \${{ True() }}", functions = mapOf("None" to named, "True" to named))).isEqualTo("called called")
 		assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("when" to java.util.Date())) }
 		assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("m" to mapOf(1 to "a"))) }
 		assertThrows(IllegalArgumentException::class.java) { render("x", timeoutMillis = 0) }
