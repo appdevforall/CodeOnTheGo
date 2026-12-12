@@ -189,38 +189,91 @@ jobs:
           echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
           echo "google-services.json created successfully"
 
-      - name: Verify plugin-api binary compatibility
+      # One Gradle invocation for all the checks, so the JVM start-up and configuration (20-30 s)
+      # are paid once instead of four times (ADFA-7420). --continue runs every check even after one
+      # fails, so a single run reports all of them; the log is then searched for each failing task
+      # to say which check it was. The heap in CHECKS_JVMARGS is unchanged. Gradle runs tasks in
+      # parallel here (org.gradle.parallel=true in gradle.properties), up to --max-workers=2, and
+      # the two unit-test tasks fork test JVMs of 1g each (maxHeapSize in build.gradle.kts). The
+      # worst case is therefore Gradle 3g + Kotlin 2g + two 1g test workers = 7g, against 6g for
+      # the four separate calls; the checks are mostly light, so the peak should stay well below it.
+      #   :plugin-api:apiCheck                      binary compatibility of the plugin API
+      #   :plugin-api:testDebugUnitTest             testDebugUnitTest, not testV8DebugUnitTest:
+      #     :plugin-api declares no product flavors, so the v8 task every other module has does not
+      #     exist here. Named explicitly rather than left to jacocoAggregateReport, which is not on
+      #     the PR path at all.
+      #   :subprojects:sqlite-debugger:testDebugUnitTest   the SQLite debugger's Kotlin tests
+      #     (EventDecoder, McpProtocol, McpHttp, DatabaseTools). Its own workflow,
+      #     test-sqlite-debugger.yml, runs only test.sh (the C and JNI tests) on ubuntu-latest. Like
+      #     :plugin-api it has no product flavors.
+      #   :common:compileV8DebugKotlin spotlessCheck   combined on purpose: spotlessCheck alone never
+      #     pulls a source-tree-writing task into the graph, so the implicit-dependency failure
+      #     ADFA-5244 fixed cannot reproduce in a standalone run. Without the compile task a
+      #     regression of that exclude is invisible to CI and shows up only on a developer's machine
+      #     at push time.
+      - name: Run API check, unit tests and spotlessCheck
         run: |
-          flox activate -d flox/base -- ./gradlew :plugin-api:apiCheck --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS"
-
-      # testDebugUnitTest, not testV8DebugUnitTest: :plugin-api declares no product flavors, so the
-      # v8 task every other module has does not exist here. Named as its own step rather than left
-      # to jacocoAggregateReport, which is not on the PR path at all.
-      - name: Run plugin-api unit tests
-        run: |
-          flox activate -d flox/base -- ./gradlew :plugin-api:testDebugUnitTest --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS"
-
-      # The SQLite debugger's Kotlin tests (EventDecoder, McpProtocol, McpHttp, DatabaseTools). Its own
-      # workflow, test-sqlite-debugger.yml, runs only test.sh (the C and JNI tests) on ubuntu-latest. Like
-      # :plugin-api it has no product flavors, so the task is testDebugUnitTest.
-      - name: Run sqlite-debugger unit tests
-        run: |
-          flox activate -d flox/base -- ./gradlew :subprojects:sqlite-debugger:testDebugUnitTest --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS"
-
-      # Combined with a compile task on purpose: spotlessCheck alone never pulls a
-      # source-tree-writing task into the graph, so the implicit-dependency failure ADFA-5244 fixed
-      # cannot reproduce in a standalone run. Without this step a regression of that exclude is
-      # invisible to CI and shows up only on a developer's machine at push time.
-      - name: Run spotlessCheck alongside a compile task
-        run: |
-          # Two tasks, so two possible causes: the message must not name one of them. Blaming
-          # Spotless for a compile error is the exact misdiagnosis this step exists to catch.
+          log="$RUNNER_TEMP/checks.log"
           set +e
-          flox activate -d flox/base -- ./gradlew :common:compileV8DebugKotlin spotlessCheck --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS"
-          status=$?
+          flox activate -d flox/base -- ./gradlew \
+            :plugin-api:apiCheck \
+            :plugin-api:testDebugUnitTest \
+            :subprojects:sqlite-debugger:testDebugUnitTest \
+            :common:compileV8DebugKotlin spotlessCheck \
+            --continue --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS" 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error::Gradle failed on ':common:compileV8DebugKotlin spotlessCheck'. If the output above shows formatting violations, run './gradlew spotlessApply' locally and commit the result; if it shows a compile error, spotlessApply will not help. The Gradle output says which."
+            # Gradle names a failed task as "Execution failed for task ':path'", or, when task
+            # validation fails first (the ADFA-5244 implicit-dependency case), as "A problem was
+            # found with the configuration of task ':path'" ("Some problems were found ..." for
+            # several). failed matches either wording. Spotless and the compile get one message
+            # each: it must not blame Spotless for a compile error, the misdiagnosis the ADFA-5244
+            # guard exists to catch.
+            # The tasks with their own message below are repeated in the case patterns after them;
+            # change the two lists together.
+            failed() { grep -Eq "(Execution failed for|found with the configuration of) task '$1'" "$log"; }
+            found=false
+            if failed ':plugin-api:apiCheck'; then
+              echo "::error::Task :plugin-api:apiCheck failed: the plugin API changed incompatibly. If the change is intended, run './gradlew :plugin-api:apiDump' locally and commit the updated .api file; the Gradle output above says what changed."
+              found=true
+            fi
+            if failed ':plugin-api:testDebugUnitTest'; then
+              echo "::error::Task :plugin-api:testDebugUnitTest failed: see the failing tests in the Gradle output above."
+              found=true
+            fi
+            if failed ':subprojects:sqlite-debugger:testDebugUnitTest'; then
+              echo "::error::Task :subprojects:sqlite-debugger:testDebugUnitTest failed: see the failing tests in the Gradle output above."
+              found=true
+            fi
+            if failed ':common:compileV8DebugKotlin'; then
+              echo "::error::Task :common:compileV8DebugKotlin failed: a compile error, which spotlessApply will not fix. The Gradle output above shows it."
+              found=true
+            fi
+            if failed "[^']*spotless[^']*"; then
+              echo "::error::spotlessCheck failed. If the output above shows formatting violations, run './gradlew spotlessApply' locally and commit the result; if it reports an implicit dependency between tasks, that is the ADFA-5244 regression."
+              found=true
+            fi
+            # Any other failed task, such as a compile in a module these tasks depend on, is named
+            # too, even when a check above also failed. "|| true" keeps an empty match from ending
+            # the step under pipefail, which would lose Gradle's exit code.
+            others=$(grep -oE "(Execution failed for|found with the configuration of) task '[^']*'" "$log" | sed -E "s/.*task '([^']*)'/\\1/" | sort -u || true)
+            # Read line by line: a task name such as configureCMakeDebug[arm64-v8a] would be
+            # glob-expanded by a word-split loop. The case patterns repeat the checks above.
+            if [ -n "$others" ]; then
+              while IFS= read -r task; do
+                case "$task" in
+                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
+                  *)
+                    echo "::error::Task '$task' failed. The Gradle output above says why."
+                    found=true
+                    ;;
+                esac
+              done <<< "$others"
+            fi
+            if [ "$found" = false ]; then
+              echo "::error::Gradle failed (exit $status) but named no failing task; it may have failed during configuration or ran out of memory. See the Gradle output above."
+            fi
             exit "$status"
           fi
 
