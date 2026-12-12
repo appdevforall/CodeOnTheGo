@@ -256,6 +256,7 @@ class ShellToolsTest {
 		othersCut: Set<Long> = emptySet(),
 		shadows: List<String> = emptyList(),
 		encoding: String = "UTF-8",
+		nulCut: Set<String> = emptySet(),
 	) {
 		engine.answer = { _, _, sql, args ->
 			seen += sql to args
@@ -293,7 +294,12 @@ class ShellToolsTest {
 
 				sql.startsWith("SELECT 'INSERT INTO ") -> {
 					val table = Regex("FROM \"([^\"]*)\"").findAll(sql).last().groupValues[1]
-					QueryResult(listOf("s"), rows(table, 0).map { listOf(it) }, 0, false)
+					val statements = rows(table, 0)
+					if (encoding == "UTF-8") {
+						QueryResult(listOf("s"), statements.map { listOf(it) }, 0, false)
+					} else {
+						QueryResult(listOf("s", "nul"), statements.map { listOf(it, if (it in nulCut) 1L else 0L) }, 0, false)
+					}
 				}
 
 				else -> {
@@ -891,11 +897,25 @@ class ShellToolsTest {
 	}
 
 	@Test fun dumpOfAUtf16DatabaseCutsTextAtANulAsTheShellDoes() {
-		// review of #2323, R2: hex() gives UTF-16 bytes there, which a CAST in a UTF-8 database would garble
-		dumpSchema(tables = listOf(listOf("t", "CREATE TABLE t(a)")), encoding = "UTF-16le")
-		ok("dump")
+		// review of #2323, R2: hex() gives UTF-16 bytes there, which a CAST in a UTF-8 database would garble.
+		// Such TEXT is cut at the NUL by quote(), as the shell does, and the statement is listed as cut (CodeRabbit on
+		// #2323, the T7 thread).
+		dumpSchema(
+			tables = listOf(listOf("t", "CREATE TABLE t(a)")),
+			encoding = "UTF-16le",
+			rows = { _, _ -> listOf("INSERT INTO \"t\" VALUES('x');", "INSERT INTO \"t\" VALUES('a');") },
+			nulCut = setOf("INSERT INTO \"t\" VALUES('a');"),
+		)
+		val r = ok("dump")
 		val select = seen.first { it.first.startsWith("SELECT 'INSERT INTO ") }.first
-		assertEquals("SELECT 'INSERT INTO \"t\" VALUES(' || quote(\"a\") || ');' FROM \"t\" ORDER BY _rowid_", select)
+		assertEquals(
+			"SELECT 'INSERT INTO \"t\" VALUES(' || quote(\"a\") || ');', (typeof(\"a\") = 'text' AND instr(\"a\", char(0)) > 0) " +
+				"FROM \"t\" ORDER BY _rowid_",
+			select,
+		)
+		assertEquals("INSERT INTO \"t\" VALUES('a');", r.getJSONArray("sql").getString(4))
+		val cut = r.getJSONArray("truncated_statements")
+		assertEquals(listOf(4), (0 until cut.length()).map { cut.getInt(it) })
 	}
 
 	@Test fun dumpRefusesACutColumnName() {

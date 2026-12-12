@@ -94,7 +94,8 @@ run_jni () {
 		-L"$out/lib" -lsqlite3x -Wl,-rpath,"$out/lib" -o "$out/lib/libhosthelper.so"
 	build javac -d "$out/classes" "$jni/org/appdevforall/sqlitedebugger/engine/NativeBridge.java" \
 		"$jni/org/appdevforall/sqlitedebugger/engine/DebugEngineException.java" "$jni/Helper.java" "$jni/JniQueryTest.java"
-	LD_LIBRARY_PATH="$out/lib" java -Djava.library.path="$out/lib" -cp "$out/classes" JniQueryTest
+	# JniQueryTest's temp directory (its databases, ~80 MB with the 6,000,000-row table) goes under $WORK, which the trap removes
+	LD_LIBRARY_PATH="$out/lib" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/lib" -cp "$out/classes" JniQueryTest
 }
 
 if command -v javac >/dev/null && command -v java >/dev/null; then
