@@ -285,8 +285,10 @@ class TerminalCommandRequests internal constructor(
 
 	private fun end(command: TerminalCommand) {
 		commands.remove(command.id)
-		// A command that never ran leaves its files behind in $TMPDIR until Termux stops.
-		if (command.state !is State.Running) io.execute { runner.discard(command.id) }
+		// Whatever files it left: one that never ran, or whose session died before its runner took it,
+		// would otherwise stay in $TMPDIR, which a force-stop never clears. Once a command ends, no
+		// runner still needs them: its own runner has deleted them, or never will read them.
+		io.execute { runner.discard(command.id) }
 		command.state = State.Ended
 	}
 
