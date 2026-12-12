@@ -95,9 +95,7 @@ class NativeDebugEngine : DebugEngine {
 			check(handle != 0L) { "the connection is closed" }
 			require(offset >= 0) { "offset $offset is negative" }
 			require(argNames == null || argNames.size == args.size) { "${argNames?.size} names for ${args.size} args" }
-			require(limits.maxRows > 0 && limits.maxTextBytes >= 0 && limits.maxBlobBytes >= 0 && limits.maxTotalBytes > 0) {
-				"bad limits $limits"
-			}
+			limits.requireValid()
 			val result =
 				NativeBridge.query(
 					handle,
@@ -130,6 +128,18 @@ class NativeDebugEngine : DebugEngine {
 				truncatedCellIndexes = cut,
 				declaredTypes = declaredTypes,
 			)
+		}
+
+		override fun suggestIndexes(
+			sql: String,
+			sample: Int,
+			deadlineMillis: Long,
+		): IndexSuggestions {
+			check(handle != 0L) { "the connection is closed" }
+			require(sample in 0..100) { "sample $sample outside 0..100" }
+			val r = NativeBridge.suggestIndexes(handle, sql.toByteArray(Charsets.UTF_8), sample, deadlineMillis)
+			val statements = (0 until (r.size - 1) / 3).map { i -> StatementSuggestion(r[1 + 3 * i] ?: "", r[2 + 3 * i], r[3 + 3 * i]) }
+			return IndexSuggestions(r[0], statements)
 		}
 
 		override fun close() {

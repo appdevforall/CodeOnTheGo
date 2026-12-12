@@ -72,6 +72,25 @@ class DatabaseTools internal constructor(
 		/** Bound values stop being recorded this long after the last get_events call. */
 		const val EVENTS_IDLE_MS = 60_000L
 
+		/**
+		 * export's limit on one TEXT or BLOB value: higher than query's, as a cut value is wrong data in an export. A
+		 * result of many columns gets less, so that one row (always returned whole) stays within [MAX_TOTAL_BYTES]:
+		 * [MAX_TOTAL_BYTES] / columns, but never below [MAX_TEXT_BYTES].
+		 */
+		const val EXPORT_VALUE_BYTES = 64 * 1024
+
+		/** dump's limit on one statement, a single TEXT cell; a longer one is cut and listed in truncated_statements. */
+		const val DUMP_STATEMENT_BYTES = MAX_TOTAL_BYTES
+
+		/**
+		 * dump's quote() calls per parenthesised group. A group's chain of || nests about twice this deep, and
+		 * SQLite's limit is 1000; 2000 columns, SQLite's most, make 20 groups.
+		 */
+		const val DUMP_COLUMN_GROUP = 100
+
+		/** SQLite's highest possible column limit (SQLITE_MAX_COLUMN can be raised to 32767, and no further). */
+		const val MAX_TABLE_COLUMNS = 32767
+
 		/** get_events' row recording: rows per statement, bytes per TEXT or BLOB value, and bytes per row. */
 		const val EVENT_ROWS_PER_STATEMENT = 10
 		const val EVENT_VALUE_BYTES = 256
@@ -327,7 +346,13 @@ class DatabaseTools internal constructor(
 				"get_stats",
 				"Get statistics",
 				"Returns page_count, page_size, freelist_count, and the row count of each table when the database has fewer than " +
-					"$MAX_TABLES_FOR_COUNTS tables. $NON_WAL_NOTE",
+					"$MAX_TABLES_FOR_COUNTS tables. Also what the sqlite3 shell's .dbinfo shows: schema_version, user_version, " +
+					"application_id, encoding, auto_vacuum, journal_mode, schema_objects (counts by type) and schema_size (bytes " +
+					"of CREATE statements), and header: the header fields no PRAGMA reads (write_format, read_format, " +
+					"reserved_bytes, file_change_counter, schema_format, default_cache_size, autovacuum_top_root, " +
+					"incremental_vacuum, software_version), when SQLite has sqlite_dbpage (else header_unavailable). " +
+					"The .dbinfo fields are read last: when they fail (the call's time limit passing during the row counts, say), " +
+					"those not read are left out and dbinfo_unavailable says why. $NON_WAL_NOTE",
 				databaseSchema(),
 			) { call, args -> getStats(call, args) },
 			tool(
@@ -344,6 +369,91 @@ class DatabaseTools internal constructor(
 					"A full integrity_check of a big database that is not in WAL mode will stop early with that error.",
 				databaseSchema("full" to prop("boolean", "Run the full integrity_check. Default false."), required = emptyList()),
 			) { call, args -> integrityCheck(call, args) },
+			tool(
+				"suggest_indexes",
+				"Suggest indexes",
+				"Suggests indexes for one or more SQL statements, as the sqlite3 shell's .expert does (SQLite's ext/expert). " +
+					"The statements are prepared, never run. By default (sample 0) no row of the app's data is read: the " +
+					"suggestions rest on SQLite's default estimates, which assume large tables, so on a small table they can " +
+					"name an index that would not help; check them with explain_query_plan. sample (1 to 100) first reads " +
+					"every table that has an index, existing or suggested, and keeps that percentage of its rows for estimates " +
+					"from the data: it costs a full scan of those tables in the app, and on a database that is not in WAL mode " +
+					"it stops after 1.5 s (best effort: it can run up to about 3 s longer; use a lower sample, or 0). For each " +
+					"statement, indexes lists the CREATE INDEX statements that would help " +
+					"(empty when the existing ones suffice) and plan the query plan with them; candidates lists every index " +
+					"weighed. Nothing is created. Only read statements can be analysed: an INSERT, UPDATE or DELETE fails with " +
+					"\"not authorized\", because each statement is first prepared on the read-only connection. For an UPDATE or " +
+					"DELETE send a SELECT with the same WHERE: SELECT * FROM t WHERE a = 1 for DELETE FROM t WHERE a = 1. " +
+					"$APP_FUNCTIONS_NOTE.",
+				databaseSchema(
+					"sql" to prop("string", "One or more SQL statements."),
+					"sample" to prop("integer", "Percentage of rows to read for the estimates, 0 to 100. Default 0: none."),
+					required = listOf("sql"),
+				),
+			) { call, args -> suggestIndexes(call, args) },
+			tool(
+				"lint_foreign_keys",
+				"Check foreign key indexes",
+				"Lists each foreign key and whether an index on the child table covers it, as the sqlite3 shell's " +
+					".lint fkey-indexes does: without one, deleting or updating a parent row scans the child table. An " +
+					"uncovered key has create_index, a statement that would cover it (not run). Unlike sqlite3, a child column " +
+					"whose collation differs from its parent key's is not taken into account, and a WITHOUT ROWID child's " +
+					"primary key counts when it starts with the key's columns. truncated is true past the first " +
+					"$MAX_ROWS foreign key columns, and the last key, of which only some columns were read, is then left out. " +
+					NON_WAL_NOTE,
+				databaseSchema(),
+			) { call, args -> lintForeignKeys(call, args) },
+			tool(
+				"dump",
+				"Dump as SQL",
+				"Returns a database, or one table with its indexes and triggers (for a virtual table, its shadow tables too), " +
+					"as SQL text that rebuilds it, as the sqlite3 " +
+					"shell's .dump does: PRAGMA foreign_keys=OFF, BEGIN TRANSACTION, each table's CREATE and INSERTs, then the " +
+					"indexes, triggers and views, then COMMIT. A page holds at most $MAX_ROWS statements and about " +
+					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of characters (UTF-16 characters, not bytes: non-ASCII text takes up to 3 " +
+					"bytes each), and a statement still goes in whole when the budget is nearly used, so a page can reach about " +
+					"${2 * MAX_TOTAL_BYTES / (1024 * 1024)} MiB; pass next_cursor as cursor for the next, until complete is true. " +
+					"A statement longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB is cut and listed in " +
+					"truncated_statements (indexes into sql), and the dump is then not whole; so is an INSERT from a UTF-16 " +
+					"database whose TEXT holds a NUL, which quote() cuts there, as the shell does. " +
+					"Rows are read ORDER BY _rowid_, which a " +
+					"user column named _rowid_ takes over (the order is then by that column), and a WITHOUT ROWID table is read " +
+					"with no ORDER BY, in the order SQLite chooses (normally its primary key). Paging re-reads the schema and " +
+					"the rows, so a dump of a database that changes between pages can miss or repeat rows. $NON_WAL_NOTE",
+				databaseSchema(
+					"table" to prop("string", "Only this table, with its indexes and triggers. Default: the whole database."),
+					"cursor" to prop("string", "The next_cursor of the previous page. Default: the start."),
+				),
+			) { call, args -> dump(call, args) },
+			tool(
+				"export",
+				"Export a query",
+				"Runs one read-only SQL statement and returns its rows as CSV or SQL INSERT statements, as the sqlite3 shell's " +
+					".mode csv and .mode insert do. CSV (RFC 4180, CRLF line ends): a header row on the first page unless " +
+					"header is false, NULL as an empty field, the empty string as \"\", a BLOB as hex. insert: one " +
+					"INSERT INTO table VALUES(...) per row, with literals that read back the same (X'..' for a BLOB). At most " +
+					"max_rows rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS) and about ${MAX_TOTAL_BYTES / (1024 * 1024)} " +
+					"MiB of values per page; use offset to page ($PAGING_NOTE) A TEXT or BLOB value longer than " +
+					"${EXPORT_VALUE_BYTES / 1024} KiB is cut, counted in truncated_cells, and the export is then not whole; " +
+					"with more than ${MAX_TOTAL_BYTES / EXPORT_VALUE_BYTES} columns the limit is lower, $MAX_TOTAL_BYTES divided by the " +
+					"column count but at least $MAX_TEXT_BYTES bytes, so that one row stays within about " +
+					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB (2000 columns: $MAX_TEXT_BYTES bytes each, about 7.8 MiB). " +
+					"$APP_FUNCTIONS_NOTE. $NON_WAL_NOTE",
+				databaseSchema(
+					"sql" to prop("string", "The SQL statement."),
+					"args" to argsSchema(),
+					"format" to
+						JSONObject()
+							.put("type", "string")
+							.put("enum", JSONArray(listOf("csv", "insert")))
+							.put("description", "csv or insert."),
+					"table" to prop("string", "insert: the table name in the statements. Default \"table\"."),
+					"header" to prop("boolean", "csv: a header row on the first page (offset 0). Default true."),
+					"offset" to prop("integer", "Rows to skip. Default 0."),
+					"max_rows" to prop("integer", "Rows to return. Default $DEFAULT_MAX_ROWS, at most $MAX_ROWS."),
+					required = listOf("sql", "format"),
+				),
+			) { call, args -> export(call, args) },
 			tool(
 				"get_events",
 				"Get SQL events",
@@ -578,7 +688,74 @@ class DatabaseTools internal constructor(
 			val count = if (tables.size >= MAX_ROWS) "at least ${tables.size}" else "${tables.size}"
 			out.put("row_counts_skipped", "The database has $count tables; counts are given only under $MAX_TABLES_FOR_COUNTS.")
 		}
+		addDbinfo(call, path, out, limits)
 		return out
+	}
+
+	/**
+	 * What sqlite3's .dbinfo adds: PRAGMA values, schema object counts and size, and the header fields no PRAGMA
+	 * reads, from page 1 through sqlite_dbpage when SQLite was built with it. Never from the file itself: closing
+	 * any descriptor to it would drop the app's POSIX locks on it. It runs after the row counts, which can use up the
+	 * call's time limit: a failure here (the time limit, a lock) leaves out the fields not read yet, with the reason in
+	 * dbinfo_unavailable, and keeps what get_stats has already gathered.
+	 */
+	private fun addDbinfo(
+		call: Call,
+		path: String,
+		out: JSONObject,
+		limits: QueryLimits,
+	) {
+		fun pragma(name: String) = runChecked(call, path, "PRAGMA $name", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull()
+		try {
+			for (name in listOf("schema_version", "user_version", "application_id", "encoding", "auto_vacuum", "journal_mode")) {
+				out.put(name, encodeValue(pragma(name)))
+			}
+			val objects =
+				JSONObject()
+					.put("table", 0)
+					.put("index", 0)
+					.put("trigger", 0)
+					.put("view", 0)
+			var schemaSize = 0L
+			for (
+			row in runChecked(
+				call,
+				path,
+				// bytes, not characters: length() of TEXT counts characters, of a BLOB bytes
+				"SELECT type, count(*), total(length(CAST(sql AS BLOB))) FROM sqlite_master GROUP BY type",
+				Bind.NONE,
+				0,
+				limits,
+			).rows
+			) {
+				objects.put(row[0] as String, row[1] as Long)
+				schemaSize += (row[2] as Double).toLong()
+			}
+			out.put("schema_objects", objects).put("schema_size", schemaSize)
+		} catch (e: McpToolError) {
+			out.put(
+				"dbinfo_unavailable",
+				"Some .dbinfo fields could not be read (${e.message}), so they and the header fields are left out.",
+			)
+			return
+		}
+		val page =
+			try {
+				runChecked(call, path, "SELECT data FROM sqlite_dbpage WHERE pgno = 1", Bind.NONE, 0, limits)
+					.rows
+					.firstOrNull()
+					?.firstOrNull()
+			} catch (e: McpToolError) {
+				// not only a missing sqlite_dbpage: the time limit or a lock fails the read too
+				out.put("header_unavailable", "Page 1 could not be read (${e.message}), so the header fields are left out.")
+				return
+			}
+		val fields = (page as? ByteArray)?.let { ShellFormat.headerFields(it) }
+		if (fields == null) {
+			out.put("header_unavailable", "Page 1 could not be read.")
+			return
+		}
+		out.put("header", JSONObject().also { h -> fields.forEach { (k, v) -> h.put(k, v) } })
 	}
 
 	private fun integrityCheck(
@@ -600,6 +777,553 @@ class DatabaseTools internal constructor(
 			.put("messages", JSONArray(messages))
 			.put("truncated_cells", result.truncatedCells)
 			.put("truncated_cell_indexes", truncatedCellIndexes(result))
+	}
+
+	private fun suggestIndexes(
+		call: Call,
+		args: JSONObject,
+	): JSONObject {
+		val sql = stringArg(args, "sql")
+		val sample = intArg(args, "sample", 0, 0, 100).toInt()
+		val path = checkedPath(call, args)
+		val result = onConnection(call, path) { it.suggestIndexes(sql, sample, call.deadline) }
+
+		fun lines(text: String?) = JSONArray(text?.lines()?.map { it.trimEnd() }?.filter { it.isNotEmpty() } ?: emptyList<String>())
+		val statements = JSONArray()
+		for (st in result.statements) {
+			statements.put(JSONObject().put("sql", st.sql).put("indexes", lines(st.indexes)).put("plan", lines(st.plan)))
+		}
+		return JSONObject().put("statements", statements).put("candidates", lines(result.candidates))
+	}
+
+	private class ForeignKey(
+		val child: String,
+		val parent: String,
+	) {
+		val from = mutableListOf<String>()
+		val to = mutableListOf<String?>()
+	}
+
+	private fun lintForeignKeys(
+		call: Call,
+		args: JSONObject,
+	): JSONObject {
+		val path = checkedPath(call, args)
+		val limits = QueryLimits(MAX_ROWS, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+		val list =
+			runChecked(
+				call,
+				path,
+				"SELECT s.name, f.id, f.\"table\", f.\"from\", f.\"to\" FROM sqlite_master AS s, " +
+					"pragma_foreign_key_list(s.name) AS f WHERE s.type = 'table' ORDER BY s.name, f.id, f.seq",
+				Bind.NONE,
+				0,
+				limits,
+			)
+		// A cut list ends inside a foreign key with some of its columns missing: checking that key would test a
+		// partial one and could call it covered. Drop its rows (the list is ordered by table, id, seq).
+		var rows = list.rows
+		if (list.hasMore && rows.isNotEmpty()) {
+			val last = rows.last()
+			rows = rows.dropLastWhile { it[0] == last[0] && it[1] == last[1] }
+		}
+		// a cut table or column name would be checked, or suggested in CREATE INDEX, as another identifier
+		for (r in rows.indices) {
+			if (listOf(0, 2, 3, 4).any { list.isTruncated(r, it) }) {
+				throw McpToolError(
+					"Table \"${rows[r][0]}\" has a foreign key that names a table or column longer than ${limits.maxTextBytes} " +
+						"bytes, which lint_foreign_keys cannot check.",
+				)
+			}
+		}
+		val keys = LinkedHashMap<Pair<String, Any?>, ForeignKey>()
+		for (row in rows) {
+			val key = keys.getOrPut((row[0] as String) to row[1]) { ForeignKey(row[0] as String, row[2] as String) }
+			key.from += row[3] as String
+			key.to += row[4] as String?
+		}
+		val out = JSONArray()
+		var uncovered = 0
+		val suggested = mutableSetOf<String>()
+		for (key in keys.values) {
+			// A key naming no parent columns refers to the parent's primary key, as in the shell's LEFT JOIN on pragma_table_info.
+			val parentColumns =
+				if (key.to.all { it != null }) {
+					key.to.map { it!! }
+				} else {
+					val pk =
+						runChecked(
+							call,
+							path,
+							"SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
+							Bind(listOf(key.parent), null),
+							0,
+							limits,
+						)
+					if (pk.rows.indices.any { pk.isTruncated(it, 0) }) {
+						throw McpToolError(
+							"Table \"${key.parent}\" has a primary key column name longer than ${limits.maxTextBytes} bytes, " +
+								"which lint_foreign_keys cannot report.",
+						)
+					}
+					pk.rows.map { it[0] as String }
+				}
+			val child = quoteIdentifier(key.child)
+			val plan =
+				runChecked(
+					call,
+					path,
+					"EXPLAIN QUERY PLAN SELECT 1 FROM $child WHERE " + key.from.joinToString(" AND ") { "$child.${quoteIdentifier(it)}=?" },
+					Bind(List(key.from.size) { null }, null),
+					0,
+					limits,
+				).rows.firstOrNull()?.getOrNull(3) as? String ?: ""
+			// The shell's two patterns (lintFkeyIndexes in shell.c.in), and a third the shell lacks: a WITHOUT ROWID
+			// table's primary key, whose b-tree holds every column, so a search on it covers the key.
+			val terms = "(" + key.from.joinToString(" AND ") { "*=?" } + ")"
+			val covered =
+				ShellFormat.globMatches("SEARCH ${key.child} USING COVERING INDEX*$terms", plan) ||
+					ShellFormat.globMatches("SEARCH ${key.child} USING PRIMARY KEY $terms", plan) ||
+					ShellFormat.globMatches("SEARCH * USING INTEGER PRIMARY KEY (rowid=?)", plan)
+			val item =
+				JSONObject()
+					.put("child_table", key.child)
+					.put("child_columns", JSONArray(key.from))
+					.put("parent_table", key.parent)
+					.put("parent_columns", JSONArray(parentColumns))
+					.put("covered", covered)
+			if (!covered) {
+				uncovered++
+				val name = freeIndexName(call, path, key.child + "_" + key.from.joinToString("_"), suggested, limits)
+				item.put(
+					"create_index",
+					"CREATE INDEX ${quoteIdentifier(name)} ON $child(" + key.from.joinToString(", ") { quoteIdentifier(it) } + ");",
+				)
+			}
+			out.put(item)
+		}
+		return JSONObject().put("foreign_keys", out).put("uncovered", uncovered).put("truncated", list.hasMore)
+	}
+
+	/**
+	 * [name] as the shell names a suggested index (child table, "_", its columns), or with "_2", "_3" and so on added
+	 * when the schema already has an object of that name (indexes and tables share one namespace, compared without
+	 * ASCII case) or an earlier suggestion in this call took it.
+	 */
+	private fun freeIndexName(
+		call: Call,
+		path: String,
+		name: String,
+		suggested: MutableSet<String>,
+		limits: QueryLimits,
+	): String {
+		// SQLite folds only ASCII letters in names
+		fun folded(s: String) = String(CharArray(s.length) { i -> s[i].let { if (it in 'A'..'Z') it + 32 else it } })
+
+		fun taken(candidate: String) =
+			folded(candidate) in suggested ||
+				runChecked(
+					call,
+					path,
+					"SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE",
+					Bind(listOf(candidate), null),
+					0,
+					limits,
+				).rows.isNotEmpty()
+		var candidate = name
+		var n = 1
+		while (taken(candidate)) candidate = "${name}_${++n}"
+		suggested += folded(candidate)
+		return candidate
+	}
+
+	/** One step of a dump: statements known up front, or a table's rows as INSERTs (see [dump]). */
+	private sealed class DumpUnit {
+		class Fixed(
+			val statements: List<String>,
+			/** Indexes into [statements] of those cut at the statement limit. */
+			val cut: Set<Int> = emptySet(),
+		) : DumpUnit()
+
+		class Rows(
+			val table: String,
+		) : DumpUnit()
+	}
+
+	/**
+	 * sqlite3's .dump: the plan is rebuilt from the schema on every page, and the cursor is "unit.offset", the
+	 * statement or row to start from in that step.
+	 */
+	private fun dump(
+		call: Call,
+		args: JSONObject,
+	): JSONObject {
+		val path = checkedPath(call, args)
+		val only =
+			when (val v = args.opt("table")) {
+				null, JSONObject.NULL -> null
+				is String -> v
+				else -> throw McpToolError("table must be a string.")
+			}
+		val cursor =
+			when (val v = args.opt("cursor")) {
+				null, JSONObject.NULL -> {
+					0 to 0L
+				}
+
+				is String -> {
+					val parts = v.split('.')
+					val unit = parts.getOrNull(0)?.toIntOrNull()
+					val offset = parts.getOrNull(1)?.toLongOrNull()
+					if (parts.size != 2 || unit == null || offset == null || unit < 0 || offset < 0) {
+						throw McpToolError("cursor must be a next_cursor from dump.")
+					}
+					unit to offset
+				}
+
+				else -> {
+					throw McpToolError("cursor must be a string.")
+				}
+			}
+		val limits = QueryLimits(MAX_ROWS, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+		val schemaLimits = QueryLimits(MAX_ROWS, DUMP_STATEMENT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+
+		// SQLite compares names without ASCII case, so table "orders" finds Orders (and a dump uses the stored name after)
+		fun tablesOf(names: List<String>?): QueryResult {
+			val filter = if (names != null) " AND name COLLATE NOCASE IN (${names.joinToString(",") { "?" }})" else ""
+			return runChecked(
+				call,
+				path,
+				"SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql NOT NULL$filter ORDER BY name = 'sqlite_sequence', rowid",
+				if (names != null) Bind(names, null) else Bind.NONE,
+				0,
+				schemaLimits,
+			)
+		}
+
+		var tables = tablesOf(only?.let { listOf(it) })
+		if (tables.hasMore) {
+			throw McpToolError(
+				if (tables.rows.size < MAX_ROWS) {
+					"The CREATE statements of the tables come to more than ${MAX_TOTAL_BYTES / (1024 * 1024)} MiB; " +
+						"dump them one at a time with table."
+				} else {
+					"The database has more than $MAX_ROWS tables; dump them one at a time with table."
+				},
+			)
+		}
+		if (only != null && tables.rows.isEmpty()) throw McpToolError("No table named \"$only\".")
+		// a cut name would be written, and its rows read, as another table
+		if (tables.rows.indices.any { tables.isTruncated(it, 0) }) {
+			throw McpToolError(
+				"The database has a table name longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB, which dump cannot write.",
+			)
+		}
+		val table = only?.let { tables.rows[0][0] as String }
+		// The shell's .dump of a virtual table leaves its shadow tables out; they are needed to restore it, so they come too.
+		// SQLite names a shadow table after its virtual table and "_" (type 'shadow' in table_list, from 3.37).
+		var named = table?.let { listOf(it) }
+		if (table != null && isVirtualTable(tables.rows[0][1] as String)) {
+			val shadowList =
+				runChecked(
+					call,
+					path,
+					"SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow' " +
+						"AND substr(name, 1, length(?) + 1) = ? || '_' ORDER BY name",
+					Bind(listOf(table, table), null),
+					0,
+					// names, with the same per-value limit as the tables' names above
+					schemaLimits,
+				)
+			// a dump without some of them would restore a broken virtual table
+			if (shadowList.hasMore) {
+				throw McpToolError("Virtual table \"$table\" has more than $MAX_ROWS shadow tables; dump cannot list them all.")
+			}
+			if (shadowList.rows.indices.any { shadowList.isTruncated(it, 0) }) {
+				throw McpToolError(
+					"Virtual table \"$table\" has a shadow table name longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB, " +
+						"which dump cannot write.",
+				)
+			}
+			val shadows = shadowList.rows.map { it[0] as String }
+			if (shadows.isNotEmpty()) {
+				named = listOf(table) + shadows
+				tables = tablesOf(named)
+				if (tables.hasMore) {
+					throw McpToolError(
+						if (tables.rows.size < MAX_ROWS) {
+							"The CREATE statements of virtual table \"$table\" and its shadow tables come to more than " +
+								"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB."
+						} else {
+							"Virtual table \"$table\" and its shadow tables are more than $MAX_ROWS tables; dump cannot list them all."
+						},
+					)
+				}
+			}
+		}
+		val units = mutableListOf<DumpUnit>(DumpUnit.Fixed(listOf("PRAGMA foreign_keys=OFF;", "BEGIN TRANSACTION;")))
+		var writableSchema = false
+		for ((r, row) in tables.rows.withIndex()) {
+			val name = row[0] as String
+			val sql = row[1] as String
+			val cutSql = tables.isTruncated(r, 1)
+			when {
+				name == "sqlite_sequence" -> {
+					units += DumpUnit.Fixed(listOf("DELETE FROM sqlite_sequence;"))
+					units += DumpUnit.Rows(name)
+				}
+
+				name == "sqlite_stat1" -> {
+					units += DumpUnit.Fixed(listOf("ANALYZE sqlite_schema;"))
+					units += DumpUnit.Rows(name)
+				}
+
+				name.startsWith("sqlite_") -> {}
+
+				isVirtualTable(sql) -> {
+					// As the shell does: its shadow tables are dumped as tables, so it must not be created again.
+					val statements = mutableListOf<String>()
+					if (!writableSchema) statements += "PRAGMA writable_schema=ON;"
+					writableSchema = true
+					statements +=
+						"INSERT INTO sqlite_schema(type,name,tbl_name,rootpage,sql) VALUES('table'," +
+						"${ShellFormat.sqlLiteral(name)},${ShellFormat.sqlLiteral(name)},0,${ShellFormat.sqlLiteral(sql)});"
+					units += DumpUnit.Fixed(statements, if (cutSql) setOf(statements.lastIndex) else emptySet())
+				}
+
+				else -> {
+					units += DumpUnit.Fixed(listOf("$sql;"), if (cutSql) setOf(0) else emptySet())
+					units += DumpUnit.Rows(name)
+				}
+			}
+		}
+		val others =
+			runChecked(
+				call,
+				path,
+				"SELECT sql FROM sqlite_master WHERE sql NOT NULL AND type IN ('index', 'trigger', 'view')" +
+					// a trigger's tbl_name is the table's name as its CREATE TRIGGER wrote it, in any case
+					(if (named != null) " AND tbl_name COLLATE NOCASE IN (${named.joinToString(",") { "?" }})" else "") + " ORDER BY rowid",
+				if (named != null) Bind(named, null) else Bind.NONE,
+				0,
+				schemaLimits,
+			)
+		if (others.hasMore) {
+			throw McpToolError(
+				if (others.rows.size < MAX_ROWS) {
+					"The CREATE statements of the indexes, triggers and views come to more than ${MAX_TOTAL_BYTES / (1024 * 1024)} MiB; " +
+						"dump one table at a time."
+				} else {
+					"The database has more than $MAX_ROWS indexes, triggers and views; dump one table at a time."
+				},
+			)
+		}
+		val tail = others.rows.map { "${it[0]};" }.toMutableList()
+		val tailCut =
+			others.rows.indices
+				.filter { others.isTruncated(it, 0) }
+				.toMutableSet()
+		if (writableSchema) tail += "PRAGMA writable_schema=OFF;"
+		tail += "COMMIT;"
+		units += DumpUnit.Fixed(tail, tailCut)
+
+		val out = JSONArray()
+		val cut = JSONArray()
+		var bytes = 0L
+		var unit = cursor.first
+		var offset = cursor.second
+		while (unit < units.size && out.length() < MAX_ROWS && bytes < MAX_TOTAL_BYTES) {
+			when (val u = units[unit]) {
+				is DumpUnit.Fixed -> {
+					while (offset < u.statements.size && out.length() < MAX_ROWS && bytes < MAX_TOTAL_BYTES) {
+						val st = u.statements[offset.toInt()]
+						if (offset.toInt() in u.cut) cut.put(out.length())
+						out.put(st)
+						bytes += st.length
+						offset++
+					}
+					if (offset < u.statements.size) break
+				}
+
+				is DumpUnit.Rows -> {
+					val rows =
+						runChecked(
+							call,
+							path,
+							insertsFor(call, path, u.table, limits),
+							Bind.NONE,
+							offset,
+							QueryLimits(MAX_ROWS - out.length(), DUMP_STATEMENT_BYTES, MAX_BLOB_BYTES, (MAX_TOTAL_BYTES - bytes).toInt()),
+						)
+					rows.rows.forEachIndexed { r, row ->
+						if (rows.isTruncated(r, 0) || row.getOrNull(1) == 1L) cut.put(out.length())
+						val st = row[0] as? String ?: ""
+						out.put(st)
+						bytes += st.length
+					}
+					offset += rows.rows.size
+					if (rows.hasMore) break
+				}
+			}
+			unit++
+			offset = 0
+		}
+		val complete = unit >= units.size
+		return JSONObject()
+			.put("sql", out)
+			.put("complete", complete)
+			.put("next_cursor", if (complete) JSONObject.NULL else "$unit.$offset")
+			.put("truncated_statements", cut)
+	}
+
+	private fun isVirtualTable(createSql: String) = createSql.regionMatches(0, "CREATE VIRTUAL TABLE", 0, 20, ignoreCase = true)
+
+	/**
+	 * The SELECT that writes each row of [table] as an INSERT statement, in rowid order for a rowid table
+	 * (so paging is stable). quote() writes literals that read back the same (a REAL that would not, with
+	 * %!.15g, gets more digits). Generated columns are left out, with a column list, as the shell does.
+	 */
+	private fun insertsFor(
+		call: Call,
+		path: String,
+		table: String,
+		limits: QueryLimits,
+	): String {
+		// every column, not a page of them: a cut list would write INSERTs short of values
+		val xinfo =
+			runChecked(
+				call,
+				path,
+				"SELECT name, hidden FROM pragma_table_xinfo(?)",
+				Bind(listOf(table), null),
+				0,
+				limits.copy(maxRows = MAX_TABLE_COLUMNS),
+			)
+		if (xinfo.hasMore) throw McpToolError("Table \"$table\" has more than $MAX_TABLE_COLUMNS columns.")
+		// a cut name would be quoted as another identifier, or with SQLITE_DQS read as a string value
+		if (xinfo.rows.indices.any { xinfo.isTruncated(it, 0) }) {
+			throw McpToolError("Table \"$table\" has a column name longer than ${limits.maxTextBytes} bytes, which dump cannot write.")
+		}
+		val all = xinfo.rows
+		// hidden 2 and 3: a virtual and a stored generated column
+		val columns = all.filter { it[1] != 2L && it[1] != 3L }.map { it[0] as String }
+		val withoutRowid =
+			runChecked(
+				call,
+				path,
+				"SELECT wr FROM pragma_table_list WHERE schema = 'main' AND name = ?",
+				Bind(listOf(table), null),
+				0,
+				limits,
+			).rows
+				.firstOrNull()
+				?.firstOrNull() == 1L
+		// hex() gives the bytes in the database's encoding, and the CAST reads them in the restoring database's, which is
+		// UTF-8 unless set otherwise: from a UTF-16 database a NUL is cut as by the shell rather than the text garbled
+		val utf8 =
+			runChecked(call, path, "PRAGMA encoding", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull() == "UTF-8"
+		val target =
+			quoteIdentifier(table) +
+				if (columns.size < all.size) {
+					"(" + columns.joinToString(",") { quoteIdentifier(it) } + ")"
+				} else {
+					""
+				}
+
+		// SQLite refuses an expression nested deeper than 1000 (SQLITE_MAX_EXPR_DEPTH), which one chain of || reaches
+		// at about 500 columns: past DUMP_COLUMN_GROUP columns, each group is a chain of its own, in parentheses.
+		fun grouped(
+			separator: String,
+			term: (String) -> String,
+		) = columns.chunked(DUMP_COLUMN_GROUP).joinToString(separator) { group ->
+			val chain = group.joinToString(separator) { term(quoteIdentifier(it)) }
+			if (columns.size > DUMP_COLUMN_GROUP) "($chain)" else chain
+		}
+		val values = grouped(" || ',' || ") { if (utf8) dumpValue(it) else "quote($it)" }
+		// Not from UTF-8, quote() cuts TEXT at a NUL: a second column says so, and dump lists the statement as cut.
+		val nulCut = if (utf8) "" else ", " + grouped(" OR ") { "(typeof($it) = 'text' AND instr($it, char(0)) > 0)" }
+		return "SELECT ${ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")} || $values || ');'$nulCut FROM ${quoteIdentifier(table)}" +
+			if (withoutRowid) "" else " ORDER BY _rowid_"
+	}
+
+	/**
+	 * A column's value in a dump's INSERT from a UTF-8 database: quote(), except TEXT with a NUL in it, which quote() cuts
+	 * at the NUL (as the shell's .dump does), is written as its bytes cast back to TEXT. That reads back the same into a
+	 * UTF-8 database, SQLite's default.
+	 */
+	private fun dumpValue(column: String) =
+		"CASE WHEN typeof($column) = 'text' AND instr($column, char(0)) THEN 'CAST(X''' || hex($column) || ''' AS TEXT)' " +
+			"ELSE quote($column) END"
+
+	/**
+	 * The per-value limit for [sql]: the engine always returns a first row whole, so it is lowered with the column
+	 * count, which a LIMIT 0 wrapper gives without running the statement (SQLite stops before its first step). A
+	 * statement that cannot be wrapped (PRAGMA, EXPLAIN) fails to prepare in the wrapper with SQLite's generic error
+	 * (code 1), and is then asked for its first row: one, as the engine refuses a limit of 0 rows. A statement that does
+	 * not prepare at all fails that second try with its own error, as query would report it. Any other failure of the
+	 * wrapper (the time limit, an unknown database) is reported as it is.
+	 */
+	private fun exportCellBytes(
+		call: Call,
+		args: JSONObject,
+		sql: String,
+		bind: Bind,
+	): Int {
+		val probe = QueryLimits(1, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+		val wrapped = "SELECT * FROM (\n${sql.trimEnd { it == ';' || it.isWhitespace() }}\n) LIMIT 0"
+		val columns =
+			try {
+				run(call, args, wrapped, bind, 0, probe).columns.size
+			} catch (e: McpToolError) {
+				if (e.details?.optInt("sqlite_code", -1)?.and(0xff) != DebugEngineException.SQLITE_ERROR) throw e
+				run(call, args, sql, bind, 0, probe).columns.size
+			}
+		return (MAX_TOTAL_BYTES / columns.coerceAtLeast(1)).coerceIn(MAX_TEXT_BYTES, EXPORT_VALUE_BYTES)
+	}
+
+	private fun export(
+		call: Call,
+		args: JSONObject,
+	): JSONObject {
+		val sql = stringArg(args, "sql")
+		val format = stringArg(args, "format")
+		if (format != "csv" && format != "insert") throw McpToolError("format must be csv or insert.")
+		val table =
+			when (val v = args.opt("table")) {
+				null, JSONObject.NULL -> "table"
+				is String -> v
+				else -> throw McpToolError("table must be a string.")
+			}
+		val header =
+			when (val v = args.opt("header")) {
+				null, JSONObject.NULL -> true
+				is Boolean -> v
+				else -> throw McpToolError("header must be true or false.")
+			}
+		val offset = intArg(args, "offset", 0, 0, Long.MAX_VALUE)
+		val maxRows = intArg(args, "max_rows", DEFAULT_MAX_ROWS.toLong(), 1, MAX_ROWS.toLong()).toInt()
+		val bind = bindArgs(args)
+		val cellBytes = exportCellBytes(call, args, sql, bind)
+		val result = run(call, args, sql, bind, offset, QueryLimits(maxRows, cellBytes, cellBytes, MAX_TOTAL_BYTES))
+		val text = StringBuilder()
+		if (format == "csv") {
+			if (header && offset == 0L) text.append(result.columns.joinToString(",") { ShellFormat.csvField(it) }).append("\r\n")
+			for (row in result.rows) text.append(row.joinToString(",") { ShellFormat.csvField(it) }).append("\r\n")
+		} else {
+			for (row in result.rows) {
+				text.append("INSERT INTO ").append(quoteIdentifier(table)).append(" VALUES(")
+				text.append(row.joinToString(",") { ShellFormat.sqlLiteral(it) }).append(");\n")
+			}
+		}
+		val out =
+			JSONObject()
+				.put("text", text.toString())
+				.put("row_count", result.rows.size)
+				.put("offset", encodeLong(offset))
+				.put("has_more", result.hasMore)
+				.put("truncated_cells", result.truncatedCells)
+		if (result.hasMore) out.put("next_offset", encodeLong(offset + result.rows.size))
+		return out
 	}
 
 	private fun getEvents(args: JSONObject): JSONObject {
@@ -768,7 +1492,14 @@ class DatabaseTools internal constructor(
 		bind: Bind,
 		offset: Long,
 		limits: QueryLimits,
-	): QueryResult =
+	): QueryResult = onConnection(call, path) { it.query(sql, bind.values, bind.names, offset, limits, call.deadline) }
+
+	/** Runs [block] on the cached server connection to [path], opening it if needed, under [lock]. */
+	private fun <T> onConnection(
+		call: Call,
+		path: String,
+		block: (ServerConnection) -> T,
+	): T =
 		call.locked {
 			try {
 				val live = engine.connections()
@@ -783,7 +1514,7 @@ class DatabaseTools internal constructor(
 							if (ids.isEmpty()) throw unknownDatabase(path, knownPaths(live))
 							CachedConnection(engine.openServerConnection(path, writable = false), ids)
 						}.connection
-				conn.query(sql, bind.values, bind.names, offset, limits, call.deadline)
+				block(conn)
 			} catch (e: DebugEngineException) {
 				val error = engineError(e)
 				// The time limit counts the call's waits for the lock, so a quick query can run out of time
