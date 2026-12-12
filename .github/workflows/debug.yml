@@ -1,10 +1,7 @@
 name: Build and deploy to firebase app distribution
 
 permissions:
-  id-token: write
   contents: read
-  actions: write
-  pull-requests: read
 
 on:
   push:
@@ -12,6 +9,14 @@ on:
       - main
 
   workflow_dispatch: { }
+
+# A newer run on a branch cancels that branch's older ones, so a queued run does not take a runner
+# for a commit that was already superseded (ADFA-7581). On stage only the queued run is replaced,
+# never one in progress: a cancel mid-deploy can upload to Firebase without setting the Jira fix
+# version. Both triggers run on a branch ref, so github.ref is the branch for either.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/stage' }}
 
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -134,9 +139,8 @@ jobs:
           echo "Jira ticket $JIRA_TICKET exists"
 
   # The checks run here, on a second runner at the same time as build_apk, instead of before the
-  # assemble (ADFA-6958). build_apk publishes nothing until this job has passed (its step "Wait
-  # for the checks to pass"), so "Build Universal APK", the check branch protection requires,
-  # still fails when a check fails.
+  # assemble (ADFA-6958). Nothing is published until this job has passed: the deploy job needs both
+  # this job and build_apk, so a check that fails keeps the APK from being published.
   # Each machine hosts three runners, so this job often shares one with a build job. --max-workers=2
   # keeps it to two of the machine's cores; it is off the critical path, so its own time matters less.
   checks:
@@ -231,29 +235,35 @@ jobs:
           echo "google-services.json cleaned up successfully"
 
   build_apk:
-    name: Build Universal APK
+    name: Assemble Universal APK
     runs-on: self-hosted
-    # "Wait for the checks to pass" gives up 5 minutes before this timeout; change both together.
-    timeout-minutes: 60
+    # Assembling takes about 11 minutes. The job no longer waits for the checks, so this only has to
+    # cover a cold build.
+    timeout-minutes: 40
     needs: [ check_changes, validate_branch ]
     if: needs.check_changes.outputs.must_build == 'true'
+    permissions:
+      contents: read
+      # The checks-job lookup in "Assemble the APK".
+      actions: read
+    # What the deploy job publishes with: the APK, and the facts about the build that its steps
+    # report. A step output that is not listed here reaches deploy as an empty string.
+    outputs:
+      apk_name: ${{ steps.find_apk.outputs.APK_NAME }}
+      branch_name: ${{ steps.build_meta.outputs.BRANCH_NAME }}
+      build_type: ${{ steps.build_meta.outputs.BUILD_TYPE }}
+      commit_msg: ${{ steps.pr_info.outputs.COMMIT_MSG }}
+      pr_author: ${{ steps.pr_info.outputs.PR_AUTHOR }}
+      jira_ticket: ${{ steps.extract_jira.outputs.JIRA_TICKET }}
+      jira_title: ${{ steps.extract_jira.outputs.JIRA_TITLE }}
+      jira_url: ${{ steps.extract_jira.outputs.JIRA_URL }}
     env:
       INCLUDE_LLAMA_ASSETS: "false"
-      # The checks job's name, which the abort in "Assemble Universal APK" and "Wait for the checks
-      # to pass" look up. A mismatch disables the abort without a message, and the wait fails only
-      # at its deadline.
+      # The checks job's name, which the abort in "Assemble the APK" looks up. A mismatch
+      # disables the abort without a message.
       CHECKS_JOB: Run checks (API, unit tests, Spotless)
 
     steps:
-
-      # For "Wait for the checks to pass", which must give up before this job's timeout.
-      - name: Record the job start time
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Cancel previous runs
-        uses: styfle/cancel-workflow-action@0.12.1
-        with:
-          access_token: ${{ github.token }}
 
       - name: Checkout PR branch
         uses: actions/checkout@v4
@@ -305,15 +315,15 @@ jobs:
         run: |
           command -v advzip || { sudo apt-get update && sudo apt-get install -y advancecomp; }
 
-      # For "Assemble Universal APK", which polls the checks job, and for the publish steps.
+      # For "Assemble the APK", which polls the checks job, and the PR and Jira steps.
       - name: Install jq
         run: command -v jq || { sudo apt-get update && sudo apt-get install -y jq; }
 
       # The checks job starts with this one and normally ends within minutes. If it fails, this build
       # can no longer be published, so it is stopped instead of holding a self-hosted runner for the
-      # rest of its ten minutes (ADFA-6958). "Wait for the checks to pass" below still decides whether
-      # to publish when the build finishes first.
-      - name: Assemble Universal APK
+      # rest of its ten minutes (ADFA-6958). When the build finishes first, the deploy job decides
+      # whether to publish.
+      - name: Assemble the APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -366,7 +376,7 @@ jobs:
               case "$state" in
                 "completed success") watching=false ;;
                 completed\ *)
-                  echo "::error::The job '$CHECKS_JOB' ended with '${state#completed }' while this build was still running, so the build was stopped and nothing will be published. Its log shows which check failed. To retry, use \"Re-run failed jobs\"."
+                  echo "::error::The job '$CHECKS_JOB' ended with '${state#completed }' while this build was still running, so the build was stopped and nothing will be published. Its log shows which check failed. Fix the check and push, or use \"Re-run failed jobs\"."
                   kill_tree "$build"
                   wait "$build" 2>/dev/null || true
                   # The build is reaped; without this the EXIT trap would signal its pid again.
@@ -395,11 +405,14 @@ jobs:
         run: |
           apk_path=$(find app/build/outputs/apk/ -path "*v8*/debug/*.apk" | head -n 1)
           echo "APK_PATH=$apk_path" >> $GITHUB_OUTPUT
+          echo "APK_NAME=$(basename "$apk_path")" >> $GITHUB_OUTPUT
 
       - name: Set branch name and build type
+        id: build_meta
         run: |
           BRANCH_NAME=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}
           echo "BRANCH_NAME=$BRANCH_NAME" >> $GITHUB_ENV
+          echo "BRANCH_NAME=$BRANCH_NAME" >> $GITHUB_OUTPUT
           
           if [[ "${BRANCH_NAME,,}" == "stage" ]]; then
             BUILD_TYPE="STAGE"
@@ -409,6 +422,7 @@ jobs:
             BUILD_TYPE="BRANCH ($BRANCH_NAME)"
           fi
           echo "BUILD_TYPE=$BUILD_TYPE" >> $GITHUB_ENV
+          echo "BUILD_TYPE=$BUILD_TYPE" >> $GITHUB_OUTPUT
 
       - name: Get PR and Commit Information
         id: pr_info
@@ -479,39 +493,84 @@ jobs:
           echo "JIRA_TITLE=$JIRA_TITLE" >> $GITHUB_OUTPUT
           echo "JIRA_URL=$JIRA_URL" >> $GITHUB_OUTPUT
 
-      # Publish nothing until the checks job has passed. It started with this job and is much
-      # shorter, so this normally returns at once. filter=latest: after "Re-run failed jobs", the
-      # checks job's newest attempt counts, not the failed one. It gives up 5 minutes before this
-      # job's 60-minute timeout, which leaves time for the publish steps: a timeout during them
-      # could upload to App Tester without the Jira and Slack steps.
-      - name: Wait for the checks to pass
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # The deploy job downloads this. A job on another runner cannot see this workspace. An APK is
+      # already compressed, so none is spent on it here. It is kept 7 days so "Re-run failed jobs" on
+      # a failed deploy still finds it after a weekend; deploy deletes it once the publish succeeded.
+      - name: Upload APK for the deploy job
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: ${{ steps.find_apk.outputs.APK_PATH }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Clean up APK output after upload
         run: |
-          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100"
-          deadline=$((JOB_STARTED_AT + (60 - 5) * 60))
-          while :; do
-            state=$(curl -fsS --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$url" \
-              | jq -r --arg name "$CHECKS_JOB" '.jobs[] | select(.name == $name) | "\(.status) \(.conclusion)"') || state=""
-            case "$state" in
-              "completed success") ;;
-              completed\ *)
-                echo "::error::The job '$CHECKS_JOB' ended with '${state#completed }', so nothing was published. Its log shows which check failed. To retry, use \"Re-run failed jobs\": re-running only one of the two jobs leaves this one failed."
-                exit 1
-                ;;
-            esac
-            # Before accepting success too: a build that gets here late must not start publishing.
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::Too close to this job's timeout to publish safely (job '$CHECKS_JOB': '${state:-not found}'), so nothing was published."
-              exit 1
-            fi
-            if [ "$state" = "completed success" ]; then
-              echo "The checks passed."
-              exit 0
-            fi
-            echo "Job '$CHECKS_JOB': ${state:-not found yet}; checking again in 15 s"
-            sleep 15
-          done
+          echo "Removing built APK(s) after upload..."
+          # Only the packaged APKs go (so 'Find APK file' cannot pick a stale one). Checkout runs
+          # 'git clean -ffdx', so build intermediates do not survive to the next run anyway.
+          rm -rf app/build/outputs/apk/
+          echo "APK output cleanup completed"
+
+      - name: Cleanup google-services.json
+        if: always()
+        run: |
+          rm -f app/google-services.json
+          echo "google-services.json cleaned up successfully"
+
+  # Publishes what build_apk assembled, once the checks job has also passed. It is its own job so
+  # that build_apk frees its runner when the APK is built instead of waiting for the checks, which
+  # can queue for the other runners behind the builds that wait (ADFA-7581).
+  deploy:
+    # Named for the status check that stage's branch protection requires, so that check goes red
+    # when the build or the checks fail, and green only when the APK was published.
+    name: Build Universal APK
+    runs-on: self-hosted
+    # Download, Firebase upload, Jira and Slack normally take a few minutes.
+    timeout-minutes: 20
+    needs: [ check_changes, validate_branch, build_apk, checks ]
+    # Runs whenever any job it needs failed, was skipped or was cancelled, only to fail in "Require
+    # every job before this to have passed". Skipped, it would count as passing for the branch
+    # protection that requires this job's name, and an unbuilt or unchecked commit could be merged.
+    # That includes a cancelled run and a failed check_changes (its must_build output is then
+    # empty, not 'false'), and a failed validate_branch on a commit with nothing to build. Only a
+    # deliberate must_build == 'false' with a valid branch skips it.
+    if: ${{ always() && !(needs.check_changes.outputs.must_build == 'false' && needs.validate_branch.result == 'success') }}
+    permissions:
+      id-token: write # Workload Identity Federation
+      contents: read
+      pull-requests: read # commits/{sha}/pulls in "Update Jira Fix Version"
+      actions: write # "Delete the APK artifact" removes the run's apk artifact
+    steps:
+
+      - name: Require every job before this to have passed
+        env:
+          CHANGES_RESULT: ${{ needs.check_changes.result }}
+          BRANCH_RESULT: ${{ needs.validate_branch.result }}
+          BUILD_RESULT: ${{ needs.build_apk.result }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
+        run: |
+          if [ "$CHANGES_RESULT" != success ] || [ "$BRANCH_RESULT" != success ] || [ "$BUILD_RESULT" != success ] || [ "$CHECKS_RESULT" != success ]; then
+            echo "::error::Nothing was published. 'Check for meaningful changes' ended with '$CHANGES_RESULT', 'Validate branch and Jira ticket' with '$BRANCH_RESULT', 'Assemble Universal APK' with '$BUILD_RESULT' and 'Run checks' with '$CHECKS_RESULT'. Their logs show what failed. To retry, use \"Re-run failed jobs\"."
+            exit 1
+          fi
+
+      # The Update Jira Fix Version step reads the merge commit's message.
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - name: Install jq
+        run: command -v jq || { sudo apt-get update && sudo apt-get install -y jq; }
+
+      - name: Download the APK
+        uses: actions/download-artifact@v4
+        with:
+          name: apk
+          path: ${{ runner.temp }}/apk
 
       - name: Authenticate to Google Cloud via Workload Identity
         uses: google-github-actions/auth@v2
@@ -520,21 +579,23 @@ jobs:
           service_account: ${{ secrets.IDENTITY_EMAIL }}
 
       - name: Verify APK exists
+        env:
+          APK_PATH: ${{ runner.temp }}/apk/${{ needs.build_apk.outputs.apk_name }}
         run: |
-          if [ ! -f "${{ steps.find_apk.outputs.APK_PATH }}" ]; then
-            echo "ERROR: APK file not found at ${{ steps.find_apk.outputs.APK_PATH }}"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK file not found at $APK_PATH"
             exit 1
           fi
-          ls -la "${{ steps.find_apk.outputs.APK_PATH }}"
+          ls -la "$APK_PATH"
 
       - name: Deploy to Firebase App Distribution
         id: firebase_upload
         env:
-          APK_PATH: ${{ steps.find_apk.outputs.APK_PATH }}
+          APK_PATH: ${{ runner.temp }}/apk/${{ needs.build_apk.outputs.apk_name }}
           FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
-          BUILD_TYPE: ${{ env.BUILD_TYPE }}
-          JIRA_TITLE: ${{ steps.extract_jira.outputs.JIRA_TITLE }}
-          JIRA_URL: ${{ steps.extract_jira.outputs.JIRA_URL }}
+          BUILD_TYPE: ${{ needs.build_apk.outputs.build_type }}
+          JIRA_TITLE: ${{ needs.build_apk.outputs.jira_title }}
+          JIRA_URL: ${{ needs.build_apk.outputs.jira_url }}
         run: |
           echo "Starting Firebase deployment..."
           echo "APK Path: $APK_PATH"
@@ -587,9 +648,10 @@ jobs:
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
           NEXT_RELEASE_VERSION: ${{ vars.NEXT_RELEASE_VERSION }}
           GH_TOKEN: ${{ github.token }}
+          BUILD_JIRA_TICKET: ${{ needs.build_apk.outputs.jira_ticket }}
         run: |
-          # Try to get Jira ticket from extract_jira step output first (handles branch name and commit message)
-          JIRA_TICKET="${{ steps.extract_jira.outputs.JIRA_TICKET }}"
+          # Try to get Jira ticket from the build job's extract_jira output first (handles branch name and commit message)
+          JIRA_TICKET="$BUILD_JIRA_TICKET"
           
           # If extract_jira didn't find a ticket (returned "N/A"), try merge commit message
           if [ "$JIRA_TICKET" == "N/A" ] || [ -z "$JIRA_TICKET" ]; then
@@ -692,26 +754,17 @@ jobs:
             exit 1
           fi
 
-      - name: Clean up APK output after upload
-        run: |
-          echo "Removing built APK(s) after Firebase upload..."
-          # Only remove the packaged APKs (prevents 'Find APK file' from picking a
-          # stale APK on the next run). Compiled intermediates are preserved so the
-          # next build compiles :app incrementally instead of from scratch.
-          rm -rf app/build/outputs/apk/
-          echo "APK output cleanup completed"
-
       - name: Send Rich Slack Notification
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
-          JIRA_URL: ${{ steps.extract_jira.outputs.JIRA_URL }}
-          JIRA_TITLE: ${{ steps.extract_jira.outputs.JIRA_TITLE }}
-          PR_AUTHOR: ${{ steps.pr_info.outputs.PR_AUTHOR }}
-          COMMIT_MSG: ${{ steps.pr_info.outputs.COMMIT_MSG }}
+          JIRA_URL: ${{ needs.build_apk.outputs.jira_url }}
+          JIRA_TITLE: ${{ needs.build_apk.outputs.jira_title }}
+          PR_AUTHOR: ${{ needs.build_apk.outputs.pr_author }}
+          COMMIT_MSG: ${{ needs.build_apk.outputs.commit_msg }}
           FIREBASE_CONSOLE_URL: ${{ steps.firebase_upload.outputs.FIREBASE_CONSOLE_URL }}
-        run: |          
-          BRANCH_NAME="${{ env.BRANCH_NAME }}"
-          BUILD_TYPE="${{ env.BUILD_TYPE }}"
+          BRANCH_NAME: ${{ needs.build_apk.outputs.branch_name }}
+          BUILD_TYPE: ${{ needs.build_apk.outputs.build_type }}
+        run: |
           
           jq -n \
             --arg jira_url "$JIRA_URL" \
@@ -807,12 +860,44 @@ jobs:
               ]
             }' > payload.json
           
-          curl -X POST -H "Content-type: application/json" --data @payload.json "$SLACK_WEBHOOK"
-
+          # -f fails on HTTP 4xx/5xx. Slack answers 200 with a body other than "ok" for some errors.
+          status=0
+          response=$(curl -fsS --max-time 30 -X POST -H "Content-type: application/json" --data @payload.json "$SLACK_WEBHOOK") || status=$?
           rm -f payload.json
+          echo "Slack response: $response"
+          if [ "$status" -ne 0 ] || [ "$response" != ok ]; then
+            echo "::error::The Slack notification failed (curl exit $status)."
+            exit 1
+          fi
 
-      - name: Cleanup google-services.json
-        if: always()
+      # Last of the publish steps, and only when all of them succeeded (the default success()), so
+      # an APK that failed to reach Firebase, Jira or Slack (a Slack HTTP error or a reply other than
+      # "ok" fails its step) stays for "Re-run failed jobs". After Slack rather than after Firebase:
+      # a re-run of a failed Jira or Slack step still needs it.
+      # A failed delete only warns; the 7-day retention removes the artifact anyway.
+      - name: Delete the APK artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          rm -f app/google-services.json
-          echo "google-services.json cleaned up successfully"
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
+          ids=$(curl -fsS --max-time 30 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$api/runs/$GITHUB_RUN_ID/artifacts?name=apk" | jq -r '.artifacts[] | select(.expired | not) | .id') || ids="ERR"
+          if [ "$ids" = "ERR" ]; then
+            echo "::warning::Could not list this run's artifacts, so the APK artifact was left to expire after 7 days."
+            exit 0
+          fi
+          if [ -z "$ids" ]; then
+            echo "No apk artifact to delete."
+            exit 0
+          fi
+          for id in $ids; do
+            if curl -fsS --max-time 30 -X DELETE -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$api/artifacts/$id"; then
+              echo "Deleted the apk artifact $id."
+            else
+              echo "::warning::Could not delete the apk artifact $id; it expires after 7 days."
+            fi
+          done
+
+      - name: Remove the downloaded APK
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/apk"
