@@ -23,6 +23,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageInstaller
+import android.net.Uri
 import androidx.core.app.PendingIntentCompat
 import org.appdevforall.codeonthego.services.InstallationResultReceiver
 import org.slf4j.LoggerFactory
@@ -110,4 +111,27 @@ object InstallationResultHandler {
 			}
 		}
 	}
+
+	/**
+	 * Returns the conflicting package name when an ordinary (non-Quick-Build) install fails with
+	 * [PackageInstaller.STATUS_FAILURE_CONFLICT], so the caller can prompt the user to uninstall
+	 * the app signed with a different key.
+	 */
+	@JvmStatic
+	fun conflictPackage(intent: Intent?): String? {
+		if (intent == null || intent.action != InstallationResultReceiver.ACTION_INSTALL_STATUS) {
+			return null
+		}
+		val extras = intent.extras ?: return null
+		if (extras.getInt(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) != PackageInstaller.STATUS_FAILURE_CONFLICT) {
+			return null
+		}
+		if (extras.getBoolean(ApkInstaller.EXTRA_SUPPRESS_POST_INSTALL_LAUNCH, false)) {
+			return null
+		}
+		return extras.getString(PackageInstaller.EXTRA_PACKAGE_NAME)?.takeIf { it.isNotBlank() }
+	}
+
+	@JvmStatic
+	fun createUninstallIntent(packageName: String): Intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null))
 }

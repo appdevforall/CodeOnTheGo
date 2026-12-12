@@ -1,7 +1,6 @@
 package org.appdevforall.codeonthego.shortcuts.groups
 
 import android.view.KeyEvent
-import com.itsaky.androidide.resources.R
 import org.appdevforall.codeonthego.actions.main.OpenTerminalAction
 import org.appdevforall.codeonthego.actions.main.PreferencesAction
 import org.appdevforall.codeonthego.actions.sidebar.FileTreeSidebarAction
@@ -11,6 +10,7 @@ import org.appdevforall.codeonthego.commands.DismissCommand
 import org.appdevforall.codeonthego.commands.OpenKeymapFileCommand
 import org.appdevforall.codeonthego.commands.ShowBottomPanelCommand
 import org.appdevforall.codeonthego.commands.ShowSidebarCommand
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.shortcuts.Keybinding
 import org.appdevforall.codeonthego.shortcuts.ShortcutContext
 

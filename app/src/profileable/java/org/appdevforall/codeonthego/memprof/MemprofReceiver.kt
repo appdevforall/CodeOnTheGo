@@ -39,11 +39,11 @@ import java.util.concurrent.Executors
  * already runs as. That keeps the surface closed on any build a user could install.
  *
  * ```
- * su 0 am broadcast -n com.itsaky.androidide/org.appdevforall.codeonthego.memprof.MemprofReceiver \
+ * su 0 am broadcast -n org.appdevforall.codeonthego/org.appdevforall.codeonthego.memprof.MemprofReceiver \
  *     -a org.appdevforall.codeonthego.memprof.CMD --es op mark --es name pre_completion
- * su 0 am broadcast -n com.itsaky.androidide/org.appdevforall.codeonthego.memprof.MemprofReceiver \
+ * su 0 am broadcast -n org.appdevforall.codeonthego/org.appdevforall.codeonthego.memprof.MemprofReceiver \
  *     -a org.appdevforall.codeonthego.memprof.CMD --es op report
- * su 0 am broadcast -n com.itsaky.androidide/org.appdevforall.codeonthego.memprof.MemprofReceiver \
+ * su 0 am broadcast -n org.appdevforall.codeonthego/org.appdevforall.codeonthego.memprof.MemprofReceiver \
  *     -a org.appdevforall.codeonthego.memprof.CMD --es op completion \
  *     --es file /storage/emulated/0/.../Foo.kt --ei line 42 --ei column 8 --ei repeat 5
  * ```

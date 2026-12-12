@@ -9,7 +9,6 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.itsaky.androidide.resources.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +26,7 @@ import org.appdevforall.codeonthego.projects.isPluginProject
 import org.appdevforall.codeonthego.quickbuild.GradleQuickBuildProvisioner
 import org.appdevforall.codeonthego.quickbuild.QuickBuildGraphWarmUp
 import org.appdevforall.codeonthego.quickbuild.QuickBuildProjectSupport
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.resolveAttr

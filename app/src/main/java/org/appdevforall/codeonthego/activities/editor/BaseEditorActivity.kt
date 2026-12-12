@@ -72,17 +72,14 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_COLLAPS
 import com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_HIDDEN
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayout.Tab
-import com.itsaky.androidide.R
-import com.itsaky.androidide.R.string
-import com.itsaky.androidide.databinding.ActivityEditorBinding
-import com.itsaky.androidide.databinding.ContentEditorBinding
-import com.itsaky.androidide.databinding.LayoutDiagnosticInfoBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.FeedbackButtonManager
+import org.appdevforall.codeonthego.R
+import org.appdevforall.codeonthego.R.string
 import org.appdevforall.codeonthego.actions.build.DebugAction
 import org.appdevforall.codeonthego.activities.MainActivity
 import org.appdevforall.codeonthego.activities.projectsRoot
@@ -92,6 +89,9 @@ import org.appdevforall.codeonthego.api.BuildOutputProvider
 import org.appdevforall.codeonthego.api.LogsProvider
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
+import org.appdevforall.codeonthego.databinding.ContentEditorBinding
+import org.appdevforall.codeonthego.databinding.LayoutDiagnosticInfoBinding
 import org.appdevforall.codeonthego.deeplink.ConsumedRequests
 import org.appdevforall.codeonthego.events.InstallationEvent
 import org.appdevforall.codeonthego.fragments.debug.DebuggerFragment
@@ -133,6 +133,7 @@ import org.appdevforall.codeonthego.utils.ActionMenuUtils.showPopupWindow
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
 import org.appdevforall.codeonthego.utils.FileUtils
 import org.appdevforall.codeonthego.utils.FlashType
+import org.appdevforall.codeonthego.utils.InstallationResultHandler
 import org.appdevforall.codeonthego.utils.InstallationResultHandler.onResult
 import org.appdevforall.codeonthego.utils.IntentUtils
 import org.appdevforall.codeonthego.utils.MemoryUsageWatcher
@@ -755,7 +756,13 @@ abstract class BaseEditorActivity :
 			return
 		}
 
-		val packageName = onResult(this, intent) ?: return
+		val packageName = onResult(this, intent)
+		if (packageName == null) {
+			InstallationResultHandler.conflictPackage(intent)?.let { conflictingPackage ->
+				showInstallConflictDialog(conflictingPackage)
+			}
+			return
+		}
 		val isDebugging = event.intent.getBooleanExtra(DebugAction.ID, false)
 		if (!isDebugging) {
 			doLaunchApp(packageName)
@@ -802,6 +809,18 @@ abstract class BaseEditorActivity :
 			performLaunch()
 		}
 		builder.setNegativeButton(string.no, null)
+		builder.show()
+	}
+
+	private fun showInstallConflictDialog(packageName: String) {
+		val builder = newMaterialDialogBuilder(this)
+		builder.setTitle(string.msg_install_conflict_title)
+		builder.setMessage(getString(string.msg_install_conflict_message, packageName))
+		builder.setPositiveButton(string.action_uninstall) { dialog, _ ->
+			dialog.dismiss()
+			startActivity(InstallationResultHandler.createUninstallIntent(packageName))
+		}
+		builder.setNegativeButton(android.R.string.cancel, null)
 		builder.show()
 	}
 

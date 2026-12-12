@@ -514,7 +514,7 @@
   <string name="xml_formatting_options">Opções de formatação XML</string>
   <string name="xml_formatting_options_summary">Defina as preferências de formatação para arquivos XML.</string>
   <string name="idepref_customFont_title">Usar fonte personalizada</string>
-  <string name="idepref_customFont_summary">Se ativado, o arquivo em \"/data/data/com.itsaky.androidide/files/home/.cg/ui/font.ttf\" será usado como fonte do Editor.</string>
+  <string name="idepref_customFont_summary">Se ativado, o arquivo em \"/data/data/org.appdevforall.codeonthego/files/home/.cg/ui/font.ttf\" será usado como fonte do Editor.</string>
   <string name="msg_installing_apk">Instalando APK…</string>
   <string name="msg_action_open_application">Seu aplicativo foi instalado. Deseja iniciá-lo?</string>
   <string name="msg_action_open_title_application">Aplicativo instalado</string>
@@ -1659,3 +1659,4 @@
   <string name="initialize_git_repository">Inicializar repositório Git</string>
   <string name="git_init_failed">Falha ao inicializar o repositório Git</string>
 </resources>
+

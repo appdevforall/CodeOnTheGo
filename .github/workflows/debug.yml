@@ -531,7 +531,7 @@ jobs:
         id: firebase_upload
         env:
           APK_PATH: ${{ steps.find_apk.outputs.APK_PATH }}
-          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID_NEW_PACKAGE }}
           BUILD_TYPE: ${{ env.BUILD_TYPE }}
           JIRA_TITLE: ${{ steps.extract_jira.outputs.JIRA_TITLE }}
           JIRA_URL: ${{ steps.extract_jira.outputs.JIRA_URL }}

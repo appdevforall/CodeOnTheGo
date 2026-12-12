@@ -1,9 +1,9 @@
 package org.appdevforall.codeonthego.shortcuts.groups
 
 import android.view.KeyEvent
-import com.itsaky.androidide.resources.R
 import org.appdevforall.codeonthego.actions.file.CloseFileAction
 import org.appdevforall.codeonthego.actions.file.SaveFileAction
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.shortcuts.Keybinding
 import org.appdevforall.codeonthego.shortcuts.ShortcutContext
 
