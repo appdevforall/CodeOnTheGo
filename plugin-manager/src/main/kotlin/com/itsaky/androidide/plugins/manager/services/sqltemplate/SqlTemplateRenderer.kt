@@ -50,6 +50,9 @@ internal object SqlTemplateRenderer {
 	/** Pebble's own functions (`max`, `min`, `range`; `block` and `parent` are parsed specially, `i18n` is an extension). */
 	private val PEBBLE_FUNCTIONS = setOf("max", "min", "range", "block", "parent", "i18n")
 
+	/** Pebble's literals: `true()` reads as the literal and never calls a function of that name. Compared ignoring case. */
+	private val PEBBLE_LITERALS = setOf("true", "false", "null", "none")
+
 	const val IDENT_FILTER = "sql_ident"
 	const val LITERAL_FILTER = "sql_literal"
 
@@ -88,7 +91,7 @@ internal object SqlTemplateRenderer {
 		}
 		for (fn in functions.keys) {
 			require(NAME.matches(fn)) { "\"$fn\" is not a valid function name: use letters, digits and _" }
-			require(fn !in PEBBLE_FUNCTIONS && fn !in SQL_FILTERS) { "\"$fn\" is a built-in name" }
+			require(fn !in PEBBLE_FUNCTIONS && fn !in SQL_FILTERS && fn.lowercase() !in PEBBLE_LITERALS) { "\"$fn\" is a built-in name" }
 		}
 
 		val engine =
@@ -141,7 +144,9 @@ internal object SqlTemplateRenderer {
 		cause: Throwable,
 	): SqlTemplateException {
 		var t: Throwable? = cause
-		while (t != null) {
+		// A caller's exception can have a cause chain that loops (initCause allows A -> B -> A): each one is looked at once.
+		val seen: MutableSet<Throwable> = Collections.newSetFromMap(IdentityHashMap())
+		while (t != null && seen.add(t)) {
 			if (t is FunctionFailure) return SqlTemplateException("$name: ${t.message}", t.cause)
 			if (t is QuoteFailure) return SqlTemplateException("$name: ${t.message}", t)
 			t = t.cause
@@ -220,8 +225,11 @@ internal object SqlTemplateRenderer {
 				}
 			}
 
-		private fun count(where: String) =
+		private fun count(where: String) {
+			// A stopped render takes no more of the caller's entries (an iterator that ignores the interrupt would go on).
+			if (Thread.currentThread().isInterrupted) throw RenderStopped()
 			require(++entries <= MAX_VALUE_ENTRIES) { "$where: maps and lists hold more than $MAX_VALUE_ENTRIES entries in all" }
+		}
 	}
 
 	/** Carries a variable's [IllegalArgumentException] from the render thread to the caller, unchanged. */

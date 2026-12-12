@@ -125,7 +125,8 @@ class SqlTemplateRendererTest {
 		val seen = mutableListOf<List<Any?>>()
 		val rowCount =
 			SqlTemplateFunction { args ->
-				seen += args
+				// A copy: the arguments are valid only during the call.
+				seen += args.toList()
 				7L
 			}
 		val functions = mapOf("row_count" to rowCount)
@@ -216,6 +217,10 @@ class SqlTemplateRendererTest {
 		// U6: the names of the filters this engine replaces are reserved too, as the API says.
 		for (filter in listOf("replace", "join", "split")) {
 			assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf(filter to fn)) }
+		}
+		// F1093: Pebble reads these as literals, so a function of that name could never be called.
+		for (literal in listOf("true", "FALSE", "null", "None")) {
+			assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf(literal to fn)) }
 		}
 		assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("when" to java.util.Date())) }
 		assertThrows(IllegalArgumentException::class.java) { render("x", mapOf("m" to mapOf(1 to "a"))) }
@@ -483,6 +488,36 @@ class SqlTemplateRendererTest {
 		} finally {
 			stuck.countDown()
 		}
+	}
+
+	// F1091: an exception whose cause chain loops is reported once, not followed forever.
+	@Test(timeout = 20_000)
+	fun `an error whose causes loop still fails the render with its message`() {
+		val a = IllegalStateException("broken iterator")
+		val b = RuntimeException("cause", a)
+		a.initCause(b)
+		val bad = Iterable<Any?> { throw a }
+		assertThat(failure("x", mapOf("b" to bad))).contains("broken iterator")
+	}
+
+	// F1092: once the render is stopped, no more of a caller's entries are taken, even from an iterator that ignores it.
+	@Test(timeout = 20_000)
+	fun `a stopped render copies no more entries`() {
+		val pulled = AtomicInteger()
+		val endless =
+			Iterable {
+				object : Iterator<Any?> {
+					override fun hasNext() = true
+
+					override fun next(): Any? {
+						// The stop arrives during the walk (as the time limit's interrupt would), and is ignored here.
+						if (pulled.incrementAndGet() == 1) Thread.currentThread().interrupt()
+						return 1L
+					}
+				}
+			}
+		assertThrows(SqlTemplateException::class.java) { render("x", mapOf("e" to endless)) }
+		assertThat(pulled.get()).isEqualTo(1)
 	}
 
 	// U10: once the render is stopped, a lazy value not read yet is not read (its supplier is not called).

@@ -42,11 +42,24 @@ internal object ProjectSqlFiles {
 	/** A template or schema file larger than this is not read. */
 	const val MAX_FILE_BYTES = 8L * 1024 * 1024
 
+	/**
+	 * The schemas one listing keeps, by the characters of their files, at most: four files at [MAX_FILE_BYTES], so many
+	 * large exports cannot fill the heap with parsed data. Reaching it is reported to the caller.
+	 */
+	const val MAX_SCHEMA_CHARS = 4 * MAX_FILE_BYTES
+
 	/** Build output holds copies of the schemas (and of nothing a user edits); hidden folders hold Git, Gradle and IDE state. */
 	private val SKIPPED = setOf("build", "node_modules")
 
 	private val VERSION_FILE = Regex("(\\d{1,9})\\.json")
-	private val CLASS_NAME = Regex("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*")
+
+	/** A qualified Java class name, as Room names the folder: Java identifier rules, so Unicode letters too. */
+	private fun isClassName(name: String) =
+		name.split('.').all { part ->
+			part.isNotEmpty() &&
+				Character.isJavaIdentifierStart(part.codePointAt(0)) &&
+				part.codePoints().skip(1).allMatch { Character.isJavaIdentifierPart(it) }
+		}
 
 	/** The project's `*.sql.peb` files, relative to [root], sorted. */
 	fun templates(
@@ -59,18 +72,21 @@ internal object ProjectSqlFiles {
 	 * the file name, then the path; not the version inside the file), at most [MAX_MATCHES] (the first in that order).
 	 * A file that is not Room's, is unreadable or cannot be parsed (JSON nested too deeply, say) is skipped and does not
 	 * count toward [MAX_MATCHES]; one that is unreadable or too large is reported to [onSkipped], as is a link that leads
-	 * out of the project (see [walk]) and stopping at [MAX_SCHEMA_FILES_READ] files.
+	 * out of the project (see [walk]) and stopping at [MAX_SCHEMA_FILES_READ] files or at [maxSchemaChars] characters of
+	 * schemas kept (the schemas before that point are returned).
 	 *
 	 * @throws InterruptedException when the thread is interrupted, checked before each file is read
 	 */
 	fun roomSchemas(
 		root: File,
+		maxSchemaChars: Long = MAX_SCHEMA_CHARS,
 		onSkipped: (String) -> Unit = {},
 	): List<RoomSchema> {
 		val candidates =
-			walk(root, onSkipped) { VERSION_FILE.matches(it.name) && CLASS_NAME.matches(it.parentFile?.name ?: "") }
+			walk(root, onSkipped) { VERSION_FILE.matches(it.name) && isClassName(it.parentFile?.name ?: "") }
 				.sortedWith(compareBy<File>({ it.parentFile!!.name }, { versionOf(it) }, { relative(root, it) }))
 		val found = ArrayList<RoomSchema>()
+		var kept = 0L
 		for ((read, file) in candidates.withIndex()) {
 			if (found.size >= MAX_MATCHES) break
 			if (read >= MAX_SCHEMA_FILES_READ) {
@@ -82,7 +98,16 @@ internal object ProjectSqlFiles {
 			val path = relative(root, file)
 			try {
 				// walk has checked that a link resolves inside the project, so the file is read by its resolved path.
-				parseRoomSchema(readBounded(file.canonicalFile), file.parentFile!!.name, path)?.let { found += it }
+				val text = readBounded(file.canonicalFile)
+				val schema = parseRoomSchema(text, file.parentFile!!.name, path)
+				if (schema != null) {
+					if (found.isNotEmpty() && kept + text.length > maxSchemaChars) {
+						onSkipped("stopped at $kept characters of schemas kept: ${candidates.size - read} more files were not read")
+						break
+					}
+					kept += text.length
+					found += schema
+				}
 			} catch (e: ClosedByInterruptException) {
 				// The read was interrupted: the interrupt, not this file's error. Cleared, as InterruptedException means.
 				Thread.interrupted()
@@ -155,7 +180,12 @@ internal object ProjectSqlFiles {
 		val json = runCatching { JsonParser.parseString(text) }.getOrNull() as? JsonObject ?: return null
 		if ((json.get("formatVersion") as? JsonPrimitive)?.isNumber != true) return null
 		val database = json.get("database") as? JsonObject ?: return null
-		val version = (database.get("version") as? JsonPrimitive)?.takeIf { it.isNumber }?.asInt ?: return null
+		// Exactly: asInt would narrow 4294967297 to 1.
+		val version =
+			(database.get("version") as? JsonPrimitive)
+				?.takeIf { it.isNumber }
+				?.let { runCatching { it.asBigDecimal.intValueExact() }.getOrNull() }
+				?: return null
 		val hash = (database.get("identityHash") as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return null
 
 		@Suppress("UNCHECKED_CAST")

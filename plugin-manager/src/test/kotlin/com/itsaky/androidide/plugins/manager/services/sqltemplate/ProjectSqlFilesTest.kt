@@ -94,6 +94,35 @@ class ProjectSqlFilesTest {
 		assertThat(ProjectSqlFiles.parseRoomSchema("not json", "a.B", "1.json")).isNull()
 	}
 
+	// F1089: a version past Int is not narrowed to another version, and a fraction is not a version.
+	@Test
+	fun `a database version that is not an exact Int is not a schema`() {
+		val room = schema(3, "abc")
+		for (bad in listOf("4294967297", "1.5")) {
+			val text = room.replace("\"version\": 3", "\"version\": $bad")
+			assertThat(ProjectSqlFiles.parseRoomSchema(text, "c.D", "p")).isNull()
+		}
+	}
+
+	// F1094: Room names the folder after the database class, and a Java class name may hold Unicode letters.
+	@Test
+	fun `a schema folder named after a class with Unicode letters is found`() {
+		write("app/schemas/com.example.CaféDb/1.json", schema(1, "h1"))
+		write("app/schemas/1bad.Name/1.json", schema(1, "h2"))
+		assertThat(ProjectSqlFiles.roomSchemas(root).map { it.className }).containsExactly("com.example.CaféDb")
+	}
+
+	// F1090: the schemas kept are capped by size too, the cut reported; those before it are returned in order.
+	@Test
+	fun `the schemas kept stop at their size limit with a note`() {
+		for (v in 1..3) write("app/schemas/com.example.Db/$v.json", schema(v, "h$v"))
+		val size = schema(1, "h1").length.toLong()
+		val notes = ArrayList<String>()
+		val found = ProjectSqlFiles.roomSchemas(root, maxSchemaChars = 2 * size) { notes += it }
+		assertThat(found.map { it.version }).containsExactly(1, 2).inOrder()
+		assertThat(notes).containsExactly("stopped at ${2 * size} characters of schemas kept: 1 more files were not read")
+	}
+
 	// U9: Room writes formatVersion as a number; null or a string is not Room's.
 	@Test
 	fun `a file whose formatVersion is not a number is not a schema`() {
