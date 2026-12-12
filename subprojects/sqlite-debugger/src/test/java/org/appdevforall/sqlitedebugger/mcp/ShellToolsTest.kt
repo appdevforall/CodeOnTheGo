@@ -976,7 +976,8 @@ class ShellToolsTest {
 
 	@Test fun dumpRefusesACutTableOrShadowTableName() {
 		// CodeRabbit on #2323: names cut at a value limit were used as other tables
-		var cutShadow = true
+		var cutShadow = false
+		val longName = "docs_" + "d".repeat(4095)
 		engine.answer = { _, _, sql, args ->
 			when {
 				sql.startsWith("SELECT name, sql FROM sqlite_master") && args.isEmpty() -> {
@@ -988,7 +989,11 @@ class ShellToolsTest {
 				}
 
 				sql.startsWith("SELECT name FROM pragma_table_list") && cutShadow -> {
-					QueryResult(listOf("name"), listOf(listOf("docs_" + "d".repeat(4091))), 1, false, setOf(0L))
+					QueryResult(listOf("name"), listOf(listOf("docs_" + "d".repeat(5 shl 20))), 1, false, setOf(0L))
+				}
+
+				sql.startsWith("SELECT name FROM pragma_table_list") -> {
+					result(listOf("name"), listOf(longName))
 				}
 
 				else -> {
@@ -996,11 +1001,14 @@ class ShellToolsTest {
 				}
 			}
 		}
+		// a 4,100-byte shadow table name is read whole, with the same limit as a table's name (review of #2323, R5)
+		ok("dump", JSONObject().put("table", "docs"))
+		val shadowQuery = engine.queries.single { it.first.startsWith("SELECT name FROM pragma_table_list") }
+		assertTrue(shadowQuery.second.toString(), shadowQuery.second.maxTextBytes >= longName.length)
 		val table = error("dump", JSONObject())
 		assertTrue(table, table.contains("a table name longer than 4 MiB"))
+		cutShadow = true
 		val shadow = error("dump", JSONObject().put("table", "docs"))
-		assertTrue(shadow, shadow.contains("Virtual table \"docs\" has a shadow table name longer than 4096 bytes"))
-		cutShadow = false
-		ok("dump", JSONObject().put("table", "docs"))
+		assertTrue(shadow, shadow.contains("Virtual table \"docs\" has a shadow table name longer than 4 MiB"))
 	}
 }

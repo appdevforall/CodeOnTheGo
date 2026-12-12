@@ -1032,7 +1032,8 @@ class DatabaseTools internal constructor(
 						"AND substr(name, 1, length(?) + 1) = ? || '_' ORDER BY name",
 					Bind(listOf(table, table), null),
 					0,
-					limits,
+					// names, with the same per-value limit as the tables' names above
+					schemaLimits,
 				)
 			// a dump without some of them would restore a broken virtual table
 			if (shadowList.hasMore) {
@@ -1040,7 +1041,8 @@ class DatabaseTools internal constructor(
 			}
 			if (shadowList.rows.indices.any { shadowList.isTruncated(it, 0) }) {
 				throw McpToolError(
-					"Virtual table \"$table\" has a shadow table name longer than ${limits.maxTextBytes} bytes, which dump cannot write.",
+					"Virtual table \"$table\" has a shadow table name longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB, " +
+						"which dump cannot write.",
 				)
 			}
 			val shadows = shadowList.rows.map { it[0] as String }
