@@ -91,6 +91,12 @@ enum class EventKind(
 
 	/** The app asked SQLite to close the connection; [Event.sql] is empty. */
 	CLOSE(3),
+
+	/**
+	 * A statement returned a row, recorded only while a client is connected and row recording is on.
+	 * [Event.row] holds its values, [Event.rows] its number in the statement; [Event.sql] is empty.
+	 */
+	ROW(4),
 }
 
 data class Event(
@@ -103,10 +109,53 @@ data class Event(
 	/** Set for [EventKind.PROFILE] only. */
 	val durationNanos: Long?,
 	val sql: String,
-	/** [sql] was cut at the extension's limit. */
+	/** [sql] was cut at the extension's limit, or for [EventKind.ROW], [row] was (see [RowValues]). */
 	val truncated: Boolean,
 	/** [sql] has its bound values written in. */
 	val expanded: Boolean,
+	/**
+	 * [EventKind.PROFILE]: the rows the statement returned, recorded or not. [EventKind.ROW]: the row's
+	 * number in its statement, from 1. Null otherwise, and for a statement the extension did not see start.
+	 */
+	val rows: Long? = null,
+	/**
+	 * [EventKind.PROFILE] of a statement that may write: the rows it changed itself, as
+	 * `sqlite3_changes64` counts them (not those changed by triggers); 0 when it changed none. Null for a
+	 * read-only statement, for the other kinds, and when the statement had not finished (reset or finalized
+	 * part way, or its step returned `SQLITE_BUSY`), as the count is then unknown.
+	 */
+	val changes: Long? = null,
+	/**
+	 * [EventKind.PROFILE]: rows went unrecorded while row recording was on, because the statement returned
+	 * more than the per-statement limit, or because the producer could not record a row (the byte budget
+	 * was below a row header, or an allocation failed).
+	 */
+	val rowsCut: Boolean = false,
+	/** [EventKind.ROW] only: the row's values. */
+	val row: RowValues? = null,
+	/**
+	 * The run of a statement this event belongs to: the [seq] of its [EventKind.STATEMENT] event, on that
+	 * event and on the [EventKind.PROFILE] and [EventKind.ROW] events of the run. Null when there is none or
+	 * it is unknown, and for [EventKind.CLOSE].
+	 */
+	val executionId: Long? = null,
+)
+
+data class RowValues(
+	/** The statement's column count. */
+	val columnCount: Int,
+	/**
+	 * The values kept, in column order: null, [Long], [Double], [String] or [ByteArray]. Fewer than
+	 * [columnCount] when the row's data reached its limit.
+	 */
+	val values: List<Any?>,
+	/** Indexes into [values] of TEXT and BLOB values over the value limit: a TEXT keeps a prefix, a BLOB an empty [ByteArray]. */
+	val cutIndexes: Set<Int>,
+	/**
+	 * The whole size in bytes (`sqlite3_column_bytes`) of each value in [cutIndexes], by index. A cut BLOB
+	 * keeps no bytes, so this is all that is known of it. Empty when the source does not record sizes.
+	 */
+	val cutSizes: Map<Int, Int> = emptyMap(),
 )
 
 data class EventBatch(
