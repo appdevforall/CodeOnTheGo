@@ -483,7 +483,9 @@ class DatabaseTools internal constructor(
 					"bytes each), and a statement still goes in whole when the budget is nearly used, so a page can reach about " +
 					"${2 * MAX_TOTAL_BYTES / (1024 * 1024)} MiB; pass next_cursor as cursor for the next, until complete is true. " +
 					"A statement longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB is cut and listed in " +
-					"truncated_statements (indexes into sql), and the dump is then not whole. Rows are read ORDER BY _rowid_, which a " +
+					"truncated_statements (indexes into sql), and the dump is then not whole; so is an INSERT from a UTF-16 " +
+					"database whose TEXT holds a NUL, which quote() cuts there, as the shell does. " +
+					"Rows are read ORDER BY _rowid_, which a " +
 					"user column named _rowid_ takes over (the order is then by that column), and a WITHOUT ROWID table is read " +
 					"with no ORDER BY, in the order SQLite chooses (normally its primary key). Paging re-reads the schema and " +
 					"the rows, so a dump of a database that changes between pages can miss or repeat rows. $NON_WAL_NOTE",
@@ -1525,7 +1527,7 @@ class DatabaseTools internal constructor(
 							QueryLimits(MAX_ROWS - out.length(), DUMP_STATEMENT_BYTES, MAX_BLOB_BYTES, (MAX_TOTAL_BYTES - bytes).toInt()),
 						)
 					rows.rows.forEachIndexed { r, row ->
-						if (rows.isTruncated(r, 0)) cut.put(out.length())
+						if (rows.isTruncated(r, 0) || row.getOrNull(1) == 1L) cut.put(out.length())
 						val st = row[0] as? String ?: ""
 						out.put(st)
 						bytes += st.length
@@ -1598,17 +1600,20 @@ class DatabaseTools internal constructor(
 				} else {
 					""
 				}
+
 		// SQLite refuses an expression nested deeper than 1000 (SQLITE_MAX_EXPR_DEPTH), which one chain of || reaches
 		// at about 500 columns: past DUMP_COLUMN_GROUP columns, each group is a chain of its own, in parentheses.
-		val values =
-			columns.chunked(DUMP_COLUMN_GROUP).joinToString(" || ',' || ") { group ->
-				val chain =
-					group.joinToString(" || ',' || ") {
-						if (utf8) dumpValue(quoteIdentifier(it)) else "quote(${quoteIdentifier(it)})"
-					}
-				if (columns.size > DUMP_COLUMN_GROUP) "($chain)" else chain
-			}
-		return "SELECT ${ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")} || $values || ');' FROM ${quoteIdentifier(table)}" +
+		fun grouped(
+			separator: String,
+			term: (String) -> String,
+		) = columns.chunked(DUMP_COLUMN_GROUP).joinToString(separator) { group ->
+			val chain = group.joinToString(separator) { term(quoteIdentifier(it)) }
+			if (columns.size > DUMP_COLUMN_GROUP) "($chain)" else chain
+		}
+		val values = grouped(" || ',' || ") { if (utf8) dumpValue(it) else "quote($it)" }
+		// Not from UTF-8, quote() cuts TEXT at a NUL: a second column says so, and dump lists the statement as cut.
+		val nulCut = if (utf8) "" else ", " + grouped(" OR ") { "(typeof($it) = 'text' AND instr($it, char(0)) > 0)" }
+		return "SELECT ${ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")} || $values || ');'$nulCut FROM ${quoteIdentifier(table)}" +
 			if (withoutRowid) "" else " ORDER BY _rowid_"
 	}
 

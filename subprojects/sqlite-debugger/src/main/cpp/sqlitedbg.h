@@ -222,8 +222,9 @@ void sqlitedbg_set_row_capture(uint32_t max_rows_per_statement, uint32_t max_val
 // the app's COMMIT waits for it in the app's busy handler: requery's busy timeout is 2500 ms
 // (BUSY_TIMEOUT_MS in android_database_SQLiteConnection.cpp, requery/sqlite-android 3.49.0, copied from
 // AOSP). The cap sits below that, with margin for the busy handler's back-off and the app's own work, so
-// a long read never makes the app's commit fail with "database is locked" (ADFA-7136 acceptance
-// criterion 5). A WAL database needs no cap: readers and the writer do not block each other.
+// a long read does not make the app's commit fail with "database is locked" (ADFA-7136 acceptance
+// criterion 5). It is best effort: the progress handler runs between VM instructions, so one long
+// instruction can hold the SHARED lock past the cap (README, "The time limits are best effort"). A WAL database needs no cap: readers and the writer do not block each other.
 #define SQLITEDBG_SERVER_NON_WAL_MS 1500
 
 // Opens path for the server with the same SQLite the app uses: SQLITE_OPEN_READONLY unless
