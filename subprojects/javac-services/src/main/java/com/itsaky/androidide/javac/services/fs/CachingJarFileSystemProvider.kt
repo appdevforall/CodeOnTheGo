@@ -41,8 +41,10 @@ import kotlin.io.path.pathString
  * Every open checks the JAR against [JarListingCache.SHARED]; when the JAR changed on disk, a new
  * file system is opened on the new listing. The superseded one is retired, not closed: javac's
  * archive containers keep the file system they opened until their file manager is closed, and a
- * closed one throws an unchecked `ClosedFileSystemException` from `Files.exists`. Retired file
- * systems are closed by [closeRetired] and [clearCache], once the file managers are gone.
+ * closed one throws an unchecked `ClosedFileSystemException` from `Files.exists`. The language
+ * server takes retired and cached file systems out with [detachForPaths] and closes them with
+ * [closeAll] once the file managers that may read them are closed; [clearCache] and
+ * [closeRetired] close at once.
  *
  * @author Akash Yadav
  */
@@ -144,6 +146,29 @@ object CachingJarFileSystemProvider : JarFileSystemProvider() {
 			closeFs(retired.poll() ?: return)
 		}
 	}
+
+	/**
+	 * Takes the cached file systems whose path matches [predicate], and every retired one, out of
+	 * this provider without closing them, so the next open of those JARs gets a fresh file system.
+	 * A file manager that is still compiling keeps reading the detached ones; close them with
+	 * [closeAll] once no file manager can.
+	 */
+	fun detachForPaths(predicate: (String) -> Boolean): List<CachedJarFileSystem> {
+		val detached = mutableListOf<CachedJarFileSystem>()
+		for (key in cachedFs.keys.filter(predicate)) {
+			cachedFs.remove(key)?.let(detached::add)
+		}
+		while (true) {
+			detached.add(retired.poll() ?: break)
+		}
+		return detached
+	}
+
+	/** [detachForPaths] for every cached file system. */
+	fun detachAll(): List<CachedJarFileSystem> = detachForPaths { true }
+
+	/** Closes file systems taken out by [detachForPaths], logging instead of throwing. */
+	fun closeAll(fileSystems: Collection<CachedJarFileSystem>) = fileSystems.forEach(this::closeFs)
 
 	fun clearCaches(predicate: (Path) -> Boolean) = clearCachesForPaths { predicate(Paths.get(it)) }
 
