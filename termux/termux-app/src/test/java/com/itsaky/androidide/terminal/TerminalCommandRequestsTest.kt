@@ -144,7 +144,7 @@ class TerminalCommandRequestsTest {
 	private fun enqueuePrepared(owner: String = "test.plugin"): String =
 		runner.prepare("true", null).also { requests.enqueue(it, "/project", owner, listener) }
 
-	private fun hasFiles(id: String) = File(tmp.root, "$id.cmd").exists() || File(tmp.root, "$id.dir").exists()
+	private fun hasFiles(id: String) = tmp.root.list().orEmpty().any { it.startsWith("$id.") }
 
 	private fun start(
 		id: String,
@@ -540,12 +540,25 @@ class TerminalCommandRequestsTest {
 	}
 
 	@Test
-	fun startedCommandKeepsItsFilesForTheRunner() {
+	fun startedCommandKeepsItsFilesUntilItEnds() {
 		val id = enqueuePrepared()
 
-		start(id)!!.runs(id, "", exitCode = 0)
-
+		val shell = start(id)!!
 		assertThat(hasFiles(id)).isTrue()
+		shell.runs(id, "", exitCode = 0)
+
+		assertThat(hasFiles(id)).isFalse()
+	}
+
+	@Test
+	fun sessionDyingBeforeItsRunnerStartsLeavesNoFiles() {
+		val id = enqueuePrepared()
+		val shell = start(id)!!
+
+		// Ctrl-C while the login profile loads ends the session's shell before it starts the runner.
+		assertThat(requests.onSessionFinished(shell.terminal)).isTrue()
+
+		assertThat(hasFiles(id)).isFalse()
 	}
 
 	private fun pastTheGrace() {

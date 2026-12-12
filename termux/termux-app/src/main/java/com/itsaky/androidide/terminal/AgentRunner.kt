@@ -57,15 +57,21 @@ class AgentRunner(
 	 *
 	 * @return true if taken back; false if the runner took it first, or it was never prepared.
 	 */
-	fun withdraw(id: String): Boolean = File(directory, "$id.cmd").delete().also { if (it) File(directory, "$id.dir").delete() }
+	fun withdraw(id: String): Boolean = File(directory, "$id.cmd").delete().also { if (it) discard(id) }
 
 	/**
-	 * Deletes the files of command [id], which will never run; the runner deletes them once it
-	 * reads them. Does file I/O, so call it off the main thread.
+	 * Deletes every file of command [id], which has ended or will never run. The runner deletes them
+	 * once it reads them, but not when its session dies before it starts. Does file I/O, so call it
+	 * off the main thread.
 	 */
 	fun discard(id: String) {
-		File(directory, "$id.cmd").delete()
-		File(directory, "$id.dir").delete()
+		// As the runner does: only an id like ours, so the prefix cannot reach other files.
+		if (!ID.matches(id)) return
+		directory
+			.listFiles()
+			.orEmpty()
+			.filter { it.isFile && it.name.startsWith("$id.") }
+			.forEach(File::delete)
 	}
 
 	/**
@@ -82,6 +88,9 @@ class AgentRunner(
 		private const val SCRIPT_NAME = "agent-run"
 		private const val ID_LENGTH = 8
 
+		/** What the runner and [discard] accept as an id: [prepare]'s are 8 hex digits. */
+		private val ID = Regex("[A-Za-z0-9_-]+")
+
 		/** The option on each of the runner's shell-integration marks naming the command. */
 		const val ID_OPTION = "cogo-id"
 
@@ -92,7 +101,10 @@ class AgentRunner(
 			checkNotNull(AgentRunner::class.java.getResource("agent-run.sh")) { "agent-run.sh is missing" }.readText()
 		}
 
-		/** Runs commands from Termux's tmp directory, which Termux clears when its service stops. */
+		/**
+		 * Runs commands from Termux's tmp directory. Termux clears it when its service stops, but not
+		 * after a force-stop or a crash, so the runner and [discard] delete each command's files.
+		 */
 		val termux = AgentRunner(File(TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH))
 	}
 }
