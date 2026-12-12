@@ -36,12 +36,18 @@ class DatabaseTools internal constructor(
 	private val databaseDir: File?,
 	private val clock: () -> Long,
 	private val idleScheduler: IdleScheduler,
+	/**
+	 * get_template_variables' app and device objects, read on each call (the locale can change); null on the JVM.
+	 * Called outside the lock, so it must be quick and thread-safe.
+	 */
+	private val environment: () -> JSONObject? = { null },
 ) {
 	constructor(
 		engine: DebugEngine,
 		databaseDir: File? = null,
 		clock: () -> Long = System::currentTimeMillis,
-	) : this(engine, databaseDir, clock, TimerIdleScheduler())
+		environment: () -> JSONObject? = { null },
+	) : this(engine, databaseDir, clock, TimerIdleScheduler(), environment)
 
 	companion object {
 		const val DEFAULT_MAX_ROWS = 100
@@ -68,6 +74,22 @@ class DatabaseTools internal constructor(
 		private const val DEADLINE_SECONDS = DEADLINE_MS / 1000
 		const val EVENT_BATCH_BYTES = 256 * 1024
 		const val MAX_TABLES_FOR_COUNTS = 10
+
+		/** get_template_variables' limit on each list it reads (tables, columns, index columns, foreign key columns). */
+		const val MAX_TEMPLATE_ROWS = 20_000
+
+		/** Databases a library creates, by file name, and the library. */
+		val LIBRARY_DATABASES = mapOf("androidx.work.workdb" to "androidx.work")
+
+		/** The prefix of the triggers Room keeps an external-content FTS table in step with. */
+		const val ROOM_FTS_SYNC_PREFIX = "room_fts_content_sync_"
+
+		/** What get_template_variables says of a database it did not read because the call's time limit had passed. */
+		const val TIME_LIMIT_SKIP = "not read: the call's time limit passed before this database"
+
+		/** The tables Room's runtime creates itself (room-runtime 2.8.4: RoomMasterTable, InvalidationTracker); an app's `room_*` is not one. */
+		val ROOM_OWN_TABLES = setOf("room_master_table", "room_table_modification_log")
+		private val FTS_MODULES = setOf("fts3", "fts4", "fts5")
 
 		/** Bound values stop being recorded this long after the last get_events call. */
 		const val EVENTS_IDLE_MS = 60_000L
@@ -391,6 +413,39 @@ class DatabaseTools internal constructor(
 					required = listOf("sql"),
 				),
 			) { call, args -> suggestIndexes(call, args) },
+			tool(
+				"get_template_variables",
+				"Get template variables",
+				"Returns, in one call, what a SQL template (.read with a Pebble template, rendered by Code on the Go) can use " +
+					"without reading the app's rows: app (package, version_name, version_code) and device (api_level, abi, abis, " +
+					"locale), then for each database the app has open (or only database): path, name, library (the library " +
+					"that owns it, such as androidx.work, recognised by file name; else null), user_version, journal_mode, " +
+					"page_size, page_count; tables, each with type (table, virtual or shadow, the last for the tables a " +
+					"virtual table such as FTS keeps its data in), without_rowid, column_count, columns (name, declared_type, " +
+					"not_null, default as SQL text, primary_key: its position in the key from 1, else 0, generated), " +
+					"primary_key (column names), indexes (name, unique, origin: c CREATE INDEX, u UNIQUE, pk PRIMARY KEY; " +
+					"partial; columns, null for an expression) and foreign_keys (table, from, to: null names the parent's " +
+					"primary key, on_update, on_delete) and error (null, or why this table's columns, indexes or foreign keys could not " +
+					"be read, as for a virtual table whose module the server lacks; those lists are then empty); views (name) and " +
+					"triggers (name, table); fts_tables (virtual tables using " +
+					"fts3, fts4 or fts5); has_sqlite_sequence; and room, null unless the database has room_master_table: " +
+					"schema_version (user_version), identity_hash, own_tables (room_master_table and room_table_modification_log, " +
+					"when present) and fts_sync_triggers " +
+					"(room_fts_content_sync_ triggers). sqlite_ tables are left out. A database that cannot be read is in " +
+					"errors with the message, and so is each database left unread because the call's time limit passed " +
+					"(\"not read: ...\"). truncated is true when a list stopped at $MAX_TEMPLATE_ROWS rows, or when a value " +
+					"(a name, declared type or default) was longer than ${MAX_SCHEMA_SQL_BYTES / 1024} KiB and was cut. Row counts " +
+					"and other reads of the data are not here: a template calls them as functions. The lists are read in separate " +
+					"queries, so they are not one snapshot: if the app changes its schema during the call, a list can miss a row or " +
+					"repeat one, or disagree with another list. $NON_WAL_NOTE",
+				JSONObject()
+					.put("type", "object")
+					.put("additionalProperties", false)
+					.put(
+						"properties",
+						JSONObject().put("database", prop("string", "Only this database, as list_databases gives it. Default: all.")),
+					).put("required", JSONArray()),
+			) { call, args -> getTemplateVariables(call, args) },
 			tool(
 				"lint_foreign_keys",
 				"Check foreign key indexes",
@@ -903,6 +958,443 @@ class DatabaseTools internal constructor(
 			out.put(item)
 		}
 		return JSONObject().put("foreign_keys", out).put("uncovered", uncovered).put("truncated", list.hasMore)
+	}
+
+	private fun getTemplateVariables(
+		call: Call,
+		args: JSONObject,
+	): JSONObject {
+		val paths =
+			if (args.opt("database") == null || args.opt("database") == JSONObject.NULL) {
+				knownPaths(engine.connections()).sorted()
+			} else {
+				listOf(checkedPath(call, args))
+			}
+		val out = JSONObject()
+		val env = environment()
+		out.put("app", env?.optJSONObject("app") ?: JSONObject.NULL)
+		out.put("device", env?.optJSONObject("device") ?: JSONObject.NULL)
+		val databases = JSONArray()
+		val errors = JSONArray()
+		var truncated = false
+		for ((i, path) in paths.withIndex()) {
+			try {
+				val db = TemplateReader(call, path)
+				databases.put(db.read())
+				truncated = truncated || db.truncated
+			} catch (e: McpToolError) {
+				errors.put(JSONObject().put("database", path).put("error", e.message))
+				if (clock() >= call.deadline) {
+					// Past the time limit every later database fails the same way: stop, as the call is over, but say which were left.
+					for (skipped in paths.drop(i + 1)) errors.put(JSONObject().put("database", skipped).put("error", TIME_LIMIT_SKIP))
+					break
+				}
+			} catch (e: InterruptedException) {
+				throw e
+			} catch (e: Exception) {
+				// One database's odd answer (a value of another type, say) must not lose the others. An Error still propagates.
+				errors.put(JSONObject().put("database", path).put("error", "${e.javaClass.simpleName}: ${e.message}"))
+			}
+		}
+		return out
+			.put("databases", databases)
+			.put("errors", errors)
+			.put("truncated", truncated)
+	}
+
+	/** get_template_variables for one database. */
+	private inner class TemplateReader(
+		val call: Call,
+		val path: String,
+	) {
+		var truncated = false
+
+		// Names, declared types, defaults and CREATE VIRTUAL TABLE statements as long as get_schema reads a statement:
+		// query's 4 KiB would cut a long DEFAULT literal, which a template splices into SQL.
+		private val limits = QueryLimits(MAX_ROWS, MAX_SCHEMA_SQL_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+
+		/**
+		 * Every row of [sql], page by page, up to [MAX_TEMPLATE_ROWS]. A value cut at the text limit sets [truncated] unless
+		 * [cutIsWhole] says the cut part is all this reads of it (row, column).
+		 */
+		private fun rows(
+			sql: String,
+			cutIsWhole: (List<Any?>, Int) -> Boolean = { _, _ -> false },
+		): List<List<Any?>> {
+			val all = ArrayList<List<Any?>>()
+			while (true) {
+				val page = runChecked(call, path, sql, Bind.NONE, all.size.toLong(), limits)
+				for (cell in page.truncatedCellIndexes) {
+					val row = (cell / page.columns.size).toInt()
+					if (!cutIsWhole(page.rows[row], (cell % page.columns.size).toInt())) truncated = true
+				}
+				all.addAll(page.rows)
+				// Pages need not end on the cap (a page stops early at the byte budget), so the last one can cross it too.
+				if (all.size > MAX_TEMPLATE_ROWS || (all.size == MAX_TEMPLATE_ROWS && page.hasMore)) {
+					truncated = true
+					return all.subList(0, MAX_TEMPLATE_ROWS)
+				}
+				if (!page.hasMore) return all
+				if (page.rows.isEmpty()) {
+					// More was promised but none came: the list may be short.
+					truncated = true
+					return all
+				}
+			}
+		}
+
+		/**
+		 * Reads one list that joins `pragma_table_list` to a per-table pragma, handing each row to [onRow]. [sql] takes an
+		 * extra condition on `t.name` (empty for every table). A table the pragma cannot read (a virtual table whose module
+		 * this connection lacks fails with "no such module") would fail the whole join and blank the database, so when the
+		 * join fails each table is read alone and only the one that fails loses this list, with the message in its `error`.
+		 * Nothing from a failed attempt is handed over: [rows] returns only a whole list.
+		 */
+		private fun readPerTable(
+			tables: Map<String, TemplateTable>,
+			sql: (String) -> String,
+			onRow: (List<Any?>) -> Unit,
+		) {
+			try {
+				rows(sql("")).forEach(onRow)
+			} catch (e: McpToolError) {
+				// Past the time limit, or for a failure no single table caused (a dropped connection, an unknown database,
+				// corruption), the database is in errors as before: reading each table would only repeat the failure.
+				if (clock() >= call.deadline || !isPerTableFailure(e)) throw e
+				var failed = 0
+				var first: McpToolError? = null
+				// The row cap is for the list, not for each table: what the tables read so far counts.
+				var total = 0
+				for (table in tables.values) {
+					val remaining = MAX_TEMPLATE_ROWS - total
+					if (remaining <= 0) {
+						truncated = true
+						break
+					}
+					try {
+						val got = rows(sql(" AND t.name = '${table.name.replace("'", "''")}'"))
+						val use =
+							if (got.size > remaining) {
+								truncated = true
+								got.subList(0, remaining)
+							} else {
+								got
+							}
+						use.forEach(onRow)
+						total += use.size
+					} catch (inner: McpToolError) {
+						// A lock, corruption or the time limit is the database's failure, as for the all-tables query.
+						if (clock() >= call.deadline || !isPerTableFailure(inner)) throw inner
+						failed++
+						if (first == null) first = inner
+						if (table.error == null) table.error = inner.message ?: "could not be read"
+					}
+				}
+				// Every table failing is a failure of the database, not of some tables.
+				if (failed > 0 && failed == tables.size) throw first!!
+			}
+		}
+
+		/**
+		 * True for what one table's pragma can raise alone: SQLite's generic error (code 1) for a virtual table whose module
+		 * this connection lacks ("no such module: fts4") or whose constructor fails ("vtable constructor failed").
+		 */
+		private fun isPerTableFailure(e: McpToolError): Boolean =
+			e.details?.optInt("sqlite_code") == 1 &&
+				Regex("no such module|vtable constructor|virtual table", RegexOption.IGNORE_CASE).containsMatchIn(e.message ?: "")
+
+		private fun pragma(name: String) = runChecked(call, path, "PRAGMA $name", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull()
+
+		fun read(): JSONObject {
+			val userVersion = pragma("user_version")
+			val db =
+				JSONObject()
+					.put("path", path)
+					.put("name", File(path).name)
+					.put("library", LIBRARY_DATABASES[File(path).name] ?: JSONObject.NULL)
+					.put("user_version", encodeValue(userVersion))
+					.put("journal_mode", encodeValue(pragma("journal_mode")))
+					.put("page_size", encodeValue(pragma("page_size")))
+					.put("page_count", encodeValue(pragma("page_count")))
+
+			val tables = LinkedHashMap<String, TemplateTable>()
+			var hasSqliteSequence = false
+			for (row in rows("SELECT name, type, wr FROM pragma_table_list WHERE schema = 'main' AND type <> 'view' ORDER BY name")) {
+				val name = row[0] as String
+				if (name == "sqlite_sequence") hasSqliteSequence = true
+				if (isInternal(name)) continue
+				tables[name] = TemplateTable(name, row[1] as String, row[2] == 1L)
+			}
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, c.name, c.type, c.\"notnull\", c.dflt_value, c.pk, c.hidden FROM pragma_table_list AS t, " +
+						"pragma_table_xinfo(t.name, t.schema) AS c WHERE t.schema = 'main' AND t.type <> 'view'$only ORDER BY t.name, c.cid"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
+				// hidden 1 is a virtual table's hidden column (such as FTS's own); 2 and 3 are generated columns.
+				val hidden = row[6] as Long
+				if (hidden == 1L) return@readPerTable
+				table.columns +=
+					JSONObject()
+						.put("name", row[1])
+						.put("declared_type", row[2])
+						.put("not_null", row[3] == 1L)
+						.put("default", row[4] ?: JSONObject.NULL)
+						.put("primary_key", row[5])
+						.put("generated", hidden >= 2L)
+				val pk = row[5] as Long
+				if (pk > 0) table.primaryKey += (pk to row[1] as String)
+			}
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, il.name, il.\"unique\", il.origin, il.partial, ii.name FROM pragma_table_list AS t, " +
+						"pragma_index_list(t.name, t.schema) AS il, pragma_index_xinfo(il.name, t.schema) AS ii " +
+						"WHERE t.schema = 'main' AND t.type IN ('table', 'shadow') AND ii.key = 1$only ORDER BY t.name, il.name, ii.seqno"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
+				val name = row[1] as String
+				val index =
+					table.indexes.getOrPut(name) {
+						JSONObject()
+							.put("name", name)
+							.put("unique", row[2] == 1L)
+							.put("origin", row[3])
+							.put("partial", row[4] == 1L)
+							.put("columns", JSONArray())
+					}
+				index.getJSONArray("columns").put(row[5] ?: JSONObject.NULL)
+			}
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, f.id, f.\"table\", f.\"from\", f.\"to\", f.on_update, f.on_delete FROM pragma_table_list AS t, " +
+						"pragma_foreign_key_list(t.name, t.schema) AS f WHERE t.schema = 'main' AND t.type = 'table'$only " +
+						"ORDER BY t.name, f.id, f.seq"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
+				val key =
+					table.foreignKeys.getOrPut(row[1] as Long) {
+						JSONObject()
+							.put("table", row[2])
+							.put("from", JSONArray())
+							.put("to", JSONArray())
+							.put("on_update", row[5])
+							.put("on_delete", row[6])
+					}
+				key.getJSONArray("from").put(row[3])
+				key.getJSONArray("to").put(row[4] ?: JSONObject.NULL)
+			}
+
+			val views = JSONArray()
+			val triggers = JSONArray()
+			val ftsTables = JSONArray()
+			val ftsSyncTriggers = JSONArray()
+			// A virtual table's module is the word after USING: only that is read of the statement, so a statement cut past it
+			// gives the whole answer.
+			for (row in rows(
+				"SELECT type, name, tbl_name, CASE WHEN type = 'table' THEN sql END FROM sqlite_master " +
+					"WHERE type IN ('view', 'trigger') OR (type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%') ORDER BY type, name",
+			) { row, column -> column == 3 && virtualModule(row[3] as String?) != null }) {
+				val name = row[1] as String
+				when (row[0]) {
+					"view" -> {
+						views.put(JSONObject().put("name", name))
+					}
+
+					"trigger" -> {
+						triggers.put(JSONObject().put("name", name).put("table", row[2]))
+						if (name.startsWith(ROOM_FTS_SYNC_PREFIX)) ftsSyncTriggers.put(name)
+					}
+
+					"table" -> {
+						if (virtualModule(row[3] as String?)?.lowercase() in FTS_MODULES) ftsTables.put(name)
+					}
+				}
+			}
+
+			db.put("tables", JSONArray(tables.values.map { it.toJson() }))
+			db.put("views", views)
+			db.put("triggers", triggers)
+			db.put("fts_tables", ftsTables)
+			db.put("has_sqlite_sequence", hasSqliteSequence)
+			db.put(
+				"room",
+				if (isRoomMasterTable(tables["room_master_table"])) {
+					// Room writes its one row with id 42 (RoomMasterTable.DEFAULT_ID).
+					val hash =
+						runChecked(call, path, "SELECT identity_hash FROM room_master_table WHERE id = 42", Bind.NONE, 0, limits)
+							.rows
+							.firstOrNull()
+							?.firstOrNull()
+					JSONObject()
+						.put("schema_version", encodeValue(userVersion))
+						.put("identity_hash", hash ?: JSONObject.NULL)
+						.put("own_tables", JSONArray(tables.keys.filter { it in ROOM_OWN_TABLES }))
+						.put("fts_sync_triggers", ftsSyncTriggers)
+				} else {
+					JSONObject.NULL
+				},
+			)
+			return db
+		}
+
+		private fun isInternal(name: String) = name.regionMatches(0, "sqlite_", 0, 7, ignoreCase = true)
+
+		/**
+		 * Room's table, by its shape too: an app's own `room_master_table` without the `id` and `identity_hash` columns
+		 * would fail the identity read and with it the whole database, so it is left as an ordinary table.
+		 */
+		private fun isRoomMasterTable(table: TemplateTable?): Boolean {
+			val columns = table?.columns?.map { it.optString("name") } ?: return false
+			return "id" in columns && "identity_hash" in columns
+		}
+	}
+
+	private class TemplateTable(
+		val name: String,
+		val type: String,
+		val withoutRowid: Boolean,
+	) {
+		val columns = mutableListOf<JSONObject>()
+		val primaryKey = mutableListOf<Pair<Long, String>>()
+		val indexes = LinkedHashMap<String, JSONObject>()
+		val foreignKeys = LinkedHashMap<Long, JSONObject>()
+
+		/** Why a list of this table could not be read (a virtual table whose module is missing, say), else null. */
+		var error: String? = null
+
+		fun toJson(): JSONObject =
+			JSONObject()
+				.put("name", name)
+				.put("type", type)
+				.put("without_rowid", withoutRowid)
+				.put("column_count", columns.size)
+				.put("columns", JSONArray(columns))
+				.put("primary_key", JSONArray(primaryKey.sortedBy { it.first }.map { it.second }))
+				.put("indexes", JSONArray(indexes.values))
+				.put("foreign_keys", JSONArray(foreignKeys.values))
+				.put("error", error ?: JSONObject.NULL)
+	}
+
+	/**
+	 * The module of a CREATE VIRTUAL TABLE statement: the name after the table's name and USING, without the quotes SQLite
+	 * allows around it, or null. Read with SQLite's token rules (sqlite_master keeps the text as written): comments may sit
+	 * wherever a space may, and a bare name may hold any non-ASCII character or a `$` after its first, so a quoted table
+	 * name holding "USING" is not read as the module.
+	 */
+	private fun virtualModule(sql: String?): String? {
+		if (sql == null) return null
+		val tokens = SqlTokens(sql)
+		for (keyword in listOf("CREATE", "VIRTUAL", "TABLE")) if (!tokens.next().isKeyword(keyword)) return null
+		var name = tokens.next()
+		if (name.isKeyword("IF")) {
+			if (!tokens.next().isKeyword("NOT") || !tokens.next().isKeyword("EXISTS")) return null
+			name = tokens.next()
+		}
+		if (name?.name == null) return null
+		var after = tokens.next()
+		if (after?.punctuation == '.') {
+			if (tokens.next()?.name == null) return null
+			after = tokens.next()
+		}
+		if (!after.isKeyword("USING")) return null
+		return tokens.next()?.name
+	}
+
+	/** One token: a name (bare or quoted; [bare] says which) or one punctuation character. */
+	private class SqlToken(
+		val name: String?,
+		val bare: Boolean,
+		val punctuation: Char?,
+	)
+
+	private fun SqlToken?.isKeyword(word: String) = this != null && bare && name.equals(word, ignoreCase = true)
+
+	/** Names and punctuation of SQL text as SQLite's tokenizer splits them, skipping spaces and comments. */
+	private class SqlTokens(
+		private val sql: String,
+	) {
+		private var at = 0
+
+		/** The next token, or null at the end or inside an unterminated quote. */
+		fun next(): SqlToken? {
+			skipSpace()
+			if (at >= sql.length) return null
+			val c = sql[at]
+			return when {
+				c == '"' || c == '\'' || c == '`' -> {
+					quoted(c, c)
+				}
+
+				c == '[' -> {
+					quoted('[', ']')
+				}
+
+				isIdChar(c) && c !in '0'..'9' && c != '$' -> {
+					val start = at
+					while (at < sql.length && isIdChar(sql[at])) at++
+					SqlToken(sql.substring(start, at), bare = true, punctuation = null)
+				}
+
+				else -> {
+					at++
+					SqlToken(null, bare = false, punctuation = c)
+				}
+			}
+		}
+
+		/** A quoted name; the closing quote doubled stands for itself, except in [ ]. */
+		private fun quoted(
+			open: Char,
+			close: Char,
+		): SqlToken? {
+			val out = StringBuilder()
+			at++
+			while (at < sql.length) {
+				val c = sql[at++]
+				if (c != close) {
+					out.append(c)
+				} else if (open != '[' && at < sql.length && sql[at] == close) {
+					out.append(c)
+					at++
+				} else {
+					return SqlToken(out.toString(), bare = false, punctuation = null)
+				}
+			}
+			return null
+		}
+
+		private fun skipSpace() {
+			while (at < sql.length) {
+				when {
+					sql[at].isWhitespace() -> {
+						at++
+					}
+
+					sql.startsWith("--", at) -> {
+						val end = sql.indexOf('\n', at)
+						at = if (end < 0) sql.length else end + 1
+					}
+
+					sql.startsWith("/*", at) -> {
+						val end = sql.indexOf("*/", at + 2)
+						at = if (end < 0) sql.length else end + 2
+					}
+
+					else -> {
+						return
+					}
+				}
+			}
+		}
+
+		/** SQLite's IdChar: ASCII letters, digits, `_`, `$`, and every non-ASCII character. */
+		private fun isIdChar(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '$' || c.code >= 0x80
 	}
 
 	/**
