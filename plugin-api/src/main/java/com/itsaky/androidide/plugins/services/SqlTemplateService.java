@@ -8,8 +8,8 @@ import java.util.Map;
  * Renders the open project's SQL templates, for the SQLite debugger's {@code .read}: a plugin such as an MCP client passes the template's path, the variables it fetched from the app ({@code get_template_variables}) and the functions that read the app's data, and gets back the SQL. Rendering happens here because Code on the Go already has Pebble; the apps it builds do not.
  *
  * <p>
- * Templates are Pebble files in the project, such as {@code sqlite/report.sql.peb}, with the engine and settings of Code on the Go's project templates: the delimiters {@code ${{ }}}, {@code ${% %}} and {@code ${# #}}, strict variables (an unknown variable is an error) and Pebble's newline trimming (a closing <code>&#125;&#125;</code>, <code>%&#125;</code> or <code>#&#125;</code> eats the line break after it). One difference: autoescaping is off, as SQL is not HTML. A template quotes what it splices in with two filters: {@code sql_ident} writes an identifier in double quotes, doubling any inside, and {@code sql_literal} writes a literal (a string in single quotes, doubling any inside; a number as is, a negative one in parentheses so that {@code 1-x} cannot become a comment, and an integer past SQLite's 64-bit range fails the render, as SQLite would round it; a boolean as 1 or 0; null as NULL). A value the user supplies should not be spliced at all: write a parameter such as
- * {@code :id} into the SQL and bind the value when running it.
+ * Templates are Pebble files in the project, such as {@code sqlite/report.sql.peb}, with the engine and settings of Code on the Go's project templates: the delimiters {@code ${{ }}}, {@code ${% %}} and {@code ${# #}}, strict variables (an unknown variable is an error) and Pebble's newline trimming (a closing <code>&#125;&#125;</code>, <code>%&#125;</code> or <code>#&#125;</code> eats the line break after it). One difference: autoescaping is off, as SQL is not HTML. A template quotes what it splices in with two filters: {@code sql_ident} writes an identifier in double quotes, doubling any inside, and {@code sql_literal} writes a literal (a string in single quotes, doubling any inside; a number as is, a negative one in parentheses so that {@code 1-x} cannot become a comment, and an integer written as bare digits past SQLite's 64-bit range (a {@link java.math.BigInteger}, or a {@link java.math.BigDecimal} with no fraction or exponent) fails the render, as SQLite would round it; a
+ * {@link Double} or a {@link java.math.BigDecimal} with a fraction or exponent is written as a REAL, so it can round as 0.1 does; a boolean as 1 or 0; null as NULL). A value the user supplies should not be spliced at all: write a parameter such as {@code :id} into the SQL and bind the value when running it.
  *
  * <p>
  * Every render also gets {@code project} ({@code name} and {@code path}, the project root) and {@code render_time} (ISO 8601, UTC). Caller variables may not use those names.
@@ -28,9 +28,9 @@ public interface SqlTemplateService {
 	long MAX_TIMEOUT_MILLIS = 120_000L;
 
 	/**
-	 * Gets Room's exported schemas in the open project: every {@code <class>/<version>.json} file with {@code database.version} and {@code database.identityHash}, outside build output and hidden folders. Room writes them only when {@code exportSchema} is on, so the list can be empty; a migration from version N exists when the file for N does.
+	 * Gets Room's exported schemas in the open project: every {@code <class>/<version>.json} file with {@code database.version} and {@code database.identityHash}, outside build output and hidden folders; folders more than 12 levels below the project root are not searched. Room writes them only when {@code exportSchema} is on, so the list can be empty. The file for version N records the schema at version N; it does not mean a migration from N exists.
 	 *
-	 * @return the schemas, ordered by file name: the folder (the class name), then the version in the file name (not {@code database.version}), then the path; at most 2,000 (the first in that order; the host logs a warning when it stops there, or when it has read 4,000 candidate files), in a list the caller cannot modify (never null; empty when no project is open). A file Room did not write, cannot be read or cannot be parsed (JSON nested more than 64 levels, say) is skipped
+	 * @return the schemas, ordered by file name: the folder (the class name), then the version in the file name (not {@code database.version}), then the path; at most 2,000 (the first in that order; the host logs a warning when it stops there, or when it has read 4,000 candidate files; past 50,000 candidate files the set is cut in walk order, then sorted, so the cut is not in this order), in a list the caller cannot modify (never null; empty when no project is open). A file Room did not write, cannot be read or cannot be parsed (JSON nested more than 64 levels, say) is skipped
 	 * @throws SecurityException
 	 *             if the plugin lacks the {@code debugger.endpoints} permission
 	 * @throws IllegalStateException
@@ -44,9 +44,9 @@ public interface SqlTemplateService {
 	List<RoomSchema> getRoomSchemas() throws InterruptedException;
 
 	/**
-	 * Lists the SQL templates in the open project: the files whose names end in {@code .sql.peb}, outside build output and hidden folders.
+	 * Lists the SQL templates in the open project: the files whose names end in {@code .sql.peb}, outside build output and hidden folders; folders more than 12 levels below the project root are not searched.
 	 *
-	 * @return their paths relative to the project root, with {@code /} separators, sorted, at most 2,000 (the first in that order; the host logs a warning when it stops there), in a list the caller cannot modify (never null; empty when no project is open)
+	 * @return their paths relative to the project root, with {@code /} separators, sorted, at most 2,000 (the first in that order; the host logs a warning when it stops there; past 50,000 candidate files the set is cut in walk order, then sorted, so the cut is not in this order), in a list the caller cannot modify (never null; empty when no project is open)
 	 * @throws SecurityException
 	 *             if the plugin lacks the {@code debugger.endpoints} permission
 	 * @throws IllegalStateException
@@ -79,7 +79,7 @@ public interface SqlTemplateService {
 	 * @param variables
 	 *            the variables, by name (not {@code project} or {@code render_time})
 	 * @param functions
-	 *            the functions, by name: letters, digits and {@code _}, not starting with a digit, and not a Pebble built-in function or one of the filter names
+	 *            the functions, by name: letters, digits and {@code _}, not starting with a digit, and not a Pebble built-in function or the name of a filter this engine adds ({@code sql_ident}, {@code sql_literal}, {@code replace}, {@code join}, {@code split})
 	 * @param timeoutMillis
 	 *            the time limit, from 1 to {@link #MAX_TIMEOUT_MILLIS}
 	 * @return the SQL, at most 4 Mi characters
