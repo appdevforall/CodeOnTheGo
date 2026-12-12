@@ -1047,7 +1047,7 @@
 	<string name="loading_project">Loading project…</string>
 	<string name="project_directory_invalid">%s is not a valid Android project folder. Please open another folder instead.</string>
 	<string name="open_from_folder">Open from folder</string>
-	<string name="msg_delete_selected_project">Are you sure want to delete the selected project(s)? This action cannot be undone.</string>
+	<string name="msg_delete_selected_project">Are you sure you want to delete the selected project(s)? This action cannot be undone.</string>
 	<string name="feedback_email">feedback@appdevforall.org</string>
 	<string name="no_email_apps">No email apps found</string>
 	<string name="msg_internet_access_required">Internet access is required.</string>
@@ -1561,7 +1561,7 @@
 	<string name="tab_plugins">Plugins</string>
 	<string name="tab_templates">Templates</string>
 	<string name="no_templates_found">No templates found</string>
-	<string name="no_templates_found_hint">Templates you download show up here for installing</string>
+	<string name="no_templates_found_hint">Downloaded templates are listed here.</string>
 	<string name="status_template_installed">Installed</string>
 	<string name="status_template_not_installed">Not installed</string>
 	<string name="template_provenance_plugin">From plugin</string>
