@@ -684,4 +684,27 @@ class TemplateVariablesTest {
 			assertEquals(create, listOf("f"), db.getJSONArray("fts_tables").values())
 		}
 	}
+
+	// F1083: the module is found as SQLite's tokenizer finds it: non-ASCII and $ in a bare name, comments between parts.
+	@Test fun aModuleIsFoundAfterANonAsciiNameOrAComment() {
+		val missed =
+			listOf(
+				"CREATE VIRTUAL TABLE índice USING fts5(a)",
+				"CREATE VIRTUAL TABLE t\$x USING fts5(a)",
+				"CREATE VIRTUAL TABLE t /*x*/ USING fts5(a)",
+				"CREATE VIRTUAL TABLE t -- x\n USING fts4(a)",
+				"CREATE VIRTUAL TABLE main/* a */./* b */\"x\"USING/*c*/fts3(a)",
+			).filter { create ->
+				engine.answer = { path, w, sql, a ->
+					if (path == "/data/app.db" && sql.startsWith("SELECT type, name, tbl_name")) {
+						rows(listOf("table", "f", "f", create))
+					} else {
+						roomSchema(path, w, sql, a)
+					}
+				}
+				val db = call(JSONObject().put("database", "/data/app.db")).getJSONArray("databases").getJSONObject(0)
+				db.getJSONArray("fts_tables").values() != listOf("f")
+			}
+		assertEquals(emptyList<String>(), missed)
+	}
 }

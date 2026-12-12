@@ -91,20 +91,6 @@ class DatabaseTools internal constructor(
 		val ROOM_OWN_TABLES = setOf("room_master_table", "room_table_modification_log")
 		private val FTS_MODULES = setOf("fts3", "fts4", "fts5")
 
-		/** A name in a CREATE statement: bare, or in any of SQLite's quotes ("", '', ``, []). */
-		private const val SQL_NAME = "(?:\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\\[[^\\]]*]|\\w+)"
-
-		/**
-		 * The module of a CREATE VIRTUAL TABLE statement: the table name (and schema) is skipped first, so a quoted name
-		 * holding "USING" is not read as the module. One group per quoting of the module, one of them set.
-		 */
-		private val VIRTUAL_MODULE =
-			Regex(
-				"^\\s*CREATE\\s+VIRTUAL\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:$SQL_NAME\\s*\\.\\s*)?$SQL_NAME\\s*" +
-					"\\bUSING\\s+(?:\"(\\w+)\"|'(\\w+)'|`(\\w+)`|\\[(\\w+)]|(\\w+))",
-				RegexOption.IGNORE_CASE,
-			)
-
 		/** Bound values stop being recorded this long after the last get_events call. */
 		const val EVENTS_IDLE_MS = 60_000L
 
@@ -1279,15 +1265,121 @@ class DatabaseTools internal constructor(
 				.put("error", error ?: JSONObject.NULL)
 	}
 
-	/** The module of a CREATE VIRTUAL TABLE statement: the word after the name and USING, without the quotes SQLite allows around it. */
-	private fun virtualModule(sql: String?): String? =
-		sql?.let { text ->
-			VIRTUAL_MODULE
-				.find(text)
-				?.groupValues
-				?.drop(1)
-				?.firstOrNull { it.isNotEmpty() }
+	/**
+	 * The module of a CREATE VIRTUAL TABLE statement: the name after the table's name and USING, without the quotes SQLite
+	 * allows around it, or null. Read with SQLite's token rules (sqlite_master keeps the text as written): comments may sit
+	 * wherever a space may, and a bare name may hold any non-ASCII character or a `$` after its first, so a quoted table
+	 * name holding "USING" is not read as the module.
+	 */
+	private fun virtualModule(sql: String?): String? {
+		if (sql == null) return null
+		val tokens = SqlTokens(sql)
+		for (keyword in listOf("CREATE", "VIRTUAL", "TABLE")) if (!tokens.next().isKeyword(keyword)) return null
+		var name = tokens.next()
+		if (name.isKeyword("IF")) {
+			if (!tokens.next().isKeyword("NOT") || !tokens.next().isKeyword("EXISTS")) return null
+			name = tokens.next()
 		}
+		if (name?.name == null) return null
+		var after = tokens.next()
+		if (after?.punctuation == '.') {
+			if (tokens.next()?.name == null) return null
+			after = tokens.next()
+		}
+		if (!after.isKeyword("USING")) return null
+		return tokens.next()?.name
+	}
+
+	/** One token: a name (bare or quoted; [bare] says which) or one punctuation character. */
+	private class SqlToken(
+		val name: String?,
+		val bare: Boolean,
+		val punctuation: Char?,
+	)
+
+	private fun SqlToken?.isKeyword(word: String) = this != null && bare && name.equals(word, ignoreCase = true)
+
+	/** Names and punctuation of SQL text as SQLite's tokenizer splits them, skipping spaces and comments. */
+	private class SqlTokens(
+		private val sql: String,
+	) {
+		private var at = 0
+
+		/** The next token, or null at the end or inside an unterminated quote. */
+		fun next(): SqlToken? {
+			skipSpace()
+			if (at >= sql.length) return null
+			val c = sql[at]
+			return when {
+				c == '"' || c == '\'' || c == '`' -> {
+					quoted(c, c)
+				}
+
+				c == '[' -> {
+					quoted('[', ']')
+				}
+
+				isIdChar(c) && c !in '0'..'9' && c != '$' -> {
+					val start = at
+					while (at < sql.length && isIdChar(sql[at])) at++
+					SqlToken(sql.substring(start, at), bare = true, punctuation = null)
+				}
+
+				else -> {
+					at++
+					SqlToken(null, bare = false, punctuation = c)
+				}
+			}
+		}
+
+		/** A quoted name; the closing quote doubled stands for itself, except in [ ]. */
+		private fun quoted(
+			open: Char,
+			close: Char,
+		): SqlToken? {
+			val out = StringBuilder()
+			at++
+			while (at < sql.length) {
+				val c = sql[at++]
+				if (c != close) {
+					out.append(c)
+				} else if (open != '[' && at < sql.length && sql[at] == close) {
+					out.append(c)
+					at++
+				} else {
+					return SqlToken(out.toString(), bare = false, punctuation = null)
+				}
+			}
+			return null
+		}
+
+		private fun skipSpace() {
+			while (at < sql.length) {
+				when {
+					sql[at].isWhitespace() -> {
+						at++
+					}
+
+					sql.startsWith("--", at) -> {
+						val end = sql.indexOf('\n', at)
+						at = if (end < 0) sql.length else end + 1
+					}
+
+					sql.startsWith("/*", at) -> {
+						val end = sql.indexOf("*/", at + 2)
+						at = if (end < 0) sql.length else end + 2
+					}
+
+					else -> {
+						return
+					}
+				}
+			}
+		}
+
+		/** SQLite's IdChar: ASCII letters, digits, `_`, `$`, and every non-ASCII character. */
+		private fun isIdChar(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '$' || c.code >= 0x80
+	}
 
 	/**
 	 * [name] as the shell names a suggested index (child table, "_", its columns), or with "_2", "_3" and so on added

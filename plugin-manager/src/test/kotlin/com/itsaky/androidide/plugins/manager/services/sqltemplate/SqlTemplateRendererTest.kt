@@ -475,8 +475,9 @@ class SqlTemplateRendererTest {
 				}
 			}
 		try {
-			assertThat(failure("x", mapOf("b" to blocking), timeoutMillis = 1_000)).contains("did not finish within 1000 ms")
-			// U15: the render thread reaches the walk well within the 1 s limit, and the time limit interrupts it there.
+			assertThat(failure("x", mapOf("b" to blocking), timeoutMillis = 3_000)).contains("did not finish within 3000 ms")
+			// U15: the render thread reaches the walk well within the limit, and the time limit interrupts it there. The limit
+			// is 3 s, not less, so that a busy machine still starts the thread before it (F1084).
 			assertThat(waiting.await(5, TimeUnit.SECONDS)).isTrue()
 			assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue()
 		} finally {
