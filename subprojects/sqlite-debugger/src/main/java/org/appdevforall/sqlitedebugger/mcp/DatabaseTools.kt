@@ -11,6 +11,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * The debugger's MCP tools, all read-only: they open server connections through [engine] with
@@ -19,14 +21,16 @@ import java.util.TimerTask
  * refused before the engine is called (opening a file Android's SQLite has open, with the
  * extension's SQLite, can corrupt it).
  *
- * One lock guards the cached server connections and every query, so tool calls run one at a time:
+ * One lock guards the cached server connections and every query, so statements run one at a time:
  * a slow query (up to [DEADLINE_MS]) makes the others wait. That is accepted: the debugger serves
- * one agent, and a connection per call would open the app's file many times over. The time limit
- * belongs to the POST ([McpProtocol] passes it in): it starts when the POST is handled and is shared
- * by every call of a batch, so waits for the lock count and the server gives up before the client
- * does; a call that waited at least half the limit says so in its error. A call that starts after
- * the limit fails at once, as the engine refuses to start a query past its deadline; the tools that
- * run no SQL (list_databases, list_connections, get_events) still answer, as they are quick.
+ * one agent, and a connection per call would open the app's file many times over. The tools that run
+ * no SQL (list_databases, list_connections, get_events) don't take it, so they answer while a query
+ * runs. The time limit belongs to the POST ([McpProtocol] passes it in): it starts when the POST is
+ * handled and is shared by every call of a batch, so waits for the lock count and the server gives up
+ * before the client does; a call that waited at least half the limit says so in its error. A call
+ * that starts after the limit fails at once, as the engine refuses to start a query past its deadline.
+ * When the client stops waiting (the call's [McpCancel] fires), a call waiting for the lock gives up and
+ * a running statement is interrupted, so the next call need not wait for a result nobody will read.
  */
 class DatabaseTools internal constructor(
 	private val engine: DebugEngine,
@@ -34,12 +38,15 @@ class DatabaseTools internal constructor(
 	private val databaseDir: File?,
 	private val clock: () -> Long,
 	private val idleScheduler: IdleScheduler,
+	/** One line per tool call: its name, timings and outcome. Never given SQL, arguments or results. */
+	private val log: (String) -> Unit = {},
 ) {
 	constructor(
 		engine: DebugEngine,
 		databaseDir: File? = null,
 		clock: () -> Long = System::currentTimeMillis,
-	) : this(engine, databaseDir, clock, TimerIdleScheduler())
+		log: (String) -> Unit = {},
+	) : this(engine, databaseDir, clock, TimerIdleScheduler(), log)
 
 	companion object {
 		const val DEFAULT_MAX_ROWS = 100
@@ -69,6 +76,9 @@ class DatabaseTools internal constructor(
 
 		/** Bound values stop being recorded this long after the last get_events call. */
 		const val EVENTS_IDLE_MS = 60_000L
+
+		/** How often a call waiting for the lock checks whether it was cancelled or ran out of time. */
+		private const val LOCK_POLL_MS = 50L
 
 		private const val MAX_SAFE_INTEGER = 9007199254740992L // 2^53
 		private val SIDE_FILE_SUFFIXES = listOf("-wal", "-shm", "-journal")
@@ -143,8 +153,24 @@ class DatabaseTools internal constructor(
 		fun quoteIdentifier(name: String) = "\"" + name.replace("\"", "\"\"") + "\""
 	}
 
-	private val lock = Any()
+	/** Guards [serverConnections] and every statement: see the class comment. */
+	private val lock = ReentrantLock()
 	private val serverConnections = HashMap<String, CachedConnection>()
+
+	/** The connection whose statement is running, for [onServerStopped] to interrupt. */
+	@Volatile private var runningConnection: ServerConnection? = null
+
+	/**
+	 * Set while [onServerStopped] runs: a statement about to start fails instead, as one already running is
+	 * interrupted. Set before [runningConnection] is read, and read after it is set, so one of the two sees the other.
+	 */
+	@Volatile private var stopping = false
+
+	/**
+	 * Guards the idle-client state below, apart from [lock] so get_events and the idle timer never wait for a
+	 * query. The engine's setClientConnected is an atomic store, safe while a statement runs.
+	 */
+	private val stateLock = Any()
 	private var clientConnected = false
 	private var lastEventsCallMs = 0L
 	private var cancelIdleCheck: (() -> Unit)? = null
@@ -156,27 +182,95 @@ class DatabaseTools internal constructor(
 		val appConnectionIds: Set<Long>,
 	)
 
-	/** One tool call: its deadline, the POST's (or its own when none was set), and the time it has spent waiting for [lock]. */
+	/**
+	 * One tool call: its deadline, the POST's (or its own when none was set), the time it has spent waiting
+	 * for [lock], and its [cancel].
+	 */
 	private inner class Call(
 		postDeadline: Long?,
+		val cancel: McpCancel,
 	) {
 		val deadline = postDeadline ?: (clock() + DEADLINE_MS)
 		var waitedMs = 0L
 
+		/**
+		 * [ReentrantLock.tryLock] for one poll; a thread interrupt is a cancel, with the flag kept for the caller.
+		 * [before] is when the wait began, so the wait is counted on that exit too.
+		 */
+		private fun tryLockOrCancel(before: Long): Boolean =
+			try {
+				lock.tryLock(LOCK_POLL_MS, TimeUnit.MILLISECONDS)
+			} catch (e: InterruptedException) {
+				Thread.currentThread().interrupt()
+				waitedMs += clock() - before
+				throw cancelledError()
+			}
+
+		/** Runs [block] holding [lock]. Gives up waiting for it when the call is cancelled or its time is up. */
 		fun <T> locked(block: () -> T): T {
 			val before = clock()
-			return synchronized(lock) {
+			if (cancel.cancelled) throw cancelledError()
+			while (!tryLockOrCancel(before)) {
+				if (cancel.cancelled) {
+					waitedMs += clock() - before
+					throw cancelledError()
+				}
+				if (clock() >= deadline) {
+					// The same error as the engine's for a query that starts past its deadline.
+					waitedMs += clock() - before
+					val message = "the time limit passed before the query started"
+					val details = sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT)
+					throw if (waitedMs * 2 >= DEADLINE_MS) waitedTooLong(message, waitedMs, details) else McpToolError(message, details)
+				}
+			}
+			try {
 				waitedMs += clock() - before
-				block()
+				return block()
+			} finally {
+				lock.unlock()
 			}
 		}
 	}
 
+	private fun stoppingError() =
+		McpToolError(
+			"The call was stopped: the server is stopping.",
+			sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT).put("server_stopping", true),
+		)
+
+	private fun cancelledError() =
+		McpToolError(
+			"The call was cancelled: the client stopped waiting for it.",
+			sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT).put("cancelled", true),
+		)
+
+	private fun sqliteCodeDetails(code: Int) = JSONObject().put("sqlite_code", code)
+
+	/** The time-limit error of a call that spent at least half its limit waiting for [lock], for the agent to retry. */
+	private fun waitedTooLong(
+		message: String,
+		waited: Long,
+		details: JSONObject?,
+	) = McpToolError(
+		"$message (this call waited ${waited / 1000.0} s of its ${DEADLINE_MS / 1000} s for another tool " +
+			"call to finish; tool calls run one at a time, so retry it)",
+		details,
+	)
+
 	/** Closes the server connections and tells the engine no client is watching. Call when the server stops. */
 	fun onServerStopped() {
-		synchronized(lock) {
+		// Stops a running statement first, so this doesn't wait for it.
+		stopping = true
+		runningConnection?.interrupt()
+		lock.lock()
+		try {
 			serverConnections.values.forEach { runCatching { it.connection.close() } }
 			serverConnections.clear()
+		} finally {
+			stopping = false
+			lock.unlock()
+		}
+		synchronized(stateLock) {
 			cancelPendingIdleCheck()
 			if (clientConnected) {
 				clientConnected = false
@@ -190,7 +284,7 @@ class DatabaseTools internal constructor(
 	 * expanding every statement costs memory, and nobody is reading. Checked on every tool call and
 	 * by a timer, so it also happens when no call comes.
 	 */
-	fun expireIdleClient() = synchronized(lock) { expireIdleClientLocked() }
+	fun expireIdleClient() = synchronized(stateLock) { expireIdleClientLocked() }
 
 	private fun expireIdleClientLocked() {
 		if (clientConnected && clock() - lastEventsCallMs >= EVENTS_IDLE_MS) {
@@ -199,21 +293,21 @@ class DatabaseTools internal constructor(
 		}
 	}
 
-	/** Cancels the pending check, and a check already running no longer reschedules. [lock] held. */
+	/** Cancels the pending check, and a check already running no longer reschedules. [stateLock] held. */
 	private fun cancelPendingIdleCheck() {
 		idleCheckGeneration++
 		cancelIdleCheck?.invoke()
 		cancelIdleCheck = null
 	}
 
-	/** At most one check is pending: each one cancels the one before it. [lock] held. */
+	/** At most one check is pending: each one cancels the one before it. [stateLock] held. */
 	private fun scheduleIdleCheck() {
 		cancelPendingIdleCheck()
 		val generation = idleCheckGeneration
 		cancelIdleCheck =
 			idleScheduler.schedule(EVENTS_IDLE_MS / 4) {
 				expireIdleClient()
-				synchronized(lock) {
+				synchronized(stateLock) {
 					if (clientConnected && idleCheckGeneration == generation) scheduleIdleCheck()
 				}
 			}
@@ -324,10 +418,26 @@ class DatabaseTools internal constructor(
 		description: String,
 		inputSchema: JSONObject = JSONObject().put("type", "object").put("properties", JSONObject()).put("additionalProperties", false),
 		run: (Call, JSONObject) -> JSONObject,
-	) = McpTool(name, title, description, inputSchema, readOnly = true, run = { args, deadline ->
-		val call = Call(deadline)
-		call.locked { expireIdleClientLocked() }
-		run(call, args)
+	) = McpTool(name, title, description, inputSchema, readOnly = true, run = { args, deadline, cancel ->
+		val call = Call(deadline, cancel)
+		val start = clock()
+		synchronized(stateLock) { expireIdleClientLocked() }
+		var outcome = "error"
+		try {
+			run(call, args).also { outcome = "ok" }
+		} catch (e: McpToolError) {
+			outcome =
+				when {
+					e.details?.optBoolean("cancelled") == true -> "cancelled"
+					e.details?.optBoolean("server_stopping") == true -> "server stopping"
+					e.details?.optInt("sqlite_code") == DebugEngineException.SQLITE_INTERRUPT -> "time limit"
+					else -> "error"
+				}
+			throw e
+		} finally {
+			val total = clock() - start
+			log("$name: waited ${call.waitedMs} ms for the lock, ran ${total - call.waitedMs} ms, $outcome")
+		}
 	})
 
 	private fun prop(
@@ -489,6 +599,8 @@ class DatabaseTools internal constructor(
 							limits,
 						).rows.firstOrNull()?.firstOrNull()
 					} catch (e: McpToolError) {
+						// One table's failure is its count's text; a cancel or a server stop ends the call.
+						if (e.details?.optBoolean("cancelled") == true || e.details?.optBoolean("server_stopping") == true) throw e
 						e.message
 					}
 				counts.put(t, encodeValue(n))
@@ -532,7 +644,7 @@ class DatabaseTools internal constructor(
 				else -> throw McpToolError("run must be a string.")
 			}
 		val otherRun = run != null && run != engine.runId
-		synchronized(lock) {
+		synchronized(stateLock) {
 			lastEventsCallMs = clock()
 			if (!clientConnected) {
 				engine.setClientConnected(true)
@@ -666,18 +778,32 @@ class DatabaseTools internal constructor(
 							if (ids.isEmpty()) throw unknownDatabase(path, knownPaths(live))
 							CachedConnection(engine.openServerConnection(path, writable = false), ids)
 						}.connection
-				conn.query(sql, bind, offset, limits, call.deadline)
+				runningConnection = conn
+				try {
+					if (stopping) throw stoppingError()
+					// A cancel from here on reaches the query: the engine keeps one that comes before it starts.
+					// Once this block is closed no cancel action runs, so clearInterrupt drops any it left behind.
+					try {
+						call.cancel.onCancel { conn.interrupt() }.use {
+							if (call.cancel.cancelled) throw cancelledError()
+							conn.query(sql, bind, offset, limits, call.deadline)
+						}
+					} finally {
+						conn.clearInterrupt()
+					}
+				} finally {
+					runningConnection = null
+				}
 			} catch (e: DebugEngineException) {
 				val error = engineError(e)
+				// Only an interrupted statement counts as cancelled: one that finished first keeps its own result or error.
+				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && call.cancel.cancelled) throw cancelledError()
+				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && stopping) throw stoppingError()
 				// The time limit counts the call's waits for the lock, so a quick query can run out of time
 				// behind a slow call: say so, for the agent to retry, not simplify it.
 				val waited = call.waitedMs
 				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && waited * 2 >= DEADLINE_MS) {
-					throw McpToolError(
-						"${error.message} (this call waited ${waited / 1000.0} s of its ${DEADLINE_MS / 1000} s for another tool " +
-							"call to finish; tool calls run one at a time, so retry it)",
-						error.details,
-					)
+					throw waitedTooLong(error.message ?: "", waited, error.details)
 				}
 				throw error
 			}
@@ -702,7 +828,7 @@ class DatabaseTools internal constructor(
 	}
 
 	private fun engineError(e: DebugEngineException) =
-		McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", JSONObject().put("sqlite_code", e.sqliteCode))
+		McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", sqliteCodeDetails(e.sqliteCode))
 
 	private fun stringArg(
 		args: JSONObject,

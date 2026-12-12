@@ -1,5 +1,9 @@
 package org.appdevforall.sqlitedebugger.engine
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicInteger
+
 /**
  * A [DebugEngine] for JVM tests of the server (ADFA-7136): connections and events are set by the
  * test, and each query is answered by [answer]. It keeps the real engine's rules that the server
@@ -34,6 +38,21 @@ class FakeDebugEngine(
 	/** How many times the server asked to open one, counted before any refusal: [openedServerConnections] holds only successes. */
 	var openAttempts = 0
 		private set
+
+	/**
+	 * When set, each query waits on it before answering. [ServerConnection.interrupt] opens it for the
+	 * query waiting on it, which then fails with SQLITE_INTERRUPT, as the native one does.
+	 */
+	@Volatile var queryGate: CountDownLatch? = null
+
+	/** Released by each query that starts waiting on [queryGate]. */
+	val queriesWaiting = Semaphore(0)
+
+	/** Interrupts that reached a running query. */
+	val interrupts = AtomicInteger()
+
+	/** Runs at the start of each query, before it takes a pending interrupt: a test seam for a cancel that comes just then. */
+	@Volatile var beforeQuery: (() -> Unit)? = null
 
 	/** How many server connections were closed. */
 	var closedServerConnections = 0
@@ -102,6 +121,30 @@ class FakeDebugEngine(
 		return object : ServerConnection {
 			private var closed = false
 
+			// As the native connection: an interrupt while no query runs is kept for the next query.
+			private val state = Any()
+			private var querying = false
+			private var pendingInterrupt = false
+			private var waitingOn: CountDownLatch? = null
+
+			@Volatile private var interrupted = false
+
+			override fun interrupt() {
+				synchronized(state) {
+					if (!querying) {
+						pendingInterrupt = true
+						return
+					}
+					interrupted = true
+					interrupts.incrementAndGet()
+					waitingOn?.countDown()
+				}
+			}
+
+			override fun clearInterrupt() {
+				synchronized(state) { pendingInterrupt = false }
+			}
+
 			override fun query(
 				sql: String,
 				args: List<Any?>,
@@ -110,6 +153,37 @@ class FakeDebugEngine(
 				deadlineMillis: Long,
 			): QueryResult {
 				check(!closed) { "closed" }
+				beforeQuery?.invoke()
+				synchronized(state) {
+					if (pendingInterrupt) {
+						pendingInterrupt = false
+						throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+					}
+					querying = true
+					interrupted = false
+				}
+				try {
+					return answerQuery(sql, args, offset, limits)
+				} finally {
+					synchronized(state) {
+						querying = false
+						waitingOn = null
+					}
+				}
+			}
+
+			private fun answerQuery(
+				sql: String,
+				args: List<Any?>,
+				offset: Long,
+				limits: QueryLimits,
+			): QueryResult {
+				queryGate?.let { gate ->
+					synchronized(state) { waitingOn = gate }
+					queriesWaiting.release()
+					if (!interrupted) gate.await()
+					if (interrupted) throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+				}
 				val all = answer(path, writable, sql, args)
 				val skip = offset.toInt().coerceAtMost(all.rows.size)
 				val rest = all.rows.drop(skip)

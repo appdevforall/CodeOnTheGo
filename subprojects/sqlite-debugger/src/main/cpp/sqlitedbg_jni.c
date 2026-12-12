@@ -8,6 +8,7 @@
 
 #include <dlfcn.h>
 #include <jni.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -194,11 +195,64 @@ static void bridge_close(JNIEnv *env, jclass cls, jlong handle) {
 	sqlite3_close_v2((sqlite3 *)(intptr_t)handle);
 }
 
+#define CANCELLED_MESSAGE "the query was cancelled"
+
 typedef struct deadline {
 	int64_t at_ms;
 	int hit;
-	int capped;  // at_ms is the non-WAL cap, earlier than the call's own deadline
+	int capped;     // at_ms is the non-WAL cap, earlier than the call's own deadline
+	int cancelled;  // set by bridge_interrupt from another thread; read and written with __atomic
 } deadline;
+
+// The calls running in bridge_query, so bridge_interrupt reaches a handle only while a call is inside it:
+// sqlite3_interrupt must not be called on a connection that is closed or closing. Each node lives on its
+// call's stack, linked in and out under g_active_mu.
+typedef struct active_call {
+	sqlite3 *db;
+	deadline *dl;
+	struct active_call *next;
+} active_call;
+static pthread_mutex_t g_active_mu = PTHREAD_MUTEX_INITIALIZER;
+static active_call *g_active;
+
+static void active_add(active_call *a) {
+	pthread_mutex_lock(&g_active_mu);
+	a->next = g_active;
+	g_active = a;
+	pthread_mutex_unlock(&g_active_mu);
+}
+
+static void active_remove(active_call *a) {
+	pthread_mutex_lock(&g_active_mu);
+	for (active_call **p = &g_active; *p; p = &(*p)->next) {
+		if (*p == a) {
+			*p = a->next;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&g_active_mu);
+}
+
+// The flag is what stops the statement: SQLite clears sqlite3_interrupt's own flag when a statement or a
+// prepare starts with no other statement active, so an interrupt that lands between two statements of
+// this call (the journal-mode check, then the query) would be lost. progress_cb sees the flag at its next
+// check; sqlite3_interrupt also stops a step that is between checks.
+static jboolean bridge_interrupt(JNIEnv *env, jclass cls, jlong handle) {
+	(void)env;
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
+	jboolean hit = JNI_FALSE;
+	pthread_mutex_lock(&g_active_mu);
+	for (active_call *a = g_active; a; a = a->next) {
+		if (a->db == db) {
+			__atomic_store_n(&a->dl->cancelled, 1, __ATOMIC_RELAXED);
+			sqlite3_interrupt(db);
+			hit = JNI_TRUE;
+		}
+	}
+	pthread_mutex_unlock(&g_active_mu);
+	return hit;
+}
 
 // Whether the database is in WAL mode. PRAGMA journal_mode without a value only reads the mode. Any
 // failure counts as not WAL, which is the safe answer: the statement then gets the short cap.
@@ -215,6 +269,7 @@ static int is_wal_mode(sqlite3 *db) {
 
 static int progress_cb(void *p) {
 	deadline *d = (deadline *)p;
+	if (__atomic_load_n(&d->cancelled, __ATOMIC_RELAXED)) return 1;
 	if (now_ms() < d->at_ms) return 0;
 	d->hit = 1;
 	return 1;
@@ -356,11 +411,14 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 	jobjectArray result = NULL;
 	jlong *cut_cells = NULL;  // row * columns + column of each cut cell
 	size_t cut_n = 0, cut_cap = 0;
-	deadline dl = {(int64_t)deadline_ms, 0, 0};
+	deadline dl = {(int64_t)deadline_ms, 0, 0, 0};
+	active_call active = {db, &dl, NULL};
 	int handler_set = 0;
 	const char *message = NULL;
 	int rc;
 
+	// From here until done, bridge_interrupt can reach this call; it is removed there.
+	active_add(&active);
 	if (now_ms() >= dl.at_ms) {
 		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
 		goto done;
@@ -371,7 +429,10 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 	rc = prepare_one(db, sql_chars, sql_len, &st, &message);
 	(*env)->ReleaseStringChars(env, sql, sql_chars);
 	if (rc != SQLITE_OK) {
-		throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
+		if (rc == SQLITE_INTERRUPT && __atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED))
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		else
+			throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
 		goto done;
 	}
 
@@ -422,7 +483,25 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 	int has_more = 0, row_count = 0;
 	int64_t total = 0;
 	jlong skipped = 0;
+	// A statement that ends within 1,000 VM steps never reaches progress_cb, and its first step clears
+	// sqlite3_interrupt's flag: a cancel that came before it would otherwise be ignored. This check stops
+	// one that came before here; the check of each row below stops one that came between here and the
+	// first step. A statement that ends with no row after such a late cancel has finished and keeps its
+	// result.
+	if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+		throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		goto done;
+	}
+#ifdef SQLITEDBG_JNI_TEST
+	// Host JNI test only (test.sh defines it; the CMake build never does): a cancel that lands between the
+	// check above and the first step, which a race reaches only by chance.
+	if (strncmp(sqlite3_sql(st), "/*cancel-before-first-step*/", 28) == 0) bridge_interrupt(env, cls, handle);
+#endif
 	while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+		if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+			goto done;
+		}
 		if (skipped < offset) {
 			skipped++;
 			continue;
@@ -472,7 +551,10 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 		row_count++;
 	}
 	if (!has_more && rc != SQLITE_DONE) {
-		if (dl.hit && rc == SQLITE_INTERRUPT && dl.capped) {
+		// Cancelled only when the statement was stopped: one that finished first keeps its result.
+		if (rc == SQLITE_INTERRUPT && __atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		} else if (dl.hit && rc == SQLITE_INTERRUPT && dl.capped) {
 			char msg[256];
 			snprintf(msg, sizeof msg,
 			         "the statement was stopped after %.1f s: this database is not in WAL mode, so a longer read would "
@@ -499,6 +581,9 @@ done:
 	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
 	sqlite3_finalize(st);
 	free(cut_cells);
+	// Before the rollback below: an interrupt that reached it could make it fail. A late sqlite3_interrupt
+	// left set is cleared by SQLite when the next statement or prepare starts.
+	active_remove(&active);
 	// Backstop: a transaction left open (a writable connection, or a way past the authorizer)
 	// would hold a lock on the app's database until the next query. A failure is the call's error,
 	// unless the query already failed: that error is kept.
@@ -551,6 +636,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"setClientConnected", "(Z)V", (void *)bridge_set_client_connected},
 	    {"openServer", "([BZ)J", (void *)bridge_open_server},
 	    {"query", "(JLjava/lang/String;[Ljava/lang/Object;JIIIIJ)[Ljava/lang/Object;", (void *)bridge_query},
+	    {"interrupt", "(J)Z", (void *)bridge_interrupt},
 	    {"close", "(J)V", (void *)bridge_close},
 	};
 	jclass bridge = (*env)->FindClass(env, BRIDGE_CLASS);

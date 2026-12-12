@@ -3,12 +3,56 @@ package org.appdevforall.sqlitedebugger.mcp
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.math.BigDecimal
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Tells a running tool call that nobody will read its result: the client closed its connection, or
+ * sent notifications/cancelled. A tool that blocks registers what stops it with [onCancel].
+ */
+class McpCancel {
+	@Volatile var cancelled = false
+		private set
+
+	/** Why, once [cancelled]; for the log and the error, never the request's content. */
+	@Volatile var reason: String? = null
+		private set
+
+	private val actions = ArrayList<() -> Unit>()
+
+	/**
+	 * Marks this cancelled and runs every registered action, once. The actions run under this object's
+	 * monitor, so a registration that [onCancel]'s result closes is never still running afterwards: a
+	 * late interrupt cannot reach the next call on the same connection.
+	 */
+	fun cancel(reason: String) {
+		synchronized(this) {
+			if (cancelled) return
+			this.reason = reason
+			cancelled = true
+			actions.forEach { runCatching { it() } }
+			actions.clear()
+		}
+	}
+
+	/** Runs [action] on [cancel], or at once when already cancelled. Close the result when the work is done. */
+	fun onCancel(action: () -> Unit): AutoCloseable {
+		synchronized(this) {
+			if (!cancelled) {
+				actions += action
+				return AutoCloseable { synchronized(this) { actions.remove(action) } }
+			}
+		}
+		action()
+		return AutoCloseable {}
+	}
+}
 
 /**
  * A tool an MCP client can call. [run] gets the call's arguments (an empty object when none were
  * sent) and the time limit of its POST (see [McpProtocol.postTimeLimitMs]; null when there is none),
  * and returns what happened, as JSON; it throws [McpToolError] for a failure the client should
- * read, such as "a person is needed".
+ * read, such as "a person is needed". Its [McpCancel] fires when the client stops waiting.
  */
 class McpTool(
 	val name: String,
@@ -17,7 +61,7 @@ class McpTool(
 	val inputSchema: JSONObject = JSONObject().put("type", "object").put("properties", JSONObject()).put("additionalProperties", false),
 	/** Only reports; changes nothing. Shown to clients as a hint, not relied on. */
 	val readOnly: Boolean = true,
-	val run: (args: JSONObject, deadlineMs: Long?) -> JSONObject,
+	val run: (args: JSONObject, deadlineMs: Long?, cancel: McpCancel) -> JSONObject,
 ) {
 	fun describe(): JSONObject =
 		JSONObject()
@@ -48,7 +92,7 @@ class McpToolError(
  * decides what to answer, and keeps the sessions.
  *
  * Methods: initialize, ping, tools/list, tools/call. Notifications, and responses a client sends,
- * are accepted and need no answer (HTTP 202).
+ * are accepted and need no answer (HTTP 202); notifications/cancelled stops the tool call it names.
  */
 class McpProtocol(
 	private val tools: List<McpTool>,
@@ -72,6 +116,9 @@ class McpProtocol(
 		const val INVALID_REQUEST = -32600
 		const val METHOD_NOT_FOUND = -32601
 		const val INVALID_PARAMS = -32602
+
+		/** The LSP code MCP clients know: the request was cancelled before it ran. */
+		const val REQUEST_CANCELLED = -32800
 
 		/** JSON-RPC's range for errors the server defines: a batch ran past its reply budget. */
 		const val BATCH_BUDGET_EXCEEDED = -32000
@@ -104,11 +151,18 @@ class McpProtocol(
 	/** Live sessions, oldest first; the oldest is dropped when there are too many. */
 	private val sessions = LinkedHashSet<String>()
 
-	/** A POST to the endpoint: one JSON-RPC message, or a batch of them. */
+	/** Running tool calls by session and request id, for notifications/cancelled. */
+	private val running = ConcurrentHashMap<String, McpCancel>()
+
+	/**
+	 * A POST to the endpoint: one JSON-RPC message, or a batch of them. [cancel] fires when the client
+	 * stops waiting for the reply: the running call is told, and the batch's remaining requests are not run.
+	 */
 	fun post(
 		body: String,
 		sessionId: String?,
 		versionHeader: String?,
+		cancel: McpCancel = McpCancel(),
 	): Reply {
 		val deadline = postTimeLimitMs?.let { clock() + it }
 		val parsed =
@@ -147,11 +201,18 @@ class McpProtocol(
 		val replies = mutableListOf<JSONObject>()
 		var chars = 0L
 		for (message in messages) {
+			// A notification is always handled: it is cheap and gets no reply, and notifications/cancelled
+			// must reach its call even in a batch that is past its budget or whose client left.
+			val notification = (message as? JSONObject)?.let { it.opt("method") is String && !it.has("id") } == true
 			val reply =
-				if (chars >= MAX_BATCH_REPLY_CHARS) {
+				if (notification) {
+					handle(message, deadline, sessionId, cancel)
+				} else if (cancel.cancelled) {
+					cancelled(message, cancel)
+				} else if (chars >= MAX_BATCH_REPLY_CHARS) {
 					skipped(message)
 				} else {
-					handle(message, deadline)
+					handle(message, deadline, sessionId, cancel)
 				}
 			if (reply == null) continue
 			// The size is counted as the reply is made, because it all stays in memory until the batch is sent.
@@ -214,10 +275,37 @@ class McpProtocol(
 		return error(if (validId(id)) id else null, BATCH_BUDGET_EXCEEDED, detail)
 	}
 
+	/** The answer to a request of a POST whose client stopped waiting: not run; null for one that needs no answer. */
+	private fun cancelled(
+		raw: Any?,
+		cancel: McpCancel,
+	): JSONObject? {
+		val m = raw as? JSONObject ?: return null
+		if (m.opt("method") !is String || !m.has("id")) return null
+		val id = m.opt("id")
+		return error(if (validId(id)) id else null, REQUEST_CANCELLED, "Cancelled: ${cancel.reason ?: "the client stopped waiting"}.")
+	}
+
+	/** A string id and a number id never match; numbers match by value, so 7 and 7.0 are one id. */
+	private fun runningKey(
+		session: String,
+		id: Any,
+	): String {
+		val norm =
+			if (id is String) {
+				"s:$id"
+			} else {
+				"n:" + (runCatching { BigDecimal(id.toString()).stripTrailingZeros().toPlainString() }.getOrNull() ?: id.toString())
+			}
+		return session + "\u0000" + norm
+	}
+
 	/** One message of a POST; null when it needs no answer. */
 	private fun handle(
 		raw: Any?,
 		deadline: Long?,
+		session: String,
+		cancel: McpCancel,
 	): JSONObject? {
 		val m = raw as? JSONObject ?: return error(null, INVALID_REQUEST, "Each message must be a JSON object.")
 		val hasId = m.has("id")
@@ -228,13 +316,23 @@ class McpProtocol(
 			if (m.has("result") || m.has("error")) return null
 			return error(if (validId(id)) id else null, INVALID_REQUEST, "A request needs a method.")
 		}
-		if (!hasId) return null // a notification, such as notifications/initialized: no answer
+		if (!hasId) {
+			// A notification, such as notifications/initialized: no answer. notifications/cancelled names a
+			// call of the same session that may be running on another connection.
+			if (method == "notifications/cancelled" && m.optString("jsonrpc") == "2.0") {
+				val requestId = m.optJSONObject("params")?.opt("requestId")
+				if (requestId != null && validId(requestId)) {
+					running[runningKey(session, requestId)]?.cancel("the client cancelled the request")
+				}
+			}
+			return null
+		}
 		if (!validId(id)) return error(null, INVALID_REQUEST, "id must be a string or a number.")
 		if (m.optString("jsonrpc") != "2.0") return error(id, INVALID_REQUEST, "jsonrpc must be \"2.0\".")
 		return when (method) {
 			"ping" -> ok(id, JSONObject())
 			"tools/list" -> ok(id, JSONObject().put("tools", JSONArray().also { a -> tools.forEach { a.put(it.describe()) } }))
-			"tools/call" -> call(id, m.opt("params"), deadline)
+			"tools/call" -> call(id, m.opt("params"), deadline, session, cancel)
 			else -> error(id, METHOD_NOT_FOUND, "Unknown method \"$method\".")
 		}
 	}
@@ -243,6 +341,8 @@ class McpProtocol(
 		id: Any,
 		rawParams: Any?,
 		deadline: Long?,
+		session: String,
+		postCancel: McpCancel,
 	): JSONObject {
 		val params = rawParams as? JSONObject ?: return error(id, INVALID_PARAMS, "tools/call needs params, with the tool's name.")
 		val name = params.opt("name") as? String ?: return error(id, INVALID_PARAMS, "tools/call needs the tool's name.")
@@ -255,7 +355,7 @@ class McpProtocol(
 			}
 		val result =
 			try {
-				val out = tool.run(args, deadline)
+				val out = runCancellable(tool, args, deadline, session, id, postCancel)
 				JSONObject().put("content", JSONArray().put(text(out.toString()))).put("structuredContent", out).put("isError", false)
 			} catch (e: McpToolError) {
 				JSONObject().put("content", JSONArray().put(text(e.message ?: "The tool failed."))).put("isError", true).also { r ->
@@ -267,6 +367,30 @@ class McpProtocol(
 					.put("isError", true)
 			}
 		return ok(id, result)
+	}
+
+	/**
+	 * Runs [tool] with a cancel of its own, so notifications/cancelled for request [id] stops this call
+	 * and not the rest of the batch. It fires too when the POST's [postCancel] does.
+	 */
+	private fun runCancellable(
+		tool: McpTool,
+		args: JSONObject,
+		deadline: Long?,
+		session: String,
+		id: Any,
+		postCancel: McpCancel,
+	): JSONObject {
+		val key = runningKey(session, id)
+		val cancel = McpCancel()
+		running[key] = cancel
+		val forward = postCancel.onCancel { cancel.cancel(postCancel.reason ?: "the client stopped waiting") }
+		try {
+			return tool.run(args, deadline, cancel)
+		} finally {
+			forward.close()
+			running.remove(key, cancel)
+		}
 	}
 
 	private fun validId(id: Any?) = id is String || id is Number

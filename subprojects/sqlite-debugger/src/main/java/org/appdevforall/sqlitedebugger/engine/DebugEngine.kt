@@ -45,7 +45,7 @@ interface DebugEngine {
 	): ServerConnection
 }
 
-/** A connection the server opened with [DebugEngine.openServerConnection]. Use from one thread at a time. */
+/** A connection the server opened with [DebugEngine.openServerConnection]. Use from one thread at a time, except [interrupt]. */
 interface ServerConnection : Closeable {
 	/**
 	 * Runs [sql], which must hold exactly one statement (trailing semicolons and comments are fine),
@@ -65,6 +65,17 @@ interface ServerConnection : Closeable {
 		limits: QueryLimits,
 		deadlineMillis: Long,
 	): QueryResult
+
+	/**
+	 * Stops the statement [query] is running, which then throws [DebugEngineException] with
+	 * [DebugEngineException.SQLITE_INTERRUPT] (best effort, like the deadline). Safe from any thread.
+	 * When no query is running it is kept, and the next [query] throws at once without running, so a
+	 * cancel that comes just before its query starts is not lost; [clearInterrupt] drops it.
+	 */
+	fun interrupt()
+
+	/** Drops an [interrupt] that no query has taken, so it cannot stop a later, unrelated query. */
+	fun clearInterrupt()
 }
 
 data class AppConnection(

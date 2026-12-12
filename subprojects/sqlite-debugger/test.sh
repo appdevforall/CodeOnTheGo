@@ -86,7 +86,8 @@ run_jni () {
 	# as requery builds it: everything exported, so dlsym finds sqlite3_auto_extension
 	build gcc -O1 -w -shared -fPIC -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -I"$AMAL" \
 		"$AMAL/sqlite3.c" -o "$out/lib/libsqlite3x.so" -lpthread -ldl -lm
-	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -fvisibility=hidden -I"$AMAL" -I"$CPP" "${jinc[@]}" \
+	# SQLITEDBG_JNI_TEST: the test hook in bridge_query (a cancel just before the first step)
+	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -fvisibility=hidden -DSQLITEDBG_JNI_TEST -I"$AMAL" -I"$CPP" "${jinc[@]}" \
 		"$CPP/sqlitedbg.c" "$CPP/sqlitedbg_jni.c" -Wl,--version-script="$CPP/sqlitedbg.map" \
 		-o "$out/lib/libsqlitedbg.so" -lpthread -ldl
 	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -I"$AMAL" "${jinc[@]}" "$jni/helper.c" \
