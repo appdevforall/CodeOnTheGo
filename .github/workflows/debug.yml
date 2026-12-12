@@ -224,6 +224,15 @@ jobs:
             exit "$status"
           fi
 
+      # ADFA-7419 stopped :app:assembleV8Debug from building the plugin release pipeline, so build it
+      # here: plugin-builder, the release variants of :plugin-api, :common, :eventbus-events and
+      # :idetooltips, assemblePluginApiFatJar (via createPluginMavenRepoZip) and both plugin zips.
+      # Runs after spotless so a build failure here cannot hide a formatting one. It runs in parallel
+      # with build_apk, so it adds no wall-clock time while checks still finishes before build_apk.
+      - name: Build plugin release artifacts
+        run: |
+          flox activate -d flox/base -- ./gradlew :app:createPluginArtifactsZip :app:createPluginMavenRepoZip --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS"
+
       - name: Cleanup google-services.json
         if: always()
         run: |
