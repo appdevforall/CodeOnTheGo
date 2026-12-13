@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-	namespace = "com.itsaky.androidide.plugins.api"
+	namespace = "org.appdevforall.codeonthego.plugins.api"
 	compileSdk = 36
 
 	defaultConfig {
@@ -38,8 +38,8 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 }
 
 configureApiDump("release") {
-	ignoredClasses.add("com.itsaky.androidide.plugins.api.BuildConfig")
-	nonPublicMarkers.add("com.itsaky.androidide.plugins.base.InternalPluginApi")
+	ignoredClasses.add("org.appdevforall.codeonthego.plugins.api.BuildConfig")
+	nonPublicMarkers.add("org.appdevforall.codeonthego.plugins.base.InternalPluginApi")
 }
 
 dependencies {
