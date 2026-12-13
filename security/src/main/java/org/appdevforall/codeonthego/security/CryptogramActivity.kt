@@ -32,10 +32,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import com.itsaky.androidide.security.R
-import com.itsaky.androidide.security.databinding.ActivityCryptogramBinding
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
-import com.itsaky.androidide.resources.R as ResR
+import org.appdevforall.codeonthego.security.R
+import org.appdevforall.codeonthego.security.databinding.ActivityCryptogramBinding
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * The "Code Breaker" cryptogram disguise for Instant Hide (ADFA-40). A fully playable offline

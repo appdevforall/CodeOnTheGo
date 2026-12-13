@@ -21,7 +21,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.preference.Preference
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.InstantHide
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_SECURITY

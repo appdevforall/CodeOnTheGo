@@ -41,7 +41,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
 import java.time.Duration
-import com.itsaky.androidide.resources.R as ResR
+import org.appdevforall.codeonthego.resources.R as ResR
 
 @RunWith(RobolectricTestRunner::class)
 class InstantHideTest {

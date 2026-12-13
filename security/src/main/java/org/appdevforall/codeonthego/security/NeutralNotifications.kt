@@ -22,7 +22,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import com.itsaky.androidide.resources.R as ResR
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * What the IDE shows in the notification shade while the disguise is engaged (ADFA-40). An ordinary

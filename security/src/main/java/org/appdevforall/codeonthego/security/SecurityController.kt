@@ -32,7 +32,7 @@ import android.view.MotionEvent
 import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.Toast
-import com.itsaky.androidide.resources.R as ResR
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Drives the Instant Hide (ADFA-40) triggers for one IDE activity: the three-finger tap, the
