@@ -8,7 +8,7 @@
 		<intent
 			android:action="org.appdevforall.codeonthego.shortcut.CREATE_PROJECT"
 			android:targetClass="org.appdevforall.codeonthego.activities.ShortcutActivity"
-			android:targetPackage="com.itsaky.androidide" />
+			android:targetPackage="org.appdevforall.codeonthego" />
 	</shortcut>
 	<shortcut
 		android:enabled="true"
@@ -18,6 +18,6 @@
 		<intent
 			android:action="org.appdevforall.codeonthego.shortcut.OPEN_PROJECT"
 			android:targetClass="org.appdevforall.codeonthego.activities.ShortcutActivity"
-			android:targetPackage="com.itsaky.androidide" />
+			android:targetPackage="org.appdevforall.codeonthego" />
 	</shortcut>
 </shortcuts>

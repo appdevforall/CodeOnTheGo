@@ -22,7 +22,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
-import com.itsaky.androidide.resources.R.string
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.activities.editor.EditorActivityKt
 import org.appdevforall.codeonthego.api.ActionContextProvider
@@ -30,6 +29,7 @@ import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.launchershortcuts.isOpenableFromShortcut
 import org.appdevforall.codeonthego.models.ShortcutRequest
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
+import org.appdevforall.codeonthego.resources.R.string
 import org.koin.android.ext.android.inject
 
 /**

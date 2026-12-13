@@ -23,15 +23,15 @@ import android.content.pm.ShortcutManager
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import com.itsaky.androidide.R
-import com.itsaky.androidide.resources.R.string
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.ShortcutActivity
 import org.appdevforall.codeonthego.models.ShortcutRequest
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
+import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProject
 import org.slf4j.LoggerFactory
 import java.io.File
