@@ -1,4 +1,4 @@
-package com.itsaky.androidide.gradle.sqlite
+package org.appdevforall.codeonthego.gradle.sqlite
 
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.objectweb.asm.ClassReader

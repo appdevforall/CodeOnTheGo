@@ -3,7 +3,6 @@ package org.appdevforall.codeonthego.app
 import android.app.Activity
 import android.os.SystemClock
 import androidx.lifecycle.lifecycleScope
-import com.itsaky.androidide.resources.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +31,7 @@ import org.appdevforall.codeonthego.quickbuild.GradleQuickBuildProvisioner
 import org.appdevforall.codeonthego.quickbuild.QuickBuildGraphWarmUp
 import org.appdevforall.codeonthego.quickbuild.QuickBuildProjectSupport
 import org.appdevforall.codeonthego.quickbuild.QuickBuildRunTracker
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildStatus

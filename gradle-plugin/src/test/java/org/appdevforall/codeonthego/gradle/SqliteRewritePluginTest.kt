@@ -1,7 +1,7 @@
-package com.itsaky.androidide.gradle
+package org.appdevforall.codeonthego.gradle
 
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.gradle.sqlite.CheckSqliteRewriteClasspathTask
+import org.appdevforall.codeonthego.gradle.sqlite.CheckSqliteRewriteClasspathTask
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_REWRITE_RUNTIME_AAR

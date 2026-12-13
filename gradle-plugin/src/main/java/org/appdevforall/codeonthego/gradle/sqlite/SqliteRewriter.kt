@@ -1,6 +1,6 @@
 @file:Suppress("ktlint:standard:max-line-length")
 
-package com.itsaky.androidide.gradle.sqlite
+package org.appdevforall.codeonthego.gradle.sqlite
 
 import com.android.build.api.instrumentation.FramesComputationMode
 import org.gradle.api.logging.Logging
@@ -32,7 +32,7 @@ import org.objectweb.asm.tree.analysis.BasicInterpreter
 import org.objectweb.asm.tree.analysis.BasicValue
 import org.objectweb.asm.tree.analysis.Frame
 import org.objectweb.asm.tree.analysis.Interpreter
-import com.itsaky.androidide.gradle.sqlite.SqliteRewriteRules as Rules
+import org.appdevforall.codeonthego.gradle.sqlite.SqliteRewriteRules as Rules
 
 /** Thrown with every unsupported reference of a class, so the build names them all at once. */
 class SqliteRewriteException(

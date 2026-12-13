@@ -1,6 +1,6 @@
 @file:Suppress("ktlint:standard:max-line-length")
 
-package com.itsaky.androidide.gradle.sqlite
+package org.appdevforall.codeonthego.gradle.sqlite
 
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.utils.FileProvider

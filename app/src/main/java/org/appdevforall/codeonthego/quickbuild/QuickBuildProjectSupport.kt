@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.quickbuild
 
 import androidx.annotation.StringRes
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig
 import org.slf4j.LoggerFactory
 import java.io.File

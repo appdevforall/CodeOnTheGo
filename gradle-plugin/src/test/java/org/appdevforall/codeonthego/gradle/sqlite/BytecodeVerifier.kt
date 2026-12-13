@@ -1,4 +1,4 @@
-package com.itsaky.androidide.gradle.sqlite
+package org.appdevforall.codeonthego.gradle.sqlite
 
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter

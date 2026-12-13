@@ -1,4 +1,4 @@
-package com.itsaky.androidide.gradle.sqlite
+package org.appdevforall.codeonthego.gradle.sqlite
 
 import com.android.build.api.instrumentation.AsmClassVisitorFactory
 import com.android.build.api.instrumentation.ClassContext

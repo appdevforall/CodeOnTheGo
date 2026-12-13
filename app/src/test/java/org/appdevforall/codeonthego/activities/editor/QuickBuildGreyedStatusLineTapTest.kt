@@ -1,7 +1,6 @@
 package org.appdevforall.codeonthego.activities.editor
 
 import android.app.Activity
-import com.itsaky.androidide.resources.R
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
@@ -18,6 +17,7 @@ import org.appdevforall.codeonthego.actions.build.QuickBuildAction
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.quickbuild.GradleQuickBuildProvisioner
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildTone
 import org.junit.After

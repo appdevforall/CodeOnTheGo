@@ -1,4 +1,4 @@
-package com.itsaky.androidide.gradle.sqlite
+package org.appdevforall.codeonthego.gradle.sqlite
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException

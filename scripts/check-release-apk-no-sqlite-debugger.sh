@@ -4,7 +4,7 @@
 # Fails (exit 1, one line per finding) when an APK carries the SQLite debugger (ADFA-7131):
 #   - a lib/<abi>/libsqlitedbg.so entry,
 #   - the provider org.appdevforall.sqlitedebugger.DebuggerStartup in the manifest,
-#   - a <queries> package com.itsaky.androidide in the manifest,
+#   - a <queries> package org.appdevforall.codeonthego in the manifest,
 #   - the class descriptor prefix Lorg/appdevforall/sqlitedebugger/ in any classes*.dex.
 # INTERNET is only a WARNING line, not a failure: the app may declare it for itself, and the
 # manifest cannot say which declaration it came from. Without the provider above, treat the
@@ -75,7 +75,7 @@ if awk '
 	inq && pkg && /:name\(.*"com\.itsaky\.androidide"/ { found = 1 }
 	END { exit !found }
 ' <<<"$manifest"; then
-	fail "manifest <queries> lists package com.itsaky.androidide"
+	fail "manifest <queries> lists package org.appdevforall.codeonthego"
 fi
 
 # A dex stores type descriptors as plain strings, so a debugger class that got in shows up here even when

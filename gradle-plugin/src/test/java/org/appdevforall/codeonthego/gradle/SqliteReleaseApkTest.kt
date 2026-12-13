@@ -1,10 +1,10 @@
-package com.itsaky.androidide.gradle
+package org.appdevforall.codeonthego.gradle
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import com.itsaky.androidide.gradle.sqlite.ProcessResult
-import com.itsaky.androidide.gradle.sqlite.requireEnvironment
-import com.itsaky.androidide.gradle.sqlite.runBounded
+import org.appdevforall.codeonthego.gradle.sqlite.ProcessResult
+import org.appdevforall.codeonthego.gradle.sqlite.requireEnvironment
+import org.appdevforall.codeonthego.gradle.sqlite.runBounded
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_REWRITE_RUNTIME_AAR

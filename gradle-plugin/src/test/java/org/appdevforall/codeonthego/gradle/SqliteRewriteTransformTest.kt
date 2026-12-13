@@ -1,11 +1,11 @@
 @file:Suppress("ktlint:standard:max-line-length")
 
-package com.itsaky.androidide.gradle
+package org.appdevforall.codeonthego.gradle
 
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.gradle.sqlite.Compiler
-import com.itsaky.androidide.gradle.sqlite.JavaSource
-import com.itsaky.androidide.gradle.sqlite.TestJars
+import org.appdevforall.codeonthego.gradle.sqlite.Compiler
+import org.appdevforall.codeonthego.gradle.sqlite.JavaSource
+import org.appdevforall.codeonthego.gradle.sqlite.TestJars
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_REWRITE_RUNTIME_AAR

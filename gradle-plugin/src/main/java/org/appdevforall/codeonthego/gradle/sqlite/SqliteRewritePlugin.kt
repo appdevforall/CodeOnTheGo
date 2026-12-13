@@ -1,12 +1,12 @@
 @file:Suppress("ktlint:standard:max-line-length")
 
-package com.itsaky.androidide.gradle.sqlite
+package org.appdevforall.codeonthego.gradle.sqlite
 
 import com.android.build.api.instrumentation.InstrumentationScope
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
-import com.itsaky.androidide.gradle.APP_PLUGIN
-import com.itsaky.androidide.gradle.requireRuntimeConfiguration
-import com.itsaky.androidide.gradle.requireSqliteAar
+import org.appdevforall.codeonthego.gradle.APP_PLUGIN
+import org.appdevforall.codeonthego.gradle.requireRuntimeConfiguration
+import org.appdevforall.codeonthego.gradle.requireSqliteAar
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_SQLITE_REWRITE_RUNTIME_AAR
 import org.gradle.api.Plugin

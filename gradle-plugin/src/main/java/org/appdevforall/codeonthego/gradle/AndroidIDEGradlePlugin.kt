@@ -14,9 +14,9 @@
  *  You should have received a copy of the GNU General Public License
  *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
  */
-package com.itsaky.androidide.gradle
+package org.appdevforall.codeonthego.gradle
 
-import com.itsaky.androidide.gradle.sqlite.SqliteRewritePlugin
+import org.appdevforall.codeonthego.gradle.sqlite.SqliteRewritePlugin
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_JDWP_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_PROFILEABLE_ENABLED
@@ -43,7 +43,7 @@ class AndroidIDEGradlePlugin : Plugin<Project> {
 		 * the Quick Build sources are allowed newer AGP APIs. Pinned to the real class by
 		 * `QuickBuildPluginTest`.
 		 */
-		internal const val QUICK_BUILD_PLUGIN_CLASS = "com.itsaky.androidide.gradle.QuickBuildPlugin"
+		internal const val QUICK_BUILD_PLUGIN_CLASS = "org.appdevforall.codeonthego.gradle.QuickBuildPlugin"
 
 		/**
 		 * Quick Build ships edited classes as a separate payload, compiled by its own daemon from the

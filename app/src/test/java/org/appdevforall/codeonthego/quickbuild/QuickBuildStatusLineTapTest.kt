@@ -7,8 +7,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.R
-import com.itsaky.androidide.databinding.LayoutEditorBuildStatusBinding
+import org.appdevforall.codeonthego.R
+import org.appdevforall.codeonthego.databinding.LayoutEditorBuildStatusBinding
 import org.appdevforall.codeonthego.ui.bindStatusLineTap
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildMessage
 import org.appdevforall.cotg.quickbuild.domain.session.QuickBuildSessionState
@@ -18,7 +18,7 @@ import org.appdevforall.cotg.quickbuild.domain.session.SessionReducer
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import com.itsaky.androidide.resources.R as Res
+import org.appdevforall.codeonthego.resources.R as Res
 
 /**
  * The Quick Build status line takes the tap its text asks for (F221).

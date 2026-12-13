@@ -1,6 +1,6 @@
 @file:Suppress("ktlint:standard:max-line-length")
 
-package com.itsaky.androidide.gradle.sqlite
+package org.appdevforall.codeonthego.gradle.sqlite
 
 /**
  * The rule tables of the android.database.sqlite -> requery rewrite (ADFA-7138), from the Wave 0
