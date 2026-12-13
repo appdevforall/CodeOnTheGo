@@ -43,12 +43,12 @@ sealed interface ShortcutRequest : Parcelable {
 	) : ShortcutRequest
 
 	companion object {
-		const val EXTRA_KEY = "com.itsaky.androidide.SHORTCUT_REQUEST"
+		const val EXTRA_KEY = "org.appdevforall.codeonthego.SHORTCUT_REQUEST"
 
-		const val ACTION_CREATE_PROJECT = "com.itsaky.androidide.shortcut.CREATE_PROJECT"
-		const val ACTION_OPEN_PROJECT = "com.itsaky.androidide.shortcut.OPEN_PROJECT"
-		const val ACTION_OPEN_RECENT = "com.itsaky.androidide.shortcut.OPEN_RECENT"
-		const val EXTRA_LOCATION = "com.itsaky.androidide.shortcut.LOCATION"
+		const val ACTION_CREATE_PROJECT = "org.appdevforall.codeonthego.shortcut.CREATE_PROJECT"
+		const val ACTION_OPEN_PROJECT = "org.appdevforall.codeonthego.shortcut.OPEN_PROJECT"
+		const val ACTION_OPEN_RECENT = "org.appdevforall.codeonthego.shortcut.OPEN_RECENT"
+		const val EXTRA_LOCATION = "org.appdevforall.codeonthego.shortcut.LOCATION"
 
 		/**
 		 * The request for an intent action, or null for any action this app did not define, or for

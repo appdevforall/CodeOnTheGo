@@ -23,20 +23,20 @@ import org.junit.Test
 class ShortcutRequestTest {
 	@Test
 	fun `create project action`() {
-		assertThat(ShortcutRequest.parse("com.itsaky.androidide.shortcut.CREATE_PROJECT"))
+		assertThat(ShortcutRequest.parse("org.appdevforall.codeonthego.shortcut.CREATE_PROJECT"))
 			.isEqualTo(ShortcutRequest.CreateProject)
 	}
 
 	@Test
 	fun `open project action`() {
-		assertThat(ShortcutRequest.parse("com.itsaky.androidide.shortcut.OPEN_PROJECT"))
+		assertThat(ShortcutRequest.parse("org.appdevforall.codeonthego.shortcut.OPEN_PROJECT"))
 			.isEqualTo(ShortcutRequest.OpenProjectList)
 	}
 
 	@Test
 	fun `an action this app did not define is ignored`() {
 		assertThat(ShortcutRequest.parse("android.intent.action.VIEW")).isNull()
-		assertThat(ShortcutRequest.parse("com.itsaky.androidide.shortcut.create_project")).isNull()
+		assertThat(ShortcutRequest.parse("org.appdevforall.codeonthego.shortcut.create_project")).isNull()
 		assertThat(ShortcutRequest.parse("")).isNull()
 	}
 
