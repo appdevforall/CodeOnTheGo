@@ -20,7 +20,7 @@ Cases are organized in the following groups:
   1. `CodeOnTheGo.exp` - required (`Experiment.QUICK_BUILD`). Without it, no lightning button. With it, tapping the homepage title lists Quick Build ([EXPERIMENTS.md](../../EXPERIMENTS.md)).
   2. `CodeOnTheGo.qbbench` - optional; adds the `bench-events.jsonl` session event log.
   3. Flags are read once per process. After creating or deleting any flag file, force-stop CoGo and reopen it.
-3. CoGo asks for the install permission during onboarding. If you skipped it, the first provisioning bounces you to a Settings screen and the session quietly reverts to idle. An automated run that cannot tap that Settings toggle can pre-grant it: `adb shell cmd appops set com.itsaky.androidide REQUEST_INSTALL_PACKAGES allow`
+3. CoGo asks for the install permission during onboarding. If you skipped it, the first provisioning bounces you to a Settings screen and the session quietly reverts to idle. An automated run that cannot tap that Settings toggle can pre-grant it: `adb shell cmd appops set org.appdevforall.codeonthego REQUEST_INSTALL_PACKAGES allow`
 
 ## Traps that make the product look broken
 
@@ -30,7 +30,7 @@ Each of these cost a real walk time or produced a wrong finding. They are method
 - **Find-in-file is a regex search.** A literal query containing `(`, `)`, `{`, `}` or `+` matches nothing, and Replace all then silently does nothing. Escape the metacharacters, or pick a query without them.
 - **Relaunch CoGo by explicit component**, never with `monkey -c LAUNCHER`. CoGo declares two LAUNCHER activities, so `monkey` picks one at random and can land you in LeakCanary:
   ```bash
-  adb shell am start -n com.itsaky.androidide/.activities.SplashActivity
+  adb shell am start -n org.appdevforall.codeonthego/.activities.SplashActivity
   ```
 - **The wrapped corpus copies are branch-specific, and the newest is the wrong one.** Several worktrees hold wrapped copies; the most recently modified are pinned to AGP 9.3.1 / Gradle 9.6.1 from the benchmark's AGP-9 lineage, while this CoGo bundles Gradle 8.14.3. Selecting by modification time - the obvious heuristic - picks a project that fails at configure time inside CoGo and reads as a Quick Build defect. Match the wrapped copy's AGP/Gradle pin to the CoGo under test.
 
@@ -286,8 +286,8 @@ Automated coverage: none
 
 Steps:
 
-1. Force-stop CoGo: `adb shell am force-stop com.itsaky.androidide`.
-2. Reopen CoGo on `mybasic` (`adb shell am start -n com.itsaky.androidide/.activities.SplashActivity`).
+1. Force-stop CoGo: `adb shell am force-stop org.appdevforall.codeonthego`.
+2. Reopen CoGo on `mybasic` (`adb shell am start -n org.appdevforall.codeonthego/.activities.SplashActivity`).
 3. Tap the lightning button, and approve the OS reinstall prompt when it appears.
 4. Change the FAB's message literal. Save.
 
@@ -367,7 +367,7 @@ Automated coverage: unit
 
 Steps:
 
-1. Kill the daemon from the Mac: `adb shell "run-as com.itsaky.androidide pkill -f quickbuild-daemon"`.
+1. Kill the daemon from the Mac: `adb shell "run-as org.appdevforall.codeonthego pkill -f quickbuild-daemon"`.
 2. Change the FAB's message literal. Save.
 
 Expected:
