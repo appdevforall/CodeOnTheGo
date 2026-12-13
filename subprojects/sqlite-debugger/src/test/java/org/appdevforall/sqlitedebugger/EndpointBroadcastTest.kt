@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 class EndpointBroadcastTest {
 	@Test
 	fun `the constants match the receiver in Code on the Go`() {
-		assertThat(EndpointBroadcast.ACTION).isEqualTo("com.itsaky.androidide.SQLITE_DEBUGGER_ENDPOINT")
+		assertThat(EndpointBroadcast.ACTION).isEqualTo("org.appdevforall.codeonthego.SQLITE_DEBUGGER_ENDPOINT")
 		assertThat(EndpointBroadcast.COGO_PACKAGE).isEqualTo("com.itsaky.androidide")
 		assertThat(EndpointBroadcast.EXTRA_TOKEN).isEqualTo("token")
 		assertThat(EndpointBroadcast.EXTRA_PORT).isEqualTo("port")
@@ -35,7 +35,7 @@ class EndpointBroadcastTest {
 		EndpointBroadcast.send(app, "tok-en_1", 5555)
 
 		val intent = shadowOf(app).broadcastIntents.single()
-		assertThat(intent.action).isEqualTo("com.itsaky.androidide.SQLITE_DEBUGGER_ENDPOINT")
+		assertThat(intent.action).isEqualTo("org.appdevforall.codeonthego.SQLITE_DEBUGGER_ENDPOINT")
 		assertThat(intent.`package`).isEqualTo("com.itsaky.androidide")
 		assertThat(intent.getStringExtra("token")).isEqualTo("tok-en_1")
 		assertThat(intent.getIntExtra("port", 0)).isEqualTo(5555)
@@ -65,5 +65,5 @@ class EndpointBroadcastTest {
 	}
 
 	private fun endpointBroadcasts(app: Application) =
-		shadowOf(app).broadcastIntents.filter { it.action == "com.itsaky.androidide.SQLITE_DEBUGGER_ENDPOINT" }
+		shadowOf(app).broadcastIntents.filter { it.action == "org.appdevforall.codeonthego.SQLITE_DEBUGGER_ENDPOINT" }
 }
