@@ -127,7 +127,7 @@ class InstantHideTest {
 	@Test
 	fun `a hide removes the IDE's tasks from Recents and keeps the disguise's`() {
 		state.armed = true
-		val ide = appTask("com.itsaky.androidide.activities.SplashActivity")
+		val ide = appTask("org.appdevforall.codeonthego.activities.SplashActivity")
 		val disguise = appTask(CryptogramActivity::class.java.name)
 		setAppTasks(ide, disguise)
 		focusedActivity()
@@ -142,7 +142,7 @@ class InstantHideTest {
 	@Test
 	fun `a redirect while hidden removes the entry point's task and keeps the disguise's`() {
 		state.hidden = true
-		val entryPoint = appTask("com.itsaky.androidide.activities.StealthAliasActivity1")
+		val entryPoint = appTask("org.appdevforall.codeonthego.StealthAliasActivity1")
 		val disguise = appTask(CryptogramActivity::class.java.name)
 		setAppTasks(entryPoint, disguise)
 

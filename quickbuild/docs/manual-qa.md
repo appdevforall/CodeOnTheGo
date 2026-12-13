@@ -30,7 +30,7 @@ Each of these cost a real walk time or produced a wrong finding. They are method
 - **Find-in-file is a regex search.** A literal query containing `(`, `)`, `{`, `}` or `+` matches nothing, and Replace all then silently does nothing. Escape the metacharacters, or pick a query without them.
 - **Relaunch CoGo by explicit component**, never with `monkey -c LAUNCHER`. CoGo declares two LAUNCHER activities, so `monkey` picks one at random and can land you in LeakCanary:
   ```bash
-  adb shell am start -n com.itsaky.androidide/.activities.SplashActivity
+  adb shell am start -n com.itsaky.androidide/org.appdevforall.codeonthego.activities.SplashActivity
   ```
 - **The wrapped corpus copies are branch-specific, and the newest is the wrong one.** Several worktrees hold wrapped copies; the most recently modified are pinned to AGP 9.3.1 / Gradle 9.6.1 from the benchmark's AGP-9 lineage, while this CoGo bundles Gradle 8.14.3. Selecting by modification time - the obvious heuristic - picks a project that fails at configure time inside CoGo and reads as a Quick Build defect. Match the wrapped copy's AGP/Gradle pin to the CoGo under test.
 
@@ -287,7 +287,7 @@ Automated coverage: none
 Steps:
 
 1. Force-stop CoGo: `adb shell am force-stop com.itsaky.androidide`.
-2. Reopen CoGo on `mybasic` (`adb shell am start -n com.itsaky.androidide/.activities.SplashActivity`).
+2. Reopen CoGo on `mybasic` (`adb shell am start -n com.itsaky.androidide/org.appdevforall.codeonthego.activities.SplashActivity`).
 3. Tap the lightning button, and approve the OS reinstall prompt when it appears.
 4. Change the FAB's message literal. Save.
 

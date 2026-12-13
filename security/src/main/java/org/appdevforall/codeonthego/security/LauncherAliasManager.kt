@@ -31,20 +31,19 @@ import android.util.Log
  * disguise icon/label.
  *
  * The aliases targeted here are declared in the app's `AndroidManifest.xml`, all pointing at the
- * launcher activity (`LauncherActivity`). The default alias is named `.activities.SplashActivity`,
- * the launcher component from before Instant Hide, so pinned home-screen icons survive the update.
+ * launcher activity (`LauncherActivity`).
  */
 object LauncherAliasManager {
 	private const val TAG = "LauncherAliasManager"
-	private const val DEFAULT_ALIAS = "com.itsaky.androidide.activities.SplashActivity"
+	private const val DEFAULT_ALIAS = "org.appdevforall.codeonthego.activities.SplashActivity"
 
 	private val STEALTH_ALIASES =
 		listOf(
-			"com.itsaky.androidide.StealthAliasActivity1",
-			"com.itsaky.androidide.StealthAliasActivity2",
-			"com.itsaky.androidide.StealthAliasActivity3",
-			"com.itsaky.androidide.StealthAliasActivity4",
-			"com.itsaky.androidide.StealthAliasActivity5",
+			"org.appdevforall.codeonthego.StealthAliasActivity1",
+			"org.appdevforall.codeonthego.StealthAliasActivity2",
+			"org.appdevforall.codeonthego.StealthAliasActivity3",
+			"org.appdevforall.codeonthego.StealthAliasActivity4",
+			"org.appdevforall.codeonthego.StealthAliasActivity5",
 		)
 
 	/**
