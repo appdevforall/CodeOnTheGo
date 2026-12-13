@@ -23,8 +23,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityManager
 import androidx.annotation.VisibleForTesting
-import com.itsaky.androidide.R
-import com.itsaky.androidide.resources.R.string
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.handlers.transform.ResourceTransformStatusStrings
 import org.appdevforall.codeonthego.handlers.transform.TransformCountStore
@@ -37,6 +36,7 @@ import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.builder.BuildResult
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.projects.builder.LaunchResult
+import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.services.builder.GradleBuildService
 import org.appdevforall.codeonthego.tooling.api.messages.BuildRunType
 import org.appdevforall.codeonthego.tooling.api.messages.result.BuildInfo

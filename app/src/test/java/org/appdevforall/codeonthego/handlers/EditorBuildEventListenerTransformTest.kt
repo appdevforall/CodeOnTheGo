@@ -2,7 +2,6 @@ package org.appdevforall.codeonthego.handlers
 
 import android.app.Activity
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.R
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
@@ -10,6 +9,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.handlers.transform.TransformProgress

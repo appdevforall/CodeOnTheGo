@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.handlers.transform
 
 import android.content.Context
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 
 class ResourceTransformStatusStrings(
 	private val context: Context,
