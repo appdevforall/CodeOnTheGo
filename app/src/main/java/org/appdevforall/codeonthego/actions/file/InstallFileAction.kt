@@ -21,7 +21,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.lifecycleScope
-import com.itsaky.androidide.resources.R
 import kotlinx.coroutines.launch
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
 import org.adfa.constants.TEMPLATE_ARCHIVE_EXTENSION
@@ -31,6 +30,7 @@ import org.appdevforall.codeonthego.activities.ExternalFileInstallActivity
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.repositories.PluginRepository
 import org.appdevforall.codeonthego.repositories.PluginStillLoadedException
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.DialogUtils
 import org.appdevforall.codeonthego.utils.fileProviderUriFor
 import org.appdevforall.codeonthego.utils.flashError

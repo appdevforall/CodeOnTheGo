@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.utils
 
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 
 /**
  * The strings that take the app name as their first argument (`%1$s`). [getStringWithAppName] fills

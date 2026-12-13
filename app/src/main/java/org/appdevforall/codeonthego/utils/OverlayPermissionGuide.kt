@@ -8,7 +8,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.TextUtils
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.slf4j.LoggerFactory
 
 object OverlayPermissionGuide {

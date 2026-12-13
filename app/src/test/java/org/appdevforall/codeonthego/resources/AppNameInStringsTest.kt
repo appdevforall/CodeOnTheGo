@@ -95,7 +95,7 @@ class AppNameInStringsTest {
 	fun `getStringWithAppName fills in the name for exactly the strings that take it first`() {
 		// APP_NAME_STRINGS is a set of R ids, which a JVM test cannot resolve, so read its source.
 		val source =
-			File(repoRoot, "common/src/main/java/com/itsaky/androidide/utils/AppNameStrings.kt").readText()
+			File(repoRoot, "common/src/main/java/org/appdevforall/codeonthego/utils/AppNameStrings.kt").readText()
 		val listed = Regex("R\\.string\\.(\\w+)").findAll(source).map { it.groupValues[1] }.toSet()
 		val takeItFirst = NAME_POSITION.filterValues { it == 1 }.keys
 		assertThat(listed).containsExactlyElementsIn(takeItFirst)
