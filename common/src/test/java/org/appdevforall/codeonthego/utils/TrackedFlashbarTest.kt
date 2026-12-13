@@ -7,9 +7,9 @@ import android.os.Looper
 import android.view.View
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import com.itsaky.androidide.resources.R
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import org.appdevforall.codeonthego.resources.R
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -21,7 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.time.Duration
-import com.itsaky.androidide.flashbar.R as FlashbarR
+import org.appdevforall.codeonthego.flashbar.R as FlashbarR
 
 /**
  * Whether an indefinite error bar counts as dismissed: by the Dismiss button yes, by its activity

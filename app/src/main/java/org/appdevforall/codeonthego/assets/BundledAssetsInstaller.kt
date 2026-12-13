@@ -3,7 +3,6 @@ package org.appdevforall.codeonthego.assets
 import android.content.Context
 import androidx.annotation.WorkerThread
 import com.aayushatharva.brotli4j.decoder.BrotliInputStream
-import com.itsaky.androidide.resources.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.adfa.constants.ANDROID_SDK_ZIP
@@ -21,6 +20,7 @@ import org.appdevforall.codeonthego.assets.addons.AssetManagerBundleSource
 import org.appdevforall.codeonthego.assets.addons.BundleSource
 import org.appdevforall.codeonthego.assets.addons.BundledAddons
 import org.appdevforall.codeonthego.managers.ToolsManager
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.TerminalInstaller
 import org.appdevforall.codeonthego.utils.retryOnceOnNoSuchFile

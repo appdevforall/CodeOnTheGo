@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.StatFs
 import androidx.annotation.WorkerThread
 import com.aayushatharva.brotli4j.Brotli4jLoader
-import com.itsaky.androidide.resources.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -28,6 +27,7 @@ import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.BundledAddonsState
 import org.appdevforall.codeonthego.assets.addons.BundledEntry
 import org.appdevforall.codeonthego.assets.addons.BundledPluginFailure
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.ContainedPathResolver
 import org.appdevforall.codeonthego.utils.ContainedPathResolver.Resolution
 import org.appdevforall.codeonthego.utils.Environment.DEFAULT_ROOT
