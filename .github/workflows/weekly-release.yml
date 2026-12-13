@@ -116,7 +116,7 @@ jobs:
         id: locate
         env:
           GCP_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
-          FIREBASE_APP_ID:  ${{ secrets.FIREBASE_APP_ID }}
+          FIREBASE_APP_ID:  ${{ secrets.FIREBASE_APP_ID_NEW_PACKAGE }}
           VARIANT:          ${{ matrix.variant }}
           DISPLAY_VERSION_PREFIX: 'C-r-'
         run: |
