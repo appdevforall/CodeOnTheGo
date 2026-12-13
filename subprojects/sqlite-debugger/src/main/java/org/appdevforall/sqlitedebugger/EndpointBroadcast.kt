@@ -16,7 +16,7 @@ internal object EndpointBroadcast {
 	// Go's DebuggerEndpointValidation (:app), which this library cannot depend on. EndpointBroadcastTest here
 	// and DebuggerEndpointContractTest there pin the same values.
 	const val ACTION = "org.appdevforall.codeonthego.SQLITE_DEBUGGER_ENDPOINT"
-	const val COGO_PACKAGE = "com.itsaky.androidide"
+	const val COGO_PACKAGE = "org.appdevforall.codeonthego"
 	const val EXTRA_TOKEN = "token"
 	const val EXTRA_PORT = "port"
 	const val EXTRA_SENDER = "sender"
