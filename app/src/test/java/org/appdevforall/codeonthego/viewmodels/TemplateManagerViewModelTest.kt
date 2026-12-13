@@ -2,7 +2,6 @@ package org.appdevforall.codeonthego.viewmodels
 
 import android.util.Log
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.resources.R
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -19,6 +18,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.appdevforall.codeonthego.repositories.TemplateRepository
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.templates.manager.models.CgtFileItem
 import org.appdevforall.codeonthego.templates.manager.models.TemplateMetadata
 import org.appdevforall.codeonthego.templates.manager.models.TemplateProvenance
