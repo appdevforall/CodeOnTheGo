@@ -1,4 +1,4 @@
-package com.itsaky.androidide.gradle
+package org.appdevforall.codeonthego.gradle
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test

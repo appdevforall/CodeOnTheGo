@@ -30,7 +30,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat.getColor
-import com.itsaky.androidide.idetooltips.R
+import org.appdevforall.codeonthego.idetooltips.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +46,7 @@ import org.appdevforall.codeonthego.utils.isSystemInDarkMode
 import org.appdevforall.codeonthego.utils.openDatabaseKeepingFile
 import org.appdevforall.codeonthego.utils.toCssHex
 import java.io.File
-import com.itsaky.androidide.resources.R as ResR
+import org.appdevforall.codeonthego.resources.R as ResR
 
 
 object TooltipManager {

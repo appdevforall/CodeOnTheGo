@@ -9,8 +9,8 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup.MarginLayoutParams
 import com.google.android.material.button.MaterialButton
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.flashbar.databinding.FlashBarViewBinding
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.flashbar.databinding.FlashBarViewBinding
+import org.appdevforall.codeonthego.resources.R
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -59,7 +59,7 @@ class FlashbarActionRowTest {
 	}
 
 	private val FlashBarViewBinding.actionRow: View
-		get() = root.findViewById(com.itsaky.androidide.flashbar.R.id.fbSecondaryActionContainer)
+		get() = root.findViewById(org.appdevforall.codeonthego.flashbar.R.id.fbSecondaryActionContainer)
 
 	private fun MaterialButton.show(label: String) {
 		text = label
