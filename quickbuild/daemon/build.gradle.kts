@@ -2,19 +2,19 @@ import org.adfa.constants.GRADLE_DISTRIBUTION_KOTLIN_VERSION
 
 plugins {
 	id("java-library")
-	id("org.jetbrains.kotlin.jvm")
+	alias(libs.plugins.kotlin.jvm)
 }
 
 description =
 	"Quick Build warm compile daemon: BTA incremental Kotlin compile + d8 + aapt2, run as a CoGo child process on the bundled JDK (ADFA-4128)"
 
 java {
-	sourceCompatibility = JavaVersion.VERSION_17
-	targetCompatibility = JavaVersion.VERSION_17
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
 }
 
 kotlin {
-	jvmToolchain(17)
+	jvmToolchain(21)
 }
 
 // The Compose compiler plugin the daemon passes as -Xplugin when the user project uses
