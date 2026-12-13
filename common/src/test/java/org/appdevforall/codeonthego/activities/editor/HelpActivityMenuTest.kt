@@ -46,7 +46,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import com.google.android.material.R as MaterialR
-import com.itsaky.androidide.common.R as CommonR
+import org.appdevforall.codeonthego.common.R as CommonR
 
 /**
  * Verifies [HelpActivity]'s toolbar navigation state (ADFA-4479):
