@@ -22,7 +22,7 @@ jobs:
       - name: Check each experiment's ticket
         env:
           AUTH: ${{ secrets.JIRA_EMAIL }}:${{ secrets.JIRA_API_TOKEN }}
-          ENUM: common/src/main/java/com/itsaky/androidide/utils/Experiment.kt
+          ENUM: common/src/main/java/org/appdevforall/codeonthego/utils/Experiment.kt
         run: |
           [ "$AUTH" != ":" ] || { echo "::warning::Jira credentials missing"; exit 0; }
           stale=0
