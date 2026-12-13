@@ -7,13 +7,13 @@ import android.widget.ViewFlipper
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.tabs.TabLayout
 import com.google.common.truth.Truth.assertThat
-import org.appdevforall.codeonthego.app.BaseApplication
 import com.itsaky.androidide.databinding.ActivityEditorBinding
 import com.itsaky.androidide.databinding.ContentEditorBinding
-import org.appdevforall.codeonthego.ui.CodeEditorView
-import org.appdevforall.codeonthego.ui.EditorBottomSheet
 import io.mockk.every
 import io.mockk.mockk
+import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.ui.CodeEditorView
+import org.appdevforall.codeonthego.ui.EditorBottomSheet
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
