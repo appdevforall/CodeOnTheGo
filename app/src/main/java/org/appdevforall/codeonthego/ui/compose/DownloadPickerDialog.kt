@@ -25,7 +25,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.itsaky.androidide.R
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.repositories.DownloadedFile
 import org.appdevforall.codeonthego.ui.models.AddonFileKind
 import org.appdevforall.codeonthego.ui.models.DownloadPickerUiState
