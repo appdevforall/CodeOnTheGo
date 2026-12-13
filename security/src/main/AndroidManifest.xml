@@ -8,7 +8,7 @@
 			after it appeared.
 		-->
 		<activity
-			android:name=".CryptogramActivity"
+			android:name="org.appdevforall.codeonthego.security.CryptogramActivity"
 			android:exported="false"
 			android:icon="@drawable/ic_launcher_stealth_1"
 			android:label="@string/stealth_app_name"

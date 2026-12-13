@@ -58,7 +58,7 @@
 				app:cardElevation="2dp"
 				android:layout_marginBottom="16dp">
 
-				<com.itsaky.androidide.security.FlowLayout
+				<org.appdevforall.codeonthego.security.FlowLayout
 					android:id="@+id/container_puzzle_grid"
 					android:layout_width="match_parent"
 					android:layout_height="wrap_content"
