@@ -207,6 +207,14 @@ sealed interface ExtractionRefusal {
 	data class InlinedLambdaParameter(
 		val name: String,
 	) : ExtractionRefusal
+
+	/**
+	 * Code after the region reads [name] through a smart cast the region makes (R5), as after
+	 * `check(name != null)`. A call to the new function carries no such cast back to the caller.
+	 */
+	data class SmartCastLost(
+		val name: String,
+	) : ExtractionRefusal
 }
 
 /**

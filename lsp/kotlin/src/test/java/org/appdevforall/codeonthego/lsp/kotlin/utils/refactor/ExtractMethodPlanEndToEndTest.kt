@@ -1632,6 +1632,81 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 	}
 
 	@Test
+	fun `a smart cast the region makes on a value the code after it reads is declined`() {
+		val content =
+			"""
+			package p
+			fun demo(text: String?): Int {
+				var n = 0
+				n += 1
+				check(text != null)
+				return n + text.length
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "n += 1", "check(text != null)")
+
+		assertEquals(ExtractionRefusal.SmartCastLost("text"), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `a smart cast a contract call in the region makes is declined`() {
+		val content =
+			"""
+			package p
+			fun demo(text: String?): Int {
+				println("start")
+				requireNotNull(text)
+				return text.length
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "requireNotNull(text)")
+
+		assertEquals(ExtractionRefusal.SmartCastLost("text"), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `a smart cast the code after the region makes itself is not declined`() {
+		val content =
+			"""
+			package p
+			fun demo(text: String?): Int {
+				println("start")
+				println(text)
+				if (text == null) return 0
+				return text.length
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "println(text)")
+
+		val result = plan(content, start, end)
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, result.candidates.single(), "extracted")!!)
+
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `a smart cast made before the region on a value it also reads is not declined`() {
+		val content =
+			"""
+			package p
+			class Box(val text: String?) {
+				fun demo(): Int {
+					if (text == null) return 0
+					println("start")
+					println(text)
+					return text.length
+				}
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "println(text)")
+
+		val result = plan(content, start, end)
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, result.candidates.single(), "extracted")!!)
+
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
 	fun `an extension property accessor keeps its receiver`() {
 		val content =
 			"""

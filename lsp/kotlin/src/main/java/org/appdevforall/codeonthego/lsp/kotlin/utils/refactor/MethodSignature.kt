@@ -175,6 +175,7 @@ internal fun KaSession.buildCandidate(
 			is CaptureResult.Captured -> result.parameters
 			is CaptureResult.Refused -> return refuse(result.refusal)
 		}
+	smartCastLostAfter(enclosing, elements, span)?.let { return refuse(ExtractionRefusal.SmartCastLost(it)) }
 	val returnedName = returned?.name.orEmpty()
 	val returnedTypeText =
 		returned?.let { renderedDeclarationType(it) ?: return refuse(ExtractionRefusal.UnrenderableType) }
@@ -630,6 +631,44 @@ private fun KaSession.outputsOf(
 		declarations = declared.filter { it in read || it in written },
 		writtenAfter = declared.filter { it in written },
 	)
+}
+
+/**
+ * The name of a value the code after the region reads through a smart cast the region makes, or null.
+ * The first read after the region decides: a cast already there at the value's first mention inside the
+ * region predates it and stays with the caller, and one the later code makes itself starts after that
+ * first read.
+ */
+private fun KaSession.smartCastLostAfter(
+	enclosing: KtDeclaration,
+	elements: List<KtExpression>,
+	span: TextSpan,
+): String? {
+	val firstInRegion = LinkedHashMap<PsiElement, KtSimpleNameExpression>()
+	for (reference in simpleNamesIn(elements).sortedBy { it.textRange.startOffset }) {
+		resolvedPsi(reference)?.let { firstInRegion.putIfAbsent(it, reference) }
+	}
+	val names = firstInRegion.values.mapTo(HashSet()) { it.getReferencedName() }
+	val firstAfter = LinkedHashMap<PsiElement, KtSimpleNameExpression>()
+	PsiTreeUtil
+		.collectElementsOfType(enclosing, KtSimpleNameExpression::class.java)
+		.filter { it.textRange.startOffset >= span.end && it.getReferencedName() in names }
+		.sortedBy { it.textRange.startOffset }
+		.forEach { reference ->
+			resolvedPsi(reference)?.takeIf { it in firstInRegion }?.let { firstAfter.putIfAbsent(it, reference) }
+		}
+	for ((target, after) in firstAfter) {
+		if (after.isWriteTarget()) continue
+		val cast = after.smartCastInfo?.takeIf { it.isStable }?.smartCastType ?: continue
+		val before =
+			firstInRegion
+				.getValue(target)
+				.smartCastInfo
+				?.takeIf { it.isStable }
+				?.smartCastType
+		if (before == null || !before.semanticallyEquals(cast)) return after.getReferencedName()
+	}
+	return null
 }
 
 private fun KaSession.resolvedPsi(reference: KtSimpleNameExpression): PsiElement? =

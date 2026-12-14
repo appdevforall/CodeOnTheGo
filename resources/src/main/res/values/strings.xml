@@ -666,6 +666,7 @@
 	<string name="msg_extract_method_uses_backing_field">The selection uses the property\'s backing field, which only exists inside this accessor</string>
 	<string name="msg_extract_method_smart_cast_parameter">The selection uses %1$s under a smart cast that does not hold outside the selection</string>
 	<string name="msg_extract_method_captured_local_declaration">The selection uses %1$s, which goes out of scope once the selection moves</string>
+	<string name="msg_extract_method_smart_cast_lost">The code after the selection uses %1$s under a smart cast the selection makes, which a call to the new function would not carry</string>
 	<string name="msg_extract_method_inlined_lambda_parameter">The selection uses %1$s, a lambda parameter of this inline function, which can only be called here and not passed to a new function</string>
 
 	<!-- Inline variable refactoring (Kotlin) -->

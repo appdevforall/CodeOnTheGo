@@ -267,6 +267,10 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 			is ExtractionRefusal.InlinedLambdaParameter -> {
 				context.getString(R.string.msg_extract_method_inlined_lambda_parameter, refusal.name)
 			}
+
+			is ExtractionRefusal.SmartCastLost -> {
+				context.getString(R.string.msg_extract_method_smart_cast_lost, refusal.name)
+			}
 		}
 
 	/** Null when the document is not open, which the guard reads as "unverifiable" and refuses. */
