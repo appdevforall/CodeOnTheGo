@@ -76,6 +76,7 @@ import org.jetbrains.kotlin.psi.KtValueArgumentList
 import org.jetbrains.kotlin.psi.KtWhenEntry
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
+import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
 
 /** The name of the statement-range suggestion; there is no expression to read a name from (R12). */
 private const val STATEMENT_RANGE_NAME = "extracted"
@@ -682,8 +683,10 @@ private fun KaSession.handBackOf(
 	val declaredType = renderedDeclarationType(declaration) ?: return other
 	val inRegion = references.filter { inRegion(it, span) }
 	val after = references.filter { it.textRange.startOffset >= span.end }
-	if (inRegion.any { isNarrowedAcross(it, span.start, inRegion, declaredType) }) return HandBackDeclined(Cause.SMART_CAST)
-	if (after.any { isNarrowedAcross(it, span.end, after, declaredType) }) return HandBackDeclined(Cause.SMART_CAST)
+	val usedTypes = HashMap<KtSimpleNameExpression, UsedType>()
+	val typeOf = { reference: KtSimpleNameExpression -> usedTypes.getOrPut(reference) { readTypeOf(reference) } }
+	if (inRegion.any { isNarrowedAcross(it, span.start, inRegion, declaredType, typeOf) }) return HandBackDeclined(Cause.SMART_CAST)
+	if (after.any { isNarrowedAcross(it, span.end, after, declaredType, typeOf) }) return HandBackDeclined(Cause.SMART_CAST)
 	return HandBack(
 		variable = declaration,
 		handsIn = !isWrittenBeforeRead(elements, inRegion),
@@ -698,16 +701,17 @@ private fun KaSession.handBackOf(
 private fun KaSession.producesUsedValue(statement: KtExpression): Boolean =
 	resolvingOrNull { statement.isUsedAsExpression && statement.expressionType?.isUnitType != true } ?: true
 
-private fun KaSession.isNarrowedAcross(
+private fun isNarrowedAcross(
 	read: KtSimpleNameExpression,
 	boundary: Int,
 	mentions: List<KtSimpleNameExpression>,
 	declaredType: String,
+	typeOf: (KtSimpleNameExpression) -> UsedType,
 ): Boolean {
 	if (read.isPlainAssignmentTarget()) return false
 	// A read whose type analysis could not produce may lean on a cast; declining is the safe answer.
 	val narrowed =
-		when (val used = readTypeOf(read)) {
+		when (val used = typeOf(read)) {
 			UsedType.Absent -> true
 			UsedType.Unrenderable -> true
 			is UsedType.Rendered -> used.text != declaredType
@@ -715,7 +719,7 @@ private fun KaSession.isNarrowedAcross(
 	if (!narrowed) return false
 	return mentions.none { mention ->
 		mention.textRange.startOffset >= boundary &&
-			(mention.isPlainAssignmentTarget() || readTypeOf(mention) == UsedType.Rendered(declaredType)) &&
+			(mention.isPlainAssignmentTarget() || typeOf(mention) == UsedType.Rendered(declaredType)) &&
 			runsOnEveryPathTo(mention, read)
 	}
 }
@@ -746,46 +750,41 @@ private fun runsOnEveryPathTo(
 	while (true) {
 		val parent = child.parent ?: return false
 		if (parent is KtNamedFunction || parent is KtClassOrObject) return false
-		val guard = guardsOf(parent, child).firstOrNull { PsiTreeUtil.isAncestor(it, earlier, false) }
+		val guard = guardHolding(earlier, parent, child)
 		if (guard != null) return isUnconditionalWithin(earlier, guard)
 		child = parent
 	}
 }
 
-private fun guardsOf(
+private fun guardHolding(
+	earlier: PsiElement,
 	parent: PsiElement,
 	child: PsiElement,
-): List<PsiElement> =
+): PsiElement? =
 	when (parent) {
 		is KtBlockExpression -> {
-			parent.statements.takeWhile { it !== child }
-		}
-
-		is KtIfExpression -> {
-			listOfNotNull(parent.condition).filterNot { PsiTreeUtil.isAncestor(child, it, false) }
-		}
-
-		is KtWhileExpression -> {
-			listOfNotNull(parent.condition).filterNot { PsiTreeUtil.isAncestor(child, it, false) }
-		}
-
-		is KtWhenExpression -> {
-			listOfNotNull(parent.subjectExpression).filterNot { PsiTreeUtil.isAncestor(child, it, false) }
+			earlier.parentsWithSelf.firstOrNull { it.parent === parent }?.takeIf { it.textRange.startOffset < child.textRange.startOffset }
 		}
 
 		is KtBinaryExpression -> {
-			if (child === parent.right &&
-				parent.operationToken !in KtTokens.ALL_ASSIGNMENTS
-			) {
-				listOfNotNull(parent.left)
-			} else {
-				emptyList()
+			parent.left?.takeIf {
+				child === parent.right &&
+					parent.operationToken !in KtTokens.ALL_ASSIGNMENTS &&
+					PsiTreeUtil.isAncestor(it, earlier, false)
 			}
 		}
 
 		else -> {
-			emptyList()
+			conditionOf(parent)?.takeIf { !PsiTreeUtil.isAncestor(child, it, false) && PsiTreeUtil.isAncestor(it, earlier, false) }
 		}
+	}
+
+private fun conditionOf(parent: PsiElement): KtExpression? =
+	when (parent) {
+		is KtIfExpression -> parent.condition
+		is KtWhileExpression -> parent.condition
+		is KtWhenExpression -> parent.subjectExpression
+		else -> null
 	}
 
 private fun isUnconditionalWithin(
@@ -797,11 +796,7 @@ private fun isUnconditionalWithin(
 		val parent = child.parent ?: return false
 		val alwaysRuns =
 			when (parent) {
-				is KtIfExpression -> parent.condition?.let { PsiTreeUtil.isAncestor(child, it, false) } == true
-
-				is KtWhileExpression -> parent.condition?.let { PsiTreeUtil.isAncestor(child, it, false) } == true
-
-				is KtWhenExpression -> parent.subjectExpression?.let { PsiTreeUtil.isAncestor(child, it, false) } == true
+				is KtIfExpression, is KtWhileExpression, is KtWhenExpression -> isConditionOf(parent, child)
 
 				is KtForExpression -> parent.loopRange?.let { PsiTreeUtil.isAncestor(child, it, false) } == true
 
@@ -820,6 +815,11 @@ private fun isUnconditionalWithin(
 	}
 	return true
 }
+
+private fun isConditionOf(
+	parent: PsiElement,
+	child: PsiElement,
+): Boolean = conditionOf(parent)?.let { PsiTreeUtil.isAncestor(child, it, false) } == true
 
 private val SHORT_CIRCUIT_OPERATORS = setOf(KtTokens.ANDAND, KtTokens.OROR, KtTokens.ELVIS)
 
