@@ -186,6 +186,25 @@ class IdeCommandServiceImplTimeoutTest {
 	}
 
 	@Test
+	fun `output a TERM handler writes during the grace period reaches the result`() {
+		// The handler sleeps first, so the old destroy() right after SIGTERM had closed the pipes by
+		// the time it printed.
+		val script =
+			"trap 'sleep 0.3; echo bye; echo bye-err >&2; exit 0' TERM; " +
+				"echo > ${readyFile.absolutePath}; while :; do sleep 0.1; done"
+		val (execution, timeoutMs) = startReady(readyFile) { sh(script, it) }
+
+		val (result, elapsed) = timed { execution.await() }
+
+		assertTimedOut(result, timeoutMs)
+		result as CommandResult.Failure
+		assertThat(result.stdout).isEqualTo("bye\n")
+		// sh may also report the sleep that SIGTERM killed ("Terminated").
+		assertThat(result.stderr).contains("bye-err\n")
+		assertThat(elapsed).isLessThan(8_000L)
+	}
+
+	@Test
 	fun `a command that finishes in time still succeeds with its output`() {
 		val (result, _) = timed { sh("echo hello; echo oops >&2", timeoutMs = 5_000).await() }
 

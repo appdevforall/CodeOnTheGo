@@ -245,9 +245,14 @@ private class CommandExecutionImpl(
 	}
 
 	// Off the caller's thread (cancel() may run on main), and outside [scope], which cancel() cancels.
+	// The result is already Cancelled, so later output is not wanted: closing the pipes frees a reader
+	// blocked on one that a process outside the tree holds open.
 	private fun killTreeNow(proc: Process) {
 		val root = root
-		reaper.launch { ProcessTree.kill(proc, root, graceMs = 0) }
+		reaper.launch {
+			ProcessTree.kill(proc, root, graceMs = 0)
+			closeOutput(proc)
+		}
 	}
 
 	private suspend fun drain(
@@ -256,6 +261,10 @@ private class CommandExecutionImpl(
 	) {
 		if (withTimeoutOrNull(DRAIN_GRACE_MS) { readers.joinAll() } != null) return
 		readers.forEach { it.cancel() }
+		closeOutput(proc)
+	}
+
+	private fun closeOutput(proc: Process) {
 		runCatching { proc.inputStream.close() }
 		runCatching { proc.errorStream.close() }
 	}

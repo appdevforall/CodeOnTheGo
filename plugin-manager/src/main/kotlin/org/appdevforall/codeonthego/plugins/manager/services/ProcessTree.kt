@@ -70,6 +70,11 @@ internal object ProcessTree {
 	 * SIGKILL to what is left, including anything the survivors started meanwhile. A [graceMs] of 0
 	 * skips straight to SIGKILL. Does nothing once [process] has exited and been reaped: its pid may
 	 * belong to someone else by then.
+	 *
+	 * The tree is stopped by signals alone, so the caller can read stdout and stderr to their end,
+	 * including what a TERM handler prints. [Process.destroy] would also close our end of those pipes,
+	 * on Android and the JVM alike, so it is used only when there is no pid to signal, or as a last
+	 * resort if the root outlives SIGKILL.
 	 */
 	fun kill(
 		process: Process,
@@ -81,10 +86,11 @@ internal object ProcessTree {
 		// Snapshot while the root exists: once it is reaped its children are reparented and the
 		// ppid link to them is gone. A zombie root still links them.
 		val tree = root?.takeIf(::exists)?.let { listOf(it) + stableDescendants(it.pid) }.orEmpty()
+		val unsignallable = tree.isEmpty()
 
 		if (graceMs > 0) {
 			signal(signaller, tree, SIGTERM)
-			process.destroy()
+			if (unsignallable) process.destroy()
 			val deadline = System.currentTimeMillis() + graceMs
 			while (System.currentTimeMillis() < deadline && (process.isAlive || tree.any(::isAlive))) {
 				sleepQuietly(POLL_MS)
@@ -94,10 +100,18 @@ internal object ProcessTree {
 		val survivors = tree.filter(::isAlive)
 		val byParent = childrenByParent()
 		signal(signaller, survivors + survivors.flatMap { walk(byParent, it.pid) }, SIGKILL)
-		process.destroyForcibly()
+		if (unsignallable) process.destroyForcibly()
+		if (!waitQuietly(process) && !unsignallable) {
+			log.warn("{} outlived SIGKILL; destroying it", process)
+			process.destroyForcibly()
+			waitQuietly(process)
+		}
+	}
+
+	private fun waitQuietly(process: Process): Boolean =
 		runCatching { process.waitFor(KILL_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
 			.onFailure { if (it is InterruptedException) Thread.currentThread().interrupt() }
-	}
+			.getOrDefault(false)
 
 	fun pidOf(process: Process): Long? =
 		runCatching { Process::class.java.getMethod("pid").invoke(process) as Long }.getOrNull()
