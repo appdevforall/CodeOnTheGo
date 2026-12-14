@@ -147,7 +147,10 @@ class AddonFailureReasonTest {
 
 	@Test
 	fun `a jar entry keeps the plugin file's name and the entry`() {
-		val reason = reason(java.io.IOException("jar:file:/data/user/0/org.appdevforall.codeonthego/files/plugins/x.cgp!/plugin.json not found"))
+		val reason =
+			reason(
+				java.io.IOException("jar:file:/data/user/0/org.appdevforall.codeonthego/files/plugins/x.cgp!/plugin.json not found"),
+			)
 
 		assertThat(reason).isEqualTo("x.cgp!/plugin.json not found")
 	}
