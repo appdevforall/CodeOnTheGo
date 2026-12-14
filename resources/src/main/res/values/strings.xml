@@ -17,6 +17,7 @@
 	<string name="msg_need_help">If you\'re facing issues while using Code on the Go or with building Android apps, you can join our Discussions forum and ask for help there.\n\nYou can also send suggestions on our email.</string>
 	<string name="download_codeonthego_message">Download Code on the Go from the official website to get the latest features and updates.</string>
 	<string name="download_codeonthego_url">https://appdevforall.org/codeonthego</string>
+	<string name="msg_keymap_file_problem">%1$s: %2$s</string>
 	<string name="msg_invalid_url">Invalid URL provided.</string>
 	<string name="msg_no_browser_found">No browser found to handle the request.</string>
 	<string name="need_help">Need Help?</string>
@@ -356,6 +357,11 @@
     <string name="shortcut_open_preferences">Open preferences</string>
     <string name="shortcut_find_in_project">Find in project</string>
     <string name="shortcut_open_terminal">Open terminal</string>
+	<string name="command_show_sidebar">Show sidebar</string>
+	<string name="command_show_bottom_panel">Show bottom panel</string>
+	<string name="command_find_files">Find files</string>
+	<string name="command_dismiss">Dismiss</string>
+	<string name="command_open_keymap_file">Open keymap file</string>
 
 	<!-- Code Editor -->
 	<string name="open_with">Open with…</string>
@@ -551,10 +557,13 @@
 	<string name="xml_formatting_options">XML formatting options</string>
 	<string name="xml_formatting_options_summary">Set formatting preferences for XML files.</string>
 	<string name="idepref_customFont_title">Use custom font</string>
-	<string name="idepref_customFont_summary">If enabled, the file at \"/data/data/com.itsaky.androidide/files/home/.cg/ui/font.ttf\" will be used as Editor font.</string>
+	<string name="idepref_customFont_summary">If enabled, the file at \"/data/data/org.appdevforall.codeonthego/files/home/.cg/ui/font.ttf\" will be used as Editor font.</string>
 	<string name="msg_installing_apk">Installing APK…</string>
 	<string name="msg_action_open_application">Your app is installed. Do you want to launch the app?</string>
 	<string name="msg_action_open_title_application">App installed</string>
+	<string name="msg_install_conflict_title">App signature conflict</string>
+	<string name="msg_install_conflict_message">An existing version of %1$s is installed with a different signing key (for example, built by an earlier version of Code on the Go). Uninstall the existing app to continue — this will clear its app data — then run the project again.</string>
+	<string name="action_uninstall">Uninstall</string>
 
 	<string name="title_gradle_service_notification_channel">Code on the Go Gradle build service</string>
 	<string name="msg_hex_color_code">Hex color code</string>

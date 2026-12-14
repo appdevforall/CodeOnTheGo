@@ -26,7 +26,7 @@ sealed interface DaemonRequest {
  * @property d8Jar build-tools' r8.jar, loaded reflectively so the daemon needs no AGP/r8 build
  *   dependency; required, like [aapt2].
  * @property androidJar the platform android.jar; required, like [aapt2].
- * @property minApi min API level for d8; 30 is the quick-build floor.
+ * @property minApi min API level for d8: the app's minSdk, which the proxy app build publishes.
  * @property compilerPlugins Kotlin compiler plugin jars passed as `-Xplugin=` to every compile of
  *   the session, e.g. the Compose compiler plugin.
  * @property sameBaseline true when this restarts a dead daemon against the proxy app build the
@@ -46,7 +46,7 @@ data class ConfigureRequest(
 	val sameBaseline: Boolean = false,
 ) : DaemonRequest {
 	companion object {
-		/** Default [minApi]: the lowest API level quick build supports. */
+		/** Default [minApi]: what a proxy app build that published no level dexed its baseline at. */
 		const val DEFAULT_MIN_API = 30
 	}
 }

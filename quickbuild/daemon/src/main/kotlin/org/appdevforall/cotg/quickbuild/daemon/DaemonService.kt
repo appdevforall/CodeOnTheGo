@@ -184,7 +184,14 @@ class DaemonService(
 						warn = log,
 						sessionWrittenClasspath = setOf(rClassesDir),
 					),
-				dexTool = DexTool(File(d8JarPath), File(androidJarPath), request.minApi),
+				dexTool =
+					DexTool(
+						File(d8JarPath),
+						File(androidJarPath),
+						request.minApi,
+						request.classpath.map(::File),
+						warn = log,
+					),
 				aapt2Link = Aapt2Link(File(aapt2Path), File(androidJarPath)),
 				outDir = outDir,
 				classpath = request.classpath.map(::File),

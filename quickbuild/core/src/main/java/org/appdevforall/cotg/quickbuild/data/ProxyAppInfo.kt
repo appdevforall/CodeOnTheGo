@@ -87,8 +87,8 @@ data class ProxyAppInfo(
 	val libraryResourceFlats: List<File> = emptyList(),
 	/**
 	 * The API level the proxy app build dexed the seed payload at (`setup.json` `minApi`) -
-	 * `max(the project's minSdk, the Quick Build floor)`. Every increment the daemon dexes
-	 * patches that baseline, so it must use the same level. Falls back to
+	 * the project's minSdk. Every increment the daemon dexes patches that baseline, so it must
+	 * use the same level. Falls back to
 	 * [ConfigureRequest.DEFAULT_MIN_API] on an older setup.json that carries no such key, which
 	 * is what the daemon assumed unconditionally before the field existed.
 	 */
