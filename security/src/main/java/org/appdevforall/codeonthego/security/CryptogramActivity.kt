@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
@@ -53,6 +54,9 @@ class CryptogramActivity : AppCompatActivity() {
 		private const val WORD_PADDING_END_PX = 12
 		private const val WORD_PADDING_VERTICAL_PX = 8
 		private const val LETTER_PADDING_HORIZONTAL_PX = 3
+		private const val STATE_PUZZLE_INDEX = "puzzle_index"
+		private const val STATE_CIPHER = "cipher"
+		private const val STATE_REPLACEMENTS = "replacements"
 	}
 
 	private lateinit var binding: ActivityCryptogramBinding
@@ -119,7 +123,7 @@ class CryptogramActivity : AppCompatActivity() {
 		binding.btnCheckSolution.setOnClickListener { checkSolution() }
 		binding.btnNextPuzzle.setOnClickListener {
 			currentPuzzleIndex = (currentPuzzleIndex + 1) % puzzles.size
-			loadPuzzle(currentPuzzleIndex)
+			loadPuzzle()
 		}
 		binding.btnResetPuzzle.setOnClickListener {
 			userReplacements.clear()
@@ -143,16 +147,56 @@ class CryptogramActivity : AppCompatActivity() {
 			}
 		}
 
-		loadPuzzle(currentPuzzleIndex)
+		// A recreate (rotation, font scale) keeps the puzzle and the user's letters; a fresh cipher is for
+		// a new game or the Next button only.
+		if (savedInstanceState != null && restorePuzzleState(savedInstanceState)) {
+			showPuzzle()
+		} else {
+			loadPuzzle()
+		}
 	}
 
-	private fun loadPuzzle(index: Int) {
-		val puzzle = puzzles[index]
-		binding.tvPuzzleAuthor.text = getString(ResR.string.puzzle_author_format, puzzle.author)
+	override fun onSaveInstanceState(outState: Bundle) {
+		super.onSaveInstanceState(outState)
+		outState.putInt(STATE_PUZZLE_INDEX, currentPuzzleIndex)
+		outState.putString(STATE_CIPHER, ('A'..'Z').joinToString("") { (cipherMap[it] ?: it).toString() })
+		outState.putString(STATE_REPLACEMENTS, userReplacements.entries.joinToString("") { "${it.key}${it.value}" })
+	}
+
+	/** Reads back what [onSaveInstanceState] wrote; false, with nothing changed, if it is not usable. */
+	private fun restorePuzzleState(state: Bundle): Boolean {
+		val index = state.getInt(STATE_PUZZLE_INDEX, -1)
+		val cipher = state.getString(STATE_CIPHER)
+		val replacements = state.getString(STATE_REPLACEMENTS)
+		if (index !in puzzles.indices || cipher == null || replacements == null) return false
+		if (cipher.length != 26 || replacements.length % 2 != 0) return false
+
+		currentPuzzleIndex = index
+		cipherMap.clear()
+		reverseCipherMap.clear()
+		for ((i, plain) in ('A'..'Z').withIndex()) {
+			cipherMap[plain] = cipher[i]
+			reverseCipherMap[cipher[i]] = plain
+		}
+		userReplacements.clear()
+		for (i in replacements.indices step 2) {
+			userReplacements[replacements[i]] = replacements[i + 1]
+		}
+		return true
+	}
+
+	/** Starts [currentPuzzleIndex] over with a new cipher and no replacements. */
+	private fun loadPuzzle() {
 		binding.tvSolutionFeedback.text = ""
 		userReplacements.clear()
-
 		generateCipher()
+		showPuzzle()
+	}
+
+	/** Shows [currentPuzzleIndex] with the current cipher and replacements. */
+	private fun showPuzzle() {
+		val puzzle = puzzles[currentPuzzleIndex]
+		binding.tvPuzzleAuthor.text = getString(ResR.string.puzzle_author_format, puzzle.author)
 
 		val cipherChars =
 			puzzle.text
@@ -193,8 +237,9 @@ class CryptogramActivity : AppCompatActivity() {
 
 		for (word in puzzle.text.split(" ")) {
 			val wordLayout =
-				LinearLayout(this).apply {
-					orientation = LinearLayout.HORIZONTAL
+				// A FlowLayout, not a LinearLayout: a word wider than the grid (OCCUPATIONAL at 2x font
+				// scale) wraps its letters instead of squeezing the trailing ones. Short words stay on one line.
+				FlowLayout(this).apply {
 					setPadding(
 						WORD_PADDING_START_PX,
 						WORD_PADDING_VERTICAL_PX,
@@ -260,7 +305,16 @@ class CryptogramActivity : AppCompatActivity() {
 							setTextColor(ContextCompat.getColor(this@CryptogramActivity, R.color.pastel_text_dark))
 							gravity = Gravity.CENTER
 						}
+					// FlowLayout centres each cell vertically, so give the cell the height of a letter
+					// cell (an invisible cipher-size row) or it would sit between the two rows.
+					val tvFiller =
+						TextView(this).apply {
+							text = " "
+							textSize = CIPHER_LETTER_TEXT_SIZE_SP
+							visibility = View.INVISIBLE
+						}
 					letterCol.addView(tvPunct)
+					letterCol.addView(tvFiller)
 				}
 
 				wordLayout.addView(letterCol)
@@ -331,6 +385,8 @@ class CryptogramActivity : AppCompatActivity() {
 			userReplacements[selectedCipher[0]] = inputLetter[0]
 			binding.editReplacementLetter.setText("")
 			renderPuzzleGrid()
+			// A shown Check result is stale once a letter changes.
+			binding.tvSolutionFeedback.text = ""
 			updateHintButtonState()
 		}
 	}

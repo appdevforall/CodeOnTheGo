@@ -115,7 +115,8 @@
 							<Spinner
 								android:id="@+id/spinner_cipher_letters"
 								android:layout_width="match_parent"
-								android:layout_height="48dp"
+								android:layout_height="wrap_content"
+								android:minHeight="48dp"
 								android:background="@color/pastel_input_bg"
 								android:paddingStart="12dp"
 								android:paddingEnd="12dp" />
@@ -139,7 +140,8 @@
 							<EditText
 								android:id="@+id/edit_replacement_letter"
 								android:layout_width="match_parent"
-								android:layout_height="48dp"
+								android:layout_height="wrap_content"
+								android:minHeight="48dp"
 								android:gravity="center"
 								android:textAllCaps="true"
 								android:maxLength="1"
