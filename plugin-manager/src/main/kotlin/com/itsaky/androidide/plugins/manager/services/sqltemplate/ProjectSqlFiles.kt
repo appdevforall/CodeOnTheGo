@@ -53,7 +53,7 @@ internal object ProjectSqlFiles {
 
 	private val INT_TEXT = Regex("-?\\d{1,10}")
 
-	/** Room writes formatVersion as a small whole number: digits only, no sign, fraction or exponent. */
+	/** Room writes formatVersion as a small whole number: digits only, no sign, fraction or exponent (and an Int). */
 	private val FORMAT_VERSION_TEXT = Regex("\\d{1,10}")
 
 	private val VERSION_FILE = Regex("(\\d{1,9})\\.json")
@@ -187,6 +187,8 @@ internal object ProjectSqlFiles {
 		val json = runCatching { JsonParser.parseString(text) }.getOrNull() as? JsonObject ?: return null
 		val formatVersion = json.get("formatVersion") as? JsonPrimitive ?: return null
 		if (!formatVersion.isNumber || !FORMAT_VERSION_TEXT.matches(formatVersion.asString)) return null
+		// Room reads formatVersion as an Int: ten digits past Int.MAX_VALUE are not Room's.
+		if (formatVersion.asString.toLong() > Int.MAX_VALUE) return null
 		val database = json.get("database") as? JsonObject ?: return null
 		// Plain digits that fit an Int, checked on the text: asInt would narrow 4294967297 to 1, and an exact BigDecimal
 		// conversion of 1e2000000000 can allocate without bound on Android.

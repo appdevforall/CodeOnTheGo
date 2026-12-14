@@ -141,10 +141,13 @@ class ProjectSqlFilesTest {
 	@Test
 	fun `a formatVersion that is not plain digits is not a schema`() {
 		val room = schema(3, "abc")
-		for (bad in listOf("1.5", "1e0", "-1", "1.0")) {
+		// F1120: Room reads formatVersion as an Int, so digits past Int.MAX_VALUE are not Room's either.
+		for (bad in listOf("1.5", "1e0", "-1", "1.0", "2147483648", "9999999999")) {
 			val text = room.replace("\"formatVersion\": 1", "\"formatVersion\": $bad")
 			assertThat(ProjectSqlFiles.parseRoomSchema(text, "c.D", "p")).isNull()
 		}
+		val widest = room.replace("\"formatVersion\": 1", "\"formatVersion\": 2147483647")
+		assertThat(ProjectSqlFiles.parseRoomSchema(widest, "c.D", "p")?.version).isEqualTo(3)
 		assertThat(ProjectSqlFiles.parseRoomSchema(room, "c.D", "p")?.version).isEqualTo(3)
 	}
 
