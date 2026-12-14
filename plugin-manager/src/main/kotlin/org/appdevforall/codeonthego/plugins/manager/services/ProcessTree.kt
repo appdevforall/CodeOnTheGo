@@ -54,7 +54,13 @@ internal object ProcessTree {
 			log.warn("No pid for {}: a timeout or cancel will kill only the direct child, not its descendants", process)
 			return null
 		}
-		val stat = readStat(pid) ?: return null
+		val stat = readStat(pid)
+		if (stat == null) {
+			if (process.isAlive) {
+				log.warn("Cannot read /proc/{}/stat: a timeout or cancel will kill only the direct child, not its descendants", pid)
+			}
+			return null
+		}
 		// Until the JVM reaps the process its pid cannot be reused, so a live process means the stat was its own.
 		return Proc(pid, stat.startTime).takeIf { process.isAlive }
 	}
