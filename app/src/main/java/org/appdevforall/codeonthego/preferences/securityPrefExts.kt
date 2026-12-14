@@ -17,9 +17,7 @@
 
 package org.appdevforall.codeonthego.preferences
 
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import androidx.preference.Preference
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.InstantHide
@@ -69,26 +67,11 @@ class InstantHide(
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		SecurityPreferences.instantHideEnabled =
 			newValue as Boolean? ?: SecurityPreferences.instantHideEnabled
-		// Apply the FLAG_SECURE policy to this already-resumed Settings window now: the armed-state
-		// contract is that screenshots/Recents are masked the moment Instant Hide is on, but
-		// applyScreenSecurity() otherwise only runs on the next onResume, leaving a gap right after
-		// arming. Also clears the flag immediately when the user turns it back off.
-		preference.context.findActivity()?.let(InstantHide::applyScreenSecurity)
+		// Apply the FLAG_SECURE policy to every window with a controller now, not just this Settings
+		// one: on a large screen another IDE window can stay resumed beside it, and applyScreenSecurity()
+		// otherwise only runs on a window's next onResume, leaving a gap right after arming. Also clears
+		// the flag at once when the user turns it back off.
+		InstantHide.applyScreenSecurity()
 		return true
 	}
-}
-
-/**
- * The hosting [Activity], or null. A preference's context is whatever the host passed
- * when the row was built -- today the Activity itself, but unwrapping the [ContextWrapper] chain
- * keeps this correct if a themed wrapper is ever interposed, since a missed call would silently
- * leave the window screenshotable.
- */
-private fun Context.findActivity(): Activity? {
-	var ctx: Context? = this
-	while (ctx is ContextWrapper) {
-		if (ctx is Activity) return ctx
-		ctx = ctx.baseContext
-	}
-	return null
 }

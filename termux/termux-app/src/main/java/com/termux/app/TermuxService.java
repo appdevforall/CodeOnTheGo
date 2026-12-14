@@ -879,7 +879,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             // Exit if we are updating after the user disabled all locks with no sessions or tasks running.
             requestStopService();
         } else {
-            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+            NotificationManager notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            notificationManager.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+            // Instant Hide (ADFA-40): the hide path sets the flag and then masks without taking this
+            // lock, so a hide can start after buildNotification() read the flag and mask before the
+            // notify above. Publish again; buildNotification() then returns the neutral one.
+            if (SecurityPreferences.INSTANCE.isHiddenStateActive()) {
+                notificationManager.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+            }
         }
     }
 

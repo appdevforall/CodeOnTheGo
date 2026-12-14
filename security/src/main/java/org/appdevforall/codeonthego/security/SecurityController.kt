@@ -28,6 +28,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.MotionEvent
 import android.view.ViewTreeObserver
 import android.view.WindowManager
@@ -55,6 +56,7 @@ internal class SecurityController(
 	private val keyboardShown: (Activity) -> Boolean,
 ) {
 	companion object {
+		private const val TAG = "SecurityController"
 		private const val INACTIVITY_TIMEOUT_MS = 60_000L
 	}
 
@@ -161,6 +163,7 @@ internal class SecurityController(
 		stopInactivityTimer()
 		screenOffReceiver?.let {
 			runCatching { activity.unregisterReceiver(it) }
+				.onFailure { e -> Log.w(TAG, "Failed to unregister the screen-off receiver", e) }
 			screenOffReceiver = null
 		}
 	}
@@ -203,8 +206,11 @@ internal class SecurityController(
 		state.hidden = true
 		LauncherAliasManager.setStealthMode(activity, true)
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
+		// Best effort: one failing clean-up must not keep the disguise from starting.
 		runCatching { onHide(activity.applicationContext) }
+			.onFailure { e -> Log.e(TAG, "Failed to close the app's floating windows on hide", e) }
 		runCatching { NeutralNotifications.mask(activity) }
+			.onFailure { e -> Log.e(TAG, "Failed to mask the notifications on hide", e) }
 		InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity))
 	}
 }

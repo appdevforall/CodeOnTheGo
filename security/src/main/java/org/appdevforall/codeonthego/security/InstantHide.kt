@@ -23,6 +23,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
@@ -39,6 +40,8 @@ import java.util.WeakHashMap
  * shows, and while it is armed every screen gets the triggers and FLAG_SECURE.
  */
 object InstantHide {
+	private const val TAG = "InstantHide"
+
 	/**
 	 * A screen whose gestures and sensors must not hide the IDE: the security settings, where the user
 	 * arms and practises them. FLAG_SECURE still applies there.
@@ -111,7 +114,7 @@ object InstantHide {
 			runCatching {
 				val base = task.taskInfo.baseIntent.component
 				if (base?.className != CryptogramActivity::class.java.name) task.finishAndRemoveTask()
-			}
+			}.onFailure { e -> Log.w(TAG, "Failed to remove a task while showing the disguise", e) }
 		}
 		activity.finish()
 	}
@@ -122,9 +125,13 @@ object InstantHide {
 	internal fun softKeyboardShown(activity: Activity): Boolean =
 		ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
-	/** Re-applies FLAG_SECURE to [activity] at once, for a caller that has just armed or disarmed. */
-	fun applyScreenSecurity(activity: Activity) {
-		controllers[activity]?.applyScreenSecurity()
+	/**
+	 * Re-applies FLAG_SECURE to every activity that has a controller, at once, for a caller that has
+	 * just armed or disarmed: another window can stay resumed beside the caller's. Call on the main
+	 * thread.
+	 */
+	fun applyScreenSecurity() {
+		controllers.values.toList().forEach { it.applyScreenSecurity() }
 	}
 
 	private object Callbacks : Application.ActivityLifecycleCallbacks {

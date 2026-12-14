@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.security
 
 import android.os.Environment
+import android.util.Log
 import java.io.File
 
 /**
@@ -26,6 +27,8 @@ import java.io.File
  * QA can capture screenshots and bug reports still work. There is no UI path that weakens the block.
  */
 object SecurityOverride {
+	private const val TAG = "SecurityOverride"
+
 	/** Testing override file: `/sdcard/Download/CodeOnTheGo.mfs`. */
 	private const val OVERRIDE_FILE_NAME = "CodeOnTheGo.mfs"
 
@@ -36,5 +39,8 @@ object SecurityOverride {
 				Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
 				OVERRIDE_FILE_NAME,
 			).exists()
-		}.getOrDefault(false)
+		}.getOrElse {
+			Log.w(TAG, "Failed to look for the screenshot override file", it)
+			false
+		}
 }
