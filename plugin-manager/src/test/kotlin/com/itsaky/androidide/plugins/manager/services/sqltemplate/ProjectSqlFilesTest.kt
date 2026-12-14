@@ -137,6 +137,17 @@ class ProjectSqlFilesTest {
 		}
 	}
 
+	// F1107: formatVersion is checked on its text, as database.version is: plain digits only.
+	@Test
+	fun `a formatVersion that is not plain digits is not a schema`() {
+		val room = schema(3, "abc")
+		for (bad in listOf("1.5", "1e0", "-1", "1.0")) {
+			val text = room.replace("\"formatVersion\": 1", "\"formatVersion\": $bad")
+			assertThat(ProjectSqlFiles.parseRoomSchema(text, "c.D", "p")).isNull()
+		}
+		assertThat(ProjectSqlFiles.parseRoomSchema(room, "c.D", "p")?.version).isEqualTo(3)
+	}
+
 	@Test
 	fun `finds the exported schemas, skipping build output and hidden folders`() {
 		write("app/schemas/com.example.AppDatabase/1.json", schema(1, "h1"))

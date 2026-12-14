@@ -53,6 +53,9 @@ internal object ProjectSqlFiles {
 
 	private val INT_TEXT = Regex("-?\\d{1,10}")
 
+	/** Room writes formatVersion as a small whole number: digits only, no sign, fraction or exponent. */
+	private val FORMAT_VERSION_TEXT = Regex("\\d{1,10}")
+
 	private val VERSION_FILE = Regex("(\\d{1,9})\\.json")
 
 	/** A qualified Java class name, as Room names the folder: Java identifier rules, so Unicode letters too. */
@@ -182,7 +185,8 @@ internal object ProjectSqlFiles {
 		path: String,
 	): RoomSchema? {
 		val json = runCatching { JsonParser.parseString(text) }.getOrNull() as? JsonObject ?: return null
-		if ((json.get("formatVersion") as? JsonPrimitive)?.isNumber != true) return null
+		val formatVersion = json.get("formatVersion") as? JsonPrimitive ?: return null
+		if (!formatVersion.isNumber || !FORMAT_VERSION_TEXT.matches(formatVersion.asString)) return null
 		val database = json.get("database") as? JsonObject ?: return null
 		// Plain digits that fit an Int, checked on the text: asInt would narrow 4294967297 to 1, and an exact BigDecimal
 		// conversion of 1e2000000000 can allocate without bound on Android.
