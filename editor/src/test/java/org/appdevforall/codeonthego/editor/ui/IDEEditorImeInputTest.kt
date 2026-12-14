@@ -18,9 +18,9 @@
 package org.appdevforall.codeonthego.editor.ui
 
 import android.content.Context
+import android.os.Looper
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
