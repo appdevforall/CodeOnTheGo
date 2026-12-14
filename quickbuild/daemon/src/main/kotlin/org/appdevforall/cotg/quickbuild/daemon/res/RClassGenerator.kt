@@ -148,8 +148,9 @@ object RClassGenerator {
 	 * Reads the build's R classes from the last [classpath] entry holding `<namespace>/R.class`:
 	 * the app's R, and the R of every library built beside it.
 	 *
-	 * Searched from the end because the payload `R.jar` comes last, so a session opens one jar
-	 * rather than every library's. Only that jar holds the app's R.
+	 * Searched from the end because the payload jars, the app's `R.jar` among them, come after the
+	 * compile classpath, so a session opens a few jars rather than every library's. Only that
+	 * `R.jar` holds the app's R, beside the R of every library the app depends on.
 	 *
 	 * @param classpath the session's compile classpath, jars and class directories.
 	 * @param namespace the app module's namespace.
