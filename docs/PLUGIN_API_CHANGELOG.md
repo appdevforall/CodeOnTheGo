@@ -47,8 +47,8 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   `render_time` (ISO 8601, UTC); a caller may not pass those names. A variable may be a `java.util.function.Supplier`,
   read the first time the template uses it and never when it does not, and a `SqlTemplateFunction` runs each time the
   template calls it, with its arguments in order (a named argument fails the render). A function may not be named
-  after Pebble's literals (`true`, `TRUE`, `false`, `FALSE`, `null`, `NULL`, `none`, `NONE`), which a template cannot
-  call, or after a filter this engine adds (`sql_ident`, `sql_literal`, `replace`, `join`, `split`). The render runs on a thread of its
+  after Pebble's literals (`true`, `TRUE`, `false`, `FALSE`, `null`, `NULL`, `none`, `NONE`) or word operators (`and`,
+  `or`, `not`, `is`, `contains`, `equals`), which a template cannot call, or after a filter this engine adds (`sql_ident`, `sql_literal`, `replace`, `join`, `split`). The render runs on a thread of its
   own under one time limit (at most `MAX_TIMEOUT_MILLIS`, 120 s); when it passes, the thread is interrupted (a function
   that ignores that keeps running). The limit starts once the service has read the template file and built the engine,
   so it bounds the render, not the whole call. A function that fails, or a template error, throws the checked
@@ -61,7 +61,8 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   folder, version, identity hash, path, entities and views with Room's JSON keys, `indices`, `foreignKeys` and `views`
   present even where Room left them out). Both skip build output, `node_modules` and hidden folders, and folders more than 12 levels below the project root. Every call needs
   `debugger.endpoints` and throws `SecurityException` without it, and `IllegalStateException` on the main thread. Both
-  lists stop at 2,000 entries (the first in their order; past 50,000 candidate files the set is cut in walk order,
+  lists stop at 2,000 entries (the first in their order; for the schemas, the host logs a warning when it stops there,
+  or when it has read 4,000 candidate files or kept 32 Mi characters of schema files; past 50,000 candidate files the set is cut in walk order,
   then sorted, so the cut is not in that order). Floor `plugin.min_ide_version` at `26.48`.
 - **added — Show the IDE's own documentation from a plugin** _(ADFA-7134)_
   `IdeTooltipService.showTooltip(anchorView, category, tag)` now reads the IDE's documentation

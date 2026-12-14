@@ -53,6 +53,9 @@ internal object SqlTemplateRenderer {
 	/** Pebble's literals, exactly as its ExpressionParser spells them: `true()` reads as the literal, never a call. */
 	private val PEBBLE_LITERALS = setOf("true", "TRUE", "false", "FALSE", "null", "NULL", "none", "NONE")
 
+	/** Pebble's word operators, exactly as its lexer spells them: `not(x)` reads as the operator, never a call. */
+	private val PEBBLE_OPERATORS = setOf("and", "or", "not", "is", "contains", "equals")
+
 	const val IDENT_FILTER = "sql_ident"
 	const val LITERAL_FILTER = "sql_literal"
 
@@ -90,8 +93,10 @@ internal object SqlTemplateRenderer {
 			"timeoutMillis must be from 1 to ${SqlTemplateService.MAX_TIMEOUT_MILLIS}, not $timeoutMillis"
 		}
 		for (fn in functions.keys) {
-			require(NAME.matches(fn)) { "\"$fn\" is not a valid function name: use letters, digits and _" }
-			require(fn !in PEBBLE_FUNCTIONS && fn !in SQL_FILTERS && fn !in PEBBLE_LITERALS) { "\"$fn\" is a built-in name" }
+			require(NAME.matches(fn)) { "\"$fn\" is not a valid function name: use ASCII letters, digits and _" }
+			require(fn !in PEBBLE_FUNCTIONS && fn !in SQL_FILTERS && fn !in PEBBLE_LITERALS && fn !in PEBBLE_OPERATORS) {
+				"\"$fn\" is a built-in name"
+			}
 		}
 
 		val scope = RenderScope()

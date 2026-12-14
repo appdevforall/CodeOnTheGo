@@ -223,6 +223,10 @@ class SqlTemplateRendererTest {
 		for (literal in listOf("true", "TRUE", "false", "FALSE", "null", "NULL", "none", "NONE")) {
 			assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf(literal to fn)) }
 		}
+		// F1114: Pebble's lexer reads these words as operators before names, so `not(x)` is never a call.
+		for (operator in listOf("and", "or", "not", "is", "contains", "equals")) {
+			assertThrows(IllegalArgumentException::class.java) { render("x", functions = mapOf(operator to fn)) }
+		}
 		// F1102: other spellings are not Pebble literals, so they are ordinary function names.
 		val named = SqlTemplateFunction { "called" }
 		assertThat(render("\${{ None() }} \${{ True() }}", functions = mapOf("None" to named, "True" to named))).isEqualTo("called called")
