@@ -5,15 +5,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.flashbar.Flashbar
 import org.appdevforall.codeonthego.plugins.manager.core.addonFailureText
 import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.utils.flashErrorTracked
 import org.appdevforall.codeonthego.utils.flashProgress
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** How long a screen waits for the plugin system to begin its bundle check. */
 private const val BUNDLE_SYNC_START_TIMEOUT_MS = 30_000L
