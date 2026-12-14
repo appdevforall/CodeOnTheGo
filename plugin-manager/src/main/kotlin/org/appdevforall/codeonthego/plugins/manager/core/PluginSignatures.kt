@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.plugins.manager.core
 
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.zip.ZipFile
@@ -67,6 +68,8 @@ internal fun compareSignatures(
 		else -> SignatureComparison.DIFFERENT
 	}
 
+private val log = LoggerFactory.getLogger("PluginSignatures")
+
 private val V1_SIGNATURE_SUFFIXES = listOf(".SF", ".RSA", ".DSA", ".EC")
 private val APK_SIG_BLOCK_MAGIC = "APK Sig Block 42".toByteArray(Charsets.US_ASCII)
 private const val EOCD_SIGNATURE = 0x06054b50
@@ -93,6 +96,7 @@ internal fun hasSignatureData(file: File): Boolean? =
 	} catch (e: Exception) {
 		// IOException for most damage, but Android's ZipFile also throws IllegalArgumentException
 		// for a malformed entry name: whatever stops the check leaves the file Unreadable.
+		log.warn("Could not inspect {} for signature data", file.name, e)
 		null
 	}
 
