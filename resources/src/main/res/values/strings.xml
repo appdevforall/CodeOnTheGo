@@ -652,14 +652,22 @@
 	<string name="msg_extract_method_multiple_outputs">The selection produces more than one value: %1$s</string>
 	<string name="msg_extract_method_output_not_returnable">The selection produces %1$s, which cannot be handed back as a return value</string>
 	<string name="msg_extract_method_reassigns_outer_var">The selection assigns to %1$s, which is declared outside it</string>
+	<string name="msg_extract_method_reassigns_outer_var_value_used">The selection assigns to %1$s and also produces a value, and the new function can return only one</string>
+	<string name="msg_extract_method_reassigns_outer_var_closure">The selection assigns to %1$s, which a lambda or local function that may run at another time also uses</string>
+	<string name="msg_extract_method_reassigns_outer_var_try">The selection assigns to %1$s inside a try block, so a catch would see the old value if the selection throws</string>
+	<string name="msg_extract_method_reassigns_outer_var_catching_call">The selection assigns to %1$s inside a lambda whose inline function may catch an exception, so the code after it would see the old value if the selection throws</string>
+	<string name="msg_extract_method_reassigns_outer_var_smart_cast">The selection assigns to %1$s, which is used under a smart cast that would not survive the move</string>
 	<string name="msg_extract_method_exits_region">The selection jumps out of itself with return, break or continue</string>
 	<string name="msg_extract_method_anonymous_extension_function">The selection is inside an anonymous extension function</string>
+	<string name="msg_extract_method_public_inline_function">The selection is inside a public inline function, which cannot call the new private function</string>
 	<string name="msg_extract_method_inner_implicit_receiver">The selection uses members of the enclosing %1$s receiver</string>
 	<string name="msg_extract_method_uses_type_parameter">The selection uses type parameter %1$s</string>
 	<string name="msg_extract_method_unrenderable_type">A type in the selection cannot be written out</string>
 	<string name="msg_extract_method_uses_backing_field">The selection uses the property\'s backing field, which only exists inside this accessor</string>
 	<string name="msg_extract_method_smart_cast_parameter">The selection uses %1$s under a smart cast that does not hold outside the selection</string>
 	<string name="msg_extract_method_captured_local_declaration">The selection uses %1$s, which goes out of scope once the selection moves</string>
+	<string name="msg_extract_method_smart_cast_lost">The code after the selection uses %1$s under a smart cast the selection makes, which a call to the new function would not carry</string>
+	<string name="msg_extract_method_inlined_lambda_parameter">The selection uses %1$s, a lambda parameter of this inline function, which can only be called here and not passed to a new function</string>
 
 	<!-- Inline variable refactoring (Kotlin) -->
 	<string name="action_inline_variable">Inline variable</string>
