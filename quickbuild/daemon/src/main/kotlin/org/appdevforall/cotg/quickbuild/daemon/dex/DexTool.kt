@@ -23,11 +23,17 @@ import kotlin.io.path.extension
  *   retained, so the caller may not swap it without a new [DexTool].
  * @property androidJar the platform jar, passed to d8 as library (not program) input.
  * @property minApi the payload's `minSdkVersion`, which decides what d8 desugars.
+ * @property classpath the app's compile classpath jars, passed to d8 as classpath input.
+ * @property warn takes one line per dex run carrying d8's warnings, so a desugaring step d8
+ *   skipped (an interface missing from [classpath]) shows in the daemon log instead of only as
+ *   an `AbstractMethodError` on the device.
  */
 class DexTool(
 	d8Jar: File,
 	private val androidJar: File,
 	private val minApi: Int,
+	private val classpath: List<File>,
+	private val warn: (String) -> Unit = {},
 ) : AutoCloseable {
 	/** Outcome of one dex run. */
 	sealed interface Result {
@@ -123,6 +129,13 @@ class DexTool(
 			Result.Failed(d8FailureMessage(e, diagnostics.errors))
 		} catch (e: ReflectiveOperationException) {
 			Result.Failed("d8 jar is not usable (wrong build-tools layout?): ${e.message}")
+		} finally {
+			if (diagnostics.warnings.isNotEmpty()) {
+				warn(
+					"d8 warnings (${diagnostics.warnings.size}): " +
+						diagnostics.warnings.joinToString("; ").take(MAX_DIAGNOSTIC_CHARS),
+				)
+			}
 		}
 	}
 
@@ -180,6 +193,12 @@ class DexTool(
 		builderClass
 			.getMethod("addLibraryFiles", Collection::class.java)
 			.invoke(builder, listOf(androidJar.toPath()))
+		// Below API 24 AGP desugared the APK's libraries, so a payload class implementing a
+		// library interface needs forwarding methods that d8 can only write when it sees that
+		// interface here.
+		builderClass
+			.getMethod("addClasspathFiles", Collection::class.java)
+			.invoke(builder, classpath.map { it.toPath() })
 		builderClass
 			.getMethod("setMinApiLevel", Int::class.javaPrimitiveType)
 			.invoke(builder, minApi)
@@ -264,11 +283,11 @@ class DexTool(
 	}
 
 	/**
-	 * Stands in for r8's `DiagnosticsHandler` behind a [Proxy], collecting the error messages
-	 * of one d8 run - so a failed dex can surface WHY (duplicate class, unsupported class file
-	 * version, malformed input) instead of the exception's generic "Compilation failed to
-	 * complete". Reflective throughout: it may reference no r8 type, since r8 loads through
-	 * [DexTool]'s private class loader.
+	 * Stands in for r8's `DiagnosticsHandler` behind a [Proxy], collecting the error and warning
+	 * messages of one d8 run - so a failed dex can surface WHY (duplicate class, unsupported class
+	 * file version, malformed input) instead of the exception's generic "Compilation failed to
+	 * complete", and a clean run can still report what d8 skipped. Reflective throughout: it may
+	 * reference no r8 type, since r8 loads through [DexTool]'s private class loader.
 	 *
 	 * `internal` so the reflective message extraction and the pass-through arms are
 	 * unit-testable against fake handler/diagnostic interfaces - real d8 needs a host
@@ -277,6 +296,9 @@ class DexTool(
 	internal class D8DiagnosticsCollector : InvocationHandler {
 		/** Messages of the run's error diagnostics, in report order. */
 		val errors = mutableListOf<String>()
+
+		/** Messages of the run's warning diagnostics, in report order. */
+		val warnings = mutableListOf<String>()
 
 		override fun invoke(
 			proxy: Any,
@@ -287,6 +309,11 @@ class DexTool(
 			return when (method.name) {
 				"error" -> {
 					if (argument != null) errors += diagnosticMessage(method, argument)
+					null
+				}
+
+				"warning" -> {
+					if (argument != null) warnings += diagnosticMessage(method, argument)
 					null
 				}
 
@@ -308,8 +335,8 @@ class DexTool(
 					"D8DiagnosticsCollector"
 				}
 
-				// warning/info, and anything the interface grows later: droppable for a failure
-				// report. Void methods take null; others echo a compatible argument so a future
+				// info, and anything the interface grows later: droppable for a failure report.
+				// Void methods take null; others echo a compatible argument so a future
 				// pass-through default keeps working.
 				else -> {
 					if (method.returnType == Void.TYPE) {

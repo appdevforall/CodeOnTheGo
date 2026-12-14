@@ -112,7 +112,7 @@
 	<string name="err_missing_split_assets_zip">Assets file \'%1$s\' not found. Copy it to %2$s, then restart %3$s.</string>
 	<!-- %1$s is a list with one line per add-on that could not be installed or started (a plugin, bundled or user-installed, or a bundled template): its ID or file name, a colon and the reason. -->
 	<string name="msg_addons_failed">Some plugins or templates could not be installed or started:\n%1$s</string>
-	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: the plugin uses a class of the app that this version lacks. %1$s is the class name, such as com.itsaky.androidide.plugins.extensions.NewThing. -->
+	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: the plugin uses a class of the app that this version lacks. %1$s is the class name, such as org.appdevforall.codeonthego.plugins.extensions.NewThing. -->
 	<string name="msg_addon_may_need_newer_app">It may need a newer Code on the Go: class %1$s is missing.</string>
 	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: a class of the plugin's own, or of a library, could not be found. %1$s is the class name. -->
 	<string name="msg_addon_class_missing">Its code could not be loaded: class %1$s is missing.</string>
@@ -564,10 +564,13 @@
 	<string name="xml_formatting_options">XML formatting options</string>
 	<string name="xml_formatting_options_summary">Set formatting preferences for XML files.</string>
 	<string name="idepref_customFont_title">Use custom font</string>
-	<string name="idepref_customFont_summary">If enabled, the file at \"/data/data/com.itsaky.androidide/files/home/.cg/ui/font.ttf\" will be used as Editor font.</string>
+	<string name="idepref_customFont_summary">If enabled, the file at \"/data/data/org.appdevforall.codeonthego/files/home/.cg/ui/font.ttf\" will be used as Editor font.</string>
 	<string name="msg_installing_apk">Installing APK…</string>
 	<string name="msg_action_open_application">Your app is installed. Do you want to launch the app?</string>
 	<string name="msg_action_open_title_application">App installed</string>
+	<string name="msg_install_conflict_title">App signature conflict</string>
+	<string name="msg_install_conflict_message">An existing version of %1$s is installed with a different signing key (for example, built by an earlier version of Code on the Go). Uninstall the existing app to continue — this will clear its app data — then run the project again.</string>
+	<string name="action_uninstall">Uninstall</string>
 
 	<string name="title_gradle_service_notification_channel">Code on the Go Gradle build service</string>
 	<string name="msg_hex_color_code">Hex color code</string>
