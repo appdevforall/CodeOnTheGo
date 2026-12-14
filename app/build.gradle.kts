@@ -7,6 +7,8 @@ import com.itsaky.androidide.desugaring.utils.JavaIOReplacements.applyJavaIORepl
 import com.itsaky.androidide.plugins.AndroidIDEAssetsPlugin
 import com.itsaky.androidide.plugins.conf.hasBundledAssets
 import com.itsaky.androidide.plugins.tasks.AddFileToAssetsTask
+import com.itsaky.androidide.plugins.tasks.Asset
+import com.itsaky.androidide.plugins.tasks.DevAssetsDownloadTask
 import org.adfa.constants.GRADLE_API_NAME_JAR_BR
 import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
@@ -21,12 +23,10 @@ import java.io.Closeable
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.CRC32
 import java.util.zip.Deflater
@@ -1635,12 +1635,6 @@ fun signApk(apkFile: File) {
 
 val devAssetsBaseUrl = "https://dev-assets.appdevforall.org"
 
-// git lfs avoidance
-data class Asset(
-	val localPath: String,
-	val url: String,
-)
-
 val debugAssets =
 	listOf(
 		Asset(
@@ -1721,132 +1715,24 @@ val releaseAssets =
 		),
 	)
 
-fun assetsFileDownload(
-	asset: Asset,
-	target: File,
-) {
-	val url = URL(asset.url)
-	val conn = url.openConnection() as HttpURLConnection
-	conn.requestMethod = "GET"
-	conn.setRequestProperty(
-		"User-Agent",
-		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-	)
-	conn.setRequestProperty("Accept", "*/*")
-	conn.setRequestProperty("Connection", "keep-alive")
-	conn.instanceFollowRedirects = true
-	conn.connectTimeout = 10_000
-	conn.readTimeout = 60_000
+val assetsSkip =
+	providers
+		.gradleProperty("assetsSkip")
+		.map { it.split(',') }
+		.orElse(emptyList())
 
-	try {
-		val status = conn.responseCode
-		if (status == HttpURLConnection.HTTP_OK) {
-			conn.inputStream.use { input ->
-				target.outputStream().use { output ->
-					input.copyTo(output)
-				}
-			}
-			project.logger.lifecycle("Downloaded ${asset.url} → ${target.absolutePath}")
-		} else {
-			throw GradleException("Failed to download ${asset.url} (HTTP $status: ${conn.responseMessage})")
-		}
-	} finally {
-		conn.disconnect()
-	}
-}
-
-fun fileMd5(file: File): String {
-	val digest = MessageDigest.getInstance("MD5")
-	file.inputStream().use { input ->
-		val buffer = ByteArray(8192)
-		var read: Int
-		while (input.read(buffer).also { read = it } > 0) {
-			digest.update(buffer, 0, read)
-		}
-	}
-	return digest.digest().joinToString("") { "%02x".format(it) }
-}
-
-fun assetsFileChecksum(asset: Asset): String {
-	val checksumUrl = asset.url + ".md5"
-	val conn = URL(checksumUrl).openConnection() as HttpURLConnection
-	conn.requestMethod = "GET"
-	conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-	conn.instanceFollowRedirects = true
-	conn.connectTimeout = 10_000
-	conn.readTimeout = 10_000
-
-	val checksum =
-		try {
-			val status = conn.responseCode
-			if (status != HttpURLConnection.HTTP_OK) {
-				throw GradleException("Failed to fetch checksum from $checksumUrl (HTTP $status: ${conn.responseMessage})")
-			}
-			conn.inputStream.bufferedReader().use { it.readText().trim() }
-		} finally {
-			conn.disconnect()
-		}
-
-	if (!checksum.matches(Regex("^[a-fA-F0-9]{32}$"))) {
-		throw GradleException(
-			"Invalid MD5 checksum for ${asset.url} (got: '${checksum.take(
-				50,
-			)}') - the server may be returning an error page instead of the checksum",
-		)
-	}
-	return checksum.lowercase()
-}
-
-fun assetsDownload(
-	assets: List<Asset>,
-	projectDir: File,
-) {
-	val skipped = (project.findProperty("assetsSkip") as String?)?.split(',').orEmpty()
-	val unknown = skipped - assets.map { it.localPath }.toSet()
-	if (unknown.isNotEmpty()) {
-		throw GradleException("assetsSkip names paths that are not assets of this task: ${unknown.joinToString()}")
-	}
-
-	assets.forEach { asset ->
-		if (asset.localPath in skipped) {
-			project.logger.lifecycle("Skipping ${asset.localPath} (assetsSkip).")
-			return@forEach
-		}
-
-		val target = File(projectDir, asset.localPath)
-		target.parentFile.mkdirs()
-
-		val remoteChecksum = assetsFileChecksum(asset)
-
-		if (target.exists() && fileMd5(target) == remoteChecksum) {
-			project.logger.lifecycle("File ${asset.localPath} is up-to-date (checksum matches).")
-			return@forEach
-		}
-
-		project.logger.lifecycle("Downloading ${asset.url} → ${asset.localPath}")
-		assetsFileDownload(asset, target)
-
-		val newChecksum = fileMd5(target)
-		if (newChecksum != remoteChecksum) {
-			throw GradleException(
-				"Checksum mismatch for ${asset.localPath} (expected $remoteChecksum, got $newChecksum)",
-			)
-		}
-	}
-}
-
-tasks.register("assetsDownloadDebug") {
+tasks.register<DevAssetsDownloadTask>("assetsDownloadDebug") {
 	group = "setup"
 	description = "Download and verify debug assets"
-	doLast {
-		assetsDownload(debugAssets, rootProject.projectDir)
-	}
+	assets.set(debugAssets)
+	skipped.set(assetsSkip)
+	rootDir.set(rootProject.layout.projectDirectory)
 }
 
-tasks.register("assetsDownloadRelease") {
+tasks.register<DevAssetsDownloadTask>("assetsDownloadRelease") {
 	group = "setup"
 	description = "Download and verify release assets"
-	doLast {
-		assetsDownload(releaseAssets, rootProject.projectDir)
-	}
+	assets.set(releaseAssets)
+	skipped.set(assetsSkip)
+	rootDir.set(rootProject.layout.projectDirectory)
 }
