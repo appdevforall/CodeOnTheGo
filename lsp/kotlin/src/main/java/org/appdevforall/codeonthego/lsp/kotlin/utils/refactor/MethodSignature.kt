@@ -1,6 +1,5 @@
 package org.appdevforall.codeonthego.lsp.kotlin.utils.refactor
 
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.isAnalysisCancellation
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal.ReassignsOuterVar.Cause
 import org.appdevforall.codeonthego.lsp.refactor.TextSpan
 import org.appdevforall.codeonthego.lsp.refactor.leadingIndentAt
@@ -515,14 +514,11 @@ private sealed interface UsedType {
 	) : UsedType
 }
 
-private fun KaSession.usedTypeOf(expression: KtExpression): UsedType = usedType(resolvingOrNull { expression.expressionType })
+private fun KaSession.usedTypeOf(expression: KtExpression): UsedType = usedType(expression.expressionType)
 
 private fun KaSession.usedType(type: KaType?): UsedType {
 	if (type == null) return UsedType.Absent
-	return runCatching { typeTextOrNull(type) }.fold(
-		onSuccess = { rendered -> rendered?.let { UsedType.Rendered(it) } ?: UsedType.Unrenderable },
-		onFailure = { if (it.isAnalysisCancellation()) throw it else UsedType.Absent },
-	)
+	return typeTextOrNull(type)?.let { UsedType.Rendered(it) } ?: UsedType.Unrenderable
 }
 
 /** Either the derived parameter list or the reason there cannot be one. */
@@ -599,12 +595,10 @@ private fun KaSession.outputsOf(
 }
 
 private fun KaSession.resolvedPsi(reference: KtSimpleNameExpression): PsiElement? =
-	resolvingOrNull {
-		reference.mainReference
-			.resolveToSymbols()
-			.firstOrNull()
-			?.psi
-	}
+	reference.mainReference
+		.resolveToSymbols()
+		.firstOrNull()
+		?.psi
 
 /**
  * The `var`s declared inside the enclosing declaration but outside the region that the region assigns,
@@ -619,10 +613,8 @@ private fun KaSession.reassignedOuterVars(
 	for (reference in simpleNamesIn(elements).sortedBy { it.textRange.startOffset }) {
 		if (!reference.isWriteTarget()) continue
 		val symbol =
-			resolvingOrNull {
-				(reference.mainReference.resolveToSymbols().firstOrNull() as? KaVariableSymbol)?.takeIf { !it.isVal }
-			} ?: continue
-		val declaration = resolvingOrNull { symbol.psi } as? KtNamedDeclaration ?: continue
+			(reference.mainReference.resolveToSymbols().firstOrNull() as? KaVariableSymbol)?.takeIf { !it.isVal } ?: continue
+		val declaration = symbol.psi as? KtNamedDeclaration ?: continue
 		if (!PsiTreeUtil.isAncestor(enclosing, declaration, true)) continue
 		if (inRegion(declaration, span)) continue
 		found += declaration
@@ -699,7 +691,7 @@ private fun KaSession.handBackOf(
  * call site is an assignment, so that value would become `Unit`. A `Unit` value loses nothing.
  */
 private fun KaSession.producesUsedValue(statement: KtExpression): Boolean =
-	resolvingOrNull { statement.isUsedAsExpression && statement.expressionType?.isUnitType != true } ?: true
+	statement.isUsedAsExpression && statement.expressionType?.isUnitType != true
 
 private fun isNarrowedAcross(
 	read: KtSimpleNameExpression,
@@ -736,7 +728,7 @@ private fun KaSession.readTypeOf(reference: KtSimpleNameExpression): UsedType {
 	if (assignment == null || assignment.left !== target || assignment.operationToken !in KtTokens.AUGMENTED_ASSIGNMENTS) {
 		return usedTypeOf(reference)
 	}
-	val call = resolvingOrNull { assignment.resolveToCall() }
+	val call = assignment.resolveToCall()
 	val operator = call?.successfulCallOrNull<KaCompoundVariableAccessCall>()?.operationCall ?: call?.successfulFunctionCallOrNull()
 	val receiver = operator?.let { it.extensionReceiver ?: it.dispatchReceiver } ?: return UsedType.Absent
 	return usedType(receiver.type)
@@ -847,28 +839,20 @@ private fun KaSession.escapesTheCall(
 private fun KaSession.isInlined(lambda: KtFunctionLiteral): Boolean {
 	val expression = lambda.parent as? KtLambdaExpression ?: return false
 	val call = callOwning(expression) ?: return false
-	return resolvingOrNull {
-		val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return false
-		val parameter =
-			resolved.argumentMapping.entries
-				.firstOrNull { (argument, _) -> KtPsiUtil.safeDeparenthesize(argument) === expression }
-				?.value
-				?.symbol ?: return false
-		val type = parameter.returnType
-		(resolved.symbol as? KaNamedFunctionSymbol)?.isInline == true &&
-			!parameter.isNoinline &&
-			!parameter.isCrossinline &&
-			!parameter.isVararg &&
-			type is KaFunctionType &&
-			!type.isMarkedNullable
-	} == true
+	val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return false
+	val parameter =
+		resolved.argumentMapping.entries
+			.firstOrNull { (argument, _) -> KtPsiUtil.safeDeparenthesize(argument) === expression }
+			?.value
+			?.symbol ?: return false
+	val type = parameter.returnType
+	return (resolved.symbol as? KaNamedFunctionSymbol)?.isInline == true &&
+		!parameter.isNoinline &&
+		!parameter.isCrossinline &&
+		!parameter.isVararg &&
+		type is KaFunctionType &&
+		!type.isMarkedNullable
 }
-
-private inline fun <T> resolvingOrNull(block: () -> T): T? =
-	runCatching(block)
-		.onFailure {
-			if (it.isAnalysisCancellation()) throw it
-		}.getOrNull()
 
 /**
  * Whether the region overwrites the variable [mentions] refer to before it can read it: the first
