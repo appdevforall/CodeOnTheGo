@@ -147,7 +147,7 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
 	android.defaultConfig.apply {
 		minSdk = BuildConfig.MIN_SDK
 
-		testInstrumentationRunner = "com.itsaky.androidide.testing.android.TestInstrumentationRunner"
+		testInstrumentationRunner = "org.appdevforall.codeonthego.testing.android.TestInstrumentationRunner"
 		testInstrumentationRunnerArguments["androidx.test.orchestrator.ENABLE"] = "true"
 		testInstrumentationRunnerArguments["androidide.test.mode"] = "true"
 	}
