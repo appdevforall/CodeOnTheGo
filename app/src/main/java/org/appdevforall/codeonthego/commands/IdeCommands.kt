@@ -1,8 +1,8 @@
 package org.appdevforall.codeonthego.commands
 
 import android.content.Context
-import com.itsaky.androidide.R
 import kotlinx.coroutines.CoroutineScope
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.di.APPLICATION_SCOPE
 import org.appdevforall.codeonthego.shortcuts.KeymapStore
 import org.koin.core.Koin

@@ -1,7 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.actions
 
 import android.content.Context
-import com.itsaky.androidide.resources.R
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.get
 import org.appdevforall.codeonthego.actions.requireContext
@@ -15,6 +14,7 @@ import org.appdevforall.codeonthego.lsp.kotlin.refactor.toMethodCandidateViews
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractMethodCandidate
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractMethodPlan
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal
+import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal.ReassignsOuterVar.Cause
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.HARD_KEYWORDS
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildExtractMethodPlan
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildExtractMethodRewrites
@@ -27,6 +27,7 @@ import org.appdevforall.codeonthego.lsp.ui.ExtractMethodSelection
 import org.appdevforall.codeonthego.lsp.ui.ExtractMethodSheet
 import org.appdevforall.codeonthego.lsp.ui.findFragmentActivity
 import org.appdevforall.codeonthego.projects.FileManager
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.tasks.createJobCancelChecker
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo
@@ -215,7 +216,16 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 			}
 
 			is ExtractionRefusal.ReassignsOuterVar -> {
-				context.getString(R.string.msg_extract_method_reassigns_outer_var, refusal.name)
+				val message =
+					when (refusal.cause) {
+						Cause.VALUE_USED -> R.string.msg_extract_method_reassigns_outer_var_value_used
+						Cause.SHARED_WITH_CLOSURE -> R.string.msg_extract_method_reassigns_outer_var_closure
+						Cause.INSIDE_TRY -> R.string.msg_extract_method_reassigns_outer_var_try
+						Cause.INSIDE_CATCHING_CALL -> R.string.msg_extract_method_reassigns_outer_var_catching_call
+						Cause.SMART_CAST -> R.string.msg_extract_method_reassigns_outer_var_smart_cast
+						Cause.OTHER -> R.string.msg_extract_method_reassigns_outer_var
+					}
+				context.getString(message, refusal.name)
 			}
 
 			ExtractionRefusal.ExitsRegion -> {
@@ -224,6 +234,10 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 
 			ExtractionRefusal.AnonymousExtensionFunction -> {
 				context.getString(R.string.msg_extract_method_anonymous_extension_function)
+			}
+
+			ExtractionRefusal.PublicInlineFunction -> {
+				context.getString(R.string.msg_extract_method_public_inline_function)
 			}
 
 			is ExtractionRefusal.InnerImplicitReceiver -> {
@@ -248,6 +262,14 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 
 			is ExtractionRefusal.CapturedLocalDeclaration -> {
 				context.getString(R.string.msg_extract_method_captured_local_declaration, refusal.name)
+			}
+
+			is ExtractionRefusal.InlinedLambdaParameter -> {
+				context.getString(R.string.msg_extract_method_inlined_lambda_parameter, refusal.name)
+			}
+
+			is ExtractionRefusal.SmartCastLost -> {
+				context.getString(R.string.msg_extract_method_smart_cast_lost, refusal.name)
 			}
 		}
 
