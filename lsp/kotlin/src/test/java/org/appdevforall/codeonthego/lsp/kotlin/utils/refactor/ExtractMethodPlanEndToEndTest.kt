@@ -1523,6 +1523,42 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 	}
 
 	@Test
+	fun `an inline function's lambda parameter is declined, since only an inline function can receive it`() {
+		val content =
+			"""
+			package p
+			private inline fun demo(block: () -> Unit) {
+				println("start")
+				block()
+			}
+			fun use() = demo {}
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "block()")
+
+		assertEquals(ExtractionRefusal.InlinedLambdaParameter("block"), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `a noinline lambda parameter of an inline function is passed like any other value`() {
+		val content =
+			"""
+			package p
+			private inline fun demo(noinline block: () -> Unit, each: () -> Unit) {
+				each()
+				println("start")
+				block()
+			}
+			fun use() = demo({}, {})
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "block()")
+
+		val result = plan(content, start, end)
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, result.candidates.single(), "extracted")!!)
+
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
 	fun `an extension property accessor keeps its receiver`() {
 		val content =
 			"""

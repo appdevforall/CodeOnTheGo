@@ -464,6 +464,9 @@ private fun KaSession.capturedParameters(
 		if (symbol !is KaVariableSymbol) {
 			return CaptureResult.Refused(ExtractionRefusal.CapturedLocalDeclaration(name))
 		}
+		if (isInlinedLambdaParameter(symbol, declarationPsi)) {
+			return CaptureResult.Refused(ExtractionRefusal.InlinedLambdaParameter(name))
+		}
 
 		// The value survives the move but its type may not: a local class declared inside the enclosing
 		// declaration is out of scope at the insertion point, so the parameter could not be written.
@@ -530,6 +533,21 @@ private sealed interface CaptureResult {
 	data class Refused(
 		val refusal: ExtractionRefusal,
 	) : CaptureResult
+}
+
+/** Whether [symbol] is a lambda parameter its inline function inlines, so it can be called but not passed on. */
+private fun KaSession.isInlinedLambdaParameter(
+	symbol: KaVariableSymbol,
+	declaration: PsiElement?,
+): Boolean {
+	val parameter = declaration as? KtParameter ?: return false
+	val function = parameter.ownerFunction as? KtNamedFunction ?: return false
+	val type = symbol.returnType
+	return function.hasModifier(KtTokens.INLINE_KEYWORD) &&
+		!parameter.hasModifier(KtTokens.NOINLINE_KEYWORD) &&
+		!parameter.isVarArg &&
+		type is KaFunctionType &&
+		!type.isMarkedNullable
 }
 
 private fun KaSession.renderedSymbolType(symbol: KaCallableSymbol): String? =

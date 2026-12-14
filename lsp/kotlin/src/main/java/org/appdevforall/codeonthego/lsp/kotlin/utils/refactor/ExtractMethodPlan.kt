@@ -193,6 +193,14 @@ sealed interface ExtractionRefusal {
 	data class CapturedLocalDeclaration(
 		val name: String,
 	) : ExtractionRefusal
+
+	/**
+	 * A lambda parameter the enclosing inline function inlines (R5). Kotlin lets it only be called or
+	 * passed to another inline function, so it cannot become a parameter of the new one.
+	 */
+	data class InlinedLambdaParameter(
+		val name: String,
+	) : ExtractionRefusal
 }
 
 /**

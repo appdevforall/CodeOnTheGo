@@ -259,6 +259,10 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 			is ExtractionRefusal.CapturedLocalDeclaration -> {
 				context.getString(R.string.msg_extract_method_captured_local_declaration, refusal.name)
 			}
+
+			is ExtractionRefusal.InlinedLambdaParameter -> {
+				context.getString(R.string.msg_extract_method_inlined_lambda_parameter, refusal.name)
+			}
 		}
 
 	/** Null when the document is not open, which the guard reads as "unverifiable" and refuses. */
