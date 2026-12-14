@@ -66,10 +66,31 @@ internal object ProcessTree {
 	}
 
 	/**
-	 * Sends SIGTERM to the tree under [root], waits up to [graceMs] for all of it to exit, then sends
+	 * [root] and its descendants, parents before children; empty if [root] is null.
+	 *
+	 * Linux reparents a process's children when it exits, not when it is reaped, so only a snapshot
+	 * taken while the root still runs reaches them; take it as soon as the command is to be stopped.
+	 * The root is read again after the walk: if another process now holds its pid, the children seen
+	 * may be that process's, and the snapshot is dropped. A pid reaped, reused and freed again within
+	 * one walk would go unnoticed.
+	 */
+	fun snapshot(root: Proc?): List<Proc> {
+		root ?: return emptyList()
+		val descendants = stableDescendants(root.pid)
+		val now = readStat(root.pid)
+		return if (now == null || now.startTime == root.startTime) listOf(root) + descendants else emptyList()
+	}
+
+	/**
+	 * Stops [tree], a [snapshot] of [root]: SIGTERM, up to [graceMs] for all of it to exit, then
 	 * SIGKILL to what is left, including anything the survivors started meanwhile. A [graceMs] of 0
-	 * skips straight to SIGKILL. Does nothing once [process] has exited and been reaped: its pid may
-	 * belong to someone else by then.
+	 * skips straight to SIGKILL.
+	 *
+	 * Returns whether the root was still running when it was about to be signalled. If it was not, the
+	 * command exited on its own and its own result stands; its descendants in [tree] are stopped all
+	 * the same. The check and the signal are not atomic, so a root that exits in between counts as
+	 * stopped. Once the JVM has reaped the root its pid may belong to someone else, so the check
+	 * compares start times, and only the root's own [Process] is signalled when its pid is unknown.
 	 *
 	 * The tree is stopped by signals alone, so the caller can read stdout and stderr to their end,
 	 * including what a TERM handler prints. [Process.destroy] would also close our end of those pipes,
@@ -79,20 +100,18 @@ internal object ProcessTree {
 	fun kill(
 		process: Process,
 		root: Proc?,
+		tree: List<Proc>,
 		graceMs: Long,
 		signaller: Signaller = defaultSignaller,
-	) {
-		if (!process.isAlive) return
-		// Snapshot while the root exists: once it is reaped its children are reparented and the
-		// ppid link to them is gone. A zombie root still links them.
-		val tree = root?.takeIf(::exists)?.let { listOf(it) + stableDescendants(it.pid) }.orEmpty()
-		val unsignallable = tree.isEmpty()
+	): Boolean {
+		val rootRunning = if (root != null) isAlive(root) else process.isAlive
+		val destroyRoot = root == null && rootRunning
 
 		if (graceMs > 0) {
 			signal(signaller, tree, SIGTERM)
-			if (unsignallable) process.destroy()
+			if (destroyRoot) process.destroy()
 			val deadline = System.currentTimeMillis() + graceMs
-			while (System.currentTimeMillis() < deadline && (process.isAlive || tree.any(::isAlive))) {
+			while (System.currentTimeMillis() < deadline && ((destroyRoot && process.isAlive) || tree.any(::isAlive))) {
 				sleepQuietly(POLL_MS)
 			}
 		}
@@ -100,12 +119,13 @@ internal object ProcessTree {
 		val survivors = tree.filter(::isAlive)
 		val byParent = childrenByParent()
 		signal(signaller, survivors + survivors.flatMap { walk(byParent, it.pid) }, SIGKILL)
-		if (unsignallable) process.destroyForcibly()
-		if (!waitQuietly(process) && !unsignallable) {
+		if (destroyRoot) process.destroyForcibly()
+		if (rootRunning && !waitQuietly(process) && root != null) {
 			log.warn("{} outlived SIGKILL; destroying it", process)
 			process.destroyForcibly()
 			waitQuietly(process)
 		}
+		return rootRunning
 	}
 
 	private fun waitQuietly(process: Process): Boolean =

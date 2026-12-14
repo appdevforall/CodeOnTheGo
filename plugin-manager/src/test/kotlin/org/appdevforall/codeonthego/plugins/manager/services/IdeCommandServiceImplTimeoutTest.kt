@@ -15,6 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** ADFA-7655: timeoutMs must stop a shell command that never exits. Needs a Linux host (sh, sleep, /proc). */
 class IdeCommandServiceImplTimeoutTest {
@@ -202,6 +203,52 @@ class IdeCommandServiceImplTimeoutTest {
 		// sh may also report the sleep that SIGTERM killed ("Terminated").
 		assertThat(result.stderr).contains("bye-err\n")
 		assertThat(elapsed).isLessThan(8_000L)
+	}
+
+	@Test
+	fun `a command that exits just after its timeout keeps its exit code and its children are still killed`() {
+		val goFile = File(tmp.root, "go")
+		val ready = listOf(rootPidFile, pidFile, readyFile)
+		var readyAtTimeout = false
+		// Lets the root exit, and waits for the JVM to reap it, after the snapshot but before the root
+		// is checked and signalled: the race, made deterministic.
+		val racingService =
+			IdeCommandServiceImpl(
+				pluginId = "test.plugin",
+				permissions = setOf(PluginPermission.SYSTEM_COMMANDS),
+				projectRootProvider = { tmp.root },
+				appFilesDir = tmp.newFolder("racing-files"),
+				afterTimeoutSnapshot = { process ->
+					readyAtTimeout = ready.all(::hasLine)
+					if (readyAtTimeout) {
+						goFile.createNewFile()
+						process.waitFor(5, TimeUnit.SECONDS)
+					}
+				},
+			)
+		val script =
+			"echo \$\$ > ${rootPidFile.absolutePath}; sleep 30 & echo \$! > ${pidFile.absolutePath}; " +
+				"echo > ${readyFile.absolutePath}; while [ ! -e ${goFile.absolutePath} ]; do sleep 0.02; done; exit 7"
+
+		var timeoutMs = 500L
+		var result: CommandResult
+		while (true) {
+			ready.forEach { it.delete() }
+			goFile.delete()
+			val execution = racingService.executeCommand(CommandSpec.ShellCommand("sh", listOf("-c", script)), timeoutMs)
+			result = runBlocking { execution.await() }
+			listOf(rootPidFile, pidFile).filter(::hasLine).forEach { readPid(it) }
+			// On a loaded host the timeout can come before the script is ready; try a longer one.
+			if (readyAtTimeout || timeoutMs >= 4_000) break
+			timeoutMs *= 2
+		}
+
+		assertThat(readyAtTimeout).isTrue()
+		assertThat(result).isInstanceOf(CommandResult.Failure::class.java)
+		result as CommandResult.Failure
+		assertThat(result.error).isNull()
+		assertThat(result.exitCode).isEqualTo(7)
+		assertThat(awaitCondition(5_000) { !isAlive(readPid(pidFile)) }).isTrue()
 	}
 
 	@Test
