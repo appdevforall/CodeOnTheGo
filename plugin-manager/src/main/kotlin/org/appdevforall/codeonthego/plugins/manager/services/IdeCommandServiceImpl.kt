@@ -1,10 +1,12 @@
 package org.appdevforall.codeonthego.plugins.manager.services
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -21,6 +23,7 @@ import org.appdevforall.codeonthego.plugins.extensions.CommandSpec
 import org.appdevforall.codeonthego.plugins.services.CommandExecution
 import org.appdevforall.codeonthego.plugins.services.IdeCommandService
 import org.appdevforall.codeonthego.utils.TermuxProcessEnvironment
+import org.slf4j.LoggerFactory
 import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
@@ -159,6 +162,10 @@ private class CommandExecutionImpl(
 	@Volatile
 	private var process: Process? = null
 
+	// Recorded before [process] is published, so every kill compares against the pid it started with.
+	@Volatile
+	private var root: ProcessTree.Proc? = null
+
 	// Appended by the reader threads, read by whichever thread completes the result.
 	private val stdoutBuilder = StringBuilder()
 	private val stderrBuilder = StringBuilder()
@@ -176,6 +183,7 @@ private class CommandExecutionImpl(
 
 			runCatching {
 				val proc = processBuilder.start()
+				root = ProcessTree.rootOf(proc)
 				process = proc
 
 				// Siblings, not children: a reader stuck on a pipe held open by a grandchild must not
@@ -229,11 +237,17 @@ private class CommandExecutionImpl(
 		}
 	}
 
-	private suspend fun kill(proc: Process) = runInterruptible { ProcessTree.kill(proc, KILL_GRACE_MS) }
+	// On [reaper], so a cancel() during the grace period cannot stop the escalation to SIGKILL: by
+	// then the root may be gone and its children reachable only through this kill's snapshot.
+	private suspend fun kill(proc: Process) {
+		val root = root
+		reaper.async { ProcessTree.kill(proc, root, KILL_GRACE_MS) }.await()
+	}
 
 	// Off the caller's thread (cancel() may run on main), and outside [scope], which cancel() cancels.
 	private fun killTreeNow(proc: Process) {
-		reaper.launch { ProcessTree.kill(proc, graceMs = 0) }
+		val root = root
+		reaper.launch { ProcessTree.kill(proc, root, graceMs = 0) }
 	}
 
 	private suspend fun drain(
@@ -293,7 +307,9 @@ private class CommandExecutionImpl(
 		private const val MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 		private const val KILL_GRACE_MS = 2_000L
 		private const val DRAIN_GRACE_MS = 2_000L
-		private val reaper = CoroutineScope(Dispatchers.IO + SupervisorJob())
+		private val log = LoggerFactory.getLogger(CommandExecutionImpl::class.java)
+		private val logKillFailure = CoroutineExceptionHandler { _, e -> log.error("Killing a command's processes failed", e) }
+		private val reaper = CoroutineScope(Dispatchers.IO + SupervisorJob() + logKillFailure)
 	}
 }
 

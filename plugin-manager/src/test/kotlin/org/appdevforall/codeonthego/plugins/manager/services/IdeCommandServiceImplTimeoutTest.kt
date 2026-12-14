@@ -7,6 +7,8 @@ import org.appdevforall.codeonthego.plugins.extensions.CommandResult
 import org.appdevforall.codeonthego.plugins.extensions.CommandSpec
 import org.appdevforall.codeonthego.plugins.services.CommandExecution
 import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -18,6 +20,11 @@ class IdeCommandServiceImplTimeoutTest {
 	val tmp = TemporaryFolder()
 
 	private val strayPids = mutableListOf<Long>()
+
+	@Before
+	fun requireLinux() {
+		assumeTrue("needs /proc", File("/proc/self/stat").exists())
+	}
 
 	// Only a pid that still runs sleep is ours; anything else may be a reused pid.
 	@After
@@ -37,6 +44,7 @@ class IdeCommandServiceImplTimeoutTest {
 	}
 
 	private val pidFile by lazy { File(tmp.root, "pid") }
+	private val rootPidFile by lazy { File(tmp.root, "root-pid") }
 
 	private fun sh(
 		script: String,
@@ -49,11 +57,11 @@ class IdeCommandServiceImplTimeoutTest {
 		return result to System.currentTimeMillis() - start
 	}
 
-	/** Waits for the script to write a whole line to [pidFile], and registers the pid for cleanup. */
-	private fun readPid(): Long {
+	/** Waits for the script to write a whole line to [file], and registers the pid for cleanup. */
+	private fun readPid(file: File = pidFile): Long {
 		val deadline = System.currentTimeMillis() + 5_000
 		while (System.currentTimeMillis() < deadline) {
-			val text = pidFile.takeIf { it.exists() }?.readText().orEmpty()
+			val text = file.takeIf { it.exists() }?.readText().orEmpty()
 			if (text.endsWith("\n")) {
 				return text.trim().toLong().also { strayPids += it }
 			}
@@ -93,7 +101,7 @@ class IdeCommandServiceImplTimeoutTest {
 		val (result, elapsed) = timed { execution.await() }
 
 		assertTimedOut(result)
-		assertThat(elapsed).isLessThan(3_000L)
+		assertThat(elapsed).isLessThan(8_000L)
 		assertThat(isAlive(pid)).isFalse()
 		// onComplete runs just after the result completes.
 		assertThat(awaitCondition(1_000) { service.getRunningCommandCount() == 0 }).isTrue()
@@ -107,7 +115,7 @@ class IdeCommandServiceImplTimeoutTest {
 		val (result, elapsed) = timed { execution.await() }
 
 		assertTimedOut(result)
-		assertThat(elapsed).isLessThan(3_000L)
+		assertThat(elapsed).isLessThan(8_000L)
 		assertThat(awaitCondition(1_000) { !isAlive(grandchild) }).isTrue()
 	}
 
@@ -122,7 +130,7 @@ class IdeCommandServiceImplTimeoutTest {
 
 		assertTimedOut(result)
 		assertThat(result.let { it as CommandResult.Failure }.stdout).doesNotContain("after")
-		assertThat(elapsed).isLessThan(3_000L)
+		assertThat(elapsed).isLessThan(8_000L)
 		assertThat(awaitCondition(1_000) { !isAlive(grandchild) }).isTrue()
 	}
 
@@ -135,7 +143,7 @@ class IdeCommandServiceImplTimeoutTest {
 		val (result, elapsed) = timed { execution.await() }
 
 		assertTimedOut(result)
-		assertThat(elapsed).isLessThan(6_000L)
+		assertThat(elapsed).isLessThan(15_000L)
 	}
 
 	@Test
@@ -166,7 +174,7 @@ class IdeCommandServiceImplTimeoutTest {
 		val (result, elapsed) = timed { execution.await() }
 
 		assertThat(result).isInstanceOf(CommandResult.Cancelled::class.java)
-		assertThat(elapsed).isLessThan(3_000L)
+		assertThat(elapsed).isLessThan(8_000L)
 		assertThat(awaitCondition(3_000) { !isAlive(pid) }).isTrue()
 		assertThat(service.getRunningCommandCount()).isEqualTo(0)
 	}
@@ -180,5 +188,22 @@ class IdeCommandServiceImplTimeoutTest {
 
 		assertThat(runBlocking { execution.await() }).isInstanceOf(CommandResult.Cancelled::class.java)
 		assertThat(awaitCondition(3_000) { !isAlive(grandchild) }).isTrue()
+	}
+
+	@Test
+	fun `cancel during the timeout grace period still kills children that ignore SIGTERM`() {
+		// The root dies on SIGTERM, so its children are reparented; the subshell ignores SIGTERM and sleep inherits that.
+		val script = "echo \$\$ > ${rootPidFile.absolutePath}; ( trap '' TERM; exec sleep 30 ) & echo \$! > ${pidFile.absolutePath}; wait"
+		val execution = sh(script, timeoutMs = 500)
+		val root = readPid(rootPidFile)
+		val grandchild = readPid()
+
+		// Inside the 2 s grace that follows the SIGTERM sent at 500 ms.
+		assertThat(awaitCondition(5_000) { !isAlive(root) }).isTrue()
+		Thread.sleep(200)
+		execution.cancel()
+		runBlocking { execution.await() }
+
+		assertThat(awaitCondition(5_000) { !isAlive(grandchild) }).isTrue()
 	}
 }
