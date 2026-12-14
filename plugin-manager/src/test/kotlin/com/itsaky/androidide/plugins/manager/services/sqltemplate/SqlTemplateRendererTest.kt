@@ -11,6 +11,7 @@ import java.math.BigInteger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Supplier
 
 class SqlTemplateRendererTest {
@@ -572,6 +573,72 @@ class SqlTemplateRendererTest {
 			assertThrows(SqlTemplateException::class.java) { render("x", mapOf("v" to value)) }
 			assertThat(callsAfterStop.get()).isEqualTo(0)
 		}
+	}
+
+	// F1108: a lazy value a function kept is read only on its render's thread while the render runs; any other read fails
+	// and calls no supplier, so a supplier still runs at most once.
+	@Test(timeout = 20_000)
+	fun `a lazy value a function kept cannot be read from another thread or after its render`() {
+		val calls = AtomicInteger()
+		val counted = { Supplier { calls.incrementAndGet().toLong() } }
+		val variables = mapOf("m" to mapOf("read" to counted(), "unread" to counted()))
+		val kept = AtomicReference<Map<*, *>>()
+		val offThread = AtomicReference<Throwable>()
+		val keep =
+			SqlTemplateFunction { args ->
+				val m = args[0] as Map<*, *>
+				kept.set(m)
+				val other = Thread { offThread.set(runCatching { m["unread"] }.exceptionOrNull()) }
+				other.start()
+				other.join()
+				null
+			}
+		assertThat(render("\${{ m.read }}\${{ keep(m) }}", variables, mapOf("keep" to keep))).isEqualTo("1")
+		assertThat(offThread.get()).isInstanceOf(IllegalStateException::class.java)
+		for (key in listOf("read", "unread")) {
+			assertThrows(IllegalStateException::class.java) { kept.get()[key] }
+		}
+		assertThat(calls.get()).isEqualTo(1)
+	}
+
+	@Test(timeout = 20_000)
+	fun `a lazy value a function kept cannot be read once its render timed out`() {
+		val calls = AtomicInteger()
+		val variables = mapOf("m" to mapOf("s" to Supplier { calls.incrementAndGet().toLong() }))
+		val kept = AtomicReference<Map<*, *>>()
+		val entered = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val readAfterEnd = AtomicReference<Throwable>()
+		val done = CountDownLatch(1)
+		val keep =
+			SqlTemplateFunction { args ->
+				val m = args[0] as Map<*, *>
+				kept.set(m)
+				entered.countDown()
+				// Ignores the time limit's interrupt, then reads the value on the render's thread after the render ended.
+				while (true) {
+					try {
+						release.await()
+						break
+					} catch (e: InterruptedException) {
+						continue
+					}
+				}
+				readAfterEnd.set(runCatching { m["s"] }.exceptionOrNull())
+				done.countDown()
+				null
+			}
+		try {
+			assertThat(failure("\${{ keep(m) }}", variables, mapOf("keep" to keep), timeoutMillis = 3_000))
+				.contains("did not finish within 3000 ms")
+			assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThrows(IllegalStateException::class.java) { kept.get()["s"] }
+		} finally {
+			release.countDown()
+		}
+		assertThat(done.await(10, TimeUnit.SECONDS)).isTrue()
+		assertThat(readAfterEnd.get()).isInstanceOf(IllegalStateException::class.java)
+		assertThat(calls.get()).isEqualTo(0)
 	}
 
 	// U10: once the render is stopped, a lazy value not read yet is not read (its supplier is not called).

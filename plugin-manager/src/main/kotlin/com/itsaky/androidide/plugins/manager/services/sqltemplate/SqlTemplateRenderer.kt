@@ -94,6 +94,7 @@ internal object SqlTemplateRenderer {
 			require(fn !in PEBBLE_FUNCTIONS && fn !in SQL_FILTERS && fn !in PEBBLE_LITERALS) { "\"$fn\" is a built-in name" }
 		}
 
+		val scope = RenderScope()
 		val engine =
 			ProjectTemplatePebble
 				.engineBuilder()
@@ -102,7 +103,7 @@ internal object SqlTemplateRenderer {
 				.maxRenderedSize(MAX_RENDERED_CHARS)
 				// Lets SqlExtension replace `+` and `~` with the checked ones (SqlLimits).
 				.allowOverrideCoreOperators(true)
-				.extension(SqlExtension(functions))
+				.extension(SqlExtension(functions, scope))
 				.build()
 		val task =
 			FutureTask {
@@ -118,11 +119,12 @@ internal object SqlTemplateRenderer {
 				val out = StringWriter()
 				// Writable at the top only: `{% set %}` on a caller's name replaces its binding there (Pebble's ScopeChain.set
 				// writes to the scope that holds the name).
-				template.evaluate(out, LazyMap(checkedVariables, writable = true))
+				template.evaluate(out, LazyMap(checkedVariables, scope, writable = true))
 				out.toString()
 			}
 		val thread = Thread(task, "sql-template-render")
 		thread.isDaemon = true
+		scope.thread = thread
 		thread.start()
 		try {
 			return task.get(timeoutMillis, TimeUnit.MILLISECONDS)
@@ -136,6 +138,28 @@ internal object SqlTemplateRenderer {
 			val cause = e.cause
 			if (cause is BadVariable) throw cause.cause
 			throw failure(name, cause ?: e)
+		} finally {
+			// Returned, failed or timed out: a lazy value a function kept can no longer be read (RenderScope).
+			scope.ended = true
+		}
+	}
+
+	/**
+	 * The render that owns the lazy values ([Lazy]): they are read only on its [thread] and only until it [ended], so a map or
+	 * list a function kept cannot call a supplier later or from another thread, nor race the template on a holder.
+	 */
+	private class RenderScope {
+		@Volatile var thread: Thread? = null
+
+		@Volatile var ended = false
+
+		fun checkReadable(where: String) {
+			if (ended || Thread.currentThread() !== thread) {
+				throw IllegalStateException(
+					"$where was read after its render ended or from another thread: a template value is valid only during the " +
+						"render, on its thread",
+				)
+			}
 		}
 	}
 
@@ -250,16 +274,19 @@ internal object SqlTemplateRenderer {
 	) : RuntimeException(cause)
 
 	/** A checked value as the template sees it: a supplier is read (once, by its holder), maps and lists are wrapped in turn. */
-	private fun wrap(value: Any?): Any? =
+	private fun wrap(
+		value: Any?,
+		scope: RenderScope,
+	): Any? =
 		when (value) {
 			is Map<*, *> -> {
 				@Suppress("UNCHECKED_CAST")
-				LazyMap(value as Map<String, Any?>)
+				LazyMap(value as Map<String, Any?>, scope)
 			}
 
 			is Iterable<*> -> {
 				// a checked copy already, so a List
-				LazyList(value as? List<Any?> ?: value.toList())
+				LazyList(value as? List<Any?> ?: value.toList(), scope)
 			}
 
 			else -> {
@@ -267,14 +294,19 @@ internal object SqlTemplateRenderer {
 			}
 		}
 
-	/** Resolves a supplier the first time it is read and keeps the value. Used on the render thread only. */
+	/**
+	 * Resolves a supplier the first time it is read and keeps the value. Read only on its render's thread while that render
+	 * runs ([RenderScope]): any other read throws IllegalStateException and leaves the holder as it was.
+	 */
 	private class Lazy(
 		private var value: Any?,
 		private val where: String,
+		private val scope: RenderScope,
 		/** True for a value the template set itself: kept as it is, never resolved or wrapped. */
 		private var read: Boolean = false,
 	) {
 		fun get(): Any? {
+			scope.checkReadable(where)
 			if (!read) {
 				val v = value
 				if (v is Supplier<*>) {
@@ -292,9 +324,9 @@ internal object SqlTemplateRenderer {
 						} catch (e: IllegalArgumentException) {
 							throw FunctionFailure(e.message ?: "bad value", e)
 						}
-					value = wrap(copy)
+					value = wrap(copy, scope)
 				} else {
-					value = wrap(v)
+					value = wrap(v, scope)
 				}
 				read = true
 			}
@@ -310,9 +342,10 @@ internal object SqlTemplateRenderer {
 	 */
 	private class LazyMap(
 		source: Map<String, Any?>,
+		private val scope: RenderScope,
 		private val writable: Boolean = false,
 	) : java.util.AbstractMap<String, Any?>() {
-		private val lazies = LinkedHashMap<String, Lazy>().apply { for ((k, v) in source) put(k, Lazy(v, k)) }
+		private val lazies = LinkedHashMap<String, Lazy>().apply { for ((k, v) in source) put(k, Lazy(v, k, scope)) }
 
 		override fun containsKey(key: String?): Boolean = lazies.containsKey(key)
 
@@ -324,7 +357,7 @@ internal object SqlTemplateRenderer {
 		): Any? {
 			if (!writable) throw UnsupportedOperationException("a template value is read-only")
 			// The old value is not returned, so a supplier the template replaces is never called.
-			lazies[key] = Lazy(value, key, read = true)
+			lazies[key] = Lazy(value, key, scope, read = true)
 			return null
 		}
 
@@ -363,8 +396,9 @@ internal object SqlTemplateRenderer {
 
 	private class LazyList(
 		source: List<Any?>,
+		scope: RenderScope,
 	) : AbstractList<Any?>() {
-		private val lazies = source.mapIndexed { i, v -> Lazy(v, "[$i]") }
+		private val lazies = source.mapIndexed { i, v -> Lazy(v, "[$i]", scope) }
 
 		override val size get() = lazies.size
 
@@ -384,6 +418,7 @@ internal object SqlTemplateRenderer {
 
 	private class SqlExtension(
 		private val callerFunctions: Map<String, SqlTemplateFunction>,
+		private val scope: RenderScope,
 	) : AbstractExtension() {
 		override fun getFilters(): Map<String, Filter> = SQL_FILTERS
 
@@ -395,12 +430,13 @@ internal object SqlTemplateRenderer {
 		override fun getNodeVisitors(): List<NodeVisitorFactory> = listOf(InterruptCheckVisitorFactory)
 
 		override fun getFunctions(): Map<String, Function> =
-			callerFunctions.mapValues { (name, fn) -> CallerFunction(name, fn) as Function } + ("range" to CappedRangeFunction)
+			callerFunctions.mapValues { (name, fn) -> CallerFunction(name, fn, scope) as Function } + ("range" to CappedRangeFunction)
 	}
 
 	private class CallerFunction(
 		private val name: String,
 		private val fn: SqlTemplateFunction,
+		private val scope: RenderScope,
 	) : Function {
 		// null: Pebble passes the arguments by position, keyed "0", "1"...
 		override fun getArgumentNames(): List<String>? = null
@@ -433,7 +469,7 @@ internal object SqlTemplateRenderer {
 					throw FunctionFailure(e.message ?: "bad value", e)
 				}
 			// A supplier is read here as a variable's is: once, with the value checked.
-			return Lazy(copy, "$name(...)").get()
+			return Lazy(copy, "$name(...)", scope).get()
 		}
 	}
 
