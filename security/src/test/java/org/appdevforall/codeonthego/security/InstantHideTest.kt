@@ -97,6 +97,9 @@ class InstantHideTest {
 		shadowOf(Looper.getMainLooper()).idle()
 		check(view.requestFocus()) { "requestFocus refused" }
 		shadowOf(Looper.getMainLooper()).idle()
+		check(view.isFocused) { "the view lost the focus" }
+		// Robolectric's Activity.getCurrentFocus() returns only what the test sets, not the window's focus.
+		shadowOf(activity).setCurrentFocus(view)
 		check(activity.currentFocus === view) { "focus did not reach the window: ${activity.currentFocus}" }
 		return view
 	}

@@ -55,6 +55,9 @@ class IDEEditorImeInputTest {
 		val reported = mutableListOf<View>()
 		ImeInput.setListener { reported += it }
 
+		// A new editor reports itself not editable until its first layout, which finishes on the main looper.
+		shadowOf(Looper.getMainLooper()).idle()
+		assertThat(editor.isEditable).isTrue()
 		val connection = editor.onCreateInputConnection(EditorInfo())
 		assertThat(connection).isNotNull()
 		connection!!.commitText("a", 1)
