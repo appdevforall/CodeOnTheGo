@@ -198,8 +198,6 @@ internal object ProcessTree {
 		return stat.startTime == proc.startTime && stat.isRunning
 	}
 
-	private fun exists(proc: Proc): Boolean = readStat(proc.pid)?.startTime == proc.startTime
-
 	private fun signal(
 		signaller: Signaller,
 		procs: List<Proc>,
