@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.assets.addons
 
 import android.content.Context
+import kotlinx.coroutines.flow.StateFlow
 import org.appdevforall.codeonthego.activities.areIdeToolsInstalled
 import org.appdevforall.codeonthego.assets.AssetsInstaller
 import org.appdevforall.codeonthego.assets.BundledAssetsInstaller
@@ -8,7 +9,6 @@ import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.plugins.manager.core.addonFailureReason
 import org.appdevforall.codeonthego.plugins.manager.loaders.PluginLoader
 import org.appdevforall.codeonthego.utils.Environment
-import kotlinx.coroutines.flow.StateFlow
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
