@@ -15,11 +15,13 @@
  *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import com.android.build.api.variant.DeviceTestBuilder
+import com.android.build.api.variant.HostTestBuilder
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("com.vanniktech.maven.publish.base")
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.maven.publish)
 }
 
 description = "LogSender is used to read logs from applications built with AndroidIDE"
@@ -52,8 +54,8 @@ android {
 // than paper over the merger.
 androidComponents {
 	beforeVariants { variant ->
-		variant.enableUnitTest = false
-		variant.enableAndroidTest = false
+		variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = false
+		variant.deviceTests[DeviceTestBuilder.ANDROID_TEST_TYPE]?.enable = false
 	}
 }
 
