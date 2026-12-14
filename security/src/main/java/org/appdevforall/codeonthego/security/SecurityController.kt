@@ -28,11 +28,16 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.Log
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.Toast
+import org.appdevforall.codeonthego.resources.ImeInput
 import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
@@ -81,8 +86,10 @@ internal class SecurityController(
 
 	private var advisoryShown = false
 
-	// Typing on the soft keyboard reaches the keyboard's window, and so does the key that closes it, so
-	// its opening and closing are the input this window sees. Either one lays the window out again.
+	private var resumed = false
+
+	// The key that closes the soft keyboard reaches the keyboard's window, not this one, so the
+	// keyboard's opening and closing count as input. Either one lays the window out again.
 	private var keyboardWasShown = false
 	private val keyboardWatcher =
 		ViewTreeObserver.OnGlobalLayoutListener {
@@ -92,6 +99,32 @@ internal class SecurityController(
 				onUserInput()
 			}
 		}
+
+	// Soft-keyboard typing in a text field reaches the field, not the window. A field that code fills
+	// while no keyboard shows is not the user typing.
+	private val fieldWatcher =
+		object : TextWatcher {
+			override fun beforeTextChanged(
+				s: CharSequence?,
+				start: Int,
+				count: Int,
+				after: Int,
+			) {}
+
+			override fun onTextChanged(
+				s: CharSequence?,
+				start: Int,
+				before: Int,
+				count: Int,
+			) {}
+
+			override fun afterTextChanged(s: Editable?) {
+				if (keyboardShown(activity)) onUserInput()
+			}
+		}
+	private var watchedField: EditText? = null
+	private val focusWatcher =
+		ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus -> watchField(newFocus) }
 
 	private val sensorListener =
 		object : SensorEventListener {
@@ -143,8 +176,13 @@ internal class SecurityController(
 			faceDown.reset()
 			gravitySensor?.let { sensorManager?.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI) }
 			keyboardWasShown = keyboardShown(activity)
-			activity.window.decorView.viewTreeObserver
-				.addOnGlobalLayoutListener(keyboardWatcher)
+			activity.window.decorView.viewTreeObserver.apply {
+				addOnGlobalLayoutListener(keyboardWatcher)
+				addOnGlobalFocusChangeListener(focusWatcher)
+			}
+			// Focus restored with the window raises no focus change.
+			watchField(activity.currentFocus)
+			resumed = true
 			resetInactivityTimer()
 		} else {
 			hideDetector = null
@@ -152,9 +190,13 @@ internal class SecurityController(
 	}
 
 	fun onPause() {
+		resumed = false
 		sensorManager?.unregisterListener(sensorListener)
-		activity.window.decorView.viewTreeObserver
-			.removeOnGlobalLayoutListener(keyboardWatcher)
+		activity.window.decorView.viewTreeObserver.apply {
+			removeOnGlobalLayoutListener(keyboardWatcher)
+			removeOnGlobalFocusChangeListener(focusWatcher)
+		}
+		watchField(null)
 		stopInactivityTimer()
 	}
 
@@ -179,6 +221,12 @@ internal class SecurityController(
 		if (triggersOn) resetInactivityTimer()
 	}
 
+	/** Soft-keyboard typing in a view of this activity, reported by [ImeInput]. */
+	fun onImeInput() {
+		// Only a resumed screen runs the timer; another window can stay resumed beside this one.
+		if (resumed) onUserInput()
+	}
+
 	/** The window getting the focus back from a dialog or popup, which took input the window never saw. */
 	fun onWindowFocusChanged(hasFocus: Boolean) {
 		if (hasFocus) onUserInput()
@@ -190,12 +238,22 @@ internal class SecurityController(
 	}
 
 	/**
-	 * Whether the user may still be at the screen although no input reached its window: typing on the
-	 * soft keyboard, whose touches go to the keyboard's window, or working in a dialog or popup, which
-	 * holds the focus. A phone left like that still hides when its screen times out, through the
-	 * screen-off trigger. Closing either restarts the minute.
+	 * Whether the user may still be at the screen although no input reached this activity: working in a
+	 * dialog or popup, which holds the focus, or typing on the soft keyboard into a view whose typing is
+	 * not seen (a Compose field, a WebView, a plugin's view). Typing into a text field, the editor or the
+	 * terminal is seen, so a keyboard left open over them no longer keeps the screen up. A phone left
+	 * like that still hides when its screen times out, through the screen-off trigger. Closing the
+	 * dialog or the keyboard restarts the minute.
 	 */
-	private fun userMayBeActive(): Boolean = keyboardShown(activity) || !activity.hasWindowFocus()
+	private fun userMayBeActive(): Boolean =
+		!activity.hasWindowFocus() || (keyboardShown(activity) && !typingSeenIn(activity.currentFocus))
+
+	private fun typingSeenIn(view: View?): Boolean = view is EditText || (view != null && ImeInput.isWatched(view))
+
+	private fun watchField(view: View?) {
+		watchedField?.removeTextChangedListener(fieldWatcher)
+		watchedField = (view as? EditText)?.also { it.addTextChangedListener(fieldWatcher) }
+	}
 
 	private fun stopInactivityTimer() = inactivityHandler.removeCallbacks(inactivityRunnable)
 
