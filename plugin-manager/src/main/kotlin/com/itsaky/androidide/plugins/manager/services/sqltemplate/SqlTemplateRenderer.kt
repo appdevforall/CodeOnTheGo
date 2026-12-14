@@ -236,11 +236,15 @@ internal object SqlTemplateRenderer {
 					require(depth < MAX_VALUE_DEPTH) { "$where: maps and lists nest more than $MAX_VALUE_DEPTH deep" }
 					require(open.add(value)) { "$where: the value holds itself" }
 					try {
-						// Explicit iterators: the interrupt is checked before each call into the caller's iterator or entry
-						// (hasNext, next, getKey, getValue), so once the render is stopped none of them is called again.
+						// Explicit iterators: the interrupt is checked before each call into the caller's map, iterator or entry
+						// (entries, iterator, hasNext, next, getKey, getValue), so once the render is stopped none of them is
+						// called again.
+						notStopped()
 						if (value is Map<*, *>) {
 							val copy = LinkedHashMap<String, Any?>()
-							val entries = value.entries.iterator()
+							val entrySet = value.entries
+							notStopped()
+							val entries = entrySet.iterator()
 							while (notStopped() && entries.hasNext()) {
 								notStopped()
 								val entry = entries.next()

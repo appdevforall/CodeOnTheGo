@@ -1,6 +1,7 @@
 package com.itsaky.androidide.plugins.manager.services.sqltemplate
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.itsaky.androidide.plugins.services.SqlTemplateException
 import com.itsaky.androidide.plugins.services.SqlTemplateFunction
 import org.junit.Assert.assertThrows
@@ -863,6 +864,46 @@ class SqlTemplateRendererTest {
 		renderThread.get().join(10_000)
 		assertThat(renderThread.get().isAlive).isFalse()
 		assertThat(pulled.get()).isEqualTo(0)
+	}
+
+	// F1121: after the render ends, the copy does not even ask the caller's map for its entries or a list for an iterator.
+	@Test
+	fun `a function that swallows the time limit's interrupt has no iterator of its result asked for`() {
+		val asked = AtomicInteger()
+		val map =
+			object : AbstractMap<String, Any?>() {
+				override val entries: Set<Map.Entry<String, Any?>>
+					get() {
+						asked.incrementAndGet()
+						return emptySet()
+					}
+			}
+		val list =
+			Iterable<Any?> {
+				asked.incrementAndGet()
+				emptyList<Any?>().iterator()
+			}
+		for ((name, result) in listOf("map" to map, "list" to list)) {
+			val renderThread = AtomicReference<Thread>()
+			val entered = CountDownLatch(1)
+			val swallow =
+				SqlTemplateFunction {
+					renderThread.set(Thread.currentThread())
+					entered.countDown()
+					try {
+						Thread.sleep(60_000)
+					} catch (e: InterruptedException) {
+						// Swallowed: the interrupt flag is clear again.
+					}
+					result
+				}
+			assertThat(failure("\${{ f() }}", functions = mapOf("f" to swallow), timeoutMillis = 3_000))
+				.contains("did not finish within 3000 ms")
+			assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
+			renderThread.get().join(10_000)
+			assertThat(renderThread.get().isAlive).isFalse()
+			assertWithMessage(name).that(asked.get()).isEqualTo(0)
+		}
 	}
 
 	// T28: a map entry the template or a function sees keeps Map.Entry's contract, and is read only when asked.
