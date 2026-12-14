@@ -647,8 +647,8 @@ private class HandBackDeclined(
  *
  * Also declined: a name that needs backticks, a region that declares a namesake (the body would declare
  * it twice), a region whose last statement is a value the surrounding code uses (the write-back call
- * site is an assignment, so that value would become `Unit`), a region inside a `try` (a catch would see
- * writes the copy never hands back), and a read that may lean on a smart cast made across an edge of
+ * site is an assignment, so that value would become `Unit`), a region inside a `try` or in a lambda an
+ * inline function may catch from (a catch would see writes the copy never hands back), and a read that may lean on a smart cast made across an edge of
  * the region: one inside it on a cast made before it (the copy starts at the declared type), or one
  * after it on a cast the region made (the returned value has the declared type). Each decline carries
  * the [Cause] its message names.
@@ -672,6 +672,7 @@ private fun KaSession.handBackOf(
 			.collectElementsOfType(scope, KtSimpleNameExpression::class.java)
 			.filter { it.getReferencedName() == declaration.name && resolvedPsi(it) == declaration }
 	if (references.any { escapesTheCall(it, scope) }) return HandBackDeclined(Cause.SHARED_WITH_CLOSURE)
+	if (inlineCalleesAround(elements.first(), scope).any { mayCatch(it) }) return HandBackDeclined(Cause.INSIDE_CATCHING_CALL)
 	val declaredType = renderedDeclarationType(declaration) ?: return other
 	val inRegion = references.filter { inRegion(it, span) }
 	val after = references.filter { it.textRange.startOffset >= span.end }
@@ -831,28 +832,61 @@ private fun KaSession.escapesTheCall(
 	return false
 }
 
+private fun KaSession.isInlined(lambda: KtFunctionLiteral): Boolean = inlineCalleeOf(lambda) != null
+
 /**
- * Whether [lambda] is passed straight to an inline function's ordinary (not `noinline` or `crossinline`)
- * parameter of a non-nullable function type. Only those are inlined: a lambda bound to a `vararg` or a
- * type parameter, as in `arrayOf({ ... })`, is an ordinary object the callee can store.
+ * The inline function [lambda] is passed straight to as an ordinary (not `noinline` or `crossinline`)
+ * parameter of a non-nullable function type, or null when it is not inlined. Only those are inlined: a
+ * lambda bound to a `vararg` or a type parameter, as in `arrayOf({ ... })`, is an ordinary object the
+ * callee can store.
  */
-private fun KaSession.isInlined(lambda: KtFunctionLiteral): Boolean {
-	val expression = lambda.parent as? KtLambdaExpression ?: return false
-	val call = callOwning(expression) ?: return false
-	val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return false
+private fun KaSession.inlineCalleeOf(lambda: KtFunctionLiteral): KaNamedFunctionSymbol? {
+	val expression = lambda.parent as? KtLambdaExpression ?: return null
+	val call = callOwning(expression) ?: return null
+	val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return null
 	val parameter =
 		resolved.argumentMapping.entries
 			.firstOrNull { (argument, _) -> KtPsiUtil.safeDeparenthesize(argument) === expression }
 			?.value
-			?.symbol ?: return false
+			?.symbol ?: return null
+	val function = resolved.symbol as? KaNamedFunctionSymbol ?: return null
 	val type = parameter.returnType
-	return (resolved.symbol as? KaNamedFunctionSymbol)?.isInline == true &&
-		!parameter.isNoinline &&
-		!parameter.isCrossinline &&
-		!parameter.isVararg &&
-		type is KaFunctionType &&
-		!type.isMarkedNullable
+	val inlined =
+		function.isInline &&
+			!parameter.isNoinline &&
+			!parameter.isCrossinline &&
+			!parameter.isVararg &&
+			type is KaFunctionType &&
+			!type.isMarkedNullable
+	return function.takeIf { inlined }
 }
+
+private fun KaSession.inlineCalleesAround(
+	region: PsiElement,
+	scope: PsiElement,
+): List<KaNamedFunctionSymbol> =
+	generateSequence(region.parent) { it.parent }
+		.takeWhile { it !== scope }
+		.filterIsInstance<KtFunctionLiteral>()
+		.mapNotNull { inlineCalleeOf(it) }
+		.toList()
+
+/**
+ * Whether the inline [function] may run its lambda inside a `catch` that does not rethrow. Only the
+ * standard library is known not to, apart from `runCatching` and its kin; `kotlin.test` is left out
+ * because its `assertFails` catches.
+ */
+private fun mayCatch(function: KaNamedFunctionSymbol): Boolean {
+	val id = function.callableId ?: return true
+	val packageName = id.packageName.asString()
+	val standard =
+		(packageName == "kotlin" || packageName.startsWith("kotlin.")) &&
+			packageName != "kotlin.test" &&
+			!packageName.startsWith("kotlin.test.")
+	return !standard || id.asSingleFqName().asString() in CATCHING_STANDARD_FUNCTIONS
+}
+
+private val CATCHING_STANDARD_FUNCTIONS = setOf("kotlin.runCatching", "kotlin.mapCatching", "kotlin.recoverCatching")
 
 /**
  * Whether the region overwrites the variable [mentions] refer to before it can read it: the first

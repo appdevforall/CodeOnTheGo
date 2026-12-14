@@ -455,6 +455,53 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 	}
 
 	@Test
+	fun `an outer var written inside runCatching is declined, since it catches before the copy is handed back`() {
+		val content =
+			"""
+			package p
+			fun risky() {}
+			fun demo(): Int {
+				var total = 0
+				runCatching {
+					total += 1
+					risky()
+				}
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += 1", "\t\trisky()")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.INSIDE_CATCHING_CALL), plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `an outer var written inside a lambda of an inline function outside the standard library is declined, since it may catch`() {
+		val content =
+			"""
+			package p
+			inline fun attempt(block: () -> Unit) {
+				try {
+					block()
+				} catch (e: Exception) {
+					println(e)
+				}
+			}
+			fun risky() {}
+			fun demo(): Int {
+				var total = 0
+				attempt {
+					total += 1
+					risky()
+				}
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += 1", "\t\trisky()")
+
+		assertEquals(ExtractionRefusal.ReassignsOuterVar("total", Cause.INSIDE_CATCHING_CALL), plan(content, start, end).refusal)
+	}
+
+	@Test
 	fun `an outer var whose name needs backticks is declined`() {
 		val content =
 			"""

@@ -137,6 +137,9 @@ sealed interface ExtractionRefusal {
 			/** A `try` around the region would see writes the copy has not handed back yet. */
 			INSIDE_TRY,
 
+			/** The region is in a lambda an inline function may run inside its own `catch`. */
+			INSIDE_CATCHING_CALL,
+
 			/** A read on one side of the region leans on a smart cast made on the other. */
 			SMART_CAST,
 

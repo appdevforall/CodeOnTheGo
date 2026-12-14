@@ -221,6 +221,7 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 						Cause.VALUE_USED -> R.string.msg_extract_method_reassigns_outer_var_value_used
 						Cause.SHARED_WITH_CLOSURE -> R.string.msg_extract_method_reassigns_outer_var_closure
 						Cause.INSIDE_TRY -> R.string.msg_extract_method_reassigns_outer_var_try
+						Cause.INSIDE_CATCHING_CALL -> R.string.msg_extract_method_reassigns_outer_var_catching_call
 						Cause.SMART_CAST -> R.string.msg_extract_method_reassigns_outer_var_smart_cast
 						Cause.OTHER -> R.string.msg_extract_method_reassigns_outer_var
 					}
