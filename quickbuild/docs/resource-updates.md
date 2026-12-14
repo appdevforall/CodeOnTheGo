@@ -34,16 +34,8 @@ Quick Build never consumes the Gradle build's output. The cost of pipeline 2 is 
 
 ## Open items
 
-- **A constant use of a new id passes Quick Build and fails the next Gradle build.** A resource
-
-  added mid-session has no field in the app's own `R`, so its id is a constant in the generated `R`, and a `const val` or Java `case` on it compiles. The Gradle build's ids are not final, so Standard Run then fails with "constant expression required". Nothing misbehaves at runtime.
+- **A constant use of a new id passes Quick Build and fails the next Gradle build.** A resource added mid-session has no field in the app's own `R`, so its id is a constant in the generated `R`, and a `const val` or Java `case` on it compiles. The Gradle build's ids are not final, so Standard Run then fails with "constant expression required". Nothing misbehaves at runtime.
 - **An app resource that overrides a library's is unreachable through the app's `R` until a rebaseline.** When added mid-session it is indistinguishable from the library's symbol, which `nonTransitiveRClass` keeps off the app's `R`.
-- **A new styleable stays out of reach at runtime.** Styleable arrays are not constants, so code
-
-  reads them from the app's own `R`, which lacks a styleable added mid-session and any attr added to an existing one. Such an edit compiles and then misbehaves when it runs, until a rebaseline.
-- **A deleted resource still referenced from unedited code goes unnoticed.** The compile only
-
-  revisits changed sources, so a file that still names the deleted resource keeps its inlined id until it is next edited.
-- **Kotlin's frozen jar view.** Separate CoGo bug, independent of Quick Build; no Gradle run
-
-  helps until the Kotlin LSP re-reads jars. Ticket drafted with repro.
+- **A new styleable stays out of reach at runtime.** Styleable arrays are not constants, so code reads them from the app's own `R`, which lacks a styleable added mid-session and any attr added to an existing one. Such an edit compiles and then misbehaves when it runs, until a rebaseline.
+- **A deleted resource still referenced from unedited code goes unnoticed.** The compile only revisits changed sources, so a file that still names the deleted resource keeps its inlined id until it is next edited.
+- **Kotlin's frozen jar view.** Separate CoGo bug, independent of Quick Build; no Gradle run helps until the Kotlin LSP re-reads jars. Ticket drafted with repro.
