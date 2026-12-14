@@ -33,10 +33,10 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputConnection
 import android.widget.EditText
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.resources.ImeInput
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
-import org.appdevforall.codeonthego.resources.ImeInput
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner

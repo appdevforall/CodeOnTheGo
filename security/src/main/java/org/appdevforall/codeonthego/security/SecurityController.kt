@@ -245,8 +245,7 @@ internal class SecurityController(
 	 * like that still hides when its screen times out, through the screen-off trigger. Closing the
 	 * dialog or the keyboard restarts the minute.
 	 */
-	private fun userMayBeActive(): Boolean =
-		!activity.hasWindowFocus() || (keyboardShown(activity) && !typingSeenIn(activity.currentFocus))
+	private fun userMayBeActive(): Boolean = !activity.hasWindowFocus() || (keyboardShown(activity) && !typingSeenIn(activity.currentFocus))
 
 	private fun typingSeenIn(view: View?): Boolean = view is EditText || (view != null && ImeInput.isWatched(view))
 

@@ -33,13 +33,10 @@ import java.util.concurrent.Executor;
 import java.util.function.IntConsumer;
 
 /**
- * Reports soft-keyboard typing in a view that edits text through its own {@link InputConnection}
- * (the code editor, the terminal). That typing never reaches the activity window's callback, where
- * Instant Hide (ADFA-40) watches for input, so the view wraps its connection with {@link #wrap}.
+ * Reports soft-keyboard typing in a view that edits text through its own {@link InputConnection} (the code editor, the terminal). That typing never reaches the activity window's callback, where Instant Hide (ADFA-40) watches for input, so the view wraps its connection with {@link #wrap}.
  *
  * <p>
- * It lives here because this is the one module that the security module and both views depend on.
- * Only the view is reported, never the text.
+ * It lives here because this is the one module that the security module and both views depend on. Only the view is reported, never the text.
  */
 public final class ImeInput {
 
@@ -56,10 +53,7 @@ public final class ImeInput {
 	}
 
 	/**
-	 * Returns {@code target}, wrapped so each edit the keyboard makes through it reports {@code view}. Reads,
-	 * {@code finishComposingText} and {@code setComposingRegion} are not reported: keyboards send
-	 * the last two on selection changes and focus loss. Nor is {@code sendKeyEvent}, which reaches
-	 * the window's callback already.
+	 * Returns {@code target}, wrapped so each edit the keyboard makes through it reports {@code view}. Reads, {@code finishComposingText} and {@code setComposingRegion} are not reported: keyboards send the last two on selection changes and focus loss. Nor is {@code sendKeyEvent}, which reaches the window's callback already.
 	 */
 	@Nullable
 	public static InputConnection wrap(@NonNull View view, @Nullable InputConnection target) {
@@ -70,8 +64,7 @@ public final class ImeInput {
 		return new Wrapper(view, target);
 	}
 
-	private ImeInput() {
-	}
+	private ImeInput() {}
 
 	/** Receives the view the keyboard typed into. */
 	public interface Listener {
