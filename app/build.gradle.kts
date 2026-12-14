@@ -1184,12 +1184,13 @@ afterEvaluate {
 	}
 
 	tasks.named("assembleV8Debug").configure {
+		// Only CI recompresses debug APKs. Adding the action unconditionally would make every
+		// local and on-device debug build capture the script, which the configuration cache
+		// cannot serialize.
 		if (isCiCd) {
 			finalizedBy("recompressApk")
-		}
 
-		doLast {
-			if (isCiCd) {
+			doLast {
 				tasks.named("recompressApk").configure {
 					extensions.extraProperties["abi"] = "v8"
 					extensions.extraProperties["buildName"] = "debug"
@@ -1204,12 +1205,13 @@ afterEvaluate {
 	}
 
 	tasks.named("assembleV7Debug").configure {
+		// Only CI recompresses debug APKs. Adding the action unconditionally would make every
+		// local and on-device debug build capture the script, which the configuration cache
+		// cannot serialize.
 		if (isCiCd) {
 			finalizedBy("recompressApk")
-		}
 
-		doLast {
-			if (isCiCd) {
+			doLast {
 				tasks.named("recompressApk").configure {
 					extensions.extraProperties["abi"] = "v7"
 					extensions.extraProperties["buildName"] = "debug"
