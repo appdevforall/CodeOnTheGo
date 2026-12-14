@@ -721,6 +721,83 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 	}
 
 	@Test
+	fun `an outer var written inside a parenthesized inline lambda is handed back`() {
+		val content =
+			"""
+			package p
+			fun demo(): Int {
+				var total = 0
+				run(({
+					total += 1
+					println("selected")
+				}))
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total += 1", "println(\"selected\")")
+
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
+
+		assertEquals(CallSiteForm.ReassignOutput("total"), candidate.callSite)
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `a write through parentheses counts toward the body's var`() {
+		val content =
+			"""
+			package p
+			fun demo(): Int {
+				var total = 0
+				println(total)
+				total = 1
+				println(total)
+				(total) = 2
+				println(total + 1)
+				return total
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "total = 1", "println(total + 1)")
+
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
+
+		assertEquals(CallSiteForm.ReassignOutput("total"), candidate.callSite)
+		assertEquals(emptyList<String>(), problemsIn(rewritten).filterNot { it.startsWith("WRAPPED_LHS_IN_ASSIGNMENT") })
+	}
+
+	@Test
+	fun `a compound assignment through a member extension operator keeps the var's type`() {
+		createSourceFile("Counter.kt", "package model\nclass Counter(val n: Int)\n")
+		val content =
+			"""
+			package p
+			import model.Counter
+			class Host {
+				operator fun Counter.plus(step: Int): Counter = Counter(n + step)
+
+				fun demo(start: Counter): Int {
+					var c = start
+					c += 1
+					println(c.n)
+					return c.n
+				}
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "c += 1", "println(c.n)")
+
+		val result = plan(content, start, end)
+		val candidate = result.candidates.single()
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, candidate, "extracted")!!)
+
+		assertEquals(CallSiteForm.ReassignOutput("c"), candidate.callSite)
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
 	fun `a tail return keeps the return and returns the call`() {
 		val content =
 			"""

@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.utils.refactor
 
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.isAnalysisCancellation
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal.ReassignsOuterVar.Cause
 import org.appdevforall.codeonthego.lsp.refactor.TextSpan
 import org.appdevforall.codeonthego.lsp.refactor.leadingIndentAt
@@ -57,8 +58,10 @@ import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
+import org.jetbrains.kotlin.psi.KtPsiUtil
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
@@ -73,7 +76,6 @@ import org.jetbrains.kotlin.psi.KtValueArgumentList
 import org.jetbrains.kotlin.psi.KtWhenEntry
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
-import kotlin.coroutines.cancellation.CancellationException
 
 /** The name of the statement-range suggestion; there is no expression to read a name from (R12). */
 private const val STATEMENT_RANGE_NAME = "extracted"
@@ -518,7 +520,7 @@ private fun KaSession.usedType(type: KaType?): UsedType {
 	if (type == null) return UsedType.Absent
 	return runCatching { typeTextOrNull(type) }.fold(
 		onSuccess = { rendered -> rendered?.let { UsedType.Rendered(it) } ?: UsedType.Unrenderable },
-		onFailure = { if (it is CancellationException) throw it else UsedType.Absent },
+		onFailure = { if (it.isAnalysisCancellation()) throw it else UsedType.Absent },
 	)
 }
 
@@ -616,10 +618,10 @@ private fun KaSession.reassignedOuterVars(
 	for (reference in simpleNamesIn(elements).sortedBy { it.textRange.startOffset }) {
 		if (!reference.isWriteTarget()) continue
 		val symbol =
-			runCatching {
+			resolvingOrNull {
 				(reference.mainReference.resolveToSymbols().firstOrNull() as? KaVariableSymbol)?.takeIf { !it.isVal }
-			}.getOrNull() ?: continue
-		val declaration = runCatching { symbol.psi }.getOrNull() as? KtNamedDeclaration ?: continue
+			} ?: continue
+		val declaration = resolvingOrNull { symbol.psi } as? KtNamedDeclaration ?: continue
 		if (!PsiTreeUtil.isAncestor(enclosing, declaration, true)) continue
 		if (inRegion(declaration, span)) continue
 		found += declaration
@@ -719,18 +721,20 @@ private fun KaSession.isNarrowedAcross(
 }
 
 private fun KtSimpleNameExpression.isPlainAssignmentTarget(): Boolean {
-	val assignment = parent as? KtBinaryExpression ?: return false
-	return assignment.left === this && assignment.operationToken == KtTokens.EQ
+	val target = withEnclosingParentheses()
+	val assignment = target.parent as? KtBinaryExpression ?: return false
+	return assignment.left === target && assignment.operationToken == KtTokens.EQ
 }
 
 private fun KaSession.readTypeOf(reference: KtSimpleNameExpression): UsedType {
-	val assignment = reference.parent as? KtBinaryExpression
-	if (assignment == null || assignment.left !== reference || assignment.operationToken !in KtTokens.AUGMENTED_ASSIGNMENTS) {
+	val target = reference.withEnclosingParentheses()
+	val assignment = target.parent as? KtBinaryExpression
+	if (assignment == null || assignment.left !== target || assignment.operationToken !in KtTokens.AUGMENTED_ASSIGNMENTS) {
 		return usedTypeOf(reference)
 	}
 	val call = resolvingOrNull { assignment.resolveToCall() }
 	val operator = call?.successfulCallOrNull<KaCompoundVariableAccessCall>()?.operationCall ?: call?.successfulFunctionCallOrNull()
-	val receiver = operator?.let { it.dispatchReceiver ?: it.extensionReceiver } ?: return UsedType.Absent
+	val receiver = operator?.let { it.extensionReceiver ?: it.dispatchReceiver } ?: return UsedType.Absent
 	return usedType(receiver.type)
 }
 
@@ -845,7 +849,11 @@ private fun KaSession.isInlined(lambda: KtFunctionLiteral): Boolean {
 	val call = callOwning(expression) ?: return false
 	return resolvingOrNull {
 		val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return false
-		val parameter = resolved.argumentMapping[argumentOf(expression)]?.symbol ?: return false
+		val parameter =
+			resolved.argumentMapping.entries
+				.firstOrNull { (argument, _) -> KtPsiUtil.safeDeparenthesize(argument) === expression }
+				?.value
+				?.symbol ?: return false
 		val type = parameter.returnType
 		(resolved.symbol as? KaNamedFunctionSymbol)?.isInline == true &&
 			!parameter.isNoinline &&
@@ -859,7 +867,7 @@ private fun KaSession.isInlined(lambda: KtFunctionLiteral): Boolean {
 private inline fun <T> resolvingOrNull(block: () -> T): T? =
 	runCatching(block)
 		.onFailure {
-			if (it is CancellationException) throw it
+			if (it.isAnalysisCancellation()) throw it
 		}.getOrNull()
 
 /**
@@ -875,7 +883,7 @@ private fun isWrittenBeforeRead(
 
 	val first = elements.firstOrNull { mentionsIn(it) } as? KtBinaryExpression ?: return false
 	val value = first.right ?: return false
-	return first.operationToken == KtTokens.EQ && first.left in mentions && !mentionsIn(value)
+	return first.operationToken == KtTokens.EQ && KtPsiUtil.safeDeparenthesize(first.left ?: return false) in mentions && !mentionsIn(value)
 }
 
 /**
@@ -1000,7 +1008,7 @@ private fun callOwning(lambdaExpression: KtLambdaExpression): KtCallExpression? 
 	}
 
 private fun argumentOf(lambdaExpression: KtLambdaExpression): KtExpression =
-	lambdaExpression.parent as? KtLabeledExpression ?: lambdaExpression
+	generateSequence<KtExpression>(lambdaExpression) { it.parent as? KtParenthesizedExpression ?: it.parent as? KtLabeledExpression }.last()
 
 private fun KtCallExpression.calleeName(): String? = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
 
