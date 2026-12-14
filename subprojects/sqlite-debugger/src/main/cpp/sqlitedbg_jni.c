@@ -840,10 +840,10 @@ static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
 // With RETURNING, SQLite makes every change, and buffers every returned row, in the first sqlite3_step
 // (ADFA-7304 comment 41621). So a statement stopped at the row limit is reset, which commits all its changes
 // and leaves changes counting every row written. A statement with no result columns that steps once per change,
-// such as PRAGMA incremental_vacuum, is not capped: read_rows runs it to SQLITE_DONE. A statement that fails at any step, even after rows came back, returns
-// only the error. SQLite rolls it back whole, except that FAIL conflict resolution keeps the rows changed
-// before the failing one, which the error then counts, and may keep rows triggers or foreign key actions wrote,
-// which it cannot.
+// such as PRAGMA incremental_vacuum, is not capped: read_rows runs it to SQLITE_DONE. A statement that fails at any
+// step, even after rows came back, returns only the error. SQLite rolls it back whole, except that FAIL conflict
+// resolution keeps the rows changed before the failing one, which the error then counts, and may keep rows triggers
+// or foreign key actions wrote, which it cannot.
 static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
                                    jobjectArray names, jint max_rows, jint max_text, jint max_blob, jint max_total,
                                    jlong deadline_ms) {

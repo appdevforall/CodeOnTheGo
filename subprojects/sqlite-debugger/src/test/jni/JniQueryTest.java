@@ -541,7 +541,7 @@ public class JniQueryTest {
 		eq(counts(ex)[1], Long.MIN_VALUE, "EXPLAIN of a write: no last_insert_rowid");
 		eq(q(r, "SELECT count(*) FROM t").rows.get(0)[0], tBefore, "EXPLAIN of a write: t unchanged");
 		ex = run(w, "EXPLAIN QUERY PLAN UPDATE t SET s = 'e' WHERE s = 'never'", null, 1000, 4096, 1024, MAX, FAR);
-		check(!rowsOf(ex).rows.isEmpty() && String.valueOf(rowsOf(ex).rows.get(0)[3]).contains("t"),
+		check(!rowsOf(ex).rows.isEmpty() && String.valueOf(rowsOf(ex).rows.get(0)[3]).matches("(SCAN|SEARCH) t\\b.*"),
 				"EXPLAIN QUERY PLAN of a write: its plan rows: " + (rowsOf(ex).rows.isEmpty() ? "none" : show(rowsOf(ex).rows.get(0)[3])));
 		check(!rowsOf(ex).hasMore, "EXPLAIN QUERY PLAN of a write: every plan row");
 		eq(counts(ex)[0], 0L, "EXPLAIN QUERY PLAN of a write: changes 0");
