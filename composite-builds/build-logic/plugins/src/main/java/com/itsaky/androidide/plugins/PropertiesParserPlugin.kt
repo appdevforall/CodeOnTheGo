@@ -34,74 +34,77 @@ import java.io.File
  * @author Akash Yadav
  */
 class PropertiesParserPlugin : Plugin<Project> {
+	override fun apply(target: Project) {
+		target.extensions.configure(JavaPluginExtension::class.java) {
+			sourceSets.getByName("main").java { srcDir(target.propsDir) }
+		}
 
-  override fun apply(target: Project) {
+		target.tasks.register("compileProperties") {
+			doLast {
+				val options = target.createParserOptions()
+				if (options.isEmpty()) {
+					return@doLast
+				}
 
-    target.extensions.configure(JavaPluginExtension::class.java) {
-      sourceSets.getByName("main").java { srcDir(target.propsDir) }
-    }
+				val parser = PropertiesParser { target.logger.lifecycle(it) }
 
-    target.tasks.register("compileProperties") {
-      doLast {
-        val options = target.createParserOptions()
-        if (options.isEmpty()) {
-          return@doLast
-        }
+				logger.info(
+					"Running PropertiesParser with arguments: ${options.joinToString(separator = " ")}",
+				)
 
-        val parser = PropertiesParser { target.logger.lifecycle(it) }
+				val ok = parser.run(options.toTypedArray())
+				if (!ok) {
+					throw GradleException("Failed to parse property files")
+				}
+			}
 
-        logger.info(
-          "Running PropertiesParser with arguments: ${options.joinToString(separator = " ")}"
-        )
+			outputs.dir(target.propsDir)
+		}
 
-        val ok = parser.run(options.toTypedArray())
-        if (!ok) {
-          throw GradleException("Failed to parse property files")
-        }
-      }
+		target.tasks.register("cleanCompiledProperties", Delete::class.java) { delete(target.propsDir) }
 
-      outputs.dir(target.propsDir)
-    }
-
-    target.tasks.register("cleanCompiledProperties", Delete::class.java) { delete(target.propsDir) }
-
-    target.tasks.withType(JavaCompile::class.java) { dependsOn("compileProperties") }
-    target.tasks.getByName("clean").dependsOn("cleanCompiledProperties")
-  }
+		target.tasks.withType(JavaCompile::class.java) { dependsOn("compileProperties") }
+		target.tasks.getByName("clean").dependsOn("cleanCompiledProperties")
+	}
 }
 
 // When changing this path, make sure to change the same in the method below as well as in the
 // ClassGenerator.packageName(...) method.
 private val Project.resDir: File
-  get() = file("src/main/resources")
+	get() = file("src/main/resources")
 
 private val Project.propsDir: File
-  get() = layout.buildDirectory.dir( "generated/properties").get().asFile
+	get() =
+		layout.buildDirectory
+			.dir("generated/properties")
+			.get()
+			.asFile
 
 private fun Project.createParserOptions(): List<String> {
-  val options = mutableListOf<String>()
-  resDir.walkTopDown().forEach {
-    if (!(it.isFile && it.extension == "properties")) {
-      return@forEach
-    }
+	val options = mutableListOf<String>()
+	resDir.walkTopDown().forEach {
+		if (!(it.isFile && it.extension == "properties")) {
+			return@forEach
+		}
 
-    val destPath =
-      it.path.substringAfter("src/main/resources".replace('/', File.separatorChar))
-        .substringBeforeLast(File.separatorChar) +
-          File.separator +
-          ClassGenerator.toplevelName(it) +
-          ".java"
-    val destFile = File(propsDir, destPath)
+		val destPath =
+			it.path
+				.substringAfter("src/main/resources".replace('/', File.separatorChar))
+				.substringBeforeLast(File.separatorChar) +
+				File.separator +
+				ClassGenerator.toplevelName(it) +
+				".java"
+		val destFile = File(propsDir, destPath)
 
-    if (destFile.exists() && destFile.lastModified() >= it.lastModified()) {
-      logger.info("${it.name} is up-to-date. Skipping.")
-      return@forEach
-    }
+		if (destFile.exists() && destFile.lastModified() >= it.lastModified()) {
+			logger.info("${it.name} is up-to-date. Skipping.")
+			return@forEach
+		}
 
-    destFile.parentFile.mkdirs()
-    options.add("-compile")
-    options.add(it.absolutePath)
-    options.add(destFile.parentFile.absolutePath)
-  }
-  return options
+		destFile.parentFile.mkdirs()
+		options.add("-compile")
+		options.add(it.absolutePath)
+		options.add(destFile.parentFile.absolutePath)
+	}
+	return options
 }
