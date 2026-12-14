@@ -95,7 +95,8 @@ internal object ProcessTree {
 	 * The tree is stopped by signals alone, so the caller can read stdout and stderr to their end,
 	 * including what a TERM handler prints. [Process.destroy] would also close our end of those pipes,
 	 * on Android and the JVM alike, so it is used only when there is no pid to signal, or as a last
-	 * resort if the root outlives SIGKILL.
+	 * resort if the root outlives SIGKILL. If the root's stat cannot be read while [process] is
+	 * still alive, the root counts as running and is stopped through [Process.destroy].
 	 */
 	fun kill(
 		process: Process,
@@ -104,14 +105,18 @@ internal object ProcessTree {
 		graceMs: Long,
 		signaller: Signaller = defaultSignaller,
 	): Boolean {
-		val rootRunning = if (root != null) isAlive(root) else process.isAlive
-		val destroyRoot = root == null && rootRunning
+		// An unreadable /proc (EMFILE, a parse error) says nothing about the root; only a stat it can
+		// read, or the JVM having reaped it, says the root has exited. Then [Process] is all there is.
+		val rootStat = root?.let { readStat(it.pid) }
+		val rootRunning =
+			if (root != null && rootStat != null) rootStat.startTime == root.startTime && rootStat.isRunning else process.isAlive
+		val destroyRoot = rootRunning && rootStat == null
 
 		if (graceMs > 0) {
 			signal(signaller, tree, SIGTERM)
 			if (destroyRoot) process.destroy()
 			val deadline = System.currentTimeMillis() + graceMs
-			while (System.currentTimeMillis() < deadline && ((destroyRoot && process.isAlive) || tree.any(::isAlive))) {
+			while (System.currentTimeMillis() < deadline && ((rootRunning && process.isAlive) || tree.any(::isAlive))) {
 				sleepQuietly(POLL_MS)
 			}
 		}
@@ -120,7 +125,7 @@ internal object ProcessTree {
 		val byParent = childrenByParent()
 		signal(signaller, survivors + survivors.flatMap { walk(byParent, it.pid) }, SIGKILL)
 		if (destroyRoot) process.destroyForcibly()
-		if (rootRunning && !waitQuietly(process) && root != null) {
+		if (rootRunning && !waitQuietly(process)) {
 			log.warn("{} outlived SIGKILL; destroying it", process)
 			process.destroyForcibly()
 			waitQuietly(process)
@@ -251,10 +256,14 @@ internal object ProcessTree {
 		val isRunning get() = state != 'Z' && state != 'X'
 	}
 
+	/** Reads `/proc/<pid>/stat`. Replaced only by tests, to make /proc fail. */
+	@Volatile
+	internal var statText: (Long) -> String = { File("/proc/$it/stat").readText() }
+
 	// Fields after "pid (comm) ": state ppid pgrp ... with starttime the 20th; comm may hold spaces or ')'.
 	private fun readStat(pid: Long): Stat? =
 		runCatching {
-			val text = File("/proc/$pid/stat").readText()
+			val text = statText(pid)
 			val fields = text.substring(text.lastIndexOf(')') + 2).trim().split(' ')
 			Stat(fields[0].single(), fields[1].toLong(), fields[19].toLong())
 		}.getOrNull()

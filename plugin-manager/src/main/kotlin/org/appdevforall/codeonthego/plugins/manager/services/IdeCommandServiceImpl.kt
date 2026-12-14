@@ -200,15 +200,14 @@ private class CommandExecutionImpl(
 
 				// Process.waitFor() ignores coroutine cancellation; runInterruptible lets cancel() interrupt it.
 				val exited = runInterruptible { proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }
-				val timedOut = !exited && stopTimedOut(proc)
+				val timedOut = !exited && (stopTimedOut(proc) || !awaitExit(proc))
 				drain(proc, readers)
 
 				val duration = System.currentTimeMillis() - startTime
 				if (timedOut) {
 					CommandResult.Failure(-1, stdout(), stderr(), "Command timed out after ${timeoutMs}ms", duration)
 				} else {
-					// Already exited: if waitFor gave up just before, the JVM is about to reap it.
-					val exitCode = runInterruptible { proc.waitFor() }
+					val exitCode = proc.exitValue()
 					outputChannel.trySend(CommandOutput.ExitCode(exitCode))
 					if (exitCode == 0) {
 						CommandResult.Success(exitCode, stdout(), stderr(), duration)
@@ -254,6 +253,15 @@ private class CommandExecutionImpl(
 				afterTimeoutSnapshot(proc)
 				ProcessTree.kill(proc, root, tree, KILL_GRACE_MS)
 			}.await()
+	}
+
+	// stopTimedOut() found the root exited, so the JVM is about to reap it. Bounded all the same: a
+	// command that is still running past this is stopped and reported as timed out.
+	private suspend fun awaitExit(proc: Process): Boolean {
+		if (runInterruptible { proc.waitFor(EXIT_WAIT_MS, TimeUnit.MILLISECONDS) }) return true
+		log.warn("{} still runs after it was found to have exited; stopping it", proc)
+		proc.destroyForcibly()
+		return false
 	}
 
 	// Off the caller's thread (cancel() may run on main), and outside [scope], which cancel() cancels.
@@ -328,6 +336,7 @@ private class CommandExecutionImpl(
 		private const val MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 		private const val KILL_GRACE_MS = 2_000L
 		private const val DRAIN_GRACE_MS = 2_000L
+		private const val EXIT_WAIT_MS = 2_000L
 		private val log = LoggerFactory.getLogger(CommandExecutionImpl::class.java)
 		private val logKillFailure = CoroutineExceptionHandler { _, e -> log.error("Killing a command's processes failed", e) }
 		private val reaper = CoroutineScope(Dispatchers.IO + SupervisorJob() + logKillFailure)

@@ -1,9 +1,11 @@
 package org.appdevforall.codeonthego.plugins.manager.services
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.plugins.PluginPermission
 import org.appdevforall.codeonthego.plugins.extensions.CommandResult
 import org.appdevforall.codeonthego.plugins.extensions.CommandSpec
@@ -15,7 +17,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** ADFA-7655: timeoutMs must stop a shell command that never exits. Needs a Linux host (sh, sleep, /proc). */
 class IdeCommandServiceImplTimeoutTest {
@@ -249,6 +253,40 @@ class IdeCommandServiceImplTimeoutTest {
 		assertThat(result.error).isNull()
 		assertThat(result.exitCode).isEqualTo(7)
 		assertThat(awaitCondition(5_000) { !isAlive(readPid(pidFile)) }).isTrue()
+	}
+
+	@Test
+	fun `a timeout still stops the command when the root's stat cannot be read`() {
+		val realStat = ProcessTree.statText
+		val rootPid = AtomicLong(-1)
+		// From just after the snapshot, /proc fails for the root, as with EMFILE, while it still runs.
+		ProcessTree.statText = { pid -> if (pid == rootPid.get()) throw IOException("EMFILE") else realStat(pid) }
+		try {
+			val unreadableService =
+				IdeCommandServiceImpl(
+					pluginId = "test.plugin",
+					permissions = setOf(PluginPermission.SYSTEM_COMMANDS),
+					projectRootProvider = { tmp.root },
+					appFilesDir = tmp.newFolder("unreadable-files"),
+					afterTimeoutSnapshot = { if (hasLine(rootPidFile)) rootPid.set(rootPidFile.readText().trim().toLong()) },
+				)
+			val (execution, timeoutMs) =
+				startReady(rootPidFile) {
+					unreadableService.executeCommand(
+						CommandSpec.ShellCommand("sh", listOf("-c", "echo \$\$ > ${rootPidFile.absolutePath}; exec sleep 30")),
+						it,
+					)
+				}
+			val pid = readPid(rootPidFile)
+
+			val result = runBlocking { withTimeoutOrNull(15_000) { execution.await() } }
+
+			assertWithMessage("the command was never stopped").that(result).isNotNull()
+			assertTimedOut(result!!, timeoutMs)
+			assertThat(isAlive(pid)).isFalse()
+		} finally {
+			ProcessTree.statText = realStat
+		}
 	}
 
 	@Test
