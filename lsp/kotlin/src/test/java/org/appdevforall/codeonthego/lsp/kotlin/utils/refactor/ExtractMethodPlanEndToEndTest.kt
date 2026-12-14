@@ -1559,6 +1559,79 @@ class ExtractMethodPlanEndToEndTest : KtLspTest() {
 	}
 
 	@Test
+	fun `a region in a public inline function is declined, since it cannot call the new private function`() {
+		val content =
+			"""
+			package p
+			inline fun demo(each: () -> Unit) {
+				each()
+				println("start")
+				println("end")
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "println(\"end\")")
+
+		assertEquals(ExtractionRefusal.PublicInlineFunction, plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `a region in a public inline property accessor is declined`() {
+		val content =
+			"""
+			package p
+			val total: Int
+				inline get() {
+					println("start")
+					println("end")
+					return 1
+				}
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "println(\"end\")")
+
+		assertEquals(ExtractionRefusal.PublicInlineFunction, plan(content, start, end).refusal)
+	}
+
+	@Test
+	fun `a region in an internal inline function is extracted, since it may call a private function`() {
+		val content =
+			"""
+			package p
+			internal inline fun demo(each: () -> Unit) {
+				each()
+				println("start")
+				println("end")
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "println(\"end\")")
+
+		val result = plan(content, start, end)
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, result.candidates.single(), "extracted")!!)
+
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
+	fun `a region in a public inline function of a private class is extracted, since the function is not public API`() {
+		val content =
+			"""
+			package p
+			private class Box {
+				inline fun demo(each: () -> Unit) {
+					each()
+					println("start")
+					println("end")
+				}
+			}
+			""".trimIndent()
+		val (start, end) = selection(content, "println(\"start\")", "println(\"end\")")
+
+		val result = plan(content, start, end)
+		val rewritten = apply(content, buildExtractMethodRewrites(result.fileText, result.candidates.single(), "extracted")!!)
+
+		assertEquals(emptyList<String>(), problemsIn(rewritten))
+	}
+
+	@Test
 	fun `an extension property accessor keeps its receiver`() {
 		val content =
 			"""

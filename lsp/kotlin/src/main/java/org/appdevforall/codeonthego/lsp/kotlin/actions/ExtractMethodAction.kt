@@ -236,6 +236,10 @@ class ExtractMethodAction : BaseKotlinCodeAction() {
 				context.getString(R.string.msg_extract_method_anonymous_extension_function)
 			}
 
+			ExtractionRefusal.PublicInlineFunction -> {
+				context.getString(R.string.msg_extract_method_public_inline_function)
+			}
+
 			is ExtractionRefusal.InnerImplicitReceiver -> {
 				context.getString(R.string.msg_extract_method_inner_implicit_receiver, refusal.construct)
 			}

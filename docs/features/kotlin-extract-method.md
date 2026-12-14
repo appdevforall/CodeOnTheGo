@@ -78,6 +78,8 @@ Restricting to siblings in one block excludes every hard case - a selection cove
 
 A region with **no enclosing named declaration at all** - one inside a lambda or an anonymous `fun` that is itself in a class-body property initializer - is declined as `NotASingleRegion`. There is no anchor a sibling could follow, and the message is imprecise about why rather than wrong.
 
+A region in an **inline function or accessor that is public API** - public or protected, in classes that are too - is declined as `PublicInlineFunction`: Kotlin forbids such a function from calling the `private` one this would create. An `internal` inline function, or one in a `private` class, may call it and is extracted as usual.
+
 Unlike extract variable there is no scope chain and no ceiling, because anything not visible at the insertion site becomes a parameter instead of constraining the anchor.
 
 **R5 - Parameters.** A referenced declaration needs a parameter exactly when it is a captured declaration - its PSI lies inside the enclosing declaration. Members of the enclosing class need nothing, because the new function is a member of that same class.
@@ -174,6 +176,7 @@ Including inherited names is a correctness requirement, not a nicety: a private 
 | `ReassignsOuterVar` | the selection assigns to `<name>`, declared outside it, in a way the new function cannot hand back (R7). The cause picks the message: the selection also produces a value, a lambda or local function that may run at another time uses `<name>`, the selection is inside a `try`, or a smart cast would not survive the move; anything else keeps the plain message |
 | `ExitsRegion` | the selection jumps out of itself (`return`/`break`/`continue`) |
 | `AnonymousExtensionFunction` | the selection is inside an anonymous extension function |
+| `PublicInlineFunction` | the selection is inside a public inline function, which cannot call the new private function |
 | `InnerImplicitReceiver` | the selection uses members of an enclosing `with`/`apply` receiver |
 | `UsesTypeParameter` | the selection uses type parameter `<T>` |
 | `UnrenderableType` | a type in the selection cannot be written out |

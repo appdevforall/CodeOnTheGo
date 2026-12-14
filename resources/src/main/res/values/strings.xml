@@ -659,6 +659,7 @@
 	<string name="msg_extract_method_reassigns_outer_var_smart_cast">The selection assigns to %1$s, which is used under a smart cast that would not survive the move</string>
 	<string name="msg_extract_method_exits_region">The selection jumps out of itself with return, break or continue</string>
 	<string name="msg_extract_method_anonymous_extension_function">The selection is inside an anonymous extension function</string>
+	<string name="msg_extract_method_public_inline_function">The selection is inside a public inline function, which cannot call the new private function</string>
 	<string name="msg_extract_method_inner_implicit_receiver">The selection uses members of the enclosing %1$s receiver</string>
 	<string name="msg_extract_method_uses_type_parameter">The selection uses type parameter %1$s</string>
 	<string name="msg_extract_method_unrenderable_type">A type in the selection cannot be written out</string>

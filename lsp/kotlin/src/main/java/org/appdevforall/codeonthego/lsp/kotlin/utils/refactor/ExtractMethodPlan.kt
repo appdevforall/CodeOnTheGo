@@ -158,6 +158,12 @@ sealed interface ExtractionRefusal {
 	 */
 	data object AnonymousExtensionFunction : ExtractionRefusal
 
+	/**
+	 * The region sits in an inline function or accessor that is public API (R4). Kotlin forbids such a
+	 * function from calling a private one, and the new function is private.
+	 */
+	data object PublicInlineFunction : ExtractionRefusal
+
 	/** Members of a `with`/`apply`/`run` receiver introduced inside the enclosing declaration (R9). */
 	data class InnerImplicitReceiver(
 		val construct: String,

@@ -75,7 +75,9 @@ import org.jetbrains.kotlin.psi.KtValueArgumentList
 import org.jetbrains.kotlin.psi.KtWhenEntry
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
+import org.jetbrains.kotlin.psi.psiUtil.visibilityModifierTypeOrDefault
 
 /** The name of the statement-range suggestion; there is no expression to read a name from (R12). */
 private const val STATEMENT_RANGE_NAME = "extracted"
@@ -131,6 +133,7 @@ internal fun KaSession.buildCandidate(
 	if (anonymousExtensionFunctionBetween(first, enclosing)) {
 		return refuse(ExtractionRefusal.AnonymousExtensionFunction)
 	}
+	if (isPublicApiInline(enclosing)) return refuse(ExtractionRefusal.PublicInlineFunction)
 
 	val typeParameterNames = typeParameterNamesOf(enclosing)
 	typeParameterIn(typeParameterNames, elements)?.let { return refuse(ExtractionRefusal.UsesTypeParameter(it)) }
@@ -533,6 +536,23 @@ private sealed interface CaptureResult {
 	data class Refused(
 		val refusal: ExtractionRefusal,
 	) : CaptureResult
+}
+
+private fun isPublicApiInline(enclosing: KtDeclaration): Boolean {
+	val property = (enclosing as? KtPropertyAccessor)?.property
+	val inline = enclosing.hasModifier(KtTokens.INLINE_KEYWORD) || property?.hasModifier(KtTokens.INLINE_KEYWORD) == true
+	if (!inline) return false
+	val owners = generateSequence<KtDeclaration>(property ?: enclosing) { it.containingClassOrObject }
+	return (sequenceOf(enclosing) + owners).all { isPublicApi(it) }
+}
+
+private fun isPublicApi(declaration: KtDeclaration): Boolean {
+	if (declaration is KtClassOrObject && declaration.isLocal) return false
+	return when (declaration.visibilityModifierTypeOrDefault()) {
+		KtTokens.PUBLIC_KEYWORD, KtTokens.PROTECTED_KEYWORD -> true
+		KtTokens.INTERNAL_KEYWORD -> declaration.annotationEntries.any { it.shortName?.asString() == "PublishedApi" }
+		else -> false
+	}
 }
 
 /** Whether [symbol] is a lambda parameter its inline function inlines, so it can be called but not passed on. */
