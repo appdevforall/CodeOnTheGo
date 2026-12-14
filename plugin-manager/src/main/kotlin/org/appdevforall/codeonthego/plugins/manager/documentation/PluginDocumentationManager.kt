@@ -73,7 +73,6 @@ class PluginDocumentationManager(
 			val value = db.compileStatement("PRAGMA secure_delete = OFF").use { it.simpleQueryForLong() }
 			if (value != 0L) Log.w(TAG, "PRAGMA secure_delete = OFF left secure_delete at $value")
 		} catch (e: Exception) {
-			if (e is CancellationException) throw e
 			Log.w(TAG, "Could not turn off secure_delete on documentation.db", e)
 		}
 	}
