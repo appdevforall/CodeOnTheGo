@@ -523,6 +523,57 @@ class SqlTemplateRendererTest {
 		assertThat(pulled.get()).isEqualTo(1)
 	}
 
+	// F1106: a nested walk that ends as the stop arrives (an iterator that returns false when interrupted, say) leaves the
+	// render stopped; the walk around it then calls neither hasNext() nor next() on the caller's map or list again.
+	@Test(timeout = 20_000)
+	fun `a stopped render calls no more of a caller's iterator`() {
+		val stoppingWalk =
+			Iterable {
+				object : Iterator<Any?> {
+					override fun hasNext(): Boolean {
+						Thread.currentThread().interrupt()
+						return false
+					}
+
+					override fun next(): Any? = throw NoSuchElementException()
+				}
+			}
+		val callsAfterStop = AtomicInteger()
+
+		fun <T> recording(inner: Iterator<T>) =
+			object : MutableIterator<T> {
+				override fun hasNext(): Boolean {
+					if (Thread.currentThread().isInterrupted) callsAfterStop.incrementAndGet()
+					return inner.hasNext()
+				}
+
+				override fun next(): T {
+					if (Thread.currentThread().isInterrupted) callsAfterStop.incrementAndGet()
+					return inner.next()
+				}
+
+				override fun remove() = throw UnsupportedOperationException()
+			}
+		val list = Iterable { recording(listOf<Any?>(stoppingWalk, 1L).iterator()) }
+		val map =
+			object : java.util.AbstractMap<String, Any?>() {
+				override val entries: MutableSet<MutableMap.MutableEntry<String, Any?>>
+					get() =
+						object : java.util.AbstractSet<MutableMap.MutableEntry<String, Any?>>() {
+							private val source = linkedMapOf<String, Any?>("a" to stoppingWalk, "b" to 1L)
+
+							override val size get() = source.size
+
+							override fun iterator() = recording(source.entries.iterator())
+						}
+			}
+		for (value in listOf<Any>(list, map)) {
+			callsAfterStop.set(0)
+			assertThrows(SqlTemplateException::class.java) { render("x", mapOf("v" to value)) }
+			assertThat(callsAfterStop.get()).isEqualTo(0)
+		}
+	}
+
 	// U10: once the render is stopped, a lazy value not read yet is not read (its supplier is not called).
 	@Test
 	fun `a stopped render calls no more suppliers`() {

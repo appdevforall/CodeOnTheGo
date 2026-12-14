@@ -199,9 +199,13 @@ internal object SqlTemplateRenderer {
 					require(depth < MAX_VALUE_DEPTH) { "$where: maps and lists nest more than $MAX_VALUE_DEPTH deep" }
 					require(open.add(value)) { "$where: the value holds itself" }
 					try {
+						// Explicit iterators: the interrupt is checked before each of the caller's hasNext() calls too, so a
+						// stopped render calls neither hasNext() nor next() again.
 						if (value is Map<*, *>) {
 							val copy = LinkedHashMap<String, Any?>()
-							for ((k, v) in value) {
+							val entries = value.entries.iterator()
+							while (notStopped() && entries.hasNext()) {
+								val (k, v) = entries.next()
 								count(where)
 								require(k is String) { "$where: a map key must be a String, not ${k?.javaClass?.name}" }
 								copy[k] = checked(v, "$where.$k", depth + 1)
@@ -209,7 +213,9 @@ internal object SqlTemplateRenderer {
 							copy
 						} else {
 							val copy = ArrayList<Any?>()
-							for (v in value as Iterable<*>) {
+							val values = (value as Iterable<*>).iterator()
+							while (notStopped() && values.hasNext()) {
+								val v = values.next()
 								count(where)
 								copy += checked(v, "$where[${copy.size}]", depth + 1)
 							}
@@ -225,9 +231,15 @@ internal object SqlTemplateRenderer {
 				}
 			}
 
+		/** Throws [RenderStopped] once the render is stopped, else returns true, so it can lead a loop's condition. */
+		private fun notStopped(): Boolean {
+			if (Thread.currentThread().isInterrupted) throw RenderStopped()
+			return true
+		}
+
 		private fun count(where: String) {
 			// A stopped render takes no more of the caller's entries (an iterator that ignores the interrupt would go on).
-			if (Thread.currentThread().isInterrupted) throw RenderStopped()
+			notStopped()
 			require(++entries <= MAX_VALUE_ENTRIES) { "$where: maps and lists hold more than $MAX_VALUE_ENTRIES entries in all" }
 		}
 	}
