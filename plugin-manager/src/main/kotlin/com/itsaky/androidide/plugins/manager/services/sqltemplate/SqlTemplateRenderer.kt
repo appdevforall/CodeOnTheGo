@@ -129,9 +129,12 @@ internal object SqlTemplateRenderer {
 		try {
 			return task.get(timeoutMillis, TimeUnit.MILLISECONDS)
 		} catch (e: TimeoutException) {
+			// Ended before the interrupt: a function that catches it can no longer read a value it kept.
+			scope.ended = true
 			task.cancel(true)
 			throw SqlTemplateException("$name: the render did not finish within $timeoutMillis ms", null)
 		} catch (e: InterruptedException) {
+			scope.ended = true
 			task.cancel(true)
 			throw e
 		} catch (e: ExecutionException) {
@@ -223,14 +226,18 @@ internal object SqlTemplateRenderer {
 					require(depth < MAX_VALUE_DEPTH) { "$where: maps and lists nest more than $MAX_VALUE_DEPTH deep" }
 					require(open.add(value)) { "$where: the value holds itself" }
 					try {
-						// Explicit iterators: the interrupt is checked before each of the caller's hasNext() calls too, so a
-						// stopped render calls neither hasNext() nor next() again.
+						// Explicit iterators: the interrupt is checked before each call into the caller's iterator or entry
+						// (hasNext, next, getKey, getValue), so once the render is stopped none of them is called again.
 						if (value is Map<*, *>) {
 							val copy = LinkedHashMap<String, Any?>()
 							val entries = value.entries.iterator()
 							while (notStopped() && entries.hasNext()) {
-								val (k, v) = entries.next()
+								notStopped()
+								val entry = entries.next()
 								count(where)
+								val k = entry.key
+								notStopped()
+								val v = entry.value
 								require(k is String) { "$where: a map key must be a String, not ${k?.javaClass?.name}" }
 								copy[k] = checked(v, "$where.$k", depth + 1)
 							}
@@ -239,6 +246,7 @@ internal object SqlTemplateRenderer {
 							val copy = ArrayList<Any?>()
 							val values = (value as Iterable<*>).iterator()
 							while (notStopped() && values.hasNext()) {
+								notStopped()
 								val v = values.next()
 								count(where)
 								copy += checked(v, "$where[${copy.size}]", depth + 1)

@@ -641,6 +641,77 @@ class SqlTemplateRendererTest {
 		assertThat(calls.get()).isEqualTo(0)
 	}
 
+	// R2: the stop is checked before next() and before an entry's value too, not only before hasNext().
+	@Test(timeout = 20_000)
+	fun `a stopped render calls neither next nor an entry's value after the stop`() {
+		val calledAfterStop = AtomicInteger()
+		val stopsInHasNext =
+			Iterable {
+				object : Iterator<Any?> {
+					override fun hasNext(): Boolean {
+						Thread.currentThread().interrupt()
+						return true
+					}
+
+					override fun next(): Any? {
+						calledAfterStop.incrementAndGet()
+						return 1L
+					}
+				}
+			}
+		val stopsInKey =
+			object : java.util.AbstractMap<String, Any?>() {
+				override val entries: MutableSet<MutableMap.MutableEntry<String, Any?>>
+					get() =
+						mutableSetOf(
+							object : MutableMap.MutableEntry<String, Any?> {
+								override val key: String
+									get() {
+										Thread.currentThread().interrupt()
+										return "k"
+									}
+								override val value: Any?
+									get() {
+										calledAfterStop.incrementAndGet()
+										return 1L
+									}
+
+								override fun setValue(newValue: Any?): Any? = throw UnsupportedOperationException()
+							},
+						)
+			}
+		for (value in listOf<Any>(stopsInHasNext, stopsInKey)) {
+			assertThrows(SqlTemplateException::class.java) { render("x", mapOf("v" to value)) }
+		}
+		assertThat(calledAfterStop.get()).isEqualTo(0)
+	}
+
+	// R1: the render ends before its thread is interrupted, so a function that catches the time limit's interrupt cannot
+	// read a value it was given. Deterministic with the fix (Thread.interrupt happens-before the interrupt is seen).
+	@Test(timeout = 20_000)
+	fun `a function that catches the time limit's interrupt cannot read its arguments' lazy values`() {
+		val calls = AtomicInteger()
+		val variables = mapOf("m" to mapOf("s" to Supplier { calls.incrementAndGet().toLong() }))
+		val readAfterInterrupt = AtomicReference<Throwable>()
+		val done = CountDownLatch(1)
+		val keep =
+			SqlTemplateFunction { args ->
+				val m = args[0] as Map<*, *>
+				try {
+					Thread.sleep(60_000)
+				} catch (e: InterruptedException) {
+					readAfterInterrupt.set(runCatching { m["s"] }.exceptionOrNull())
+					done.countDown()
+				}
+				null
+			}
+		assertThat(failure("\${{ keep(m) }}", variables, mapOf("keep" to keep), timeoutMillis = 3_000))
+			.contains("did not finish within 3000 ms")
+		assertThat(done.await(10, TimeUnit.SECONDS)).isTrue()
+		assertThat(readAfterInterrupt.get()).isInstanceOf(IllegalStateException::class.java)
+		assertThat(calls.get()).isEqualTo(0)
+	}
+
 	// U10: once the render is stopped, a lazy value not read yet is not read (its supplier is not called).
 	@Test
 	fun `a stopped render calls no more suppliers`() {
