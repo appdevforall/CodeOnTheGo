@@ -298,17 +298,18 @@ internal object SqlTemplateRenderer {
 	/** A checked value as the template sees it: a supplier is read (once, by its holder), maps and lists are wrapped in turn. */
 	private fun wrap(
 		value: Any?,
+		where: String,
 		scope: RenderScope,
 	): Any? =
 		when (value) {
 			is Map<*, *> -> {
 				@Suppress("UNCHECKED_CAST")
-				LazyMap(value as Map<String, Any?>, scope)
+				LazyMap(value as Map<String, Any?>, scope, where = where)
 			}
 
 			is Iterable<*> -> {
 				// a checked copy already, so a List
-				LazyList(value as? List<Any?> ?: value.toList(), scope)
+				LazyList(value as? List<Any?> ?: value.toList(), where, scope)
 			}
 
 			else -> {
@@ -348,9 +349,9 @@ internal object SqlTemplateRenderer {
 						} catch (e: IllegalArgumentException) {
 							throw FunctionFailure(e.message ?: "bad value", e)
 						}
-					value = wrap(copy, scope)
+					value = wrap(copy, where, scope)
 				} else {
-					value = wrap(v, scope)
+					value = wrap(v, where, scope)
 				}
 				read = true
 			}
@@ -368,8 +369,12 @@ internal object SqlTemplateRenderer {
 		source: Map<String, Any?>,
 		private val scope: RenderScope,
 		private val writable: Boolean = false,
+		/** The map's own path in error messages (`m`, `f(...)`), or empty for the top-level variables. */
+		private val where: String = "",
 	) : java.util.AbstractMap<String, Any?>() {
-		private val lazies = LinkedHashMap<String, Lazy>().apply { for ((k, v) in source) put(k, Lazy(v, k, scope)) }
+		private val lazies = LinkedHashMap<String, Lazy>().apply { for ((k, v) in source) put(k, Lazy(v, path(k), scope)) }
+
+		private fun path(key: String) = if (where.isEmpty()) key else "$where.$key"
 
 		override fun containsKey(key: String?): Boolean = lazies.containsKey(key)
 
@@ -381,7 +386,7 @@ internal object SqlTemplateRenderer {
 		): Any? {
 			if (!writable) throw UnsupportedOperationException("a template value is read-only")
 			// The old value is not returned, so a supplier the template replaces is never called.
-			lazies[key] = Lazy(value, key, scope, read = true)
+			lazies[key] = Lazy(value, path(key), scope, read = true)
 			return null
 		}
 
@@ -420,9 +425,10 @@ internal object SqlTemplateRenderer {
 
 	private class LazyList(
 		source: List<Any?>,
+		where: String,
 		scope: RenderScope,
 	) : AbstractList<Any?>() {
-		private val lazies = source.mapIndexed { i, v -> Lazy(v, "[$i]", scope) }
+		private val lazies = source.mapIndexed { i, v -> Lazy(v, "$where[$i]", scope) }
 
 		override val size get() = lazies.size
 

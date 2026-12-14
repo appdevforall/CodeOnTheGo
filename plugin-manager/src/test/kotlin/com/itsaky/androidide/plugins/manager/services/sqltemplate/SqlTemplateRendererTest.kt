@@ -418,7 +418,13 @@ class SqlTemplateRendererTest {
 		assertThat(failure("\${{ v }}", mapOf("v" to nested))).contains("v: a supplier's value cannot be a supplier")
 		assertThat(failure("\${{ f() }}", functions = mapOf("f" to SqlTemplateFunction { nested })))
 			.contains("f(...): a supplier's value cannot be a supplier")
-		assertThat(failure("\${{ m.k }}", mapOf("m" to mapOf("k" to nested)))).contains("a supplier's value cannot be a supplier")
+		// R3: the message names the value's whole path, not only its last key or index.
+		assertThat(failure("\${{ m.k }}", mapOf("m" to mapOf("k" to nested)))).contains("m.k: a supplier's value cannot be a supplier")
+		assertThat(failure("\${{ l[1] }}", mapOf("l" to listOf(1L, nested)))).contains("l[1]: a supplier's value cannot be a supplier")
+		assertThat(failure("\${{ m.l[0].k }}", mapOf("m" to mapOf("l" to listOf(mapOf("k" to nested))))))
+			.contains("m.l[0].k: a supplier's value cannot be a supplier")
+		assertThat(failure("\${{ f().k }}", functions = mapOf("f" to SqlTemplateFunction { mapOf("k" to nested) })))
+			.contains("f(...).k: a supplier's value cannot be a supplier")
 	}
 
 	@Test
