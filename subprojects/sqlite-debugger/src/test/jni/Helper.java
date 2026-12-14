@@ -16,5 +16,9 @@ public class Helper {
 
 	static native int busyTimeout(long db, int ms);
 
+	static native int traceRows(long db, boolean on);
+
+	static native long tracedRows();
+
 	static native int denyTransactions(long db, boolean deny);
 }
