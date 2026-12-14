@@ -83,8 +83,9 @@ class IdeCommandServiceImplTimeoutTest {
 	/**
 	 * Starts a command with [start], passing it a timeout, and waits until every file in [ready] holds a
 	 * whole line. On a loaded host the timeout can kill sh before it gets that far; then the attempt is
-	 * repeated with the timeout doubled, so the usual run stays fast. Returns the execution and the
-	 * timeout it was given.
+	 * repeated with the timeout doubled, so the usual run stays fast. An attempt that is neither ready
+	 * nor finished after [READY_DEADLINE_MS] (a cancel test's long timeout) is cancelled and fails the
+	 * test. Returns the execution and the timeout it was given.
 	 */
 	private fun startReady(
 		vararg ready: File,
@@ -97,7 +98,15 @@ class IdeCommandServiceImplTimeoutTest {
 			val isReady =
 				runBlocking {
 					val result = async { execution.await() }
-					while (!ready.all(::hasLine) && !result.isCompleted) delay(20)
+					val deadline = System.currentTimeMillis() + READY_DEADLINE_MS
+					while (!ready.all(::hasLine) && !result.isCompleted) {
+						if (System.currentTimeMillis() > deadline) {
+							execution.cancel()
+							val missing = ready.filterNot(::hasLine).map { it.name }
+							error("the script did not write $missing within ${READY_DEADLINE_MS}ms")
+						}
+						delay(20)
+					}
 					result.cancel()
 					ready.all(::hasLine)
 				}
@@ -355,5 +364,6 @@ class IdeCommandServiceImplTimeoutTest {
 
 	private companion object {
 		const val READY_ATTEMPTS = 4
+		const val READY_DEADLINE_MS = 10_000L
 	}
 }
