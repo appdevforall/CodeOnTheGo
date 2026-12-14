@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -135,14 +136,16 @@ internal interface RunningCommand : CommandExecution {
 }
 
 /**
- * A shell command. [timeoutMs] is enforced by killing the process: SIGTERM, then SIGKILL if it has
- * not exited [KILL_GRACE_MS] later.
+ * A shell command. [timeoutMs] is enforced by killing the process and all its descendants
+ * ([ProcessTree]): SIGTERM, then SIGKILL for whatever has not exited [KILL_GRACE_MS] later.
+ * cancel() sends SIGKILL to the tree at once.
  *
  * Once the process has ended, the output readers get [DRAIN_GRACE_MS] to reach end of stream. A
- * background child that inherited stdout or stderr keeps the pipes open after its parent dies, so
- * past that grace the command completes without the rest of the output and the pipes are closed.
- * Android unblocks a read when its stream is closed; a desktop JVM does not, so there the reader
- * thread stays blocked until that child exits. The child itself is not killed.
+ * process that left the tree (a double-forked daemon, reparented to init) can still hold stdout or
+ * stderr open; past that grace the command completes with the output read so far and the pipes are
+ * closed. Lines read after that are dropped, though one already read can still follow ExitCode in
+ * [output]. Android unblocks a read when its stream is closed; a desktop JVM does not, so there the
+ * reader thread stays blocked until that process exits. Such a process is not killed.
  */
 private class CommandExecutionImpl(
 	override val executionId: String,
@@ -204,7 +207,7 @@ private class CommandExecutionImpl(
 				outputChannel.close()
 				resultDeferred.complete(result)
 			}.onFailure { e ->
-				process?.destroyForcibly()
+				process?.let(::killTreeNow)
 				outputChannel.close()
 				val duration = System.currentTimeMillis() - startTime
 				val failureResult =
@@ -226,12 +229,11 @@ private class CommandExecutionImpl(
 		}
 	}
 
-	private suspend fun kill(proc: Process) {
-		proc.destroy()
-		if (!runInterruptible { proc.waitFor(KILL_GRACE_MS, TimeUnit.MILLISECONDS) }) {
-			proc.destroyForcibly()
-			runInterruptible { proc.waitFor(KILL_GRACE_MS, TimeUnit.MILLISECONDS) }
-		}
+	private suspend fun kill(proc: Process) = runInterruptible { ProcessTree.kill(proc, KILL_GRACE_MS) }
+
+	// Off the caller's thread (cancel() may run on main), and outside [scope], which cancel() cancels.
+	private fun killTreeNow(proc: Process) {
+		reaper.launch { ProcessTree.kill(proc, graceMs = 0) }
 	}
 
 	private suspend fun drain(
@@ -276,7 +278,7 @@ private class CommandExecutionImpl(
 	override suspend fun await(): CommandResult = resultDeferred.await()
 
 	override fun cancel() {
-		process?.destroyForcibly()
+		process?.let(::killTreeNow)
 		outputChannel.close()
 		if (resultDeferred.isActive) {
 			resultDeferred.complete(CommandResult.Cancelled(stdout(), stderr()))
@@ -291,6 +293,7 @@ private class CommandExecutionImpl(
 		private const val MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 		private const val KILL_GRACE_MS = 2_000L
 		private const val DRAIN_GRACE_MS = 2_000L
+		private val reaper = CoroutineScope(Dispatchers.IO + SupervisorJob())
 	}
 }
 
