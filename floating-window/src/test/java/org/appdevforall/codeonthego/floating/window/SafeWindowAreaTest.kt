@@ -1,7 +1,9 @@
-package com.itsaky.androidide.floating.window
+package org.appdevforall.codeonthego.floating.window
 
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.floating.window.InitialBounds
 import org.appdevforall.codeonthego.floating.window.SafeWindowArea
+import org.appdevforall.codeonthego.floating.window.WindowBounds
 import org.junit.Test
 
 class SafeWindowAreaTest {
