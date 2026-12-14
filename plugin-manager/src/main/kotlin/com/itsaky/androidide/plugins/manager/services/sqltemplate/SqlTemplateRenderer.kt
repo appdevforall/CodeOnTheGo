@@ -336,7 +336,7 @@ internal object SqlTemplateRenderer {
 						} catch (e: Exception) {
 							throw FunctionFailure("the value of $where failed: ${e.message ?: e.javaClass.name}", e)
 						}
-					// Only a function's result may be a supplier; a supplier's value that is one would print as its toString().
+					// A supplier's value may not itself be a supplier: it would print as its toString().
 					if (got is Supplier<*>) throw FunctionFailure("$where: a supplier's value cannot be a supplier", null)
 					val copy =
 						try {

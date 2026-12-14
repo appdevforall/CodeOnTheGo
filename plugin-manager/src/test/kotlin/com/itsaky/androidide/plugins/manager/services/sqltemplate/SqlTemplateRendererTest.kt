@@ -857,8 +857,8 @@ class SqlTemplateRendererTest {
 				}
 				endless
 			}
-		assertThat(failure("\${{ f() }}", functions = mapOf("f" to swallow), timeoutMillis = 1_000))
-			.contains("did not finish within 1000 ms")
+		assertThat(failure("\${{ f() }}", functions = mapOf("f" to swallow), timeoutMillis = 3_000))
+			.contains("did not finish within 3000 ms")
 		assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
 		renderThread.get().join(10_000)
 		assertThat(renderThread.get().isAlive).isFalse()
