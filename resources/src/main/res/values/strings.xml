@@ -1058,7 +1058,11 @@
 	<string name="loading_project">Loading project…</string>
 	<string name="project_directory_invalid">%s is not a valid Android project folder. Please open another folder instead.</string>
 	<string name="open_from_folder">Open from folder</string>
-	<string name="msg_delete_selected_project">Are you sure you want to delete the selected project(s)? This action cannot be undone.</string>
+	<plurals name="msg_delete_projects">
+		<item quantity="one">Delete this project? This can\'t be undone.</item>
+		<item quantity="other">Delete these %1$d projects? This can\'t be undone.</item>
+	</plurals>
+	<string name="msg_delete_projects_item">\u2022 %1$s</string>
 	<string name="feedback_email">feedback@appdevforall.org</string>
 	<string name="no_email_apps">No email apps found</string>
 	<string name="msg_internet_access_required">Internet access is required.</string>

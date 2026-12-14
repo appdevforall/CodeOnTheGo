@@ -30,6 +30,7 @@ import org.appdevforall.codeonthego.tasks.executeAsync
 import org.appdevforall.codeonthego.tasks.executeAsyncProvideError
 import org.appdevforall.codeonthego.utils.FileUtils
 import org.appdevforall.codeonthego.utils.applyLongPressRecursively
+import org.appdevforall.codeonthego.utils.deleteProjectsDialog
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
 import org.slf4j.LoggerFactory
@@ -205,14 +206,10 @@ class RecentProjectsAdapter(
 		project: ProjectFile,
 	) {
 		val dialog =
-			MaterialAlertDialogBuilder(context)
-				.setTitle(R.string.delete_project)
-				.setMessage(R.string.msg_delete_project)
-				.setNegativeButton(R.string.no) { dialog, _ -> dialog.dismiss() }
-				.setPositiveButton(R.string.yes) { _, _ ->
-					onRemoveProjectClick(project)
-					executeAsync { FileUtils.delete(project.path) }
-				}.create()
+			deleteProjectsDialog(context, listOf(project.name)) {
+				onRemoveProjectClick(project)
+				executeAsync { FileUtils.delete(project.path) }
+			}.create()
 
 		val contentView = dialog.window?.decorView
 

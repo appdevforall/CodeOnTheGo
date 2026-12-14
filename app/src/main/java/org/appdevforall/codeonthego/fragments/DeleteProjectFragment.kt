@@ -8,7 +8,6 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.adapters.DeleteProjectListAdapter
@@ -23,6 +22,7 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag.EXIT_TO_MAIN
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_NEW
 import org.appdevforall.codeonthego.models.Checkable
 import org.appdevforall.codeonthego.ui.CustomDividerItemDecoration
+import org.appdevforall.codeonthego.utils.deleteProjectsDialog
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
 import org.appdevforall.codeonthego.viewmodel.MainViewModel
@@ -179,18 +179,11 @@ class DeleteProjectFragment : BaseFragment() {
 	}
 
 	private fun showDeleteDialog() {
+		val selected = adapter?.getSelectedProjects().orEmpty()
 		val dialog =
-			MaterialAlertDialogBuilder(requireContext())
-				.setTitle(R.string.delete_project)
-				.setMessage(R.string.msg_delete_selected_project)
-				.setNegativeButton(R.string.no) { dialog, _ -> dialog.dismiss() }
-				.setPositiveButton(R.string.yes) { _, _ ->
-					adapter?.getSelectedProjects().let { projectFiles ->
-						recentProjectsViewModel.deleteSelectedProjects(
-							projectFiles?.map { it.path } ?: emptyList(),
-						)
-					}
-				}.show()
+			deleteProjectsDialog(requireContext(), selected.map { it.name }) {
+				recentProjectsViewModel.deleteSelectedProjects(selected.map { it.path })
+			}.show()
 
 		val contentView = dialog.findViewById<View>(android.R.id.content)
 		contentView?.setOnLongClickListener {
