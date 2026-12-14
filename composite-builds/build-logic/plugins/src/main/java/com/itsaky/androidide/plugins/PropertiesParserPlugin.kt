@@ -22,6 +22,7 @@ import com.itsaky.androidide.build.propparser.gen.ClassGenerator
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.logging.Logger
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.compile.JavaCompile
@@ -40,13 +41,17 @@ class PropertiesParserPlugin : Plugin<Project> {
 		}
 
 		target.tasks.register("compileProperties") {
+			// Resolved while configuring: the configuration cache cannot serialize an action
+			// that captures the Project.
+			val resDir = target.resDir
+			val propsDir = target.propsDir
 			doLast {
-				val options = target.createParserOptions()
+				val options = createParserOptions(resDir, propsDir, logger)
 				if (options.isEmpty()) {
 					return@doLast
 				}
 
-				val parser = PropertiesParser { target.logger.lifecycle(it) }
+				val parser = PropertiesParser { logger.lifecycle(it) }
 
 				logger.info(
 					"Running PropertiesParser with arguments: ${options.joinToString(separator = " ")}",
@@ -58,7 +63,7 @@ class PropertiesParserPlugin : Plugin<Project> {
 				}
 			}
 
-			outputs.dir(target.propsDir)
+			outputs.dir(propsDir)
 		}
 
 		target.tasks.register("cleanCompiledProperties", Delete::class.java) { delete(target.propsDir) }
@@ -80,7 +85,11 @@ private val Project.propsDir: File
 			.get()
 			.asFile
 
-private fun Project.createParserOptions(): List<String> {
+private fun createParserOptions(
+	resDir: File,
+	propsDir: File,
+	logger: Logger,
+): List<String> {
 	val options = mutableListOf<String>()
 	resDir.walkTopDown().forEach {
 		if (!(it.isFile && it.extension == "properties")) {
