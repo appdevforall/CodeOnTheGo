@@ -93,7 +93,11 @@ class InstantHideTest {
 		view.isFocusable = true
 		view.isFocusableInTouchMode = true
 		activity.setContentView(view)
-		view.requestFocus()
+		// Lay the view out first: focus taken before the first layout does not stick under Robolectric.
+		shadowOf(Looper.getMainLooper()).idle()
+		check(view.requestFocus()) { "requestFocus refused" }
+		shadowOf(Looper.getMainLooper()).idle()
+		check(activity.currentFocus === view) { "focus did not reach the window: ${activity.currentFocus}" }
 		return view
 	}
 

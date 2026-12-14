@@ -20,6 +20,7 @@ package org.appdevforall.codeonthego.editor.ui
 import android.content.Context
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
@@ -28,18 +29,25 @@ import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Soft-keyboard typing in the editor reaches Instant Hide's inactivity timer (ADFA-7656). */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = BaseApplication::class)
 class IDEEditorImeInputTest {
-	private val editor = IDEEditor(ApplicationProvider.getApplicationContext<Context>())
+	// The editor hands the keyboard no connection unless it is editable and enabled, as it is while the user types.
+	private val editor =
+		IDEEditor(ApplicationProvider.getApplicationContext<Context>()).apply {
+			isEnabled = true
+			setEditable(true)
+		}
 
 	@After
 	fun tearDown() {
 		ImeInput.setListener(null)
 		editor.release()
+		shadowOf(Looper.getMainLooper()).idle()
 	}
 
 	@Test
