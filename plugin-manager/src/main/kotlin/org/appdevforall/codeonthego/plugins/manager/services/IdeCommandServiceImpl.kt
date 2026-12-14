@@ -144,7 +144,8 @@ internal interface RunningCommand : CommandExecution {
  * A shell command. [timeoutMs] is enforced by killing the process and all its descendants
  * ([ProcessTree]): SIGTERM, then SIGKILL for whatever has not exited [KILL_GRACE_MS] later.
  * cancel() sends SIGKILL to the tree at once. A command that exits on its own after [timeoutMs] but
- * before it is signalled keeps its own result; its remaining descendants are still killed.
+ * before it is signalled keeps its own result. Its descendants are still killed if it exited after the
+ * timeout's snapshot of the tree; if it exited before, Linux has already reparented them out of reach.
  *
  * Once the process has ended, the output readers get [DRAIN_GRACE_MS] to reach end of stream. A
  * process that left the tree (a double-forked daemon, reparented to init) can still hold stdout or

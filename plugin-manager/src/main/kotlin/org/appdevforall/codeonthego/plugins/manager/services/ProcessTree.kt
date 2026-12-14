@@ -87,8 +87,9 @@ internal object ProcessTree {
 	 * skips straight to SIGKILL.
 	 *
 	 * Returns whether the root was still running when it was about to be signalled. If it was not, the
-	 * command exited on its own and its own result stands; its descendants in [tree] are stopped all
-	 * the same. The check and the signal are not atomic, so a root that exits in between counts as
+	 * command exited on its own and its own result stands; the descendants in [tree] are stopped all
+	 * the same. Those are only the ones still attached when [snapshot] walked /proc: a root that exited
+	 * before the walk had already passed its children to another parent. The check and the signal are not atomic, so a root that exits in between counts as
 	 * stopped. Once the JVM has reaped the root its pid may belong to someone else, so the check
 	 * compares start times, and only the root's own [Process] is signalled when its pid is unknown.
 	 *
