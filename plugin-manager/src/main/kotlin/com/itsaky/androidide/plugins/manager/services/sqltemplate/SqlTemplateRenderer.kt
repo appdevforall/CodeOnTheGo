@@ -113,7 +113,7 @@ internal object SqlTemplateRenderer {
 		val task =
 			FutureTask {
 				// Checked copies: an Iterable that can be walked once is walked only here, and the template walks the copy.
-				val checker = Checker()
+				val checker = Checker(scope)
 				val checkedVariables = LinkedHashMap<String, Any?>()
 				try {
 					for ((key, value) in variables) checkedVariables[key] = checker.checked(value, key)
@@ -153,8 +153,9 @@ internal object SqlTemplateRenderer {
 	}
 
 	/**
-	 * The render that owns the lazy values ([Lazy]): they are read only on its [thread] and only until it [ended], so a map or
-	 * list a function kept cannot call a supplier later or from another thread, nor race the template on a holder.
+	 * The render that owns the lazy values ([Lazy]) and the views of the maps and lists the template built ([readOnly]): they
+	 * are read only on its [thread] and only until it [ended], so a map or list a function kept cannot call a supplier later
+	 * or from another thread, nor race the template on a holder.
 	 */
 	private class RenderScope {
 		@Volatile var thread: Thread? = null
@@ -201,7 +202,8 @@ internal object SqlTemplateRenderer {
 	private fun checked(
 		value: Any?,
 		where: String,
-	): Any? = Checker().checked(value, where)
+		scope: RenderScope,
+	): Any? = Checker(scope).checked(value, where)
 
 	/**
 	 * Checks the documented types before the template reads a value, so a wrong one fails the call (or the function or
@@ -209,9 +211,12 @@ internal object SqlTemplateRenderer {
 	 * list): the template reads only the copy, so an Iterable that can be walked once, such as a stream's, is walked once,
 	 * here. Suppliers are checked when read. A map or list that holds itself, nesting past [MAX_VALUE_DEPTH], or more than
 	 * [MAX_VALUE_ENTRIES] entries in all (an endless Iterable, say) is refused with an IllegalArgumentException, not a
-	 * StackOverflowError or a walk that never ends. One checker counts the entries of everything it checks.
+	 * StackOverflowError or a walk that never ends. One checker counts the entries of everything it checks, and stops once
+	 * its render is interrupted or ended (a function that swallows the interrupt clears the flag, but not [RenderScope.ended]).
 	 */
-	private class Checker {
+	private class Checker(
+		private val scope: RenderScope,
+	) {
 		private var entries = 0
 
 		/** The maps and lists being copied, by identity: a cyclic list's own hashCode would never return. */
@@ -268,9 +273,9 @@ internal object SqlTemplateRenderer {
 				}
 			}
 
-		/** Throws [RenderStopped] once the render is stopped, else returns true, so it can lead a loop's condition. */
+		/** Throws [RenderStopped] once the render is stopped or ended, else returns true, so it can lead a loop's condition. */
 		private fun notStopped(): Boolean {
-			if (Thread.currentThread().isInterrupted) throw RenderStopped()
+			if (scope.ended || Thread.currentThread().isInterrupted) throw RenderStopped()
 			return true
 		}
 
@@ -331,9 +336,11 @@ internal object SqlTemplateRenderer {
 						} catch (e: Exception) {
 							throw FunctionFailure("the value of $where failed: ${e.message ?: e.javaClass.name}", e)
 						}
+					// Only a function's result may be a supplier; a supplier's value that is one would print as its toString().
+					if (got is Supplier<*>) throw FunctionFailure("$where: a supplier's value cannot be a supplier", null)
 					val copy =
 						try {
-							checked(got, where)
+							checked(got, where, scope)
 						} catch (e: IllegalArgumentException) {
 							throw FunctionFailure(e.message ?: "bad value", e)
 						}
@@ -468,7 +475,7 @@ internal object SqlTemplateRenderer {
 				throw FunctionFailure("$name(...) at line $lineNumber: named arguments (${named.joinToString()}) are not supported", null)
 			}
 			// A list or map the template built (a literal, say) reaches the function read-only, as a caller's does.
-			val positional = (0 until args.size).map { readOnly(args[it.toString()]) }
+			val positional = (0 until args.size).map { readOnly(args[it.toString()], scope) }
 			val result =
 				try {
 					fn.call(positional)
@@ -477,7 +484,7 @@ internal object SqlTemplateRenderer {
 				}
 			val copy =
 				try {
-					checked(result, "$name(...)")
+					checked(result, "$name(...)", scope)
 				} catch (e: IllegalArgumentException) {
 					throw FunctionFailure(e.message ?: "bad value", e)
 				}
@@ -488,30 +495,44 @@ internal object SqlTemplateRenderer {
 
 	/**
 	 * [value] with each map and list in it seen through a read-only view, made as it is read (no copy, so a list a template
-	 * nested in itself many times costs nothing here). The caller's own values are read-only already.
+	 * nested in itself many times costs nothing here). The caller's own values are read-only already. A view's values are
+	 * read only on its render's thread while that render runs, as a lazy value's are ([RenderScope]).
 	 */
-	private fun readOnly(value: Any?): Any? =
+	private fun readOnly(
+		value: Any?,
+		scope: RenderScope,
+	): Any? =
 		when (value) {
 			is LazyMap, is LazyList -> value
-			is Map<*, *> -> ReadOnlyMap(value)
-			is List<*> -> ReadOnlyList(value)
+			is Map<*, *> -> ReadOnlyMap(value, scope)
+			is List<*> -> ReadOnlyList(value, scope)
 			else -> value
 		}
 
 	private class ReadOnlyList(
 		private val source: List<*>,
+		private val scope: RenderScope,
 	) : AbstractList<Any?>() {
 		override val size get() = source.size
 
-		override fun get(index: Int): Any? = readOnly(source[index])
+		override fun get(index: Int): Any? {
+			scope.checkReadable("[$index]")
+			return readOnly(source[index], scope)
+		}
 	}
 
 	private class ReadOnlyMap(
 		private val source: Map<*, *>,
+		private val scope: RenderScope,
 	) : AbstractMap<Any?, Any?>() {
 		override fun containsKey(key: Any?) = source.containsKey(key)
 
-		override fun get(key: Any?): Any? = readOnly(source[key])
+		override fun get(key: Any?): Any? {
+			// A key the map does not hold answers null, as a caller's map does (LazyMap).
+			if (!source.containsKey(key)) return null
+			scope.checkReadable("$key")
+			return readOnly(source[key], scope)
+		}
 
 		override val entries: Set<Map.Entry<Any?, Any?>>
 			get() =
@@ -523,11 +544,29 @@ internal object SqlTemplateRenderer {
 						return object : Iterator<Map.Entry<Any?, Any?>> {
 							override fun hasNext() = inner.hasNext()
 
-							override fun next(): Map.Entry<Any?, Any?> =
-								inner.next().let { java.util.AbstractMap.SimpleImmutableEntry(it.key, readOnly(it.value)) }
+							override fun next(): Map.Entry<Any?, Any?> = ReadOnlyEntry(inner.next(), scope)
 						}
 					}
 				}
+	}
+
+	/** An entry of a [ReadOnlyMap]: its value is read only when asked, and only while its render runs. */
+	private class ReadOnlyEntry(
+		private val e: Map.Entry<*, *>,
+		private val scope: RenderScope,
+	) : Map.Entry<Any?, Any?> {
+		override val key get() = e.key
+		override val value: Any?
+			get() {
+				scope.checkReadable("$key")
+				return readOnly(e.value, scope)
+			}
+
+		override fun equals(other: Any?) = other is Map.Entry<*, *> && key == other.key && value == other.value
+
+		override fun hashCode() = (key?.hashCode() ?: 0) xor (value?.hashCode() ?: 0)
+
+		override fun toString() = "$key=$value"
 	}
 
 	private object IdentFilter : Filter {

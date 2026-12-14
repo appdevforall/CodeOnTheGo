@@ -410,6 +410,16 @@ class SqlTemplateRendererTest {
 		assertThat(render("\${{ f(1, 2) }}", functions = mapOf("f" to fn))).isEqualTo("1")
 	}
 
+	// F1115: a supplier's value that is itself a supplier would print as the lambda's toString().
+	@Test
+	fun `a supplier whose value is a supplier fails the render`() {
+		val nested = Supplier { Supplier { 1L } }
+		assertThat(failure("\${{ v }}", mapOf("v" to nested))).contains("v: a supplier's value cannot be a supplier")
+		assertThat(failure("\${{ f() }}", functions = mapOf("f" to SqlTemplateFunction { nested })))
+			.contains("f(...): a supplier's value cannot be a supplier")
+		assertThat(failure("\${{ m.k }}", mapOf("m" to mapOf("k" to nested)))).contains("a supplier's value cannot be a supplier")
+	}
+
 	@Test
 	fun `a supplier a function returns is read once, alone or inside a list or map`() {
 		val calls = AtomicInteger()
@@ -785,6 +795,74 @@ class SqlTemplateRendererTest {
 			}
 		render("\${{ f([1, 2], {'a': 1}, [[1]], m) }}", mapOf("m" to mapOf("k" to 1L)), mapOf("f" to fn))
 		assertThat(tried).containsExactly("read-only", "read-only", "read-only", "read-only", "read-only").inOrder()
+	}
+
+	// F1116: a map or list the template built is read under the same rule as a caller's lazy values: only during the render,
+	// on its thread. Its size, keys and a key it does not hold still answer.
+	@Test(timeout = 20_000)
+	fun `a list or map the template built cannot be read after its render or from another thread`() {
+		val kept = AtomicReference<List<Any?>>()
+		val fromOtherThread = AtomicReference<Throwable>()
+		val fn =
+			SqlTemplateFunction { args ->
+				kept.set(args)
+				val other = Thread { fromOtherThread.set(runCatching { (args[0] as Map<*, *>)["id"] }.exceptionOrNull()) }
+				other.start()
+				other.join()
+				// On the render's thread while it runs, the values read as usual.
+				"${(args[0] as Map<*, *>)["id"]} ${(args[1] as List<*>)[0]} ${(args[2] as List<*>)[0]}"
+			}
+		assertThat(render("\${{ f({'id': 7}, [8], [[9]]) }}", functions = mapOf("f" to fn))).isEqualTo("7 8 [9]")
+		assertThat(fromOtherThread.get()).isInstanceOf(IllegalStateException::class.java)
+		val map = kept.get()[0] as Map<*, *>
+		val list = kept.get()[1] as List<*>
+		val nested = kept.get()[2] as List<*>
+		assertThrows(IllegalStateException::class.java) { map["id"] }
+		assertThrows(IllegalStateException::class.java) { map.entries.single().value }
+		assertThrows(IllegalStateException::class.java) { list[0] }
+		assertThrows(IllegalStateException::class.java) { nested[0] }
+		assertThat(map.size).isEqualTo(1)
+		assertThat(map.keys).containsExactly("id")
+		assertThat(map.containsKey("id")).isTrue()
+		assertThat(map["absent"]).isNull()
+		assertThat(list.size).isEqualTo(1)
+	}
+
+	// F1113: catching the time limit's interrupt clears the flag, but the render has ended, so the result the function then
+	// returns is not walked (an endless one would be copied up to the entry limit otherwise).
+	@Test(timeout = 20_000)
+	fun `a function that swallows the time limit's interrupt gets none of its result copied`() {
+		val pulled = AtomicInteger()
+		val renderThread = AtomicReference<Thread>()
+		val entered = CountDownLatch(1)
+		val endless =
+			Iterable {
+				object : Iterator<Any?> {
+					override fun hasNext() = true
+
+					override fun next(): Any? {
+						pulled.incrementAndGet()
+						return 1L
+					}
+				}
+			}
+		val swallow =
+			SqlTemplateFunction {
+				renderThread.set(Thread.currentThread())
+				entered.countDown()
+				try {
+					Thread.sleep(60_000)
+				} catch (e: InterruptedException) {
+					// Swallowed: the interrupt flag is clear again.
+				}
+				endless
+			}
+		assertThat(failure("\${{ f() }}", functions = mapOf("f" to swallow), timeoutMillis = 1_000))
+			.contains("did not finish within 1000 ms")
+		assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
+		renderThread.get().join(10_000)
+		assertThat(renderThread.get().isAlive).isFalse()
+		assertThat(pulled.get()).isEqualTo(0)
 	}
 
 	// T28: a map entry the template or a function sees keeps Map.Entry's contract, and is read only when asked.
