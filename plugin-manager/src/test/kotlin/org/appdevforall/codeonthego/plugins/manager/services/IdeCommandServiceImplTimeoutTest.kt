@@ -1,6 +1,8 @@
 package org.appdevforall.codeonthego.plugins.manager.services
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.plugins.PluginPermission
 import org.appdevforall.codeonthego.plugins.extensions.CommandResult
@@ -45,6 +47,7 @@ class IdeCommandServiceImplTimeoutTest {
 
 	private val pidFile by lazy { File(tmp.root, "pid") }
 	private val rootPidFile by lazy { File(tmp.root, "root-pid") }
+	private val readyFile by lazy { File(tmp.root, "ready") }
 
 	private fun sh(
 		script: String,
@@ -57,17 +60,49 @@ class IdeCommandServiceImplTimeoutTest {
 		return result to System.currentTimeMillis() - start
 	}
 
-	/** Waits for the script to write a whole line to [file], and registers the pid for cleanup. */
-	private fun readPid(file: File = pidFile): Long {
-		val deadline = System.currentTimeMillis() + 5_000
-		while (System.currentTimeMillis() < deadline) {
-			val text = file.takeIf { it.exists() }?.readText().orEmpty()
-			if (text.endsWith("\n")) {
-				return text.trim().toLong().also { strayPids += it }
-			}
-			Thread.sleep(20)
+	private fun hasLine(file: File) =
+		file
+			.takeIf { it.exists() }
+			?.readText()
+			.orEmpty()
+			.endsWith("\n")
+
+	/** Reads the pid the script wrote to [file], once [startReady] has seen it, and registers it for cleanup. */
+	private fun readPid(file: File = pidFile): Long =
+		file
+			.readText()
+			.trim()
+			.toLong()
+			.also { strayPids += it }
+
+	/**
+	 * Starts a command with [start], passing it a timeout, and waits until every file in [ready] holds a
+	 * whole line. On a loaded host the timeout can kill sh before it gets that far; then the attempt is
+	 * repeated with the timeout doubled, so the usual run stays fast. Returns the execution and the
+	 * timeout it was given.
+	 */
+	private fun startReady(
+		vararg ready: File,
+		start: (timeoutMs: Long) -> CommandExecution,
+	): Pair<CommandExecution, Long> {
+		var timeoutMs = 500L
+		repeat(READY_ATTEMPTS) {
+			ready.forEach { it.delete() }
+			val execution = start(timeoutMs)
+			val isReady =
+				runBlocking {
+					val result = async { execution.await() }
+					while (!ready.all(::hasLine) && !result.isCompleted) delay(20)
+					result.cancel()
+					ready.all(::hasLine)
+				}
+			if (isReady) return execution to timeoutMs
+			// A pid written before the kill may name a sleep still running.
+			ready.filter(::hasLine).forEach { runCatching { readPid(it) } }
+			runBlocking { execution.await() }
+			timeoutMs *= 2
 		}
-		error("pid file never written")
+		error("the script never got ready, even with a ${timeoutMs / 2}ms timeout")
 	}
 
 	// A zombie has exited; it only waits for its parent (or init) to reap it.
@@ -86,21 +121,24 @@ class IdeCommandServiceImplTimeoutTest {
 		return condition()
 	}
 
-	private fun assertTimedOut(result: CommandResult) {
+	private fun assertTimedOut(
+		result: CommandResult,
+		timeoutMs: Long,
+	) {
 		assertThat(result).isInstanceOf(CommandResult.Failure::class.java)
 		result as CommandResult.Failure
-		assertThat(result.error).startsWith("Command timed out after 500ms")
+		assertThat(result.error).isEqualTo("Command timed out after ${timeoutMs}ms")
 		assertThat(result.exitCode).isEqualTo(-1)
 	}
 
 	@Test
 	fun `a hung command is killed when timeoutMs passes`() {
-		val execution = sh("echo \$\$ > ${pidFile.absolutePath}; exec sleep 30", timeoutMs = 500)
+		val (execution, timeoutMs) = startReady(pidFile) { sh("echo \$\$ > ${pidFile.absolutePath}; exec sleep 30", it) }
 		val pid = readPid()
 
 		val (result, elapsed) = timed { execution.await() }
 
-		assertTimedOut(result)
+		assertTimedOut(result, timeoutMs)
 		assertThat(elapsed).isLessThan(8_000L)
 		assertThat(isAlive(pid)).isFalse()
 		// onComplete runs just after the result completes.
@@ -109,12 +147,12 @@ class IdeCommandServiceImplTimeoutTest {
 
 	@Test
 	fun `a timeout kills a background child of the command`() {
-		val execution = sh("sleep 30 & echo \$! > ${pidFile.absolutePath}; wait", timeoutMs = 500)
+		val (execution, timeoutMs) = startReady(pidFile) { sh("sleep 30 & echo \$! > ${pidFile.absolutePath}; wait", it) }
 		val grandchild = readPid()
 
 		val (result, elapsed) = timed { execution.await() }
 
-		assertTimedOut(result)
+		assertTimedOut(result, timeoutMs)
 		assertThat(elapsed).isLessThan(8_000L)
 		assertThat(awaitCondition(1_000) { !isAlive(grandchild) }).isTrue()
 	}
@@ -123,12 +161,12 @@ class IdeCommandServiceImplTimeoutTest {
 	fun `a timeout kills the foreground child of a shell script`() {
 		// The outer sh cannot exec the inner one, which is followed by another command.
 		val inner = "echo \\\$\\\$ > ${pidFile.absolutePath}; exec sleep 30"
-		val execution = sh("sh -c \"$inner\"; echo after", timeoutMs = 500)
+		val (execution, timeoutMs) = startReady(pidFile) { sh("sh -c \"$inner\"; echo after", it) }
 		val grandchild = readPid()
 
 		val (result, elapsed) = timed { execution.await() }
 
-		assertTimedOut(result)
+		assertTimedOut(result, timeoutMs)
 		assertThat(result.let { it as CommandResult.Failure }.stdout).doesNotContain("after")
 		assertThat(elapsed).isLessThan(8_000L)
 		assertThat(awaitCondition(1_000) { !isAlive(grandchild) }).isTrue()
@@ -137,12 +175,13 @@ class IdeCommandServiceImplTimeoutTest {
 	@Test
 	fun `a timeout completes even when a process outside the tree keeps the output pipes open`() {
 		// The subshell exits at once, so sleep is reparented away from the command's tree.
-		val execution = sh("( sleep 30 & echo \$! > ${pidFile.absolutePath} ); exec sleep 30", timeoutMs = 500)
+		val (execution, timeoutMs) =
+			startReady(pidFile) { sh("( sleep 30 & echo \$! > ${pidFile.absolutePath} ); exec sleep 30", it) }
 		readPid()
 
 		val (result, elapsed) = timed { execution.await() }
 
-		assertTimedOut(result)
+		assertTimedOut(result, timeoutMs)
 		assertThat(elapsed).isLessThan(15_000L)
 	}
 
@@ -167,7 +206,7 @@ class IdeCommandServiceImplTimeoutTest {
 
 	@Test
 	fun `cancel stops a running command`() {
-		val execution = sh("echo \$\$ > ${pidFile.absolutePath}; exec sleep 30", timeoutMs = 60_000)
+		val (execution, _) = startReady(pidFile) { sh("echo \$\$ > ${pidFile.absolutePath}; exec sleep 30", timeoutMs = 60_000) }
 		val pid = readPid()
 
 		execution.cancel()
@@ -181,7 +220,7 @@ class IdeCommandServiceImplTimeoutTest {
 
 	@Test
 	fun `cancel kills a background child of the command`() {
-		val execution = sh("sleep 30 & echo \$! > ${pidFile.absolutePath}; wait", timeoutMs = 60_000)
+		val (execution, _) = startReady(pidFile) { sh("sleep 30 & echo \$! > ${pidFile.absolutePath}; wait", timeoutMs = 60_000) }
 		val grandchild = readPid()
 
 		execution.cancel()
@@ -192,18 +231,25 @@ class IdeCommandServiceImplTimeoutTest {
 
 	@Test
 	fun `cancel during the timeout grace period still kills children that ignore SIGTERM`() {
-		// The root dies on SIGTERM, so its children are reparented; the subshell ignores SIGTERM and sleep inherits that.
-		val script = "echo \$\$ > ${rootPidFile.absolutePath}; ( trap '' TERM; exec sleep 30 ) & echo \$! > ${pidFile.absolutePath}; wait"
-		val execution = sh(script, timeoutMs = 500)
+		// The root dies on SIGTERM, so its children are reparented; the subshell ignores SIGTERM and sleep
+		// inherits that. The subshell writes [readyFile] only once its trap is set.
+		val script =
+			"echo \$\$ > ${rootPidFile.absolutePath}; " +
+				"( trap '' TERM; echo > ${readyFile.absolutePath}; exec sleep 30 ) & echo \$! > ${pidFile.absolutePath}; wait"
+		val (execution, _) = startReady(rootPidFile, pidFile, readyFile) { sh(script, it) }
 		val root = readPid(rootPidFile)
 		val grandchild = readPid()
 
-		// Inside the 2 s grace that follows the SIGTERM sent at 500 ms.
-		assertThat(awaitCondition(5_000) { !isAlive(root) }).isTrue()
+		// Inside the 2 s grace that follows the SIGTERM sent at the timeout.
+		assertThat(awaitCondition(10_000) { !isAlive(root) }).isTrue()
 		Thread.sleep(200)
 		execution.cancel()
 		runBlocking { execution.await() }
 
 		assertThat(awaitCondition(5_000) { !isAlive(grandchild) }).isTrue()
+	}
+
+	private companion object {
+		const val READY_ATTEMPTS = 4
 	}
 }
