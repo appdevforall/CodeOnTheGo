@@ -9,7 +9,8 @@
 	<string name="idepref_security_emergency_group">Emergency hiding</string>
 	<string name="idepref_security_instantHide_title">Instant Hide</string>
 	<string name="idepref_security_instantHide_summary">Disguise the app as a puzzle game on a three-finger tap, screen off, face-down, or one minute
-		idle. A slow double three-finger tap returns to the IDE. While a menu or popup is open, the three-finger tap and the idle hide may
+		idle. A slow double three-finger tap returns to the IDE. While a menu or popup is open, the three-finger tap and
+		the idle hide may
 		not work.</string>
 
 	<!-- Cryptogram disguise. stealth_app_name is also the launcher label for the activity-aliases declared in the app manifest. -->
