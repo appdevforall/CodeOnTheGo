@@ -72,7 +72,7 @@ if awk '
 	inq && indent <= qindent { inq = 0 }
 	inq && /E: package / { pkg = 1; next }
 	inq && /E: / { pkg = 0 }
-	inq && pkg && /:name\(.*"com\.itsaky\.androidide"/ { found = 1 }
+	inq && pkg && /:name\(.*"org\.appdevforall\.codeonthego"/ { found = 1 }
 	END { exit !found }
 ' <<<"$manifest"; then
 	fail "manifest <queries> lists package org.appdevforall.codeonthego"

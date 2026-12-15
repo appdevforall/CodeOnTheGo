@@ -73,8 +73,12 @@ class EditorBottomSheetStatusTapTest {
 
 	@After
 	fun tearDown() {
-		controller.pause().stop().destroy()
-		Thread.setDefaultUncaughtExceptionHandler(savedHandler)
+		// restore the handler even when setUp failed before the controller existed, or the teardown throws
+		try {
+			if (::controller.isInitialized) controller.pause().stop().destroy()
+		} finally {
+			Thread.setDefaultUncaughtExceptionHandler(savedHandler)
+		}
 		assertThat(uncaught).isEmpty()
 	}
 

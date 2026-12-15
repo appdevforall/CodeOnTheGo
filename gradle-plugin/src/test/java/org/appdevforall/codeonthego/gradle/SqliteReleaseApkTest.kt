@@ -13,6 +13,8 @@ import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * The release-APK guard (ADFA-7138): an app that opted into the SQLite debugger gets it in its debuggable
@@ -33,9 +35,10 @@ class SqliteReleaseApkTest {
 		return File(path!!)
 	}
 
+	private val script get() = FileProvider.projectRoot().resolve("scripts/check-release-apk-no-sqlite-debugger.sh").toFile()
+
 	private fun checkApk(apk: File): ProcessResult {
 		assertWithMessage("APK not built").that(apk.isFile).isTrue()
-		val script = FileProvider.projectRoot().resolve("scripts/check-release-apk-no-sqlite-debugger.sh").toFile()
 		val result = runBounded(listOf("bash", script.path, apk.path), timeoutSeconds = 60)
 		println("${apk.name}: exit ${result.exitCode}\n${result.output}")
 		return result
@@ -85,5 +88,56 @@ class SqliteReleaseApkTest {
 		assertWithMessage(debug.output).that(debug.exitCode).isEqualTo(1)
 		assertThat(debug.output).contains("FAIL: manifest declares provider org.appdevforall.sqlitedebugger.DebuggerStartup")
 		assertThat(debug.output).containsMatch("FAIL: native library lib/[^/]+/libsqlitedbg\\.so")
+	}
+
+	/**
+	 * The script on a manifest whose `<queries>` lists [queried], given as aapt2's xmltree output by a stand-in aapt2,
+	 * so it needs neither the SDK nor the AARs.
+	 */
+	private fun checkQueries(
+		dir: File,
+		queried: String,
+	): ProcessResult {
+		val xmltree =
+			File(dir, "xmltree-$queried.txt").apply {
+				// aapt2 indents with spaces, two per level, which the script reads; a raw string here would be reindented
+				writeText(
+					listOf(
+						"N: android=http://schemas.android.com/apk/res/android (line=2)",
+						"  E: manifest (line=2)",
+						"    A: package=\"p.app\" (Raw: \"p.app\")",
+						"    E: queries (line=5)",
+						"      E: package (line=6)",
+						"        A: http://schemas.android.com/apk/res/android:name(0x01010003)=\"$queried\" (Raw: \"$queried\")",
+						"    E: application (line=8)",
+					).joinToString("\n", postfix = "\n"),
+				)
+			}
+		val aapt2 =
+			File(dir, "aapt2-$queried").apply {
+				writeText("#!/usr/bin/env bash\ncat '${xmltree.path}'\n")
+				setExecutable(true)
+			}
+		val apk = File(dir, "app-$queried.apk")
+		ZipOutputStream(apk.outputStream()).use { zip ->
+			zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+			zip.closeEntry()
+		}
+		val command = listOf("env", "AAPT2=${aapt2.path}", "bash", script.path, apk.path)
+		return runBounded(command, timeoutSeconds = 60).also { println("${apk.name}: exit ${it.exitCode}\n${it.output}") }
+	}
+
+	@Test
+	fun `a manifest that queries Code on the Go's package fails the check, another package does not`(
+		@TempDir dir: File,
+	) {
+		val cogo = checkQueries(dir, "org.appdevforall.codeonthego")
+		assertWithMessage(cogo.output).that(cogo.exitCode).isEqualTo(1)
+		assertThat(cogo.output).contains("FAIL: manifest <queries> lists package org.appdevforall.codeonthego")
+
+		// the package id before the ADFA-174 rename is not Code on the Go's any more
+		val other = checkQueries(dir, "com.itsaky.androidide")
+		assertWithMessage(other.output).that(other.exitCode).isEqualTo(0)
+		assertThat(other.output).contains("OK: no SQLite debugger found")
 	}
 }

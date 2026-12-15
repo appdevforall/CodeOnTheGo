@@ -59,7 +59,13 @@ internal object BytecodeVerifier {
 
 	/** Fails with the verifier's output when any class in [classes] (by its final name) does not verify. */
 	fun verify(classes: Map<String, ByteArray>) {
-		val loader = SampleLoader(classes)
+		SampleLoader(classes).use { loader -> verify(classes, loader) }
+	}
+
+	private fun verify(
+		classes: Map<String, ByteArray>,
+		loader: ClassLoader,
+	) {
 		val checkClass = Class.forName("org.objectweb.asm.util.CheckClassAdapter")
 		val check =
 			checkClass.getMethod(
@@ -84,8 +90,8 @@ internal object BytecodeVerifier {
 		check(problems.isEmpty()) { "Rewritten bytecode does not verify:\n$problems" }
 	}
 
-	/** A loader over the same classpath as [verify], defining [classes] (by final name). */
-	fun loader(classes: Map<String, ByteArray>): ClassLoader = SampleLoader(classes)
+	/** A loader over the same classpath as [verify], defining [classes] (by final name). The caller closes it. */
+	fun loader(classes: Map<String, ByteArray>): URLClassLoader = SampleLoader(classes)
 
 	private class SampleLoader(
 		private val classes: Map<String, ByteArray>,

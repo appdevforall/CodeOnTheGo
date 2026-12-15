@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.gradle.sqlite
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.appdevforall.codeonthego.utils.FileProvider
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.lang.ref.WeakReference
@@ -14,25 +15,34 @@ import java.lang.reflect.InvocationTargetException
  * Context, ApplicationInfo and Build.VERSION replaced by fakes that hold what the checks read.
  */
 class SqliteRewriteRuntimeTest {
-	private val loader: ClassLoader by lazy {
-		val source =
-			FileProvider
-				.projectRoot()
-				.resolve("subprojects/sqlite-rewrite-runtime/src/main/java/org/appdevforall/sqliterewrite/SqliteRewriteRuntime.java")
-				.toFile()
-				.readText()
-		val classes =
-			Compiler.compile(
-				listOf(
-					JavaSource("org.appdevforall.sqliterewrite.SqliteRewriteRuntime", source),
-					JavaSource("android.os.CancellationSignal", ANDROID_SIGNAL),
-					JavaSource("android.content.Context", FAKE_CONTEXT),
-					JavaSource("android.content.pm.ApplicationInfo", FAKE_APPLICATION_INFO),
-					JavaSource("android.os.Build", FAKE_BUILD),
-				),
-				listOf(TestJars.androidJar, TestJars.androidxCoreJar),
-			)
-		BytecodeVerifier.loader(classes)
+	private val loaderDelegate: Lazy<java.net.URLClassLoader> =
+		lazy {
+			val source =
+				FileProvider
+					.projectRoot()
+					.resolve("subprojects/sqlite-rewrite-runtime/src/main/java/org/appdevforall/sqliterewrite/SqliteRewriteRuntime.java")
+					.toFile()
+					.readText()
+			val classes =
+				Compiler.compile(
+					listOf(
+						JavaSource("org.appdevforall.sqliterewrite.SqliteRewriteRuntime", source),
+						JavaSource("android.os.CancellationSignal", ANDROID_SIGNAL),
+						JavaSource("android.content.Context", FAKE_CONTEXT),
+						JavaSource("android.content.pm.ApplicationInfo", FAKE_APPLICATION_INFO),
+						JavaSource("android.os.Build", FAKE_BUILD),
+					),
+					listOf(TestJars.androidJar, TestJars.androidxCoreJar),
+				)
+			BytecodeVerifier.loader(classes)
+		}
+
+	private val loader: ClassLoader by loaderDelegate
+
+	/** Closes the loader's jar handles, when a test created it. */
+	@AfterEach
+	fun closeLoader() {
+		if (loaderDelegate.isInitialized()) loaderDelegate.value.close()
 	}
 
 	private val runtime: Class<*> by lazy { loader.loadClass("org.appdevforall.sqliterewrite.SqliteRewriteRuntime") }

@@ -74,6 +74,20 @@ class SqliteTestSupportTest {
 	}
 
 	@Test
+	fun `a process at its time limit is destroyed with its children`(
+		@TempDir dir: File,
+	) {
+		val pidFile = File(dir, "child.pid")
+		val script = "sleep 30 & echo ${'$'}! > '${pidFile.path}'; wait"
+
+		assertThrows(AssertionError::class.java) { runBounded(listOf("bash", "-c", script), timeoutSeconds = 1) }
+
+		val child = ProcessHandle.of(pidFile.readText().trim().toLong())
+		child.ifPresent { it.onExit().get(10, java.util.concurrent.TimeUnit.SECONDS) }
+		assertThat(child.map { it.isAlive }.orElse(false)).isFalse()
+	}
+
+	@Test
 	fun `a process that finishes gives its exit code and output`() {
 		val result = runBounded(listOf("bash", "-c", "echo out; echo err >&2; exit 3"), timeoutSeconds = 30)
 

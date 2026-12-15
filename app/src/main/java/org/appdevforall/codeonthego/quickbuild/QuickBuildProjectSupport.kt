@@ -116,7 +116,8 @@ object QuickBuildProjectSupport {
 	 * inherits its parents' properties, the root's before any other parent's. `-P` arguments are not read: Code on the Go passes none for
 	 * this property.
 	 *
-	 * A file that cannot be read is reported to [onReadFailure] and counts as not defining it.
+	 * A file that cannot be read, or that has a malformed unicode escape, is reported to [onReadFailure] (its path and
+	 * the error, never its contents) and counts as not defining it.
 	 *
 	 * @param gradleUserHome the Gradle user home, or null when there is none.
 	 * @param projectDirs the module's directory, the root's, then its parents', in [propertyDirs]' order.
@@ -138,20 +139,24 @@ object QuickBuildProjectSupport {
 					onReadFailure(file, e)
 					null
 				} ?: continue
-			val value = propertyValue(text) ?: continue
+			val value =
+				try {
+					propertyValue(text)
+				} catch (e: IllegalArgumentException) {
+					// a malformed unicode escape; the error names no content, and the path is all that is logged
+					onReadFailure(file, e)
+					null
+				} ?: continue
 			return value == "true"
 		}
 		return false
 	}
 
+	/** @throws IllegalArgumentException when the text has a malformed unicode escape. */
 	private fun propertyValue(gradleProperties: String): String? =
-		try {
-			Properties()
-				.apply { load(StringReader(gradleProperties)) }
-				.getProperty(GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_ENABLED)
-		} catch (e: IllegalArgumentException) {
-			null
-		}
+		Properties()
+			.apply { load(StringReader(gradleProperties)) }
+			.getProperty(GradlePluginConfig.PROPERTY_SQLITE_DEBUGGER_ENABLED)
 
 	private val log = LoggerFactory.getLogger("QB-Support")
 }

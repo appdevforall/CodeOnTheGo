@@ -184,6 +184,43 @@ class SqliteRewriteResolutionTest {
 	}
 
 	@Test
+	fun `every public member of the two renamed error handlers resolves in requery`() {
+		val handlers = SqliteRewriteRules.RENAMES.keys - SqliteRewriteRules.SQLITE_CLASSES
+		assertThat(handlers).containsExactly(SqliteRewriteRules.ERROR_HANDLER, "android/database/DefaultDatabaseErrorHandler")
+		val index = ClassIndex(listOf(TestJars.requeryJar, TestJars.androidJar, TestJars.androidxCoreJar))
+		val probed = mutableListOf<String>()
+		val unresolved = mutableListOf<String>()
+		java.util.zip.ZipFile(TestJars.androidJar).use { zip ->
+			for (cls in handlers) {
+				val owner =
+					ClassNode().also {
+						ClassReader(
+							zip.getInputStream(zip.getEntry("$cls.class")),
+						).accept(it, ClassReader.SKIP_CODE)
+					}
+				val isInterface = owner.access and Opcodes.ACC_INTERFACE != 0
+				for (method in owner.methods) {
+					if (method.access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) == 0) continue
+					val label = "${cls.substringAfterLast('/')}.${method.name}${method.desc}"
+					probed += label
+					// a failure here is a false build failure: requery has both handlers with the same members
+					val out =
+						node(SqliteRewriter.rewrite(synthesize(owner, cls, isInterface, false, method.name, method.desc, method.access)))
+					val call = refsOf(out).first { it.name == method.name }
+					assertThat(call.owner).isEqualTo(SqliteRewriteRules.RENAMES.getValue(cls))
+					if (index.resolve(call, protectedOk = method.access and Opcodes.ACC_PROTECTED != 0) == null) unresolved += label
+				}
+			}
+		}
+		assertThat(probed).containsAtLeast(
+			"DatabaseErrorHandler.onCorruption(Landroid/database/sqlite/SQLiteDatabase;)V",
+			"DefaultDatabaseErrorHandler.onCorruption(Landroid/database/sqlite/SQLiteDatabase;)V",
+			"DefaultDatabaseErrorHandler.<init>()V",
+		)
+		assertThat(unresolved).isEmpty()
+	}
+
+	@Test
 	fun `every other platform member that mentions a renamed class is redirected to a target that resolves or fails the build`() {
 		val index = ClassIndex(listOf(TestJars.requeryJar, TestJars.androidJar, TestJars.androidxCoreJar))
 		val helper =

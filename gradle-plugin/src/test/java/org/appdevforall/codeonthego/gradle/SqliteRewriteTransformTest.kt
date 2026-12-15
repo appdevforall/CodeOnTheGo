@@ -18,6 +18,7 @@ import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.MethodInsnNode
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -70,11 +71,15 @@ class SqliteRewriteTransformTest {
 			.walkTopDown()
 			.filter { it.extension == "jar" && "/transforms/" in it.path }
 			.mapNotNull { jar ->
-				runCatching {
+				try {
 					ZipFile(jar).use { zip ->
 						if (zip.getEntry(marker) == null) null else zip.getEntry(read)?.let { zip.getInputStream(it).readBytes() }
 					}
-				}.getOrNull()
+				} catch (e: IOException) {
+					// the shared cache can hold a jar another run is still writing; named here in case it was the marker's
+					println("Skipping unreadable transform cache jar ${jar.path}: $e")
+					null
+				}
 			}.toList()
 	}
 

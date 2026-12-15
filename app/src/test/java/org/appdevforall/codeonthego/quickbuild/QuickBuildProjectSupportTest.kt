@@ -167,6 +167,23 @@ class QuickBuildProjectSupportTest {
 		}
 
 	@Test
+	fun `a malformed escape is logged by path and the next file decides`() =
+		withDirs { root, home, _ ->
+			home.props("cogo.sqliteDebugger=\\u12\n")
+			root.props("cogo.sqliteDebugger=true\n")
+			val failures = mutableListOf<Pair<java.io.File, Throwable>>()
+			val enabled =
+				QuickBuildProjectSupport.isSqliteDebuggerEnabled(
+					home,
+					listOf(root),
+					onReadFailure = { file, error -> failures += file to error },
+				)
+			assertThat(enabled).isTrue()
+			assertThat(failures.map { it.first }).containsExactly(java.io.File(home, "gradle.properties"))
+			assertThat(failures.single().second).isInstanceOf(IllegalArgumentException::class.java)
+		}
+
+	@Test
 	fun `property dirs run module, root, then parent projects nearest first`() {
 		val root = java.io.File("/p")
 		val dirs = QuickBuildProjectSupport.propertyDirs(root, ":group:sub:app", java.io.File("/p/group/sub/app"))

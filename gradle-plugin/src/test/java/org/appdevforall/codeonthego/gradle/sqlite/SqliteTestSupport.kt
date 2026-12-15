@@ -93,7 +93,8 @@ internal object TestJars {
 		name: String,
 	): File {
 		val out = Files.createTempDirectory("sqlite-rewrite-test").toFile().also { it.deleteOnExit() }
-		val jar = File(out, "$name.jar")
+		// registered after the directory, so it is deleted first: exit hooks run in reverse, and a non-empty directory stays
+		val jar = File(out, "$name.jar").also { it.deleteOnExit() }
 		ZipFile(aar).use { zip ->
 			zip.getInputStream(zip.getEntry("classes.jar")).use { input -> jar.outputStream().use { input.copyTo(it) } }
 		}
@@ -156,6 +157,8 @@ internal fun runBounded(
 				.redirectOutput(log)
 				.start()
 		if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+			// the children first: destroying the shell alone leaves them running
+			process.descendants().forEach { it.destroyForcibly() }
 			process.destroyForcibly().waitFor(10, TimeUnit.SECONDS)
 			throw AssertionError("${command.joinToString(" ")} did not finish in $timeoutSeconds s; it printed:\n${log.readText()}")
 		}
@@ -178,8 +181,21 @@ internal object Compiler {
 		sources: List<JavaSource>,
 		classpath: List<File> = listOf(TestJars.androidJar),
 	): Map<String, ByteArray> {
+		val out = Files.createTempDirectory("sqlite-rewrite-classes").toFile()
+		try {
+			return compileInto(out, sources, classpath)
+		} finally {
+			// the bytes are returned in memory, so nothing needs the class tree after this
+			out.deleteRecursively()
+		}
+	}
+
+	private fun compileInto(
+		out: File,
+		sources: List<JavaSource>,
+		classpath: List<File>,
+	): Map<String, ByteArray> {
 		val compiler = ToolProvider.getSystemJavaCompiler() ?: error("No system Java compiler: run the tests on a JDK")
-		val out = Files.createTempDirectory("sqlite-rewrite-classes").toFile().also { it.deleteOnExit() }
 		val diagnostics = StringBuilder()
 		val task =
 			compiler.getTask(

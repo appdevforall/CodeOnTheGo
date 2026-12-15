@@ -221,6 +221,8 @@ class QuickBuildAction(
 					withContext(Dispatchers.IO) {
 						try {
 							refusedForSqliteDebugger()
+						} catch (e: CancellationException) {
+							throw e
 						} catch (e: Exception) {
 							// Unknown, so ask about the installed app as a tap always did; the provisioner
 							// still makes its own check.
