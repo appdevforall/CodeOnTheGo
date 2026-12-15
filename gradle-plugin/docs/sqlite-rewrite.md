@@ -233,6 +233,12 @@ dependency, and runs the script on both APKs. The release must pass. The debug A
   descriptor and overrides it. A call through the superclass type then runs the driver's method (if it is not
   abstract), whose entry `CHECKCAST [Ljava/lang/String;` throws `ClassCastException` unless the argument's run-time class is `String[]`, where
   before the rewrite the superclass's method ran. Read from `retypeParameters` and the duplicate check, not run.
+- `openOrCreateDatabase` called through an app interface is not redirected (only calls on a Context are). The
+  interface's method and the call get requery's types, but a Context that implements the interface with the method it
+  inherits from `ContextWrapper` keeps Android's, so the call throws `AbstractMethodError` at run time. The build warns
+  at each such call (class, method and line) and does not fail, because it cannot tell which classes implement the
+  interface. Override the method in the Context class, or call it on the Context. `deleteDatabase` keeps its
+  descriptor, so a call through an interface works, but reaches Android's method, not requery's.
 - `SupportSQLiteDatabase.execPerConnectionSQL` is unsupported (see the design change): no build failure, an
   `UnsupportedOperationException` when called.
 - Passing an Android `CursorWindow` where a (renamed) `SQLiteClosable` is expected cannot work: android's

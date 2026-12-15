@@ -730,6 +730,16 @@ object SqliteRewriter {
 							"but $owner cannot be resolved, so it cannot be redirected to requery",
 					)
 				}
+				// An app interface can declare Context's openOrCreateDatabase, and a Context can implement it with the
+				// method it inherits. The interface call is renamed, not redirected, and the inherited method keeps
+				// Android's descriptor, so it no longer implements the interface. deleteDatabase keeps its descriptor.
+				if (opcode == Opcodes.INVOKEINTERFACE && name == "openOrCreateDatabase") {
+					warnOnce(
+						"${site(m, line)}: ${owner.replace('/', '.')}.$name$desc is called through an interface, which the rewrite " +
+							"does not redirect to requery; if the object is a Context that inherits $name instead of overriding it, " +
+							"the call throws AbstractMethodError at run time",
+					)
+				}
 			}
 
 			// the lookup is skipped for owners no rule below can match, which is nearly every call

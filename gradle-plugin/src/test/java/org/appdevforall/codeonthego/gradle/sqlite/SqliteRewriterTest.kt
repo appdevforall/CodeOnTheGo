@@ -1331,6 +1331,47 @@ class SqliteRewriterTest {
 	}
 
 	@Test
+	fun `openOrCreateDatabase called through an app interface warns and does not fail`() {
+		val classes =
+			Compiler.compile(
+				listOf(
+					src(
+						"p.Dbs",
+						"""
+						package p;
+						public interface Dbs {
+							android.database.sqlite.SQLiteDatabase openOrCreateDatabase(String n, int m, android.database.sqlite.SQLiteDatabase.CursorFactory f);
+							boolean deleteDatabase(String n);
+						}
+						""",
+					),
+					src("p.DbsActivity", "package p; public class DbsActivity extends android.app.Activity implements Dbs {}"),
+					src(
+						"p.ThroughDbs",
+						"""
+						package p;
+						public class ThroughDbs {
+							Object go(Dbs d, android.database.sqlite.SQLiteDatabase.CursorFactory f) {
+								d.deleteDatabase("n");
+								return d.openOrCreateDatabase("n", 0, f);
+							}
+						}
+						""",
+					),
+				),
+			)
+		val warnings = mutableListOf<String>()
+		for (name in listOf("p/Dbs", "p/DbsActivity", "p/ThroughDbs")) {
+			SqliteRewriter.rewrite(classes[name]!!, hierarchy, warn = { warnings += it })
+		}
+		assertThat(warnings).hasSize(1)
+		assertThat(warnings.single()).contains("p.ThroughDbs.go (line 6)")
+		assertThat(warnings.single()).contains("p.Dbs.openOrCreateDatabase(")
+		assertThat(warnings.single()).contains("called through an interface")
+		assertThat(warnings.single()).contains("AbstractMethodError")
+	}
+
+	@Test
 	fun `COLLATE LOCALIZED only warns`() {
 		val classes =
 			Compiler.compile(
