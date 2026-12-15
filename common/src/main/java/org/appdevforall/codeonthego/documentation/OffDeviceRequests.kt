@@ -24,6 +24,7 @@ import android.webkit.ServiceWorkerController
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import androidx.annotation.MainThread
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
@@ -44,6 +45,7 @@ import java.net.URISyntaxException
  * without it: `<link rel=preconnect>` and `dns-prefetch` (or the same in a `Link:` header),
  * WebSockets, WebRTC, and each hop of a redirect. No documentation page uses any of them, and
  * neither WebServer nor DocumentationRequestInterceptor sends a redirect or a `Link:` header.
+ * In offline mode [setOffline] stops all of these but WebRTC, in every WebView in the app.
  *
  * Not `WebSettings.blockNetworkLoads`: that would also stop requests to the local web server on
  * localhost:6174, which the `/pr/` endpoints and the `CodeOnTheGo.nointercept` fallback rely on.
@@ -57,6 +59,8 @@ object OffDeviceRequests {
 
 	// The discard port, where nothing on the phone listens, so a connection is refused at once.
 	private const val DEAD_PROXY = "127.0.0.1:9"
+
+	private var offline = true
 
 	// Chromium ends an http(s) authority at / \ ? or #, so http://evil.com\@localhost/ is evil.com.
 	private val AUTHORITY = Regex("""^([A-Za-z][A-Za-z0-9+.-]*)://([^/\\?#]*)""")
@@ -117,40 +121,61 @@ object OffDeviceRequests {
 	 * only until the next documentation WebView or tooltip popup sets this one again. No
 	 * documentation page registers a service worker today.
 	 *
-	 * Autofill asks a Google server what the form fields on a page mean; see [blockAutofillServer].
+	 * [load] runs, on the main thread, once the proxy block is in place (see [blockHosts]); start the
+	 * first page there. Loading straight after this call could let a request out before the block.
 	 */
-	fun keepOnDevice(settings: WebSettings) {
+	@MainThread
+	fun keepOnDevice(
+		settings: WebSettings,
+		load: () -> Unit,
+	) {
 		settings.safeBrowsingEnabled = false
 		ServiceWorkerController.getInstance().setServiceWorkerClient(serviceWorkerClient)
-		blockAutofillServer()
+		blockHosts(load)
 	}
 
 	/**
-	 * Points [AUTOFILL_SERVER], and no other host, at [DEAD_PROXY] (ADFA-6633). The WebView itself
-	 * sends that request, about 10 KB on opening Help, so [block] never sees it, and
-	 * `importantForAutofill` does not stop it. Replies are cached for 7 days, so clear the WebView's
-	 * data before checking for it.
+	 * Sets which hosts no WebView in the app may reach: every one when [offline], otherwise only
+	 * [AUTOFILL_SERVER]. Until this is called the app counts as offline.
+	 *
+	 * This starts the WebView engine, which throws on a phone whose WebView is missing or mid-update.
+	 * Callers are not opening a page, so that is logged and they carry on.
+	 */
+	@MainThread
+	fun setOffline(offline: Boolean) {
+		this.offline = offline
+		runCatching { blockHosts {} }.onFailure { log.error("Could not set which hosts WebViews may reach", it) }
+	}
+
+	/**
+	 * Points the blocked hosts at [DEAD_PROXY] (ADFA-6633), then runs [whenBlocked]. This catches what
+	 * the WebView requests by itself, which [block] never sees. WebView exempts localhost, so the
+	 * local web server stays reachable.
+	 *
+	 * One such request is autofill asking [AUTOFILL_SERVER] what a page's form fields mean, about
+	 * 10 KB on opening Help; `importantForAutofill` does not stop it. Replies are cached for 7 days, so
+	 * clear the WebView's data before checking for it.
 	 *
 	 * Like the service-worker client, this is process-wide and stays set, and replaces any proxy
-	 * override a plugin has set. Every other host still connects directly.
+	 * override a plugin has set. It also replaces the phone's own proxy setting. It does not cover
+	 * WebRTC, or anything in the app that is not a WebView.
 	 */
-	private fun blockAutofillServer() {
-		if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
-			!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)
-		) {
-			log.warn("This WebView cannot block {}; pages with form fields will contact it", AUTOFILL_SERVER)
+	private fun blockHosts(whenBlocked: () -> Unit) {
+		if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+			log.warn("This WebView cannot block hosts; its own requests can leave the device")
+			whenBlocked()
 			return
 		}
-		val config =
-			ProxyConfig
-				.Builder()
-				.addProxyRule(DEAD_PROXY)
-				.addBypassRule(AUTOFILL_SERVER)
-				.setReverseBypassEnabled(true)
-				.build()
-		ProxyController.getInstance().setProxyOverride(config, Runnable::run) {
-			log.debug("Blocked {} in this app's WebViews", AUTOFILL_SERVER)
+		val config = ProxyConfig.Builder().addProxyRule(DEAD_PROXY)
+		if (!offline) {
+			if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)) {
+				log.warn("This WebView cannot block {} alone; pages with form fields will contact it", AUTOFILL_SERVER)
+				ProxyController.getInstance().clearProxyOverride(Runnable::run) { whenBlocked() }
+				return
+			}
+			config.addBypassRule(AUTOFILL_SERVER).setReverseBypassEnabled(true)
 		}
+		ProxyController.getInstance().setProxyOverride(config.build(), Runnable::run) { whenBlocked() }
 	}
 
 	private val serviceWorkerClient =

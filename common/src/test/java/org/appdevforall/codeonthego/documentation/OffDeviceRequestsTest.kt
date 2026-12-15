@@ -34,6 +34,9 @@ import org.junit.Test
 class OffDeviceRequestsTest {
 	@After
 	fun tearDown() {
+		// The object outlives each test, so put its mode back.
+		mockProxyOverride(supported = emptySet())
+		OffDeviceRequests.setOffline(true)
 		unmockkAll()
 	}
 
@@ -185,7 +188,7 @@ class OffDeviceRequestsTest {
 		every { controller.setServiceWorkerClient(capture(client)) } just runs
 		mockProxyOverride(supported = emptySet())
 
-		OffDeviceRequests.keepOnDevice(settings)
+		OffDeviceRequests.keepOnDevice(settings) {}
 
 		verify(exactly = 1) { settings.safeBrowsingEnabled = false }
 		verify(exactly = 0) { settings.safeBrowsingEnabled = true }
@@ -194,31 +197,84 @@ class OffDeviceRequestsTest {
 	}
 
 	@Test
-	fun `keepOnDevice sends only the autofill server to a dead local proxy`() {
-		mockServiceWorkers()
-		val proxy = mockProxyOverride(supported = setOf(WebViewFeature.PROXY_OVERRIDE, WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS))
-		val config = slot<ProxyConfig>()
-		every { proxy.setProxyOverride(capture(config), any(), any()) } just runs
+	fun `offline, every host goes to a dead local proxy`() {
+		// Reverse bypass is not needed to block everything, so an older WebView is covered too.
+		val proxy = mockProxyOverride(supported = setOf(WebViewFeature.PROXY_OVERRIDE))
 
-		OffDeviceRequests.keepOnDevice(mockk(relaxed = true))
+		OffDeviceRequests.setOffline(true)
 
-		// Reversed, the bypass list is the only traffic the proxy gets. Without the reversal, every
-		// other host in the app would go to the dead proxy and autofill alone would connect.
-		assertThat(config.captured.isReverseBypassEnabled).isTrue()
-		assertThat(config.captured.bypassRules).containsExactly("content-autofill.googleapis.com")
-		assertThat(config.captured.proxyRules.map { it.url }).containsExactly("127.0.0.1:9")
+		val config = proxy.captureOverride()
+		assertThat(config.proxyRules.map { it.url }).containsExactly("127.0.0.1:9")
+		// No bypass rule: WebView exempts localhost by itself, and "<-loopback>" would undo that.
+		assertThat(config.bypassRules).isEmpty()
+		assertThat(config.isReverseBypassEnabled).isFalse()
 	}
 
 	@Test
-	fun `keepOnDevice leaves the proxy alone on a WebView that cannot limit it to one host`() {
+	fun `sharing data, only the autofill server goes to the dead proxy`() {
+		val proxy = mockProxyOverride(supported = setOf(WebViewFeature.PROXY_OVERRIDE, WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS))
+
+		OffDeviceRequests.setOffline(false)
+
+		val config = proxy.captureOverride()
+		// Reverse bypass: the bypass list names the hosts that DO use the proxy. Without it, every
+		// other host in the app would go to the dead proxy and autofill alone would connect.
+		assertThat(config.isReverseBypassEnabled).isTrue()
+		assertThat(config.bypassRules).containsExactly("content-autofill.googleapis.com")
+		assertThat(config.proxyRules.map { it.url }).containsExactly("127.0.0.1:9")
+	}
+
+	@Test
+	fun `sharing data on a WebView that cannot block one host lifts the offline block`() {
+		val proxy = mockProxyOverride(supported = setOf(WebViewFeature.PROXY_OVERRIDE))
+
+		OffDeviceRequests.setOffline(false)
+
+		verify(exactly = 1) { proxy.clearProxyOverride(any(), any()) }
+		verify(exactly = 0) { proxy.setProxyOverride(any(), any(), any()) }
+	}
+
+	@Test
+	fun `keepOnDevice loads the page only once the block is in place`() {
 		mockServiceWorkers()
-		for (supported in listOf(emptySet(), setOf(WebViewFeature.PROXY_OVERRIDE), setOf(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS))) {
-			val proxy = mockProxyOverride(supported)
+		val proxy = mockProxyOverride(supported = setOf(WebViewFeature.PROXY_OVERRIDE))
+		val applied = slot<Runnable>()
+		every { proxy.setProxyOverride(any(), any(), capture(applied)) } just runs
+		var loaded = false
 
-			OffDeviceRequests.keepOnDevice(mockk(relaxed = true))
+		OffDeviceRequests.keepOnDevice(mockk(relaxed = true)) { loaded = true }
 
-			verify(exactly = 0) { proxy.setProxyOverride(any(), any(), any()) }
-		}
+		assertThat(loaded).isFalse()
+		applied.captured.run()
+		assertThat(loaded).isTrue()
+	}
+
+	@Test
+	fun `keepOnDevice still loads the page on a WebView that cannot block anything`() {
+		mockServiceWorkers()
+		val proxy = mockProxyOverride(supported = emptySet())
+		var loaded = false
+
+		OffDeviceRequests.keepOnDevice(mockk(relaxed = true)) { loaded = true }
+
+		assertThat(loaded).isTrue()
+		verify(exactly = 0) { proxy.setProxyOverride(any(), any(), any()) }
+	}
+
+	@Test
+	fun `keepOnDevice applies the offline block again`() {
+		mockServiceWorkers()
+		val proxy = mockProxyOverride(supported = setOf(WebViewFeature.PROXY_OVERRIDE, WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS))
+
+		OffDeviceRequests.keepOnDevice(mockk(relaxed = true)) {}
+
+		assertThat(proxy.captureOverride().isReverseBypassEnabled).isFalse()
+	}
+
+	private fun ProxyController.captureOverride(): ProxyConfig {
+		val config = slot<ProxyConfig>()
+		verify(exactly = 1) { setProxyOverride(capture(config), any(), any()) }
+		return config.captured
 	}
 
 	private fun mockServiceWorkers(): ServiceWorkerController {
