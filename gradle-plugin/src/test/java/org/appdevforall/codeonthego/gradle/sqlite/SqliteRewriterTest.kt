@@ -6,7 +6,10 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.InsnNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.TypeInsnNode
@@ -100,6 +103,34 @@ class SqliteRewriterTest {
 		assertThat(use.call("beginTransactionWithListener").desc).isEqualTo("(L${A}SQLiteTransactionListener;)V")
 		assertThat(use.call("compileStatement").desc).isEqualTo("(Ljava/lang/String;)L${R}SQLiteStatement;")
 		assertThat(use.instructions.filterIsInstance<TypeInsnNode>().map { it.desc }).contains(R + "SQLiteQueryBuilder")
+	}
+
+	@Test
+	fun `onCorruption on either error handler is renamed with its owner, not rejected as a platform method`() {
+		val out =
+			transform(
+				src(
+					"p.Corrupt",
+					"""
+					package p;
+					import android.database.*;
+					import android.database.sqlite.*;
+					public class Corrupt {
+						void go(DatabaseErrorHandler h, SQLiteDatabase db) {
+							h.onCorruption(db);
+							new DefaultDatabaseErrorHandler().onCorruption(db);
+						}
+					}
+					""",
+				),
+			)["p/Corrupt"]!!
+		val calls = node(out).method("go").calls().filter { it.name == "onCorruption" }
+		assertThat(calls.map { it.owner })
+			.containsExactly(
+				"io/requery/android/database/DatabaseErrorHandler",
+				"io/requery/android/database/DefaultDatabaseErrorHandler",
+			).inOrder()
+		for (call in calls) assertThat(call.desc).isEqualTo("(L${R}SQLiteDatabase;)V")
 	}
 
 	@Test
@@ -500,11 +531,9 @@ class SqliteRewriterTest {
 				asked += name
 				null
 			}
-		try {
-			SqliteRewriter.rewrite(classes["p/Chatty"]!!, counting)
-		} catch (e: SqliteRewriteException) {
-			// SQLiteStatement.getUniqueId fails the build (requery lacks it), which is not what this test is about
-		}
+		// SQLiteStatement.getUniqueId fails the build (requery lacks it); the failure comes after every lookup, at the end
+		val e = assertThrows(SqliteRewriteException::class.java) { SqliteRewriter.rewrite(classes["p/Chatty"]!!, counting) }
+		assertThat(e.message).contains("getUniqueId")
 		assertThat(asked.filter { it.startsWith("java/") || it.startsWith("android/") }).isEmpty()
 		assertThat(asked.groupingBy { it }.eachCount().filterValues { it > 1 }).isEmpty()
 		// ordinary calls on app classes need no lookup: no rule can match their name or descriptor
@@ -2576,6 +2605,14 @@ class SqliteRewriterTest {
 								}
 								return (AbstractWindowedCursor) c;
 							}
+							Object copiedBefore(SQLiteDatabase db) {
+								Cursor c = db.rawQuery("x", null);
+								Cursor alias = c;
+								if (c instanceof AbstractCursor) {
+									return (AbstractCursor) alias;
+								}
+								return null;
+							}
 						}
 						""",
 					),
@@ -2612,6 +2649,40 @@ class SqliteRewriterTest {
 		// b alone reaches the cast in or; the loop may run zero times, or end on the unchecked cursor
 		assertThat(e.message).contains("  - or(")
 		assertThat(e.message).contains("  - beforeTheLoop(")
+		// the proof is on c's value from the check on; a copy taken before the check does not carry it
+		assertThat(e.message).contains("  - copiedBefore(")
 		SqliteRewriter.rewrite(classes["p/Everywhere"]!!, hierarchy)
+	}
+
+	@Test
+	fun `a method ASM cannot analyse skips the cursor checks with a warning, without failing the build`() {
+		val cn =
+			ClassNode().apply {
+				version = Opcodes.V11
+				access = Opcodes.ACC_PUBLIC
+				name = "p/Odd"
+				superName = "java/lang/Object"
+			}
+		// returns an Android-only cursor type and casts to it, so both checks run; the POP underflows the stack
+		cn.methods.add(
+			MethodNode(Opcodes.ACC_STATIC, "odd", "()Landroid/database/AbstractCursor;", null, null).apply {
+				instructions.add(InsnNode(Opcodes.POP))
+				instructions.add(InsnNode(Opcodes.ACONST_NULL))
+				instructions.add(TypeInsnNode(Opcodes.CHECKCAST, "android/database/AbstractCursor"))
+				instructions.add(InsnNode(Opcodes.ARETURN))
+				maxStack = 1
+				maxLocals = 0
+			},
+		)
+		val bytes = ClassWriter(0).also { cn.accept(it) }.toByteArray()
+		val warnings = mutableListOf<String>()
+
+		SqliteRewriter.rewrite(bytes, hierarchy, warn = { warnings += it })
+
+		// both passes fail on the same instruction with the same message, which warnOnce logs once
+		assertThat(warnings).hasSize(1)
+		assertThat(warnings.single()).startsWith(
+			"p.Odd.odd()Landroid/database/AbstractCursor;: the cursor checks were skipped, ASM could not analyse the method (",
+		)
 	}
 }

@@ -223,7 +223,8 @@ dependency, and runs the script on both APKs. The release must pass. The debug A
     an `instanceof` guard of the cast's type on the same local does, on every path to the cast);
   - the `COLLATE` rule matches any string constant on purpose (Room's generated SQL), so a quoted literal or a log
     message that contains the phrase is a false positive;
-  - an `instanceof` proof covers the checked local only, not a copy of it;
+  - an `instanceof` proof covers the checked value from the check on, including a copy made after the check, but not
+    a copy made before it (`Cursor alias = c; if (c instanceof X) return (X) alias;` is rejected);
   - a call to a member requery lacks, made on a subclass that declares its own version of that member, is still rejected,
     because the check matches the member's name and descriptor on the call's owner class and its renamed ancestors, not the declaration it resolves to.
 - An inherited `query(CursorFactory, Object[])` is not checked. The build fails when a class declares both `query`

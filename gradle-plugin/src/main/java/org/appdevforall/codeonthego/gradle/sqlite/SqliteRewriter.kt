@@ -540,6 +540,18 @@ object SqliteRewriter {
 			if (warned.add(message)) warn(message)
 		}
 
+		/**
+		 * ASM could not analyse [m], so the cursor checks that need its frames were skipped. The bytecode may still be
+		 * valid (the analyser rejects some forms the VM accepts), so this warns instead of failing the build.
+		 */
+		fun analysisSkipped(
+			m: MethodNode,
+			e: AnalyzerException,
+		) = warnOnce(
+			"${cn.name.replace('/', '.')}.${m.name}${m.desc}: the cursor checks were skipped, " +
+				"ASM could not analyse the method (${e.message})",
+		)
+
 		fun where(line: Int) = if (line >= 0) "line $line" else "no line number"
 
 		/** Where a warning points: class, method and line, as `p.Dao.query (line 12)`. */
@@ -723,7 +735,7 @@ object SqliteRewriter {
 			// the lookup is skipped for owners no rule below can match, which is nearly every call
 			val ancestors = if (needsAncestors(owner, name, desc)) renamedAncestors(owner) else emptyList()
 			if (ancestors.isEmpty()) {
-				if (owner.startsWith("android/") && mentionsRenamed(desc)) {
+				if (owner.startsWith("android/") && owner !in Rules.RENAMES && mentionsRenamed(desc)) {
 					return Action.Fail(
 						"${simple(owner)}.$name$desc takes or returns an SQLite class that requery replaces; " +
 							"the platform method would not link",
@@ -982,6 +994,7 @@ object SqliteRewriter {
 				try {
 					Analyzer(interpreter).analyze(cn.name, m)
 				} catch (e: AnalyzerException) {
+					analysisSkipped(m, e)
 					return emptyMap()
 				}
 			val declared = fullFrames(m, m.desc).associateBy { it.node }
@@ -1178,6 +1191,7 @@ object SqliteRewriter {
 				try {
 					analyzer.analyze(cn.name, m)
 				} catch (e: AnalyzerException) {
+					analysisSkipped(m, e)
 					return emptySet()
 				}
 			val insns = m.instructions

@@ -103,6 +103,22 @@ class SqliteRewritePluginTest {
 		)
 	}
 
+	@Test
+	fun `an unreadable jar counts as not holding the entry, and the failure names it with the cause`(
+		@TempDir dir: File,
+	) {
+		val garbage = File(dir, "garbage.jar").apply { writeText("not a zip") }
+		val unreadable = linkedMapOf<File, String>()
+
+		assertThat(CheckSqliteRewriteClasspathTask.contains(garbage, requeryEntry, unreadable)).isFalse()
+		assertThat(unreadable.keys).containsExactly(garbage)
+
+		val message = CheckSqliteRewriteClasspathTask.message("demoDebug", listOf("requery"), unreadable)
+		assertThat(message).contains("Could not read: ${garbage.path} (java.util.zip.ZipException")
+		assertThat(CheckSqliteRewriteClasspathTask.message("demoDebug", listOf("requery")))
+			.doesNotContain("Could not read")
+	}
+
 	private fun jar(
 		dir: File,
 		name: String,

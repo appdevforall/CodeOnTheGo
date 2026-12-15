@@ -35,9 +35,16 @@ internal object SqliteRewriteRules {
 	const val CONTEXT = "android/content/Context"
 
 	/**
+	 * The end of a bare collation name: no identifier character follows. `\b` is not enough, because SQLite
+	 * identifiers also take `$` and any character from U+0080 on after the first, so `UNICODE$x` and `UNICODEé`
+	 * are other names.
+	 */
+	private const val NAME_END = "(?![A-Za-z0-9_$\\u0080-\\x{10FFFF}])"
+
+	/**
 	 * A COLLATE clause names its collation after whitespace or a SQL comment, bare or quoted ("x", 'x', [x], `x`).
 	 * A quoted or bracketed name needs no separator: the quote starts a new token (`COLLATE"x"`). A bare name keeps
-	 * a separator and a word boundary, so `COLLATEUNICODE` and UNICODE_CI stay out; a quoted name must be followed
+	 * a separator and [NAME_END], so `COLLATEUNICODE` and UNICODE_CI stay out; a quoted name must be followed
 	 * at once by its closing character, which keeps "UNICODE-CI" out. A block comment ends at its first star-slash
 	 * (an atomic group: backtracking into the lazy dot could run on to a later one and reach a UNICODE that follows
 	 * another collation). Each whitespace run and comment is taken whole and never given back, so java.util.regex
@@ -47,7 +54,7 @@ internal object SqliteRewriteRules {
 	private fun collateRule(name: String): Regex {
 		val quoted = "\"$name\"|'$name'|\\[$name]|`$name`"
 		return Regex(
-			"COLLATE(?:(?:\\s++|(?>/\\*.*?\\*/)|--[^\\n]*+(?:\\n|$))++(?:$name\\b|$quoted)|$quoted)",
+			"COLLATE(?:(?:\\s++|(?>/\\*.*?\\*/)|--[^\\n]*+(?:\\n|$))++(?:$name$NAME_END|$quoted)|$quoted)",
 			setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
 		)
 	}

@@ -89,6 +89,18 @@ class SqliteRewriteRulesTest {
 	}
 
 	@Test
+	fun `a bare name followed by an identifier character is another collation`() {
+		for ((name, rule) in collations) {
+			for (form in listOf("COLLATE $name${'$'}x", "COLLATE ${name}é", "COLLATE ${name}_CI", "COLLATE ${name}2")) {
+				assertWithMessage(form).that(rule.containsMatchIn("SELECT 'a' $form")).isFalse()
+			}
+			for (form in listOf("COLLATE $name", "COLLATE /*c*/$name", "COLLATE $name)", "COLLATE $name,", "COLLATE $name\n")) {
+				assertWithMessage(form).that(rule.containsMatchIn("SELECT 'a' $form")).isTrue()
+			}
+		}
+	}
+
+	@Test
 	fun `a block comment ends at its first star-slash`() {
 		for ((name, rule) in collations) {
 			// NOCASE is the collation, the name after the second comment is a column alias

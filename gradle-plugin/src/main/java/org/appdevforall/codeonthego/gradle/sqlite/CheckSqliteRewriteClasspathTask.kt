@@ -10,6 +10,7 @@ import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipFile
 
 /**
@@ -33,25 +34,16 @@ abstract class CheckSqliteRewriteClasspathTask : DefaultTask() {
 	@TaskAction
 	fun check() {
 		val files = runtimeClasspath.files
-		val missing = REQUIRED.filter { (_, entry) -> files.none { contains(it, entry) } }
+		val unreadable = linkedMapOf<File, String>()
+		val missing = REQUIRED.filter { (_, entry) -> files.none { contains(it, entry, unreadable) } }
 		if (missing.isNotEmpty()) {
-			throw GradleException(message(variantName.get(), missing.map { it.first }))
+			throw GradleException(message(variantName.get(), missing.map { it.first }, unreadable))
 		}
 		stamp.get().asFile.apply {
 			parentFile.mkdirs()
 			writeText("ok")
 		}
 	}
-
-	private fun contains(
-		file: File,
-		entry: String,
-	): Boolean =
-		when {
-			file.isDirectory -> File(file, entry).isFile
-			file.isFile -> runCatching { ZipFile(file).use { it.getEntry(entry) != null } }.getOrDefault(false)
-			else -> false
-		}
 
 	companion object {
 		internal const val REQUERY_ENTRY = "io/requery/android/database/sqlite/SQLiteDatabase.class"
@@ -65,16 +57,46 @@ abstract class CheckSqliteRewriteClasspathTask : DefaultTask() {
 				"androidx.core's CancellationSignal ($ANDROIDX_CORE_ENTRY)" to ANDROIDX_CORE_ENTRY,
 			)
 
+		/**
+		 * Whether [file] (a class directory or a jar) holds [entry]. A jar that cannot be read counts as not
+		 * holding it, and is recorded in [unreadable] with the cause, so the failure can name it.
+		 */
+		internal fun contains(
+			file: File,
+			entry: String,
+			unreadable: MutableMap<File, String>,
+		): Boolean =
+			when {
+				file.isDirectory -> {
+					File(file, entry).isFile
+				}
+
+				file.isFile -> {
+					try {
+						ZipFile(file).use { it.getEntry(entry) != null }
+					} catch (e: IOException) {
+						unreadable.putIfAbsent(file, e.toString())
+						false
+					}
+				}
+
+				else -> {
+					false
+				}
+			}
+
 		internal fun message(
 			variant: String,
 			missing: List<String>,
+			unreadable: Map<File, String> = emptyMap(),
 		) = "cogo.sqliteDebugger=true moves the app to requery, but the runtime classpath of variant '$variant' has no " +
 			missing.joinToString(" and no ") +
 			". requery's AAR comes from the project's libs/ directory as a file dependency, which brings none of its own " +
 			"dependencies: add requery's AAR to libs/ (implementation(files(\"libs/sqlite-android.aar\"))), androidx.sqlite " +
 			"(implementation(\"androidx.sqlite:sqlite:<version>\"), or a library that depends on it, such as Room or WorkManager) " +
 			"and androidx.core (implementation(\"androidx.core:core:<version>\"), or a library that depends on it, such as AppCompat). " +
-			"Remove cogo.sqliteDebugger from gradle.properties to build without them."
+			"Remove cogo.sqliteDebugger from gradle.properties to build without them." +
+			unreadable.entries.joinToString("") { (file, cause) -> "\nCould not read: ${file.path} ($cause)" }
 
 		/** The tasks of a variant that must not start before the check: compiling and the rewrite itself. */
 		internal fun guardedTaskNames(capitalizedVariant: String) =
