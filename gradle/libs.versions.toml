@@ -80,6 +80,8 @@ compose-bom = "2024.02.00"
 compose-compiler = "2.1.21"
 
 leakcanary = "2.14"
+# Matches the version LeakCanary pulls into debug builds, so debug and release run the same code.
+curtains = "1.2.4"
 
 
 [libraries]
@@ -185,6 +187,7 @@ common-lsp4j = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j", version = "0.22
 common-retrofit = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit" }
 common-retrofit-gson = { module = "com.squareup.retrofit2:converter-gson", version.ref = "retrofit" }
 common-leakcanary = { module = "com.squareup.leakcanary:leakcanary-android", version.ref = "leakcanary" }
+common-curtains = { module = "com.squareup.curtains:curtains", version.ref = "curtains" }
 common-markwon-core = { module = "io.noties.markwon:core", version.ref = "markwon" }
 common-markwon-extStrikethrough = { module = "io.noties.markwon:ext-strikethrough", version.ref = "markwon" }
 common-markwon-linkify = { module = "io.noties.markwon:linkify", version.ref = "markwon" }

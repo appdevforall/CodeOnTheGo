@@ -34,6 +34,7 @@ import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.Window
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.Toast
@@ -125,6 +126,31 @@ internal class SecurityController(
 	private var watchedField: EditText? = null
 	private val focusWatcher =
 		ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus -> watchField(newFocus) }
+
+	// A dialog of this activity that has the focus; its input reaches this controller through
+	// InstantHide.watchWindow. Typing into one of its text fields is a change to that field, as above.
+	private var focusedDialog: Window? = null
+	private val dialogFieldWatcher =
+		object : TextWatcher {
+			override fun beforeTextChanged(
+				s: CharSequence?,
+				start: Int,
+				count: Int,
+				after: Int,
+			) {}
+
+			override fun onTextChanged(
+				s: CharSequence?,
+				start: Int,
+				before: Int,
+				count: Int,
+			) {}
+
+			override fun afterTextChanged(s: Editable?) {
+				if (focusedDialog != null) onUserInput()
+			}
+		}
+	private var watchedDialogField: EditText? = null
 
 	private val sensorListener =
 		object : SensorEventListener {
@@ -229,7 +255,34 @@ internal class SecurityController(
 
 	/** The window getting the focus back from a dialog or popup, which took input the window never saw. */
 	fun onWindowFocusChanged(hasFocus: Boolean) {
-		if (hasFocus) onUserInput()
+		if (!hasFocus) return
+		// A dismissed dialog need not report its loss of focus.
+		focusedDialog = null
+		watchDialogField(null)
+		onUserInput()
+	}
+
+	/** A dialog of this activity gaining or losing the focus. */
+	fun onDialogFocusChanged(
+		dialog: Window,
+		hasFocus: Boolean,
+	) {
+		if (hasFocus) {
+			focusedDialog = dialog
+			watchDialogField(dialog.currentFocus)
+		} else if (focusedDialog === dialog) {
+			// A second dialog can take the focus before the first reports losing it.
+			focusedDialog = null
+			watchDialogField(null)
+		}
+	}
+
+	/** The focus moving between the views of a dialog of this activity. */
+	fun onDialogFocusMoved(
+		dialog: Window,
+		newFocus: View?,
+	) {
+		if (focusedDialog === dialog) watchDialogField(newFocus)
 	}
 
 	private fun resetInactivityTimer() {
@@ -239,19 +292,29 @@ internal class SecurityController(
 
 	/**
 	 * Whether the user may still be at the screen although no input reached this activity: working in a
-	 * dialog or popup, which holds the focus, or typing on the soft keyboard into a view whose typing is
-	 * not seen (a Compose field, a WebView, a plugin's view). Typing into a text field, the editor or the
-	 * terminal is seen, so a keyboard left open over them no longer keeps the screen up. A phone left
-	 * like that still hides when its screen times out, through the screen-off trigger. Closing the
-	 * dialog or the keyboard restarts the minute.
+	 * window whose input is not seen (a popup menu or dropdown, a system dialog), which holds the focus,
+	 * or typing on the soft keyboard into a view whose typing is not seen (a Compose field, a WebView, a
+	 * plugin's view). A dialog's input is seen, so a dialog left open no longer keeps the screen up; nor
+	 * does a keyboard left open over a text field, the editor or the terminal. A phone left like that
+	 * still hides when its screen times out, through the screen-off trigger. Closing the popup or the
+	 * keyboard restarts the minute.
 	 */
-	private fun userMayBeActive(): Boolean = !activity.hasWindowFocus() || (keyboardShown(activity) && !typingSeenIn(activity.currentFocus))
+	private fun userMayBeActive(): Boolean {
+		val dialog = focusedDialog
+		if (dialog == null && !activity.hasWindowFocus()) return true
+		return keyboardShown(activity) && !typingSeenIn(dialog?.currentFocus ?: activity.currentFocus)
+	}
 
 	private fun typingSeenIn(view: View?): Boolean = view is EditText || (view != null && ImeInput.isWatched(view))
 
 	private fun watchField(view: View?) {
 		watchedField?.removeTextChangedListener(fieldWatcher)
 		watchedField = (view as? EditText)?.also { it.addTextChangedListener(fieldWatcher) }
+	}
+
+	private fun watchDialogField(view: View?) {
+		watchedDialogField?.removeTextChangedListener(dialogFieldWatcher)
+		watchedDialogField = (view as? EditText)?.also { it.addTextChangedListener(dialogFieldWatcher) }
 	}
 
 	private fun stopInactivityTimer() = inactivityHandler.removeCallbacks(inactivityRunnable)

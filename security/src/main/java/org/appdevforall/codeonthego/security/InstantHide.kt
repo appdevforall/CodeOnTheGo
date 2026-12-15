@@ -29,10 +29,21 @@ import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MotionEvent
+import android.view.View
 import android.view.Window
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import curtains.Curtains
+import curtains.OnKeyEventListener
+import curtains.OnRootViewAddedListener
+import curtains.OnTouchEventListener
+import curtains.OnWindowFocusChangedListener
+import curtains.keyEventInterceptors
+import curtains.onWindowFocusChangedListeners
+import curtains.phoneWindow
+import curtains.touchEventInterceptors
 import org.appdevforall.codeonthego.resources.ImeInput
+import java.util.Collections
 import java.util.WeakHashMap
 
 /**
@@ -63,6 +74,9 @@ object InstantHide {
 	private val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (Context) -> Unit = {}
 
+	private var dialogsWatched = false
+	private val watchedWindows: MutableSet<Window> = Collections.newSetFromMap(WeakHashMap())
+
 	/**
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
 	 *   every hide, before the disguise starts.
@@ -75,6 +89,33 @@ object InstantHide {
 		application.registerActivityLifecycleCallbacks(Callbacks)
 		// To the activity typed in, not one beside it: two windows can be resumed at once.
 		ImeInput.setListener { view -> view.context.activity()?.let { controllers[it]?.onImeInput() } }
+		if (!dialogsWatched) {
+			dialogsWatched = true
+			Curtains.onRootViewsChangedListeners += OnRootViewAddedListener(::watchWindow)
+		}
+	}
+
+	/**
+	 * Feeds the input of a dialog's window to the controller of the activity that shows it, as
+	 * [InputWatcher] does for the activity's own window: a dialog is a window of its own, whose input
+	 * the activity never sees (ADFA-7657). Android has no public way to see every window an app adds,
+	 * so Curtains, which LeakCanary also uses, reports each one through hidden APIs.
+	 *
+	 * A popup window (a menu, a dropdown, the completion list) has no Window to hook, so its input
+	 * stays unseen; the Instant Hide summary in Settings warns of it.
+	 */
+	internal fun watchWindow(rootView: View) {
+		val window = rootView.phoneWindow ?: return
+		val activity = window.context.activity() ?: return
+		if (window === activity.window || !watchedWindows.add(window)) return
+		// Looked up at each event: the dialog outlives neither its activity nor that activity's controller.
+		window.touchEventInterceptors += OnTouchEventListener { controllers[activity]?.onTouchEvent(it) }
+		window.keyEventInterceptors += OnKeyEventListener { controllers[activity]?.onUserInput() }
+		window.onWindowFocusChangedListeners +=
+			OnWindowFocusChangedListener { hasFocus -> controllers[activity]?.onDialogFocusChanged(window, hasFocus) }
+		rootView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
+			controllers[activity]?.onDialogFocusMoved(window, newFocus)
+		}
 	}
 
 	private fun Context.activity(): Activity? {
