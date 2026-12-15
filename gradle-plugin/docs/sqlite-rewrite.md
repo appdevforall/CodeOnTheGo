@@ -237,7 +237,8 @@ dependency, and runs the script on both APKs. The release must pass. The debug A
   interface's method and the call get requery's types, but a Context that implements the interface with the method it
   inherits from `ContextWrapper` keeps Android's, so the call throws `AbstractMethodError` at run time. The build warns
   at each such call (class, method and line) and does not fail, because it cannot tell which classes implement the
-  interface. Override the method in the Context class, or call it on the Context. `deleteDatabase` keeps its
+  interface. Call the method on the Context instead (overriding it in the Context class is not a way out: the full
+  policy fails the build on such an override). `deleteDatabase` keeps its
   descriptor, so a call through an interface works, but reaches Android's method, not requery's.
 - `SupportSQLiteDatabase.execPerConnectionSQL` is unsupported (see the design change): no build failure, an
   `UnsupportedOperationException` when called.
