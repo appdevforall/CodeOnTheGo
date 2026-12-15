@@ -93,6 +93,6 @@ Final tier = max(size tier after lowering, highest floor). Outside human reviewe
 Print:
 1. One line: `PR #<N> "<title>" by <author>: <TIER>, <k> outside reviewer(s) required`
 2. Metrics table: code lines, code files, modules (named), excluded files by class with counts.
-3. Factors table, one row per factor that raised or lowered the tier, IDs `F01`, `F02`, … with columns: ID | Factor | Evidence (paths/numbers) | Effect.
+3. Rules table, one row per rule that raised or lowered the tier, IDs `R01`, `R02`, … with columns: ID | Rule | Evidence (paths/numbers) | Effect.
 4. Summary table with `S01`, … rows.
 5. Closing line: "This is advisory. The human reviewer can override it and is accountable for the merge decision."
