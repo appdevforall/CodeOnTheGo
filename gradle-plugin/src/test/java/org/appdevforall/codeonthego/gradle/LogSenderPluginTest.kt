@@ -11,6 +11,10 @@ import java.util.zip.ZipOutputStream
 class LogSenderPluginTest {
 	private companion object {
 		const val AAR_MARKER_PERMISSION = "com.example.permission.FROM_LOGSENDER_AAR"
+
+		// The newest pair before Gradle 8.11, which added ProjectDependency.getPath().
+		const val PRE_PROJECT_PATH_AGP = "8.7.3"
+		const val PRE_PROJECT_PATH_GRADLE = "8.10.2"
 	}
 
 	/**
@@ -70,9 +74,53 @@ class LogSenderPluginTest {
 		assertThat(mergedManifest(project)).contains(AAR_MARKER_PERMISSION)
 	}
 
+	/** User projects may run any Gradle that AGP_VERSION_MINIMUM supports, not only the latest. */
+	@Test
+	fun `aar is not injected when the app already depends on the logsender project on Gradle before 8_11`(
+		@TempDir dir: File,
+	) {
+		val project =
+			writeAppDependingOnLibrary(
+				dir,
+				libraryNamespace = LogSenderPlugin.LOG_SENDER_NAMESPACE,
+				agpVersion = PRE_PROJECT_PATH_AGP,
+			)
+
+		val result =
+			buildProject(
+				gradleVersion = PRE_PROJECT_PATH_GRADLE,
+				logSenderAar = writeLogSenderAar(dir),
+				task = ":app:processDebugMainManifest",
+				projectDir = project.toPath(),
+			)
+
+		assertThat(result.output).contains("Skipping LogSender AAR for variant 'debug' of project ':app'")
+		assertThat(mergedManifest(project)).doesNotContain(AAR_MARKER_PERMISSION)
+	}
+
+	@Test
+	fun `aar is injected when no dependency has the logsender namespace on Gradle before 8_11`(
+		@TempDir dir: File,
+	) {
+		val project =
+			writeAppDependingOnLibrary(dir, libraryNamespace = "com.example.lib", agpVersion = PRE_PROJECT_PATH_AGP)
+
+		val result =
+			buildProject(
+				gradleVersion = PRE_PROJECT_PATH_GRADLE,
+				logSenderAar = writeLogSenderAar(dir),
+				task = ":app:processDebugMainManifest",
+				projectDir = project.toPath(),
+			)
+
+		assertThat(result.output).doesNotContain("Skipping LogSender AAR")
+		assertThat(mergedManifest(project)).contains(AAR_MARKER_PERMISSION)
+	}
+
 	private fun writeAppDependingOnLibrary(
 		dir: File,
 		libraryNamespace: String,
+		agpVersion: String = BuildInfo.AGP_VERSION_LATEST,
 	): File {
 		val project = File(dir, "project").apply { mkdirs() }
 		File(project, "settings.gradle.kts").writeText(
@@ -97,8 +145,8 @@ class LogSenderPluginTest {
 		File(project, "build.gradle.kts").writeText(
 			"""
 			plugins {
-				id("com.android.application") version "${BuildInfo.AGP_VERSION_LATEST}" apply false
-				id("com.android.library") version "${BuildInfo.AGP_VERSION_LATEST}" apply false
+				id("com.android.application") version "$agpVersion" apply false
+				id("com.android.library") version "$agpVersion" apply false
 			}
 			""".trimIndent(),
 		)

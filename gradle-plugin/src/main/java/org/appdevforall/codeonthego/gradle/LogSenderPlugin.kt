@@ -30,6 +30,7 @@ import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.logging.Logging
+import org.gradle.util.GradleVersion
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.concurrent.Callable
@@ -45,6 +46,8 @@ class LogSenderPlugin : Plugin<Project> {
 		private val logger = Logging.getLogger(LogSenderPlugin::class.java)
 
 		internal const val LOG_SENDER_NAMESPACE = "${BuildInfo.PACKAGE_NAME}.logsender"
+
+		private val PROJECT_DEPENDENCY_PATH_SINCE = GradleVersion.version("8.11")
 	}
 
 	override fun apply(target: Project) {
@@ -112,7 +115,17 @@ class LogSenderPlugin : Plugin<Project> {
 
 	private fun Configuration.declaresLogSenderProject(project: Project): Boolean =
 		allDependencies.withType(ProjectDependency::class.java).any { dependency ->
-			project.project(dependency.path).hasLogSenderNamespace()
+			project.project(dependency.projectPath()).hasLogSenderNamespace()
+		}
+
+	// getPath() arrived in Gradle 8.11 and getDependencyProject() was removed in 9.0, but user
+	// projects still run Gradle versions older than 8.11. Reflection because this module
+	// compiles against a Gradle API that no longer has getDependencyProject().
+	private fun ProjectDependency.projectPath(): String =
+		if (GradleVersion.current().baseVersion >= PROJECT_DEPENDENCY_PATH_SINCE) {
+			path
+		} else {
+			(ProjectDependency::class.java.getMethod("getDependencyProject").invoke(this) as Project).path
 		}
 
 	private fun Project.hasLogSenderNamespace(): Boolean =
