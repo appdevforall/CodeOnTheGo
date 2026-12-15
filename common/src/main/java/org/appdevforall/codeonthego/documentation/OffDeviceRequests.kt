@@ -24,6 +24,9 @@ import android.webkit.ServiceWorkerController
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
 import org.appdevforall.codeonthego.utils.UrlManager
 import org.appdevforall.codeonthego.utils.findActivity
 import org.slf4j.LoggerFactory
@@ -49,6 +52,11 @@ object OffDeviceRequests {
 	private val log = LoggerFactory.getLogger(OffDeviceRequests::class.java)
 
 	private val LOOPBACK_V4 = Regex("""127\.\d{1,3}\.\d{1,3}\.\d{1,3}""")
+
+	private const val AUTOFILL_SERVER = "content-autofill.googleapis.com"
+
+	// The discard port, where nothing on the phone listens, so a connection is refused at once.
+	private const val DEAD_PROXY = "127.0.0.1:9"
 
 	// Chromium ends an http(s) authority at / \ ? or #, so http://evil.com\@localhost/ is evil.com.
 	private val AUTHORITY = Regex("""^([A-Za-z][A-Za-z0-9+.-]*)://([^/\\?#]*)""")
@@ -96,7 +104,7 @@ object OffDeviceRequests {
 	fun activityFor(vararg contexts: Context?): Activity? = contexts.firstNotNullOfOrNull { it?.findActivity() }
 
 	/**
-	 * Closes two ways a WebView reaches the network that [block] does not see. Call it before the
+	 * Closes three ways a WebView reaches the network that [block] does not see. Call it before the
 	 * WebView loads anything.
 	 *
 	 * Safe Browsing has Google Play services send Google hash prefixes of the addresses a WebView
@@ -108,10 +116,41 @@ object OffDeviceRequests {
 	 * it covers every WebView in the app, plugins' included. A plugin that sets its own replaces it
 	 * only until the next documentation WebView or tooltip popup sets this one again. No
 	 * documentation page registers a service worker today.
+	 *
+	 * Autofill asks a Google server what the form fields on a page mean; see [blockAutofillServer].
 	 */
 	fun keepOnDevice(settings: WebSettings) {
 		settings.safeBrowsingEnabled = false
 		ServiceWorkerController.getInstance().setServiceWorkerClient(serviceWorkerClient)
+		blockAutofillServer()
+	}
+
+	/**
+	 * Points [AUTOFILL_SERVER], and no other host, at [DEAD_PROXY] (ADFA-6633). The WebView itself
+	 * sends that request, about 10 KB on opening Help, so [block] never sees it, and
+	 * `importantForAutofill` does not stop it. Replies are cached for 7 days, so clear the WebView's
+	 * data before checking for it.
+	 *
+	 * Like the service-worker client, this is process-wide and stays set, and replaces any proxy
+	 * override a plugin has set. Every other host still connects directly.
+	 */
+	private fun blockAutofillServer() {
+		if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
+			!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE_REVERSE_BYPASS)
+		) {
+			log.warn("This WebView cannot block {}; pages with form fields will contact it", AUTOFILL_SERVER)
+			return
+		}
+		val config =
+			ProxyConfig
+				.Builder()
+				.addProxyRule(DEAD_PROXY)
+				.addBypassRule(AUTOFILL_SERVER)
+				.setReverseBypassEnabled(true)
+				.build()
+		ProxyController.getInstance().setProxyOverride(config, Runnable::run) {
+			log.debug("Blocked {} in this app's WebViews", AUTOFILL_SERVER)
+		}
 	}
 
 	private val serviceWorkerClient =
