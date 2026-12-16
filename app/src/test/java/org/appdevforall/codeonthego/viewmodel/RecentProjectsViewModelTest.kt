@@ -142,6 +142,30 @@ class RecentProjectsViewModelTest {
 		}
 
 	@Test
+	fun `a duplicate named like a deleted project does not take over its Recents entry`() =
+		runBlocking<Unit> {
+			val original = tempFolder.newFolder("CodeOnTheGoProjects", "App").apply { resolve("settings.gradle.kts").writeText("") }
+			val deleted = File(original.parentFile, "Deleted")
+			insert(original)
+			dao.insert(
+				RecentProject(
+					name = "Deleted",
+					createdAt = "0",
+					location = deleted.canonicalProjectLocation(),
+					templateName = "Old template",
+					language = "java",
+				),
+			)
+
+			assertThat(duplicate(original, "Deleted")).isTrue()
+
+			val row = dao.getProjectByLocation(deleted.canonicalProjectLocation())
+			assertThat(row?.templateName).isEqualTo("unknown")
+			assertThat(row?.language).isEqualTo("unknown")
+			assertThat(row?.createdAt).isNotEqualTo("0")
+		}
+
+	@Test
 	fun `names taken beside a project include folders not in Recents and its own, in any case`() =
 		runBlocking<Unit> {
 			val original = tempFolder.newFolder("CodeOnTheGoProjects", "App")

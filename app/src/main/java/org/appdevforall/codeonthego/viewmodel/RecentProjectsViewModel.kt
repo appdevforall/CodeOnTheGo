@@ -411,12 +411,14 @@ class RecentProjectsViewModel(
 					?: throw IOException("$source is not in Recents")
 			duplicateProjectDirectory(source, target)
 			copied = true
+			val location = target.canonicalProjectLocation()
 			val now = System.currentTimeMillis().toString()
+			recentProjectDao.deleteByLocation(location)
 			recentProjectDao.insert(
 				original.copy(
 					id = 0,
 					name = newName,
-					location = target.canonicalProjectLocation(),
+					location = location,
 					createdAt = now,
 					lastModified = now,
 				),
