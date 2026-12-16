@@ -304,10 +304,17 @@ internal class SecurityController(
 	 * keyboard restarts the minute.
 	 */
 	private fun userMayBeActive(): Boolean {
-		val dialog = focusedDialog
+		// A dialog dismissed into a window whose input is not seen (a system dialog) need not report losing
+		// the focus, and the activity does not get it back.
+		val dialog = focusedDialog?.takeIf { it.decorView.isAttachedToWindow }
 		if (dialog == null && !activity.hasWindowFocus()) return true
-		// A focused dialog is the keyboard's target, so the keyboard shows over its window.
-		return keyboardShown(dialog ?: activity.window) && !typingSeenIn(dialog?.currentFocus ?: activity.currentFocus)
+		// A focused dialog is the keyboard's target, so the keyboard shows over its window, and the
+		// activity's focused view, behind it, takes no typing.
+		return if (dialog != null) {
+			keyboardShown(dialog) && !typingSeenIn(dialog.currentFocus)
+		} else {
+			keyboardShown(activity.window) && !typingSeenIn(activity.currentFocus)
+		}
 	}
 
 	private fun typingSeenIn(view: View?): Boolean = view is EditText || (view != null && ImeInput.isWatched(view))

@@ -305,6 +305,33 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a dialog dismissed into a window whose input is not seen does not hide the screen`() {
+		state.armed = true
+		InstantHide.keyboardShown = { false }
+		val dialog = focusedDialog(focusedActivity())
+
+		// Neither the dialog's loss of the focus nor the activity's regaining it is reported.
+		dialog.dismiss()
+		shadowOf(Looper.getMainLooper()).idle()
+		idle(61)
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	fun `a keyboard over a dialog with no focused view, in front of a text field, keeps the screen up`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val controller = focusedActivity()
+		val activity = controller.get()
+		focus(activity, EditText(activity))
+		val dialog = focusedDialog(controller)
+		check(dialog.currentFocus !is EditText) { "the dialog has a text field in focus" }
+
+		idle(61)
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
 	fun `a three-finger tap on a dialog hides the screen`() {
 		state.armed = true
 		val callback = focusedDialog(focusedActivity()).window!!.callback

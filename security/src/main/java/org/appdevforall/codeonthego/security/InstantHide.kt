@@ -119,9 +119,9 @@ object InstantHide {
 		window.keyEventInterceptors += OnKeyEventListener { controllers[activity]?.onUserInput() }
 		window.onWindowFocusChangedListeners +=
 			OnWindowFocusChangedListener { hasFocus -> controllers[activity]?.onDialogFocusChanged(window, hasFocus) }
-		// Curtains has no interceptor for a mouse wheel or a trackball. Wrapped around the callback
-		// Curtains installed above, so its interceptors still run.
-		window.callback = MotionWatcher(window.callback) { controllers[activity]?.onUserInput() }
+		// Curtains has no interceptor for these. Wrapped around the callback Curtains installed above, so
+		// its interceptors still run.
+		window.callback = DialogInputWatcher(window.callback) { controllers[activity]?.onUserInput() }
 	}
 
 	private fun Context.activity(): Activity? {
@@ -287,8 +287,8 @@ object InstantHide {
 		}
 	}
 
-	/** Reports a dialog's generic motion (a mouse wheel) and trackball input to the inactivity timer. */
-	private class MotionWatcher(
+	/** Reports a dialog's mouse-wheel, trackball and key-shortcut input to the inactivity timer. */
+	private class DialogInputWatcher(
 		private val delegate: Window.Callback,
 		private val onInput: () -> Unit,
 	) : Window.Callback by delegate {
@@ -300,6 +300,11 @@ object InstantHide {
 		override fun dispatchTrackballEvent(event: MotionEvent): Boolean {
 			onInput()
 			return delegate.dispatchTrackballEvent(event)
+		}
+
+		override fun dispatchKeyShortcutEvent(event: KeyEvent): Boolean {
+			onInput()
+			return delegate.dispatchKeyShortcutEvent(event)
 		}
 
 		// Java default methods: forwarded by hand so the dialog's own still run.
