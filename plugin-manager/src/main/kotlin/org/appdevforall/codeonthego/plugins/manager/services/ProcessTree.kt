@@ -98,8 +98,8 @@ internal object ProcessTree {
 	 * Returns whether the root was still running when it was about to be signalled. If it was not, the
 	 * command exited on its own and its own result stands; the descendants in [tree] are stopped all
 	 * the same. Those are only the ones still attached when [snapshot] walked /proc: a root that exited
-	 * before the walk had already passed its children to another parent. The check and the signal are not atomic, so a root that exits in between counts as
-	 * stopped. Once the JVM has reaped the root its pid may belong to someone else, so the check
+	 * before the walk had already passed its children to another parent. The check and the signal
+	 * are not atomic, so a root that exits in between counts as stopped. Once the JVM has reaped the root its pid may belong to someone else, so the check
 	 * compares start times, and only the root's own [Process] is signalled when its pid is unknown.
 	 *
 	 * The tree is stopped by signals alone, so the caller can read stdout and stderr to their end,
@@ -125,8 +125,9 @@ internal object ProcessTree {
 		if (graceMs > 0) {
 			signal(signaller, tree, SIGTERM)
 			if (destroyRoot) process.destroy()
-			val deadline = System.currentTimeMillis() + graceMs
-			while (System.currentTimeMillis() < deadline && ((rootRunning && process.isAlive) || tree.any(::isAlive))) {
+			// nanoTime, not the wall clock: a clock change must not stretch or cut the grace.
+			val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMs)
+			while (System.nanoTime() - deadline < 0 && ((rootRunning && process.isAlive) || tree.any(::isAlive))) {
 				sleepQuietly(POLL_MS)
 			}
 		}
