@@ -5,6 +5,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.utils.TrackedFlashbar
 import org.slf4j.LoggerFactory
+import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 
 private val logger = LoggerFactory.getLogger("BundledFailureReport")
@@ -27,16 +28,33 @@ suspend fun BundledAddonsRecord.reportFailures(
 ) {
 	val failures =
 		withContext(io) {
-			runCatching { unreportedFailures() }
-				.onFailure { logger.warn("Could not read the bundled add-on failures", it) }
-				.getOrDefault(emptyList())
+			fileOrNull("Could not read failures from {}", BundledAddonsRecord.FILE_NAME) { unreportedFailures() }.orEmpty()
 		}
 	if (failures.isEmpty()) return
 	val bar = show(failures) ?: return
 	if (!bar.awaitDismissed()) return
 	// The user dismissed the bar: record that even if the screen goes away now.
 	withContext(NonCancellable + io) {
-		runCatching { markReported(failures) }
-			.onFailure { logger.warn("Could not mark the bundled add-on failures reported", it) }
+		fileOrNull("Could not mark failures reported in {}", BundledAddonsRecord.FILE_NAME) { markReported(failures) }
 	}
 }
+
+/**
+ * Runs [block], and logs [warning] and returns null on the file errors reading or writing a record
+ * can raise. The caller falls back: no failures to show, or a report shown again next time. Anything
+ * else is a bug and propagates.
+ */
+private inline fun <T> fileOrNull(
+	warning: String,
+	subject: Any,
+	block: () -> T,
+): T? =
+	try {
+		block()
+	} catch (e: IOException) {
+		logger.warn(warning, subject, e)
+		null
+	} catch (e: SecurityException) {
+		logger.warn(warning, subject, e)
+		null
+	}
