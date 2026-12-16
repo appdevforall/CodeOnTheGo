@@ -209,6 +209,22 @@ class FloatingWindowProjectCloseTest {
 			assertThat(DockingManager.windows.value).hasSize(2)
 		}
 
+	@Test
+	fun `saved floating panels and plugin tabs leave nothing unsaved`() {
+		DockingManager.undock(PluginTabDockableContent("keygen.tab", "Keystore Generator"), BOUNDS)
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Saved.kt", modified = false), BOUNDS)
+
+		assertThat(controller.hasUnsavedChanges()).isFalse()
+	}
+
+	@Test
+	fun `a floating panel with edits is an unsaved change`() {
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Saved.kt", modified = false), BOUNDS)
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Draft.kt", modified = true), BOUNDS)
+
+		assertThat(controller.hasUnsavedChanges()).isTrue()
+	}
+
 	private fun floatingPanel(
 		path: String,
 		modified: Boolean,

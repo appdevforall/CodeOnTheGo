@@ -110,6 +110,9 @@ class IdeFloatingTabController(
 		FloatingTabService.ensureRunning(activity.applicationContext)
 	}
 
+	/** True when a floating file window holds edits that are not written to disk yet. */
+	fun hasUnsavedChanges(): Boolean = DockingManager.windows.value.any { (it.content as? EditorPanelDockableContent)?.isModified == true }
+
 	/**
 	 * Saves every modified floating file panel and leaves its window open.
 	 *

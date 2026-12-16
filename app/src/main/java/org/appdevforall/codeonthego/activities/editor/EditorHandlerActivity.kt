@@ -2828,7 +2828,10 @@ open class EditorHandlerActivity :
 
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.title_confirm_project_close)
-		builder.setMessage(string.msg_confirm_project_close)
+		val hasUnsavedChanges = hasUnsavedFiles() || floatingTabController.hasUnsavedChanges()
+		builder.setMessage(
+			if (hasUnsavedChanges) string.msg_confirm_project_close else string.msg_confirm_project_close_no_changes,
+		)
 
 		// If a later, superseding request (e.g. a second deep link arriving while this dialog was
 		// already showing) overwrote pendingCloseCallback, cancelling *this* dialog must not
@@ -2865,30 +2868,32 @@ open class EditorHandlerActivity :
 		}
 
 		// OPTION 1: Close without saving
-		builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
-			dialog.dismiss()
-			closeDialogAnswered = true
-			// Committed in the same breath: there is no write to wait on, and closeProject() runs
-			// below unconditionally. Only "Save and close" has a window between answered and
-			// committed.
-			closeCommitted = true
+		if (hasUnsavedChanges) {
+			builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
+				dialog.dismiss()
+				closeDialogAnswered = true
+				// Committed in the same breath: there is no write to wait on, and closeProject() runs
+				// below unconditionally. Only "Save and close" has a window between answered and
+				// committed.
+				closeCommitted = true
 
-			for (i in 0 until editorViewModel.getOpenedFileCount()) {
-				(content.editorContainer.getChildAt(i) as? CodeEditorView)?.editor?.markUnmodified()
+				for (i in 0 until editorViewModel.getOpenedFileCount()) {
+					(content.editorContainer.getChildAt(i) as? CodeEditorView)?.editor?.markUnmodified()
+				}
+
+				// Activity is finishing either way (closeProject defers the finish() until the floating
+				// tabs are closed, but nothing can cancel it); no need to reset confirmCloseInProgress.
+				// Null out pendingCloseCallback now so a later request arriving before onDestroy()
+				// actually runs (confirmCloseInProgress stays stuck true) parks its own callback instead
+				// of this already-consumed one being read and invoked again by onDestroy()'s drain below.
+				val onClosedNow = pendingCloseCallback
+				pendingCloseCallback = null
+				closeProject(saveFloatingFiles = false, onClosed = onClosedNow)
 			}
-
-			// Activity is finishing either way (closeProject defers the finish() until the floating
-			// tabs are closed, but nothing can cancel it); no need to reset confirmCloseInProgress.
-			// Null out pendingCloseCallback now so a later request arriving before onDestroy()
-			// actually runs (confirmCloseInProgress stays stuck true) parks its own callback instead
-			// of this already-consumed one being read and invoked again by onDestroy()'s drain below.
-			val onClosedNow = pendingCloseCallback
-			pendingCloseCallback = null
-			closeProject(saveFloatingFiles = false, onClosed = onClosedNow)
 		}
 
 		// OPTION 2: Save and close
-		builder.setPositiveButton(string.save_and_close) { dialog, _ ->
+		builder.setPositiveButton(if (hasUnsavedChanges) string.save_and_close else string.close) { dialog, _ ->
 			dialog.dismiss()
 			closeDialogAnswered = true
 
