@@ -20,6 +20,7 @@ import org.appdevforall.codeonthego.plugins.services.KeymapTarget
 import org.appdevforall.codeonthego.plugins.services.KeymapUserEntry
 import org.appdevforall.codeonthego.plugins.services.KeymapWriteResult
 import org.appdevforall.codeonthego.plugins.services.UserKeymap
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The [KeymapSource] plugins read and edit the keymap through.
@@ -87,17 +88,36 @@ class KeymapSourceImpl(
 }
 
 /**
- * The registered actions as (ID, label) pairs. The registry's per-location maps are not
- * thread-safe and the UI changes them on the main thread, so they are read there. Never call this
- * on the main thread: it would block waiting for itself.
+ * Every action registered in this process so far, as (ID, label) pairs: the live registry plus
+ * [SeenActions]. The registry's per-location maps are not thread-safe and the UI changes them on
+ * the main thread, so they are read there. Never call this on the main thread: it would block
+ * waiting for itself.
  */
 fun registeredActions(): List<Pair<String, String>> =
 	runBlocking(Dispatchers.Main) {
-		val registry = ActionsRegistry.getInstance()
-		ActionItem.Location.entries.flatMap { location ->
-			registry.getActions(location).values.map { it.id to it.label }
+		SeenActions.remember(ActionsRegistry.getInstance())
+		SeenActions.all()
+	}
+
+/**
+ * The actions seen registered in this process, by ID. The editor clears its toolbar, file-tab
+ * and file-tree actions whenever it pauses, which it always is while a plugin's settings screen
+ * is open, so the live registry alone would list none of them. Call [remember] on the main thread,
+ * where the registry is changed.
+ */
+object SeenActions {
+	private val labels = ConcurrentHashMap<String, String>()
+
+	/** Records every action [registry] holds now. A later label for the same ID replaces the earlier. */
+	fun remember(registry: ActionsRegistry) {
+		ActionItem.Location.entries.forEach { location ->
+			registry.getActions(location).values.forEach { labels[it.id] = it.label }
 		}
 	}
+
+	/** The recorded actions as (ID, label) pairs. */
+	fun all(): List<Pair<String, String>> = labels.map { (id, label) -> id to label }
+}
 
 internal fun ShortcutContext.toApi(): KeymapContext = KeymapContext.entries.first { KEYMAP_CONTEXT_NAMES[it.fileName] == this }
 
