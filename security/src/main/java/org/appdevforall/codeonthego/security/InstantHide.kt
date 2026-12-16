@@ -107,15 +107,18 @@ object InstantHide {
 	internal fun watchWindow(rootView: View) {
 		val window = rootView.phoneWindow ?: return
 		val activity = window.context.activity() ?: return
-		if (window === activity.window || !watchedWindows.add(window)) return
+		if (window === activity.window) return
+		// Each show of a dialog attaches its views to a new tree observer, so this listener is added at
+		// every show; the window's callback, and with it the interceptors below, lasts.
+		rootView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
+			controllers[activity]?.onDialogFocusMoved(window, newFocus)
+		}
+		if (!watchedWindows.add(window)) return
 		// Looked up at each event: the dialog outlives neither its activity nor that activity's controller.
 		window.touchEventInterceptors += OnTouchEventListener { controllers[activity]?.onTouchEvent(it) }
 		window.keyEventInterceptors += OnKeyEventListener { controllers[activity]?.onUserInput() }
 		window.onWindowFocusChangedListeners +=
 			OnWindowFocusChangedListener { hasFocus -> controllers[activity]?.onDialogFocusChanged(window, hasFocus) }
-		rootView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
-			controllers[activity]?.onDialogFocusMoved(window, newFocus)
-		}
 	}
 
 	private fun Context.activity(): Activity? {
@@ -173,11 +176,11 @@ object InstantHide {
 		activity.finish()
 	}
 
-	/** Whether the soft keyboard shows over [activity]. Robolectric has no keyboard, so tests replace it. */
-	internal var keyboardShown: (Activity) -> Boolean = ::softKeyboardShown
+	/** Whether the soft keyboard shows over [window]. Robolectric has no keyboard, so tests replace it. */
+	internal var keyboardShown: (Window) -> Boolean = ::softKeyboardShown
 
-	internal fun softKeyboardShown(activity: Activity): Boolean =
-		ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+	internal fun softKeyboardShown(window: Window): Boolean =
+		ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
 	/**
 	 * Re-applies FLAG_SECURE to every activity that has a controller, at once, for a caller that has

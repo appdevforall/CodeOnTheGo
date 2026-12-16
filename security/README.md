@@ -26,10 +26,11 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
   which wraps their `InputConnection` (ADFA-7656). A dialog is a window of its own: `InstantHide`
   learns of each one through [Curtains](https://github.com/square/curtains), which LeakCanary also uses,
   and feeds its touches, keys and text-field typing to the activity's timer (ADFA-7657). When the timer
-  runs out while a popup (a menu, a dropdown) or a system dialog has the focus, or while the soft keyboard shows over a view whose typing is not seen (a Compose field, a
-  WebView, a plugin's view), it starts again instead of hiding. The keyboard opening or closing, and
-  the window getting the focus back, reset it too. A phone left like that still hides when its screen
-  times out.
+  runs out while a popup (a menu, a dropdown) or a system dialog has the focus, or while the soft
+  keyboard shows over a view whose typing is not seen (a Compose field, a WebView, a plugin's view),
+  on the activity's window or a focused dialog's, it starts again instead of hiding. The keyboard
+  opening or closing over the activity's window, and the window getting the focus back, reset it too;
+  over a dialog only the typing does. A phone left like that still hides when its screen times out.
 
 Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
@@ -88,6 +89,8 @@ be watched, so a three-finger tap on one does nothing, and while a focusable one
 not hide for inactivity. A tap on a popup that does not take the focus, such as the completion list, does
 not count as input. The Instant Hide summary in Settings warns of this. Curtains reaches the app's
 windows through hidden APIs; if a future Android blocks them, dialogs fall back to the popups' behaviour.
+A dialog built on a context that is not an activity (the application's, for example) belongs to no
+activity's timer, so it behaves as a popup too.
 
 ## Pieces
 

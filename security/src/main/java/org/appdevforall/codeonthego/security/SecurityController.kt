@@ -52,14 +52,14 @@ import org.appdevforall.codeonthego.resources.R as ResR
  *
  * @param gesturesEnabled false where the triggers must not fire; FLAG_SECURE still applies.
  * @param onHide runs on every hide, before the disguise starts.
- * @param keyboardShown whether the soft keyboard shows over the activity.
+ * @param keyboardShown whether the soft keyboard shows over a window: the activity's, or a dialog's.
  */
 internal class SecurityController(
 	private val activity: Activity,
 	private val gesturesEnabled: Boolean,
 	private val onHide: (Context) -> Unit,
 	private val state: HideState,
-	private val keyboardShown: (Activity) -> Boolean,
+	private val keyboardShown: (Window) -> Boolean,
 ) {
 	companion object {
 		private const val TAG = "SecurityController"
@@ -94,7 +94,7 @@ internal class SecurityController(
 	private var keyboardWasShown = false
 	private val keyboardWatcher =
 		ViewTreeObserver.OnGlobalLayoutListener {
-			val shown = keyboardShown(activity)
+			val shown = keyboardShown(activity.window)
 			if (shown != keyboardWasShown) {
 				keyboardWasShown = shown
 				onUserInput()
@@ -120,7 +120,7 @@ internal class SecurityController(
 			) {}
 
 			override fun afterTextChanged(s: Editable?) {
-				if (keyboardShown(activity)) onUserInput()
+				if (keyboardShown(activity.window)) onUserInput()
 			}
 		}
 	private var watchedField: EditText? = null
@@ -147,7 +147,8 @@ internal class SecurityController(
 			) {}
 
 			override fun afterTextChanged(s: Editable?) {
-				if (focusedDialog != null) onUserInput()
+				val dialog = focusedDialog ?: return
+				if (keyboardShown(dialog)) onUserInput()
 			}
 		}
 	private var watchedDialogField: EditText? = null
@@ -201,7 +202,7 @@ internal class SecurityController(
 			hideDetector = GestureDetectorHelper.ThreeFingerTapDetector(activity) { triggerInstantHide() }
 			faceDown.reset()
 			gravitySensor?.let { sensorManager?.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI) }
-			keyboardWasShown = keyboardShown(activity)
+			keyboardWasShown = keyboardShown(activity.window)
 			activity.window.decorView.viewTreeObserver.apply {
 				addOnGlobalLayoutListener(keyboardWatcher)
 				addOnGlobalFocusChangeListener(focusWatcher)
@@ -223,6 +224,9 @@ internal class SecurityController(
 			removeOnGlobalFocusChangeListener(focusWatcher)
 		}
 		watchField(null)
+		// A dialog need not report losing the focus when another activity covers this one.
+		focusedDialog = null
+		watchDialogField(null)
 		stopInactivityTimer()
 	}
 
@@ -302,7 +306,8 @@ internal class SecurityController(
 	private fun userMayBeActive(): Boolean {
 		val dialog = focusedDialog
 		if (dialog == null && !activity.hasWindowFocus()) return true
-		return keyboardShown(activity) && !typingSeenIn(dialog?.currentFocus ?: activity.currentFocus)
+		// A focused dialog is the keyboard's target, so the keyboard shows over its window.
+		return keyboardShown(dialog ?: activity.window) && !typingSeenIn(dialog?.currentFocus ?: activity.currentFocus)
 	}
 
 	private fun typingSeenIn(view: View?): Boolean = view is EditText || (view != null && ImeInput.isWatched(view))
