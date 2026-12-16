@@ -6,6 +6,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.utils.TrackedFlashbar
 import org.slf4j.LoggerFactory
+import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 
 private val logger = LoggerFactory.getLogger("BundledFailureReport")
@@ -39,9 +40,7 @@ suspend fun List<FailureLog>.reportFailures(
 	val failures =
 		withContext(io) {
 			flatMap { log ->
-				runCatching { log.unreportedFailures() }
-					.onFailure { logger.warn("Could not read failures from {}", log.javaClass.simpleName, it) }
-					.getOrDefault(emptyList())
+				fileOrNull("Could not read failures from {}", log.javaClass.simpleName) { log.unreportedFailures() }.orEmpty()
 			}.distinctBy { it.pluginId to it.message }
 		}
 	if (failures.isEmpty()) return
@@ -65,7 +64,26 @@ private suspend fun List<FailureLog>.markReported(
 	failures: List<BundledPluginFailure>,
 ) = withContext(NonCancellable + io) {
 	forEach { log ->
-		runCatching { log.markReported(failures) }
-			.onFailure { logger.warn("Could not mark failures reported in {}", log.javaClass.simpleName, it) }
+		fileOrNull("Could not mark failures reported in {}", log.javaClass.simpleName) { log.markReported(failures) }
 	}
 }
+
+/**
+ * Runs [block], and logs [warning] and returns null on the file errors reading or writing a record
+ * can raise. The caller falls back: no failures to show, or a report shown again next time. Anything
+ * else is a bug and propagates.
+ */
+private inline fun <T> fileOrNull(
+	warning: String,
+	subject: Any,
+	block: () -> T,
+): T? =
+	try {
+		block()
+	} catch (e: IOException) {
+		logger.warn(warning, subject, e)
+		null
+	} catch (e: SecurityException) {
+		logger.warn(warning, subject, e)
+		null
+	}

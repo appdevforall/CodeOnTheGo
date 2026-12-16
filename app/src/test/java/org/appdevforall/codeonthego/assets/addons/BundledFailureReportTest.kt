@@ -6,15 +6,18 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.appdevforall.codeonthego.utils.TrackedFlashbar
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
@@ -188,4 +191,38 @@ class BundledFailureReportTest {
 			assertThat(loads.unreportedFailures()).isEmpty()
 			assertThat(record.unreportedFailures()).isEmpty()
 		}
+
+	private class ThrowingLog(
+		val error: Throwable,
+	) : FailureLog {
+		override fun unreportedFailures(): List<BundledPluginFailure> = throw error
+
+		override fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure> = throw error
+	}
+
+	@Test
+	fun `a log that cannot be read is skipped, and the other log's failures still show and are marked`() =
+		runTest {
+			val unreadable = ThrowingLog(IOException("disk gone"))
+
+			val report = launch { listOf(unreadable, record).reportFailures(EmptyCoroutineContext) { FakeBar(it).also(bars::add) } }
+			runCurrent()
+			assertThat(bars.single().failures).containsExactly(BundledPluginFailure("com.example.one", "boom"))
+
+			bars.single().dismissed.complete(true)
+			runCurrent()
+
+			assertThat(report.isCompleted).isTrue()
+			assertThat(record.unreportedFailures()).isEmpty()
+		}
+
+	@Test
+	fun `an error other than a file error is not swallowed`() {
+		val broken = ThrowingLog(IllegalStateException("bug"))
+
+		assertThrows(IllegalStateException::class.java) {
+			runBlocking { listOf(broken, record).reportFailures(EmptyCoroutineContext) { FakeBar(it).also(bars::add) } }
+		}
+		assertThat(bars).isEmpty()
+	}
 }
