@@ -215,4 +215,30 @@ class GradleBuildTunerTest {
 
 		assertThat(strategy).isInstanceOf(ThermalSafeStrategy::class.java)
 	}
+
+	@Test
+	fun `balanced tier gives the kotlin daemon at least the gradle daemon metaspace`() {
+		val config = BalancedStrategy.tune(MID_PERF_DEVICE, BuildProfile(isDebugBuild = true))
+		assertThat(kotlinDaemonJvm(config).maxMetaspaceSizeMb)
+			.isAtLeast(config.gradle.jvm.maxMetaspaceSizeMb)
+	}
+
+	@Test
+	fun `high performance tier gives the kotlin daemon at least the gradle daemon metaspace`() {
+		val config = HighPerformanceStrategy.tune(HIGH_PERF_DEVICE, BuildProfile(isDebugBuild = true))
+		assertThat(kotlinDaemonJvm(config).maxMetaspaceSizeMb)
+			.isAtLeast(config.gradle.jvm.maxMetaspaceSizeMb)
+	}
+
+	@Test
+	fun `high performance tier gives the gradle daemon at least 1GB metaspace`() {
+		val config = HighPerformanceStrategy.tune(HIGH_PERF_DEVICE, BuildProfile(isDebugBuild = true))
+		assertThat(config.gradle.jvm.maxMetaspaceSizeMb).isAtLeast(1024)
+	}
+
+	private fun kotlinDaemonJvm(config: GradleTuningConfig): JvmConfig {
+		val kotlin = config.kotlin
+		assertThat(kotlin).isInstanceOf(KotlinCompilerExecution.Daemon::class.java)
+		return (kotlin as KotlinCompilerExecution.Daemon).jvm
+	}
 }

@@ -12,7 +12,7 @@ object BalancedStrategy : GradleTuningStrategy {
 
 	// AGP + Kotlin class metadata alone needs more than a few hundred MB, so a tighter
 	// cap dies in OutOfMemoryError: Metaspace part-way through :app:assembleDebug even
-	// on 3-4GB devices. Matches HighPerformance.
+	// on 3-4GB devices.
 	const val GRADLE_METASPACE_MB = 384
 	const val GRADLE_CODE_CACHE_MB = 128
 
@@ -25,7 +25,9 @@ object BalancedStrategy : GradleTuningStrategy {
 
 	const val GRADLE_VFS_WATCH_MEMORY_REQUIRED_MB = 5 * 1024 // 5GB
 
-	const val KOTLIN_METASPACE_MB = 128
+	// The shared Kotlin daemon loads the compiler and its plugins too, and 128m died in
+	// OutOfMemoryError: Metaspace building a multi-module project on a 12GB device.
+	const val KOTLIN_METASPACE_MB = GRADLE_METASPACE_MB
 	const val KOTLIN_CODE_CACHE_MB = 128
 
 	const val AAPT2_MIN_THREADS = 2
