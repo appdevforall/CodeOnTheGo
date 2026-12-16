@@ -17,6 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -28,12 +29,14 @@ import org.robolectric.annotation.Config
 class DeleteProjectListAdapterTest {
 	private lateinit var context: Context
 	private var errorContainer = 0
+	private var onErrorContainer = 0
 
 	@Before
 	fun setUp() {
 		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 		context = ContextThemeWrapper(activity, R.style.Theme_AndroidIDE_Material3)
 		errorContainer = MaterialColors.getColor(context, com.google.android.material.R.attr.colorErrorContainer, "")
+		onErrorContainer = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnErrorContainer, "")
 	}
 
 	private fun row(checked: Boolean): CardView {
@@ -46,12 +49,21 @@ class DeleteProjectListAdapterTest {
 
 	private fun CardView.badge() = findViewById<TextView>(R.id.icon)
 
+	private fun CardView.name() = findViewById<TextView>(R.id.project_name)
+
+	private fun CardView.date() = findViewById<TextView>(R.id.projectDate)
+
+	private fun assertMarked(row: CardView) {
+		assertThat(row.cardBackgroundColor.defaultColor).isEqualTo(errorContainer)
+		assertThat(row.name().currentTextColor).isEqualTo(onErrorContainer)
+		assertThat(row.date().currentTextColor).isEqualTo(onErrorContainer)
+		assertThat(row.badge().text.toString()).isEmpty()
+		assertThat(shadowOf(row.badge().background).createdFromResId).isEqualTo(R.drawable.bg_project_marked_for_deletion)
+	}
+
 	@Test
 	fun givenASelectedProject_whenItsRowIsShown_thenTheRowIsRedWithAnX() {
-		val row = row(checked = true)
-
-		assertThat(row.cardBackgroundColor.defaultColor).isEqualTo(errorContainer)
-		assertThat(row.badge().text.toString()).isEmpty()
+		assertMarked(row(checked = true))
 	}
 
 	@Test
@@ -60,18 +72,25 @@ class DeleteProjectListAdapterTest {
 
 		assertThat(row.cardBackgroundColor.defaultColor).isNotEqualTo(errorContainer)
 		assertThat(row.badge().text.toString()).isEqualTo("WE")
+		assertThat(shadowOf(row.badge().background).createdFromResId).isNotEqualTo(R.drawable.bg_project_marked_for_deletion)
 	}
 
 	@Test
 	fun givenAnUnselectedProject_whenTappedTwice_thenItsRowIsMarkedAndThenUnmarked() {
 		val row = row(checked = false)
+		val cardColor = row.cardBackgroundColor
+		val nameColor = row.name().currentTextColor
+		val dateColor = row.date().currentTextColor
+		val initialsBadge = row.badge().background
 
 		row.performClick()
-		assertThat(row.cardBackgroundColor.defaultColor).isEqualTo(errorContainer)
-		assertThat(row.badge().text.toString()).isEmpty()
+		assertMarked(row)
 
 		row.performClick()
-		assertThat(row.cardBackgroundColor.defaultColor).isNotEqualTo(errorContainer)
+		assertThat(row.cardBackgroundColor).isEqualTo(cardColor)
+		assertThat(row.name().currentTextColor).isEqualTo(nameColor)
+		assertThat(row.date().currentTextColor).isEqualTo(dateColor)
 		assertThat(row.badge().text.toString()).isEqualTo("WE")
+		assertThat(row.badge().background).isSameInstanceAs(initialsBadge)
 	}
 }

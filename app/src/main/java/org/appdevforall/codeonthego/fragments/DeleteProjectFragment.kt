@@ -180,6 +180,7 @@ class DeleteProjectFragment : BaseFragment() {
 
 	private fun showDeleteDialog() {
 		val selected = adapter?.getSelectedProjects().orEmpty()
+		if (selected.isEmpty()) return
 		val dialog =
 			deleteProjectsDialog(requireContext(), selected.map { it.name }) {
 				recentProjectsViewModel.deleteSelectedProjects(selected.map { it.path })
