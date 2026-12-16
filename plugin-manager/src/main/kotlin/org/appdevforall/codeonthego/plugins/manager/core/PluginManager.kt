@@ -64,6 +64,7 @@ import org.appdevforall.codeonthego.plugins.manager.services.IdeEditorTabService
 import org.appdevforall.codeonthego.plugins.manager.services.IdeEnvironmentServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeFeatureFlagServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeFileServiceImpl
+import org.appdevforall.codeonthego.plugins.manager.services.IdeKeymapServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeLogServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeProjectManipulationServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeProjectServiceImpl
@@ -74,6 +75,7 @@ import org.appdevforall.codeonthego.plugins.manager.services.IdeTerminalServiceI
 import org.appdevforall.codeonthego.plugins.manager.services.IdeThemeServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeTooltipServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeUIServiceImpl
+import org.appdevforall.codeonthego.plugins.manager.services.KeymapSource
 import org.appdevforall.codeonthego.plugins.manager.services.PluginBuildService
 import org.appdevforall.codeonthego.plugins.manager.services.PluginWorkspaceEvents
 import org.appdevforall.codeonthego.plugins.manager.snippets.PluginSnippetManager
@@ -87,6 +89,7 @@ import org.appdevforall.codeonthego.plugins.services.IdeEditorTabService
 import org.appdevforall.codeonthego.plugins.services.IdeEnvironmentService
 import org.appdevforall.codeonthego.plugins.services.IdeFeatureFlagService
 import org.appdevforall.codeonthego.plugins.services.IdeFileService
+import org.appdevforall.codeonthego.plugins.services.IdeKeymapService
 import org.appdevforall.codeonthego.plugins.services.IdeLogService
 import org.appdevforall.codeonthego.plugins.services.IdeProjectManipulationService
 import org.appdevforall.codeonthego.plugins.services.IdeProjectService
@@ -441,6 +444,22 @@ class PluginManager private constructor(
 		// Never cleared, so once compareAndSet fails, get() is the installed source.
 		check(debuggerEndpointSource.compareAndSet(null, source) || debuggerEndpointSource.get() === source) {
 			"A different SQLite debugger endpoint source is already installed"
+		}
+	}
+
+	/** Where [IdeKeymapService] reads and writes. Private, like [debuggerEndpointSource]. */
+	private val keymapSource = AtomicReference<KeymapSource?>()
+
+	/**
+	 * Installs where every plugin's [IdeKeymapService] reads and writes the keymap. Same rules as
+	 * [installDebuggerEndpointSource]: installing the same source again does nothing, and a different
+	 * one fails rather than replace it for every plugin.
+	 *
+	 * @throws IllegalStateException if a different source is already installed
+	 */
+	fun installKeymapSource(source: KeymapSource) {
+		check(keymapSource.compareAndSet(null, source) || keymapSource.get() === source) {
+			"A different keymap source is already installed"
 		}
 	}
 
@@ -1719,6 +1738,19 @@ class PluginManager private constructor(
 				// The only close a plugin loaded as disabled needs: it stays closed through its own
 				// initialize() and after, until enablePlugin reopens it.
 				startOpen = getPluginState(pluginId),
+			)
+		}
+
+		registerServiceWithErrorHandling(
+			pluginServiceRegistry,
+			IdeKeymapService::class.java,
+			pluginId,
+			"keymap",
+		) {
+			IdeKeymapServiceImpl(
+				pluginId = pluginId,
+				permissions = permissions,
+				sourceProvider = keymapSource::get,
 			)
 		}
 
