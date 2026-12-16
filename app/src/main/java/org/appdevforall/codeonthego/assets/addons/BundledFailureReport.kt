@@ -5,7 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.utils.TrackedFlashbar
+import org.slf4j.LoggerFactory
 import kotlin.coroutines.CoroutineContext
+
+private val logger = LoggerFactory.getLogger("BundledFailureReport")
 
 /**
  * Shows the failures the user has not been told about with [show], and marks them reported only once
@@ -35,7 +38,11 @@ suspend fun List<FailureLog>.reportFailures(
 ) {
 	val failures =
 		withContext(io) {
-			flatMap { log -> runCatching { log.unreportedFailures() }.getOrDefault(emptyList()) }
+			flatMap { log ->
+				runCatching { log.unreportedFailures() }
+					.onFailure { logger.warn("Could not read failures from {}", log.javaClass.simpleName, it) }
+					.getOrDefault(emptyList())
+			}
 				.distinctBy { it.pluginId to it.message }
 		}
 	if (failures.isEmpty()) return
@@ -57,4 +64,9 @@ suspend fun List<FailureLog>.reportFailures(
 private suspend fun List<FailureLog>.markReported(
 	io: CoroutineContext,
 	failures: List<BundledPluginFailure>,
-) = withContext(NonCancellable + io) { forEach { log -> runCatching { log.markReported(failures) } } }
+) = withContext(NonCancellable + io) {
+	forEach { log ->
+		runCatching { log.markReported(failures) }
+			.onFailure { logger.warn("Could not mark failures reported in {}", log.javaClass.simpleName, it) }
+	}
+}

@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.assets.addons
 
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
 import java.util.Properties
@@ -46,9 +47,11 @@ class PluginLoadFailureRecord(
 			}
 			failures
 		} catch (e: IOException) {
+			logger.warn("Could not read {}", file, e)
 			emptyList()
 		} catch (e: IllegalArgumentException) {
 			// Properties.load on a malformed escape.
+			logger.warn("Could not read {}", file, e)
 			emptyList()
 		}
 	}
@@ -129,6 +132,8 @@ class PluginLoadFailureRecord(
 		private const val FAILURE = "failure"
 
 		// One instance per file, so @Synchronized serializes the start-up, the setup and the screen in front.
+		private val logger = LoggerFactory.getLogger(PluginLoadFailureRecord::class.java)
+
 		private val instances = ConcurrentHashMap<String, PluginLoadFailureRecord>()
 
 		/** The record for [filesDir]. Never throws, as [BundledAddonsRecord.inFilesDir]. */
@@ -138,6 +143,7 @@ class PluginLoadFailureRecord(
 				try {
 					file.canonicalPath
 				} catch (e: IOException) {
+					logger.warn("Could not resolve {}, using its absolute path", file, e)
 					file.absolutePath
 				}
 			return instances.computeIfAbsent(key) { PluginLoadFailureRecord(File(it)) }
