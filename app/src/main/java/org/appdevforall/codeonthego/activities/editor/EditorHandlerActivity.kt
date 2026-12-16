@@ -1242,14 +1242,14 @@ open class EditorHandlerActivity :
 			// `== Position.NONE` "nothing found" sentinel check elsewhere in the app (e.g.
 			// GoToDefinition, FindUsages, OrganizeImportsAction) for the rest of the process.
 			val range = selection ?: Range(Range.NONE)
-			val isImage = withContext(Dispatchers.IO) { ImageUtils.isImage(file) }
-			if (isImage) {
-				openImage(this@EditorHandlerActivity, file)
+			val pluginHandled = IDEApplication.getPluginManager()?.delegateFileOpen(file) ?: false
+			if (pluginHandled) {
 				return@withContext null
 			}
 
-			val pluginHandled = IDEApplication.getPluginManager()?.delegateFileOpen(file) ?: false
-			if (pluginHandled) {
+			val isImage = withContext(Dispatchers.IO) { ImageUtils.isImage(file) }
+			if (isImage) {
+				openImage(this@EditorHandlerActivity, file)
 				return@withContext null
 			}
 
