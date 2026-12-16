@@ -1242,14 +1242,14 @@ open class EditorHandlerActivity :
 			// `== Position.NONE` "nothing found" sentinel check elsewhere in the app (e.g.
 			// GoToDefinition, FindUsages, OrganizeImportsAction) for the rest of the process.
 			val range = selection ?: Range(Range.NONE)
-			val isImage = withContext(Dispatchers.IO) { ImageUtils.isImage(file) }
-			if (isImage) {
-				openImage(this@EditorHandlerActivity, file)
+			val pluginHandled = IDEApplication.getPluginManager()?.delegateFileOpen(file) ?: false
+			if (pluginHandled) {
 				return@withContext null
 			}
 
-			val pluginHandled = IDEApplication.getPluginManager()?.delegateFileOpen(file) ?: false
-			if (pluginHandled) {
+			val isImage = withContext(Dispatchers.IO) { ImageUtils.isImage(file) }
+			if (isImage) {
+				openImage(this@EditorHandlerActivity, file)
 				return@withContext null
 			}
 
@@ -2620,8 +2620,20 @@ open class EditorHandlerActivity :
 		val fileCount = editorViewModel.getOpenedFileCount()
 		for (i in 0 until fileCount) {
 			pluginManager?.notifyFileClosed(editorViewModel.getOpenedFile(i))
-			getEditorAtIndex(i)?.close()
 		}
+		// Not through getEditorAtIndex: it finds nothing once the activity is finishing, and preDestroy
+		// closes the files then. An editor left open stays registered with EventBus, the breakpoints and
+		// the actions registry, and keeps the destroyed activity alive. Deferred while a save is in flight,
+		// since closing nulls the file that save is about to read.
+		val editors =
+			_binding
+				?.content
+				?.editorContainer
+				?.children
+				?.filterIsInstance<CodeEditorView>()
+				?.toList()
+				.orEmpty()
+		editorViewModel.whenNoSaves { editors.forEach { it.close() } }
 
 		// Close all plugin tabs
 		val pluginTabIds = this.pluginTabIndices.keys.toList()
