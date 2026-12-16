@@ -60,6 +60,9 @@ class CommandRegistry(
 		reportedShadowedIds.remove(id)
 	}
 
+	/** Returns the registered commands, without the actions [find] falls back to. */
+	fun commands(): List<Command> = commands.values.toList()
+
 	/**
 	 * Returns the command registered under [id], else the action with that ID
 	 * wrapped as a command, else null.
