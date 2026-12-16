@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.text.SpannableStringBuilder
+import android.text.TextUtils
 import org.appdevforall.codeonthego.resources.R
 import org.slf4j.LoggerFactory
 
@@ -15,9 +16,15 @@ object OverlayPermissionGuide {
 
 	fun showRestrictedSettingsDialog(context: Context) {
 		val message = SpannableStringBuilder()
-		message.append(context.getString(R.string.permission_overlay_restricted_dialog_message))
+		val appName = context.getString(R.string.app_name)
+		message.append(context.getString(R.string.permission_overlay_restricted_dialog_message, appName))
 		message.append("\n\n")
-		message.appendOrderedList(*context.resources.getStringArray(R.array.overlay_restricted_settings_steps))
+		message.appendOrderedList(
+			*context.resources
+				.getStringArray(R.array.overlay_restricted_settings_steps)
+				.map { it.format(TextUtils.htmlEncode(appName)) }
+				.toTypedArray(),
+		)
 
 		DialogUtils
 			.newMaterialDialogBuilder(context)

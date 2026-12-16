@@ -95,7 +95,12 @@ class AutomationEndToEndTest : TestCase() {
 									}
 									description {
 										isVisible()
-										hasText(item.description)
+										hasText(
+											targetContext.getString(
+												item.description,
+												targetContext.getString(org.appdevforall.codeonthego.R.string.app_name),
+											),
+										)
 									}
 									grantButton {
 										isVisible()
