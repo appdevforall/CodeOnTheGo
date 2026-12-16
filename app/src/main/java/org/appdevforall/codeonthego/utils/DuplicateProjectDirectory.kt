@@ -9,8 +9,8 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * Copies the project in [source] to the new folder [target], without the IDE's cache folder; links
- * are copied as links.
+ * Copies the project in [source] to the new folder [target], without the IDE's cache folders at its
+ * top level; links are copied as links.
  *
  * Throws [java.nio.file.FileAlreadyExistsException] when [target] exists, and removes the partial
  * copy when any other part of the copy fails.

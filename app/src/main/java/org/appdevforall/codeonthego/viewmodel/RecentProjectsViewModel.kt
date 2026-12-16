@@ -40,6 +40,7 @@ import org.appdevforall.codeonthego.utils.reconcileRecentProjectLocations
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
+import java.util.TreeSet
 
 enum class SortCriteria {
 	NAME,
@@ -377,6 +378,16 @@ class RecentProjectsViewModel(
 		}
 	}
 
+	/** Every name already used in the folder [project] is in, [project]'s own included; lookups ignore case. */
+	suspend fun siblingNames(project: ProjectFile): Set<String> =
+		withContext(Dispatchers.IO) {
+			File(project.path)
+				.parentFile
+				?.list()
+				.orEmpty()
+				.toCollection(TreeSet(String.CASE_INSENSITIVE_ORDER))
+		}
+
 	/** Copies [project] to a new folder named [newName] beside it and adds the copy to Recents. */
 	fun duplicateProject(
 		project: ProjectFile,
@@ -411,12 +422,10 @@ class RecentProjectsViewModel(
 				),
 			)
 			added = true
-		} catch (e: IOException) {
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
 			logger.error("Failed to duplicate {} as {}", source, target, e)
-		} catch (e: SQLException) {
-			logger.error("Failed to add the duplicate {} to Recents", target, e)
-		} catch (e: SecurityException) {
-			logger.error("Not allowed to duplicate {} as {}", source, target, e)
 		} finally {
 			if (copied && !added) FileUtils.delete(target)
 		}

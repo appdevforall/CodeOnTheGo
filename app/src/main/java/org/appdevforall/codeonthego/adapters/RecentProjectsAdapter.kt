@@ -45,7 +45,7 @@ class RecentProjectsAdapter(
 	private val onRemoveProjectClick: (ProjectFile) -> Unit,
 	private val onFileRenamed: (RenamedFile) -> Unit,
 	private val onInfoClick: (ProjectFile) -> Unit,
-	private val onDuplicateClick: (ProjectFile, String) -> Unit,
+	private val onDuplicateClick: (ProjectFile) -> Unit,
 	private val renameTargetExists: (ProjectFile, String) -> Boolean,
 ) : RecyclerView.Adapter<RecentProjectsAdapter.ProjectViewHolder>() {
 	private var projectOptionsPopup: PopupWindow? = null
@@ -188,7 +188,7 @@ class RecentProjectsAdapter(
 		}
 
 		duplicateItem.setOnClickListener {
-			promptDuplicateProject(view.context, project)
+			onDuplicateClick(project)
 			popupWindow.dismiss()
 		}
 
@@ -258,10 +258,11 @@ class RecentProjectsAdapter(
 		val oldName = project.name
 		promptProjectName(
 			view.context,
-			project,
 			title = R.string.rename_project,
 			confirm = R.string.rename,
 			initialName = oldName,
+			unchangedName = oldName,
+			isNameTaken = { renameTargetExists(project, it) },
 			dialogTooltipTag = PROJECT_RENAME_DIALOG,
 		) { newName ->
 			val oldPath = project.path
@@ -292,9 +293,16 @@ class RecentProjectsAdapter(
 		}
 	}
 
-	private fun promptDuplicateProject(
+	/**
+	 * Asks for the name of a copy of [project], suggesting the first free one, and passes it to [onConfirm].
+	 *
+	 * [takenNames] must ignore case when looked up, as shared storage does.
+	 */
+	fun promptDuplicateProject(
 		context: Context,
 		project: ProjectFile,
+		takenNames: Set<String>,
+		onConfirm: (String) -> Unit,
 	) {
 		val suggestedName =
 			generateSequence(1) { it + 1 }
@@ -304,27 +312,29 @@ class RecentProjectsAdapter(
 					} else {
 						context.getString(R.string.duplicate_project_name_numbered, project.name, copyNumber)
 					}
-				}.first { !renameTargetExists(project, it) }
+				}.first { it !in takenNames }
 		promptProjectName(
 			context,
-			project,
 			title = R.string.duplicate_project,
 			confirm = R.string.duplicate,
 			initialName = suggestedName,
+			unchangedName = null,
+			isNameTaken = takenNames::contains,
 			dialogTooltipTag = PROJECT_DUPLICATE_DIALOG,
-		) { newName -> onDuplicateClick(project, newName) }
+			onConfirm = onConfirm,
+		)
 	}
 
 	private fun promptProjectName(
 		context: Context,
-		project: ProjectFile,
 		@StringRes title: Int,
 		@StringRes confirm: Int,
 		initialName: String,
+		unchangedName: String?,
+		isNameTaken: (String) -> Boolean,
 		dialogTooltipTag: String,
 		onConfirm: (String) -> Unit,
 	) {
-		val oldName = project.name
 		val builder = MaterialAlertDialogBuilder(context).setTitle(title)
 
 		val binding = RenameProjectTextinputBinding.inflate(LayoutInflater.from(context))
@@ -384,32 +394,32 @@ class RecentProjectsAdapter(
 				) {}
 
 				override fun afterTextChanged(s: Editable?) {
-					validateProjectName(binding.textinputLayout, project, s.toString().trim(), oldName, dialog)
+					validateProjectName(binding.textinputLayout, s.toString().trim(), unchangedName, isNameTaken, dialog)
 				}
 			},
 		)
 
 		validateProjectName(
 			binding.textinputLayout,
-			project,
 			binding.textinputEdittext.text
 				.toString()
 				.trim(),
-			oldName,
+			unchangedName,
+			isNameTaken,
 			dialog,
 		)
 	}
 
 	private fun validateProjectName(
 		inputLayout: TextInputLayout,
-		project: ProjectFile,
 		newName: String,
-		oldName: String,
+		unchangedName: String?,
+		isNameTaken: (String) -> Boolean,
 		dialog: AlertDialog,
 	) {
 		val positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
 		when {
-			newName == oldName -> {
+			newName == unchangedName -> {
 				positiveButton.isEnabled = false
 				inputLayout.error = null
 			}
@@ -428,7 +438,7 @@ class RecentProjectsAdapter(
 				positiveButton.isEnabled = false
 			}
 
-			newName != oldName && renameTargetExists(project, newName) -> {
+			isNameTaken(newName) -> {
 				inputLayout.error =
 					dialog.context.getString(R.string.msg_current_name_unavailable)
 				positiveButton.isEnabled = false

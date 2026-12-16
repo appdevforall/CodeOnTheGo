@@ -434,7 +434,7 @@ class RecentProjectsFragment : BaseFragment() {
 						onRemoveProjectClick = viewModel::deleteProject,
 						onFileRenamed = viewModel::updateProject,
 						onInfoClick = { project -> openProjectInfo(project) },
-						onDuplicateClick = viewModel::duplicateProject,
+						onDuplicateClick = ::promptDuplicateProject,
 						renameTargetExists = viewModel::renameTargetExists,
 					)
 				binding.listProjects.adapter = adapter
@@ -472,6 +472,15 @@ class RecentProjectsFragment : BaseFragment() {
 
 			val sheet = ProjectInfoBottomSheet.newInstance(project, recentProject)
 			sheet.show(parentFragmentManager, "project_info_sheet")
+		}
+	}
+
+	private fun promptDuplicateProject(project: ProjectFile) {
+		viewLifecycleScope.launch {
+			val takenNames = viewModel.siblingNames(project)
+			adapter.promptDuplicateProject(requireContext(), project, takenNames) { newName ->
+				viewModel.duplicateProject(project, newName)
+			}
 		}
 	}
 
