@@ -358,7 +358,14 @@ class InstantHideTest {
 		val controller = focusedActivity()
 		val first = EditText(controller.get())
 		val second = EditText(controller.get())
-		val dialog = focusedDialog(controller, LinearLayout(controller.get()).apply { addView(first); addView(second) })
+		val dialog =
+			focusedDialog(
+				controller,
+				LinearLayout(controller.get()).apply {
+					addView(first)
+					addView(second)
+				},
+			)
 		dialog.dismiss()
 		shadowOf(Looper.getMainLooper()).idle()
 		controller.windowFocusChanged(true)
