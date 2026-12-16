@@ -1229,7 +1229,7 @@
 	<string name="label_download_file_details">%1$s · %2$s</string>
 	<string name="msg_plugin_manager_init_failed">Gagal menginisialisasi Pengelola Plugin: %1$s</string>
 	<string name="checkbox_delete_source_after_install">Hapus file instalasi setelah terinstal</string>
-	<string name="action_discover_plugins">Temukan plugin</string>
+	<string name="action_discover_addons">Temukan plugin dan template</string>
 	<string name="title_uninstall_plugin">Hapus Instalasi Plugin</string>
 	<string name="msg_uninstall_plugin_confirm">Apakah Anda yakin ingin menghapus instalasi \'%1$s\'?</string>
 	<string name="label_plugin_name">Nama</string>

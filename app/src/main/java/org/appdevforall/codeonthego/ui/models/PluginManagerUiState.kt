@@ -15,15 +15,15 @@ data class PluginManagerUiState(
 	val isInstalling: Boolean = false,
 	/**
 	 * Defaults `true` (optimistic) rather than `false`: the common case is a connected device, and
-	 * defaulting offline would flash-hide the discover-plugins action on every cold start until
+	 * defaulting offline would flash-hide the discover-add-ons action on every cold start until
 	 * [org.appdevforall.codeonthego.utils.ConnectivityObserver] delivers its first (synchronous) value.
 	 */
 	val isOnline: Boolean = true,
 	/** Gradle's offline mode is on: the user chose to work offline. */
 	val isOfflineModeEnabled: Boolean = false,
 ) {
-	/** The discover-plugins action opens a website, so it needs a connection and online mode. */
-	val showDiscoverPlugins: Boolean
+	/** The discover-add-ons action opens a website, so it needs a connection and online mode. */
+	val showDiscoverAddons: Boolean
 		get() = isOnline && !isOfflineModeEnabled
 
 	val isEmpty: Boolean
