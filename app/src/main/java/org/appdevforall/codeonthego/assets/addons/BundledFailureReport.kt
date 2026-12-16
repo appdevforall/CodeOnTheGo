@@ -42,8 +42,7 @@ suspend fun List<FailureLog>.reportFailures(
 				runCatching { log.unreportedFailures() }
 					.onFailure { logger.warn("Could not read failures from {}", log.javaClass.simpleName, it) }
 					.getOrDefault(emptyList())
-			}
-				.distinctBy { it.pluginId to it.message }
+			}.distinctBy { it.pluginId to it.message }
 		}
 	if (failures.isEmpty()) return
 	val bar = show(failures) ?: return
