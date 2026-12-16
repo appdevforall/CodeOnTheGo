@@ -31,10 +31,10 @@ tasks.withType<Jar> {
 	manifest { attributes("Main-Class" to "org.appdevforall.codeonthego.tooling.impl.Main") }
 }
 
-tasks.register("deleteExistingJarFiles") {
-	delete {
-		delete(project.layout.buildDirectory.dir("libs"))
-	}
+// A Delete task, not the script's delete {}: that one runs while configuring, so a build
+// that reuses the configuration cache would leave the previous tooling-api-all.jar behind.
+tasks.register<Delete>("deleteExistingJarFiles") {
+	delete(project.layout.buildDirectory.dir("libs"))
 }
 
 interface InjectedFileSystemOperations {
