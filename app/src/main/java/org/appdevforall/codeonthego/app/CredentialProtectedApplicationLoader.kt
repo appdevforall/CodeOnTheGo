@@ -20,6 +20,9 @@ import org.appdevforall.codeonthego.activities.CrashHandlerActivity
 import org.appdevforall.codeonthego.activities.editor.IDELogcatReader
 import org.appdevforall.codeonthego.api.BuildOutputProvider
 import org.appdevforall.codeonthego.api.LogsProvider
+import org.appdevforall.codeonthego.assets.addons.BundleSyncAtStart
+import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
+import org.appdevforall.codeonthego.assets.addons.BundledPluginStartup
 import org.appdevforall.codeonthego.editor.schemes.IDEColorSchemeProvider
 import org.appdevforall.codeonthego.eventbus.events.plugin.PluginCrashedEvent
 import org.appdevforall.codeonthego.eventbus.events.preferences.PreferenceChangeEvent
@@ -391,19 +394,40 @@ internal object CredentialProtectedApplicationLoader :
 			setupPluginServices(endpointSource)
 			setupPluginInflationErrorHandler()
 
-			// Load plugins asynchronously
+			// Load plugins asynchronously. The build's bundled add-ons are applied first, so the
+			// synced set loads once (ADFA-7239).
+			BundleSyncAtStart.begin()
 			GlobalScope.launch {
 				try {
-					pluginManager?.loadPlugins()
+					val manager = pluginManager
+					if (manager != null) {
+						// Under the load lock, as Add-ons Manager installs are: the sync replaces plugin files.
+						val synced =
+							manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
+						BundleSyncAtStart.loading()
+						manager.loadPlugins()
+						if (synced) {
+							// Plugins are loaded already; this only records the bundled ones that failed.
+							BundledPluginStartup(
+								record = BundledAddonsRecord.inFilesDir(context.filesDir),
+								reloadPlugins = {},
+								loadError = manager::getLoadError,
+							).start()
+						}
+					}
 					EditorDecorationBridge.init()
 					logger.info("Plugin system initialized successfully")
 				} catch (e: Exception) {
 					logger.error("Failed to load plugins", e)
+				} finally {
+					BundleSyncAtStart.end()
 				}
 			}
 		} catch (e: Exception) {
 			Sentry.captureException(e)
 			logger.error("Failed to initialize plugin system", e)
+			// No start-up coroutine will end the bundle check, so the main screen must not wait for it.
+			BundleSyncAtStart.end()
 		}
 	}
 
