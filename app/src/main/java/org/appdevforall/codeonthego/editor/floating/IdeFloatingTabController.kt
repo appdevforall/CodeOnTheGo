@@ -46,6 +46,7 @@ class IdeFloatingTabController(
 		val panel = activity.getEditorAtIndex(fileIndex) ?: return
 		val file = panel.file ?: return
 
+		val viewModel = activity.editorViewModel
 		activity.lifecycleScope.launch {
 			val wasModified = panel.isModified
 			val saved = panel.save()
@@ -56,7 +57,7 @@ class IdeFloatingTabController(
 			panel.markAsSaved()
 			activity.closeFile(fileIndex) {}
 			DockingManager.undock(
-				EditorPanelDockableContent(file),
+				EditorPanelDockableContent(file) { viewModel.hasSavedFiles = true },
 				InitialBounds.cascaded(activity, undockCounter++),
 			)
 			FloatingTabService.ensureRunning(activity.applicationContext)

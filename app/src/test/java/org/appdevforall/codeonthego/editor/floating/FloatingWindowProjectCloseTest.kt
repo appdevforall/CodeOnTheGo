@@ -70,7 +70,7 @@ class FloatingWindowProjectCloseTest {
 	fun `closing the project tears down every floating window`() =
 		runTest {
 			DockingManager.undock(PluginTabDockableContent("keygen.tab", "Keystore Generator"), BOUNDS)
-			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Main.kt")), BOUNDS)
+			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Main.kt")) {}, BOUNDS)
 			assertThat(DockingManager.windows.value).hasSize(2)
 
 			controller.closeAll(save = false)
@@ -90,7 +90,7 @@ class FloatingWindowProjectCloseTest {
 			backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
 				DockingManager.events.collect(events::add)
 			}
-			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Notes.md")), BOUNDS)
+			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Notes.md")) {}, BOUNDS)
 
 			controller.closeAll(save = false)
 

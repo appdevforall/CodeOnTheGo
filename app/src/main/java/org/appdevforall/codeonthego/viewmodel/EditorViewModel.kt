@@ -155,6 +155,10 @@ class EditorViewModel : ViewModel() {
 	@get:JvmName("currentFileLiveData")
 	val currentFile: LiveData<Pair<Int, File?>?> get() = mCurrentFile
 
+	/** True once any file of the open project has been written, from a tab or a floating window. */
+	@Volatile
+	var hasSavedFiles = false
+
 	var areFilesModified: Boolean
 		get() = _filesModified.value ?: false
 		set(value) {

@@ -1311,7 +1311,7 @@ open class EditorHandlerActivity :
 		// use it directly. The interface also declares `selection: Range?`, so `!!` turned a documented
 		// null into a KotlinNullPointerException for any caller honouring that nullability; no in-app
 		// caller passes null today, which is the only reason it had not fired.
-		val editor = CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE))
+		val editor = CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE)) { editorViewModel.hasSavedFiles = true }
 		editor.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
 		if (tabPosition >= totalTabs) {
@@ -2828,9 +2828,11 @@ open class EditorHandlerActivity :
 
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.title_confirm_project_close)
-		val hasUnsavedChanges = hasUnsavedFiles() || floatingTabController.hasUnsavedChanges()
+
+		fun hasUnsavedChanges() = hasUnsavedFiles() || floatingTabController.hasUnsavedChanges()
+		val offerToSave = hasUnsavedChanges()
 		builder.setMessage(
-			if (hasUnsavedChanges) string.msg_confirm_project_close else string.msg_confirm_project_close_no_changes,
+			if (offerToSave) string.msg_confirm_project_close else string.msg_confirm_project_close_no_changes,
 		)
 
 		// If a later, superseding request (e.g. a second deep link arriving while this dialog was
@@ -2867,34 +2869,45 @@ open class EditorHandlerActivity :
 			cancelOrDecline()
 		}
 
+		fun closeWithoutSaving() {
+			closeDialogAnswered = true
+			// Committed in the same breath: there is no write to wait on, and closeProject() runs
+			// below unconditionally. Only "Save and close" has a window between answered and
+			// committed.
+			closeCommitted = true
+
+			for (i in 0 until editorViewModel.getOpenedFileCount()) {
+				(content.editorContainer.getChildAt(i) as? CodeEditorView)?.editor?.markUnmodified()
+			}
+
+			// Activity is finishing either way (closeProject defers the finish() until the floating
+			// tabs are closed, but nothing can cancel it); no need to reset confirmCloseInProgress.
+			// Null out pendingCloseCallback now so a later request arriving before onDestroy()
+			// actually runs (confirmCloseInProgress stays stuck true) parks its own callback instead
+			// of this already-consumed one being read and invoked again by onDestroy()'s drain below.
+			val onClosedNow = pendingCloseCallback
+			pendingCloseCallback = null
+			closeProject(saveFloatingFiles = false, onClosed = onClosedNow)
+		}
+
 		// OPTION 1: Close without saving
-		if (hasUnsavedChanges) {
+		if (offerToSave) {
 			builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
 				dialog.dismiss()
-				closeDialogAnswered = true
-				// Committed in the same breath: there is no write to wait on, and closeProject() runs
-				// below unconditionally. Only "Save and close" has a window between answered and
-				// committed.
-				closeCommitted = true
-
-				for (i in 0 until editorViewModel.getOpenedFileCount()) {
-					(content.editorContainer.getChildAt(i) as? CodeEditorView)?.editor?.markUnmodified()
-				}
-
-				// Activity is finishing either way (closeProject defers the finish() until the floating
-				// tabs are closed, but nothing can cancel it); no need to reset confirmCloseInProgress.
-				// Null out pendingCloseCallback now so a later request arriving before onDestroy()
-				// actually runs (confirmCloseInProgress stays stuck true) parks its own callback instead
-				// of this already-consumed one being read and invoked again by onDestroy()'s drain below.
-				val onClosedNow = pendingCloseCallback
-				pendingCloseCallback = null
-				closeProject(saveFloatingFiles = false, onClosed = onClosedNow)
+				closeWithoutSaving()
 			}
 		}
 
 		// OPTION 2: Save and close
-		builder.setPositiveButton(if (hasUnsavedChanges) string.save_and_close else string.close) { dialog, _ ->
+		builder.setPositiveButton(if (offerToSave) string.save_and_close else string.close) { dialog, _ ->
 			dialog.dismiss()
+			if (!hasUnsavedChanges()) {
+				if (editorViewModel.hasSavedFiles) {
+					recentProjectsViewModel.updateProjectModifiedDate(ProjectManagerImpl.getInstance().projectDirPath)
+				}
+				closeWithoutSaving()
+				return@setPositiveButton
+			}
 			closeDialogAnswered = true
 
 			saveAllAsync(notify = false) { saveSucceeded ->
@@ -3008,7 +3021,7 @@ open class EditorHandlerActivity :
 					recentProjectsViewModel.updateProjectModifiedDate(
 						ProjectManagerImpl.getInstance().projectDirPath,
 					)
-					// Captured then nulled before use, mirroring the neutral-button handler above --
+					// Captured then nulled before use, mirroring closeWithoutSaving above --
 					// otherwise onDestroy()'s own unconditional pendingCloseCallback?.invoke() would fire
 					// this same callback a second time.
 					val onClosedNow = pendingCloseCallback
