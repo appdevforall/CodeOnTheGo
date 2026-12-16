@@ -220,8 +220,18 @@ class BundledFailureReportTest {
 	fun `an error other than a file error is not swallowed`() {
 		val broken = ThrowingLog(IllegalStateException("bug"))
 
+		// A bar already dismissed, so a regression that swallows the error ends at assertThrows
+		// instead of hanging in awaitDismissed(). Not withTimeout: its CancellationException is an
+		// IllegalStateException and would pass the assertion.
 		assertThrows(IllegalStateException::class.java) {
-			runBlocking { listOf(broken, record).reportFailures(EmptyCoroutineContext) { FakeBar(it).also(bars::add) } }
+			runBlocking {
+				listOf(broken, record).reportFailures(EmptyCoroutineContext) {
+					FakeBar(it).also { bar ->
+						bars.add(bar)
+						bar.dismissed.complete(false)
+					}
+				}
+			}
 		}
 		assertThat(bars).isEmpty()
 	}
