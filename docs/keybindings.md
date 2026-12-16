@@ -137,6 +137,16 @@ build output takes Alt+4, its Run window.
 
 Holding a shortcut down fires it once; key repeats are ignored.
 
+## Editing from a plugin
+
+Plugins read and change shortcuts through `IdeKeymapService` rather than the file itself.
+It lists the commands and actions a binding can target, the defaults above, and the
+entries of your file with anything wrong in them. `writeUserEntries` replaces the file
+and applies it at once; it needs the `keymap.write` permission, and it writes nothing
+when an entry is invalid. Entries your file held that could not be read are dropped when
+a plugin saves, so fix them first if you want to keep them. A plugin's file is written in
+the format above, with `when` left out for `global` bindings.
+
 ## When something is wrong
 
 A mistake in the file never removes the defaults and never crashes the IDE.
