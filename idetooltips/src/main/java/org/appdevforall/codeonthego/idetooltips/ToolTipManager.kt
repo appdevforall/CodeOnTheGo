@@ -351,9 +351,10 @@ object TooltipManager {
 		}
 
 		webView.settings.javaScriptEnabled = true
-		OffDeviceRequests.keepOnDevice(webView.settings)
 		webView.setBackgroundColor(Color.TRANSPARENT)
-		webView.loadDataWithBaseURL(null, styledHtml, "text/html", "UTF-8", null)
+		OffDeviceRequests.keepOnDevice(webView.settings) {
+			webView.loadDataWithBaseURL(null, styledHtml, "text/html", "UTF-8", null)
+		}
 
 		seeMore.setOnClickListener {
 			popupWindow.dismiss()
