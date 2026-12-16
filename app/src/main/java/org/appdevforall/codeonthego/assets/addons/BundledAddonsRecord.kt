@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.assets.addons
 
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
 import java.util.Properties
@@ -47,9 +48,11 @@ class BundledAddonsRecord(
 				failures = props.failures(),
 			)
 		} catch (e: IOException) {
+			logger.warn("Could not read {}", file, e)
 			null
 		} catch (e: IllegalArgumentException) {
 			// Properties.load on a malformed escape.
+			logger.warn("Could not read {}", file, e)
 			null
 		}
 	}
@@ -145,6 +148,8 @@ class BundledAddonsRecord(
 	companion object {
 		const val FILE_NAME = "bundled_addons.properties"
 
+		private val logger = LoggerFactory.getLogger(BundledAddonsRecord::class.java)
+
 		private const val FINGERPRINT = "fingerprint"
 		private const val PLUGIN = "plugin"
 		private const val TEMPLATE = "template"
@@ -165,6 +170,7 @@ class BundledAddonsRecord(
 				try {
 					file.canonicalPath
 				} catch (e: IOException) {
+					logger.warn("Could not resolve {}, using its absolute path", file, e)
 					file.absolutePath
 				}
 			return instances.computeIfAbsent(key) { BundledAddonsRecord(File(it)) }
