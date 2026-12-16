@@ -250,7 +250,7 @@ private class CommandExecutionImpl(
 		val root = root
 		return reaper
 			.async {
-				val tree = ProcessTree.snapshot(root)
+				val tree = ProcessTree.snapshot(root, proc)
 				afterTimeoutSnapshot(proc)
 				ProcessTree.kill(proc, root, tree, KILL_GRACE_MS)
 			}.await()
@@ -271,7 +271,7 @@ private class CommandExecutionImpl(
 	private fun killTreeNow(proc: Process) {
 		val root = root
 		reaper.launch {
-			ProcessTree.kill(proc, root, ProcessTree.snapshot(root), graceMs = 0)
+			ProcessTree.kill(proc, root, ProcessTree.snapshot(root, proc), graceMs = 0)
 			closeOutput(proc)
 		}
 	}

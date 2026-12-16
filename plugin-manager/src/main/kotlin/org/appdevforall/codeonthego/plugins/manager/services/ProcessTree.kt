@@ -66,19 +66,28 @@ internal object ProcessTree {
 	}
 
 	/**
-	 * [root] and its descendants, parents before children; empty if [root] is null.
+	 * [root], the root of [process], and its descendants, parents before children; empty if [root] is
+	 * null.
 	 *
 	 * Linux reparents a process's children when it exits, not when it is reaped, so only a snapshot
 	 * taken while the root still runs reaches them; take it as soon as the command is to be stopped.
 	 * The root is read again after the walk: if another process now holds its pid, the children seen
-	 * may be that process's, and the snapshot is dropped. A pid reaped, reused and freed again within
-	 * one walk would go unnoticed.
+	 * may be that process's, and the snapshot is dropped. If the root's stat cannot be read, the
+	 * children are kept only while [process] is alive: until the JVM reaps it, its pid cannot be
+	 * reused. A pid reaped, reused and freed again within one walk would go unnoticed.
 	 */
-	fun snapshot(root: Proc?): List<Proc> {
+	fun snapshot(
+		root: Proc?,
+		process: Process,
+	): List<Proc> {
 		root ?: return emptyList()
 		val descendants = stableDescendants(root.pid)
 		val now = readStat(root.pid)
-		return if (now == null || now.startTime == root.startTime) listOf(root) + descendants else emptyList()
+		return when {
+			now != null -> if (now.startTime == root.startTime) listOf(root) + descendants else emptyList()
+			process.isAlive -> listOf(root) + descendants
+			else -> listOf(root)
+		}
 	}
 
 	/**
