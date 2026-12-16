@@ -25,12 +25,13 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
   it through a `TextWatcher`, the code editor and the terminal through `ImeInput` (in `:resources`),
   which wraps their `InputConnection` (ADFA-7656). A dialog is a window of its own: `InstantHide`
   learns of each one through [Curtains](https://github.com/square/curtains), which LeakCanary also uses,
-  and feeds its touches, keys and text-field typing to the activity's timer (ADFA-7657). When the timer
-  runs out while a popup (a menu, a dropdown) or a system dialog has the focus, or while the soft
-  keyboard shows over a view whose typing is not seen (a Compose field, a WebView, a plugin's view),
-  on the activity's window or a focused dialog's, it starts again instead of hiding. The keyboard
-  opening or closing over the activity's window, and the window getting the focus back, reset it too;
-  over a dialog only the typing does. A phone left like that still hides when its screen times out.
+  and feeds its touches, keys, mouse-wheel and trackball input, and text-field typing to the activity's
+  timer (ADFA-7657). When the timer runs out while a popup (a menu, a dropdown) or a system dialog
+  has the focus, or while the soft keyboard shows over a view whose typing is not seen (a Compose
+  field, a WebView, a plugin's view), on the activity's window or a focused dialog's, it starts again
+  instead of hiding. The keyboard opening or closing over the activity's window, and the window getting
+  the focus back, reset it too; over a dialog only the typing does. A phone left like that still hides
+  when its screen times out.
 
 Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),

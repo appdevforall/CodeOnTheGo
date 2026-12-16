@@ -289,6 +289,22 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `scrolling a dialog with a mouse wheel keeps the screen from hiding`() {
+		state.armed = true
+		val dialog = focusedDialog(focusedActivity())
+
+		idle(50)
+		dialog.window!!.callback.dispatchGenericMotionEvent(
+			MotionEvent.obtain(0, 0, MotionEvent.ACTION_SCROLL, 0f, 0f, 0),
+		)
+		idle(50)
+		assertThat(state.hidden).isFalse()
+
+		idle(11)
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
 	fun `a three-finger tap on a dialog hides the screen`() {
 		state.armed = true
 		val callback = focusedDialog(focusedActivity()).window!!.callback
