@@ -52,6 +52,8 @@ import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.analytics.depth
 import org.appdevforall.codeonthego.analytics.selector
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
+import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
+import org.appdevforall.codeonthego.assets.addons.reportFailures
 import org.appdevforall.codeonthego.commands.CommandContext
 import org.appdevforall.codeonthego.databinding.ActivityMainBinding
 import org.appdevforall.codeonthego.deeplink.ConsumedRequests
@@ -87,6 +89,7 @@ import org.appdevforall.codeonthego.utils.UrlManager
 import org.appdevforall.codeonthego.utils.applyBottomWindowInsetsPadding
 import org.appdevforall.codeonthego.utils.findValidProjects
 import org.appdevforall.codeonthego.utils.flashError
+import org.appdevforall.codeonthego.utils.flashErrorTracked
 import org.appdevforall.codeonthego.utils.flashInfo
 import org.appdevforall.codeonthego.utils.hasVisibleDialog
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
@@ -115,6 +118,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	private val analyticsManager: IAnalyticsManager by inject()
 	private val recentProjectRepository: RecentProjectRepository by inject()
 	private var feedbackButtonManager: FeedbackButtonManager? = null
+	private var reportingBundledFailures = false
 
 	// Where the current touch on the toolbar began; null outside a touch (e.g. a TalkBack
 	// long-press), which counts as the app name.
@@ -360,6 +364,35 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		feedbackButtonManager?.loadFabPosition()
 		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
 		reloadKeymap(keymapStore)
+		reportBundledPluginFailures()
+	}
+
+	/**
+	 * Tells the user once which plugins bundled with the build did not start. The failures are
+	 * marked reported only when the user taps the bar's Dismiss button ([reportFailures]); a screen that goes
+	 * away first, as a font scale change recreates it, shows them again next time. The report runs
+	 * until the dismissal, and [reportingBundledFailures] keeps a resume during the report from
+	 * starting a second one.
+	 */
+	private fun reportBundledPluginFailures() {
+		if (reportingBundledFailures) return
+		reportingBundledFailures = true
+		lifecycleScope.launch {
+			try {
+				// inFilesDir resolves a canonical path, a disk read that stays off the main thread.
+				val record = withContext(Dispatchers.IO) { BundledAddonsRecord.inFilesDir(filesDir) }
+				record.reportFailures { failures ->
+					flashErrorTracked(
+						getString(
+							string.msg_bundled_plugins_failed,
+							failures.joinToString("\n") { "${it.pluginId}: ${it.message}" },
+						),
+					)
+				}
+			} finally {
+				reportingBundledFailures = false
+			}
+		}
 	}
 
 	override fun onPause() {
