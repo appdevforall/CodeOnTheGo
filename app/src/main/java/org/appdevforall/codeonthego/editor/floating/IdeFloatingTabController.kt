@@ -15,6 +15,7 @@ import org.appdevforall.codeonthego.floating.service.FloatingTabService
 import org.appdevforall.codeonthego.floating.window.InitialBounds
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
+import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.slf4j.LoggerFactory
 
 /**
@@ -46,7 +47,7 @@ class IdeFloatingTabController(
 		val panel = activity.getEditorAtIndex(fileIndex) ?: return
 		val file = panel.file ?: return
 
-		val viewModel = activity.editorViewModel
+		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
 			val wasModified = panel.isModified
 			val saved = panel.save()
@@ -57,7 +58,7 @@ class IdeFloatingTabController(
 			panel.markAsSaved()
 			activity.closeFile(fileIndex) {}
 			DockingManager.undock(
-				EditorPanelDockableContent(file) { viewModel.hasSavedFiles = true },
+				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
 				InitialBounds.cascaded(activity, undockCounter++),
 			)
 			FloatingTabService.ensureRunning(activity.applicationContext)

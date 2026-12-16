@@ -373,16 +373,6 @@ class RecentProjectsViewModel(
 		}
 	}
 
-	fun updateProjectModifiedDate(location: String) =
-		viewModelScope.launch(Dispatchers.IO) {
-			val modifiedAt = System.currentTimeMillis()
-			recentProjectDao.updateLastModified(
-				location = File(location).canonicalProjectLocation(),
-				lastModified = modifiedAt.toString(),
-			)
-			loadProjects()
-		}
-
 	fun deleteSelectedProjects(selectedLocations: List<String>) =
 		viewModelScope.launch {
 			if (selectedLocations.isEmpty()) {
