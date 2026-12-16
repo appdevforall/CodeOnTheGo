@@ -78,6 +78,8 @@ Restricting to siblings in one block excludes every hard case - a selection cove
 
 A region with **no enclosing named declaration at all** - one inside a lambda or an anonymous `fun` that is itself in a class-body property initializer - is declined as `NotASingleRegion`. There is no anchor a sibling could follow, and the message is imprecise about why rather than wrong.
 
+A region in an **inline function or accessor that is public API** - public or protected, in classes that are too - is declined as `PublicInlineFunction`: Kotlin forbids such a function from calling the `private` one this would create. An `internal` inline function, or one in a `private` class, may call it and is extracted as usual.
+
 Unlike extract variable there is no scope chain and no ceiling, because anything not visible at the insertion site becomes a parameter instead of constraining the anchor.
 
 **R5 - Parameters.** A referenced declaration needs a parameter exactly when it is a captured declaration - its PSI lies inside the enclosing declaration. Members of the enclosing class need nothing, because the new function is a member of that same class.
@@ -85,6 +87,8 @@ Unlike extract variable there is no scope chain and no ceiling, because anything
 - **Order** - first textual appearance in the region, so the signature reads in the order the body uses it.
 - **Names** - the original identifier, unchanged. `it` becomes a parameter literally named `it`, which is legal Kotlin, and the call site passes `it`.
 - **Types** - the resolved type rendered **fully qualified** (`KaTypeRendererForSource.WITH_QUALIFIED_NAMES`), so `java.util.Date` rather than `Date`. Verbose, but a short name resolves only when the file already imports it, and a local's type usually comes from inference rather than a spelled-out type reference - this refactoring adds no imports. A **platform type** is emitted as its lower bound: the renderer prints `String!`, which does not parse, and the lower bound is both what IntelliJ writes and what the moved body already assumes. A type that cannot be rendered - anonymous, intersection, a resolution failure, or a `!` the lower bound did not remove (a platform type on a type *argument*) - **declines the extraction** (`UnrenderableType`) rather than emitting uncompilable text. A value whose type is a class declared inside the enclosing declaration declines too (`CapturedLocalDeclaration`): the value survives the move, its type name does not.
+- **Inline lambda parameters** - a lambda parameter of an inline function that is not `noinline` can only be called or passed to another inline function, so a region that uses one **declines** (`InlinedLambdaParameter`). A `noinline` one is an ordinary value and becomes a parameter like any other.
+- **Smart casts the region makes** - when code after the region reads a value through a smart cast the region made (`check(text != null)` inside it, `text.length` after it), the call to the new function cannot carry that cast back, so the extraction **declines** (`SmartCastLost`). The first read after the region decides: a cast already in place at the value's first mention inside the region predates it and stays with the caller, and a cast the later code makes itself comes after that read. Casts on `this` are not checked.
 - **Not editable.** The derived signature is shown read-only (R11). Renaming, reordering or excluding parameters is a desktop-sized dialog; a wrong parameter *name* is fixable afterwards with rename (ADFA-4825), and a wrong parameter *set* is not something the user could correct by hand anyway.
 
 **R6 - Return type and call-site form.** Determined by the region kind and its output:
@@ -94,15 +98,32 @@ Unlike extract variable there is no scope chain and no ceiling, because anything
 | expression candidate | `return <expr>` | `extracted(args)` in the expression's place |
 | statement range, no output | the statements; returns `Unit` | `extracted(args)` as a statement |
 | statement range, one output `x` | the statements, then `return x` | `val x = extracted(args)` |
+| statement range, reassigned outer `var` `x` (R7) | `var x = initialX`, the statements, then `return x` | `x = extracted(args, x)` |
 | statement range, tail return (R8) | the statements including the `return` | `return extracted(args)` |
 
 A region that always throws still declares `Unit`; the exception propagates and the call site behaves identically, so `throw` needs no rule of its own.
 
 **R7 - Outputs.** An output is a local declared inside the region and read after it. Exactly one plain `val`/`var` is supported; **two or more declines** (`MultipleOutputs`, naming them), and a single output the call site cannot receive back declines separately (`OutputNotReturnable`, naming it) - a destructuring entry or a local `fun`, which a `val` cannot stand in for, or a local the following code reassigns, which a `val` cannot be. The two are distinct refusals because "produces more than one value" is simply untrue of the second, and a refusal that misdescribes the situation teaches nothing.
 
-A `var` declared outside the region and **reassigned inside it declines** (`ReassignsOuterVar`, naming the variable), because Kotlin has no `out` parameters and the faithful emission - a parameter plus `var x = x` at the top of the body - carries a name-shadowing warning into generated code. This is deliberately stricter than dataflow requires: a reassignment whose result is never read afterwards is still refused, because proving that needs real liveness analysis. ADFA-5082 tracks supporting it.
+A `var` declared outside the region and **reassigned inside it** is the other output (ADFA-5082). Kotlin has no `out` parameters, so the new function works on a copy: the incoming value arrives in a parameter with a fresh name (`initialTotal` for `total`, uniquified against every name the region uses), the body opens with `var total = initialTotal`, returns `total`, and the call site writes it back with `total = extracted(args, total)`. Reusing the name - `var total = total` - would carry a name-shadowing warning into generated code. The accumulator loop is the case this exists for. It counts against R7's one output, so a second reassigned `var`, or one plus a declared output, declines as `MultipleOutputs`, and a tail return beside it declines as `ExitsRegion`.
 
-The refused case is the accumulator loop, which is a genuinely common extraction, so its message must name the variable and read as a limitation rather than a malfunction.
+When the region's first statement mentioning the `var` is a plain `total = value` whose value does not read it, the incoming value is dead: handing it in would make the initializer redundant, a compiler warning. The body then declares `val total: T` (or `var` if the region writes it more than once) and takes no parameter for it. Other shapes that overwrite before reading, such as an `if`/`else` that assigns in both branches, are not detected and keep the handed-in form, whose initializer the compiler reports as redundant.
+
+The write-back is unconditional. If nothing after the call reads the `var`, the compiler reports the call site's assignment as never read; that is the user's own dead accumulator, and proving it dead would need liveness analysis.
+
+The copy is only faithful while nothing else can see the original, so these still decline (`ReassignsOuterVar`, naming the variable and, through its cause, what is in the way):
+
+- an **expression** region, whose return value is the expression and cannot carry the variable as well. The same holds for a statement range whose last statement is a **value the surrounding code uses**, such as the end of `items.map { total += it; total * 2 }`: the call site `total = extracted(...)` is an assignment, so the lambda would return `Unit` instead. A last statement of type `Unit` is fine;
+- a `var` **declared without an initializer** (including `lateinit`), which has no value to hand in;
+- a `var` that a **closure outside the region** also references - a lambda, local function or object that is not passed straight to an inline function - since it would read the stale original during the call;
+- a `var` the region references from a closure that is **not inlined** (`later { clicks++ }`), which can run after the copy is handed back. A lambda passed to an inline function's ordinary, non-nullable function-typed parameter, `forEach { total += it }` or `forEach loop@{ ... }`, runs during the call and is fine. A lambda an inline function takes as a plain value - a `vararg` element or a type parameter, as `arrayOf({ clicks++ })` does - is stored rather than inlined and declines;
+- a region inside a closure that is **not inlined** while the `var` is declared outside that closure, even a closure that contains the whole region: it can be called inside a `try` the region cannot see, or call itself before the write-back, and either way the original misses writes the copy made;
+- a region inside a **`try`** below the `var`'s declaration: if the region throws after writing the copy, the write-back never runs, and a `catch` or the code after it would see the old value;
+- a region inside a lambda passed to an **inline function that may catch**, for the same reason: `runCatching`, `mapCatching`, `recoverCatching`, anything in `kotlin.test`, and every inline function outside the standard library, whose body this refactoring does not read. The rest of the standard library, `forEach`, `let`, `run` and `use` among them, rethrows or never catches;
+- code after the region that reads the `var`, including `n++` and `n += 1`, through a **smart cast the region made** (`text = "hello"` then `text.length`): the returned value has the declared type, so the call-site write-back would lose the cast. A read is fine when a check or assignment after the region runs on every path to it, as in `if (found != null) found.length`. A read whose type the analysis cannot produce counts as narrowed, so an incomplete analysis declines rather than emitting code that may not compile;
+- a read inside the region that leans on a **smart cast made before it** (`if (name == null) return` above the selection, then `name.length` inside it): the copy starts at the declared type. Again a check or assignment inside the region that runs on every path to the read makes it fine;
+- a region that **declares a namesake** of the `var`, which the body would then declare twice;
+- a `var` whose **name needs backticks**.
 
 **R8 - Exits.** Every exit declines (`ExitsRegion`), with one syntactic exception.
 
@@ -153,15 +174,18 @@ Including inherited names is a correctness requirement, not a nicety: a private 
 | `CouldNotAnalyse` | the analysis could not run - deliberately neutral, since the selection may have been fine |
 | `MultipleOutputs` | the selection produces more than one value |
 | `OutputNotReturnable` | the selection produces `<name>`, which cannot be handed back as a return value |
-| `ReassignsOuterVar` | the selection assigns to `<name>`, declared outside it |
+| `ReassignsOuterVar` | the selection assigns to `<name>`, declared outside it, in a way the new function cannot hand back (R7). The cause picks the message: the selection also produces a value, a lambda or local function that may run at another time uses `<name>`, the selection is inside a `try`, or a smart cast would not survive the move; anything else keeps the plain message |
 | `ExitsRegion` | the selection jumps out of itself (`return`/`break`/`continue`) |
 | `AnonymousExtensionFunction` | the selection is inside an anonymous extension function |
+| `PublicInlineFunction` | the selection is inside a public inline function, which cannot call the new private function |
 | `InnerImplicitReceiver` | the selection uses members of an enclosing `with`/`apply` receiver |
 | `UsesTypeParameter` | the selection uses type parameter `<T>` |
 | `UnrenderableType` | a type in the selection cannot be written out |
 | `UsesBackingField` | the selection uses the property's backing field, only reachable inside this accessor |
 | `SmartCastParameter` | the selection uses `<name>` under a smart cast that does not hold outside it |
 | `CapturedLocalDeclaration` | the selection uses `<name>`, which goes out of scope once the selection moves |
+| `SmartCastLost` | the code after the selection uses `<name>` under a smart cast the selection makes |
+| `InlinedLambdaParameter` | the selection uses `<name>`, a lambda parameter of this inline function, which can only be called there |
 
 All but `CouldNotAnalyse` are actionable - they tell the user what to change - and several (`ReassignsOuterVar`, `InnerImplicitReceiver`, `UsesBackingField`) are common enough that a generic message would read as the feature being broken. `CouldNotAnalyse` exists precisely so the others stay truthful: a missing compilation environment, an unreachable `KtFile` or a thrown analysis error must not be reported as `NotASingleRegion`, which blames a selection nothing ever looked at. Given how much of this design is "decline cleanly", the refusal text is a first-class part of the feature. New entries in `resources/.../values/strings.xml`, picked up by the next translation batch.
 
@@ -187,7 +211,7 @@ One exception to re-indenting every line: the interior and closing delimiter of 
 
 - **Duplicate or near-duplicate call sites** (R13).
 - **An editable parameter list** - rename, reorder or exclude (R5).
-- **Two or more outputs, and a reassigned outer `var`** (R7). The latter is ADFA-5082.
+- **Two or more outputs**, counting a reassigned outer `var` (R7).
 - **Mid-region `return`/`break`/`continue`** (R8).
 - **Inner `with`/`apply`/`run` receivers** (R9).
 - **Function-level type parameters** (R10).
@@ -209,7 +233,7 @@ One exception to re-indenting every line: the interior and closing delimiter of 
 5. A selection spanning two different blocks reports "select an expression, or whole statements inside one block".
 6. A range declaring a local that is read afterwards produces `val x = extracted(...)` at the call site.
 7. A range declaring two locals that are both read afterwards is declined as producing more than one value.
-8. Selecting a loop that accumulates into an outer `var` is declined, and the message names that variable.
+8. Selecting a loop that accumulates into an outer `var` produces `total = extracted(..., total)` and a function that opens with `var total = initialTotal` and returns `total`; selecting a loop that accumulates into two outer `var`s is declined as producing more than one value.
 9. Selecting the tail of a function ending in `return x` produces `return extracted(...)` and a function with the enclosing return type.
 10. Selecting a range containing a `return` in the middle is declined.
 11. Selecting a range with a `break` targeting a loop outside it is declined.
@@ -291,7 +315,7 @@ The sheet, `prepare()`/`ActionData`, the two-step undo and the new tooltip row a
 - [ADR 0013](../adr/0013-refactoring-ui-lives-in-the-owning-lsp-module.md) - refactoring UI lives in the owning LSP module
 - [kotlin-extract-variable.md](kotlin-extract-variable.md) - ADFA-4826; owns the shared Language section and every primitive reused here
 - ADFA-5081 - code action edits should be a single undo step (fixes R15's consequence)
-- ADFA-5082 - support a reassigned outer `var` as the single output (lifts R7's refusal)
+- ADFA-5082 - a reassigned outer `var` as the single output (R7)
 - ADFA-5178 - shorten signature type text to match extract variable (revisits R5's fully-qualified rendering)
 - ADFA-5048 - Java extract method, the sibling in `lsp/java`
 - [ARCHITECTURE.md](../../ARCHITECTURE.md)

@@ -35,6 +35,43 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
+### YY.WW — unreleased (the release that ships ADFA-174)
+- **breaking — The plugin API moves to `org.appdevforall.codeonthego.plugins`** _(ADFA-174)_ **[verified]**
+  Every type in `com.itsaky.androidide.plugins` and its subpackages (`ai`, `ai.prompt`,
+  `ai.ui`, `api`, `base`, `extensions`, `net`, `security`, `services`, `templates`) moves to
+  the same name under `org.appdevforall.codeonthego.plugins`, for example
+  `com.itsaky.androidide.plugins.IPlugin` becomes `org.appdevforall.codeonthego.plugins.IPlugin`.
+  Type names, members and signatures do not change: the ABI dump is identical apart from the
+  package. The build tooling moves with it:
+  - Gradle plugin id: `com.itsaky.androidide.plugins.build` becomes
+    `org.appdevforall.codeonthego.plugins.build`.
+  - Library coordinate: `com.itsaky.androidide:plugin-api` becomes
+    `org.appdevforall.codeonthego:plugin-api`.
+  - `IdeUIService.ACTION_OPEN_PLUGIN_SCREEN` is now
+    `"org.appdevforall.codeonthego.plugins.OPEN_PLUGIN_SCREEN"`. Code that uses the constant
+    only needs a recompile; code that spells out the old string must change it.
+
+  **What breaks:** a plugin built for an earlier IDE refers to classes that no longer exist and
+  fails to load on this IDE, and a plugin built for this IDE fails to load on an earlier one.
+  There is no compatibility shim, so every plugin needs a rebuild.
+
+  **What to do:**
+  1. In imports, ProGuard rules and the `plugins { id(...) }` block, replace the
+     `com.itsaky.androidide.plugins` prefix with `org.appdevforall.codeonthego.plugins`.
+     Your plugin's own package does not have to change, even if it sits under
+     `com.itsaky.androidide.plugins`. In that case, keep the old `-keep ... com.itsaky.androidide.plugins.**`
+     rule and add an `org.appdevforall.codeonthego.plugins.**` rule next to it, because
+     the old rule is what keeps your own classes.
+  2. Rebuild against the new `plugin-api.jar` and `gradle-plugin.jar`.
+  3. Set `plugin.min_ide_version` to this release, and increment the plugin's MAJOR version.
+
+  Unchanged: the manifest `plugin.*` meta-data keys, permission keys, the `.cgp` format, and
+  `ServiceRegistry` lookups (they go by class, so a recompile fixes them). The IDE's own
+  modules that some plugins compile against outside the API (`common`, `eventbus-events`,
+  `idetooltips`) are renamed in the same change. For example,
+  `com.itsaky.androidide.eventbus.events` becomes `org.appdevforall.codeonthego.eventbus.events`,
+  so a plugin that imports them must be updated and rebuilt the same way.
+
 ### 26.48 — unreleased
 - **added — Show the IDE's own documentation from a plugin** _(ADFA-7134)_
   `IdeTooltipService.showTooltip(anchorView, category, tag)` now reads the IDE's documentation
