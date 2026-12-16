@@ -268,6 +268,7 @@ class IdeCommandServiceImplTimeoutTest {
 	fun `a timeout still stops the command when the root's stat cannot be read`() {
 		val realStat = ProcessTree.statText
 		val rootPid = AtomicLong(-1)
+		val snapshotAt = AtomicLong(0)
 		// From just after the snapshot, /proc fails for the root, as with EMFILE, while it still runs.
 		ProcessTree.statText = { pid -> if (pid == rootPid.get()) throw IOException("EMFILE") else realStat(pid) }
 		try {
@@ -277,7 +278,10 @@ class IdeCommandServiceImplTimeoutTest {
 					permissions = setOf(PluginPermission.SYSTEM_COMMANDS),
 					projectRootProvider = { tmp.root },
 					appFilesDir = tmp.newFolder("unreadable-files"),
-					afterTimeoutSnapshot = { if (hasLine(rootPidFile)) rootPid.set(rootPidFile.readText().trim().toLong()) },
+					afterTimeoutSnapshot = {
+						snapshotAt.set(System.nanoTime())
+						if (hasLine(rootPidFile)) rootPid.set(rootPidFile.readText().trim().toLong())
+					},
 				)
 			val (execution, timeoutMs) =
 				startReady(rootPidFile) {
@@ -289,10 +293,16 @@ class IdeCommandServiceImplTimeoutTest {
 			val pid = readPid(rootPidFile)
 
 			val result = runBlocking { withTimeoutOrNull(15_000) { execution.await() } }
+			val stopMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - snapshotAt.get())
 
 			assertWithMessage("the command was never stopped").that(result).isNotNull()
 			assertTimedOut(result!!, timeoutMs)
 			assertThat(isAlive(pid)).isFalse()
+			// The root is stopped through Process.destroy() at once. Without the isAlive fallback in
+			// kill() the root counts as exited and awaitExit() stops it 2 s later; without destroyRoot
+			// it waits out the 2 s grace and then the 2 s SIGKILL wait. Both still time out, so only
+			// the time tells them apart.
+			assertWithMessage("ms from the timeout's snapshot to the result").that(stopMs).isLessThan(1_000L)
 		} finally {
 			ProcessTree.statText = realStat
 		}
