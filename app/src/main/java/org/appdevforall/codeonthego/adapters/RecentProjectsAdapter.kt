@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.view.animation.AnimationUtils
 import android.widget.FrameLayout
 import android.widget.PopupWindow
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.TooltipCompat
 import androidx.recyclerview.widget.RecyclerView
@@ -235,29 +236,15 @@ class RecentProjectsAdapter(
 		project: ProjectFile,
 		position: Int,
 	) {
-		val context = view.context
 		val oldName = project.name
-		val builder = MaterialAlertDialogBuilder(context).setTitle(R.string.rename_project)
-
-		val binding = RenameProjectTextinputBinding.inflate(LayoutInflater.from(context))
-		binding.textinputEdittext.setText(project.name)
-		binding.textinputLayout.hint = context.getString(R.string.msg_new_project_name)
-		val padding = (16 * context.resources.displayMetrics.density).toInt()
-		// Pad a wrapper, as the deprecated setView(view, l, t, r, b) did, so the layout's own 10dp
-		// padding is kept on top of it rather than overwritten.
-		val container =
-			FrameLayout(context).apply {
-				setPadding(padding, padding, padding, padding)
-				addView(binding.root)
-			}
-		builder.setView(container)
-
-		builder.setNegativeButton(R.string.cancel) { dialog, _ -> dialog.dismiss() }
-		builder.setPositiveButton(R.string.rename) { _, _ ->
-			val newName =
-				binding.textinputEdittext.text
-					.toString()
-					.trim()
+		promptProjectName(
+			view.context,
+			project,
+			title = R.string.rename_project,
+			confirm = R.string.rename,
+			initialName = oldName,
+			dialogTooltipTag = PROJECT_RENAME_DIALOG,
+		) { newName ->
 			val oldPath = project.path
 			val newPath = oldPath.substringBeforeLast("/") + "/" + newName
 			executeAsyncProvideError({
@@ -284,6 +271,41 @@ class RecentProjectsAdapter(
 				notifyItemChanged(position)
 			}
 		}
+	}
+
+	private fun promptProjectName(
+		context: Context,
+		project: ProjectFile,
+		@StringRes title: Int,
+		@StringRes confirm: Int,
+		initialName: String,
+		dialogTooltipTag: String,
+		onConfirm: (String) -> Unit,
+	) {
+		val oldName = project.name
+		val builder = MaterialAlertDialogBuilder(context).setTitle(title)
+
+		val binding = RenameProjectTextinputBinding.inflate(LayoutInflater.from(context))
+		binding.textinputEdittext.setText(initialName)
+		binding.textinputLayout.hint = context.getString(R.string.msg_new_project_name)
+		val padding = (16 * context.resources.displayMetrics.density).toInt()
+		// Pad a wrapper, as the deprecated setView(view, l, t, r, b) did, so the layout's own 10dp
+		// padding is kept on top of it rather than overwritten.
+		val container =
+			FrameLayout(context).apply {
+				setPadding(padding, padding, padding, padding)
+				addView(binding.root)
+			}
+		builder.setView(container)
+
+		builder.setNegativeButton(R.string.cancel) { dialog, _ -> dialog.dismiss() }
+		builder.setPositiveButton(confirm) { _, _ ->
+			onConfirm(
+				binding.textinputEdittext.text
+					.toString()
+					.trim(),
+			)
+		}
 
 		val dialog = builder.create()
 		dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
@@ -295,7 +317,7 @@ class RecentProjectsAdapter(
 				TooltipManager.showIdeCategoryTooltip(
 					context = context,
 					anchorView = contentView,
-					tag = PROJECT_RENAME_DIALOG,
+					tag = dialogTooltipTag,
 				)
 				true
 			}
