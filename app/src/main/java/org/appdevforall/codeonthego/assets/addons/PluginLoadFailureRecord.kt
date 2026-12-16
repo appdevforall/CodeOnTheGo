@@ -131,9 +131,9 @@ class PluginLoadFailureRecord(
 
 		private const val FAILURE = "failure"
 
-		// One instance per file, so @Synchronized serializes the start-up, the setup and the screen in front.
 		private val logger = LoggerFactory.getLogger(PluginLoadFailureRecord::class.java)
 
+		// One instance per file, so @Synchronized serializes the start-up, the setup and the screen in front.
 		private val instances = ConcurrentHashMap<String, PluginLoadFailureRecord>()
 
 		/** The record for [filesDir]. Never throws, as [BundledAddonsRecord.inFilesDir]. */
