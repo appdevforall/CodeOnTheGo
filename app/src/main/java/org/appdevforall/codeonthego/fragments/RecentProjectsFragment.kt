@@ -92,6 +92,7 @@ class RecentProjectsFragment : BaseFragment() {
 		bootstrapFromFixedFolderIfNeeded()
 		observeDeletionStatus()
 		observeRenameStatus()
+		observeDuplicateStatus()
 	}
 
 	private fun setupRecyclerView() {
@@ -433,6 +434,7 @@ class RecentProjectsFragment : BaseFragment() {
 						onRemoveProjectClick = viewModel::deleteProject,
 						onFileRenamed = viewModel::updateProject,
 						onInfoClick = { project -> openProjectInfo(project) },
+						onDuplicateClick = viewModel::duplicateProject,
 						renameTargetExists = viewModel::renameTargetExists,
 					)
 				binding.listProjects.adapter = adapter
@@ -523,6 +525,18 @@ class RecentProjectsFragment : BaseFragment() {
 					flashSuccess(R.string.deleted)
 				} else {
 					flashError(R.string.delete_failed)
+				}
+			}
+		}
+	}
+
+	private fun observeDuplicateStatus() {
+		viewLifecycleOwner.lifecycleScope.launch {
+			viewModel.duplicateStatus.collect { duplicated ->
+				if (duplicated) {
+					flashSuccess(R.string.msg_project_duplicated)
+				} else {
+					flashError(R.string.msg_project_duplicate_failed)
 				}
 			}
 		}

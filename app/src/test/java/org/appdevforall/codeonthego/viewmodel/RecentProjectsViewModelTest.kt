@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.models.ProjectFile
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProject
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectDao
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
@@ -18,11 +19,13 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class RecentProjectsViewModelTest {
 	@get:Rule
 	val tempFolder = TemporaryFolder()
@@ -83,6 +86,44 @@ class RecentProjectsViewModelTest {
 
 			assertThat(project.exists()).isFalse()
 			assertThat(kept.exists()).isTrue()
+		}
+
+	@Test
+	fun `a duplicate is added to Recents with the original's template and language`() =
+		runBlocking<Unit> {
+			val original = tempFolder.newFolder("CodeOnTheGoProjects", "App").apply { resolve("settings.gradle.kts").writeText("") }
+			dao.insert(
+				RecentProject(
+					name = "App",
+					createdAt = "0",
+					location = original.canonicalProjectLocation(),
+					templateName = "Empty Activity",
+					language = "kotlin",
+				),
+			)
+
+			finishOnMainLooper(viewModel.duplicateProject(ProjectFile(original.path, "0", "0"), "App copy"))
+
+			val copy = File(original.parentFile, "App copy")
+			assertThat(copy.resolve("settings.gradle.kts").exists()).isTrue()
+			val row = dao.getProjectByLocation(copy.canonicalProjectLocation())
+			assertThat(row?.name).isEqualTo("App copy")
+			assertThat(row?.templateName).isEqualTo("Empty Activity")
+			assertThat(row?.language).isEqualTo("kotlin")
+			assertThat(loadedProjectNames()).containsExactly("App", "App copy")
+		}
+
+	@Test
+	fun `a duplicate onto a name already taken changes neither the folder nor Recents`() =
+		runBlocking<Unit> {
+			val original = tempFolder.newFolder("CodeOnTheGoProjects", "App").apply { resolve("settings.gradle.kts").writeText("") }
+			val taken = tempFolder.newFolder("CodeOnTheGoProjects", "Taken").apply { resolve("keep.txt").writeText("keep") }
+			insert(original)
+
+			finishOnMainLooper(viewModel.duplicateProject(ProjectFile(original.path, "0", "0"), "Taken"))
+
+			assertThat(taken.list()).asList().containsExactly("keep.txt")
+			assertThat(loadedProjectNames()).containsExactly("App")
 		}
 
 	private fun fileOutsideProjects(): File = tempFolder.newFolder("elsewhere").resolve("keep.txt").apply { writeText("keep") }

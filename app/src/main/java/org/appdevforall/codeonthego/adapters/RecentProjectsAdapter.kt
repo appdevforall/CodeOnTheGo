@@ -22,7 +22,9 @@ import org.appdevforall.codeonthego.databinding.SavedRecentProjectItemBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DELETE_PROJECT
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DELETE_PROJECT_DIALOG
+import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_DUPLICATE_DIALOG
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_INFO_TOOLTIP
+import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RECENT_DUPLICATE
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RECENT_RENAME
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RECENT_TOP
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RENAME_DIALOG
@@ -43,6 +45,7 @@ class RecentProjectsAdapter(
 	private val onRemoveProjectClick: (ProjectFile) -> Unit,
 	private val onFileRenamed: (RenamedFile) -> Unit,
 	private val onInfoClick: (ProjectFile) -> Unit,
+	private val onDuplicateClick: (ProjectFile, String) -> Unit,
 	private val renameTargetExists: (ProjectFile, String) -> Boolean,
 ) : RecyclerView.Adapter<RecentProjectsAdapter.ProjectViewHolder>() {
 	private var projectOptionsPopup: PopupWindow? = null
@@ -151,6 +154,7 @@ class RecentProjectsAdapter(
 
 		val infoItem = popupView.findViewById<View>(R.id.menu_info)
 		val renameItem = popupView.findViewById<View>(R.id.menu_rename)
+		val duplicateItem = popupView.findViewById<View>(R.id.menu_duplicate)
 		val deleteItem = popupView.findViewById<View>(R.id.menu_delete)
 
 		infoItem.setOnClickListener {
@@ -179,6 +183,21 @@ class RecentProjectsAdapter(
 				context = view.context,
 				anchorView = view,
 				tag = PROJECT_RECENT_RENAME,
+			)
+			true
+		}
+
+		duplicateItem.setOnClickListener {
+			promptDuplicateProject(view.context, project)
+			popupWindow.dismiss()
+		}
+
+		duplicateItem.setOnLongClickListener {
+			popupWindow.dismiss()
+			TooltipManager.showIdeCategoryTooltip(
+				context = view.context,
+				anchorView = view,
+				tag = PROJECT_RECENT_DUPLICATE,
 			)
 			true
 		}
@@ -271,6 +290,29 @@ class RecentProjectsAdapter(
 				notifyItemChanged(position)
 			}
 		}
+	}
+
+	private fun promptDuplicateProject(
+		context: Context,
+		project: ProjectFile,
+	) {
+		val suggestedName =
+			generateSequence(1) { it + 1 }
+				.map { copyNumber ->
+					if (copyNumber == 1) {
+						context.getString(R.string.duplicate_project_name, project.name)
+					} else {
+						context.getString(R.string.duplicate_project_name_numbered, project.name, copyNumber)
+					}
+				}.first { !renameTargetExists(project, it) }
+		promptProjectName(
+			context,
+			project,
+			title = R.string.duplicate_project,
+			confirm = R.string.duplicate,
+			initialName = suggestedName,
+			dialogTooltipTag = PROJECT_DUPLICATE_DIALOG,
+		) { newName -> onDuplicateClick(project, newName) }
 	}
 
 	private fun promptProjectName(
