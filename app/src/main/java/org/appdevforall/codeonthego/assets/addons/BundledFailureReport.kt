@@ -4,7 +4,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.utils.TrackedFlashbar
+import org.slf4j.LoggerFactory
 import kotlin.coroutines.CoroutineContext
+
+private val logger = LoggerFactory.getLogger("BundledFailureReport")
 
 /**
  * Shows the failures the user has not been told about with [show], and marks them reported only once
@@ -22,10 +25,18 @@ suspend fun BundledAddonsRecord.reportFailures(
 	io: CoroutineContext = Dispatchers.IO,
 	show: (List<BundledPluginFailure>) -> TrackedFlashbar?,
 ) {
-	val failures = withContext(io) { runCatching { unreportedFailures() }.getOrDefault(emptyList()) }
+	val failures =
+		withContext(io) {
+			runCatching { unreportedFailures() }
+				.onFailure { logger.warn("Could not read the bundled add-on failures", it) }
+				.getOrDefault(emptyList())
+		}
 	if (failures.isEmpty()) return
 	val bar = show(failures) ?: return
 	if (!bar.awaitDismissed()) return
 	// The user dismissed the bar: record that even if the screen goes away now.
-	withContext(NonCancellable + io) { runCatching { markReported(failures) } }
+	withContext(NonCancellable + io) {
+		runCatching { markReported(failures) }
+			.onFailure { logger.warn("Could not mark the bundled add-on failures reported", it) }
+	}
 }
