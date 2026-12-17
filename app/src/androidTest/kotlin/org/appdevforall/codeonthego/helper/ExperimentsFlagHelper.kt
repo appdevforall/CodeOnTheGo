@@ -7,36 +7,46 @@ import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.FeatureFlags
 import org.junit.Assert.assertEquals
+import java.io.File
 
 private const val EXPERIMENTS_FLAG_PATH = "/sdcard/Download/CodeOnTheGo.exp"
 
 /**
- * Whether the experiments sentinel file currently exists on disk. Lets a test snapshot
- * the pre-test state and restore it in its after-block instead of unconditionally
- * deleting the flag (which strips it from a dev device that had it enabled).
+ * The experiments file's contents, or null if it does not exist. Lets a test snapshot the
+ * pre-test state and [writeExperimentsFile] it back, so a dev device keeps its own selection.
  */
-fun isExperimentsFlagSet(): Boolean = java.io.File(EXPERIMENTS_FLAG_PATH).exists()
+fun readExperimentsFile(): String? = if (shell("ls $EXPERIMENTS_FLAG_PATH").isBlank()) null else shell("cat $EXPERIMENTS_FLAG_PATH")
 
 /**
- * Turns [experiment] on or off for a test. Every experiment shares one sentinel file in
- * Downloads, so this (un)creates it via shell (independent of the app's storage permission)
- * and then [FeatureFlags.refresh]es, since the startup read is cached for the process.
+ * Replaces the experiments file, or deletes it when [contents] is null, then
+ * [FeatureFlags.refresh]es, since the startup read is cached for the process. Writing needs
+ * all-files access, as the app's own read does.
  */
+fun writeExperimentsFile(contents: String?) {
+	if (contents == null) {
+		shell("rm -f $EXPERIMENTS_FLAG_PATH")
+	} else {
+		File(EXPERIMENTS_FLAG_PATH).writeText(contents)
+	}
+	runBlocking { FeatureFlags.refresh() }
+}
+
+/** Turns on only [experiment], or deletes the experiments file so that everything is off. */
 fun setExperimentForTest(
 	experiment: Experiment,
 	enabled: Boolean,
 ) {
-	val instrumentation = InstrumentationRegistry.getInstrumentation()
-	val command = if (enabled) "touch $EXPERIMENTS_FLAG_PATH" else "rm -f $EXPERIMENTS_FLAG_PATH"
-	// Drain the output stream to EOF so the command has finished before we re-read flags.
-	val fd = instrumentation.uiAutomation.executeShellCommand(command)
-	ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
-
-	runBlocking { FeatureFlags.refresh() }
+	writeExperimentsFile(if (enabled) """{"${experiment.name}": "on"}""" else null)
 
 	assertEquals(
 		"$experiment did not follow $EXPERIMENTS_FLAG_PATH (is all-files access granted?)",
 		enabled,
 		Experiments.isOn(experiment),
 	)
+}
+
+/** Runs [command] as the shell user, draining its output to EOF so it has finished on return. */
+private fun shell(command: String): String {
+	val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+	return ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes().decodeToString() }
 }

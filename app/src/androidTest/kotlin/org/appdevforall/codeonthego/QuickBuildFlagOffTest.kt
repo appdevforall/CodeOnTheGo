@@ -7,9 +7,10 @@ import com.kaspersky.kaspresso.testcases.api.testcase.TestCase
 import org.appdevforall.codeonthego.activities.SplashActivity
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
-import org.appdevforall.codeonthego.helper.isExperimentsFlagSet
+import org.appdevforall.codeonthego.helper.readExperimentsFile
 import org.appdevforall.codeonthego.helper.setExperimentForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
+import org.appdevforall.codeonthego.helper.writeExperimentsFile
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.assertQuickBuildButtonAbsent
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.assertQuickBuildButtonShown
 import org.appdevforall.codeonthego.utils.EditorActivityActions
@@ -39,17 +40,17 @@ private const val TOOLBAR_TIMEOUT_MS = 15_000L
  */
 @RunWith(AndroidJUnit4::class)
 class QuickBuildFlagOffTest : TestCase() {
-	private var hadExperimentsFlag = false
+	private var originalExperimentsFile: String? = null
 
 	@Test
 	fun test_noExperimentsFlagHidesQuickBuild() =
 		before {
 			// A dev device may legitimately have experiments enabled; restore whatever
 			// state this test found.
-			hadExperimentsFlag = isExperimentsFlagSet()
+			originalExperimentsFile = readExperimentsFile()
 			IJdkDistributionProvider.getInstance().loadDistributions()
 		}.after {
-			setExperimentForTest(Experiment.QUICK_BUILD, hadExperimentsFlag)
+			writeExperimentsFile(originalExperimentsFile)
 			// Leave the toolbar matching the restored flag so a later test does not
 			// inherit this one's registry.
 			runCatching { rebuildEditorToolbar() }

@@ -46,7 +46,7 @@ class FlashbarDismissGateTest {
 	@Test
 	fun `experiments on - indefinite error bars dismiss on touch`() =
 		runTest {
-			tempFolder.newFile("CodeOnTheGo.exp")
+			tempFolder.newFile("CodeOnTheGo.exp").writeText("""{"ERROR_BAR_TOUCH_DISMISS": "on"}""")
 			FeatureFlags.initialize()
 
 			assertThat(indefiniteErrorBarDismissesOnTouch()).isTrue()

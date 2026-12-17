@@ -18,11 +18,12 @@ import org.appdevforall.codeonthego.activities.SplashActivity
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.helper.FakeInstalledPackages
 import org.appdevforall.codeonthego.helper.ensureOnHomeScreenBeforeCreateProject
-import org.appdevforall.codeonthego.helper.isExperimentsFlagSet
+import org.appdevforall.codeonthego.helper.readExperimentsFile
 import org.appdevforall.codeonthego.helper.selectProjectTemplate
 import org.appdevforall.codeonthego.helper.setAccessibilityEditText
 import org.appdevforall.codeonthego.helper.setExperimentForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
+import org.appdevforall.codeonthego.helper.writeExperimentsFile
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.quickbuild.AndroidInstalledPackages
 import org.appdevforall.codeonthego.screens.HomeScreen.clickCreateProjectHomeScreen
@@ -95,7 +96,7 @@ class QuickBuildPipelineTest : TestCase() {
 	private val targetContext
 		get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-	private var hadExperimentsFlag = false
+	private var originalExperimentsFile: String? = null
 
 	private val fakePackages = FakeInstalledPackages()
 	private var clobberCheckOverridden = false
@@ -344,14 +345,14 @@ class QuickBuildPipelineTest : TestCase() {
 	 * forever.
 	 */
 	private fun enableExperimentsForTest() {
-		hadExperimentsFlag = isExperimentsFlagSet()
+		originalExperimentsFile = readExperimentsFile()
 		setExperimentForTest(Experiment.QUICK_BUILD, true)
 		IJdkDistributionProvider.getInstance().loadDistributions()
 	}
 
 	/** Restores the flag, leaves no live session behind, and re-binds the real clobber check. */
 	private fun restoreAfterQuickBuildTest() {
-		setExperimentForTest(Experiment.QUICK_BUILD, hadExperimentsFlag)
+		writeExperimentsFile(originalExperimentsFile)
 		runCatching { GlobalContext.get().get<QuickBuildSessionManager>().restartSession() }
 		restoreRealClobberCheckIfOverridden()
 	}

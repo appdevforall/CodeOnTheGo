@@ -915,7 +915,9 @@
 	<string name="msg_export_apk_quick_build">The latest APK is Quick Build\'s live-reload app. Run the app once to build a regular APK, then export it.</string>
 	<string name="msg_export_build_running">A build is running. Export when it finishes.</string>
 	<string name="title_experiment_flavor">Experimental</string>
-	<string name="title_experiments_on">Experiments on</string>
+	<string name="title_experiments">Experiments</string>
+	<string name="msg_experiments_saved">Experiments saved. Force-stop and reopen Code on the Go to apply them.</string>
+	<string name="msg_experiments_save_failed">Could not save experiments. Check that Code on the Go can access the Download folder.</string>
 	<string name="msg_experimental_flavor">You are using %1$s variant of Code On The Go on a %2$s device. This configuration may work, but it\'ll result in reduced performance and possible security vulnerabilities. Please avoid using this configuration whenever possible.</string>
 	<string name="idepref_editor_pinLineNumbers_title">Pin line numbers</string>
 	<string name="idepref_editor_pinLineNumbers_summary">Locks line numbers in view so they stay visible when scrolling horizontally.</string>
