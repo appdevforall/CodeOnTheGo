@@ -2,10 +2,10 @@
 description: Assess a CodeOnTheGo PR's risk and how many outside human reviewers it needs before merge
 argument-hint: [PR-NUMBER] (defaults to the current branch's PR)
 ---
-Assess the risk of CodeOnTheGo PR $ARGUMENTS (if empty, use the current branch's PR via `gh pr view --json number`). This is read-only: do not post, label, request reviewers, check out, or edit anything. Verdict goes to the terminal only. Run this before any bot reviews; their findings do not factor in.
+Assess the risk of CodeOnTheGo PR $ARGUMENTS (if empty, use the current branch's PR via `gh pr view --json number`). Print the verdict, then post it as one comment on the PR and one on its Jira ticket (section 8). Change nothing else: do not label, request reviewers, approve, transition the ticket, check out, or edit anything. Run this before any bot reviews; their findings do not factor in.
 
 ## 1. Gather
-- `gh pr view <N> --json number,title,author,body,headRefName,baseRefName,state`
+- `gh pr view <N> --json number,title,author,body,headRefName,headRefOid,baseRefName,state`
 - Full file list with per-file line counts (`gh pr view` truncates at 100 files, so use the API):
   `gh api --paginate repos/{owner}/{repo}/pulls/<N>/files --jq '.[] | [.filename,.status,.additions,.deletions] | @tsv'`
 - `gh pr diff <N>` to read the actual changes (needed for the architecture and lowering judgments).
@@ -107,3 +107,20 @@ Print:
 3. Rules table, one row per rule that raised or lowered the tier, IDs `R01`, `R02`, … with columns: ID | Rule | Evidence (paths/numbers) | Effect.
 4. Summary table with `S01`, … rows.
 5. Closing line: "This is advisory. The human reviewer can override it and is accountable for the merge decision."
+
+## 8. Post the verdict
+Running this command authorizes exactly these two comments, with the same content:
+- The verdict line from section 7.
+- **Why:** one to three short bullets naming what decided the tier (the rules that raised or lowered it, or the size metrics if none did), with paths or numbers.
+- `Assessed at commit <first 10 characters of headRefOid>.`
+- The advisory closing line.
+
+Leave out the metrics and summary tables, and any bugs or review findings you noticed; mention those in the terminal only.
+
+1. Find the ticket: the `ADFA-` key in `headRefName`, the title and the first line of the body. If none has one, or they disagree, skip the Jira comment and say so; never guess a key.
+2. Write the body to a temp file with the Write tool.
+3. Read the existing comments on each side (`gh pr view <N> --json comments`, `jira issue view <KEY> --comments 20 --plain`). Skip a side that already has this verdict for this commit, so a re-run does not duplicate it.
+4. Post to the PR: `gh pr comment <N> --body-file <file>`
+5. Post to Jira: `jira issue comment add <KEY> --template <file> --no-input`
+
+If one post fails, still try the other. Finish by printing each comment's link, or why it was skipped or failed.
