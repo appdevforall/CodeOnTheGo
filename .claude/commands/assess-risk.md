@@ -27,7 +27,7 @@ Metrics (code files only): code lines = additions + deletions; code files; modul
 - **Medium**: everything else
 - If there are **zero code files** (only tests, docs, strings, generated, vendored): **Low**, regardless of size.
 
-## 4. Floors (raise the tier to at least this level; never lower)
+## 4. Floors (raise the tier to at least this level; only section 6 can lift one)
 **At least Medium** if any changed path matches:
 - `build.gradle*`, `gradle.properties`, `gradle/libs.versions.toml`, `composite-builds/build-logic/**` (but `app/build.gradle.kts` is High, below)
 - `.github/**` (CI)
@@ -84,8 +84,19 @@ Read the diff and lower the size tier one step if the code change is predominant
 - a large risk-reducing change (e.g. mostly new tests plus small testability seams).
 State the evidence for any lowering.
 
-## 6. Verdict
-Final tier = max(size tier after lowering, highest floor). Outside human reviewers required ("outside" = anyone other than the author):
+## 6. Fully gated experiment
+The final tier is **Low**, whatever the size tier and trigger files say, when all of these hold:
+- Every behavior change sits behind `Experiments.isOn(Experiment.X)` (see `EXPERIMENTS.md`). `Experiments.enabled` and other flags do not count.
+- With the experiment off, every other part of the product behaves as before. Check each changed non-test line that is not new gated code: the "off" branch must be the old code, and edits to shared code, signatures, layouts, strings, styles or DI wiring must not alter existing callers.
+- No code runs ungated: initializers, `onCreate`, Koin modules, registered services, receivers or listeners.
+- The PR does not change the gate itself (`Experiment.kt` beyond adding an entry, `FeatureFlags.kt`) and does not graduate an experiment (its "on" branch becoming the only one).
+
+A runtime gate cannot contain some changes. If one of these floors from section 4 applies, it still stands: build files, `.github/**`, `*.pro`, `AndroidManifest.xml`, database code, native/JNI, signing or secrets, `settings.gradle.kts` or a new module, `plugin-api`, or an architectural change that applies with the experiment off. `app/build.gradle.kts` is a build file, so it stays High.
+
+List each gate site (`path:line`) as evidence. If you cannot show that a change is gated, the PR does not qualify.
+
+## 7. Verdict
+Final tier = Low if section 6 applies and none of its remaining floors do; if one does, the highest of those. Otherwise max(size tier after lowering, highest floor). Outside human reviewers required ("outside" = anyone other than the author):
 - **Low**: 0 (author plus bots: CodeRabbit, Claude Code `/code-review`, open-code-review)
 - **Medium**: 1
 - **High**: 1 (never recommend more than one outside reviewer; High tells that reviewer to go deep, e.g. pull the branch and test on device)
