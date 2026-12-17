@@ -18,6 +18,8 @@
 package org.appdevforall.codeonthego.utils
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.PorterDuff.Mode.SRC_ATOP
@@ -153,6 +155,25 @@ fun Activity.flashMessage(
 fun Activity.flashSuccess(msg: String?) = showFlashBar(msg, IconType.SUCCESS)
 
 fun Activity.flashError(msg: String?) = showFlashBar(msg, IconType.ERROR, duration = DURATION_INDEFINITE)
+
+/**
+ * Like [flashError], plus a secondary Copy action that copies [msg] to the clipboard with
+ * [clipLabel] before dismissing - for diagnostic errors whose details a user may paste into a
+ * bug report without forcing non-diagnostic errors to show Copy instead of Dismiss.
+ */
+fun Activity.flashCopyableError(
+	msg: String?,
+	clipLabel: String,
+) {
+	val builder = configureFlashbar(msg, IconType.ERROR, TOP, DURATION_INDEFINITE) ?: return
+	builder
+		.negativeActionText(R.string.copy)
+		.negativeActionTapListener { bar ->
+			getSystemService(ClipboardManager::class.java)
+				?.setPrimaryClip(ClipData.newPlainText(clipLabel, msg))
+			bar.dismiss()
+		}.showOnUiThread()
+}
 
 fun Activity.flashInfo(msg: String?) = showFlashBar(msg, IconType.INFO)
 
