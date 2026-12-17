@@ -14,6 +14,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.api.Indexable
@@ -70,7 +72,17 @@ class BackgroundIndexer<T : Indexable>(
 	companion object {
 		private val log = LoggerFactory.getLogger(BackgroundIndexer::class.java)
 		private const val BATCH_SIZE = 500
+
+		/**
+		 * How many sources index at once. Each holds its read-ahead in memory while it waits for the
+		 * index's lock, so without a limit the heap a pass needs grows with the number of its sources.
+		 * ponytail: a fixed count, not tuned on a phone; make it depend on the heap if it costs speed.
+		 */
+		internal const val MAX_CONCURRENT_SOURCES = 4
 	}
+
+	/** Taken after a superseded pass is joined, so waiting for one never holds a slot. */
+	private val sourceSlots = Semaphore(MAX_CONCURRENT_SOURCES)
 
 	var progressListener: IndexingProgressListener? = null
 
@@ -140,52 +152,58 @@ class BackgroundIndexer<T : Indexable>(
 					// this one touches its rows, so the two passes' writes never interleave.
 					previousJob?.join()
 
-					if (skipIfExists && isIndexed(sourceId, fingerprint)) {
-						log.debug("Skipping already-indexed: {}", sourceId)
-						progressListener?.onProgress(sourceId, IndexingEvent.Skipped)
-						return@launch
-					}
-
-					log.info("Indexing: {}", sourceId)
-
-					// insertSource replaces the source's entries itself, without a window where it has none.
-					if (fingerprint == null) {
-						index.removeBySource(sourceId)
-					}
-
-					if (!isActive) return@launch
-
-					progressListener?.onProgress(sourceId, IndexingEvent.Started)
-
-					var count = 0
-					val entries =
-						provider(sourceId).onEach {
-							count++
-							if (count % 1000 == 0) {
-								progressListener?.onProgress(sourceId, IndexingEvent.Progress(count))
-							}
+					sourceSlots.withPermit {
+						if (skipIfExists && isIndexed(sourceId, fingerprint)) {
+							log.debug("Skipping already-indexed: {}", sourceId)
+							progressListener?.onProgress(sourceId, IndexingEvent.Skipped)
+							return@launch
 						}
-					// The section's procAllocBytes counts the whole process, and sources index concurrently,
-					// so each source's figure also holds its neighbours' allocations: an upper bound, not
-					// this source's share. Duration and entry count are this source's own.
-					Memprof.section("Index library source", sourceId) { span ->
-						withContext(Dispatchers.IO) {
-							if (fingerprint != null) {
-								index.insertSource(sourceId, fingerprint, entries)
-							} else {
-								insertInBatches(entries)
-							}
-						}
-						span.put("entries", count.toLong())
-					}
 
-					progressListener?.onProgress(sourceId, IndexingEvent.Completed(count))
-					log.info("Indexed {} entries from {}", count, sourceId)
+						log.info("Indexing: {}", sourceId)
+
+						// insertSource replaces the source's entries itself, without a window where it has none.
+						if (fingerprint == null) {
+							index.removeBySource(sourceId)
+						}
+
+						if (!isActive) return@launch
+
+						progressListener?.onProgress(sourceId, IndexingEvent.Started)
+
+						var count = 0
+						val entries =
+							provider(sourceId).onEach {
+								count++
+								if (count % 1000 == 0) {
+									progressListener?.onProgress(sourceId, IndexingEvent.Progress(count))
+								}
+							}
+						// The section's procAllocBytes counts the whole process, and sources index concurrently,
+						// so each source's figure also holds its neighbours' allocations: an upper bound, not
+						// this source's share. Duration and entry count are this source's own.
+						Memprof.section("Index library source", sourceId) { span ->
+							withContext(Dispatchers.IO) {
+								if (fingerprint != null) {
+									index.insertSource(sourceId, fingerprint, entries)
+								} else {
+									insertInBatches(entries)
+								}
+							}
+							span.put("entries", count.toLong())
+						}
+
+						progressListener?.onProgress(sourceId, IndexingEvent.Completed(count))
+						log.info("Indexed {} entries from {}", count, sourceId)
+					}
 				} catch (e: CancellationException) {
 					log.debug("Indexing cancelled: {}", sourceId)
 					throw e
 				} catch (e: Exception) {
 					log.error("Indexing failed: {}", sourceId, e)
+					progressListener?.onProgress(sourceId, IndexingEvent.Failed(e))
+				} catch (e: OutOfMemoryError) {
+					// Uncaught it would end the app. The source has no fingerprint, so a later pass retries it.
+					log.error("Out of memory indexing: {}", sourceId, e)
 					progressListener?.onProgress(sourceId, IndexingEvent.Failed(e))
 				}
 			}
