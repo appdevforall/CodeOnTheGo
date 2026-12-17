@@ -6,6 +6,7 @@ import com.google.common.truth.Truth.assertThat
 import com.itsaky.androidide.projects.api.Workspace
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.indexing.api.PathLink
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
 import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
@@ -108,6 +109,58 @@ class JarIndexingServiceUnreadableJarTest {
 		} finally {
 			service.close()
 		}
+	}
+
+	@Test
+	fun `a jar that could not be opened once is indexed by the next pass at the same stat`() {
+		val jar = validJar("good.jar")
+		val service = TestService(jars = setOf(jar), reporter = {})
+
+		try {
+			val registry = IndexRegistry()
+			runBlocking {
+				service.initialize(registry)
+				val sources = registry.require(indexKey).contentSources!!
+				// What a pass records when the open fails: the path identity, at the JAR's current stat.
+				val file = File(jar)
+				sources.linkPaths(listOf(PathLink(jar, jarFingerprint(file), JarContentIdentity.pathIdentity(file))), 1L)
+
+				service.refresh().join()
+
+				assertThat(sources.pathRecords()[jar]?.indexed).isTrue()
+			}
+		} finally {
+			service.close()
+		}
+	}
+
+	@Test
+	fun `an intact copy is indexed after a pass over a damaged one`() {
+		val good = writeClassesJar(File(temp.root, "good/lib.jar"), "p/Aa", "p/Bb").absolutePath
+		val damagedFile = writeClassesJar(File(temp.root, "damaged/lib.jar"), "p/Aa", "p/Bb")
+		corruptFirstEntry(damagedFile)
+		val damaged = damagedFile.absolutePath
+		val reported = mutableListOf<List<String>>()
+
+		for (jar in listOf(damaged, good)) {
+			val service = TestService(jars = setOf(jar), reporter = { reported += it })
+			try {
+				val registry = IndexRegistry()
+				runBlocking {
+					service.initialize(registry)
+					service.refresh().join()
+				}
+				val index = registry.require(indexKey)
+				runBlocking {
+					val records = index.contentSources!!.pathRecords()
+					assertThat(records[jar]?.indexed).isEqualTo(jar == good)
+				}
+			} finally {
+				service.close()
+			}
+		}
+
+		assertThat(reported).containsExactly(listOf("lib.jar"))
 	}
 
 	/** A JAR holding one public class, which scans and fingerprints cleanly. */
