@@ -534,4 +534,49 @@ class BackgroundIndexerTest {
 			assertThat(job2ProviderInvocations).isEqualTo(1)
 			assertThat(index.get("k2")!!.value).isEqualTo("new")
 		}
+
+	@Test
+	fun `no more than the limit of sources index at once`() =
+		runTest {
+			val (index, indexer) = makeIndexAndIndexer()
+			val running = AtomicInteger()
+			val most = AtomicInteger()
+			val count = BackgroundIndexer.MAX_CONCURRENT_SOURCES * 4
+
+			(1..count)
+				.map { n ->
+					indexer.indexSource("src$n", fingerprint = "1:1") { sourceId ->
+						flow {
+							most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+							// Long enough that, without the limit, every source is running by now.
+							Thread.sleep(50)
+							emit(Entry("k$n", sourceId, "v"))
+							running.decrementAndGet()
+						}
+					}
+				}.forEach { it.join() }
+
+			assertThat(most.get()).isEqualTo(BackgroundIndexer.MAX_CONCURRENT_SOURCES)
+			assertThat(index.size).isEqualTo(count)
+		}
+
+	@Test
+	fun `a source that runs out of memory fails alone and is not fingerprinted`() =
+		runTest {
+			val (index, indexer) = makeIndexAndIndexer()
+			val failed = mutableListOf<Throwable>()
+			indexer.progressListener =
+				IndexingProgressListener { _, event ->
+					if (event is IndexingEvent.Failed) synchronized(failed) { failed += event.error }
+				}
+
+			indexer
+				.indexSource("big", fingerprint = "1:1") { flow { throw OutOfMemoryError("test") } }
+				.join()
+			indexer.indexSource("small", fingerprint = "1:1") { flowOf(Entry("k1", it, "v")) }.join()
+
+			assertThat(failed.single()).isInstanceOf(OutOfMemoryError::class.java)
+			assertThat(index.sourceFingerprint("big")).isNull()
+			assertThat(index.sourceFingerprint("small")).isEqualTo("1:1")
+		}
 }
