@@ -131,7 +131,7 @@ The names are case-sensitive as written — note the lowercase `review` and `mer
 
 **Stay on the ticket you were given.** Comment on, transition, or edit only that ticket. Reading a related ticket for context is fine; writing to one is not - if another ticket needs a comment or a status change, say so and let the user decide.
 
-Only open new tickets when the human tells you to.
+When you find a bug, it is not enough to read the code. You must demonstrate it in the real world, document the steps to reproduce, and collect and share evidence. Only after that can you open a Jira ticket. Only open new tickets when the human tells you to.
 
 ### Pull requests
 
