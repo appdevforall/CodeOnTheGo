@@ -236,6 +236,12 @@ class GradleBuildTunerTest {
 		assertThat(config.gradle.jvm.maxMetaspaceSizeMb).isAtLeast(1024)
 	}
 
+	@Test
+	fun `balanced tier gives the gradle daemon at least 512MB metaspace`() {
+		val config = BalancedStrategy.tune(MID_PERF_DEVICE, BuildProfile(isDebugBuild = true))
+		assertThat(config.gradle.jvm.maxMetaspaceSizeMb).isAtLeast(512)
+	}
+
 	private fun kotlinDaemonJvm(config: GradleTuningConfig): JvmConfig {
 		val kotlin = config.kotlin
 		assertThat(kotlin).isInstanceOf(KotlinCompilerExecution.Daemon::class.java)
