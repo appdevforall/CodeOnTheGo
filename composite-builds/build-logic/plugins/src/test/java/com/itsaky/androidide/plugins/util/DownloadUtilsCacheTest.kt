@@ -251,7 +251,7 @@ class DownloadUtilsCacheTest {
 	}
 
 	@Test
-	fun downloadFileCachedPrunesOldSiblingEntries() {
+	fun pruneCacheOnceDeletesOldEntriesAndKeepsRequestedOnes() {
 		val cache = tmp.newFolder("cache")
 		val old =
 			File(cache, "old").apply {
@@ -260,6 +260,9 @@ class DownloadUtilsCacheTest {
 				setLastModified(System.currentTimeMillis() - 31 * day)
 			}
 		DownloadUtils.downloadFileCached(source(), File(tmp.newFolder("build"), "x.jar"), sha, cache, logger)
+		// Stale again, so only the request itself can keep the entry.
+		File(cache, sha).setLastModified(System.currentTimeMillis() - 31 * day)
+		DownloadUtils.pruneCacheOnce(cache, logger)
 		assertThat(old.exists()).isFalse()
 		assertThat(File(cache, "$sha/x.jar").exists()).isTrue()
 	}
@@ -522,6 +525,26 @@ class DownloadUtilsCacheTest {
 		} finally {
 			pool.shutdownNow()
 		}
+	}
+
+	@Test(timeout = 60_000)
+	fun validDestinationDoesNotWaitForALockHeldByAnotherProcess() {
+		val cache = tmp.newFolder("cache")
+		val entry = staleEntry(cache, sha)
+		val holder = startHolder(File(cache, "$sha.lock"))
+		val dest = File(tmp.newFolder("build"), "x.jar").apply { writeBytes(content) }
+		DownloadUtils.lockWaitMillis = 5_000
+
+		val started = System.nanoTime()
+		DownloadUtils.downloadFileCached(missingUrl(), dest, sha, cache, logger)
+		val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+		assertThat(holder.isAlive).isTrue()
+		assertThat(elapsedMillis).isLessThan(3_000)
+		assertThat(dest.readBytes()).isEqualTo(content)
+		// Still counts as used, so another build's prune keeps it, and the corrupt copy is replaced.
+		assertThat(entry.lastModified()).isGreaterThan(System.currentTimeMillis() - 60_000)
+		assertThat(File(entry, "x.jar").readBytes()).isEqualTo(content)
 	}
 
 	@Test(timeout = 60_000)

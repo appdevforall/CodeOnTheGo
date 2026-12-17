@@ -150,10 +150,13 @@ object DownloadUtils {
 	 *
 	 * Safe for several builds (threads or processes) sharing one [sharedCacheDir]: downloads go to a unique temp
 	 * file in the cache directory and are moved into place atomically after the checksum is verified. The
-	 * check -> seed-or-download step runs under an exclusive lock on `<sharedCacheDir>/<sha256>.lock`, a sibling
+	 * check -> download step runs under an exclusive lock on `<sharedCacheDir>/<sha256>.lock`, a sibling
 	 * of the entry directory `<sharedCacheDir>/<sha256>` (an in-JVM lock first, then a file lock), and the cache
 	 * is re-checked once the lock is held, so concurrent misses for one jar download it once per machine. Stray
 	 * `*.tmp` files left by a killed build are removed by [pruneCache], which skips entries whose lock is held.
+	 *
+	 * A [destination] that already has the expected checksum is used at once, without taking any lock; the cache
+	 * entry is marked as used, and seeded from [destination] if it is missing or corrupt.
 	 *
 	 * Waiting for a lock is bounded by [lockWaitMillis]. On expiry this logs a warning and goes on without the
 	 * lock: a duplicate download is safe, a hang is not. The same applies when this JVM already holds the file
@@ -161,8 +164,7 @@ object DownloadUtils {
 	 *
 	 * If the cache cannot be used at all (the entry directory cannot be created, or the lock file cannot be
 	 * opened or locked, it is a symbolic link, or the entry is not writable: read-only Gradle home, NFS without
-	 * lock support), this logs a warning and skips the cache. A [destination] that already has the expected
-	 * checksum is used as it is; otherwise the file is downloaded straight to [destination].
+	 * lock support), this logs a warning and downloads the file straight to [destination].
 	 */
 	fun downloadFileCached(
 		url: URL,
@@ -181,6 +183,20 @@ object DownloadUtils {
 			logger.debug("Unable to update the modification time of {}.", entryDir)
 		}
 
+		if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
+			// Do not wait for another build's download when there is nothing to fetch. Seeding the cache (so other
+			// checkouts can build offline) needs no lock either: it uses a unique temp file and an atomic move.
+			if (!(cached.isFile && digest.sha256(cached) == sha256Checksum)) {
+				logger.info("Seeding external asset cache entry {} from {}.", cached, destination)
+				try {
+					seedCache(destination, cached, sha256Checksum)
+				} catch (e: Exception) {
+					logger.warn("Unable to seed external asset cache entry {} ({}); continuing with {}.", cached, e.toString(), destination)
+				}
+			}
+			return
+		}
+
 		try {
 			withEntryLock(sharedCacheDir, sha256Checksum, logger) {
 				if (cached.isFile && digest.sha256(cached) == sha256Checksum) {
@@ -190,18 +206,8 @@ object DownloadUtils {
 						logger.quiet("Cached file {} is corrupt. Deleting it.", cached)
 						cached.deleteRecursively()
 					}
-					if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
-						// The build already has a good file (offline build, empty cache): seed the cache, no network needed.
-						logger.info("Seeding external asset cache entry {} from {}.", cached, destination)
-						try {
-							seedCache(destination, cached, sha256Checksum)
-						} catch (e: Exception) {
-							logger.warn("Unable to seed external asset cache entry {}; continuing with {}.", cached, destination, e)
-						}
-					} else {
-						logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
-						download(url, cached, sha256Checksum, logger, cacheWrite = true)
-					}
+					logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
+					download(url, cached, sha256Checksum, logger, cacheWrite = true)
 				}
 			}
 		} catch (e: CacheUnavailableException) {
@@ -211,17 +217,6 @@ object DownloadUtils {
 		}
 
 		// Accepted: a rare race with another build pruning an entry over 30 days stale can fail this build once; a rerun succeeds.
-		// Prune once per JVM, not once per jar. Entries requested so far are kept. A jar requested after the
-		// prune whose entry is already stale (unused for 30 days) may be pruned first and then re-downloaded.
-		if (pruned.compareAndSet(false, true)) {
-			runCatching { pruneCache(sharedCacheDir, requested, logger) }
-				.onFailure { logger.warn("Unable to prune the external asset cache {}.", sharedCacheDir, it) }
-		}
-
-		if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
-			return
-		}
-
 		if (destination.isDirectory) {
 			destination.deleteRecursively()
 		}
@@ -253,6 +248,20 @@ object DownloadUtils {
 			moveAtomically(tmp, destination)
 		} finally {
 			tmp.delete()
+		}
+	}
+
+	/**
+	 * Runs [pruneCache] once per JVM. Call it only when no more [downloadFileCached] calls can follow in this build:
+	 * an entry requested after the prune may already be gone, which fails an offline build.
+	 */
+	internal fun pruneCacheOnce(
+		sharedCacheDir: File,
+		logger: Logger,
+	) {
+		if (pruned.compareAndSet(false, true)) {
+			runCatching { pruneCache(sharedCacheDir, requested, logger) }
+				.onFailure { logger.warn("Unable to prune the external asset cache {}.", sharedCacheDir, it) }
 		}
 	}
 
