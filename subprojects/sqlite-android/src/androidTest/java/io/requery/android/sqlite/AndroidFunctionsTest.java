@@ -1,23 +1,16 @@
 package io.requery.android.sqlite;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import android.content.Context;
 import android.database.Cursor;
 import android.os.Build;
-import android.system.ErrnoException;
-import android.system.Os;
-import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import io.requery.android.database.sqlite.SQLiteCustomExtension;
 import io.requery.android.database.sqlite.SQLiteDatabase;
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration;
-import java.io.File;
-import java.io.IOException;
-import org.appdevforall.sqliteandroid.DeleteFileFunction;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -161,60 +154,6 @@ public class AndroidFunctionsTest {
 	private static final String[] NUMBERS = {"", "+1 (650) 253-0000", "650-253-0000,123", "*#06#", "+81-90-1234-5678;p",
 			"N123", "1-800-FLOWERS", "++12", "1234567890123456789012345678901234567890123456789"};
 
-	private static void assertDeleteFileRefusesEveryPath(String external, String secondary)
-			throws ErrnoException, IOException {
-		String oldExternal = System.getenv("EXTERNAL_STORAGE");
-		String oldSecondary = System.getenv("SECONDARY_STORAGE");
-		File internal = new File(ApplicationProvider.getApplicationContext().getFilesDir(), "keep-me");
-		assertTrue(internal.createNewFile() || internal.isFile());
-		SQLiteDatabaseConfiguration config = new SQLiteDatabaseConfiguration(SQLiteDatabaseConfiguration.MEMORY_DB_PATH,
-				SQLiteDatabase.CREATE_IF_NECESSARY);
-		config.customExtensions.add(DeleteFileFunction.EXTENSION);
-		SQLiteDatabase db = SQLiteDatabase.openDatabase(config, null, null);
-		try {
-			restore("EXTERNAL_STORAGE", external);
-			restore("SECONDARY_STORAGE", secondary);
-			assertNull("EXTERNAL_STORAGE=" + external + " SECONDARY_STORAGE=" + secondary,
-					query(db, "SELECT _DELETE_FILE(?)", internal.getPath()));
-			assertTrue(internal.exists());
-		} finally {
-			db.close();
-			internal.delete();
-			restore("EXTERNAL_STORAGE", oldExternal);
-			restore("SECONDARY_STORAGE", oldSecondary);
-		}
-	}
-
-	/**
-	 * Sets EXTERNAL_STORAGE and SECONDARY_STORAGE (null unsets one), asks _DELETE_FILE to delete a file in the app's folder in shared storage, and checks the result: "1" if deleted, null if refused.
-	 */
-	private static void assertDeleteFileWith(String external, String secondary, String expected)
-			throws ErrnoException, IOException {
-		Context context = ApplicationProvider.getApplicationContext();
-		String storage = System.getenv("EXTERNAL_STORAGE");
-		assertTrue("EXTERNAL_STORAGE is " + storage, storage != null && !storage.isEmpty());
-		assertTrue(context.getExternalFilesDir(null).isDirectory());
-		File shared = new File(storage + "/Android/data/" + context.getPackageName() + "/files/delete-me");
-		assertTrue(shared.createNewFile() || shared.isFile());
-		String oldSecondary = System.getenv("SECONDARY_STORAGE");
-		SQLiteDatabaseConfiguration config = new SQLiteDatabaseConfiguration(SQLiteDatabaseConfiguration.MEMORY_DB_PATH,
-				SQLiteDatabase.CREATE_IF_NECESSARY);
-		config.customExtensions.add(DeleteFileFunction.EXTENSION);
-		SQLiteDatabase db = SQLiteDatabase.openDatabase(config, null, null);
-		try {
-			restore("EXTERNAL_STORAGE", external);
-			restore("SECONDARY_STORAGE", secondary);
-			String message = "EXTERNAL_STORAGE=" + external + " SECONDARY_STORAGE=" + secondary;
-			assertEquals(message, expected, query(db, "SELECT _DELETE_FILE(?)", shared.getPath()));
-			assertEquals(message, expected == null, shared.exists());
-		} finally {
-			db.close();
-			restore("EXTERNAL_STORAGE", storage);
-			restore("SECONDARY_STORAGE", oldSecondary);
-			shared.delete();
-		}
-	}
-
 	private static String query(android.database.sqlite.SQLiteDatabase db, String sql, String... args) {
 		try (Cursor c = db.rawQuery(sql, args)) {
 			c.moveToFirst();
@@ -229,14 +168,6 @@ public class AndroidFunctionsTest {
 		}
 	}
 
-	private static void restore(String name, String value) throws ErrnoException {
-		if (value == null) {
-			Os.unsetenv(name);
-		} else {
-			Os.setenv(name, value, true);
-		}
-	}
-
 	private SQLiteDatabase ours;
 
 	private android.database.sqlite.SQLiteDatabase androids;
@@ -248,89 +179,26 @@ public class AndroidFunctionsTest {
 	}
 
 	@Test
-	public void deleteFileAcceptsEachStorageRoot() throws ErrnoException, IOException {
-		// Without any trailing '/', so the prefix case below is a real prefix
-		String storage = System.getenv("EXTERNAL_STORAGE").replaceAll("/+$", "");
-		// A root may end in '/'
-		assertDeleteFileWith(storage + "/", null, "1");
-		// Any SECONDARY_STORAGE entry, including one after an empty entry, with or without a trailing '/'
-		assertDeleteFileWith("/nonexistent", "/nonexistent2:" + storage, "1");
-		assertDeleteFileWith("/nonexistent", ":/nonexistent2:" + storage + "/", "1");
-		// A SECONDARY_STORAGE entry must be a whole directory name, as EXTERNAL_STORAGE must
-		assertDeleteFileWith("/nonexistent", storage.substring(0, storage.length() - 1) + ":/nonexistent2", null);
-	}
-
-	@Test
-	public void deleteFileDeletesOnlyInSharedStorage() throws IOException {
-		Context context = ApplicationProvider.getApplicationContext();
-		// The app's own folder in shared storage, which it may write without a permission, named under
-		// EXTERNAL_STORAGE as _DELETE_FILE requires
-		File appDir = context.getExternalFilesDir(null);
-		String storage = System.getenv("EXTERNAL_STORAGE");
-		assertTrue("EXTERNAL_STORAGE is " + storage, storage != null && !storage.isEmpty());
-		File shared = new File(storage + "/Android/data/" + context.getPackageName() + "/files/delete-me");
-		File internal = new File(context.getFilesDir(), "keep-me");
-		assertTrue(appDir.isDirectory());
-		assertTrue(shared.createNewFile() || shared.isFile());
-		assertTrue(internal.createNewFile() || internal.isFile());
-
-		SQLiteDatabaseConfiguration config = new SQLiteDatabaseConfiguration(SQLiteDatabaseConfiguration.MEMORY_DB_PATH,
-				SQLiteDatabase.CREATE_IF_NECESSARY);
-		config.customExtensions.add(DeleteFileFunction.EXTENSION);
-		SQLiteDatabase db = SQLiteDatabase.openDatabase(config, null, null);
-		try {
-			assertNull(query(db, "SELECT _DELETE_FILE(?)", internal.getPath()));
-			assertTrue(internal.exists());
-			String dotDot = storage + "/../" + internal.getPath();
-			assertNull(query(db, "SELECT _DELETE_FILE(?)", dotDot));
-			assertTrue(internal.exists());
-			assertNull(query(db, "SELECT _DELETE_FILE(NULL)"));
-			// Stricter than Android: the root must be a whole directory name, and no trailing "/.."
-			assertNull(query(db, "SELECT _DELETE_FILE(?)", storage + "x/delete-me"));
-			assertNull(query(db, "SELECT _DELETE_FILE(?)", shared.getParent() + "/.."));
-			// A "/../" that stays inside shared storage is refused too
-			assertNull(query(db, "SELECT _DELETE_FILE(?)", shared.getParent() + "/../files/delete-me"));
-			assertTrue(shared.exists());
-
-			assertEquals("1", query(db, "SELECT _DELETE_FILE(?)", shared.getPath()));
-			assertFalse(shared.exists());
-			// Already gone: the delete fails
-			assertEquals("0", query(db, "SELECT _DELETE_FILE(?)", shared.getPath()));
-		} finally {
-			db.close();
-			internal.delete();
-		}
-	}
-
-	@Test
-	public void deleteFileIsOffUnlessADatabaseTurnsItOn() {
+	public void deleteFileIsAbsent() {
 		try {
 			query(ours, "SELECT _DELETE_FILE('/sdcard/x')");
-			fail("_DELETE_FILE ran without DeleteFileFunction");
+			fail("_DELETE_FILE ran");
 		} catch (RuntimeException e) {
 			assertTrue(e.getMessage(), e.getMessage().contains("no such function: _DELETE_FILE"));
 		}
 	}
 
 	@Test
-	public void deleteFileRefusesEveryPathWhenStorageIsEmpty() throws ErrnoException, IOException {
-		// Android's check let every path through when EXTERNAL_STORAGE was empty or SECONDARY_STORAGE
-		// began with ':'. Each case on its own:
-		assertDeleteFileRefusesEveryPath("", null);
-		assertDeleteFileRefusesEveryPath(null, ":");
-		assertDeleteFileRefusesEveryPath(null, ":/:");
-	}
-
-	@Test
 	public void loadExtensionStaysOffInSql() {
-		// Loading an extension from Java, as DeleteFileFunction does, must not turn on SQL's
-		// load_extension(), with which any SQL could load native code
+		// Loading an extension from Java must not turn on SQL's load_extension(), with which any SQL
+		// could load native code. sqlite3_initialize stands in for an extension's entry point: it is
+		// exported, ignores the arguments and returns SQLITE_OK.
 		SQLiteDatabaseConfiguration config = new SQLiteDatabaseConfiguration(SQLiteDatabaseConfiguration.MEMORY_DB_PATH,
 				SQLiteDatabase.CREATE_IF_NECESSARY);
-		config.customExtensions.add(DeleteFileFunction.EXTENSION);
+		config.customExtensions.add(new SQLiteCustomExtension("libsqlite3x.so", "sqlite3_initialize"));
 		SQLiteDatabase db = SQLiteDatabase.openDatabase(config, null, null);
 		try {
-			query(db, "SELECT load_extension('libsqlite3x.so', 'cogo_delete_file_init')");
+			query(db, "SELECT load_extension('libsqlite3x.so', 'sqlite3_initialize')");
 			fail("SQL load_extension() ran");
 		} catch (RuntimeException e) {
 			assertTrue(e.getMessage(), e.getMessage().contains("not authorized"));
