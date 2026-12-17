@@ -725,8 +725,45 @@ class DownloadUtilsCacheTest {
 
 		DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
 
+		// Otherwise the cache was still usable and the fallback was not exercised.
+		assertThat(File(cache, "$sha/x.jar").exists()).isFalse()
+		assertThat(File(cache, "$sha.lock").isDirectory).isTrue()
 		assertThat(dest.readBytes()).isEqualTo(content)
 		assertThat(build.listFiles()!!.map { it.name }).containsExactly("x.jar")
+	}
+
+	/** A cache entry with the right bytes that this user cannot read. */
+	private fun unreadableEntry(cache: File): File {
+		val cached = File(cache, "$sha/x.jar")
+		cached.parentFile.mkdirs()
+		cached.writeBytes(content)
+		cached.setReadable(false, false)
+		Assume.assumeFalse("file is still readable (running as root?)", cached.canRead())
+		return cached
+	}
+
+	@Test
+	fun unreadableCachedFileIsReplacedFromAValidDestination() {
+		val cache = tmp.newFolder("cache")
+		val cached = unreadableEntry(cache)
+		val dest = File(tmp.newFolder("build"), "x.jar").apply { writeBytes(content) }
+
+		DownloadUtils.downloadFileCached(missingUrl(), dest, sha, cache, logger)
+
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(cached.readBytes()).isEqualTo(content)
+	}
+
+	@Test
+	fun unreadableCachedFileIsDownloadedAgain() {
+		val cache = tmp.newFolder("cache")
+		val cached = unreadableEntry(cache)
+		val dest = File(tmp.newFolder("build"), "x.jar")
+
+		DownloadUtils.downloadFileCached(source(), dest, sha, cache, logger)
+
+		assertThat(dest.readBytes()).isEqualTo(content)
+		assertThat(cached.readBytes()).isEqualTo(content)
 	}
 
 	@Test

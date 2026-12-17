@@ -186,7 +186,7 @@ object DownloadUtils {
 		if (destination.isFile && digest.sha256(destination) == sha256Checksum) {
 			// Do not wait for another build's download when there is nothing to fetch. Seeding the cache (so other
 			// checkouts can build offline) needs no lock either: it uses a unique temp file and an atomic move.
-			if (!(cached.isFile && digest.sha256(cached) == sha256Checksum)) {
+			if (!isValidEntry(cached, sha256Checksum)) {
 				logger.info("Seeding external asset cache entry {} from {}.", cached, destination)
 				try {
 					seedCache(destination, cached, sha256Checksum)
@@ -199,11 +199,11 @@ object DownloadUtils {
 
 		try {
 			withEntryLock(sharedCacheDir, sha256Checksum, logger) {
-				if (cached.isFile && digest.sha256(cached) == sha256Checksum) {
+				if (isValidEntry(cached, sha256Checksum)) {
 					logger.info("External asset cache hit: {} (sha256 {}), not downloading.", destination.name, sha256Checksum)
 				} else {
 					if (cached.exists()) {
-						logger.quiet("Cached file {} is corrupt. Deleting it.", cached)
+						logger.quiet("Cached file {} is corrupt or unreadable. Deleting it.", cached)
 						cached.deleteRecursively()
 					}
 					logger.quiet("External asset cache miss: downloading {} to {}.", url, cached)
@@ -234,7 +234,7 @@ object DownloadUtils {
 				logger.warn("Cache entry {} disappeared; downloading again.", cached)
 				try {
 					withEntryLock(sharedCacheDir, sha256Checksum, logger) {
-						if (!(cached.isFile && digest.sha256(cached) == sha256Checksum)) {
+						if (!isValidEntry(cached, sha256Checksum)) {
 							download(url, cached, sha256Checksum, logger, cacheWrite = true)
 						}
 					}
@@ -264,6 +264,17 @@ object DownloadUtils {
 				.onFailure { logger.warn("Unable to prune the external asset cache {}.", sharedCacheDir, it) }
 		}
 	}
+
+	/** False also when [cached] cannot be read, so callers replace it or fall back instead of failing the build. */
+	private fun isValidEntry(
+		cached: File,
+		sha256Checksum: String,
+	): Boolean =
+		try {
+			cached.isFile && MessageDigest.getInstance("SHA-256").sha256(cached) == sha256Checksum
+		} catch (e: IOException) {
+			false
+		}
 
 	private fun lockFileFor(
 		cacheRoot: File,
