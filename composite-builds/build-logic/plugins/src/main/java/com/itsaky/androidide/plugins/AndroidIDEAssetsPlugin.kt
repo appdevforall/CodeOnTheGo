@@ -28,12 +28,14 @@ import com.itsaky.androidide.plugins.tasks.CompressPrebuiltJvmSymbolsTask
 import com.itsaky.androidide.plugins.tasks.GenerateInitScriptTask
 import com.itsaky.androidide.plugins.tasks.GradleWrapperGeneratorTask
 import com.itsaky.androidide.plugins.util.capitalized
+import org.adfa.constants.GRADLE_DISTRIBUTION_VERSION
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.bundling.Jar
+import org.gradle.api.tasks.wrapper.Wrapper
 import org.gradle.kotlin.dsl.register
 
 /**
@@ -44,11 +46,25 @@ import org.gradle.kotlin.dsl.register
 class AndroidIDEAssetsPlugin : Plugin<Project> {
 	override fun apply(target: Project) {
 		target.run {
+			val wrapperFilesDirectory = layout.buildDirectory.dir("intermediates/gradle-wrapper")
+			val wrapperFilesTaskProvider =
+				tasks.register("generateGradleWrapperFiles", Wrapper::class.java) {
+					val directory = wrapperFilesDirectory.get().asFile
+					setScriptFile(directory.resolve("gradlew"))
+					setJarFile(directory.resolve("gradle/wrapper/gradle-wrapper.jar"))
+					gradleVersion = GRADLE_DISTRIBUTION_VERSION
+					distributionType = Wrapper.DistributionType.BIN
+					networkTimeout.set(10_000)
+					validateDistributionUrl.set(false)
+				}
+
 			val wrapperGeneratorTaskProvider =
 				tasks.register(
 					"generateGradleWrapper",
 					GradleWrapperGeneratorTask::class.java,
-				)
+				) {
+					wrapperDirectory.fileProvider(wrapperFilesTaskProvider.map { it.scriptFile.parentFile })
+				}
 
 			val androidComponentsExtension =
 				extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
@@ -88,71 +104,51 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 				// Add logsender.aar
 				registerLogSenderAarCopierTask(variant, variantNameCapitalized)
 
-				// Add plugin-artifacts.zip
-				registerPluginArtifactsCopierTask(variant, variantNameCapitalized)
-
-				// Add plugin-maven-repo.zip
-				registerPluginMavenRepoCopierTask(variant, variantNameCapitalized)
+				// Plugin zips are skipped for split-assets variants (see registerAppZipCopierTask).
+				registerAppZipCopierTask(
+					variant = variant,
+					variantName = variantNameCapitalized,
+					taskSuffix = "PluginArtifacts",
+					projectTask = "createPluginArtifactsZip",
+					zipName = "plugin-artifacts.zip",
+				)
+				registerAppZipCopierTask(
+					variant = variant,
+					variantName = variantNameCapitalized,
+					taskSuffix = "PluginMavenRepo",
+					projectTask = "createPluginMavenRepoZip",
+					zipName = "plugin-maven-repo.zip",
+				)
 			}
 		}
 	}
 
-	private fun Project.registerPluginArtifactsCopierTask(
+	/**
+	 * Copies a zip built by an `:app` task into the APK assets as Brotli.
+	 *
+	 * Split-assets variants (debug, profileable) read the plugin zips from the split-assets zip
+	 * (SplitAssetsInstaller), built by `:app:assembleAssets`. Copying them into the APK would only pull
+	 * the plugin-api release pipeline into every debug build (ADFA-7419), so they are skipped here.
+	 */
+	private fun Project.registerAppZipCopierTask(
 		variant: Variant,
 		variantName: String,
+		taskSuffix: String,
+		projectTask: String,
+		zipName: String,
 	) {
-		val taskName = "copy${variantName}PluginArtifacts"
-		val projectPath = ":app"
-		val projectTask = "createPluginArtifactsZip"
+		if (!hasBundledAssets(variant)) return
+
 		val inputFile: (Project) -> Provider<RegularFile> =
-			{ _ -> rootProject.providers.provider { rootProject.layout.projectDirectory.file("assets/plugin-artifacts.zip") } }
+			{ _ -> rootProject.providers.provider { rootProject.layout.projectDirectory.file("assets/$zipName") } }
 
-		if (hasBundledAssets(variant)) {
-			addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
-				variant = variant,
-				taskName = taskName,
-				projectPath = projectPath,
-				projectTask = projectTask,
-				onGetInputFile = inputFile,
-			)
-		} else {
-			addProjectArtifactToAssets<AddFileToAssetsTask>(
-				variant = variant,
-				taskName = taskName,
-				projectPath = projectPath,
-				projectTask = projectTask,
-				onGetInputFile = inputFile,
-			)
-		}
-	}
-
-	private fun Project.registerPluginMavenRepoCopierTask(
-		variant: Variant,
-		variantName: String,
-	) {
-		val taskName = "copy${variantName}PluginMavenRepo"
-		val projectPath = ":app"
-		val projectTask = "createPluginMavenRepoZip"
-		val inputFile: (Project) -> Provider<RegularFile> =
-			{ _ -> rootProject.providers.provider { rootProject.layout.projectDirectory.file("assets/plugin-maven-repo.zip") } }
-
-		if (hasBundledAssets(variant)) {
-			addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
-				variant = variant,
-				taskName = taskName,
-				projectPath = projectPath,
-				projectTask = projectTask,
-				onGetInputFile = inputFile,
-			)
-		} else {
-			addProjectArtifactToAssets<AddFileToAssetsTask>(
-				variant = variant,
-				taskName = taskName,
-				projectPath = projectPath,
-				projectTask = projectTask,
-				onGetInputFile = inputFile,
-			)
-		}
+		addProjectArtifactToAssets<AddBrotliFileToAssetsTask>(
+			variant = variant,
+			taskName = "copy$variantName$taskSuffix",
+			projectPath = ":app",
+			projectTask = projectTask,
+			onGetInputFile = inputFile,
+		)
 	}
 
 	private fun Project.registerInitScriptGeneratorTask(

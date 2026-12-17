@@ -92,7 +92,10 @@ open class JvmSymbolIndex(
 		 * @param indexName The name of the index. Defaults to [INDEX_NAME_LIBRARY].
 		 * @param lifetime The project session owning the index, or null if it has none.
 		 * @param contentIdentity Whether sources are keyed by content; true for the JAR indexes.
-		 * @param writeSettings How the index writes; [IndexWriteSettings.BUILD] for a new database built in one go.
+		 * @param writeSettings How the index writes. [IndexWriteSettings.BULK] suits an index filled by
+		 *   passes that end in [optimizeAfter], which truncates the log; one updated file by file, such
+		 *   as the Kotlin source index, needs the defaults, or its log grows to about 40 MB.
+		 *   [IndexWriteSettings.BUILD] is for a new database built in one go.
 		 */
 		fun createSqliteIndex(
 			context: Context,

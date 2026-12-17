@@ -1,10 +1,6 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import android.content.Context
-import com.itsaky.androidide.projects.ProjectManagerImpl
-import com.itsaky.androidide.projects.api.Workspace
-import com.itsaky.androidide.projects.reportUnreadableClasspathJars
-import com.itsaky.androidide.tasks.cancelIfActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +23,10 @@ import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
 import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
 import org.appdevforall.codeonthego.indexing.service.IndexingService
+import org.appdevforall.codeonthego.projects.ProjectManagerImpl
+import org.appdevforall.codeonthego.projects.api.Workspace
+import org.appdevforall.codeonthego.projects.reportUnreadableClasspathJars
+import org.appdevforall.codeonthego.tasks.cancelIfActive
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Path
@@ -336,7 +336,9 @@ abstract class JarIndexingService(
 
 	/**
 	 * Pairs each of [jars] with its stat and identity, taking the identity from [records] when the stat
-	 * matches the one recorded with it, and reading the JAR otherwise.
+	 * matches the one recorded with it, and reading the JAR otherwise. A recorded
+	 * [path identity][JarContentIdentity.PATH_PREFIX] is never reused: it may come from a JAR that
+	 * could not be opened for a moment, whose scan would then fail on every pass.
 	 */
 	private suspend fun identify(
 		jars: Set<String>,
@@ -355,7 +357,8 @@ abstract class JarIndexingService(
 								record?.stat -> record?.identity
 								else -> null
 							}
-						PathLink(path, stat, known ?: JarContentIdentity.identityOf(jar))
+						val reusable = known?.takeUnless { it.startsWith(JarContentIdentity.PATH_PREFIX) }
+						PathLink(path, stat, reusable ?: JarContentIdentity.identityOf(jar))
 					}
 				}.awaitAll()
 		}
