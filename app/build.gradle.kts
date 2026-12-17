@@ -7,6 +7,8 @@ import com.itsaky.androidide.desugaring.utils.JavaIOReplacements.applyJavaIORepl
 import com.itsaky.androidide.plugins.AndroidIDEAssetsPlugin
 import com.itsaky.androidide.plugins.conf.hasBundledAssets
 import com.itsaky.androidide.plugins.tasks.AddFileToAssetsTask
+import com.itsaky.androidide.plugins.tasks.Asset
+import com.itsaky.androidide.plugins.tasks.DevAssetsDownloadTask
 import org.adfa.constants.GRADLE_API_NAME_JAR_BR
 import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
@@ -21,12 +23,10 @@ import java.io.Closeable
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.CRC32
 import java.util.zip.Deflater
@@ -86,11 +86,18 @@ android {
 	defaultConfig {
 		applicationId = BuildConfig.PACKAGE_NAME
 		vectorDrawables.useSupportLibrary = true
-		testInstrumentationRunnerArguments["class"] = "com.itsaky.androidide.OrderedTestSuite"
+		testInstrumentationRunnerArguments["class"] = "org.appdevforall.codeonthego.OrderedTestSuite"
 	}
 
 	signingConfigs {
+		// SigningConfigPlugin replaces this with the CI key when IDE_SIGNING_* is set. Without it,
+		// every CoGo debug build, including one made in CoGo on a device, shares this public key,
+		// so it installs over the others.
 		getByName("debug") {
+			storeFile = rootProject.file("signing/debug.keystore")
+			storePassword = "android"
+			keyAlias = "AndroidDebugKey"
+			keyPassword = "android"
 			enableV2Signing = true
 			enableV3Signing = true
 		}
@@ -142,6 +149,7 @@ android {
 		}
 		getByName("profileable") {
 			java.srcDir("src/release/java")
+			kotlin.srcDir("src/release/java")
 		}
 	}
 
@@ -803,7 +811,7 @@ tasks.register<Zip>("createPluginArtifactsZip") {
 	destinationDirectory.set(rootProject.file("assets"))
 }
 
-// Fat compile-only jar published as com.itsaky.androidide:plugin-api:1.0.0.
+// Fat compile-only jar published as org.appdevforall.codeonthego:plugin-api:1.0.0.
 // Merges the API surface plugins already compile against (plugin-api + common +
 // eventbus-events + idetooltips) into one coordinate. The three add-ons are
 // v7/v8-flavored (unlike plugin-api); their classes are ABI-neutral so v8 is used.
@@ -927,10 +935,10 @@ val pluginApiKeepRules =
 		fatJar.set(pluginApiFatJar.flatMap { it.archiveFile })
 		sentinelClasses.set(
 			mapOf(
-				":plugin-api" to "com.itsaky.androidide.plugins.IPlugin",
-				":common" to "com.itsaky.androidide.utils.Environment",
-				":eventbus-events" to "com.itsaky.androidide.eventbus.events.Event",
-				":idetooltips" to "com.itsaky.androidide.idetooltips.IDETooltipItem",
+				":plugin-api" to "org.appdevforall.codeonthego.plugins.IPlugin",
+				":common" to "org.appdevforall.codeonthego.utils.Environment",
+				":eventbus-events" to "org.appdevforall.codeonthego.eventbus.events.Event",
+				":idetooltips" to "org.appdevforall.codeonthego.idetooltips.IDETooltipItem",
 			),
 		)
 		keepRules.set(layout.buildDirectory.file("generated/proguard/plugin-api-keep.pro"))
@@ -959,7 +967,7 @@ tasks.register("writePluginApiPom") {
 		xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 		xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
-	<groupId>com.itsaky.androidide</groupId>
+	<groupId>org.appdevforall.codeonthego</groupId>
 	<artifactId>plugin-api</artifactId>
 	<version>1.0.0</version>
 	<packaging>jar</packaging>
@@ -982,11 +990,11 @@ tasks.register<Zip>("createPluginMavenRepoZip") {
 	archiveFileName.set("plugin-maven-repo.zip")
 	destinationDirectory.set(rootProject.file("assets"))
 
-	into("com/itsaky/androidide/plugin-api/1.0.0") {
+	into("org/appdevforall/codeonthego/plugin-api/1.0.0") {
 		from(layout.buildDirectory.file("plugin-maven-repo-staging/plugin-api-1.0.0.jar"))
 		from(layout.buildDirectory.file("plugin-maven-repo-staging/plugin-api-1.0.0.pom"))
 	}
-	// Builder tree is already in Maven layout (com/itsaky/androidide/plugins/...).
+	// Builder tree is already in Maven layout (org/appdevforall/codeonthego/plugins/...).
 	from(rootProject.file("plugin-api/plugin-builder/build/plugin-maven-repo"))
 }
 
@@ -1176,12 +1184,13 @@ afterEvaluate {
 	}
 
 	tasks.named("assembleV8Debug").configure {
+		// Only CI recompresses debug APKs. Adding the action unconditionally would make every
+		// local and on-device debug build capture the script, which the configuration cache
+		// cannot serialize.
 		if (isCiCd) {
 			finalizedBy("recompressApk")
-		}
 
-		doLast {
-			if (isCiCd) {
+			doLast {
 				tasks.named("recompressApk").configure {
 					extensions.extraProperties["abi"] = "v8"
 					extensions.extraProperties["buildName"] = "debug"
@@ -1196,12 +1205,13 @@ afterEvaluate {
 	}
 
 	tasks.named("assembleV7Debug").configure {
+		// Only CI recompresses debug APKs. Adding the action unconditionally would make every
+		// local and on-device debug build capture the script, which the configuration cache
+		// cannot serialize.
 		if (isCiCd) {
 			finalizedBy("recompressApk")
-		}
 
-		doLast {
-			if (isCiCd) {
+			doLast {
 				tasks.named("recompressApk").configure {
 					extensions.extraProperties["abi"] = "v7"
 					extensions.extraProperties["buildName"] = "debug"
@@ -1625,12 +1635,6 @@ fun signApk(apkFile: File) {
 
 val devAssetsBaseUrl = "https://dev-assets.appdevforall.org"
 
-// git lfs avoidance
-data class Asset(
-	val localPath: String,
-	val url: String,
-)
-
 val debugAssets =
 	listOf(
 		Asset(
@@ -1711,132 +1715,24 @@ val releaseAssets =
 		),
 	)
 
-fun assetsFileDownload(
-	asset: Asset,
-	target: File,
-) {
-	val url = URL(asset.url)
-	val conn = url.openConnection() as HttpURLConnection
-	conn.requestMethod = "GET"
-	conn.setRequestProperty(
-		"User-Agent",
-		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-	)
-	conn.setRequestProperty("Accept", "*/*")
-	conn.setRequestProperty("Connection", "keep-alive")
-	conn.instanceFollowRedirects = true
-	conn.connectTimeout = 10_000
-	conn.readTimeout = 60_000
+val assetsSkip =
+	providers
+		.gradleProperty("assetsSkip")
+		.map { it.split(',') }
+		.orElse(emptyList())
 
-	try {
-		val status = conn.responseCode
-		if (status == HttpURLConnection.HTTP_OK) {
-			conn.inputStream.use { input ->
-				target.outputStream().use { output ->
-					input.copyTo(output)
-				}
-			}
-			project.logger.lifecycle("Downloaded ${asset.url} → ${target.absolutePath}")
-		} else {
-			throw GradleException("Failed to download ${asset.url} (HTTP $status: ${conn.responseMessage})")
-		}
-	} finally {
-		conn.disconnect()
-	}
-}
-
-fun fileMd5(file: File): String {
-	val digest = MessageDigest.getInstance("MD5")
-	file.inputStream().use { input ->
-		val buffer = ByteArray(8192)
-		var read: Int
-		while (input.read(buffer).also { read = it } > 0) {
-			digest.update(buffer, 0, read)
-		}
-	}
-	return digest.digest().joinToString("") { "%02x".format(it) }
-}
-
-fun assetsFileChecksum(asset: Asset): String {
-	val checksumUrl = asset.url + ".md5"
-	val conn = URL(checksumUrl).openConnection() as HttpURLConnection
-	conn.requestMethod = "GET"
-	conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-	conn.instanceFollowRedirects = true
-	conn.connectTimeout = 10_000
-	conn.readTimeout = 10_000
-
-	val checksum =
-		try {
-			val status = conn.responseCode
-			if (status != HttpURLConnection.HTTP_OK) {
-				throw GradleException("Failed to fetch checksum from $checksumUrl (HTTP $status: ${conn.responseMessage})")
-			}
-			conn.inputStream.bufferedReader().use { it.readText().trim() }
-		} finally {
-			conn.disconnect()
-		}
-
-	if (!checksum.matches(Regex("^[a-fA-F0-9]{32}$"))) {
-		throw GradleException(
-			"Invalid MD5 checksum for ${asset.url} (got: '${checksum.take(
-				50,
-			)}') - the server may be returning an error page instead of the checksum",
-		)
-	}
-	return checksum.lowercase()
-}
-
-fun assetsDownload(
-	assets: List<Asset>,
-	projectDir: File,
-) {
-	val skipped = (project.findProperty("assetsSkip") as String?)?.split(',').orEmpty()
-	val unknown = skipped - assets.map { it.localPath }.toSet()
-	if (unknown.isNotEmpty()) {
-		throw GradleException("assetsSkip names paths that are not assets of this task: ${unknown.joinToString()}")
-	}
-
-	assets.forEach { asset ->
-		if (asset.localPath in skipped) {
-			project.logger.lifecycle("Skipping ${asset.localPath} (assetsSkip).")
-			return@forEach
-		}
-
-		val target = File(projectDir, asset.localPath)
-		target.parentFile.mkdirs()
-
-		val remoteChecksum = assetsFileChecksum(asset)
-
-		if (target.exists() && fileMd5(target) == remoteChecksum) {
-			project.logger.lifecycle("File ${asset.localPath} is up-to-date (checksum matches).")
-			return@forEach
-		}
-
-		project.logger.lifecycle("Downloading ${asset.url} → ${asset.localPath}")
-		assetsFileDownload(asset, target)
-
-		val newChecksum = fileMd5(target)
-		if (newChecksum != remoteChecksum) {
-			throw GradleException(
-				"Checksum mismatch for ${asset.localPath} (expected $remoteChecksum, got $newChecksum)",
-			)
-		}
-	}
-}
-
-tasks.register("assetsDownloadDebug") {
+tasks.register<DevAssetsDownloadTask>("assetsDownloadDebug") {
 	group = "setup"
 	description = "Download and verify debug assets"
-	doLast {
-		assetsDownload(debugAssets, rootProject.projectDir)
-	}
+	assets.set(debugAssets)
+	skipped.set(assetsSkip)
+	rootDir.set(rootProject.layout.projectDirectory)
 }
 
-tasks.register("assetsDownloadRelease") {
+tasks.register<DevAssetsDownloadTask>("assetsDownloadRelease") {
 	group = "setup"
 	description = "Download and verify release assets"
-	doLast {
-		assetsDownload(releaseAssets, rootProject.projectDir)
-	}
+	assets.set(releaseAssets)
+	skipped.set(assetsSkip)
+	rootDir.set(rootProject.layout.projectDirectory)
 }
