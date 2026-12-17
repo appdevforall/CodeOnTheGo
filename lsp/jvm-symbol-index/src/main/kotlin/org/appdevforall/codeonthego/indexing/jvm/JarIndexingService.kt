@@ -279,7 +279,9 @@ abstract class JarIndexingService(
 
 	/**
 	 * Pairs each of [jars] with its stat and identity, taking the identity from [records] when the stat
-	 * matches the one recorded with it, and reading the JAR otherwise.
+	 * matches the one recorded with it, and reading the JAR otherwise. A recorded
+	 * [path identity][JarContentIdentity.PATH_PREFIX] is never reused: it may come from a JAR that
+	 * could not be opened for a moment, whose scan would then fail on every pass.
 	 */
 	private suspend fun identify(
 		jars: Set<String>,
@@ -298,7 +300,8 @@ abstract class JarIndexingService(
 								record?.stat -> record?.identity
 								else -> null
 							}
-						PathLink(path, stat, known ?: JarContentIdentity.identityOf(jar))
+						val reusable = known?.takeUnless { it.startsWith(JarContentIdentity.PATH_PREFIX) }
+						PathLink(path, stat, reusable ?: JarContentIdentity.identityOf(jar))
 					}
 				}.awaitAll()
 		}
