@@ -39,3 +39,14 @@ internal fun writeClassesJar(
 	vararg internalNames: String,
 	entryTime: Long = FIXTURE_ENTRY_TIME,
 ): File = writeJar(jar, internalNames.map { "$it.class" to classBytes(it) }, entryTime)
+
+/** Damages the data of [jar]'s first entry, leaving its central directory, and so its identity, intact. */
+internal fun corruptFirstEntry(jar: File) {
+	val bytes = jar.readBytes()
+	// A local file header is 30 bytes, then the name and the extra field, whose lengths it holds.
+	val nameLength = (bytes[26].toInt() and 0xff) or ((bytes[27].toInt() and 0xff) shl 8)
+	val extraLength = (bytes[28].toInt() and 0xff) or ((bytes[29].toInt() and 0xff) shl 8)
+	val data = 30 + nameLength + extraLength
+	for (i in data + 10 until data + 20) bytes[i] = (bytes[i].toInt() xor 0xff).toByte()
+	jar.writeBytes(bytes)
+}
