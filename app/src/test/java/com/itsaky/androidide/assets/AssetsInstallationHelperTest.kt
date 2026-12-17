@@ -18,6 +18,7 @@ import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.indexing.jvm.PrebuiltLibraries
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -165,6 +166,18 @@ class AssetsInstallationHelperTest {
 				"Expected staging directory to be deleted even though preInstall failed",
 				Files.exists(stagingDirSlot.captured),
 			)
+		}
+
+	@Test
+	fun `running out of memory building the symbol index does not fail the installation`() =
+		runBlocking {
+			mockkObject(PrebuiltLibraries.Companion)
+			every { PrebuiltLibraries.fromAssets(any()) } throws OutOfMemoryError("test")
+			val status = mutableMapOf<String, String>()
+
+			helper.buildPrebuiltSymbolIndex(ctx, status)
+
+			assertEquals("FINISHED", status[PrebuiltLibraries.ASSET_DIR])
 		}
 
 	@Test

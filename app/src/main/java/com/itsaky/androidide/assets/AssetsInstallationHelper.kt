@@ -2,6 +2,7 @@ package com.itsaky.androidide.assets
 
 import android.content.Context
 import android.os.StatFs
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.aayushatharva.brotli4j.Brotli4jLoader
 import com.itsaky.androidide.app.configuration.IDEBuildConfigProvider
@@ -265,9 +266,11 @@ object AssetsInstallationHelper {
 	 * as one more entry. A failure does not fail the installation: it only costs speed, as the index then
 	 * imports or scans each library when a project first needs it. It is reported to GlitchTip, since it
 	 * means a shipped file or the device is at fault. [LinkageError] is caught too: Brotli's native library
-	 * failing to load throws one.
+	 * failing to load throws one. So is [OutOfMemoryError]: an import holds a library's strings in memory
+	 * while the other assets extract, and the build has by then closed and deleted its file.
 	 */
-	private suspend fun buildPrebuiltSymbolIndex(
+	@VisibleForTesting
+	internal suspend fun buildPrebuiltSymbolIndex(
 		context: Context,
 		status: MutableMap<String, String>,
 	) {
@@ -284,6 +287,9 @@ object AssetsInstallationHelper {
 			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
 			Sentry.captureException(e)
 		} catch (e: LinkageError) {
+			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
+			Sentry.captureException(e)
+		} catch (e: OutOfMemoryError) {
 			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
 			Sentry.captureException(e)
 		}
