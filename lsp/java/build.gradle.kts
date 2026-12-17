@@ -68,4 +68,6 @@ dependencies {
 	implementation(libs.common.kotlin)
 
 	testImplementation(projects.testing.lsp)
+	// Only KotlinCompilerNamesTest, which pins the debugger's copies of the compiler's names.
+	testImplementation(projects.subprojects.kotlinAnalysisApi)
 }
