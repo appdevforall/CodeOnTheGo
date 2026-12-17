@@ -29,6 +29,12 @@ internal interface CompilerLifecycle<C : Any> {
 	/** Waits for the previous compiler to finish closing; returns false if it is still closing. */
 	fun awaitClosed(): Boolean
 
+	/**
+	 * True if [layout] has Kotlin sources. A project without any gets no compiler until the first
+	 * Kotlin request (see [CompilerSession.demand]); the default builds for every project.
+	 */
+	fun hasKotlinSources(layout: KotlinModuleLayout): Boolean = true
+
 	/** Builds a compiler for [layout] against [manager]'s indexes. */
 	fun build(
 		workspace: Workspace,
@@ -71,6 +77,14 @@ internal class CompilerSession<C : Any>(
 	/** Read and written only by the worker. */
 	private var currentLayout: KotlinModuleLayout? = null
 
+	/** Set by the first Kotlin request; from then on every update builds a compiler. */
+	@Volatile
+	private var demanded = false
+
+	/** The update that skipped its build because the project had no Kotlin sources; replayed by [demand]. */
+	@Volatile
+	private var deferred: Workspace? = null
+
 	/** The compiler serving the project, or null before the first build and during a rebuild. */
 	@Volatile
 	var current: C? = null
@@ -96,6 +110,16 @@ internal class CompilerSession<C : Any>(
 	/** Queues a project update; never blocks. */
 	fun submit(workspace: Workspace) {
 		updates.trySend(workspace)
+	}
+
+	/** Asks for a compiler: the first call replays an update that skipped its build; later calls do nothing. */
+	fun demand() {
+		if (demanded) return
+		demanded = true
+		deferred?.let {
+			deferred = null
+			updates.trySend(it)
+		}
 	}
 
 	/** Stops handling updates and closes the current compiler, and any compiler a running build returns. */
@@ -133,10 +157,20 @@ internal class CompilerSession<C : Any>(
 			return
 		}
 
+		if (existing == null && !demanded && !lifecycle.hasKotlinSources(layout)) {
+			// Publish the workspace, then re-read the flag: demand() sets the flag, then reads the workspace.
+			deferred = workspace
+			if (!demanded) {
+				logger.info("No Kotlin sources; the compiler is built on the first Kotlin request")
+				return
+			}
+			deferred = null
+		}
+
 		detachCurrent()
 		if (!awaitClosed() || isStopped()) return
 
-		val built = lifecycle.build(workspace, layout, manager)
+		val built = buildAtLowPriority(workspace, layout, manager)
 		val published =
 			synchronized(lock) {
 				if (!isShutDown) current = built
@@ -149,6 +183,22 @@ internal class CompilerSession<C : Any>(
 
 		currentLayout = layout
 		lifecycle.onReady(workspace, built)
+	}
+
+	/** Builds on the worker thread at minimum priority, so the build yields to sync and indexing. */
+	private fun buildAtLowPriority(
+		workspace: Workspace,
+		layout: KotlinModuleLayout,
+		manager: IndexingServiceManager,
+	): C {
+		val thread = Thread.currentThread()
+		val priority = thread.priority
+		thread.priority = Thread.MIN_PRIORITY
+		try {
+			return lifecycle.build(workspace, layout, manager)
+		} finally {
+			thread.priority = priority
+		}
 	}
 
 	private fun isStopped() = synchronized(lock) { isShutDown }
