@@ -72,6 +72,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.appdevforall.codeonthego.indexing.jvm.JvmLibraryIndexingService
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex
 import org.appdevforall.codeonthego.indexing.jvm.KT_SOURCE_FILE_INDEX_KEY
@@ -231,6 +232,8 @@ class KotlinLanguageServer : ILanguageServer {
 					dbName = KT_SOURCE_FILE_INDEX_KEY.name,
 					indexName = KT_SOURCE_FILE_INDEX_KEY.name,
 					lifetime = indexingRegistry.lifetime,
+					// Nothing optimizes this index, so BULK's log would grow to about 40 MB.
+					writeSettings = IndexWriteSettings(),
 				)
 			}
 			indexingRegistry.registerIfAbsent(KT_SOURCE_FILE_META_INDEX_KEY) {
