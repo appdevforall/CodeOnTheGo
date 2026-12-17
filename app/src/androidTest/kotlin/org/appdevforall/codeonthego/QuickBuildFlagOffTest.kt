@@ -8,7 +8,7 @@ import org.appdevforall.codeonthego.activities.SplashActivity
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.helper.readExperimentsFile
-import org.appdevforall.codeonthego.helper.setExperimentForTest
+import org.appdevforall.codeonthego.helper.setExperimentsForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
 import org.appdevforall.codeonthego.helper.writeExperimentsFile
 import org.appdevforall.codeonthego.screens.QuickBuildScreen.assertQuickBuildButtonAbsent
@@ -61,13 +61,13 @@ class QuickBuildFlagOffTest : TestCase() {
 			}
 
 			step("Experiments on: the toolbar carries Quick Build") {
-				setExperimentForTest(Experiment.QUICK_BUILD, true)
+				setExperimentsForTest(Experiment.QUICK_BUILD)
 				rebuildEditorToolbar()
 				assertQuickBuildButtonShown(TOOLBAR_TIMEOUT_MS)
 			}
 
 			step("Experiments off: the toolbar drops Quick Build") {
-				setExperimentForTest(Experiment.QUICK_BUILD, false)
+				setExperimentsForTest()
 				rebuildEditorToolbar()
 				assertQuickBuildButtonAbsent(TOOLBAR_TIMEOUT_MS)
 			}

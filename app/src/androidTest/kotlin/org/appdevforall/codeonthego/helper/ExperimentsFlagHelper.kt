@@ -31,17 +31,16 @@ fun writeExperimentsFile(contents: String?) {
 	runBlocking { FeatureFlags.refresh() }
 }
 
-/** Turns on only [experiment], or deletes the experiments file so that everything is off. */
-fun setExperimentForTest(
-	experiment: Experiment,
-	enabled: Boolean,
-) {
-	writeExperimentsFile(if (enabled) """{"${experiment.name}": "on"}""" else null)
+/** Turns on exactly the experiments in [on]. With none, deletes the experiments file. */
+fun setExperimentsForTest(vararg on: Experiment) {
+	writeExperimentsFile(
+		if (on.isEmpty()) null else on.joinToString(prefix = "{", postfix = "}") { "\"${it.name}\": \"on\"" },
+	)
 
 	assertEquals(
-		"$experiment did not follow $EXPERIMENTS_FLAG_PATH (is all-files access granted?)",
-		enabled,
-		Experiments.isOn(experiment),
+		"Experiments did not follow $EXPERIMENTS_FLAG_PATH (is all-files access granted?)",
+		on.toSet(),
+		Experiment.entries.filterTo(mutableSetOf()) { Experiments.isOn(it) },
 	)
 }
 

@@ -21,7 +21,7 @@ import org.appdevforall.codeonthego.helper.ensureOnHomeScreenBeforeCreateProject
 import org.appdevforall.codeonthego.helper.readExperimentsFile
 import org.appdevforall.codeonthego.helper.selectProjectTemplate
 import org.appdevforall.codeonthego.helper.setAccessibilityEditText
-import org.appdevforall.codeonthego.helper.setExperimentForTest
+import org.appdevforall.codeonthego.helper.setExperimentsForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
 import org.appdevforall.codeonthego.helper.writeExperimentsFile
 import org.appdevforall.codeonthego.projects.IProjectManager
@@ -117,7 +117,8 @@ class QuickBuildSmokeTest : TestCase() {
 			// the pre-test flag state so the after-block restores it - a dev device may
 			// legitimately have experiments enabled outside this test.
 			originalExperimentsFile = readExperimentsFile()
-			setExperimentForTest(Experiment.QUICK_BUILD, true)
+			// The error banner step taps and swipes the bar, which is its own experiment.
+			setExperimentsForTest(Experiment.QUICK_BUILD, Experiment.ERROR_BAR_TOUCH_DISMISS)
 			// On an already-provisioned device, OnboardingActivity skips its async
 			// JDK-distribution reload in test mode (onResume), so isSetupCompleted()
 			// would stay false and the app would park on the welcome slide forever.

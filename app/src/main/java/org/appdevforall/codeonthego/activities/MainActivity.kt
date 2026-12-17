@@ -309,9 +309,15 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		return true
 	}
 
+	/** True from the title tap until the dialog closes, so a fast second tap cannot open another. */
+	private var experimentsDialogPending = false
+
 	private fun showExperiments() {
+		if (experimentsDialogPending) return
+		experimentsDialogPending = true
 		lifecycleScope.launch {
 			val saved = Experiments.saved()
+			if (isFinishing || isDestroyed) return@launch
 			val experiments = Experiment.entries
 			val checked = BooleanArray(experiments.size) { experiments[it] in saved }
 			DialogUtils
@@ -327,7 +333,8 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 					if (on != saved) {
 						saveExperiments(on)
 					}
-				}.show()
+				}.setOnDismissListener { experimentsDialogPending = false }
+				.show()
 		}
 	}
 

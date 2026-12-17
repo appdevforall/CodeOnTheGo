@@ -21,7 +21,7 @@ import org.appdevforall.codeonthego.helper.ensureOnHomeScreenBeforeCreateProject
 import org.appdevforall.codeonthego.helper.readExperimentsFile
 import org.appdevforall.codeonthego.helper.selectProjectTemplate
 import org.appdevforall.codeonthego.helper.setAccessibilityEditText
-import org.appdevforall.codeonthego.helper.setExperimentForTest
+import org.appdevforall.codeonthego.helper.setExperimentsForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
 import org.appdevforall.codeonthego.helper.writeExperimentsFile
 import org.appdevforall.codeonthego.projects.IProjectManager
@@ -346,7 +346,7 @@ class QuickBuildPipelineTest : TestCase() {
 	 */
 	private fun enableExperimentsForTest() {
 		originalExperimentsFile = readExperimentsFile()
-		setExperimentForTest(Experiment.QUICK_BUILD, true)
+		setExperimentsForTest(Experiment.QUICK_BUILD)
 		IJdkDistributionProvider.getInstance().loadDistributions()
 	}
 
