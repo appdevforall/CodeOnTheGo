@@ -49,8 +49,8 @@ data class IndexWriteSettings(
 		 *   requery's, halves the time spent committing. The log grows to about 40 MB before a checkpoint;
 		 *   [SQLiteIndex.optimize] truncates it after each pass.
 		 * - Reading 1,000 entries ahead overlaps a source's scan with the writer. Each source being
-		 *   indexed can hold that many entries in memory, and sources index concurrently; that cost has
-		 *   not been measured.
+		 *   indexed can hold that many entries in memory; BackgroundIndexer limits how many index at
+		 *   once. The memory cost has not been measured.
 		 * - 8,000 KiB of cache is what the J7's own SQLite gives a connection (2,000 pages of 4 KiB);
 		 *   it is set so that an engine with a smaller default, such as requery's 2 MiB, writes as the
 		 *   J7's did. Other Android versions' defaults have not been measured, so there it may be more
