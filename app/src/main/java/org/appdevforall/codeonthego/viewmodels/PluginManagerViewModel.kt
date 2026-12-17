@@ -220,6 +220,7 @@ class PluginManagerViewModel(
 						PluginManagerUiEffect.ShowError(
 							R.string.msg_plugin_load_failed,
 							listOf(exception.message ?: ""),
+							copyable = true,
 						),
 					)
 				}
@@ -258,6 +259,7 @@ class PluginManagerViewModel(
 						PluginManagerUiEffect.ShowError(
 							R.string.msg_plugin_enable_error,
 							listOf(exception.message ?: ""),
+							copyable = true,
 						),
 					)
 				}
@@ -290,6 +292,7 @@ class PluginManagerViewModel(
 						PluginManagerUiEffect.ShowError(
 							R.string.msg_plugin_disable_error,
 							listOf(exception.message ?: ""),
+							copyable = true,
 						),
 					)
 				}
@@ -335,6 +338,7 @@ class PluginManagerViewModel(
 						PluginManagerUiEffect.ShowError(
 							R.string.msg_plugin_uninstall_error,
 							listOf(exception.message ?: ""),
+							copyable = true,
 						),
 					)
 				}
@@ -428,6 +432,7 @@ class PluginManagerViewModel(
 								PluginManagerUiEffect.ShowError(
 									R.string.msg_plugin_install_failed,
 									listOf(exception.message ?: ""),
+									copyable = true,
 								)
 							},
 						)
@@ -447,6 +452,7 @@ class PluginManagerViewModel(
 					PluginManagerUiEffect.ShowError(
 						R.string.msg_plugin_install_failed,
 						listOf(exception.message ?: ""),
+						copyable = true,
 					),
 				)
 				deleteIfLocalFile(source)
