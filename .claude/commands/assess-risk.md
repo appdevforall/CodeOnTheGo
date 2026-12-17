@@ -119,8 +119,9 @@ Leave out the metrics and summary tables, and any bugs or review findings you no
 
 1. Find the ticket: the `ADFA-` key in `headRefName`, the title and the first line of the body. If none has one, or they disagree, skip the Jira comment and say so; never guess a key.
 2. Write the body to a temp file with the Write tool.
-3. Read the existing comments on each side (`gh pr view <N> --json comments`, `jira issue view <KEY> --comments 20 --plain`). Skip a side that already has this verdict for this commit, so a re-run does not duplicate it.
-4. Post to the PR: `gh pr comment <N> --body-file <file>`
-5. Post to Jira: `jira issue comment add <KEY> --template <file> --no-input`
+3. Read the existing comments on each side (`gh pr view <N> --json comments`, `jira issue view <KEY> --comments 1000 --plain`, high enough to return them all). Skip a side that already has this verdict for this commit, so a re-run does not duplicate it.
+4. Re-read the head: `gh pr view <N> --json headRefOid`. If it changed since section 1, the verdict may mix two revisions: discard it and start again from section 1.
+5. Post to the PR: `gh pr comment <N> --body-file <file>`
+6. Post to Jira: `jira issue comment add <KEY> --template <file> --no-input`
 
 If one post fails, still try the other. Finish by printing each comment's link, or why it was skipped or failed.
