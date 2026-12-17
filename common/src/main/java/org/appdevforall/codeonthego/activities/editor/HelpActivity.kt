@@ -144,7 +144,6 @@ class HelpActivity : BaseIDEActivity() {
 			webView.settings.domStorageEnabled = true
 			webView.settings.databaseEnabled = true
 			webView.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-			OffDeviceRequests.keepOnDevice(webView.settings)
 
 			// Set WebViewClient to handle page navigation within the WebView
 			webView.webViewClient =
@@ -273,7 +272,7 @@ class HelpActivity : BaseIDEActivity() {
 			// Nothing passes an off-device URL here today (ToolTipManager asks first itself); this keeps
 			// a future caller from loading one.
 			if (!OffDeviceRequests.openWithConsent(this, url)) {
-				binding.webView.loadUrl(url)
+				OffDeviceRequests.keepOnDevice(binding.webView.settings) { _binding?.webView?.loadUrl(url) }
 			}
 		}
 	}

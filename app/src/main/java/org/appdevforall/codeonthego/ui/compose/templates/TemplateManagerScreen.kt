@@ -1,7 +1,5 @@
 package org.appdevforall.codeonthego.ui.compose.templates
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.os.Parcelable
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -42,11 +40,9 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.templates.manager.models.CgtFileItem
 import org.appdevforall.codeonthego.ui.models.TemplateManagerUiEffect
 import org.appdevforall.codeonthego.ui.models.TemplateManagerUiEvent
-import org.appdevforall.codeonthego.utils.DURATION_INDEFINITE
-import org.appdevforall.codeonthego.utils.errorIcon
+import org.appdevforall.codeonthego.utils.flashCopyableError
+import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
-import org.appdevforall.codeonthego.utils.flashbarBuilder
-import org.appdevforall.codeonthego.utils.showOnUiThread
 import org.appdevforall.codeonthego.viewmodels.TemplateManagerViewModel
 
 /**
@@ -134,24 +130,11 @@ fun TemplateManagerScreen(
 				when (effect) {
 					is TemplateManagerUiEffect.ShowError -> {
 						val message = activity.getString(effect.messageResId, *effect.formatArgs.toTypedArray())
-						val builder =
-							activity
-								.flashbarBuilder(duration = if (effect.formatArgs.isEmpty()) 5000L else DURATION_INDEFINITE)
-								.errorIcon()
-								.message(message)
-						if (effect.formatArgs.isNotEmpty()) {
-							builder
-								.positiveActionText(R.string.copy)
-								.positiveActionTapListener { bar ->
-									activity
-										.getSystemService(ClipboardManager::class.java)
-										?.setPrimaryClip(
-											ClipData.newPlainText(activity.getString(R.string.msg_template_error_clip_label), message),
-										)
-									bar.dismiss()
-								}
+						if (effect.copyable) {
+							activity.flashCopyableError(message, activity.getString(R.string.msg_template_error_clip_label))
+						} else {
+							activity.flashError(message)
 						}
-						builder.showOnUiThread()
 					}
 
 					is TemplateManagerUiEffect.ShowSuccess -> {
