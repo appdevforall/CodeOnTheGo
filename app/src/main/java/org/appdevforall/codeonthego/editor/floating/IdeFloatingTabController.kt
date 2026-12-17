@@ -14,6 +14,7 @@ import org.appdevforall.codeonthego.floating.permission.OverlayPermission
 import org.appdevforall.codeonthego.floating.service.FloatingTabService
 import org.appdevforall.codeonthego.floating.window.InitialBounds
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
 import org.slf4j.LoggerFactory
 
@@ -49,6 +50,10 @@ class IdeFloatingTabController(
 		activity.lifecycleScope.launch {
 			val wasModified = panel.isModified
 			val saved = panel.save()
+			// Instant Hide may have started while the file was saving. Its clean-up closed only the
+			// floating windows that existed then, so floating this one now would put the editor above
+			// the disguise. The file stays docked, in an activity the hide is finishing.
+			if (InstantHide.isHidden) return@launch
 			if (wasModified && !saved) {
 				Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
 				return@launch

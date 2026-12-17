@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.R
-import org.appdevforall.codeonthego.activities.SplashActivity
+import org.appdevforall.codeonthego.activities.LauncherActivity
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.helper.FakeInstalledPackages
 import org.appdevforall.codeonthego.helper.ensureOnHomeScreenBeforeCreateProject
@@ -367,7 +367,7 @@ class QuickBuildPipelineTest : TestCase() {
 		packageSuffix: String,
 	) {
 		step("Launch app") {
-			ActivityScenario.launch(SplashActivity::class.java)
+			ActivityScenario.launch(LauncherActivity::class.java)
 			waitForMainHomeOrEditorUi(device.uiDevice)
 		}
 

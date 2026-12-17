@@ -30,11 +30,16 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.preferences.PluginSettingsEntryPreference
 import org.appdevforall.codeonthego.preferences.addRootPreferences
 import org.appdevforall.codeonthego.preferences.pluginSettingsPreferences
+import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.utils.onLongPress
 import org.appdevforall.codeonthego.utils.showIdeCategoryTooltipIfPresent
 import org.appdevforall.codeonthego.preferences.IDEPreferences as prefs
 
-class PreferencesActivity : EdgeToEdgeIDEActivity() {
+// Instant Hide (ADFA-40) triggers don't fire while the user is arming or practising the feature on
+// its own Settings screen. FLAG_SECURE masking still applies.
+class PreferencesActivity :
+	EdgeToEdgeIDEActivity(),
+	InstantHide.GesturesExempt {
 	@Suppress("ktlint:standard:backing-property-naming")
 	private var _binding: ActivityPreferencesBinding? = null
 	private val binding: ActivityPreferencesBinding

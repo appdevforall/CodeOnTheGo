@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Bundle
 import org.appdevforall.codeonthego.app.configuration.CpuArch
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
+import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.ui.showLowStorageDialog
 import org.appdevforall.codeonthego.utils.FeatureFlags
 import org.appdevforall.codeonthego.utils.hasEnoughStorageAvailable
@@ -31,9 +32,13 @@ import kotlin.system.exitProcess
 /**
  * @author Akash Yadav
  */
-class SplashActivity : Activity() {
+class LauncherActivity : Activity() {
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+
+		// Instant Hide (ADFA-40): if the disguise is engaged, go straight to it before any IDE UI
+		// is shown. The state persists across restarts/reboots until the user performs the exit gesture.
+		if (InstantHide.redirectIfHidden(this)) return
 
 		if (!hasEnoughStorageAvailable()) {
 			showLowStorageDialog()
