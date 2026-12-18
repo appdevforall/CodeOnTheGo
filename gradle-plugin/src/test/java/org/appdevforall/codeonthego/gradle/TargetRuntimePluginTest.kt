@@ -13,8 +13,6 @@ import java.util.zip.ZipOutputStream
 /**
  * ADFA-7720: the target runtime AAR reaches a user app's debug variant with its manifest entries,
  * and never CoGo's own build.
- *
- * Not yet shown to fail without the fix: written where no Android SDK was available to run them.
  */
 class TargetRuntimePluginTest {
 	private companion object {

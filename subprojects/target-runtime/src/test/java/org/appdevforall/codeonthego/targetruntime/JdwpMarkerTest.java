@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-// Not yet shown to fail without the fix (no Android SDK where this was written).
 class JdwpMarkerTest {
 
 	@TempDir
