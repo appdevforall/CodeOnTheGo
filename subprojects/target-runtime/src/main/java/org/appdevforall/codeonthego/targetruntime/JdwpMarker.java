@@ -8,13 +8,19 @@ import java.nio.charset.Charset;
 /**
  * The one-shot file that arms the debugger for the next start of the app's main process.
  *
- * The app's wrap.sh reads {@code <dataDir>/cotg-jdwp}, always deletes it, and adds the JDWP agent only when the arm time is less than 30 s old, so a launcher start never waits for a debugger that is not listening. 30 s, not 10, because a start in a new secondary user waited ~6 s behind its boot broadcasts (ADFA-7719 check (h)). Format: one line, {@code "<port> <epochSeconds>\n"}, chosen so a plain sh {@code read port time} parses it. The window and the format live in step with {@code gradle-plugin/src/main/resources/cotg/wrap.sh} (ADFA-7162).
+ * The app's wrap.sh reads {@code <dataDir>/cotg-jdwp}, always deletes it, and adds the JDWP agent only when the arm time is less than 30 s old, so a launcher start never waits for a debugger that is not listening. 30 s, not 10: in a new secondary user wrap.sh read the marker 8.4 s after arming, the start having waited ~6 s behind its boot broadcasts (ADFA-7719 check (h)). Format: one line, {@code "<port> <epochSeconds>
+"}, chosen so a plain sh {@code read port time} parses it. The window and the format live in step with {@code gradle-plugin/src/main/resources/cotg/wrap.sh} (ADFA-7162).
  */
 final class JdwpMarker {
 
 	static final String FILE_NAME = "cotg-jdwp";
 
 	private static final Charset ASCII = Charset.forName("US-ASCII");
+
+	/** Writes the marker for {@code port}, armed now. */
+	static boolean arm(File dataDir, int port) {
+		return write(dataDir, port, System.currentTimeMillis() / 1000L);
+	}
 
 	/** The marker's contents for {@code port} armed at {@code epochSeconds}. */
 	static String contents(int port, long epochSeconds) {

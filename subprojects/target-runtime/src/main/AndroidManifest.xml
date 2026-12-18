@@ -8,13 +8,20 @@
 
 	<application>
 		<!-- Starts the runtime before Application.onCreate; does nothing outside the main process,
-			inside CoGo, or in a build that is neither debuggable nor shell-profileable. -->
+			inside CoGo, or in a build that is neither debuggable nor shell-profileable.
+			Exported so CoGo can arm the debugger through call(): every method checks that the caller
+			owns CoGo's package and is signed with the certificate TargetRuntimePlugin bakes into
+			the meta-data below from cotg.ide.cert. The prefix keeps aapt2 from reading it as a number. -->
 		<provider
 			android:name="org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller"
 			android:authorities="${applicationId}.cotg-target-runtime"
-			android:exported="false" />
+			android:exported="true">
+			<meta-data
+				android:name="org.appdevforall.codeonthego.targetruntime.IDE_CERT"
+				android:value="sha256:${cotgIdeCert}" />
+		</provider>
 		<!-- Exported because CoGo is another uid; no intent filter, so explicit component only.
-			Every call on its binder checks that the caller owns CoGo's package. -->
+			Every call on its binder runs the same caller check as the provider. -->
 		<service
 			android:name="org.appdevforall.codeonthego.targetruntime.TargetControlService"
 			android:exported="true" />

@@ -18,7 +18,7 @@ import java.io.OutputStream;
 /**
  * The app's {@link ITargetControl}. One instance serves both routes CoGo can reach it by: the {@link ITargetControlHost#connect} callback and a direct bind of {@link TargetControlService}.
  *
- * Every call first checks that the calling uid owns CoGo's package, because the exported service lets any app on the device bind this binder.
+ * Every call first checks the caller with {@link CallerCheck} (CoGo's package and its baked signing certificate), because the exported service lets any app on the device bind this binder.
  */
 final class TargetControlBinder extends ITargetControl.Stub {
 
@@ -28,6 +28,9 @@ final class TargetControlBinder extends ITargetControl.Stub {
 
 	private final Context appContext;
 
+	/** Built on the first call, so the runtime's start-up does no PackageManager lookups. */
+	private volatile CallerCheck callers;
+
 	TargetControlBinder(Context appContext) {
 		this.appContext = appContext;
 	}
@@ -35,8 +38,7 @@ final class TargetControlBinder extends ITargetControl.Stub {
 	@Override
 	public boolean armJdwp(int port) {
 		enforceIde("armJdwp");
-		File dataDir = new File(appContext.getApplicationInfo().dataDir);
-		return JdwpMarker.write(dataDir, port, System.currentTimeMillis() / 1000L);
+		return JdwpMarker.arm(new File(appContext.getApplicationInfo().dataDir), port);
 	}
 
 	@Override
@@ -110,11 +112,11 @@ final class TargetControlBinder extends ITargetControl.Stub {
 	}
 
 	private void enforceIde(String op) {
-		int uid = Binder.getCallingUid();
-		if (!CallerCheck.isIde(appContext.getPackageManager().getPackagesForUid(uid))) {
-			SecurityException error = new SecurityException("Rejected " + op + " from uid " + uid);
-			RuntimeLog.w("Rejected a call that did not come from CoGo", error);
-			throw error;
+		CallerCheck current = callers;
+		if (current == null) {
+			current = CallerCheck.forApp(appContext);
+			callers = current;
 		}
+		current.enforce(Binder.getCallingUid(), op);
 	}
 }

@@ -43,4 +43,9 @@ dependencies {
 	testImplementation(libs.tests.junit.jupiter)
 	testImplementation(libs.tests.google.truth)
 	testRuntimeOnly(libs.tests.junit.platformLauncher)
+	// Robolectric for the provider's binder-facing tests; it runs on JUnit 4, so the vintage engine
+	// runs those beside the Jupiter tests.
+	testImplementation(libs.tests.junit)
+	testImplementation(libs.tests.robolectric)
+	testRuntimeOnly(libs.tests.junit.vintageEngine)
 }
