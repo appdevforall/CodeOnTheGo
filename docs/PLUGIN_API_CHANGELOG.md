@@ -35,6 +35,23 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
+### YY.WW — unreleased (the release that ships ADFA-7596)
+- **added — Read and edit keyboard shortcuts** _(ADFA-7596)_ **[verified]**
+  `IdeKeymapService` exposes the keymap that `docs/keybindings.md` documents.
+  `getBindableTargets()` lists the commands (with their arguments as `KeymapParameter`s) and the
+  actions registered so far, sorted by ID; the editor's actions appear once an editor screen has
+  opened. `getDefaultBindings()` returns the built-in bindings and `getUserKeymap()` the valid
+  entries of the user's `keybindings.json` with its problems (`KeymapIssue`). Keys use the file's
+  notation, such as `ctrl+shift+e`. `writeUserEntries(List<KeymapUserEntry>)` replaces the file and
+  applies it at once; it writes nothing when an entry is invalid, returning the problems with
+  `saved = false`, and drops entries of the old file that `getUserKeymap()` could not read. Reading
+  needs no permission; writing needs the new `keymap.write` permission
+  (`PluginPermission.KEYMAP_WRITE`) and throws `SecurityException` without it. Every call throws
+  `IllegalStateException` on the main thread or when the IDE could not set up access to the keymap
+  at startup. As with `debugger.endpoints`, the permission declares intent and cannot stop
+  reflection. Floor `plugin.min_ide_version` at the release that ships this: an older IDE rejects
+  the unknown `keymap.write` permission and refuses to install the plugin.
+
 ### YY.WW — unreleased (the release that ships ADFA-174)
 - **breaking — The plugin API moves to `org.appdevforall.codeonthego.plugins`** _(ADFA-174)_ **[verified]**
   Every type in `com.itsaky.androidide.plugins` and its subpackages (`ai`, `ai.prompt`,

@@ -60,6 +60,7 @@ enum class PluginPermission(
 			"databases of the project's apps: read-only for now, and later versions may allow writes. Plugins run in " +
 			"Code on the Go's process, so this declares intent and cannot stop reflection",
 	),
+	KEYMAP_WRITE("keymap.write", "Change the IDE's keyboard shortcuts"),
 }
 
 data class PluginInfo(

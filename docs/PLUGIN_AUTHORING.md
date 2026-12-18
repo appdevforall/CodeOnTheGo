@@ -344,6 +344,7 @@ Defined by `PluginPermission` in `plugin-api/src/main/kotlin/org/appdevforall/co
 | `native.code`            | Execute native machine code                                                     |
 | `ide.environment.write`  | Write to IDE-managed directories (Android SDK, NDK, cache)                      |
 | `debugger.endpoints`     | Read the port and token of the open project's SQLite debugger servers, and so query the apps' databases (read-only for now) |
+| `keymap.write`           | Replace the user's keyboard shortcuts through `IdeKeymapService.writeUserEntries` |
 
 Plugins run in Code on the Go's process. A permission declares what a plugin means to do, and the
 services check it on every call, but it cannot stop a plugin that reaches into the host by

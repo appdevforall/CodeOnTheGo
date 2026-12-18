@@ -151,8 +151,8 @@ class KeymapFileParser(
 		val contexts =
 			names.asJsonArray.map { name ->
 				val text = (name as? JsonPrimitive)?.takeIf { it.isString }?.asString
-				requireNotNull(text?.let(CONTEXT_NAMES::get)) {
-					"unknown context $name, expected one of ${CONTEXT_NAMES.keys.joinToString()}"
+				requireNotNull(text?.let(KEYMAP_CONTEXT_NAMES::get)) {
+					"unknown context $name, expected one of ${KEYMAP_CONTEXT_NAMES.keys.joinToString()}"
 				}
 			}
 		require(contexts.isNotEmpty()) { "\"when\" must name at least one context" }
@@ -198,16 +198,17 @@ class KeymapFileParser(
 		const val BUILT_IN_COMMAND_PREFIX = "ide.command."
 
 		val log = LoggerFactory.getLogger(KeymapFileParser::class.java)
-
-		val CONTEXT_NAMES =
-			mapOf(
-				"global" to ShortcutContext.APP_GLOBAL,
-				"main" to ShortcutContext.MAIN,
-				"editor" to ShortcutContext.EDITOR,
-				"modal" to ShortcutContext.MODAL,
-			)
 	}
 }
+
+/** The context names a keymap file's `when` array uses. */
+internal val KEYMAP_CONTEXT_NAMES =
+	mapOf(
+		"global" to ShortcutContext.APP_GLOBAL,
+		"main" to ShortcutContext.MAIN,
+		"editor" to ShortcutContext.EDITOR,
+		"modal" to ShortcutContext.MODAL,
+	)
 
 internal object KeystrokeNotation {
 	private val MODIFIER_NAMES = setOf("ctrl", "shift", "alt", "meta")
@@ -247,5 +248,30 @@ internal object KeystrokeNotation {
 		val code = keyCodesByName["KEYCODE_" + name.uppercase()]
 		require(code != null && code != KeyEvent.KEYCODE_UNKNOWN) { "unknown key name \"$name\"" }
 		return code
+	}
+
+	private val namesByKeyCode: Map<Int, String> by lazy {
+		keyCodesByName.entries.associate { (name, code) -> code to name.removePrefix("KEYCODE_").lowercase() }
+	}
+
+	/**
+	 * Writes [stroke] as [parseSequence] reads it: lowercase modifiers in the order ctrl, shift,
+	 * alt, meta, then the key name.
+	 *
+	 * @throws IllegalArgumentException if the key code has no `KEYCODE_` name
+	 */
+	fun format(stroke: Keystroke): String {
+		val name = namesByKeyCode[stroke.keyCode]
+		require(name != null && stroke.keyCode != KeyEvent.KEYCODE_UNKNOWN) { "no key name for key code ${stroke.keyCode}" }
+		val modifiers = stroke.modifiers
+		val parts =
+			listOfNotNull(
+				"ctrl".takeIf { modifiers.ctrl },
+				"shift".takeIf { modifiers.shift },
+				"alt".takeIf { modifiers.alt },
+				"meta".takeIf { modifiers.meta },
+				name,
+			)
+		return parts.joinToString("+")
 	}
 }
