@@ -1,13 +1,13 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import android.content.Context
-import com.itsaky.androidide.projects.api.AndroidModule
-import com.itsaky.androidide.projects.api.JavaModule
-import com.itsaky.androidide.projects.api.ModuleProject
-import com.itsaky.androidide.projects.api.Workspace
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
 import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
+import org.appdevforall.codeonthego.projects.api.AndroidModule
+import org.appdevforall.codeonthego.projects.api.JavaModule
+import org.appdevforall.codeonthego.projects.api.ModuleProject
+import org.appdevforall.codeonthego.projects.api.Workspace
 import kotlin.io.path.extension
 
 /**
@@ -42,13 +42,14 @@ class JvmModuleOutputIndexingService(
 ) : JarIndexingService(context, progressTracker, unreadableJarFilter = unreadableJarFilter) {
 	companion object {
 		const val ID = "jvm-module-output-indexing-service"
-		private const val DB_NAME = "jvm_module_output_symbol_index.db"
+		const val DB_NAME = "jvm_module_output_symbol_index_requery.db"
 		private const val INDEX_NAME = "jvm-module-output-cache"
 	}
 
 	override val id = ID
 	override val indexKey = JVM_MODULE_OUTPUT_SYMBOL_INDEX
 	override val dbName = DB_NAME
+	override val androidSQLiteDbName = "jvm_module_output_symbol_index.db"
 	override val indexName = INDEX_NAME
 
 	override suspend fun initialize(registry: IndexRegistry) {
