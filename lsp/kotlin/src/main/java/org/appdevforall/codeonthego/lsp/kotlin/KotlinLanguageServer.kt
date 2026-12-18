@@ -85,7 +85,6 @@ import org.jetbrains.kotlin.config.JvmTarget
 import org.jetbrains.kotlin.config.LanguageVersion
 import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
 import org.slf4j.LoggerFactory
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.Executors
@@ -202,14 +201,13 @@ class KotlinLanguageServer : ILanguageServer {
 		this.compiler?.updateLanguageClient(client)
 	}
 
-	/** The first Kotlin request starts the compiler a Java-only project skipped at open. */
-	private fun requireCompiler() = session.demand()
-
-	private fun containsKotlinSource(root: Path): Boolean =
-		Files.isDirectory(root) &&
-			Files.walk(root).use { paths ->
-				paths.anyMatch { it.extension == KOTLIN_SOURCE_EXTENSION || it.extension == KOTLIN_SCRIPT_EXTENSION }
-			}
+	/**
+	 * A request on a .kt file starts the compiler a Java-only project skipped at open. A .kts file does
+	 * not: most Java projects have a build.gradle.kts.
+	 */
+	private fun requireCompiler(file: Path) {
+		if (file.extension == KOTLIN_SOURCE_EXTENSION) session.demand()
+	}
 
 	/** Returns the [CompilationEnvironment] responsible for [file], or null if the compiler is not ready. */
 	internal fun compilationEnvironmentFor(file: Path): CompilationEnvironment? = compiler?.compilationEnvironmentFor(file)
@@ -260,7 +258,7 @@ class KotlinLanguageServer : ILanguageServer {
 		override fun layoutOf(workspace: Workspace) = workspace.kotlinModuleLayout()
 
 		override fun hasKotlinSources(layout: KotlinModuleLayout) =
-			layout.modules.any { module -> module.sourceRoots.any(::containsKotlinSource) }
+			layout.modules.any { module -> module.sourceRoots.any { containsKotlinSource(it) } }
 
 		/*
 		 * The previous compiler, and on a project switch the previous project's SQLite indexes, must be
@@ -321,7 +319,7 @@ class KotlinLanguageServer : ILanguageServer {
 		}
 
 		logger.debug("complete(position={}, file={})", params.position, params.file)
-		requireCompiler()
+		requireCompiler(params.file)
 		return compiler
 			?.compilationEnvironmentFor(params.file)
 			?.let { context(it) { codeComplete(params) } }
@@ -338,7 +336,7 @@ class KotlinLanguageServer : ILanguageServer {
 		}
 
 		logger.debug("findReferences(position={}, file={})", params.position, params.file)
-		requireCompiler()
+		requireCompiler(params.file)
 		return compiler
 			?.compilationEnvironmentFor(params.file)
 			?.let { context(it) { findUsagesAt(params) } }
@@ -355,7 +353,7 @@ class KotlinLanguageServer : ILanguageServer {
 		}
 
 		logger.debug("findDefinition(position={}, file={})", params.position, params.file)
-		requireCompiler()
+		requireCompiler(params.file)
 		return compiler
 			?.compilationEnvironmentFor(params.file)
 			?.let { context(it) { findDefinitionAt(params) } }
@@ -364,10 +362,7 @@ class KotlinLanguageServer : ILanguageServer {
 
 	override suspend fun expandSelection(params: ExpandSelectionParams): Range = params.selection
 
-	override fun formatCode(params: FormatCodeParams?): CodeFormatResult {
-		requireCompiler()
-		return KotlinCodeFormatter.format(requireNotNull(params).content)
-	}
+	override fun formatCode(params: FormatCodeParams?): CodeFormatResult = KotlinCodeFormatter.format(requireNotNull(params).content)
 
 	override suspend fun signatureHelp(params: SignatureHelpParams): SignatureHelp {
 		if (!settings.signatureHelpEnabled()) {
@@ -379,7 +374,7 @@ class KotlinLanguageServer : ILanguageServer {
 		}
 
 		logger.debug("signatureHelp(position={}, file={})", params.position, params.file)
-		requireCompiler()
+		requireCompiler(params.file)
 		return compiler
 			?.compilationEnvironmentFor(params.file)
 			?.let { context(it) { doSignatureHelp(params) } }
@@ -403,7 +398,7 @@ class KotlinLanguageServer : ILanguageServer {
 			return DiagnosticResult.NO_UPDATE
 		}
 
-		requireCompiler()
+		requireCompiler(file)
 
 		// Outside the selected variant: clear what an earlier variant reported, analyze nothing.
 		if (ProjectManagerImpl.getInstance().workspace?.isOutsideSelectedVariant(file) == true) {
@@ -423,7 +418,7 @@ class KotlinLanguageServer : ILanguageServer {
 			return
 		}
 
-		requireCompiler()
+		requireCompiler(event.openedFile)
 		compiler
 			?.compilationEnvironmentFor(event.openedFile)
 			?.onFileOpen(event.openedFile)

@@ -81,9 +81,13 @@ internal class CompilerSession<C : Any>(
 	@Volatile
 	private var demanded = false
 
-	/** The update that skipped its build because the project had no Kotlin sources; replayed by [demand]. */
+	/** The update that skipped its build because the project had no Kotlin sources; cleared by the next build. */
 	@Volatile
 	private var deferred: Workspace? = null
+
+	/** The newest submitted workspace: [demand] replays this one, never an older skipped one. */
+	@Volatile
+	private var latest: Workspace? = null
 
 	/** The compiler serving the project, or null before the first build and during a rebuild. */
 	@Volatile
@@ -109,16 +113,20 @@ internal class CompilerSession<C : Any>(
 
 	/** Queues a project update; never blocks. */
 	fun submit(workspace: Workspace) {
+		latest = workspace
 		updates.trySend(workspace)
 	}
 
-	/** Asks for a compiler: the first call replays an update that skipped its build; later calls do nothing. */
+	/**
+	 * Asks for a compiler. If the last build was skipped, the first call re-sends the newest workspace;
+	 * later calls do nothing.
+	 */
 	fun demand() {
 		if (demanded) return
 		demanded = true
-		deferred?.let {
+		if (deferred != null) {
 			deferred = null
-			updates.trySend(it)
+			latest?.let(updates::trySend)
 		}
 	}
 
@@ -164,13 +172,14 @@ internal class CompilerSession<C : Any>(
 				logger.info("No Kotlin sources; the compiler is built on the first Kotlin request")
 				return
 			}
-			deferred = null
 		}
+		// Past the skip, this update builds: a skipped workspace must not be replayed over it.
+		deferred = null
 
 		detachCurrent()
 		if (!awaitClosed() || isStopped()) return
 
-		val built = buildAtLowPriority(workspace, layout, manager)
+		val built = lifecycle.build(workspace, layout, manager)
 		val published =
 			synchronized(lock) {
 				if (!isShutDown) current = built
@@ -183,22 +192,6 @@ internal class CompilerSession<C : Any>(
 
 		currentLayout = layout
 		lifecycle.onReady(workspace, built)
-	}
-
-	/** Builds on the worker thread at minimum priority, so the build yields to sync and indexing. */
-	private fun buildAtLowPriority(
-		workspace: Workspace,
-		layout: KotlinModuleLayout,
-		manager: IndexingServiceManager,
-	): C {
-		val thread = Thread.currentThread()
-		val priority = thread.priority
-		thread.priority = Thread.MIN_PRIORITY
-		try {
-			return lifecycle.build(workspace, layout, manager)
-		} finally {
-			thread.priority = priority
-		}
 	}
 
 	private fun isStopped() = synchronized(lock) { isShutDown }

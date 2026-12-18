@@ -291,6 +291,25 @@ class CompilerSessionTest {
 		}
 
 	@Test
+	fun `a request after a later build does not replay the skipped update`(): Unit =
+		runBlocking {
+			lifecycle.kotlinSources = false
+			session.submit(workspace(LAYOUT_A))
+			awaitEvent("prepare")
+			delay(SETTLE_MILLIS)
+
+			lifecycle.kotlinSources = true
+			session.submit(workspace(LAYOUT_B))
+			awaitEvent("ready c1")
+
+			session.demand()
+			delay(SETTLE_MILLIS)
+
+			assertThat(lifecycle.builds).isEqualTo(1)
+			assertThat(session.current).isEqualTo("c1")
+		}
+
+	@Test
 	fun `a project with Kotlin sources builds without a request`(): Unit =
 		runBlocking {
 			session.submit(workspace(LAYOUT_A))
