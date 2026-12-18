@@ -21,6 +21,7 @@ import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_PROFILEABLE_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_QUICK_BUILD_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_TARGET_RUNTIME_ENABLED
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_WRAPSH_ENABLED
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -86,6 +87,11 @@ class AndroidIDEGradlePlugin : Plugin<Project> {
 		val isTargetRuntimeEnabled = findProperty(PROPERTY_TARGET_RUNTIME_ENABLED) == "true"
 		if (isTargetRuntimeEnabled) {
 			pluginManager.apply(TargetRuntimePlugin::class.java)
+		}
+
+		val isWrapShEnabled = findProperty(PROPERTY_WRAPSH_ENABLED) == "true"
+		if (isWrapShEnabled) {
+			pluginManager.apply(WrapShPlugin::class.java)
 		}
 
 		val isProfileableEnabled = findProperty(PROPERTY_PROFILEABLE_ENABLED) == "true"

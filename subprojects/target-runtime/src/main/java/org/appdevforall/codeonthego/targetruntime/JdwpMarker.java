@@ -8,7 +8,7 @@ import java.nio.charset.Charset;
 /**
  * The one-shot file that arms the debugger for the next start of the app's main process.
  *
- * The app's wrap.sh reads {@code <dataDir>/cotg-jdwp}, always deletes it, and adds the JDWP agent only when the arm time is less than 10 s old, so a launcher start never waits for a debugger that is not listening. Format: one line, {@code "<port> <epochSeconds>\n"}, chosen so a plain sh {@code read port time} parses it. The wrap.sh side is Phase 2 (ADFA-7162); its exact text comes from the ADFA-7719 device report.
+ * The app's wrap.sh reads {@code <dataDir>/cotg-jdwp}, always deletes it, and adds the JDWP agent only when the arm time is less than 30 s old, so a launcher start never waits for a debugger that is not listening. 30 s, not 10, because a start in a new secondary user waited ~6 s behind its boot broadcasts (ADFA-7719 check (h)). Format: one line, {@code "<port> <epochSeconds>\n"}, chosen so a plain sh {@code read port time} parses it. The window and the format live in step with {@code gradle-plugin/src/main/resources/cotg/wrap.sh} (ADFA-7162).
  */
 final class JdwpMarker {
 
