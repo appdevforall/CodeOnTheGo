@@ -251,6 +251,73 @@ class CompilerSessionTest {
 			assertThat(lifecycle.obtainedManagers).isEmpty()
 		}
 
+	@Test
+	fun `a project without Kotlin sources builds no compiler`(): Unit =
+		runBlocking {
+			lifecycle.kotlinSources = false
+			session.submit(workspace(LAYOUT_A))
+			awaitEvent("prepare")
+			delay(SETTLE_MILLIS)
+
+			assertThat(lifecycle.builds).isEqualTo(0)
+			assertThat(session.current).isNull()
+		}
+
+	@Test
+	fun `the first request builds the compiler a Kotlin-free project skipped`(): Unit =
+		runBlocking {
+			lifecycle.kotlinSources = false
+			session.submit(workspace(LAYOUT_A))
+			awaitEvent("prepare")
+			delay(SETTLE_MILLIS)
+
+			session.demand()
+			session.demand()
+			awaitEvent("ready c1")
+
+			assertThat(lifecycle.builds).isEqualTo(1)
+			assertThat(session.current).isEqualTo("c1")
+		}
+
+	@Test
+	fun `a request before the first update makes that update build`(): Unit =
+		runBlocking {
+			lifecycle.kotlinSources = false
+			session.demand()
+			session.submit(workspace(LAYOUT_A))
+			awaitEvent("ready c1")
+
+			assertThat(lifecycle.builds).isEqualTo(1)
+		}
+
+	@Test
+	fun `a request after a later build does not replay the skipped update`(): Unit =
+		runBlocking {
+			lifecycle.kotlinSources = false
+			session.submit(workspace(LAYOUT_A))
+			awaitEvent("prepare")
+			delay(SETTLE_MILLIS)
+
+			lifecycle.kotlinSources = true
+			session.submit(workspace(LAYOUT_B))
+			awaitEvent("ready c1")
+
+			session.demand()
+			delay(SETTLE_MILLIS)
+
+			assertThat(lifecycle.builds).isEqualTo(1)
+			assertThat(session.current).isEqualTo("c1")
+		}
+
+	@Test
+	fun `a project with Kotlin sources builds without a request`(): Unit =
+		runBlocking {
+			session.submit(workspace(LAYOUT_A))
+			awaitEvent("ready c1")
+
+			assertThat(lifecycle.builds).isEqualTo(1)
+		}
+
 	private fun workspace(layout: KotlinModuleLayout): Workspace =
 		Workspace(
 			rootProject = GradleProject(gradleProject(":")),
@@ -279,6 +346,9 @@ class CompilerSessionTest {
 		@Volatile
 		var builds = 0
 
+		@Volatile
+		var kotlinSources = true
+
 		fun gate(build: Int) = CompletableDeferred<Unit>().also { gates[build] = it }
 
 		@Volatile
@@ -303,6 +373,8 @@ class CompilerSessionTest {
 		}
 
 		override fun layoutOf(workspace: Workspace) = layouts.getValue(workspace)
+
+		override fun hasKotlinSources(layout: KotlinModuleLayout) = kotlinSources
 
 		override fun awaitClosed(): Boolean {
 			events += "awaitClosed"
