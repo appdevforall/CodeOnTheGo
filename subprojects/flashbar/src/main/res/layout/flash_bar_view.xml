@@ -111,19 +111,20 @@
 
             </LinearLayout>
 
-            <LinearLayout
+            <com.google.android.flexbox.FlexboxLayout
                 android:id="@+id/fbSecondaryActionContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/fb_margin_secondary_action_container"
-                android:gravity="end"
-                android:visibility="gone">
+                android:visibility="gone"
+                app:flexWrap="wrap"
+                app:justifyContent="flex_end">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/fbNegativeAction"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/fb_margin_secondary_action_container"
                     android:visibility="gone"
                     tools:text="CANCEL"
                     tools:visibility="gone" />
@@ -132,13 +133,14 @@
                     android:id="@+id/fbPositiveAction"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/fb_margin_secondary_action_container"
                     android:layout_marginStart="@dimen/fb_margin_secondary_action"
                     android:layout_marginLeft="@dimen/fb_margin_secondary_action"
                     android:visibility="gone"
                     tools:text="OK"
                     tools:visibility="gone" />
 
-            </LinearLayout>
+            </com.google.android.flexbox.FlexboxLayout>
 
         </LinearLayout>
 

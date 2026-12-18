@@ -104,6 +104,7 @@ include(
 	":actions",
 	":app",
 	":build-info",
+	":cogo-sqlite",
 	":common",
 	":common-compose",
 	":common-ui",
@@ -170,6 +171,8 @@ include(
 	":subprojects:shizuku-server-shared",
 	":subprojects:shizuku-shared",
 	":subprojects:shizuku-starter",
+	":subprojects:sqlite-android",
+	":subprojects:sqlite-debugger",
 	":subprojects:sqlite-js",
 	":subprojects:tooling-api",
 	":subprojects:tooling-api-events",
@@ -190,7 +193,6 @@ include(
 	":plugin-api",
 	":plugin-api:plugin-builder",
 	":plugin-manager",
-	":compose-preview",
 	":floating-window",
 )
 
