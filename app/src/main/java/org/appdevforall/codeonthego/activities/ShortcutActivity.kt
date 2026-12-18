@@ -68,12 +68,20 @@ class ShortcutActivity : ComponentActivity() {
 			finish()
 			return
 		}
+		val tap = ++newestTap
 
 		// Rule 3: a recent project is opened only if it is still in the user's recent list and its folder
 		// still exists. Any failure reading either counts as "not there".
 		if (request is ShortcutRequest.OpenRecent) {
 			lifecycleScope.launch {
 				val openable = recentProjects.isOpenableFromShortcut(request.location)
+				// The newest request wins (rule 6). Every tap gets its own instance, and this check runs off the
+				// main thread, so a newer tap can be handed off while it runs. Handing this one off now would open
+				// the older project over it, and its "missing" message would be about a request already replaced.
+				if (tap != newestTap) {
+					finish()
+					return@launch
+				}
 				if (openable) {
 					handOff(request)
 				} else {
@@ -119,6 +127,13 @@ class ShortcutActivity : ComponentActivity() {
 				addFlags(shortcutHandOffFlags(toEditor))
 			},
 		)
+	}
+
+	private companion object {
+		// Counts the requests accepted (past rules 1 and 2), so a recent project's check can tell whether a
+		// newer tap came in while it ran. Read and written on the main thread only: onCreate, and the check's
+		// continuation, which lifecycleScope resumes there.
+		var newestTap = 0L
 	}
 }
 
