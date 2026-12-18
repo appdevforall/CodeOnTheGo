@@ -36,11 +36,11 @@ private val logger = LoggerFactory.getLogger("KotlinActionCompute")
 /**
  * Resolves [referenceName] to the importable classifiers known to [env], each mapped to the edits
  * that import it into the file at [nioPath]. Keyed by fully-qualified name, which is what
- * [postExec] shows in the chooser -- so two index entries for the same class collapse into one
+ * AddImportAction.postExec shows in the chooser -- so two index entries for the same class collapse into one
  * entry instead of duplicating it.
  *
  * Blocking: the index query is SQLite-backed and pinning the file resolves that file before handing
- * it over, so callers must stay off the main thread ([execAction] wraps it in [Dispatchers.IO]).
+ * it over, so callers must stay off the main thread (the action's execAction wraps it in Dispatchers.IO).
  */
 internal fun computeImportCandidates(
 	env: AbstractCompilationEnvironment,
@@ -119,7 +119,7 @@ private fun JvmSymbol.isImportableFrom(currentPackage: String?): Boolean =
  * The null-safety rewrites for the nullable member access spanning [startOffset] to [endOffset].
  *
  * Blocking: pinning the file resolves it first, so callers must stay off the main thread
- * ([execAction] wraps it in [Dispatchers.IO]). Returns an empty list when the span names no
+ * (the action's execAction wraps it in Dispatchers.IO). Returns an empty list when the span names no
  * nullable access, and when the pinned text is behind the buffer.
  */
 internal fun computeNullSafetyVariants(

@@ -83,7 +83,7 @@ dependencies {
 }
 
 val verifyNoKotlinCompiler by tasks.registering {
-	description = "Fails if the Kotlin compiler or ktfmt reaches this module (ADFA-7712)."
+	description = "Fails if the Kotlin compiler, ktfmt or google-java-format reaches this module (ADFA-7712)."
 	val configs = listOf("v8DebugRuntimeClasspath", "v8DebugCompileClasspath")
 	val roots = configs.map { configurations.named(it).flatMap { c -> c.incoming.resolutionResult.rootComponent } }
 	doLast {
@@ -96,7 +96,13 @@ val verifyNoKotlinCompiler by tasks.registering {
 					is ProjectComponentIdentifier ->
 						if (id.projectPath == ":subprojects:kotlin-analysis-api") banned += id.projectPath
 					is ModuleComponentIdentifier ->
-						if (id.group == "com.facebook" && id.module == "ktfmt") banned += id.displayName
+						if (
+							(id.group == "com.facebook" && id.module == "ktfmt") ||
+							(id.group == "org.jetbrains.kotlin" && id.module.startsWith("kotlin-compiler")) ||
+							id.group == "com.google.googlejavaformat"
+						) {
+							banned += id.displayName
+						}
 				}
 				c.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { walk(it.selected) }
 			}

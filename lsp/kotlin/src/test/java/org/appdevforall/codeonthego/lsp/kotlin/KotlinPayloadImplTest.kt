@@ -23,7 +23,7 @@ import java.nio.file.Path
  * [KotlinPayloadImpl] hands the environment a diagnostic carried (`KotlinDiagnosticExtra.env`, an
  * `Any`) to the compute functions, so the two must give what the functions give called directly.
  */
-internal class KotlinBackendImplTest : KtLspTest() {
+internal class KotlinPayloadImplTest : KtLspTest() {
 	override val enableParserEventSystem = true
 
 	private val openedPaths = mutableListOf<Path>()
