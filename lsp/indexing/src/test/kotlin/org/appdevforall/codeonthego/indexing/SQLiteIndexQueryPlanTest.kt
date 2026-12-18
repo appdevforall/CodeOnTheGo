@@ -10,6 +10,7 @@ import org.appdevforall.codeonthego.indexing.api.IndexField
 import org.appdevforall.codeonthego.indexing.api.Indexable
 import org.appdevforall.codeonthego.indexing.api.indexQuery
 import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -35,8 +36,9 @@ class SQLiteIndexQueryPlanTest {
 				listOf(
 					IndexField(NAME, prefixSearchable = true),
 					IndexField(PACKAGE),
-					IndexField(KIND, selective = false),
-					IndexField(CONTAINING_CLASS),
+					IndexField(KIND, selective = false, codes = KIND_CODES),
+					IndexField(RECEIVER_TYPE, sparse = true),
+					IndexField(CONTAINING_CLASS, sparse = true),
 				)
 
 			override fun fieldValues(entry: Entry) = emptyMap<String, String?>()
@@ -52,6 +54,13 @@ class SQLiteIndexQueryPlanTest {
 	private val context = ApplicationProvider.getApplicationContext<Context>()
 
 	private val index = SQLiteIndex(descriptor = descriptor, context = context, dbName = DB_NAME, formatVersion = 1)
+
+	/** A scope reaches only sources the index holds, so each source named below gets a row. */
+	@Before
+	fun seed() =
+		runTest {
+			index.insertAll(SOURCES.asSequence().map { Entry("com.example.Seed", it) })
+		}
 
 	@After
 	fun tearDown() {
@@ -111,7 +120,7 @@ class SQLiteIndexQueryPlanTest {
 				},
 			)
 
-		assertThat(plan).contains("$EXACT_NAME_INDEX (")
+		assertThat(plan).contains("$NAME_INDEX (f_name_lower=?)")
 	}
 
 	@Test
@@ -166,6 +175,79 @@ class SQLiteIndexQueryPlanTest {
 	}
 
 	@Test
+	fun `a scoped empty-prefix query restricted to kinds is served by the primary key`() {
+		val plan =
+			index.explainQuery(
+				indexQuery {
+					prefix(NAME, "")
+					anyOf(KIND, listOf("CLASS", "INTERFACE"))
+					sourceIds = SOURCES
+				},
+			)
+
+		assertThat(plan).contains(PRIMARY_KEY_INDEX)
+		assertThat(plan).doesNotContain(KIND_INDEX)
+	}
+
+	@Test
+	fun `a scoped empty-prefix top-level query restricted to kinds is served by the primary key`() {
+		val plan =
+			index.explainQuery(
+				indexQuery {
+					prefix(NAME, "")
+					anyOf(KIND, listOf("FUNCTION", "PROPERTY"))
+					notExists(CONTAINING_CLASS)
+					sourceIds = SOURCES
+				},
+			)
+
+		assertThat(plan).contains(PRIMARY_KEY_INDEX)
+	}
+
+	@Test
+	fun `scoped receiver and member lookups are served by their partial indexes`() {
+		val receiver =
+			index.explainQuery(
+				indexQuery {
+					eq(RECEIVER_TYPE, "kotlin/String")
+					sourceIds = SOURCES
+				},
+			)
+		val members =
+			index.explainQuery(
+				indexQuery {
+					eq(CONTAINING_CLASS, "com/example/Foo")
+					sourceIds = SOURCES
+				},
+			)
+
+		assertThat(receiver).contains(RECEIVER_INDEX)
+		assertThat(members).contains(CONTAINING_CLASS_INDEX)
+	}
+
+	@Test
+	fun `scoped names of extensions on a receiver are served by the receiver index`() {
+		val plan =
+			index.explainDistinctValues(
+				NAME,
+				indexQuery {
+					eq(RECEIVER_TYPE, "kotlin/String")
+					sourceIds = SOURCES
+					limit = 0
+				},
+			)
+
+		assertThat(plan).contains(RECEIVER_INDEX)
+	}
+
+	@Test
+	fun `no index is kept on the kind or the exact name, and the sparse ones are partial`() {
+		assertThat(rawStrings("SELECT name FROM sqlite_master WHERE type = 'index'")).containsNoneOf(KIND_INDEX, "idx_test_plan_f_name")
+		assertThat(rawStrings("SELECT sql FROM sqlite_master WHERE name = '$RECEIVER_INDEX'").single())
+			.contains("WHERE f_receiverType IS NOT NULL")
+	}
+
+	@Test
 	fun `optimize collects planner statistics for the table's indexes`() =
 		runTest {
 			index.insertAll((0 until 10).asSequence().map { Entry("com.example.Foo$it", "/libs/lib$it.jar") })
@@ -190,6 +272,11 @@ class SQLiteIndexQueryPlanTest {
 		}
 	}
 
+	private fun rawStrings(sql: String): List<String> =
+		SQLiteDatabase.openDatabase(context.getDatabasePath(DB_NAME).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+			db.rawQuery(sql, null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+		}
+
 	private companion object {
 		const val DB_NAME = "plan_test.db"
 
@@ -197,12 +284,17 @@ class SQLiteIndexQueryPlanTest {
 		const val PACKAGE = "package"
 		const val KIND = "kind"
 		const val CONTAINING_CLASS = "containingClass"
+		const val RECEIVER_TYPE = "receiverType"
 
 		const val NAME_INDEX = "idx_test_plan_f_name_lower"
-		const val EXACT_NAME_INDEX = "idx_test_plan_f_name"
 		const val PACKAGE_INDEX = "idx_test_plan_f_package"
 		const val KEY_INDEX = "idx_test_plan_key"
 		const val PRIMARY_KEY_INDEX = "sqlite_autoindex_test_plan_1"
+		const val KIND_INDEX = "idx_test_plan_f_kind"
+		const val RECEIVER_INDEX = "idx_test_plan_f_receiverType"
+		const val CONTAINING_CLASS_INDEX = "idx_test_plan_f_containingClass"
+
+		val KIND_CODES = mapOf("CLASS" to 1, "INTERFACE" to 2, "FUNCTION" to 3, "PROPERTY" to 4)
 
 		val SOURCES = (0 until 300).map { "/libs/lib$it.jar" }
 	}

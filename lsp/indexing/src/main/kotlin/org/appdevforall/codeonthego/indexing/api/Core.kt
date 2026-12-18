@@ -79,9 +79,30 @@ interface IndexDescriptor<T : Indexable> {
 
 	/**
 	 * Deserialize bytes back into an entry.
-	 * Must be the inverse of [serialize].
+	 * Must be the inverse of [serialize]. A descriptor with [restoredFields] may throw here;
+	 * SQLiteIndex calls the four-argument form.
 	 */
 	fun deserialize(bytes: ByteArray): T
+
+	/**
+	 * Fields whose column values [SQLiteIndex][org.appdevforall.codeonthego.indexing.SQLiteIndex] reads
+	 * back with each row and passes to the four-argument [deserialize], so [serialize] can leave them
+	 * out of the payload. Each must be one of [fields], and not a coded one.
+	 */
+	val restoredFields: List<String>
+		get() = emptyList()
+
+	/**
+	 * Deserialize a stored row: [key] and [sourceId] are the row's (the source id is the one the
+	 * caller asked for), and [restored] maps each of [restoredFields] to its column value. The default
+	 * ignores them and calls the one-argument overload.
+	 */
+	fun deserialize(
+		bytes: ByteArray,
+		key: String,
+		sourceId: String,
+		restored: Map<String, String?>,
+	): T = deserialize(bytes)
 }
 
 /**
@@ -95,9 +116,18 @@ interface IndexDescriptor<T : Indexable> {
  *                          Pass `false` for a field with few distinct values, such as a kind or a
  *                          flag: a match on it then only filters a query that has a selective
  *                          predicate, instead of choosing the SQL index the query is served by.
+ *                          It gets no SQL index unless it is prefix-searchable.
+ * @param sparse            Whether most entries have no value for this field. Its SQL index then
+ *                          leaves out the entries without one (a partial index).
+ * @param codes             The integer each value is stored as, for a field with a small fixed set
+ *                          of values such as a kind. Queries still name values; a value with no code
+ *                          matches nothing, and inserting one fails. A coded field cannot be
+ *                          prefix-searchable.
  */
 data class IndexField(
 	val name: String,
 	val prefixSearchable: Boolean = false,
 	val selective: Boolean = true,
+	val sparse: Boolean = false,
+	val codes: Map<String, Int>? = null,
 )

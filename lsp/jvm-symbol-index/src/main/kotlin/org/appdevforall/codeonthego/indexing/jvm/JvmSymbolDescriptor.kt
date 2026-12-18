@@ -11,12 +11,14 @@ import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos.JvmSymbol
  * Queryable fields:
  * - `name`           : prefix-searchable, for completion
  * - `package`        : exact, for package-scoped queries
- * - `kind`           : exact, for filtering by CLASS/FUNCTION/etc.
- * - `receiverType`   : exact, for extension function matching
- * - `containingClass`: exact, for member lookup
- * - `language`       : exact, for Java-only or Kotlin-only queries
+ * - `kind`           : exact, for filtering by CLASS/FUNCTION/etc.; stored as its proto number, no SQL index
+ * - `receiverType`   : exact, for extension function matching (sparse)
+ * - `containingClass`: exact, for member lookup; NULL only for top-level symbols, so its partial index
+ *   leaves out only those rows
+ * - `language`       : exact, for Java-only or Kotlin-only queries; stored as its proto number, no SQL index
  *
  * Its [packageOf] makes a package exist for each package holding a top-level class file.
+ * The payload leaves out the key, source id, short name and package, which SQLiteIndex restores.
  *
  * Blob serialization uses Protobuf with `oneof` for type-specific data.
  */
@@ -34,10 +36,14 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		listOf(
 			IndexField(name = KEY_NAME, prefixSearchable = true),
 			IndexField(name = KEY_PACKAGE),
-			IndexField(name = KEY_KIND, selective = false),
-			IndexField(name = KEY_RECEIVER_TYPE),
-			IndexField(name = KEY_CONTAINING_CLASS),
-			IndexField(name = KEY_LANGUAGE, selective = false),
+			IndexField(name = KEY_KIND, selective = false, codes = JvmSymbolKind.entries.associate { it.name to kindToProto(it).number }),
+			IndexField(name = KEY_RECEIVER_TYPE, sparse = true),
+			IndexField(name = KEY_CONTAINING_CLASS, sparse = true),
+			IndexField(
+				name = KEY_LANGUAGE,
+				selective = false,
+				codes = JvmSourceLanguage.entries.associate { it.name to languageToProto(it).number },
+			),
 		)
 
 	override fun fieldValues(entry: JvmSymbol): Map<String, String?> =
@@ -60,17 +66,24 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 
 	override fun serialize(entry: JvmSymbol): ByteArray = toProto(entry).toByteArray()
 
-	override fun deserialize(bytes: ByteArray): JvmSymbol = fromProto(JvmSymbolData.parseFrom(bytes))
+	/** The name and package columns, which the payload leaves out. */
+	override val restoredFields: List<String> = listOf(KEY_NAME, KEY_PACKAGE)
+
+	override fun deserialize(bytes: ByteArray): JvmSymbol =
+		throw UnsupportedOperationException("A JvmSymbol payload is decoded with its key, source id and columns")
+
+	override fun deserialize(
+		bytes: ByteArray,
+		key: String,
+		sourceId: String,
+		restored: Map<String, String?>,
+	): JvmSymbol = fromProto(JvmSymbolData.parseFrom(bytes), key, sourceId, restored[KEY_NAME].orEmpty(), restored[KEY_PACKAGE].orEmpty())
 
 	private fun toProto(s: JvmSymbol): JvmSymbolData {
 		val builder =
 			JvmSymbolData
 				.newBuilder()
-				.setKey(s.key)
 				.setName(s.name)
-				.setShortName(s.shortName)
-				.setPackageName(s.packageName)
-				.setSourceId(s.sourceId)
 				.setKind(kindToProto(s.kind))
 				.setLanguage(languageToProto(s.language))
 				.setVisibility(visibilityToProto(s.visibility))
@@ -213,23 +226,25 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			.addAllTypeParameters(d.typeParameters)
 			.build()
 
-	private fun fromProto(p: JvmSymbolData): JvmSymbol {
-		val kind = kindFromProto(p.kind)
-		val data = dataFromProto(p)
-
-		return JvmSymbol(
-			key = p.key,
-			sourceId = p.sourceId,
+	private fun fromProto(
+		p: JvmSymbolData,
+		key: String,
+		sourceId: String,
+		shortName: String,
+		packageName: String,
+	): JvmSymbol =
+		JvmSymbol(
+			key = key,
+			sourceId = sourceId,
 			name = p.name,
-			shortName = p.shortName,
-			packageName = p.packageName,
-			kind = kind,
+			shortName = shortName,
+			packageName = packageName,
+			kind = kindFromProto(p.kind),
 			language = languageFromProto(p.language),
 			visibility = visibilityFromProto(p.visibility),
 			isDeprecated = p.isDeprecated,
-			data = data,
+			data = dataFromProto(p),
 		)
-	}
 
 	private fun dataFromProto(p: JvmSymbolData): JvmSymbolInfo =
 		when (p.dataCase) {
