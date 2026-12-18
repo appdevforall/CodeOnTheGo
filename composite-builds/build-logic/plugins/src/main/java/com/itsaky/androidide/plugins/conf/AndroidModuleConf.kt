@@ -63,12 +63,15 @@ private val disableCoreLibDesugaringForModules =
 		// Injected into every variant of apps built with CoGo that opted into the rewrite, for the
 		// rewritten classes to call (ADFA-7138).
 		":subprojects:sqlite-rewrite-runtime",
+		// The SQLite of CoGo's own databases and of apps built with CoGo (ADFA-7451).
+		":subprojects:sqlite-android",
 	)
 
 /**
  * Modules without the v7/v8 flavors: libraries for other projects, which need one artifact.
  * :subprojects:sqlite-js and :subprojects:sqlite-debugger are AARs for apps built with CoGo, with
- * all the ABIs they run on. :subprojects:sqlite-rewrite-runtime is Java-only, one AAR for apps
+ * all the ABIs they run on. :subprojects:sqlite-android is too, and CoGo uses it as well, through
+ * :cogo-sqlite (ADFA-7451). :subprojects:sqlite-rewrite-runtime is Java-only, one AAR for apps
  * built with CoGo.
  */
 private val modulesWithoutAbiFlavors =
@@ -77,6 +80,7 @@ private val modulesWithoutAbiFlavors =
 		":subprojects:sqlite-js",
 		":subprojects:sqlite-debugger",
 		":subprojects:sqlite-rewrite-runtime",
+		":subprojects:sqlite-android",
 	)
 
 /**

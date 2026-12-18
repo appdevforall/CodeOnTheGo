@@ -174,6 +174,18 @@ class EditorBottomSheet
 		private var isImeVisible = false
 		private var isSearchModeActive = false
 		private var windowInsets: Insets? = null
+		private var lastNotifiedVisiblePeekHeight = -1
+
+		/** Visible height of the collapsed sheet above the bottom edge, excluding transparent top padding. */
+		val visibleCollapsedHeight: Int
+			get() = visibleCollapsedHeightPx(behavior.peekHeight, paddingTop)
+
+		/** Invoked when [visibleCollapsedHeight] changes due to peek height, font scale, search mode, or top inset updates. */
+		var onVisiblePeekHeightChanged: ((Int) -> Unit)? = null
+			set(value) {
+				field = value
+				lastNotifiedVisiblePeekHeight = -1
+			}
 
 		private val insetBottom: Int
 			get() = if (isImeVisible) 0 else windowInsets?.bottom ?: 0
@@ -498,6 +510,17 @@ class EditorBottomSheet
 
 		private fun applyPeekHeight() {
 			behavior.peekHeight = if (isSearchModeActive) 0 else collapsedHeight.roundToInt()
+			notifyVisiblePeekHeightChanged()
+		}
+
+		fun notifyVisiblePeekHeightChanged() {
+			val listener = onVisiblePeekHeightChanged ?: return
+			val visibleHeight = visibleCollapsedHeight
+			if (visibleHeight == lastNotifiedVisiblePeekHeight) {
+				return
+			}
+			lastNotifiedVisiblePeekHeight = visibleHeight
+			listener(visibleHeight)
 		}
 
 		/**
@@ -983,6 +1006,12 @@ internal fun statusHeightAfterMeasure(
 	measuredPx: Float,
 	buildNarrating: Boolean,
 ): Float = if (buildNarrating) maxOf(previousPx, measuredPx) else measuredPx
+
+/** Visible height of the collapsed bottom sheet excluding its transparent status-bar top padding. */
+internal fun visibleCollapsedHeightPx(
+	peekHeight: Int,
+	topPadding: Int,
+): Int = (peekHeight - topPadding).coerceAtLeast(0)
 
 /** How far the header has collapsed: 0 with the sheet at its peek, 1 from the half-expanded position up. */
 internal fun headerCollapseFraction(
