@@ -15,13 +15,52 @@ val ktAndroidVersion = "2.3.255"
 val ktAndroidTag = "v$ktAndroidVersion-b006e8c"
 val ktAndroidJarName = "analysis-api-standalone-embeddable-for-ide-$ktAndroidVersion-SNAPSHOT.jar"
 
+// The jar as downloaded. Nothing consumes it directly: stripKtAndroidJar does.
+val ktAndroidUnstripped: Configuration by configurations.creating {
+	isCanBeConsumed = false
+	isCanBeResolved = true
+}
+
 externalAssets {
 	jarDependency("kt-android") {
-		configuration = "api"
+		configuration = ktAndroidUnstripped.name
 		source =
 			AssetSource.External(
 				url = uri("$ktAndroidRepo/releases/download/$ktAndroidTag/$ktAndroidJarName"),
 				sha256Checksum = "0793c08f666157aa091055a498f9c231a42ced31ad5a019c9875cf814e719bbb",
 			)
 	}
+}
+
+/*
+ * ADFA-7712: drop what the jar bundles that is not the compiler.
+ * - kotlin-reflect (kotlin/reflect/**, its Java 9 copy and its service files): the app ships
+ *   kotlin-reflect at the stdlib's version instead (below). The stdlib finds it through the app's
+ *   class loader, so it must not move with the compiler when the compiler is loaded on demand.
+ *   The jar calls only its public API (KClasses, KAnnotatedElements, KCallablesJvm, KTypesJvm,
+ *   ReflectJvmMapping).
+ * - JLine: only the scripting REPL's ConsoleReplCommandReader uses it, and nothing runs a REPL.
+ * - META-INF/versions: Android ignores multi-release entries; after the above it held only
+ *   StreamEx's Java 9 variant and a module-info.
+ * The unit tests compile and run against this same jar, so they see what the device sees.
+ */
+val stripKtAndroidJar by tasks.registering(Jar::class) {
+	archiveFileName.set("kt-android-stripped.jar")
+	destinationDirectory.set(layout.buildDirectory.dir("ktAndroidStripped"))
+	from({ ktAndroidUnstripped.map { zipTree(it) } }) {
+		exclude("kotlin/reflect/**")
+		exclude("META-INF/services/kotlin.reflect.*")
+		exclude("org/jetbrains/kotlin/org/jline/**")
+		exclude("META-INF/maven/org.jline/**")
+		exclude("META-INF/versions/**")
+		exclude("META-INF/MANIFEST.MF")
+	}
+	duplicatesStrategy = DuplicatesStrategy.FAIL
+	isPreserveFileTimestamps = false
+	isReproducibleFileOrder = true
+}
+
+dependencies {
+	api(files(stripKtAndroidJar))
+	api(libs.common.kotlin.reflect)
 }
