@@ -75,9 +75,61 @@ class NativeDebugEngine : DebugEngine {
 		writable: Boolean,
 	): ServerConnection = NativeServerConnection(NativeBridge.openServer(path.toByteArray(Charsets.UTF_8), writable))
 
-	private class NativeServerConnection(
+	/** The per-connection calls [NativeServerConnection] makes into [NativeBridge]; a seam for tests. */
+	internal interface ConnectionCalls {
+		fun query(
+			handle: Long,
+			sql: String,
+			args: Array<Any?>,
+			offset: Long,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+		): Array<Any?>
+
+		fun interrupt(handle: Long): Boolean
+
+		fun close(handle: Long)
+	}
+
+	private object NativeCalls : ConnectionCalls {
+		override fun query(
+			handle: Long,
+			sql: String,
+			args: Array<Any?>,
+			offset: Long,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+		): Array<Any?> =
+			NativeBridge.query(
+				handle,
+				sql,
+				args,
+				offset,
+				limits.maxRows,
+				limits.maxTextBytes,
+				limits.maxBlobBytes,
+				limits.maxTotalBytes,
+				deadlineMillis,
+			)
+
+		override fun interrupt(handle: Long): Boolean = NativeBridge.interrupt(handle)
+
+		override fun close(handle: Long) = NativeBridge.close(handle)
+	}
+
+	internal class NativeServerConnection(
 		private var handle: Long,
+		private val calls: ConnectionCalls = NativeCalls,
 	) : ServerConnection {
+		/** Guards [handle] against [close] while [interrupt] uses it from another thread. */
+		private val state = Any()
+
+		/** From before [NativeBridge.query] is called until it returns; set under [state]. */
+		@Volatile private var querying = false
+
+		/** An [interrupt] that came while no query was running, for the next [query]. Under [state]. */
+		private var pendingInterrupt = false
+
 		override fun query(
 			sql: String,
 			args: List<Any?>,
@@ -90,18 +142,20 @@ class NativeDebugEngine : DebugEngine {
 			require(limits.maxRows > 0 && limits.maxTextBytes >= 0 && limits.maxBlobBytes >= 0 && limits.maxTotalBytes > 0) {
 				"bad limits $limits"
 			}
+			val bound = Array(args.size) { bindable(args[it]) }
+			synchronized(state) {
+				if (pendingInterrupt) {
+					pendingInterrupt = false
+					throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+				}
+				querying = true
+			}
 			val result =
-				NativeBridge.query(
-					handle,
-					sql,
-					Array(args.size) { bindable(args[it]) },
-					offset,
-					limits.maxRows,
-					limits.maxTextBytes,
-					limits.maxBlobBytes,
-					limits.maxTotalBytes,
-					deadlineMillis,
-				)
+				try {
+					calls.query(handle, sql, bound, offset, limits, deadlineMillis)
+				} finally {
+					querying = false
+				}
 
 			@Suppress("UNCHECKED_CAST")
 			val columns = (result[0] as Array<String>).asList()
@@ -114,10 +168,39 @@ class NativeDebugEngine : DebugEngine {
 			return QueryResult(columns, rows, truncatedCells = counts[0].toInt(), hasMore = counts[1] != 0L, truncatedCellIndexes = cut)
 		}
 
+		override fun interrupt() {
+			synchronized(state) {
+				if (handle == 0L) return
+				if (!querying) {
+					pendingInterrupt = true
+					return
+				}
+			}
+			// The native side only reaches a query once NativeBridge.query has registered it, a few
+			// microseconds after querying is set: retry across that gap. It ends when the query returns.
+			while (true) {
+				synchronized(state) {
+					if (handle == 0L || !querying || calls.interrupt(handle)) return
+				}
+				try {
+					Thread.sleep(1)
+				} catch (e: InterruptedException) {
+					Thread.currentThread().interrupt()
+					return
+				}
+			}
+		}
+
+		override fun clearInterrupt() {
+			synchronized(state) { pendingInterrupt = false }
+		}
+
 		override fun close() {
-			val h = handle
-			handle = 0
-			if (h != 0L) NativeBridge.close(h)
+			synchronized(state) {
+				val h = handle
+				handle = 0
+				if (h != 0L) calls.close(h)
+			}
 		}
 
 		private fun bindable(value: Any?): Any? =

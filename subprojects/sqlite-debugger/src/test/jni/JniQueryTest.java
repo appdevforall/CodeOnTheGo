@@ -168,6 +168,111 @@ public class JniQueryTest {
 		Helper.close(walApp);
 	}
 
+	/**
+	 * ADFA-7558: interrupt stops a running read at once, far before its deadline, and leaves the
+	 * connection usable; on an idle handle it does nothing, so the next query is not cancelled.
+	 */
+	static void interruptStopsARunningQuery(Path dir) throws Exception {
+		String path = dir.resolve("cancel.db").toString();
+		long app = Helper.open(path);
+		eq(Helper.exec(app, "PRAGMA journal_mode=WAL"), 0, "cancel: WAL on, so no 1.5 s cap");
+		eq(Helper.exec(app, "CREATE TABLE t(id INTEGER)"), 0, "cancel: create");
+		eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<300) INSERT INTO t SELECT x FROM c"), 0,
+				"cancel: insert");
+		long srv = NativeBridge.openServer(path.getBytes(StandardCharsets.UTF_8), false);
+		eq(NativeBridge.interrupt(srv), false, "interrupt on an idle handle reaches no query");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "a query after an idle interrupt is not cancelled");
+
+		Ran ran = new Ran();
+		Thread th = longRead(srv, System.currentTimeMillis() + 30_000, ran);
+		// Retry until the read has registered: an interrupt that finds no query does nothing, so a
+		// slow start can't fail this, and the stop time is measured from the interrupt that landed.
+		long until = System.currentTimeMillis() + 5_000;
+		boolean landed = NativeBridge.interrupt(srv);
+		while (!landed && System.currentTimeMillis() < until) {
+			Thread.sleep(5);
+			landed = NativeBridge.interrupt(srv);
+		}
+		long t0 = System.currentTimeMillis();
+		eq(landed, true, "interrupt reaches the running query");
+		th.join(5_000);
+		long stopMs = System.currentTimeMillis() - t0;
+		check(!th.isAlive(), "the cancelled read returned");
+		eq(ran.code, 9, "cancelled: SQLITE_INTERRUPT");
+		check(ran.message != null && ran.message.contains("cancelled") && !ran.message.contains("time limit"),
+				"the message says cancelled: " + ran.message);
+		check(stopMs < 1000, "the read stopped " + stopMs + " ms after the interrupt, not at its 30 s deadline");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "the connection is usable after a cancel");
+		eq(NativeBridge.interrupt(srv), false, "interrupt after the query returned reaches nothing");
+		eq(q(srv, "SELECT count(*) FROM t").rows.get(0)[0], 300L, "and a later query is not cancelled");
+
+		// An interrupt reaches only the query running when it is called: one that found no query (false)
+		// must not cancel the query that starts next, and none may outlive its query. Each round races one
+		// interrupt against a query starting on another thread, then runs a query nobody interrupts.
+		final long h = srv;
+		final String medium = "SELECT count(*) FROM t a, t b";
+		int missedButCancelled = 0, leaked = 0, cancelled = 0;
+		java.util.Random random = new java.util.Random(7558);
+		for (int i = 0; i < 1000; i++) {
+			final Ran r = new Ran();
+			Thread runner = new Thread(() -> {
+				try {
+					query(h, medium, new Object[0], 0, 10, 4096, 1024, MAX, FAR);
+				} catch (DebugEngineException e) {
+					r.code = e.sqliteCode;
+					r.message = e.getMessage();
+				}
+			});
+			runner.start();
+			long spinUntil = System.nanoTime() + random.nextInt(300_000);
+			while (System.nanoTime() < spinUntil) Thread.onSpinWait();
+			boolean hit = NativeBridge.interrupt(srv);
+			runner.join();
+			if (r.code != 0) {
+				if (r.code != 9 || !r.message.contains("cancelled")) check(false, "unexpected error during the race: " + r.code + " " + r.message);
+				else if (!hit) missedButCancelled++;
+				else cancelled++;
+			}
+			try {
+				query(h, "SELECT 41 + 1", new Object[0], 0, 10, 4096, 1024, MAX, FAR);
+			} catch (DebugEngineException e) {
+				leaked++;
+			}
+		}
+		eq(missedButCancelled, 0, "an interrupt that reached no query cancelled none (" + cancelled + " of 1000 were hit and cancelled)");
+		eq(leaked, 0, "no interrupt outlived its query: the next query always ran");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "usable after the race");
+		NativeBridge.close(srv);
+		Helper.close(app);
+	}
+
+	/**
+	 * ADFA-7558 F957: a cancel that lands after bridge_query's check of the flag and before the first step
+	 * still cancels a statement too short to reach the progress handler; SQLite drops an interrupt that
+	 * comes before a statement starts. The SQL marker makes the test build's hook (SQLITEDBG_JNI_TEST)
+	 * call interrupt at exactly that point, so no race is needed.
+	 */
+	static void cancelBeforeFirstStep(Path dir) throws Exception {
+		String path = dir.resolve("cancel-first-step.db").toString();
+		long app = Helper.open(path);
+		eq(Helper.exec(app, "CREATE TABLE t(id INTEGER)"), 0, "first step: create");
+		long srv = NativeBridge.openServer(path.getBytes(StandardCharsets.UTF_8), false);
+		try {
+			Result r = q(srv, "/*cancel-before-first-step*/ SELECT 1");
+			check(false, "a cancel just before the first step was lost: the query returned " + r.rows.size() + " row(s)");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 9, "a cancel just before the first step: SQLITE_INTERRUPT");
+			check(e.getMessage().contains("cancelled"), "the message says cancelled: " + e.getMessage());
+		}
+		eq(NativeBridge.interrupt(srv), false, "the cancelled call is gone");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "the next query is not cancelled");
+		// One that finishes with no row has nothing to stop and keeps its (empty) result.
+		eq(q(srv, "/*cancel-before-first-step*/ SELECT id FROM t").rows.size(), 0, "a late cancel of a statement with no row");
+		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "and the query after it is not cancelled");
+		NativeBridge.close(srv);
+		Helper.close(app);
+	}
+
 	public static void main(String[] a) throws Exception {
 		System.loadLibrary("sqlite3x");
 		System.loadLibrary("sqlitedbg");
@@ -387,6 +492,8 @@ public class JniQueryTest {
 		Helper.exec(app, "DELETE FROM t WHERE id = 4245");
 
 		nonWalCap(dir, path);
+		interruptStopsARunningQuery(dir);
+		cancelBeforeFirstStep(dir);
 
 		try {
 			NativeBridge.openServer(dir.resolve("none.db").toString().getBytes(StandardCharsets.UTF_8), false);

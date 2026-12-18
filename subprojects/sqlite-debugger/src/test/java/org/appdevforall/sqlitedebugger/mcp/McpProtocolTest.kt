@@ -10,6 +10,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * MCP control without Android: the protocol (sessions, methods, tool results and errors) and the
@@ -17,13 +20,14 @@ import java.net.Socket
  */
 class McpProtocolTest {
 	private var sessionNumber = 0
-	private val echo = McpTool("echo", "Echo", "Returns its arguments.") { args, _ -> JSONObject().put("got", args) }
+	private val echo = McpTool("echo", "Echo", "Returns its arguments.") { args, _, _ -> JSONObject().put("got", args) }
 	private val needsPerson =
-		McpTool("needs_person", "Needs a person", "Always says a person is needed.", readOnly = false) { _, _ ->
+		McpTool("needs_person", "Needs a person", "Always says a person is needed.", readOnly = false) { _, _, _ ->
 			throw McpToolError("A person is needed: tap Allow on the sharing phone.", JSONObject().put("person_needed", true))
 		}
-	private val crashes = McpTool("crashes", "Crashes", "Throws an unexpected exception.") { _, _ -> throw IllegalStateException("boom") }
-	private val linkFails = McpTool("link_fails", "Link fails", "Throws an Error.") { _, _ -> throw UnsatisfiedLinkError("no library") }
+	private val crashes =
+		McpTool("crashes", "Crashes", "Throws an unexpected exception.") { _, _, _ -> throw IllegalStateException("boom") }
+	private val linkFails = McpTool("link_fails", "Link fails", "Throws an Error.") { _, _, _ -> throw UnsatisfiedLinkError("no library") }
 
 	private fun protocol(maxSessions: Int = 16) =
 		McpProtocol(listOf(echo, needsPerson, crashes, linkFails), "test", { "s${++sessionNumber}" }, maxSessions)
@@ -226,7 +230,7 @@ class McpProtocolTest {
 		var now = 5_000L
 		val seen = mutableListOf<Long?>()
 		val slow =
-			McpTool("slow", "Slow", "Takes 400 ms.") { _, deadline ->
+			McpTool("slow", "Slow", "Takes 400 ms.") { _, deadline, _ ->
 				seen += deadline
 				now += 400
 				JSONObject()
@@ -246,7 +250,7 @@ class McpProtocolTest {
 	@Test fun withoutAPostTimeLimitToolsGetNoDeadline() {
 		val seen = mutableListOf<Long?>()
 		val probe =
-			McpTool("probe", "Probe", "Records its deadline.") { _, deadline ->
+			McpTool("probe", "Probe", "Records its deadline.") { _, deadline, _ ->
 				seen += deadline
 				JSONObject()
 			}
@@ -267,6 +271,37 @@ class McpProtocolTest {
 		val atLimit = JSONArray()
 		repeat(McpProtocol.MAX_BATCH_MESSAGES) { atLimit.put(request(it, "ping")) }
 		assertEquals(McpProtocol.MAX_BATCH_MESSAGES, JSONArray(p.post(atLimit.toString(), s, null).body!!).length())
+	}
+
+	@Test(timeout = 20_000)
+	fun notificationsCancelledIsActedOnInABatchPastItsReplyBudget() {
+		val blocker = Blocker()
+		val echoes = McpTool("echo", "Echo", "Returns its arguments.") { args, _, _ -> JSONObject().put("got", args) }
+		val p = McpProtocol(listOf(blocker.tool, echoes), "test", { "s${++sessionNumber}" })
+		val s = p.post(initBody(), null, null).headers[McpProtocol.SESSION_HEADER]!!
+		val t = Thread { p.post(request(7, "tools/call", JSONObject().put("name", "blocks")).toString(), s, null) }
+		t.start()
+		assertTrue("the tool never started", blocker.entered.await(5, TimeUnit.SECONDS))
+		// one echo of half the budget replies with twice that, so the cancel comes past the budget
+		val big = "x".repeat(McpProtocol.MAX_BATCH_REPLY_CHARS / 2)
+		val batch =
+			JSONArray()
+				.put(request(1, "tools/call", JSONObject().put("name", "echo").put("arguments", JSONObject().put("v", big))))
+				.put(request(2, "ping"))
+				.put(
+					JSONObject()
+						.put("jsonrpc", "2.0")
+						.put("method", "notifications/cancelled")
+						.put("params", JSONObject().put("requestId", 7)),
+				)
+		val replies = JSONArray(p.post(batch.toString(), s, null).body!!)
+		assertEquals(
+			"the ping past the budget is still skipped",
+			McpProtocol.BATCH_BUDGET_EXCEEDED,
+			replies.getJSONObject(1).getJSONObject("error").getInt("code"),
+		)
+		assertTrue("a cancel past the reply budget was dropped", blocker.cancelled.await(1, TimeUnit.SECONDS))
+		t.join(5_000)
 	}
 
 	@Test fun batchPastTheReplyBudgetAnswersTheRestWithAnErrorWithoutRunningThem() {
@@ -334,8 +369,8 @@ class McpProtocolTest {
 		server = null
 	}
 
-	private fun startServer(): Int {
-		val s = McpHttp(protocol(), { token }, port = 0)
+	private fun startServer(p: McpProtocol = protocol()): Int {
+		val s = McpHttp(p, { token }, port = 0)
 		s.start()
 		server = s
 		return s.boundPort
@@ -747,5 +782,164 @@ class McpProtocolTest {
 			val ms = (System.nanoTime() - started) / 1_000_000
 			assertTrue("the connection took $ms ms to end", ms < 2_000)
 		}
+	}
+
+	/** A tool that waits until its call is cancelled, at most [waitMs], and says whether it was. */
+	private class Blocker(
+		waitMs: Long = 10_000,
+	) {
+		val entered = CountDownLatch(1)
+		val cancelled = CountDownLatch(1)
+		val tool =
+			McpTool("blocks", "Blocks", "Waits until its call is cancelled.") { _, _, cancel ->
+				cancel.onCancel { cancelled.countDown() }.use {
+					entered.countDown()
+					JSONObject().put("cancelled", cancelled.await(waitMs, TimeUnit.MILLISECONDS))
+				}
+			}
+	}
+
+	private fun postHead(
+		port: Int,
+		session: String,
+		body: String,
+		close: Boolean,
+	) = "POST ${McpHttp.PATH} HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $token\r\n" +
+		"${McpProtocol.SESSION_HEADER}: $session\r\n" + (if (close) "Connection: close\r\n" else "") +
+		"Content-Type: application/json\r\nContent-Length: ${body.toByteArray(Charsets.UTF_8).size}\r\n\r\n" + body
+
+	private fun httpSession(port: Int) =
+		http(port, "POST", headers = auth, body = initBody()).headers[McpProtocol.SESSION_HEADER.lowercase()]!!
+
+	@Test(timeout = 20_000)
+	fun httpAClientThatClosesItsConnectionCancelsItsPost() {
+		val blocker = Blocker()
+		val port = startServer(McpProtocol(listOf(blocker.tool), "test", { "s${++sessionNumber}" }))
+		val session = httpSession(port)
+		val call = request(2, "tools/call", JSONObject().put("name", "blocks")).toString()
+		Socket("127.0.0.1", port).use { s ->
+			s.getOutputStream().apply {
+				write(postHead(port, session, call, close = true).toByteArray(Charsets.UTF_8))
+				flush()
+			}
+			assertTrue("the tool never started", blocker.entered.await(5, TimeUnit.SECONDS))
+		}
+		val closedAt = System.nanoTime()
+		assertTrue("closing the connection did not cancel the call within 1 s", blocker.cancelled.await(1, TimeUnit.SECONDS))
+		assertTrue(System.nanoTime() - closedAt < TimeUnit.SECONDS.toNanos(1))
+	}
+
+	@Test(timeout = 20_000)
+	fun httpAPipelinedRequestIsNotACancel() {
+		val blocker = Blocker(waitMs = 500)
+		val port = startServer(McpProtocol(listOf(blocker.tool), "test", { "s${++sessionNumber}" }))
+		val session = httpSession(port)
+		val call = request(2, "tools/call", JSONObject().put("name", "blocks")).toString()
+		val ping = request(3, "ping").toString()
+		Socket("127.0.0.1", port).use { s ->
+			s.soTimeout = 5000
+			s.getOutputStream().apply {
+				write(postHead(port, session, call, close = false).toByteArray(Charsets.UTF_8))
+				flush()
+				assertTrue("the tool never started", blocker.entered.await(5, TimeUnit.SECONDS))
+				// the next request arrives while the first still runs
+				write(postHead(port, session, ping, close = true).toByteArray(Charsets.UTF_8))
+				flush()
+			}
+			val text = s.getInputStream().readBytes().toString(Charsets.UTF_8)
+			assertTrue(text, text.contains("\"cancelled\":false"))
+			assertTrue("the pipelined request was answered: $text", text.contains("\"id\":3"))
+		}
+		assertEquals(1L, blocker.cancelled.count)
+	}
+
+	@Test(timeout = 20_000)
+	fun httpAClientThatClosesAfterPipeliningARequestStillCancelsItsPost() {
+		val blocker = Blocker()
+		val port = startServer(McpProtocol(listOf(blocker.tool), "test", { "s${++sessionNumber}" }))
+		val session = httpSession(port)
+		val call = request(2, "tools/call", JSONObject().put("name", "blocks")).toString()
+		Socket("127.0.0.1", port).use { s ->
+			s.getOutputStream().apply {
+				write(postHead(port, session, call, close = false).toByteArray(Charsets.UTF_8))
+				flush()
+				assertTrue("the tool never started", blocker.entered.await(5, TimeUnit.SECONDS))
+				write(postHead(port, session, request(3, "ping").toString(), close = true).toByteArray(Charsets.UTF_8))
+				flush()
+			}
+			// let the watcher see the pipelined request before the close
+			Thread.sleep(3 * McpHttp.WATCH_POLL_MS)
+		}
+		assertTrue("a close after a pipelined request did not cancel the call within 1 s", blocker.cancelled.await(1, TimeUnit.SECONDS))
+	}
+
+	@Test fun aBatchRunsNoMoreCallsOnceItsClientStopsWaiting() {
+		val cancel = McpCancel()
+		val echoes = AtomicInteger()
+		val leaves =
+			McpTool("leaves", "Leaves", "The client leaves while this runs.") { _, _, _ ->
+				cancel.cancel("the client closed the connection")
+				JSONObject()
+			}
+		val counted = McpTool("counted", "Counted", "Counts its runs.") { _, _, _ -> JSONObject().put("n", echoes.incrementAndGet()) }
+		val p = McpProtocol(listOf(leaves, counted), "test", { "s" })
+		val s = p.post(initBody(), null, null).headers[McpProtocol.SESSION_HEADER]!!
+		val batch =
+			JSONArray()
+				.put(request(1, "tools/call", JSONObject().put("name", "leaves")))
+				.put(request(2, "tools/call", JSONObject().put("name", "counted")))
+				.put(JSONObject().put("jsonrpc", "2.0").put("method", "notifications/initialized"))
+				.put(request(3, "tools/call", JSONObject().put("name", "counted")))
+		val replies = JSONArray(p.post(batch.toString(), s, null, cancel).body!!)
+		assertEquals(0, echoes.get())
+		assertEquals(3, replies.length())
+		for (i in 1..2) {
+			val e = replies.getJSONObject(i).getJSONObject("error")
+			assertEquals(McpProtocol.REQUEST_CANCELLED, e.getInt("code"))
+			assertTrue(e.getString("message"), e.getString("message").contains("closed the connection"))
+		}
+	}
+
+	@Test(timeout = 20_000)
+	fun notificationsCancelledStopsTheNamedCallOfTheSameSession() {
+		val blocker = Blocker()
+		val p = McpProtocol(listOf(blocker.tool), "test", { "s${++sessionNumber}" })
+		val s = p.post(initBody(), null, null).headers[McpProtocol.SESSION_HEADER]!!
+		val other = p.post(initBody(), null, null).headers[McpProtocol.SESSION_HEADER]!!
+		var reply: String? = null
+		val t = Thread { reply = p.post(request(7, "tools/call", JSONObject().put("name", "blocks")).toString(), s, null).body }
+		t.start()
+		assertTrue("the tool never started", blocker.entered.await(5, TimeUnit.SECONDS))
+
+		fun cancelOf(id: Any) =
+			JSONObject()
+				.put("jsonrpc", "2.0")
+				.put("method", "notifications/cancelled")
+				.put("params", JSONObject().put("requestId", id).put("reason", "user"))
+				.toString()
+		assertEquals("another session cannot cancel it", 202, p.post(cancelOf(7), other, null).status)
+		assertEquals("a string id is another request", 202, p.post(cancelOf("7"), s, null).status)
+		val notJsonRpc2 = "{\"jsonrpc\":\"1.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}"
+		assertEquals(202, p.post(notJsonRpc2, s, null).status)
+		assertFalse("a message that is not JSON-RPC 2.0 cancelled the call", blocker.cancelled.await(200, TimeUnit.MILLISECONDS))
+		// 7.0 is the same JSON number as 7; written by hand, as org.json would write 7
+		val asDecimal = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7.0}}"
+		assertEquals(202, p.post(asDecimal, s, null).status)
+		assertTrue("notifications/cancelled for 7.0 did not reach call 7", blocker.cancelled.await(1, TimeUnit.SECONDS))
+		t.join(5_000)
+		assertTrue(reply!!, JSONObject(reply!!).getJSONObject("result").getJSONObject("structuredContent").getBoolean("cancelled"))
+	}
+
+	@Test fun anActionRegisteredAfterTheCancelRunsAtOnceAndAClosedOneNever() {
+		val c = McpCancel()
+		var runs = 0
+		c.onCancel { runs += 10 }.close()
+		c.onCancel { runs++ }
+		c.cancel("first")
+		c.cancel("second")
+		assertEquals(1, runs)
+		assertEquals("first", c.reason)
+		c.onCancel { runs++ }
+		assertEquals(2, runs)
 	}
 }
