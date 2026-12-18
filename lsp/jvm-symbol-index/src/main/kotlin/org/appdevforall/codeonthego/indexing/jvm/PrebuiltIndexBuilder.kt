@@ -1,10 +1,6 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import android.content.Context
-import java.nio.channels.FileChannel
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -12,6 +8,10 @@ import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
 import org.slf4j.LoggerFactory
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 
 /**
  * Builds the JVM library index from the libraries CoGo ships prebuilt while CoGo installs its assets
