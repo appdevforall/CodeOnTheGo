@@ -94,9 +94,17 @@ interface IndexDescriptor<T : Indexable> {
 		get() = emptyList()
 
 	/**
+	 * A field whose value most keys start with, such as a member's containing class (ADFA-7485). A row
+	 * then stores its key without that prefix, and the key is rebuilt from the field when the row is
+	 * read, so the field must be one of [restoredFields]. `null` stores every key whole.
+	 */
+	val keyPrefixField: String?
+		get() = null
+
+	/**
 	 * Whether [SQLiteIndex][org.appdevforall.codeonthego.indexing.SQLiteIndex] keeps an SQL index on the
-	 * key, for queries by key alone. Without one, such a query scans the table; leave it on unless no
-	 * caller looks entries up by key, since the index stores every key a second time.
+	 * key's hash, for queries by key alone. Without one, such a query scans the table; leave it on
+	 * unless no caller looks entries up by key alone.
 	 */
 	val keyLookups: Boolean
 		get() = true
@@ -158,7 +166,7 @@ data class IndexField(
 )
 
 /**
- * An SQL index over [fields], in order. A prefix-searchable field contributes its lowercased column,
+ * An SQL index over [fields], in order. A prefix-searchable field contributes its case-insensitive (NOCASE) form,
  * so a prefix or exact match on it can use the index after equality on the fields before it.
  *
  * Opening an index rejects a descriptor whose composite index breaks one of these rules:

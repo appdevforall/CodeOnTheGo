@@ -105,7 +105,7 @@ class SQLiteIndexRestoredCodedFieldTest {
 				it.insert(Entry("k1", JAR, "Foo", kind = "CLASS"))
 
 				val plan = it.explainQuery(IndexQuery(key = "k1", sourceId = JAR))
-				assertThat(plan).contains("_sid=? AND _key=?")
+				assertThat(plan).contains("_sid=? AND _khash=?")
 				assertThat(plan).doesNotContain("SCAN")
 			}
 		}

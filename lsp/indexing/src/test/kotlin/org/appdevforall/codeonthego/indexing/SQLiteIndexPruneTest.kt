@@ -70,6 +70,14 @@ class SQLiteIndexPruneTest {
 		}
 
 	@Test
+	fun `a chunk is deleted by rowid, not by reading all of the source's rows`() {
+		// Without statistics, as on API 30 and below: nothing has optimized this index.
+		val delete = index.explainPruneSymbols().lines().first()
+
+		assertThat(delete).contains("INTEGER PRIMARY KEY (rowid=?)")
+	}
+
+	@Test
 	fun `a source unused since the cutoff is pruned with its paths unless a protected path reaches it`() =
 		runTest {
 			indexed("/old", "X", "k1", now = 1_000)

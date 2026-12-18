@@ -77,8 +77,11 @@ open class JvmSymbolIndex(
 		 * Version 9 (ADFA-7485) drops the key index, which no query used, and a payload that repeated
 		 * the kind, language, containing class and receiver type columns, and the name the key spells.
 		 * It stores each package and containing class once and refers to it by number.
+		 *
+		 * Version 10 (ADFA-7485) keys rows by a 64-bit hash of the key, stores the key without its
+		 * containing class, and indexes the name with COLLATE NOCASE instead of a second, lowercased column.
 		 */
-		const val FORMAT_VERSION = 9
+		const val FORMAT_VERSION = 10
 
 		/**
 		 * Create (or get) a JVM symbol index backed by SQLite.

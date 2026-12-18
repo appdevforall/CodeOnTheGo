@@ -24,7 +24,8 @@ import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos.NameForm
  * The payload leaves out what the columns hold, which SQLiteIndex restores: the key, source id, short
  * name, package, kind, language, containing class and receiver type. It also leaves out the name when
  * the key spells it ([NameForm]). With no [keyLookups], a lookup by key alone scans the table: no
- * production query makes one (ADFA-7485).
+ * production query makes one (ADFA-7485). A row stores its key without the containing class it
+ * starts with ([keyPrefixField]).
  *
  * Blob serialization uses Protobuf with `oneof` for type-specific data.
  */
@@ -88,6 +89,8 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		listOf(KEY_NAME, KEY_PACKAGE, KEY_KIND, KEY_LANGUAGE, KEY_CONTAINING_CLASS, KEY_RECEIVER_TYPE)
 
 	override val keyLookups: Boolean = false
+
+	override val keyPrefixField: String = KEY_CONTAINING_CLASS
 
 	override fun deserialize(bytes: ByteArray): JvmSymbol =
 		throw UnsupportedOperationException("A JvmSymbol payload is decoded with its key, source id and columns")
