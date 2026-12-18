@@ -66,4 +66,19 @@ class CombinedJarScannerChangedJarTest {
 		assertThat(symbols.map { it.shortName }).contains("Aa")
 		assertThat(symbols.map { it.sourceId }.distinct()).containsExactly(identity)
 	}
+
+	@Test
+	fun `a JAR with a damaged class fails the scan instead of skipping the class`() {
+		val jar = writeClassesJar(File(temp.root, "lib.jar"), "p/Aa", "p/Bb")
+		val identity = JarContentIdentity.identityOf(jar)
+		corruptFirstEntry(jar)
+		assertThat(JarContentIdentity.identityOf(jar)).isEqualTo(identity)
+
+		val exception =
+			assertThrows(UnreadableJarException::class.java) {
+				runBlocking { CombinedJarScanner.scan(jar.toPath(), identity, expectedIdentity = identity).toList() }
+			}
+
+		assertThat(exception.path).isEqualTo(jar.toPath())
+	}
 }

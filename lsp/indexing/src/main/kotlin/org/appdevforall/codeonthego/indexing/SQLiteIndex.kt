@@ -1237,11 +1237,21 @@ class SQLiteIndex<T : Indexable>(
 				arrayOf<Any>(cutoff),
 			).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
 
+	/**
+	 * The condition that deletes one chunk of a source's symbol rows. Only the subquery names the source:
+	 * with `_sid = ?` on the delete too, SQLite without `ANALYZE` statistics (API 30 and below) picks the
+	 * primary key for it and reads all the source's remaining rows for every chunk.
+	 */
+	private fun pruneSymbolsWhere() = "rowid IN (SELECT rowid FROM $tableName WHERE _sid = ? LIMIT $pruneChunkSize)"
+
+	/** Returns the plan of the statement that deletes one chunk of a source's symbol rows. */
+	@VisibleForTesting
+	internal fun explainPruneSymbols(): String = explain(SqlQuery("DELETE FROM $tableName WHERE ${pruneSymbolsWhere()}", listOf(1L)))
+
 	/** Deletes up to [pruneChunkSize] symbol rows of [sid], else package rows, else its sources row; true once gone. */
 	private fun dropChunkLocked(sid: Long): Boolean {
+		if (db.delete(tableName, pruneSymbolsWhere(), arrayOf<Any>(sid)) > 0) return false
 		val args = arrayOf<Any>(sid, sid)
-		val symbols = "_sid = ? AND rowid IN (SELECT rowid FROM $tableName WHERE _sid = ? LIMIT $pruneChunkSize)"
-		if (db.delete(tableName, symbols, args) > 0) return false
 		val packages = "_sid = ? AND name IN (SELECT name FROM $packagesTableName WHERE _sid = ? LIMIT $pruneChunkSize)"
 		if (db.delete(packagesTableName, packages, args) > 0) return false
 		db.delete(sourcesTableName, "_sid = ? AND _source_id LIKE '$PRUNED_PREFIX%'", arrayOf<Any>(sid))

@@ -3,7 +3,6 @@ import com.itsaky.androidide.plugins.tasks.CollectPrebuiltJarsTask
 
 plugins {
 	alias(libs.plugins.android.library)
-	id("kotlin-android")
 }
 
 android {
