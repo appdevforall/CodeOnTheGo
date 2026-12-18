@@ -88,6 +88,9 @@ open class JvmSymbolIndex(
 		 * @param indexName The name of the index. Defaults to [INDEX_NAME_LIBRARY].
 		 * @param lifetime The project session owning the index, or null if it has none.
 		 * @param contentIdentity Whether sources are keyed by content; true for the JAR indexes.
+		 * @param writeSettings How the index writes. [IndexWriteSettings.BULK] suits an index filled by
+		 *   passes that end in [optimizeAfter], which truncates the log; one updated file by file, such
+		 *   as the Kotlin source index, needs the defaults, or its log grows to about 40 MB.
 		 */
 		fun createSqliteIndex(
 			context: Context,
@@ -95,6 +98,7 @@ open class JvmSymbolIndex(
 			indexName: String,
 			lifetime: IndexSessionLifetime? = null,
 			contentIdentity: Boolean = false,
+			writeSettings: IndexWriteSettings = IndexWriteSettings.BULK,
 		): JvmSymbolIndex {
 			val cache =
 				SQLiteIndex(
@@ -103,7 +107,7 @@ open class JvmSymbolIndex(
 					dbName = dbName,
 					formatVersion = FORMAT_VERSION,
 					name = indexName,
-					writeSettings = IndexWriteSettings.BULK,
+					writeSettings = writeSettings,
 					lifetime = lifetime,
 					contentIdentity = contentIdentity,
 				)
