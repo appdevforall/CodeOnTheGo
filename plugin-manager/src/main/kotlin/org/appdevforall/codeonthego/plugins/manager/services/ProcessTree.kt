@@ -1,0 +1,227 @@
+package org.appdevforall.codeonthego.plugins.manager.services
+
+import org.slf4j.LoggerFactory
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Kills a [Process] together with every descendant, found by walking `/proc/<pid>/stat`.
+ * [Process.destroy] signals only the direct child, so `sh -c "build.sh; other"` would leave
+ * build.sh running.
+ *
+ * Each process is identified by its pid and start time. The root's are recorded by [rootOf] right
+ * after it starts, and every process's are re-read just before it is signalled, so a pid the kernel
+ * has reused is left alone. The re-read and the signal are not atomic: a pid freed and reused in
+ * between could still be hit.
+ *
+ * The root pid comes from [Process.pid], the `pid=N` in [Process.toString] (Android prints
+ * `Process[pid=N, ...]`), or the implementation's `pid` field. If none works, a warning is logged
+ * and only the direct child is signalled.
+ */
+internal object ProcessTree {
+	private val log = LoggerFactory.getLogger(ProcessTree::class.java)
+
+	private const val SIGTERM = 15
+	private const val SIGKILL = 9
+	private const val POLL_MS = 50L
+	private const val KILL_COMMAND_TIMEOUT_MS = 2_000L
+	private const val MAX_WALKS = 3
+	private val PID_IN_TO_STRING = Regex("pid=(\\d+)")
+
+	internal data class Proc(
+		val pid: Long,
+		val startTime: Long,
+	)
+
+	fun interface Signaller {
+		fun send(
+			pids: List<Long>,
+			signal: Int,
+		)
+	}
+
+	/** ART reports itself as Dalvik; there no child process is needed to send a signal. */
+	private val defaultSignaller: Signaller =
+		if (System.getProperty("java.vm.name") == "Dalvik") AndroidSignaller else KillBinarySignaller
+
+	/**
+	 * Identifies [process] while it is known to be ours: call right after it starts. Null if it has
+	 * already exited or its pid cannot be found.
+	 */
+	fun rootOf(process: Process): Proc? {
+		val pid = pidOf(process)
+		if (pid == null) {
+			log.warn("No pid for {}: a timeout or cancel will kill only the direct child, not its descendants", process)
+			return null
+		}
+		val stat = readStat(pid)
+		if (stat == null) {
+			if (process.isAlive) {
+				log.warn("Cannot read /proc/{}/stat: a timeout or cancel will kill only the direct child, not its descendants", pid)
+			}
+			return null
+		}
+		// Until the JVM reaps the process its pid cannot be reused, so a live process means the stat was its own.
+		return Proc(pid, stat.startTime).takeIf { process.isAlive }
+	}
+
+	/**
+	 * Sends SIGTERM to the tree under [root], waits up to [graceMs] for all of it to exit, then sends
+	 * SIGKILL to what is left, including anything the survivors started meanwhile. A [graceMs] of 0
+	 * skips straight to SIGKILL. Does nothing once [process] has exited and been reaped: its pid may
+	 * belong to someone else by then.
+	 */
+	fun kill(
+		process: Process,
+		root: Proc?,
+		graceMs: Long,
+		signaller: Signaller = defaultSignaller,
+	) {
+		if (!process.isAlive) return
+		// Snapshot while the root exists: once it is reaped its children are reparented and the
+		// ppid link to them is gone. A zombie root still links them.
+		val tree = root?.takeIf(::exists)?.let { listOf(it) + stableDescendants(it.pid) }.orEmpty()
+
+		if (graceMs > 0) {
+			signal(signaller, tree, SIGTERM)
+			process.destroy()
+			val deadline = System.currentTimeMillis() + graceMs
+			while (System.currentTimeMillis() < deadline && (process.isAlive || tree.any(::isAlive))) {
+				sleepQuietly(POLL_MS)
+			}
+		}
+
+		val survivors = tree.filter(::isAlive)
+		val byParent = childrenByParent()
+		signal(signaller, survivors + survivors.flatMap { walk(byParent, it.pid) }, SIGKILL)
+		process.destroyForcibly()
+		runCatching { process.waitFor(KILL_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+			.onFailure { if (it is InterruptedException) Thread.currentThread().interrupt() }
+	}
+
+	fun pidOf(process: Process): Long? =
+		runCatching { Process::class.java.getMethod("pid").invoke(process) as Long }.getOrNull()
+			?: PID_IN_TO_STRING
+				.find(process.toString())
+				?.groupValues
+				?.get(1)
+				?.toLongOrNull()
+			?: generateSequence<Class<*>>(process.javaClass) { it.superclass }
+				.firstNotNullOfOrNull { cls ->
+					runCatching {
+						val field = cls.getDeclaredField("pid").apply { isAccessible = true }
+						(field.get(process) as Number).toLong()
+					}.getOrNull()
+				}
+
+	/** All live descendants of [pid], parents before children. */
+	fun descendants(pid: Long): List<Proc> = walk(childrenByParent(), pid)
+
+	// A child forked while /proc was being listed can be missed; walk until the tree stops changing.
+	private fun stableDescendants(pid: Long): List<Proc> {
+		var result = descendants(pid)
+		repeat(MAX_WALKS - 1) {
+			val again = descendants(pid)
+			if (again.map { it.pid }.toSet() == result.map { it.pid }.toSet()) return again
+			result = again
+		}
+		return result
+	}
+
+	private fun childrenByParent(): Map<Long, List<Proc>> =
+		File("/proc")
+			.listFiles()
+			.orEmpty()
+			.mapNotNull { it.name.toLongOrNull() }
+			.mapNotNull { p -> readStat(p)?.let { p to it } }
+			.filter { (_, s) -> s.isRunning }
+			.groupBy({ (_, s) -> s.ppid }, { (p, s) -> Proc(p, s.startTime) })
+
+	private fun walk(
+		byParent: Map<Long, List<Proc>>,
+		pid: Long,
+	): List<Proc> {
+		val result = mutableListOf<Proc>()
+		val seen = mutableSetOf(pid)
+		val queue = ArrayDeque(byParent[pid].orEmpty())
+		while (queue.isNotEmpty()) {
+			val proc = queue.removeFirst()
+			if (!seen.add(proc.pid)) continue
+			result += proc
+			queue += byParent[proc.pid].orEmpty()
+		}
+		return result
+	}
+
+	fun isAlive(proc: Proc): Boolean {
+		val stat = readStat(proc.pid) ?: return false
+		return stat.startTime == proc.startTime && stat.isRunning
+	}
+
+	private fun exists(proc: Proc): Boolean = readStat(proc.pid)?.startTime == proc.startTime
+
+	private fun signal(
+		signaller: Signaller,
+		procs: List<Proc>,
+		signal: Int,
+	) {
+		val pids = procs.filter(::isAlive).map { it.pid }.distinct()
+		if (pids.isNotEmpty()) signaller.send(pids, signal)
+	}
+
+	private fun sleepQuietly(ms: Long) {
+		try {
+			Thread.sleep(ms)
+		} catch (_: InterruptedException) {
+			// Finish the escalation; whoever interrupted will see the flag.
+			Thread.currentThread().interrupt()
+		}
+	}
+
+	private object AndroidSignaller : Signaller {
+		override fun send(
+			pids: List<Long>,
+			signal: Int,
+		) {
+			pids.forEach { android.os.Process.sendSignal(it.toInt(), signal) }
+		}
+	}
+
+	/** For the JVM, where the unit tests run. */
+	private object KillBinarySignaller : Signaller {
+		override fun send(
+			pids: List<Long>,
+			signal: Int,
+		) {
+			try {
+				val kill =
+					ProcessBuilder(listOf("kill", "-$signal") + pids.map { it.toString() })
+						.redirectErrorStream(true)
+						.start()
+				kill.outputStream.close()
+				kill.inputStream.use { it.readBytes() }
+				kill.waitFor(KILL_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+			} catch (_: InterruptedException) {
+				Thread.currentThread().interrupt()
+			} catch (e: java.io.IOException) {
+				log.warn("Could not run kill -{} {}", signal, pids, e)
+			}
+		}
+	}
+
+	private class Stat(
+		val state: Char,
+		val ppid: Long,
+		val startTime: Long,
+	) {
+		val isRunning get() = state != 'Z' && state != 'X'
+	}
+
+	// Fields after "pid (comm) ": state ppid pgrp ... with starttime the 20th; comm may hold spaces or ')'.
+	private fun readStat(pid: Long): Stat? =
+		runCatching {
+			val text = File("/proc/$pid/stat").readText()
+			val fields = text.substring(text.lastIndexOf(')') + 2).trim().split(' ')
+			Stat(fields[0].single(), fields[1].toLong(), fields[19].toLong())
+		}.getOrNull()
+}

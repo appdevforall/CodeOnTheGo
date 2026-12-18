@@ -1,16 +1,21 @@
 package org.appdevforall.codeonthego.plugins.manager.services
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.plugins.PluginPermission
 import org.appdevforall.codeonthego.plugins.extensions.CommandOutput
 import org.appdevforall.codeonthego.plugins.extensions.CommandResult
@@ -18,6 +23,7 @@ import org.appdevforall.codeonthego.plugins.extensions.CommandSpec
 import org.appdevforall.codeonthego.plugins.services.CommandExecution
 import org.appdevforall.codeonthego.plugins.services.IdeCommandService
 import org.appdevforall.codeonthego.utils.TermuxProcessEnvironment
+import org.slf4j.LoggerFactory
 import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
@@ -25,6 +31,7 @@ import java.io.InputStreamReader
 import java.nio.file.InvalidPathException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 class IdeCommandServiceImpl internal constructor(
 	private val pluginId: String,
@@ -131,6 +138,18 @@ internal interface RunningCommand : CommandExecution {
 	fun isRunning(): Boolean
 }
 
+/**
+ * A shell command. [timeoutMs] is enforced by killing the process and all its descendants
+ * ([ProcessTree]): SIGTERM, then SIGKILL for whatever has not exited [KILL_GRACE_MS] later.
+ * cancel() sends SIGKILL to the tree at once.
+ *
+ * Once the process has ended, the output readers get [DRAIN_GRACE_MS] to reach end of stream. A
+ * process that left the tree (a double-forked daemon, reparented to init) can still hold stdout or
+ * stderr open; past that grace the command completes with the output read so far and the pipes are
+ * closed. Lines read after that are dropped, though one already read can still follow ExitCode in
+ * [output]. Android unblocks a read when its stream is closed; a desktop JVM does not, so there the
+ * reader thread stays blocked until that process exits. Such a process is not killed.
+ */
 private class CommandExecutionImpl(
 	override val executionId: String,
 	private val processBuilder: ProcessBuilder,
@@ -139,7 +158,15 @@ private class CommandExecutionImpl(
 	private val outputChannel = Channel<CommandOutput>(capacity = Channel.UNLIMITED)
 	private val resultDeferred = CompletableDeferred<CommandResult>()
 	private val scope = CoroutineScope(Dispatchers.IO + Job())
+
+	@Volatile
 	private var process: Process? = null
+
+	// Recorded before [process] is published, so every kill compares against the pid it started with.
+	@Volatile
+	private var root: ProcessTree.Proc? = null
+
+	// Appended by the reader threads, read by whichever thread completes the result.
 	private val stdoutBuilder = StringBuilder()
 	private val stderrBuilder = StringBuilder()
 
@@ -155,47 +182,50 @@ private class CommandExecutionImpl(
 			val startTime = System.currentTimeMillis()
 
 			runCatching {
-				withTimeout(timeoutMs) {
-					process = processBuilder.start()
-					val proc = process!!
+				val proc = processBuilder.start()
+				root = ProcessTree.rootOf(proc)
+				process = proc
 
-					val stdoutJob = launch { readStream(proc, isStdErr = false) }
-					val stderrJob = launch { readStream(proc, isStdErr = true) }
+				// Siblings, not children: a reader stuck on a pipe held open by a grandchild must not
+				// hold up the result.
+				val readers =
+					listOf(
+						scope.launch { readStream(proc, isStdErr = false) },
+						scope.launch { readStream(proc, isStdErr = true) },
+					)
 
-					val exitCode = proc.waitFor()
-					stdoutJob.join()
-					stderrJob.join()
+				// Process.waitFor() ignores coroutine cancellation; runInterruptible lets cancel() interrupt it.
+				val exited = runInterruptible { proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }
+				if (!exited) kill(proc)
+				drain(proc, readers)
 
-					outputChannel.send(CommandOutput.ExitCode(exitCode))
-					outputChannel.close()
-
-					val duration = System.currentTimeMillis() - startTime
+				val duration = System.currentTimeMillis() - startTime
+				if (!exited) {
+					CommandResult.Failure(-1, stdout(), stderr(), "Command timed out after ${timeoutMs}ms", duration)
+				} else {
+					val exitCode = proc.exitValue()
+					outputChannel.trySend(CommandOutput.ExitCode(exitCode))
 					if (exitCode == 0) {
-						CommandResult.Success(exitCode, stdoutBuilder.toString(), stderrBuilder.toString(), duration)
+						CommandResult.Success(exitCode, stdout(), stderr(), duration)
 					} else {
-						CommandResult.Failure(exitCode, stdoutBuilder.toString(), stderrBuilder.toString(), null, duration)
+						CommandResult.Failure(exitCode, stdout(), stderr(), null, duration)
 					}
 				}
 			}.onSuccess { result ->
+				outputChannel.close()
 				resultDeferred.complete(result)
 			}.onFailure { e ->
-				process?.destroyForcibly()
+				process?.let(::killTreeNow)
 				outputChannel.close()
-				val stdout = stdoutBuilder.toString()
-				val stderr = stderrBuilder.toString()
 				val duration = System.currentTimeMillis() - startTime
 				val failureResult =
 					when (e) {
-						is kotlinx.coroutines.TimeoutCancellationException -> {
-							CommandResult.Failure(-1, stdout, stderr, "Command timed out after ${timeoutMs}ms: ${e.message}", duration)
-						}
-
 						is kotlinx.coroutines.CancellationException -> {
-							CommandResult.Cancelled(stdout, stderr)
+							CommandResult.Cancelled(stdout(), stderr())
 						}
 
 						else -> {
-							CommandResult.Failure(-1, stdout, stderr, "Unexpected error: ${e.message}", duration)
+							CommandResult.Failure(-1, stdout(), stderr(), "Unexpected error: ${e.message}", duration)
 						}
 					}
 				if (resultDeferred.isActive) {
@@ -207,34 +237,65 @@ private class CommandExecutionImpl(
 		}
 	}
 
-	private suspend fun readStream(
+	// On [reaper], so a cancel() during the grace period cannot stop the escalation to SIGKILL: by
+	// then the root may be gone and its children reachable only through this kill's snapshot.
+	private suspend fun kill(proc: Process) {
+		val root = root
+		reaper.async { ProcessTree.kill(proc, root, KILL_GRACE_MS) }.await()
+	}
+
+	// Off the caller's thread (cancel() may run on main), and outside [scope], which cancel() cancels.
+	private fun killTreeNow(proc: Process) {
+		val root = root
+		reaper.launch { ProcessTree.kill(proc, root, graceMs = 0) }
+	}
+
+	private suspend fun drain(
+		proc: Process,
+		readers: List<Job>,
+	) {
+		if (withTimeoutOrNull(DRAIN_GRACE_MS) { readers.joinAll() } != null) return
+		readers.forEach { it.cancel() }
+		runCatching { proc.inputStream.close() }
+		runCatching { proc.errorStream.close() }
+	}
+
+	private fun readStream(
 		process: Process,
 		isStdErr: Boolean,
 	) {
 		val stream = if (isStdErr) process.errorStream else process.inputStream
 		val builder = if (isStdErr) stderrBuilder else stdoutBuilder
-		BufferedReader(InputStreamReader(stream)).use { reader ->
-			var line = reader.readLine()
-			while (line != null) {
-				if (builder.length + line.length <= MAX_OUTPUT_BYTES) {
-					builder.appendLine(line)
+		try {
+			BufferedReader(InputStreamReader(stream)).use { reader ->
+				while (true) {
+					val line = reader.readLine() ?: break
+					synchronized(builder) {
+						if (builder.length + line.length <= MAX_OUTPUT_BYTES) {
+							builder.appendLine(line)
+						}
+					}
+					val output = if (isStdErr) CommandOutput.StdErr(line) else CommandOutput.StdOut(line)
+					// trySend: the channel is closed once the result is in, and a late line is dropped.
+					outputChannel.trySend(output)
 				}
-				val output = if (isStdErr) CommandOutput.StdErr(line) else CommandOutput.StdOut(line)
-				outputChannel.send(output)
-				line = reader.readLine()
 			}
+		} catch (_: IOException) {
+			// drain() closed the stream, or the process was killed mid-read.
 		}
 	}
+
+	private fun stdout() = synchronized(stdoutBuilder) { stdoutBuilder.toString() }
+
+	private fun stderr() = synchronized(stderrBuilder) { stderrBuilder.toString() }
 
 	override suspend fun await(): CommandResult = resultDeferred.await()
 
 	override fun cancel() {
-		process?.destroyForcibly()
+		process?.let(::killTreeNow)
 		outputChannel.close()
 		if (resultDeferred.isActive) {
-			resultDeferred.complete(
-				CommandResult.Cancelled(stdoutBuilder.toString(), stderrBuilder.toString()),
-			)
+			resultDeferred.complete(CommandResult.Cancelled(stdout(), stderr()))
 		}
 		scope.cancel()
 		onComplete()
@@ -244,6 +305,11 @@ private class CommandExecutionImpl(
 
 	companion object {
 		private const val MAX_OUTPUT_BYTES = 10 * 1024 * 1024
+		private const val KILL_GRACE_MS = 2_000L
+		private const val DRAIN_GRACE_MS = 2_000L
+		private val log = LoggerFactory.getLogger(CommandExecutionImpl::class.java)
+		private val logKillFailure = CoroutineExceptionHandler { _, e -> log.error("Killing a command's processes failed", e) }
+		private val reaper = CoroutineScope(Dispatchers.IO + SupervisorJob() + logKillFailure)
 	}
 }
 
