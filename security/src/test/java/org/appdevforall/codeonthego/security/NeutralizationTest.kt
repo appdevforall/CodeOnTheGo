@@ -168,6 +168,25 @@ class NeutralizationTest {
 	}
 
 	@Test
+	fun `a wipe marked while a screen waits on the check counts for that screen`() {
+		val release = CountDownLatch(1)
+		Neutralization.check = {
+			release.await()
+			false
+		}
+		val waiting = AtomicReference<Boolean>()
+		val screen = thread { waiting.set(Neutralization.isNeutralized(app)) }
+		val deadline = System.nanoTime() + 5_000_000_000
+		while (screen.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(5)
+
+		Neutralization.markNeutralized(app)
+		release.countDown()
+		screen.join(5_000)
+
+		assertThat(waiting.get()).isTrue()
+	}
+
+	@Test
 	fun `an interrupted screen still waits for the answer, and keeps its interrupt`() {
 		val release = CountDownLatch(1)
 		Neutralization.check = {
