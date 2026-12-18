@@ -71,7 +71,7 @@ class NullSafetyAction : BaseKotlinCodeAction() {
 			// Off the main thread: acquiring the pin resolves the file first, which can block on a refresh.
 			withContext(Dispatchers.IO) {
 				computeNullSafetyVariants(
-					extra.compilationEnv,
+					extra.env as AbstractCompilationEnvironment,
 					nioPath,
 					diagnostic.range.start.requireIndex(),
 					diagnostic.range.end.requireIndex(),

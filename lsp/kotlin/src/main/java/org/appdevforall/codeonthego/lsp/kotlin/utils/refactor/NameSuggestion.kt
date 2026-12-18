@@ -14,42 +14,6 @@ import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 
 /**
- * Kotlin's hard keywords -- the ones that are never valid identifiers. Soft and modifier keywords
- * (`by`, `data`, `it`, ...) are legal names and are deliberately absent.
- */
-internal val HARD_KEYWORDS =
-	setOf(
-		"as",
-		"break",
-		"class",
-		"continue",
-		"do",
-		"else",
-		"false",
-		"for",
-		"fun",
-		"if",
-		"in",
-		"interface",
-		"is",
-		"null",
-		"object",
-		"package",
-		"return",
-		"super",
-		"this",
-		"throw",
-		"true",
-		"try",
-		"typealias",
-		"typeof",
-		"val",
-		"var",
-		"when",
-		"while",
-	)
-
-/**
  * Suggests a name for the value [expression] produces.
  *
  * Tried in order:

@@ -73,7 +73,7 @@ class AddImportAction : BaseKotlinCodeAction() {
 		val (env, action) = extra
 		val nioPath = data.requireFile().toPath()
 		return withContext(Dispatchers.IO) {
-			computeImportCandidates(env, nioPath, action.referenceName)
+			computeImportCandidates(env as AbstractCompilationEnvironment, nioPath, action.referenceName)
 		}
 	}
 
