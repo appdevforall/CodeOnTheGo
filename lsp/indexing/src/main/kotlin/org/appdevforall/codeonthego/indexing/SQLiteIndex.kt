@@ -10,7 +10,6 @@ import androidx.annotation.VisibleForTesting
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.SupportSQLiteStatement
-import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +32,7 @@ import org.appdevforall.codeonthego.indexing.api.PathRecord
 import org.appdevforall.codeonthego.indexing.api.packageWithAncestors
 import org.appdevforall.codeonthego.indexing.api.parentPackage
 import org.appdevforall.codeonthego.indexing.api.requireDeclaredFields
+import org.appdevforall.codeonthego.sqlite.CoGoSQLite
 import org.slf4j.LoggerFactory
 import java.io.File
 import kotlin.collections.iterator
@@ -111,6 +111,8 @@ import kotlin.collections.iterator
  * scope and its other terms only filter rows and never choose the index. [optimize] collects the
  * planner statistics for everything else.
  *
+ * Databases open through [CoGoSQLite], our own SQLite build (ADFA-7451), never the phone's.
+ *
  * File-backed databases use WAL journal mode: a commit appends to the write-ahead log instead
  * of writing a rollback journal and the main file. In-memory databases have no journal to set.
  * Inserts are batched inside transactions for throughput, through one compiled statement, and
@@ -163,6 +165,12 @@ class SQLiteIndex<T : Indexable>(
 		private val log = LoggerFactory.getLogger(SQLiteIndex::class.java)
 
 		/**
+		 * SQLite's `INSERT OR REPLACE`, as `SQLiteDatabase.CONFLICT_REPLACE` (5) in Android's and
+		 * requery's alike. Spelled out so this code names neither class.
+		 */
+		private const val CONFLICT_REPLACE = 5
+
+		/**
 		 * Max number of `_source_id` placeholders per batched DELETE.
 		 * Kept well under SQLite's default 999 bound-parameter limit.
 		 */
@@ -186,9 +194,8 @@ class SQLiteIndex<T : Indexable>(
 		private const val EXPORT_STRINGS = "strings"
 		private const val EXPORT_PACKAGES = "packages"
 
-		/** SQLite's conflict algorithms, as `SQLiteDatabase` numbers them in Android's and requery's alike. */
+		/** SQLite's `INSERT OR ABORT`, numbered as [CONFLICT_REPLACE] is. */
 		private const val CONFLICT_ABORT = 2
-		private const val CONFLICT_REPLACE = 5
 
 		/** Deletes the database [file] with its journal, WAL and shared-memory files, if they exist. */
 		fun deleteDatabaseFiles(file: File) {
@@ -656,7 +663,7 @@ class SQLiteIndex<T : Indexable>(
 				).build(),
 		)
 
-	private fun openHelperFactory(): SupportSQLiteOpenHelper.Factory = FrameworkSQLiteOpenHelperFactory()
+	private fun openHelperFactory(): SupportSQLiteOpenHelper.Factory = CoGoSQLite.openHelperFactory()
 
 	private fun writeExportLocked(
 		out: SupportSQLiteDatabase,

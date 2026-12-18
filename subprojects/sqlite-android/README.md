@@ -1,0 +1,79 @@
+# sqlite-android
+
+requery's [sqlite-android](https://github.com/requery/sqlite-android), built here on SQLite 3.54.1 (ADFA-7451). It is an SQLite for Android apps that is not the phone's own: the `io.requery.android.database` classes, Android's `SQLiteDatabase` API, and `RequerySQLiteOpenHelperFactory` for Room and other `SupportSQLiteOpenHelper` users, over `libsqlite3x.so`. Apps built with Code on the Go use it: the JavaScript-in-SQLite template, because sqlite-js is an extension that the phone's SQLite won't load, and the SQLite debugger, which runs inside `libsqlite3x.so`.
+
+requery's latest release, 3.49.0, ships SQLite 3.49.0, and requery has released no newer SQLite. So this module builds requery's 3.49.0 sources on a newer SQLite amalgamation, and from now on we update SQLite ourselves, including for security releases.
+
+`createSqliteAndroidAar` writes `build/libs/sqlite-android.aar`. The manual `release-sqlite-android.yml` workflow builds it from `main` and publishes it to the moving `sqlite-android-latest` release, from which dev-assets fetches it into the templates.
+
+## Contents
+
+- `upstream/requery/`: requery's sqlite-android 3.49.0 release (Apache-2.0): its `LICENSE`, the Java sources, the JNI glue in `jni/sqlite/`, the manifest and the keep rules. Only those files. requery's unreleased master (`0bbaa7a8b`, SQLite 3.50.4) differs from 3.49.0 only in build files and the SQLite version, so this is the same Java and JNI code.
+- `upstream/sqlite/`: `sqlite3.c`, `sqlite3.h` and `sqlite3ext.h` from the SQLite 3.54.1 amalgamation. SQLite is in the public domain.
+- `patches/`: our changes to requery's files, which `vendor.sh` applies in order. `0001-default-page-size-4096.patch` makes new databases use 4096-byte pages instead of 1024; see Page size.
+- `src/main/cpp/CMakeLists.txt`: the build of `libsqlite3x.so`, with requery's compile options (from its `jni/sqlite/Android.mk`), eight sets of SQLite functions no Android SQLite has, four of Android's own options, and what building with CMake instead of ndk-build needs. See Compile options.
+- `src/main/resources/META-INF/`: requery's license (it has no NOTICE file) and SQLite's public-domain notice, which `vendor.sh` writes and which go into every app that uses the AAR.
+
+The AAR has `libsqlite3x.so` for arm64-v8a and armeabi-v7a, the ABIs of the phones CoGo and the apps it builds run on, in one artifact, so this module has no v7/v8 flavors. Its minSdk is requery's, 21, and it does not need core-library desugaring (see `AndroidModuleConf`). The library and the classes keep requery's names, so code written for requery's AAR works unchanged.
+
+## Page size
+
+requery's `SQLiteConnection` sets `PRAGMA page_size` to `SQLiteGlobal.getDefaultPageSize()` each time it opens a connection, before it turns on WAL and before it writes the `android_metadata` table. In 3.49.0 that returns 1024, so every database requery creates has 1 KiB pages, and a caller can't choose otherwise when it creates one. Changing it later means rewriting the whole file: `VACUUM` applies a new `PRAGMA page_size`, but not in WAL mode, where only `VACUUM INTO` a new file does. The 1024 comes from SQLite's own Android bindings, from which requery's first commit (2016) took these classes. Android's `SQLiteGlobal` returns the `/data` file system's block size, unless the hidden `debug.sqlite.pagesize` property overrides it. The bindings can't read that property, and return 1024 instead, still computing the block size and then ignoring it. Neither project says why 1024. Our patch makes it 4096, SQLite's own default and the page size of the phone's SQLite on the Galaxy J7. At 1 KiB, CoGo's symbol index on the J7 was 37% larger (ADFA-7436, comment 41961), and ADFA-7433 chose 4 KiB pages (comment 41934).
+
+It applies only to databases created after the change: the page size of an existing file stays as it is. That includes apps built with CoGo that update the AAR: their existing databases keep 1 KiB pages, and new ones get 4 KiB.
+
+## Compile options
+
+requery's, plus some that requery's build doesn't set.
+
+Ours: SQLite functions that no Android SQLite has, so SQL that uses them works only on this one.
+
+- `SQLITE_ENABLE_MATH_FUNCTIONS`: `sqrt()`, `pow()`, `ln()`, `pi()` and SQLite's other math functions.
+- `SQLITE_SOUNDEX`: `soundex()`.
+- `SQLITE_ENABLE_PERCENTILE`: `median()`, `percentile()`, `percentile_cont()` and `percentile_disc()`.
+- `SQLITE_ENABLE_CARRAY`: the `carray()` table of a C array, which needs a pointer bound from C.
+- `SQLITE_ENABLE_GEOPOLY`: the `geopoly` table and the `geopoly_*()` functions, built on R*Tree.
+- `SQLITE_ENABLE_OFFSET_SQL_FUNC`: `sqlite_offset()`, the byte offset in the database file of the record a column's value is read from.
+- `SQLITE_ENABLE_BYTECODE_VTAB`: the `bytecode()` and `tables_used()` tables of a statement's program.
+- `SQLITE_ENABLE_STMTVTAB`: the `sqlite_stmt` table of the connection's prepared statements.
+
+Not `SQLITE_ENABLE_DBPAGE_VTAB`: its `sqlite_dbpage` table writes raw pages, and the SQLite debugger lets agents run SQL. Not `SQLITE_ENABLE_ORDERED_SET_AGGREGATES` (the standard `WITHIN GROUP` syntax) either: it changes SQLite's grammar, and the amalgamation's parser is generated without it, so defining it here would do nothing.
+
+Android's: matching what Android's own SQLite has.
+
+- `SQLITE_SECURE_DELETE`: deleted content is overwritten with zeros, as Android's SQLite does from Android 9. Deletes and `DROP TABLE` write more; `PRAGMA secure_delete` changes it per connection.
+- `SQLITE_ENABLE_DBSTAT_VTAB`: the `dbstat` table of page and space use per table and index, as Android's SQLite has from Android 13.
+- `SQLITE_DEFAULT_LEGACY_ALTER_TABLE`: `ALTER TABLE ... RENAME` behaves as it did before SQLite 3.24.0 (the compatibility notice in SQLite's `ALTER TABLE` documentation says how), as on Android 13 and later. Android 9's SQLite 3.22.0 always worked this way.
+- `SQLITE_ALLOW_ROWID_IN_VIEW`: `SELECT rowid FROM` a view works, as on Android 14 and later. Android 9's SQLite 3.22.0 always allowed it.
+
+These of requery's matter to anyone moving a database from the phone's SQLite to this one:
+
+- `SQLITE_DEFAULT_AUTOVACUUM=1`: new databases use full auto-vacuum, so pages freed by a delete go back to the file system at each commit. The phone's SQLite did the same on the Galaxy J7 and the Note 20 (ADFA-7433).
+- `SQLITE_DEFAULT_JOURNAL_SIZE_LIMIT=1048576`: a journal or write-ahead log is cut back to 1 MiB when it is reset. requery's Java then sets 512 KiB on each connection, as Android does.
+- `SQLITE_TEMP_STORE=3`: temporary tables and indexes are always in memory.
+- requery's Java sets a checkpoint every 1,000 write-ahead log pages, against Android's 100, and synchronous NORMAL in WAL mode, as Android does.
+
+The rest: thread-safe for one connection per thread (`SQLITE_THREADSAFE=2`, as Android's connection pool uses it), FTS3, FTS4, FTS5, R*Tree and JSON (built in since 3.38, so `SQLITE_ENABLE_JSON1` no longer changes anything), batch atomic writes where the file system supports them, no memory statistics, no expression depth limit, new files readable only by the app (0600), and no compile-option diagnostics.
+
+What the move from requery's ndk-build to CMake needs, none of which changes SQLite:
+
+- C++ without exceptions or RTTI, as ndk-build compiles by default and the NDK's CMake toolchain does not, and without sized deallocation. There is no C++ runtime (`ANDROID_STL=none`): requery's `JNIHelp.cpp` defines only the plain `operator new` and `delete`.
+- On Linux and macOS the compiler runs without `CPATH`. flox points it at the desktop JDK's headers, which the compiler would search before the NDK's, and that JDK's `jni.h` lacks the `C_JNIEnv` that requery's `JNIHelp.h` uses.
+
+## Testing
+
+The Android build compiles the library but can't run it: unit tests run on the desktop JVM, which can't load an Android `.so`. `test-sqlite-android.yml` runs `vendor.sh --check` on every pull request that changes this module. What the library does is checked on a phone: `BuildTest` in `src/androidTest` checks the SQLite version, each of the compile options above that adds or turns on something, requery's FTS, R*Tree, JSON and auto-vacuum options, a cursor that reads more rows than one window holds, that `sqlite_dbpage` is absent, and the 4096-byte pages of a new database, and ADFA-7451's Steps to QA check that every database CoGo owns reports `sqlite_version()` 3.54.1 and the index databases `page_size` 4096.
+
+To run `BuildTest`, build its APK with `:subprojects:sqlite-android:assembleDebugAndroidTest`, then install it, run it and remove it with adb. Gradle's `connectedDebugAndroidTest` fails in this repository before any test runs (ADFA-5258; `docs/process/learnings.md`):
+
+```bash
+adb install -r -t build/outputs/apk/androidTest/debug/sqlite-android-debug-androidTest.apk
+adb shell am instrument -w io.requery.android.sqlite.test/androidx.test.runner.AndroidJUnitRunner
+adb uninstall io.requery.android.sqlite.test
+```
+
+`-t` is needed because a test APK is marked test-only. The test APK has androidx.sqlite 2.6.2, which needs Android 6.0, more than this module's minSdk 21. `src/androidTest/AndroidManifest.xml` lets the test APK build anyway, so run it on Android 6.0 or later, as every phone CoGo runs on is.
+
+## Updating
+
+`vendor.sh` rebuilds `upstream/` and requery's license notice from requery's release archive (`REQUERY_VERSION`) and the SQLite amalgamation zip (`SQLITE_VERSION`), each checked against its SHA-256, and any `patches/`. `vendor.sh --check` tells whether they match. To move to a new SQLite, change `SQLITE_VERSION`, `SQLITE_URL` and `SQLITE_SHA256` (sqlite.org's download page lists each zip's SHA3-256; check that too), run `vendor.sh`, and update the version in this README, in the module's description, in `BuildTest` and in the NOTICES of the templates that ship the AAR. To move to a new requery release, change `REQUERY_VERSION` and `REQUERY_SHA256`, and compare its `jni/sqlite/Android.mk` with `CMakeLists.txt`.

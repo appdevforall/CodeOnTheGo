@@ -26,6 +26,7 @@ import org.appdevforall.codeonthego.indexing.service.IndexingService
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.api.Workspace
 import org.appdevforall.codeonthego.projects.reportUnreadableClasspathJars
+import org.appdevforall.codeonthego.sqlite.CoGoSQLite
 import org.appdevforall.codeonthego.tasks.cancelIfActive
 import org.slf4j.LoggerFactory
 import java.io.File
@@ -99,6 +100,12 @@ abstract class JarIndexingService(
 
 	/** Database file backing this service's index. */
 	protected abstract val dbName: String
+
+	/**
+	 * The file an earlier CoGo kept this index in with Android's SQLite, before [dbName] (ADFA-7451).
+	 * It is deleted before the index opens, so the index rebuilds under our SQLite.
+	 */
+	protected open val androidSQLiteDbName: String? = null
 
 	/** Index name within [dbName]. */
 	protected abstract val indexName: String
@@ -176,6 +183,11 @@ abstract class JarIndexingService(
 		)
 
 	override suspend fun initialize(registry: IndexRegistry) {
+		androidSQLiteDbName?.let { old ->
+			if (CoGoSQLite.deleteAndroidSQLiteFile(context, old)) {
+				log.info("[{}] deleted {}, which Android's SQLite wrote; the index rebuilds in {}", id, old, dbName)
+			}
+		}
 		val jvmIndex = indexFactory(context, dbName, indexName, registry.lifetime)
 
 		this.jarIndex = jvmIndex
