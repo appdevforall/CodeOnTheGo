@@ -1,17 +1,17 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.indexing.IndexWriteSettings
+import org.appdevforall.codeonthego.indexing.SQLiteIndex
 import org.slf4j.LoggerFactory
-import java.nio.channels.FileChannel
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 
 /**
  * Builds the JVM library index from the libraries CoGo ships prebuilt while CoGo installs its assets
@@ -54,10 +54,10 @@ object PrebuiltIndexBuilder {
 			val target = context.getDatabasePath(dbName)
 			if (target.exists()) log.info("Replacing {}, which an earlier setup left", dbName)
 			// With the files beside it, which would otherwise apply to the one built.
-			SQLiteDatabase.deleteDatabase(target)
+			SQLiteIndex.deleteDatabaseFiles(target)
 			val tempName = dbName + BUILDING_SUFFIX
 			val temp = context.getDatabasePath(tempName)
-			SQLiteDatabase.deleteDatabase(temp)
+			SQLiteIndex.deleteDatabaseFiles(temp)
 			try {
 				val started = System.nanoTime()
 				var imported = 0
@@ -107,7 +107,7 @@ object PrebuiltIndexBuilder {
 				log.info("Built {} from {} prebuilt libraries in {} ms", dbName, imported, (System.nanoTime() - started) / 1_000_000)
 				imported
 			} finally {
-				SQLiteDatabase.deleteDatabase(temp)
+				SQLiteIndex.deleteDatabaseFiles(temp)
 			}
 		}
 }
