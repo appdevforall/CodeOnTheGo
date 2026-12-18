@@ -16,7 +16,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import com.itsaky.androidide.preferences.internal.SecurityPreferences;
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences;
 import com.termux.R;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
@@ -803,8 +803,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         // content intent stays: opening the terminal then shows the disguise instead.
         if (SecurityPreferences.INSTANCE.isHiddenStateActive()) {
             return new Notification.Builder(this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID)
-                .setSmallIcon(com.itsaky.androidide.resources.R.drawable.ic_stealth_notification)
-                .setContentTitle(getString(com.itsaky.androidide.resources.R.string.stealth_app_name))
+                .setSmallIcon(org.appdevforall.codeonthego.resources.R.drawable.ic_stealth_notification)
+                .setContentTitle(getString(org.appdevforall.codeonthego.resources.R.string.stealth_app_name))
                 .setShowWhen(false)
                 .setOngoing(true)
                 .setContentIntent(contentIntent)
@@ -879,7 +879,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             // Exit if we are updating after the user disabled all locks with no sessions or tasks running.
             requestStopService();
         } else {
-            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+            NotificationManager notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            notificationManager.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+            // Instant Hide (ADFA-40): the hide path sets the flag and then masks without taking this
+            // lock, so a hide can start after buildNotification() read the flag and mask before the
+            // notify above. Publish again; buildNotification() then returns the neutral one.
+            if (SecurityPreferences.INSTANCE.isHiddenStateActive()) {
+                notificationManager.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+            }
         }
     }
 
