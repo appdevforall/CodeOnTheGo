@@ -2,7 +2,10 @@ package org.appdevforall.codeonthego.services.debug
 
 import android.app.Activity
 import android.app.Service
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.os.IBinder
 import com.itsaky.androidide.buildinfo.BuildInfo
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +24,11 @@ import org.appdevforall.codeonthego.actions.debug.StepOverAction
 import org.appdevforall.codeonthego.actions.debug.SuspendResumeVmAction
 import org.appdevforall.codeonthego.activities.editor.BaseEditorActivity
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.targetcontrol.TargetConnections
+import org.appdevforall.codeonthego.targetcontrol.TargetControlHostService
 import org.appdevforall.codeonthego.tasks.cancelIfActive
+import org.appdevforall.codeonthego.utils.Experiment
+import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
 import org.slf4j.LoggerFactory
 
@@ -46,6 +53,9 @@ class DebuggerService : Service() {
 
 	internal var targetPackage: String? = null
 
+	// Apps connect to the host service without creating it, so a debug session keeps it created.
+	private var hostConnection: ServiceConnection? = null
+
 	internal val hasOverlayManager: Boolean
 		get() = overlayManager != null
 
@@ -65,6 +75,10 @@ class DebuggerService : Service() {
 			}
 
 		this.actionsList.forEach(actionsRegistry::registerAction)
+
+		if (Experiments.isOn(Experiment.DIRECT_DEBUG)) {
+			bindTargetControlHost()
+		}
 
 		serviceScope.launch {
 			ForegroundAppReceiver.foregroundAppState
@@ -101,9 +115,35 @@ class DebuggerService : Service() {
 		}
 	}
 
+	private fun bindTargetControlHost() {
+		val connection =
+			object : ServiceConnection {
+				override fun onServiceConnected(
+					name: ComponentName?,
+					service: IBinder?,
+				) = Unit
+
+				override fun onServiceDisconnected(name: ComponentName?) = Unit
+			}
+		val intent =
+			Intent(this, TargetControlHostService::class.java)
+				.setAction(TargetControlHostService.ACTION_TARGET_CONTROL)
+		if (bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
+			hostConnection = connection
+		} else {
+			logger.error("Failed to bind the target control host")
+			unbindService(connection)
+		}
+	}
+
 	override fun onDestroy() {
 		logger.debug("onDestroy()")
 		targetPackage = null
+		hostConnection?.let {
+			hostConnection = null
+			unbindService(it)
+		}
+		TargetConnections.INSTANCE.expect(null)
 		serviceScope.cancelIfActive("DebuggerService is being destroyed")
 
 		detachOverlay()

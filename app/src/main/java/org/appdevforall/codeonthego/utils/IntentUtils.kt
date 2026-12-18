@@ -147,6 +147,10 @@ object IntentUtils {
 				return true
 			}
 
+			if (Experiments.isOn(Experiment.DIRECT_DEBUG)) {
+				return DirectDebugLauncher.launch(context, packageName)
+			}
+
 			if (!Shizuku.pingBinder()) {
 				logger.debug("Shizuku service is not running. Cannot debug app.")
 				return false

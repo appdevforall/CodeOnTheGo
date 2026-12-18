@@ -37,8 +37,9 @@ sealed interface TargetConnectionState {
 /**
  * The one record of the app connected over the control channel, and of the app CoGo expects.
  *
- * Nothing sets [expect] yet: the debug launch (ADFA-7162), the overlay (ADFA-7721) and the profiler
- * (ADFA-7722) do, behind the ADFA-7723 experiment. Until then every connect is refused.
+ * The direct debug launch (ADFA-7162) sets [expect], and the debugger service clears it, behind the
+ * ADFA-7723 experiment; the overlay (ADFA-7721) and the profiler (ADFA-7722) will too. Until one
+ * does, every connect is refused.
  */
 class TargetConnections internal constructor() {
 	private val mutableState = MutableStateFlow<TargetConnectionState>(TargetConnectionState.Disconnected)

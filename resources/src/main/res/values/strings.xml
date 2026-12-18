@@ -1493,6 +1493,13 @@
 	<!-- Error message displayed when the debugger feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
 	<string name="err_debugger_requires_a11">The debugger requires Android 11 or higher to work.</string>
+	<!-- Error shown when Debug starts an app that has no Code on the Go runtime, so it cannot be debugged without
+		pairing. Debug is the name of the editor action. -->
+	<string name="err_debugger_no_runtime">This build has no Code on the Go runtime. Rebuild it with Debug.</string>
+	<string name="err_debugger_refused">This build does not accept the debugger. Rebuild it with Debug in this copy of Code on the Go.</string>
+	<!-- Shown when an app started with Debug has not connected to the debugger in time. A later connect still works.
+		Run and Debug are the names of the editor actions. -->
+	<string name="err_debugger_not_connected_yet">The debugger has not connected yet. If the app was built with Run, rebuild it with Debug. If it still does not start, force-stop it in Settings.</string>
 	<!-- Error message displayed when the profiler feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
 	<string name="err_profiler_requires_a11">The profiler requires Android 11 or higher to work.</string>

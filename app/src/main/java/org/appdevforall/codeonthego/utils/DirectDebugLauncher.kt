@@ -1,0 +1,331 @@
+package org.appdevforall.codeonthego.utils
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.DeadObjectException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
+import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
+import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.targetcontrol.TargetConnections
+import org.appdevforall.codeonthego.targetcontrol.TargetRuntimeContract
+import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
+import org.slf4j.LoggerFactory
+import kotlin.concurrent.thread
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Starts an app built with Debug so that it attaches to CoGo's debugger without Shizuku
+ * (ADFA-7162). The app's wrap.sh adds a JDWP agent to the next start of its main process when it
+ * finds the marker the runtime's provider writes on `armJdwp`, so the order is: no VM attached,
+ * arm, end the running process, start the activity, wait for the connect.
+ *
+ * Phase 0 (ADFA-7719) facts this relies on: a provider call starts a stopped process and runs
+ * before `Application.onCreate` returns; a held unstable client never restarts the process, but
+ * a fresh acquire does, and its wrap.sh would eat the marker; `exitProcess` surfaces as a
+ * [DeadObjectException]; a failed arm reply does not mean the marker was not written.
+ */
+class DirectDebugLauncher(
+	private val runtime: RuntimePort,
+	private val vm: VmPort,
+	private val startActivity: suspend () -> Boolean,
+	private val timeouts: Timeouts = Timeouts(),
+) {
+	/** Binder access to the target's runtime provider. */
+	interface RuntimePort {
+		/** An unstable client of the provider, or null when the app has no CoGo runtime. */
+		fun acquire(): RuntimeClient?
+	}
+
+	interface RuntimeClient {
+		/** A blocking provider call; throws what the binder throws, the runtime's refusals included. */
+		fun call(
+			method: String,
+			arg: String?,
+		): Bundle?
+
+		fun release()
+	}
+
+	/** The debugger's view of the VM it is attached to, if any. */
+	interface VmPort {
+		val isAttached: Boolean
+		val isSuspended: Boolean
+
+		/** The port CoGo listens on for the app's JDWP agent. */
+		val listenPort: Int
+
+		/** JDI `VirtualMachine.exit`; returns at once. */
+		fun exitVm()
+
+		/** Suspends until a VM attaches or [timeout] passes; true when one attached. */
+		suspend fun awaitAttach(timeout: Duration): Boolean
+	}
+
+	data class Timeouts(
+		val noVm: Duration = 2.seconds,
+		// Phase 0 worst reply 62 ms on the J7; the rest is a floor for slower phones.
+		val arm: Duration = 2.seconds,
+		val death: Duration = 2.seconds,
+		// Phase 0 attach 1.48 s on the J7, from bind.
+		val connect: Duration = 15.seconds,
+		val pingInterval: Duration = 50.milliseconds,
+	)
+
+	sealed interface Result {
+		data object Attached : Result
+
+		/** The app has no CoGo runtime: it was not built with Debug and the experiment on. */
+		data object NoRuntime : Result
+
+		/**
+		 * The runtime refused to arm: CoGo's signing certificate is not the one baked in at build
+		 * time, the build is not debuggable, or the port was bad. The app was left alone.
+		 */
+		data object Refused : Result
+
+		data object StartFailed : Result
+
+		/** Nothing attached within the connect timeout; a later connect still attaches. */
+		data object NotConnected : Result
+	}
+
+	private enum class Arm { ARMED, MAYBE_ARMED }
+
+	suspend fun launch(): Result {
+		var retried = false
+		while (true) {
+			// From arming to the activity start nothing may cancel us: a cancelled launch would
+			// leave a live marker for the next start the user makes, up to 30 s later.
+			val started = withContext(NonCancellable) { armAndStart() }
+			when (started) {
+				is Started.Failed -> return started.result
+				is Started.Ok -> {
+					if (vm.awaitAttach(timeouts.connect)) return Result.Attached
+					// A lost arm reply can mean the marker was never written; try once more.
+					if (started.arm == Arm.MAYBE_ARMED && !retried) {
+						retried = true
+						log.info("No connect after a maybe-armed start; arming again")
+						continue
+					}
+					return Result.NotConnected
+				}
+			}
+		}
+	}
+
+	private sealed interface Started {
+		data class Ok(
+			val arm: Arm,
+		) : Started
+
+		data class Failed(
+			val result: Result,
+		) : Started
+	}
+
+	private suspend fun armAndStart(): Started {
+		val runningVm = vm.isAttached && !vm.isSuspended
+		if (vm.isAttached && vm.isSuspended) {
+			// A suspended VM cannot answer the provider; end it before arming.
+			vm.exitVm()
+			awaitNoVm()
+		}
+
+		val client = runtime.acquire() ?: return Started.Failed(Result.NoRuntime)
+		try {
+			val port = vm.listenPort.toString()
+			val arm =
+				when (val reply = callAbandonable(timeouts.arm) { client.call(TargetRuntimeContract.METHOD_ARM_JDWP, port) }) {
+					is Call.Returned ->
+						when (reply.value?.getBoolean(TargetRuntimeContract.KEY_ARMED, false)) {
+							true -> Arm.ARMED
+							false -> return Started.Failed(Result.Refused)
+							null -> Arm.MAYBE_ARMED
+						}
+					// The binder carries the runtime's SecurityException back to us: a refusal,
+					// not a lost reply.
+					is Call.Threw -> if (reply.error is SecurityException) return Started.Failed(Result.Refused) else Arm.MAYBE_ARMED
+					Call.TimedOut -> Arm.MAYBE_ARMED
+				}
+			log.debug("Arm result: {}", arm)
+
+			// After a maybe-armed reply the process is dead or dying (Phase 0); asking it to exit
+			// again would only cost the death timeout.
+			if (arm == Arm.ARMED) {
+				if (runningVm) {
+					vm.exitVm()
+				} else {
+					awaitDeath(client)
+				}
+			}
+		} finally {
+			client.release()
+		}
+
+		awaitNoVm()
+		if (!startActivity()) return Started.Failed(Result.StartFailed)
+		return Started.Ok(arm)
+	}
+
+	/**
+	 * Asks the process to exit and waits for the binder to die. Never acquires a new client: that
+	 * would start the process again.
+	 */
+	private suspend fun awaitDeath(client: RuntimeClient) {
+		val exit = callAbandonable(timeouts.death) { client.call(TargetRuntimeContract.METHOD_EXIT_PROCESS, null) }
+		if (exit is Call.Threw && exit.error is DeadObjectException) return
+
+		// A reply that beat the death: ping until the binder is dead.
+		withTimeoutOrNull(timeouts.death) {
+			while (true) {
+				val ping = callAbandonable(timeouts.death) { client.call(TargetRuntimeContract.METHOD_PING, null) }
+				if (ping is Call.Threw && ping.error is DeadObjectException) return@withTimeoutOrNull
+				delay(timeouts.pingInterval)
+			}
+		} ?: log.warn("The app's process did not exit in {}", timeouts.death)
+	}
+
+	private suspend fun awaitNoVm() {
+		withTimeoutOrNull(timeouts.noVm) {
+			while (vm.isAttached) delay(timeouts.pingInterval)
+		} ?: log.warn("A VM is still attached after {}", timeouts.noVm)
+	}
+
+	private sealed interface Call {
+		data class Returned(
+			val value: Bundle?,
+		) : Call
+
+		data class Threw(
+			val error: Throwable,
+		) : Call
+
+		data object TimedOut : Call
+	}
+
+	// withTimeout cannot interrupt a blocked binder call, so each call gets a thread that is
+	// abandoned when it overruns.
+	private suspend fun callAbandonable(
+		timeout: Duration,
+		block: () -> Bundle?,
+	): Call {
+		val result = CompletableDeferred<Call>()
+		thread(isDaemon = true, name = "cotg-runtime-call") {
+			result.complete(
+				try {
+					Call.Returned(block())
+				} catch (e: Throwable) {
+					Call.Threw(e)
+				},
+			)
+		}
+		return withTimeoutOrNull(timeout) { result.await() } ?: Call.TimedOut
+	}
+
+	companion object {
+		private val log = LoggerFactory.getLogger(DirectDebugLauncher::class.java)
+
+		/**
+		 * Debug-launches [packageName] against the running debugger and tells the user when it
+		 * cannot. Returns true when the app attached.
+		 */
+		suspend fun launch(
+			context: Context,
+			packageName: String,
+		): Boolean {
+			val debugClient = IDEDebugClientImpl.getInstance()
+			val port = JdwpOptions.activeJdwpPort()
+			if (debugClient == null || port <= 0) {
+				log.error("Debugger is not listening (client={}, port={})", debugClient, port)
+				flashError(R.string.debugger_not_ready)
+				return false
+			}
+			val intent =
+				context.packageManager.getLaunchIntentForPackage(packageName) ?: run {
+					flashError(R.string.msg_app_launch_failed)
+					return false
+				}
+			TargetConnections.INSTANCE.expect(packageName)
+
+			// Off the main thread: acquiring the client can start the app's process (Phase 0: up
+			// to 466 ms).
+			val result =
+				withContext(Dispatchers.IO) {
+					DirectDebugLauncher(
+						runtime = ContentProviderRuntime(context, TargetRuntimeContract.authority(packageName)),
+						vm = DebugClientVm(debugClient, port),
+						startActivity = {
+							withContext(Dispatchers.Main.immediate) {
+								runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+									.onFailure { log.error("Failed to start {}", packageName, it) }
+									.isSuccess
+							}
+						},
+					).launch()
+				}
+			log.info("Direct debug launch of {}: {}", packageName, result)
+
+			when (result) {
+				Result.Attached -> Unit
+				Result.NoRuntime -> flashError(R.string.err_debugger_no_runtime)
+				Result.Refused -> flashError(R.string.err_debugger_refused)
+				Result.StartFailed -> flashError(R.string.msg_app_launch_failed)
+				Result.NotConnected -> flashError(R.string.err_debugger_not_connected_yet)
+			}
+			return result == Result.Attached
+		}
+	}
+
+	private class ContentProviderRuntime(
+		private val context: Context,
+		private val authority: String,
+	) : RuntimePort {
+		override fun acquire(): RuntimeClient? {
+			// An app built before the provider was exported refuses with a SecurityException.
+			val client =
+				runCatching { context.contentResolver.acquireUnstableContentProviderClient(authority) }
+					.onFailure { log.warn("Cannot acquire {}", authority, it) }
+					.getOrNull() ?: return null
+			return object : RuntimeClient {
+				override fun call(
+					method: String,
+					arg: String?,
+				): Bundle? = client.call(method, arg, null)
+
+				override fun release() {
+					client.close()
+				}
+			}
+		}
+	}
+
+	private class DebugClientVm(
+		private val client: IDEDebugClientImpl,
+		override val listenPort: Int,
+	) : VmPort {
+		override val isAttached: Boolean
+			get() = client.isVmConnected()
+
+		override val isSuspended: Boolean
+			get() = client.isVmSuspended()
+
+		override fun exitVm() {
+			client.killVm()
+		}
+
+		override suspend fun awaitAttach(timeout: Duration): Boolean =
+			withTimeoutOrNull(timeout) {
+				client.connectionStateFlow.first { it >= DebuggerConnectionState.ATTACHED }
+			} != null
+	}
+}

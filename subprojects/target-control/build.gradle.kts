@@ -32,6 +32,8 @@ dependencies {
 	implementation(projects.logger)
 	implementation(libs.common.kotlin.coroutines.android)
 
+	// For TargetRuntimeContractTest only. A test dependency never reaches CoGo's manifest.
+	testImplementation(projects.subprojects.targetRuntime)
 	testImplementation(libs.tests.junit.jupiter)
 	testImplementation(libs.tests.google.truth)
 	testRuntimeOnly(libs.tests.junit.platformLauncher)

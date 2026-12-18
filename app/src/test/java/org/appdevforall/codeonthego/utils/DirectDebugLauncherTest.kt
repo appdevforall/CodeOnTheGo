@@ -1,0 +1,264 @@
+package org.appdevforall.codeonthego.utils
+
+import android.app.Application
+import android.os.Bundle
+import android.os.DeadObjectException
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import org.appdevforall.codeonthego.targetcontrol.TargetRuntimeContract.KEY_ARMED
+import org.appdevforall.codeonthego.targetcontrol.TargetRuntimeContract.METHOD_ARM_JDWP
+import org.appdevforall.codeonthego.targetcontrol.TargetRuntimeContract.METHOD_EXIT_PROCESS
+import org.appdevforall.codeonthego.targetcontrol.TargetRuntimeContract.METHOD_PING
+import org.appdevforall.codeonthego.utils.DirectDebugLauncher.Result
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+
+// Real time, not runTest: the launcher's binder calls run on real threads, which virtual time
+// would time out before they return.
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class DirectDebugLauncherTest {
+	private val events = CopyOnWriteArrayList<String>()
+	private val armArgs = CopyOnWriteArrayList<String?>()
+
+	private fun armedReply(armed: Boolean = true) = Bundle().apply { putBoolean(KEY_ARMED, armed) }
+
+	private val fastTimeouts =
+		DirectDebugLauncher.Timeouts(
+			noVm = 200.milliseconds,
+			arm = 200.milliseconds,
+			death = 200.milliseconds,
+			connect = 200.milliseconds,
+			pingInterval = 10.milliseconds,
+		)
+
+	private inner class FakeClient(
+		val onCall: (String) -> Bundle?,
+	) : DirectDebugLauncher.RuntimeClient {
+		override fun call(
+			method: String,
+			arg: String?,
+		): Bundle? {
+			events += method
+			if (method == METHOD_ARM_JDWP) armArgs += arg
+			return onCall(method)
+		}
+
+		override fun release() {
+			events += "release"
+		}
+	}
+
+	private inner class FakeRuntime(
+		private val client: FakeClient?,
+	) : DirectDebugLauncher.RuntimePort {
+		override fun acquire(): DirectDebugLauncher.RuntimeClient? {
+			events += "acquire"
+			return client
+		}
+	}
+
+	private inner class FakeVm(
+		var attached: Boolean = false,
+		var suspended: Boolean = false,
+		val attachesOnConnect: Boolean = true,
+	) : DirectDebugLauncher.VmPort {
+		override val isAttached get() = attached
+		override val isSuspended get() = suspended
+		override val listenPort = 4242
+
+		override fun exitVm() {
+			events += "exitVm"
+			attached = false
+			suspended = false
+		}
+
+		override suspend fun awaitAttach(timeout: Duration): Boolean {
+			events += "awaitAttach"
+			return attachesOnConnect
+		}
+	}
+
+	private val armedThenDies: (String) -> Bundle? = { method ->
+		when (method) {
+			METHOD_ARM_JDWP -> armedReply()
+			else -> throw DeadObjectException()
+		}
+	}
+
+	private fun launcher(
+		client: FakeClient?,
+		vm: FakeVm = FakeVm(),
+	) = DirectDebugLauncher(
+		runtime = FakeRuntime(client),
+		vm = vm,
+		startActivity = {
+			events += "start"
+			true
+		},
+		timeouts = fastTimeouts,
+	)
+
+	@Test
+	fun `arms, ends the process, then starts the activity`() =
+		runBlocking {
+			val result = launcher(FakeClient(armedThenDies)).launch()
+
+			assertThat(result).isEqualTo(Result.Attached)
+			assertThat(events)
+				.containsExactly("acquire", METHOD_ARM_JDWP, METHOD_EXIT_PROCESS, "release", "start", "awaitAttach")
+				.inOrder()
+			assertThat(armArgs).containsExactly("4242")
+		}
+
+	@Test
+	fun `an arm reply of false is a refusal, and the app is left alone`() =
+		runBlocking {
+			val result = launcher(FakeClient { armedReply(armed = false) }).launch()
+
+			assertThat(result).isEqualTo(Result.Refused)
+			assertThat(events).containsExactly("acquire", METHOD_ARM_JDWP, "release").inOrder()
+		}
+
+	@Test
+	fun `a SecurityException from arm is a refusal, not a lost reply`() =
+		runBlocking {
+			val result = launcher(FakeClient { throw SecurityException("wrong cert") }).launch()
+
+			assertThat(result).isEqualTo(Result.Refused)
+			assertThat(events).containsExactly("acquire", METHOD_ARM_JDWP, "release").inOrder()
+		}
+
+	@Test
+	fun `exitProcess throwing DeadObjectException is the death signal, no ping`() =
+		runBlocking {
+			launcher(FakeClient(armedThenDies)).launch()
+
+			assertThat(events).doesNotContain(METHOD_PING)
+		}
+
+	@Test
+	fun `a reply that beats the death is followed by pings until the binder dies`() =
+		runBlocking {
+			var pings = 0
+			val client =
+				FakeClient { method ->
+					when (method) {
+						METHOD_ARM_JDWP -> armedReply()
+						METHOD_EXIT_PROCESS -> Bundle()
+						else -> if (++pings < 3) Bundle() else throw DeadObjectException()
+					}
+				}
+
+			launcher(client).launch()
+
+			assertThat(pings).isEqualTo(3)
+			assertThat(events.indexOf("start")).isGreaterThan(events.lastIndexOf(METHOD_PING))
+		}
+
+	@Test
+	fun `no runtime provider gives NoRuntime and starts nothing`() =
+		runBlocking {
+			val result = launcher(client = null).launch()
+
+			assertThat(result).isEqualTo(Result.NoRuntime)
+			assertThat(events).doesNotContain("start")
+		}
+
+	@Test
+	fun `a suspended VM is ended before arming`() =
+		runBlocking {
+			val vm = FakeVm(attached = true, suspended = true)
+
+			launcher(FakeClient(armedThenDies), vm).launch()
+
+			assertThat(events.indexOf("exitVm")).isLessThan(events.indexOf(METHOD_ARM_JDWP))
+		}
+
+	@Test
+	fun `a running VM is armed first, then ended through JDI instead of exitProcess`() =
+		runBlocking {
+			val vm = FakeVm(attached = true, suspended = false)
+
+			launcher(FakeClient(armedThenDies), vm).launch()
+
+			assertThat(events).doesNotContain(METHOD_EXIT_PROCESS)
+			assertThat(events.indexOf("exitVm")).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
+			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf("exitVm"))
+		}
+
+	@Test
+	fun `a hung arm call is abandoned at its timeout and counts as maybe armed`() =
+		runBlocking {
+			val never = CountDownLatch(1)
+			val client =
+				FakeClient { method ->
+					if (method == METHOD_ARM_JDWP) never.await()
+					throw DeadObjectException()
+				}
+
+			val result = withTimeoutOrNull(5_000) { launcher(client).launch() }
+			never.countDown()
+
+			assertThat(result).isEqualTo(Result.Attached)
+			// Maybe armed: the process is dead or dying, so no exit call.
+			assertThat(events).doesNotContain(METHOD_EXIT_PROCESS)
+			assertThat(events).contains("start")
+		}
+
+	@Test
+	fun `a maybe-armed start with no connect is retried once`() =
+		runBlocking {
+			val client = FakeClient { method -> if (method == METHOD_ARM_JDWP) null else throw DeadObjectException() }
+
+			val result = launcher(client, FakeVm(attachesOnConnect = false)).launch()
+
+			assertThat(result).isEqualTo(Result.NotConnected)
+			assertThat(events.count { it == METHOD_ARM_JDWP }).isEqualTo(2)
+			assertThat(events.count { it == "start" }).isEqualTo(2)
+		}
+
+	@Test
+	fun `an armed start with no connect is not retried`() =
+		runBlocking {
+			val result = launcher(FakeClient(armedThenDies), FakeVm(attachesOnConnect = false)).launch()
+
+			assertThat(result).isEqualTo(Result.NotConnected)
+			assertThat(events.count { it == METHOD_ARM_JDWP }).isEqualTo(1)
+		}
+
+	@Test
+	fun `cancelling after arming still starts the activity`() =
+		runBlocking {
+			val armed = CompletableDeferred<Unit>()
+			val release = CountDownLatch(1)
+			val client =
+				FakeClient { method ->
+					if (method == METHOD_ARM_JDWP) {
+						armed.complete(Unit)
+						release.await()
+						armedReply()
+					} else {
+						throw DeadObjectException()
+					}
+				}
+			val job = launch { launcher(client).launch() }
+
+			armed.await()
+			val cancel = launch { job.cancelAndJoin() }
+			release.countDown()
+			cancel.join()
+
+			assertThat(events).contains("start")
+		}
+}

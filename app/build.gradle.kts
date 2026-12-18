@@ -443,6 +443,7 @@ dependencies {
 	implementation(projects.subprojects.kotlinAnalysisApi)
 	implementation(projects.subprojects.shizukuApi)
 	implementation(projects.subprojects.shizukuManager)
+	implementation(projects.subprojects.targetControl)
 	implementation(projects.subprojects.shizukuProvider)
 	implementation(projects.subprojects.shizukuServerShared)
 	implementation(projects.subprojects.xmlUtils)
