@@ -95,7 +95,9 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   was cleared, so re-wiping would risk destroying work never meant for it. The exit gesture is a no-op
   once neutralized. The check runs once per process, on a thread of its own started with the
   `Application`, and its answer is kept in memory (`Neutralization`, ADFA-7585): a screen that asks
-  before it finishes waits for it, and a wipe in the running process marks the answer at once.
+  before it finishes waits for it, and a wipe in the running process marks the answer at once. An
+  answer found before the user unlocked the phone after a restart (Direct Boot), when neither the
+  markers nor the prefs can be read, is checked again after unlock.
 - **Module boundary**: the engine (`WipeManager`, `SecureShredder`, `CircleGestureDetector`) and the
   markers live in `:security`; the `:app` side (`AppWipeService`, which owns the build service, Termux,
   project manager and Room DB) implements the `WipeService` interface and is reached from `:security`

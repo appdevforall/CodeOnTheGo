@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.security
 
 import android.content.Context
+import androidx.core.os.UserManagerCompat
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import org.appdevforall.codeonthego.resources.R as ResR
@@ -37,11 +38,18 @@ object Neutralization {
 			NeutralizationMarker.isTampered(context, context.getString(ResR.string.stealth_app_name))
 	}
 
+	/** Whether the user has unlocked the phone since it started. A test replaces it. */
+	internal var userUnlocked: (Context) -> Boolean = { UserManagerCompat.isUserUnlocked(it) }
+
 	private class Answer(
 		val app: Context,
-		val task: FutureTask<Boolean>,
+		val unlocked: Boolean,
+		wipedHere: Boolean,
+		check: (Context) -> Boolean,
 	) {
-		@Volatile var wipedHere = false
+		val task = FutureTask { check(app) }
+
+		@Volatile var wipedHere = wipedHere
 	}
 
 	@Volatile private var answer: Answer? = null
@@ -59,8 +67,10 @@ object Neutralization {
 		val answer = answerFor(context)
 		if (answer.wipedHere) return true
 		return try {
-			answer.task.get()
+			answer.task.getUninterruptibly()
 		} catch (e: ExecutionException) {
+			// A failed check isn't kept: the next screen checks again, as every screen did before.
+			synchronized(this) { if (this.answer === answer) this.answer = null }
 			throw e.cause ?: e
 		}
 	}
@@ -73,18 +83,35 @@ object Neutralization {
 		answerFor(context).wipedHere = true
 	}
 
-	// Kept per Application, which is one per process. A Robolectric test gets a new one, so it checks again.
+	// Kept per Application, which is one per process; a Robolectric test gets a new one. A process can
+	// start before the user unlocks the phone (Direct Boot), when neither the markers nor the
+	// preferences can be read, so an answer found then is checked again once the user has unlocked.
 	private fun answerFor(context: Context): Answer {
 		val app = context.applicationContext ?: context
-		answer?.takeIf { it.app === app }?.let { return it }
-		return synchronized(this) {
-			answer?.takeIf { it.app === app } ?: run {
-				val check = check
-				Answer(app, FutureTask { check(app) }).also {
-					answer = it
-					Thread(it.task, "NeutralizationCheck").start()
+		answer?.let { if (it.app === app && (it.unlocked || !userUnlocked(app))) return it }
+		synchronized(this) {
+			val current = answer?.takeIf { it.app === app }
+			val unlocked = userUnlocked(app)
+			if (current != null && (current.unlocked || !unlocked)) return current
+			val fresh = Answer(app, unlocked, wipedHere = current?.wipedHere == true, check)
+			answer = fresh
+			Thread(fresh.task, "NeutralizationCheck").start()
+			return fresh
+		}
+	}
+
+	private fun <T> FutureTask<T>.getUninterruptibly(): T {
+		var interrupted = false
+		try {
+			while (true) {
+				try {
+					return get()
+				} catch (ignored: InterruptedException) {
+					interrupted = true
 				}
 			}
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt()
 		}
 	}
 }

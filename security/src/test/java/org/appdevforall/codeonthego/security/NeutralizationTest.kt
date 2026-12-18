@@ -23,6 +23,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -38,10 +39,12 @@ import kotlin.concurrent.thread
 class NeutralizationTest {
 	private val app: Application = RuntimeEnvironment.getApplication()
 	private val realCheck = Neutralization.check
+	private val realUserUnlocked = Neutralization.userUnlocked
 
 	@After
 	fun restore() {
 		Neutralization.check = realCheck
+		Neutralization.userUnlocked = realUserUnlocked
 		InstantHide.state = PreferencesHideState
 		NeutralizationMarker.pipFile(app).delete()
 		NeutralizationMarker.pip2File(app).delete()
@@ -54,6 +57,7 @@ class NeutralizationTest {
 	@Test
 	fun `the markers are checked once, on a thread of their own`() {
 		val threads = CopyOnWriteArrayList<Thread>()
+		Neutralization.userUnlocked = { true }
 		Neutralization.check = {
 			threads += Thread.currentThread()
 			false
@@ -90,6 +94,51 @@ class NeutralizationTest {
 		assertThat(Neutralization.isNeutralized(app)).isFalse()
 
 		Neutralization.markNeutralized(app)
+
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+	}
+
+	@Test
+	fun `an answer found before the user unlocked is checked again after`() {
+		var unlocked = false
+		var checks = 0
+		Neutralization.userUnlocked = { unlocked }
+		// Locked, the markers can't be read; unlocked, they can.
+		Neutralization.check = {
+			checks++
+			unlocked
+		}
+		assertThat(Neutralization.isNeutralized(app)).isFalse()
+
+		unlocked = true
+
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+		assertThat(checks).isEqualTo(2)
+	}
+
+	@Test
+	fun `a wipe marked before the user unlocked still counts after`() {
+		var unlocked = false
+		Neutralization.userUnlocked = { unlocked }
+		Neutralization.check = { false }
+		assertThat(Neutralization.isNeutralized(app)).isFalse()
+		Neutralization.markNeutralized(app)
+
+		unlocked = true
+
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+	}
+
+	@Test
+	fun `a check that fails is tried again by the next screen`() {
+		var calls = 0
+		Neutralization.check = {
+			if (++calls == 1) error("PackageManager went away")
+			true
+		}
+
+		assertThrows(IllegalStateException::class.java) { Neutralization.isNeutralized(app) }
 
 		assertThat(Neutralization.isNeutralized(app)).isTrue()
 	}
