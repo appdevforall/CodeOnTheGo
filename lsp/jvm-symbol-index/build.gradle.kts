@@ -1,5 +1,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 import com.itsaky.androidide.plugins.tasks.CollectPrebuiltJarsTask
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import java.time.Duration
 
 plugins {
 	alias(libs.plugins.android.library)
@@ -29,6 +31,14 @@ dependencies {
 	testImplementation(libs.tests.kotlinx.coroutines)
 }
 
+// The test classpath includes BuildInfo, which records the commit: without this, every commit regenerates
+// the prebuilt symbols, and every commit re-runs the unit tests.
+normalization {
+	runtimeClasspath {
+		ignore("com/itsaky/androidide/buildinfo/BuildInfo.class")
+	}
+}
+
 // ADFA-7441: the library symbols the app ships prebuilt. The app's assets plugin compresses the generated
 // files into its assets; without the downloaded SDK and Maven repository archives, nothing is generated.
 val prebuiltDir = layout.buildDirectory.dir("prebuilt-jvm-symbols")
@@ -44,6 +54,10 @@ val collectPrebuiltJars =
 
 // Runs PrebuiltLibrariesGenerator under Robolectric, since the index needs Android's SQLite.
 tasks.register<Test>("generatePrebuiltJvmSymbols") {
+	// About 9 minutes the first time: the root's 10-minute backstop for hung tests would fail a release.
+	timeout.set(Duration.ofMinutes(30))
+	// Not a test: coverage only slows it.
+	extensions.configure<JacocoTaskExtension> { isEnabled = false }
 	// AGP creates the unit test task after this script runs, so it is looked up only when needed.
 	val unitTests = { tasks.getByName<Test>("testV8DebugUnitTest") }
 	val jarList = collectPrebuiltJars.flatMap { it.outputDirectory.file("jars.txt") }
