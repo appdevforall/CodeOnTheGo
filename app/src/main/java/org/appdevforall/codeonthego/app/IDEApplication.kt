@@ -198,6 +198,9 @@ class IDEApplication :
 		Thread.setDefaultUncaughtExceptionHandler(::handleUncaughtException)
 
 		super.onCreate()
+		// Before any activity exists, so Samsung's shared clipboard manager
+		// holds the Application (ADFA-7464).
+		SamsungClipboardLeakFix.apply(this)
 		registerActivityLifecycleCallbacks(this)
 		// Instant Hide (ADFA-40) on every activity. A hide removes the floating windows, which draw over
 		// other apps and would otherwise stay on top of the disguise. It uses remove, not close: close

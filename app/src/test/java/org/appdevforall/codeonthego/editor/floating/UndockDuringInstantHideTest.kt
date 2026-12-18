@@ -63,7 +63,11 @@ class UndockDuringInstantHideTest {
 		every { OverlayPermission.canDrawOverlays(any()) } returns true
 		mockkObject(FloatingTabService.Companion)
 		every { FloatingTabService.ensureRunning(any()) } returns Unit
-		activity = spyk(Robolectric.buildActivity(EditorHandlerActivity::class.java).get())
+		val real = Robolectric.buildActivity(EditorHandlerActivity::class.java).get()
+		activity = spyk(real)
+		// On the spy, Activity.getSystemService's super call comes back to the spy and recurses until
+		// the stack overflows; the floating window's initial bounds need the display service.
+		every { activity.getSystemService(any<String>()) } answers { real.getSystemService(firstArg<String>()) }
 		panel = mockk(relaxed = true)
 		every { panel.file } returns File("/tmp/adfa40/Main.kt")
 		every { panel.isModified } returns true
