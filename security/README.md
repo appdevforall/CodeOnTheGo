@@ -93,7 +93,9 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   survives, so a blank-prefs + stealth-alias + no-marker state is treated as tamper and also neutralizes.
   It **does not re-wipe** -- the signature cannot tell a prior wipe from a plain Instant Hide whose data
   was cleared, so re-wiping would risk destroying work never meant for it. The exit gesture is a no-op
-  once neutralized.
+  once neutralized. The check runs once per process, on a thread of its own started with the
+  `Application`, and its answer is kept in memory (`Neutralization`, ADFA-7585): a screen that asks
+  before it finishes waits for it, and a wipe in the running process marks the answer at once.
 - **Module boundary**: the engine (`WipeManager`, `SecureShredder`, `CircleGestureDetector`) and the
   markers live in `:security`; the `:app` side (`AppWipeService`, which owns the build service, Termux,
   project manager and Room DB) implements the `WipeService` interface and is reached from `:security`
@@ -137,6 +139,7 @@ Renaming the app would rename it everywhere, hidden or not, and tie the disguise
 | `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: teardown orchestration + overwrite-then-delete (unit-tested). |
 | `WipeService.kt` | `WipeService` / `WipeServiceProvider` boundary interfaces (impl in `:app`). |
 | `NeutralizationMarker.kt` | `.pip`/`.pip2` tripwire + the tamper signature (`isWiped`/`isTampered`). |
+| `Neutralization.kt` | The marker check, once per process and off the main thread, kept in memory. |
 | `WipePracticeOverlayView.kt` / `HidePracticeOverlayView.kt` + their activities | Safe full-screen gesture rehearsals. |
 
 The on/off flag and hidden-state flag live in `:preferences`
