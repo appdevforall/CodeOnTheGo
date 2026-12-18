@@ -8,19 +8,19 @@
 			after it appeared.
 		-->
 		<activity
-			android:name=".CryptogramActivity"
+			android:name="org.appdevforall.codeonthego.security.CryptogramActivity"
 			android:exported="false"
 			android:icon="@drawable/ic_launcher_stealth_1"
 			android:label="@string/stealth_app_name"
-			android:taskAffinity="com.itsaky.androidide.disguise"
+			android:taskAffinity="org.appdevforall.codeonthego.disguise"
 			android:theme="@style/Theme.Material3.DayNight.NoActionBar"
 			android:windowSoftInputMode="adjustResize" />
 		<activity
-			android:name=".WipePracticeActivity"
+			android:name="org.appdevforall.codeonthego.security.WipePracticeActivity"
 			android:exported="false"
 			android:theme="@style/Theme.Material3.DayNight.NoActionBar" />
 		<activity
-			android:name=".HidePracticeActivity"
+			android:name="org.appdevforall.codeonthego.security.HidePracticeActivity"
 			android:exported="false"
 			android:theme="@style/Theme.Material3.DayNight.NoActionBar" />
 	</application>

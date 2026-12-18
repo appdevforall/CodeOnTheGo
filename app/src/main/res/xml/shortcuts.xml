@@ -6,9 +6,9 @@
 		android:shortcutId="create_project"
 		android:shortcutShortLabel="@string/shortcut_create_project">
 		<intent
-			android:action="com.itsaky.androidide.shortcut.CREATE_PROJECT"
-			android:targetClass="com.itsaky.androidide.activities.ShortcutActivity"
-			android:targetPackage="com.itsaky.androidide" />
+			android:action="org.appdevforall.codeonthego.shortcut.CREATE_PROJECT"
+			android:targetClass="org.appdevforall.codeonthego.activities.ShortcutActivity"
+			android:targetPackage="org.appdevforall.codeonthego" />
 	</shortcut>
 	<shortcut
 		android:enabled="true"
@@ -16,8 +16,8 @@
 		android:shortcutId="open_project"
 		android:shortcutShortLabel="@string/shortcut_open_project">
 		<intent
-			android:action="com.itsaky.androidide.shortcut.OPEN_PROJECT"
-			android:targetClass="com.itsaky.androidide.activities.ShortcutActivity"
-			android:targetPackage="com.itsaky.androidide" />
+			android:action="org.appdevforall.codeonthego.shortcut.OPEN_PROJECT"
+			android:targetClass="org.appdevforall.codeonthego.activities.ShortcutActivity"
+			android:targetPackage="org.appdevforall.codeonthego" />
 	</shortcut>
 </shortcuts>

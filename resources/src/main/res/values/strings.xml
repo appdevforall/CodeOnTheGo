@@ -559,10 +559,13 @@
 	<string name="xml_formatting_options">XML formatting options</string>
 	<string name="xml_formatting_options_summary">Set formatting preferences for XML files.</string>
 	<string name="idepref_customFont_title">Use custom font</string>
-	<string name="idepref_customFont_summary">If enabled, the file at \"/data/data/com.itsaky.androidide/files/home/.cg/ui/font.ttf\" will be used as Editor font.</string>
+	<string name="idepref_customFont_summary">If enabled, the file at \"/data/data/org.appdevforall.codeonthego/files/home/.cg/ui/font.ttf\" will be used as Editor font.</string>
 	<string name="msg_installing_apk">Installing APK…</string>
 	<string name="msg_action_open_application">Your app is installed. Do you want to launch the app?</string>
 	<string name="msg_action_open_title_application">App installed</string>
+	<string name="msg_install_conflict_title">App signature conflict</string>
+	<string name="msg_install_conflict_message">An existing version of %1$s is installed with a different signing key (for example, built by an earlier version of Code on the Go). Uninstall the existing app to continue — this will clear its app data — then run the project again.</string>
+	<string name="action_uninstall">Uninstall</string>
 
 	<string name="title_gradle_service_notification_channel">Code on the Go Gradle build service</string>
 	<string name="msg_hex_color_code">Hex color code</string>
@@ -651,14 +654,22 @@
 	<string name="msg_extract_method_multiple_outputs">The selection produces more than one value: %1$s</string>
 	<string name="msg_extract_method_output_not_returnable">The selection produces %1$s, which cannot be handed back as a return value</string>
 	<string name="msg_extract_method_reassigns_outer_var">The selection assigns to %1$s, which is declared outside it</string>
+	<string name="msg_extract_method_reassigns_outer_var_value_used">The selection assigns to %1$s and also produces a value, and the new function can return only one</string>
+	<string name="msg_extract_method_reassigns_outer_var_closure">The selection assigns to %1$s, which a lambda or local function that may run at another time also uses</string>
+	<string name="msg_extract_method_reassigns_outer_var_try">The selection assigns to %1$s inside a try block, so a catch would see the old value if the selection throws</string>
+	<string name="msg_extract_method_reassigns_outer_var_catching_call">The selection assigns to %1$s inside a lambda whose inline function may catch an exception, so the code after it would see the old value if the selection throws</string>
+	<string name="msg_extract_method_reassigns_outer_var_smart_cast">The selection assigns to %1$s, which is used under a smart cast that would not survive the move</string>
 	<string name="msg_extract_method_exits_region">The selection jumps out of itself with return, break or continue</string>
 	<string name="msg_extract_method_anonymous_extension_function">The selection is inside an anonymous extension function</string>
+	<string name="msg_extract_method_public_inline_function">The selection is inside a public inline function, which cannot call the new private function</string>
 	<string name="msg_extract_method_inner_implicit_receiver">The selection uses members of the enclosing %1$s receiver</string>
 	<string name="msg_extract_method_uses_type_parameter">The selection uses type parameter %1$s</string>
 	<string name="msg_extract_method_unrenderable_type">A type in the selection cannot be written out</string>
 	<string name="msg_extract_method_uses_backing_field">The selection uses the property\'s backing field, which only exists inside this accessor</string>
 	<string name="msg_extract_method_smart_cast_parameter">The selection uses %1$s under a smart cast that does not hold outside the selection</string>
 	<string name="msg_extract_method_captured_local_declaration">The selection uses %1$s, which goes out of scope once the selection moves</string>
+	<string name="msg_extract_method_smart_cast_lost">The code after the selection uses %1$s under a smart cast the selection makes, which a call to the new function would not carry</string>
+	<string name="msg_extract_method_inlined_lambda_parameter">The selection uses %1$s, a lambda parameter of this inline function, which can only be called here and not passed to a new function</string>
 
 	<!-- Inline variable refactoring (Kotlin) -->
 	<string name="action_inline_variable">Inline variable</string>
@@ -1049,7 +1060,7 @@
 	<string name="loading_project">Loading project…</string>
 	<string name="project_directory_invalid">%s is not a valid Android project folder. Please open another folder instead.</string>
 	<string name="open_from_folder">Open from folder</string>
-	<string name="msg_delete_selected_project">Are you sure want to delete the selected project(s)? This action cannot be undone.</string>
+	<string name="msg_delete_selected_project">Are you sure you want to delete the selected project(s)? This action cannot be undone.</string>
 	<string name="feedback_email">feedback@appdevforall.org</string>
 	<string name="no_email_apps">No email apps found</string>
 	<string name="msg_internet_access_required">Internet access is required.</string>
@@ -1563,7 +1574,7 @@
 	<string name="tab_plugins">Plugins</string>
 	<string name="tab_templates">Templates</string>
 	<string name="no_templates_found">No templates found</string>
-	<string name="no_templates_found_hint">Templates you download show up here for installing</string>
+	<string name="no_templates_found_hint">Downloaded templates are listed here.</string>
 	<string name="status_template_installed">Installed</string>
 	<string name="status_template_not_installed">Not installed</string>
 	<string name="template_provenance_plugin">From plugin</string>
