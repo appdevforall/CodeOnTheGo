@@ -22,7 +22,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
+import org.slf4j.LoggerFactory
 import java.io.File
+
+private val log = LoggerFactory.getLogger("RecentProjectOpenCheck")
 
 /**
  * Whether a recent-project shortcut may open [location] (ADFA-3010): the project must still be in
@@ -40,5 +43,8 @@ internal suspend fun RecentProjectRepository.isOpenableFromShortcut(
 		throw e
 	} catch (e: Exception) {
 		// A failure reading the list or the disk counts as "not there", so a tap never crashes the app.
+		// Logged so it can be told apart from a stale shortcut. The class only: the message and the trace
+		// can carry the project's path.
+		log.warn("Could not check a recent-project shortcut ({}); treating the project as missing", e.javaClass.name)
 		false
 	}
