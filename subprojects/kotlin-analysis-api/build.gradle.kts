@@ -33,8 +33,8 @@ externalAssets {
 }
 
 // ADFA-7712: drop what the jar bundles that is not the compiler.
-// - kotlin-reflect (kotlin/reflect/**, its Java 9 copy, service files, module files and R8 rules): the app ships
-//   kotlin-reflect at the stdlib's version instead (below). The stdlib finds it through the app's
+// - kotlin-reflect (kotlin/reflect/**, its Java 9 copy, service files, module files and R8 rules):
+//   the app ships kotlin-reflect at the stdlib's version instead (below). The stdlib finds it through the app's
 //   class loader, so it must not move with the compiler when the compiler is loaded on demand.
 //   The jar calls only its public API (KClasses, KCallablesJvm, KTypesJvm, ReflectJvmMapping).
 //   descriptors*.kotlin_module stay: they describe the compiler's own packages.
