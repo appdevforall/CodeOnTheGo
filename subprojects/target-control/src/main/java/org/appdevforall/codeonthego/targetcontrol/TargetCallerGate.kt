@@ -23,12 +23,25 @@ internal object TargetCallerGate {
 		expectedPackage: String?,
 	): String? =
 		when {
-			claimedPackage.isNullOrEmpty() -> "uid $callingUid named no package"
-			packagesForUid == null || claimedPackage !in packagesForUid ->
+			claimedPackage.isNullOrEmpty() -> {
+				"uid $callingUid named no package"
+			}
+
+			packagesForUid == null || claimedPackage !in packagesForUid -> {
 				"uid $callingUid does not own $claimedPackage"
-			expectedPackage == null -> "CoGo expects no app; $claimedPackage refused"
-			claimedPackage != expectedPackage -> "CoGo expects $expectedPackage, not $claimedPackage"
-			else -> null
+			}
+
+			expectedPackage == null -> {
+				"CoGo expects no app; $claimedPackage refused"
+			}
+
+			claimedPackage != expectedPackage -> {
+				"CoGo expects $expectedPackage, not $claimedPackage"
+			}
+
+			else -> {
+				null
+			}
 		}
 
 	/** True when the app's runtime speaks the interface revision this CoGo was built with. */

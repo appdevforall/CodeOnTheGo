@@ -25,6 +25,5 @@ final class CallerCheck {
 		return false;
 	}
 
-	private CallerCheck() {
-	}
+	private CallerCheck() {}
 }

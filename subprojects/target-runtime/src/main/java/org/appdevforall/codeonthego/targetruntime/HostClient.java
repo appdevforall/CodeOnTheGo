@@ -28,30 +28,6 @@ final class HostClient implements ServiceConnection {
 		this.foreground = foreground;
 	}
 
-	void bind() {
-		Intent intent = new Intent(HOST_ACTION).setComponent(new ComponentName(CallerCheck.IDE_PACKAGE, HOST_CLASS));
-		try {
-			if (!appContext.bindService(intent, this, 0)) {
-				RuntimeLog.i("CoGo is not installed or its control service is not visible; no control channel");
-			}
-		} catch (RuntimeException e) {
-			RuntimeLog.w("Could not bind CoGo's control service", e);
-		}
-	}
-
-	/** Reports a foreground change if CoGo is connected; dropped otherwise. */
-	void reportForeground(boolean isForeground) {
-		ITargetControlHost current = host;
-		if (current == null) {
-			return;
-		}
-		try {
-			current.onForegroundChanged(isForeground);
-		} catch (Throwable e) {
-			RuntimeLog.w("Could not report a foreground change", e);
-		}
-	}
-
 	@Override
 	public void onServiceConnected(ComponentName name, IBinder service) {
 		final ITargetControlHost connected = ITargetControlHost.Stub.asInterface(service);
@@ -80,5 +56,29 @@ final class HostClient implements ServiceConnection {
 	public void onServiceDisconnected(ComponentName name) {
 		// The binding stays registered; the framework reconnects when CoGo's service returns.
 		host = null;
+	}
+
+	void bind() {
+		Intent intent = new Intent(HOST_ACTION).setComponent(new ComponentName(CallerCheck.IDE_PACKAGE, HOST_CLASS));
+		try {
+			if (!appContext.bindService(intent, this, 0)) {
+				RuntimeLog.i("CoGo is not installed or its control service is not visible; no control channel");
+			}
+		} catch (RuntimeException e) {
+			RuntimeLog.w("Could not bind CoGo's control service", e);
+		}
+	}
+
+	/** Reports a foreground change if CoGo is connected; dropped otherwise. */
+	void reportForeground(boolean isForeground) {
+		ITargetControlHost current = host;
+		if (current == null) {
+			return;
+		}
+		try {
+			current.onForegroundChanged(isForeground);
+		} catch (Throwable e) {
+			RuntimeLog.w("Could not report a foreground change", e);
+		}
 	}
 }

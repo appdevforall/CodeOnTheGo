@@ -27,6 +27,5 @@ final class RuntimeLog {
 		}
 	}
 
-	private RuntimeLog() {
-	}
+	private RuntimeLog() {}
 }

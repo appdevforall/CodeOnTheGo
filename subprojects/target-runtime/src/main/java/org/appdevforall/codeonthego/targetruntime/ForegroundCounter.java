@@ -7,6 +7,10 @@ final class ForegroundCounter {
 
 	private int started;
 
+	synchronized boolean isForeground() {
+		return started > 0;
+	}
+
 	/** @return true when this start brought the app to the foreground */
 	synchronized boolean onStarted() {
 		started++;
@@ -20,9 +24,5 @@ final class ForegroundCounter {
 		}
 		started--;
 		return started == 0;
-	}
-
-	synchronized boolean isForeground() {
-		return started > 0;
 	}
 }

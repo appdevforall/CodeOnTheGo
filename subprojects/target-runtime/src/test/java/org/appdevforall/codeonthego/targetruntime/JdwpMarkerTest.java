@@ -16,11 +16,16 @@ class JdwpMarkerTest {
 	File dataDir;
 
 	@Test
-	void writesPortAndArmTimeOnOneLine() throws IOException {
-		assertThat(JdwpMarker.write(dataDir, 41234, 1797600000L)).isTrue();
+	void missingDataDirFailsWithoutThrowing() {
+		assertThat(JdwpMarker.write(new File(dataDir, "absent"), 41234, 100L)).isFalse();
+	}
 
-		File marker = new File(dataDir, "cotg-jdwp");
-		assertThat(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.US_ASCII)).isEqualTo("41234 1797600000\n");
+	@Test
+	void outOfRangePortWritesNothing() {
+		assertThat(JdwpMarker.write(dataDir, 0, 100L)).isFalse();
+		assertThat(JdwpMarker.write(dataDir, 65536, 100L)).isFalse();
+		assertThat(JdwpMarker.write(dataDir, -1, 100L)).isFalse();
+		assertThat(dataDir.list()).isEmpty();
 	}
 
 	@Test
@@ -33,15 +38,10 @@ class JdwpMarkerTest {
 	}
 
 	@Test
-	void outOfRangePortWritesNothing() {
-		assertThat(JdwpMarker.write(dataDir, 0, 100L)).isFalse();
-		assertThat(JdwpMarker.write(dataDir, 65536, 100L)).isFalse();
-		assertThat(JdwpMarker.write(dataDir, -1, 100L)).isFalse();
-		assertThat(dataDir.list()).isEmpty();
-	}
+	void writesPortAndArmTimeOnOneLine() throws IOException {
+		assertThat(JdwpMarker.write(dataDir, 41234, 1797600000L)).isTrue();
 
-	@Test
-	void missingDataDirFailsWithoutThrowing() {
-		assertThat(JdwpMarker.write(new File(dataDir, "absent"), 41234, 100L)).isFalse();
+		File marker = new File(dataDir, "cotg-jdwp");
+		assertThat(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.US_ASCII)).isEqualTo("41234 1797600000\n");
 	}
 }

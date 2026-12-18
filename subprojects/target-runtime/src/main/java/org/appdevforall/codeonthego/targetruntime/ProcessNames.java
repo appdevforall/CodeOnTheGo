@@ -9,20 +9,6 @@ import java.nio.charset.Charset;
  */
 final class ProcessNames {
 
-	/** The process name in a /proc/self/cmdline buffer: the bytes before the first NUL. */
-	static String fromCmdline(byte[] cmdline, int length) {
-		int end = 0;
-		while (end < length && cmdline[end] != 0) {
-			end++;
-		}
-		return new String(cmdline, 0, end, Charset.forName("UTF-8")).trim();
-	}
-
-	/** True when {@code processName} is the main process of {@code packageName}. */
-	static boolean isMainProcess(String processName, String packageName) {
-		return packageName != null && packageName.equals(processName);
-	}
-
 	/** This process's name, or null when /proc cannot be read. */
 	static String current() {
 		FileInputStream in = null;
@@ -39,6 +25,19 @@ final class ProcessNames {
 		}
 	}
 
-	private ProcessNames() {
+	/** The process name in a /proc/self/cmdline buffer: the bytes before the first NUL. */
+	static String fromCmdline(byte[] cmdline, int length) {
+		int end = 0;
+		while (end < length && cmdline[end] != 0) {
+			end++;
+		}
+		return new String(cmdline, 0, end, Charset.forName("UTF-8")).trim();
 	}
+
+	/** True when {@code processName} is the main process of {@code packageName}. */
+	static boolean isMainProcess(String processName, String packageName) {
+		return packageName != null && packageName.equals(processName);
+	}
+
+	private ProcessNames() {}
 }

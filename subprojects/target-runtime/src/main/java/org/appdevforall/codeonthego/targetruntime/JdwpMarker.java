@@ -63,6 +63,5 @@ final class JdwpMarker {
 		}
 	}
 
-	private JdwpMarker() {
-	}
+	private JdwpMarker() {}
 }

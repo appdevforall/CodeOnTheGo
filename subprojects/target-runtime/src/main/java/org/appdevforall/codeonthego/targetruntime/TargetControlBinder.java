@@ -22,14 +22,14 @@ import java.io.OutputStream;
  */
 final class TargetControlBinder extends ITargetControl.Stub {
 
+	static boolean isProfileableByShell(ApplicationInfo info) {
+		return Build.VERSION.SDK_INT >= 29 && info.isProfileableByShell();
+	}
+
 	private final Context appContext;
 
 	TargetControlBinder(Context appContext) {
 		this.appContext = appContext;
-	}
-
-	static boolean isProfileableByShell(ApplicationInfo info) {
-		return Build.VERSION.SDK_INT >= 29 && info.isProfileableByShell();
 	}
 
 	@Override

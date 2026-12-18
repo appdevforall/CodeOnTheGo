@@ -17,16 +17,6 @@ public final class TargetRuntime {
 		return binder;
 	}
 
-	/**
-	 * Whether the runtime may start: never inside CoGo itself, and only in a debuggable or shell-profileable app, so it does nothing in a build meant for release.
-	 */
-	static boolean isEligible(String packageName, boolean debuggable, boolean profileableByShell) {
-		if (CallerCheck.IDE_PACKAGE.equals(packageName)) {
-			return false;
-		}
-		return debuggable || profileableByShell;
-	}
-
 	static synchronized void install(Application application) {
 		if (binder != null) {
 			return;
@@ -47,8 +37,17 @@ public final class TargetRuntime {
 		client.bind();
 	}
 
-	private TargetRuntime() {
+	/**
+	 * Whether the runtime may start: never inside CoGo itself, and only in a debuggable or shell-profileable app, so it does nothing in a build meant for release.
+	 */
+	static boolean isEligible(String packageName, boolean debuggable, boolean profileableByShell) {
+		if (CallerCheck.IDE_PACKAGE.equals(packageName)) {
+			return false;
+		}
+		return debuggable || profileableByShell;
 	}
+
+	private TargetRuntime() {}
 
 	private static final class ForegroundCallbacks implements Application.ActivityLifecycleCallbacks {
 
@@ -61,24 +60,19 @@ public final class TargetRuntime {
 		}
 
 		@Override
-		public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
-		}
+		public void onActivityCreated(Activity activity, Bundle savedInstanceState) {}
 
 		@Override
-		public void onActivityDestroyed(Activity activity) {
-		}
+		public void onActivityDestroyed(Activity activity) {}
 
 		@Override
-		public void onActivityPaused(Activity activity) {
-		}
+		public void onActivityPaused(Activity activity) {}
 
 		@Override
-		public void onActivityResumed(Activity activity) {
-		}
+		public void onActivityResumed(Activity activity) {}
 
 		@Override
-		public void onActivitySaveInstanceState(Activity activity, Bundle outState) {
-		}
+		public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}
 
 		@Override
 		public void onActivityStarted(Activity activity) {

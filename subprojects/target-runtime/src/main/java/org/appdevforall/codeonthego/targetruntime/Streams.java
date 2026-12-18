@@ -26,6 +26,5 @@ final class Streams {
 		}
 	}
 
-	private Streams() {
-	}
+	private Streams() {}
 }
