@@ -61,8 +61,14 @@ class SQLiteIndexSlimSchemaTest {
 
 	private val context = ApplicationProvider.getApplicationContext<Context>()
 
-	private fun open(batchSize: Int = 500) =
-		SQLiteIndex(descriptor = descriptor, context = context, dbName = DB_NAME, formatVersion = 1, batchSize = batchSize)
+	private fun open(batchSize: Int = IndexWriteSettings.DEFAULT_BATCH_SIZE) =
+		SQLiteIndex(
+			descriptor = descriptor,
+			context = context,
+			dbName = DB_NAME,
+			formatVersion = 1,
+			writeSettings = IndexWriteSettings(batchSize = batchSize),
+		)
 
 	@After
 	fun tearDown() {

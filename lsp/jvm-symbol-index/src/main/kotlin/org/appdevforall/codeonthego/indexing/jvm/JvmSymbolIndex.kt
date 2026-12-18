@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.joinAll
 import org.appdevforall.codeonthego.indexing.FilteredIndex
 import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
+import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
 import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.api.IndexQueryBuilder
@@ -75,12 +76,16 @@ open class JvmSymbolIndex(
 		 * @param dbName The name of the database. Defaults to [DB_NAME_DEFAULT].
 		 * @param indexName The name of the index. Defaults to [INDEX_NAME_LIBRARY].
 		 * @param lifetime The project session owning the index, or null if it has none.
+		 * @param writeSettings How the index writes. [IndexWriteSettings.BULK] suits an index filled by
+		 *   passes that end in [optimizeAfter], which truncates the log; one updated file by file, such
+		 *   as the Kotlin source index, needs the defaults, or its log grows to about 40 MB.
 		 */
 		fun createSqliteIndex(
 			context: Context,
 			dbName: String,
 			indexName: String,
 			lifetime: IndexSessionLifetime? = null,
+			writeSettings: IndexWriteSettings = IndexWriteSettings.BULK,
 		): JvmSymbolIndex {
 			val cache =
 				SQLiteIndex(
@@ -89,6 +94,7 @@ open class JvmSymbolIndex(
 					dbName = dbName,
 					formatVersion = FORMAT_VERSION,
 					name = indexName,
+					writeSettings = writeSettings,
 					lifetime = lifetime,
 				)
 
