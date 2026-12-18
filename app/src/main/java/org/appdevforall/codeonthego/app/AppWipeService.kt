@@ -23,6 +23,12 @@ import android.content.Intent
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
+import com.termux.app.TermuxService
+import com.termux.shared.termux.TermuxConstants
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.BuildConfig
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
@@ -41,12 +47,6 @@ import org.appdevforall.codeonthego.security.WipeService
 import org.appdevforall.codeonthego.security.WipeTeardown
 import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.utils.Environment
-import com.termux.app.TermuxService
-import com.termux.shared.termux.TermuxConstants
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 

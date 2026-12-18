@@ -123,4 +123,3 @@ class InstantWipe(
 		return false
 	}
 }
-
