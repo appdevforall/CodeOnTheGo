@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.lsp.java.debug
 
 import android.system.ErrnoException
 import android.system.OsConstants
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.sun.jdi.Bootstrap
 import com.sun.jdi.Location
@@ -66,7 +67,8 @@ internal class JavaDebugAdapter :
 	AutoCloseable {
 	private val vmm by lazy { Bootstrap.virtualMachineManager() }
 
-	private val vms = CopyOnWriteArraySet<VmConnection>()
+	@VisibleForTesting
+	internal val vms = CopyOnWriteArraySet<VmConnection>()
 	private val adapterScope = CoroutineScope(Dispatchers.Default)
 
 	private var listenerThread: JDWPListenerThread? = null
@@ -154,6 +156,12 @@ internal class JavaDebugAdapter :
 		val args = connector.defaultArguments()
 		args[JdwpOptions.CONNECTOR_PORT]!!.setValue(JdwpOptions.DEFAULT_JDWP_PORT.toString())
 		args[JdwpOptions.CONNECTOR_TIMEOUT]!!.setValue(JdwpOptions.DEFAULT_JDWP_TIMEOUT.inWholeMilliseconds.toString())
+		try {
+			JdwpOptions.listenOnLoopback(args)
+		} catch (e: IllegalStateException) {
+			logger.error("Refusing to listen for JDWP connections off loopback", e)
+			return DebugClientConnectionResult.Failure(cause = e)
+		}
 
 		logger.debug(
 			"Starting JDWP listener. Arguments: {}",
@@ -199,10 +207,18 @@ internal class JavaDebugAdapter :
 
 	@WorkerThread
 	@Synchronized
-	private fun onConnectedToVm(vm: VirtualMachine) {
+	@VisibleForTesting
+	internal fun onConnectedToVm(vm: VirtualMachine) {
 		if (vms.isNotEmpty()) {
-			// TODO: Maybe add support for debugging multiple VMs?
-			throw UnsupportedOperationException("Debugging multiple VMs is not supported yet")
+			// Only one VM is debugged at a time. Disposing lets a VM started with suspend=y run
+			// instead of waiting forever for a debugger that will never resume it.
+			logger.warn("Rejecting VM '{}': another VM is already attached", vm)
+			try {
+				vm.dispose()
+			} catch (e: VMDisconnectedException) {
+				logger.debug("Rejected VM already disconnected", e)
+			}
+			return
 		}
 
 		val client =
@@ -255,6 +271,10 @@ internal class JavaDebugAdapter :
 
 		this.vms.add(vmConnection)
 		this._listenerState!!.client.onAttach(client)
+	}
+
+	override fun releaseStart(client: RemoteClient) {
+		vms.firstOrNull { it.client == client }?.eventHandler?.releaseStart()
 	}
 
 	override suspend fun connectedRemoteClients(): Set<RemoteClient> = vms.map(VmConnection::client).toSet()

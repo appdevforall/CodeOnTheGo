@@ -68,6 +68,18 @@ interface IDebugAdapter {
 	suspend fun setBreakpoints(request: BreakpointRequest): BreakpointResponse
 
 	/**
+	 * Let the VM of [client] run if the adapter holds it at its start. A VM started with
+	 * `suspend=y` is held so the client can set its breakpoints before any app code runs; the
+	 * client calls this once those are set, or have failed. A call before the start event arrives
+	 * lets it run on arrival. Only the first call has an effect.
+	 *
+	 * Not suspending, so it can run where the caller has been cancelled.
+	 *
+	 * @param client The client whose VM to release.
+	 */
+	fun releaseStart(client: RemoteClient) {}
+
+	/**
 	 * Step through a suspended program.
 	 */
 	suspend fun step(request: StepRequestParams): StepResponse

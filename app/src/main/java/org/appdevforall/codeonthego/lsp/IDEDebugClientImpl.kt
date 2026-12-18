@@ -21,6 +21,7 @@ import org.appdevforall.codeonthego.lsp.debug.IDebugEventHandler
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.events.BreakpointHitEvent
 import org.appdevforall.codeonthego.lsp.debug.events.StepEvent
+import org.appdevforall.codeonthego.lsp.debug.launchStartBreakpoints
 import org.appdevforall.codeonthego.lsp.debug.model.BreakpointRequest
 import org.appdevforall.codeonthego.lsp.debug.model.LocatableEvent
 import org.appdevforall.codeonthego.lsp.debug.model.Location
@@ -286,8 +287,10 @@ class IDEDebugClientImpl(
 	override fun onAttach(client: RemoteClient) {
 		logger.debug("onAttach: client={}", client)
 
-		check(client !in clients) {
-			"Already attached to client"
+		if (client in clients) {
+			// Never leave a VM held at its start without someone to release it.
+			client.adapter.releaseStart(client)
+			error("Already attached to client")
 		}
 
 		clients += client
@@ -295,15 +298,8 @@ class IDEDebugClientImpl(
 		breakpoints.unhighlightHighlightedLocation()
 		launchUpdateThreadInfo(client)
 
-		clientScope.launch {
-			val breakpoints = breakpoints.allBreakpoints
-			client.adapter.setBreakpoints(
-				BreakpointRequest(
-					remoteClient = client,
-					breakpoints = breakpoints,
-				),
-			)
-		}
+		// A VM started by wrap.sh waits at its start until this releases it.
+		clientScope.launchStartBreakpoints(client) { breakpoints.allBreakpoints }
 	}
 
 	override fun onDisconnect(client: RemoteClient) {

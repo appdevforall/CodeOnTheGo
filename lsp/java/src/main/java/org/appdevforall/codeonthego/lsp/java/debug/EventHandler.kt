@@ -56,6 +56,7 @@ internal class EventHandler(
 	@OptIn(ExperimentalCoroutinesApi::class)
 	private val adapterScope = CoroutineScope(adapterContext)
 	private var eventsJob: Job? = null
+	private val startHold = VmStartHold()
 
 	companion object {
 		private val logger = LoggerFactory.getLogger(EventHandler::class.java)
@@ -76,7 +77,9 @@ internal class EventHandler(
 						// composite can pair a silently handled event with one the client is told
 						// about, and resuming then runs the app while the IDE shows it paused.
 						var stopForSet = false
+						var hasStartEvent = false
 						for (event in events.eventIterator()) {
+							hasStartEvent = hasStartEvent || event is VMStartEvent
 							logger.info("startListening: received event: {}", event)
 							val stopForEvent = handleEvent(event)
 							logger.info(
@@ -89,7 +92,13 @@ internal class EventHandler(
 							stopForSet = stopForSet || stopForEvent
 						}
 
-						if (!stopForSet) {
+						if (hasStartEvent && events.suspendPolicy() == EventRequest.SUSPEND_ALL) {
+							// A VM started with suspend=y waits here until the client has set its
+							// breakpoints, so one in Application.onCreate is hit. Not a stop the
+							// user sees: no current thread, no vmInterrupted().
+							logger.info("startListening: holding VM start until breakpoints are set")
+							startHold.hold(events)
+						} else if (!stopForSet) {
 							logger.debug("resuming VM")
 							events.resume()
 						} else if (events.suspendPolicy() == EventRequest.SUSPEND_ALL) {
@@ -111,6 +120,12 @@ internal class EventHandler(
 				logger.info("EventHandler completed")
 			}
 	}
+
+	/**
+	 * Let the VM run if it is held at its start, or let it run as soon as its start event
+	 * arrives. Only the first call has an effect.
+	 */
+	fun releaseStart() = startHold.release()
 
 	private fun setCurrentThread(set: EventSet) {
 		val thread: ThreadReference?
