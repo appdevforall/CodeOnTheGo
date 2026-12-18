@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos.NameForm
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -32,10 +33,49 @@ class JvmSymbolDescriptorTest {
 	private fun roundtrip(symbol: JvmSymbol): JvmSymbol = symbol.storedRoundTrip()
 
 	@Test
-	fun `the payload leaves out what the columns hold`() {
-		val other = classSymbol(shortName = "Other", pkg = "org.other", sourceId = "other.jar").copy(key = "other/Key")
+	fun `the payload leaves out what the columns and the key hold`() {
+		val other =
+			classSymbol(
+				name = "org/other/Other",
+				shortName = "Other",
+				pkg = "org.other",
+				sourceId = "other.jar",
+				kind = JvmSymbolKind.INTERFACE,
+				language = JvmSourceLanguage.JAVA,
+				containingClass = "org/other/Outer",
+			)
 
 		assertThat(JvmSymbolDescriptor.serialize(other)).isEqualTo(JvmSymbolDescriptor.serialize(classSymbol()))
+	}
+
+	@Test
+	fun `a name the key does not spell is stored and read back`() {
+		val symbol = classSymbol().copy(key = "other/Key")
+
+		assertThat(JvmSymbolDescriptor.serialize(symbol)).isNotEqualTo(JvmSymbolDescriptor.serialize(classSymbol()))
+		assertThat(roundtrip(symbol)).isEqualTo(symbol)
+	}
+
+	@Test
+	fun `a class's internal name reads back whether or not it is the key`() {
+		val scanned = classSymbol().let { it.copy(data = JvmClassInfo(internalName = it.key)) }
+		val other = classSymbol().copy(data = JvmClassInfo(internalName = "com/example/Other"))
+
+		assertThat(roundtrip(scanned)).isEqualTo(scanned)
+		assertThat(roundtrip(other)).isEqualTo(other)
+		assertThat(roundtrip(classSymbol())).isEqualTo(classSymbol())
+		assertThat(JvmSymbolDescriptor.serialize(scanned).size).isLessThan(JvmSymbolDescriptor.serialize(other).size)
+	}
+
+	@Test
+	fun `each name form rebuilds the name its key spells`() {
+		assertThat(NameForm.NAME_KEY.nameFrom("a/B")).isEqualTo("a/B")
+		assertThat(NameForm.NAME_KEY_DOTTED.nameFrom("a/B\$C")).isEqualTo("a.B.C")
+		assertThat(NameForm.NAME_KEY_MEMBER.nameFrom("a/B#f(I)V")).isEqualTo("a/B#f")
+		assertThat(NameForm.NAME_KEY_MEMBER.nameFrom("a/B#e@2")).isEqualTo("a/B#e")
+		assertThat(NameForm.NAME_KEY_MEMBER.nameFrom("a/B(I)V")).isNull()
+		assertThat(NameForm.NAME_KEY_MEMBER.nameFrom("a/B#f")).isNull()
+		assertThat(NameForm.NAME_EXPLICIT.nameFrom("a/B")).isNull()
 	}
 
 	@Test
@@ -271,6 +311,23 @@ class JvmSymbolDescriptorTest {
 		assertThat(data.expandedTypeName).isEqualTo("java/util/ArrayList")
 		assertThat(data.expandedTypeDisplayName).isEqualTo("ArrayList<String>")
 		assertThat(data.typeParameters).containsExactly("T")
+	}
+
+	@Test
+	fun `a nested type alias reads back with its containing class`() {
+		val symbol =
+			JvmSymbol(
+				key = "com/example/Outer\$Alias",
+				sourceId = "foo.jar",
+				name = "com/example/Outer\$Alias",
+				shortName = "Alias",
+				packageName = "com.example",
+				kind = JvmSymbolKind.TYPE_ALIAS,
+				language = JvmSourceLanguage.KOTLIN,
+				data = JvmTypeAliasInfo(containingClassName = "com/example/Outer", expandedTypeName = "kotlin/String"),
+			)
+
+		assertThat(roundtrip(symbol)).isEqualTo(symbol)
 	}
 
 	@Test

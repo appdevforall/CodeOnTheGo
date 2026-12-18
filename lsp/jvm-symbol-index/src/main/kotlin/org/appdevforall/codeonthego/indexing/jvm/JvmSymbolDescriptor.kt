@@ -5,22 +5,26 @@ import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
 import org.appdevforall.codeonthego.indexing.api.IndexField
 import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos
 import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos.JvmSymbolData
+import org.appdevforall.codeonthego.indexing.jvm.proto.JvmSymbolProtos.NameForm
 
 /**
  * [IndexDescriptor] for [JvmSymbol].
  *
  * Queryable fields:
  * - `name`           : prefix-searchable, for completion
- * - `package`        : exact, for package-scoped queries
+ * - `package`        : exact, for package-scoped queries; interned, as few packages fill many rows
  * - `kind`           : exact, for filtering by CLASS/FUNCTION/etc.; stored as its proto number, no SQL index
  * - `receiverType`   : exact, for extension function matching (sparse)
  * - `containingClass`: exact, for member lookup; NULL only for top-level symbols, so its partial index
- *   leaves out only those rows
+ *   leaves out only those rows; interned, as a class's members repeat it
  * - `language`       : exact, for Java-only or Kotlin-only queries; stored as its proto number, no SQL index
  * - `completion`     : [CompletionCandidate], NULL for rows completion never offers; indexed only with `name`
  *
  * Its [packageOf] makes a package exist for each package holding a top-level class file.
- * The payload leaves out the key, source id, short name and package, which SQLiteIndex restores.
+ * The payload leaves out what the columns hold, which SQLiteIndex restores: the key, source id, short
+ * name, package, kind, language, containing class and receiver type. It also leaves out the name when
+ * the key spells it ([NameForm]). With no [keyLookups], a lookup by key alone scans the table: no
+ * production query makes one (ADFA-7485).
  *
  * Blob serialization uses Protobuf with `oneof` for type-specific data.
  */
@@ -38,10 +42,10 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 	override val fields: List<IndexField> =
 		listOf(
 			IndexField(name = KEY_NAME, prefixSearchable = true),
-			IndexField(name = KEY_PACKAGE),
+			IndexField(name = KEY_PACKAGE, interned = true),
 			IndexField(name = KEY_KIND, selective = false, codes = JvmSymbolKind.entries.associate { it.name to kindToProto(it).number }),
 			IndexField(name = KEY_RECEIVER_TYPE, sparse = true),
-			IndexField(name = KEY_CONTAINING_CLASS, sparse = true),
+			IndexField(name = KEY_CONTAINING_CLASS, sparse = true, interned = true),
 			IndexField(
 				name = KEY_LANGUAGE,
 				selective = false,
@@ -79,8 +83,11 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 
 	override fun serialize(entry: JvmSymbol): ByteArray = toProto(entry).toByteArray()
 
-	/** The name and package columns, which the payload leaves out. */
-	override val restoredFields: List<String> = listOf(KEY_NAME, KEY_PACKAGE)
+	/** The columns the payload leaves out. */
+	override val restoredFields: List<String> =
+		listOf(KEY_NAME, KEY_PACKAGE, KEY_KIND, KEY_LANGUAGE, KEY_CONTAINING_CLASS, KEY_RECEIVER_TYPE)
+
+	override val keyLookups: Boolean = false
 
 	override fun deserialize(bytes: ByteArray): JvmSymbol =
 		throw UnsupportedOperationException("A JvmSymbol payload is decoded with its key, source id and columns")
@@ -90,20 +97,19 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		key: String,
 		sourceId: String,
 		restored: Map<String, String?>,
-	): JvmSymbol = fromProto(JvmSymbolData.parseFrom(bytes), key, sourceId, restored[KEY_NAME].orEmpty(), restored[KEY_PACKAGE].orEmpty())
+	): JvmSymbol = fromProto(JvmSymbolData.parseFrom(bytes), key, sourceId, restored)
 
 	private fun toProto(s: JvmSymbol): JvmSymbolData {
 		val builder =
 			JvmSymbolData
 				.newBuilder()
-				.setName(s.name)
-				.setKind(kindToProto(s.kind))
-				.setLanguage(languageToProto(s.language))
 				.setVisibility(visibilityToProto(s.visibility))
 				.setIsDeprecated(s.isDeprecated)
+		val form = NameForm.entries.firstOrNull { it != NameForm.NAME_EXPLICIT && it.nameFrom(s.key) == s.name }
+		if (form == null) builder.setName(s.name) else builder.setNameForm(form)
 
 		when (val data = s.data) {
-			is JvmClassInfo -> builder.setClassData(classInfoToProto(data))
+			is JvmClassInfo -> builder.setClassData(classInfoToProto(data, s.key))
 			is JvmFunctionInfo -> builder.setFunctionData(functionInfoToProto(data))
 			is JvmFieldInfo -> builder.setFieldData(fieldInfoToProto(data))
 			is JvmEnumEntryInfo -> builder.setEnumEntryData(enumEntryToProto(data))
@@ -113,17 +119,20 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		return builder.build()
 	}
 
-	private fun classInfoToProto(d: JvmClassInfo): JvmSymbolProtos.ClassData {
+	private fun classInfoToProto(
+		d: JvmClassInfo,
+		key: String,
+	): JvmSymbolProtos.ClassData {
 		val builder =
 			JvmSymbolProtos.ClassData
 				.newBuilder()
-				.setContainingClassName(d.containingClassName)
 				.addAllSupertypeNames(d.supertypeNames)
 				.addAllTypeParameters(d.typeParameters)
 				.setIsAbstract(d.isAbstract)
 				.setIsFinal(d.isFinal)
 				.setIsInner(d.isInner)
 				.setIsStatic(d.isStatic)
+		if (d.internalName != key) builder.setInternalName(d.internalName)
 
 		d.kotlin?.let { kd ->
 			builder.setKotlin(
@@ -148,7 +157,6 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		val builder =
 			JvmSymbolProtos.FunctionData
 				.newBuilder()
-				.setContainingClassName(d.containingClassName)
 				.setReturnTypeName(d.returnTypeName)
 				.setReturnTypeDisplayName(d.returnTypeDisplayName)
 				.setParameterCount(d.parameterCount)
@@ -163,7 +171,6 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			builder.setKotlin(
 				JvmSymbolProtos.KotlinFunctionData
 					.newBuilder()
-					.setReceiverTypeName(kd.receiverTypeName)
 					.setReceiverTypeDisplayName(kd.receiverTypeDisplayName)
 					.setIsSuspend(kd.isSuspend)
 					.setIsInline(kd.isInline)
@@ -196,7 +203,6 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		val builder =
 			JvmSymbolProtos.FieldData
 				.newBuilder()
-				.setContainingClassName(d.containingClassName)
 				.setTypeName(d.typeName)
 				.setTypeDisplayName(d.typeDisplayName)
 				.setIsStatic(d.isStatic)
@@ -207,7 +213,6 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			builder.setKotlin(
 				JvmSymbolProtos.KotlinPropertyData
 					.newBuilder()
-					.setReceiverTypeName(kd.receiverTypeName)
 					.setReceiverTypeDisplayName(kd.receiverTypeDisplayName)
 					.setIsConst(kd.isConst)
 					.setIsLateinit(kd.isLateinit)
@@ -227,7 +232,6 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 	private fun enumEntryToProto(d: JvmEnumEntryInfo): JvmSymbolProtos.EnumEntryData =
 		JvmSymbolProtos.EnumEntryData
 			.newBuilder()
-			.setContainingEnumName(d.containingClassName)
 			.setOrdinal(d.ordinal)
 			.build()
 
@@ -243,33 +247,44 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		p: JvmSymbolData,
 		key: String,
 		sourceId: String,
-		shortName: String,
-		packageName: String,
-	): JvmSymbol =
-		JvmSymbol(
+		restored: Map<String, String?>,
+	): JvmSymbol {
+		val containingClass = restored[KEY_CONTAINING_CLASS].orEmpty()
+		val receiverType = restored[KEY_RECEIVER_TYPE].orEmpty()
+		return JvmSymbol(
 			key = key,
 			sourceId = sourceId,
-			name = p.name,
-			shortName = shortName,
-			packageName = packageName,
-			kind = kindFromProto(p.kind),
-			language = languageFromProto(p.language),
+			name = p.nameForm.nameFrom(key) ?: p.name,
+			shortName = restored[KEY_NAME].orEmpty(),
+			packageName = restored[KEY_PACKAGE].orEmpty(),
+			kind = JvmSymbolKind.valueOf(restored.getValue(KEY_KIND)!!),
+			language = JvmSourceLanguage.valueOf(restored.getValue(KEY_LANGUAGE)!!),
 			visibility = visibilityFromProto(p.visibility),
 			isDeprecated = p.isDeprecated,
-			data = dataFromProto(p),
+			data = dataFromProto(p, key, containingClass, receiverType),
 		)
+	}
 
-	private fun dataFromProto(p: JvmSymbolData): JvmSymbolInfo =
+	private fun dataFromProto(
+		p: JvmSymbolData,
+		key: String,
+		containingClass: String,
+		receiverType: String,
+	): JvmSymbolInfo =
 		when (p.dataCase) {
-			JvmSymbolData.DataCase.CLASS_DATA -> classInfoFromProto(p.classData)
-			JvmSymbolData.DataCase.FUNCTION_DATA -> functionInfoFromProto(p.functionData)
-			JvmSymbolData.DataCase.FIELD_DATA -> fieldInfoFromProto(p.fieldData)
-			JvmSymbolData.DataCase.ENUM_ENTRY_DATA -> enumEntryFromProto(p.enumEntryData)
-			JvmSymbolData.DataCase.TYPE_ALIAS_DATA -> typeAliasFromProto(p.typeAliasData)
+			JvmSymbolData.DataCase.CLASS_DATA -> classInfoFromProto(p.classData, key, containingClass)
+			JvmSymbolData.DataCase.FUNCTION_DATA -> functionInfoFromProto(p.functionData, containingClass, receiverType)
+			JvmSymbolData.DataCase.FIELD_DATA -> fieldInfoFromProto(p.fieldData, containingClass, receiverType)
+			JvmSymbolData.DataCase.ENUM_ENTRY_DATA -> enumEntryFromProto(p.enumEntryData, containingClass)
+			JvmSymbolData.DataCase.TYPE_ALIAS_DATA -> typeAliasFromProto(p.typeAliasData, containingClass)
 			else -> JvmClassInfo() // fallback
 		}
 
-	private fun classInfoFromProto(p: JvmSymbolProtos.ClassData): JvmClassInfo {
+	private fun classInfoFromProto(
+		p: JvmSymbolProtos.ClassData,
+		key: String,
+		containingClass: String,
+	): JvmClassInfo {
 		val kotlin =
 			if (p.hasKotlin()) {
 				val kd = p.kotlin
@@ -289,7 +304,8 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			}
 
 		return JvmClassInfo(
-			containingClassName = p.containingClassName,
+			internalName = if (p.hasInternalName()) p.internalName else key,
+			containingClassName = containingClass,
 			supertypeNames = p.supertypeNamesList.toList(),
 			typeParameters = p.typeParametersList.toList(),
 			isAbstract = p.isAbstract,
@@ -300,12 +316,16 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		)
 	}
 
-	private fun functionInfoFromProto(p: JvmSymbolProtos.FunctionData): JvmFunctionInfo {
+	private fun functionInfoFromProto(
+		p: JvmSymbolProtos.FunctionData,
+		containingClass: String,
+		receiverType: String,
+	): JvmFunctionInfo {
 		val kotlin =
 			if (p.hasKotlin()) {
 				val kd = p.kotlin
 				KotlinFunctionInfo(
-					receiverTypeName = kd.receiverTypeName,
+					receiverTypeName = receiverType,
 					receiverTypeDisplayName = kd.receiverTypeDisplayName,
 					isSuspend = kd.isSuspend,
 					isInline = kd.isInline,
@@ -322,7 +342,7 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			}
 
 		return JvmFunctionInfo(
-			containingClassName = p.containingClassName,
+			containingClassName = containingClass,
 			returnTypeName = p.returnTypeName,
 			returnTypeDisplayName = p.returnTypeDisplayName,
 			parameterCount = p.parameterCount,
@@ -347,12 +367,16 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			isVararg = p.isVararg,
 		)
 
-	private fun fieldInfoFromProto(p: JvmSymbolProtos.FieldData): JvmFieldInfo {
+	private fun fieldInfoFromProto(
+		p: JvmSymbolProtos.FieldData,
+		containingClass: String,
+		receiverType: String,
+	): JvmFieldInfo {
 		val kotlin =
 			if (p.hasKotlin()) {
 				val kd = p.kotlin
 				KotlinPropertyInfo(
-					receiverTypeName = kd.receiverTypeName,
+					receiverTypeName = receiverType,
 					receiverTypeDisplayName = kd.receiverTypeDisplayName,
 					isConst = kd.isConst,
 					isLateinit = kd.isLateinit,
@@ -369,7 +393,7 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			}
 
 		return JvmFieldInfo(
-			containingClassName = p.containingClassName,
+			containingClassName = containingClass,
 			typeName = p.typeName,
 			typeDisplayName = p.typeDisplayName,
 			isStatic = p.isStatic,
@@ -379,14 +403,21 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 		)
 	}
 
-	private fun enumEntryFromProto(p: JvmSymbolProtos.EnumEntryData): JvmEnumEntryInfo =
+	private fun enumEntryFromProto(
+		p: JvmSymbolProtos.EnumEntryData,
+		containingClass: String,
+	): JvmEnumEntryInfo =
 		JvmEnumEntryInfo(
-			containingClassName = p.containingEnumName,
+			containingClassName = containingClass,
 			ordinal = p.ordinal,
 		)
 
-	private fun typeAliasFromProto(p: JvmSymbolProtos.TypeAliasData): JvmTypeAliasInfo =
+	private fun typeAliasFromProto(
+		p: JvmSymbolProtos.TypeAliasData,
+		containingClass: String,
+	): JvmTypeAliasInfo =
 		JvmTypeAliasInfo(
+			containingClassName = containingClass,
 			expandedTypeName = p.expandedTypeName,
 			expandedTypeDisplayName = p.expandedTypeDisplayName,
 			typeParameters = p.typeParametersList.toList(),
@@ -415,41 +446,10 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			JvmSymbolKind.FILE_FACADE -> JvmSymbolProtos.JvmSymbolKind.KIND_FILE_FACADE
 		}
 
-	private fun kindFromProto(k: JvmSymbolProtos.JvmSymbolKind) =
-		when (k) {
-			JvmSymbolProtos.JvmSymbolKind.KIND_CLASS -> JvmSymbolKind.CLASS
-			JvmSymbolProtos.JvmSymbolKind.KIND_INTERFACE -> JvmSymbolKind.INTERFACE
-			JvmSymbolProtos.JvmSymbolKind.KIND_ENUM -> JvmSymbolKind.ENUM
-			JvmSymbolProtos.JvmSymbolKind.KIND_ENUM_ENTRY -> JvmSymbolKind.ENUM_ENTRY
-			JvmSymbolProtos.JvmSymbolKind.KIND_ANNOTATION_CLASS -> JvmSymbolKind.ANNOTATION_CLASS
-			JvmSymbolProtos.JvmSymbolKind.KIND_OBJECT -> JvmSymbolKind.OBJECT
-			JvmSymbolProtos.JvmSymbolKind.KIND_COMPANION_OBJECT -> JvmSymbolKind.COMPANION_OBJECT
-			JvmSymbolProtos.JvmSymbolKind.KIND_DATA_CLASS -> JvmSymbolKind.DATA_CLASS
-			JvmSymbolProtos.JvmSymbolKind.KIND_VALUE_CLASS -> JvmSymbolKind.VALUE_CLASS
-			JvmSymbolProtos.JvmSymbolKind.KIND_SEALED_CLASS -> JvmSymbolKind.SEALED_CLASS
-			JvmSymbolProtos.JvmSymbolKind.KIND_SEALED_INTERFACE -> JvmSymbolKind.SEALED_INTERFACE
-			JvmSymbolProtos.JvmSymbolKind.KIND_FUNCTION -> JvmSymbolKind.FUNCTION
-			JvmSymbolProtos.JvmSymbolKind.KIND_EXTENSION_FUNCTION -> JvmSymbolKind.EXTENSION_FUNCTION
-			JvmSymbolProtos.JvmSymbolKind.KIND_CONSTRUCTOR -> JvmSymbolKind.CONSTRUCTOR
-			JvmSymbolProtos.JvmSymbolKind.KIND_PROPERTY -> JvmSymbolKind.PROPERTY
-			JvmSymbolProtos.JvmSymbolKind.KIND_EXTENSION_PROPERTY -> JvmSymbolKind.EXTENSION_PROPERTY
-			JvmSymbolProtos.JvmSymbolKind.KIND_FIELD -> JvmSymbolKind.FIELD
-			JvmSymbolProtos.JvmSymbolKind.KIND_TYPE_ALIAS -> JvmSymbolKind.TYPE_ALIAS
-			JvmSymbolProtos.JvmSymbolKind.KIND_FILE_FACADE -> JvmSymbolKind.FILE_FACADE
-			else -> JvmSymbolKind.CLASS
-		}
-
 	private fun languageToProto(l: JvmSourceLanguage) =
 		when (l) {
 			JvmSourceLanguage.JAVA -> JvmSymbolProtos.JvmSourceLanguage.LANGUAGE_JAVA
 			JvmSourceLanguage.KOTLIN -> JvmSymbolProtos.JvmSourceLanguage.LANGUAGE_KOTLIN
-		}
-
-	private fun languageFromProto(l: JvmSymbolProtos.JvmSourceLanguage) =
-		when (l) {
-			JvmSymbolProtos.JvmSourceLanguage.LANGUAGE_JAVA -> JvmSourceLanguage.JAVA
-			JvmSymbolProtos.JvmSourceLanguage.LANGUAGE_KOTLIN -> JvmSourceLanguage.KOTLIN
-			else -> JvmSourceLanguage.JAVA
 		}
 
 	private fun visibilityToProto(v: JvmVisibility) =
@@ -471,3 +471,25 @@ object JvmSymbolDescriptor : IndexDescriptor<JvmSymbol> {
 			else -> JvmVisibility.PUBLIC
 		}
 }
+
+/** The name this form rebuilds from [key]; [NameForm.NAME_EXPLICIT] has none, so the payload holds it. */
+internal fun NameForm.nameFrom(key: String): String? =
+	when (this) {
+		NameForm.NAME_KEY -> {
+			key
+		}
+
+		NameForm.NAME_KEY_DOTTED -> {
+			key.replace('/', '.').replace('$', '.')
+		}
+
+		NameForm.NAME_KEY_MEMBER -> {
+			val hash = key.indexOf('#')
+			val end = if (hash < 0) -1 else key.indexOfAny(charArrayOf('(', '@'), hash)
+			if (end < 0) null else key.substring(0, end)
+		}
+
+		NameForm.NAME_EXPLICIT, NameForm.UNRECOGNIZED -> {
+			null
+		}
+	}
