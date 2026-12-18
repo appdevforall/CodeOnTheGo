@@ -37,6 +37,10 @@ import org.robolectric.annotation.Config
  * because its floating tabs are still being closed. A request arriving then must replace B: a
  * shortcut back to A used to be taken as "A is already open" and left B to open over it.
  *
+ * Also covers what a shortcut does with the open project's own file request when it supersedes a link
+ * still resolving, which had captured that request: applied or kept for the project, dropped once the
+ * project has synced if the shortcut leaves it.
+ *
  * Uses [SameProjectDeepLinkMidSyncTest]'s approach: a built but not created activity, with a mocked
  * binding so contentOrNull is not null, and the private state and methods reached by reflection.
  */
@@ -320,5 +324,77 @@ class CommittedCloseNewestRequestTest {
 
 		assertThat(armedRequest(activity)).isNull()
 		assertThat(consumed(activity)).contains(stayingRequest)
+	}
+
+	/**
+	 * An editor showing A with no close dialog up, and a link to B still resolving that captured A's own
+	 * file request when it replaced the intent. [withViews] false is an editor whose views are gone, so a
+	 * shortcut that leaves A hands off at once instead of showing the close dialog.
+	 */
+	private fun editorWithLinkResolving(
+		stayingRequest: PendingFileRequest,
+		withViews: Boolean = true,
+	): EditorHandlerActivity {
+		val (activity, owner) = editorSwitchingToB(committed = false)
+		pending.drainArmedBy(owner)
+		if (!withViews) activity._binding = null
+		field("capturedPendingFileRequestBeforeSwitch").setBoolean(activity, true)
+		field("stayingProjectPathBeforeSwitch").set(activity, projectA)
+		field("pendingFileRequestBeforeSwitch").set(activity, stayingRequest)
+		return activity
+	}
+
+	@Test
+	fun `with no close dialog, a shortcut for the open project applies the request a resolving link captured`() {
+		every { projectManager.workspace } returns mockk(relaxed = true)
+		val stayingRequest = PendingFileRequest("src/A.kt", "3", null)
+		val activity = editorWithLinkResolving(stayingRequest)
+
+		deliver(activity, ShortcutRequest.OpenRecent(projectA))
+
+		// Applied and drained: left armed, it would wait for a sync that already happened and replay on
+		// a later, unrelated one.
+		assertThat(armedRequest(activity)).isNull()
+		assertThat(consumed(activity)).contains(stayingRequest)
+	}
+
+	@Test
+	fun `with no close dialog and the open project still syncing, a shortcut for it leaves that request armed`() {
+		every { projectManager.workspace } returns null
+		val stayingRequest = PendingFileRequest("src/A.kt", "3", null)
+		val activity = editorWithLinkResolving(stayingRequest)
+
+		deliver(activity, ShortcutRequest.OpenRecent(projectA))
+
+		assertThat(armedRequest(activity)).isEqualTo(stayingRequest)
+		assertThat(consumed(activity)).doesNotContain(stayingRequest)
+	}
+
+	@Test
+	fun `a shortcut that leaves a synced project drops the request a resolving link captured`() {
+		every { projectManager.workspace } returns mockk(relaxed = true)
+		for (leaving in listOf(ShortcutRequest.CreateProject, ShortcutRequest.OpenProjectList, ShortcutRequest.OpenRecent("/projects/C"))) {
+			val stayingRequest = PendingFileRequest("src/A.kt", "3", null)
+			val activity = editorWithLinkResolving(stayingRequest, withViews = false)
+
+			deliver(activity, leaving)
+
+			assertThat(armedRequest(activity)).isNull()
+			assertThat(consumed(activity)).contains(stayingRequest)
+		}
+	}
+
+	@Test
+	fun `a shortcut that leaves a project still syncing keeps the request a resolving link captured`() {
+		every { projectManager.workspace } returns null
+		for (leaving in listOf(ShortcutRequest.CreateProject, ShortcutRequest.OpenProjectList, ShortcutRequest.OpenRecent("/projects/C"))) {
+			val stayingRequest = PendingFileRequest("src/A.kt", "3", null)
+			val activity = editorWithLinkResolving(stayingRequest, withViews = false)
+
+			deliver(activity, leaving)
+
+			// postProjectInit applies it if the user stays in A.
+			assertThat(armedRequest(activity)).isEqualTo(stayingRequest)
+		}
 	}
 }
