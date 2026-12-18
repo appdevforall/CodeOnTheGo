@@ -75,6 +75,16 @@ public final class GradlePluginConfig {
 	public static final String PROPERTY_TARGET_RUNTIME_AAR = "cotg.targetruntime.aar";
 
 	/**
+	 * Property that adds CoGo's wrap.sh to a debuggable variant, so the app starts with a JDWP agent when CoGo has armed it (ADFA-7162). Only the Debug action sets it to <code>true</code>.
+	 */
+	public static final String PROPERTY_WRAPSH_ENABLED = "cotg.wrapsh.enabled";
+
+	/**
+	 * Lowercase hex SHA-256 of the signing certificate of the CoGo that builds the app. The target runtime accepts control calls only from a caller signed with it (ADFA-7162).
+	 */
+	public static final String PROPERTY_IDE_CERT = "cotg.ide.cert";
+
+	/**
 	 * Property that is set in tests to indicate that the plugin is being applied in a test environment.
 	 * <p>
 	 * <b>This is an internal property and should not be manually set by users.</b>

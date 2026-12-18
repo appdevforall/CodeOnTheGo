@@ -16,6 +16,9 @@ import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.isPluginProject
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_WRAPSH_ENABLED
+import org.appdevforall.codeonthego.utils.Experiment
+import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.isAtLeastR
@@ -38,6 +41,18 @@ class DebugAction(
 
 	override fun retrieveTooltipTag(isReadOnlyContext: Boolean) = TooltipTag.EDITOR_TOOLBAR_DEBUG
 
+	// Only Debug adds wrap.sh: it slows every start of the app, so a Run build must not carry it.
+	override val gradleArgs: List<String>
+		get() =
+			if (directDebug) {
+				listOf("-P$PROPERTY_WRAPSH_ENABLED=true")
+			} else {
+				emptyList()
+			}
+
+	private val directDebug: Boolean
+		get() = Experiments.isOn(Experiment.DIRECT_DEBUG)
+
 	companion object {
 		const val ID = "ide.editor.build.debug"
 	}
@@ -56,12 +71,13 @@ class DebugAction(
 		// the user should not be required to wait for the build to complete
 		// in order to start the ADB pairing process
 		@Suppress("SimplifyBooleanWithConstants", "KotlinConstantConditions")
-		enabled = !(Shizuku.pingBinder()) || (JdwpOptions.JDWP_ENABLED && !buildIsInProgress)
+		enabled = (!directDebug && !Shizuku.pingBinder()) || (JdwpOptions.JDWP_ENABLED && !buildIsInProgress)
 	}
 
 	override suspend fun preExec(data: ActionData): Boolean {
 		val activity = data.requireActivity()
-		if (!isAtLeastR()) {
+		// wrap.sh works from API 27, so only the wireless-debugging (Shizuku) path needs Android 11.
+		if (!directDebug && !isAtLeastR()) {
 			activity.flashError(R.string.err_debugger_requires_a11)
 			return false
 		}
@@ -74,6 +90,12 @@ class DebugAction(
 				showDebuggerNotReadyMessage(activity)
 			}
 			return false
+		}
+
+		// The pairing notification and the overlay serve only the Shizuku path; the overlay
+		// stays hidden for direct debugging until Phase 3 of the ADFA-7190 plan.
+		if (directDebug) {
+			return true
 		}
 
 		if (!canShowPairingNotification(activity)) {

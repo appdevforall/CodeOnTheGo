@@ -86,6 +86,16 @@ object ApkSigningCert {
 				?.let(::currentSigningCertSha256)
 		}.getOrNull()
 	}
+
+	/** SHA-256 of the signing cert of the running CoGo, or null when unreadable. */
+	fun ownSha256(context: Context): String? {
+		if (!isAtLeastP()) return null
+		return runCatching {
+			context.packageManager
+				.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+				.let(::currentSigningCertSha256)
+		}.getOrNull()
+	}
 }
 
 /**

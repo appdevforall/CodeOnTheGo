@@ -57,12 +57,14 @@ import org.appdevforall.codeonthego.preferences.internal.BuildPreferences
 import org.appdevforall.codeonthego.preferences.internal.DevOpsPreferences
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.builder.BuildService
+import org.appdevforall.codeonthego.quickbuild.ApkSigningCert
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.services.ToolingServerNotStartedException
 import org.appdevforall.codeonthego.services.builder.ToolingServerRunner.OnServerStartListener
 import org.appdevforall.codeonthego.tasks.ifCancelledOrInterrupted
 import org.appdevforall.codeonthego.tasks.runOnUiThread
 import org.appdevforall.codeonthego.tooling.api.ForwardingToolingApiClient
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_IDE_CERT
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_JDWP_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_ENABLED
@@ -270,6 +272,8 @@ class GradleBuildService :
 	private var tuningConfig: GradleTuningConfig? = null
 
 	private val relocatedBuilds = RelocatedBuilds()
+
+	private val ownSigningCert: String? by lazy { ApkSigningCert.ownSha256(applicationContext) }
 
 	private val buildServiceScope =
 		CoroutineScope(
@@ -728,10 +732,17 @@ class GradleBuildService :
 		extraArgs.add("-P${PROPERTY_JDWP_ENABLED}=$enableJdwp")
 		extraArgs.add("-P${PROPERTY_LOG_SENDER_ENABLED}=$enableLogSender")
 		extraArgs.add("-P${PROPERTY_LOG_SENDER_AAR}=${Environment.LOGSENDER_AAR.absolutePath}")
-		// TODO(ADFA-7162): true for debug builds when the ADFA-7723 experiment is on; nothing uses the
-		// runtime before then, so no build carries it yet.
-		extraArgs.add("-P${PROPERTY_TARGET_RUNTIME_ENABLED}=false")
+		// Debuggable builds from Run and Debug both carry the runtime; Debug also adds wrap.sh
+		// (DebugAction.gradleArgs), so switching between them changes only that.
+		val directDebug = enableJdwp && Experiments.isOn(Experiment.DIRECT_DEBUG)
+		extraArgs.add("-P${PROPERTY_TARGET_RUNTIME_ENABLED}=$directDebug")
 		extraArgs.add("-P${PROPERTY_TARGET_RUNTIME_AAR}=${Environment.TARGET_RUNTIME_AAR.absolutePath}")
+		if (directDebug) {
+			// Without it the runtime refuses every caller, CoGo included: it never trusts the
+			// package name alone.
+			ownSigningCert?.let { extraArgs.add("-P${PROPERTY_IDE_CERT}=$it") }
+				?: log.error("Cannot read CoGo's signing certificate; the target runtime will refuse CoGo")
+		}
 
 		extraArgs.addAll(relocatedBuildOutputArgs(isSync))
 

@@ -37,6 +37,8 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag.DEBUG_OUTPUT_VARIABLE
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DEBUG_THREAD_SELECTOR
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadDescriptor
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadState
+import org.appdevforall.codeonthego.utils.Experiment
+import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.viewLifecycleScope
 import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
@@ -250,10 +252,14 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 		showToolTipDialog(DEBUG_NOT_CONNECTED)
 	}
 
+	// Direct debugging needs no pairing, so the panel never shows the "not paired" state.
+	private val directDebug: Boolean
+		get() = Experiments.isOn(Experiment.DIRECT_DEBUG)
+
 	private fun shouldShowEmptyState(
 		currentView: Int = viewModel.currentView,
 		debuggerConnectionState: DebuggerConnectionState = viewModel.connectionState.value,
-		isShizukuServiceRunning: Boolean = Shizuku.pingBinder(),
+		isShizukuServiceRunning: Boolean = directDebug || Shizuku.pingBinder(),
 		hasThreadData: Boolean = viewModel.allThreads.value.isNotEmpty(),
 	): Boolean {
 		val logMsg = "Showing empty state because: {}"
@@ -291,7 +297,7 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 	private fun getEmptyStateMessage(
 		newMessage: String? = null,
 		debuggerConnectionState: DebuggerConnectionState = viewModel.connectionState.value,
-		isShizukuServiceRunning: Boolean = Shizuku.pingBinder(),
+		isShizukuServiceRunning: Boolean = directDebug || Shizuku.pingBinder(),
 	): String {
 		if (!isShizukuServiceRunning) {
 			return getString(R.string.debugger_state_not_paired)
