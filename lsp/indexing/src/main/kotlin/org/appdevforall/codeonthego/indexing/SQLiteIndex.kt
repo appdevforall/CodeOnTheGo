@@ -3,7 +3,6 @@ package org.appdevforall.codeonthego.indexing
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDoneException
 import android.database.sqlite.SQLiteException
 import android.os.Looper
@@ -149,7 +148,7 @@ import kotlin.collections.iterator
  */
 class SQLiteIndex<T : Indexable>(
 	override val descriptor: IndexDescriptor<T>,
-	context: Context,
+	private val context: Context,
 	dbName: String?,
 	private val formatVersion: Int,
 	override val name: String = "sqlite:${descriptor.name}",
@@ -186,6 +185,15 @@ class SQLiteIndex<T : Indexable>(
 		private const val EXPORT_ROWS = "rows"
 		private const val EXPORT_STRINGS = "strings"
 		private const val EXPORT_PACKAGES = "packages"
+
+		/** SQLite's conflict algorithms, as `SQLiteDatabase` numbers them in Android's and requery's alike. */
+		private const val CONFLICT_ABORT = 2
+		private const val CONFLICT_REPLACE = 5
+
+		/** Deletes the database [file] with its journal, WAL and shared-memory files, if they exist. */
+		fun deleteDatabaseFiles(file: File) {
+			for (suffix in listOf("", "-journal", "-wal", "-shm")) File(file.path + suffix).delete()
+		}
 
 		/**
 		 * The 64-bit hash `_khash` holds: FNV-1a over the key's UTF-16 units, then MurmurHash3's
@@ -458,7 +466,7 @@ class SQLiteIndex<T : Indexable>(
 					},
 				).build()
 
-		val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+		val helper = openHelperFactory().create(config)
 		// androidx disables WAL unless asked, and it only takes effect if set before the first open.
 		helper.setWriteAheadLoggingEnabled(writeSettings.writeAheadLog)
 		db = helper.writableDatabase
@@ -610,9 +618,9 @@ class SQLiteIndex<T : Indexable>(
 						require(it.moveToFirst()) { "Source $sourceId is not completely indexed" }
 						it.getLong(0)
 					}
-				SQLiteDatabase.deleteDatabase(file)
-				val flags = SQLiteDatabase.CREATE_IF_NECESSARY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
-				SQLiteDatabase.openDatabase(file.path, null, flags).use { out ->
+				deleteDatabaseFiles(file)
+				openFile(file).use { helper ->
+					val out = helper.writableDatabase
 					out.beginTransaction()
 					val rows =
 						try {
@@ -626,8 +634,32 @@ class SQLiteIndex<T : Indexable>(
 			}
 		}
 
+	/**
+	 * Opens [file] through the same SQLite as the index, so an export or import file is never open in a
+	 * second SQLite build. The file has no schema version, so the helper's callbacks do nothing.
+	 */
+	private fun openFile(file: File): SupportSQLiteOpenHelper =
+		openHelperFactory().create(
+			SupportSQLiteOpenHelper.Configuration
+				.builder(context)
+				.name(file.absolutePath)
+				.callback(
+					object : SupportSQLiteOpenHelper.Callback(1) {
+						override fun onCreate(db: SupportSQLiteDatabase) = Unit
+
+						override fun onUpgrade(
+							db: SupportSQLiteDatabase,
+							oldVersion: Int,
+							newVersion: Int,
+						) = Unit
+					},
+				).build(),
+		)
+
+	private fun openHelperFactory(): SupportSQLiteOpenHelper.Factory = FrameworkSQLiteOpenHelperFactory()
+
 	private fun writeExportLocked(
-		out: SQLiteDatabase,
+		out: SupportSQLiteDatabase,
 		sid: Long,
 	): Int {
 		out.execSQL("CREATE TABLE $EXPORT_META (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -637,7 +669,7 @@ class SQLiteIndex<T : Indexable>(
 					put("name", name)
 					put("value", value)
 				}
-			out.insertOrThrow(EXPORT_META, null, values)
+			out.insert(EXPORT_META, CONFLICT_ABORT, values)
 		}
 		val columns =
 			exportColumns.joinToString(", ") { col ->
@@ -699,7 +731,7 @@ class SQLiteIndex<T : Indexable>(
 							put("id", c.getLong(0))
 							put("value", c.getString(1))
 						}
-					out.insertOrThrow(EXPORT_STRINGS, null, values)
+					out.insert(EXPORT_STRINGS, CONFLICT_ABORT, values)
 				}
 			}
 		}
@@ -710,7 +742,7 @@ class SQLiteIndex<T : Indexable>(
 						put("name", c.getString(0))
 						put("parent", c.getString(1))
 					}
-				out.insertOrThrow(EXPORT_PACKAGES, null, values)
+				out.insert(EXPORT_PACKAGES, CONFLICT_ABORT, values)
 			}
 		}
 		return rows
@@ -733,24 +765,24 @@ class SQLiteIndex<T : Indexable>(
 		file: File,
 	): Int =
 		withContext(Dispatchers.IO) {
-			val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
-			SQLiteDatabase.openDatabase(file.path, null, flags).use { src ->
+			openFile(file).use { helper ->
+				val src = helper.writableDatabase
 				val meta =
-					src.rawQuery("SELECT name, value FROM $EXPORT_META", null).use { c ->
+					src.query("SELECT name, value FROM $EXPORT_META").use { c ->
 						buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) }
 					}
 				require(meta == exportMeta) { "${file.name} does not match index $name: $meta" }
 				val strings = HashMap<Long, String>()
-				src.rawQuery("SELECT id, value FROM $EXPORT_STRINGS", null).use { c ->
+				src.query("SELECT id, value FROM $EXPORT_STRINGS").use { c ->
 					while (c.moveToNext()) strings[c.getLong(0)] = c.getString(1)
 				}
 				val packages =
-					src.rawQuery("SELECT name, parent FROM $EXPORT_PACKAGES", null).use { c ->
+					src.query("SELECT name, parent FROM $EXPORT_PACKAGES").use { c ->
 						buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
 					}
 				val pass = ifOpen("importSource", null) { beginPassLocked(sourceId, fingerprint) } ?: return@withContext 0
 				var rows = 0
-				src.rawQuery("SELECT ${exportColumns.joinToString(", ")} FROM $EXPORT_ROWS", null).use { cursor ->
+				src.query("SELECT ${exportColumns.joinToString(", ")} FROM $EXPORT_ROWS").use { cursor ->
 					var done = false
 					while (!done) {
 						ensureActive()
@@ -803,7 +835,7 @@ class SQLiteIndex<T : Indexable>(
 							put("parent", parent)
 							put("_gen", pass.generation)
 						}
-					db.insert(packagesTableName, SQLiteDatabase.CONFLICT_REPLACE, cv)
+					db.insert(packagesTableName, CONFLICT_REPLACE, cv)
 				}
 				moved = completePassLocked(pass)
 			}
@@ -1791,7 +1823,7 @@ class SQLiteIndex<T : Indexable>(
 						put("parent", parentPackage(pkg))
 						put("_gen", generation)
 					}
-				db.insert(packagesTableName, SQLiteDatabase.CONFLICT_REPLACE, cv)
+				db.insert(packagesTableName, CONFLICT_REPLACE, cv)
 			}
 		}
 	}
