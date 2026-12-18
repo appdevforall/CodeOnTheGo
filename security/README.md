@@ -19,10 +19,13 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright
   reading, so a phone already face down when a screen opens (held overhead, lying on your back) does
   not fire.
-- **60s inactivity**: a `Handler` reset by every touch, key and mouse event on the window. When it runs
-  out while the soft keyboard is showing or a dialog or popup has the focus, it starts again instead
-  of hiding, since those take input the window never sees. The keyboard opening or closing, and the
-  window getting the focus back, reset it too. A phone left like that still hides when its screen
+- **60s inactivity**: a `Handler` reset by every touch, key and mouse event on the window, and by
+  soft-keyboard typing, which reaches the focused view rather than the window: an `EditText` reports
+  it through a `TextWatcher`, the code editor and the terminal through `ImeInput` (in `:resources`),
+  which wraps their `InputConnection` (ADFA-7656). When the timer runs out while a dialog or popup has
+  the focus, or while the soft keyboard shows over a view whose typing is not seen (a Compose field, a
+  WebView, a plugin's view), it starts again instead of hiding. The keyboard opening or closing, and
+  the window getting the focus back, reset it too. A phone left like that still hides when its screen
   times out.
 
 Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher

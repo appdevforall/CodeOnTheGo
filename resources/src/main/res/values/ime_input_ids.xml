@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<!-- ImeInput: the view reports soft-keyboard typing. -->
+	<item
+		name="ime_input_watched"
+		type="id" />
+</resources>

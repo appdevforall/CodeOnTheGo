@@ -21,6 +21,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -31,6 +32,7 @@ import android.view.MotionEvent
 import android.view.Window
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.appdevforall.codeonthego.resources.ImeInput
 import java.util.WeakHashMap
 
 /**
@@ -71,6 +73,17 @@ object InstantHide {
 	) {
 		this.onHide = onHide
 		application.registerActivityLifecycleCallbacks(Callbacks)
+		// To the activity typed in, not one beside it: two windows can be resumed at once.
+		ImeInput.setListener { view -> view.context.activity()?.let { controllers[it]?.onImeInput() } }
+	}
+
+	private fun Context.activity(): Activity? {
+		var context: Context? = this
+		while (context is ContextWrapper) {
+			if (context is Activity) return context
+			context = context.baseContext
+		}
+		return null
 	}
 
 	/**

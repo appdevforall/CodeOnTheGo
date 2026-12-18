@@ -41,6 +41,8 @@ import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.textselection.TextSelectionCursorController;
 
+import org.appdevforall.codeonthego.resources.ImeInput;
+
 /** View displaying and interacting with a {@link TerminalSession}. */
 public final class TerminalView extends View {
 
@@ -300,7 +302,7 @@ public final class TerminalView extends View {
         // keyboard on Android TV (see https://github.com/termux/termux-app/issues/221).
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN;
 
-        return new BaseInputConnection(this, true) {
+        InputConnection connection = new BaseInputConnection(this, true) {
 
             @Override
             public boolean finishComposingText() {
@@ -395,6 +397,8 @@ public final class TerminalView extends View {
             }
 
         };
+        // Instant Hide's inactivity timer sees soft-keyboard typing only through this.
+        return ImeInput.wrap(this, connection);
     }
 
     @Override

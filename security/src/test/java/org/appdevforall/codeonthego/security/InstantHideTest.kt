@@ -27,8 +27,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.InputConnection
+import android.widget.EditText
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.resources.ImeInput
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -64,6 +69,7 @@ class InstantHideTest {
 	fun unmount() {
 		InstantHide.state = PreferencesHideState
 		InstantHide.keyboardShown = InstantHide::softKeyboardShown
+		ImeInput.setListener(null)
 	}
 
 	private fun idle(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
@@ -78,6 +84,28 @@ class InstantHideTest {
 	private fun pressKey(activity: Activity) {
 		activity.window.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
 	}
+
+	/** Gives [view] the focus in [activity], as a tap on it does. */
+	private fun <V : View> focus(
+		activity: Activity,
+		view: V,
+	): V {
+		view.isFocusable = true
+		view.isFocusableInTouchMode = true
+		activity.setContentView(view)
+		// Lay the view out first: focus taken before the first layout does not stick under Robolectric.
+		shadowOf(Looper.getMainLooper()).idle()
+		check(view.requestFocus()) { "requestFocus refused" }
+		shadowOf(Looper.getMainLooper()).idle()
+		check(view.isFocused) { "the view lost the focus" }
+		// Robolectric's Activity.getCurrentFocus() returns only what the test sets, not the window's focus.
+		shadowOf(activity).setCurrentFocus(view)
+		check(activity.currentFocus === view) { "focus did not reach the window: ${activity.currentFocus}" }
+		return view
+	}
+
+	/** The connection the keyboard types through into a view that wraps it, as the editor does. */
+	private fun imeConnection(view: View): InputConnection = ImeInput.wrap(view, BaseInputConnection(view, true))!!
 
 	/** A task of the app's in Recents, started by [baseClass]. */
 	private fun appTask(baseClass: String): ActivityManager.AppTask =
@@ -238,6 +266,131 @@ class InstantHideTest {
 		assertThat(state.hidden).isFalse()
 		idle(2)
 		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a soft keyboard left open over the editor does not keep the screen up`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val activity = focusedActivity().get()
+		imeConnection(focus(activity, View(activity)))
+
+		idle(61)
+
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `typing on the soft keyboard into the editor keeps the screen from hiding`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val activity = focusedActivity().get()
+		val connection = imeConnection(focus(activity, View(activity)))
+
+		idle(50)
+		connection.commitText("a", 1)
+		idle(50)
+		assertThat(state.hidden).isFalse()
+
+		idle(11)
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a soft keyboard over a view whose typing is not seen still keeps the screen up`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val activity = focusedActivity().get()
+		focus(activity, View(activity))
+
+		idle(130)
+
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	fun `typing on the soft keyboard into a text field keeps the screen from hiding`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val activity = focusedActivity().get()
+		val field = focus(activity, EditText(activity))
+
+		idle(50)
+		field.setText("a")
+		idle(50)
+		assertThat(state.hidden).isFalse()
+
+		idle(11)
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a text field focused before a pause still counts typing after the resume`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val controller = focusedActivity()
+		val activity = controller.get()
+		val field = focus(activity, EditText(activity))
+
+		controller.pause().resume()
+		idle(50)
+		field.setText("a")
+		idle(50)
+		assertThat(state.hidden).isFalse()
+
+		idle(11)
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `soft-keyboard typing resets only the timer of the screen it is typed in`() {
+		state.armed = true
+		// Two screens resumed at once, as in split screen.
+		val typedIn = focusedActivity().get()
+		val beside = focusedActivity().get()
+		val connection = imeConnection(focus(typedIn, View(typedIn)))
+
+		idle(50)
+		connection.commitText("a", 1)
+		idle(11)
+
+		assertThat(state.hidden).isTrue()
+		assertThat(shadowOf(beside).nextStartedActivity?.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+		assertThat(shadowOf(typedIn).nextStartedActivity).isNull()
+	}
+
+	@Test
+	fun `the keyboard's edits are reported, and its reads and bookkeeping are not`() {
+		val view = View(context)
+		val reported = mutableListOf<View>()
+		ImeInput.setListener { reported += it }
+		val target =
+			object : BaseInputConnection(view, true) {
+				override fun commitText(
+					text: CharSequence?,
+					newCursorPosition: Int,
+				) = false
+
+				// The base classes send these to a window, which this view has none of.
+				override fun sendKeyEvent(event: KeyEvent?) = true
+
+				override fun performEditorAction(actionCode: Int) = true
+			}
+		val connection = ImeInput.wrap(view, target)!!
+
+		connection.getTextBeforeCursor(1, 0)
+		connection.finishComposingText()
+		connection.setComposingRegion(0, 0)
+		connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
+		assertThat(reported).isEmpty()
+
+		assertThat(connection.commitText("a", 1)).isFalse()
+		connection.setComposingText("b", 1)
+		connection.deleteSurroundingText(1, 0)
+		connection.performEditorAction(0)
+		assertThat(reported).containsExactly(view, view, view, view)
+		assertThat(ImeInput.isWatched(view)).isTrue()
 	}
 
 	@Test
