@@ -57,7 +57,8 @@ interface ReadableIndex<T : Indexable> {
 	 * [IndexQuery.limit] caps how many distinct values are emitted; 0 or negative means unlimited.
 	 *
 	 * @param fieldName Must be one of the fields declared in the [IndexDescriptor].
-	 * @param query Restricts which entries contribute a value.
+	 * @param query Restricts which entries contribute a value. It must not set [IndexQuery.key]:
+	 *   SQLiteIndex rejects one, since it cannot check a key's text without decoding rows.
 	 */
 	fun distinctValues(
 		fieldName: String,
