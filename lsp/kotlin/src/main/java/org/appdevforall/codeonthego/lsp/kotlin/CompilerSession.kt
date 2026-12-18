@@ -89,6 +89,12 @@ internal class CompilerSession<C : Any>(
 	@Volatile
 	private var latest: Workspace? = null
 
+	/**
+	 * Makes reading [latest] and sending it one step in [submit] and [demand], so a replay cannot
+	 * overwrite a newer workspace in the conflated channel. Never held while building.
+	 */
+	private val sendLock = Any()
+
 	/** The compiler serving the project, or null before the first build and during a rebuild. */
 	@Volatile
 	var current: C? = null
@@ -111,10 +117,12 @@ internal class CompilerSession<C : Any>(
 			}
 		}
 
-	/** Queues a project update; never blocks. */
+	/** Queues a project update; waits only for a concurrent [demand] to finish sending. */
 	fun submit(workspace: Workspace) {
-		latest = workspace
-		updates.trySend(workspace)
+		synchronized(sendLock) {
+			latest = workspace
+			updates.trySend(workspace)
+		}
 	}
 
 	/**
@@ -123,10 +131,13 @@ internal class CompilerSession<C : Any>(
 	 */
 	fun demand() {
 		if (demanded) return
-		demanded = true
-		if (deferred != null) {
-			deferred = null
-			latest?.let(updates::trySend)
+		synchronized(sendLock) {
+			if (demanded) return
+			demanded = true
+			if (deferred != null) {
+				deferred = null
+				latest?.let(updates::trySend)
+			}
 		}
 	}
 
