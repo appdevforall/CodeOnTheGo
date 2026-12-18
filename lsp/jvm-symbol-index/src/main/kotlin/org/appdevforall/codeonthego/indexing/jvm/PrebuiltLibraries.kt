@@ -20,10 +20,12 @@ import java.io.InputStream
  * An import decompresses only its own library, to a temporary file in [tempDir] that it deletes
  * afterwards, and imports run one at a time, so the phone holds at most one library uncompressed.
  *
+ * @param bundle Identifies this set of libraries, so the sources it pins can be told from another set's; never 0.
  * @param open Opens a library's file, decompressed, by the name the manifest gives.
  */
 class PrebuiltLibraries internal constructor(
 	private val libraries: Map<String, Library>,
+	val bundle: Int,
 	private val tempDir: File,
 	private val open: (String) -> InputStream,
 ) {
@@ -107,7 +109,8 @@ class PrebuiltLibraries internal constructor(
 					require(parts.size == 3) { "Bad prebuilt manifest line: $line" }
 					parts[0] to Library(parts[0], parts[1], parts[2].toInt())
 				}
-			return PrebuiltLibraries(libraries, tempDir, open)
+			// 0 means unpinned.
+			return PrebuiltLibraries(libraries, (manifest.hashCode() and Int.MAX_VALUE).coerceAtLeast(1), tempDir, open)
 		}
 
 		/**

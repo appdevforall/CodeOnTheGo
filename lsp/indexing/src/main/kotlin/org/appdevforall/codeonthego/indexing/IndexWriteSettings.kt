@@ -18,12 +18,25 @@ package org.appdevforall.codeonthego.indexing
  *   which Android's `SQLiteDatabase` sets (100 on the Galaxy J7).
  * @param cacheSizeKiB `PRAGMA cache_size`, in KiB, of the connection that writes. `null` keeps the
  *   connection's own value.
+ * @param writeAheadLog Whether the database uses a write-ahead log, which lets queries read while a
+ *   transaction writes. Without it there is one connection, which reads and writes in turn.
+ * @param durable Whether a commit survives a crash or power loss. When false, the connection keeps its
+ *   rollback journal in memory and never waits for the disk to sync (`journal_mode = MEMORY`,
+ *   `synchronous = OFF`): a rollback still works, but a crash may corrupt the file. Only for a database
+ *   that is thrown away unless it is completed, such as the one [BUILD] writes. Requires no
+ *   [writeAheadLog].
+ * @param deferTableIndexes Whether opening the index leaves out the table's secondary indexes, for a
+ *   caller that inserts rows first and then calls
+ *   [SQLiteIndex.createTableIndexes][org.appdevforall.codeonthego.indexing.SQLiteIndex.createTableIndexes].
  */
 data class IndexWriteSettings(
 	val batchSize: Int = DEFAULT_BATCH_SIZE,
 	val readAhead: Int = 0,
 	val walAutocheckpointPages: Int? = null,
 	val cacheSizeKiB: Int? = null,
+	val writeAheadLog: Boolean = true,
+	val durable: Boolean = true,
+	val deferTableIndexes: Boolean = false,
 ) {
 	init {
 		require(batchSize > 0) { "batchSize must be positive: $batchSize" }
@@ -34,6 +47,7 @@ data class IndexWriteSettings(
 			"walAutocheckpointPages must be positive: $walAutocheckpointPages"
 		}
 		require(cacheSizeKiB == null || cacheSizeKiB > 0) { "cacheSizeKiB must be positive: $cacheSizeKiB" }
+		require(durable || !writeAheadLog) { "A database that is not durable keeps its journal in memory, without a write-ahead log" }
 	}
 
 	companion object {
@@ -62,6 +76,22 @@ data class IndexWriteSettings(
 				readAhead = 1000,
 				walAutocheckpointPages = 10_000,
 				cacheSizeKiB = 8000,
+			)
+
+		/**
+		 * Settings for building a new database that nothing reads until it is complete, such as the JVM
+		 * symbol index CoGo builds from its prebuilt libraries while it installs its assets (ADFA-7441):
+		 * each transaction is as large as the caller makes it, commits neither journal to disk nor wait
+		 * for it, and the table's indexes are created once the rows are in. The caller deletes the file
+		 * if the build does not finish.
+		 */
+		val BUILD =
+			IndexWriteSettings(
+				batchSize = Int.MAX_VALUE,
+				cacheSizeKiB = 8000,
+				writeAheadLog = false,
+				durable = false,
+				deferTableIndexes = true,
 			)
 	}
 }

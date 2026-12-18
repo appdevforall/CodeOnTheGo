@@ -95,6 +95,7 @@ open class JvmSymbolIndex(
 		 * @param writeSettings How the index writes. [IndexWriteSettings.BULK] suits an index filled by
 		 *   passes that end in [optimizeAfter], which truncates the log; one updated file by file, such
 		 *   as the Kotlin source index, needs the defaults, or its log grows to about 40 MB.
+		 *   [IndexWriteSettings.BUILD] is for a new database built in one go.
 		 */
 		fun createSqliteIndex(
 			context: Context,
@@ -159,6 +160,23 @@ open class JvmSymbolIndex(
 		val sqlite = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Only a SQLite index imports")
 		return sqlite.importSource(sourceId, fingerprint, file)
 	}
+
+	/** See [SQLiteIndex.createTableIndexes]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun createTableIndexes() = sqlite().createTableIndexes()
+
+	/** See [SQLiteIndex.setPinned]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun setPinned(
+		identity: String,
+		bundle: Int,
+	) = sqlite().setPinned(identity, bundle)
+
+	/** See [SQLiteIndex.updatePins]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun updatePins(
+		bundle: Int,
+		shipped: Set<String>,
+	) = sqlite().updatePins(bundle, shipped)
+
+	private fun sqlite(): SQLiteIndex<*> = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Not a SQLite index")
 
 	/** Returns the fingerprint [sourceId] was last indexed with, or `null` if it has none. */
 	suspend fun sourceFingerprint(sourceId: String): String? = backing.sourceFingerprint(sourceId)
