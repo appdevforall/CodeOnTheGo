@@ -90,12 +90,14 @@ val verifyNoKotlinCompiler by tasks.registering {
 		val banned = mutableListOf<String>()
 		roots.forEach { root ->
 			val seen = mutableSetOf<ResolvedComponentResult>()
+
 			fun walk(c: ResolvedComponentResult) {
 				if (!seen.add(c)) return
 				when (val id = c.id) {
-					is ProjectComponentIdentifier ->
+					is ProjectComponentIdentifier -> {
 						if (id.projectPath == ":subprojects:kotlin-analysis-api") banned += id.projectPath
-					is ModuleComponentIdentifier ->
+					}
+					is ModuleComponentIdentifier -> {
 						if (
 							(id.group == "com.facebook" && id.module == "ktfmt") ||
 							(id.group == "org.jetbrains.kotlin" && id.module.startsWith("kotlin-compiler")) ||
@@ -103,6 +105,7 @@ val verifyNoKotlinCompiler by tasks.registering {
 						) {
 							banned += id.displayName
 						}
+					}
 				}
 				c.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { walk(it.selected) }
 			}
