@@ -328,4 +328,14 @@ class QuickBuildJsonTest {
 		assertThat(parsed.containsKey("minApi")).isTrue()
 		assertThat(parsed["minApi"]).isNull()
 	}
+
+	@Test
+	fun `setup json publishes the namespace R classes are generated in`() {
+		// The merged manifest's package is the applicationId (a debug suffix included), so the
+		// daemon cannot recover the namespace that code imports R from without this key.
+		val json = QuickBuildJson.proxyAppReportJson(info, "/apk/app-debug.apk", namespace = "com.example.app")
+
+		val parsed = JsonSlurper().parseText(json) as Map<*, *>
+		assertThat(parsed["namespace"]).isEqualTo("com.example.app")
+	}
 }

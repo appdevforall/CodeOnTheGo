@@ -89,6 +89,9 @@ object QuickBuildJson {
 	 *   increments at the same level, or a project whose effective min API differs from the
 	 *   daemon's own default gets a baseline and increments desugared against different targets.
 	 *   Null writes an explicit JSON null, which reads back as that default.
+	 * @param namespace the variant's namespace, the package code imports R from. The merged
+	 *   manifest's package is the applicationId, so the daemon cannot derive it; it generates R
+	 *   there on each relink so code can read a resource added mid-session.
 	 * @return pretty-printed JSON, ready to write as setup.json
 	 */
 	fun proxyAppReportJson(
@@ -105,6 +108,7 @@ object QuickBuildJson {
 		stableIdsPath: String? = null,
 		libraryResourcePaths: List<String> = emptyList(),
 		minApi: Int? = null,
+		namespace: String? = null,
 	): String {
 		val map =
 			linkedMapOf(
@@ -139,6 +143,7 @@ object QuickBuildJson {
 				// baseline, so the daemon must dex them at the same level rather than fall
 				// back to its own floor.
 				"minApi" to minApi,
+				"namespace" to namespace,
 			)
 		return pretty(map)
 	}

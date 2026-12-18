@@ -217,6 +217,7 @@ class DaemonProcessClient(
 				addProperty(RequestKeys.D8_JAR, config.d8Jar.absolutePath)
 				addProperty(RequestKeys.ANDROID_JAR, config.androidJar.absolutePath)
 				addProperty(RequestKeys.MIN_API, config.minApi)
+				addProperty(RequestKeys.SAME_BASELINE, config.sameBaseline)
 				if (config.compilerPlugins.isNotEmpty()) {
 					add(RequestKeys.COMPILER_PLUGINS, config.compilerPlugins.toJsonPaths())
 				}
@@ -350,8 +351,8 @@ class DaemonProcessClient(
 	/**
 	 * Sends one `relink` request, flattening [inputs] into the protocol's separate keys.
 	 *
-	 * @param inputs the relink contract; its optional stable-ids and library-resource fields
-	 *   are omitted from the wire when absent or empty.
+	 * @param inputs the relink contract; its optional stable-ids, library-resource and namespace
+	 *   fields are omitted from the wire when absent or empty.
 	 * @return the relinked resource apk and aapt2 timings, or the daemon's diagnostics /
 	 *   transport failure unchanged.
 	 */
@@ -364,6 +365,7 @@ class DaemonProcessClient(
 				if (inputs.libraryResources.isNotEmpty()) {
 					add(RequestKeys.LIBRARY_RESOURCES, inputs.libraryResources.toJsonPaths())
 				}
+				inputs.namespace?.let { addProperty(RequestKeys.NAMESPACE, it) }
 			}
 		val response = (reply as? DaemonReply.Ok)?.value
 		return reply.mapFile(ResponseKeys.RESOURCES_ARSC).mapOk {

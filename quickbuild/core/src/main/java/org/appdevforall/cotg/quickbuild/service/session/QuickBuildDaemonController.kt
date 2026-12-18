@@ -190,7 +190,9 @@ internal class QuickBuildDaemonController(
 			log.info("Quick-build daemon respawn superseded before start; discarding")
 			return RespawnOutcome.Superseded
 		}
-		val started = daemon.start(configFor(layout, proxyApp))
+		// The proxy app build is the one the dead daemon ran on, so its generated R and resource
+		// ids still match what is deployed; a WarmCompile or code-only save needs them.
+		val started = daemon.start(configFor(layout, proxyApp).copy(sameBaseline = true))
 		// Whatever came of it, the death this respawn was for is fully reported; the next
 		// report from either side is a new death. Not cleared before the start: a build's
 		// late report of the same death during the start has to be dropped.

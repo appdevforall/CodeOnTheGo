@@ -56,6 +56,10 @@ private typealias OutputSnapshot = Map<String, Pair<Long, Long>>
  *   on a 2-4 GB phone.
  * @param warn takes this class's own warnings about the build - not the engine's - so they can
  *   reach the daemon log without the verbose channel coming with them.
+ * @param sessionWrittenClasspath entries of [classpathJars] the session itself rewrites between
+ *   compiles (the generated R). They are left out of the fingerprint: their bytes change without
+ *   the build changing, and a restart over what the session left must keep the caches an
+ *   uninterrupted session would have kept.
  */
 @OptIn(ExperimentalBuildToolsApi::class)
 class IncrementalCompiler(
@@ -64,6 +68,7 @@ class IncrementalCompiler(
 	compilerPluginJars: List<File> = emptyList(),
 	private val compileLog: (String) -> Unit = {},
 	private val warn: (String) -> Unit = {},
+	sessionWrittenClasspath: Set<File> = emptySet(),
 ) : AutoCloseable {
 	/** Outcome of one compile. */
 	sealed interface Result {
@@ -163,7 +168,7 @@ class IncrementalCompiler(
 	init {
 		Files.createDirectories(icCachesDir)
 		Files.createDirectories(classesDir)
-		val fingerprint = discardStaleIncrementalState(classpathJars, compilerPluginJars)
+		val fingerprint = discardStaleIncrementalState(classpathJars - sessionWrittenClasspath, compilerPluginJars)
 		val snapshotDir = workDir.resolve("cp-snap")
 		Files.createDirectories(snapshotDir)
 		// Snapshot the fixed session classpath once; a classpath change is a session
