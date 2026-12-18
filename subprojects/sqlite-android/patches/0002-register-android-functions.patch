@@ -1,0 +1,30 @@
+--- a/sqlite-android/src/main/jni/sqlite/android_database_SQLiteConnection.cpp
++++ b/sqlite-android/src/main/jni/sqlite/android_database_SQLiteConnection.cpp
+@@ -29,6 +29,8 @@
+ #include "ALog-priv.h"
+ #include "android_database_SQLiteCommon.h"
+ #include "CursorWindow.h"
++// Code on the Go (ADFA-7457): Android's SQL functions, in src/main/cpp
++#include "cogo_android.h"
+ 
+ // Set to 1 to use UTF16 storage for localized indexes.
+ #define UTF16_STORAGE 0
+@@ -176,8 +178,8 @@
+     }
+ 
+     // Register custom Android functions.
+-#if 0
+-    err = register_android_functions(db, UTF16_STORAGE);
++    // Code on the Go (ADFA-7457): ours, from AOSP's, in src/main/cpp/cogo_android.cpp
++    err = cogo_register_android_functions(db);
+     if (err) {
+         env->ReleaseStringUTFChars(pathStr, pathChars);
+         env->ReleaseStringUTFChars(labelStr, labelChars);
+@@ -185,7 +187,6 @@
+         sqlite3_close(db);
+         return 0;
+     }
+-#endif
+ 
+     // Create wrapper object.
+     SQLiteConnection* connection = new SQLiteConnection(db, openFlags, pathChars, labelChars);

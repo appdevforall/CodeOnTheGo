@@ -452,6 +452,7 @@ dependencies {
 	implementation(projects.lsp.api)
 	implementation(projects.lsp.external)
 	implementation(projects.lsp.java)
+	implementation(projects.lsp.jvmSymbolIndex)
 	implementation(projects.lsp.kotlin)
 	implementation(projects.lsp.xml)
 	implementation(projects.lexers)
