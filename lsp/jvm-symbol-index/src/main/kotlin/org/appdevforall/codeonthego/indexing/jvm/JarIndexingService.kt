@@ -65,6 +65,11 @@ import java.util.Collections
  *
  * [clock] gives the time a pass marks its sources used at; pruning compares against it.
  *
+ * [prebuiltLibraries] gives the libraries CoGo ships prebuilt (ADFA-7441), read once, on the first pass.
+ * A source whose identity it lists is imported instead of scanned, and scanned if the import fails.
+ * A pass submits those sources first, largest first, so android.jar, the one every project needs and the
+ * longest to import, starts at once.
+ *
  * [scanJar] scans a JAR's path for the identity the pass read.
  */
 abstract class JarIndexingService(
@@ -77,6 +82,7 @@ abstract class JarIndexingService(
 		JvmSymbolIndex.createSqliteIndex(c, db, name, lifetime, contentIdentity = true)
 	},
 	private val clock: () -> Long = System::currentTimeMillis,
+	private val prebuiltLibraries: () -> PrebuiltLibraries? = { null },
 ) : IndexingService {
 	companion object {
 		private val log = LoggerFactory.getLogger(JarIndexingService::class.java)
@@ -103,6 +109,22 @@ abstract class JarIndexingService(
 	protected abstract fun jarsToIndex(workspace: Workspace): Set<String>
 
 	private var jarIndex: JvmSymbolIndex? = null
+
+	/**
+	 * [prebuiltLibraries], read on first use; null if it fails, so every library is scanned. A
+	 * [LinkageError] is caught too: Brotli's native library failing to load throws one.
+	 */
+	private val prebuilt: PrebuiltLibraries? by lazy {
+		try {
+			prebuiltLibraries()
+		} catch (e: Exception) {
+			log.warn("[{}] Prebuilt libraries unavailable; scanning every library", id, e)
+			null
+		} catch (e: LinkageError) {
+			log.warn("[{}] Prebuilt libraries unavailable; scanning every library", id, e)
+			null
+		}
+	}
 	private val indexingMutex = Mutex()
 
 	/** The JARs of the last pass that linked them; pruning never removes their sources. */
@@ -258,11 +280,20 @@ abstract class JarIndexingService(
 		val notIndexed = sources.linkPaths(links, clock())
 		activeJars = jars
 		val jobs = mutableListOf<Job>()
-		for ((identity, group) in links.filter { it.identity in notIndexed }.groupBy { it.identity }) {
+		val prebuilt = prebuilt
+		val toIndex =
+			links
+				.filter { it.identity in notIndexed }
+				.groupBy { it.identity }
+				.entries
+				.sortedByDescending { prebuilt?.get(it.key)?.rows ?: -1 }
+		for ((identity, group) in toIndex) {
 			val jarPath = group.minOf { it.path }
-			log.info("[{}] {} is indexed as {}", id, jarPath, identity)
+			val library = prebuilt?.get(identity)
+			log.info("[{}] {} is {} as {}", id, jarPath, if (library != null) "imported" else "indexed", identity)
+			val importer: (suspend (String) -> Int)? = library?.let { { checkNotNull(prebuilt).importInto(index, identity) } }
 			val job =
-				index.indexSource(identity, skipIfExists = true, fingerprint = identity) { sourceId ->
+				index.indexSource(identity, skipIfExists = true, fingerprint = identity, importer = importer) { sourceId ->
 					scanTrackingUnreadable(jarPath, sourceId, identity, unreadableJars)
 				}
 			pass.track(identity, job)

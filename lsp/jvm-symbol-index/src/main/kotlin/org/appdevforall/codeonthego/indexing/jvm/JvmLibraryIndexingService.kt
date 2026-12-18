@@ -36,6 +36,8 @@ val JVM_LIBRARY_SYMBOL_INDEX = IndexKey<JvmSymbolIndex>("jvm-library-symbols")
  * "Index libraries", which ends, emitting `library_index_complete`, once the pass's JARs are indexed
  * and the index optimized.
  *
+ * Libraries CoGo ships prebuilt ([PrebuiltLibraries], ADFA-7441) are imported instead of scanned.
+ *
  * Thread safety: all methods are called from the
  * [IndexingServiceManager][org.appdevforall.codeonthego.indexing.service.IndexingServiceManager]'s
  * coroutine scope. The [JvmSymbolIndex] handles its own internal thread safety.
@@ -45,7 +47,14 @@ class JvmLibraryIndexingService(
 	progressTracker: IndexingProgressTracker,
 	workspaceSupplier: () -> Workspace? = { ProjectManagerImpl.getInstance().workspace },
 	unreadableJarFilter: (Collection<String>) -> List<String> = { it.toList() },
-) : JarIndexingService(context, progressTracker, workspaceSupplier, unreadableJarFilter = unreadableJarFilter) {
+	prebuiltLibraries: () -> PrebuiltLibraries? = { PrebuiltLibraries.fromAssets(context) },
+) : JarIndexingService(
+		context,
+		progressTracker,
+		workspaceSupplier,
+		unreadableJarFilter = unreadableJarFilter,
+		prebuiltLibraries = prebuiltLibraries,
+	) {
 	companion object {
 		const val ID = "jvm-indexing-service"
 	}
