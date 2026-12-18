@@ -20,7 +20,6 @@
 	<string name="options">Opsi</string>
 	<string name="create">Buat</string>
 	<string name="msg_new_project_name">Masukkan nama proyek baru</string>
-	<string name="msg_delete_project">Apakah Anda yakin ingin menghapus proyek ini?</string>
 	<string name="msg_current_name_unavailable">Nama saat ini tidak tersedia!</string>
 	<string name="msg_cannnot_empty">Kolom tidak boleh kosong!</string>
 	<string name="api_key_saved_securely">Kunci API disimpan dengan aman.</string>
