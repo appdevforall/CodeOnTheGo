@@ -23,6 +23,7 @@ import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
 import org.appdevforall.codeonthego.lsp.kotlin.KotlinLanguageServer
+import org.appdevforall.codeonthego.lsp.kotlin.KotlinPayloadImpl
 import org.appdevforall.codeonthego.lsp.xml.XMLLanguageServer
 
 /**
@@ -33,7 +34,7 @@ object LspHandler {
 	fun registerLanguageServers() {
 		ILanguageServerRegistry.default.apply {
 			getServer(JavaLanguageServer.SERVER_ID) ?: register(JavaLanguageServer())
-			getServer(KotlinLanguageServer.SERVER_ID) ?: register(KotlinLanguageServer())
+			getServer(KotlinLanguageServer.SERVER_ID) ?: register(KotlinLanguageServer(KotlinPayloadImpl))
 			getServer(XMLLanguageServer.SERVER_ID) ?: register(XMLLanguageServer())
 		}
 		PluginLanguageSupport.registerServers()

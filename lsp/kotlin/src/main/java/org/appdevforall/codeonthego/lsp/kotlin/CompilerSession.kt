@@ -13,7 +13,7 @@ import org.appdevforall.codeonthego.projects.api.Workspace
 import org.slf4j.LoggerFactory
 
 /** The steps [CompilerSession] runs for each project update, on its own thread. */
-internal interface CompilerLifecycle<C : Any> {
+interface CompilerLifecycle<C : Any> {
 	/** Returns the indexing manager of the current project session. */
 	fun currentManager(): IndexingServiceManager
 
@@ -59,7 +59,7 @@ internal interface CompilerLifecycle<C : Any> {
  * a time on a single thread; updates that arrive while one is handled collapse into the latest. A
  * rebuild closes the old compiler before building the new one, so [current] is null meanwhile.
  */
-internal class CompilerSession<C : Any>(
+class CompilerSession<C : Any>(
 	scope: CoroutineScope,
 	private val lifecycle: CompilerLifecycle<C>,
 	dispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),

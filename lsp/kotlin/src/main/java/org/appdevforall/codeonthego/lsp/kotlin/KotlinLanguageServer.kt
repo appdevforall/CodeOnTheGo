@@ -27,7 +27,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.app.BaseApplication
-import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.eventbus.events.BuildCompletedEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
@@ -47,17 +46,9 @@ import org.appdevforall.codeonthego.indexing.service.IndexingServiceManager
 import org.appdevforall.codeonthego.lsp.api.ILanguageClient
 import org.appdevforall.codeonthego.lsp.api.ILanguageServer
 import org.appdevforall.codeonthego.lsp.api.IServerSettings
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.CompilationEnvironment
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.Compiler
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.KotlinModuleLayout
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.KotlinProjectModel
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.kotlinModuleLayout
 import org.appdevforall.codeonthego.lsp.kotlin.completion.KotlinSnippetRepository
-import org.appdevforall.codeonthego.lsp.kotlin.completion.codeComplete
-import org.appdevforall.codeonthego.lsp.kotlin.format.KotlinCodeFormatter
-import org.appdevforall.codeonthego.lsp.kotlin.navigation.findDefinitionAt
-import org.appdevforall.codeonthego.lsp.kotlin.navigation.findUsagesAt
-import org.appdevforall.codeonthego.lsp.kotlin.signaturehelp.doSignatureHelp
 import org.appdevforall.codeonthego.lsp.models.CodeFormatResult
 import org.appdevforall.codeonthego.lsp.models.CompletionParams
 import org.appdevforall.codeonthego.lsp.models.CompletionResult
@@ -78,14 +69,10 @@ import org.appdevforall.codeonthego.projects.api.Workspace
 import org.appdevforall.codeonthego.sqlite.CoGoSQLite
 import org.appdevforall.codeonthego.tasks.createJobCancelChecker
 import org.appdevforall.codeonthego.utils.DocumentUtils
-import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.ifNotEmpty
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
-import org.jetbrains.kotlin.config.JvmTarget
-import org.jetbrains.kotlin.config.LanguageVersion
-import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -98,7 +85,9 @@ import kotlin.io.path.extension
 /** The Kotlin source indexes' files under our SQLite (ADFA-7451) end with this; Android's wrote them without it. */
 private const val REQUERY_DB_SUFFIX = "-requery"
 
-class KotlinLanguageServer : ILanguageServer {
+class KotlinLanguageServer(
+	internal val payload: KotlinPayload,
+) : ILanguageServer {
 	/** Volatile: read by the session worker when it publishes a compiler, written by [connectClient]. */
 	@Volatile
 	private var _client: ILanguageClient? = null
@@ -114,7 +103,11 @@ class KotlinLanguageServer : ILanguageServer {
 				CoroutineExceptionHandler { _, t -> logger.warn("Uncaught exception in Kotlin language server coroutine", t) },
 		)
 	private val session = CompilerSession(scope, ProjectCompilerLifecycle())
-	private val compiler: Compiler?
+	private val backend: KotlinBackend?
+		get() = session.current
+
+	/** The backend the actions call; null before the first build and during a rebuild. */
+	internal val currentBackend: KotlinBackend?
 		get() = session.current
 
 	override val serverId: String = SERVER_ID
@@ -171,11 +164,11 @@ class KotlinLanguageServer : ILanguageServer {
 			return true
 		}
 
-		private fun closeInBackground(compiler: Compiler) {
+		private fun closeInBackground(backend: KotlinBackend) {
 			pendingClose =
 				closeExecutor.submit {
 					try {
-						compiler.close()
+						backend.close()
 					} catch (e: Throwable) {
 						// Throwable: an Error (e.g. "Project is already disposed") left in the Future
 						// would otherwise be rethrown by every later setup.
@@ -203,7 +196,7 @@ class KotlinLanguageServer : ILanguageServer {
 
 	override fun connectClient(client: ILanguageClient?) {
 		this._client = client
-		this.compiler?.updateLanguageClient(client)
+		this.backend?.updateLanguageClient(client)
 	}
 
 	/**
@@ -213,9 +206,6 @@ class KotlinLanguageServer : ILanguageServer {
 	private fun requireCompiler(file: Path) {
 		if (file.extension == KOTLIN_SOURCE_EXTENSION) session.demand()
 	}
-
-	/** Returns the [CompilationEnvironment] responsible for [file], or null if the compiler is not ready. */
-	internal fun compilationEnvironmentFor(file: Path): CompilationEnvironment? = compiler?.compilationEnvironmentFor(file)
 
 	override fun applySettings(settings: IServerSettings?) {
 		this._settings = settings
@@ -228,7 +218,7 @@ class KotlinLanguageServer : ILanguageServer {
 		session.submit(workspace)
 	}
 
-	private inner class ProjectCompilerLifecycle : CompilerLifecycle<Compiler> {
+	private inner class ProjectCompilerLifecycle : CompilerLifecycle<KotlinBackend> {
 		override fun currentManager() = ProjectManagerImpl.getInstance().indexingServiceManager
 
 		override fun prepare(
@@ -280,41 +270,25 @@ class KotlinLanguageServer : ILanguageServer {
 			workspace: Workspace,
 			layout: KotlinModuleLayout,
 			manager: IndexingServiceManager,
-		): Compiler {
-			logger.info("Creating analysis session")
-
-			val jvmTarget =
-				JvmTarget.fromString(IJdkDistributionProvider.DEFAULT_JAVA_VERSION)
-					?: JvmTarget.JVM_21
-
-			val model = KotlinProjectModel(manager.registry)
-			model.update(workspace, JvmPlatforms.jvmPlatformByTargetVersion(jvmTarget))
-
-			return Compiler(
-				layout = layout,
-				projectModel = model,
-				intellijPluginRoot = Paths.get(BaseApplication.baseInstance.applicationInfo.sourceDir),
-				jdkHome = Environment.JAVA_HOME.toPath(),
-				jdkRelease = IJdkDistributionProvider.DEFAULT_JAVA_RELEASE,
-				languageVersion = LanguageVersion.LATEST_STABLE,
+		): KotlinBackend =
+			payload.createBackend(
+				workspace,
+				layout,
+				manager,
+				Paths.get(BaseApplication.baseInstance.applicationInfo.sourceDir),
 			)
-		}
 
-		override fun close(compiler: Compiler) = closeInBackground(compiler)
+		override fun close(compiler: KotlinBackend) = closeInBackground(compiler)
 
 		override fun onReady(
 			workspace: Workspace,
-			compiler: Compiler,
+			compiler: KotlinBackend,
 		) {
 			compiler.updateLanguageClient(client)
 
 			// Already open files get no open event.
 			FileManager.activeDocuments.ifNotEmpty {
-				forEach { document ->
-					compiler
-						.compilationEnvironmentFor(document.file)
-						?.openFileIfNeeded(document.file)
-				}
+				compiler.openFilesIfNeeded(map { it.file })
 			}
 
 			KotlinSnippetRepository.init()
@@ -330,10 +304,7 @@ class KotlinLanguageServer : ILanguageServer {
 
 		logger.debug("complete(position={}, file={})", params.position, params.file)
 		requireCompiler(params.file)
-		return compiler
-			?.compilationEnvironmentFor(params.file)
-			?.let { context(it) { codeComplete(params) } }
-			?: CompletionResult.EMPTY
+		return backend?.complete(params) ?: CompletionResult.EMPTY
 	}
 
 	override suspend fun findReferences(params: ReferenceParams): ReferenceResult {
@@ -347,10 +318,7 @@ class KotlinLanguageServer : ILanguageServer {
 
 		logger.debug("findReferences(position={}, file={})", params.position, params.file)
 		requireCompiler(params.file)
-		return compiler
-			?.compilationEnvironmentFor(params.file)
-			?.let { context(it) { findUsagesAt(params) } }
-			?: ReferenceResult.empty()
+		return backend?.findReferences(params) ?: ReferenceResult.empty()
 	}
 
 	override suspend fun findDefinition(params: DefinitionParams): DefinitionResult {
@@ -364,15 +332,12 @@ class KotlinLanguageServer : ILanguageServer {
 
 		logger.debug("findDefinition(position={}, file={})", params.position, params.file)
 		requireCompiler(params.file)
-		return compiler
-			?.compilationEnvironmentFor(params.file)
-			?.let { context(it) { findDefinitionAt(params) } }
-			?: DefinitionResult.empty()
+		return backend?.findDefinition(params) ?: DefinitionResult.empty()
 	}
 
 	override suspend fun expandSelection(params: ExpandSelectionParams): Range = params.selection
 
-	override fun formatCode(params: FormatCodeParams?): CodeFormatResult = KotlinCodeFormatter.format(requireNotNull(params).content)
+	override fun formatCode(params: FormatCodeParams?): CodeFormatResult = payload.format(requireNotNull(params).content)
 
 	override suspend fun signatureHelp(params: SignatureHelpParams): SignatureHelp {
 		if (!settings.signatureHelpEnabled()) {
@@ -385,10 +350,7 @@ class KotlinLanguageServer : ILanguageServer {
 
 		logger.debug("signatureHelp(position={}, file={})", params.position, params.file)
 		requireCompiler(params.file)
-		return compiler
-			?.compilationEnvironmentFor(params.file)
-			?.let { context(it) { doSignatureHelp(params) } }
-			?: SignatureHelp.empty()
+		return backend?.signatureHelp(params) ?: SignatureHelp.empty()
 	}
 
 	override suspend fun analyze(file: Path): DiagnosticResult {
@@ -415,10 +377,7 @@ class KotlinLanguageServer : ILanguageServer {
 			return DiagnosticResult(file, ArrayList())
 		}
 
-		return compiler
-			?.compilationEnvironmentForKotlinPath(file)
-			?.diagnosticsFor(file, createJobCancelChecker())
-			?: DiagnosticResult.NO_UPDATE
+		return backend?.diagnostics(file, createJobCancelChecker()) ?: DiagnosticResult.NO_UPDATE
 	}
 
 	@Subscribe(threadMode = ThreadMode.ASYNC)
@@ -429,9 +388,7 @@ class KotlinLanguageServer : ILanguageServer {
 		}
 
 		requireCompiler(event.openedFile)
-		compiler
-			?.compilationEnvironmentFor(event.openedFile)
-			?.onFileOpen(event.openedFile)
+		backend?.onFileOpen(event.openedFile)
 	}
 
 	@Subscribe(threadMode = ThreadMode.ASYNC)
@@ -441,9 +398,7 @@ class KotlinLanguageServer : ILanguageServer {
 			return
 		}
 
-		compiler
-			?.compilationEnvironmentFor(event.changedFile)
-			?.onFileContentChanged(event.changedFile)
+		backend?.onFileContentChanged(event.changedFile)
 	}
 
 	@Subscribe(threadMode = ThreadMode.ASYNC)
@@ -453,9 +408,7 @@ class KotlinLanguageServer : ILanguageServer {
 			return
 		}
 
-		compiler
-			?.compilationEnvironmentFor(event.closedFile)
-			?.onFileClosed(event.closedFile)
+		backend?.onFileClosed(event.closedFile)
 	}
 
 	@Subscribe(threadMode = ThreadMode.ASYNC)
@@ -465,16 +418,14 @@ class KotlinLanguageServer : ILanguageServer {
 			return
 		}
 
-		compiler
-			?.compilationEnvironmentFor(event.savedFile)
-			?.onFileSaved(event.savedFile)
+		backend?.onFileSaved(event.savedFile)
 	}
 
 	@Subscribe
 	@Suppress("unused")
 	fun onBuildCompleted(event: BuildCompletedEvent) {
 		Sentry.addBreadcrumb("onBuildCompleted: result=${event.result}")
-		compiler?.refreshSources()
+		backend?.refreshSources()
 	}
 
 	@Subscribe
@@ -485,11 +436,7 @@ class KotlinLanguageServer : ILanguageServer {
 			return
 		}
 
-		scope.launch {
-			runCatching { compiler?.compilationEnvironmentFor(path) }
-				.getOrNull()
-				?.onFileCreated(path)
-		}
+		scope.launch { backend?.onFileCreated(path) }
 	}
 
 	@Subscribe
@@ -500,11 +447,7 @@ class KotlinLanguageServer : ILanguageServer {
 			return
 		}
 
-		scope.launch {
-			runCatching { compiler?.compilationEnvironmentFor(path) }
-				.getOrNull()
-				?.onFileChangedOnDisk(path)
-		}
+		scope.launch { backend?.onFileChangedOnDisk(path) }
 	}
 
 	@Subscribe
@@ -516,11 +459,7 @@ class KotlinLanguageServer : ILanguageServer {
 			return
 		}
 
-		scope.launch {
-			runCatching { compiler?.compilationEnvironmentForKotlinPath(path) }
-				.getOrNull()
-				?.onFileRemoved(path)
-		}
+		scope.launch { backend?.onFileRemoved(path) }
 	}
 
 	@Subscribe
@@ -530,45 +469,9 @@ class KotlinLanguageServer : ILanguageServer {
 		val toPath = event.newFile.toPath()
 
 		scope.launch {
-			// One read: a rebuild can swap the compiler between two reads of the property.
-			val compiler = compiler ?: return@launch
-			// The old path no longer exists, so only its extension can say it was Kotlin.
-			val oldIsKotlinFile = DocumentUtils.hasKotlinExtension(fromPath)
-			val newIsKotlinFile = DocumentUtils.isKotlinFile(toPath)
-
-			if (!oldIsKotlinFile && newIsKotlinFile) {
-				// only the new file is a Kotlin file
-				// so just submit it for indexing
-				compiler
-					.compilationEnvironmentFor(toPath)
-					?.onFileCreated(toPath)
-				return@launch
-			}
-
-			if (oldIsKotlinFile && !newIsKotlinFile) {
-				// only the old file was a Kotlin file
-				// so just remove it from the index
-				compiler
-					.compilationEnvironmentForKotlinPath(fromPath)
-					?.onFileRemoved(fromPath)
-				return@launch
-			}
-
-			// Path-based, so a .kts side yields no environment instead of the kind-based overload's throw.
-			val fromEnv = runCatching { compiler.compilationEnvironmentForKotlinPath(fromPath) }.getOrNull()
-			val toEnv = runCatching { compiler.compilationEnvironmentForKotlinPath(toPath) }.getOrNull()
-
-			if (fromEnv != null && fromEnv == toEnv) {
-				// file was renamed within the same compilation environment
-				toEnv.onFileMoved(fromPath, toPath)
-				return@launch
-			}
-
-			// file may have been moved from one compilation environment to another
-			// remove from old env's index
-			// and submit to the new env for indexing
-			fromEnv?.onFileRemoved(fromPath)
-			toEnv?.onFileCreated(toPath)
+			// One read: a rebuild can swap the backend between two reads of the property.
+			val backend = backend ?: return@launch
+			backend.onFileRenamed(fromPath, toPath)
 		}
 	}
 }

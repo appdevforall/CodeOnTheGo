@@ -142,7 +142,7 @@ data class ExtractionPlan(
  * expression in Kotlin, and a plain collapse turns `items\n\t.filter { ... }` into
  * `items .filter { ... }`, which reads as a typo in a list the user is choosing from.
  */
-internal fun collapseForLabel(
+fun collapseForLabel(
 	text: String,
 	maxLength: Int = 80,
 ): String {

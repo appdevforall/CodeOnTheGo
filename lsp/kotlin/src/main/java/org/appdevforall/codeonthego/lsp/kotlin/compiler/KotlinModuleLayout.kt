@@ -20,7 +20,7 @@ import java.nio.file.Path
  * @property modules One entry per source module, in workspace order, each Gradle module's main
  *   sources followed by its test sources.
  */
-internal data class KotlinModuleLayout(
+data class KotlinModuleLayout(
 	val bootClassPaths: List<Path>,
 	val libraries: Set<Path>,
 	val modules: List<SourceModuleLayout>,
@@ -39,7 +39,7 @@ internal data class KotlinModuleLayout(
  * @property friends Paths of the modules whose `internal` declarations this one may use: a test
  *   module's main module.
  */
-internal data class SourceModuleLayout(
+data class SourceModuleLayout(
 	val path: String,
 	val name: String,
 	val sourceRoots: Set<Path>,
@@ -62,7 +62,7 @@ internal fun testModulePath(
  * Module dependencies and compile classpaths are resolved through the global
  * `IProjectManager.getInstance().workspace`, not this one, and come out empty while it is null.
  */
-internal fun Workspace.kotlinModuleLayout(): KotlinModuleLayout {
+fun Workspace.kotlinModuleLayout(): KotlinModuleLayout {
 	val moduleProjects =
 		subProjects
 			.filterIsInstance<ModuleProject>()

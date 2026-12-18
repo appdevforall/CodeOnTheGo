@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.utils
 
-import org.appdevforall.codeonthego.lsp.kotlin.actions.ImplementMembersAction
+import org.appdevforall.codeonthego.lsp.kotlin.actions.computeImplementMembersEdit
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.lsp.models.TextEdit
 import org.appdevforall.codeonthego.progress.ICancelChecker
@@ -16,7 +16,7 @@ class ImplementMembersEndToEndTest : KtLspTest() {
 	): List<TextEdit> {
 		createSourceFile("Main.kt", content)
 		val mainPath = env.sourceRoots.first().resolve("Main.kt")
-		return ImplementMembersAction().computeImplementMembersEdit(env, mainPath, caret, ICancelChecker.NOOP)
+		return computeImplementMembersEdit(env, mainPath, caret, ICancelChecker.NOOP)
 	}
 
 	/** Applies a single edit's newText over its [TextEdit.range] index span, returning the resulting text. */

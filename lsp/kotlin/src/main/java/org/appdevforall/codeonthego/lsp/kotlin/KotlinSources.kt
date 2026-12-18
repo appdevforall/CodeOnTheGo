@@ -16,7 +16,7 @@ private val logger = LoggerFactory.getLogger("org.appdevforall.codeonthego.lsp.k
  * True if [root] holds a .kt or .kts file. A walk that fails counts as true: Gradle rewrites
  * build/generated roots during a build, and a failed check must cost a build, not the compiler.
  */
-internal fun containsKotlinSource(
+fun containsKotlinSource(
 	root: Path,
 	walk: (Path) -> Stream<Path> = { Files.walk(it) },
 ): Boolean =

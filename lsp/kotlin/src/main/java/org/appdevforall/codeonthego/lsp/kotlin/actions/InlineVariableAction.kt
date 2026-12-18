@@ -13,7 +13,6 @@ import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineMode
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineRefusal
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineReport
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineVariablePlan
-import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildInlineVariablePlan
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.buildInlineVariableRewrites
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.reportFor
 import org.appdevforall.codeonthego.lsp.models.CodeActionItem
@@ -64,19 +63,18 @@ class InlineVariableAction : BaseKotlinCodeAction() {
 			data.get<KotlinLanguageServer>()
 				?: return InlineVariablePlan.refused(InlineRefusal.CouldNotAnalyse)
 		val nioPath = data.requireFile().toPath()
-		val env =
-			server.compilationEnvironmentFor(nioPath)
+		val backend =
+			server.currentBackend
 				?: return InlineVariablePlan.refused(InlineRefusal.CouldNotAnalyse)
 
 		val cursor = data.requireEditor().cursor
-		return buildInlineVariablePlan(
-			env = env,
-			nioPath = nioPath,
+		return backend.inlineVariablePlan(
+			nioPath,
 			// The selection start: a user who selected the whole name still points at its first character.
-			offset = minOf(cursor.left, cursor.right),
-			documentVersion = documentVersionOf(nioPath),
+			minOf(cursor.left, cursor.right),
+			documentVersionOf(nioPath),
 			// Ties the analysis to this action's coroutine: cancelling the action aborts the analysis.
-			cancelChecker = createJobCancelChecker(),
+			createJobCancelChecker(),
 		)
 	}
 
