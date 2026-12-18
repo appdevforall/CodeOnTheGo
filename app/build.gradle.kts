@@ -165,8 +165,6 @@ android {
 
 			// Beider-Morse phonetic rule data (commons-codec); unused, no code calls the phonetic encoders.
 			excludes += "org/apache/commons/codec/language/bm/**"
-			// JLine console resources bundled in the Kotlin analysis-api jar; used headlessly, no REPL/console.
-			excludes += "org/jetbrains/kotlin/org/jline/**"
 			// IntelliJ plugin K2-mode compatibility manifest; meaningless outside a real IntelliJ session.
 			excludes += "pluginsCompatibleWithK2Mode.txt"
 			// Raw .proto sources: protobuf well-known types from protobuf jars, plus our own
@@ -417,6 +415,8 @@ dependencies {
 	// Kotlin
 	implementation(libs.androidx.core.ktx)
 	implementation(libs.common.kotlin)
+	// Resident for plugins and the stdlib's reflection lookup, wherever the Kotlin compiler lives (ADFA-7712).
+	implementation(libs.common.kotlin.reflect)
 
 	// Dependencies in composite build
 	implementation(libs.composite.appintro)
