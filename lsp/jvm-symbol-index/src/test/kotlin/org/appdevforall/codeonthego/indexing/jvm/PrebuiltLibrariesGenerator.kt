@@ -20,8 +20,8 @@ import java.io.File
  *
  * Each distinct content identity is scanned once and exported to `<hex>.db` in [OUT_DIR], and
  * [PrebuiltLibraries.MANIFEST] lists each as `identity<TAB><hex>.db.br<TAB>rows`: the build compresses each
- * file to that name. A JAR whose identity is a path identity (an unreadable zip), or that fails to scan, is
- * left out with a warning, so the phone scans it.
+ * file to that name. A JAR whose identity is a path identity (an unreadable zip), or that fails to scan,
+ * fails the build: shipped without it, every phone would scan it.
  */
 @RunWith(RobolectricTestRunner::class)
 class PrebuiltLibrariesGenerator {
@@ -45,6 +45,7 @@ class PrebuiltLibrariesGenerator {
 				.map { File(listFile.parentFile, "jars/$it") }
 				.sortedBy { it.path }
 
+		val failures = mutableListOf<String>()
 		val manifest = StringBuilder(PrebuiltLibraries.MANIFEST_HEADER).append("\nformat ${JvmSymbolIndex.FORMAT_VERSION}\n")
 		context.deleteDatabase(DB_NAME)
 		runBlocking {
@@ -60,7 +61,7 @@ class PrebuiltLibrariesGenerator {
 				index.linkPaths(links, 0L)
 				for (link in links.distinctBy { it.identity }) {
 					if (!link.identity.startsWith(JarContentIdentity.CONTENT_PREFIX)) {
-						println("Skipping ${link.path}: no content identity")
+						failures += "${link.path}: no content identity"
 						continue
 					}
 					val name = link.identity.removePrefix(JarContentIdentity.CONTENT_PREFIX)
@@ -70,7 +71,7 @@ class PrebuiltLibrariesGenerator {
 							index.insertSource(link.identity, link.identity, entries)
 							index.exportSource(link.identity, File(out, "$name.db"))
 						} catch (e: Exception) {
-							System.err.println("WARNING: skipping ${link.path}, which failed to index: $e")
+							failures += "${link.path}: $e"
 							continue
 						}
 					manifest.append("${link.identity}\t$name.db.br\t$rows\n")
@@ -78,6 +79,7 @@ class PrebuiltLibrariesGenerator {
 			}
 		}
 		context.deleteDatabase(DB_NAME)
+		check(failures.isEmpty()) { "Failed to prebuild ${failures.size} libraries:\n" + failures.joinToString("\n") }
 		File(out, PrebuiltLibraries.MANIFEST).writeText(manifest.toString())
 	}
 
