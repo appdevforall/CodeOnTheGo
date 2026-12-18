@@ -29,6 +29,8 @@
 #include "ALog-priv.h"
 #include "android_database_SQLiteCommon.h"
 #include "CursorWindow.h"
+// Code on the Go (ADFA-7457): Android's SQL functions, in src/main/cpp
+#include "cogo_android.h"
 
 // Set to 1 to use UTF16 storage for localized indexes.
 #define UTF16_STORAGE 0
@@ -176,8 +178,8 @@ static jlong nativeOpen(JNIEnv* env, jclass clazz, jstring pathStr, jint openFla
     }
 
     // Register custom Android functions.
-#if 0
-    err = register_android_functions(db, UTF16_STORAGE);
+    // Code on the Go (ADFA-7457): ours, from AOSP's, in src/main/cpp/cogo_android.cpp
+    err = cogo_register_android_functions(db);
     if (err) {
         env->ReleaseStringUTFChars(pathStr, pathChars);
         env->ReleaseStringUTFChars(labelStr, labelChars);
@@ -185,7 +187,6 @@ static jlong nativeOpen(JNIEnv* env, jclass clazz, jstring pathStr, jint openFla
         sqlite3_close(db);
         return 0;
     }
-#endif
 
     // Create wrapper object.
     SQLiteConnection* connection = new SQLiteConnection(db, openFlags, pathChars, labelChars);
@@ -952,10 +953,13 @@ static jboolean nativeHasCodec(JNIEnv* env, jobject clazz){
 
 static void nativeLoadExtension(JNIEnv* env, jobject clazz,
                                 jlong connectionPtr, jstring file, jstring proc) {
-    char* errorMessage;
+    char* errorMessage = NULL;
 
     SQLiteConnection* connection = reinterpret_cast<SQLiteConnection*>(connectionPtr);
-    int result = sqlite3_enable_load_extension(connection->db, 1);
+    // Code on the Go: turn on loading extensions from this call only, not the SQL function
+    // load_extension(), which sqlite3_enable_load_extension also turns on and which would let any SQL
+    // run on this database load native code (ADFA-7457).
+    int result = sqlite3_db_config(connection->db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 1, NULL);
     if (result == SQLITE_OK) {
         const char* fileChars = env->GetStringUTFChars(file, NULL);
         const char* procChars = NULL;
