@@ -3,17 +3,13 @@ package org.appdevforall.codeonthego.indexing.jvm
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.kotlin.com.intellij.mock.MockApplication
-import org.jetbrains.kotlin.com.intellij.openapi.application.ApplicationManager
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
-import org.jetbrains.kotlin.com.intellij.openapi.vfs.impl.jar.CoreJarFileSystem
-import org.jetbrains.org.objectweb.asm.ClassWriter
-import org.jetbrains.org.objectweb.asm.Opcodes
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
 import java.io.File
 import java.util.jar.Attributes
 import java.util.jar.JarEntry
@@ -75,24 +71,5 @@ class CombinedJarScannerMultiReleaseTest {
 		val jar = multiReleaseJar()
 
 		assertOnlyBaseClasses(runBlocking { CombinedJarScanner.scan(jar.toPath(), "mr").toList() })
-	}
-
-	@Test
-	fun `a virtual file scan skips versioned entries`() {
-		val jar = multiReleaseJar()
-		val disposable = Disposer.newDisposable()
-		val jarFileSystem = CoreJarFileSystem()
-		try {
-			// Reading a jar entry's contents consults the application's file size limits.
-			ApplicationManager.setApplication(MockApplication(disposable), disposable)
-			val root = jarFileSystem.findFileByPath("${jar.absolutePath}!/")!!
-
-			assertOnlyBaseClasses(CombinedJarScanner.scan(root, "mr").toList())
-		} finally {
-			// The handler this test opened for the jar keeps its file handle open; releasing it here
-			// is what lets TemporaryFolder delete the jar afterwards.
-			jarFileSystem.clearHandlersCache()
-			Disposer.dispose(disposable)
-		}
 	}
 }
