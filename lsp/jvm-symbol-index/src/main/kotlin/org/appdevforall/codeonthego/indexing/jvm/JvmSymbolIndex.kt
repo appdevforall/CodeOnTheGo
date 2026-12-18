@@ -9,10 +9,12 @@ import org.appdevforall.codeonthego.indexing.FilteredIndex
 import org.appdevforall.codeonthego.indexing.IndexSessionLifetime
 import org.appdevforall.codeonthego.indexing.IndexWriteSettings
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
+import org.appdevforall.codeonthego.indexing.api.ContentAddressedSources
 import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.api.IndexQueryBuilder
 import org.appdevforall.codeonthego.indexing.api.WritableIndex
 import org.appdevforall.codeonthego.indexing.api.indexQuery
+import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor.KEY_COMPLETION
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor.KEY_CONTAINING_CLASS
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor.KEY_KIND
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolDescriptor.KEY_NAME
@@ -22,6 +24,7 @@ import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex.Companion.DB_NAM
 import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex.Companion.INDEX_NAME_LIBRARY
 import org.appdevforall.codeonthego.indexing.util.BackgroundIndexer
 import java.io.Closeable
+import java.io.File
 
 /**
  * An index of symbols from JVM source and binary files.
@@ -67,8 +70,20 @@ open class JvmSymbolIndex(
 		 * Version 6 (ADFA-7436) stores integer source numbers, integer
 		 * kinds and languages, and a payload without the key, source id, short name and package, and
 		 * drops the kind, language and exact-name indexes.
+		 *
+		 * Version 7 (ADFA-7435) keys the JAR indexes' sources by content identity, adds the paths table
+		 * that maps each JAR path to its source, and the `_last_used` column that pruning reads.
+		 *
+		 * Version 8 (ADFA-7439) stores each row's [CompletionCandidate] and indexes candidates by name.
+		 *
+		 * Version 9 (ADFA-7485) drops the key index, which no query used, and a payload that repeated
+		 * the kind, language, containing class and receiver type columns, and the name the key spells.
+		 * It stores each package and containing class once and refers to it by number.
+		 *
+		 * Version 10 (ADFA-7485) keys rows by a 64-bit hash of the key, stores the key without its
+		 * containing class, and indexes the name with COLLATE NOCASE instead of a second, lowercased column.
 		 */
-		const val FORMAT_VERSION = 6
+		const val FORMAT_VERSION = 10
 
 		/**
 		 * Create (or get) a JVM symbol index backed by SQLite.
@@ -77,15 +92,18 @@ open class JvmSymbolIndex(
 		 * @param dbName The name of the database. Defaults to [DB_NAME_DEFAULT].
 		 * @param indexName The name of the index. Defaults to [INDEX_NAME_LIBRARY].
 		 * @param lifetime The project session owning the index, or null if it has none.
+		 * @param contentIdentity Whether sources are keyed by content; true for the JAR indexes.
 		 * @param writeSettings How the index writes. [IndexWriteSettings.BULK] suits an index filled by
 		 *   passes that end in [optimizeAfter], which truncates the log; one updated file by file, such
 		 *   as the Kotlin source index, needs the defaults, or its log grows to about 40 MB.
+		 *   [IndexWriteSettings.BUILD] is for a new database built in one go.
 		 */
 		fun createSqliteIndex(
 			context: Context,
 			dbName: String,
 			indexName: String,
 			lifetime: IndexSessionLifetime? = null,
+			contentIdentity: Boolean = false,
 			writeSettings: IndexWriteSettings = IndexWriteSettings.BULK,
 		): JvmSymbolIndex {
 			val cache =
@@ -97,6 +115,7 @@ open class JvmSymbolIndex(
 					name = indexName,
 					writeSettings = writeSettings,
 					lifetime = lifetime,
+					contentIdentity = contentIdentity,
 				)
 
 			val indexer = BackgroundIndexer(cache)
@@ -118,6 +137,7 @@ open class JvmSymbolIndex(
 	 * @param provider     Lambda returning a [Flow] of entries. Resources the flow opens
 	 *                     (e.g. a JAR) are released when collection completes, fails or is
 	 *                     cancelled, so Flow operators such as `.filter {}` are safe.
+	 * @param importer     Writes the source from prebuilt rows instead, falling back to [provider] if it fails.
 	 * @return The launched job, or the already-running job for the same fingerprint if one exists.
 	 * @see BackgroundIndexer.indexSource
 	 */
@@ -125,14 +145,52 @@ open class JvmSymbolIndex(
 		sourceId: String,
 		skipIfExists: Boolean = true,
 		fingerprint: String? = null,
+		importer: (suspend (sourceId: String) -> Int)? = null,
 		provider: (sourceId: String) -> Flow<JvmSymbol>,
-	): Job = indexer.indexSource(sourceId, skipIfExists, fingerprint, provider)
+	): Job = indexer.indexSource(sourceId, skipIfExists, fingerprint, importer, provider)
+
+	/**
+	 * Replaces [sourceId]'s rows with those exported to [file] (ADFA-7441); see [SQLiteIndex.importSource].
+	 * Returns the number of rows, and throws [UnsupportedOperationException] unless the backing index is SQLite.
+	 */
+	suspend fun importSource(
+		sourceId: String,
+		fingerprint: String,
+		file: File,
+	): Int {
+		val sqlite = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Only a SQLite index imports")
+		return sqlite.importSource(sourceId, fingerprint, file)
+	}
+
+	/** See [SQLiteIndex.createTableIndexes]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun createTableIndexes() = sqlite().createTableIndexes()
+
+	/** See [SQLiteIndex.setPinned]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun setPinned(
+		identity: String,
+		bundle: Int,
+	) = sqlite().setPinned(identity, bundle)
+
+	/** See [SQLiteIndex.updatePins]; throws [UnsupportedOperationException] unless the backing index is SQLite. */
+	suspend fun updatePins(
+		bundle: Int,
+		shipped: Set<String>,
+	) = sqlite().updatePins(bundle, shipped)
+
+	private fun sqlite(): SQLiteIndex<*> = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Not a SQLite index")
 
 	/** Returns the fingerprint [sourceId] was last indexed with, or `null` if it has none. */
 	suspend fun sourceFingerprint(sourceId: String): String? = backing.sourceFingerprint(sourceId)
 
 	/** Returns every source's last-indexed fingerprint, keyed by source id. */
 	suspend fun sourceFingerprints(): Map<String, String> = backing.sourceFingerprints()
+
+	/** The backing index's content-addressed view, or null when its sources are paths. */
+	val contentSources: ContentAddressedSources?
+		get() = (backing as? ContentAddressedSources)?.takeIf { it.isContentAddressed }
+
+	/** Optimizes the backing index now, which also truncates its write-ahead log; see [optimizeAfter]. */
+	suspend fun optimize() = backing.optimize()
 
 	/**
 	 * Find symbols matching the given prefix.
@@ -246,6 +304,37 @@ open class JvmSymbolIndex(
 			this.limit = limit
 		},
 	)
+
+	/**
+	 * Completion candidates of [candidate]'s kind whose name starts with [prefix], ignoring case; in name
+	 * order from a SQLite-backed index, served by its partial (completion, name) index.
+	 */
+	fun findCompletionCandidatesByPrefix(
+		prefix: String,
+		candidate: CompletionCandidate,
+		limit: Int,
+	): Sequence<JvmSymbol> =
+		query(
+			indexQuery {
+				eq(KEY_COMPLETION, candidate.name)
+				prefix(KEY_NAME, prefix)
+				this.limit = limit
+			},
+		)
+
+	/** Completion candidates of [candidate]'s kind named exactly [name]; see [findCompletionCandidatesByPrefix]. */
+	fun findCompletionCandidatesNamed(
+		name: String,
+		candidate: CompletionCandidate,
+		limit: Int,
+	): Sequence<JvmSymbol> =
+		query(
+			indexQuery {
+				eq(KEY_COMPLETION, candidate.name)
+				eq(KEY_NAME, name)
+				this.limit = limit
+			},
+		)
 
 	/**
 	 * Top-level classes named exactly [simpleName] in any of [sourceIds], up to [limit].
