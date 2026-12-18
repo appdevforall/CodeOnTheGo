@@ -32,18 +32,16 @@ externalAssets {
 	}
 }
 
-/*
- * ADFA-7712: drop what the jar bundles that is not the compiler.
- * - kotlin-reflect (kotlin/reflect/**, its Java 9 copy and its service files): the app ships
- *   kotlin-reflect at the stdlib's version instead (below). The stdlib finds it through the app's
- *   class loader, so it must not move with the compiler when the compiler is loaded on demand.
- *   The jar calls only its public API (KClasses, KAnnotatedElements, KCallablesJvm, KTypesJvm,
- *   ReflectJvmMapping).
- * - JLine: only the scripting REPL's ConsoleReplCommandReader uses it, and nothing runs a REPL.
- * - META-INF/versions: Android ignores multi-release entries; after the above it held only
- *   StreamEx's Java 9 variant and a module-info.
- * The unit tests compile and run against this same jar, so they see what the device sees.
- */
+// ADFA-7712: drop what the jar bundles that is not the compiler.
+// - kotlin-reflect (kotlin/reflect/**, its Java 9 copy and its service files): the app ships
+//   kotlin-reflect at the stdlib's version instead (below). The stdlib finds it through the app's
+//   class loader, so it must not move with the compiler when the compiler is loaded on demand.
+//   The jar calls only its public API (KClasses, KAnnotatedElements, KCallablesJvm, KTypesJvm,
+//   ReflectJvmMapping).
+// - JLine: only the scripting REPL's ConsoleReplCommandReader uses it, and nothing runs a REPL.
+// - META-INF/versions: Android ignores multi-release entries; after the above it held only
+//   StreamEx's Java 9 variant and a module-info.
+// The unit tests compile and run against this same jar, so they see what the device sees.
 val stripKtAndroidJar by tasks.registering(Jar::class) {
 	archiveFileName.set("kt-android-stripped.jar")
 	destinationDirectory.set(layout.buildDirectory.dir("ktAndroidStripped"))
