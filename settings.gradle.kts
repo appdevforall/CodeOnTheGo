@@ -174,6 +174,8 @@ include(
 	":subprojects:sqlite-android",
 	":subprojects:sqlite-debugger",
 	":subprojects:sqlite-js",
+	":subprojects:target-control",
+	":subprojects:target-runtime",
 	":subprojects:tooling-api",
 	":subprojects:tooling-api-events",
 	":subprojects:tooling-api-impl",

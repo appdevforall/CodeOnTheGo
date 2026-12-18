@@ -62,6 +62,8 @@ private val disableCoreLibDesugaringForModules =
 		":subprojects:sqlite-debugger",
 		// The SQLite of CoGo's own databases and of apps built with CoGo (ADFA-7451).
 		":subprojects:sqlite-android",
+		// Injected into debuggable and profileable apps built with CoGo like :logsender (ADFA-7720).
+		":subprojects:target-runtime",
 	)
 
 /**

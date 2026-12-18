@@ -104,6 +104,9 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 				// Add logsender.aar
 				registerLogSenderAarCopierTask(variant, variantNameCapitalized)
 
+				// Add target-runtime.aar (ADFA-7720)
+				registerTargetRuntimeAarCopierTask(variant, variantNameCapitalized)
+
 				// Plugin zips are skipped for split-assets variants (see registerAppZipCopierTask).
 				registerAppZipCopierTask(
 					variant = variant,
@@ -227,6 +230,33 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 		) { project ->
 			project.layout.buildDirectory.file("outputs/aar/logsender-$flavorName-release.aar")
 		}
+	}
+
+	/**
+	 * The control-channel runtime, extracted by ToolsManager and injected into apps by
+	 * TargetRuntimePlugin. Pure Java, so both flavors' AARs are identical and the asset name is
+	 * flavor-agnostic, like quickbuild-runtime.aar. :app does not depend on the module (its
+	 * manifest must not merge into CoGo), hence the evaluationDependsOn.
+	 */
+	private fun Project.registerTargetRuntimeAarCopierTask(
+		variant: Variant,
+		variantName: String,
+	) {
+		evaluationDependsOn(":subprojects:target-runtime")
+		val flavorName = variant.flavorName!!
+		val copyArtifactTask =
+			tasks.register<AddFileToAssetsTask>("copy${variantName}TargetRuntimeAar") {
+				val runtimeProject = project.rootProject.project(":subprojects:target-runtime")
+				dependsOn(runtimeProject.tasks.named("assemble${flavorName.capitalized()}Release"))
+				inputFile.set(runtimeProject.layout.buildDirectory.file("outputs/aar/target-runtime-$flavorName-release.aar"))
+				baseAssetsPath.set("data/common")
+				fileName.set("target-runtime.aar")
+			}
+
+		variant.sources.assets?.addGeneratedSourceDirectory(
+			copyArtifactTask,
+			AddFileToAssetsTask::outputDirectory,
+		)
 	}
 
 	private inline fun <reified T : AddFileToAssetsTask> Project.addProjectArtifactToAssets(

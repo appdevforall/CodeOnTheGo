@@ -65,6 +65,16 @@ public final class GradlePluginConfig {
 	public static final String PROPERTY_LOG_SENDER_AAR = "androidide.logsender.aar";
 
 	/**
+	 * Property to inject the target runtime (the control channel to CoGo that replaces Shizuku, ADFA-7720) into debuggable variants. Value can be <code>true</code> or <code>false</code>.
+	 */
+	public static final String PROPERTY_TARGET_RUNTIME_ENABLED = "cotg.targetruntime.enabled";
+
+	/**
+	 * The path to the target runtime AAR file.
+	 */
+	public static final String PROPERTY_TARGET_RUNTIME_AAR = "cotg.targetruntime.aar";
+
+	/**
 	 * Property that is set in tests to indicate that the plugin is being applied in a test environment.
 	 * <p>
 	 * <b>This is an internal property and should not be manually set by users.</b>

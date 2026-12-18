@@ -66,6 +66,8 @@ import org.appdevforall.codeonthego.tooling.api.ForwardingToolingApiClient
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_JDWP_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_ENABLED
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_TARGET_RUNTIME_AAR
+import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_TARGET_RUNTIME_ENABLED
 import org.appdevforall.codeonthego.tooling.api.IToolingApiClient
 import org.appdevforall.codeonthego.tooling.api.IToolingApiServer
 import org.appdevforall.codeonthego.tooling.api.messages.BuildId
@@ -726,6 +728,10 @@ class GradleBuildService :
 		extraArgs.add("-P${PROPERTY_JDWP_ENABLED}=$enableJdwp")
 		extraArgs.add("-P${PROPERTY_LOG_SENDER_ENABLED}=$enableLogSender")
 		extraArgs.add("-P${PROPERTY_LOG_SENDER_AAR}=${Environment.LOGSENDER_AAR.absolutePath}")
+		// TODO(ADFA-7162): true for debug builds when the ADFA-7723 experiment is on; nothing uses the
+		// runtime before then, so no build carries it yet.
+		extraArgs.add("-P${PROPERTY_TARGET_RUNTIME_ENABLED}=false")
+		extraArgs.add("-P${PROPERTY_TARGET_RUNTIME_AAR}=${Environment.TARGET_RUNTIME_AAR.absolutePath}")
 
 		extraArgs.addAll(relocatedBuildOutputArgs(isSync))
 
