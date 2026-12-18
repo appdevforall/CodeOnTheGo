@@ -52,6 +52,7 @@ class DebuggerService : Service() {
 	private val serviceScope = CoroutineScope(Dispatchers.Default)
 
 	internal var targetPackage: String? = null
+	private var isAttached = false
 
 	// Apps connect to the host service without creating it, so a debug session keeps it created.
 	private var hostConnection: ServiceConnection? = null
@@ -98,21 +99,14 @@ class DebuggerService : Service() {
 		ourForegroundActivity: Activity? = IDEApplication.instance.foregroundActivity,
 	) {
 		logger.debug("onForegroundAppChanged(event={})", foregroundAppState)
-		val packageNames = foregroundAppState.packageNames
-
-		val isCotg = BuildInfo.PACKAGE_NAME in packageNames
-		val isEditorActivityInForeground = ourForegroundActivity is BaseEditorActivity
-		logger.debug(
-			"isCotg={}, isEditorActivityInForeground={}",
-			isCotg,
-			isEditorActivityInForeground,
+		setOverlayVisibility(
+			shouldShowOverlay(
+				foregroundAppState,
+				ourForegroundActivity,
+				targetPackage,
+				isAttached,
+			),
 		)
-
-		if ((isCotg && isEditorActivityInForeground) || (targetPackage != null && targetPackage in packageNames)) {
-			showOverlay()
-		} else {
-			hideOverlay()
-		}
 	}
 
 	private fun bindTargetControlHost() {
@@ -197,7 +191,8 @@ class DebuggerService : Service() {
 	}
 
 	fun onConnectionStateUpdated(newState: DebuggerConnectionState) {
-		setOverlayVisibility(newState >= DebuggerConnectionState.ATTACHED)
+		isAttached = newState >= DebuggerConnectionState.ATTACHED
+		setOverlayVisibility(isAttached)
 		overlayManager?.refreshActions()
 	}
 
@@ -222,4 +217,24 @@ class DebuggerService : Service() {
 		// if the service is killed by the system, there is no point in restarting it
 		return START_NOT_STICKY
 	}
+}
+
+/**
+ * Only the Shizuku server reports the foreground app. Without it (debugging without pairing,
+ * ADFA-7162) the state stays [ForegroundAppState.EMPTY], so the overlay shows for as long as a VM
+ * is attached, except over a CoGo screen other than the editor. That includes over other apps.
+ */
+internal fun shouldShowOverlay(
+	foregroundAppState: ForegroundAppState,
+	ourForegroundActivity: Activity?,
+	targetPackage: String?,
+	isAttached: Boolean,
+): Boolean {
+	val isEditorActivityInForeground = ourForegroundActivity is BaseEditorActivity
+	if (foregroundAppState == ForegroundAppState.EMPTY) {
+		return isAttached && (ourForegroundActivity == null || isEditorActivityInForeground)
+	}
+	val packageNames = foregroundAppState.packageNames
+	val isCotg = BuildInfo.PACKAGE_NAME in packageNames
+	return (isCotg && isEditorActivityInForeground) || (targetPackage != null && targetPackage in packageNames)
 }

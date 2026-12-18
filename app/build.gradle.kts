@@ -450,7 +450,6 @@ dependencies {
 	implementation(projects.subprojects.projects)
 	implementation(projects.subprojects.toolingApi)
 	implementation(projects.logsender)
-	implementation(projects.subprojects.targetControl)
 	implementation(projects.lsp.api)
 	implementation(projects.lsp.external)
 	implementation(projects.lsp.java)
