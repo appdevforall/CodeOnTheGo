@@ -52,8 +52,8 @@ not bring the IDE's text back. After the exit gesture each shows its own again o
 ## Launcher aliases
 
 The real launcher activity is `LauncherActivity`, with no launcher filter. The default alias is named
-`.activities.SplashActivity`, the launcher component from before Instant Hide, so home-screen icons
-pinned to it survive the update on every launcher. The five stealth aliases target
+`org.appdevforall.codeonthego.activities.SplashActivity`, the launcher component from before Instant
+Hide, so `adb shell am start -n` commands that name it keep working. The five stealth aliases target
 `StealthSplashActivity`. The disguise's Recents entry uses this device's stealth alias icon
 (`LauncherAliasManager.stealthIcon`).
 
