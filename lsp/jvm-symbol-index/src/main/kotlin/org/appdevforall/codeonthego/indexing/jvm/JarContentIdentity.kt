@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -17,6 +18,8 @@ import java.util.zip.ZipFile
  * with nothing and changing with the file's size and modified time. Does file I/O, so never call it on the main thread.
  */
 internal object JarContentIdentity {
+	private val log = LoggerFactory.getLogger(JarContentIdentity::class.java)
+
 	/** Prefix and scheme version of a content identity. */
 	const val CONTENT_PREFIX = "c1:"
 
@@ -28,7 +31,8 @@ internal object JarContentIdentity {
 		if (!jar.isFile) return pathIdentity(jar)
 		return try {
 			ZipFile(jar).use { zip -> identityOf(zip, jar) }
-		} catch (_: Exception) {
+		} catch (e: Exception) {
+			log.warn("Could not read the classes of {}; identifying it by its path", jar, e)
 			pathIdentity(jar)
 		}
 	}
