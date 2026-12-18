@@ -37,10 +37,10 @@ interface ITargetControl {
 	oneway void exitProcess();
 
 	/**
-	 * Writes an hprof heap dump of this process into {@code out}, then closes it. Throws when
+	 * Writes an hprof heap dump of this process into {@code dumpFd}, then closes it. Throws when
 	 * the dump fails. Blocks until the dump is written.
 	 */
-	void dumpHeap(in ParcelFileDescriptor out);
+	void dumpHeap(in ParcelFileDescriptor dumpFd);
 
 	/** The contents of /proc/self/stat, for CPU usage. */
 	String cpuStat();
