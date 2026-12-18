@@ -394,14 +394,50 @@ class JvmSymbolDescriptorTest {
 			.isEqualTo("kotlin/collections/List")
 	}
 
+	private fun callable(
+		kind: JvmSymbolKind,
+		containingClass: String = "",
+	) = JvmSymbol(
+		key = "k",
+		sourceId = "s",
+		name = "n",
+		shortName = "n",
+		packageName = "p",
+		kind = kind,
+		language = JvmSourceLanguage.KOTLIN,
+		data =
+			if (kind == JvmSymbolKind.FIELD) {
+				JvmFieldInfo(containingClassName = containingClass)
+			} else {
+				JvmFunctionInfo(containingClassName = containingClass)
+			},
+	)
+
+	private fun completionOf(symbol: JvmSymbol) = JvmSymbolDescriptor.fieldValues(symbol)[JvmSymbolDescriptor.KEY_COMPLETION]
+
+	@Test
+	fun `the completion flag follows kind and nesting`() {
+		assertThat(completionOf(classSymbol())).isEqualTo("ANYWHERE")
+		assertThat(completionOf(classSymbol(containingClass = "com/example/Outer"))).isEqualTo("ANYWHERE")
+		assertThat(completionOf(classSymbol(kind = JvmSymbolKind.COMPANION_OBJECT))).isNull()
+		assertThat(completionOf(classSymbol(kind = JvmSymbolKind.FILE_FACADE))).isNull()
+		assertThat(completionOf(callable(JvmSymbolKind.EXTENSION_FUNCTION, containingClass = "com/example/Foo"))).isEqualTo("ANYWHERE")
+		assertThat(completionOf(callable(JvmSymbolKind.FUNCTION))).isEqualTo("TOP_LEVEL")
+		assertThat(completionOf(callable(JvmSymbolKind.PROPERTY))).isEqualTo("TOP_LEVEL")
+		assertThat(completionOf(callable(JvmSymbolKind.FUNCTION, containingClass = "com/example/Foo"))).isNull()
+		assertThat(completionOf(callable(JvmSymbolKind.PROPERTY, containingClass = "com/example/Foo"))).isNull()
+		assertThat(completionOf(callable(JvmSymbolKind.CONSTRUCTOR, containingClass = "com/example/Foo"))).isNull()
+		assertThat(completionOf(callable(JvmSymbolKind.FIELD, containingClass = "com/example/Foo"))).isNull()
+	}
+
 	@Test
 	fun `descriptor name is jvm_symbols`() {
 		assertThat(JvmSymbolDescriptor.name).isEqualTo("jvm_symbols")
 	}
 
 	@Test
-	fun `descriptor has 6 fields`() {
-		assertThat(JvmSymbolDescriptor.fields).hasSize(6)
+	fun `descriptor has 7 fields`() {
+		assertThat(JvmSymbolDescriptor.fields).hasSize(7)
 	}
 
 	@Test
