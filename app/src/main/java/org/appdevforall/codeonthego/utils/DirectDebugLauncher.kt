@@ -108,7 +108,10 @@ class DirectDebugLauncher(
 			// leave a live marker for the next start the user makes, up to 30 s later.
 			val started = withContext(NonCancellable) { armAndStart() }
 			when (started) {
-				is Started.Failed -> return started.result
+				is Started.Failed -> {
+					return started.result
+				}
+
 				is Started.Ok -> {
 					if (vm.awaitAttach(timeouts.connect)) return Result.Attached
 					// A lost arm reply can mean the marker was never written; try once more.
@@ -142,35 +145,44 @@ class DirectDebugLauncher(
 		}
 
 		val client = runtime.acquire() ?: return Started.Failed(Result.NoRuntime)
-		try {
-			val port = vm.listenPort.toString()
-			val arm =
-				when (val reply = callAbandonable(timeouts.arm) { client.call(TargetRuntimeContract.METHOD_ARM_JDWP, port) }) {
-					is Call.Returned ->
-						when (reply.value?.getBoolean(TargetRuntimeContract.KEY_ARMED, false)) {
-							true -> Arm.ARMED
-							false -> return Started.Failed(Result.Refused)
-							null -> Arm.MAYBE_ARMED
+		val arm =
+			try {
+				val port = vm.listenPort.toString()
+				val outcome =
+					when (val reply = callAbandonable(timeouts.arm) { client.call(TargetRuntimeContract.METHOD_ARM_JDWP, port) }) {
+						is Call.Returned -> {
+							when (reply.value?.getBoolean(TargetRuntimeContract.KEY_ARMED, false)) {
+								true -> Arm.ARMED
+								false -> return Started.Failed(Result.Refused)
+								null -> Arm.MAYBE_ARMED
+							}
 						}
-					// The binder carries the runtime's SecurityException back to us: a refusal,
-					// not a lost reply.
-					is Call.Threw -> if (reply.error is SecurityException) return Started.Failed(Result.Refused) else Arm.MAYBE_ARMED
-					Call.TimedOut -> Arm.MAYBE_ARMED
-				}
-			log.debug("Arm result: {}", arm)
 
-			// After a maybe-armed reply the process is dead or dying (Phase 0); asking it to exit
-			// again would only cost the death timeout.
-			if (arm == Arm.ARMED) {
-				if (runningVm) {
-					vm.exitVm()
-				} else {
-					awaitDeath(client)
+						// The binder carries the runtime's SecurityException back to us: a refusal,
+						// not a lost reply.
+						is Call.Threw -> {
+							if (reply.error is SecurityException) return Started.Failed(Result.Refused) else Arm.MAYBE_ARMED
+						}
+
+						Call.TimedOut -> {
+							Arm.MAYBE_ARMED
+						}
+					}
+				log.debug("Arm result: {}", outcome)
+
+				// After a maybe-armed reply the process is dead or dying (Phase 0); asking it to exit
+				// again would only cost the death timeout.
+				if (outcome == Arm.ARMED) {
+					if (runningVm) {
+						vm.exitVm()
+					} else {
+						awaitDeath(client)
+					}
 				}
+				outcome
+			} finally {
+				client.release()
 			}
-		} finally {
-			client.release()
-		}
 
 		awaitNoVm()
 		if (!startActivity()) return Started.Failed(Result.StartFailed)

@@ -24,6 +24,15 @@ android {
 	}
 }
 
+// The runtime's manifest leaves ${cotgIdeCert} for TargetRuntimePlugin to fill in user apps; the
+// AAR must keep it unresolved, so only this module's test variants get an (empty) value.
+androidComponents {
+	onVariants { variant ->
+		val tests = variant.hostTests.values + variant.deviceTests.values
+		tests.forEach { it.manifestPlaceholders.put("cotgIdeCert", "") }
+	}
+}
+
 tasks.withType<Test> {
 	useJUnitPlatform()
 }
