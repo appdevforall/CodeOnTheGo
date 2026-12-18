@@ -28,13 +28,15 @@ val JVM_LIBRARY_SYMBOL_INDEX = IndexKey<JvmSymbolIndex>("jvm-library-symbols")
  * A pass runs on initialization and whenever a language server calls [refresh] at project setup. The
  * initialization pass is what indexes the libraries when those calls came before initialization,
  * since a [refresh] before then finds no index and does nothing. Every pass sets the active source
- * set and stats each JAR; one already indexed costs only that stat and fingerprint read and opens no
- * "Index libraries" phase, but a JAR the earlier pass failed to index still has no fingerprint and is
- * rescanned, opening a phase of its own.
+ * set and stats each JAR; one whose stat matches its recorded link costs only that stat and opens no
+ * "Index libraries" phase, nor does a library already indexed for another project. A JAR the earlier
+ * pass failed to index is rescanned, opening a phase of its own.
  *
  * A pass that submits at least one JAR not already being indexed is profiled as the [Memprof] phase
  * "Index libraries", which ends, emitting `library_index_complete`, once the pass's JARs are indexed
  * and the index optimized.
+ *
+ * Libraries CoGo ships prebuilt ([PrebuiltLibraries], ADFA-7441) are imported instead of scanned.
  *
  * Thread safety: all methods are called from the
  * [IndexingServiceManager][org.appdevforall.codeonthego.indexing.service.IndexingServiceManager]'s
@@ -45,7 +47,14 @@ class JvmLibraryIndexingService(
 	progressTracker: IndexingProgressTracker,
 	workspaceSupplier: () -> Workspace? = { ProjectManagerImpl.getInstance().workspace },
 	unreadableJarFilter: (Collection<String>) -> List<String> = { it.toList() },
-) : JarIndexingService(context, progressTracker, workspaceSupplier, unreadableJarFilter = unreadableJarFilter) {
+	prebuiltLibraries: () -> PrebuiltLibraries? = { PrebuiltLibraries.fromAssets(context) },
+) : JarIndexingService(
+		context,
+		progressTracker,
+		workspaceSupplier,
+		unreadableJarFilter = unreadableJarFilter,
+		prebuiltLibraries = prebuiltLibraries,
+	) {
 	companion object {
 		const val ID = "jvm-indexing-service"
 	}

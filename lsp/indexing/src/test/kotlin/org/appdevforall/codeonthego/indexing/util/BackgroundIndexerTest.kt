@@ -320,6 +320,26 @@ class BackgroundIndexerTest {
 		}
 
 	@Test
+	fun `a source that changed while it was read is skipped, not failed, and gets no fingerprint`() =
+		runTest {
+			val (index, indexer) = makeIndexAndIndexer()
+			val events = mutableListOf<IndexingEvent>()
+			indexer.progressListener = IndexingProgressListener { _, event -> synchronized(events) { events.add(event) } }
+
+			indexer
+				.indexSource("src1", skipIfExists = false, fingerprint = "id1") { sourceId ->
+					flow {
+						emit(Entry("k", sourceId, "v"))
+						throw SourceChangedException("rewritten while read")
+					}
+				}.join()
+
+			assertThat(events.filterIsInstance<IndexingEvent.Failed>()).isEmpty()
+			assertThat(events.last()).isEqualTo(IndexingEvent.Skipped)
+			assertThat(index.sourceFingerprint("src1")).isNull()
+		}
+
+	@Test
 	fun `cancelled job does not untrack the replacement job for the same source`() =
 		runTest {
 			val firstInserting = CompletableDeferred<Unit>()
