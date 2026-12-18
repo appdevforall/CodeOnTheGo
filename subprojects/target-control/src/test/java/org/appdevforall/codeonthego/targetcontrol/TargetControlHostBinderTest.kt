@@ -8,8 +8,6 @@ import org.junit.jupiter.api.Test
 /**
  * The trust boundary of [TargetControlHostService.HostBinder] against a real [TargetConnections].
  * The calling uid and PackageManager are injected, since both are stubs on the JVM.
- *
- * Not yet shown to fail without the fix: written where no Android SDK was available to run them.
  */
 class TargetControlHostBinderTest {
 	private companion object {
@@ -35,7 +33,10 @@ class TargetControlHostBinderTest {
 
 	@Test
 	fun `a connect is refused while CoGo expects no app`() {
-		assertThrows(SecurityException::class.java) { binder.connect(APP, target()) }
+		val error = assertThrows(SecurityException::class.java) { binder.connect(APP, target()) }
+
+		// The message pins the no-app branch: without it, the not-expected branch also throws.
+		assertThat(error.message).contains("expects no app")
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 	}
 

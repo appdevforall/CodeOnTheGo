@@ -4,7 +4,6 @@ import static com.google.common.truth.Truth.assertThat;
 
 import org.junit.jupiter.api.Test;
 
-// Not yet shown to fail without the fix (no Android SDK where this was written).
 class CallerCheckTest {
 
 	@Test
