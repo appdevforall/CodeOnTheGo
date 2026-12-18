@@ -77,7 +77,7 @@ public class LogSenderInstaller extends ContentProvider {
 		if (isHeldByDebugger()) {
 			// A paused main thread never reaches the service's startForeground(), and the system
 			// kills the app 10 s after a foreground start that does not. Bind without the service.
-			new LogSender().bind(application);
+			LogSender.bindWithoutService(application);
 			return true;
 		}
 

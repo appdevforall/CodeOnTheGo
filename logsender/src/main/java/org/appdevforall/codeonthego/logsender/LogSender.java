@@ -51,6 +51,17 @@ public final class LogSender extends ILogSender.Stub implements ServiceConnectio
 	 */
 	public static final String PACKAGE_ANDROIDIDE = "org.appdevforall.codeonthego";
 
+	/**
+	 * Binds a new sender to the log receiver without starting {@link LogSenderService}. For a process a debugger holds, where a foreground service start could stop it. The system keeps the sender as the bound {@link ServiceConnection}.
+	 *
+	 * @param context
+	 *            The context used to bind to the service.
+	 * @return The result of {@link #bind(Context)}.
+	 */
+	public static boolean bindWithoutService(Context context) {
+		return new LogSender().bind(context);
+	}
+
 	private final AtomicBoolean isBinding = new AtomicBoolean(false);
 
 	private final AtomicBoolean isConnected = new AtomicBoolean(false);
