@@ -47,6 +47,8 @@ kapt {
 dependencies {
 	kapt(projects.annotationProcessors)
 
+	api(projects.lsp.kotlinShim)
+
 	implementation(projects.actions)
 	implementation(projects.lsp.api)
 	implementation(projects.lsp.jvmSymbolIndex)
