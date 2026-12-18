@@ -1,15 +1,15 @@
 package org.appdevforall.codeonthego.indexing.jvm
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import com.aayushatharva.brotli4j.Brotli4jLoader
 import com.aayushatharva.brotli4j.decoder.BrotliInputStream
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.appdevforall.codeonthego.indexing.SQLiteIndex
+import org.slf4j.LoggerFactory
 
 /**
  * The library rows CoGo ships prebuilt (ADFA-7441), so a library whose content identity is listed is
@@ -56,7 +56,7 @@ class PrebuiltLibraries internal constructor(
 				open(library.file).use { input -> temp.outputStream().use { input.copyTo(it) } }
 				index.importSource(identity, identity, temp)
 			} finally {
-				SQLiteDatabase.deleteDatabase(temp)
+				SQLiteIndex.deleteDatabaseFiles(temp)
 			}
 		}
 	}
