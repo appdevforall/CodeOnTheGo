@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.appdevforall.codeonthego.indexing.SQLiteIndex
 import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
@@ -83,6 +84,17 @@ class JvmSymbolIndexFormatVersionTest {
 			}
 		}
 
+	@Test
+	fun `an index stored at format 6 is dropped on open`() =
+		runTest {
+			SQLiteIndex(descriptor = JvmSymbolDescriptor, context = context, dbName = DB_NAME, formatVersion = FORMAT_6, name = INDEX_NAME)
+				.use { it.insertSource(JAR, "fp6", flowOf(widget())) }
+
+			JvmSymbolIndex.createSqliteIndex(context, DB_NAME, INDEX_NAME).use {
+				assertThat(it.sourceFingerprints()).isEmpty()
+			}
+		}
+
 	private fun widget() =
 		JvmSymbol(
 			key = "com/example/Widget",
@@ -103,5 +115,6 @@ class JvmSymbolIndexFormatVersionTest {
 		/** The last format version whose rows carry no package tree. */
 		const val FORMAT_WITHOUT_PACKAGES = 2
 		const val FORMAT_5 = 5
+		const val FORMAT_6 = 6
 	}
 }

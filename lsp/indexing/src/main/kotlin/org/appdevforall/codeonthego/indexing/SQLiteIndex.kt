@@ -20,11 +20,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.indexing.api.ContentAddressedSources
 import org.appdevforall.codeonthego.indexing.api.Index
 import org.appdevforall.codeonthego.indexing.api.IndexDescriptor
 import org.appdevforall.codeonthego.indexing.api.IndexQuery
 import org.appdevforall.codeonthego.indexing.api.Indexable
 import org.appdevforall.codeonthego.indexing.api.PackageTree
+import org.appdevforall.codeonthego.indexing.api.PathLink
+import org.appdevforall.codeonthego.indexing.api.PathRecord
 import org.appdevforall.codeonthego.indexing.api.packageWithAncestors
 import org.appdevforall.codeonthego.indexing.api.parentPackage
 import org.appdevforall.codeonthego.indexing.api.requireDeclaredFields
@@ -39,7 +42,9 @@ import kotlin.collections.iterator
  * CREATE TABLE IF NOT EXISTS {name}_sources (
  *     _sid INTEGER PRIMARY KEY AUTOINCREMENT,
  *     _source_id TEXT NOT NULL UNIQUE,
- *     _fingerprint TEXT            -- NULL until an insertSource pass completes
+ *     _fingerprint TEXT,           -- NULL until an insertSource pass completes
+ *     _last_used INTEGER NOT NULL DEFAULT 0,  -- when a pass last linked a path to it (content identity)
+ *     _pinned INTEGER NOT NULL DEFAULT 0      -- 0, or the shipped bundle that pinned it (ADFA-7441)
  * );
  * CREATE TABLE IF NOT EXISTS {name} (
  *     _key TEXT NOT NULL,
@@ -58,6 +63,13 @@ import kotlin.collections.iterator
  * between the two, so queries need no join. A row is identified by its source and key together, so
  * the same key (a class present in two JARs, say) has one row per source. The primary key leads with
  * `_sid`, which serves source-scoped reads and bulk removal.
+ *
+ * With `contentIdentity` (the JAR indexes) a source's `_source_id` is the identity of its content, and
+ * `{name}_paths` maps each path to the `_sid` it shows; several paths may share one. [sourceMap] then
+ * holds those paths, and a row is reported once under each path it was asked through. See [ContentAddressedSources].
+ * In that mode `containsSource`, `query`, `distinctValues`, `subpackages` and `containsPackage` take
+ * paths; `sourceFingerprint(s)`, `insertSource` and `removeBySource(s)` take identities, so
+ * `removeBySources(listOf(path))` deletes nothing.
  *
  * `_gen` is the [insertSource] pass that wrote the row. Re-indexing a source overwrites its rows in
  * place and only then deletes the ones the pass did not write, so a reader never finds the source
@@ -122,6 +134,9 @@ import kotlin.collections.iterator
  *               See [SOURCE_ID_CHUNK_SIZE].
  * @param lifetime The project session owning this index; once it has ended, use after close is
  *               expected and logged at DEBUG instead of ERROR.
+ * @param contentIdentity Whether a source's `_source_id` is the identity of its content, reached
+ *               through `{name}_paths`, which maps each path to the `_sid` it shows. The JAR indexes
+ *               pass true; several paths may then share one source.
  */
 class SQLiteIndex<T : Indexable>(
 	override val descriptor: IndexDescriptor<T>,
@@ -132,8 +147,10 @@ class SQLiteIndex<T : Indexable>(
 	private val writeSettings: IndexWriteSettings = IndexWriteSettings(),
 	@param:VisibleForTesting internal val sourceIdChunkSize: Int = SOURCE_ID_CHUNK_SIZE,
 	private val lifetime: IndexSessionLifetime? = null,
+	private val contentIdentity: Boolean = false,
 ) : Index<T>,
-	PackageTree {
+	PackageTree,
+	ContentAddressedSources {
 	companion object {
 		private val log = LoggerFactory.getLogger(SQLiteIndex::class.java)
 
@@ -142,6 +159,17 @@ class SQLiteIndex<T : Indexable>(
 		 * Kept well under SQLite's default 999 bound-parameter limit.
 		 */
 		private const val DELETE_CHUNK_SIZE = 900
+
+		/**
+		 * Rows [dropDetachedChunk] deletes per table per transaction by default. A query waits behind each
+		 * chunk's transaction, and a chunk costs more the more rows it deletes, since each row also leaves
+		 * every secondary index. On a Galaxy J7, 2000 rows took up to 266 ms in the generated index; 500
+		 * aims at 100 ms.
+		 */
+		const val PRUNE_CHUNK_SIZE = 500
+
+		/** The `_source_id` prefix of a detached source; no content or path identity starts with it. */
+		private const val PRUNED_PREFIX = "~pruned:"
 
 		/**
 		 * Default max number of `_sid` placeholders per source-scoped statement (see
@@ -192,6 +220,12 @@ class SQLiteIndex<T : Indexable>(
 	/** One row per source: its `_sid`, its source id and, once a pass completes, its fingerprint. */
 	private val sourcesTableName = "${tableName}_sources"
 
+	/**
+	 * Content-identity mode only: each path, the `_sid` it shows and the stat that identity was read at,
+	 * and the `_sid` (with its stat) it moves to once that source's pass completes.
+	 */
+	private val pathsTableName = "${tableName}_paths"
+
 	/** One row per package per source, see [PackageTree]. */
 	private val packagesTableName = "${tableName}_packages"
 
@@ -226,7 +260,7 @@ class SQLiteIndex<T : Indexable>(
 	private val decodedFields: Map<String, Map<Long, String>> =
 		codedFields.mapValues { (_, codes) -> codes.entries.associate { (value, code) -> code.toLong() to value } }
 
-	/** Fields read back with each row and passed to [IndexDescriptor.deserialize]; see [readRow]. */
+	/** Fields read back with each row and passed to [IndexDescriptor.deserialize]; see [readRows]. */
 	private val restoredFields =
 		descriptor.restoredFields.onEach {
 			require(it in fieldColumns && it !in codedFields) { "Restored field $it must be declared and not coded" }
@@ -254,7 +288,10 @@ class SQLiteIndex<T : Indexable>(
 
 	private val mutex = Mutex()
 
-	/** Path to `_sid` for every sources row. Read and changed only under [mutex]. */
+	/**
+	 * Path to `_sid`: for every sources row, or in content-identity mode for every row of the paths table
+	 * (what each path shows, not what it waits for). Read and changed only under [mutex].
+	 */
 	private val sourceMap = SourceMap()
 
 	@Volatile private var closed = false
@@ -320,7 +357,7 @@ class SQLiteIndex<T : Indexable>(
 					for (chunk in queryChunks(query, scope)) {
 						val (sql, args) = buildSelectQuery(query, chunk, Int.MAX_VALUE)
 						db.query(sql, args.toTypedArray()).use {
-							while (it.moveToNext()) readRow(it, scope)?.let { row -> rows.add(row) }
+							while (it.moveToNext()) rows.addAll(readRows(it, scope))
 						}
 					}
 					return@ifOpen rows
@@ -337,7 +374,12 @@ class SQLiteIndex<T : Indexable>(
 
 					val (sql, args) = buildSelectQuery(query, chunk, limit - results.size)
 					db.query(sql, args.toTypedArray()).use {
-						while (it.moveToNext()) readRow(it, scope)?.let { row -> results.add(decode(row)) }
+						while (it.moveToNext()) {
+							for (row in readRows(it, scope)) {
+								if (results.size >= limit) break
+								results.add(decode(row))
+							}
+						}
 					}
 				}
 				results.asSequence()
@@ -537,6 +579,10 @@ class SQLiteIndex<T : Indexable>(
 						val placeholders = chunk.joinToString(",") { "?" }
 						val sids = "SELECT _sid FROM $sourcesTableName WHERE _source_id IN ($placeholders)"
 						val args = chunk.toTypedArray()
+						if (contentIdentity) {
+							db.execSQL("DELETE FROM $pathsTableName WHERE _sid IN ($sids)", args)
+							db.execSQL("UPDATE $pathsTableName SET _next_sid = NULL, _next_stat = NULL WHERE _next_sid IN ($sids)", args)
+						}
 						db.execSQL("DELETE FROM $tableName WHERE _sid IN ($sids)", args)
 						db.execSQL("DELETE FROM $packagesTableName WHERE _sid IN ($sids)", args)
 						db.execSQL("DELETE FROM $sourcesTableName WHERE _source_id IN ($placeholders)", args)
@@ -545,7 +591,7 @@ class SQLiteIndex<T : Indexable>(
 				} finally {
 					db.endTransaction()
 				}
-				sourcesRemovedLocked(sourceIds)
+				if (contentIdentity) reloadSourceMapLocked() else sourcesRemovedLocked(sourceIds)
 			}
 		}
 
@@ -557,6 +603,7 @@ class SQLiteIndex<T : Indexable>(
 					db.execSQL("DELETE FROM $tableName")
 					db.execSQL("DELETE FROM $sourcesTableName")
 					db.execSQL("DELETE FROM $packagesTableName")
+					if (contentIdentity) db.execSQL("DELETE FROM $pathsTableName")
 					db.setTransactionSuccessful()
 				} finally {
 					db.endTransaction()
@@ -564,6 +611,241 @@ class SQLiteIndex<T : Indexable>(
 				sourceMap.clear()
 			}
 		}
+
+	override val isContentAddressed: Boolean
+		get() = contentIdentity
+
+	private fun requireContentIdentity() = check(contentIdentity) { "Index '$name' does not key sources by content" }
+
+	override suspend fun pathRecords(): Map<String, PathRecord> =
+		withContext(Dispatchers.IO) {
+			requireContentIdentity()
+			ifOpen("pathRecords", emptyMap()) {
+				db
+					.query(
+						"SELECT p._path, p._stat, s._source_id, s._fingerprint IS NOT NULL, p._next_stat, n._source_id " +
+							"FROM $pathsTableName p JOIN $sourcesTableName s ON s._sid = p._sid " +
+							"LEFT JOIN $sourcesTableName n ON n._sid = p._next_sid",
+					).use { c ->
+						buildMap {
+							while (c.moveToNext()) {
+								val record = PathRecord(c.getString(1), c.getString(2), c.getInt(3) == 1, c.getString(4), c.getString(5))
+								put(c.getString(0), record)
+							}
+						}
+					}
+			}
+		}
+
+	override suspend fun linkPaths(
+		links: Collection<PathLink>,
+		now: Long,
+	): Set<String> =
+		withContext(Dispatchers.IO) {
+			requireContentIdentity()
+			if (links.isEmpty()) return@withContext emptySet()
+			ifOpen("linkPaths", emptySet()) {
+				val notIndexed = HashSet<String>()
+				val moved = HashMap<String, Long>()
+				db.beginTransaction()
+				try {
+					for (link in links) {
+						val (sid, indexed) = sourceForIdentityLocked(link.identity, now)
+						if (!indexed) notIndexed += link.identity
+						if (linkPathLocked(link, sid, indexed)) moved[link.path] = sid
+					}
+					db.setTransactionSuccessful()
+				} finally {
+					db.endTransaction()
+				}
+				sourceMap.addAll(moved)
+				notIndexed
+			}
+		}
+
+	override suspend fun unlinkPaths(paths: Collection<String>) =
+		withContext(Dispatchers.IO) {
+			requireContentIdentity()
+			if (paths.isEmpty()) return@withContext
+			ifOpen("unlinkPaths") {
+				db.beginTransaction()
+				try {
+					for (chunk in paths.chunked(DELETE_CHUNK_SIZE)) {
+						db.execSQL("DELETE FROM $pathsTableName WHERE _path IN (${placeholders(chunk.size)})", chunk.toTypedArray())
+					}
+					db.setTransactionSuccessful()
+				} finally {
+					db.endTransaction()
+				}
+				sourceMap.removeAll(paths)
+			}
+		}
+
+	/** [identity]'s `_sid`, its row created if needed, and whether it is complete; marks it used at [now]. */
+	private fun sourceForIdentityLocked(
+		identity: String,
+		now: Long,
+	): Pair<Long, Boolean> {
+		db.execSQL("INSERT OR IGNORE INTO $sourcesTableName (_source_id) VALUES (?)", arrayOf<Any>(identity))
+		// MAX: a clock that steps back never makes a source look older.
+		db.execSQL(
+			"UPDATE $sourcesTableName SET _last_used = MAX(_last_used, ?) WHERE _source_id = ?",
+			arrayOf<Any>(now, identity),
+		)
+		return db
+			.query("SELECT _sid, _fingerprint IS NOT NULL FROM $sourcesTableName WHERE _source_id = ?", arrayOf<Any>(identity))
+			.use {
+				check(it.moveToFirst()) { "No sources row for $identity" }
+				it.getLong(0) to (it.getInt(1) == 1)
+			}
+	}
+
+	/**
+	 * Points [link]'s path at [sid] and returns whether the `_sid` it shows changed. It moves at once if
+	 * the path is new, already shows [sid], shows an incomplete source, or [sid] is complete ([indexed]);
+	 * otherwise [sid] waits in `_next_sid` until [completePassLocked] completes it, so a path never trades
+	 * a complete source for a partial one.
+	 */
+	private fun linkPathLocked(
+		link: PathLink,
+		sid: Long,
+		indexed: Boolean,
+	): Boolean {
+		val current =
+			db
+				.query(
+					"SELECT p._sid, p._stat, p._next_sid, s._fingerprint IS NOT NULL FROM $pathsTableName p " +
+						"JOIN $sourcesTableName s ON s._sid = p._sid WHERE p._path = ?",
+					arrayOf<Any>(link.path),
+				).use {
+					if (!it.moveToFirst()) return@use null
+					LinkState(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), it.getInt(3) == 1)
+				}
+		if (current != null && current.sid == sid && current.stat == link.stat && current.nextSid == null) return false
+		if (current == null || current.sid == sid || !current.complete || indexed) {
+			db.execSQL(
+				"INSERT OR REPLACE INTO $pathsTableName (_path, _sid, _stat, _next_sid, _next_stat) VALUES (?, ?, ?, NULL, NULL)",
+				arrayOf<Any>(link.path, sid, link.stat),
+			)
+			return current?.sid != sid
+		}
+		db.execSQL(
+			"UPDATE $pathsTableName SET _next_sid = ?, _next_stat = ? WHERE _path = ?",
+			arrayOf<Any>(sid, link.stat, link.path),
+		)
+		return false
+	}
+
+	/** A path's row in the paths table, and whether the source it shows is complete. */
+	private class LinkState(
+		val sid: Long,
+		val stat: String,
+		val nextSid: Long?,
+		val complete: Boolean,
+	)
+
+	/** Rows [dropDetachedChunk] deletes per table per transaction; tests lower it. */
+	@VisibleForTesting
+	internal var pruneChunkSize = PRUNE_CHUNK_SIZE
+
+	override suspend fun detachPrunable(
+		protectPaths: Set<String>,
+		cutoff: Long,
+	): List<Long> =
+		withContext(Dispatchers.IO) {
+			requireContentIdentity()
+			ifOpen("detachPrunable", emptyList()) {
+				val unlinked = ArrayList<String>()
+				db.beginTransaction()
+				try {
+					for (sid in prunableSidsLocked(cutoff) - protectedSidsLocked(protectPaths)) {
+						val args = arrayOf<Any>(sid)
+						db.query("SELECT _path FROM $pathsTableName WHERE _sid = ?", args).use { c ->
+							while (c.moveToNext()) unlinked += c.getString(0)
+						}
+						db.execSQL("DELETE FROM $pathsTableName WHERE _sid = ?", args)
+						db.execSQL("UPDATE $pathsTableName SET _next_sid = NULL, _next_stat = NULL WHERE _next_sid = ?", args)
+						db.execSQL(
+							"UPDATE $sourcesTableName SET _source_id = '$PRUNED_PREFIX' || _sid, _fingerprint = NULL WHERE _sid = ?",
+							args,
+						)
+					}
+					db.setTransactionSuccessful()
+				} finally {
+					db.endTransaction()
+				}
+				sourceMap.removeAll(unlinked)
+				db.query("SELECT _sid FROM $sourcesTableName WHERE _source_id LIKE '$PRUNED_PREFIX%'").use { c ->
+					buildList { while (c.moveToNext()) add(c.getLong(0)) }
+				}
+			}
+		}
+
+	override suspend fun dropDetachedChunk(sid: Long): Boolean =
+		withContext(Dispatchers.IO) {
+			requireContentIdentity()
+			ifOpen("dropDetachedChunk", true) {
+				db.beginTransaction()
+				try {
+					val done = dropChunkLocked(sid)
+					db.setTransactionSuccessful()
+					done
+				} finally {
+					db.endTransaction()
+				}
+			}
+		}
+
+	/** The `_sid`s [paths] show or wait for. */
+	private fun protectedSidsLocked(paths: Set<String>): Set<Long> {
+		val out = HashSet<Long>()
+		for (chunk in paths.chunked(DELETE_CHUNK_SIZE)) {
+			val sql = "SELECT _sid, _next_sid FROM $pathsTableName WHERE _path IN (${placeholders(chunk.size)})"
+			db.query(sql, chunk.toTypedArray()).use { c ->
+				while (c.moveToNext()) {
+					out += c.getLong(0)
+					if (!c.isNull(1)) out += c.getLong(1)
+				}
+			}
+		}
+		return out
+	}
+
+	/**
+	 * Unpinned sources not yet detached that are complete and reached by no path, or last used before
+	 * [cutoff]. Both rules delete only unpinned sources (`_pinned = 0`); a source a bundle pinned is kept.
+	 */
+	private fun prunableSidsLocked(cutoff: Long): List<Long> =
+		db
+			.query(
+				"SELECT s._sid FROM $sourcesTableName s WHERE s._pinned = 0 AND s._source_id NOT LIKE '$PRUNED_PREFIX%' " +
+					"AND (s._last_used < ? OR " +
+					"(s._fingerprint IS NOT NULL AND NOT EXISTS (SELECT 1 FROM $pathsTableName p WHERE p._sid = s._sid) " +
+					"AND NOT EXISTS (SELECT 1 FROM $pathsTableName p WHERE p._next_sid = s._sid)))",
+				arrayOf<Any>(cutoff),
+			).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+
+	/** Deletes up to [pruneChunkSize] symbol rows of [sid], else package rows, else its sources row; true once gone. */
+	private fun dropChunkLocked(sid: Long): Boolean {
+		val args = arrayOf<Any>(sid, sid)
+		val symbols = "_sid = ? AND _key IN (SELECT _key FROM $tableName WHERE _sid = ? LIMIT $pruneChunkSize)"
+		if (db.delete(tableName, symbols, args) > 0) return false
+		val packages = "_sid = ? AND name IN (SELECT name FROM $packagesTableName WHERE _sid = ? LIMIT $pruneChunkSize)"
+		if (db.delete(packagesTableName, packages, args) > 0) return false
+		db.delete(sourcesTableName, "_sid = ? AND _source_id LIKE '$PRUNED_PREFIX%'", arrayOf<Any>(sid))
+		return true
+	}
+
+	/** Sets [identity]'s `_pinned` to [bundle] (0 unpins). ADFA-7441's unpacker owns pinning; tests use this. */
+	@VisibleForTesting
+	internal suspend fun setPinned(
+		identity: String,
+		bundle: Int,
+	) = withContext(Dispatchers.IO) {
+		ifOpen("setPinned") {
+			db.execSQL("UPDATE $sourcesTableName SET _pinned = ? WHERE _source_id = ?", arrayOf<Any>(bundle, identity))
+		}
+	}
 
 	/**
 	 * Collects the statistics SQLite's query planner uses to choose between this table's indexes.
@@ -778,8 +1060,20 @@ class SQLiteIndex<T : Indexable>(
 		// AUTOINCREMENT never reuses a removed source's number, so a stale scope cannot match another source.
 		db.execSQL(
 			"CREATE TABLE IF NOT EXISTS $sourcesTableName " +
-				"(_sid INTEGER PRIMARY KEY AUTOINCREMENT, _source_id TEXT NOT NULL UNIQUE, _fingerprint TEXT)",
+				"(_sid INTEGER PRIMARY KEY AUTOINCREMENT, _source_id TEXT NOT NULL UNIQUE, _fingerprint TEXT, " +
+				"_last_used INTEGER NOT NULL DEFAULT 0, _pinned INTEGER NOT NULL DEFAULT 0)",
 		)
+		if (contentIdentity) {
+			db.execSQL(
+				"CREATE TABLE IF NOT EXISTS $pathsTableName (_path TEXT NOT NULL PRIMARY KEY, _sid INTEGER NOT NULL, " +
+					"_stat TEXT NOT NULL, _next_sid INTEGER, _next_stat TEXT) WITHOUT ROWID",
+			)
+			db.execSQL("CREATE INDEX IF NOT EXISTS idx_${pathsTableName}_sid ON $pathsTableName(_sid)")
+			db.execSQL(
+				"CREATE INDEX IF NOT EXISTS idx_${pathsTableName}_next_sid ON $pathsTableName(_next_sid) " +
+					"WHERE _next_sid IS NOT NULL",
+			)
+		}
 
 		db.execSQL(
 			"CREATE TABLE IF NOT EXISTS $packagesTableName " +
@@ -839,7 +1133,8 @@ class SQLiteIndex<T : Indexable>(
 		sourceId: String,
 		created: MutableMap<String, Long>,
 	): Long {
-		sourceMap.sidOf(sourceId)?.let { return it }
+		// In content-identity mode the map holds paths, never source ids.
+		if (!contentIdentity) sourceMap.sidOf(sourceId)?.let { return it }
 		created[sourceId]?.let { return it }
 		db.execSQL("INSERT OR IGNORE INTO $sourcesTableName (_source_id) VALUES (?)", arrayOf<Any>(sourceId))
 		val sid =
@@ -859,7 +1154,8 @@ class SQLiteIndex<T : Indexable>(
 
 	/**
 	 * Writes [entries] under [pass]'s generation, if any. The last batch of a pass ([completing]) also
-	 * deletes the source's older generations and records its fingerprint, in the same transaction.
+	 * deletes the source's older generations, records its fingerprint and, in content-identity mode, moves
+	 * the paths waiting for it, all in the same transaction.
 	 */
 	private fun insertBatchLocked(
 		entries: List<T>,
@@ -868,6 +1164,7 @@ class SQLiteIndex<T : Indexable>(
 	) {
 		val generation = pass?.generation ?: 0L
 		val created = HashMap<String, Long>()
+		var moved = emptyMap<String, Long>()
 		db.beginTransaction()
 		try {
 			if (pass != null) checkPassSourceLocked(pass)
@@ -875,12 +1172,13 @@ class SQLiteIndex<T : Indexable>(
 				insertRowLocked(entry, entrySidLocked(entry, pass, created), generation)
 			}
 			insertPackagesLocked(entries, pass, created, generation)
-			if (completing) completePassLocked(checkNotNull(pass))
+			if (completing) moved = completePassLocked(checkNotNull(pass))
 			db.setTransactionSuccessful()
 		} finally {
 			db.endTransaction()
 		}
 		sourcesAddedLocked(created)
+		sourceMap.addAll(moved)
 	}
 
 	/**
@@ -924,11 +1222,27 @@ class SQLiteIndex<T : Indexable>(
 		check(current == pass.sourceId) { "Source ${pass.sourceId} was removed during its pass" }
 	}
 
-	private fun completePassLocked(pass: SourcePass) {
+	/**
+	 * Drops [pass]'s older generations and records its fingerprint. In content-identity mode it also moves
+	 * every path waiting for the source onto it (the flip), and returns those paths for [sourceMap], which
+	 * the caller changes once the transaction commits.
+	 */
+	private fun completePassLocked(pass: SourcePass): Map<String, Long> {
 		val args = arrayOf<Any>(pass.sid, pass.generation)
 		db.execSQL("DELETE FROM $tableName WHERE _sid = ? AND _gen <> ?", args)
 		db.execSQL("DELETE FROM $packagesTableName WHERE _sid = ? AND _gen <> ?", args)
 		db.execSQL("UPDATE $sourcesTableName SET _fingerprint = ? WHERE _sid = ?", arrayOf<Any>(pass.fingerprint, pass.sid))
+		if (!contentIdentity) return emptyMap()
+		val waiting =
+			db.query("SELECT _path FROM $pathsTableName WHERE _next_sid = ?", arrayOf<Any>(pass.sid)).use { c ->
+				buildMap { while (c.moveToNext()) put(c.getString(0), pass.sid) }
+			}
+		db.execSQL(
+			"UPDATE $pathsTableName SET _sid = _next_sid, _stat = _next_stat, _next_sid = NULL, _next_stat = NULL " +
+				"WHERE _next_sid = ?",
+			arrayOf<Any>(pass.sid),
+		)
+		return waiting
 	}
 
 	/**
@@ -961,10 +1275,14 @@ class SQLiteIndex<T : Indexable>(
 		}
 	}
 
-	/** Rebuilds [sourceMap] from the sources table; on open, before another thread can reach it. */
+	/**
+	 * Rebuilds [sourceMap] from the paths table in content-identity mode, else from the sources table; on
+	 * open, before another thread can reach it, and after removeBySources in content-identity mode.
+	 */
 	private fun reloadSourceMapLocked() {
 		val sids = HashMap<String, Long>()
-		db.query("SELECT _source_id, _sid FROM $sourcesTableName").use {
+		val sql = if (contentIdentity) "SELECT _path, _sid FROM $pathsTableName" else "SELECT _source_id, _sid FROM $sourcesTableName"
+		db.query(sql).use {
 			while (it.moveToNext()) sids[it.getString(0)] = it.getLong(1)
 		}
 		sourceMap.clear()
@@ -973,7 +1291,7 @@ class SQLiteIndex<T : Indexable>(
 
 	/** Adds what a committed transaction [created]; not a reload, as the Kotlin file index adds a source per insert. */
 	private fun sourcesAddedLocked(created: Map<String, Long>) {
-		sourceMap.addAll(created)
+		if (!contentIdentity) sourceMap.addAll(created)
 	}
 
 	private fun sourcesRemovedLocked(sourceIds: Collection<String>) {
@@ -1000,16 +1318,24 @@ class SQLiteIndex<T : Indexable>(
 		val payload: ByteArray,
 	)
 
-	/** Reads a [rowColumns] row, reported under its path in [scope], else its first path; null if none. */
-	private fun readRow(
+	/**
+	 * Reads a [rowColumns] row once per path in [scope] for its `_sid`, so a source several paths reach
+	 * is reported under each. A null scope occurs only in path mode, where each `_sid` has one path, so
+	 * a single row under its first path; in content-identity mode an unscoped read is scoped to every
+	 * linked path. Empty if no path reaches the `_sid`. The copies share the decoded fields and payload.
+	 */
+	private fun readRows(
 		cursor: Cursor,
-		scope: Map<Long, String>?,
-	): StoredRow? {
+		scope: Map<Long, List<String>>?,
+	): List<StoredRow> {
 		val sid = cursor.getLong(0)
-		val sourceId = scope?.get(sid) ?: sourceMap.firstPathOf(sid) ?: return null
+		val paths = if (scope == null) listOfNotNull(sourceMap.firstPathOf(sid)) else scope[sid].orEmpty()
+		if (paths.isEmpty()) return emptyList()
 		val restored = HashMap<String, String?>(restoredFields.size)
 		restoredFields.forEachIndexed { i, field -> restored[field] = cursor.getString(2 + i) }
-		return StoredRow(sourceId, cursor.getString(1), restored, cursor.getBlob(2 + restoredFields.size))
+		val key = cursor.getString(1)
+		val payload = cursor.getBlob(2 + restoredFields.size)
+		return paths.map { StoredRow(it, key, restored, payload) }
 	}
 
 	private fun decode(row: StoredRow): T = descriptor.deserialize(row.payload, row.key, row.sourceId, row.restored)
@@ -1074,20 +1400,23 @@ class SQLiteIndex<T : Indexable>(
 			.replace("_", "\\_")
 
 	/**
-	 * The `_sid`s a scope reaches, each with the path its rows are reported under; null if unscoped.
+	 * The `_sid`s a scope reaches, each with every path its rows are reported under; null if unscoped.
 	 * [sourceId] with [sourceIds] reaches [sourceId] only if [sourceIds] holds it. Unknown paths drop out.
+	 * In content-identity mode an unscoped read reaches every source a path shows and nothing else, so a
+	 * source being indexed for no path yet, or being pruned, stays out of package lookups too.
 	 */
 	private fun resolveScope(
 		sourceId: String?,
 		sourceIds: Collection<String>?,
-	): Map<Long, String>? {
+	): Map<Long, List<String>>? {
 		val requested =
 			when {
 				sourceId == null -> sourceIds
 				sourceIds == null || sourceId in sourceIds -> listOf(sourceId)
 				else -> emptyList()
 			}
-		return requested?.let { sourceMap.resolve(it) }
+		if (requested != null) return sourceMap.resolve(requested)
+		return if (contentIdentity) sourceMap.allPaths() else null
 	}
 
 	/**
@@ -1099,13 +1428,13 @@ class SQLiteIndex<T : Indexable>(
 	 *               statement whose other parameters alone exceed the limit fails in SQLite either way.
 	 */
 	private fun sidChunks(
-		scope: Map<Long, String>?,
+		scope: Map<Long, List<String>>?,
 		otherParameters: Int = 0,
 	): List<List<Long>?> {
 		val size = minOf(sourceIdChunkSize, MAX_BOUND_PARAMETERS - otherParameters).coerceAtLeast(1)
 		return scope
 			?.entries
-			?.sortedBy { it.value }
+			?.sortedBy { it.value.first() }
 			?.map { it.key }
 			?.chunked(size) ?: listOf(null)
 	}
@@ -1117,7 +1446,7 @@ class SQLiteIndex<T : Indexable>(
 	 */
 	private fun queryChunks(
 		query: IndexQuery,
-		scope: Map<Long, String>?,
+		scope: Map<Long, List<String>>?,
 	) = sidChunks(scope, buildWhereClause(query, null).second.size)
 
 	/** The bound-parameter count of each statement [query] runs, in order. */
