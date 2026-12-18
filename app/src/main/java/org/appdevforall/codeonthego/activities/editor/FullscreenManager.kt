@@ -97,7 +97,9 @@ class FullscreenManager(
 
 	private val topBar = contentBinding.editorAppBarLayout
 	private val appBarContent = contentBinding.editorAppbarContent
+	private val viewContainer = contentBinding.viewContainer
 	private val editorContainer = contentBinding.editorContainer
+	private val bottomSheet = contentBinding.bottomSheet
 	private val fullscreenToggle = contentBinding.btnFullscreenToggle
 
 	private var isBound = false
@@ -106,13 +108,21 @@ class FullscreenManager(
 	private var defaultSkipCollapsed = false
 	private var transitionToken = 0L
 	private var pendingTransitionToken = 0L
+	private var lastVerticalOffset = 0
+	private var visibleCollapsedSheetHeight = 0
 
 	private val transitionDurationMs = 350L
 
-	private var isFullscreenState = false
+	private val clearScrollFlagsRunnable =
+		Runnable {
+			if (!currentState.isFullscreen) {
+				clearScrollFlagsAndRelayout()
+			}
+		}
 
 	private val offsetListener =
 		AppBarLayout.OnOffsetChangedListener { appBarLayout, verticalOffset ->
+			lastVerticalOffset = verticalOffset
 			val totalScrollRange = appBarLayout.totalScrollRange
 			val effectiveScrollRange = if (totalScrollRange > 0) totalScrollRange else appBarLayout.height
 
@@ -121,11 +131,13 @@ class FullscreenManager(
 				appBarContent.alpha = 1f - collapseFraction
 			}
 
-			if (!isFullscreenState && verticalOffset == 0) {
+			if (!currentState.isFullscreen && verticalOffset == 0) {
 				val params = appBarContent.layoutParams as AppBarLayout.LayoutParams
 				if (params.scrollFlags != 0) {
-					params.scrollFlags = 0
-					appBarContent.layoutParams = params
+					// Post outside the active layout/scroll pass so CoordinatorLayout re-measures
+					// viewContainer with totalScrollRange == 0 instead of dropping requestLayout().
+					topBar.removeCallbacks(clearScrollFlagsRunnable)
+					topBar.post(clearScrollFlagsRunnable)
 				}
 			}
 		}
@@ -150,9 +162,10 @@ class FullscreenManager(
 
 		defaultSkipCollapsed = bottomSheetBehavior.skipCollapsed
 		bottomSheetBehavior.skipCollapsed = false
-		setupScrollFlags()
 		topBar.addOnOffsetChangedListener(offsetListener)
 		bottomSheetBehavior.addBottomSheetCallback(bottomSheetCallback)
+		bottomSheet.onVisiblePeekHeightChanged = ::updateVisibleCollapsedSheetHeight
+		visibleCollapsedSheetHeight = bottomSheet.visibleCollapsedHeight
 		fullscreenToggle.setOnClickListener { onFullscreenToggleRequested() }
 
 		isBound = true
@@ -162,8 +175,10 @@ class FullscreenManager(
 		if (!isBound) return
 
 		fullscreenToggle.setOnClickListener(null)
+		topBar.removeCallbacks(clearScrollFlagsRunnable)
 		topBar.removeOnOffsetChangedListener(offsetListener)
 		bottomSheetBehavior.removeBottomSheetCallback(bottomSheetCallback)
+		bottomSheet.onVisiblePeekHeightChanged = null
 		bottomSheetBehavior.skipCollapsed = defaultSkipCollapsed
 		fullscreenToggle.removeCallbacks(clearTransitioningRunnable)
 		isTransitioning = false
@@ -215,6 +230,8 @@ class FullscreenManager(
 		if (isSheetRevealedWhileFullscreen) {
 			onFullscreenToggleRequested()
 		}
+
+		updateEditorBottomMargin(isSheetHidden = newState == BottomSheetBehavior.STATE_HIDDEN)
 	}
 
 	private fun syncTransitionState(command: FullscreenRenderCommand) {
@@ -234,6 +251,7 @@ class FullscreenManager(
 	private fun applyFullscreen(animate: Boolean) {
 		closeDrawerAction()
 
+		topBar.removeCallbacks(clearScrollFlagsRunnable)
 		setupScrollFlags()
 		topBar.setExpanded(false, animate)
 		appBarContent.alpha = 0f
@@ -253,24 +271,69 @@ class FullscreenManager(
 			bottomSheetBehavior.state = targetState
 		}
 
-		editorContainer.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-			bottomMargin = 0
-		}
+		updateEditorBottomMargin(isSheetHidden = targetState == BottomSheetBehavior.STATE_HIDDEN)
 	}
 
 	private fun applyNonFullscreen(animate: Boolean) {
 		topBar.setExpanded(true, animate)
 		appBarContent.alpha = 1f
 
+		if (!animate || lastVerticalOffset == 0) {
+			scheduleClearScrollFlags()
+		}
+
 		if (bottomSheetBehavior.state != BottomSheetBehavior.STATE_COLLAPSED) {
 			bottomSheetBehavior.state = BottomSheetBehavior.STATE_COLLAPSED
 		} else {
 			bottomSheetBehavior.isHideable = false
 		}
+
+		updateEditorBottomMargin(isSheetHidden = false)
+	}
+
+	private fun scheduleClearScrollFlags() {
+		topBar.removeCallbacks(clearScrollFlagsRunnable)
+		if (topBar.isInLayout) {
+			topBar.post(clearScrollFlagsRunnable)
+		} else {
+			clearScrollFlagsAndRelayout()
+		}
+	}
+
+	private fun clearScrollFlagsAndRelayout() {
+		val params = appBarContent.layoutParams as AppBarLayout.LayoutParams
+		if (params.scrollFlags != 0) {
+			params.scrollFlags = 0
+			appBarContent.layoutParams = params
+			topBar.requestLayout()
+			viewContainer.requestLayout()
+		}
+	}
+
+	private fun updateVisibleCollapsedSheetHeight(heightPx: Int) {
+		visibleCollapsedSheetHeight = heightPx
+		updateEditorBottomMargin(isSheetHidden = bottomSheetBehavior.state == BottomSheetBehavior.STATE_HIDDEN)
+	}
+
+	private fun updateEditorBottomMargin(isSheetHidden: Boolean) {
+		val viewContainerBottomMargin =
+			(viewContainer.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
+		val targetMargin =
+			editorContainerBottomMarginPx(
+				visibleCollapsedHeight = visibleCollapsedSheetHeight,
+				viewContainerBottomMargin = viewContainerBottomMargin,
+				isSheetHidden = isSheetHidden,
+			)
+		val currentMargin =
+			(editorContainer.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin
+		if (currentMargin != targetMargin) {
+			editorContainer.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+				bottomMargin = targetMargin
+			}
+		}
 	}
 
 	private fun syncToggleUi(state: FullscreenUiState) {
-		isFullscreenState = state.isFullscreen
 		if (state.isFullscreen) {
 			fullscreenToggle.setImageResource(R.drawable.ic_fullscreen_exit)
 			fullscreenToggle.contentDescription =
@@ -289,3 +352,9 @@ class FullscreenManager(
 			}
 		}
 }
+
+internal fun editorContainerBottomMarginPx(
+	visibleCollapsedHeight: Int,
+	viewContainerBottomMargin: Int,
+	isSheetHidden: Boolean,
+): Int = if (isSheetHidden) 0 else (visibleCollapsedHeight - viewContainerBottomMargin).coerceAtLeast(0)
