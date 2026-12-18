@@ -18,74 +18,6 @@ import java.util.Locale;
  */
 final class CallerCheck {
 
-	/** What the check needs from PackageManager; a seam so tests need no installed packages. */
-	interface Identity {
-
-		/** PackageManager.getPackagesForUid; may be null. */
-		String[] packagesForUid(int uid);
-
-		/** Lowercase hex SHA-256 of the package's current signing certificate, or null when unreadable or ambiguous. */
-		String signingCertSha256(String packageName);
-	}
-
-	/** Reads the caller's identity from PackageManager, computing the digest the way CoGo computes its own. */
-	static final class PackageManagerIdentity implements Identity {
-
-		/** Mirrors CoGo's currentSigningCertSha256 (QuickBuildInstallAdapters.kt), so both sides digest the same certificate. */
-		private static String currentCertSha256(PackageInfo info) {
-			SigningInfo signingInfo = info.signingInfo;
-			if (signingInfo == null) {
-				return null;
-			}
-			Signature[] signers = signingInfo.hasMultipleSigners() ? signingInfo.getApkContentsSigners() : signingInfo.getSigningCertificateHistory();
-			return lastCertSha256(toBytes(signers));
-		}
-
-		/** Below API 28 there is no rotation history: accept exactly one signature. */
-		@SuppressWarnings("deprecation")
-		private static String singleCertSha256(PackageInfo info) {
-			return onlyCertSha256(toBytes(info.signatures));
-		}
-
-		private static byte[][] toBytes(Signature[] signatures) {
-			if (signatures == null) {
-				return null;
-			}
-			byte[][] bytes = new byte[signatures.length][];
-			for (int i = 0; i < signatures.length; i++) {
-				bytes[i] = signatures[i] == null ? null : signatures[i].toByteArray();
-			}
-			return bytes;
-		}
-
-		private final PackageManager packageManager;
-
-		PackageManagerIdentity(PackageManager packageManager) {
-			this.packageManager = packageManager;
-		}
-
-		@Override
-		public String[] packagesForUid(int uid) {
-			return packageManager.getPackagesForUid(uid);
-		}
-
-		@Override
-		@SuppressWarnings("deprecation")
-		public String signingCertSha256(String packageName) {
-			try {
-				if (Build.VERSION.SDK_INT >= 28) {
-					return currentCertSha256(packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES));
-				}
-				return singleCertSha256(packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES));
-			} catch (PackageManager.NameNotFoundException e) {
-				return null;
-			} catch (RuntimeException e) {
-				RuntimeLog.w("Could not read the signing certificate of " + packageName, e);
-				return null;
-			}
-		}
-	}
-
 	/** CoGo's package name. */
 	static final String IDE_PACKAGE = "org.appdevforall.codeonthego";
 
@@ -213,5 +145,73 @@ final class CallerCheck {
 			return false;
 		}
 		return ideCert.equals(identity.signingCertSha256(IDE_PACKAGE));
+	}
+
+	/** What the check needs from PackageManager; a seam so tests need no installed packages. */
+	interface Identity {
+
+		/** PackageManager.getPackagesForUid; may be null. */
+		String[] packagesForUid(int uid);
+
+		/** Lowercase hex SHA-256 of the package's current signing certificate, or null when unreadable or ambiguous. */
+		String signingCertSha256(String packageName);
+	}
+
+	/** Reads the caller's identity from PackageManager, computing the digest the way CoGo computes its own. */
+	static final class PackageManagerIdentity implements Identity {
+
+		/** Mirrors CoGo's currentSigningCertSha256 (QuickBuildInstallAdapters.kt), so both sides digest the same certificate. */
+		private static String currentCertSha256(PackageInfo info) {
+			SigningInfo signingInfo = info.signingInfo;
+			if (signingInfo == null) {
+				return null;
+			}
+			Signature[] signers = signingInfo.hasMultipleSigners() ? signingInfo.getApkContentsSigners() : signingInfo.getSigningCertificateHistory();
+			return lastCertSha256(toBytes(signers));
+		}
+
+		/** Below API 28 there is no rotation history: accept exactly one signature. */
+		@SuppressWarnings("deprecation")
+		private static String singleCertSha256(PackageInfo info) {
+			return onlyCertSha256(toBytes(info.signatures));
+		}
+
+		private static byte[][] toBytes(Signature[] signatures) {
+			if (signatures == null) {
+				return null;
+			}
+			byte[][] bytes = new byte[signatures.length][];
+			for (int i = 0; i < signatures.length; i++) {
+				bytes[i] = signatures[i] == null ? null : signatures[i].toByteArray();
+			}
+			return bytes;
+		}
+
+		private final PackageManager packageManager;
+
+		PackageManagerIdentity(PackageManager packageManager) {
+			this.packageManager = packageManager;
+		}
+
+		@Override
+		public String[] packagesForUid(int uid) {
+			return packageManager.getPackagesForUid(uid);
+		}
+
+		@Override
+		@SuppressWarnings("deprecation")
+		public String signingCertSha256(String packageName) {
+			try {
+				if (Build.VERSION.SDK_INT >= 28) {
+					return currentCertSha256(packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES));
+				}
+				return singleCertSha256(packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES));
+			} catch (PackageManager.NameNotFoundException e) {
+				return null;
+			} catch (RuntimeException e) {
+				RuntimeLog.w("Could not read the signing certificate of " + packageName, e);
+				return null;
+			}
+		}
 	}
 }

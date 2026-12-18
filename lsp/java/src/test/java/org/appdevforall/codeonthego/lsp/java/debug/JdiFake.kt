@@ -21,9 +21,18 @@ internal class JdiFake<T : Any>(
 		type.cast(
 			Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { proxy, method, args ->
 				when (method.name) {
-					"equals" -> proxy === args?.getOrNull(0)
-					"hashCode" -> System.identityHashCode(proxy)
-					"toString" -> "JdiFake(${type.simpleName})"
+					"equals" -> {
+						proxy === args?.getOrNull(0)
+					}
+
+					"hashCode" -> {
+						System.identityHashCode(proxy)
+					}
+
+					"toString" -> {
+						"JdiFake(${type.simpleName})"
+					}
+
 					else -> {
 						calls += method.name
 						answer(method.name, args ?: emptyArray()) ?: defaultOf(method.returnType)
@@ -43,8 +52,7 @@ internal class JdiFake<T : Any>(
 		}
 
 	companion object {
-		inline fun <reified T : Any> of(
-			noinline answer: (name: String, args: Array<out Any?>) -> Any? = { _, _ -> null },
-		) = JdiFake(T::class.java, answer)
+		inline fun <reified T : Any> of(noinline answer: (name: String, args: Array<out Any?>) -> Any? = { _, _ -> null }) =
+			JdiFake(T::class.java, answer)
 	}
 }

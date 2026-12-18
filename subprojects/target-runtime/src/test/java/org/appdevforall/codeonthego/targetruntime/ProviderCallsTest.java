@@ -24,6 +24,10 @@ public class ProviderCallsTest {
 
 	private static final int FOREIGN_UID = 10200;
 
+	private static CallerCheckTest.FakeIdentity ide() {
+		return new CallerCheckTest.FakeIdentity().with(CallerCheckTest.IDE_UID, CallerCheck.IDE_PACKAGE, CallerCheckTest.IDE_CERT);
+	}
+
 	@Rule
 	public TemporaryFolder folder = new TemporaryFolder();
 
@@ -135,9 +139,5 @@ public class ProviderCallsTest {
 				exits++;
 			}
 		});
-	}
-
-	private static CallerCheckTest.FakeIdentity ide() {
-		return new CallerCheckTest.FakeIdentity().with(CallerCheckTest.IDE_UID, CallerCheck.IDE_PACKAGE, CallerCheckTest.IDE_CERT);
 	}
 }

@@ -14,29 +14,6 @@ class CallerCheckTest {
 
 	static final int IDE_UID = 10100;
 
-	/** A fake PackageManager view: uid -> packages, package -> certificate digest. */
-	static final class FakeIdentity implements CallerCheck.Identity {
-
-		final Map<String, String> certs = new HashMap<>();
-		final Map<Integer, String[]> uids = new HashMap<>();
-
-		@Override
-		public String[] packagesForUid(int uid) {
-			return uids.get(uid);
-		}
-
-		@Override
-		public String signingCertSha256(String packageName) {
-			return certs.get(packageName);
-		}
-
-		FakeIdentity with(int uid, String packageName, String cert) {
-			uids.put(uid, new String[]{packageName});
-			certs.put(packageName, cert);
-			return this;
-		}
-	}
-
 	@Test
 	void foreignUidIsRejected() {
 		assertThat(CallerCheck.isIde(new String[]{"com.example.attacker"})).isFalse();
@@ -119,5 +96,28 @@ class CallerCheckTest {
 		assertThat(CallerCheck.isIde(null)).isFalse();
 		assertThat(CallerCheck.isIde(new String[0])).isFalse();
 		assertThat(new CallerCheck(new FakeIdentity(), IDE_CERT).isIde(IDE_UID)).isFalse();
+	}
+
+	/** A fake PackageManager view: uid -> packages, package -> certificate digest. */
+	static final class FakeIdentity implements CallerCheck.Identity {
+
+		final Map<String, String> certs = new HashMap<>();
+		final Map<Integer, String[]> uids = new HashMap<>();
+
+		@Override
+		public String[] packagesForUid(int uid) {
+			return uids.get(uid);
+		}
+
+		@Override
+		public String signingCertSha256(String packageName) {
+			return certs.get(packageName);
+		}
+
+		FakeIdentity with(int uid, String packageName, String cert) {
+			uids.put(uid, new String[]{packageName});
+			certs.put(packageName, cert);
+			return this;
+		}
 	}
 }
