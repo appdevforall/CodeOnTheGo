@@ -144,6 +144,50 @@ class NeutralizationTest {
 	}
 
 	@Test
+	fun `a wipe marked while a screen waits on a check that fails still counts`() {
+		val release = CountDownLatch(1)
+		var calls = 0
+		Neutralization.check = {
+			if (++calls == 1) {
+				release.await()
+				error("PackageManager went away")
+			}
+			false
+		}
+		val waiting = AtomicReference<Result<Boolean>>()
+		val screen = thread { waiting.set(runCatching { Neutralization.isNeutralized(app) }) }
+		val deadline = System.nanoTime() + 5_000_000_000
+		while (screen.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(5)
+
+		Neutralization.markNeutralized(app)
+		release.countDown()
+		screen.join(5_000)
+
+		assertThat(waiting.get().getOrNull()).isTrue()
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+	}
+
+	@Test
+	fun `an interrupted screen still waits for the answer, and keeps its interrupt`() {
+		val release = CountDownLatch(1)
+		Neutralization.check = {
+			release.await()
+			true
+		}
+		Neutralization.prefetch(app)
+		thread {
+			Thread.sleep(200)
+			release.countDown()
+		}
+
+		Thread.currentThread().interrupt()
+		val neutralized = Neutralization.isNeutralized(app)
+
+		assertThat(Thread.interrupted()).isTrue()
+		assertThat(neutralized).isTrue()
+	}
+
+	@Test
 	fun `a wiped install found at start sends the first screen to the disguise`() {
 		writeMarker()
 		InstantHide.state =

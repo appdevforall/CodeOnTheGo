@@ -97,7 +97,8 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   `Application`, and its answer is kept in memory (`Neutralization`, ADFA-7585): a screen that asks
   before it finishes waits for it, and a wipe in the running process marks the answer at once. An
   answer found before the user unlocked the phone after a restart (Direct Boot), when neither the
-  markers nor the prefs can be read, is checked again after unlock.
+  markers nor the prefs can be read, is checked again after unlock, and a check that fails is not
+  kept.
 - **Module boundary**: the engine (`WipeManager`, `SecureShredder`, `CircleGestureDetector`) and the
   markers live in `:security`; the `:app` side (`AppWipeService`, which owns the build service, Termux,
   project manager and Room DB) implements the `WipeService` interface and is reached from `:security`

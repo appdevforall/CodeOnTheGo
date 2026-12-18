@@ -24,12 +24,14 @@ import java.util.concurrent.FutureTask
 import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
- * Whether Instant Wipe (ADFA-6510) has neutralized this install, checked once per process and off the
- * main thread (ADFA-7585). [InstantHide.redirectIfHidden] asks each time an activity is created or
+ * Whether Instant Wipe (ADFA-6510) has neutralized this install, checked off the main thread and kept
+ * for the process (ADFA-7585). [InstantHide.redirectIfHidden] asks each time an activity is created or
  * resumed, and the check stats the two [NeutralizationMarker] files and looks up the launcher label.
  *
  * The answer can turn true while the process runs only through a wipe, which reports it with
  * [markNeutralized]. Clearing app data, the other way to change what the check reads, ends the process.
+ * The check runs again after the user unlocks the phone if it first ran before (Direct Boot), and after
+ * a check that failed.
  */
 object Neutralization {
 	/** The check itself. A test replaces it. */
@@ -44,15 +46,15 @@ object Neutralization {
 	private class Answer(
 		val app: Context,
 		val unlocked: Boolean,
-		wipedHere: Boolean,
 		check: (Context) -> Boolean,
 	) {
 		val task = FutureTask { check(app) }
-
-		@Volatile var wipedHere = wipedHere
 	}
 
 	@Volatile private var answer: Answer? = null
+
+	// One field, never replaced with an answer, so a wipe can't be lost when a check is redone.
+	@Volatile private var wipedIn: Context? = null
 
 	/** Starts the check on a thread of its own. The Application calls this as it starts. */
 	fun prefetch(context: Context) {
@@ -64,11 +66,13 @@ object Neutralization {
 	 * install because the answer wasn't ready yet.
 	 */
 	fun isNeutralized(context: Context): Boolean {
-		val answer = answerFor(context)
-		if (answer.wipedHere) return true
+		val app = appOf(context)
+		if (wipedIn === app) return true
+		val answer = answerFor(app)
 		return try {
-			answer.task.getUninterruptibly()
+			answer.task.getUninterruptibly() || wipedIn === app
 		} catch (e: ExecutionException) {
+			if (wipedIn === app) return true
 			// A failed check isn't kept: the next screen checks again, as every screen did before.
 			synchronized(this) { if (this.answer === answer) this.answer = null }
 			throw e.cause ?: e
@@ -80,22 +84,24 @@ object Neutralization {
 	 * the wipe writes its markers, and after it clears the hidden flag.
 	 */
 	fun markNeutralized(context: Context) {
-		answerFor(context).wipedHere = true
+		wipedIn = appOf(context)
 	}
+
+	private fun appOf(context: Context): Context = context.applicationContext ?: context
 
 	// Kept per Application, which is one per process; a Robolectric test gets a new one. A process can
 	// start before the user unlocks the phone (Direct Boot), when neither the markers nor the
 	// preferences can be read, so an answer found then is checked again once the user has unlocked.
 	private fun answerFor(context: Context): Answer {
-		val app = context.applicationContext ?: context
+		val app = appOf(context)
 		answer?.let { if (it.app === app && (it.unlocked || !userUnlocked(app))) return it }
 		synchronized(this) {
 			val current = answer?.takeIf { it.app === app }
 			val unlocked = userUnlocked(app)
 			if (current != null && (current.unlocked || !unlocked)) return current
-			val fresh = Answer(app, unlocked, wipedHere = current?.wipedHere == true, check)
+			val fresh = Answer(app, unlocked, check)
 			answer = fresh
-			Thread(fresh.task, "NeutralizationCheck").start()
+			Thread(fresh.task, "NeutralizationCheck").apply { isDaemon = true }.start()
 			return fresh
 		}
 	}
