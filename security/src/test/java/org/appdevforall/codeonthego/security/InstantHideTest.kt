@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.Dialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,11 +28,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputConnection
 import android.widget.EditText
+import android.widget.LinearLayout
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.resources.ImeInput
 import org.junit.After
@@ -102,6 +105,33 @@ class InstantHideTest {
 		shadowOf(activity).setCurrentFocus(view)
 		check(activity.currentFocus === view) { "focus did not reach the window: ${activity.currentFocus}" }
 		return view
+	}
+
+	/**
+	 * A dialog shown over the activity of [controller], holding the focus, its window watched as Curtains
+	 * reports it on a device.
+	 */
+	private fun focusedDialog(
+		controller: ActivityController<Activity>,
+		content: View? = null,
+	): Dialog {
+		val dialog = Dialog(controller.get())
+		content?.let { dialog.setContentView(it) }
+		showFocused(controller, dialog)
+		return dialog
+	}
+
+	private fun showFocused(
+		controller: ActivityController<Activity>,
+		dialog: Dialog,
+	) {
+		dialog.show()
+		// Robolectric replaces WindowManagerGlobal for each test, so Curtains, installed once, sees no
+		// window after the first test's.
+		InstantHide.watchWindow(dialog.window!!.decorView)
+		shadowOf(Looper.getMainLooper()).idle()
+		controller.windowFocusChanged(false)
+		dialog.window!!.callback.onWindowFocusChanged(true)
 	}
 
 	/** The connection the keyboard types through into a view that wraps it, as the editor does. */
@@ -229,7 +259,7 @@ class InstantHideTest {
 	}
 
 	@Test
-	fun `a screen whose dialog or popup has the focus does not hide until a minute after it is back`() {
+	fun `a screen whose popup has the focus does not hide until a minute after it is back`() {
 		state.armed = true
 		val controller = focusedActivity()
 
@@ -242,6 +272,157 @@ class InstantHideTest {
 		assertThat(state.hidden).isFalse()
 		idle(2)
 		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a key on a dialog keeps the screen from hiding, and a dialog left alone hides a minute later`() {
+		state.armed = true
+		val dialog = focusedDialog(focusedActivity())
+
+		idle(50)
+		dialog.window!!.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
+		idle(50)
+		assertThat(state.hidden).isFalse()
+
+		idle(11)
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `scrolling a dialog with a mouse wheel keeps the screen from hiding`() {
+		state.armed = true
+		val dialog = focusedDialog(focusedActivity())
+
+		idle(50)
+		dialog.window!!.callback.dispatchGenericMotionEvent(
+			MotionEvent.obtain(0, 0, MotionEvent.ACTION_SCROLL, 0f, 0f, 0),
+		)
+		idle(50)
+		assertThat(state.hidden).isFalse()
+
+		idle(11)
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a dialog dismissed into a window whose input is not seen does not hide the screen`() {
+		state.armed = true
+		InstantHide.keyboardShown = { false }
+		val dialog = focusedDialog(focusedActivity())
+
+		// Neither the dialog's loss of the focus nor the activity's regaining it is reported.
+		dialog.dismiss()
+		shadowOf(Looper.getMainLooper()).idle()
+		idle(61)
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	fun `a keyboard over a dialog with no focused view, in front of a text field, keeps the screen up`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val controller = focusedActivity()
+		val activity = controller.get()
+		focus(activity, EditText(activity))
+		val dialog = focusedDialog(controller)
+		check(dialog.currentFocus !is EditText) { "the dialog has a text field in focus" }
+
+		idle(61)
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	fun `a three-finger tap on a dialog hides the screen`() {
+		state.armed = true
+		val callback = focusedDialog(focusedActivity()).window!!.callback
+		val p1 = 100f to 100f
+		val p2 = 200f to 100f
+		val p3 = 300f to 100f
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, listOf(p1)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_005, listOf(p1, p2), actionIndex = 1))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_010, listOf(p1, p2, p3), actionIndex = 2))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_300, listOf(p1)))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `typing into a text field of a dialog keeps the screen from hiding`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val controller = focusedActivity()
+		val field = EditText(controller.get())
+		val dialog = focusedDialog(controller, field)
+		check(field.requestFocus()) { "requestFocus refused" }
+		dialog.window!!.callback.onWindowFocusChanged(true)
+		check(dialog.window!!.currentFocus === field) { "focus did not reach the dialog's window" }
+
+		idle(50)
+		field.setText("a")
+		idle(50)
+		assertThat(state.hidden).isFalse()
+
+		idle(11)
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a dialog's text field that changes with no keyboard showing does not keep the screen up`() {
+		state.armed = true
+		InstantHide.keyboardShown = { false }
+		val controller = focusedActivity()
+		val field = EditText(controller.get())
+		val dialog = focusedDialog(controller, field)
+		check(field.requestFocus()) { "requestFocus refused" }
+		dialog.window!!.callback.onWindowFocusChanged(true)
+
+		idle(50)
+		field.setText("a")
+		idle(11)
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a keyboard over a dialog, typing into a view whose typing is not seen, keeps the screen up`() {
+		state.armed = true
+		val dialog = focusedDialog(focusedActivity())
+		InstantHide.keyboardShown = { it === dialog.window }
+
+		idle(61)
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	fun `typing into another field of a dialog shown again keeps the screen from hiding`() {
+		state.armed = true
+		InstantHide.keyboardShown = { true }
+		val controller = focusedActivity()
+		val first = EditText(controller.get())
+		val second = EditText(controller.get())
+		val dialog =
+			focusedDialog(
+				controller,
+				LinearLayout(controller.get()).apply {
+					addView(first)
+					addView(second)
+				},
+			)
+		dialog.dismiss()
+		shadowOf(Looper.getMainLooper()).idle()
+		controller.windowFocusChanged(true)
+
+		showFocused(controller, dialog)
+		check(first.requestFocus()) { "requestFocus refused" }
+		dialog.window!!.callback.onWindowFocusChanged(true)
+		check(second.requestFocus()) { "requestFocus refused" }
+		shadowOf(Looper.getMainLooper()).idle()
+
+		idle(50)
+		second.setText("a")
+		idle(50)
+		assertThat(state.hidden).isFalse()
 	}
 
 	@Test

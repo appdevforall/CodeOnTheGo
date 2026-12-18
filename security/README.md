@@ -13,7 +13,8 @@ every activity through `ActivityLifecycleCallbacks` and wraps its window callbac
 the triggers are live on every screen whatever its base class, the terminal included. The security
 Settings screen implements `InstantHide.GesturesExempt`, so arming the feature there does not hide it.
 
-- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
+- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window
+  and on its dialogs).
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
   pause races the broadcast).
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright
@@ -22,11 +23,15 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
 - **60s inactivity**: a `Handler` reset by every touch, key and mouse event on the window, and by
   soft-keyboard typing, which reaches the focused view rather than the window: an `EditText` reports
   it through a `TextWatcher`, the code editor and the terminal through `ImeInput` (in `:resources`),
-  which wraps their `InputConnection` (ADFA-7656). When the timer runs out while a dialog or popup has
-  the focus, or while the soft keyboard shows over a view whose typing is not seen (a Compose field, a
-  WebView, a plugin's view), it starts again instead of hiding. The keyboard opening or closing, and
-  the window getting the focus back, reset it too. A phone left like that still hides when its screen
-  times out.
+  which wraps their `InputConnection` (ADFA-7656). A dialog is a window of its own: `InstantHide`
+  learns of each one through [Curtains](https://github.com/square/curtains), which LeakCanary also uses,
+  and feeds its touches, keys, mouse-wheel and trackball input, and text-field typing to the activity's
+  timer (ADFA-7657). When the timer runs out while a popup (a menu, a dropdown) or a system dialog
+  has the focus, or while the soft keyboard shows over a view whose typing is not seen (a Compose
+  field, a WebView, a plugin's view), on the activity's window or a focused dialog's, it starts again
+  instead of hiding. The keyboard opening or closing over the activity's window, and the window getting
+  the focus back, reset it too; over a dialog only the typing does. A phone left like that still hides
+  when its screen times out.
 
 Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
@@ -79,6 +84,14 @@ it lists the app, so these still say "Code on the Go" while hidden:
   task's title when the two differ, so TalkBack says "Code on the Go Code Breaker" aloud.
 
 Renaming the app would rename it everywhere, hidden or not, and tie the disguise's name to the IDE.
+
+A popup window (a popup menu, a dropdown, the editor's completion list) has no `Window` whose input can
+be watched, so a three-finger tap on one does nothing, and while a focusable one is open the screen does
+not hide for inactivity. A tap on a popup that does not take the focus, such as the completion list, does
+not count as input. The Instant Hide summary in Settings warns of this. Curtains reaches the app's
+windows through hidden APIs; if a future Android blocks them, dialogs fall back to the popups' behaviour.
+A dialog built on a context that is not an activity (the application's, for example) belongs to no
+activity's timer, so it behaves as a popup too.
 
 ## Pieces
 
