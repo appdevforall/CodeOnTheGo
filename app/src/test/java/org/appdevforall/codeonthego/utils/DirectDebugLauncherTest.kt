@@ -111,7 +111,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `arms, ends the process, then starts the activity`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val result = launcher(FakeClient(armedThenDies)).launch()
 
 			assertThat(result).isEqualTo(Result.Attached)
@@ -123,7 +123,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `an arm reply of false is a refusal, and the app is left alone`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val result = launcher(FakeClient { armedReply(armed = false) }).launch()
 
 			assertThat(result).isEqualTo(Result.Refused)
@@ -132,7 +132,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `a SecurityException from arm is a refusal, not a lost reply`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val result = launcher(FakeClient { throw SecurityException("wrong cert") }).launch()
 
 			assertThat(result).isEqualTo(Result.Refused)
@@ -141,7 +141,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `exitProcess throwing DeadObjectException is the death signal, no ping`() =
-		runBlocking {
+		runBlocking<Unit> {
 			launcher(FakeClient(armedThenDies)).launch()
 
 			assertThat(events).doesNotContain(METHOD_PING)
@@ -149,7 +149,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `a reply that beats the death is followed by pings until the binder dies`() =
-		runBlocking {
+		runBlocking<Unit> {
 			var pings = 0
 			val client =
 				FakeClient { method ->
@@ -168,7 +168,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `no runtime provider gives NoRuntime and starts nothing`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val result = launcher(client = null).launch()
 
 			assertThat(result).isEqualTo(Result.NoRuntime)
@@ -177,7 +177,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `a suspended VM is ended before arming`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val vm = FakeVm(attached = true, suspended = true)
 
 			launcher(FakeClient(armedThenDies), vm).launch()
@@ -187,7 +187,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `a running VM is armed first, then ended through JDI instead of exitProcess`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val vm = FakeVm(attached = true, suspended = false)
 
 			launcher(FakeClient(armedThenDies), vm).launch()
@@ -199,7 +199,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `a hung arm call is abandoned at its timeout and counts as maybe armed`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val never = CountDownLatch(1)
 			val client =
 				FakeClient { method ->
@@ -218,7 +218,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `a maybe-armed start with no connect is retried once`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val client = FakeClient { method -> if (method == METHOD_ARM_JDWP) null else throw DeadObjectException() }
 
 			val result = launcher(client, FakeVm(attachesOnConnect = false)).launch()
@@ -230,7 +230,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `an armed start with no connect is not retried`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val result = launcher(FakeClient(armedThenDies), FakeVm(attachesOnConnect = false)).launch()
 
 			assertThat(result).isEqualTo(Result.NotConnected)
@@ -239,7 +239,7 @@ class DirectDebugLauncherTest {
 
 	@Test
 	fun `cancelling after arming still starts the activity`() =
-		runBlocking {
+		runBlocking<Unit> {
 			val armed = CompletableDeferred<Unit>()
 			val release = CountDownLatch(1)
 			val client =
