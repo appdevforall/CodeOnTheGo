@@ -13,7 +13,7 @@ Assumed already read, and not repeated here:
   full version of that list. Section 3 here owns the tag convention itself, with the
   filters.
 
-Two flags recur. `CodeOnTheGo.exp` in `Download/` turns experiments on, `Experiment.QUICK_BUILD` among them - tap the homepage title to confirm ([EXPERIMENTS.md](../../EXPERIMENTS.md)).
+Two flags recur. `CodeOnTheGo.exp` in `Download/` lists which experiments are on, and Quick Build must be one of them - tap the homepage title to check it ([EXPERIMENTS.md](../../EXPERIMENTS.md)).
 `CodeOnTheGo.qbbench`, alongside it, turns on the session event log and the adb entry point -
 sections 5 and 6 need it, sections 1 to 4 do not.
 
