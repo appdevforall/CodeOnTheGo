@@ -48,6 +48,7 @@ import org.appdevforall.codeonthego.di.pluginModule
 import org.appdevforall.codeonthego.di.quickBuildModule
 import org.appdevforall.codeonthego.di.templateModule
 import org.appdevforall.codeonthego.handlers.GlitchTipDiagnosticsContext
+import org.appdevforall.codeonthego.launchershortcuts.AppShortcutPublisher
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.utils.RecyclableObjectPool
 import org.appdevforall.codeonthego.utils.VMUtils
@@ -97,6 +98,7 @@ class IDEApplication :
 					coroutineScope.launch(Dispatchers.Default) {
 						logger.info("Device unlocked! Loading all components...")
 						CredentialProtectedApplicationLoader.load(this@IDEApplication)
+						startAppShortcuts()
 					}
 				}
 			}
@@ -242,6 +244,7 @@ class IDEApplication :
 			// the device
 			if (isUserUnlocked) {
 				CredentialProtectedApplicationLoader.load(instance)
+				startAppShortcuts()
 			} else {
 				logger.info("Device in Direct Boot Mode: postponing initialization...")
 				registerReceiver(deviceUnlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
@@ -251,6 +254,13 @@ class IDEApplication :
 
 	override val workManagerConfiguration: Configuration
 		get() = Configuration.Builder().build()
+
+	// Needs the recent-projects database, which lives in credential-protected storage, so it starts
+	// where that storage is first usable. Never allowed to stop the app from starting.
+	private fun startAppShortcuts() {
+		runCatching { GlobalContext.get().get<AppShortcutPublisher>().start() }
+			.onFailure { logger.warn("Could not start the launcher shortcut publisher", it) }
+	}
 
 	private fun ensureKoinStarted() {
 		runCatching { GlobalContext.get() }.getOrNull()?.let { return }

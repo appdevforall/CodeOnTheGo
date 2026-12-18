@@ -17,6 +17,7 @@
 
 package org.appdevforall.codeonthego.repositories
 
+import kotlinx.coroutines.flow.Flow
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProject
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectDao
 
@@ -29,4 +30,15 @@ class RecentProjectRepositoryImpl(
 		location: String,
 		language: String,
 	) = recentProjectDao.updateLanguage(location, language)
+
+	override suspend fun isListed(location: String) = recentProjectDao.getProjectByLocation(location) != null
+
+	override suspend fun allLocations(): Set<String> =
+		recentProjectDao
+			.dumpAll()
+			.orEmpty()
+			.map { it.location }
+			.toSet()
+
+	override fun observeNewest(limit: Int): Flow<List<RecentProject>> = recentProjectDao.observeNewest(limit)
 }
