@@ -136,6 +136,7 @@ class AndroidIDEInitScriptPluginTest {
 			GradlePluginConfig.PROPERTY_JDWP_ENABLED,
 			GradlePluginConfig.PROPERTY_PROFILEABLE_ENABLED,
 			GradlePluginConfig.PROPERTY_QUICK_BUILD_ENABLED,
+			GradlePluginConfig.PROPERTY_TARGET_RUNTIME_ENABLED,
 		],
 	)
 	fun `test sub-plugin leaves a non-Android project in an included build alone`(
@@ -161,6 +162,7 @@ class AndroidIDEInitScriptPluginTest {
 					// Read only by the sub-plugin they belong to; set both so any one can apply.
 					it += "-P${GradlePluginConfig.PROPERTY_LOG_SENDER_AAR}=${aar.absolutePath}"
 					it += "-P${GradlePluginConfig.PROPERTY_QUICK_BUILD_RUNTIME_AAR}=${aar.absolutePath}"
+					it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_AAR}=${aar.absolutePath}"
 				},
 			)
 
