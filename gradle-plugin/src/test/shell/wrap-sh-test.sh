@@ -108,6 +108,15 @@ rm -f "$marker"
 
 expect "no marker leaves argv unchanged" "$(run $pkg)" "$unchanged"
 
+printf '#!/bin/sh\necho "<COTG_JDWP=${COTG_JDWP:-}>"\n' >"$tmp/env"
+chmod +x "$tmp/env"
+run_env() {
+	"$shell" "$tmp/lib/wrap.sh" "$tmp/env" "--nice-name=$pkg"
+}
+printf '41234 %s\n' "$now" >"$marker"
+expect "an armed start tells the log sender" "$(run_env)" "<COTG_JDWP=1>"
+expect "an unarmed start does not" "$(run_env)" "<COTG_JDWP=>"
+
 cp "$tmp/user" "$tmp/lib/libcotg_user_wrap.so"
 printf '41234 %s\n' "$now" >"$marker"
 expect "the user's script runs with the agent line" "$(run $pkg)" "<user-script>

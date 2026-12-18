@@ -21,6 +21,7 @@ import static org.appdevforall.codeonthego.logsender.LogSender.PACKAGE_ANDROIDID
 
 import android.app.Application;
 import android.app.BackgroundServiceStartNotAllowedException;
+import android.app.ForegroundServiceStartNotAllowedException;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -28,6 +29,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
+import android.os.Debug;
 import org.appdevforall.codeonthego.logsender.LogSender;
 import org.appdevforall.codeonthego.logsender.LogSenderService;
 
@@ -40,6 +42,14 @@ import org.appdevforall.codeonthego.logsender.LogSenderService;
  * @see <a href="https://github.com/square/leakcanary/blob/main/leakcanary-object-watcher-android/src/main/java/leakcanary/internal/MainProcessAppWatcherInstaller.kt">MainProcessAppWatcherInstaller</a>
  */
 public class LogSenderInstaller extends ContentProvider {
+
+	/** Set by CoGo's wrap.sh (gradle-plugin cotg/wrap.sh) when it starts the app with a JDWP agent. */
+	static final String ENV_JDWP = "COTG_JDWP";
+
+	/** True when CoGo's wrap.sh started this process with a JDWP agent (ADFA-7162), or a debugger is attached. */
+	private static boolean isHeldByDebugger() {
+		return "1".equals(System.getenv(ENV_JDWP)) || Debug.isDebuggerConnected();
+	}
 
 	@Override
 	public int delete(Uri uri, String selection, String[] selectionArgs) {
@@ -64,6 +74,13 @@ public class LogSenderInstaller extends ContentProvider {
 			return true;
 		}
 
+		if (isHeldByDebugger()) {
+			// A paused main thread never reaches the service's startForeground(), and the system
+			// kills the app 10 s after a foreground start that does not. Bind without the service.
+			new LogSender().bind(application);
+			return true;
+		}
+
 		try {
 			final Intent intent = new Intent(application, LogSenderService.class);
 			intent.setAction(LogSenderService.ACTION_START_SERVICE);
@@ -75,10 +92,11 @@ public class LogSenderInstaller extends ContentProvider {
 			}
 		} catch (Exception e) {
 
-			// starting a background service is not allowed on Android 12+
-			// ignore the BackgroundServiceStartNotAllowedException in such cases
+			// Android 12+ refuses a service start from the background, such as a process that a
+			// content provider call started (ADFA-7162 arms the debugger that way). No logs then.
 			if (VERSION.SDK_INT < VERSION_CODES.S
-					|| !(e instanceof BackgroundServiceStartNotAllowedException)) {
+					|| !(e instanceof BackgroundServiceStartNotAllowedException
+							|| e instanceof ForegroundServiceStartNotAllowedException)) {
 				throw new RuntimeException(e);
 			}
 		}

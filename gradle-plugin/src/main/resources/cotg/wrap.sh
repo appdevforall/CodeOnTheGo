@@ -37,6 +37,8 @@ case $name in
 		if [ -n "$armed" ] && [ "$port" -le 65535 ]; then
 			age=$(($(date +%s) - epoch))
 			if [ "$age" -ge 0 ] && [ "$age" -lt 30 ]; then
+				# The log sender reads this: a paused main thread cannot start a foreground service.
+				export COTG_JDWP=1
 				set -- -Xplugin:libopenjdkjvmti.so -agentpath:libjdwp.so=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:$port "$@"
 			fi
 		fi
