@@ -377,6 +377,20 @@ class AppShortcutPublisherTest {
 	}
 
 	@Test
+	fun `another source's shortcut is never published again from the copy the launcher returns`() {
+		// That copy can lack the icon, so publishing it again would lose it.
+		launcherWith(limit = 5, manifest = 2, otherDynamic = 1)
+		val (spied, spiedPublisher) = spiedPublisher()
+		runBlocking {
+			spiedPublisher.reconcile(listOf(project("c", 3), project("b", 2)))
+			spiedPublisher.reconcile(listOf(project("a", 4), project("c", 3)))
+		}
+		verify(exactly = 0) { spied.setDynamicShortcuts(any()) }
+		verify(exactly = 0) { spied.addDynamicShortcuts(match { list -> list.any { it.id == "other1" } }) }
+		assertThat(dynamicIds()).containsExactly(id("/p/a"), id("/p/c"), "other1")
+	}
+
+	@Test
 	fun `a new order of the same projects is published`() {
 		reconcile(project("c", 3), project("b", 2), project("a", 1))
 		reconcile(project("b", 4), project("c", 3), project("a", 1))

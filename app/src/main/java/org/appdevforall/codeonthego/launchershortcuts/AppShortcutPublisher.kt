@@ -47,8 +47,8 @@ import java.io.File
  * outside the app, so it must not carry the project's path. The path is in the shortcut's intent.
  *
  * Only shortcuts with ids starting [ID_PREFIX] are changed. Other dynamic shortcuts of this app
- * (LeakCanary publishes one in debug builds) are kept and re-submitted unchanged with every update, and
- * count against the launcher's limit.
+ * (LeakCanary publishes one in debug builds) are kept, never published again by this class, and count
+ * against the launcher's limit.
  */
 class AppShortcutPublisher(
 	private val context: Context,
@@ -119,23 +119,34 @@ class AppShortcutPublisher(
 		val reenable = wantedIds + relisted
 		if (reenable.isNotEmpty()) manager.enableShortcuts(reenable)
 
-		// The dynamic list is replaced in one call, with the other dynamic shortcuts of this app kept, so
-		// a launcher that rate-limits an app in the background (the call then returns false) leaves the
-		// earlier menu as it was instead of a half-updated one. Skipped when no id, label or order would change.
-		// Id and label in rank order, not the ranks: the launcher may renumber ranks when this app has
-		// other dynamic shortcuts, and the rank here is only the position.
+		// Skipped when no id, label or order would change. Id and label in rank order, not the ranks: the
+		// launcher may renumber ranks when this app has other dynamic shortcuts, and the rank here is only
+		// the position.
 		val current =
 			manager.dynamicShortcuts
 				.filter { it.id.startsWith(ID_PREFIX) }
 				.sortedBy { it.rank }
 				.map { it.id to it.shortLabel?.toString() }
 		val desired = wanted.map { ids.idOf(it.location) to labelOf(it) }
-		if (current != desired) {
-			val others = manager.dynamicShortcuts.filter { !it.id.startsWith(ID_PREFIX) }
-			val shortcuts = wanted.mapIndexed { rank, project -> shortcutFor(project, rank).toShortcutInfo() }
-			if (!manager.setDynamicShortcuts(others + shortcuts)) {
-				logger.warn("The launcher did not accept the shortcuts; the menu keeps its earlier entries")
+		if (current == desired) return
+		val shortcuts = wanted.mapIndexed { rank, project -> shortcutFor(project, rank).toShortcutInfo() }
+		val accepted =
+			if (otherDynamic == 0) {
+				// Replaced in one call, so a launcher that rate-limits an app in the background (the call then
+				// returns false) leaves the earlier menu as it was instead of a half-updated one.
+				manager.setDynamicShortcuts(shortcuts)
+			} else {
+				// Another source's shortcuts (LeakCanary's, in debug builds) cannot go through
+				// setDynamicShortcuts: only the copies the manager returns are available, and Android warns that
+				// publishing those again can lose information such as icons. So ours are removed and added
+				// instead, leaving the others alone. Two calls: a refused add leaves the menu without the
+				// removed entries until the next update.
+				val stale = current.map { it.first }.filter { it !in wantedIds }
+				if (stale.isNotEmpty()) manager.removeDynamicShortcuts(stale)
+				manager.addDynamicShortcuts(shortcuts)
 			}
+		if (!accepted) {
+			logger.warn("The launcher did not accept the shortcuts (rate-limited); the next change to Recents or app start retries")
 		}
 	}
 
