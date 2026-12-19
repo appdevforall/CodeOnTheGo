@@ -152,13 +152,17 @@ object GestureDetectorHelper {
 		private val onDetected: () -> Unit,
 	) {
 		private val screenWidthPx = context.resources.displayMetrics.widthPixels
+		// The stroke's path: the DOWN point, every MOVE sample, and the UP point.
 		private val points = mutableListOf<PointF>()
+		private var moves = 0
 		private var singleFinger = true
 
 		fun onTouchEvent(event: MotionEvent): Boolean {
 			when (event.actionMasked) {
 				MotionEvent.ACTION_DOWN -> {
 					points.clear()
+					points.add(PointF(event.x, event.y))
+					moves = 0
 					singleFinger = true
 				}
 
@@ -168,13 +172,17 @@ object GestureDetectorHelper {
 				}
 
 				MotionEvent.ACTION_MOVE -> {
-					if (singleFinger) points.add(PointF(event.getX(0), event.getY(0)))
+					if (singleFinger) {
+						points.add(PointF(event.getX(0), event.getY(0)))
+						moves++
+					}
 				}
 
 				MotionEvent.ACTION_UP -> {
 					val duration = event.eventTime - event.downTime
+					if (singleFinger) points.add(PointF(event.x, event.y))
 					if (singleFinger &&
-						points.size >= MIN_STROKE_POINTS &&
+						moves >= MIN_STROKE_POINTS &&
 						duration >= MIN_CIRCLE_DURATION_MS &&
 						isCircle()
 					) {
@@ -185,6 +193,7 @@ object GestureDetectorHelper {
 
 				MotionEvent.ACTION_CANCEL -> {
 					points.clear()
+					moves = 0
 				}
 			}
 			return false

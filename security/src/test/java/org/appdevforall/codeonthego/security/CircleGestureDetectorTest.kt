@@ -103,6 +103,23 @@ class CircleGestureDetectorTest {
 	}
 
 	@Test
+	fun `the sweep counts the arc from the touch-down and to the lift-off`() {
+		// The moves alone cover 20..320 degrees, 300 in all, below the threshold. The finger went down at
+		// 0 and lifted at 340, so the stroke swept 340 degrees.
+		val detected =
+			detect { detector ->
+				detector.onTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(pointAt(400f, 0.0))))
+				val n = 16
+				for (i in 0 until n) {
+					val p = pointAt(400f, 20.0 + 300.0 * i / (n - 1))
+					detector.onTouchEvent(event(MotionEvent.ACTION_MOVE, 0, 500L * (i + 1) / n, listOf(p)))
+				}
+				detector.onTouchEvent(event(MotionEvent.ACTION_UP, 0, 500, listOf(pointAt(400f, 340.0))))
+			}
+		assertThat(detected).isTrue()
+	}
+
+	@Test
 	fun `too few points is rejected`() {
 		assertThat(detect { feedCircle(it, radius = 400f, sweepDegrees = 360.0, nMove = 8) }).isFalse()
 	}
