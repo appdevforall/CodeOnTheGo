@@ -166,6 +166,30 @@ class WipeManagerTest {
 	}
 
 	@Test
+	fun `a file written back after the first pass is removed by the second`() {
+		val project = tmp.newFolder("CodeOnTheGoProjects", "MyApp")
+		val cache = tmp.newFolder("gradle")
+		val source = File(project, "Main.kt").apply { writeText("secret") }
+		val cached = File(cache, "late.bin")
+
+		WipeManager.wipe(
+			plan(listOf(project.parentFile!!), listOf(cache), emptyList()),
+			FakeTeardown(project),
+			dryRun = false,
+			log = {},
+			betweenPasses = {
+				project.mkdirs()
+				source.writeText("written late")
+				cache.mkdirs()
+				cached.writeText("written late")
+			},
+		)
+
+		assertThat(source.exists()).isFalse()
+		assertThat(cached.exists()).isFalse()
+	}
+
+	@Test
 	fun `enumerated targets are reported in both modes`() {
 		val a = tmp.newFolder("a")
 		val b = tmp.newFolder("b")

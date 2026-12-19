@@ -46,9 +46,10 @@ data class WipePlan(
 interface WipeTeardown {
 	/**
 	 * Release every runtime hold on the targets BEFORE anything is deleted: cancel and stop the
-	 * Gradle build service, stop the Termux session, close the project (`IProjectManager.destroy()`)
-	 * and the editor tab cache, and close the Recents Room database (so no live connection resurrects
-	 * its file). Called in both real and dry-run modes.
+	 * Gradle build service, stop the Termux session, kill the app's other processes
+	 * ([AppProcessKiller]), close the project (`IProjectManager.destroy()`) and the editor tab cache,
+	 * and close the Recents Room database (so no live connection resurrects its file). Called in both
+	 * real and dry-run modes.
 	 */
 	fun stopEverything()
 
@@ -87,6 +88,15 @@ object WipeManager {
 		teardown: WipeTeardown,
 		dryRun: Boolean,
 		log: (String) -> Unit = {},
+	): WipeResult = wipe(plan, teardown, dryRun, log, betweenPasses = {})
+
+	/** [betweenPasses] lets a test write a file back between the two delete passes. */
+	internal fun wipe(
+		plan: WipePlan,
+		teardown: WipeTeardown,
+		dryRun: Boolean,
+		log: (String) -> Unit,
+		betweenPasses: () -> Unit,
 	): WipeResult {
 		val enumerated = (plan.secureTargets + plan.fastDeleteTargets).map { it.absolutePath }
 		if (dryRun) {
@@ -117,12 +127,17 @@ object WipeManager {
 			}
 		}
 
+		// Two passes. A write already under way when teardown killed the other processes, or one from a
+		// thread of this process, can put a file back behind the first pass. The second costs little:
+		// what the first removed is gone. fastDeleted counts the targets gone after the second pass.
 		var shredded = 0
-		plan.secureTargets.forEach { shredded += SecureShredder.shredTree(it, skipDirNames = plan.secureTargetSkipDirs) }
-
 		var deleted = 0
-		plan.fastDeleteTargets.forEach { target ->
-			if (SecureShredder.deleteTree(target)) deleted++
+		for (pass in 1..2) {
+			if (pass == 2) betweenPasses()
+			plan.secureTargets.forEach { shredded += SecureShredder.shredTree(it, skipDirNames = plan.secureTargetSkipDirs) }
+			plan.fastDeleteTargets.forEach { target ->
+				if (SecureShredder.deleteTree(target) && pass == 2) deleted++
+			}
 		}
 
 		teardown.resetBookkeeping()

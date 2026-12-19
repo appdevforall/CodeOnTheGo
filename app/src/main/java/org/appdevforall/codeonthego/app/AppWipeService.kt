@@ -37,6 +37,7 @@ import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.EnvironmentQuickBuildPaths
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
+import org.appdevforall.codeonthego.security.AppProcessKiller
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.LauncherAliasManager
 import org.appdevforall.codeonthego.security.Neutralization
@@ -149,6 +150,10 @@ class AppWipeService(
 						},
 					)
 				}
+				// Kill the app's other processes -- the tooling server, the Gradle daemons, the Termux shells
+				// and what they started -- so none writes into a target after the wipe passes it. The
+				// requests above are asynchronous; this is not.
+				runCatching { AppProcessKiller.killOthers() }
 				// Release the open project's in-memory state (does not touch files).
 				runCatching { IProjectManager.getInstance().destroy() }
 				// Close the Recents Room DB before its files are shredded, so no connection holds or
