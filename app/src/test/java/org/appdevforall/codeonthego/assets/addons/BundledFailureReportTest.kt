@@ -124,8 +124,7 @@ class BundledFailureReportTest {
 				object : FailureLog {
 					override fun unreportedFailures() = record.unreportedFailures()
 
-					override fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure> =
-						throw IllegalStateException("bug")
+					override fun markReported(told: Collection<BundledPluginFailure>) = throw IllegalStateException("bug")
 				}
 			var thrown: Throwable? = null
 			val report =
@@ -144,7 +143,9 @@ class BundledFailureReportTest {
 			report.cancel()
 			runCurrent()
 
-			assertWithMessage("bar left up behind the screen on top").that(bars.single().dismissCalls).isEqualTo(1)
+			assertWithMessage("bar left up behind the screen on top")
+				.that(bars.single().dismissCalls)
+				.isEqualTo(1)
 			assertWithMessage("the bug was swallowed").that(thrown).isNotNull()
 		}
 
