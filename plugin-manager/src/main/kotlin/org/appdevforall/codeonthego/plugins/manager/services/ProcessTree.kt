@@ -2,8 +2,6 @@ package org.appdevforall.codeonthego.plugins.manager.services
 
 import org.slf4j.LoggerFactory
 import java.io.File
-import java.io.FileNotFoundException
-import java.nio.file.NoSuchFileException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -27,6 +25,7 @@ internal object ProcessTree {
 	private const val SIGKILL = 9
 	private const val POLL_MS = 50L
 	private const val KILL_COMMAND_TIMEOUT_MS = 2_000L
+	private const val REAP_WAIT_MS = 50L
 	private const val MAX_WALKS = 3
 	private val PID_IN_TO_STRING = Regex("pid=(\\d+)")
 
@@ -75,9 +74,8 @@ internal object ProcessTree {
 	 * taken while the root still runs reaches them; take it as soon as the command is to be stopped.
 	 * The root is read again after the walk: if another process now holds its pid, the children seen
 	 * may be that process's, and the snapshot is dropped. If the root's stat cannot be read, the
-	 * children are kept only while [process] is alive: until the JVM reaps it, its pid cannot be
-	 * reused. A root with no /proc entry at all has been reaped, so its children are dropped then too.
-	 * A pid reaped, reused and freed again within one walk would go unnoticed.
+	 * children are kept only while [process] is alive ([stillAlive]): until the JVM reaps it, its pid
+	 * cannot be reused. A pid reaped, reused and freed again within one walk would go unnoticed.
 	 */
 	fun snapshot(
 		root: Proc?,
@@ -85,11 +83,10 @@ internal object ProcessTree {
 	): List<Proc> {
 		root ?: return emptyList()
 		val descendants = stableDescendants(root.pid)
-		val read = statResult(root.pid)
-		val now = read.getOrNull()
+		val now = readStat(root.pid)
 		return when {
 			now != null -> if (now.startTime == root.startTime) listOf(root) + descendants else emptyList()
-			!read.isGone() && process.isAlive -> listOf(root) + descendants
+			stillAlive(process) -> listOf(root) + descendants
 			else -> listOf(root)
 		}
 	}
@@ -113,8 +110,8 @@ internal object ProcessTree {
 	 * resort if the root outlives SIGKILL. If the root's stat cannot be read while [process] is
 	 * still alive, the root counts as running and is stopped through [Process.destroy], and through
 	 * [Process.destroyForcibly] for SIGKILL. That holds whether the read fails at the start or only
-	 * when a signal is about to be sent. A root with no /proc entry has been reaped, so it counts as
-	 * exited even in the moment before [Process.isAlive] turns false.
+	 * when a signal is about to be sent. "Alive" here is [stillAlive]: a root the JVM reports exited
+	 * within [REAP_WAIT_MS] is left alone, as its pid may already be someone else's.
 	 */
 	fun kill(
 		process: Process,
@@ -124,21 +121,19 @@ internal object ProcessTree {
 		signaller: Signaller = defaultSignaller,
 	): Boolean {
 		// An unreadable /proc (EMFILE, a parse error) says nothing about the root; only a stat it can
-		// read, no /proc entry, or the JVM having reaped it, says the root has exited. Then [Process]
-		// is all there is.
-		val rootRead = root?.let { statResult(it.pid) }
-		val rootStat = rootRead?.getOrNull()
+		// read, or the JVM having reaped it, says the root has exited. Then [Process] is all there is.
+		val rootStat = root?.let { readStat(it.pid) }
 		val rootRunning =
 			when {
-				root != null && rootStat != null -> rootStat.startTime == root.startTime && rootStat.isRunning
-				rootRead?.isGone() == true -> false
-				else -> process.isAlive
+				root == null -> process.isAlive
+				rootStat != null -> rootStat.startTime == root.startTime && rootStat.isRunning
+				else -> stillAlive(process)
 			}
 		val destroyRoot = rootRunning && rootStat == null
 
 		// Until the JVM reaps the root its pid cannot be reused, so an unreadable root that is still
 		// alive is ours: stop it through [Process], as the signal skipped it.
-		fun missed(unreadable: List<Proc>) = destroyRoot || (rootRunning && root in unreadable && process.isAlive)
+		fun missed(unreadable: List<Proc>) = destroyRoot || (rootRunning && root in unreadable && stillAlive(process))
 
 		if (graceMs > 0) {
 			if (missed(signal(signaller, tree, SIGTERM))) process.destroy()
@@ -160,6 +155,18 @@ internal object ProcessTree {
 		}
 		return rootRunning
 	}
+
+	/**
+	 * Whether [process] is still alive after up to [REAP_WAIT_MS], for a root whose stat cannot be read.
+	 * The JVM reaps a child and only then marks it exited, so [Process.isAlive] can be true just after
+	 * the pid was freed. Any failure counts, not only a missing /proc entry: EMFILE also surfaces as
+	 * FileNotFoundException, and with hidepid a running process can read as missing.
+	 */
+	private fun stillAlive(process: Process): Boolean =
+		process.isAlive &&
+			!runCatching { process.waitFor(REAP_WAIT_MS, TimeUnit.MILLISECONDS) }
+				.onFailure { if (it is InterruptedException) Thread.currentThread().interrupt() }
+				.getOrDefault(false)
 
 	private fun waitQuietly(process: Process): Boolean =
 		runCatching { process.waitFor(KILL_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
@@ -225,10 +232,7 @@ internal object ProcessTree {
 		return stat.startTime == proc.startTime && stat.isRunning
 	}
 
-	/**
-	 * Sends [signal] to those of [procs] that still run, and returns those whose stat could not be
-	 * read. One with no /proc entry has been reaped, not misread, so it is not returned.
-	 */
+	/** Sends [signal] to those of [procs] that still run, and returns those whose stat could not be read. */
 	private fun signal(
 		signaller: Signaller,
 		procs: List<Proc>,
@@ -238,9 +242,8 @@ internal object ProcessTree {
 		val pids =
 			procs
 				.filter { proc ->
-					val read = statResult(proc.pid)
-					val stat = read.getOrNull()
-					if (stat == null && !read.isGone()) unreadable += proc
+					val stat = readStat(proc.pid)
+					if (stat == null) unreadable += proc
 					stat != null && stat.startTime == proc.startTime && stat.isRunning
 				}.map { it.pid }
 				.distinct()
@@ -301,15 +304,10 @@ internal object ProcessTree {
 	internal var statText: (Long) -> String = { File("/proc/$it/stat").readText() }
 
 	// Fields after "pid (comm) ": state ppid pgrp ... with starttime the 20th; comm may hold spaces or ')'.
-	private fun statResult(pid: Long): Result<Stat> =
+	private fun readStat(pid: Long): Stat? =
 		runCatching {
 			val text = statText(pid)
 			val fields = text.substring(text.lastIndexOf(')') + 2).trim().split(' ')
 			Stat(fields[0].single(), fields[1].toLong(), fields[19].toLong())
-		}
-
-	private fun readStat(pid: Long): Stat? = statResult(pid).getOrNull()
-
-	// No /proc entry: the process has been reaped. A zombie keeps its entry until then.
-	private fun Result<Stat>.isGone(): Boolean = exceptionOrNull().let { it is FileNotFoundException || it is NoSuchFileException }
+		}.getOrNull()
 }
