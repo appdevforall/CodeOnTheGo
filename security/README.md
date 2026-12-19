@@ -146,6 +146,11 @@ their own shutdown in a real wipe, as when a project closes: the project manager
 stopping, the tooling server exiting with code 137, the terminal finding its shells gone. None of
 them mentions a wipe.
 
+The tamper check needs a stealth icon in place of the real one. If the wipe's own switch to the
+disguise fails partway, leaving no stealth icon, or if someone with root enables the real icon
+again, clearing the app's data afterwards leaves no tamper signature: the markers, which a data clear
+removes, were the only record of the wipe.
+
 ## Pieces
 
 | File | Role |
