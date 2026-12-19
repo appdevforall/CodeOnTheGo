@@ -61,14 +61,14 @@ class AppWipeService(
 	private val app: Context,
 ) : WipeService {
 	// Guards against a second circle (on the just-shown disguise) starting a concurrent wipe before the
-	// first finishes blanking the prefs. Never reset: a wipe is terminal (a fresh process re-creates it).
-	private val wipeStarted = AtomicBoolean(false)
+	// first finishes blanking the prefs.
+	private val gate = WipeGate()
 
 	override fun trigger(activity: Activity) {
 		// The /sdcard/Download/CodeOnTheGo.nowipe override is honoured only in debug builds, so a
 		// dropped file can never silently no-op a real wipe in a release build (F02).
 		val dryRun = BuildConfig.DEBUG && SecurityOverride.isWipeDryRun()
-		if (!wipeStarted.compareAndSet(false, true)) return
+		if (!gate.tryStart()) return
 		// The install is neutralized from here on. The answer kept in memory must say so before the
 		// wipe's last step clears the hidden flag (ADFA-7585).
 		if (!dryRun) Neutralization.markNeutralized(app)
@@ -85,20 +85,28 @@ class AppWipeService(
 
 		// File IO + build cancel: off the main thread, on the app scope so it survives the finished activity.
 		(app as IDEApplication).coroutineScope.launch(Dispatchers.IO) {
-			runCatching { Environment.init(app) }
-			// WipeManager logs in a dry run only: a real wipe leaves no line in logcat.
-			val result = WipeManager.wipe(buildPlan(), teardown(dryRun), dryRun) { line -> Log.w(TAG, line) }
-			if (dryRun) {
-				// Advisory in dry-run only (QA). A real wipe shows nothing user-visible: a toast would
-				// pop over the disguise and announce the wipe to anyone watching the seized device (F01).
-				withContext(Dispatchers.Main) {
-					Toast
-						.makeText(
-							app,
-							"Instant Wipe dry run: ${result.enumeratedTargets.size} target(s), nothing deleted",
-							Toast.LENGTH_LONG,
-						).show()
-				}
+			try {
+				runWipe(dryRun)
+			} finally {
+				gate.end(dryRun)
+			}
+		}
+	}
+
+	private suspend fun runWipe(dryRun: Boolean) {
+		runCatching { Environment.init(app) }
+		// WipeManager logs in a dry run only: a real wipe leaves no line in logcat.
+		val result = WipeManager.wipe(buildPlan(), teardown(dryRun), dryRun) { line -> Log.w(TAG, line) }
+		if (dryRun) {
+			// Advisory in dry-run only (QA). A real wipe shows nothing user-visible: a toast would
+			// pop over the disguise and announce the wipe to anyone watching the seized device (F01).
+			withContext(Dispatchers.Main) {
+				Toast
+					.makeText(
+						app,
+						"Instant Wipe dry run: ${result.enumeratedTargets.size} target(s), nothing deleted",
+						Toast.LENGTH_LONG,
+					).show()
 			}
 		}
 	}
@@ -167,5 +175,19 @@ class AppWipeService(
 	companion object {
 		private const val TAG = "AppWipeService"
 		private const val RECENTS_DB = "RecentProject_database"
+	}
+}
+
+/**
+ * Lets one wipe run at a time. A real wipe keeps it for good: the install is neutralized, and a new
+ * process makes a new one. A dry run gives it back when it ends, so QA can run another.
+ */
+internal class WipeGate {
+	private val running = AtomicBoolean(false)
+
+	fun tryStart(): Boolean = running.compareAndSet(false, true)
+
+	fun end(dryRun: Boolean) {
+		if (dryRun) running.set(false)
 	}
 }
