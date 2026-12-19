@@ -72,7 +72,7 @@ protobuf = "4.32.1"
 protobuf-plugin = "0.10.1"
 protoc-gen-kotlin-ext = "1.1.0"
 
-sonarqube = "7.0.0.6105"
+sonarqube = "7.6.0.18749"
 
 binary-compatibility-validator = "0.18.1"
 
