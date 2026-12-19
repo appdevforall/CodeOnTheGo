@@ -52,6 +52,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -585,6 +586,89 @@ class JavaLanguageServerLifecycleTest {
 			unmockkObject(CacheFSInfoSingleton)
 		}
 	}
+
+	// shutdown() runs on the main thread (onPause), and a reset holds the lock for as long as javac
+	// takes to start.
+	@Test
+	fun `shutdown does not wait for a reset in flight`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		val resetEntered = CountDownLatch(1)
+		val releaseReset = CountDownLatch(1)
+		mockkStatic(SourceFileManager::class)
+		try {
+			every { SourceFileManager.clearCache() } answers {
+				if (Thread.currentThread().name == "reset") {
+					resetEntered.countDown()
+					releaseReset.await()
+				}
+				CompletableFuture.completedFuture(null)
+			}
+			val reset = thread(name = "reset") { runCatching { server.getCompiler(javaFile("A.java")) } }
+			assertThat(resetEntered.await(5, TimeUnit.SECONDS)).isTrue()
+			try {
+				CompletableFuture.runAsync { server.shutdown() }.get(2, TimeUnit.SECONDS)
+
+				assertThat(server.isShutDown).isTrue()
+				assertThat(server.teardown!!.isDone).isFalse()
+			} finally {
+				releaseReset.countDown()
+				reset.join()
+			}
+			server.teardown!!.get(5, TimeUnit.SECONDS)
+			// Once by the reset, once by the deferred teardown.
+			verify(exactly = 2) { SourceFileManager.clearCache() }
+		} finally {
+			unmockkStatic(SourceFileManager::class)
+		}
+	}
+
+	// The javac caches are static, so a deferred teardown that ran after the next project's reset
+	// would clear that project's state.
+	@Test
+	fun `the next server's reset waits for a deferred teardown`() {
+		val first = newServer()
+		first.setupWithProject(emptyWorkspace())
+		val resetEntered = CountDownLatch(1)
+		val releaseReset = CountDownLatch(1)
+		val clears = CopyOnWriteArrayList<String>()
+		mockkStatic(SourceFileManager::class)
+		try {
+			every { SourceFileManager.clearCache() } answers {
+				val name = Thread.currentThread().name
+				clears += name
+				if (name == "first") {
+					resetEntered.countDown()
+					releaseReset.await()
+				}
+				CompletableFuture.completedFuture(null)
+			}
+			val firstReset = thread(name = "first") { runCatching { first.getCompiler(javaFile("A.java")) } }
+			assertThat(resetEntered.await(5, TimeUnit.SECONDS)).isTrue()
+			first.shutdown()
+			val second = newServer()
+			second.setupWithProject(emptyWorkspace())
+			val secondReset = thread(name = "second") { runCatching { second.getCompiler(javaFile("B.java")) } }
+			// Either parked behind the teardown or, without the wait, already through its reset.
+			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (secondReset.state != Thread.State.WAITING && "second" !in clears && System.nanoTime() < deadline) {
+				Thread.yield()
+			}
+			releaseReset.countDown()
+			firstReset.join()
+			secondReset.join()
+
+			assertThat(clears).containsExactly("first", "JavaLanguageServerShutdown", "second").inOrder()
+		} finally {
+			unmockkStatic(SourceFileManager::class)
+		}
+	}
+
+	private fun javaFile(name: String): Path =
+		temporaryFolder.root
+			.toPath()
+			.resolve(name)
+			.also { it.toFile().createNewFile() }
 
 	private fun newJar(name: String = "lib.jar"): Path {
 		val jar = temporaryFolder.newFile(name)
