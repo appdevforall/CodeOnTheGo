@@ -307,7 +307,7 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 			when (debuggerConnectionState) {
 				// not connected to a VM
 				DebuggerConnectionState.DETACHED -> {
-					getString(R.string.debugger_state_not_connected)
+					notConnectedMessage()
 				}
 
 				// connected, but not suspended
@@ -347,8 +347,12 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 			return newMessage
 		}
 
-		return getString(R.string.debugger_state_not_connected)
+		return notConnectedMessage()
 	}
+
+	// Nothing is paired on the direct path (ADFA-7162 F06).
+	private fun notConnectedMessage() =
+		getString(if (directDebug) R.string.debugger_state_not_connected_direct else R.string.debugger_state_not_connected)
 
 	fun showToolTipDialog(
 		tag: String,
