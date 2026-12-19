@@ -99,8 +99,9 @@ internal object ProcessTree {
 	 * command exited on its own and its own result stands; the descendants in [tree] are stopped all
 	 * the same. Those are only the ones still attached when [snapshot] walked /proc: a root that exited
 	 * before the walk had already passed its children to another parent. The check and the signal
-	 * are not atomic, so a root that exits in between counts as stopped. Once the JVM has reaped the root its pid may belong to someone else, so the check
-	 * compares start times, and only the root's own [Process] is signalled when its pid is unknown.
+	 * are not atomic, so a root that exits in between counts as stopped. Once the JVM has reaped the
+	 * root its pid may belong to someone else, so the check compares start times, and only the root's
+	 * own [Process] is signalled when its pid is unknown.
 	 *
 	 * The tree is stopped by signals alone, so the caller can read stdout and stderr to their end,
 	 * including what a TERM handler prints. [Process.destroy] would also close our end of those pipes,
