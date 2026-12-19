@@ -54,7 +54,9 @@ object SecureShredder {
 	): Boolean {
 		if (!file.exists()) return true
 		runCatching {
-			RandomAccessFile(file, "rws").use { raf ->
+			// "rw", not "rws": "rws" syncs every 4 KiB write. The one sync() below, before the truncate,
+			// puts the overwrite on disk just as well.
+			RandomAccessFile(file, "rw").use { raf ->
 				var remaining = raf.length()
 				val buffer = ByteArray(CHUNK_SIZE)
 				raf.seek(0)
