@@ -19,7 +19,7 @@ A class loader can only be put in front of code that nothing else names. Before 
 - `KotlinPayload`, one per process: `createBackend(...)`, `format(...)`, and the two lookups Add import and Null safety make on a diagnostic's own environment (below).
 - `KotlinBackend`, one per project compiler: one method per request, file event and code action the server or an action used to make on `Compiler` or a compilation environment. Each returns the same fallback the old code returned when no environment covers the file.
 
-`KotlinLanguageServer(payload)` takes the payload in its constructor. Today `LspHandler` passes `KotlinPayloadImpl`; the class loader replaces that one line. Neither interface may name a compiler type, and `verifyNoKotlinCompiler` (wired into the shim's `check` and `preBuild`) fails the build if `:subprojects:kotlin-analysis-api`, a `kotlin-compiler*` artifact, ktfmt or google-java-format reaches the shim's classpath.
+`KotlinLanguageServer(payload)` takes the payload in its constructor. `LspHandler` passes `KotlinPayloadSource.payload()`: `KotlinPayloadImpl` itself in release and profileable builds, the class-loaded one in debug builds (below). Neither interface may name a compiler type, and `verifyNoKotlinCompiler` (wired into the shim's `check` and `preBuild`) fails the build if `:subprojects:kotlin-analysis-api`, a `kotlin-compiler*` artifact, ktfmt or google-java-format reaches the shim's classpath.
 
 **What is resident, and why.** A class stays in the shim if something outside the Kotlin LSP names it, if Android or EventBus creates it by name, or if the action menu needs it before any compiler exists:
 
@@ -29,6 +29,25 @@ A class loader can only be put in front of code that nothing else names. Before 
 - The plan types (`ExtractionPlan`, `InlineVariablePlan` and the rest): they are what crosses the interface. ADR 0013's plain-data plan boundary is what makes this split possible; the sheet already held no PSI.
 
 **Add import and Null safety go through the payload, not the backend.** Their diagnostic carries the environment that produced it (`KotlinDiagnosticExtra.env`, typed `Any` in the shim). Today they use that environment directly, so they work while a session rebuilds and a different backend is current. Routing them through `KotlinPayload.importCandidates(env, ...)` and `nullSafetyVariants(env, ...)` keeps that. The cast back to the compiler's environment type happens in `KotlinPayloadImpl` and nowhere else.
+
+### Debug builds load the compiler from the assets zip (ADFA-7712)
+
+Debug builds link only the shim. On the first Kotlin project they load `:lsp:kotlin`, the stripped compiler and ktfmt through one `DexClassLoader` whose parent is the app's class loader. Release and profileable builds still link `:lsp:kotlin`, until ADFA-7712 PR D.
+
+**Two parts, because they change at different rates.**
+
+- The **stable part**, `kotlin-payload-stable-<key>.jar`, is the stripped compiler and ktfmt, dexed by D8. It takes about a minute to dex and changes only when one of them is bumped, so it is an entry of `assets-<arch>.zip`, built by `:app:assembleV8Assets`/`assembleV7Assets` and never by `assembleV8Debug`.
+- The **volatile part** is `:lsp:kotlin` plus whatever of its runtime classpath the app does not already have. It changes with every commit, so it ships in the debug APK under `assets/data/common/kotlin-payload/`, with the two keys.
+
+**The keys decide whether a copy fits.** The stable key is the first 16 hex characters of a SHA-256 over the content of the stable inputs, the D8 version, the desugar configuration and the D8 arguments; file names do not count, so a relocated Gradle cache does not change it. The volatile key is the hash of the built volatile jar itself, because its dex also depends on the app's classpath. The device keeps only the two files whose names carry the current keys under `files/kotlin-payload/`, read-only, and deletes every other copy before loading.
+
+**Where the stable part comes from.** A copy in Download named for the current key wins (for a developer pushing one with adb); otherwise the entry in the assets zip. A zip with a stable part under another key reports a mismatch, which means the zip is older or newer than the app.
+
+**Retry rule.** A missing file, a mismatched key or a failed copy is not remembered: the user copies the right zip and reopens the project, with no restart. Once a class loader exists, its outcome is final for the process: a load or linkage failure discards the installed files, reports to Sentry and shows one "Restart the app" banner, and never builds a second loader. Each kind of problem shows its banner once per process.
+
+**The build checks the split.** `verifyKotlinPayload<Variant>` fails on a class in two of the stable part, the volatile part and the app, on a missing plugin XML, service file or entry point, and on a reference the volatile dex makes that neither the app nor the stable part satisfies (D8's TraceReferences). `traceKotlinPayloadReferences<Variant>`, run by hand, traces both dexed parts against the built APK, which also covers the desugared library (`j$`).
+
+**Rollout.** A change to the stable key needs a new assets zip: run `generate_assets.yml`, as for any other asset in it. A debug APK built before the new zip is published reports a mismatch until the user downloads it. Building either part needs build-tools 36.0.0 (D8, zipalign), which flox/base and the CI workflows install.
 
 ## Consequences
 
@@ -43,6 +62,8 @@ A class loader can only be put in front of code that nothing else names. Before 
 - `KotlinDiagnosticExtra.env` is `Any`. A wrong cast fails at run time with a `ClassCastException`, not at compile time. Both casts are in `KotlinPayloadImpl`, and `KotlinPayloadImplTest` covers them.
 - Every new request or code action that needs the compiler adds a method to `KotlinBackend` and an implementation in `KotlinBackendImpl`.
 - Code in one package now spans two modules, so `internal` no longer reaches across it. `containsKotlinSource` and `isPlainIdentifier` became public only so tests that stay in `:lsp:kotlin` can call them.
+- A debug build needs the assets zip whose stable key matches it; without it Kotlin analysis and Format Code do nothing, and a banner says which zip to fetch.
+- Two class loaders hold Kotlin LSP classes in a debug build, so a shim class named by the loaded part must not be duplicated there. `verifyKotlinPayload` fails the build if it is.
 - ADR 0013 still holds, but "the owning LSP module" for the Kotlin refactoring UI is now `:lsp:kotlin-shim`.
 
 ## Alternatives considered
