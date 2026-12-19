@@ -136,8 +136,10 @@ Instant Wipe cannot stop the threads of its own process. Android has no way to k
 thread in the middle of a write does not stop when asked. The editor saving its list of open files
 as the disguise covers it is one such write. The second delete pass removes what such a write puts
 back before it, not what it puts back after. A child process that made itself non-dumpable is hidden
-from the app by `/proc`'s hidepid mount, so it is not killed. The build service's own warning that the
-tooling server exited still reaches logcat in a real wipe; it does not mention a wipe.
+from the app by `/proc`'s hidepid mount, so it is not killed. The components a wipe stops still log
+their own shutdown in a real wipe, as when a project closes: the project manager and the indexers
+stopping, the tooling server exiting with code 137, the terminal finding its shells gone. None of
+them mentions a wipe.
 
 ## Pieces
 

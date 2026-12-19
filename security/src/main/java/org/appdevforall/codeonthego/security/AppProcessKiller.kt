@@ -18,6 +18,7 @@ package org.appdevforall.codeonthego.security
 
 import android.os.Process
 import android.system.Os
+import android.system.OsConstants
 import java.io.File
 
 /**
@@ -33,14 +34,16 @@ import java.io.File
 object AppProcessKiller {
 	private const val MAX_ROUNDS = 10
 
-	/** @return how many processes were sent SIGKILL. */
+	/** @return how many processes SIGKILL reached. */
 	fun killOthers(): Int =
 		killOthers(
 			procDir = File("/proc"),
 			myUid = Process.myUid(),
 			myPid = Process.myPid(),
 			uidOf = { dir -> runCatching { Os.stat(dir.path).st_uid }.getOrNull() },
-			kill = Process::killProcess,
+			// Os.kill, not Process.killProcess: that logs "Sending signal. PID: <pid> SIG: 9" for each kill,
+			// and a real wipe logs nothing. Os.kill also throws when the process is gone, so it is not counted.
+			kill = { pid -> Os.kill(pid, OsConstants.SIGKILL) },
 		)
 
 	/**
