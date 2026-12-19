@@ -96,11 +96,16 @@ class IndexingProgressTracker(
 		 * the source's amount of work, in class files; 0 if unknown. A job superseding a pending
 		 * source replaces its work total and restarts its work done; tracking the job already
 		 * pending for [sourceId] again changes nothing.
+		 *
+		 * [symbolsPerUnit] fixes the weight of each unit of [workTotal] instead of measuring it, for work
+		 * not counted in class files: an import counts rows, one symbol each. Such a source stays out of
+		 * the average that weighs sources not yet measured.
 		 */
 		fun track(
 			sourceId: String,
 			job: Job,
 			workTotal: Int = 0,
+			symbolsPerUnit: Double? = null,
 		) {
 			synchronized(lock) {
 				if (this !in openPasses) return
@@ -113,7 +118,7 @@ class IndexingProgressTracker(
 				// A resubmit folded into the running job (BackgroundIndexer returns it) keeps that
 				// job's progress; resetting it would drop the source to its first class file's worth.
 				if (previous !== job || sourceId !in works) {
-					works[sourceId] = SourceWork(workTotal)
+					works[sourceId] = SourceWork(workTotal, symbolsPerUnit)
 					modelChanged = true
 				}
 				publish()
@@ -205,7 +210,7 @@ class IndexingProgressTracker(
 				finishedWork += if (work.hasSymbols) work.symbolsDone.toDouble() else work.classesDone * ratio
 				val dropped = (work.classTotal - work.classesDone) * ratio
 				if (dropped > SHAPE_SHIFT * totalBefore) modelChanged = true
-				if (work.hasSymbols) {
+				if (work.measured) {
 					finishedClasses += work.classesDone
 					finishedSymbols += work.symbolsDone
 				}
@@ -259,7 +264,7 @@ class IndexingProgressTracker(
 		var classes = finishedClasses
 		var symbols = finishedSymbols
 		for (other in works.values) {
-			if (other.hasSymbols) {
+			if (other.measured) {
 				classes += other.classesDone
 				symbols += other.symbolsDone
 			}
@@ -269,13 +274,17 @@ class IndexingProgressTracker(
 
 	private class SourceWork(
 		val classTotal: Int,
+		private val symbolsPerUnit: Double? = null,
 	) {
 		var classesDone = 0
 		var symbolsDone = 0
 		val hasSymbols get() = symbolsDone > 0 && classesDone > 0
 
-		/** This source's own symbols per class file, or null until it has reported both. */
-		val ratio: Double? get() = if (hasSymbols) symbolsDone.toDouble() / classesDone else null
+		/** Whether this source's symbols per class file come from its own reports, to average with others. */
+		val measured get() = symbolsPerUnit == null && hasSymbols
+
+		/** This source's symbols per unit of work: fixed, or its own measure once it has reported both. */
+		val ratio: Double? get() = symbolsPerUnit ?: if (hasSymbols) symbolsDone.toDouble() / classesDone else null
 	}
 
 	private companion object {

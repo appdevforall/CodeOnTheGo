@@ -330,14 +330,12 @@ abstract class JarIndexingService(
 				.map { (identity, group) -> Triple(identity, group.minOf { it.path }, prebuilt?.get(identity)) }
 		// Every total is known before the first job runs: counting inside the submit loop would grow
 		// the total one JAR at a time while earlier jobs report, and the percent, which never falls,
-		// would latch against a partial total. An import reports nothing until it ends, so it adds no
-		// work: credited whole at the end, it would jump the percent and the rate. Imports run only
-		// for a library the install-time build missed.
+		// would latch against a partial total. An import's work is its rows, from the manifest.
 		val classFiles =
 			withContext(Dispatchers.IO) {
 				toIndex
 					.map { (_, jarPath, library) ->
-						async { if (library != null) 0 else CombinedJarScanner.countClassFiles(Paths.get(jarPath)) }
+						async { library?.rows ?: CombinedJarScanner.countClassFiles(Paths.get(jarPath)) }
 					}.awaitAll()
 			}
 		val jobs = mutableListOf<Job>()
@@ -346,10 +344,19 @@ abstract class JarIndexingService(
 			for ((i, entry) in toIndex.withIndex()) {
 				val (identity, jarPath, library) = entry
 				log.info("[{}] {} is {} as {}", id, jarPath, if (library != null) "imported" else "indexed", identity)
-				val importer: (suspend (String) -> Int)? = library?.let { { checkNotNull(prebuilt).importInto(index, identity) } }
 				// Set once the job exists; until then (a job can start before indexSource returns) its
 				// reports are skipped, which costs nothing since counts are absolute.
 				val ownJob = AtomicReference<Job?>()
+				// Imports hold the write lock the scans share, so unreported they would read as a stalled
+				// rate and a time left of hours (ADFA-7443, seen on the J7 after the index was deleted).
+				val importer: (suspend (String) -> Int)? =
+					library?.let {
+						{
+							checkNotNull(prebuilt).importInto(index, identity) { rows ->
+								ownJob.get()?.let { pass.reportWork(identity, rows, job = it) }
+							}
+						}
+					}
 				val job =
 					index.indexSource(identity, skipIfExists = true, fingerprint = identity, importer = importer) { sourceId ->
 						val classFilesDone = AtomicInteger()
@@ -360,7 +367,7 @@ abstract class JarIndexingService(
 						}.onEach { symbolsDone.incrementAndGet() }
 					}
 				ownJob.set(job)
-				pass.track(identity, job, classFiles[i])
+				pass.track(identity, job, classFiles[i], symbolsPerUnit = library?.let { 1.0 })
 				jobs += job
 			}
 		}

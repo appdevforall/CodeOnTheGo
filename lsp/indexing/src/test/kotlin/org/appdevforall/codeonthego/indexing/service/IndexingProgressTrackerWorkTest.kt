@@ -138,6 +138,21 @@ class IndexingProgressTrackerWorkTest {
 	}
 
 	@Test
+	fun `an import's rows weigh one symbol each and leave the average for unmeasured sources alone`() {
+		val pass = tracker.openPass()
+		pass.track("scan", Job(), 100)
+		pass.track("unmeasured", Job(), 100)
+		pass.track("import", Job(), 1_000, symbolsPerUnit = 1.0)
+		advanceSeconds(1)
+		pass.reportWork("scan", 10, 40)
+		advanceSeconds(1)
+		pass.reportWork("import", 560, 560)
+
+		// Of scan 400 + unmeasured 100 x 4 (the scan's ratio, not the import's) + import 1,000, 600 done.
+		assertThat(indexing.percent).isEqualTo(33)
+	}
+
+	@Test
 	fun `a superseding job replaces the work total and resets its done`() {
 		val pass = tracker.openPass()
 		pass.track("a", Job(), 100)
