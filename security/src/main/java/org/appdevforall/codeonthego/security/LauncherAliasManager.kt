@@ -35,7 +35,9 @@ import android.util.Log
  */
 object LauncherAliasManager {
 	private const val TAG = "LauncherAliasManager"
-	private const val DEFAULT_ALIAS = "org.appdevforall.codeonthego.activities.SplashActivity"
+
+	/** The default launcher alias: the IDE's own icon, and the activity the launcher shortcuts belong to. */
+	const val DEFAULT_ALIAS = "org.appdevforall.codeonthego.activities.SplashActivity"
 
 	private val STEALTH_ALIASES =
 		listOf(

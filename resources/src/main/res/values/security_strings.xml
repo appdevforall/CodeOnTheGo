@@ -55,4 +55,12 @@
 	<!-- Shown when the testing override file disables Instant Hide screenshot blocking. -->
 	<string name="instant_hide_screenshot_override">Screenshot protection is off because the override file /sdcard/Download/CodeOnTheGo.mfs is
 		present.</string>
+	<!-- ADFA-7375: launcher shortcuts pinned to the home screen cannot be removed by the app. -->
+	<string name="idepref_security_pinnedShortcuts_title">Shortcuts on your home screen</string>
+	<plurals name="idepref_security_pinnedShortcuts_summary">
+		<item quantity="one">At least %d Code on the Go shortcut is pinned to your home screen. Instant Hide and Instant
+			Wipe grey it out but cannot remove it, so remove it yourself.</item>
+		<item quantity="other">At least %d Code on the Go shortcuts are pinned to your home screen. Instant Hide and
+			Instant Wipe grey them out but cannot remove them, so remove them yourself.</item>
+	</plurals>
 </resources>
