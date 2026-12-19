@@ -66,27 +66,69 @@ internal object ProcessTree {
 	}
 
 	/**
-	 * Sends SIGTERM to the tree under [root], waits up to [graceMs] for all of it to exit, then sends
+	 * [root], the root of [process], and its descendants, parents before children; empty if [root] is
+	 * null.
+	 *
+	 * Linux reparents a process's children when it exits, not when it is reaped, so only a snapshot
+	 * taken while the root still runs reaches them; take it as soon as the command is to be stopped.
+	 * The root is read again after the walk: if another process now holds its pid, the children seen
+	 * may be that process's, and the snapshot is dropped. If the root's stat cannot be read, the
+	 * children are kept only while [process] is alive: until the JVM reaps it, its pid cannot be
+	 * reused. A pid reaped, reused and freed again within one walk would go unnoticed.
+	 */
+	fun snapshot(
+		root: Proc?,
+		process: Process,
+	): List<Proc> {
+		root ?: return emptyList()
+		val descendants = stableDescendants(root.pid)
+		val now = readStat(root.pid)
+		return when {
+			now != null -> if (now.startTime == root.startTime) listOf(root) + descendants else emptyList()
+			process.isAlive -> listOf(root) + descendants
+			else -> listOf(root)
+		}
+	}
+
+	/**
+	 * Stops [tree], a [snapshot] of [root]: SIGTERM, up to [graceMs] for all of it to exit, then
 	 * SIGKILL to what is left, including anything the survivors started meanwhile. A [graceMs] of 0
-	 * skips straight to SIGKILL. Does nothing once [process] has exited and been reaped: its pid may
-	 * belong to someone else by then.
+	 * skips straight to SIGKILL.
+	 *
+	 * Returns whether the root was still running when it was about to be signalled. If it was not, the
+	 * command exited on its own and its own result stands; the descendants in [tree] are stopped all
+	 * the same. Those are only the ones still attached when [snapshot] walked /proc: a root that exited
+	 * before the walk had already passed its children to another parent. The check and the signal
+	 * are not atomic, so a root that exits in between counts as stopped. Once the JVM has reaped the
+	 * root its pid may belong to someone else, so the check compares start times, and only the root's
+	 * own [Process] is signalled when its pid is unknown.
+	 *
+	 * The tree is stopped by signals alone, so the caller can read stdout and stderr to their end,
+	 * including what a TERM handler prints. [Process.destroy] would also close our end of those pipes,
+	 * on Android and the JVM alike, so it is used only when there is no pid to signal, or as a last
+	 * resort if the root outlives SIGKILL. If the root's stat cannot be read while [process] is
+	 * still alive, the root counts as running and is stopped through [Process.destroy].
 	 */
 	fun kill(
 		process: Process,
 		root: Proc?,
+		tree: List<Proc>,
 		graceMs: Long,
 		signaller: Signaller = defaultSignaller,
-	) {
-		if (!process.isAlive) return
-		// Snapshot while the root exists: once it is reaped its children are reparented and the
-		// ppid link to them is gone. A zombie root still links them.
-		val tree = root?.takeIf(::exists)?.let { listOf(it) + stableDescendants(it.pid) }.orEmpty()
+	): Boolean {
+		// An unreadable /proc (EMFILE, a parse error) says nothing about the root; only a stat it can
+		// read, or the JVM having reaped it, says the root has exited. Then [Process] is all there is.
+		val rootStat = root?.let { readStat(it.pid) }
+		val rootRunning =
+			if (root != null && rootStat != null) rootStat.startTime == root.startTime && rootStat.isRunning else process.isAlive
+		val destroyRoot = rootRunning && rootStat == null
 
 		if (graceMs > 0) {
 			signal(signaller, tree, SIGTERM)
-			process.destroy()
-			val deadline = System.currentTimeMillis() + graceMs
-			while (System.currentTimeMillis() < deadline && (process.isAlive || tree.any(::isAlive))) {
+			if (destroyRoot) process.destroy()
+			// nanoTime, not the wall clock: a clock change must not stretch or cut the grace.
+			val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMs)
+			while (System.nanoTime() - deadline < 0 && ((rootRunning && process.isAlive) || tree.any(::isAlive))) {
 				sleepQuietly(POLL_MS)
 			}
 		}
@@ -94,10 +136,19 @@ internal object ProcessTree {
 		val survivors = tree.filter(::isAlive)
 		val byParent = childrenByParent()
 		signal(signaller, survivors + survivors.flatMap { walk(byParent, it.pid) }, SIGKILL)
-		process.destroyForcibly()
+		if (destroyRoot) process.destroyForcibly()
+		if (rootRunning && !waitQuietly(process)) {
+			log.warn("{} outlived SIGKILL; destroying it", process)
+			process.destroyForcibly()
+			waitQuietly(process)
+		}
+		return rootRunning
+	}
+
+	private fun waitQuietly(process: Process): Boolean =
 		runCatching { process.waitFor(KILL_COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
 			.onFailure { if (it is InterruptedException) Thread.currentThread().interrupt() }
-	}
+			.getOrDefault(false)
 
 	fun pidOf(process: Process): Long? =
 		runCatching { Process::class.java.getMethod("pid").invoke(process) as Long }.getOrNull()
@@ -158,8 +209,6 @@ internal object ProcessTree {
 		return stat.startTime == proc.startTime && stat.isRunning
 	}
 
-	private fun exists(proc: Proc): Boolean = readStat(proc.pid)?.startTime == proc.startTime
-
 	private fun signal(
 		signaller: Signaller,
 		procs: List<Proc>,
@@ -217,10 +266,14 @@ internal object ProcessTree {
 		val isRunning get() = state != 'Z' && state != 'X'
 	}
 
+	/** Reads `/proc/<pid>/stat`. Replaced only by tests, to make /proc fail. */
+	@Volatile
+	internal var statText: (Long) -> String = { File("/proc/$it/stat").readText() }
+
 	// Fields after "pid (comm) ": state ppid pgrp ... with starttime the 20th; comm may hold spaces or ')'.
 	private fun readStat(pid: Long): Stat? =
 		runCatching {
-			val text = File("/proc/$pid/stat").readText()
+			val text = statText(pid)
 			val fields = text.substring(text.lastIndexOf(')') + 2).trim().split(' ')
 			Stat(fields[0].single(), fields[1].toLong(), fields[19].toLong())
 		}.getOrNull()

@@ -39,6 +39,8 @@ class IdeCommandServiceImpl internal constructor(
 	private val projectRootProvider: () -> File?,
 	private val appFilesDir: File,
 	private val gradleTaskRunner: GradleTaskRunner = GradleTaskRunner(IdeBuildServiceImpl.getInstance()::startTasks),
+	// For tests: runs between a timed-out command's tree snapshot and the check whether its root still runs.
+	private val afterTimeoutSnapshot: (Process) -> Unit = {},
 ) : IdeCommandService {
 	private val runningCommands = ConcurrentHashMap<String, RunningCommand>()
 
@@ -73,7 +75,7 @@ class IdeCommandServiceImpl internal constructor(
 						} catch (e: IllegalArgumentException) {
 							return RejectedCommandExecution(executionId, "Invalid environment: ${e.message}")
 						}
-					CommandExecutionImpl(executionId, processBuilder, timeoutMs)
+					CommandExecutionImpl(executionId, processBuilder, timeoutMs, afterTimeoutSnapshot)
 				}
 			}
 		runningCommands[executionId] = execution
@@ -141,7 +143,9 @@ internal interface RunningCommand : CommandExecution {
 /**
  * A shell command. [timeoutMs] is enforced by killing the process and all its descendants
  * ([ProcessTree]): SIGTERM, then SIGKILL for whatever has not exited [KILL_GRACE_MS] later.
- * cancel() sends SIGKILL to the tree at once.
+ * cancel() sends SIGKILL to the tree at once. A command that exits on its own after [timeoutMs] but
+ * before it is signalled keeps its own result. Its descendants are still killed if it exited after the
+ * timeout's snapshot of the tree; if it exited before, Linux has already reparented them out of reach.
  *
  * Once the process has ended, the output readers get [DRAIN_GRACE_MS] to reach end of stream. A
  * process that left the tree (a double-forked daemon, reparented to init) can still hold stdout or
@@ -154,6 +158,7 @@ private class CommandExecutionImpl(
 	override val executionId: String,
 	private val processBuilder: ProcessBuilder,
 	private val timeoutMs: Long,
+	private val afterTimeoutSnapshot: (Process) -> Unit,
 ) : RunningCommand {
 	private val outputChannel = Channel<CommandOutput>(capacity = Channel.UNLIMITED)
 	private val resultDeferred = CompletableDeferred<CommandResult>()
@@ -196,11 +201,11 @@ private class CommandExecutionImpl(
 
 				// Process.waitFor() ignores coroutine cancellation; runInterruptible lets cancel() interrupt it.
 				val exited = runInterruptible { proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }
-				if (!exited) kill(proc)
+				val timedOut = !exited && (stopTimedOut(proc) || !awaitExit(proc))
 				drain(proc, readers)
 
 				val duration = System.currentTimeMillis() - startTime
-				if (!exited) {
+				if (timedOut) {
 					CommandResult.Failure(-1, stdout(), stderr(), "Command timed out after ${timeoutMs}ms", duration)
 				} else {
 					val exitCode = proc.exitValue()
@@ -239,15 +244,36 @@ private class CommandExecutionImpl(
 
 	// On [reaper], so a cancel() during the grace period cannot stop the escalation to SIGKILL: by
 	// then the root may be gone and its children reachable only through this kill's snapshot.
-	private suspend fun kill(proc: Process) {
+	// The snapshot comes first: a root that exits now takes the link to its children with it. False if
+	// the root exited on its own before it was signalled; its result then stands (see ProcessTree.kill).
+	private suspend fun stopTimedOut(proc: Process): Boolean {
 		val root = root
-		reaper.async { ProcessTree.kill(proc, root, KILL_GRACE_MS) }.await()
+		return reaper
+			.async {
+				val tree = ProcessTree.snapshot(root, proc)
+				afterTimeoutSnapshot(proc)
+				ProcessTree.kill(proc, root, tree, KILL_GRACE_MS)
+			}.await()
+	}
+
+	// stopTimedOut() found the root exited, so the JVM is about to reap it. Bounded all the same: a
+	// command that is still running past this is stopped and reported as timed out.
+	private suspend fun awaitExit(proc: Process): Boolean {
+		if (runInterruptible { proc.waitFor(EXIT_WAIT_MS, TimeUnit.MILLISECONDS) }) return true
+		log.warn("{} still runs after it was found to have exited; stopping it", proc)
+		proc.destroyForcibly()
+		return false
 	}
 
 	// Off the caller's thread (cancel() may run on main), and outside [scope], which cancel() cancels.
+	// The result is already Cancelled, so later output is not wanted: closing the pipes frees a reader
+	// blocked on one that a process outside the tree holds open.
 	private fun killTreeNow(proc: Process) {
 		val root = root
-		reaper.launch { ProcessTree.kill(proc, root, graceMs = 0) }
+		reaper.launch {
+			ProcessTree.kill(proc, root, ProcessTree.snapshot(root, proc), graceMs = 0)
+			closeOutput(proc)
+		}
 	}
 
 	private suspend fun drain(
@@ -256,6 +282,10 @@ private class CommandExecutionImpl(
 	) {
 		if (withTimeoutOrNull(DRAIN_GRACE_MS) { readers.joinAll() } != null) return
 		readers.forEach { it.cancel() }
+		closeOutput(proc)
+	}
+
+	private fun closeOutput(proc: Process) {
 		runCatching { proc.inputStream.close() }
 		runCatching { proc.errorStream.close() }
 	}
@@ -307,6 +337,7 @@ private class CommandExecutionImpl(
 		private const val MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 		private const val KILL_GRACE_MS = 2_000L
 		private const val DRAIN_GRACE_MS = 2_000L
+		private const val EXIT_WAIT_MS = 2_000L
 		private val log = LoggerFactory.getLogger(CommandExecutionImpl::class.java)
 		private val logKillFailure = CoroutineExceptionHandler { _, e -> log.error("Killing a command's processes failed", e) }
 		private val reaper = CoroutineScope(Dispatchers.IO + SupervisorJob() + logKillFailure)
