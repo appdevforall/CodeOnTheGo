@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
  * its place without adding to the total. Sources are keyed by id alone, across every pass and
  * service, so a JAR path two services submit is counted once, and the replaced job's completion is
  * ignored. Each tracked job adds to `done` when it completes, whatever
- * its outcome; its work done then becomes its work total, so remaining work stays consistent. The state is [IndexingState.Indexing] while any tracked job is pending or any open
+ * its outcome; the work it did stays done and the rest leaves the total, so a job that ends early
+ * (skipped as already indexed, failed, cancelled) neither counts as work done nor leaves work behind. The state is [IndexingState.Indexing] while any tracked job is pending or any open
  * pass has tracked a job, and returns to [IndexingState.Idle], with both counts reset, otherwise.
  *
  * Thread-safe.
@@ -197,7 +198,13 @@ class IndexingProgressTracker(
 			if (!pending.remove(sourceId, job)) return
 			done++
 			works.remove(sourceId)?.let { work ->
-				finishedWork += work.classTotal * (work.ratio ?: averageRatio())
+				// Credited whole, the work a job never did would read as a burst of work done: the rate
+				// would spike and the time left drop (ADFA-7443, a resubmit that skips an indexed JAR).
+				val ratio = work.ratio ?: averageRatio()
+				val totalBefore = totalWork() + work.classTotal * ratio
+				finishedWork += if (work.hasSymbols) work.symbolsDone.toDouble() else work.classesDone * ratio
+				val dropped = (work.classTotal - work.classesDone) * ratio
+				if (dropped > SHAPE_SHIFT * totalBefore) modelChanged = true
 				if (work.hasSymbols) {
 					finishedClasses += work.classesDone
 					finishedSymbols += work.symbolsDone

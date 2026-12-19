@@ -82,11 +82,12 @@ class IndexingProgressTrackerWorkTest {
 		pass.reportWork("a", 3)
 		pass.reportWork("zzz", 5)
 
-		assertThat(indexing.percent).isEqualTo(50)
+		// a did no work and left the total; counted, its report would show as 30%.
+		assertThat(indexing.percent).isEqualTo(0)
 	}
 
 	@Test
-	fun `completion makes the source's work done its total, whatever the outcome`() {
+	fun `completion keeps the work a job did and drops the rest from the total, whatever the outcome`() {
 		val pass = tracker.openPass()
 		val a = Job()
 		val b = Job()
@@ -95,14 +96,45 @@ class IndexingProgressTrackerWorkTest {
 		pass.track("b", b, 10)
 		pass.track("c", c, 10)
 
+		advanceSeconds(1)
+		pass.reportWork("a", 10)
 		a.complete()
 		assertThat(indexing.percent).isEqualTo(33)
+		advanceSeconds(1)
+		pass.reportWork("b", 5)
 		b.cancel()
-		assertThat(indexing.percent).isEqualTo(66)
+		// done 15 of 25: b's undone half left the total.
+		assertThat(indexing.percent).isEqualTo(60)
 		c.completeExceptionally(RuntimeException("failed"))
+		assertThat(indexing.percent).isEqualTo(99)
 		pass.close()
 
 		assertThat(tracker.state.value).isEqualTo(Idle)
+	}
+
+	@Test
+	fun `a job that ends without doing its work does not count as work done`() {
+		// A resubmit that finds its JAR already indexed skips and completes at once. Credited whole,
+		// its work read as a burst: the percent jumped and the rate spiked (ADFA-7443, F04).
+		val pass = tracker.openPass()
+		val a = Job()
+		val skipped = Job()
+		pass.track("a", a, 1_000)
+		pass.track("skipped", skipped, 1_000)
+		for (second in 1..20) {
+			advanceSeconds(1)
+			pass.reportWork("a", second * 10)
+		}
+
+		skipped.complete()
+		assertThat(indexing.percent).isEqualTo(20)
+
+		for (second in 21..25) {
+			advanceSeconds(1)
+			pass.reportWork("a", second * 10)
+		}
+		// 750 classes left at 10 a second.
+		assertThat(indexing.secondsLeft!!.toDouble()).isWithin(75 * 0.15).of(75.0)
 	}
 
 	@Test
@@ -370,6 +402,8 @@ class IndexingProgressTrackerWorkTest {
 		pass.track("b", Job(), 100)
 		advanceSeconds(1)
 		pass.reportWork("a", 10)
+		pass.reportWork("a", 100)
+		assertThat(indexing.percent).isEqualTo(5)
 
 		a.complete()
 
