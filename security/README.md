@@ -81,15 +81,15 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
 
 - **Destroy** (`WipeManager` + `SecureShredder`): cancel the build, stop Termux, kill the app's other
   processes (`AppProcessKiller`: the tooling server, the Gradle daemons, the Termux shells and what
-  they started), close the project and the Recents DB, then overwrite-then-delete the source and DB
+  they started) and wait, up to 2 s, until they have exited, close the project and the Recents DB, then overwrite-then-delete the source and DB
   files and fast-delete the bulk regenerable caches: `build`/`.gradle`/`.cg` in the projects, the IDE
   and Gradle homes, and in `noBackupFilesDir` the relocated build output (`gradle-build`, ADFA-4930)
   and Quick Build's `quickbuild-scratch`. Neither the shred nor the fast delete follows a symbolic
   link: a link is removed, never what it points to, which may be outside the wipe. The overwrite is
   **best-effort only** -- not a guaranteed erase on flash -- so strings say "delete", not "securely
-  erase"; device at-rest encryption is the real protection. The deletes run twice: a write already
-  under way when the processes were killed, or one from a thread of the app's own process, can put a
-  file back behind the first pass. One wipe runs at a time (`WipeGate` in `AppWipeService`); a dry run
+  erase"; device at-rest encryption is the real protection. The deletes run twice: a write from a
+  thread of the app's own process, or from a process that outlasted the 2 s wait, can put a file back
+  behind the first pass. One wipe runs at a time (`WipeGate` in `AppWipeService`); a dry run
   lets the next one start when it ends.
 - **Neutralize** (`NeutralizationMarker`): after a wipe, `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
   markers are written and the prefs blanked. Every activity, not only the launcher, then goes to the
@@ -135,7 +135,9 @@ Renaming the app would rename it everywhere, hidden or not, and tie the disguise
 Instant Wipe cannot stop the threads of its own process. Android has no way to kill one thread, and a
 thread in the middle of a write does not stop when asked. The editor saving its list of open files
 as the disguise covers it is one such write. The second delete pass removes what such a write puts
-back before it, not what it puts back after. A child process that made itself non-dumpable is hidden
+back before it, not what it puts back after. A killed process can still finish the system call it
+is in; the wipe waits up to 2 s for each to exit, so one stuck longer, such as a write on stalled
+storage, is not waited for. A child process that made itself non-dumpable is hidden
 from the app by `/proc`'s hidepid mount, so it is not killed. The components a wipe stops still log
 their own shutdown in a real wipe, as when a project closes: the project manager and the indexers
 stopping, the tooling server exiting with code 137, the terminal finding its shells gone. None of
@@ -155,7 +157,7 @@ them mentions a wipe.
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` (FLAG_SECURE) and `CodeOnTheGo.nowipe` (debug-only wipe dry-run) magic-file checks. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: teardown orchestration + overwrite-then-delete, twice (unit-tested). |
-| `AppProcessKiller.kt` | Kills the app's other processes before the wipe deletes anything (unit-tested). |
+| `AppProcessKiller.kt` | Kills the app's other processes, and waits for them to exit, before the wipe deletes anything (unit-tested). |
 | `WipeService.kt` | `WipeService` / `WipeServiceProvider` boundary interfaces (impl in `:app`). |
 | `NeutralizationMarker.kt` | `.pip`/`.pip2` tripwire + the tamper signature (`isWiped`/`isTampered`). |
 | `Neutralization.kt` | The marker check, once per process and off the main thread, kept in memory. |

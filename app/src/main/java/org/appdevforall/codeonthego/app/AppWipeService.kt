@@ -149,7 +149,7 @@ class AppWipeService(
 				}
 				// Kill the app's other processes -- the tooling server, the Gradle daemons, the Termux shells
 				// and what they started -- so none writes into a target after the wipe passes it. The
-				// requests above are asynchronous; this is not.
+				// requests above are asynchronous; this is not: it waits, up to 2 s, until they have exited.
 				runCatching { AppProcessKiller.killOthers() }
 				// Release the open project's in-memory state (does not touch files).
 				runCatching { IProjectManager.getInstance().destroy() }

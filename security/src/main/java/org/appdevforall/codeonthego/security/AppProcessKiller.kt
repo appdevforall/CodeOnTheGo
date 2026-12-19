@@ -17,6 +17,7 @@
 package org.appdevforall.codeonthego.security
 
 import android.os.Process
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
@@ -32,7 +33,25 @@ import java.io.File
  * themselves non-dumpable. A child that has cannot be found here, and is not killed.
  */
 object AppProcessKiller {
-	private const val MAX_ROUNDS = 10
+	private const val MAX_KILL_ROUNDS = 10
+
+	// A SIGKILLed process can still finish the system call it is in, such as a write on slow storage.
+	// Waiting for it to exit closes that window; the cap keeps a process stuck in the kernel from
+	// holding up the wipe.
+	private const val EXIT_WAIT_MS = 2_000L
+	private const val POLL_MS = 10L
+
+	/** What one kill(2) did. */
+	internal enum class Kill { SENT, GONE, FAILED }
+
+	/** The fields of /proc/<pid>/stat this needs: the state letter and the start time in clock ticks. */
+	internal data class Stat(
+		val state: Char,
+		val startTime: Long,
+	) {
+		/** Z (zombie) and X (dead) have exited: they cannot write, and a signal does nothing to them. */
+		val exited: Boolean get() = state == 'Z' || state == 'X'
+	}
 
 	/** @return how many processes SIGKILL reached. */
 	fun killOthers(): Int =
@@ -41,36 +60,98 @@ object AppProcessKiller {
 			myUid = Process.myUid(),
 			myPid = Process.myPid(),
 			uidOf = { dir -> runCatching { Os.stat(dir.path).st_uid }.getOrNull() },
+			statOf = { dir -> runCatching { parseStat(File(dir, "stat").readText()) }.getOrNull() },
 			// Os.kill, not Process.killProcess: that logs "Sending signal. PID: <pid> SIG: 9" for each kill,
-			// and a real wipe logs nothing. Os.kill also throws when the process is gone, so it is not counted.
-			kill = { pid -> Os.kill(pid, OsConstants.SIGKILL) },
+			// and a real wipe logs nothing.
+			kill = { pid ->
+				try {
+					Os.kill(pid, OsConstants.SIGKILL)
+					Kill.SENT
+				} catch (e: ErrnoException) {
+					if (e.errno == OsConstants.ESRCH) Kill.GONE else Kill.FAILED
+				}
+			},
+			nowMs = { System.nanoTime() / 1_000_000 },
+			sleepMs = { Thread.sleep(it) },
 		)
 
 	/**
-	 * Kills each process in [procDir] owned by [myUid], except [myPid]. A shell can start a child between
-	 * the scan and the kill, so it scans again, up to [MAX_ROUNDS] times, until a scan finds no process it
-	 * has not tried. A killed process stays in [procDir] until it is reaped, so it is not tried twice.
+	 * Kills each running process in [procDir] owned by [myUid], except [myPid], then waits up to
+	 * [EXIT_WAIT_MS] for every process it killed to exit.
+	 *
+	 * Each scan also catches what the last one missed: a child a shell started between the scan and the
+	 * kill, a process whose kill failed (tried again, up to [MAX_KILL_ROUNDS] rounds), and a new process
+	 * that took the pid of one already killed (a different start time). A killed process stays in
+	 * [procDir] until it is reaped, so it is not killed twice.
 	 */
 	internal fun killOthers(
 		procDir: File,
 		myUid: Int,
 		myPid: Int,
 		uidOf: (File) -> Int?,
-		kill: (Int) -> Unit,
+		statOf: (File) -> Stat?,
+		kill: (Int) -> Kill,
+		nowMs: () -> Long,
+		sleepMs: (Long) -> Unit,
 	): Int {
-		val tried = mutableSetOf<Int>()
+		// pid -> start time when it was killed; null when its stat could not be read.
+		val killed = mutableMapOf<Int, Long?>()
 		var sent = 0
-		repeat(MAX_ROUNDS) {
-			val found =
-				procDir.listFiles().orEmpty().mapNotNull { dir ->
-					dir.name.toIntOrNull()?.takeIf { pid -> pid != myPid && pid !in tried && uidOf(dir) == myUid }
+		val deadline = nowMs() + EXIT_WAIT_MS
+		var rounds = 0
+		while (true) {
+			val running = scan(procDir, myUid, myPid, uidOf, statOf)
+			val fresh = running.filter { (pid, stat) -> pid !in killed || isNewProcess(killed[pid], stat) }
+			if (fresh.isNotEmpty() && rounds < MAX_KILL_ROUNDS) {
+				rounds++
+				var failed = false
+				for ((pid, stat) in fresh) {
+					when (runCatching { kill(pid) }.getOrDefault(Kill.FAILED)) {
+						Kill.SENT -> {
+							killed[pid] = stat?.startTime
+							sent++
+						}
+						Kill.FAILED -> failed = true
+						// Already exited: nothing to kill or wait for.
+						Kill.GONE -> Unit
+					}
 				}
-			if (found.isEmpty()) return sent
-			for (pid in found) {
-				tried += pid
-				if (runCatching { kill(pid) }.isSuccess) sent++
+				// Give a failed kill a moment before the next round tries it again.
+				if (failed) sleepMs(POLL_MS)
+				continue
 			}
+			val waiting = running.any { (pid, stat) -> pid in killed && !isNewProcess(killed[pid], stat) }
+			if (!waiting || nowMs() >= deadline) return sent
+			sleepMs(POLL_MS)
 		}
-		return sent
+	}
+
+	/** The pids in [procDir] owned by [myUid], except [myPid] and those that have exited, with their stat. */
+	private fun scan(
+		procDir: File,
+		myUid: Int,
+		myPid: Int,
+		uidOf: (File) -> Int?,
+		statOf: (File) -> Stat?,
+	): List<Pair<Int, Stat?>> =
+		procDir.listFiles().orEmpty().mapNotNull { dir ->
+			val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
+			if (pid == myPid || uidOf(dir) != myUid) return@mapNotNull null
+			// An unreadable stat says nothing about the process: kill it anyway.
+			val stat = statOf(dir)
+			if (stat?.exited == true) null else pid to stat
+		}
+
+	/** Whether [stat] belongs to a process started after the one killed with [killedStartTime]. */
+	private fun isNewProcess(
+		killedStartTime: Long?,
+		stat: Stat?,
+	): Boolean = killedStartTime != null && stat != null && stat.startTime != killedStartTime
+
+	/** Parses /proc/<pid>/stat: "pid (comm) state ppid ...", with the start time the 22nd field. */
+	internal fun parseStat(text: String): Stat {
+		// comm may hold spaces and ')', so the fields start after the last ')'.
+		val fields = text.substring(text.lastIndexOf(')') + 2).trim().split(' ')
+		return Stat(fields[0].single(), fields[19].toLong())
 	}
 }
