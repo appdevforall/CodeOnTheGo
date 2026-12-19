@@ -30,6 +30,7 @@ import com.itsaky.androidide.lsp.java.JavaCompilerProvider
 import com.itsaky.androidide.lsp.java.actions.BaseJavaCodeAction
 import com.itsaky.androidide.lsp.java.compiler.CompileTask
 import com.itsaky.androidide.lsp.java.compiler.CompilerProvider
+import com.itsaky.androidide.lsp.java.compiler.JavaCompilerService
 import com.itsaky.androidide.lsp.java.parser.ParseTask
 import com.itsaky.androidide.lsp.java.rewrite.AddImport
 import com.itsaky.androidide.lsp.java.utils.EditHelper
@@ -300,6 +301,7 @@ class OverrideSuperclassMethodsAction : BaseJavaCodeAction() {
 			runOnUiThread {
 				performEdits(
 					data,
+					compiler,
 					sb,
 					imports,
 					EditHelper.insertAtEndOfClass(task.task, task.root(file), classTree),
@@ -310,12 +312,12 @@ class OverrideSuperclassMethodsAction : BaseJavaCodeAction() {
 
 	private fun performEdits(
 		data: ActionData,
+		compiler: JavaCompilerService,
 		sb: StringBuilder,
 		imports: MutableSet<String>,
 		position: Position,
 	) {
-		val compiler =
-			JavaCompilerProvider.forFile(data.requireFile()) ?: return
+		// On the main thread: reuses overrideMethods()'s compiler rather than wait on the lifecycle lock.
 		val editor = data[CodeEditor::class.java]!!
 		val file = data.requirePath()
 		val text = editor.text

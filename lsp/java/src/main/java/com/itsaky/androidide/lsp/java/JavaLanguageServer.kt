@@ -94,8 +94,10 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
+import java.util.function.Supplier
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 import kotlin.coroutines.cancellation.CancellationException
@@ -148,6 +150,11 @@ class JavaLanguageServer : ILanguageServer {
 	internal val hasUsedJavac: Boolean
 		get() = compilerLifecycleLock.withLock { javacUsed }
 
+	/** Whether this thread holds the lifecycle lock; lets a test see that a destroy runs under it. */
+	@VisibleForTesting
+	internal val holdsCompilerLifecycleLock: Boolean
+		get() = compilerLifecycleLock.isHeldByCurrentThread
+
 	/**
 	 * Whether [shutdown] has run. Exposed because the lifecycle is otherwise unobservable from
 	 * outside -- every path returns `NO_MODULE_COMPILER` for its own reasons, so a test cannot tell
@@ -183,14 +190,80 @@ class JavaLanguageServer : ILanguageServer {
 		const val SERVER_ID = "ide.lsp.java"
 		private val log = LoggerFactory.getLogger(JavaLanguageServer::class.java)
 
+		// How long a main-thread lookup waits for the lifecycle lock: under three frames.
+		private const val IF_READY_LOCK_WAIT_MS = 40L
+
 		// The latest teardown that shutdown() deferred. The javac caches it clears are static, so the
 		// next server's reset waits for it rather than have its new state cleared.
 		@Volatile
 		private var lastTeardown: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
 	}
 
+	// Code actions, the debugger and edit handlers get compilers from JavaCompilerProvider's static
+	// lookups; this puts them through the same lifecycle as getCompiler(). Unlike getCompiler(), a
+	// failed reset returns nothing instead of throwing: those callers have no failure handling.
+	private val compilerLookupLifecycle =
+		object : JavaCompilerProvider.Lifecycle {
+			override fun <T> lookup(
+				lookup: Supplier<T>,
+				whenClosed: Supplier<T>,
+			): T =
+				compilerLifecycleLock.withLock {
+					if (shutdownRequested) {
+						return@withLock whenClosed.get()
+					}
+					javacUsed = true
+					try {
+						ensureProjectReset()
+					} catch (e: CancellationException) {
+						throw e
+					} catch (e: Throwable) {
+						// ensureProjectReset() logged it and re-queued the workspace.
+						log.warn("Project reset failed; no compiler for this lookup")
+						return@withLock whenClosed.get()
+					}
+					lookup.get()
+				}
+
+			override fun <T> lookupIfReady(
+				lookup: Supplier<T>,
+				whenNotReady: Supplier<T>,
+			): T {
+				if (shutdownRequested) {
+					return whenNotReady.get()
+				}
+				// A short wait, not none: onContentChange() holds the lock for microseconds on every
+				// keystroke, including the one a completion's own text makes just before this runs.
+				// A reset or a first compiler build holds it far longer.
+				val locked =
+					try {
+						compilerLifecycleLock.tryLock(IF_READY_LOCK_WAIT_MS, TimeUnit.MILLISECONDS)
+					} catch (e: InterruptedException) {
+						Thread.currentThread().interrupt()
+						false
+					}
+				if (!locked) {
+					return whenNotReady.get()
+				}
+				try {
+					val resetPending = compilerLifecycle == CompilerLifecycle.PENDING && pendingWorkspace != null
+					if (shutdownRequested ||
+						compilerLifecycle == CompilerLifecycle.RESETTING ||
+						resetPending
+					) {
+						return whenNotReady.get()
+					}
+					javacUsed = true
+					return lookup.get()
+				} finally {
+					compilerLifecycleLock.unlock()
+				}
+			}
+		}
+
 	init {
 		applySettings(JavaServerSettings.getInstance())
+		JavaCompilerProvider.setLifecycle(compilerLookupLifecycle)
 
 		if (!EventBus.getDefault().isRegistered(this)) {
 			EventBus.getDefault().register(this)
@@ -558,7 +631,9 @@ class JavaLanguageServer : ILanguageServer {
 				if (isCancelled(failure.error)) {
 					return true
 				}
-				JavaCompilerProvider.getInstance().destroy()
+				// Under the lock, like every other destroy: getCompiler() and onContentChange() may be
+				// using these compilers.
+				compilerLifecycleLock.withLock { JavaCompilerProvider.getInstance().destroy() }
 				true
 			}
 		}
