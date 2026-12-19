@@ -49,10 +49,14 @@ suspend fun List<FailureLog>.reportFailures(
 		try {
 			bar.awaitDismissed()
 		} catch (e: CancellationException) {
-			// The user tapped Dismiss, then left the screen before the bar finished going.
-			if (bar.dismissedByButton()) markReported(io, failures)
-			// A covered screen keeps its bar up behind the screen on top (ADFA-7383, device check).
-			bar.dismiss()
+			try {
+				// The user tapped Dismiss, then left the screen before the bar finished going.
+				if (bar.dismissedByButton()) markReported(io, failures)
+			} finally {
+				// A covered screen keeps its bar up behind the screen on top (ADFA-7383, device check),
+				// so take it away even if marking failed with a bug.
+				bar.dismiss()
+			}
 			throw e
 		}
 	if (byDismissButton) markReported(io, failures)

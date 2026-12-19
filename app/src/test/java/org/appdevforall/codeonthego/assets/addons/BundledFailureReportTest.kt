@@ -118,6 +118,37 @@ class BundledFailureReportTest {
 		}
 
 	@Test
+	fun `a bug while marking a Dismiss tap still takes the bar away`() =
+		runTest {
+			val markFails =
+				object : FailureLog {
+					override fun unreportedFailures() = record.unreportedFailures()
+
+					override fun markReported(told: Collection<BundledPluginFailure>): List<BundledPluginFailure> =
+						throw IllegalStateException("bug")
+				}
+			var thrown: Throwable? = null
+			val report =
+				launch {
+					try {
+						markFails.reportFailures(EmptyCoroutineContext) { FakeBar(it).also(bars::add) }
+					} catch (e: IllegalStateException) {
+						// CancellationException is an IllegalStateException too; keep only the bug.
+						if (e.message != "bug") throw e
+						thrown = e
+					}
+				}
+			runCurrent()
+
+			bars.single().buttonTapped = true
+			report.cancel()
+			runCurrent()
+
+			assertWithMessage("bar left up behind the screen on top").that(bars.single().dismissCalls).isEqualTo(1)
+			assertWithMessage("the bug was swallowed").that(thrown).isNotNull()
+		}
+
+	@Test
 	fun `the report lasts while the bar is up, and dismissing it marks the failures reported`() =
 		runTest {
 			val report = startReport()
