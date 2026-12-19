@@ -25,7 +25,8 @@ import java.util.concurrent.FutureTask
 /**
  * Whether Instant Wipe (ADFA-6510) has neutralized this install, checked off the main thread and kept
  * for the process (ADFA-7585). [InstantHide.redirectIfHidden] asks each time an activity is created or
- * resumed, and the check stats the two [NeutralizationMarker] files and looks up the launcher label.
+ * resumed, and the check stats the two [NeutralizationMarker] files and reads which launcher aliases
+ * are enabled.
  *
  * The answer can turn true while the process runs only through a wipe, which reports it with
  * [markNeutralized]. Clearing app data, the other way to change what the check reads, ends the process.
