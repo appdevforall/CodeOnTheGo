@@ -106,15 +106,13 @@ object AppProcessKiller {
 				rounds++
 				var failed = false
 				for ((pid, stat) in fresh) {
-					when (runCatching { kill(pid) }.getOrDefault(Kill.FAILED)) {
-						Kill.SENT -> {
-							killed[pid] = stat?.startTime
-							sent++
-						}
-						Kill.FAILED -> failed = true
-						// Already exited: nothing to kill or wait for.
-						Kill.GONE -> Unit
+					// GONE: it exited before the kill, so there is nothing to kill or wait for.
+					val result = runCatching { kill(pid) }.getOrDefault(Kill.FAILED)
+					if (result == Kill.SENT) {
+						killed[pid] = stat?.startTime
+						sent++
 					}
+					if (result == Kill.FAILED) failed = true
 				}
 				// Give a failed kill a moment before the next round tries it again.
 				if (failed) sleepMs(POLL_MS)
