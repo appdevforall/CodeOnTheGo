@@ -32,7 +32,8 @@ import org.robolectric.RuntimeEnvironment
  * Verification for the ADFA-6507 launcher-alias hardening folded into the ADFA-6510 stack:
  *  - [LauncherAliasManager.stealthSwapOps]: the fail-hidden ORDERING of the alias swap.
  *  - [LauncherAliasManager.reconcile]: the self-healing reconcile, from each state a partial swap leaves.
- *  - [LauncherAliasManager.isStealthAliasEnabled]: what the tamper check reads, including after a partial swap.
+ *  - [LauncherAliasManager.isStealthAliasEnabled] and [LauncherAliasManager.isRealIconEnabled]: what the
+ *    tamper check reads, including after a partial swap.
  *
  * [setStealthMode] applies [stealthSwapOps] in list order inside one try/catch, so "the real icon is
  * disabled first" is exactly what makes a mid-sequence PackageManager failure fail hidden. The
@@ -140,15 +141,24 @@ class LauncherAliasReconcileTest {
 	}
 
 	@Test
-	fun `a fresh install has no stealth alias enabled`() {
+	fun `a fresh install has no stealth alias enabled, and the real icon`() {
 		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isFalse()
+		assertThat(LauncherAliasManager.isRealIconEnabled(context)).isTrue()
 	}
 
 	@Test
-	fun `a stealth alias enabled beside the real icon still counts (tamper check)`() {
+	fun `a stealth alias enabled beside the real icon is found, and so is the real icon`() {
 		setAlias(defaultAlias, enabled = true)
 		setAlias(activeStealth, enabled = true)
 		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
+		assertThat(LauncherAliasManager.isRealIconEnabled(context)).isTrue()
+	}
+
+	@Test
+	fun `the disguise leaves the real icon disabled`() {
+		LauncherAliasManager.setStealthMode(context, enableStealth = true)
+		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
+		assertThat(LauncherAliasManager.isRealIconEnabled(context)).isFalse()
 	}
 
 	@Test

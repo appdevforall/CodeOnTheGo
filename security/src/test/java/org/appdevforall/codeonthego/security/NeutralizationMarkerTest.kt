@@ -55,13 +55,14 @@ class NeutralizationMarkerTest {
 	}
 
 	@Test
-	fun `tamper signature - blank prefs + stealth alias + no marker`() {
+	fun `tamper signature - blank prefs + stealth alias in place of the real icon + no marker`() {
 		assertThat(
 			NeutralizationMarker.isTamperSignature(
 				wiped = false,
 				hideArmed = false,
 				wipeArmed = false,
 				stealthAliasEnabled = true,
+				realIconEnabled = false,
 			),
 		).isTrue()
 	}
@@ -74,6 +75,7 @@ class NeutralizationMarkerTest {
 				hideArmed = false,
 				wipeArmed = false,
 				stealthAliasEnabled = false,
+				realIconEnabled = true,
 			),
 		).isFalse()
 	}
@@ -86,6 +88,7 @@ class NeutralizationMarkerTest {
 				hideArmed = false,
 				wipeArmed = false,
 				stealthAliasEnabled = true,
+				realIconEnabled = false,
 			),
 		).isFalse()
 	}
@@ -98,6 +101,7 @@ class NeutralizationMarkerTest {
 				hideArmed = true,
 				wipeArmed = false,
 				stealthAliasEnabled = true,
+				realIconEnabled = false,
 			),
 		).isFalse()
 		assertThat(
@@ -106,6 +110,22 @@ class NeutralizationMarkerTest {
 				hideArmed = false,
 				wipeArmed = true,
 				stealthAliasEnabled = true,
+				realIconEnabled = false,
+			),
+		).isFalse()
+	}
+
+	@Test
+	fun `not tamper - the real icon is enabled beside a stealth one`() {
+		// What a restore that failed halfway leaves on an install that was never wiped; the user then
+		// disarmed both features, so the prefs are blank too.
+		assertThat(
+			NeutralizationMarker.isTamperSignature(
+				wiped = false,
+				hideArmed = false,
+				wipeArmed = false,
+				stealthAliasEnabled = true,
+				realIconEnabled = true,
 			),
 		).isFalse()
 	}

@@ -98,10 +98,13 @@ object LauncherAliasManager {
 		}
 
 	/**
-	 * Whether any stealth alias is enabled, whatever the real icon's state: a swap that failed halfway can
-	 * leave the real icon enabled beside a stealth one, and the install was still disguised.
+	 * Whether any stealth alias is enabled, this device's or another: the one a device picks comes from its
+	 * build fields, which a system update can change.
 	 */
 	fun isStealthAliasEnabled(context: Context): Boolean = STEALTH_ALIASES.any { isAliasEnabled(context, it) }
+
+	/** Whether the launcher shows the real Code on the Go icon. */
+	fun isRealIconEnabled(context: Context): Boolean = isAliasEnabled(context, DEFAULT_ALIAS)
 
 	/**
 	 * Whether every alias is as a completed [setStealthMode] leaves it: only this device's stealth icon
