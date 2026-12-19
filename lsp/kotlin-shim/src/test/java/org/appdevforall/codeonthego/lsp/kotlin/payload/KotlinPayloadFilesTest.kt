@@ -6,6 +6,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -50,6 +51,18 @@ class KotlinPayloadFilesTest {
 		}
 	}
 
+	// A stand-in for a built stable part: a jar with a classes.dex.
+	private fun jarBytes(entryName: String = "classes.dex"): ByteArray {
+		val dex = "DEX".repeat(500).toByteArray()
+		val out = ByteArrayOutputStream()
+		ZipOutputStream(out).use { zip ->
+			zip.putNextEntry(ZipEntry(entryName).apply { setStored(this, dex) })
+			zip.write(dex)
+			zip.closeEntry()
+		}
+		return out.toByteArray()
+	}
+
 	private fun setStored(
 		entry: ZipEntry,
 		bytes: ByteArray,
@@ -91,12 +104,28 @@ class KotlinPayloadFilesTest {
 	@Test
 	fun `a file in Download wins over the zip`() {
 		writeZip("kotlin-payload-stable-aaaa.jar")
-		val pushed = "PUSHED".toByteArray()
+		val pushed = jarBytes()
 		File(download, "kotlin-payload-stable-aaaa.jar").writeBytes(pushed)
 
 		val installed = files().install()
 
 		assertThat(installed.stable.readBytes()).isEqualTo(pushed)
+	}
+
+	@Test
+	fun `a pushed file cut short, corrupt or without a dex fails the copy and leaves no file`() {
+		writeZip("kotlin-payload-stable-aaaa.jar")
+		val whole = jarBytes()
+		val corrupt = whole.copyOf().also { it[60] = (it[60] + 1).toByte() }
+		val noDex = jarBytes(entryName = "other.dex")
+		val pushed = File(download, "kotlin-payload-stable-aaaa.jar")
+
+		for (bytes in listOf(whole.copyOf(whole.size / 2), corrupt, noDex)) {
+			pushed.writeBytes(bytes)
+
+			assertThat(problemOf { files().install() }).isInstanceOf(KotlinPayloadProblem.CopyFailed::class.java)
+			assertThat(payloadFiles().filter { it.startsWith(KotlinPayloadFiles.PREFIX_STABLE) }).isEmpty()
+		}
 	}
 
 	@Test

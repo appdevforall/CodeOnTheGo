@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.zip.CRC32
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 
 /**
  * Installs the two files a debug build loads the Kotlin compiler from (ADFA-7712, ADR 0020): the
@@ -66,7 +67,8 @@ class KotlinPayloadFiles(
 	private fun installStable(target: File) {
 		val pushed = File(downloadDir, stableName)
 		if (pushed.isFile) {
-			copyChecked(target, expectedCrc = null, expectedSize = null) { pushed.inputStream() }
+			// Nothing records the pushed file's size or CRC, and adb may still be writing it.
+			copyChecked(target, expectedCrc = null, expectedSize = null, check = ::checkJar) { pushed.inputStream() }
 			return
 		}
 
@@ -100,6 +102,7 @@ class KotlinPayloadFiles(
 		target: File,
 		expectedCrc: Long?,
 		expectedSize: Long?,
+		check: (File) -> Unit = {},
 		open: () -> InputStream,
 	) {
 		val tmp = File(dir, target.name + ".tmp")
@@ -127,11 +130,26 @@ class KotlinPayloadFiles(
 			if (expectedCrc != null && expectedCrc >= 0 && crc.value != expectedCrc) {
 				throw IOException("${target.name}: CRC ${crc.value.toString(16)}, the zip entry has ${expectedCrc.toString(16)}")
 			}
+			check(tmp)
 			if (!tmp.setReadOnly()) throw IOException("could not make ${tmp.name} read-only")
 			if (!tmp.renameTo(target)) throw IOException("could not rename ${tmp.name} to ${target.name}")
 		} catch (e: Exception) {
 			tmp.forceDelete()
 			throw KotlinPayloadProblemException(KotlinPayloadProblem.CopyFailed(e))
+		}
+	}
+
+	/**
+	 * Fails unless [file] is a whole jar with a dex: a short copy has no central directory, and
+	 * ZipInputStream checks each entry's CRC, which ZipFile does not.
+	 */
+	private fun checkJar(file: File) {
+		ZipFile(file).use { if (it.getEntry(DEX) == null) throw IOException("${file.name} has no $DEX") }
+		ZipInputStream(file.inputStream().buffered()).use { input ->
+			val buffer = ByteArray(BUFFER_SIZE)
+			while (input.nextEntry != null) {
+				while (input.read(buffer) >= 0) Unit
+			}
 		}
 	}
 
@@ -158,5 +176,6 @@ class KotlinPayloadFiles(
 		const val PREFIX_STABLE = "${PREFIX}stable-"
 		const val PREFIX_VOLATILE = "${PREFIX}volatile-"
 		private const val BUFFER_SIZE = 64 * 1024
+		private const val DEX = "classes.dex"
 	}
 }
