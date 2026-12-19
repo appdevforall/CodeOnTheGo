@@ -16,7 +16,8 @@ import java.io.File
  * Handles all plugin-related data operations
  *
  * [recordLoadFailures] runs after each load, still holding the load lock, and [forgetLoadFailure] after
- * an uninstall, so the error bar stops naming a plugin the user fixed or removed here (ADFA-7383).
+ * an uninstall, or an install that removed the old build and then failed, so the error bar stops naming
+ * a plugin the user fixed or removed here (ADFA-7383).
  */
 class PluginRepositoryImpl(
 	private val pluginManagerProvider: () -> PluginManager?,
@@ -155,12 +156,15 @@ class PluginRepositoryImpl(
 
 				// No load may run between the unload and the copy: it could load the old file again.
 				manager.whileNotLoading {
-					try {
-						manager.uninstallPlugin(pluginId)
-						Log.d(TAG, "Uninstalled existing version of plugin: $pluginId")
-					} catch (e: Exception) {
-						Log.w(TAG, "Error uninstalling existing plugin: ${e.message}")
-					}
+					val removedOld =
+						try {
+							manager.uninstallPlugin(pluginId).also {
+								Log.d(TAG, "Uninstalled existing version of plugin: $pluginId")
+							}
+						} catch (e: Exception) {
+							Log.w(TAG, "Error uninstalling existing plugin: ${e.message}")
+							false
+						}
 					// loadPlugins() keeps a plugin that is still loaded, so the new file would never load.
 					if (manager.getPlugin(pluginId) != null) throw PluginStillLoadedException(pluginId)
 
@@ -170,6 +174,8 @@ class PluginRepositoryImpl(
 						pluginFile.delete()
 					} catch (e: Exception) {
 						Log.e(TAG, "Failed to copy plugin file to plugins directory", e)
+						// The old build is gone and the new one never arrived: the install error names the plugin.
+						if (removedOld) forgetLoadFailure(pluginId)
 						throw e
 					}
 				}

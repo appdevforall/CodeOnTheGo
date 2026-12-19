@@ -23,8 +23,9 @@ internal suspend fun recordLoadFailures(
 }
 
 /**
- * Drops [pluginId] from the plugins that failed to load, once it is uninstalled. A record that can't
- * be written is logged: the bar may then name the plugin until the next start.
+ * Drops [pluginId] from the plugins that failed to load, once it is no longer installed: uninstalled, or
+ * its install removed the old build and then failed. A record that can't be written is logged: the bar
+ * may then name the plugin until the next start.
  */
 internal fun forgetLoadFailure(
 	context: Context,

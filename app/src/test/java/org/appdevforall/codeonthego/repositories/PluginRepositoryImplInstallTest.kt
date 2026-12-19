@@ -14,6 +14,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 /**
  * Each plugin build is installed under a name of its own. Android caches a plugin's resources and
@@ -93,6 +94,44 @@ class PluginRepositoryImplInstallTest {
 			// The old build was uninstalled and the new one deleted, so the bar must not name the plugin.
 			assertThat(forgotten).containsExactly(ID)
 		}
+
+	@Test
+	fun aCopyThatFailsAfterTheOldBuildWasRemovedLeavesNoFailureBehind() =
+		runTest {
+			assertThat(forgottenWhenTheCopyFails(oldBuildRemoved = true)).containsExactly(ID)
+			// Nothing was removed, so whatever the bar says about the plugin still holds.
+			assertThat(forgottenWhenTheCopyFails(oldBuildRemoved = false)).isEmpty()
+		}
+
+	private suspend fun forgottenWhenTheCopyFails(oldBuildRemoved: Boolean): List<String> {
+		val pluginsDir = temp.newFolder()
+		val build = temp.newFolder().resolve("incoming.cgp").apply { writeText("build B") }
+		// A non-empty directory where the build goes, so the copy cannot replace it.
+		File(pluginsDir, "${PluginBuildFiles.fileStem(ID, build)}.cgp").apply { mkdirs() }.resolve("blocker").writeText("")
+		val forgotten = mutableListOf<String>()
+		val manager =
+			mockk<PluginManager>(relaxed = true) {
+				every { getPluginValidation(any()) } returns
+					Result.success(
+						PluginValidation(
+							manifest = PluginManifest(ID, "Example", "1.0", "", "", "Main", "1.0"),
+							isDebug = false,
+							iconDayEntryExists = false,
+							iconNightEntryExists = false,
+						),
+					)
+				coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
+				every { uninstallPlugin(ID) } returns oldBuildRemoved
+				every { getPlugin(ID) } returns null
+			}
+
+		val result =
+			PluginRepositoryImpl({ manager }, pluginsDir, forgetLoadFailure = { forgotten += it })
+				.installPluginFromFile(build)
+
+		assertThat(result.isFailure).isTrue()
+		return forgotten
+	}
 
 	@Test
 	fun aReloadRecordsTheLoadFailures() =
