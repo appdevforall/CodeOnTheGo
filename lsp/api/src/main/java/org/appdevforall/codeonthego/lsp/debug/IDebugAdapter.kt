@@ -80,6 +80,17 @@ interface IDebugAdapter {
 	fun releaseStart(client: RemoteClient) {}
 
 	/**
+	 * Wait, without stopping the VM of [client], until it has prepared the class [className].
+	 *
+	 * @return `true` once the class is prepared, `false` if the VM goes away first or the
+	 *   adapter cannot tell.
+	 */
+	suspend fun awaitClassPrepared(
+		client: RemoteClient,
+		className: String,
+	): Boolean = false
+
+	/**
 	 * Step through a suspended program.
 	 */
 	suspend fun step(request: StepRequestParams): StepResponse

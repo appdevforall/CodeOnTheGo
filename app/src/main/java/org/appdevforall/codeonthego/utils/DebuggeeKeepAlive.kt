@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
@@ -31,6 +32,7 @@ internal object DebuggeeKeepAlive {
 		context: Context,
 		authority: String,
 		state: StateFlow<DebuggerConnectionState>,
+		appStarted: suspend () -> Boolean,
 	) {
 		job?.cancel()
 		job =
@@ -38,6 +40,19 @@ internal object DebuggeeKeepAlive {
 				// A fresh acquire starts a process that is not running, unarmed; once the VM is
 				// gone there is nothing to keep.
 				if (state.value < DebuggerConnectionState.ATTACHED) return@launch
+				// Not before the process has attached. A client already waiting on the provider then
+				// arms AMS's 10 s provider publish timeout, and an app held at a breakpoint in
+				// attachBaseContext is killed (ADFA-7162 case 8). The app's classes load only after
+				// the attach, and the launched activity's normally after its providers are published.
+				val started =
+					channelFlow {
+						launch { send(appStarted()) }
+						launch {
+							state.first { it < DebuggerConnectionState.ATTACHED }
+							send(false)
+						}
+					}.first()
+				if (!started || state.value < DebuggerConnectionState.ATTACHED) return@launch
 				val client: ContentProviderClient =
 					runCatching { context.applicationContext.contentResolver.acquireUnstableContentProviderClient(authority) }
 						.onFailure { log.warn("Cannot hold {}", authority, it) }

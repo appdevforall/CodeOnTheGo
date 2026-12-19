@@ -104,6 +104,15 @@ class IDEDebugClientImpl(
 	 */
 	fun isVmSuspended() = connectionState >= DebuggerConnectionState.SUSPENDED
 
+	/**
+	 * Returns true once the attached VM has prepared [className], or false if no VM is attached or
+	 * it goes away first. The VM is not stopped.
+	 */
+	suspend fun awaitClassPrepared(className: String): Boolean {
+		val client = clientOrNull ?: return false
+		return client.adapter.awaitClassPrepared(client, className)
+	}
+
 	fun suspendVm() =
 		withClient("suspend vm") { client ->
 			if (!client.capabilities.suspensionSupport) {

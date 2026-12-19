@@ -43,6 +43,7 @@ internal class EventHandler(
 	private val consumer: EventConsumer,
 ) : AutoCloseable {
 	internal val eventRequestSpecList = EventRequestSpecList(vm)
+	internal val classPrepareWaits = ClassPrepareWaits(vm)
 
 	@Volatile
 	private var connected = true
@@ -219,6 +220,9 @@ internal class EventHandler(
 	 */
 	private fun classPrepareEvent(event: ClassPrepareEvent): Boolean {
 		consumer.classPrepareEvent(event)
+		if (classPrepareWaits.onPrepared(event)) {
+			return false
+		}
 
 		val success = eventRequestSpecList.resolve(event)
 		if (!success) {
@@ -315,17 +319,20 @@ internal class EventHandler(
 	}
 
 	private fun vmDeathEvent(event: VMDeathEvent): Boolean {
+		classPrepareWaits.close()
 		consumer.vmDeathEvent(event)
 		return false
 	}
 
 	private fun vmDisconnectEvent(event: VMDisconnectEvent): Boolean {
+		classPrepareWaits.close()
 		consumer.vmDisconnectEvent(event)
 		return false
 	}
 
 	override fun close() {
 		connected = false
+		classPrepareWaits.close()
 		eventsJob?.cancel(CancellationException("EventHandler closed"))
 		eventsJob = null
 	}

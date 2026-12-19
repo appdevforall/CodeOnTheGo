@@ -311,7 +311,12 @@ class DirectDebugLauncher(
 			when (result) {
 				Result.Attached -> {
 					val authority = TargetRuntimeContract.authority(packageName)
-					DebuggeeKeepAlive.hold(context, authority, debugClient.connectionStateFlow)
+					// An activity-alias names its class in targetActivity.
+					val activity = context.packageManager.resolveActivity(intent, 0)?.activityInfo
+					val activityClass = activity?.targetActivity ?: activity?.name
+					DebuggeeKeepAlive.hold(context, authority, debugClient.connectionStateFlow) {
+						activityClass != null && debugClient.awaitClassPrepared(activityClass)
+					}
 				}
 
 				Result.NoRuntime -> {

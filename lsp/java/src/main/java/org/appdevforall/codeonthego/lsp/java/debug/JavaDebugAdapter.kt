@@ -277,6 +277,14 @@ internal class JavaDebugAdapter :
 		vms.firstOrNull { it.client == client }?.eventHandler?.releaseStart()
 	}
 
+	override suspend fun awaitClassPrepared(
+		client: RemoteClient,
+		className: String,
+	): Boolean {
+		val waits = vms.firstOrNull { it.client == client }?.eventHandler?.classPrepareWaits ?: return false
+		return withContext(Dispatchers.IO) { waits.await(className) }
+	}
+
 	override suspend fun connectedRemoteClients(): Set<RemoteClient> = vms.map(VmConnection::client).toSet()
 
 	override suspend fun suspendClient(client: RemoteClient) =
