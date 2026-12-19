@@ -40,4 +40,15 @@ class AppWipeServiceTest {
 			File(context.noBackupFilesDir, "quickbuild-scratch"),
 		)
 	}
+
+	@Test
+	fun `the wipe fast-deletes Gradle's folders and shreds the IDE's cg folder`() {
+		val project = File(context.cacheDir, "wipe-plan-test/MyApp").apply { mkdirs() }
+		File(project, "settings.gradle.kts").writeText("")
+		val isCache = AppWipeService(context).buildPlan().isSecureTargetCache
+
+		assertThat(isCache(File(project, ".gradle").apply { mkdirs() })).isTrue()
+		assertThat(isCache(File(project, "build").apply { mkdirs() })).isTrue()
+		assertThat(isCache(File(project, ".cg").apply { mkdirs() })).isFalse()
+	}
 }

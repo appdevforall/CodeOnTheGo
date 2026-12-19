@@ -40,6 +40,7 @@ import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.EnvironmentQuickBuildPaths
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
 import org.appdevforall.codeonthego.security.AppProcessKiller
+import org.appdevforall.codeonthego.security.GradleCacheDirs
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.LauncherAliasManager
 import org.appdevforall.codeonthego.security.Neutralization
@@ -116,10 +117,11 @@ class AppWipeService(
 		return WipePlan(
 			// The user's source plus the small Recents DB files (sensitive metadata: project
 			// names/paths). The DB is closed first in a real wipe (see teardown), so shredding its files
-			// carries no open-fd hazard. Cache dirs inside each project are fast-deleted (skipDirs) so
-			// the shred stays fast on a multi-GB workspace.
+			// carries no open-fd hazard. The build and .gradle folders Gradle makes inside each project
+			// are fast-deleted so the shred stays fast on a multi-GB workspace. The IDE's .cg folder is
+			// shredded: it is small, and its editor state names the user's files.
 			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles,
-			secureTargetSkipDirs = setOf("build", ".gradle", ".cg"),
+			isSecureTargetCache = GradleCacheDirs::isCache,
 			// Bulk regenerable caches. Build output lives outside the projects since ADFA-4930, and
 			// Quick Build's scratch beside it; both hold the compiled app, and the build output's folder
 			// names carry the project names.
