@@ -8,12 +8,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.targetcontrol.TargetConnectionState
 import org.appdevforall.codeonthego.targetcontrol.TargetConnections
 import org.appdevforall.codeonthego.targetcontrol.TargetRuntimeContract
 import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
@@ -268,6 +271,9 @@ class DirectDebugLauncher(
 	companion object {
 		private val log = LoggerFactory.getLogger(DirectDebugLauncher::class.java)
 
+		private fun connectedControl(state: TargetConnectionState = TargetConnections.INSTANCE.state.value) =
+			(state as? TargetConnectionState.Connected)?.control?.asBinder()
+
 		/**
 		 * Debug-launches [packageName] against the running debugger and tells the user when it
 		 * cannot. Returns true when the app attached.
@@ -314,8 +320,20 @@ class DirectDebugLauncher(
 					// An activity-alias names its class in targetActivity.
 					val activity = context.packageManager.resolveActivity(intent, 0)?.activityInfo
 					val activityClass = activity?.targetActivity ?: activity?.name
+					// The new process is still at its VM start or just past it, too early to have
+					// connected; a connection now is the replaced (or unarmed) process's.
+					val oldControl = connectedControl()
+					// Whichever comes first. The app connects its control channel only once
+					// bindApplication has returned, so after a breakpoint in Application code too,
+					// when the activity can wait until the user returns to the app (ADFA-7162 K1).
 					DebuggeeKeepAlive.hold(context, authority, debugClient.connectionStateFlow) {
-						activityClass != null && debugClient.awaitClassPrepared(activityClass)
+						channelFlow {
+							launch {
+								TargetConnections.INSTANCE.state.first { connectedControl(it).let { c -> c != null && c !== oldControl } }
+								send(true)
+							}
+							launch { send(activityClass != null && debugClient.awaitClassPrepared(activityClass)) }
+						}.first { it }
 					}
 				}
 

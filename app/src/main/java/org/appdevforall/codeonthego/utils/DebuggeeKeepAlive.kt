@@ -42,8 +42,8 @@ internal object DebuggeeKeepAlive {
 				if (state.value < DebuggerConnectionState.ATTACHED) return@launch
 				// Not before the process has attached. A client already waiting on the provider then
 				// arms AMS's 10 s provider publish timeout, and an app held at a breakpoint in
-				// attachBaseContext is killed (ADFA-7162 case 8). The app's classes load only after
-				// the attach, and the launched activity's normally after its providers are published.
+				// attachBaseContext is killed (ADFA-7162 case 8). [appStarted] tells when the app is
+				// past that point.
 				val started =
 					channelFlow {
 						launch { send(appStarted()) }
@@ -53,7 +53,7 @@ internal object DebuggeeKeepAlive {
 						}
 					}.first()
 				if (!started || state.value < DebuggerConnectionState.ATTACHED) {
-					log.info("Not holding {}: the launched activity was not prepared while attached", authority)
+					log.info("Not holding {}: the debugger detached before the app started", authority)
 					return@launch
 				}
 				val client: ContentProviderClient =
