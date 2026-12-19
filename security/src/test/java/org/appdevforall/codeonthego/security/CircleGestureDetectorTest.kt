@@ -48,15 +48,16 @@ class CircleGestureDetectorTest {
 	private fun pointAt(
 		radius: Float,
 		angleDegrees: Double,
+		radiusY: Float = radius,
 	): Pair<Float, Float> {
 		val r = Math.toRadians(angleDegrees)
-		return (centerX + radius * cos(r)).toFloat() to (centerY + radius * sin(r)).toFloat()
+		return (centerX + radius * cos(r)).toFloat() to (centerY + radiusY * sin(r)).toFloat()
 	}
 
 	/**
-	 * Feeds a single-finger stroke tracing [sweepDegrees] of a circle of [radius], as [nMove] move
-	 * samples over [durationMs]. If [secondFingerAfterMove] is set, a second pointer goes down after
-	 * that many moves (disqualifying the stroke).
+	 * Feeds a single-finger stroke tracing [sweepDegrees] of a circle of [radius] (an ellipse, if
+	 * [radiusY] differs), as [nMove] move samples over [durationMs]. If [secondFingerAfterMove] is set, a
+	 * second pointer goes down after that many moves (disqualifying the stroke).
 	 */
 	private fun feedCircle(
 		detector: GestureDetectorHelper.CircleGestureDetector,
@@ -65,12 +66,13 @@ class CircleGestureDetectorTest {
 		nMove: Int = 16,
 		durationMs: Long = 500,
 		secondFingerAfterMove: Int? = null,
+		radiusY: Float = radius,
 	) {
-		detector.onTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(pointAt(radius, 0.0))))
+		detector.onTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(pointAt(radius, 0.0, radiusY))))
 		for (i in 0 until nMove) {
 			val angle = sweepDegrees * i / (nMove - 1)
 			val t = durationMs * (i + 1) / nMove
-			val p = pointAt(radius, angle)
+			val p = pointAt(radius, angle, radiusY)
 			if (secondFingerAfterMove != null && i == secondFingerAfterMove) {
 				detector.onTouchEvent(
 					event(MotionEvent.ACTION_POINTER_DOWN, 0, t, listOf(p, p.first + 20f to p.second), actionIndex = 1),
@@ -78,7 +80,7 @@ class CircleGestureDetectorTest {
 			}
 			detector.onTouchEvent(event(MotionEvent.ACTION_MOVE, 0, t, listOf(p)))
 		}
-		detector.onTouchEvent(event(MotionEvent.ACTION_UP, 0, durationMs, listOf(pointAt(radius, sweepDegrees))))
+		detector.onTouchEvent(event(MotionEvent.ACTION_UP, 0, durationMs, listOf(pointAt(radius, sweepDegrees, radiusY))))
 	}
 
 	private fun detect(block: (GestureDetectorHelper.CircleGestureDetector) -> Unit): Boolean {
@@ -156,5 +158,37 @@ class CircleGestureDetectorTest {
 				detector.onTouchEvent(event(MotionEvent.ACTION_UP, 0, 500, listOf(900f to y)))
 			}
 		assertThat(detected).isFalse()
+	}
+
+	@Test
+	fun `a flat swipe out and back, one pixel lower, is rejected`() {
+		// Out along y = 700 and back along y = 701 to the start: a full 360 degrees around the centre
+		// between the two legs, with every other guard met, but not a circle.
+		val detected =
+			detect { detector ->
+				detector.onTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(100f to 700f)))
+				val n = 8
+				for (i in 0 until n) {
+					val x = 100f + 800f * (i + 1) / n
+					detector.onTouchEvent(event(MotionEvent.ACTION_MOVE, 0, 250L * (i + 1) / n, listOf(x to 700f)))
+				}
+				for (i in 0 until n) {
+					val x = 900f - 800f * (i + 1) / n
+					detector.onTouchEvent(event(MotionEvent.ACTION_MOVE, 0, 250L + 250L * (i + 1) / n, listOf(x to 701f)))
+				}
+				detector.onTouchEvent(event(MotionEvent.ACTION_UP, 0, 500, listOf(100f to 700f)))
+			}
+		assertThat(detected).isFalse()
+	}
+
+	@Test
+	fun `a loose ellipse half as tall as it is wide is detected`() {
+		assertThat(detect { feedCircle(it, radius = 400f, sweepDegrees = 360.0, radiusY = 200f) }).isTrue()
+	}
+
+	@Test
+	fun `an ellipse flatter than the height threshold is rejected`() {
+		// 800 wide and 240 tall: 0.3 of its width, below MIN_CIRCLE_HEIGHT_TO_WIDTH (0.4).
+		assertThat(detect { feedCircle(it, radius = 400f, sweepDegrees = 360.0, radiusY = 120f) }).isFalse()
 	}
 }

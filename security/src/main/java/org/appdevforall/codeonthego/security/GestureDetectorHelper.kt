@@ -50,6 +50,10 @@ object GestureDetectorHelper {
 	const val MIN_STROKE_POINTS = 10
 	const val MIN_CIRCLE_DURATION_MS = 400L
 	const val MIN_CIRCLE_WIDTH_FRACTION = 0.70f
+
+	// A circle is round: a swipe out and back along nearly the same line also turns a full 360 degrees
+	// around the centre between its two legs, so the stroke must be at least this tall for its width.
+	const val MIN_CIRCLE_HEIGHT_TO_WIDTH = 0.4f
 	const val MIN_CIRCLE_SWEEP_DEGREES = 330.0
 
 	/**
@@ -143,9 +147,10 @@ object GestureDetectorHelper {
 	/**
 	 * Fires [onDetected] when a single-finger stroke traces a near-complete circle: one pointer for
 	 * the whole stroke, at least [MIN_STROKE_POINTS] move samples lasting at least
-	 * [MIN_CIRCLE_DURATION_MS], a bounding box at least [MIN_CIRCLE_WIDTH_FRACTION] of the screen wide,
-	 * and a cumulative signed sweep around the box centre of at least [MIN_CIRCLE_SWEEP_DEGREES]. A
-	 * second pointer disqualifies the stroke, so it never collides with the tap gestures.
+	 * [MIN_CIRCLE_DURATION_MS], a bounding box at least [MIN_CIRCLE_WIDTH_FRACTION] of the screen wide
+	 * and at least [MIN_CIRCLE_HEIGHT_TO_WIDTH] as tall as it is wide, and a cumulative signed sweep
+	 * around the box centre of at least [MIN_CIRCLE_SWEEP_DEGREES]. A second pointer disqualifies the
+	 * stroke, so it never collides with the tap gestures.
 	 */
 	class CircleGestureDetector(
 		context: Context,
@@ -201,8 +206,8 @@ object GestureDetectorHelper {
 		}
 
 		/**
-		 * True when the stroke spans enough width and sweeps a near-full turn around its bounding-box
-		 * centre. Each step's angle delta is normalised to [-PI, PI] so the running sum measures *net*
+		 * True when the stroke spans enough width, is round enough, and sweeps a near-full turn around its
+		 * bounding-box centre. Each step's angle delta is normalised to [-PI, PI] so the running sum measures *net*
 		 * rotation -- a back-and-forth scribble cancels out instead of accumulating arc length.
 		 */
 		private fun isCircle(): Boolean {
@@ -210,7 +215,9 @@ object GestureDetectorHelper {
 			val maxX = points.maxOf { it.x }
 			val minY = points.minOf { it.y }
 			val maxY = points.maxOf { it.y }
-			if (maxX - minX < screenWidthPx * MIN_CIRCLE_WIDTH_FRACTION) return false
+			val width = maxX - minX
+			if (width < screenWidthPx * MIN_CIRCLE_WIDTH_FRACTION) return false
+			if (maxY - minY < width * MIN_CIRCLE_HEIGHT_TO_WIDTH) return false
 
 			val centerX = (minX + maxX) / 2f
 			val centerY = (minY + maxY) / 2f
