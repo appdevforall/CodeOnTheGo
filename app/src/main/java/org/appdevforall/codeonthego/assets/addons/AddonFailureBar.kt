@@ -41,10 +41,7 @@ fun <T> T.reportAddonFailuresWhileInFront() where T : Activity, T : LifecycleOwn
 		repeatOnLifecycle(Lifecycle.State.RESUMED) {
 			awaitStartup()
 			// inFilesDir resolves a canonical path, a disk read that stays off the main thread.
-			val logs =
-				withContext(Dispatchers.IO) {
-					listOf(PluginLoadFailureRecord.inFilesDir(filesDir), BundledAddonsRecord.inFilesDir(filesDir))
-				}
+			val logs = withContext(Dispatchers.IO) { addonFailureLogs(filesDir) }
 			logs.reportFailures { failures ->
 				flashErrorTracked(
 					getString(

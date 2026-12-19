@@ -32,6 +32,7 @@ class PluginRepositoryImplInstallTest {
 			val build = temp.newFile("incoming.cgp").apply { writeText("build A") }
 			val expected = "${PluginBuildFiles.fileStem(ID, build)}.cgp"
 			var loaded = false
+			var recorded = 0
 			val manager =
 				mockk<PluginManager>(relaxed = true) {
 					every { getPluginValidation(any()) } returns
@@ -45,16 +46,58 @@ class PluginRepositoryImplInstallTest {
 						)
 					// The install swaps the file inside the load lock, and refuses while the old build is loaded.
 					coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
-					coEvery { loadPlugins() } answers { loaded = true }
+					coEvery { loadPlugins(any()) } coAnswers {
+						loaded = true
+						firstArg<suspend () -> Unit>()()
+					}
 					every { getPlugin(ID) } answers { if (loaded) mockk() else null }
 				}
 
-			PluginRepositoryImpl({ manager }, pluginsDir).installPluginFromFile(build).getOrThrow()
+			PluginRepositoryImpl({ manager }, pluginsDir, recordLoadFailures = { recorded++ })
+				.installPluginFromFile(build)
+				.getOrThrow()
 
 			assertThat(pluginsDir.list()!!.toList()).containsExactly(expected)
+			// ADFA-7383: the error bar stops naming a plugin once a fixed build loads.
+			assertThat(recorded).isEqualTo(1)
+		}
+
+	@Test
+	fun aReloadRecordsTheLoadFailures() =
+		runTest {
+			var recorded = 0
+			val manager =
+				mockk<PluginManager>(relaxed = true) {
+					coEvery { loadPlugins(any()) } coAnswers { firstArg<suspend () -> Unit>()() }
+				}
+
+			PluginRepositoryImpl({ manager }, temp.newFolder("plugins"), recordLoadFailures = { recorded++ })
+				.reloadPlugins()
+				.getOrThrow()
+
+			assertThat(recorded).isEqualTo(1)
+		}
+
+	@Test
+	fun anUninstallForgetsTheLoadFailureOfAPluginItRemoved() =
+		runTest {
+			val forgotten = mutableListOf<String>()
+			val manager =
+				mockk<PluginManager>(relaxed = true) {
+					coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
+					every { uninstallPlugin(ID) } returns true
+					every { uninstallPlugin(OTHER) } returns false
+				}
+			val repository = PluginRepositoryImpl({ manager }, temp.newFolder("plugins"), forgetLoadFailure = { forgotten += it })
+
+			repository.uninstallPlugin(ID).getOrThrow()
+			repository.uninstallPlugin(OTHER).getOrThrow()
+
+			assertThat(forgotten).containsExactly(ID)
 		}
 
 	private companion object {
 		const val ID = "org.example.plugin"
+		const val OTHER = "org.example.other"
 	}
 }

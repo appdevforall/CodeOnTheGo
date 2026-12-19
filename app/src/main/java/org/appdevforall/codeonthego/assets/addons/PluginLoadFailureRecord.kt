@@ -74,6 +74,14 @@ class PluginLoadFailureRecord(
 		if (after != before) write(after)
 	}
 
+	/** Drops [pluginId]'s failure, as when it is uninstalled: no load is left to say it is gone. */
+	@Synchronized
+	fun forget(pluginId: String) {
+		val before = read()
+		val after = before.filterNot { it.pluginId == pluginId }
+		if (after != before) write(after)
+	}
+
 	@Synchronized
 	override fun unreportedFailures(): List<BundledPluginFailure> = read().filterNot { it.reported }
 
@@ -111,6 +119,10 @@ class PluginLoadFailureRecord(
 		 * the bundled plugins' load failures out of [BundledAddonsRecord], keeping a failure the user
 		 * dismissed there as told. Returns the error that stopped it, if any: the plugins are unaffected.
 		 * A [BundledAddonsRecord] failure stays until this record holds the load's failures.
+		 *
+		 * The error bar marks [BundledAddonsRecord] before this record ([addonFailureLogs]), so a Dismiss
+		 * that lands before the bundle is read is carried over by [update], one that lands after the drop
+		 * finds the failure here, and one in between is carried over from what the drop returns.
 		 */
 		fun recordLoad(
 			filesDir: File,
@@ -118,9 +130,11 @@ class PluginLoadFailureRecord(
 		): Exception? =
 			try {
 				val bundle = BundledAddonsRecord.inFilesDir(filesDir)
-				val current = failures()
-				inFilesDir(filesDir).update(current, alsoTold = bundle.read()?.failures.orEmpty())
-				bundle.dropLoadFailures()
+				val record = inFilesDir(filesDir)
+				val bundleFailures = bundle.read()?.failures.orEmpty()
+				record.update(failures(), alsoTold = bundleFailures)
+				// Each record locks only itself, so a Dismiss may have marked the bundle since it was read.
+				record.markReported(bundle.dropLoadFailures().filter { it.reported })
 				null
 			} catch (e: Exception) {
 				// Not only IOException: an unexpected error here must not stop the rest of start-up.

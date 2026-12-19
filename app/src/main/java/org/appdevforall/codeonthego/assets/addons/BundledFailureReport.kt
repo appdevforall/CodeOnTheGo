@@ -6,6 +6,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.utils.TrackedFlashbar
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 
@@ -27,6 +28,14 @@ suspend fun FailureLog.reportFailures(
 	io: CoroutineContext = Dispatchers.IO,
 	show: (List<BundledPluginFailure>) -> TrackedFlashbar?,
 ) = listOf(this).reportFailures(io, show)
+
+/**
+ * The records the error bar reports from, in the order Dismiss marks them. [BundledAddonsRecord] comes
+ * first: [PluginLoadFailureRecord.recordLoad] moves failures out of it, and marked in this order a
+ * Dismiss during that move is never lost. Reads the disk: call off the main thread.
+ */
+fun addonFailureLogs(filesDir: File): List<FailureLog> =
+	listOf(BundledAddonsRecord.inFilesDir(filesDir), PluginLoadFailureRecord.inFilesDir(filesDir))
 
 /**
  * As the single-log [reportFailures], for the failures of every log on one bar. A failure in two logs

@@ -14,10 +14,15 @@ import java.io.File
 /**
  * Implementation of PluginRepository
  * Handles all plugin-related data operations
+ *
+ * [recordLoadFailures] runs after each load, still holding the load lock, and [forgetLoadFailure] after
+ * an uninstall, so the error bar stops naming a plugin the user fixed or removed here (ADFA-7383).
  */
 class PluginRepositoryImpl(
 	private val pluginManagerProvider: () -> PluginManager?,
 	private val pluginsDir: File,
+	private val recordLoadFailures: suspend (PluginManager) -> Unit = {},
+	private val forgetLoadFailure: (pluginId: String) -> Unit = {},
 ) : PluginRepository {
 	private companion object {
 		private const val TAG = "PluginRepository"
@@ -73,7 +78,7 @@ class PluginRepositoryImpl(
 
 				Log.d(TAG, "Uninstalling plugin: $pluginId")
 				// A load already under way could otherwise load the plugin again after it was removed.
-				manager.whileNotLoading { manager.uninstallPlugin(pluginId) }
+				manager.whileNotLoading { manager.uninstallPlugin(pluginId) }.also { if (it) forgetLoadFailure(pluginId) }
 			}.onFailure { exception ->
 				Log.e(TAG, "Failed to uninstall plugin: $pluginId", exception)
 			}
@@ -169,7 +174,7 @@ class PluginRepositoryImpl(
 					}
 				}
 
-				manager.loadPlugins()
+				manager.loadPlugins { recordLoadFailures(manager) }
 
 				if (manager.getPlugin(pluginId) == null) {
 					// The new package replaced the previous one but failed to load. Remove the broken
@@ -192,7 +197,7 @@ class PluginRepositoryImpl(
 					pluginManager
 						?: throw IllegalStateException("Plugin system not available")
 
-				manager.loadPlugins()
+				manager.loadPlugins { recordLoadFailures(manager) }
 			}.onFailure { exception ->
 				Log.e(TAG, "Failed to reload plugins", exception)
 			}

@@ -121,4 +121,42 @@ class PluginLoadFailureRecordTest {
 		assertThat(bundle.read()!!.failures).containsExactly(failure)
 		assertThat(PluginLoadFailureRecord.inFilesDir(tempFolder.root).read()).isEmpty()
 	}
+
+	@Test
+	fun `an uninstalled plugin's failure is forgotten and the others are kept`() {
+		record.update(mapOf("com.example.one" to "boom", "com.example.two" to "bad dex"))
+
+		record.forget("com.example.one")
+
+		assertThat(record.read()).containsExactly(BundledPluginFailure("com.example.two", "bad dex"))
+	}
+
+	@Test
+	fun `a Dismiss that marks the bundle record while a load is recorded stays told`() {
+		val failure = BundledPluginFailure("com.example.one", "boom")
+		writeBundle(failure)
+
+		// recordLoad reads the failures after it has read the bundle record and before it drops them.
+		recordLoad {
+			bundle.markReported(listOf(failure))
+			mapOf("com.example.one" to "boom")
+		}
+
+		assertThat(PluginLoadFailureRecord.inFilesDir(tempFolder.root).read())
+			.containsExactly(failure.copy(reported = true))
+	}
+
+	@Test
+	fun `a Dismiss that a load lands in the middle of stays told`() {
+		val failure = BundledPluginFailure("com.example.one", "boom")
+		writeBundle(failure)
+		val (first, second) = addonFailureLogs(tempFolder.root)
+
+		first.markReported(listOf(failure))
+		recordLoad { mapOf("com.example.one" to "boom") }
+		second.markReported(listOf(failure))
+
+		assertThat(PluginLoadFailureRecord.inFilesDir(tempFolder.root).read())
+			.containsExactly(failure.copy(reported = true))
+	}
 }
