@@ -111,7 +111,9 @@ internal object ProcessTree {
 	 * still alive, the root counts as running and is stopped through [Process.destroy], and through
 	 * [Process.destroyForcibly] for SIGKILL. That holds whether the read fails at the start or only
 	 * when a signal is about to be sent. "Alive" here is [stillAlive]: a root the JVM reports exited
-	 * within [REAP_WAIT_MS] is left alone, as its pid may already be someone else's.
+	 * within [REAP_WAIT_MS] is left alone, as its pid may already be someone else's. The wait narrows
+	 * that window but cannot close it: a reaper thread stalled for longer between reaping the root and
+	 * marking it exited leaves [Process.destroy] to signal the pid, as it would anyway.
 	 */
 	fun kill(
 		process: Process,
@@ -160,7 +162,8 @@ internal object ProcessTree {
 	 * Whether [process] is still alive after up to [REAP_WAIT_MS], for a root whose stat cannot be read.
 	 * The JVM reaps a child and only then marks it exited, so [Process.isAlive] can be true just after
 	 * the pid was freed. Any failure counts, not only a missing /proc entry: EMFILE also surfaces as
-	 * FileNotFoundException, and with hidepid a running process can read as missing.
+	 * FileNotFoundException. On an interrupted thread the wait returns at once and this is
+	 * [Process.isAlive] alone; callers run on a scope that is never interrupted.
 	 */
 	private fun stillAlive(process: Process): Boolean =
 		process.isAlive &&
