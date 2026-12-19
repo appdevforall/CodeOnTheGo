@@ -8,9 +8,11 @@ import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.core.hardware.display.DisplayManagerCompat
 import org.appdevforall.codeonthego.R
@@ -31,22 +33,54 @@ import kotlin.math.abs
  */
 class DebugOverlayManager private constructor(
 	private val windowManager: WindowManager,
-	private val binding: DebuggerActionsWindowBinding,
+	private val context: Context,
 	val attachedDisplayId: Int,
-	private val touchSlop: Int = ViewConfiguration.get(binding.root.context).scaledTouchSlop,
 ) {
+	private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
 	private var initialWindowX = 0
 	private var initialWindowY = 0
 	private var initialTouchX = 0f
 	private var initialTouchY = 0f
 	private var isDragging = false
 
-	init {
-		binding.dragHandle.root.isLongClickable = true
-		binding.dragHandle.root.icon =
-			ContextCompat.getDrawable(binding.root.context, R.drawable.ic_drag_handle)
+	// Inflated by show() and dropped by hide(). DebuggerService keeps this manager while it runs, so a
+	// view kept here after hide() would stay in memory, detached (ADFA-7743).
+	private var binding: DebuggerActionsWindowBinding? = null
 
-		binding.dragHandle.root.setOnTouchListener { v, event ->
+	/** The overlay's view while it is shown. */
+	@VisibleForTesting
+	internal val overlayView: View?
+		get() = binding?.root
+
+	private val overlayLayoutParams by lazy {
+		WindowManager
+			.LayoutParams(
+				// w =
+				WindowManager.LayoutParams.WRAP_CONTENT,
+				// h =
+				WindowManager.LayoutParams.WRAP_CONTENT,
+				// _type =
+				WM_OVERLAY_TYPE,
+				// _flags =
+				WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+				// _format =
+				PixelFormat.TRANSLUCENT,
+			).apply {
+				gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+			}
+	}
+
+	private fun inflate(): DebuggerActionsWindowBinding {
+		// noinspection InflateParams
+		val layout = DebuggerActionsWindowBinding.inflate(LayoutInflater.from(context))
+
+		val debuggerActions = ActionsRegistry.getInstance().getActions(ActionItem.Location.DEBUGGER_ACTIONS)
+		layout.actions.adapter = DebuggerActionsOverlayAdapter(debuggerActions.values.toList())
+
+		layout.dragHandle.root.isLongClickable = true
+		layout.dragHandle.root.icon = ContextCompat.getDrawable(context, R.drawable.ic_drag_handle)
+
+		layout.dragHandle.root.setOnTouchListener { v, event ->
 			when (event.action) {
 				MotionEvent.ACTION_DOWN -> {
 					initialWindowX = overlayLayoutParams.x
@@ -66,7 +100,7 @@ class DebugOverlayManager private constructor(
 						v.parent.requestDisallowInterceptTouchEvent(true)
 						overlayLayoutParams.x = initialWindowX + deltaX
 						overlayLayoutParams.y = initialWindowY + deltaY
-						windowManager.updateViewLayout(binding.root, overlayLayoutParams)
+						windowManager.updateViewLayout(layout.root, overlayLayoutParams)
 						true
 					} else {
 						false
@@ -94,7 +128,7 @@ class DebugOverlayManager private constructor(
 			}
 		}
 
-		binding.dragHandle.root.setOnLongClickListener { view ->
+		layout.dragHandle.root.setOnLongClickListener { view ->
 			TooltipManager.showIdeCategoryTooltip(
 				context = view.context,
 				anchorView = view.rootView,
@@ -102,73 +136,50 @@ class DebugOverlayManager private constructor(
 			)
 			true
 		}
-	}
-
-	private var isShown = false
-	private val overlayLayoutParams by lazy {
-		WindowManager
-			.LayoutParams(
-				// w =
-				WindowManager.LayoutParams.WRAP_CONTENT,
-				// h =
-				WindowManager.LayoutParams.WRAP_CONTENT,
-				// _type =
-				WM_OVERLAY_TYPE,
-				// _flags =
-				WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-				// _format =
-				PixelFormat.TRANSLUCENT,
-			).apply {
-				gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-			}
+		return layout
 	}
 
 	fun show() {
-		if (isShown) {
+		if (binding != null) {
 			return
 		}
 
-		val ctx = binding.root.context
-
-		if (!Settings.canDrawOverlays(ctx)) {
+		if (!Settings.canDrawOverlays(context)) {
 			logger.warn("Overlay permission denied. Skipping debugger overlay window.")
 
-			val state = PermissionsHelper.getOverlayPermissionState(ctx)
+			val state = PermissionsHelper.getOverlayPermissionState(context)
 			val message =
 				if (state == PermissionsHelper.OverlayPermissionState.UNSUPPORTED) {
-					ctx.getString(R.string.permission_overlay_unsupported_hint)
+					context.getString(R.string.permission_overlay_unsupported_hint)
 				} else {
-					ctx.getString(R.string.permission_overlay_restricted_settings_hint)
+					context.getString(R.string.permission_overlay_restricted_settings_hint)
 				}
-			Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+			Toast.makeText(context, message, Toast.LENGTH_LONG).show()
 			return
 		}
 
 		try {
-			windowManager.addView(binding.root, overlayLayoutParams)
-			isShown = true
+			val layout = inflate()
+			windowManager.addView(layout.root, overlayLayoutParams)
+			binding = layout
 		} catch (err: Throwable) {
 			logger.error("Failed to show debugger overlay window", err)
 		}
 	}
 
 	fun hide() {
-		if (!isShown) {
-			return
-		}
-
+		val layout = binding ?: return
+		binding = null
 		try {
-			windowManager.removeView(binding.root)
+			windowManager.removeView(layout.root)
 		} catch (err: Throwable) {
 			logger.error("Failed to hide debugger overlay window", err)
-		} finally {
-			isShown = false
 		}
 	}
 
 	fun refreshActions() {
 		// noinspection NotifyDataSetChanged
-		binding.actions.adapter?.notifyDataSetChanged()
+		binding?.actions?.adapter?.notifyDataSetChanged()
 	}
 
 	companion object {
@@ -208,22 +219,11 @@ class DebugOverlayManager private constructor(
 			// Wrap the context with a theme, so we could use MaterialButtons!
 			val context = ContextThemeWrapper(windowContext, R.style.Theme_AndroidIDE)
 			val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-			val inflater = LayoutInflater.from(context)
-
-			// noinspection InflateParams
-			val layout = DebuggerActionsWindowBinding.inflate(inflater)
-
-			val actionsRegistry = ActionsRegistry.getInstance()
-			val debuggerActions = actionsRegistry.getActions(ActionItem.Location.DEBUGGER_ACTIONS)
-
-			val actions = debuggerActions.values.toList()
-			val adapter = DebuggerActionsOverlayAdapter(actions)
-			layout.actions.adapter = adapter
 
 			logger.debug("overlay manager created for display {}", displayId)
 			return DebugOverlayManager(
 				windowManager = windowManager,
-				binding = layout,
+				context = context,
 				attachedDisplayId = displayId,
 			)
 		}
