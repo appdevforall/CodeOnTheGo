@@ -42,8 +42,14 @@ class DirectDebugLauncher(
 ) {
 	/** Binder access to the target's runtime provider. */
 	interface RuntimePort {
-		/** An unstable client of the provider, or null when the app has no CoGo runtime. */
+		/** An unstable client of the provider, or null when it cannot be reached. */
 		fun acquire(): RuntimeClient?
+
+		/**
+		 * Whether the installed app declares the provider, exported. Tells an app with no runtime
+		 * from one whose process died before the provider answered.
+		 */
+		fun isDeclared(): Boolean
 	}
 
 	interface RuntimeClient {
@@ -95,6 +101,12 @@ class DirectDebugLauncher(
 
 		data object StartFailed : Result
 
+		/**
+		 * The app has the runtime, but its process died before the provider answered: the
+		 * project's own wrap.sh failing is the usual cause, since it runs for every start.
+		 */
+		data object DidNotStart : Result
+
 		/** Nothing attached within the connect timeout; a later connect still attaches. */
 		data object NotConnected : Result
 	}
@@ -144,7 +156,9 @@ class DirectDebugLauncher(
 			awaitNoVm()
 		}
 
-		val client = runtime.acquire() ?: return Started.Failed(Result.NoRuntime)
+		val client =
+			runtime.acquire()
+				?: return Started.Failed(if (runtime.isDeclared()) Result.DidNotStart else Result.NoRuntime)
 		val arm =
 			try {
 				val port = vm.listenPort.toString()
@@ -170,14 +184,16 @@ class DirectDebugLauncher(
 					}
 				log.debug("Arm result: {}", outcome)
 
-				// After a maybe-armed reply the process is dead or dying (Phase 0); asking it to exit
-				// again would only cost the death timeout.
-				if (outcome == Arm.ARMED) {
-					if (runningVm) {
-						vm.exitVm()
-					} else {
-						awaitDeath(client)
-					}
+				if (runningVm) {
+					// End a running VM whatever the arm reply said, and start nothing until the
+					// process is gone: the debugger sees the VM disconnect before the process
+					// dies, and an activity started into the dying process dies with it (F05).
+					vm.exitVm()
+					awaitDeath(client, askToExit = false)
+				} else if (outcome == Arm.ARMED) {
+					// After a maybe-armed reply the process is dead or dying (Phase 0); asking it to
+					// exit again would only cost the death timeout.
+					awaitDeath(client, askToExit = true)
 				}
 				outcome
 			} finally {
@@ -190,12 +206,17 @@ class DirectDebugLauncher(
 	}
 
 	/**
-	 * Asks the process to exit and waits for the binder to die. Never acquires a new client: that
-	 * would start the process again.
+	 * Waits for the binder to die, after asking the process to exit when [askToExit]. Never
+	 * acquires a new client: that would start the process again.
 	 */
-	private suspend fun awaitDeath(client: RuntimeClient) {
-		val exit = callAbandonable(timeouts.death) { client.call(TargetRuntimeContract.METHOD_EXIT_PROCESS, null) }
-		if (exit is Call.Threw && exit.error is DeadObjectException) return
+	private suspend fun awaitDeath(
+		client: RuntimeClient,
+		askToExit: Boolean,
+	) {
+		if (askToExit) {
+			val exit = callAbandonable(timeouts.death) { client.call(TargetRuntimeContract.METHOD_EXIT_PROCESS, null) }
+			if (exit is Call.Threw && exit.error is DeadObjectException) return
+		}
 
 		// A reply that beat the death: ping until the binder is dead.
 		withTimeoutOrNull(timeouts.death) {
@@ -288,11 +309,30 @@ class DirectDebugLauncher(
 			log.info("Direct debug launch of {}: {}", packageName, result)
 
 			when (result) {
-				Result.Attached -> Unit
-				Result.NoRuntime -> flashError(R.string.err_debugger_no_runtime)
-				Result.Refused -> flashError(R.string.err_debugger_refused)
-				Result.StartFailed -> flashError(R.string.msg_app_launch_failed)
-				Result.NotConnected -> flashError(R.string.err_debugger_not_connected_yet)
+				Result.Attached -> {
+					val authority = TargetRuntimeContract.authority(packageName)
+					DebuggeeKeepAlive.hold(context, authority, debugClient.connectionStateFlow)
+				}
+
+				Result.NoRuntime -> {
+					flashError(R.string.err_debugger_no_runtime)
+				}
+
+				Result.Refused -> {
+					flashError(R.string.err_debugger_refused)
+				}
+
+				Result.StartFailed -> {
+					flashError(R.string.msg_app_launch_failed)
+				}
+
+				Result.DidNotStart -> {
+					flashError(R.string.err_debugger_app_did_not_start)
+				}
+
+				Result.NotConnected -> {
+					flashError(R.string.err_debugger_not_connected_yet)
+				}
 			}
 			return result == Result.Attached
 		}
@@ -319,6 +359,10 @@ class DirectDebugLauncher(
 				}
 			}
 		}
+
+		override fun isDeclared(): Boolean =
+			runCatching { context.packageManager.resolveContentProvider(authority, 0)?.exported == true }
+				.getOrDefault(false)
 	}
 
 	private class DebugClientVm(

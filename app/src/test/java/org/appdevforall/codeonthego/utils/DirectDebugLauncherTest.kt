@@ -61,11 +61,14 @@ class DirectDebugLauncherTest {
 
 	private inner class FakeRuntime(
 		private val client: FakeClient?,
+		private val declared: Boolean,
 	) : DirectDebugLauncher.RuntimePort {
 		override fun acquire(): DirectDebugLauncher.RuntimeClient? {
 			events += "acquire"
 			return client
 		}
+
+		override fun isDeclared() = declared
 	}
 
 	private inner class FakeVm(
@@ -99,8 +102,9 @@ class DirectDebugLauncherTest {
 	private fun launcher(
 		client: FakeClient?,
 		vm: FakeVm = FakeVm(),
+		declared: Boolean = client != null,
 	) = DirectDebugLauncher(
-		runtime = FakeRuntime(client),
+		runtime = FakeRuntime(client, declared),
 		vm = vm,
 		startActivity = {
 			events += "start"
@@ -176,6 +180,15 @@ class DirectDebugLauncherTest {
 		}
 
 	@Test
+	fun `a declared provider that cannot be reached means the app did not start, not NoRuntime`() =
+		runBlocking<Unit> {
+			val result = launcher(client = null, declared = true).launch()
+
+			assertThat(result).isEqualTo(Result.DidNotStart)
+			assertThat(events).doesNotContain("start")
+		}
+
+	@Test
 	fun `a suspended VM is ended before arming`() =
 		runBlocking<Unit> {
 			val vm = FakeVm(attached = true, suspended = true)
@@ -195,6 +208,35 @@ class DirectDebugLauncherTest {
 			assertThat(events).doesNotContain(METHOD_EXIT_PROCESS)
 			assertThat(events.indexOf("exitVm")).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
 			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf("exitVm"))
+		}
+
+	@Test
+	fun `a running VM is started again only after its process has died`() =
+		runBlocking<Unit> {
+			var pings = 0
+			val client =
+				FakeClient { method ->
+					when (method) {
+						METHOD_ARM_JDWP -> armedReply()
+						else -> if (++pings < 3) Bundle() else throw DeadObjectException()
+					}
+				}
+
+			launcher(client, FakeVm(attached = true, suspended = false)).launch()
+
+			assertThat(pings).isEqualTo(3)
+			assertThat(events.indexOf("start")).isGreaterThan(events.lastIndexOf(METHOD_PING))
+		}
+
+	@Test
+	fun `a running VM is ended even when the arm reply was lost`() =
+		runBlocking<Unit> {
+			val client = FakeClient { method -> if (method == METHOD_ARM_JDWP) null else throw DeadObjectException() }
+
+			launcher(client, FakeVm(attached = true, suspended = false)).launch()
+
+			assertThat(events.indexOf("exitVm")).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
+			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf(METHOD_PING))
 		}
 
 	@Test

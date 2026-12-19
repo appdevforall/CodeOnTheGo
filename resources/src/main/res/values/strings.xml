@@ -1497,6 +1497,9 @@
 		pairing. Debug is the name of the editor action. -->
 	<string name="err_debugger_no_runtime">This build has no Code on the Go runtime. Rebuild it with Debug.</string>
 	<string name="err_debugger_refused">This build does not accept the debugger. Rebuild it with Debug in this copy of Code on the Go.</string>
+	<!-- Shown when an app built with Debug stops before the debugger can reach it. wrap.sh is a file name; keep it
+		as is. -->
+	<string name="err_debugger_app_did_not_start">The app stopped before the debugger could reach it. If the project has its own wrap.sh, check that it starts the app.</string>
 	<!-- Shown when an app started with Debug has not connected to the debugger in time. A later connect still works.
 		Run and Debug are the names of the editor actions. -->
 	<string name="err_debugger_not_connected_yet">The debugger has not connected yet. If the app was built with Run, rebuild it with Debug. If it still does not start, force-stop it in Settings.</string>
