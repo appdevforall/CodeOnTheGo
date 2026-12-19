@@ -26,7 +26,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class WipeGateTest {
-	// A wipe that throws must not fail the test's scope, as it does not fail the app's.
+	// Lets a wipe throw without failing the test. In the app the throw still reaches the crash handler;
+	// the gate is given back before it leaves the coroutine.
 	private val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, _ -> })
 
 	private fun WipeGate.runWipe(

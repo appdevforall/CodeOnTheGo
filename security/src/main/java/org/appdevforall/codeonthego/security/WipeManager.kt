@@ -79,8 +79,9 @@ data class WipeResult(
  *
  * In **dry-run** mode (the `/sdcard/Download/CodeOnTheGo.nowipe` QA override, see
  * [SecurityOverride.isWipeDryRun]) it runs the real teardown, which stops the build, the shells and the
- * tooling server, and enumerates every target for the log, but destroys nothing and leaves prefs/markers untouched -- so the irreversible feature can be
- * exercised on a real device without data loss.
+ * tooling server, and enumerates every target for the log, but destroys nothing and leaves
+ * prefs/markers untouched -- so the irreversible feature can be exercised on a real device without
+ * data loss.
  */
 object WipeManager {
 	/**
