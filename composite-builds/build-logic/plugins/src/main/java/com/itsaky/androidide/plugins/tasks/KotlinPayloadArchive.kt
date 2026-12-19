@@ -58,6 +58,9 @@ internal object KotlinPayloadArchive {
 		return sha256(text.toByteArray()).take(KEY_LENGTH)
 	}
 
+	/** The key of a built part: its own content. Names the installed volatile part, which only this APK carries. */
+	fun fileKey(file: File): String = sha256(file).take(KEY_LENGTH)
+
 	fun sha256(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 	private fun sha256(file: File): String {

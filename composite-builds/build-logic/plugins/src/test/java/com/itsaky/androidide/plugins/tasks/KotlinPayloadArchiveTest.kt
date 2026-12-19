@@ -126,6 +126,13 @@ class KotlinPayloadArchiveTest {
 	}
 
 	@Test
+	fun `a file key is the first 16 hex characters of the file's SHA-256`() {
+		val file = tmp.root.resolve("volatile.jar").apply { writeText("abc") }
+		// SHA-256("abc") starts ba7816bf8f01cfea.
+		assertThat(KotlinPayloadArchive.fileKey(file)).isEqualTo("ba7816bf8f01cfea")
+	}
+
+	@Test
 	fun `the key ignores file times and names`() {
 		val base = key()
 		compiler.setLastModified(1_000_000_000_000)

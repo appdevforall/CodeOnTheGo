@@ -2,6 +2,7 @@
 
 import com.aayushatharva.brotli4j.Brotli4jLoader
 import com.aayushatharva.brotli4j.decoder.BrotliInputStream
+import com.android.build.api.artifact.SingleArtifact
 import com.itsaky.androidide.build.config.BuildConfig
 import com.itsaky.androidide.desugaring.utils.JavaIOReplacements.applyJavaIOReplacements
 import com.itsaky.androidide.plugins.AndroidIDEAssetsPlugin
@@ -9,12 +10,20 @@ import com.itsaky.androidide.plugins.conf.hasBundledAssets
 import com.itsaky.androidide.plugins.tasks.AddFileToAssetsTask
 import com.itsaky.androidide.plugins.tasks.Asset
 import com.itsaky.androidide.plugins.tasks.DevAssetsDownloadTask
+import com.itsaky.androidide.plugins.tasks.DexKotlinPayloadTask
+import com.itsaky.androidide.plugins.tasks.KotlinPayloadAssetsTask
+import com.itsaky.androidide.plugins.tasks.KotlinPayloadKeyTask
+import com.itsaky.androidide.plugins.tasks.VerifyKotlinPayloadTask
 import org.adfa.constants.GRADLE_API_NAME_JAR_BR
 import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
 import org.adfa.constants.GRADLE_DISTRIBUTION_KOTLIN_VERSION
 import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
+import org.gradle.process.CommandLineArgumentProvider
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
@@ -440,7 +449,6 @@ dependencies {
 	implementation(projects.gradlePluginConfig)
 	implementation(projects.subprojects.aaptcompiler)
 	implementation(projects.subprojects.javacServices)
-	implementation(projects.subprojects.kotlinAnalysisApi)
 	implementation(projects.subprojects.shizukuApi)
 	implementation(projects.subprojects.shizukuManager)
 	implementation(projects.subprojects.shizukuProvider)
@@ -453,7 +461,11 @@ dependencies {
 	implementation(projects.lsp.external)
 	implementation(projects.lsp.java)
 	implementation(projects.lsp.jvmSymbolIndex)
-	implementation(projects.lsp.kotlin)
+	// ADR 0020: debug builds load :lsp:kotlin and the compiler from files (the Kotlin payload, below).
+	implementation(projects.lsp.kotlinShim)
+	releaseImplementation(projects.lsp.kotlin)
+	// profileable is created inside android {}, so it has no generated accessor.
+	"profileableImplementation"(projects.lsp.kotlin)
 	implementation(projects.lsp.xml)
 	implementation(projects.lexers)
 	implementation(projects.lookup)
@@ -743,6 +755,196 @@ androidComponents.onVariants { variant ->
 	)
 }
 
+// ADR 0020: debug builds carry no Kotlin compiler. It loads at runtime from two dexed jars (the Kotlin payload):
+// the stable part (the stripped compiler and ktfmt) ships in assets-<arch>.zip as kotlin-payload-stable-<key>.jar;
+// the volatile part (:lsp:kotlin and whatever of its classpath the app lacks) ships in the debug APK's assets.
+// The key names the stable part by what built it, so the APK refuses a zip built from another compiler.
+// Release and profileable keep :lsp:kotlin in the APK (dependencies above) and use none of this.
+val kotlinPayloadD8Args = listOf("--release", "--min-api", "${BuildConfig.MIN_SDK}", "--map-diagnostics", "warning", "info")
+val kotlinPayloadD8 =
+	androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/${BuildConfig.BUILD_TOOLS_VERSION}/lib/d8.jar") }
+val kotlinPayloadZipalign =
+	androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/${BuildConfig.BUILD_TOOLS_VERSION}/zipalign") }
+val kotlinPayloadAndroidJar =
+	androidComponents.sdkComponents.bootClasspath.map { jars -> jars.first { it.asFile.name == "android.jar" } }
+
+val kotlinPayloadCompiler: Configuration by configurations.creating {
+	isCanBeConsumed = false
+	isCanBeResolved = true
+	attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named("cogo-kt-android-stripped")) }
+}
+val kotlinPayloadKtfmt: Configuration by configurations.creating {
+	isCanBeConsumed = false
+	isCanBeResolved = true
+	isTransitive = false
+	attributes {
+		attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+		attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+		attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+		attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
+	}
+}
+// Extends coreLibraryDesugaring, so it resolves the version the app desugars with.
+val kotlinPayloadDesugar: Configuration by configurations.creating {
+	isCanBeConsumed = false
+	isCanBeResolved = true
+	extendsFrom(configurations.getByName("coreLibraryDesugaring"))
+	attributes {
+		attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+		attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+	}
+}
+dependencies {
+	kotlinPayloadCompiler(projects.subprojects.kotlinAnalysisApi)
+	kotlinPayloadKtfmt(libs.ktfmt)
+}
+val kotlinPayloadStableJars = files(kotlinPayloadCompiler, kotlinPayloadKtfmt)
+val kotlinPayloadDesugarConfig =
+	kotlinPayloadDesugar.elements.map { files ->
+		files.map { it.asFile }.single { it.name.startsWith("desugar_jdk_libs_configuration") }
+	}
+
+val kotlinPayloadStableKey =
+	tasks.register<KotlinPayloadKeyTask>("kotlinPayloadStableKey") {
+		programJars.from(kotlinPayloadStableJars)
+		resourceJars.from(kotlinPayloadStableJars)
+		d8Jar.from(kotlinPayloadD8)
+		desugarConfigJar.fileProvider(kotlinPayloadDesugarConfig)
+		d8Args.set(kotlinPayloadD8Args)
+		keyFile.set(layout.buildDirectory.file("kotlinPayload/stable.key"))
+	}
+
+// About a minute and 8 GB of heap: only the assets zip and the trace tasks need it, never a debug APK.
+val dexKotlinPayloadStable =
+	tasks.register<DexKotlinPayloadTask>("dexKotlinPayloadStable") {
+		programJars.from(kotlinPayloadStableJars)
+		resourceJars.from(kotlinPayloadStableJars)
+		libraryJar.set(kotlinPayloadAndroidJar)
+		d8Jar.from(kotlinPayloadD8)
+		desugarConfigJar.fileProvider(kotlinPayloadDesugarConfig)
+		zipalign.set(kotlinPayloadZipalign)
+		d8Args.set(kotlinPayloadD8Args)
+		outputJar.set(layout.buildDirectory.file("kotlinPayload/stable.jar"))
+	}
+
+// What identifies a runtime artifact across two classpaths: the module, the project, else the file name.
+fun kotlinPayloadIdentity(artifact: ResolvedArtifactResult): String =
+	when (val id = artifact.id.componentIdentifier) {
+		is ModuleComponentIdentifier -> "${id.group}:${id.module}"
+		is ProjectComponentIdentifier -> id.projectPath
+		else -> artifact.file.name
+	}
+
+// The stable part's inputs, as identities, so the volatile part leaves them out.
+val kotlinPayloadStableIdentities =
+	setOf(":subprojects:kotlin-analysis-api", "kt-android-stripped.jar", "com.facebook:ktfmt")
+
+fun Configuration.androidArtifacts(type: String) =
+	incoming
+		.artifactView { attributes { attribute(Attribute.of("artifactType", String::class.java), type) } }
+		.artifacts
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+	val variantName = variant.name.replaceFirstChar(Char::uppercaseChar)
+	val appRuntime = variant.runtimeConfiguration
+
+	// :lsp:kotlin's runtime classpath, resolved with the app's versions.
+	val payloadRuntime =
+		configurations.create("kotlinPayload$variantName") {
+			isCanBeConsumed = false
+			isCanBeResolved = true
+			shouldResolveConsistentlyWith(appRuntime)
+			attributes {
+				appRuntime.attributes.keySet().forEach { key ->
+					@Suppress("UNCHECKED_CAST")
+					attribute(key as Attribute<Any>, appRuntime.attributes.getAttribute(key)!!)
+				}
+			}
+		}
+	dependencies.add(payloadRuntime.name, projects.lsp.kotlin)
+
+	fun volatileFiles(type: String): Pair<Provider<List<File>>, FileCollection> {
+		val mine = payloadRuntime.androidArtifacts(type)
+		val app = appRuntime.androidArtifacts(type)
+		val files =
+			mine.resolvedArtifacts.zip(app.resolvedArtifacts) { payload, appArtifacts ->
+				val inApp = appArtifacts.map(::kotlinPayloadIdentity).toSet()
+				payload
+					.filter { kotlinPayloadIdentity(it) !in inApp && kotlinPayloadIdentity(it) !in kotlinPayloadStableIdentities }
+					.map { it.file }
+			}
+		return files to mine.artifactFiles
+	}
+	val (volatileClasses, volatileClassesBuiltBy) = volatileFiles("android-classes-jar")
+	val (volatileResources, volatileResourcesBuiltBy) = volatileFiles("android-java-res")
+	val appClasses = appRuntime.androidArtifacts("android-classes-jar").artifactFiles
+
+	val dexVolatile =
+		tasks.register<DexKotlinPayloadTask>("dexKotlinPayloadVolatile$variantName") {
+			dependsOn(volatileClassesBuiltBy, volatileResourcesBuiltBy)
+			programJars.from(volatileClasses)
+			resourceJars.from(volatileResources)
+			classpathJars.from(appClasses, kotlinPayloadStableJars)
+			libraryJar.set(kotlinPayloadAndroidJar)
+			d8Jar.from(kotlinPayloadD8)
+			desugarConfigJar.fileProvider(kotlinPayloadDesugarConfig)
+			zipalign.set(kotlinPayloadZipalign)
+			d8Args.set(kotlinPayloadD8Args)
+			outputJar.set(layout.buildDirectory.file("kotlinPayload/$variantName/volatile.jar"))
+		}
+
+	val verify =
+		tasks.register<VerifyKotlinPayloadTask>("verifyKotlinPayload$variantName") {
+			dependsOn(volatileClassesBuiltBy, volatileResourcesBuiltBy)
+			stableJars.from(kotlinPayloadStableJars)
+			volatileJars.from(volatileClasses, volatileResources)
+			volatileDexJar.set(dexVolatile.flatMap { it.outputJar })
+			appJars.from(appClasses)
+			libraryJar.set(kotlinPayloadAndroidJar)
+			d8Jar.from(kotlinPayloadD8)
+			reportFile.set(layout.buildDirectory.file("kotlinPayload/$variantName/verify.txt"))
+		}
+
+	val payloadAssets =
+		tasks.register<KotlinPayloadAssetsTask>("kotlinPayloadAssets$variantName") {
+			volatileJar.set(dexVolatile.flatMap { it.outputJar })
+			stableKeyFile.set(kotlinPayloadStableKey.flatMap { it.keyFile })
+			verifyReport.set(verify.flatMap { it.reportFile })
+		}
+	variant.sources.assets?.addGeneratedSourceDirectory(payloadAssets, KotlinPayloadAssetsTask::outputDirectory)
+
+	// Not part of assemble: checks both dexed parts against an APK (this variant's, or -PtraceTarget=<apk>).
+	tasks.register<JavaExec>("traceKotlinPayloadReferences$variantName") {
+		val apkDir = variant.artifacts.get(SingleArtifact.APK)
+		val variantApk = apkDir.map { dir -> dir.asFile.listFiles()!!.first { it.extension == "apk" } }
+		val target = providers.gradleProperty("traceTarget")
+		val androidJar = kotlinPayloadAndroidJar
+		val stable = dexKotlinPayloadStable.flatMap { it.outputJar }
+		val volatile = dexVolatile.flatMap { it.outputJar }
+		inputs.files(stable, volatile)
+		if (!target.isPresent) inputs.files(apkDir)
+		classpath(kotlinPayloadD8)
+		mainClass.set("com.android.tools.r8.tracereferences.TraceReferences")
+		maxHeapSize = "4g"
+		argumentProviders.add(
+			CommandLineArgumentProvider {
+				val apk = target.orNull?.let(::File) ?: variantApk.get()
+				listOf(
+					"--check",
+					"--lib",
+					androidJar.get().asFile.absolutePath,
+					"--source",
+					stable.get().asFile.absolutePath,
+					"--source",
+					volatile.get().asFile.absolutePath,
+					"--target",
+					apk.absolutePath,
+				)
+			},
+		)
+	}
+}
+
 tasks.register("downloadDocDb") {
 	// Task.project is deprecated at execution time, so resolve the destination while configuring.
 	val docDbDir = rootProject.projectDir.resolve("assets")
@@ -1001,8 +1203,13 @@ tasks.register<Zip>("createPluginMavenRepoZip") {
 
 // Packages the on-device installer payload (assets-<arch>.zip) consumed by
 // SplitAssetsInstaller on debug builds. Entry names must match the installer
-// contract in AssetsInstallationHelper.expectedEntries.
-fun createAssetsZip(arch: String) {
+// contract in AssetsInstallationHelper.expectedEntries. The stable Kotlin payload is
+// not in that list: KotlinPayloadFiles reads it from the zip on first Kotlin use (ADR 0020).
+fun createAssetsZip(
+	arch: String,
+	kotlinPayload: File,
+	kotlinPayloadKeyFile: File,
+) {
 	val outputDir =
 		project.layout.buildDirectory
 			.dir("outputs/assets")
@@ -1045,6 +1252,12 @@ fun createAssetsZip(arch: String) {
 			filePath.inputStream().use { input -> input.copyTo(zipOut) }
 			zipOut.closeEntry()
 		}
+
+		val payloadEntry = "kotlin-payload-stable-${kotlinPayloadKeyFile.readText().trim()}.jar"
+		project.logger.lifecycle("Zipping $payloadEntry from ${kotlinPayload.absolutePath}")
+		zipOut.putNextEntry(ZipEntry(payloadEntry))
+		kotlinPayload.inputStream().use { input -> input.copyTo(zipOut) }
+		zipOut.closeEntry()
 	}
 	project.logger.lifecycle("Created ${zipFile.name} at ${zipFile.parentFile.absolutePath}")
 }
@@ -1055,8 +1268,11 @@ tasks.register("assembleV8Assets") {
 	if (!isCiCd) {
 		dependsOn("assetsDownloadDebug")
 	}
+	val payload = dexKotlinPayloadStable.flatMap { it.outputJar }
+	val payloadKey = kotlinPayloadStableKey.flatMap { it.keyFile }
+	inputs.files(payload, payloadKey)
 	doLast {
-		createAssetsZip("arm64-v8a")
+		createAssetsZip("arm64-v8a", payload.get().asFile, payloadKey.get().asFile)
 	}
 }
 
@@ -1066,8 +1282,11 @@ tasks.register("assembleV7Assets") {
 	if (!isCiCd) {
 		dependsOn("assetsDownloadDebug")
 	}
+	val payload = dexKotlinPayloadStable.flatMap { it.outputJar }
+	val payloadKey = kotlinPayloadStableKey.flatMap { it.keyFile }
+	inputs.files(payload, payloadKey)
 	doLast {
-		createAssetsZip("armeabi-v7a")
+		createAssetsZip("armeabi-v7a", payload.get().asFile, payloadKey.get().asFile)
 	}
 }
 
