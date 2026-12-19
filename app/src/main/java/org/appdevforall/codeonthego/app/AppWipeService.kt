@@ -25,7 +25,9 @@ import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import com.termux.app.TermuxService
 import com.termux.shared.termux.TermuxConstants
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +53,7 @@ import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.utils.Environment
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The `:app` implementation of [WipeService] (ADFA-6510). It resolves the real on-device paths, tears
@@ -85,13 +88,7 @@ class AppWipeService(
 		InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity))
 
 		// File IO + build cancel: off the main thread, on the app scope so it survives the finished activity.
-		(app as IDEApplication).coroutineScope.launch(Dispatchers.IO) {
-			try {
-				runWipe(dryRun)
-			} finally {
-				gate.end(dryRun)
-			}
-		}
+		gate.launchWipe((app as IDEApplication).coroutineScope, dryRun) { runWipe(dryRun) }
 	}
 
 	private suspend fun runWipe(dryRun: Boolean) {
@@ -159,7 +156,7 @@ class AppWipeService(
 				// Close the Recents Room DB before its files are shredded, so no connection holds or
 				// rewrites them. Real wipe only: afterwards the app is neutralized and the IDE -- the
 				// DB's only user -- never runs again, so the now-closed cached instance is never touched.
-				// Skipped in dry-run, which must not mutate state (and where the app keeps running).
+				// Skipped in dry-run, where the app keeps running and still uses the DB.
 				if (!dryRun) {
 					runCatching {
 						val db = RecentProjectRoomDatabase.getDatabase(app, MainScope())
@@ -192,7 +189,22 @@ internal class WipeGate {
 
 	fun tryStart(): Boolean = running.compareAndSet(false, true)
 
-	fun end(dryRun: Boolean) {
+	/** Runs [wipe] on [scope], after [tryStart]. A dry run gives the gate back when it ends, however it ends. */
+	fun launchWipe(
+		scope: CoroutineScope,
+		dryRun: Boolean,
+		context: CoroutineContext = Dispatchers.IO,
+		wipe: suspend () -> Unit,
+	): Job =
+		scope.launch(context) {
+			try {
+				wipe()
+			} finally {
+				end(dryRun)
+			}
+		}
+
+	private fun end(dryRun: Boolean) {
 		if (dryRun) running.set(false)
 	}
 }

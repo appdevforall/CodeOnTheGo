@@ -60,7 +60,11 @@ interface WipeTeardown {
 	fun clearPreferences()
 }
 
-/** Outcome of a [WipeManager.wipe] call; [enumeratedTargets] is populated in dry-run too. */
+/**
+ * Outcome of a [WipeManager.wipe] call; [enumeratedTargets] is populated in dry-run too.
+ * [secureShredded] counts the files shredded over both passes, [fastDeleted] the fast-delete targets
+ * gone after the second pass.
+ */
 data class WipeResult(
 	val dryRun: Boolean,
 	val secureShredded: Int,
@@ -74,8 +78,8 @@ data class WipeResult(
  * the tripwire markers. Presenting the disguise ([CryptogramActivity]) is the caller's job.
  *
  * In **dry-run** mode (the `/sdcard/Download/CodeOnTheGo.nowipe` QA override, see
- * [SecurityOverride.isWipeDryRun]) it runs the real teardown and enumerates every target for the log,
- * but destroys nothing and leaves prefs/markers untouched -- so the irreversible feature can be
+ * [SecurityOverride.isWipeDryRun]) it runs the real teardown, which stops the build, the shells and the
+ * tooling server, and enumerates every target for the log, but destroys nothing and leaves prefs/markers untouched -- so the irreversible feature can be
  * exercised on a real device without data loss.
  */
 object WipeManager {
@@ -105,7 +109,8 @@ object WipeManager {
 		}
 
 		// Release handles first, in both modes -- a delete while the build/editor holds files fails
-		// piecemeal, and running teardown in dry-run is how QA verifies it without destroying data.
+		// piecemeal, and running teardown in dry-run is how QA verifies it. A dry run deletes nothing,
+		// but it does stop the build, the shells and the tooling server.
 		teardown.stopEverything()
 
 		if (dryRun) {

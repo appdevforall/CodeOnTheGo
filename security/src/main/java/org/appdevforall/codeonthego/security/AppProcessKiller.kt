@@ -23,11 +23,15 @@ import java.io.File
 /**
  * Kills every other process that runs as this app's uid (ADFA-6510): the Gradle tooling server and its
  * daemons, the Termux shells, and whatever they started. Instant Wipe calls it before it deletes
- * anything, so none of them can write a file back into a target the wipe has passed. Android lets an
- * app kill the processes of its own uid. This process is left alone.
+ * anything, so none of them can write a file back into a target the wipe has passed. This process is
+ * left alone.
+ *
+ * kill(2) lets a process signal any process of its own uid. /proc is mounted hidepid on every Android
+ * the app runs on, so it lists only the processes the app may read: those of its uid that have not made
+ * themselves non-dumpable. A child that has cannot be found here, and is not killed.
  */
 object AppProcessKiller {
-	private const val MAX_ROUNDS = 3
+	private const val MAX_ROUNDS = 10
 
 	/** @return how many processes were sent SIGKILL. */
 	fun killOthers(): Int =

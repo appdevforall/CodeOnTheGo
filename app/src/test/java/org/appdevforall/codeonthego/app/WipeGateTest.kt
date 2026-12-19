@@ -18,9 +18,22 @@
 package org.appdevforall.codeonthego.app
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class WipeGateTest {
+	// A wipe that throws must not fail the test's scope, as it does not fail the app's.
+	private val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, _ -> })
+
+	private fun WipeGate.runWipe(
+		dryRun: Boolean,
+		wipe: suspend () -> Unit = {},
+	) = runBlocking { launchWipe(scope, dryRun, Dispatchers.Unconfined, wipe).join() }
+
 	@Test
 	fun `a second wipe cannot start while one runs`() {
 		val gate = WipeGate()
@@ -32,7 +45,15 @@ class WipeGateTest {
 	fun `a dry run that ended lets another start`() {
 		val gate = WipeGate()
 		gate.tryStart()
-		gate.end(dryRun = true)
+		gate.runWipe(dryRun = true)
+		assertThat(gate.tryStart()).isTrue()
+	}
+
+	@Test
+	fun `a dry run that failed lets another start`() {
+		val gate = WipeGate()
+		gate.tryStart()
+		gate.runWipe(dryRun = true) { error("disk full") }
 		assertThat(gate.tryStart()).isTrue()
 	}
 
@@ -40,7 +61,7 @@ class WipeGateTest {
 	fun `a real wipe keeps the gate shut after it ends`() {
 		val gate = WipeGate()
 		gate.tryStart()
-		gate.end(dryRun = false)
+		gate.runWipe(dryRun = false)
 		assertThat(gate.tryStart()).isFalse()
 	}
 }

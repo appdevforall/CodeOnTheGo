@@ -80,14 +80,14 @@ once, with the floating windows closed and the notifications masked (`InstantHid
 The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
 - **Destroy** (`WipeManager` + `SecureShredder`): cancel the build, stop Termux, kill the app's other
-  processes (`AppProcessKiller`: the tooling server, the Gradle daemons, the Termux shells and what they
-  started), close the project and the Recents DB, then overwrite-then-delete the source and DB files and fast-delete the bulk
-  regenerable caches: `build`/`.gradle`/`.cg` in the projects, the IDE and Gradle homes, and in
-  `noBackupFilesDir` the relocated build output (`gradle-build`, ADFA-4930) and Quick Build's
-  `quickbuild-scratch`. Neither pass follows a symbolic link: a link is removed, never what it points
-  to, which may be outside the wipe. The overwrite is **best-effort only** -- not a
-  guaranteed erase on flash -- so strings say "delete", not "securely erase"; device at-rest encryption
-  is the real protection. The deletes run twice: a write already under way when the processes were
+  processes (`AppProcessKiller`: the tooling server, the Gradle daemons, the Termux shells and what
+  they started), close the project and the Recents DB, then overwrite-then-delete the source and DB
+  files and fast-delete the bulk regenerable caches: `build`/`.gradle`/`.cg` in the projects, the IDE
+  and Gradle homes, and in `noBackupFilesDir` the relocated build output (`gradle-build`, ADFA-4930)
+  and Quick Build's `quickbuild-scratch`. Neither the shred nor the fast delete follows a symbolic
+  link: a link is removed, never what it points to, which may be outside the wipe. The overwrite is
+  **best-effort only** -- not a guaranteed erase on flash -- so strings say "delete", not "securely
+  erase"; device at-rest encryption is the real protection. The deletes run twice: a write already under way when the processes were
   killed, or one from a thread of the app's own process, can put a file back behind the first pass.
   One wipe runs at a time (`WipeGate` in `AppWipeService`); a dry run lets the next one start when it
   ends.
@@ -135,8 +135,9 @@ Renaming the app would rename it everywhere, hidden or not, and tie the disguise
 Instant Wipe cannot stop the threads of its own process. Android has no way to kill one thread, and a
 thread in the middle of a write does not stop when asked. The editor saving its list of open files
 as the disguise covers it is one such write. The second delete pass removes what such a write puts
-back before it, not what it puts back after. The build service's own warning that the tooling server
-exited still reaches logcat in a real wipe; it does not mention a wipe.
+back before it, not what it puts back after. A child process that made itself non-dumpable is hidden
+from the app by `/proc`'s hidepid mount, so it is not killed. The build service's own warning that the
+tooling server exited still reaches logcat in a real wipe; it does not mention a wipe.
 
 ## Pieces
 

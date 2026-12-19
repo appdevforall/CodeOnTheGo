@@ -152,6 +152,7 @@ object GestureDetectorHelper {
 		private val onDetected: () -> Unit,
 	) {
 		private val screenWidthPx = context.resources.displayMetrics.widthPixels
+
 		// The stroke's path: the DOWN point, every MOVE sample, and the UP point.
 		private val points = mutableListOf<PointF>()
 		private var moves = 0
