@@ -788,11 +788,15 @@ abstract class BaseEditorActivity :
 		val performLaunch = {
 			activityScope.launch {
 				debuggerViewModel.debugeePackage = packageName
-				IntentUtils.launchApp(
-					context = context,
-					packageName = packageName,
-					debug = debug,
-				)
+				val launched =
+					IntentUtils.launchApp(
+						context = context,
+						packageName = packageName,
+						debug = debug,
+					)
+				if (debug && !launched) {
+					withContext(Dispatchers.Main.immediate) { releaseUnusedDebuggerService() }
+				}
 			}
 		}
 
@@ -808,8 +812,21 @@ abstract class BaseEditorActivity :
 			dialog.dismiss()
 			performLaunch()
 		}
-		builder.setNegativeButton(string.no, null)
+		builder.setNegativeButton(string.no) { _, _ ->
+			if (debug) releaseUnusedDebuggerService()
+		}
 		builder.show()
+	}
+
+	// The overlay shows as soon as the debugger service connects, before the app starts. A debug
+	// launch that ends without a VM would leave it over the editor, and over the error message, until
+	// debuggerServiceStopRunnable unbinds the service a minute later. Unbind it now instead.
+	@UiThread
+	private fun releaseUnusedDebuggerService() {
+		if (debuggerService != null && debuggerViewModel.connectionState.value < DebuggerConnectionState.ATTACHED) {
+			debuggerServiceStopHandler.removeCallbacks(debuggerServiceStopRunnable)
+			unbindDebuggerService()
+		}
 	}
 
 	private fun showInstallConflictDialog(packageName: String) {
