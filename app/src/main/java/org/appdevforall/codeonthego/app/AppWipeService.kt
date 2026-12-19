@@ -86,6 +86,7 @@ class AppWipeService(
 		// File IO + build cancel: off the main thread, on the app scope so it survives the finished activity.
 		(app as IDEApplication).coroutineScope.launch(Dispatchers.IO) {
 			runCatching { Environment.init(app) }
+			// WipeManager logs in a dry run only: a real wipe leaves no line in logcat.
 			val result = WipeManager.wipe(buildPlan(), teardown(dryRun), dryRun) { line -> Log.w(TAG, line) }
 			if (dryRun) {
 				// Advisory in dry-run only (QA). A real wipe shows nothing user-visible: a toast would
@@ -98,8 +99,6 @@ class AppWipeService(
 							Toast.LENGTH_LONG,
 						).show()
 				}
-			} else {
-				Log.w(TAG, "Instant Wipe complete")
 			}
 		}
 	}

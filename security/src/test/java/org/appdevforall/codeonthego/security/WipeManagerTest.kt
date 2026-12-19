@@ -153,7 +153,7 @@ class WipeManagerTest {
 	}
 
 	@Test
-	fun `a real wipe logs counts but no target path, and a dry run logs each path`() {
+	fun `a real wipe logs nothing, and a dry run logs each path`() {
 		val project = tmp.newFolder("CodeOnTheGoProjects", "MySecretApp")
 		val real = mutableListOf<String>()
 		val dry = mutableListOf<String>()
@@ -162,8 +162,7 @@ class WipeManagerTest {
 		WipeManager.wipe(plan(listOf(project), emptyList(), emptyList()), FakeTeardown(project), dryRun = false) { real += it }
 
 		assertThat(dry.filter { "MySecretApp" in it }).isNotEmpty()
-		assertThat(real.filter { "MySecretApp" in it }).isEmpty()
-		assertThat(real.first()).isEqualTo("Instant Wipe: 1 target(s)")
+		assertThat(real).isEmpty()
 	}
 
 	@Test

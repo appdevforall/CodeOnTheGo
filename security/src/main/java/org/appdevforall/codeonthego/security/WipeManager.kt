@@ -79,9 +79,8 @@ data class WipeResult(
  */
 object WipeManager {
 	/**
-	 * @param log sink for human-readable progress (an advisory toast / logcat); never contains the
-	 *   file contents. Target paths go to it in a dry run only: after a real wipe, logcat must not
-	 *   keep the layout of the user's projects.
+	 * @param log sink for a dry run's progress (logcat, for QA). A real wipe logs nothing: a line in
+	 *   logcat would tell whoever holds the device that a wipe ran, and how much it destroyed.
 	 */
 	fun wipe(
 		plan: WipePlan,
@@ -90,8 +89,10 @@ object WipeManager {
 		log: (String) -> Unit = {},
 	): WipeResult {
 		val enumerated = (plan.secureTargets + plan.fastDeleteTargets).map { it.absolutePath }
-		log("Instant Wipe: ${enumerated.size} target(s)${if (dryRun) " (DRY RUN)" else ""}")
-		if (dryRun) enumerated.forEach { log("  target: $it") }
+		if (dryRun) {
+			log("Instant Wipe: ${enumerated.size} target(s) (DRY RUN)")
+			enumerated.forEach { log("  target: $it") }
+		}
 
 		// Release handles first, in both modes -- a delete while the build/editor holds files fails
 		// piecemeal, and running teardown in dry-run is how QA verifies it without destroying data.
@@ -127,7 +128,6 @@ object WipeManager {
 		teardown.resetBookkeeping()
 		teardown.clearPreferences()
 
-		log("Instant Wipe complete: shredded=$shredded deleted=$deleted markers=$markers")
 		return WipeResult(dryRun = false, shredded, deleted, markers, enumerated)
 	}
 }
