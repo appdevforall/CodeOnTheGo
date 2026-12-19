@@ -79,14 +79,18 @@ neutralizes the app to the disguise. Instant, no dialog, no undo. As for a hide,
 once, with the floating windows closed and the notifications masked (`InstantHide.hideOutsideActivities`).
 The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
-- **Destroy** (`WipeManager` + `SecureShredder`): cancel the build, stop Termux, close the project and
-  the Recents DB, then overwrite-then-delete the source and DB files and fast-delete the bulk
+- **Destroy** (`WipeManager` + `SecureShredder`): cancel the build, stop Termux, kill the app's other
+  processes (`AppProcessKiller`: the tooling server, the Gradle daemons, the Termux shells and what they
+  started), close the project and the Recents DB, then overwrite-then-delete the source and DB files and fast-delete the bulk
   regenerable caches: `build`/`.gradle`/`.cg` in the projects, the IDE and Gradle homes, and in
   `noBackupFilesDir` the relocated build output (`gradle-build`, ADFA-4930) and Quick Build's
   `quickbuild-scratch`. Neither pass follows a symbolic link: a link is removed, never what it points
   to, which may be outside the wipe. The overwrite is **best-effort only** -- not a
   guaranteed erase on flash -- so strings say "delete", not "securely erase"; device at-rest encryption
-  is the real protection.
+  is the real protection. The deletes run twice: a write already under way when the processes were
+  killed, or one from a thread of the app's own process, can put a file back behind the first pass.
+  One wipe runs at a time (`WipeGate` in `AppWipeService`); a dry run lets the next one start when it
+  ends.
 - **Neutralize** (`NeutralizationMarker`): after a wipe, `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
   markers are written and the prefs blanked. Every activity, not only the launcher, then goes to the
   disguise whenever a marker is present (`HideState.neutralized`, read by `InstantHide.redirectIfHidden`). **Tamper**: clearing app data strips the markers but the launcher stealth alias
@@ -108,8 +112,9 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   (`AppTheme.Splash.Stealth`) so launching the disguise never flashes the Code On The Go logo. It is
   not exported, so no other app can start it and, through `showDisguise`, close the IDE.
 - **`CodeOnTheGo.nowipe`** (`SecurityOverride.isWipeDryRun`): a **debug-only** dev/QA override -- the wipe
-  enumerates and logs its targets but deletes nothing (honored only in `BuildConfig.DEBUG`). A real wipe
-  logs only the counts, so logcat does not keep the layout of the user's projects.
+  enumerates and logs its targets but deletes nothing (honored only in `BuildConfig.DEBUG`). It still
+  runs the teardown, so it kills the tooling server: reopen the project before building again. A real
+  wipe logs nothing, so logcat tells no one that a wipe ran or what it removed.
 - **Practice**: arming either feature opens a safe, full-screen gesture rehearsal
   (`WipePracticeOverlayView` / `HidePracticeOverlayView`) that recognises the real gestures but never
   hides or wipes.
@@ -127,6 +132,12 @@ it lists the app, so these still say "Code on the Go" while hidden:
 
 Renaming the app would rename it everywhere, hidden or not, and tie the disguise's name to the IDE.
 
+Instant Wipe cannot stop the threads of its own process. Android has no way to kill one thread, and a
+thread in the middle of a write does not stop when asked. The editor saving its list of open files
+as the disguise covers it is one such write. The second delete pass removes what such a write puts
+back before it, not what it puts back after. The build service's own warning that the tooling server
+exited still reaches logcat in a real wipe; it does not mention a wipe.
+
 ## Pieces
 
 | File | Role |
@@ -140,7 +151,8 @@ Renaming the app would rename it everywhere, hidden or not, and tie the disguise
 | `SecurityController.kt` | Owns the hide triggers, the inactivity timer, the `FLAG_SECURE` policy, and the wipe circle detector. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` (FLAG_SECURE) and `CodeOnTheGo.nowipe` (debug-only wipe dry-run) magic-file checks. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
-| `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: teardown orchestration + overwrite-then-delete (unit-tested). |
+| `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: teardown orchestration + overwrite-then-delete, twice (unit-tested). |
+| `AppProcessKiller.kt` | Kills the app's other processes before the wipe deletes anything (unit-tested). |
 | `WipeService.kt` | `WipeService` / `WipeServiceProvider` boundary interfaces (impl in `:app`). |
 | `NeutralizationMarker.kt` | `.pip`/`.pip2` tripwire + the tamper signature (`isWiped`/`isTampered`). |
 | `Neutralization.kt` | The marker check, once per process and off the main thread, kept in memory. |
