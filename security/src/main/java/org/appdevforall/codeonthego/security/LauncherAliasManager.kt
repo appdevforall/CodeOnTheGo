@@ -97,21 +97,11 @@ object LauncherAliasManager {
 			else -> false
 		}
 
-	/** Display label of whichever launcher alias is currently enabled, or "" if none resolves. */
-	fun getCurrentLauncherLabel(context: Context): String {
-		val pm = context.packageManager
-		for (aliasName in listOf(DEFAULT_ALIAS) + STEALTH_ALIASES) {
-			if (isAliasEnabled(context, aliasName)) {
-				return try {
-					pm.getActivityInfo(ComponentName(context, aliasName), PackageManager.GET_META_DATA).loadLabel(pm).toString()
-				} catch (e: Exception) {
-					Log.e(TAG, "Failed to resolve label for $aliasName", e)
-					""
-				}
-			}
-		}
-		return ""
-	}
+	/**
+	 * Whether any stealth alias is enabled, whatever the real icon's state: a swap that failed halfway can
+	 * leave the real icon enabled beside a stealth one, and the install was still disguised.
+	 */
+	fun isStealthAliasEnabled(context: Context): Boolean = STEALTH_ALIASES.any { isAliasEnabled(context, it) }
 
 	/**
 	 * Whether every alias is as a completed [setStealthMode] leaves it: only this device's stealth icon

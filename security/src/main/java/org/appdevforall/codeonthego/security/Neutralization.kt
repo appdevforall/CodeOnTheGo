@@ -21,7 +21,6 @@ import android.content.Context
 import androidx.core.os.UserManagerCompat
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
-import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Whether Instant Wipe (ADFA-6510) has neutralized this install, checked off the main thread and kept
@@ -37,7 +36,7 @@ object Neutralization {
 	/** The check itself. A test replaces it. */
 	internal var check: (Context) -> Boolean = { context ->
 		NeutralizationMarker.isWiped(context) ||
-			NeutralizationMarker.isTampered(context, context.getString(ResR.string.stealth_app_name))
+			NeutralizationMarker.isTampered(context)
 	}
 
 	/** Whether the user has unlocked the phone since it started. A test replaces it. */

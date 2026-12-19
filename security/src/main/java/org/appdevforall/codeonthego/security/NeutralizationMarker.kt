@@ -46,24 +46,20 @@ object NeutralizationMarker {
 
 	/**
 	 * True when the markers are gone but the install still looks wiped: no marker, security prefs
-	 * blank, yet the stealth launcher alias ([stealthLabel]) is still the enabled one. See the class
-	 * doc for why this is the data-clear tamper fingerprint.
+	 * blank, yet a stealth launcher alias is still enabled. See the class doc for why this is the
+	 * data-clear tamper fingerprint.
 	 */
-	fun isTampered(
-		context: Context,
-		stealthLabel: String,
-	): Boolean =
+	fun isTampered(context: Context): Boolean =
 		isTamperSignature(
 			wiped = isWiped(context),
 			hideArmed = SecurityPreferences.instantHideEnabled,
 			wipeArmed = SecurityPreferences.instantWipeEnabled,
-			currentLauncherLabel = LauncherAliasManager.getCurrentLauncherLabel(context),
-			stealthLabel = stealthLabel,
+			stealthAliasEnabled = LauncherAliasManager.isStealthAliasEnabled(context),
 		)
 
 	/**
 	 * The pure tamper decision, split out so it is unit-testable without a PackageManager or the
-	 * preference store: a post-destruct look -- the stealth alias still showing [stealthLabel] -- with
+	 * preference store: a post-destruct look -- a stealth alias still enabled -- with
 	 * no marker and the security prefs blanked is the fingerprint of clearing app data to strip the
 	 * markers. A clean fresh install (default alias) or a still-armed install (prefs not blank) does
 	 * not match, and a present marker is handled by [isWiped] before this is reached.
@@ -72,7 +68,6 @@ object NeutralizationMarker {
 		wiped: Boolean,
 		hideArmed: Boolean,
 		wipeArmed: Boolean,
-		currentLauncherLabel: String,
-		stealthLabel: String,
-	): Boolean = !wiped && !hideArmed && !wipeArmed && currentLauncherLabel == stealthLabel
+		stealthAliasEnabled: Boolean,
+	): Boolean = !wiped && !hideArmed && !wipeArmed && stealthAliasEnabled
 }

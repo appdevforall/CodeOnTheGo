@@ -54,8 +54,6 @@ class NeutralizationMarkerTest {
 		assertThat(NeutralizationMarker.isWiped(context)).isTrue()
 	}
 
-	private val stealth = "Code Breaker"
-
 	@Test
 	fun `tamper signature - blank prefs + stealth alias + no marker`() {
 		assertThat(
@@ -63,21 +61,19 @@ class NeutralizationMarkerTest {
 				wiped = false,
 				hideArmed = false,
 				wipeArmed = false,
-				currentLauncherLabel = stealth,
-				stealthLabel = stealth,
+				stealthAliasEnabled = true,
 			),
 		).isTrue()
 	}
 
 	@Test
-	fun `not tamper - a fresh install still shows the default launcher label`() {
+	fun `not tamper - a fresh install has no stealth alias enabled`() {
 		assertThat(
 			NeutralizationMarker.isTamperSignature(
 				wiped = false,
 				hideArmed = false,
 				wipeArmed = false,
-				currentLauncherLabel = "Code On The Go",
-				stealthLabel = stealth,
+				stealthAliasEnabled = false,
 			),
 		).isFalse()
 	}
@@ -89,8 +85,7 @@ class NeutralizationMarkerTest {
 				wiped = true,
 				hideArmed = false,
 				wipeArmed = false,
-				currentLauncherLabel = stealth,
-				stealthLabel = stealth,
+				stealthAliasEnabled = true,
 			),
 		).isFalse()
 	}
@@ -102,8 +97,7 @@ class NeutralizationMarkerTest {
 				wiped = false,
 				hideArmed = true,
 				wipeArmed = false,
-				currentLauncherLabel = stealth,
-				stealthLabel = stealth,
+				stealthAliasEnabled = true,
 			),
 		).isFalse()
 		assertThat(
@@ -111,8 +105,7 @@ class NeutralizationMarkerTest {
 				wiped = false,
 				hideArmed = false,
 				wipeArmed = true,
-				currentLauncherLabel = stealth,
-				stealthLabel = stealth,
+				stealthAliasEnabled = true,
 			),
 		).isFalse()
 	}

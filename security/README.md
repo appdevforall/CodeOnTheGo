@@ -90,7 +90,8 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
 - **Neutralize** (`NeutralizationMarker`): after a wipe, `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
   markers are written and the prefs blanked. Every activity, not only the launcher, then goes to the
   disguise whenever a marker is present (`HideState.neutralized`, read by `InstantHide.redirectIfHidden`). **Tamper**: clearing app data strips the markers but the launcher stealth alias
-  survives, so a blank-prefs + stealth-alias + no-marker state is treated as tamper and also neutralizes.
+  survives, so blank prefs + any stealth alias enabled (even beside the real icon) + no marker is treated as
+  tamper and also neutralizes.
   It **does not re-wipe** -- the signature cannot tell a prior wipe from a plain Instant Hide whose data
   was cleared, so re-wiping would risk destroying work never meant for it. The exit gesture is a no-op
   once neutralized. The check runs once per process, on a thread of its own started with the
