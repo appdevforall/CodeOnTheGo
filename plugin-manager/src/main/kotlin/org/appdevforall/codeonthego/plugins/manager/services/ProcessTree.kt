@@ -107,7 +107,9 @@ internal object ProcessTree {
 	 * including what a TERM handler prints. [Process.destroy] would also close our end of those pipes,
 	 * on Android and the JVM alike, so it is used only when there is no pid to signal, or as a last
 	 * resort if the root outlives SIGKILL. If the root's stat cannot be read while [process] is
-	 * still alive, the root counts as running and is stopped through [Process.destroy].
+	 * still alive, the root counts as running and is stopped through [Process.destroy], and through
+	 * [Process.destroyForcibly] for SIGKILL. That holds whether the read fails at the start or only
+	 * when a signal is about to be sent.
 	 */
 	fun kill(
 		process: Process,
@@ -123,9 +125,12 @@ internal object ProcessTree {
 			if (root != null && rootStat != null) rootStat.startTime == root.startTime && rootStat.isRunning else process.isAlive
 		val destroyRoot = rootRunning && rootStat == null
 
+		// Until the JVM reaps the root its pid cannot be reused, so an unreadable root that is still
+		// alive is ours: stop it through [Process], as the signal skipped it.
+		fun missed(unreadable: List<Proc>) = destroyRoot || (rootRunning && root in unreadable && process.isAlive)
+
 		if (graceMs > 0) {
-			signal(signaller, tree, SIGTERM)
-			if (destroyRoot) process.destroy()
+			if (missed(signal(signaller, tree, SIGTERM))) process.destroy()
 			// nanoTime, not the wall clock: a clock change must not stretch or cut the grace.
 			val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMs)
 			while (System.nanoTime() - deadline < 0 && ((rootRunning && process.isAlive) || tree.any(::isAlive))) {
@@ -135,8 +140,8 @@ internal object ProcessTree {
 
 		val survivors = tree.filter(::isAlive)
 		val byParent = childrenByParent()
-		signal(signaller, survivors + survivors.flatMap { walk(byParent, it.pid) }, SIGKILL)
-		if (destroyRoot) process.destroyForcibly()
+		// The whole tree, not just the survivors, so a root whose stat fails now is reported as unreadable.
+		if (missed(signal(signaller, tree + survivors.flatMap { walk(byParent, it.pid) }, SIGKILL))) process.destroyForcibly()
 		if (rootRunning && !waitQuietly(process)) {
 			log.warn("{} outlived SIGKILL; destroying it", process)
 			process.destroyForcibly()
@@ -209,13 +214,23 @@ internal object ProcessTree {
 		return stat.startTime == proc.startTime && stat.isRunning
 	}
 
+	/** Sends [signal] to those of [procs] that still run, and returns those whose stat could not be read. */
 	private fun signal(
 		signaller: Signaller,
 		procs: List<Proc>,
 		signal: Int,
-	) {
-		val pids = procs.filter(::isAlive).map { it.pid }.distinct()
+	): List<Proc> {
+		val unreadable = mutableListOf<Proc>()
+		val pids =
+			procs
+				.filter { proc ->
+					val stat = readStat(proc.pid)
+					if (stat == null) unreadable += proc
+					stat != null && stat.startTime == proc.startTime && stat.isRunning
+				}.map { it.pid }
+				.distinct()
 		if (pids.isNotEmpty()) signaller.send(pids, signal)
+		return unreadable
 	}
 
 	private fun sleepQuietly(ms: Long) {

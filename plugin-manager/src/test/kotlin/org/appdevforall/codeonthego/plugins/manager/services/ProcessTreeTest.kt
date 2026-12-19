@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.plugins.manager.services
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
@@ -9,8 +10,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
-/** ADFA-7664: [ProcessTree.snapshot] with the root's stat unreadable. Needs a Linux host (sh, sleep, /proc). */
+/** ADFA-7664: [ProcessTree.snapshot] and [ProcessTree.kill] with the root's stat unreadable. Needs a Linux host (sh, sleep, /proc). */
 class ProcessTreeTest {
 	@Before
 	fun requireLinux() {
@@ -35,6 +37,91 @@ class ProcessTreeTest {
 		override fun destroy() = real.destroy()
 
 		override fun isAlive(): Boolean = alive
+	}
+
+	/** [real], counting the calls that stop it through [Process] rather than a signal. */
+	private class Counting(
+		private val real: Process,
+	) : Process() {
+		var destroys = 0
+		var forcibleDestroys = 0
+
+		override fun getOutputStream(): OutputStream = real.outputStream
+
+		override fun getInputStream(): InputStream = real.inputStream
+
+		override fun getErrorStream(): InputStream = real.errorStream
+
+		override fun waitFor(): Int = real.waitFor()
+
+		override fun waitFor(
+			timeout: Long,
+			unit: TimeUnit,
+		): Boolean = real.waitFor(timeout, unit)
+
+		override fun exitValue(): Int = real.exitValue()
+
+		override fun isAlive(): Boolean = real.isAlive
+
+		override fun destroy() {
+			destroys++
+			real.destroy()
+		}
+
+		override fun destroyForcibly(): Process {
+			forcibleDestroys++
+			real.destroyForcibly()
+			return this
+		}
+	}
+
+	/**
+	 * Runs [block] with a running `sleep` as the root, its stat readable on the first read only, as
+	 * with an EMFILE that starts once kill() has checked the root. The signaller sends nothing, so only
+	 * a stop through [Process] ends the sleep.
+	 */
+	private fun withRootUnreadableAfterFirstRead(block: (process: Counting, root: ProcessTree.Proc) -> Unit) {
+		val realStat = ProcessTree.statText
+		val process = ProcessBuilder("sleep", "30").start()
+		try {
+			val root = checkNotNull(ProcessTree.rootOf(process)) { "no root for $process" }
+			val reads = AtomicInteger()
+			ProcessTree.statText = { pid ->
+				if (pid == root.pid && reads.incrementAndGet() > 1) throw IOException("EMFILE") else realStat(pid)
+			}
+			block(Counting(process), root)
+		} finally {
+			ProcessTree.statText = realStat
+			process.destroyForcibly().waitFor(5, TimeUnit.SECONDS)
+		}
+	}
+
+	@Test
+	fun `a root whose stat fails only when SIGTERM is sent is still stopped at once`() {
+		withRootUnreadableAfterFirstRead { process, root ->
+			val start = System.nanoTime()
+			val stopped = ProcessTree.kill(process, root, listOf(root), graceMs = 2_000) { _, _ -> }
+			val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+
+			assertThat(stopped).isTrue()
+			assertWithMessage("Process.destroy() calls").that(process.destroys).isEqualTo(1)
+			// Skipped, the root would sit out the 2 s grace and the 2 s wait after SIGKILL.
+			assertWithMessage("ms to stop the root").that(ms).isLessThan(1_000L)
+		}
+	}
+
+	@Test
+	fun `a root whose stat fails only when SIGKILL is sent is still killed at once`() {
+		withRootUnreadableAfterFirstRead { process, root ->
+			val start = System.nanoTime()
+			val stopped = ProcessTree.kill(process, root, listOf(root), graceMs = 0) { _, _ -> }
+			val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+
+			assertThat(stopped).isTrue()
+			assertWithMessage("Process.destroyForcibly() calls").that(process.forcibleDestroys).isEqualTo(1)
+			// Skipped, the root would be destroyed only after the 2 s wait for it to exit.
+			assertWithMessage("ms to kill the root").that(ms).isLessThan(1_000L)
+		}
 	}
 
 	/**
