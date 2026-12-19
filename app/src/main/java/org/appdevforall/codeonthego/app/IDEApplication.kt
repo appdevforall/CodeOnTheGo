@@ -52,6 +52,8 @@ import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.handlers.GlitchTipDiagnosticsContext
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.WipeService
+import org.appdevforall.codeonthego.security.WipeServiceProvider
 import org.appdevforall.codeonthego.utils.RecyclableObjectPool
 import org.appdevforall.codeonthego.utils.VMUtils
 import org.appdevforall.codeonthego.utils.isAtLeastR
@@ -69,8 +71,12 @@ const val EXIT_CODE_CRASH = 1
 class IDEApplication :
 	BaseApplication(),
 	Configuration.Provider,
+	WipeServiceProvider,
 	Application.ActivityLifecycleCallbacks by ActivityLifecycleCallbacksDelegate() {
 	val coroutineScope = MainScope() + CoroutineName("ApplicationScope")
+
+	/** Instant Wipe (ADFA-6510) entry point; resolved from `:security` surfaces via this Application. */
+	override val wipeService: WipeService by lazy { AppWipeService(this) }
 
 	internal var uncaughtExceptionHandler: UncaughtExceptionHandler? = null
 	private var _foregroundActivity = MutableStateFlow<Activity?>(null)

@@ -81,12 +81,25 @@
         <!--
             LauncherActivity has no launcher intent-filter of its own: the launcher identity is carried
             by the activity-aliases below so Instant Hide (ADFA-40) can swap the app name/icon to the
-            "Code Breaker" disguise by toggling which alias is enabled. All aliases target LauncherActivity.
+            "Code Breaker" disguise by toggling which alias is enabled. The default alias targets
+            LauncherActivity; the stealth aliases target StealthSplashActivity.
         -->
         <activity
             android:name="org.appdevforall.codeonthego.activities.LauncherActivity"
             android:exported="true"
             android:theme="@style/AppTheme.Splash" />
+
+        <!--
+            Stealth launcher entry: the stealth aliases below target this instead of LauncherActivity so
+            the splash (painted by the OS from the activity theme before app code runs) shows no Code On
+            The Go logo. It forwards straight to the cryptogram. See ADFA-6510.
+            Not exported: the aliases are, so the launcher still opens it, but another app cannot. Opened
+            by another app, it would close the IDE, since showing the disguise removes the IDE's tasks.
+        -->
+        <activity
+            android:name="org.appdevforall.codeonthego.activities.StealthSplashActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Splash.Stealth" />
 
         <activity-alias
             android:name="org.appdevforall.codeonthego.activities.SplashActivity"
@@ -104,7 +117,7 @@
 
         <activity-alias
             android:name="org.appdevforall.codeonthego.StealthAliasActivity1"
-            android:targetActivity="org.appdevforall.codeonthego.activities.LauncherActivity"
+            android:targetActivity="org.appdevforall.codeonthego.activities.StealthSplashActivity"
             android:label="@string/stealth_app_name"
             android:icon="@drawable/ic_launcher_stealth_1"
             android:roundIcon="@drawable/ic_launcher_stealth_1"
@@ -118,7 +131,7 @@
 
         <activity-alias
             android:name="org.appdevforall.codeonthego.StealthAliasActivity2"
-            android:targetActivity="org.appdevforall.codeonthego.activities.LauncherActivity"
+            android:targetActivity="org.appdevforall.codeonthego.activities.StealthSplashActivity"
             android:label="@string/stealth_app_name"
             android:icon="@drawable/ic_launcher_stealth_2"
             android:roundIcon="@drawable/ic_launcher_stealth_2"
@@ -132,7 +145,7 @@
 
         <activity-alias
             android:name="org.appdevforall.codeonthego.StealthAliasActivity3"
-            android:targetActivity="org.appdevforall.codeonthego.activities.LauncherActivity"
+            android:targetActivity="org.appdevforall.codeonthego.activities.StealthSplashActivity"
             android:label="@string/stealth_app_name"
             android:icon="@drawable/ic_launcher_stealth_3"
             android:roundIcon="@drawable/ic_launcher_stealth_3"
@@ -146,7 +159,7 @@
 
         <activity-alias
             android:name="org.appdevforall.codeonthego.StealthAliasActivity4"
-            android:targetActivity="org.appdevforall.codeonthego.activities.LauncherActivity"
+            android:targetActivity="org.appdevforall.codeonthego.activities.StealthSplashActivity"
             android:label="@string/stealth_app_name"
             android:icon="@drawable/ic_launcher_stealth_4"
             android:roundIcon="@drawable/ic_launcher_stealth_4"
@@ -160,7 +173,7 @@
 
         <activity-alias
             android:name="org.appdevforall.codeonthego.StealthAliasActivity5"
-            android:targetActivity="org.appdevforall.codeonthego.activities.LauncherActivity"
+            android:targetActivity="org.appdevforall.codeonthego.activities.StealthSplashActivity"
             android:label="@string/stealth_app_name"
             android:icon="@drawable/ic_launcher_stealth_5"
             android:roundIcon="@drawable/ic_launcher_stealth_5"
