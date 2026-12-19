@@ -4,8 +4,10 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputFile
@@ -19,7 +21,8 @@ import javax.inject.Inject
 
 /**
  * Checks the Kotlin payload without its stable dex, so a debug build never pays for that D8 run: no class in
- * two places a parent-first loader would confuse, the files the compiler and the LSP need, and, where
+ * two places a parent-first loader would confuse, the files the compiler and the LSP need, no dependency held
+ * back to an older version than a build linking `:lsp:kotlin` would get, and, where
  * build-tools' D8 has TraceReferences, no reference from the volatile part that nothing resolves.
  */
 @CacheableTask
@@ -52,6 +55,14 @@ abstract class VerifyKotlinPayloadTask : DefaultTask() {
 	@get:PathSensitive(PathSensitivity.NONE)
 	abstract val d8Jar: ConfigurableFileCollection
 
+	/** `group:module` to version, as a build that links `:lsp:kotlin` resolves them. See [KotlinPayloadArchive.downgrades]. */
+	@get:Input
+	abstract val linkedVersions: MapProperty<String, String>
+
+	/** `group:module` to version, as the debug app resolves them. */
+	@get:Input
+	abstract val appVersions: MapProperty<String, String>
+
 	@get:OutputFile
 	abstract val reportFile: RegularFileProperty
 
@@ -62,7 +73,8 @@ abstract class VerifyKotlinPayloadTask : DefaultTask() {
 	fun verify() {
 		val report = StringBuilder()
 		val problems =
-			KotlinPayloadArchive.problems(stableJars.files.toList(), volatileJars.files.toList(), appJars.files.toList())
+			KotlinPayloadArchive.problems(stableJars.files.toList(), volatileJars.files.toList(), appJars.files.toList()) +
+				KotlinPayloadArchive.downgrades(linkedVersions.get(), appVersions.get())
 		problems.forEach { report.append(it).append('\n') }
 
 		val d8 = KotlinPayloadKeyTask.requireD8(d8Jar)

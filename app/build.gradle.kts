@@ -22,6 +22,8 @@ import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
 import org.gradle.process.CommandLineArgumentProvider
 import org.json.JSONObject
@@ -842,6 +844,21 @@ fun kotlinPayloadIdentity(artifact: ResolvedArtifactResult): String =
 		else -> artifact.file.name
 	}
 
+// group:module to version for every module this configuration resolves.
+fun Configuration.kotlinPayloadModuleVersions(): Provider<Map<String, String>> =
+	incoming.resolutionResult.rootComponent.map { root ->
+		val versions = sortedMapOf<String, String>()
+		val seen = mutableSetOf<ResolvedComponentResult>()
+		val queue = ArrayDeque(listOf(root))
+		while (queue.isNotEmpty()) {
+			val component = queue.removeFirst()
+			if (!seen.add(component)) continue
+			(component.id as? ModuleComponentIdentifier)?.let { versions["${it.group}:${it.module}"] = it.version }
+			component.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { queue += it.selected }
+		}
+		versions
+	}
+
 // The stable part's inputs, as identities, so the volatile part leaves them out.
 val kotlinPayloadStableIdentities =
 	setOf(":subprojects:kotlin-analysis-api", "kt-android-stripped.jar", "com.facebook:ktfmt")
@@ -855,20 +872,33 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 	val variantName = variant.name.replaceFirstChar(Char::uppercaseChar)
 	val appRuntime = variant.runtimeConfiguration
 
+	fun Configuration.likeAppRuntime() {
+		isCanBeConsumed = false
+		isCanBeResolved = true
+		attributes {
+			appRuntime.attributes.keySet().forEach { key ->
+				@Suppress("UNCHECKED_CAST")
+				attribute(key as Attribute<Any>, appRuntime.attributes.getAttribute(key)!!)
+			}
+		}
+	}
+
 	// :lsp:kotlin's runtime classpath, resolved with the app's versions.
 	val payloadRuntime =
 		configurations.create("kotlinPayload$variantName") {
-			isCanBeConsumed = false
-			isCanBeResolved = true
+			likeAppRuntime()
 			shouldResolveConsistentlyWith(appRuntime)
-			attributes {
-				appRuntime.attributes.keySet().forEach { key ->
-					@Suppress("UNCHECKED_CAST")
-					attribute(key as Attribute<Any>, appRuntime.attributes.getAttribute(key)!!)
-				}
-			}
 		}
 	dependencies.add(payloadRuntime.name, projects.lsp.kotlin)
+
+	// The graph a build that links :lsp:kotlin resolves, where conflict resolution can pick a newer version than
+	// the app's. Only the verify task resolves it.
+	val linkedRuntime =
+		configurations.create("kotlinPayloadLinked$variantName") {
+			likeAppRuntime()
+			setExtendsFrom(appRuntime.extendsFrom)
+		}
+	dependencies.add(linkedRuntime.name, projects.lsp.kotlin)
 
 	fun volatileFiles(type: String): Pair<Provider<List<File>>, FileCollection> {
 		val mine = payloadRuntime.androidArtifacts(type)
@@ -907,6 +937,8 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 			volatileJars.from(volatileClasses, volatileResources)
 			volatileDexJar.set(dexVolatile.flatMap { it.outputJar })
 			appJars.from(appClasses)
+			linkedVersions.set(linkedRuntime.kotlinPayloadModuleVersions())
+			appVersions.set(appRuntime.kotlinPayloadModuleVersions())
 			libraryJar.set(kotlinPayloadAndroidJar)
 			d8Jar.from(kotlinPayloadD8)
 			reportFile.set(layout.buildDirectory.file("kotlinPayload/$variantName/verify.txt"))

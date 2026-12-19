@@ -242,6 +242,15 @@ class KotlinPayloadArchiveTest {
 	}
 
 	@Test
+	fun `a module the linked graph resolves newer than the app is a downgrade`() {
+		val linked = mapOf("g:lib" to "2.0", "g:same" to "1.0", "g:payload-only" to "3.0")
+		val app = mapOf("g:lib" to "1.0", "g:same" to "1.0", "g:app-only" to "4.0")
+
+		assertThat(KotlinPayloadArchive.downgrades(linked, app))
+			.containsExactly("g:lib: a build that links :lsp:kotlin resolves 2.0, the payload gets the app's 1.0")
+	}
+
+	@Test
 	fun `at most limit classes are listed`() {
 		val many = (1..5).map { "p/C$it.class" to "c" }.toTypedArray()
 		val problems =

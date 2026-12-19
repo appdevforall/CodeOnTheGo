@@ -208,6 +208,22 @@ internal object KotlinPayloadArchive {
 		return result
 	}
 
+	/**
+	 * The modules a build that links `:lsp:kotlin` would resolve newer than the app does. The payload resolves
+	 * consistently with the app, so it gets the app's older version, and code built against the newer one can
+	 * fail at run time. [linked] and [app] map `group:module` to the resolved version.
+	 */
+	fun downgrades(
+		linked: Map<String, String>,
+		app: Map<String, String>,
+	): List<String> =
+		linked
+			.filter { (module, version) -> app[module]?.let { it != version } == true }
+			.toSortedMap()
+			.map { (module, version) ->
+				"$module: a build that links :lsp:kotlin resolves $version, the payload gets the app's ${app[module]}"
+			}
+
 	private val DEX_NAME = Regex("""classes(\d*)\.dex""")
 
 	private fun isResource(name: String): Boolean =
