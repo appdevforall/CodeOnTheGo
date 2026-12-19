@@ -6,6 +6,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -76,18 +77,22 @@ class ProcessTreeTest {
 	}
 
 	/**
-	 * Runs [block] with a running `sleep` as the root, its stat readable on the first read only, as
-	 * with an EMFILE that starts once kill() has checked the root. The signaller sends nothing, so only
-	 * a stop through [Process] ends the sleep.
+	 * Runs [block] with a running `sleep` as the root, its stat readable on the first [goodReads] reads
+	 * only, then failing with [failure]: by default an EMFILE that starts once kill() has checked the
+	 * root. The signaller sends nothing, so only a stop through [Process] ends the sleep.
 	 */
-	private fun withRootUnreadableAfterFirstRead(block: (process: Counting, root: ProcessTree.Proc) -> Unit) {
+	private fun withRootStatFailing(
+		goodReads: Int = 1,
+		failure: () -> IOException = { IOException("EMFILE") },
+		block: (process: Counting, root: ProcessTree.Proc) -> Unit,
+	) {
 		val realStat = ProcessTree.statText
 		val process = ProcessBuilder("sleep", "30").start()
 		try {
 			val root = checkNotNull(ProcessTree.rootOf(process)) { "no root for $process" }
 			val reads = AtomicInteger()
 			ProcessTree.statText = { pid ->
-				if (pid == root.pid && reads.incrementAndGet() > 1) throw IOException("EMFILE") else realStat(pid)
+				if (pid == root.pid && reads.incrementAndGet() > goodReads) throw failure() else realStat(pid)
 			}
 			block(Counting(process), root)
 		} finally {
@@ -98,7 +103,7 @@ class ProcessTreeTest {
 
 	@Test
 	fun `a root whose stat fails only when SIGTERM is sent is still stopped at once`() {
-		withRootUnreadableAfterFirstRead { process, root ->
+		withRootStatFailing { process, root ->
 			val start = System.nanoTime()
 			val stopped = ProcessTree.kill(process, root, listOf(root), graceMs = 2_000) { _, _ -> }
 			val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
@@ -112,7 +117,7 @@ class ProcessTreeTest {
 
 	@Test
 	fun `a root whose stat fails only when SIGKILL is sent is still killed at once`() {
-		withRootUnreadableAfterFirstRead { process, root ->
+		withRootStatFailing { process, root ->
 			val start = System.nanoTime()
 			val stopped = ProcessTree.kill(process, root, listOf(root), graceMs = 0) { _, _ -> }
 			val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
@@ -124,11 +129,37 @@ class ProcessTreeTest {
 		}
 	}
 
+	// The sleep keeps running, so [Process.isAlive] stays true: it stands for the moment between the
+	// JVM reaping the root and marking it exited, when the root's pid may already be someone else's.
+	private val gone = { FileNotFoundException("/proc/<pid>/stat (No such file or directory)") }
+
+	@Test
+	fun `a root with no proc entry when SIGTERM is sent is not destroyed`() {
+		withRootStatFailing(failure = gone) { process, root ->
+			ProcessTree.kill(process, root, listOf(root), graceMs = 100) { _, _ -> }
+
+			assertWithMessage("Process.destroy() calls").that(process.destroys).isEqualTo(0)
+		}
+	}
+
+	@Test
+	fun `a root with no proc entry when kill starts counts as exited`() {
+		withRootStatFailing(goodReads = 0, failure = gone) { process, root ->
+			val stopped = ProcessTree.kill(process, root, listOf(root), graceMs = 0) { _, _ -> }
+
+			assertThat(stopped).isFalse()
+			assertWithMessage("Process.destroyForcibly() calls").that(process.forcibleDestroys).isEqualTo(0)
+		}
+	}
+
 	/**
 	 * Runs [block] with the root of `sh -c 'sleep 30 & echo $!; wait'`, the pid of its sleep, and the
-	 * root's stat unreadable, as with EMFILE.
+	 * root's stat failing with [failure], by default an EMFILE.
 	 */
-	private fun withUnreadableRoot(block: (process: Process, root: ProcessTree.Proc, childPid: Long) -> Unit) {
+	private fun withUnreadableRoot(
+		failure: () -> IOException = { IOException("EMFILE") },
+		block: (process: Process, root: ProcessTree.Proc, childPid: Long) -> Unit,
+	) {
 		val realStat = ProcessTree.statText
 		val process = ProcessBuilder("sh", "-c", "sleep 30 & echo \$!; wait").start()
 		var childPid = -1L
@@ -142,7 +173,7 @@ class ProcessTreeTest {
 					.toLong()
 			assertThat(ProcessTree.descendants(root.pid).map { it.pid }).contains(childPid)
 
-			ProcessTree.statText = { pid -> if (pid == root.pid) throw IOException("EMFILE") else realStat(pid) }
+			ProcessTree.statText = { pid -> if (pid == root.pid) throw failure() else realStat(pid) }
 			block(process, root, childPid)
 		} finally {
 			ProcessTree.statText = realStat
@@ -165,6 +196,15 @@ class ProcessTreeTest {
 	fun `an unreadable root that has been reaped drops its children, which may be another process's`() {
 		withUnreadableRoot { process, root, _ ->
 			val tree = ProcessTree.snapshot(root, AliveAs(process, alive = false))
+
+			assertThat(tree).containsExactly(root)
+		}
+	}
+
+	@Test
+	fun `a root with no proc entry drops its children even before the JVM marks it exited`() {
+		withUnreadableRoot(failure = gone) { process, root, _ ->
+			val tree = ProcessTree.snapshot(root, AliveAs(process, alive = true))
 
 			assertThat(tree).containsExactly(root)
 		}
