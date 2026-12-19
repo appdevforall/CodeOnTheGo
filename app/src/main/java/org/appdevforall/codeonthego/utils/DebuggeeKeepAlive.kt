@@ -52,11 +52,15 @@ internal object DebuggeeKeepAlive {
 							send(false)
 						}
 					}.first()
-				if (!started || state.value < DebuggerConnectionState.ATTACHED) return@launch
+				if (!started || state.value < DebuggerConnectionState.ATTACHED) {
+					log.info("Not holding {}: the launched activity was not prepared while attached", authority)
+					return@launch
+				}
 				val client: ContentProviderClient =
 					runCatching { context.applicationContext.contentResolver.acquireUnstableContentProviderClient(authority) }
 						.onFailure { log.warn("Cannot hold {}", authority, it) }
 						.getOrNull() ?: return@launch
+				log.info("Holding {}", authority)
 				try {
 					state.first { it < DebuggerConnectionState.ATTACHED }
 				} finally {
