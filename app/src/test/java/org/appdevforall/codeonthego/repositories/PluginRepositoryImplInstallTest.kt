@@ -46,6 +46,8 @@ class PluginRepositoryImplInstallTest {
 						)
 					// The install swaps the file inside the load lock, and refuses while the old build is loaded.
 					coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
+					// Both overloads load, so only the recorded count tells which one ran.
+					coEvery { loadPlugins() } answers { loaded = true }
 					coEvery { loadPlugins(any()) } coAnswers {
 						loaded = true
 						firstArg<suspend () -> Unit>()()
@@ -60,6 +62,36 @@ class PluginRepositoryImplInstallTest {
 			assertThat(pluginsDir.list()!!.toList()).containsExactly(expected)
 			// ADFA-7383: the error bar stops naming a plugin once a fixed build loads.
 			assertThat(recorded).isEqualTo(1)
+		}
+
+	@Test
+	fun aBuildThatFailsToLoadLeavesNoFailureBehind() =
+		runTest {
+			val build = temp.newFile("incoming.cgp").apply { writeText("broken build") }
+			val forgotten = mutableListOf<String>()
+			val manager =
+				mockk<PluginManager>(relaxed = true) {
+					every { getPluginValidation(any()) } returns
+						Result.success(
+							PluginValidation(
+								manifest = PluginManifest(ID, "Example", "1.0", "", "", "Main", "1.0"),
+								isDebug = false,
+								iconDayEntryExists = false,
+								iconNightEntryExists = false,
+							),
+						)
+					coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
+					coEvery { loadPlugins(any()) } coAnswers { firstArg<suspend () -> Unit>()() }
+					every { getPlugin(ID) } returns null
+				}
+
+			val result =
+				PluginRepositoryImpl({ manager }, temp.newFolder("plugins"), forgetLoadFailure = { forgotten += it })
+					.installPluginFromFile(build)
+
+			assertThat(result.isFailure).isTrue()
+			// The old build was uninstalled and the new one deleted, so the bar must not name the plugin.
+			assertThat(forgotten).containsExactly(ID)
 		}
 
 	@Test

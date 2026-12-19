@@ -180,6 +180,8 @@ class PluginRepositoryImpl(
 					// The new package replaced the previous one but failed to load. Remove the broken
 					// artifact so subsequent loadPlugins() calls don't keep retrying it.
 					finalFile.delete()
+					// The old build was uninstalled above, so the plugin is gone: the install error names it.
+					forgetLoadFailure(pluginId)
 					throw IllegalStateException(
 						manager.getLoadError(pluginId)
 							?: "Plugin \"$pluginId\" was installed but failed to load.",

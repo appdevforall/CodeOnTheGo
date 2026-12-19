@@ -17,10 +17,12 @@ interface FailureLog {
 }
 
 /**
- * The plugins that failed to load at the last start-up, bundled and user-installed alike, and whether
- * the user has been told (ADFA-7383). [update] replaces the list after each load, keeping a failure
+ * The plugins that failed in the last recorded load, bundled and user-installed alike, and whether
+ * the user has been told (ADFA-7383). Loads are recorded at start-up, in setup's reload, and in the
+ * Add-ons Manager's installs and reloads. [update] replaces the list after each one, keeping a failure
  * the user was told about as told while its message stays the same, so a plugin that fails every
- * start shows the bar once. A plugin that loads again drops out, and if it fails later it is new.
+ * load shows the bar once. A plugin that loads again drops out, as does one that is no longer
+ * installed ([forget]), and if it fails later it is new.
  *
  * Kept apart from [BundledAddonsRecord], whose failures are the bundle's rejected copies and are
  * replaced with each sync. A missing or unreadable file reads as no failures.

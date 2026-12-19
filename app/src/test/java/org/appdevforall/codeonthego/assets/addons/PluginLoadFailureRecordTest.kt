@@ -137,6 +137,8 @@ class PluginLoadFailureRecordTest {
 		writeBundle(failure)
 
 		// recordLoad reads the failures after it has read the bundle record and before it drops them.
+		// Before ADFA-7383's fix it read them first, so this mark was seen by update; the window it had,
+		// between update and the drop, has no hook, and this test pins the carry-over instead.
 		recordLoad {
 			bundle.markReported(listOf(failure))
 			mapOf("com.example.one" to "boom")
