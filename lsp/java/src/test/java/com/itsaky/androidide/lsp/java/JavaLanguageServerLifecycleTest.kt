@@ -18,15 +18,18 @@
 package com.itsaky.androidide.lsp.java
 
 import com.google.common.truth.Truth.assertThat
+import com.itsaky.androidide.actions.ActionData
 import com.itsaky.androidide.javac.services.fs.CacheFSInfoSingleton
 import com.itsaky.androidide.javac.services.fs.CachingJarFileSystemProvider
 import com.itsaky.androidide.lsp.api.IServerSettings
+import com.itsaky.androidide.lsp.java.actions.BaseJavaCodeAction
 import com.itsaky.androidide.lsp.java.compiler.JavaCompilerService
 import com.itsaky.androidide.lsp.java.compiler.SourceFileManager
 import com.itsaky.androidide.lsp.models.DiagnosticResult
 import com.itsaky.androidide.lsp.models.FailureType
 import com.itsaky.androidide.lsp.models.LSPFailure
 import com.itsaky.androidide.projects.IProjectManager
+import com.itsaky.androidide.projects.api.ModuleProject
 import com.itsaky.androidide.projects.api.Workspace
 import com.itsaky.androidide.utils.Environment
 import io.mockk.every
@@ -372,6 +375,98 @@ class JavaLanguageServerLifecycleTest {
 			releaseReset.countDown()
 			executor.shutdownNow()
 			unmockkStatic(SourceFileManager::class)
+		}
+	}
+
+	// Applying a completion looks its compiler up just after the completion's own text change, whose
+	// onContentChange() holds the lock for a moment on another thread.
+	@Test
+	fun `a main-thread lookup waits out a brief hold of the lock`() {
+		val server = newServer()
+		val held = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val provider = mockk<JavaCompilerProvider>()
+		every { provider.destroy() } answers {
+			held.countDown()
+			release.await(10, TimeUnit.SECONDS)
+			Unit
+		}
+		val projectManager = mockk<IProjectManager>(relaxed = true)
+		every { projectManager.findModuleForFile(any<Path>(), any()) } returns null
+		mockkStatic(JavaCompilerProvider::class)
+		mockkObject(IProjectManager.Companion)
+		try {
+			every { JavaCompilerProvider.getInstance() } returns provider
+			every { IProjectManager.getInstance() } returns projectManager
+			val holder = thread { server.handleFailure(LSPFailure(FailureType.COMPLETION, IllegalStateException("test"))) }
+			assertThat(held.await(5, TimeUnit.SECONDS)).isTrue()
+			val file = temporaryFolder.newFile("A.java").toPath()
+			val lookup = thread { JavaCompilerProvider.forFileIfReady(file) }
+			// Release once the lookup waits for the lock; without the wait it is already done.
+			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (lookup.isAlive && lookup.state != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+				Thread.yield()
+			}
+			release.countDown()
+			holder.join(10_000)
+			lookup.join(10_000)
+
+			verify { projectManager.findModuleForFile(file, false) }
+		} finally {
+			release.countDown()
+			unmockkObject(IProjectManager.Companion)
+			unmockkStatic(JavaCompilerProvider::class)
+		}
+	}
+
+	// Code actions apply their rewrite in postExec, on the main thread.
+	@Test
+	fun `a code action applied on the main thread does not wait for a running reset`() {
+		val server = newServer()
+		server.setupWithProject(emptyWorkspace())
+		val resetEntered = CountDownLatch(1)
+		val releaseReset = CountDownLatch(1)
+		val projectManager = mockk<IProjectManager>(relaxed = true)
+		every { projectManager.findModuleForFile(any<Path>(), any()) } returns mockk<ModuleProject>(relaxed = true)
+		val action = RecordingCodeAction()
+		val executor = Executors.newSingleThreadExecutor()
+		mockkStatic(SourceFileManager::class)
+		mockkObject(IProjectManager.Companion)
+		try {
+			every { SourceFileManager.clearCache() } answers {
+				resetEntered.countDown()
+				releaseReset.await(10, TimeUnit.SECONDS)
+				CompletableFuture.completedFuture(null)
+			}
+			val file = temporaryFolder.newFile("A.java")
+			val resetting = thread { runCatching { server.getCompiler(file.toPath()) } }
+			assertThat(resetEntered.await(10, TimeUnit.SECONDS)).isTrue()
+			every { IProjectManager.getInstance() } returns projectManager
+			val data = ActionData.create(mockk(relaxed = true)).apply { put(File::class.java, file) }
+
+			executor.submit { action.performCodeAction(data, mockk(relaxed = true)) }.get(5, TimeUnit.SECONDS)
+
+			assertThat(action.failed).isTrue()
+			releaseReset.countDown()
+			resetting.join(10_000)
+		} finally {
+			releaseReset.countDown()
+			executor.shutdownNow()
+			unmockkObject(IProjectManager.Companion)
+			unmockkStatic(SourceFileManager::class)
+		}
+	}
+
+	private class RecordingCodeAction : BaseJavaCodeAction() {
+		override val id = "test.recording"
+		override var label = "Recording"
+		override val titleTextRes = 0
+		var failed = false
+
+		override suspend fun execAction(data: ActionData): Any = Unit
+
+		override fun onPerformCodeActionFailed(data: ActionData) {
+			failed = true
 		}
 	}
 

@@ -94,6 +94,7 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import java.util.function.Supplier
@@ -176,6 +177,9 @@ class JavaLanguageServer : ILanguageServer {
 	companion object {
 		const val SERVER_ID = "ide.lsp.java"
 		private val log = LoggerFactory.getLogger(JavaLanguageServer::class.java)
+
+		// How long a main-thread lookup waits for the lifecycle lock: under three frames.
+		private const val IF_READY_LOCK_WAIT_MS = 40L
 	}
 
 	// Code actions, the debugger and edit handlers get compilers from JavaCompilerProvider's static
@@ -208,7 +212,17 @@ class JavaLanguageServer : ILanguageServer {
 				lookup: Supplier<T>,
 				whenNotReady: Supplier<T>,
 			): T {
-				if (!compilerLifecycleLock.tryLock()) {
+				// A short wait, not none: onContentChange() holds the lock for microseconds on every
+				// keystroke, including the one a completion's own text makes just before this runs.
+				// A reset or a first compiler build holds it far longer.
+				val locked =
+					try {
+						compilerLifecycleLock.tryLock(IF_READY_LOCK_WAIT_MS, TimeUnit.MILLISECONDS)
+					} catch (e: InterruptedException) {
+						Thread.currentThread().interrupt()
+						false
+					}
+				if (!locked) {
 					return whenNotReady.get()
 				}
 				try {
