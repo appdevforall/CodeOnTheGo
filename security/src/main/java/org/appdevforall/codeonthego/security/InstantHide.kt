@@ -62,6 +62,8 @@ object InstantHide {
 	private var onHide: (Context) -> Unit = {}
 
 	/**
+	 * Also starts the check for a wiped install ([Neutralization]), so the first screen rarely waits.
+	 *
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
 	 *   every hide, before the disguise starts.
 	 */
@@ -69,17 +71,17 @@ object InstantHide {
 		application: Application,
 		onHide: (Context) -> Unit,
 	) {
+		Neutralization.prefetch(application)
 		this.onHide = onHide
 		application.registerActivityLifecycleCallbacks(Callbacks)
 	}
 
 	/**
 	 * Shows the disguise and finishes [activity] if the disguise is engaged or the install is
-	 * neutralized (ADFA-6510): a wipe, or the tamper fingerprint, leaves it the disguise for good. The
-	 * markers are checked only when the hidden flag is clear: two file stats and a launcher-label
-	 * lookup. An entry point whose
-	 * onCreate does work calls this right after `super.onCreate` and returns when it is true, so the
-	 * work never starts; the lifecycle callback has already redirected, and this does not repeat it.
+	 * neutralized (ADFA-6510): a wipe, or the tamper fingerprint, leaves it the disguise for good. That
+	 * is asked only when the hidden flag is clear, and [Neutralization] answers it from memory. An entry
+	 * point whose onCreate does work calls this right after `super.onCreate` and returns when it is true,
+	 * so the work never starts; the lifecycle callback has already redirected, and this does not repeat it.
 	 */
 	fun redirectIfHidden(activity: Activity): Boolean {
 		if (activity is CryptogramActivity || !(state.hidden || state.neutralized(activity))) return false
