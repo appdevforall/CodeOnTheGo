@@ -357,6 +357,7 @@ class JavaLanguageServerLifecycleTest {
 			every { SourceFileManager.clearCache() } answers {
 				resetEntered.countDown()
 				releaseReset.await(10, TimeUnit.SECONDS)
+				CompletableFuture.completedFuture(null)
 			}
 			val file = temporaryFolder.newFile("A.java").toPath()
 			val resetting = thread { runCatching { server.getCompiler(file) } }
