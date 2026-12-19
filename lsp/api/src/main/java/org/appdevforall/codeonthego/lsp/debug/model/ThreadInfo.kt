@@ -100,4 +100,7 @@ enum class ThreadState(
 	MONITOR,
 	WAITING,
 	NOT_STARTED(false),
+
+	/** Held by the debugger, whatever the thread was doing when it was stopped. */
+	SUSPENDED,
 }

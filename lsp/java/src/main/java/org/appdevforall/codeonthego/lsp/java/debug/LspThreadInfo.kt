@@ -216,7 +216,7 @@ internal class LspThreadInfo(
 			val group = runCatching { jdiThread.threadGroup()?.name() }.getOrNull() ?: "<unknown>"
 			val state =
 				runCatching {
-					threadStateOf(jdiThread.status())
+					threadStateOf(jdiThread.status(), jdiThread.isSuspended)
 				}.getOrDefault(LspThreadState.UNKNOWN)
 
 			ThreadDescriptor(
@@ -263,6 +263,18 @@ internal class LspThreadInfo(
 
 		return cachedFrames
 	}
+}
+
+// JDI's status is the thread's own Java state: a thread stopped at a breakpoint still reads
+// RUNNING. A live thread the debugger holds is shown as suspended instead.
+internal fun threadStateOf(
+	state: Int,
+	isSuspended: Boolean,
+) = when (state) {
+	ThreadReference.THREAD_STATUS_UNKNOWN -> LspThreadState.UNKNOWN
+	ThreadReference.THREAD_STATUS_ZOMBIE -> LspThreadState.ZOMBIE
+	ThreadReference.THREAD_STATUS_NOT_STARTED -> LspThreadState.NOT_STARTED
+	else -> if (isSuspended) LspThreadState.SUSPENDED else threadStateOf(state)
 }
 
 private fun threadStateOf(state: Int) =
