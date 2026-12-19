@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
@@ -93,14 +94,16 @@ class SourceFileManagerTestScopesTest {
 	fun `clearCache closes an idle manager at once`() {
 		val manager = SourceFileManager.forModule(module)
 
-		SourceFileManager.clearCache()
+		val closed = SourceFileManager.clearCache()
 
 		assertThat(manager.isClosed).isTrue()
+		assertThat(closed.isDone).isTrue()
 	}
 
 	@Test
 	fun `clearCache closes a manager only once no compile holds its lock, without waiting for it`() {
 		val manager = SourceFileManager.forModule(module)
+		lateinit var closed: CompletableFuture<Void>
 		val held = CountDownLatch(1)
 		val release = CountDownLatch(1)
 		val holder =
@@ -116,11 +119,15 @@ class SourceFileManagerTestScopesTest {
 		try {
 			assertThat(held.await(5, TimeUnit.SECONDS)).isTrue()
 			// Shutdown calls clearCache() and must not block (ILanguageServer.shutdown).
-			val clearer = thread(isDaemon = true) { SourceFileManager.clearCache() }
+			var cleared: CompletableFuture<Void>? = null
+			val clearer = thread(isDaemon = true) { cleared = SourceFileManager.clearCache() }
 			clearer.join(2_000)
 			assertThat(clearer.isAlive).isFalse()
 			// Not closed under a running compile (ADFA-7537); the next compile gets a new manager.
 			assertThat(manager.isClosed).isFalse()
+			// The JAR file systems that compile reads must outlive it, so shutdown waits on this.
+			assertThat(cleared!!.isDone).isFalse()
+			closed = cleared!!
 			assertThat(SourceFileManager.forModule(module)).isNotSameInstanceAs(manager)
 		} finally {
 			release.countDown()
@@ -132,6 +139,7 @@ class SourceFileManagerTestScopesTest {
 			Thread.sleep(10)
 		}
 		assertThat(manager.isClosed).isTrue()
+		closed.get(5, TimeUnit.SECONDS)
 	}
 
 	@Test
