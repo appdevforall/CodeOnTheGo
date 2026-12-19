@@ -62,16 +62,9 @@ internal object KotlinPayloadArchive {
 
 	/** SHA-256 over each file entry's name and the SHA-256 of its uncompressed bytes, sorted by name. */
 	private fun contentHash(jar: File): String {
-		val lines =
-			ZipFile(jar).use { zip ->
-				zip
-					.entries()
-					.asSequence()
-					.filterNot { it.isDirectory }
-					.map { entry -> "${entry.name}\u0000${zip.getInputStream(entry).use { sha256(it.readBytes()) }}\n" }
-					.sorted()
-					.toList()
-			}
+		val lines = mutableListOf<String>()
+		forEachFile(jar) { name, read -> lines += "$name\u0000${sha256(read())}\n" }
+		lines.sort()
 		val digest = MessageDigest.getInstance("SHA-256")
 		lines.forEach { digest.update(it.toByteArray()) }
 		return hex(digest.digest())
@@ -114,7 +107,7 @@ internal object KotlinPayloadArchive {
 	/**
 	 * Writes [out]: the `classes*.dex` files of [dexDir] STORED, so the runtime can map them, then every
 	 * resource of [jars]. Entries are sorted and carry one fixed time, so equal inputs give equal bytes.
-	 * Fails when two jars hold different files at one path; identical copies are kept once.
+	 * Fails when two jars hold different files at one path; identical copies are kept once. A jar may be a directory.
 	 */
 	fun writeArchive(
 		dexDir: File,
@@ -136,16 +129,14 @@ internal object KotlinPayloadArchive {
 
 		val resources = sortedMapOf<String, Pair<ByteArray, File>>()
 		for (jar in jars) {
-			ZipFile(jar).use { zip ->
-				for (entry in zip.entries()) {
-					if (entry.isDirectory || !isResource(entry.name)) continue
-					val bytes = zip.getInputStream(entry).use { it.readBytes() }
-					val previous = resources[entry.name]
-					if (previous == null) {
-						resources[entry.name] = bytes to jar
-					} else if (!previous.first.contentEquals(bytes)) {
-						error("${entry.name} differs between ${previous.second.name} and ${jar.name}")
-					}
+			forEachFile(jar) { name, read ->
+				if (!isResource(name)) return@forEachFile
+				val bytes = read()
+				val previous = resources[name]
+				if (previous == null) {
+					resources[name] = bytes to jar
+				} else if (!previous.first.contentEquals(bytes)) {
+					error("$name differs between ${previous.second.name} and ${jar.name}")
 				}
 			}
 		}
@@ -227,23 +218,31 @@ internal object KotlinPayloadArchive {
 
 	private val SIGNATURE = Regex("""META-INF/[^/]+\.(SF|RSA|DSA|EC)""")
 
-	// Artifact views can hand over a class directory instead of a jar.
 	private fun entryNames(jar: File): List<String> =
+		mutableListOf<String>().also { names -> forEachFile(jar) { name, _ -> names += name } }
+
+	/**
+	 * Calls [action] with the path and a reader of each file in [jar]. A project dependency's artifact can be
+	 * a directory instead of a jar (`android-java-res` of `:lsp:kotlin` is), so a directory counts like a jar.
+	 */
+	private fun forEachFile(
+		jar: File,
+		action: (name: String, read: () -> ByteArray) -> Unit,
+	) {
 		if (jar.isDirectory) {
 			jar
 				.walk()
 				.filter { it.isFile }
-				.map { it.relativeTo(jar).invariantSeparatorsPath }
-				.toList()
+				.sortedBy { it.relativeTo(jar).invariantSeparatorsPath }
+				.forEach { file -> action(file.relativeTo(jar).invariantSeparatorsPath, file::readBytes) }
 		} else {
 			ZipFile(jar).use { zip ->
-				zip
-					.entries()
-					.asSequence()
-					.map { it.name }
-					.toList()
+				for (entry in zip.entries()) {
+					if (!entry.isDirectory) action(entry.name) { zip.getInputStream(entry).use { it.readBytes() } }
+				}
 			}
 		}
+	}
 
 	private fun classes(jars: List<File>): Set<String> =
 		jars

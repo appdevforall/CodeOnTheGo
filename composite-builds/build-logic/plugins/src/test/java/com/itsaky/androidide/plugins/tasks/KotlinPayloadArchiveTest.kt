@@ -99,6 +99,26 @@ class KotlinPayloadArchiveTest {
 	}
 
 	@Test
+	fun `a resource directory counts like a jar`() {
+		val dir = tmp.newFolder("java-res")
+		File(dir, "META-INF/kt-lsp").mkdirs()
+		File(dir, "META-INF/kt-lsp/kt-lsp.xml").writeText("<kt/>")
+		File(dir, "org/x").mkdirs()
+		File(dir, "org/x/A.class").writeText("a")
+
+		ZipFile(write(dexDir("classes.dex"), compiler, dir)).use { zip ->
+			assertThat(
+				zip
+					.entries()
+					.asSequence()
+					.map { it.name }
+					.toList(),
+			).containsExactly("classes.dex", "META-INF/extensions/compiler.xml", "META-INF/kt-lsp/kt-lsp.xml").inOrder()
+			assertThat(zip.getInputStream(zip.getEntry("META-INF/kt-lsp/kt-lsp.xml")).readBytes().decodeToString()).isEqualTo("<kt/>")
+		}
+	}
+
+	@Test
 	fun `no dex fails`() {
 		assertThrows(IllegalArgumentException::class.java) { write(dexDir("other.txt"), compiler) }
 	}
