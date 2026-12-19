@@ -32,7 +32,7 @@ object GradleCacheDirs {
 	 * `build` holds the user's source, and so does a module named `build`, which has its own script.
 	 */
 	fun isCache(dir: File): Boolean {
-		if (dir.name !in NAMES) return false
+		if (dir.name !in NAMES || !dir.isDirectory) return false
 		val parent = dir.parentFile ?: return false
 		return SCRIPTS.any { File(parent, it).isFile } && SCRIPTS.none { File(dir, it).isFile }
 	}

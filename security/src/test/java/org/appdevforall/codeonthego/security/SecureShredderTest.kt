@@ -122,6 +122,28 @@ class SecureShredderTest {
 		assertThat(project.exists()).isFalse()
 	}
 
+	@Test
+	fun `a build folder is fast-deleted even when its script is listed before it`() {
+		// The cache test looks for the script beside build. Had the script been shredded before build was
+		// tested, build would have been overwritten file by file.
+		val module = tmp.newFolder("MyApp", "app")
+		File(module, "build.gradle.kts").writeText("")
+		File(module, "build").mkdirs()
+		File(module, "build/out.bin").writeBytes(ByteArray(64))
+		val listed = SecureShredder.listEntries
+		SecureShredder.listEntries = { dir -> dir.listFiles()?.sortedByDescending { it.isFile }?.toTypedArray() }
+		val count =
+			try {
+				SecureShredder.shredTree(module, random, isCacheDir = GradleCacheDirs::isCache)
+			} finally {
+				SecureShredder.listEntries = listed
+			}
+
+		// Only the script is shredded; out.bin is fast-deleted with build.
+		assertThat(count).isEqualTo(1)
+		assertThat(module.exists()).isFalse()
+	}
+
 	/** A folder outside the wipe holding one file, as a link in a target might point to. */
 	private fun outsideFolder(): File = tmp.newFolder("outside").also { File(it, "photo.jpg").writeText("keep") }
 
