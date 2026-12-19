@@ -96,6 +96,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -154,7 +155,18 @@ class JavaLanguageServer : ILanguageServer {
 	 */
 	@VisibleForTesting
 	internal val isShutDown: Boolean
-		get() = compilerLifecycleLock.withLock { compilerLifecycle == CompilerLifecycle.SHUTDOWN }
+		get() = shutdownRequested
+
+	// Set first thing in shutdown(), outside the lock, so nothing builds javac state while a deferred
+	// teardown waits for the lock.
+	@Volatile
+	private var shutdownRequested = false
+
+	/** Completes once [shutdown]'s javac teardown has run; it may wait for a reset in flight. */
+	@VisibleForTesting
+	@Volatile
+	internal var teardown: CompletableFuture<Void>? = null
+		private set
 
 	val settings: IServerSettings
 		get() {
@@ -170,6 +182,11 @@ class JavaLanguageServer : ILanguageServer {
 	companion object {
 		const val SERVER_ID = "ide.lsp.java"
 		private val log = LoggerFactory.getLogger(JavaLanguageServer::class.java)
+
+		// The latest teardown that shutdown() deferred. The javac caches it clears are static, so the
+		// next server's reset waits for it rather than have its new state cleared.
+		@Volatile
+		private var lastTeardown: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
 	}
 
 	init {
@@ -212,28 +229,47 @@ class JavaLanguageServer : ILanguageServer {
 	}
 
 	override fun shutdown() {
+		shutdownRequested = true
 		(this.debugAdapter as? AutoCloseable?)?.close()
-		compilerLifecycleLock.withLock {
-			// Blocks here if a reset is in flight (RESETTING can only be observed by another
-			// thread while the lock is held, never by us once we've acquired it), so this never
-			// races ensureProjectReset()'s own destroy/rebuild.
-			var fileManagersClosed: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
-			if (javacUsed) {
-				tearDown("javac compilers") { JavaCompilerProvider.getInstance().destroy() }
-				tearDown("source file managers") { fileManagersClosed = SourceFileManager.clearCache() }
-			}
-			// Whatever the lifecycle: project open fills this file-attribute cache and reads the boot
-			// classpath through the cached JAR file systems (ModuleProject.indexClasspaths()) even when
-			// no Java file is ever used, and a JAR whose listing changed leaves a retired file system.
-			tearDown("file attribute cache") { CacheFSInfoSingleton.clearCache() }
-			tearDown("JAR file systems") { closeOnceUnread(detachAll(), fileManagersClosed) }
-			compilerLifecycle = CompilerLifecycle.SHUTDOWN
-		}
 		EventBus.getDefault().unregister(this)
 		timer.cancel()
 		serverScope.cancel()
-		// Last, so a throwing listener cannot skip the rest; the listings would otherwise outlive the project.
-		JarListingCache.SHARED.clear()
+		// Runs on the main thread (onPause), so it must not wait out a reset or a compiler build that
+		// holds the lock: the teardown then runs on a daemon thread once the lock is free.
+		if (compilerLifecycleLock.tryLock()) {
+			try {
+				tearDownJavacState()
+			} finally {
+				compilerLifecycleLock.unlock()
+			}
+			teardown = CompletableFuture.completedFuture(null)
+		} else {
+			val done = CompletableFuture<Void>()
+			teardown = done
+			lastTeardown = done
+			thread(isDaemon = true, name = "JavaLanguageServerShutdown") {
+				compilerLifecycleLock.withLock { tearDownJavacState() }
+				done.complete(null)
+			}
+		}
+	}
+
+	// Guarded by compilerLifecycleLock. Never throws: every step goes through tearDown().
+	private fun tearDownJavacState() {
+		var fileManagersClosed: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
+		if (javacUsed) {
+			tearDown("javac compilers") { JavaCompilerProvider.getInstance().destroy() }
+			tearDown("source file managers") { fileManagersClosed = SourceFileManager.clearCache() }
+		}
+		// Whatever the lifecycle: project open fills this file-attribute cache and reads the boot
+		// classpath through the cached JAR file systems (ModuleProject.indexClasspaths()) even when
+		// no Java file is ever used, and a JAR whose listing changed leaves a retired file system.
+		tearDown("file attribute cache") { CacheFSInfoSingleton.clearCache() }
+		tearDown("JAR file systems") { closeOnceUnread(detachAll(), fileManagersClosed) }
+		compilerLifecycle = CompilerLifecycle.SHUTDOWN
+		// After the javac teardown, so a reset still running when shutdown was called cannot refill it;
+		// the listings would otherwise outlive the project.
+		tearDown("JAR listings") { JarListingCache.SHARED.clear() }
 	}
 
 	/**
@@ -317,7 +353,7 @@ class JavaLanguageServer : ILanguageServer {
 			// SHUTDOWN is terminal. A server whose javac state has been destroyed does not come
 			// back because a project happened to open afterwards; reviving it here would rebuild
 			// compilers nothing is going to shut down again (found in review).
-			if (compilerLifecycle == CompilerLifecycle.SHUTDOWN) {
+			if (shutdownRequested) {
 				log.debug("setupWithProject() ignored: this server has been shut down.")
 				return
 			}
@@ -347,8 +383,12 @@ class JavaLanguageServer : ILanguageServer {
 	private fun ensureProjectReset() {
 		compilerLifecycleLock.withLock {
 			// PENDING is the only state a reset starts from; SHUTDOWN in particular is terminal.
-			if (compilerLifecycle != CompilerLifecycle.PENDING) return
+			if (compilerLifecycle != CompilerLifecycle.PENDING || shutdownRequested) return
 			val workspace = pendingWorkspace ?: return
+			// Not our own, which waits for this lock: a shutdown() since the check above sets teardown
+			// before lastTeardown.
+			val priorTeardown = lastTeardown
+			if (priorTeardown !== teardown) priorTeardown.join()
 			pendingWorkspace = null
 			compilerLifecycle = CompilerLifecycle.RESETTING
 			// Set before the reset runs: a reset that fails partway may still have built compilers.
@@ -541,7 +581,7 @@ class JavaLanguageServer : ILanguageServer {
 			// Nothing to hand out once the javac state is gone: NO_MODULE_COMPILER is the same
 			// answer this returns for a non-Java file, and it does not resurrect what shutdown()
 			// destroyed.
-			if (compilerLifecycle == CompilerLifecycle.SHUTDOWN) {
+			if (shutdownRequested) {
 				return@withLock JavaCompilerService.NO_MODULE_COMPILER
 			}
 			// Before the reset: with no project queued yet it returns at once, and a compiler is still
@@ -577,7 +617,7 @@ class JavaLanguageServer : ILanguageServer {
 		// reset can't destroy() these compilers in between.
 		compilerLifecycleLock.withLock {
 			// A document change after shutdown has no compiler to tell, and must not rebuild one.
-			if (compilerLifecycle == CompilerLifecycle.SHUTDOWN) {
+			if (shutdownRequested) {
 				return
 			}
 			// See getCompiler(): a compiler is built below even when no project is queued yet.
