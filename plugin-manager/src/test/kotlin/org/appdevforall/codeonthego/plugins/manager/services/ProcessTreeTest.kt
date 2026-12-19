@@ -47,7 +47,12 @@ class ProcessTreeTest {
 		var childPid = -1L
 		try {
 			val root = checkNotNull(ProcessTree.rootOf(process)) { "no root for $process" }
-			childPid = process.inputStream.bufferedReader().readLine().trim().toLong()
+			childPid =
+				process.inputStream
+					.bufferedReader()
+					.readLine()
+					.trim()
+					.toLong()
 			assertThat(ProcessTree.descendants(root.pid).map { it.pid }).contains(childPid)
 
 			ProcessTree.statText = { pid -> if (pid == root.pid) throw IOException("EMFILE") else realStat(pid) }
