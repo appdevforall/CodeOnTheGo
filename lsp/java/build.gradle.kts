@@ -32,6 +32,19 @@ kapt {
 	}
 }
 
+// The bundled javac reads class files only up to Java 17, so it cannot read the Java 21 test JVM's
+// own platform classes. The refactor tests' JavacFixture compiles against android.jar instead, as
+// CompileBatch does for an Android module (ADFA-7727).
+tasks.withType<Test>().configureEach {
+	val androidJar =
+		androidComponents.sdkComponents.sdkDirectory
+			.get()
+			.file("platforms/android-${BuildConfig.COMPILE_SDK}/android.jar")
+			.asFile
+	inputs.file(androidJar).withPropertyName("androidJar").withPathSensitivity(PathSensitivity.NONE)
+	systemProperty("cogo.test.androidJar", androidJar.absolutePath)
+}
+
 dependencies {
 
 	kapt(projects.annotationProcessors)
