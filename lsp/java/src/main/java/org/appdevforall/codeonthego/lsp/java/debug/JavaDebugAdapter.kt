@@ -496,7 +496,10 @@ internal class JavaDebugAdapter :
 
 			req.enable()
 			vm.evalContext.cancelPendingForThread(suspendedThread.thread)
-			suspendedThread.thread.resume()
+			// The stop and the step event both suspend every thread (SUSPEND_ALL). Resuming only
+			// this thread left the others one count up per step, so the user's Resume never freed
+			// them and the app hung (ADFA-7162 F13). Resume the VM, as jdb does.
+			vm.vm.resume()
 			vm.threadState.invalidateAll()
 
 			return@withContext StepResponse(StepResult.Success)

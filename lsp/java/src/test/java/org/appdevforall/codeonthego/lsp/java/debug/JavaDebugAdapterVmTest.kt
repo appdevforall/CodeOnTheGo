@@ -1,12 +1,20 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.sun.jdi.ThreadReference
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.connect.Connector
+import com.sun.jdi.request.EventRequestManager
+import com.sun.jdi.request.StepRequest
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
+import org.appdevforall.codeonthego.lsp.debug.model.StepRequestParams
+import org.appdevforall.codeonthego.lsp.debug.model.StepResult
+import org.appdevforall.codeonthego.lsp.debug.model.StepType
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.net.InetAddress
@@ -37,6 +45,33 @@ class JavaDebugAdapterVmTest {
 		adapter.releaseStart(attached.client)
 
 		verify(exactly = 1) { handler.releaseStart() }
+	}
+
+	@Test
+	fun `a step resumes every thread a SUSPEND_ALL stop suspended`() {
+		val adapter = JavaDebugAdapter()
+		val stepRequest = JdiFake.of<StepRequest>()
+		val requests =
+			JdiFake.of<EventRequestManager> { name, _ ->
+				when (name) {
+					"stepRequests" -> emptyList<StepRequest>()
+					"createStepRequest" -> stepRequest.proxy
+					else -> null
+				}
+			}
+		val vm = JdiFake.of<VirtualMachine> { name, _ -> if (name == "eventRequestManager") requests.proxy else null }
+		val thread = JdiFake.of<ThreadReference> { name, _ -> if (name == "suspendCount") 1 else null }
+		val threadState = mockk<ThreadState>(relaxed = true)
+		every { threadState.current } returns ThreadInfo(thread.proxy, null)
+		val attached = connection(adapter, vm.proxy, mockk(relaxed = true), threadState)
+		adapter.vms += attached
+
+		val response = runBlocking { adapter.step(StepRequestParams(attached.client, StepType.Over)) }
+
+		assertThat(response.result).isEqualTo(StepResult.Success)
+		assertThat(stepRequest.count("enable")).isEqualTo(1)
+		assertThat(vm.count("resume")).isEqualTo(1)
+		assertThat(thread.count("resume")).isEqualTo(0)
 	}
 
 	@Test
@@ -95,6 +130,7 @@ class JavaDebugAdapterVmTest {
 		adapter: JavaDebugAdapter,
 		vm: VirtualMachine,
 		eventHandler: EventHandler? = null,
+		threadState: ThreadState = mockk(relaxed = true),
 	) = VmConnection(
 		client =
 			RemoteClient(
@@ -104,7 +140,7 @@ class JavaDebugAdapterVmTest {
 				adapter = adapter,
 			),
 		vm = vm,
-		threadState = mockk(relaxed = true),
+		threadState = threadState,
 		eventHandler = eventHandler,
 		evalContext = mockk(relaxed = true),
 	)
