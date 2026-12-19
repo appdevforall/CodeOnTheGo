@@ -19,7 +19,6 @@ package org.appdevforall.codeonthego.security
 
 import android.content.Context
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
-import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Instant Hide's two flags, read through here rather than from [SecurityPreferences] directly so a
@@ -38,6 +37,7 @@ internal interface HideState {
 	/**
 	 * Instant Wipe (ADFA-6510) has neutralized this install, or its markers were stripped while the
 	 * stealth alias stayed (the tamper fingerprint): it is the disguise for good, whatever [hidden] says.
+	 * Answered from [Neutralization], which checks once per process.
 	 */
 	fun neutralized(context: Context): Boolean
 }
@@ -53,7 +53,5 @@ internal object PreferencesHideState : HideState {
 			SecurityPreferences.isHiddenStateActive = value
 		}
 
-	override fun neutralized(context: Context): Boolean =
-		NeutralizationMarker.isWiped(context) ||
-			NeutralizationMarker.isTampered(context, context.getString(ResR.string.stealth_app_name))
+	override fun neutralized(context: Context): Boolean = Neutralization.isNeutralized(context)
 }

@@ -64,6 +64,8 @@ object InstantHide {
 	private var onReveal: (Context) -> Unit = {}
 
 	/**
+	 * Also starts the check for a wiped install ([Neutralization]), so the first screen rarely waits.
+	 *
 	 * @param onConceal removes what would show the IDE from outside the app, such as launcher
 	 *   shortcuts (ADFA-7375); runs on every hide and wipe, right after the hidden flag is set and
 	 *   before the launcher aliases are swapped, so nothing that can fail runs before it.
@@ -80,6 +82,7 @@ object InstantHide {
 	) {
 		this.onConceal = onConceal
 		this.onReveal = onReveal
+		Neutralization.prefetch(application)
 		this.onHide = onHide
 		application.registerActivityLifecycleCallbacks(Callbacks)
 	}
@@ -101,11 +104,10 @@ object InstantHide {
 
 	/**
 	 * Shows the disguise and finishes [activity] if the disguise is engaged or the install is
-	 * neutralized (ADFA-6510): a wipe, or the tamper fingerprint, leaves it the disguise for good. The
-	 * markers are checked only when the hidden flag is clear: two file stats and a launcher-label
-	 * lookup. An entry point whose
-	 * onCreate does work calls this right after `super.onCreate` and returns when it is true, so the
-	 * work never starts; the lifecycle callback has already redirected, and this does not repeat it.
+	 * neutralized (ADFA-6510): a wipe, or the tamper fingerprint, leaves it the disguise for good. That
+	 * is asked only when the hidden flag is clear, and [Neutralization] answers it from memory. An entry
+	 * point whose onCreate does work calls this right after `super.onCreate` and returns when it is true,
+	 * so the work never starts; the lifecycle callback has already redirected, and this does not repeat it.
 	 */
 	fun redirectIfHidden(activity: Activity): Boolean {
 		if (activity is CryptogramActivity || !(state.hidden || state.neutralized(activity))) return false

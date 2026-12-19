@@ -40,6 +40,7 @@ import org.appdevforall.codeonthego.quickbuild.EnvironmentQuickBuildPaths
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.LauncherAliasManager
+import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.security.NeutralizationMarker
 import org.appdevforall.codeonthego.security.SecurityOverride
 import org.appdevforall.codeonthego.security.WipeManager
@@ -69,6 +70,9 @@ class AppWipeService(
 		// dropped file can never silently no-op a real wipe in a release build (F02).
 		val dryRun = BuildConfig.DEBUG && SecurityOverride.isWipeDryRun()
 		if (!wipeStarted.compareAndSet(false, true)) return
+		// The install is neutralized from here on. The answer kept in memory must say so before the
+		// wipe's last step clears the hidden flag (ADFA-7585).
+		if (!dryRun) Neutralization.markNeutralized(app)
 
 		// Present the disguise immediately (reuse Instant Hide's presentation): the Code Breaker game
 		// covers the screen while the destroy pass runs behind it. Shown in dry-run too, so the whole
