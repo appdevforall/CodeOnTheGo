@@ -454,6 +454,17 @@ class PluginManager private constructor(
 	suspend fun loadPlugins() = withLoadLock("load plugins") { loadAllPlugins() }
 
 	/**
+	 * As [loadPlugins], then runs [afterLoad] still holding the load lock, so another load can't
+	 * change [getLoadFailures] while it reads them. Skipped when the load throws. [afterLoad] must not
+	 * load or call [whileNotLoading]: the lock is not reentrant, so that would wait out [loadLockWaitMs].
+	 */
+	suspend fun loadPlugins(afterLoad: suspend () -> Unit) =
+		withLoadLock("load plugins") {
+			loadAllPlugins()
+			afterLoad()
+		}
+
+	/**
 	 * Runs [block] while no plugin load is under way. Install swaps a plugin's file in it, so a load
 	 * that started first can't load the old file after the old version was unloaded. See [withLoadLock].
 	 */
@@ -860,7 +871,7 @@ class PluginManager private constructor(
 			loadFailures.remove(manifest.id)
 		}.onFailure { e ->
 			logger.error("Failed to activate  plugin: ${manifest.id}", e)
-			loadFailures[manifest.id] = e.message ?: e.toString()
+			loadFailures[manifest.id] = addonFailureReason(e)
 			markDisabled(loadedPlugin)
 			savePluginState(manifest.id, false)
 			// activate() may have registered workspace listeners before it failed.
@@ -1047,7 +1058,14 @@ class PluginManager private constructor(
 
 	fun getPlugin(pluginId: String): IPlugin? = loadedPlugins[pluginId]?.plugin
 
-	fun getLoadError(pluginId: String): String? = loadFailures[pluginId]
+	/** Why [pluginId] failed to load, in the in-app language. */
+	fun getLoadError(pluginId: String): String? = loadFailures[pluginId]?.let { context.inAppLanguage().addonFailureText(it) }
+
+	/**
+	 * Every plugin that failed to load or activate, by plugin ID (or file name, when its manifest can't be
+	 * read). Each reason is in [addonFailureReason]'s stored form: show it with [addonFailureText].
+	 */
+	fun getLoadFailures(): Map<String, String> = HashMap(loadFailures)
 
 	private fun recordLoadFailure(
 		pluginFile: File,
@@ -1055,7 +1073,7 @@ class PluginManager private constructor(
 	) {
 		logger.error("Failed to load plugin from ${pluginFile.name}", error)
 		val id = loadAndValidate(pluginFile).getOrNull()?.first?.id ?: pluginFile.nameWithoutExtension
-		loadFailures[id] = error.message ?: error.toString()
+		loadFailures[id] = addonFailureReason(error)
 	}
 
 	fun getAllPlugins(): List<PluginInfo> =
