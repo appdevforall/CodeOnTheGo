@@ -49,9 +49,10 @@ abstract class DexKotlinPayloadTask : DefaultTask() {
 	@get:PathSensitive(PathSensitivity.NONE)
 	abstract val desugarConfigJar: RegularFileProperty
 
-	@get:InputFile
+	/** A file collection for the reason [KotlinPayloadKeyTask.d8Jar] is one. */
+	@get:InputFiles
 	@get:PathSensitive(PathSensitivity.NONE)
-	abstract val zipalign: RegularFileProperty
+	abstract val zipalign: ConfigurableFileCollection
 
 	/** The same list [KotlinPayloadKeyTask.d8Args] gets, so the key names what was dexed. */
 	@get:Input
@@ -69,6 +70,7 @@ abstract class DexKotlinPayloadTask : DefaultTask() {
 	@TaskAction
 	fun dex() {
 		val d8 = KotlinPayloadKeyTask.requireD8(d8Jar)
+		val zipalignTool = KotlinPayloadKeyTask.requireBuildTool(zipalign)
 		val work = temporaryDir
 		fileSystemOperations.delete { delete(work.listFiles().orEmpty()) }
 		val dexDir = File(work, "dex").apply { mkdirs() }
@@ -123,7 +125,7 @@ abstract class DexKotlinPayloadTask : DefaultTask() {
 		val out = outputJar.get().asFile
 		out.parentFile.mkdirs()
 		execOperations.exec {
-			commandLine(zipalign.get().asFile.absolutePath, "-f", "4", unaligned.absolutePath, out.absolutePath)
+			commandLine(zipalignTool.absolutePath, "-f", "4", unaligned.absolutePath, out.absolutePath)
 		}
 	}
 }

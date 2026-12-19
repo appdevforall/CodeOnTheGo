@@ -19,7 +19,7 @@ A class loader can only be put in front of code that nothing else names. Before 
 - `KotlinPayload`, one per process: `createBackend(...)`, `format(...)`, and the two lookups Add import and Null safety make on a diagnostic's own environment (below).
 - `KotlinBackend`, one per project compiler: one method per request, file event and code action the server or an action used to make on `Compiler` or a compilation environment. Each returns the same fallback the old code returned when no environment covers the file.
 
-`KotlinLanguageServer(payload)` takes the payload in its constructor. `LspHandler` passes `KotlinPayloadSource.payload()`: `KotlinPayloadImpl` itself in release and profileable builds, the class-loaded one in debug builds (below). Neither interface may name a compiler type, and `verifyNoKotlinCompiler` (wired into the shim's `check` and `preBuild`) fails the build if `:subprojects:kotlin-analysis-api`, a `kotlin-compiler*` artifact, ktfmt or google-java-format reaches the shim's classpath.
+`KotlinLanguageServer(payload)` takes the payload in its constructor. `LspHandler` passes `KotlinPayloadSource.payload()`: `KotlinPayloadImpl` itself in release, profileable and instrumentation builds, the class-loaded one in debug builds (below). Neither interface may name a compiler type, and `verifyNoKotlinCompiler` (wired into the shim's `check` and `preBuild`) fails the build if `:subprojects:kotlin-analysis-api`, a `kotlin-compiler*` artifact, ktfmt or google-java-format reaches the shim's classpath.
 
 **What is resident, and why.** A class stays in the shim if something outside the Kotlin LSP names it, if Android or EventBus creates it by name, or if the action menu needs it before any compiler exists:
 
@@ -32,14 +32,14 @@ A class loader can only be put in front of code that nothing else names. Before 
 
 ### Debug builds load the compiler from the assets zip (ADFA-7712)
 
-Debug builds link only the shim. On the first Kotlin project they load `:lsp:kotlin`, the stripped compiler and ktfmt through one `DexClassLoader` whose parent is the app's class loader. Release and profileable builds still link `:lsp:kotlin`, until ADFA-7712 PR D.
+Debug builds link only the shim. On the first Kotlin project they load `:lsp:kotlin`, the stripped compiler and ktfmt through one `DexClassLoader` whose parent is the app's class loader. Release, profileable and instrumentation builds (the last bundles its assets) still link `:lsp:kotlin`, until ADFA-7712 PR D.
 
 **Two parts, because they change at different rates.**
 
 - The **stable part**, `kotlin-payload-stable-<key>.jar`, is the stripped compiler and ktfmt, dexed by D8. It takes about a minute to dex and changes only when one of them is bumped, so it is an entry of `assets-<arch>.zip`, built by `:app:assembleV8Assets`/`assembleV7Assets` and never by `assembleV8Debug`.
 - The **volatile part** is `:lsp:kotlin` plus whatever of its runtime classpath the app does not already have. It changes with every commit, so it ships in the debug APK under `assets/data/common/kotlin-payload/`, with the two keys.
 
-**The keys decide whether a copy fits.** The stable key is the first 16 hex characters of a SHA-256 over the content of the stable inputs, the D8 version, the desugar configuration and the D8 arguments; file names do not count, so a relocated Gradle cache does not change it. The volatile key is the hash of the built volatile jar itself, because its dex also depends on the app's classpath. The device keeps only the two files whose names carry the current keys under `files/kotlin-payload/`, read-only, and deletes every other copy before loading.
+**The keys decide whether a copy fits.** The stable key is the first 16 hex characters of a SHA-256 over the content of the stable inputs, the D8 version, the desugar configuration and the D8 arguments; a jar counts by its entries' names and uncompressed bytes, not its file name or compression, so a relocated Gradle cache or another zlib does not change it. The volatile key is the hash of the built volatile jar itself, because its dex also depends on the app's classpath. The device keeps only the two files whose names carry the current keys under `files/kotlin-payload/`, read-only, and deletes every other copy before loading.
 
 **Where the stable part comes from.** A copy in Download named for the current key wins (for a developer pushing one with adb); otherwise the entry in the assets zip. A zip with a stable part under another key reports a mismatch, which means the zip is older or newer than the app.
 

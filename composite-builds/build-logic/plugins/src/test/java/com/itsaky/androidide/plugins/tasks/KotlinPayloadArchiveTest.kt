@@ -142,6 +142,33 @@ class KotlinPayloadArchiveTest {
 		assertThat(key(program = listOf(renamed))).isEqualTo(base)
 	}
 
+	@Test
+	fun `the key ignores compression and entry order, not content or entry names`() {
+		val entries = arrayOf("b.txt" to "bbbb".repeat(100), "a.txt" to "aaaa".repeat(100))
+
+		fun zipped(
+			name: String,
+			level: Int,
+			vararg content: Pair<String, String>,
+		) = tmp.root.resolve(name).also { file ->
+			ZipOutputStream(file.outputStream()).use { zip ->
+				zip.setLevel(level)
+				content.forEach { (path, text) ->
+					zip.putNextEntry(ZipEntry(path))
+					zip.write(text.toByteArray())
+					zip.closeEntry()
+				}
+			}
+		}
+		val fast = zipped("fast.jar", 1, *entries)
+		val best = zipped("best.jar", 9, *entries.reversedArray())
+		assertThat(fast.readBytes()).isNotEqualTo(best.readBytes())
+		assertThat(key(program = listOf(best))).isEqualTo(key(program = listOf(fast)))
+
+		val moved = zipped("moved.jar", 1, "c.txt" to entries[0].second, entries[1])
+		assertThat(key(program = listOf(moved))).isNotEqualTo(key(program = listOf(fast)))
+	}
+
 	private val stable by lazy {
 		jar(
 			"stable.jar",

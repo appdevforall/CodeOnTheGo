@@ -104,6 +104,8 @@ class KotlinPayloadFiles(
 	) {
 		val tmp = File(dir, target.name + ".tmp")
 		try {
+			// A process killed between setReadOnly and renameTo leaves a read-only .tmp behind.
+			tmp.forceDelete()
 			val crc = CRC32()
 			var count = 0L
 			FileOutputStream(tmp).use { out ->

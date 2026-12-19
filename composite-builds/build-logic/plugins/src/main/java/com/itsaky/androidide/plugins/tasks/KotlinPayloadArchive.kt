@@ -37,8 +37,10 @@ internal object KotlinPayloadArchive {
 
 	/**
 	 * The first 16 hex characters of a SHA-256 over what decides the dex: each input jar's content hash in
-	 * order, the D8 version, the desugar configuration and the D8 arguments. Names and file times do not count
-	 * (as with Gradle's classpath normalization), so the same inputs built elsewhere give the same key.
+	 * order, the D8 version, the desugar configuration and the D8 arguments. A jar's content hash covers its
+	 * entries' names and uncompressed bytes, not the jar's own name, its file or entry times, its entry order
+	 * or its compression (as with Gradle's classpath normalization): a zlib other than stock compresses the
+	 * same entries to other bytes, and the same inputs built elsewhere must give the same key.
 	 */
 	fun key(
 		programJars: List<File>,
@@ -49,13 +51,30 @@ internal object KotlinPayloadArchive {
 	): String {
 		val text =
 			buildString {
-				programJars.forEach { append("program ${sha256(it)}\n") }
-				resourceJars.forEach { append("resource ${sha256(it)}\n") }
+				programJars.forEach { append("program ${contentHash(it)}\n") }
+				resourceJars.forEach { append("resource ${contentHash(it)}\n") }
 				append("d8 ${d8Version.trim()}\n")
 				append("desugar ${sha256(desugarJson)}\n")
 				append("args ${d8Args.joinToString("\u0000")}\n")
 			}
 		return sha256(text.toByteArray()).take(KEY_LENGTH)
+	}
+
+	/** SHA-256 over each file entry's name and the SHA-256 of its uncompressed bytes, sorted by name. */
+	private fun contentHash(jar: File): String {
+		val lines =
+			ZipFile(jar).use { zip ->
+				zip
+					.entries()
+					.asSequence()
+					.filterNot { it.isDirectory }
+					.map { entry -> "${entry.name}\u0000${zip.getInputStream(entry).use { sha256(it.readBytes()) }}\n" }
+					.sorted()
+					.toList()
+			}
+		val digest = MessageDigest.getInstance("SHA-256")
+		lines.forEach { digest.update(it.toByteArray()) }
+		return hex(digest.digest())
 	}
 
 	/** The key of a built part: its own content. Names the installed volatile part, which only this APK carries. */

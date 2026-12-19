@@ -38,7 +38,9 @@ internal object KotlinPayloadSource {
 		)
 	}
 
-	fun payload(): KotlinPayload =
+	// One per process: the registry builds a new KotlinLanguageServer at each project open, and a second
+	// instance would build a second class loader over the same files and forget an earlier failure.
+	private val instance by lazy {
 		LoadedKotlinPayload(
 			install = { files.install() },
 			load = ::load,
@@ -48,6 +50,9 @@ internal object KotlinPayloadSource {
 				Sentry.captureException(e)
 			},
 		)
+	}
+
+	fun payload(): KotlinPayload = instance
 
 	private fun load(installed: KotlinPayloadFiles.Installed): LoadedKotlinPayload.Loaded {
 		// Parent-first: the shim, the models, the stdlib and the rest resolve to the app's own classes,

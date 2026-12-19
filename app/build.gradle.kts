@@ -160,6 +160,12 @@ android {
 			java.srcDir("src/release/java")
 			kotlin.srcDir("src/release/java")
 		}
+		// The instrumentation build type (build-logic) copies debug's settings but not its source set or
+		// dependencies. It bundles its assets, so it links the compiler as release does (ADR 0020).
+		getByName("instrumentation") {
+			java.srcDir("src/release/java")
+			kotlin.srcDir("src/release/java")
+		}
 	}
 
 	lint {
@@ -464,8 +470,9 @@ dependencies {
 	// ADR 0020: debug builds load :lsp:kotlin and the compiler from files (the Kotlin payload, below).
 	implementation(projects.lsp.kotlinShim)
 	releaseImplementation(projects.lsp.kotlin)
-	// profileable is created inside android {}, so it has no generated accessor.
+	// profileable and instrumentation are created outside the plugin, so they have no generated accessor.
 	"profileableImplementation"(projects.lsp.kotlin)
+	"instrumentationImplementation"(projects.lsp.kotlin)
 	implementation(projects.lsp.xml)
 	implementation(projects.lexers)
 	implementation(projects.lookup)
@@ -759,7 +766,7 @@ androidComponents.onVariants { variant ->
 // the stable part (the stripped compiler and ktfmt) ships in assets-<arch>.zip as kotlin-payload-stable-<key>.jar;
 // the volatile part (:lsp:kotlin and whatever of its classpath the app lacks) ships in the debug APK's assets.
 // The key names the stable part by what built it, so the APK refuses a zip built from another compiler.
-// Release and profileable keep :lsp:kotlin in the APK (dependencies above) and use none of this.
+// Release, profileable and instrumentation keep :lsp:kotlin in the APK (dependencies above) and use none of this.
 val kotlinPayloadD8Args = listOf("--release", "--min-api", "${BuildConfig.MIN_SDK}", "--map-diagnostics", "warning", "info")
 val kotlinPayloadD8 =
 	androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/${BuildConfig.BUILD_TOOLS_VERSION}/lib/d8.jar") }
@@ -822,7 +829,7 @@ val dexKotlinPayloadStable =
 		libraryJar.set(kotlinPayloadAndroidJar)
 		d8Jar.from(kotlinPayloadD8)
 		desugarConfigJar.fileProvider(kotlinPayloadDesugarConfig)
-		zipalign.set(kotlinPayloadZipalign)
+		zipalign.from(kotlinPayloadZipalign)
 		d8Args.set(kotlinPayloadD8Args)
 		outputJar.set(layout.buildDirectory.file("kotlinPayload/stable.jar"))
 	}
@@ -888,7 +895,7 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 			libraryJar.set(kotlinPayloadAndroidJar)
 			d8Jar.from(kotlinPayloadD8)
 			desugarConfigJar.fileProvider(kotlinPayloadDesugarConfig)
-			zipalign.set(kotlinPayloadZipalign)
+			zipalign.from(kotlinPayloadZipalign)
 			d8Args.set(kotlinPayloadD8Args)
 			outputJar.set(layout.buildDirectory.file("kotlinPayload/$variantName/volatile.jar"))
 		}

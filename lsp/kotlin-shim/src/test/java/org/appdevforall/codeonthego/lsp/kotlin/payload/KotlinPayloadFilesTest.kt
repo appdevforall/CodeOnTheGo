@@ -194,6 +194,20 @@ class KotlinPayloadFilesTest {
 	}
 
 	@Test
+	fun `a read-only tmp file left by a killed copy does not fail the next install`() {
+		writeZip("kotlin-payload-stable-aaaa.jar")
+		File(dir, "kotlin-payload-stable-aaaa.jar.tmp").apply {
+			writeText("partial")
+			setReadOnly()
+		}
+
+		val installed = files().install()
+
+		assertThat(installed.stable.readBytes()).isEqualTo(stableBytes)
+		assertThat(payloadFiles()).containsExactly("kotlin-payload-volatile-vvvv.jar", "kotlin-payload-stable-aaaa.jar")
+	}
+
+	@Test
 	fun `discard deletes both installed parts`() {
 		writeZip("kotlin-payload-stable-aaaa.jar")
 		val files = files()

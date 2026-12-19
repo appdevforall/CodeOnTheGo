@@ -68,12 +68,15 @@ abstract class KotlinPayloadKeyTask : DefaultTask() {
 	}
 
 	internal companion object {
-		fun requireD8(d8Jar: FileCollection): File {
-			val d8 = d8Jar.singleFile
-			if (!d8.isFile) {
-				throw GradleException("build-tools 36.0.0 is missing: run sdkmanager \"build-tools;36.0.0\" ($d8 not found)")
+		fun requireD8(d8Jar: FileCollection): File = requireBuildTool(d8Jar)
+
+		/** The one file of [tool], a file of build-tools 36.0.0, or the sdkmanager command that installs it. */
+		fun requireBuildTool(tool: FileCollection): File {
+			val file = tool.singleFile
+			if (!file.isFile) {
+				throw GradleException("build-tools 36.0.0 is missing: run sdkmanager \"build-tools;36.0.0\" ($file not found)")
 			}
-			return d8
+			return file
 		}
 
 		/** The first line of `D8 --version`, e.g. "D8 8.10.9-dev (build ...)". */
