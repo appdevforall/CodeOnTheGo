@@ -153,8 +153,11 @@ class LauncherAliasReconcileTest {
 
 	@Test
 	fun `any stealth alias counts, not only this device's`() {
+		// The alias this device would pick comes from its build fields and ANDROID_ID, so ask for it
+		// rather than assume one: the test must enable a different one.
+		val thisDevices = stealthAliases[LauncherAliasManager.getStealthVariationIndex(context)]
 		setAlias(defaultAlias, enabled = false)
-		setAlias(stealthAliases.first { it != activeStealth }, enabled = true)
+		setAlias(stealthAliases.first { it != thisDevices }, enabled = true)
 		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
 	}
 }
