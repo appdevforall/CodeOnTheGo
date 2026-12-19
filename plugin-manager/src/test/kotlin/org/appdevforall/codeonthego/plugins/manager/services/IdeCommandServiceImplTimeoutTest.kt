@@ -296,12 +296,14 @@ class IdeCommandServiceImplTimeoutTest {
 			val stopMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - snapshotAt.get())
 
 			assertWithMessage("the command was never stopped").that(result).isNotNull()
+			// A timeout that came before sh wrote its pid leaves /proc readable, and tests nothing.
+			assertWithMessage("root pid seen at the timeout").that(rootPid.get()).isEqualTo(pid)
 			assertTimedOut(result!!, timeoutMs)
 			assertThat(isAlive(pid)).isFalse()
 			// The root is stopped through Process.destroy() at once. Without the isAlive fallback in
 			// kill() the root counts as exited and awaitExit() stops it 2 s later; without destroyRoot
-			// it waits out the 2 s grace and then the 2 s SIGKILL wait. Both still time out, so only
-			// the time tells them apart.
+			// it waits out the 2 s grace and then up to 2 s in waitQuietly for the root to exit. Both
+			// still time out, so only the time tells them apart.
 			assertWithMessage("ms from the timeout's snapshot to the result").that(stopMs).isLessThan(1_000L)
 		} finally {
 			ProcessTree.statText = realStat
