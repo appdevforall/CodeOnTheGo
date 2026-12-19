@@ -283,20 +283,25 @@ class IdeCommandServiceImplTimeoutTest {
 						if (hasLine(rootPidFile)) rootPid.set(rootPidFile.readText().trim().toLong())
 					},
 				)
-			val (execution, timeoutMs) =
-				startReady(rootPidFile) {
-					unreadableService.executeCommand(
-						CommandSpec.ShellCommand("sh", listOf("-c", "echo \$\$ > ${rootPidFile.absolutePath}; exec sleep 30")),
-						it,
-					)
-				}
+			val spec = CommandSpec.ShellCommand("sh", listOf("-c", "echo \$\$ > ${rootPidFile.absolutePath}; exec sleep 30"))
+			var timeoutMs = 500L
+			var result: CommandResult?
+			var stopMs: Long
+			while (true) {
+				rootPidFile.delete()
+				rootPid.set(-1)
+				val execution = unreadableService.executeCommand(spec, timeoutMs)
+				result = runBlocking { withTimeoutOrNull(15_000) { execution.await() } }
+				stopMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - snapshotAt.get())
+				if (hasLine(rootPidFile)) readPid(rootPidFile)
+				// A timeout that came before sh wrote its pid leaves /proc readable, and tests nothing;
+				// on a loaded host, try a longer one.
+				if (rootPid.get() != -1L || timeoutMs >= 4_000) break
+				timeoutMs *= 2
+			}
 			val pid = readPid(rootPidFile)
 
-			val result = runBlocking { withTimeoutOrNull(15_000) { execution.await() } }
-			val stopMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - snapshotAt.get())
-
 			assertWithMessage("the command was never stopped").that(result).isNotNull()
-			// A timeout that came before sh wrote its pid leaves /proc readable, and tests nothing.
 			assertWithMessage("root pid seen at the timeout").that(rootPid.get()).isEqualTo(pid)
 			assertTimedOut(result!!, timeoutMs)
 			assertThat(isAlive(pid)).isFalse()

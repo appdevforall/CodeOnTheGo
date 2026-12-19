@@ -196,6 +196,24 @@ class ProcessTreeTest {
 	}
 
 	@Test
+	fun `a reaped root whose pid is now free keeps its children`() {
+		withUnreadableRoot { process, root, childPid ->
+			val realExists = ProcessTree.procExists
+			// The sleep still runs; this stands for its root having exited and its pid freed.
+			ProcessTree.procExists = { pid -> pid != root.pid && realExists(pid) }
+			try {
+				val tree = ProcessTree.snapshot(root, AliveAs(process, alive = false))
+
+				assertThat(tree.first()).isEqualTo(root)
+				// It exited after the walk: before it, its children would have moved to another parent.
+				assertThat(tree.map { it.pid }).contains(childPid)
+			} finally {
+				ProcessTree.procExists = realExists
+			}
+		}
+	}
+
+	@Test
 	fun `an unreadable root that has been reaped drops its children, which may be another process's`() {
 		withUnreadableRoot { process, root, _ ->
 			val tree = ProcessTree.snapshot(root, AliveAs(process, alive = false))
