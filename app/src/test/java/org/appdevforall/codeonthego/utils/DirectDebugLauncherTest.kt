@@ -229,6 +229,15 @@ class DirectDebugLauncherTest {
 		}
 
 	@Test
+	fun `a refusal leaves a running VM alone`() =
+		runBlocking<Unit> {
+			val result = launcher(FakeClient { armedReply(armed = false) }, FakeVm(attached = true, suspended = false)).launch()
+
+			assertThat(result).isEqualTo(Result.Refused)
+			assertThat(events).containsExactly("acquire", METHOD_ARM_JDWP, "release").inOrder()
+		}
+
+	@Test
 	fun `a running VM is ended even when the arm reply was lost`() =
 		runBlocking<Unit> {
 			val client = FakeClient { method -> if (method == METHOD_ARM_JDWP) null else throw DeadObjectException() }
