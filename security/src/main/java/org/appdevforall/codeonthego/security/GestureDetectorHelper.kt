@@ -53,8 +53,8 @@ object GestureDetectorHelper {
 	const val MIN_CIRCLE_WIDTH_FRACTION = 0.70f
 
 	// A circle is round: a swipe out and back along nearly the same line, in any direction, also turns a
-	// full 360 degrees around the centre between its two legs. So the stroke's [roundness] must be at
-	// least this. An ellipse 0.4 as wide across as it is long scores 0.49; a straight stroke scores 0.
+	// full 360 degrees around the centre between its two legs. So the stroke's roundness must be at
+	// least this. An ellipse about 0.39 as wide across as it is long scores 0.48; a straight stroke 0.
 	const val MIN_CIRCLE_ROUNDNESS = 0.48
 	const val MIN_CIRCLE_SWEEP_DEGREES = 330.0
 
@@ -246,7 +246,8 @@ object GestureDetectorHelper {
 			val maxY = points.maxOf { it.y }
 			val width = maxX - minX
 			if (width < screenWidthPx * MIN_CIRCLE_WIDTH_FRACTION) return false
-			if (roundness(points) < MIN_CIRCLE_ROUNDNESS) return false
+			// Written so that a NaN fails too.
+			if (!(roundness(points) >= MIN_CIRCLE_ROUNDNESS)) return false
 
 			val centerX = (minX + maxX) / 2f
 			val centerY = (minY + maxY) / 2f

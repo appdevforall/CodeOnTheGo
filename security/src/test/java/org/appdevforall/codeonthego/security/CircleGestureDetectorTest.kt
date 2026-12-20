@@ -231,6 +231,18 @@ class CircleGestureDetectorTest {
 	}
 
 	@Test
+	fun `an ellipse just round enough, turned 45 degrees, is detected`() {
+		// 0.42 as wide across as it is long: roundness 0.51, just above MIN_CIRCLE_ROUNDNESS (0.48).
+		assertThat(detect { feedCircle(it, radius = 500f, sweepDegrees = 360.0, radiusY = 210f, turnDegrees = 45.0) }).isTrue()
+	}
+
+	@Test
+	fun `an ellipse just too flat, turned 45 degrees, is rejected`() {
+		// 0.35 as wide across as it is long: roundness 0.44, just below MIN_CIRCLE_ROUNDNESS (0.48).
+		assertThat(detect { feedCircle(it, radius = 500f, sweepDegrees = 360.0, radiusY = 175f, turnDegrees = 45.0) }).isFalse()
+	}
+
+	@Test
 	fun `roundness does not depend on how many samples each part of the stroke has`() {
 		fun ellipse(angles: List<Double>) = angles.map { pointAt(400f, it, radiusY = 200f).let { (x, y) -> PointF(x, y) } }
 		val even = ellipse((0..24).map { 360.0 * it / 24 })

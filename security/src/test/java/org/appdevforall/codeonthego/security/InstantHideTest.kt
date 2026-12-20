@@ -24,6 +24,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Looper
 import android.view.KeyEvent
@@ -290,20 +291,28 @@ class InstantHideTest {
 	}
 
 	@Test
-	fun `a quiet hide passes quiet on and logs nothing when the floating windows fail to close`() {
+	fun `a quiet hide passes quiet on and logs nothing when its steps fail`() {
 		val quietSeen = mutableListOf<Boolean>()
 		InstantHide.register(RuntimeEnvironment.getApplication()) { _, quiet ->
 			quietSeen += quiet
 			throw IllegalStateException("a floating window")
 		}
+		val noNotifications =
+			object : ContextWrapper(context) {
+				override fun getSystemService(name: String): Any? {
+					if (name == Context.NOTIFICATION_SERVICE) throw IllegalStateException("no notifications")
+					return super.getSystemService(name)
+				}
+			}
 
-		fun failureLogs() = ShadowLog.getLogsForTag("InstantHide").filter { it.msg == "Failed to close the app's floating windows on hide" }
+		fun failureLogs() = ShadowLog.getLogsForTag("InstantHide").map { it.msg }
 
-		InstantHide.hideOutsideActivities(context, quiet = true)
+		InstantHide.hideOutsideActivities(noNotifications, quiet = true)
 		assertThat(failureLogs()).isEmpty()
-		// The same failure, not quiet, is logged: the hide above did fail.
-		InstantHide.hideOutsideActivities(context)
-		assertThat(failureLogs()).hasSize(1)
+		// The same failures, not quiet, are logged: both steps of the hide above did fail.
+		InstantHide.hideOutsideActivities(noNotifications)
+		assertThat(failureLogs())
+			.containsExactly("Failed to close the app's floating windows on hide", "Failed to mask the notifications on hide")
 		assertThat(quietSeen).containsExactly(true, false).inOrder()
 	}
 }

@@ -73,7 +73,8 @@ not applied and the app shows a one-time advisory, so QA can capture screenshots
 ## Instant Wipe (ADFA-6510)
 
 A separately-armed escalation (its own Settings toggle, off by default, behind a blocking destructive
-warning). When armed, a single-finger **circular sweep** (`GestureDetectorHelper.CircleGestureDetector`)
+warning). When armed, a single-finger **circular sweep** (`GestureDetectorHelper.CircleGestureDetector`:
+most of the screen wide, a near-full turn, and round in any direction, so a swipe out and back is not one)
 on any surface -- IDE, the disguise, or the terminal -- irreversibly destroys the user's work and
 neutralizes the app to the disguise. Instant, no dialog, no undo. As for a hide, the disguise shows at
 once, with the floating windows closed and the notifications masked (`InstantHide.hideOutsideActivities`).
@@ -117,7 +118,9 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
 - **`CodeOnTheGo.nowipe`** (`SecurityOverride.isWipeDryRun`): a **debug-only** dev/QA override -- the wipe
   enumerates and logs its targets but deletes nothing (honored only in `BuildConfig.DEBUG`). It still
   runs the teardown, so it kills the tooling server: reopen the project before building again. A real
-  wipe logs nothing, so logcat tells no one that a wipe ran or what it removed.
+  wipe logs nothing, so logcat tells no one that a wipe ran or what it removed: the hide steps it reuses
+  stay quiet when they fail. The disguise it shows logs its own failures, as after a hide; none of
+  those mentions a wipe.
 - **Practice**: arming either feature opens a safe, full-screen gesture rehearsal
   (`WipePracticeOverlayView` / `HidePracticeOverlayView`) that recognises the real gestures but never
   hides or wipes.
