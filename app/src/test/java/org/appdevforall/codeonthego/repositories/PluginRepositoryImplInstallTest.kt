@@ -167,6 +167,32 @@ class PluginRepositoryImplInstallTest {
 			assertThat(forgotten).containsExactly(ID)
 		}
 
+	@Test
+	fun turningAPluginOnRecordsTheLoadFailuresAfterItUnderTheLock() =
+		runTest {
+			val calls = mutableListOf<String>()
+			val manager =
+				mockk<PluginManager>(relaxed = true) {
+					coEvery { whileNotLoading<Any?>(any()) } coAnswers {
+						calls += "lock"
+						firstArg<suspend () -> Any?>()()
+					}
+					every { enablePlugin(ID) } answers {
+						calls += "enable"
+						true
+					}
+				}
+
+			val enabled =
+				PluginRepositoryImpl({ manager }, temp.newFolder("plugins"), recordLoadFailures = { calls += "record" })
+					.enablePlugin(ID)
+					.getOrThrow()
+
+			assertThat(enabled).isTrue()
+			// Enabling activates the plugin, which clears or replaces the failure the bar shows for it.
+			assertThat(calls).containsExactly("enable", "lock", "record").inOrder()
+		}
+
 	private companion object {
 		const val ID = "org.example.plugin"
 		const val OTHER = "org.example.other"

@@ -15,9 +15,10 @@ import java.io.File
  * Implementation of PluginRepository
  * Handles all plugin-related data operations
  *
- * [recordLoadFailures] runs after each load, still holding the load lock, and [forgetLoadFailure] after
- * an uninstall, or an install that removed the old build and then failed, so the error bar stops naming
- * a plugin the user fixed or removed here (ADFA-7383).
+ * [recordLoadFailures] runs after each load, still holding the load lock, and after an enable, which
+ * activates the plugin and so clears or replaces its failure. [forgetLoadFailure] runs after an
+ * uninstall, or an install that removed the old build and then failed. So the error bar stops naming a
+ * plugin the user fixed or removed here (ADFA-7383).
  */
 class PluginRepositoryImpl(
 	private val pluginManagerProvider: () -> PluginManager?,
@@ -50,8 +51,10 @@ class PluginRepositoryImpl(
 				val manager =
 					pluginManager
 						?: throw IllegalStateException("Plugin system not available")
-				val result = manager.enablePlugin(pluginId)
-				result
+				val enabled = manager.enablePlugin(pluginId)
+				// Under the lock: a load under way has dropped failures it has not yet found again.
+				manager.whileNotLoading { recordLoadFailures(manager) }
+				enabled
 			}.onFailure { exception ->
 				Log.e(TAG, "Failed to enable plugin: $pluginId", exception)
 			}
