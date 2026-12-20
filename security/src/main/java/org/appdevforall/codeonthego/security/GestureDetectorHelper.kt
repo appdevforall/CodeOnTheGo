@@ -22,6 +22,7 @@ import android.graphics.PointF
 import android.view.MotionEvent
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /**
@@ -51,10 +52,38 @@ object GestureDetectorHelper {
 	const val MIN_CIRCLE_DURATION_MS = 400L
 	const val MIN_CIRCLE_WIDTH_FRACTION = 0.70f
 
-	// A circle is round: a swipe out and back along nearly the same line also turns a full 360 degrees
-	// around the centre between its two legs, so the stroke must be at least this tall for its width.
-	const val MIN_CIRCLE_HEIGHT_TO_WIDTH = 0.4f
+	// A circle is round: a swipe out and back along nearly the same line, in any direction, also turns a
+	// full 360 degrees around the centre between its two legs. So the stroke's [roundness] must be at
+	// least this. An ellipse 0.4 as wide across as it is long scores 0.49; a straight stroke scores 0.
+	const val MIN_CIRCLE_ROUNDNESS = 0.48
 	const val MIN_CIRCLE_SWEEP_DEGREES = 330.0
+
+	/**
+	 * How round a stroke is, whatever its direction: 0 for a straight line, 1 for a circle. It is the
+	 * square root of the smaller principal second moment of the path over the larger, that is the
+	 * stroke's spread across its main axis over its spread along it. Each segment counts by its length,
+	 * at its midpoint, so how many samples a stretch of the stroke has does not matter.
+	 */
+	internal fun roundness(points: List<PointF>): Double {
+		// Segment i runs from points[i] to points[i + 1].
+		val segments = points.size - 1
+		if (segments < 1) return 0.0
+		val length = DoubleArray(segments) { i -> hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y).toDouble() }
+		val midX = DoubleArray(segments) { i -> (points[i].x + points[i + 1].x) / 2.0 }
+		val midY = DoubleArray(segments) { i -> (points[i].y + points[i + 1].y) / 2.0 }
+		val total = length.sum()
+		if (total == 0.0) return 0.0
+		val meanX = (0 until segments).sumOf { length[it] * midX[it] } / total
+		val meanY = (0 until segments).sumOf { length[it] * midY[it] } / total
+		val xx = (0 until segments).sumOf { length[it] * (midX[it] - meanX) * (midX[it] - meanX) }
+		val yy = (0 until segments).sumOf { length[it] * (midY[it] - meanY) * (midY[it] - meanY) }
+		val xy = (0 until segments).sumOf { length[it] * (midX[it] - meanX) * (midY[it] - meanY) }
+		val mean = (xx + yy) / 2
+		val spread = hypot((xx - yy) / 2, xy)
+		val major = mean + spread
+		val minor = mean - spread
+		return if (major <= 0.0) 0.0 else sqrt(maxOf(minor, 0.0) / major)
+	}
 
 	/**
 	 * Fires [onDetected] with the tap's up-event time when a single three-finger tap completes
@@ -147,8 +176,8 @@ object GestureDetectorHelper {
 	/**
 	 * Fires [onDetected] when a single-finger stroke traces a near-complete circle: one pointer for
 	 * the whole stroke, at least [MIN_STROKE_POINTS] move samples lasting at least
-	 * [MIN_CIRCLE_DURATION_MS], a bounding box at least [MIN_CIRCLE_WIDTH_FRACTION] of the screen wide
-	 * and at least [MIN_CIRCLE_HEIGHT_TO_WIDTH] as tall as it is wide, and a cumulative signed sweep
+	 * [MIN_CIRCLE_DURATION_MS], a bounding box at least [MIN_CIRCLE_WIDTH_FRACTION] of the screen wide,
+	 * a [roundness] of at least [MIN_CIRCLE_ROUNDNESS] in whatever direction, and a cumulative signed sweep
 	 * around the box centre of at least [MIN_CIRCLE_SWEEP_DEGREES]. A second pointer disqualifies the
 	 * stroke, so it never collides with the tap gestures.
 	 */
@@ -217,7 +246,7 @@ object GestureDetectorHelper {
 			val maxY = points.maxOf { it.y }
 			val width = maxX - minX
 			if (width < screenWidthPx * MIN_CIRCLE_WIDTH_FRACTION) return false
-			if (maxY - minY < width * MIN_CIRCLE_HEIGHT_TO_WIDTH) return false
+			if (roundness(points) < MIN_CIRCLE_ROUNDNESS) return false
 
 			val centerX = (minX + maxX) / 2f
 			val centerY = (minY + maxY) / 2f
