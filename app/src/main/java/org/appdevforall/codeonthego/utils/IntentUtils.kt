@@ -22,6 +22,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.core.app.ShareCompat
+import kotlinx.coroutines.CancellationException
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.utils.ImageUtils.ImageType.TYPE_UNKNOWN
 import org.slf4j.LoggerFactory
@@ -164,6 +165,9 @@ object IntentUtils {
 				forceStop = true,
 				debugMode = true,
 			)
+		} catch (e: CancellationException) {
+			// The caller's scope ended (the editor closed): not a failed launch, and nothing to show.
+			throw e
 		} catch (e: Throwable) {
 			flashError(R.string.msg_app_launch_failed)
 			return false
