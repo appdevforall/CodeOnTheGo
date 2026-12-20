@@ -152,13 +152,17 @@ object LauncherAliasManager {
 			}
 		}
 
-	/** Enables the per-device stealth alias (and disables the default), or restores the default. */
+	/**
+	 * Enables the per-device stealth alias (and disables the default), or restores the default. [quiet]
+	 * drops the failure log, for a real wipe: its stack trace would name the wipe.
+	 */
 	fun setStealthMode(
 		context: Context,
 		enableStealth: Boolean,
+		quiet: Boolean = false,
 	) {
-		val pm = context.packageManager
 		try {
+			val pm = context.packageManager
 			for (op in stealthSwapOps(activeStealthAlias(context), enableStealth)) {
 				pm.setComponentEnabledSetting(
 					ComponentName(context, op.aliasName),
@@ -171,7 +175,7 @@ object LauncherAliasManager {
 				)
 			}
 		} catch (e: Exception) {
-			Log.e(TAG, "Failed to update launcher aliases", e)
+			if (!quiet) Log.e(TAG, "Failed to update launcher aliases", e)
 		}
 	}
 }

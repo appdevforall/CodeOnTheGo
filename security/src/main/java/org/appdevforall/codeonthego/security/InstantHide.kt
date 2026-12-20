@@ -59,17 +59,17 @@ object InstantHide {
 		get() = state.hidden
 
 	private val controllers = WeakHashMap<Activity, SecurityController>()
-	private var onHide: (Context) -> Unit = {}
+	private var onHide: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
 
 	/**
 	 * Also starts the check for a wiped install ([Neutralization]), so the first screen rarely waits.
 	 *
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
-	 *   every hide, before the disguise starts.
+	 *   every hide, before the disguise starts. When `quiet` is true (a real wipe) it must not log.
 	 */
 	fun register(
 		application: Application,
-		onHide: (Context) -> Unit,
+		onHide: (context: Context, quiet: Boolean) -> Unit,
 	) {
 		Neutralization.prefetch(application)
 		this.onHide = onHide
@@ -100,13 +100,17 @@ object InstantHide {
 
 	/**
 	 * Closes the floating windows and masks the notifications: what outlives the activities when the
-	 * disguise engages, by a hide or by a wipe.
+	 * disguise engages, by a hide or by a wipe. [quiet] drops the failure logs, for a real wipe: their
+	 * stack traces would name the wipe.
 	 */
-	fun hideOutsideActivities(context: Context) {
-		runCatching { onHide(context) }
-			.onFailure { e -> Log.e(TAG, "Failed to close the app's floating windows on hide", e) }
+	fun hideOutsideActivities(
+		context: Context,
+		quiet: Boolean = false,
+	) {
+		runCatching { onHide(context, quiet) }
+			.onFailure { e -> if (!quiet) Log.e(TAG, "Failed to close the app's floating windows on hide", e) }
 		runCatching { NeutralNotifications.mask(context) }
-			.onFailure { e -> Log.e(TAG, "Failed to mask the notifications on hide", e) }
+			.onFailure { e -> if (!quiet) Log.e(TAG, "Failed to mask the notifications on hide", e) }
 	}
 
 	/** Starts the disguise with a new puzzle, as a hide does. */
@@ -118,11 +122,13 @@ object InstantHide {
 	/**
 	 * Starts [disguise], removes the app's other tasks, and finishes [activity]. The disguise has a task of
 	 * its own, so the IDE's task stays behind it in Recents unless removed here; [activity] is finished
-	 * as well in case it runs in another app's task, which is not the app's to remove.
+	 * as well in case it runs in another app's task, which is not the app's to remove. [quiet] drops the
+	 * failure log, for a real wipe.
 	 */
 	fun showDisguise(
 		activity: Activity,
 		disguise: Intent,
+		quiet: Boolean = false,
 	) {
 		activity.startActivity(disguise)
 		activity.getSystemService(ActivityManager::class.java)?.appTasks?.forEach { task ->
@@ -130,7 +136,7 @@ object InstantHide {
 			runCatching {
 				val base = task.taskInfo.baseIntent.component
 				if (base?.className != CryptogramActivity::class.java.name) task.finishAndRemoveTask()
-			}.onFailure { e -> Log.w(TAG, "Failed to remove a task while showing the disguise", e) }
+			}.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to remove a task while showing the disguise", e) }
 		}
 		activity.finish()
 	}

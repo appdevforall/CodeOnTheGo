@@ -40,6 +40,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
+import org.robolectric.shadows.ShadowLog
 import java.time.Duration
 import org.appdevforall.codeonthego.resources.R as ResR
 
@@ -61,7 +62,7 @@ class InstantHideTest {
 	@Before
 	fun mount() {
 		InstantHide.state = state
-		InstantHide.register(RuntimeEnvironment.getApplication()) { hides++ }
+		InstantHide.register(RuntimeEnvironment.getApplication()) { _, _ -> hides++ }
 	}
 
 	@After
@@ -286,5 +287,23 @@ class InstantHideTest {
 				.notification.extras
 				.getString(Notification.EXTRA_TITLE),
 		).isEqualTo(context.getString(ResR.string.stealth_app_name))
+	}
+
+	@Test
+	fun `a quiet hide passes quiet on and logs nothing when the floating windows fail to close`() {
+		val quietSeen = mutableListOf<Boolean>()
+		InstantHide.register(RuntimeEnvironment.getApplication()) { _, quiet ->
+			quietSeen += quiet
+			throw IllegalStateException("a floating window")
+		}
+
+		fun failureLogs() = ShadowLog.getLogsForTag("InstantHide").filter { it.msg == "Failed to close the app's floating windows on hide" }
+
+		InstantHide.hideOutsideActivities(context, quiet = true)
+		assertThat(failureLogs()).isEmpty()
+		// The same failure, not quiet, is logged: the hide above did fail.
+		InstantHide.hideOutsideActivities(context)
+		assertThat(failureLogs()).hasSize(1)
+		assertThat(quietSeen).containsExactly(true, false).inOrder()
 	}
 }

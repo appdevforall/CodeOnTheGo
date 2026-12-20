@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.security
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -27,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowLog
 
 /**
  * Verification for the ADFA-6507 launcher-alias hardening folded into the ADFA-6510 stack:
@@ -169,5 +171,21 @@ class LauncherAliasReconcileTest {
 		setAlias(defaultAlias, enabled = false)
 		setAlias(stealthAliases.first { it != thisDevices }, enabled = true)
 		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
+	}
+
+	@Test
+	fun `a quiet alias update that fails logs nothing, as a real wipe needs`() {
+		val broken =
+			object : ContextWrapper(context) {
+				override fun getPackageManager(): PackageManager = throw IllegalStateException("no package manager")
+			}
+
+		fun failureLogs() = ShadowLog.getLogsForTag("LauncherAliasManager").filter { it.msg == "Failed to update launcher aliases" }
+
+		LauncherAliasManager.setStealthMode(broken, enableStealth = true, quiet = true)
+		assertThat(failureLogs()).isEmpty()
+		// The same failure, not quiet, is logged: the update above did fail.
+		LauncherAliasManager.setStealthMode(broken, enableStealth = true)
+		assertThat(failureLogs()).hasSize(1)
 	}
 }

@@ -82,11 +82,13 @@ class AppWipeService(
 		// covers the screen while the destroy pass runs behind it. Shown in dry-run too, so the whole
 		// flow is exercised; the exit gesture restores it since dry-run writes no marker.
 		SecurityPreferences.isHiddenStateActive = true
-		runCatching { LauncherAliasManager.setStealthMode(activity, true) }
+		// A real wipe logs nothing, not even a failure here: the stack trace would name the wipe.
+		val quiet = !dryRun
+		runCatching { LauncherAliasManager.setStealthMode(activity, true, quiet) }
 		// As a hide does: floating windows and notifications outlive the activity and would show the IDE
 		// over the disguise until the teardown below reaches them.
-		InstantHide.hideOutsideActivities(app)
-		InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity))
+		InstantHide.hideOutsideActivities(app, quiet)
+		InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity), quiet)
 
 		// File IO + build cancel: off the main thread, on the app scope so it survives the finished activity.
 		gate.launchWipe((app as IDEApplication).coroutineScope, dryRun) { runWipe(dryRun) }
