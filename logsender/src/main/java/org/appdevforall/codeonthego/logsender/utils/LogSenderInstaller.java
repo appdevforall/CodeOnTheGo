@@ -29,7 +29,6 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
-import android.os.Debug;
 import org.appdevforall.codeonthego.logsender.LogSender;
 import org.appdevforall.codeonthego.logsender.LogSenderService;
 
@@ -46,9 +45,11 @@ public class LogSenderInstaller extends ContentProvider {
 	/** Set by CoGo's wrap.sh (gradle-plugin cotg/wrap.sh) when it starts the app with a JDWP agent. */
 	static final String ENV_JDWP = "COTG_JDWP";
 
-	/** True when CoGo's wrap.sh started this process with a JDWP agent (ADFA-7162), or a debugger is attached. */
+	/**
+	 * True when CoGo's wrap.sh started this process with a JDWP agent (ADFA-7162). Only that path keeps the app alive without the service (DebuggeeKeepAlive); a Shizuku debug start keeps the service, as before.
+	 */
 	private static boolean isHeldByDebugger() {
-		return "1".equals(System.getenv(ENV_JDWP)) || Debug.isDebuggerConnected();
+		return "1".equals(System.getenv(ENV_JDWP));
 	}
 
 	@Override
