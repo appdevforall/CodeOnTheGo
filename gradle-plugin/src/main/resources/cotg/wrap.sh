@@ -18,9 +18,19 @@ done
 case $name in
 '' | *:*) ;;
 *)
-	# /data/user/<userId>/<package>: works in work profiles and secondary users too. The package
-	# is the process name up to any ":", so the test of the ":" rule sees a marker it could take.
-	marker=/data/user/$(($(id -u) / 100000))/${name%%:*}/cotg-jdwp
+	# The runtime writes the marker in ApplicationInfo.dataDir: /data/user/<userId>/<package>, or
+	# /mnt/expand/<uuid>/user/<userId>/<package> for an app on adopted storage, where its code
+	# (and this script, $0) lives too. The user id covers work profiles and secondary users. The
+	# package is the process name up to any ":", so the test of the ":" rule sees a marker it
+	# could take.
+	case $0 in
+	/mnt/expand/*/*)
+		volume=${0#/mnt/expand/}
+		users=/mnt/expand/${volume%%/*}/user/
+		;;
+	*) users=/data/user/ ;;
+	esac
+	marker=$users$(($(id -u) / 100000))/${name%%:*}/cotg-jdwp
 	if [ -f "$marker" ]; then
 		port=
 		epoch=

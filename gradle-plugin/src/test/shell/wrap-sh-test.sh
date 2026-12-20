@@ -15,10 +15,10 @@ data=$tmp/data/user/$(($(id -u) / 100000))/$pkg
 marker=$data/cotg-jdwp
 mkdir -p "$data" "$tmp/lib"
 
-# The one change for the host: the data dir lives under $tmp instead of /data/user.
-sed "s#/data/user/#$tmp/data/user/#" "$template" >"$tmp/lib/wrap.sh"
-grep -q "$tmp/data/user/" "$tmp/lib/wrap.sh" || {
-	echo "FAIL: template has no /data/user/ path to redirect"
+# The one change for the host: the data dirs live under $tmp instead of /data/user and /mnt/expand.
+sed -e "s#/data/user/#$tmp/data/user/#" -e "s#/mnt/expand/#$tmp/mnt/expand/#g" "$template" >"$tmp/lib/wrap.sh"
+grep -q "$tmp/data/user/" "$tmp/lib/wrap.sh" && grep -q "$tmp/mnt/expand/" "$tmp/lib/wrap.sh" || {
+	echo "FAIL: template has no /data/user/ or /mnt/expand/ path to redirect"
 	exit 1
 }
 
@@ -116,6 +116,25 @@ run_env() {
 printf '41234 %s\n' "$now" >"$marker"
 expect "an armed start tells the log sender" "$(run_env)" "<COTG_JDWP=1>"
 expect "an unarmed start does not" "$(run_env)" "<COTG_JDWP=>"
+
+# An app moved to adopted storage: its code, this script included, and its data dir are on the
+# volume, and the internal path is not looked at.
+adopted=$tmp/mnt/expand/0123-4567
+adopted_data=$adopted/user/$(($(id -u) / 100000))/$pkg
+mkdir -p "$adopted/app/$pkg-1/lib/arm64" "$adopted_data"
+cp "$tmp/lib/wrap.sh" "$adopted/app/$pkg-1/lib/arm64/wrap.sh"
+run_adopted() {
+	"$shell" "$adopted/app/$pkg-1/lib/arm64/wrap.sh" "$tmp/cmd" "--nice-name=$pkg" "two words"
+}
+printf '41234 %s\n' "$now" >"$adopted_data/cotg-jdwp"
+printf '41234 %s\n' "$now" >"$marker"
+expect "an app on adopted storage is armed by its own marker" "$(run_adopted)" "$armed"
+[ -f "$adopted_data/cotg-jdwp" ] && {
+	echo "FAIL adopted storage: marker was kept"
+	failures=$((failures + 1))
+}
+expect_marker "adopted storage leaves the internal marker" present
+rm -f "$marker"
 
 cp "$tmp/user" "$tmp/lib/libcotg_user_wrap.so"
 printf '41234 %s\n' "$now" >"$marker"
