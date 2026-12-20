@@ -32,7 +32,7 @@ A class loader can only be put in front of code that nothing else names. Before 
 
 ### Debug builds load the compiler from the assets zip (ADFA-7712)
 
-Debug builds link only the shim. On the first Kotlin project they load `:lsp:kotlin`, the stripped compiler and ktfmt through one `DexClassLoader` whose parent is the app's class loader. Release, profileable and instrumentation builds (the last bundles its assets) still link `:lsp:kotlin`, until ADFA-7712 PR D.
+Debug builds link only the shim. On the first Kotlin project they load `:lsp:kotlin`, the stripped compiler and ktfmt through one `DexClassLoader` whose parent is the app's class loader. Release, profileable and instrumentation builds keep linking `:lsp:kotlin`, by decision (ADFA-7712). Release and instrumentation carry their assets inside the APK, so the payload would ride there too and save nothing. Profileable exists to profile release's code, so it stays like release. Moving release or profileable would also need keep rules: R8 would drop app classes that only the loaded code uses.
 
 **Two parts, because they change at different rates.**
 
@@ -64,12 +64,14 @@ Debug builds link only the shim. On the first Kotlin project they load `:lsp:kot
 - Code in one package now spans two modules, so `internal` no longer reaches across it. `containsKotlinSource` and `isPlainIdentifier` became public only so tests that stay in `:lsp:kotlin` can call them.
 - A debug build needs the assets zip whose stable key matches it; without it Kotlin analysis and Format Code do nothing, and a banner says which zip to fetch.
 - Two class loaders hold Kotlin LSP classes in a debug build, so a shim class named by the loaded part must not be duplicated there. `verifyKotlinPayload` fails the build if it is.
+- Debug and release load Kotlin differently for good: a bug in class loading or in the payload's packaging shows only in debug, and one in R8's keep rules for the compiler only in release and profileable. QA has to cover Kotlin in both.
 - ADR 0013 still holds, but "the owning LSP module" for the Kotlin refactoring UI is now `:lsp:kotlin-shim`.
 
 ## Alternatives considered
 
 - **Load the whole of `:lsp:kotlin` through the class loader** - rejected: Android recreates `InlineVariableSheet` through the app's class loader and would not find it, and the editor names `KotlinLanguageServer` directly.
 - **A ServiceLoader or Koin binding instead of a constructor argument** - rejected: it adds a lookup mechanism for exactly one implementation, and still needs the two interfaces.
+- **Load the payload in release, profileable and instrumentation builds too (ADFA-7712 PR D)** - rejected: release and instrumentation carry their assets in the APK, so the payload would save nothing there, and release and profileable would need keep rules generated from the loaded code and a check after R8. Revisit if the instrumented tests move to the instrumentation build (ADFA-7744) and should exercise the debug path.
 - **Make the compiler optional as a CoGo plugin** - deferred: a plugin's `LanguageServerDefinition` starts an external stdio process, while the Kotlin LSP runs in-process and drives editor actions and a `Fragment` directly. A plugin carrying `:lsp:kotlin` would need a way to supply a `KotlinPayload`, which this split now makes possible.
 
 ## Related
