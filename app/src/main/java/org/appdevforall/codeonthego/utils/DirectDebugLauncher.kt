@@ -5,8 +5,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.DeadObjectException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
@@ -54,6 +56,16 @@ class DirectDebugLauncher(
 		 * from one whose process died before the provider answered.
 		 */
 		fun isDeclared(): Boolean
+
+		/**
+		 * The running process's liveness, read without a call into it, or null when CoGo has no
+		 * handle on it. Asks nothing of the process, so it works while the VM is suspended.
+		 */
+		fun runningProcess(): ProcessHandle?
+	}
+
+	fun interface ProcessHandle {
+		fun isAlive(): Boolean
 	}
 
 	interface RuntimeClient {
@@ -162,9 +174,14 @@ class DirectDebugLauncher(
 	private suspend fun armAndStart(): Started {
 		val runningVm = vm.isAttached && !vm.isSuspended
 		if (vm.isAttached && vm.isSuspended) {
-			// A suspended VM cannot answer the provider; end it before arming.
+			// A suspended VM cannot answer the provider; end it before arming. The debugger sees
+			// the VM go before the process dies, and a client acquired in between reaches the
+			// dying process: its arm is lost and the app runs undebugged until the retry (device
+			// run, bug 3). So wait for the process too.
+			val old = runtime.runningProcess()
 			vm.exitVm()
 			if (!awaitNoVm()) return Started.Failed(Result.PreviousVmAttached)
+			if (old != null) awaitGone(old)
 		}
 
 		val client =
@@ -239,6 +256,13 @@ class DirectDebugLauncher(
 		} ?: log.warn("The app's process did not exit in {}", timeouts.death)
 	}
 
+	private suspend fun awaitGone(process: ProcessHandle) {
+		withTimeoutOrNull(timeouts.death) {
+			while (process.isAlive()) delay(timeouts.pingInterval)
+			true
+		} ?: log.warn("The app's process did not exit in {}", timeouts.death)
+	}
+
 	private suspend fun awaitNoVm(): Boolean =
 		withTimeoutOrNull(timeouts.noVm) {
 			while (vm.isAttached) delay(timeouts.pingInterval)
@@ -285,6 +309,9 @@ class DirectDebugLauncher(
 		// Debug, Restart and the overlay can each start a launch; two at once would arm, kill and
 		// start the same app in an interleaved order.
 		private val launching = Mutex()
+
+		// Outlives the launch call, which returns before a late attach can happen.
+		private val notices = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
 		private fun connectedControl(state: TargetConnectionState = TargetConnections.INSTANCE.state.value) =
 			(state as? TargetConnectionState.Connected)?.control?.asBinder()
@@ -333,7 +360,7 @@ class DirectDebugLauncher(
 			val result =
 				withContext(Dispatchers.IO) {
 					DirectDebugLauncher(
-						runtime = ContentProviderRuntime(context, TargetRuntimeContract.authority(packageName)),
+						runtime = ContentProviderRuntime(context, packageName),
 						vm = DebugClientVm(debugClient, port),
 						startActivity = {
 							withContext(Dispatchers.Main.immediate) {
@@ -368,9 +395,18 @@ class DirectDebugLauncher(
 				}
 
 				Result.NotConnected -> {
-					flashError(R.string.err_debugger_not_connected_yet)
 					// A slow start can still connect, so keep the app alive if it does.
 					holdWhileAttached(context, packageName, intent, debugClient, attachWithin = LATE_ATTACH)
+					// Only once the late attach has failed too: before then the app's start is on
+					// screen, and the bar would first show when CoGo returns at the breakpoint,
+					// already wrong (device run, case 2b).
+					notices.launch {
+						val attached =
+							withTimeoutOrNull(LATE_ATTACH) {
+								debugClient.connectionStateFlow.first { it >= DebuggerConnectionState.ATTACHED }
+							}
+						if (attached == null) flashError(R.string.err_debugger_not_connected_yet)
+					}
 				}
 
 				Result.PreviousVmAttached -> {
@@ -411,8 +447,10 @@ class DirectDebugLauncher(
 
 	private class ContentProviderRuntime(
 		private val context: Context,
-		private val authority: String,
+		private val packageName: String,
 	) : RuntimePort {
+		private val authority = TargetRuntimeContract.authority(packageName)
+
 		override fun acquire(): RuntimeClient? {
 			// An app built before the provider was exported refuses with a SecurityException.
 			val client =
@@ -434,6 +472,15 @@ class DirectDebugLauncher(
 		override fun isDeclared(): Boolean =
 			runCatching { context.packageManager.resolveContentProvider(authority, 0)?.exported == true }
 				.getOrDefault(false)
+
+		// The control channel the app connected, if it got that far: a breakpoint before
+		// bindApplication returned leaves none.
+		override fun runningProcess(): ProcessHandle? {
+			val connected = TargetConnections.INSTANCE.state.value as? TargetConnectionState.Connected ?: return null
+			if (connected.packageName != packageName) return null
+			val binder = connected.control.asBinder() ?: return null
+			return ProcessHandle { binder.isBinderAlive }
+		}
 	}
 
 	private class DebugClientVm(

@@ -62,6 +62,7 @@ class DirectDebugLauncherTest {
 	private inner class FakeRuntime(
 		private val client: FakeClient?,
 		private val declared: Boolean,
+		private val process: DirectDebugLauncher.ProcessHandle?,
 	) : DirectDebugLauncher.RuntimePort {
 		override fun acquire(): DirectDebugLauncher.RuntimeClient? {
 			events += "acquire"
@@ -69,6 +70,21 @@ class DirectDebugLauncherTest {
 		}
 
 		override fun isDeclared() = declared
+
+		override fun runningProcess() = process
+	}
+
+	/** Alive for its first [aliveChecks] checks, then dead. */
+	private inner class FakeProcess(
+		private val aliveChecks: Int,
+	) : DirectDebugLauncher.ProcessHandle {
+		var checks = 0
+
+		override fun isAlive(): Boolean {
+			val alive = checks++ < aliveChecks
+			if (!alive) events += "processGone"
+			return alive
+		}
 	}
 
 	private inner class FakeVm(
@@ -106,8 +122,9 @@ class DirectDebugLauncherTest {
 		client: FakeClient?,
 		vm: FakeVm = FakeVm(),
 		declared: Boolean = client != null,
+		process: DirectDebugLauncher.ProcessHandle? = null,
 	) = DirectDebugLauncher(
-		runtime = FakeRuntime(client, declared),
+		runtime = FakeRuntime(client, declared, process),
 		vm = vm,
 		startActivity = {
 			events += "start"
@@ -199,6 +216,28 @@ class DirectDebugLauncherTest {
 			launcher(FakeClient(armedThenDies), vm).launch()
 
 			assertThat(events.indexOf("exitVm")).isLessThan(events.indexOf(METHOD_ARM_JDWP))
+		}
+
+	@Test
+	fun `a suspended VM's process is gone before a client is acquired`() =
+		runBlocking<Unit> {
+			val process = FakeProcess(aliveChecks = 3)
+
+			val result = launcher(FakeClient(armedThenDies), FakeVm(attached = true, suspended = true), process = process).launch()
+
+			assertThat(result).isEqualTo(Result.Attached)
+			assertThat(events.indexOf("processGone")).isGreaterThan(events.indexOf("exitVm"))
+			assertThat(events.indexOf("acquire")).isGreaterThan(events.indexOf("processGone"))
+		}
+
+	@Test
+	fun `a suspended VM's process that outlives the timeout does not stop the launch`() =
+		runBlocking<Unit> {
+			val result =
+				launcher(FakeClient(armedThenDies), FakeVm(attached = true, suspended = true), process = { true }).launch()
+
+			assertThat(result).isEqualTo(Result.Attached)
+			assertThat(events).contains("start")
 		}
 
 	@Test

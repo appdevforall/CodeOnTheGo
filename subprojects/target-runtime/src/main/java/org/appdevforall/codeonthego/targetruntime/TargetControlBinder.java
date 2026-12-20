@@ -88,7 +88,7 @@ final class TargetControlBinder extends ITargetControl.Stub {
 	public void exitProcess() {
 		enforceIde("exitProcess");
 		RuntimeLog.i("CoGo asked this process to exit");
-		Process.killProcess(Process.myPid());
+		ProcessExit.exit(appContext);
 	}
 
 	@Override

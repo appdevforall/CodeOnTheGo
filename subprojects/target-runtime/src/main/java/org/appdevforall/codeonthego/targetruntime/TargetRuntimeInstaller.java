@@ -10,7 +10,6 @@ import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
-import android.os.Process;
 import java.io.File;
 
 /**
@@ -100,11 +99,12 @@ public final class TargetRuntimeInstaller extends ContentProvider {
 			boolean debuggable = (info.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
 			// Debuggable only: a profileable release build (ADFA-7190 Phase 4) exposes nothing here.
 			boolean eligible = TargetRuntime.isEligible(context.getPackageName(), debuggable, false);
+			final Context appContext = context.getApplicationContext();
 			current = new ProviderCalls(CallerCheck.forApp(context), eligible, new File(info.dataDir), new Runnable() {
 
 				@Override
 				public void run() {
-					Process.killProcess(Process.myPid());
+					ProcessExit.exit(appContext);
 				}
 			});
 			calls = current;
