@@ -106,6 +106,19 @@ class DebugOverlayManagerTest {
 	}
 
 	@Test
+	fun givenAddViewFailsAndItsCleanupThrows_whenShown_thenShowReturnsWithoutAView() {
+		// Before Android 14, a root that let go of the view removes it and then throws this.
+		val failure = IllegalStateException("root let go of the view")
+		val windowManager = RecordingWindowManager(realWindowManager(), failAdd = true, removeFailure = failure)
+		val manager = managerWith(windowManager)
+
+		manager.show()
+
+		assertThat(windowManager.removedImmediately).containsExactlyElementsIn(windowManager.added)
+		assertThat(manager.overlayView).isNull()
+	}
+
+	@Test
 	fun givenATooltipOverTheOverlay_whenItIsHidden_thenTheTooltipIsDismissed() {
 		val manager = manager()
 		manager.show()
@@ -150,19 +163,23 @@ class DebugOverlayManagerTest {
 
 	@Test
 	fun givenAHiddenOverlay_whenHiddenAgain_thenNothingHappens() {
-		val manager = manager()
+		val windowManager = RecordingWindowManager(realWindowManager())
+		val manager = managerWith(windowManager)
 		manager.show()
 		manager.hide()
 
 		manager.hide()
 
+		assertThat(windowManager.removedImmediately).hasSize(1)
+		assertThat(windowManager.removedLater).isEmpty()
 		assertThat(manager.overlayView).isNull()
 	}
 
-	/** Records adds and removals, and can fail every add; the rest goes to the real window manager. */
+	/** Records adds and removals, and can fail every add or immediate removal; the rest goes to the real window manager. */
 	private class RecordingWindowManager(
 		private val real: WindowManager,
 		private val failAdd: Boolean = false,
+		private val removeFailure: RuntimeException? = null,
 	) : WindowManager by real {
 		val added = mutableListOf<View>()
 		val removedImmediately = mutableListOf<View>()
@@ -184,6 +201,7 @@ class DebugOverlayManagerTest {
 
 		override fun removeViewImmediate(view: View) {
 			removedImmediately += view
+			removeFailure?.let { throw it }
 			real.removeViewImmediate(view)
 		}
 	}

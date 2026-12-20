@@ -47,4 +47,30 @@ class ActiveTooltipTest {
 
 		assertTrue(tooltip.isShowing)
 	}
+
+	@Test
+	fun givenADismissedTooltip_whenItsWindowIsLaterHidden_thenTheTooltipIsNotTouched() {
+		val root = window()
+		val tooltip = tooltipOver(root)
+		tooltip.dismiss()
+		ActiveTooltip.dismissed(tooltip)
+		// Shown again without being recorded, so only a stale record could dismiss it.
+		tooltip.showAtLocation(root, Gravity.NO_GRAVITY, 0, 0)
+
+		ActiveTooltip.dismissOver(root)
+
+		assertTrue(tooltip.isShowing)
+	}
+
+	@Test
+	fun givenATooltip_whenAnotherTooltipIsDismissed_thenItIsStillDismissedOverItsWindow() {
+		val root = window()
+		val tooltip = tooltipOver(root)
+		val other = PopupWindow(TextView(root.context), 100, 100)
+
+		ActiveTooltip.dismissed(other)
+		ActiveTooltip.dismissOver(root)
+
+		assertFalse(tooltip.isShowing)
+	}
 }

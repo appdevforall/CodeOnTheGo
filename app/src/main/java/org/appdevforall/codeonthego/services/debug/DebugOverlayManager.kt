@@ -164,12 +164,28 @@ class DebugOverlayManager private constructor(
 			windowManager.addView(layout.root, overlayLayoutParams)
 		} catch (err: RuntimeException) {
 			logger.error("Failed to show debugger overlay window", err)
-			// Before Android 14, WindowManagerGlobal keeps a view whose addView failed, so each
-			// failed show would leak its new view. From Android 14 the view is gone and this throws.
-			runCatching { windowManager.removeViewImmediate(layout.root) }
+			removeFailedView(layout.root)
 			return
 		}
 		binding = layout
+	}
+
+	/**
+	 * Removes [view] after its addView failed. Before Android 14, WindowManagerGlobal keeps such a
+	 * view, so each failed show would leak one. From Android 14 the view is already gone.
+	 */
+	private fun removeFailedView(view: View) {
+		try {
+			windowManager.removeViewImmediate(view)
+		} catch (err: IllegalArgumentException) {
+			// Android 14 and later: addView removed the view when it failed.
+			logger.debug("The overlay view from the failed show was already removed", err)
+		} catch (err: IllegalStateException) {
+			// The window's root let go of the view before addView threw; the view is removed all the same.
+			logger.debug("Removed the overlay view from the failed show", err)
+		} catch (err: RuntimeException) {
+			logger.error("Failed to remove the overlay view after a failed show", err)
+		}
 	}
 
 	fun hide() {
@@ -181,7 +197,7 @@ class DebugOverlayManager private constructor(
 			// Detaches the root before hide() returns. removeView detaches it on a later message, and
 			// a tooltip lookup that resumes in between would still see the root attached and show.
 			windowManager.removeViewImmediate(layout.root)
-		} catch (err: Throwable) {
+		} catch (err: RuntimeException) {
 			logger.error("Failed to hide debugger overlay window", err)
 		}
 	}

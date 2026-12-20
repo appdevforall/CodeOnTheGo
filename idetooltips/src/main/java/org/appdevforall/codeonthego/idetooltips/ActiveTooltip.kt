@@ -27,6 +27,13 @@ object ActiveTooltip {
 		anchorRoot = WeakReference(anchorView.rootView)
 	}
 
+	/** Forgets [popup] once it is dismissed, however that happened, if it is the tooltip recorded here. */
+	fun dismissed(popup: PopupWindow) {
+		if (this.popup?.get() !== popup) return
+		this.popup = null
+		anchorRoot = null
+	}
+
 	/** Dismisses the tooltip on screen if it was shown over the window whose root view is [root]. */
 	fun dismissOver(root: View) {
 		if (anchorRoot?.get() !== root) return
