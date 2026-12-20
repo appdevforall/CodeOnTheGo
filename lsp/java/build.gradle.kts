@@ -16,6 +16,7 @@
  */
 
 import com.itsaky.androidide.build.config.BuildConfig
+import com.itsaky.androidide.plugins.util.SdkUtils.getAndroidJar
 
 plugins {
 	alias(libs.plugins.android.library)
@@ -36,13 +37,17 @@ kapt {
 // own platform classes. The refactor tests' JavacFixture compiles against android.jar instead, as
 // CompileBatch does for an Android module (ADFA-7727).
 tasks.withType<Test>().configureEach {
-	val androidJar =
-		androidComponents.sdkComponents.sdkDirectory
-			.get()
-			.file("platforms/android-${BuildConfig.COMPILE_SDK}/android.jar")
-			.asFile
-	inputs.file(androidJar).withPropertyName("androidJar").withPathSensitivity(PathSensitivity.NONE)
-	systemProperty("cogo.test.androidJar", androidJar.absolutePath)
+	jvmArgumentProviders.add(AndroidJarArgument(androidComponents.getAndroidJar()))
+}
+
+// The jar is an input by content: its absolute path differs between machines and would otherwise
+// enter the test task's build cache key as a system property value.
+class AndroidJarArgument(
+	@get:InputFile
+	@get:PathSensitive(PathSensitivity.NONE)
+	val jar: File,
+) : CommandLineArgumentProvider {
+	override fun asArguments() = listOf("-Dcogo.test.androidJar=${jar.absolutePath}")
 }
 
 dependencies {

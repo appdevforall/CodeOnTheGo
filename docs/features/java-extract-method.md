@@ -310,14 +310,16 @@ tooling API in `setup()` and fails on a machine without it; that failure is envi
 
 The `--tests` filter is not optional on `:lsp:java`: its unqualified suite includes the Robolectric `JavaLSPTest` harness, which boots the Gradle tooling API in a separate process and exceeds the task's 10-minute timeout on a developer machine. The refactor package needs none of it. `JavacFixture` already gives one hermetic attributed compile of a source string with no project model, and `compiles(source)` already answers whether a rewritten file still compiles.
 
-`JavacFixture` compiles against the SDK's `android.jar` with Java modules off, as `CompileBatch` does for an Android module; the test task passes the jar's path in the `cogo.test.androidJar` system property. The bundled javac reads class files only up to Java 17, so on the Java 21 test JVM it cannot read the JVM's own platform classes, and before ADFA-7727 every attributed case failed with "Unable to find package java.lang". The PR checks job in `.github/workflows/debug.yml` runs the `refactor` package and `JavaCodeActionTooltipTagTest` with the same `--tests` filters.
-
 - **`ExtractMethodRegionTest`** - parse-only: outward snapping to whole statements, the sibling-in-one-block rule, cross-block rejection, the expression path, and the two `hoisted = false` relaxations (R2).
 - **`ExtractMethodPlanTest`** - attribution-backed, one case per rule: the parameter set, order and types (R5), each call-site form (R6), the single output and the `void` case (R7), the tail return and the nested-declaration `return` that is not an exit (R8), `static` (R10), `throws` derivation **and** its subtraction by an inner `catch` (R10), the anonymous-class anchor and the field anchor (R4), and **one case per refusal reason** (R14).
 - **`ExtractMethodEditTest`** - pure text: the two edits and their descending order, the call-site forms, indentation, text blocks left verbatim, the blank-line separation, and CRLF preservation (R15).
 - **`ExtractMethodViewModelTest`** - moved to `:lsp:ui`: chooser visibility, name validation, and the rendered signature preview for **both** languages' prefix/suffix shapes (R11, R12).
 
 Every plan test asserts the extracted file **actually compiles** via `compiles(...)`, not merely that the emitted text matches a string. That is the assertion that matters for `throws`, `static` and captured types, where a plausible-looking signature is exactly the failure mode.
+
+`JavacFixture` compiles against the SDK's `android.jar` with Java modules off, as `CompileBatch` does for an Android module; the test task passes the jar's path in the `cogo.test.androidJar` system property. The bundled javac reads class files only up to Java 17, so on the Java 21 test JVM it cannot read the JVM's own platform classes, and before ADFA-7727 every attributed case failed with "Unable to find package java.lang".
+
+The PR checks job in `.github/workflows/debug.yml` runs `:lsp:java:testV8DebugUnitTest` filtered to the `refactor` package and `JavaCodeActionTooltipTagTest`: not the whole `actions` package, because `AddImportTest` needs the tooling API.
 
 The sheet, `prepare()`/`ActionData`, the two-step undo and the new tooltip row are not unit-testable; they are covered by on-device QA from the acceptance criteria above, recorded in ADFA-5048's "Steps to QA" field, at font scale 1.0 and 2.0.
 
