@@ -1,8 +1,10 @@
 package org.appdevforall.codeonthego.services.debug
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -40,10 +42,24 @@ class DebugOverlayManagerTest {
 
 	private fun manager() = DebugOverlayManager.create(ApplicationProvider.getApplicationContext<Context>())
 
+	private fun realWindowManager(): WindowManager {
+		val app = ApplicationProvider.getApplicationContext<Context>()
+		return app.getSystemService(WindowManager::class.java)
+	}
+
 	// The default display's window views, as Robolectric records them on each addView and removeView.
-	private fun windowViews(): List<View> {
-		val windowManager = ApplicationProvider.getApplicationContext<Context>().getSystemService(WindowManager::class.java)
-		return Shadow.extract<ShadowWindowManagerImpl>(windowManager).views
+	private fun windowViews(): List<View> = Shadow.extract<ShadowWindowManagerImpl>(realWindowManager()).views
+
+	private fun managerWith(windowManager: WindowManager): DebugOverlayManager {
+		val app = ApplicationProvider.getApplicationContext<Context>()
+		val context =
+			object : ContextWrapper(app) {
+				override fun getSystemService(name: String): Any? {
+					if (name == Context.WINDOW_SERVICE) return windowManager
+					return super.getSystemService(name)
+				}
+			}
+		return DebugOverlayManager.create(context)
 	}
 
 	@Test
@@ -59,6 +75,34 @@ class DebugOverlayManagerTest {
 		// DebuggerService keeps the manager while it runs; a view kept here would leak (ADFA-7743).
 		assertThat(manager.overlayView).isNull()
 		assertThat(windowViews()).doesNotContain(shown)
+	}
+
+	@Test
+	fun givenAShownOverlay_whenItIsHidden_thenItsWindowIsRemovedBeforeHideReturns() {
+		val windowManager = RecordingWindowManager(realWindowManager())
+		val manager = managerWith(windowManager)
+		manager.show()
+		val shown = manager.overlayView!!
+
+		manager.hide()
+
+		// removeView detaches the root only on a later message, and a tooltip lookup that resumes
+		// before it would still see the root attached and show over it.
+		assertThat(windowManager.removedImmediately).containsExactly(shown)
+		assertThat(windowManager.removedLater).isEmpty()
+	}
+
+	@Test
+	fun givenAddViewFails_whenShown_thenTheNewViewIsRemovedAndNotKept() {
+		val windowManager = RecordingWindowManager(realWindowManager(), failAdd = true)
+		val manager = managerWith(windowManager)
+
+		manager.show()
+
+		// Before Android 14, WindowManagerGlobal keeps a view whose addView failed.
+		assertThat(windowManager.added).hasSize(1)
+		assertThat(windowManager.removedImmediately).containsExactlyElementsIn(windowManager.added)
+		assertThat(manager.overlayView).isNull()
 	}
 
 	@Test
@@ -113,5 +157,34 @@ class DebugOverlayManagerTest {
 		manager.hide()
 
 		assertThat(manager.overlayView).isNull()
+	}
+
+	/** Records adds and removals, and can fail every add; the rest goes to the real window manager. */
+	private class RecordingWindowManager(
+		private val real: WindowManager,
+		private val failAdd: Boolean = false,
+	) : WindowManager by real {
+		val added = mutableListOf<View>()
+		val removedImmediately = mutableListOf<View>()
+		val removedLater = mutableListOf<View>()
+
+		override fun addView(
+			view: View,
+			params: ViewGroup.LayoutParams,
+		) {
+			added += view
+			if (failAdd) throw WindowManager.InvalidDisplayException("display removed")
+			real.addView(view, params)
+		}
+
+		override fun removeView(view: View) {
+			removedLater += view
+			real.removeView(view)
+		}
+
+		override fun removeViewImmediate(view: View) {
+			removedImmediately += view
+			real.removeViewImmediate(view)
+		}
 	}
 }

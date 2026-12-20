@@ -159,13 +159,17 @@ class DebugOverlayManager private constructor(
 			return
 		}
 
+		val layout = inflate()
 		try {
-			val layout = inflate()
 			windowManager.addView(layout.root, overlayLayoutParams)
-			binding = layout
-		} catch (err: Throwable) {
+		} catch (err: RuntimeException) {
 			logger.error("Failed to show debugger overlay window", err)
+			// Before Android 14, WindowManagerGlobal keeps a view whose addView failed, so each
+			// failed show would leak its new view. From Android 14 the view is gone and this throws.
+			runCatching { windowManager.removeViewImmediate(layout.root) }
+			return
 		}
+		binding = layout
 	}
 
 	fun hide() {
@@ -174,7 +178,9 @@ class DebugOverlayManager private constructor(
 		// A tooltip left open over the overlay holds its root view.
 		ActiveTooltip.dismissOver(layout.root)
 		try {
-			windowManager.removeView(layout.root)
+			// Detaches the root before hide() returns. removeView detaches it on a later message, and
+			// a tooltip lookup that resumes in between would still see the root attached and show.
+			windowManager.removeViewImmediate(layout.root)
 		} catch (err: Throwable) {
 			logger.error("Failed to hide debugger overlay window", err)
 		}
