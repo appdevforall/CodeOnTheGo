@@ -74,22 +74,27 @@ internal object ProcessTree {
 	 * taken while the root still runs reaches them; take it as soon as the command is to be stopped.
 	 * The root is read again after the walk: if another process now holds its pid, the children seen
 	 * may be that process's, and the snapshot is dropped. If the root's stat cannot be read, the
-	 * children are kept while [process] is alive ([stillAlive]): until the JVM reaps it, its pid
-	 * cannot be reused. They are also kept once it is reaped if no process holds its pid now
-	 * ([procExists], which opens no file, so EMFILE does not hide one): a root that had already exited
-	 * would have no children left to walk, so they were its own. Otherwise only the root is kept. A
-	 * pid reaped, reused and freed again within one walk would go unnoticed.
+	 * children are kept only if [process] was alive when the walk began: until the JVM reaps it, its
+	 * pid cannot be reused, so the walk found the root's own children. A root reaped before the walk
+	 * may have passed its pid to another process, whose children the walk found, so then only the
+	 * root is kept. After the walk, the children are kept while [process] is still alive
+	 * ([stillAlive]), or once it is reaped if `/proc/<pid>` is now absent or hidden from us
+	 * ([procExists], which opens no file, so EMFILE does not hide it): a root that exited before the
+	 * walk would have no children left to walk. Otherwise only the root is kept. A pid reaped and
+	 * reused while the walk runs would go unnoticed.
 	 */
 	fun snapshot(
 		root: Proc?,
 		process: Process,
 	): List<Proc> {
 		root ?: return emptyList()
+		val aliveAtWalk = process.isAlive
 		val descendants = stableDescendants(root.pid)
 		val now = readStat(root.pid)
+		// procExists before stillAlive: it is cheap, and stillAlive can wait REAP_WAIT_MS.
 		return when {
 			now != null -> if (now.startTime == root.startTime) listOf(root) + descendants else emptyList()
-			stillAlive(process) || !procExists(root.pid) -> listOf(root) + descendants
+			aliveAtWalk && (!procExists(root.pid) || stillAlive(process)) -> listOf(root) + descendants
 			else -> listOf(root)
 		}
 	}
@@ -309,7 +314,10 @@ internal object ProcessTree {
 	@Volatile
 	internal var statText: (Long) -> String = { File("/proc/$it/stat").readText() }
 
-	/** Whether `/proc/<pid>` exists. Replaced only by tests, to stand for a pid that was freed. */
+	/**
+	 * Whether `/proc/<pid>` exists and is visible to us: false for any error too, such as a `/proc`
+	 * mounted with hidepid. Replaced only by tests, to stand for a pid that was freed.
+	 */
 	@Volatile
 	internal var procExists: (Long) -> Boolean = { File("/proc/$it").exists() }
 

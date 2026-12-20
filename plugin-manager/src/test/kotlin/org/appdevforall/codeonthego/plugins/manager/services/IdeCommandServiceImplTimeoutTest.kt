@@ -294,14 +294,20 @@ class IdeCommandServiceImplTimeoutTest {
 				result = runBlocking { withTimeoutOrNull(15_000) { execution.await() } }
 				stopMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - snapshotAt.get())
 				if (hasLine(rootPidFile)) readPid(rootPidFile)
+				if (result == null) {
+					// Never stopped: the assertion below fails. Cancel it so it does not outlive the test.
+					execution.cancel()
+					break
+				}
 				// A timeout that came before sh wrote its pid leaves /proc readable, and tests nothing;
 				// on a loaded host, try a longer one.
 				if (rootPid.get() != -1L || timeoutMs >= 4_000) break
 				timeoutMs *= 2
 			}
+			assertWithMessage("the command was never stopped").that(result).isNotNull()
+			assertWithMessage("sh never wrote its pid, even with a ${timeoutMs}ms timeout").that(hasLine(rootPidFile)).isTrue()
 			val pid = readPid(rootPidFile)
 
-			assertWithMessage("the command was never stopped").that(result).isNotNull()
 			assertWithMessage("root pid seen at the timeout").that(rootPid.get()).isEqualTo(pid)
 			assertTimedOut(result!!, timeoutMs)
 			assertThat(isAlive(pid)).isFalse()
