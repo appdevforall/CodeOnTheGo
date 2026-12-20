@@ -859,6 +859,28 @@ fun Configuration.kotlinPayloadModuleVersions(): Provider<Map<String, String>> =
 		versions
 	}
 
+val kotlinPlatformType = Attribute.of("org.jetbrains.kotlin.platform.type", String::class.java)
+
+// A library published only for "jvm", such as kotlin-stdlib, runs on Android: the payload configurations ask for
+// "androidJvm", and nothing else in this build teaches Gradle that the two match.
+abstract class JvmRunsOnAndroidJvm : AttributeCompatibilityRule<String> {
+	override fun execute(details: CompatibilityCheckDetails<String>) {
+		if (details.consumerValue == "androidJvm" && details.producerValue == "jvm") details.compatible()
+	}
+}
+
+// Of a multiplatform library's variants, take the one asked for (Compose's Android one, not its jvm stubs).
+abstract class PreferRequestedPlatform : AttributeDisambiguationRule<String> {
+	override fun execute(details: MultipleCandidatesDetails<String>) {
+		details.consumerValue?.takeIf { it in details.candidateValues }?.let(details::closestMatch)
+	}
+}
+
+dependencies.attributesSchema.attribute(kotlinPlatformType) {
+	compatibilityRules.add(JvmRunsOnAndroidJvm::class.java)
+	disambiguationRules.add(PreferRequestedPlatform::class.java)
+}
+
 // The stable part's inputs, as identities, so the volatile part leaves them out.
 val kotlinPayloadStableIdentities =
 	setOf(":subprojects:kotlin-analysis-api", "kt-android-stripped.jar", "com.facebook:ktfmt")
@@ -887,7 +909,7 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 				attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.ANDROID))
 			}
 			if ("org.jetbrains.kotlin.platform.type" !in names) {
-				attribute(Attribute.of("org.jetbrains.kotlin.platform.type", String::class.java), "androidJvm")
+				attribute(kotlinPlatformType, "androidJvm")
 			}
 		}
 	}
