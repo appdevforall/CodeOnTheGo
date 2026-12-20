@@ -18,7 +18,10 @@ import org.slf4j.LoggerFactory
  * The service is exported, so the checks in [HostBinder] are the whole trust boundary.
  */
 class TargetControlHostService : Service() {
+	// A connected app holds this binder past onDestroy, so it must not reach the service: take
+	// the application's PackageManager, not this service's.
 	private val binder by lazy {
+		val packageManager = applicationContext.packageManager
 		HostBinder(TargetConnections.INSTANCE, packagesForUid = { uid -> packageManager.getPackagesForUid(uid) })
 	}
 
