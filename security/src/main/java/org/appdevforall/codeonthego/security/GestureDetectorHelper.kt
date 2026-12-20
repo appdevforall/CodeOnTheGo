@@ -61,23 +61,33 @@ object GestureDetectorHelper {
 	/**
 	 * How round a stroke is, whatever its direction: 0 for a straight line, 1 for a circle. It is the
 	 * square root of the smaller principal second moment of the path over the larger, that is the
-	 * stroke's spread across its main axis over its spread along it. Each segment counts by its length,
-	 * at its midpoint, so how many samples a stretch of the stroke has does not matter.
+	 * stroke's spread across its main axis over its spread along it. The moments are those of the path
+	 * itself, each segment integrated along its length, so splitting a segment into more samples does
+	 * not change the result, wherever along the stroke the samples fall.
 	 */
 	internal fun roundness(points: List<PointF>): Double {
 		// Segment i runs from points[i] to points[i + 1].
 		val segments = points.size - 1
 		if (segments < 1) return 0.0
 		val length = DoubleArray(segments) { i -> hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y).toDouble() }
-		val midX = DoubleArray(segments) { i -> (points[i].x + points[i + 1].x) / 2.0 }
-		val midY = DoubleArray(segments) { i -> (points[i].y + points[i + 1].y) / 2.0 }
 		val total = length.sum()
 		if (total == 0.0) return 0.0
-		val meanX = (0 until segments).sumOf { length[it] * midX[it] } / total
-		val meanY = (0 until segments).sumOf { length[it] * midY[it] } / total
-		val xx = (0 until segments).sumOf { length[it] * (midX[it] - meanX) * (midX[it] - meanX) }
-		val yy = (0 until segments).sumOf { length[it] * (midY[it] - meanY) * (midY[it] - meanY) }
-		val xy = (0 until segments).sumOf { length[it] * (midX[it] - meanX) * (midY[it] - meanY) }
+		val meanX = (0 until segments).sumOf { length[it] * (points[it].x + points[it + 1].x) / 2.0 } / total
+		val meanY = (0 until segments).sumOf { length[it] * (points[it].y + points[it + 1].y) / 2.0 } / total
+		var xx = 0.0
+		var yy = 0.0
+		var xy = 0.0
+		for (i in 0 until segments) {
+			// The segment's ends, about the mean. A point moving evenly from a to b gives, integrated over
+			// the segment, length * (ax * ax + ax * bx + bx * bx) / 3 for x * x, and likewise for the others.
+			val ax = points[i].x - meanX
+			val ay = points[i].y - meanY
+			val bx = points[i + 1].x - meanX
+			val by = points[i + 1].y - meanY
+			xx += length[i] * (ax * ax + ax * bx + bx * bx) / 3
+			yy += length[i] * (ay * ay + ay * by + by * by) / 3
+			xy += length[i] * (2 * ax * ay + 2 * bx * by + ax * by + bx * ay) / 6
+		}
 		val mean = (xx + yy) / 2
 		val spread = hypot((xx - yy) / 2, xy)
 		val major = mean + spread

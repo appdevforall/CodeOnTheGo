@@ -249,4 +249,43 @@ class CircleGestureDetectorTest {
 		val uneven = ellipse((0..4).map { 180.0 * it / 4 } + (1..20).map { 180.0 + 180.0 * it / 20 })
 		assertThat(GestureDetectorHelper.roundness(uneven)).isWithin(0.01).of(GestureDetectorHelper.roundness(even))
 	}
+
+	@Test
+	fun `splitting a segment into more samples does not change roundness`() {
+		val corners = listOf(100f to 580f, 900f to 580f, 900f to 820f, 100f to 820f, 100f to 580f).map { (x, y) -> PointF(x, y) }
+		val split =
+			corners.zipWithNext().flatMap { (a, b) ->
+				(0 until 10).map { j -> PointF(a.x + (b.x - a.x) * j / 10, a.y + (b.y - a.y) * j / 10) }
+			} + corners.last()
+		assertThat(GestureDetectorHelper.roundness(corners)).isWithin(1e-9).of(GestureDetectorHelper.roundness(split))
+	}
+
+	@Test
+	fun `a flat rectangle sampled only near its corners is rejected`() {
+		// 800 x 240, 0.3 as tall as it is wide, with every sample within a pixel of a corner: roundness
+		// 0.40. Each side weighted at its midpoint instead would score 0.55, a circle.
+		val moves =
+			listOf(
+				899f to 580f,
+				900f to 580f,
+				900f to 581f,
+				900f to 819f,
+				900f to 820f,
+				899f to 820f,
+				101f to 820f,
+				100f to 820f,
+				100f to 819f,
+				100f to 581f,
+				100f to 580f,
+			)
+		val detected =
+			detect { detector ->
+				detector.onTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(100f to 580f)))
+				moves.forEachIndexed { i, p ->
+					detector.onTouchEvent(event(MotionEvent.ACTION_MOVE, 0, 500L * (i + 1) / moves.size, listOf(p)))
+				}
+				detector.onTouchEvent(event(MotionEvent.ACTION_UP, 0, 500, listOf(100f to 580f)))
+			}
+		assertThat(detected).isFalse()
+	}
 }
