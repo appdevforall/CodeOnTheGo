@@ -19,6 +19,7 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionsRegistry
 import org.appdevforall.codeonthego.databinding.DebuggerActionsWindowBinding
+import org.appdevforall.codeonthego.idetooltips.ActiveTooltip
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.utils.PermissionsHelper
@@ -170,6 +171,8 @@ class DebugOverlayManager private constructor(
 	fun hide() {
 		val layout = binding ?: return
 		binding = null
+		// A tooltip left open over the overlay holds its root view.
+		ActiveTooltip.dismissOver(layout.root)
 		try {
 			windowManager.removeView(layout.root)
 		} catch (err: Throwable) {

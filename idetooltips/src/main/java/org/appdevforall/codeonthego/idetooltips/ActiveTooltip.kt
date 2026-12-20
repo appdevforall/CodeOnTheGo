@@ -1,0 +1,37 @@
+package org.appdevforall.codeonthego.idetooltips
+
+import android.view.View
+import android.widget.PopupWindow
+import java.lang.ref.WeakReference
+
+/**
+ * The tooltip on screen and the root view of the window it was shown over.
+ *
+ * A window's owner dismisses the tooltip over its window here before removing the window: the
+ * popup's listeners hold its anchor, so a tooltip left open keeps the removed window's views in
+ * memory (ADFA-7743). This is apart from [TooltipManager], whose initializer reads the docs
+ * database and cannot run off-device, so an owner can call it without loading that class.
+ * Both references are weak; [TooltipManager] owns the popup.
+ */
+object ActiveTooltip {
+	private var popup: WeakReference<PopupWindow>? = null
+	private var anchorRoot: WeakReference<View>? = null
+
+	/** Records [popup] as the tooltip on screen, shown over [anchorView]'s window. */
+	fun shown(
+		popup: PopupWindow,
+		anchorView: View,
+	) {
+		this.popup = WeakReference(popup)
+		anchorRoot = WeakReference(anchorView.rootView)
+	}
+
+	/** Dismisses the tooltip on screen if it was shown over the window whose root view is [root]. */
+	fun dismissOver(root: View) {
+		if (anchorRoot?.get() !== root) return
+		val shown = popup?.get()
+		popup = null
+		anchorRoot = null
+		shown?.dismiss()
+	}
+}
