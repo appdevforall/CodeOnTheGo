@@ -13,6 +13,7 @@ import com.itsaky.androidide.plugins.tasks.DevAssetsDownloadTask
 import com.itsaky.androidide.plugins.tasks.DexKotlinPayloadTask
 import com.itsaky.androidide.plugins.tasks.KotlinPayloadAssetsTask
 import com.itsaky.androidide.plugins.tasks.KotlinPayloadKeyTask
+import com.itsaky.androidide.plugins.tasks.TraceKotlinPayloadTask
 import com.itsaky.androidide.plugins.tasks.VerifyKotlinPayloadTask
 import org.adfa.constants.GRADLE_API_NAME_JAR_BR
 import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
@@ -25,7 +26,6 @@ import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
-import org.gradle.process.CommandLineArgumentProvider
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
@@ -984,34 +984,24 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 	variant.sources.assets?.addGeneratedSourceDirectory(payloadAssets, KotlinPayloadAssetsTask::outputDirectory)
 
 	// Not part of assemble: checks both dexed parts against an APK (this variant's, or -PtraceTarget=<apk>).
-	tasks.register<JavaExec>("traceKotlinPayloadReferences$variantName") {
-		val apkDir = variant.artifacts.get(SingleArtifact.APK)
-		val variantApk = apkDir.map { dir -> dir.asFile.listFiles()!!.first { it.extension == "apk" } }
-		val target = providers.gradleProperty("traceTarget")
-		val androidJar = kotlinPayloadAndroidJar
-		val stable = dexKotlinPayloadStable.flatMap { it.outputJar }
-		val volatile = dexVolatile.flatMap { it.outputJar }
-		inputs.files(stable, volatile)
-		if (!target.isPresent) inputs.files(apkDir)
-		classpath(kotlinPayloadD8)
-		mainClass.set("com.android.tools.r8.tracereferences.TraceReferences")
-		maxHeapSize = "4g"
-		argumentProviders.add(
-			CommandLineArgumentProvider {
-				val apk = target.orNull?.let(::File) ?: variantApk.get()
-				listOf(
-					"--check",
-					"--lib",
-					androidJar.get().asFile.absolutePath,
-					"--source",
-					stable.get().asFile.absolutePath,
-					"--source",
-					volatile.get().asFile.absolutePath,
-					"--target",
-					apk.absolutePath,
+	tasks.register<TraceKotlinPayloadTask>("traceKotlinPayloadReferences$variantName") {
+		val variantApk =
+			variant.artifacts.get(SingleArtifact.APK).map { dir ->
+				layout.projectDirectory.file(
+					dir.asFile
+						.listFiles()!!
+						.first { it.extension == "apk" }
+						.absolutePath,
 				)
-			},
-		)
+			}
+		val target = providers.gradleProperty("traceTarget").map { layout.projectDirectory.file(File(it).absolutePath) }
+		stableDexJar.set(dexKotlinPayloadStable.flatMap { it.outputJar })
+		volatileDexJar.set(dexVolatile.flatMap { it.outputJar })
+		appJars.from(appClasses)
+		apk.set(target.orElse(variantApk))
+		libraryJar.set(kotlinPayloadAndroidJar)
+		d8Jar.from(kotlinPayloadD8)
+		reportFile.set(layout.buildDirectory.file("kotlinPayload/$variantName/trace.txt"))
 	}
 }
 
