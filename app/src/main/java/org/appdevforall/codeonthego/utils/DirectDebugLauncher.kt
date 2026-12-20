@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
@@ -278,14 +279,38 @@ class DirectDebugLauncher(
 	companion object {
 		private val log = LoggerFactory.getLogger(DirectDebugLauncher::class.java)
 
+		/** How long a launch that ended NotConnected still waits for the VM; the debugger service's stop delay. */
+		private val LATE_ATTACH = 60.seconds
+
+		// Debug, Restart and the overlay can each start a launch; two at once would arm, kill and
+		// start the same app in an interleaved order.
+		private val launching = Mutex()
+
 		private fun connectedControl(state: TargetConnectionState = TargetConnections.INSTANCE.state.value) =
 			(state as? TargetConnectionState.Connected)?.control?.asBinder()
 
 		/**
 		 * Debug-launches [packageName] against the running debugger and tells the user when it
-		 * cannot. Returns true when the app attached.
+		 * cannot. Returns true when the app attached or may still attach: then the caller keeps the
+		 * debugger running.
 		 */
 		suspend fun launch(
+			context: Context,
+			packageName: String,
+		): Boolean {
+			if (!launching.tryLock()) {
+				// The launch under way owns the debugger service; false would make the caller drop it.
+				log.info("A debug launch is already running; ignoring the launch of {}", packageName)
+				return true
+			}
+			try {
+				return launchLocked(context, packageName)
+			} finally {
+				launching.unlock()
+			}
+		}
+
+		private suspend fun launchLocked(
 			context: Context,
 			packageName: String,
 		): Boolean {
@@ -323,25 +348,7 @@ class DirectDebugLauncher(
 
 			when (result) {
 				Result.Attached -> {
-					val authority = TargetRuntimeContract.authority(packageName)
-					// An activity-alias names its class in targetActivity.
-					val activity = context.packageManager.resolveActivity(intent, 0)?.activityInfo
-					val activityClass = activity?.targetActivity ?: activity?.name
-					// The new process is still at its VM start or just past it, too early to have
-					// connected; a connection now is the replaced (or unarmed) process's.
-					val oldControl = connectedControl()
-					// Whichever comes first. The app connects its control channel only once
-					// bindApplication has returned, so after a breakpoint in Application code too,
-					// when the activity can wait until the user returns to the app (ADFA-7162 K1).
-					DebuggeeKeepAlive.hold(context, authority, debugClient.connectionStateFlow) {
-						channelFlow {
-							launch {
-								TargetConnections.INSTANCE.state.first { connectedControl(it).let { c -> c != null && c !== oldControl } }
-								send(true)
-							}
-							launch { send(activityClass != null && debugClient.awaitClassPrepared(activityClass)) }
-						}.first { it }
-					}
+					holdWhileAttached(context, packageName, intent, debugClient, attachWithin = Duration.ZERO)
 				}
 
 				Result.NoRuntime -> {
@@ -362,13 +369,43 @@ class DirectDebugLauncher(
 
 				Result.NotConnected -> {
 					flashError(R.string.err_debugger_not_connected_yet)
+					// A slow start can still connect, so keep the app alive if it does.
+					holdWhileAttached(context, packageName, intent, debugClient, attachWithin = LATE_ATTACH)
 				}
 
 				Result.PreviousVmAttached -> {
 					flashError(R.string.err_debugger_previous_vm_attached)
 				}
 			}
-			return result == Result.Attached
+			return result == Result.Attached || result == Result.NotConnected
+		}
+
+		private fun holdWhileAttached(
+			context: Context,
+			packageName: String,
+			intent: Intent,
+			debugClient: IDEDebugClientImpl,
+			attachWithin: Duration,
+		) {
+			val authority = TargetRuntimeContract.authority(packageName)
+			// An activity-alias names its class in targetActivity.
+			val activity = context.packageManager.resolveActivity(intent, 0)?.activityInfo
+			val activityClass = activity?.targetActivity ?: activity?.name
+			// The new process is still at its VM start or just past it, or not yet attached, so too
+			// early to have connected; a connection now is the replaced (or unarmed) process's.
+			val oldControl = connectedControl()
+			// Whichever comes first. The app connects its control channel only once
+			// bindApplication has returned, so after a breakpoint in Application code too,
+			// when the activity can wait until the user returns to the app (ADFA-7162 K1).
+			DebuggeeKeepAlive.hold(context, authority, debugClient.connectionStateFlow, attachWithin) {
+				channelFlow {
+					launch {
+						TargetConnections.INSTANCE.state.first { connectedControl(it).let { c -> c != null && c !== oldControl } }
+						send(true)
+					}
+					launch { send(activityClass != null && debugClient.awaitClassPrepared(activityClass)) }
+				}.first { it }
+			}
 		}
 	}
 

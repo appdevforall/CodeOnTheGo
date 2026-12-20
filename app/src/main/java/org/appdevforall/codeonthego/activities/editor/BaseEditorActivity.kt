@@ -131,6 +131,8 @@ import org.appdevforall.codeonthego.ui.SwipeRevealLayout
 import org.appdevforall.codeonthego.uidesigner.UIDesignerActivity
 import org.appdevforall.codeonthego.utils.ActionMenuUtils.showPopupWindow
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
+import org.appdevforall.codeonthego.utils.Experiment
+import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.FileUtils
 import org.appdevforall.codeonthego.utils.FlashType
 import org.appdevforall.codeonthego.utils.InstallationResultHandler
@@ -796,6 +798,10 @@ abstract class BaseEditorActivity :
 					)
 				if (debug && !launched) {
 					withContext(Dispatchers.Main.immediate) { releaseUnusedDebuggerService() }
+				} else if (debug && Experiments.isOn(Experiment.DIRECT_DEBUG)) {
+					// A launch that timed out can still attach (ADFA-7162). Give it the full stop
+					// delay from now, whether or not the service was bound by this launch.
+					withContext(Dispatchers.Main.immediate) { postStopDebuggerServiceIfNotConnected() }
 				}
 			}
 		}

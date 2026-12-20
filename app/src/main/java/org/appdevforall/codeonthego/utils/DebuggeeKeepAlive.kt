@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration
 
 /**
  * Holds a client of a debugged app's runtime provider while the debugger stays attached
@@ -27,16 +29,25 @@ internal object DebuggeeKeepAlive {
 	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 	private var job: Job? = null
 
+	/**
+	 * Holds the client of [authority] once [appStarted], until the debugger detaches. When no VM is
+	 * attached yet, waits up to [attachWithin] for one; [Duration.ZERO] does not wait.
+	 */
 	@Synchronized
 	fun hold(
 		context: Context,
 		authority: String,
 		state: StateFlow<DebuggerConnectionState>,
+		attachWithin: Duration,
 		appStarted: suspend () -> Boolean,
 	) {
 		job?.cancel()
 		job =
 			scope.launch {
+				// A launch that timed out can still attach late (ADFA-7162).
+				if (state.value < DebuggerConnectionState.ATTACHED && attachWithin.isPositive()) {
+					withTimeoutOrNull(attachWithin) { state.first { it >= DebuggerConnectionState.ATTACHED } }
+				}
 				// A fresh acquire starts a process that is not running, unarmed; once the VM is
 				// gone there is nothing to keep.
 				if (state.value < DebuggerConnectionState.ATTACHED) return@launch
