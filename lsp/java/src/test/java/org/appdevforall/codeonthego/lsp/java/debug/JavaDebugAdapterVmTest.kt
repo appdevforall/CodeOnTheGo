@@ -4,6 +4,12 @@ import com.google.common.truth.Truth.assertThat
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.connect.Connector
+import com.sun.jdi.event.Event
+import com.sun.jdi.event.EventQueue
+import com.sun.jdi.event.EventSet
+import com.sun.jdi.event.VMDisconnectEvent
+import com.sun.jdi.event.VMStartEvent
+import com.sun.jdi.request.EventRequest
 import com.sun.jdi.request.EventRequestManager
 import com.sun.jdi.request.StepRequest
 import io.mockk.every
@@ -18,6 +24,8 @@ import org.appdevforall.codeonthego.lsp.debug.model.StepType
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.net.InetAddress
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class JavaDebugAdapterVmTest {
 	@Test
@@ -33,6 +41,50 @@ class JavaDebugAdapterVmTest {
 		assertThat(second.count("dispose")).isEqualTo(1)
 		assertThat(first.count("dispose")).isEqualTo(0)
 		assertThat(adapter.vms).containsExactly(attached)
+	}
+
+	@Test
+	fun `a VM whose attach fails is released from its start`() {
+		val start = startSet(EventRequest.SUSPEND_ALL, JdiFake.of<VMStartEvent>().proxy)
+		val sets = LinkedBlockingQueue<EventSet>(listOf(start.proxy))
+		val queue = JdiFake.of<EventQueue> { name, _ -> if (name == "remove") sets.take() else null }
+		val vm =
+			JdiFake.of<VirtualMachine> { name, _ ->
+				when (name) {
+					"name" -> "app"
+					"version" -> "1"
+					"canBeModified" -> true
+					"eventQueue" -> queue.proxy
+					"allThreads" -> emptyList<ThreadReference>()
+					else -> null
+				}
+			}
+		// Not listening, so the client's onAttach cannot be reached: the attach fails.
+		val adapter = JavaDebugAdapter()
+
+		try {
+			assertThrows(NullPointerException::class.java) { adapter.onConnectedToVm(vm.proxy) }
+
+			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (start.count("resume") == 0 && System.nanoTime() < deadline) Thread.sleep(10)
+			assertThat(start.count("resume")).isEqualTo(1)
+		} finally {
+			sets.put(startSet(EventRequest.SUSPEND_NONE, JdiFake.of<VMDisconnectEvent>().proxy).proxy)
+			adapter.vms.forEach { it.eventHandler?.close() }
+		}
+	}
+
+	private fun startSet(
+		policy: Int,
+		vararg events: Event,
+	) = JdiFake.of<EventSet> { name, _ ->
+		when (name) {
+			"suspendPolicy" -> policy
+			"eventIterator" -> EventHandlerStartHoldTest.ListEventIterator(events.toList())
+			"size" -> events.size
+			"iterator" -> events.toMutableList().iterator()
+			else -> null
+		}
 	}
 
 	@Test

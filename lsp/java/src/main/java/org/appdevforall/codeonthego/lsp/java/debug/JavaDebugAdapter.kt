@@ -262,15 +262,23 @@ internal class JavaDebugAdapter :
 				eventHandler = eventHandler,
 			)
 
-		// Start listening for events
-		vmConnection.startEventHandler()
+		// Only the client's onAttach releases a VM held at its start (suspend=y), so a failure on
+		// the way there must release it, or the app waits at its start until the system kills it.
+		var attached = false
+		try {
+			// Start listening for events
+			vmConnection.startEventHandler()
 
-		// get initial threads AFTER we start listening for events so that we always have references
-		// to all available threads
-		threadState.initThreads()
+			// get initial threads AFTER we start listening for events so that we always have references
+			// to all available threads
+			threadState.initThreads()
 
-		this.vms.add(vmConnection)
-		this._listenerState!!.client.onAttach(client)
+			this.vms.add(vmConnection)
+			this._listenerState!!.client.onAttach(client)
+			attached = true
+		} finally {
+			if (!attached) eventHandler?.releaseStart()
+		}
 	}
 
 	override fun releaseStart(client: RemoteClient) {

@@ -128,7 +128,7 @@ class EventHandlerStartHoldTest {
 		}
 	}
 
-	private class ListEventIterator(
+	internal class ListEventIterator(
 		events: List<Event>,
 	) : EventIterator {
 		private val delegate = events.iterator()
