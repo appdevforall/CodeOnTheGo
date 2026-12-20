@@ -51,6 +51,8 @@ import org.appdevforall.codeonthego.lsp.java.debug.utils.isKotlinSource
 import org.appdevforall.codeonthego.lsp.java.debug.utils.kotlinBinaryNamesOf
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.api.ModuleProject
+import org.appdevforall.codeonthego.utils.Experiment
+import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.withStopWatch
 import org.slf4j.LoggerFactory
 import java.net.SocketException
@@ -156,11 +158,15 @@ internal class JavaDebugAdapter :
 		val args = connector.defaultArguments()
 		args[JdwpOptions.CONNECTOR_PORT]!!.setValue(JdwpOptions.DEFAULT_JDWP_PORT.toString())
 		args[JdwpOptions.CONNECTOR_TIMEOUT]!!.setValue(JdwpOptions.DEFAULT_JDWP_TIMEOUT.inWholeMilliseconds.toString())
-		try {
-			JdwpOptions.listenOnLoopback(args)
-		} catch (e: IllegalStateException) {
-			logger.error("Refusing to listen for JDWP connections off loopback", e)
-			return DebugClientConnectionResult.Failure(cause = e)
+		// The Shizuku path's agent connects to "address=<port>" with no host; it keeps the listener it
+		// had until it is tested against a loopback-only one.
+		if (Experiments.isOn(Experiment.DIRECT_DEBUG)) {
+			try {
+				JdwpOptions.listenOnLoopback(args)
+			} catch (e: IllegalStateException) {
+				logger.error("Refusing to listen for JDWP connections off loopback", e)
+				return DebugClientConnectionResult.Failure(cause = e)
+			}
 		}
 
 		logger.debug(

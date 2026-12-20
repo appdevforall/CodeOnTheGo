@@ -105,6 +105,7 @@ class DebuggerService : Service() {
 				ourForegroundActivity,
 				targetPackage,
 				isAttached,
+				directDebug = Experiments.isOn(Experiment.DIRECT_DEBUG),
 			),
 		)
 	}
@@ -221,17 +222,19 @@ class DebuggerService : Service() {
 
 /**
  * Only the Shizuku server reports the foreground app. Without it (debugging without pairing,
- * ADFA-7162) the state stays [ForegroundAppState.EMPTY], so the overlay shows for as long as a VM
- * is attached, except over a CoGo screen other than the editor. That includes over other apps.
+ * ADFA-7162, [directDebug]) the state stays [ForegroundAppState.EMPTY], so the overlay shows for as
+ * long as a VM is attached, except over a CoGo screen other than the editor. That includes over
+ * other apps.
  */
 internal fun shouldShowOverlay(
 	foregroundAppState: ForegroundAppState,
 	ourForegroundActivity: Activity?,
 	targetPackage: String?,
 	isAttached: Boolean,
+	directDebug: Boolean,
 ): Boolean {
 	val isEditorActivityInForeground = ourForegroundActivity is BaseEditorActivity
-	if (foregroundAppState == ForegroundAppState.EMPTY) {
+	if (directDebug && foregroundAppState == ForegroundAppState.EMPTY) {
 		return isAttached && (ourForegroundActivity == null || isEditorActivityInForeground)
 	}
 	val packageNames = foregroundAppState.packageNames
