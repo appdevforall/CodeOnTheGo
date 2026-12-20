@@ -10,6 +10,7 @@ import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** ADFA-7664: [ProcessTree.snapshot] and [ProcessTree.kill] with the root's stat unreadable. Needs a Linux host (sh, sleep, /proc). */
@@ -39,13 +40,11 @@ class ProcessTreeTest {
 		override fun isAlive(): Boolean = alive
 	}
 
-	/** [real], alive for the first [aliveCalls] calls to [isAlive] and exited after, as a root reaped meanwhile. */
-	private class ExitsAfter(
+	/** [real], alive until [walked] is set, as a root reaped while [ProcessTree.snapshot] walks /proc. */
+	private class ExitsOnceWalked(
 		private val real: Process,
-		private val aliveCalls: Int,
+		private val walked: AtomicBoolean,
 	) : Process() {
-		private val calls = AtomicInteger()
-
 		override fun getOutputStream(): OutputStream = real.outputStream
 
 		override fun getInputStream(): InputStream = real.inputStream
@@ -63,7 +62,7 @@ class ProcessTreeTest {
 
 		override fun destroy() = real.destroy()
 
-		override fun isAlive(): Boolean = calls.incrementAndGet() <= aliveCalls
+		override fun isAlive(): Boolean = !walked.get()
 	}
 
 	/**
@@ -237,14 +236,21 @@ class ProcessTreeTest {
 	}
 
 	@Test
-	fun `a root reaped after the walk whose pid is now free keeps its children`() {
+	fun `a root reaped during the walk whose pid is now free keeps its children`() {
 		withUnreadableRoot { process, root, childPid ->
-			// The sleep still runs; this stands for its root having exited after the walk and its pid freed.
+			// The sleep still runs; this stands for its root having exited during the walk and its pid freed.
+			// It reads exited from the walk's first stat read on, so only a check made before the walk sees it alive.
+			val walked = AtomicBoolean()
+			val unreadable = ProcessTree.statText
+			ProcessTree.statText = { pid ->
+				walked.set(true)
+				unreadable(pid)
+			}
 			withRootPidFree(root) {
-				val tree = ProcessTree.snapshot(root, ExitsAfter(process, aliveCalls = 1))
+				val tree = ProcessTree.snapshot(root, ExitsOnceWalked(process, walked))
 
 				assertThat(tree.first()).isEqualTo(root)
-				// It exited after the walk: before it, its children would have moved to another parent.
+				// It exited once the walk began: before it, its children would have moved to another parent.
 				assertThat(tree.map { it.pid }).contains(childPid)
 			}
 		}

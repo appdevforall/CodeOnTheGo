@@ -73,15 +73,22 @@ internal object ProcessTree {
 	 * Linux reparents a process's children when it exits, not when it is reaped, so only a snapshot
 	 * taken while the root still runs reaches them; take it as soon as the command is to be stopped.
 	 * The root is read again after the walk: if another process now holds its pid, the children seen
-	 * may be that process's, and the snapshot is dropped. If the root's stat cannot be read, the
-	 * children are kept only if [process] was alive when the walk began: until the JVM reaps it, its
-	 * pid cannot be reused, so the walk found the root's own children. A root reaped before the walk
-	 * may have passed its pid to another process, whose children the walk found, so then only the
-	 * root is kept. After the walk, the children are kept while [process] is still alive
+	 * may be that process's, and the snapshot is dropped. If the root's stat cannot be read, there is
+	 * no start time to compare, and the children are kept only if [process] was alive when the walk
+	 * began: until the JVM reaps it, its pid cannot be reused, so the walk found the root's own
+	 * children. A root reaped before the walk may have passed its pid to another process, whose
+	 * children the walk found, so then only the root is kept. After the walk, the children are dropped
+	 * if another process may now hold the pid: they are kept while [process] is still alive
 	 * ([stillAlive]), or once it is reaped if `/proc/<pid>` is now absent or hidden from us
-	 * ([procExists], which opens no file, so EMFILE does not hide it): a root that exited before the
-	 * walk would have no children left to walk. Otherwise only the root is kept. A pid reaped and
-	 * reused while the walk runs would go unnoticed.
+	 * ([procExists], which opens no file, so EMFILE does not hide it). Otherwise only the root is kept.
+	 *
+	 * Two gaps remain, both needing the pid to be reused within microseconds. [Process.isAlive] can
+	 * still be true just after the JVM reaped the root (see [stillAlive]), so a root reaped right
+	 * before the walk can pass as alive; and a pid reaped and reused while the walk runs goes
+	 * unnoticed if the new holder has exited again by the re-read. In both, the walk may find another
+	 * process's children, and [kill] would signal them. Checking with [stillAlive] before the walk
+	 * would close the first, but it waits [REAP_WAIT_MS] on every running root, and a root that exits
+	 * in that wait takes its children out of the walk's reach: the likelier failure.
 	 */
 	fun snapshot(
 		root: Proc?,
