@@ -34,9 +34,10 @@ abstract class TraceKotlinPayloadTask : DefaultTask() {
 	@get:Classpath
 	abstract val appJars: ConfigurableFileCollection
 
-	@get:InputFile
+	/** The APK, or a directory that holds exactly one (the variant's APK output). */
+	@get:InputFiles
 	@get:PathSensitive(PathSensitivity.NONE)
-	abstract val apk: RegularFileProperty
+	abstract val apkFiles: ConfigurableFileCollection
 
 	@get:InputFile
 	@get:PathSensitive(PathSensitivity.NONE)
@@ -86,7 +87,8 @@ abstract class TraceKotlinPayloadTask : DefaultTask() {
 			isIgnoreExitValue = true
 		}
 
-		val apkFile = apk.get().asFile
+		val apks = apkFiles.asFileTree.filter { it.extension == "apk" }.files
+		val apkFile = apks.singleOrNull() ?: throw GradleException("Expected one APK in ${apkFiles.files}, found ${apks.size}")
 		val result = KotlinPayloadTrace.read(output.toString(Charsets.UTF_8), KotlinPayloadTrace.apkClassNames(apkFile))
 		val blockers = result.blockers
 		val report =

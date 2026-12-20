@@ -234,8 +234,11 @@ internal object KotlinPayloadArchive {
 
 	private val SIGNATURE = Regex("""META-INF/[^/]+\.(SF|RSA|DSA|EC)""")
 
-	private fun entryNames(jar: File): List<String> =
-		mutableListOf<String>().also { names -> forEachFile(jar) { name, _ -> names += name } }
+	private fun entryNames(jar: File): List<String> {
+		val names = mutableListOf<String>()
+		forEachFile(jar) { name, _ -> names += name }
+		return names
+	}
 
 	/**
 	 * Calls [action] with the path and a reader of each file in [jar]. A project dependency's artifact can be

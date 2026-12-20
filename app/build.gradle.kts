@@ -985,20 +985,13 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 
 	// Not part of assemble: checks both dexed parts against an APK (this variant's, or -PtraceTarget=<apk>).
 	tasks.register<TraceKotlinPayloadTask>("traceKotlinPayloadReferences$variantName") {
-		val variantApk =
-			variant.artifacts.get(SingleArtifact.APK).map { dir ->
-				layout.projectDirectory.file(
-					dir.asFile
-						.listFiles()!!
-						.first { it.extension == "apk" }
-						.absolutePath,
-				)
-			}
-		val target = providers.gradleProperty("traceTarget").map { layout.projectDirectory.file(File(it).absolutePath) }
+		// The variant's APK directory as a file collection carries the dependency on packaging; a relative
+		// -PtraceTarget is resolved against the root project.
+		val target = providers.gradleProperty("traceTarget").orNull
 		stableDexJar.set(dexKotlinPayloadStable.flatMap { it.outputJar })
 		volatileDexJar.set(dexVolatile.flatMap { it.outputJar })
 		appJars.from(appClasses)
-		apk.set(target.orElse(variantApk))
+		apkFiles.from(target?.let { rootDir.resolve(it) } ?: variant.artifacts.get(SingleArtifact.APK))
 		libraryJar.set(kotlinPayloadAndroidJar)
 		d8Jar.from(kotlinPayloadD8)
 		reportFile.set(layout.buildDirectory.file("kotlinPayload/$variantName/trace.txt"))

@@ -97,6 +97,7 @@ val verifyNoKotlinCompiler by tasks.registering {
 					is ProjectComponentIdentifier -> {
 						if (id.projectPath == ":subprojects:kotlin-analysis-api") banned += id.projectPath
 					}
+
 					is ModuleComponentIdentifier -> {
 						if (
 							(id.group == "com.facebook" && id.module == "ktfmt") ||
