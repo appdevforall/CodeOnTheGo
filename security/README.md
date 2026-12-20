@@ -118,9 +118,11 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
 - **`CodeOnTheGo.nowipe`** (`SecurityOverride.isWipeDryRun`): a **debug-only** dev/QA override -- the wipe
   enumerates and logs its targets but deletes nothing (honored only in `BuildConfig.DEBUG`). It still
   runs the teardown, so it kills the tooling server: reopen the project before building again. A real
-  wipe logs nothing, so logcat tells no one that a wipe ran or what it removed: the hide steps it reuses
-  stay quiet when they fail. The disguise it shows logs its own failures, as after a hide; none of
-  those mentions a wipe.
+  wipe logs nothing, so logcat tells no one that a wipe ran or what it removed. The steps it shares with
+  a hide (the icon switch, closing the floating windows, masking the notifications, removing the other
+  tasks) stay quiet when they fail. The disguise it then shows still logs a failure to read or repair
+  its launcher icon (`LauncherAliasManager.stealthIcon`, `reconcile`), as it does after a hide; neither
+  line mentions a wipe.
 - **Practice**: arming either feature opens a safe, full-screen gesture rehearsal
   (`WipePracticeOverlayView` / `HidePracticeOverlayView`) that recognises the real gestures but never
   hides or wipes.
