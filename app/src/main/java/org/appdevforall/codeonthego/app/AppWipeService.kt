@@ -81,17 +81,29 @@ class AppWipeService(
 		// Present the disguise immediately (reuse Instant Hide's presentation): the Code Breaker game
 		// covers the screen while the destroy pass runs behind it. Shown in dry-run too, so the whole
 		// flow is exercised; the exit gesture restores it since dry-run writes no marker.
-		SecurityPreferences.isHiddenStateActive = true
+		// Nothing from here to launchWipe may throw: the gate is taken and the install counts as
+		// neutralized, so a throw would leave the work in place, with later gestures stopped at the gate.
+		runCatching { SecurityPreferences.isHiddenStateActive = true }
 		// A real wipe logs nothing, not even a failure here: the stack trace would name the wipe.
 		val quiet = !dryRun
 		runCatching { LauncherAliasManager.setStealthMode(activity, true, quiet) }
 		// As a hide does: floating windows and notifications outlive the activity and would show the IDE
 		// over the disguise until the teardown below reaches them.
 		InstantHide.hideOutsideActivities(app, quiet)
-		InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity), quiet)
+		showDisguise(activity, quiet)
 
 		// File IO + build cancel: off the main thread, on the app scope so it survives the finished activity.
 		gate.launchWipe((app as IDEApplication).coroutineScope, dryRun) { runWipe(dryRun) }
+	}
+
+	/** Shows the disguise. A failure, such as the activity failing to start, is caught; [quiet] drops its log. */
+	@VisibleForTesting
+	internal fun showDisguise(
+		activity: Activity,
+		quiet: Boolean,
+	) {
+		runCatching { InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity), quiet) }
+			.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to show the disguise", e) }
 	}
 
 	private suspend fun runWipe(dryRun: Boolean) {

@@ -69,7 +69,10 @@ object GestureDetectorHelper {
 		// Segment i runs from points[i] to points[i + 1].
 		val segments = points.size - 1
 		if (segments < 1) return 0.0
-		val length = DoubleArray(segments) { i -> hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y).toDouble() }
+		val length =
+			DoubleArray(segments) { i ->
+				hypot((points[i + 1].x - points[i].x).toDouble(), (points[i + 1].y - points[i].y).toDouble())
+			}
 		val total = length.sum()
 		if (total == 0.0) return 0.0
 		val meanX = (0 until segments).sumOf { length[it] * (points[it].x + points[it + 1].x) / 2.0 } / total

@@ -17,13 +17,19 @@
 
 package org.appdevforall.codeonthego.app
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -50,5 +56,27 @@ class AppWipeServiceTest {
 		assertThat(isCache(File(project, ".gradle").apply { mkdirs() })).isTrue()
 		assertThat(isCache(File(project, "build").apply { mkdirs() })).isTrue()
 		assertThat(isCache(File(project, ".cg").apply { mkdirs() })).isFalse()
+	}
+
+	@Test
+	fun `a disguise that cannot start does not throw, and is logged only when not quiet`() {
+		val activity = Robolectric.buildActivity(NoDisguiseActivity::class.java).setup().get()
+		val service = AppWipeService(context)
+
+		fun logs() = ShadowLog.getLogsForTag("AppWipeService").map { it.msg }
+
+		// A throw here would leave trigger() before it starts the wipe.
+		service.showDisguise(activity, quiet = true)
+		assertThat(logs()).isEmpty()
+		// The same failure, not quiet, is logged: the call above did fail.
+		service.showDisguise(activity, quiet = false)
+		assertThat(logs()).containsExactly("Failed to show the disguise")
+	}
+
+	class NoDisguiseActivity : Activity() {
+		override fun startActivity(
+			intent: Intent?,
+			options: Bundle?,
+		): Unit = throw ActivityNotFoundException("no disguise")
 	}
 }

@@ -238,7 +238,7 @@ class CircleGestureDetectorTest {
 
 	@Test
 	fun `an ellipse just too flat, turned 45 degrees, is rejected`() {
-		// 0.35 as wide across as it is long: roundness 0.44, just below MIN_CIRCLE_ROUNDNESS (0.48).
+		// 0.35 as wide across as it is long: roundness 0.435, just below MIN_CIRCLE_ROUNDNESS (0.48).
 		assertThat(detect { feedCircle(it, radius = 500f, sweepDegrees = 360.0, radiusY = 175f, turnDegrees = 45.0) }).isFalse()
 	}
 
