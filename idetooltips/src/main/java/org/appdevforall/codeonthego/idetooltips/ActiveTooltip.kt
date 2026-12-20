@@ -13,6 +13,7 @@ import java.lang.ref.WeakReference
  * `Environment.DOC_DB`, which the app sets only at startup, so an owner can call it, and be tested,
  * without loading that class.
  * Both references are weak; [TooltipManager] owns the popup.
+ * Main thread only: the fields here are not synchronized, and a popup must be dismissed there.
  */
 object ActiveTooltip {
 	private var popup: WeakReference<PopupWindow>? = null
