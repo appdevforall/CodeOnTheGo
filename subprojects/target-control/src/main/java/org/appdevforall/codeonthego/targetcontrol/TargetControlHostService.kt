@@ -63,6 +63,7 @@ class TargetControlHostService : Service() {
 					ITargetControl.INTERFACE_VERSION,
 				)
 				// TODO(ADFA-7162): the launch path shows "Rebuild to debug or profile" with both versions.
+				// Published only if still expected; refused either way.
 				connections.onVersionMismatch(
 					TargetConnectionState.VersionMismatch(packageName, appVersion, ITargetControl.INTERFACE_VERSION),
 				)
@@ -78,8 +79,14 @@ class TargetControlHostService : Service() {
 					return
 				}
 			}
+			// The gate read the expected package before the calls into the app above; CoGo may have
+			// stopped expecting it since.
+			if (!connections.onConnected(TargetConnectionState.Connected(packageName, uid, target, foreground = false), binder)) {
+				val error = SecurityException("Rejected connect: $packageName is no longer expected")
+				log.warn("Target control host rejected a connect", error)
+				throw error
+			}
 			log.info("{} connected over the target control channel", packageName)
-			connections.onConnected(TargetConnectionState.Connected(packageName, uid, target, foreground = false), binder)
 		}
 
 		override fun onForegroundChanged(foreground: Boolean) {
