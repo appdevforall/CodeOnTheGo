@@ -81,7 +81,8 @@ class DirectDebugLauncher(
 	}
 
 	data class Timeouts(
-		val noVm: Duration = 2.seconds,
+		// A VM still attached when the new one connects makes the debugger refuse the new one.
+		val noVm: Duration = 5.seconds,
 		// Phase 0 worst reply 62 ms on the J7; the rest is a floor for slower phones.
 		val arm: Duration = 2.seconds,
 		val death: Duration = 2.seconds,
@@ -112,6 +113,12 @@ class DirectDebugLauncher(
 
 		/** Nothing attached within the connect timeout; a later connect still attaches. */
 		data object NotConnected : Result
+
+		/**
+		 * The previous VM was still attached when the new start was due. The debugger takes one VM
+		 * at a time, so the new one would have run undebugged.
+		 */
+		data object PreviousVmAttached : Result
 	}
 
 	private enum class Arm { ARMED, MAYBE_ARMED }
@@ -156,7 +163,7 @@ class DirectDebugLauncher(
 		if (vm.isAttached && vm.isSuspended) {
 			// A suspended VM cannot answer the provider; end it before arming.
 			vm.exitVm()
-			awaitNoVm()
+			if (!awaitNoVm()) return Started.Failed(Result.PreviousVmAttached)
 		}
 
 		val client =
@@ -203,7 +210,7 @@ class DirectDebugLauncher(
 				client.release()
 			}
 
-		awaitNoVm()
+		if (!awaitNoVm()) return Started.Failed(Result.PreviousVmAttached)
 		if (!startActivity()) return Started.Failed(Result.StartFailed)
 		return Started.Ok(arm)
 	}
@@ -231,11 +238,11 @@ class DirectDebugLauncher(
 		} ?: log.warn("The app's process did not exit in {}", timeouts.death)
 	}
 
-	private suspend fun awaitNoVm() {
+	private suspend fun awaitNoVm(): Boolean =
 		withTimeoutOrNull(timeouts.noVm) {
 			while (vm.isAttached) delay(timeouts.pingInterval)
-		} ?: log.warn("A VM is still attached after {}", timeouts.noVm)
-	}
+			true
+		} ?: false.also { log.warn("A VM is still attached after {}", timeouts.noVm) }
 
 	private sealed interface Call {
 		data class Returned(
@@ -355,6 +362,10 @@ class DirectDebugLauncher(
 
 				Result.NotConnected -> {
 					flashError(R.string.err_debugger_not_connected_yet)
+				}
+
+				Result.PreviousVmAttached -> {
+					flashError(R.string.err_debugger_previous_vm_attached)
 				}
 			}
 			return result == Result.Attached

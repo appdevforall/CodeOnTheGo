@@ -75,6 +75,7 @@ class DirectDebugLauncherTest {
 		var attached: Boolean = false,
 		var suspended: Boolean = false,
 		val attachesOnConnect: Boolean = true,
+		val detachesOnExit: Boolean = true,
 	) : DirectDebugLauncher.VmPort {
 		override val isAttached get() = attached
 		override val isSuspended get() = suspended
@@ -82,8 +83,10 @@ class DirectDebugLauncherTest {
 
 		override fun exitVm() {
 			events += "exitVm"
-			attached = false
-			suspended = false
+			if (detachesOnExit) {
+				attached = false
+				suspended = false
+			}
 		}
 
 		override suspend fun awaitAttach(timeout: Duration): Boolean {
@@ -226,6 +229,29 @@ class DirectDebugLauncherTest {
 
 			assertThat(pings).isEqualTo(3)
 			assertThat(events.indexOf("start")).isGreaterThan(events.lastIndexOf(METHOD_PING))
+		}
+
+	@Test
+	fun `a suspended VM that stays attached stops the launch before arming`() =
+		runBlocking<Unit> {
+			val vm = FakeVm(attached = true, suspended = true, detachesOnExit = false)
+
+			val result = launcher(FakeClient(armedThenDies), vm).launch()
+
+			assertThat(result).isEqualTo(Result.PreviousVmAttached)
+			assertThat(events).containsExactly("exitVm")
+		}
+
+	@Test
+	fun `a running VM that stays attached after its process died starts nothing`() =
+		runBlocking<Unit> {
+			val vm = FakeVm(attached = true, suspended = false, detachesOnExit = false)
+
+			val result = launcher(FakeClient(armedThenDies), vm).launch()
+
+			assertThat(result).isEqualTo(Result.PreviousVmAttached)
+			assertThat(events).doesNotContain("start")
+			assertThat(events).doesNotContain("awaitAttach")
 		}
 
 	@Test

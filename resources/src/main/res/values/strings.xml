@@ -1504,6 +1504,9 @@
 	<!-- Shown when an app started with Debug has not connected to the debugger in time. A later connect still works.
 		Run and Debug are the names of the editor actions. -->
 	<string name="err_debugger_not_connected_yet">The debugger has not connected yet. If the app was built with Run, rebuild it with Debug. If it still does not start, force-stop it in Settings.</string>
+	<!-- Shown when Debug or Restart finds the previous app still attached to the debugger, which takes one app at a
+		time. -->
+	<string name="err_debugger_previous_vm_attached">The previous debug session has not ended yet. Try again in a few seconds.</string>
 	<!-- Error message displayed when the profiler feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
 	<string name="err_profiler_requires_a11">The profiler requires Android 11 or higher to work.</string>
