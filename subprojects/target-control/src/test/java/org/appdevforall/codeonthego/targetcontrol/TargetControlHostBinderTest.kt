@@ -95,6 +95,36 @@ class TargetControlHostBinderTest {
 		assertThat(state.foreground).isFalse()
 	}
 
+	// CoGo can stop expecting the app during the connect's own call into it.
+	private fun targetDroppedDuringConnect(version: Int = ITargetControl.INTERFACE_VERSION): ITargetControl =
+		object : ITargetControl.Default() {
+			override fun interfaceVersion(): Int {
+				connections.expect(null)
+				return version
+			}
+		}
+
+	@Test
+	fun `an app no longer expected by the end of its connect is not published`() {
+		connections.expect(APP)
+
+		val error = assertThrows(SecurityException::class.java) { binder.connect(APP, targetDroppedDuringConnect()) }
+
+		assertThat(error.message).contains("no longer expected")
+		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+	}
+
+	@Test
+	fun `a version mismatch from an app no longer expected is not published`() {
+		connections.expect(APP)
+
+		assertThrows(SecurityException::class.java) {
+			binder.connect(APP, targetDroppedDuringConnect(ITargetControl.INTERFACE_VERSION + 1))
+		}
+
+		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+	}
+
 	@Test
 	fun `a foreground report counts only from the connected uid`() {
 		connections.expect(APP)

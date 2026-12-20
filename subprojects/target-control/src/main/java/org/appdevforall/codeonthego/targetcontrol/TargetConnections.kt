@@ -67,19 +67,28 @@ class TargetConnections internal constructor() {
 		expectedPackage = applicationId
 	}
 
+	/**
+	 * Publishes [state] unless CoGo stopped expecting its app while the connect ran. Returns
+	 * whether it did.
+	 */
 	@Synchronized
 	internal fun onConnected(
 		state: TargetConnectionState.Connected,
 		binder: IBinder?,
-	) {
+	): Boolean {
+		if (state.packageName != expectedPackage) return false
 		connectedBinder = binder
 		mutableState.value = state
+		return true
 	}
 
+	/** As [onConnected]. */
 	@Synchronized
-	internal fun onVersionMismatch(state: TargetConnectionState.VersionMismatch) {
+	internal fun onVersionMismatch(state: TargetConnectionState.VersionMismatch): Boolean {
+		if (state.packageName != expectedPackage) return false
 		connectedBinder = null
 		mutableState.value = state
+		return true
 	}
 
 	@Synchronized
