@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.repositories
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
@@ -56,6 +57,8 @@ class PluginRepositoryImpl(
 				manager.whileNotLoading { recordLoadFailures(manager) }
 				enabled
 			}.onFailure { exception ->
+				// The plugin may be on by now, so a caller cancelled during the wait is not a failure.
+				if (exception is CancellationException) throw exception
 				Log.e(TAG, "Failed to enable plugin: $pluginId", exception)
 			}
 		}

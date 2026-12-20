@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.appdevforall.codeonthego.plugins.manager.core.PluginBuildFiles
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
@@ -175,7 +176,7 @@ class PluginRepositoryImplInstallTest {
 				mockk<PluginManager>(relaxed = true) {
 					coEvery { whileNotLoading<Any?>(any()) } coAnswers {
 						calls += "lock"
-						firstArg<suspend () -> Any?>()()
+						firstArg<suspend () -> Any?>()().also { calls += "unlock" }
 					}
 					every { enablePlugin(ID) } answers {
 						calls += "enable"
@@ -190,7 +191,23 @@ class PluginRepositoryImplInstallTest {
 
 			assertThat(enabled).isTrue()
 			// Enabling activates the plugin, which clears or replaces the failure the bar shows for it.
-			assertThat(calls).containsExactly("enable", "lock", "record").inOrder()
+			assertThat(calls).containsExactly("enable", "lock", "record", "unlock").inOrder()
+		}
+
+	@Test
+	fun turningAPluginOnRethrowsACancelledWaitForTheLock() =
+		runTest {
+			val manager =
+				mockk<PluginManager>(relaxed = true) {
+					every { enablePlugin(ID) } returns true
+					coEvery { whileNotLoading<Any?>(any()) } throws CancellationException("screen closed")
+				}
+			val repository = PluginRepositoryImpl({ manager }, temp.newFolder("plugins"), recordLoadFailures = {})
+
+			// The plugin is on, so a Result.failure would report a failed enable.
+			val thrown = runCatching { repository.enablePlugin(ID) }.exceptionOrNull()
+
+			assertThat(thrown).isInstanceOf(CancellationException::class.java)
 		}
 
 	private companion object {
