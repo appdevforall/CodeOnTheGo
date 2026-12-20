@@ -880,6 +880,15 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("debug")
 				@Suppress("UNCHECKED_CAST")
 				attribute(key as Attribute<Any>, appRuntime.attributes.getAttribute(key)!!)
 			}
+			// The copy alone picked the standard-jvm (desktop) variant of multiplatform libraries such as Compose;
+			// these two pick the Android one, as the app's own classpath does.
+			val names = keySet().map { it.name }.toSet()
+			if (TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE.name !in names) {
+				attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.ANDROID))
+			}
+			if ("org.jetbrains.kotlin.platform.type" !in names) {
+				attribute(Attribute.of("org.jetbrains.kotlin.platform.type", String::class.java), "androidJvm")
+			}
 		}
 	}
 
