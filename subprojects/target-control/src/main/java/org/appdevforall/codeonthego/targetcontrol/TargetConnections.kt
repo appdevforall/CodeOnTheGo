@@ -37,9 +37,9 @@ sealed interface TargetConnectionState {
 /**
  * The one record of the apps registered over the control channel, and of the app CoGo expects.
  *
- * Every app whose uid owns its package is registered, expected or not, so an app that started
- * before CoGo expected it connects as soon as it is expected, without restarting. [state] shows
- * only the expected app's registration; the others are kept, never acted on.
+ * Only the expected app is registered: CoGo holds no binder of an app it does not act on. An app
+ * that connects while CoGo expects another is refused, and connects again only when it restarts or
+ * CoGo's service is created again, so a caller sets [expect] before it starts the app.
  *
  * Nothing sets [expect] yet: the debug launch (ADFA-7162), the overlay (ADFA-7721) and the profiler
  * (ADFA-7722) do, behind the ADFA-7723 experiment.
@@ -68,20 +68,40 @@ class TargetConnections internal constructor() {
 	private val registrations = HashMap<String, Registration>()
 
 	/**
-	 * Sets the app CoGo acts on, for the open project's selected variant. [state] switches to its
-	 * registration at once if it has one, else to Disconnected.
+	 * Sets the app CoGo acts on, for the open project's selected variant, and drops the
+	 * registration of any other app. [state] switches to the expected app's registration if it
+	 * still has one, else to Disconnected.
 	 */
 	@Synchronized
 	fun expect(applicationId: String?) {
 		expectedPackage = applicationId
+		val others = registrations.iterator()
+		while (others.hasNext()) {
+			val (packageName, registration) = others.next()
+			if (packageName == applicationId) continue
+			others.remove()
+			unlink(registration.binder, registration.recipient)
+		}
 		publish()
 	}
 
+	/** How [register] went. */
+	internal enum class Registered {
+		/** Registered, and published as the expected app. */
+		YES,
+
+		/** Not registered: the binder was already dead. */
+		DEAD,
+
+		/** Not registered: CoGo expects another app, or none. */
+		NOT_EXPECTED,
+	}
+
 	/**
-	 * Registers [control], whose uid the caller has checked. Returns false, registering nothing,
-	 * when [binder] is already dead: its death notice may have run before this call, and would then
-	 * never clear the registration. [recipient] is unlinked when the registration is replaced or the
-	 * binder dies.
+	 * Registers [control], whose uid the caller has checked, if [packageName] is the expected app.
+	 * Registers nothing when [binder] is already dead: its death notice may have run before this
+	 * call, and would then never clear the registration. [recipient] is unlinked when the
+	 * registration is refused, replaced or dropped, or the binder dies.
 	 */
 	@Synchronized
 	internal fun register(
@@ -91,16 +111,20 @@ class TargetConnections internal constructor() {
 		binder: IBinder?,
 		recipient: IBinder.DeathRecipient?,
 		appVersion: Int,
-	): Boolean {
+	): Registered {
+		if (packageName != expectedPackage) {
+			unlink(binder, recipient)
+			return Registered.NOT_EXPECTED
+		}
 		if (binder != null && !binder.isBinderAlive) {
 			unlink(binder, recipient)
-			return false
+			return Registered.DEAD
 		}
 		registrations.put(packageName, Registration(uid, control, binder, recipient, appVersion))?.let {
 			unlink(it.binder, it.recipient)
 		}
 		publish()
-		return true
+		return Registered.YES
 	}
 
 	@Synchronized

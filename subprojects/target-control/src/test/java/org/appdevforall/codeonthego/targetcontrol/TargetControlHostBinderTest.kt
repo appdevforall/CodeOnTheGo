@@ -80,16 +80,29 @@ class TargetControlHostBinderTest {
 		}
 
 	@Test
-	fun `an app that connects while CoGo expects none is published once CoGo expects it`() {
+	fun `an app that connects while CoGo expects none is refused and holds nothing`() {
+		val appBinder = FakeBinder()
+
+		val error =
+			assertThrows(SecurityException::class.java) {
+				binder.connect(APP, targetOn(appBinder), ITargetControl.INTERFACE_VERSION)
+			}
+
+		assertThat(error.message).contains("not the app CoGo expects")
+		assertThat(appBinder.recipients).isEmpty()
+		connections.expect(APP)
+		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+	}
+
+	@Test
+	fun `a refused app connects once CoGo expects it`() {
+		assertThrows(SecurityException::class.java) { binder.connect(APP, target(), ITargetControl.INTERFACE_VERSION) }
+		connections.expect(APP)
 		val control = target()
 
 		binder.connect(APP, control, ITargetControl.INTERFACE_VERSION)
-		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 
-		connections.expect(APP)
-
-		val state = connections.state.value as TargetConnectionState.Connected
-		assertThat(state.control).isSameInstanceAs(control)
+		assertThat((connections.state.value as TargetConnectionState.Connected).control).isSameInstanceAs(control)
 	}
 
 	@Test
@@ -104,12 +117,16 @@ class TargetControlHostBinderTest {
 	}
 
 	@Test
-	fun `an app that is not the expected one is registered but not published`() {
+	fun `an app that is not the expected one is refused`() {
 		connections.expect(APP)
 		callingUid = OTHER_UID
+		val otherBinder = FakeBinder()
 
-		binder.connect("com.example.other", target(), ITargetControl.INTERFACE_VERSION)
+		assertThrows(SecurityException::class.java) {
+			binder.connect("com.example.other", targetOn(otherBinder), ITargetControl.INTERFACE_VERSION)
+		}
 
+		assertThat(otherBinder.recipients).isEmpty()
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 	}
 
@@ -168,15 +185,27 @@ class TargetControlHostBinderTest {
 	}
 
 	@Test
-	fun `an app no longer expected is unpublished and published again when expected again`() {
+	fun `an app no longer expected is dropped and not published when expected again`() {
+		connections.expect(APP)
+		val appBinder = FakeBinder()
+		binder.connect(APP, targetOn(appBinder), ITargetControl.INTERFACE_VERSION)
+
+		connections.expect(null)
+		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+		assertThat(appBinder.recipients).isEmpty()
+
+		connections.expect(APP)
+		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+	}
+
+	@Test
+	fun `expecting the same app again keeps its connection`() {
 		connections.expect(APP)
 		val control = target()
 		binder.connect(APP, control, ITargetControl.INTERFACE_VERSION)
 
-		connections.expect(null)
-		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
-
 		connections.expect(APP)
+
 		assertThat((connections.state.value as TargetConnectionState.Connected).control).isSameInstanceAs(control)
 	}
 
@@ -233,10 +262,12 @@ class TargetControlHostBinderTest {
 	@Test
 	fun `expecting another app drops the connection`() {
 		connections.expect(APP)
-		binder.connect(APP, target(), ITargetControl.INTERFACE_VERSION)
+		val appBinder = FakeBinder()
+		binder.connect(APP, targetOn(appBinder), ITargetControl.INTERFACE_VERSION)
 
 		connections.expect("com.example.other")
 
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+		assertThat(appBinder.recipients).isEmpty()
 	}
 }
