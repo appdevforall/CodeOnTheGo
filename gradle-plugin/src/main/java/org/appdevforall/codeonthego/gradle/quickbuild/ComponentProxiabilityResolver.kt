@@ -108,7 +108,7 @@ class ComponentProxiabilityResolver(
 		 * `ProfileInstallReceiver` is absent from the classpath (indistinguishable from a
 		 * not-yet-compiled project class), the keep-alive's finality depends on the classpath, and
 		 * Firebase's `ComponentDiscoveryService` is an ordinary non-final class that happens to look
-		 * itself up by name. Excluding them costs nothing - the daemon never recompiles them.
+		 * itself up by name, and the target runtime's components are on the runtime classpath only. Excluding them costs nothing - the daemon never recompiles them.
 		 */
 		internal val UNPROXIABLE_BY_NAME =
 			mapOf(
@@ -120,6 +120,12 @@ class ComponentProxiabilityResolver(
 				"org.appdevforall.codeonthego.quickbuild.runtime.QuickBuildKeepAliveService" to
 					"the quick-build runtime's own keep-alive, not user code; skipping keeps it out " +
 					"of the component list and the deploy policy's restart rule",
+				"org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller" to
+					"the target runtime's startup provider, added to the runtime classpath only, so the " +
+					"proxy compile cannot see it; not user code (ADFA-7764)",
+				"org.appdevforall.codeonthego.targetruntime.TargetControlService" to
+					"the target runtime's control service, not user code; skipping keeps it out of the " +
+					"component list and the deploy policy's restart rule (ADFA-7764)",
 				"com.google.firebase.components.ComponentDiscoveryService" to
 					"Firebase plumbing whose class never travels in the payload; skipping keeps it out " +
 					"of the component list and the deploy policy's restart rule",

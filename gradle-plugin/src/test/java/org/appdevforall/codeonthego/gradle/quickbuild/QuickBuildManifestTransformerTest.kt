@@ -881,6 +881,29 @@ class QuickBuildManifestTransformerTest {
 	}
 
 	@Test
+	fun `leaves the target runtime's provider and service unproxied and out of the component list`() {
+		// ADFA-7764: the target runtime AAR is on the runtime classpath only, so a proxy for its
+		// provider failed the proxy compile with "cannot find symbol TargetRuntimeInstaller", and
+		// its service would have counted as user code for the restart rule.
+		val installer = "org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller"
+		val control = "org.appdevforall.codeonthego.targetruntime.TargetControlService"
+		val result =
+			transformer().transform(
+				manifest(
+					launcherActivity + "\n" +
+						"""<provider android:name="$installer" android:exported="false" """ +
+						"""android:authorities="com.example.app.cotg-target-runtime" />""" + "\n" +
+						"""<service android:name="$control" android:exported="true" />""",
+				).byteInputStream(),
+			)
+
+		assertThat(result.components.none { it.userClass == installer || it.userClass == control }).isTrue()
+		assertThat(result.unproxied.map { it.userClass }).containsExactly(installer, control)
+		assertThat(componentNames(result, "provider")).containsExactly(installer)
+		assertThat(componentNames(result, "service")).containsExactly(control)
+	}
+
+	@Test
 	fun `a never-before-seen final library component is skipped without any code change`() {
 		// The point of the whole mechanism: a dependency nobody has met yet ships a final
 		// component, and the user's Quick Build keeps working - no CoGo release, no name
