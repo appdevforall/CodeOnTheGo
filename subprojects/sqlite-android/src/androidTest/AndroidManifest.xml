@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	The test APK bundles androidx.sqlite 2.6.2, which needs Android 6.0 (API 23), while this module
+	keeps requery's minSdk 21. The AAR doesn't carry its dependencies: an app that uses it supplies its
+	own androidx.sqlite. The test runs only on CoGo's phones, Android 9 and later.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:tools="http://schemas.android.com/tools">
+
+	<uses-sdk tools:overrideLibrary="androidx.sqlite.db" />
+</manifest>

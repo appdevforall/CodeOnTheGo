@@ -295,7 +295,7 @@ class InMemoryIndex<T : Indexable>(
 	 * Rows whose [field] starts with [prefix], or `null` when [field] is not declared.
 	 *
 	 * Prefix-searchable fields match case-insensitively via the lowercased buckets, mirroring
-	 * SQLite's lowercased column; any other field falls back to a case-sensitive scan of its values.
+	 * SQLite's NOCASE index, which folds ASCII only; any other field falls back to a case-sensitive scan of its values.
 	 * An empty prefix means "field present", which excludes rows where the field is null.
 	 */
 	private fun rowsWithPrefix(
@@ -312,7 +312,7 @@ class InMemoryIndex<T : Indexable>(
 				.toSet()
 		}
 
-		val lowerPrefix = prefix.lowercase()
+		val lowerPrefix = SQLiteIndex.asciiLowercase(prefix)
 		val firstChar = lowerPrefix.firstOrNull()
 		if (firstChar == null) {
 			return buckets.values.flatMapTo(mutableSetOf()) { entries -> entries.map { it.row } }
@@ -355,7 +355,7 @@ class InMemoryIndex<T : Indexable>(
 
 			val buckets = prefixBuckets[fieldName]
 			if (buckets != null) {
-				val lower = value.lowercase()
+				val lower = SQLiteIndex.asciiLowercase(value)
 				val firstChar = lower.firstOrNull() ?: continue
 				buckets
 					.getOrPut(firstChar) { mutableListOf() }
@@ -387,7 +387,7 @@ class InMemoryIndex<T : Indexable>(
 
 			val buckets = prefixBuckets[fieldName]
 			if (buckets != null) {
-				val lower = value.lowercase()
+				val lower = SQLiteIndex.asciiLowercase(value)
 				val firstChar = lower.firstOrNull() ?: continue
 				buckets[firstChar]?.removeAll { it.row == row }
 			}
