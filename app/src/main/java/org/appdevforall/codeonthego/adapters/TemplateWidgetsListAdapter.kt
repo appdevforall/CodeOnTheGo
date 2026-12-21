@@ -61,7 +61,7 @@ class TemplateWidgetsListAdapter(
 	) {
 		holder.binding.apply {
 			val widget = widgets[position]
-			// The callback anchors the tooltip on this row; only the created view keeps it.
+			// Only the created view keeps this callback: the provider is shared by the whole process.
 			val view =
 				viewProvider.createView(root.context, widget) { tooltipTag ->
 					TooltipManager.showIdeCategoryTooltip(
