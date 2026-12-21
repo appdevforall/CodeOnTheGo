@@ -358,6 +358,17 @@ class BundleSyncTest {
 	}
 
 	@Test
+	fun `plugins kept for a rejected copy stay installed while the bundle is unchanged`() {
+		run(bundleA)
+		val corrupted = FakeSource(plugins = mapOf("p1.cgp" to "no id here", "p2.cgp" to plugin("com.p2")), templates = mapOf())
+		run(corrupted)
+
+		// The next start sees the fingerprint it recorded, so it does not sync and nothing is removed.
+		assertThat(sync().isNeeded(BundledAddons.list(corrupted))).isFalse()
+		assertThat(installedPluginIds()).containsExactly("com.p1", "com.p2")
+	}
+
+	@Test
 	fun `a plugin rejected for its signature does not hold back the other removals`() {
 		run(bundleA)
 		userPlugin("com.p3", "theirs")
