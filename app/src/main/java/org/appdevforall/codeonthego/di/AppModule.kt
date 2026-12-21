@@ -12,6 +12,8 @@ import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.editor.language.outline.OutlineProvider
 import org.appdevforall.codeonthego.editor.language.outline.TreeSitterOutlineProvider
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
+import org.appdevforall.codeonthego.launchershortcuts.AppShortcutPublisher
+import org.appdevforall.codeonthego.launchershortcuts.ShortcutIds
 import org.appdevforall.codeonthego.plugins.manager.services.DebuggerEndpointSource
 import org.appdevforall.codeonthego.repositories.DebuggerEndpointRepository
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
@@ -69,6 +71,14 @@ val coreModule =
 
 		single {
 			get<RecentProjectRoomDatabase>().debuggerEndpointDao()
+		}
+
+		single {
+			ShortcutIds(File(androidContext().noBackupFilesDir, ShortcutIds.KEY_FILE_NAME))
+		}
+
+		single {
+			AppShortcutPublisher(androidContext(), get(), get(), get(named(APPLICATION_SCOPE)))
 		}
 
 		single {

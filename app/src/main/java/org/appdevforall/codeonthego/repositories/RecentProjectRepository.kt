@@ -17,6 +17,7 @@
 
 package org.appdevforall.codeonthego.repositories
 
+import kotlinx.coroutines.flow.Flow
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProject
 
 /**
@@ -33,4 +34,13 @@ interface RecentProjectRepository {
 		location: String,
 		language: String,
 	)
+
+	/** Whether Recents has a row for [location]. */
+	suspend fun isListed(location: String): Boolean
+
+	/** Every location Recents has a row for. */
+	suspend fun allLocations(): Set<String>
+
+	/** The newest [limit] projects, in the same order as the saved-projects list, again after every change to Recents. */
+	fun observeNewest(limit: Int): Flow<List<RecentProject>>
 }
