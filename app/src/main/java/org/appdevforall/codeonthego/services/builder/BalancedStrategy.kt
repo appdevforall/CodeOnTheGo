@@ -12,11 +12,11 @@ object BalancedStrategy : GradleTuningStrategy {
 
 	// AGP + Kotlin class metadata alone needs more than a few hundred MB, so a tighter
 	// cap dies in OutOfMemoryError: Metaspace part-way through :app:assembleDebug even
-	// on 3-4GB devices. 512 rather than 384 because a thermally constrained device of any
-	// size with no previous config falls back to this tier, and 384m Metaspace-OOMed a
-	// large multi-module build on a 12GB device. Metaspace is committed only as classes
-	// load, so builds that need less pay nothing for the higher cap.
-	const val GRADLE_METASPACE_MB = 512
+	// on 3-4GB devices. A thermally constrained device of any size with no previous config
+	// falls back to this tier, and a clean build of CoGo itself peaked at 548m of Gradle
+	// daemon Metaspace on a 12GB device, so this matches HighPerformance. Metaspace is
+	// committed only as classes load, so builds that need less pay nothing for the higher cap.
+	const val GRADLE_METASPACE_MB = 1024
 	const val GRADLE_CODE_CACHE_MB = 128
 
 	// 3-6GB devices: 30 min keeps the daemon warm through a normal editing
