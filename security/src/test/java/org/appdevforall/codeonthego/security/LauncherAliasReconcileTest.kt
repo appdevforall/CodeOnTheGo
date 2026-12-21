@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.security
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -27,11 +28,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowLog
 
 /**
  * Verification for the ADFA-6507 launcher-alias hardening folded into the ADFA-6510 stack:
  *  - [LauncherAliasManager.stealthSwapOps]: the fail-hidden ORDERING of the alias swap.
  *  - [LauncherAliasManager.reconcile]: the self-healing reconcile, from each state a partial swap leaves.
+ *  - [LauncherAliasManager.isStealthAliasEnabled] and [LauncherAliasManager.isRealIconEnabled]: what the
+ *    tamper check reads, including after a partial swap.
  *
  * [setStealthMode] applies [stealthSwapOps] in list order inside one try/catch, so "the real icon is
  * disabled first" is exactly what makes a mid-sequence PackageManager failure fail hidden. The
@@ -136,5 +140,52 @@ class LauncherAliasReconcileTest {
 		for (name in listOf(defaultAlias) + stealthAliases) {
 			assertWithMessage(name).that(aliasState(name)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
 		}
+	}
+
+	@Test
+	fun `a fresh install has no stealth alias enabled, and the real icon`() {
+		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isFalse()
+		assertThat(LauncherAliasManager.isRealIconEnabled(context)).isTrue()
+	}
+
+	@Test
+	fun `a stealth alias enabled beside the real icon is found, and so is the real icon`() {
+		setAlias(defaultAlias, enabled = true)
+		setAlias(activeStealth, enabled = true)
+		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
+		assertThat(LauncherAliasManager.isRealIconEnabled(context)).isTrue()
+	}
+
+	@Test
+	fun `the disguise leaves the real icon disabled`() {
+		LauncherAliasManager.setStealthMode(context, enableStealth = true)
+		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
+		assertThat(LauncherAliasManager.isRealIconEnabled(context)).isFalse()
+	}
+
+	@Test
+	fun `any stealth alias counts, not only this device's`() {
+		// The alias this device would pick comes from its build fields and ANDROID_ID, so ask for it
+		// rather than assume one: the test must enable a different one.
+		val thisDevices = stealthAliases[LauncherAliasManager.getStealthVariationIndex(context)]
+		setAlias(defaultAlias, enabled = false)
+		setAlias(stealthAliases.first { it != thisDevices }, enabled = true)
+		assertThat(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
+	}
+
+	@Test
+	fun `a quiet alias update that fails logs nothing, as a real wipe needs`() {
+		val broken =
+			object : ContextWrapper(context) {
+				override fun getPackageManager(): PackageManager = throw IllegalStateException("no package manager")
+			}
+
+		fun failureLogs() = ShadowLog.getLogsForTag("LauncherAliasManager").filter { it.msg == "Failed to update launcher aliases" }
+
+		LauncherAliasManager.setStealthMode(broken, enableStealth = true, quiet = true)
+		assertThat(failureLogs()).isEmpty()
+		// The same failure, not quiet, is logged: the update above did fail.
+		LauncherAliasManager.setStealthMode(broken, enableStealth = true)
+		assertThat(failureLogs()).hasSize(1)
 	}
 }

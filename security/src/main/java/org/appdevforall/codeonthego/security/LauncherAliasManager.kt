@@ -99,21 +99,14 @@ object LauncherAliasManager {
 			else -> false
 		}
 
-	/** Display label of whichever launcher alias is currently enabled, or "" if none resolves. */
-	fun getCurrentLauncherLabel(context: Context): String {
-		val pm = context.packageManager
-		for (aliasName in listOf(DEFAULT_ALIAS) + STEALTH_ALIASES) {
-			if (isAliasEnabled(context, aliasName)) {
-				return try {
-					pm.getActivityInfo(ComponentName(context, aliasName), PackageManager.GET_META_DATA).loadLabel(pm).toString()
-				} catch (e: Exception) {
-					Log.e(TAG, "Failed to resolve label for $aliasName", e)
-					""
-				}
-			}
-		}
-		return ""
-	}
+	/**
+	 * Whether any stealth alias is enabled, this device's or another: the one a device picks comes from its
+	 * build fields, which a system update can change.
+	 */
+	fun isStealthAliasEnabled(context: Context): Boolean = STEALTH_ALIASES.any { isAliasEnabled(context, it) }
+
+	/** Whether the launcher shows the real Code on the Go icon. */
+	fun isRealIconEnabled(context: Context): Boolean = isAliasEnabled(context, DEFAULT_ALIAS)
 
 	/**
 	 * Whether every alias is as a completed [setStealthMode] leaves it: only this device's stealth icon
@@ -161,13 +154,17 @@ object LauncherAliasManager {
 			}
 		}
 
-	/** Enables the per-device stealth alias (and disables the default), or restores the default. */
+	/**
+	 * Enables the per-device stealth alias (and disables the default), or restores the default. [quiet]
+	 * drops the failure log, for a real wipe: its stack trace would name the wipe.
+	 */
 	fun setStealthMode(
 		context: Context,
 		enableStealth: Boolean,
+		quiet: Boolean = false,
 	) {
-		val pm = context.packageManager
 		try {
+			val pm = context.packageManager
 			for (op in stealthSwapOps(activeStealthAlias(context), enableStealth)) {
 				pm.setComponentEnabledSetting(
 					ComponentName(context, op.aliasName),
@@ -180,7 +177,7 @@ object LauncherAliasManager {
 				)
 			}
 		} catch (e: Exception) {
-			Log.e(TAG, "Failed to update launcher aliases", e)
+			if (!quiet) Log.e(TAG, "Failed to update launcher aliases", e)
 		}
 	}
 }

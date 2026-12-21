@@ -96,12 +96,52 @@ class SecureShredderTest {
 		val gradle = File(project, ".gradle").apply { mkdirs() }
 		File(gradle, "cache.lock").writeText("lock")
 
-		val count = SecureShredder.shredTree(project, random, skipDirNames = setOf("build", ".gradle"))
+		val count = SecureShredder.shredTree(project, random, isCacheDir = { it.name in setOf("build", ".gradle") })
 
 		// Only the source file is shredded (counted); the cache dirs are fast-deleted (not counted).
 		assertThat(count).isEqualTo(1)
 		// Everything is gone either way.
 		assertThat(project.exists()).isFalse()
+	}
+
+	@Test
+	fun `a source package named build is shredded, and only Gradle's build folder is fast-deleted`() {
+		val project = tmp.newFolder("MyApp")
+		File(project, "settings.gradle.kts").writeText("include(\":app\")")
+		val app = File(project, "app").apply { mkdirs() }
+		File(app, "build.gradle.kts").writeText("plugins {}")
+		File(app, "build/intermediates").mkdirs()
+		File(app, "build/intermediates/classes.bin").writeBytes(ByteArray(2048))
+		val pkg = File(app, "src/main/java/com/example/build").apply { mkdirs() }
+		File(pkg, "Secret.kt").writeText("secret source")
+
+		val count = SecureShredder.shredTree(project, random, isCacheDir = GradleCacheDirs::isCache)
+
+		// The two scripts and Secret.kt are shredded (counted); app/build is fast-deleted (not counted).
+		assertThat(count).isEqualTo(3)
+		assertThat(project.exists()).isFalse()
+	}
+
+	@Test
+	fun `a build folder is fast-deleted even when its script is listed before it`() {
+		// The cache test looks for the script beside build. Had the script been shredded before build was
+		// tested, build would have been overwritten file by file.
+		val module = tmp.newFolder("MyApp", "app")
+		File(module, "build.gradle.kts").writeText("")
+		File(module, "build").mkdirs()
+		File(module, "build/out.bin").writeBytes(ByteArray(64))
+		val listed = SecureShredder.listEntries
+		SecureShredder.listEntries = { dir -> dir.listFiles()?.sortedByDescending { it.isFile }?.toTypedArray() }
+		val count =
+			try {
+				SecureShredder.shredTree(module, random, isCacheDir = GradleCacheDirs::isCache)
+			} finally {
+				SecureShredder.listEntries = listed
+			}
+
+		// Only the script is shredded; out.bin is fast-deleted with build.
+		assertThat(count).isEqualTo(1)
+		assertThat(module.exists()).isFalse()
 	}
 
 	/** A folder outside the wipe holding one file, as a link in a target might point to. */
@@ -142,7 +182,7 @@ class SecureShredderTest {
 		val build = tmp.newFolder("project", "build")
 		link(File(build, "intermediates"), outside)
 
-		SecureShredder.shredTree(build.parentFile!!, skipDirNames = setOf("build"))
+		SecureShredder.shredTree(build.parentFile!!, isCacheDir = { it.name == "build" })
 
 		assertThat(build.exists()).isFalse()
 		assertThat(File(outside, "photo.jpg").readText()).isEqualTo("keep")

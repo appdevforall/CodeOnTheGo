@@ -227,7 +227,7 @@ class IDEApplication :
 			this,
 			onConceal = { shortcutHooks.conceal() },
 			onReveal = { shortcutHooks.reveal() },
-		) {
+		) { _, quiet ->
 			for (tab in DockingManager.windows.value) {
 				DockingManager.remove(tab.id)
 				val panel = tab.content as? EditorPanelDockableContent
@@ -236,7 +236,7 @@ class IDEApplication :
 				// covers a window that was never created. onDestroyView is idempotent.
 				if (panel == null) {
 					runCatching { tab.content.onDestroyView() }
-						.onFailure { logger.error("Failed to release floating content {}", tab.id, it) }
+						.onFailure { if (!quiet) logger.error("Failed to release floating content {}", tab.id, it) }
 				}
 			}
 		}

@@ -29,9 +29,9 @@ import java.io.File
  * install is permanently neutralized -- it shows only the "Code Breaker" disguise and never the IDE.
  *
  * [isTampered] catches the evasion of clearing app data to delete the markers: that also blanks the
- * security prefs, but the launcher **activity-alias enabled state survives a data wipe**, so a blank
- * prefs + still-enabled stealth alias is the fingerprint of tampering. A clean fresh install never
- * matches (its default alias is enabled, not a stealth one).
+ * security prefs, but the launcher **activity-alias enabled state survives a data wipe**, so blank
+ * prefs + a stealth icon in place of the real one is the fingerprint of tampering. A clean fresh install
+ * never matches (its default alias is enabled, not a stealth one).
  */
 object NeutralizationMarker {
 	private const val PIP = ".pip"
@@ -46,33 +46,35 @@ object NeutralizationMarker {
 
 	/**
 	 * True when the markers are gone but the install still looks wiped: no marker, security prefs
-	 * blank, yet the stealth launcher alias ([stealthLabel]) is still the enabled one. See the class
-	 * doc for why this is the data-clear tamper fingerprint.
+	 * blank, yet a stealth launcher alias is enabled and the real icon is not. See the class doc for why
+	 * this is the data-clear tamper fingerprint.
 	 */
-	fun isTampered(
-		context: Context,
-		stealthLabel: String,
-	): Boolean =
+	fun isTampered(context: Context): Boolean =
 		isTamperSignature(
 			wiped = isWiped(context),
 			hideArmed = SecurityPreferences.instantHideEnabled,
 			wipeArmed = SecurityPreferences.instantWipeEnabled,
-			currentLauncherLabel = LauncherAliasManager.getCurrentLauncherLabel(context),
-			stealthLabel = stealthLabel,
+			stealthAliasEnabled = LauncherAliasManager.isStealthAliasEnabled(context),
+			realIconEnabled = LauncherAliasManager.isRealIconEnabled(context),
 		)
 
 	/**
 	 * The pure tamper decision, split out so it is unit-testable without a PackageManager or the
-	 * preference store: a post-destruct look -- the stealth alias still showing [stealthLabel] -- with
-	 * no marker and the security prefs blanked is the fingerprint of clearing app data to strip the
+	 * preference store: a post-destruct look -- a stealth alias enabled and the real icon disabled --
+	 * with no marker and the security prefs blanked is the fingerprint of clearing app data to strip the
 	 * markers. A clean fresh install (default alias) or a still-armed install (prefs not blank) does
 	 * not match, and a present marker is handled by [isWiped] before this is reached.
+	 *
+	 * The real icon enabled beside a stealth one does not match either. Only a restore that failed
+	 * halfway leaves that, as it enables the real icon first, and a restore runs only on an install the
+	 * user brought back from the disguise, never on a wiped one: a wipe disables the real icon first.
+	 * Counting it would lock that unwiped install in the disguise once the user disarmed both features.
 	 */
 	internal fun isTamperSignature(
 		wiped: Boolean,
 		hideArmed: Boolean,
 		wipeArmed: Boolean,
-		currentLauncherLabel: String,
-		stealthLabel: String,
-	): Boolean = !wiped && !hideArmed && !wipeArmed && currentLauncherLabel == stealthLabel
+		stealthAliasEnabled: Boolean,
+		realIconEnabled: Boolean,
+	): Boolean = !wiped && !hideArmed && !wipeArmed && stealthAliasEnabled && !realIconEnabled
 }

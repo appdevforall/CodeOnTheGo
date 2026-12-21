@@ -27,15 +27,15 @@ import java.io.File
  *   Recents DB files). See [SecureShredder] for why "secure" is best-effort only.
  * @property fastDeleteTargets bulk, regenerable trees to plain-delete fast (Gradle/build/`cacheDir`);
  *   overwriting these would defeat "instant" and buys nothing (they hold no user secrets).
- * @property secureTargetSkipDirs directory names within [secureTargets] to fast plain-delete instead of
- *   shredding (regenerable caches like `build` / `.gradle` -- keeps the shred fast).
+ * @property isSecureTargetCache which directories within [secureTargets] to fast plain-delete instead
+ *   of shredding (regenerable caches, such as [GradleCacheDirs] -- keeps the shred fast).
  * @property markerFiles tripwire files to create after a real wipe (e.g. `.pip` / `.pip2`).
  */
 data class WipePlan(
 	val secureTargets: List<File>,
 	val fastDeleteTargets: List<File>,
 	val markerFiles: List<File>,
-	val secureTargetSkipDirs: Set<String> = emptySet(),
+	val isSecureTargetCache: (File) -> Boolean = { false },
 )
 
 /**
@@ -46,9 +46,10 @@ data class WipePlan(
 interface WipeTeardown {
 	/**
 	 * Release every runtime hold on the targets BEFORE anything is deleted: cancel and stop the
-	 * Gradle build service, stop the Termux session, close the project (`IProjectManager.destroy()`)
-	 * and the editor tab cache, and close the Recents Room database (so no live connection resurrects
-	 * its file). Called in both real and dry-run modes.
+	 * Gradle build service, stop the Termux session, kill the app's other processes
+	 * ([AppProcessKiller]), close the project (`IProjectManager.destroy()`) and the editor tab cache,
+	 * and close the Recents Room database (so no live connection resurrects its file). Called in both
+	 * real and dry-run modes.
 	 */
 	fun stopEverything()
 
@@ -59,7 +60,11 @@ interface WipeTeardown {
 	fun clearPreferences()
 }
 
-/** Outcome of a [WipeManager.wipe] call; [enumeratedTargets] is populated in dry-run too. */
+/**
+ * Outcome of a [WipeManager.wipe] call; [enumeratedTargets] is populated in dry-run too.
+ * [secureShredded] counts the files shredded over both passes, [fastDeleted] the fast-delete targets
+ * gone after the second pass.
+ */
 data class WipeResult(
 	val dryRun: Boolean,
 	val secureShredded: Int,
@@ -73,28 +78,40 @@ data class WipeResult(
  * the tripwire markers. Presenting the disguise ([CryptogramActivity]) is the caller's job.
  *
  * In **dry-run** mode (the `/sdcard/Download/CodeOnTheGo.nowipe` QA override, see
- * [SecurityOverride.isWipeDryRun]) it runs the real teardown and enumerates every target for the log,
- * but destroys nothing and leaves prefs/markers untouched -- so the irreversible feature can be
- * exercised on a real device without data loss.
+ * [SecurityOverride.isWipeDryRun]) it runs the real teardown, which stops the build, the shells and the
+ * tooling server, and enumerates every target for the log, but destroys nothing and leaves
+ * prefs/markers untouched -- so the irreversible feature can be exercised on a real device without
+ * data loss.
  */
 object WipeManager {
 	/**
-	 * @param log sink for human-readable progress (an advisory toast / logcat); never contains the
-	 *   file contents. Target paths go to it in a dry run only: after a real wipe, logcat must not
-	 *   keep the layout of the user's projects.
+	 * @param log sink for a dry run's progress (logcat, for QA). A real wipe logs nothing: a line in
+	 *   logcat would tell whoever holds the device that a wipe ran, and how much it destroyed.
 	 */
 	fun wipe(
 		plan: WipePlan,
 		teardown: WipeTeardown,
 		dryRun: Boolean,
 		log: (String) -> Unit = {},
+	): WipeResult = wipe(plan, teardown, dryRun, log, betweenPasses = {})
+
+	/** [betweenPasses] lets a test write a file back between the two delete passes. */
+	internal fun wipe(
+		plan: WipePlan,
+		teardown: WipeTeardown,
+		dryRun: Boolean,
+		log: (String) -> Unit,
+		betweenPasses: () -> Unit,
 	): WipeResult {
 		val enumerated = (plan.secureTargets + plan.fastDeleteTargets).map { it.absolutePath }
-		log("Instant Wipe: ${enumerated.size} target(s)${if (dryRun) " (DRY RUN)" else ""}")
-		if (dryRun) enumerated.forEach { log("  target: $it") }
+		if (dryRun) {
+			log("Instant Wipe: ${enumerated.size} target(s) (DRY RUN)")
+			enumerated.forEach { log("  target: $it") }
+		}
 
 		// Release handles first, in both modes -- a delete while the build/editor holds files fails
-		// piecemeal, and running teardown in dry-run is how QA verifies it without destroying data.
+		// piecemeal, and running teardown in dry-run is how QA verifies it. A dry run deletes nothing,
+		// but it does stop the build, the shells and the tooling server.
 		teardown.stopEverything()
 
 		if (dryRun) {
@@ -116,18 +133,22 @@ object WipeManager {
 			}
 		}
 
+		// Two passes. A write already under way when teardown killed the other processes, or one from a
+		// thread of this process, can put a file back behind the first pass. The second costs little:
+		// what the first removed is gone. fastDeleted counts the targets gone after the second pass.
 		var shredded = 0
-		plan.secureTargets.forEach { shredded += SecureShredder.shredTree(it, skipDirNames = plan.secureTargetSkipDirs) }
-
 		var deleted = 0
-		plan.fastDeleteTargets.forEach { target ->
-			if (SecureShredder.deleteTree(target)) deleted++
+		for (pass in 1..2) {
+			if (pass == 2) betweenPasses()
+			plan.secureTargets.forEach { shredded += SecureShredder.shredTree(it, isCacheDir = plan.isSecureTargetCache) }
+			plan.fastDeleteTargets.forEach { target ->
+				if (SecureShredder.deleteTree(target) && pass == 2) deleted++
+			}
 		}
 
 		teardown.resetBookkeeping()
 		teardown.clearPreferences()
 
-		log("Instant Wipe complete: shredded=$shredded deleted=$deleted markers=$markers")
 		return WipeResult(dryRun = false, shredded, deleted, markers, enumerated)
 	}
 }

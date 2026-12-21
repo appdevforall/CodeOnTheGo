@@ -24,6 +24,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Looper
@@ -41,6 +42,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
+import org.robolectric.shadows.ShadowLog
 import java.time.Duration
 import org.appdevforall.codeonthego.resources.R as ResR
 
@@ -71,7 +73,7 @@ class InstantHideTest {
 		InstantHide.register(
 			RuntimeEnvironment.getApplication(),
 			onConceal = { conceals += state.hidden to defaultAliasState() },
-		) { hides++ }
+		) { _, _ -> hides++ }
 	}
 
 	@After
@@ -318,5 +320,53 @@ class InstantHideTest {
 				.notification.extras
 				.getString(Notification.EXTRA_TITLE),
 		).isEqualTo(context.getString(ResR.string.stealth_app_name))
+	}
+
+	@Test
+	fun `a disguise that started finishes the screen even when the tasks cannot be listed`() {
+		fun failureLogs() = ShadowLog.getLogsForTag("InstantHide").map { it.msg }
+
+		val quietly = Robolectric.buildActivity(NoTasksActivity::class.java).setup().get()
+		InstantHide.showDisguise(quietly, InstantHide.newDisguiseIntent(quietly), quiet = true)
+		assertThat(quietly.isFinishing).isTrue()
+		assertThat(failureLogs()).isEmpty()
+		// The same failure, not quiet, is logged: the call above did fail to list the tasks.
+		val loudly = Robolectric.buildActivity(NoTasksActivity::class.java).setup().get()
+		InstantHide.showDisguise(loudly, InstantHide.newDisguiseIntent(loudly))
+		assertThat(loudly.isFinishing).isTrue()
+		assertThat(failureLogs()).containsExactly("Failed to list the app's tasks while showing the disguise")
+	}
+
+	class NoTasksActivity : Activity() {
+		override fun getSystemService(name: String): Any? {
+			if (name == Context.ACTIVITY_SERVICE) throw IllegalStateException("no tasks")
+			return super.getSystemService(name)
+		}
+	}
+
+	@Test
+	fun `a quiet hide passes quiet on and logs nothing when its steps fail`() {
+		val quietSeen = mutableListOf<Boolean>()
+		InstantHide.register(RuntimeEnvironment.getApplication()) { _, quiet ->
+			quietSeen += quiet
+			throw IllegalStateException("a floating window")
+		}
+		val noNotifications =
+			object : ContextWrapper(context) {
+				override fun getSystemService(name: String): Any? {
+					if (name == Context.NOTIFICATION_SERVICE) throw IllegalStateException("no notifications")
+					return super.getSystemService(name)
+				}
+			}
+
+		fun failureLogs() = ShadowLog.getLogsForTag("InstantHide").map { it.msg }
+
+		InstantHide.hideOutsideActivities(noNotifications, quiet = true)
+		assertThat(failureLogs()).isEmpty()
+		// The same failures, not quiet, are logged: both steps of the hide above did fail.
+		InstantHide.hideOutsideActivities(noNotifications)
+		assertThat(failureLogs())
+			.containsExactly("Failed to close the app's floating windows on hide", "Failed to mask the notifications on hide")
+		assertThat(quietSeen).containsExactly(true, false).inOrder()
 	}
 }

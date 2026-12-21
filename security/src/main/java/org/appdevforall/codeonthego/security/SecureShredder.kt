@@ -54,7 +54,9 @@ object SecureShredder {
 	): Boolean {
 		if (!file.exists()) return true
 		runCatching {
-			RandomAccessFile(file, "rws").use { raf ->
+			// "rw", not "rws": "rws" syncs every 4 KiB write. The one sync() below, before the truncate,
+			// puts the overwrite on disk just as well.
+			RandomAccessFile(file, "rw").use { raf ->
 				var remaining = raf.length()
 				val buffer = ByteArray(CHUNK_SIZE)
 				raf.seek(0)
@@ -76,35 +78,52 @@ object SecureShredder {
 	 * Depth-first shred of a file or directory tree: shreds every file, then removes the emptied
 	 * directories. Returns the number of files shredded (directories are not counted).
 	 *
-	 * A directory whose name is in [skipDirNames] is **fast plain-deleted** instead of shredded -- for
+	 * A directory for which [isCacheDir] is true is **fast plain-deleted** instead of shredded -- for
 	 * regenerable caches (build output, Gradle caches) that hold no user secrets, so overwriting them
-	 * would only cost time and defeat an "instant" wipe.
+	 * would only cost time and defeat an "instant" wipe. [isCacheDir] may look at a directory's
+	 * siblings, so it is asked about every entry of a directory before any of them is shredded.
 	 */
 	fun shredTree(
 		root: File,
 		random: Random = SecureRandom(),
-		skipDirNames: Set<String> = emptySet(),
+		isCacheDir: (File) -> Boolean = { false },
+	): Int {
+		if (isRealDir(root) && isCacheDir(root)) {
+			deleteTree(root)
+			return 0
+		}
+		return shredEntry(root, random, isCacheDir)
+	}
+
+	/** [shredTree] for an entry already found not to be a cache directory. */
+	private fun shredEntry(
+		entry: File,
+		random: Random,
+		isCacheDir: (File) -> Boolean,
 	): Int {
 		// A link is removed, never followed: what it points to may be outside the wipe, and shredding
 		// through it would overwrite that.
-		if (Files.isSymbolicLink(root.toPath())) {
-			root.delete()
+		if (Files.isSymbolicLink(entry.toPath())) {
+			entry.delete()
 			return 0
 		}
-		if (!root.exists()) return 0
+		if (!entry.exists()) return 0
+		if (!entry.isDirectory) return if (shredFile(entry, random)) 1 else 0
+		// Sort out the cache directories before shredding anything here: the Gradle script beside a build
+		// directory, which tells it is Gradle's, would otherwise be gone if it came first in the listing.
+		val (caches, rest) = listEntries(entry).orEmpty().partition { isRealDir(it) && isCacheDir(it) }
+		caches.forEach { deleteTree(it) }
 		var count = 0
-		if (root.isDirectory) {
-			if (root.name in skipDirNames) {
-				deleteTree(root)
-				return 0
-			}
-			root.listFiles()?.forEach { count += shredTree(it, random, skipDirNames) }
-			root.delete()
-		} else {
-			if (shredFile(root, random)) count++
-		}
+		rest.forEach { count += shredEntry(it, random, isCacheDir) }
+		entry.delete()
 		return count
 	}
+
+	private fun isRealDir(file: File): Boolean = !Files.isSymbolicLink(file.toPath()) && file.isDirectory
+
+	/** Lists a directory's entries. The order depends on the file system; tests replace this to fix it. */
+	@Volatile
+	internal var listEntries: (File) -> Array<File>? = { it.listFiles() }
 
 	/**
 	 * Plain-deletes [root] and everything under it without following a symbolic link: a link is

@@ -54,30 +54,28 @@ class NeutralizationMarkerTest {
 		assertThat(NeutralizationMarker.isWiped(context)).isTrue()
 	}
 
-	private val stealth = "Code Breaker"
-
 	@Test
-	fun `tamper signature - blank prefs + stealth alias + no marker`() {
+	fun `tamper signature - blank prefs + stealth alias in place of the real icon + no marker`() {
 		assertThat(
 			NeutralizationMarker.isTamperSignature(
 				wiped = false,
 				hideArmed = false,
 				wipeArmed = false,
-				currentLauncherLabel = stealth,
-				stealthLabel = stealth,
+				stealthAliasEnabled = true,
+				realIconEnabled = false,
 			),
 		).isTrue()
 	}
 
 	@Test
-	fun `not tamper - a fresh install still shows the default launcher label`() {
+	fun `not tamper - a fresh install has no stealth alias enabled`() {
 		assertThat(
 			NeutralizationMarker.isTamperSignature(
 				wiped = false,
 				hideArmed = false,
 				wipeArmed = false,
-				currentLauncherLabel = "Code On The Go",
-				stealthLabel = stealth,
+				stealthAliasEnabled = false,
+				realIconEnabled = true,
 			),
 		).isFalse()
 	}
@@ -89,8 +87,8 @@ class NeutralizationMarkerTest {
 				wiped = true,
 				hideArmed = false,
 				wipeArmed = false,
-				currentLauncherLabel = stealth,
-				stealthLabel = stealth,
+				stealthAliasEnabled = true,
+				realIconEnabled = false,
 			),
 		).isFalse()
 	}
@@ -102,8 +100,8 @@ class NeutralizationMarkerTest {
 				wiped = false,
 				hideArmed = true,
 				wipeArmed = false,
-				currentLauncherLabel = stealth,
-				stealthLabel = stealth,
+				stealthAliasEnabled = true,
+				realIconEnabled = false,
 			),
 		).isFalse()
 		assertThat(
@@ -111,8 +109,23 @@ class NeutralizationMarkerTest {
 				wiped = false,
 				hideArmed = false,
 				wipeArmed = true,
-				currentLauncherLabel = stealth,
-				stealthLabel = stealth,
+				stealthAliasEnabled = true,
+				realIconEnabled = false,
+			),
+		).isFalse()
+	}
+
+	@Test
+	fun `not tamper - the real icon is enabled beside a stealth one`() {
+		// What a restore that failed halfway leaves on an install that was never wiped; the user then
+		// disarmed both features, so the prefs are blank too.
+		assertThat(
+			NeutralizationMarker.isTamperSignature(
+				wiped = false,
+				hideArmed = false,
+				wipeArmed = false,
+				stealthAliasEnabled = true,
+				realIconEnabled = true,
 			),
 		).isFalse()
 	}
