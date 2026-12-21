@@ -123,7 +123,7 @@ object InstantHide {
 	 * Starts [disguise], removes the app's other tasks, and finishes [activity]. The disguise has a task of
 	 * its own, so the IDE's task stays behind it in Recents unless removed here; [activity] is finished
 	 * as well in case it runs in another app's task, which is not the app's to remove. [quiet] drops the
-	 * failure log, for a real wipe.
+	 * failure logs, for a real wipe. Throws only if [disguise] cannot start; nothing else has been done by then.
 	 */
 	fun showDisguise(
 		activity: Activity,
@@ -131,7 +131,12 @@ object InstantHide {
 		quiet: Boolean = false,
 	) {
 		activity.startActivity(disguise)
-		activity.getSystemService(ActivityManager::class.java)?.appTasks?.forEach { task ->
+		// The disguise is up from here, so a failure to list the tasks must not keep [activity] open.
+		val tasks =
+			runCatching { activity.getSystemService(ActivityManager::class.java)?.appTasks }
+				.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to list the app's tasks while showing the disguise", e) }
+				.getOrNull()
+		tasks?.forEach { task ->
 			// A task can be gone by now: Android removes the one the disabled launcher alias started.
 			runCatching {
 				val base = task.taskInfo.baseIntent.component

@@ -83,9 +83,10 @@ class AppWipeService(
 		// flow is exercised; the exit gesture restores it since dry-run writes no marker.
 		// Nothing from here to launchWipe may throw: the gate is taken and the install counts as
 		// neutralized, so a throw would leave the work in place, with later gestures stopped at the gate.
-		runCatching { SecurityPreferences.isHiddenStateActive = true }
 		// A real wipe logs nothing, not even a failure here: the stack trace would name the wipe.
 		val quiet = !dryRun
+		runCatching { SecurityPreferences.isHiddenStateActive = true }
+			.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to record the hidden state", e) }
 		runCatching { LauncherAliasManager.setStealthMode(activity, true, quiet) }
 		// As a hide does: floating windows and notifications outlive the activity and would show the IDE
 		// over the disguise until the teardown below reaches them.
@@ -93,10 +94,16 @@ class AppWipeService(
 		showDisguise(activity, quiet)
 
 		// File IO + build cancel: off the main thread, on the app scope so it survives the finished activity.
+		// The cast holds: IDEApplication creates this service with itself.
 		gate.launchWipe((app as IDEApplication).coroutineScope, dryRun) { runWipe(dryRun) }
 	}
 
-	/** Shows the disguise. A failure, such as the activity failing to start, is caught; [quiet] drops its log. */
+	/**
+	 * Shows the disguise. If it cannot start, the failure is caught so that the wipe still starts; [quiet]
+	 * drops its log. The IDE screen then stays up while the wipe runs: finishing it would resume another
+	 * IDE screen, whose own redirect to the disguise is not guarded and would fail the same way. A later
+	 * resume of the screen left up, before the wipe ends, can still do that.
+	 */
 	@VisibleForTesting
 	internal fun showDisguise(
 		activity: Activity,

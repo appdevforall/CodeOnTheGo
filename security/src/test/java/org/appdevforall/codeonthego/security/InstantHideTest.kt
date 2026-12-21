@@ -291,6 +291,28 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a disguise that started finishes the screen even when the tasks cannot be listed`() {
+		fun failureLogs() = ShadowLog.getLogsForTag("InstantHide").map { it.msg }
+
+		val quietly = Robolectric.buildActivity(NoTasksActivity::class.java).setup().get()
+		InstantHide.showDisguise(quietly, InstantHide.newDisguiseIntent(quietly), quiet = true)
+		assertThat(quietly.isFinishing).isTrue()
+		assertThat(failureLogs()).isEmpty()
+		// The same failure, not quiet, is logged: the call above did fail to list the tasks.
+		val loudly = Robolectric.buildActivity(NoTasksActivity::class.java).setup().get()
+		InstantHide.showDisguise(loudly, InstantHide.newDisguiseIntent(loudly))
+		assertThat(loudly.isFinishing).isTrue()
+		assertThat(failureLogs()).containsExactly("Failed to list the app's tasks while showing the disguise")
+	}
+
+	class NoTasksActivity : Activity() {
+		override fun getSystemService(name: String): Any? {
+			if (name == Context.ACTIVITY_SERVICE) throw IllegalStateException("no tasks")
+			return super.getSystemService(name)
+		}
+	}
+
+	@Test
 	fun `a quiet hide passes quiet on and logs nothing when its steps fail`() {
 		val quietSeen = mutableListOf<Boolean>()
 		InstantHide.register(RuntimeEnvironment.getApplication()) { _, quiet ->
