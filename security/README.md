@@ -200,3 +200,11 @@ are also Views under this exception: they do custom `Canvas` finger-trail render
 `MotionEvent`s to the **same** `GestureDetectorHelper` detectors as the real triggers, so the rehearsal
 exercises the production recognition exactly. Rebuilding them on Compose's higher-level gesture APIs
 would fork that recognition; it is a possible future change, not a goal here.
+
+## REVIEW.md exception (`android.util.Log`, not SLF4J)
+
+REVIEW.md §6 asks for SLF4J. This module and `AppWipeService` use `android.util.Log` on purpose: it
+reaches logcat only. In the IDE, an SLF4J line also goes into the IDE's own log buffer, which the IDE
+Logs tab shows, and with telemetry consent a line at INFO or above becomes a breadcrumb on the next
+crash report sent to GlitchTip. A failure that a hide, a dry-run wipe or the disguise logged through
+SLF4J would tell whoever reads that buffer or report that a hide or wipe ran.
