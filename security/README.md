@@ -145,8 +145,12 @@ thread in the middle of a write does not stop when asked. The editor saving its 
 as the disguise covers it is one such write. The second delete pass removes what such a write puts
 back before it, not what it puts back after. A killed process can still finish the system call it
 is in; the wipe waits up to 2 s for each to exit, so one stuck longer, such as a write on stalled
-storage, is not waited for. A child process that made itself non-dumpable is hidden
-from the app by `/proc`'s hidepid mount, so it is not killed. The components a wipe stops still log
+storage, is not waited for. The kills stop after 10 rounds, so a process whose kill failed in every
+round, or one started after the last, keeps running; a failed kill is unlikely, since these processes
+share the app's uid. A child process that made itself non-dumpable is hidden from the app by `/proc`'s
+hidepid mount, so it is not killed. In each of these cases the wipe deletes anyway and reports
+nothing: waiting longer leaves the work on a phone that may be taken, and a report could tell an
+observer that a wipe ran. The components a wipe stops still log
 their own shutdown in a real wipe, as when a project closes: the project manager and the indexers
 stopping, the tooling server exiting with code 137, the terminal finding its shells gone. None of
 them mentions a wipe.
