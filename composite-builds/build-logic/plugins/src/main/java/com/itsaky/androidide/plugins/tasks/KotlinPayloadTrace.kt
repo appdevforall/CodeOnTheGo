@@ -81,12 +81,16 @@ internal object KotlinPayloadTrace {
 		buildSet {
 			files.forEach { file ->
 				when {
-					file.isDirectory ->
+					file.isDirectory -> {
 						file
 							.walk()
 							.filter { it.isFile }
 							.forEach { addClass(it.relativeTo(file).invariantSeparatorsPath) }
-					file.isFile -> ZipFile(file).use { zip -> zip.entries().asSequence().forEach { addClass(it.name) } }
+					}
+
+					file.isFile -> {
+						ZipFile(file).use { zip -> zip.entries().asSequence().forEach { addClass(it.name) } }
+					}
 				}
 			}
 		}
