@@ -337,7 +337,10 @@ class DirectDebugLauncher(
 				return true
 			}
 			try {
-				return launchLocked(context, packageName)
+				// The caller's scope can end (editor destroyed) while the started app connects;
+				// finish anyway, or the attached app is never kept alive (F10) and a late attach
+				// is never reported. Bounded by the connect waits.
+				return withContext(NonCancellable) { launchLocked(context.applicationContext, packageName) }
 			} finally {
 				launching.unlock()
 			}

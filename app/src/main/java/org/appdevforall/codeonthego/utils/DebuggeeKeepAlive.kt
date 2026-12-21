@@ -42,6 +42,8 @@ internal object DebuggeeKeepAlive {
 		appStarted: suspend () -> Boolean,
 	) {
 		job?.cancel()
+		// The job outlives the caller, which can be an activity: keep only the application.
+		val appContext = context.applicationContext
 		job =
 			scope.launch {
 				// A launch that timed out can still attach late (ADFA-7162).
@@ -68,7 +70,7 @@ internal object DebuggeeKeepAlive {
 					return@launch
 				}
 				val client: ContentProviderClient =
-					runCatching { context.applicationContext.contentResolver.acquireUnstableContentProviderClient(authority) }
+					runCatching { appContext.contentResolver.acquireUnstableContentProviderClient(authority) }
 						.onFailure { log.warn("Cannot hold {}", authority, it) }
 						.getOrNull() ?: return@launch
 				log.info("Holding {}", authority)
