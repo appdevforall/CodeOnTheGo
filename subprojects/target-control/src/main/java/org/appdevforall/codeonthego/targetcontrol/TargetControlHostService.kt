@@ -1,7 +1,10 @@
 package org.appdevforall.codeonthego.targetcontrol
 
 import android.app.Service
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.IBinder
 import android.os.RemoteException
@@ -17,8 +20,9 @@ import org.slf4j.LoggerFactory
  * created. A debug or profile session does that by binding it itself (Phase 2, ADFA-7162).
  *
  * The service is exported, so the checks in [HostBinder] are the whole trust boundary. The
- * manifest declares it disabled: the experiment that uses it enables it, so a CoGo without the
- * experiment on serves no binding at all.
+ * manifest declares it disabled: the experiment that uses it enables it ([setServing]), and CoGo
+ * disables it again at startup with the experiment off, so a CoGo without the experiment serves no
+ * binding at all.
  */
 class TargetControlHostService : Service() {
 	// A connected app holds this binder past onDestroy, so it must not reach the service: take
@@ -121,5 +125,22 @@ class TargetControlHostService : Service() {
 
 		/** Matches the manifest intent-filter and the runtime's bind intent (HostClient). */
 		const val ACTION_TARGET_CONTROL = "org.appdevforall.codeonthego.TARGET_CONTROL_ACTION"
+
+		/**
+		 * Enables the service, or returns it to its manifest state, disabled. While disabled no app
+		 * can bind it, nor start CoGo's process by binding it.
+		 */
+		fun setServing(
+			context: Context,
+			on: Boolean,
+		) {
+			val packageManager = context.packageManager
+			val component = ComponentName(context, TargetControlHostService::class.java)
+			val wanted =
+				if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+			if (packageManager.getComponentEnabledSetting(component) == wanted) return
+			log.info("Target control host {}", if (on) "enabled" else "disabled")
+			packageManager.setComponentEnabledSetting(component, wanted, PackageManager.DONT_KILL_APP)
+		}
 	}
 }

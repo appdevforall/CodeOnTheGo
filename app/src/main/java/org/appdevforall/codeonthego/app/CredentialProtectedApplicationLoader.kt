@@ -40,11 +40,14 @@ import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 import org.appdevforall.codeonthego.resources.localization.LocaleProvider
 import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
+import org.appdevforall.codeonthego.targetcontrol.TargetControlHostService
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
 import org.appdevforall.codeonthego.ui.themes.IDETheme
 import org.appdevforall.codeonthego.ui.themes.IThemeManager
 import org.appdevforall.codeonthego.utils.EditorDecorationBridge
 import org.appdevforall.codeonthego.utils.Environment
+import org.appdevforall.codeonthego.utils.Experiment
+import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.FeatureFlags
 import org.appdevforall.codeonthego.utils.FileUtil
 import org.appdevforall.codeonthego.utils.VMUtils
@@ -124,6 +127,11 @@ internal object CredentialProtectedApplicationLoader :
 			// is the first read that can be trusted.
 			FeatureFlags.refresh()
 			LeakCanaryConfig.applyFromFeatureFlags()
+			// The debugger enables the control host and leaves it on; with the experiment now off,
+			// no app may bind it. Enabled only by a debug session, not here.
+			if (!Experiments.isOn(Experiment.DIRECT_DEBUG)) {
+				TargetControlHostService.setServing(app, on = false)
+			}
 
 			if (!EventBus.getDefault().isRegistered(this)) {
 				EventBus.getDefault().register(this)
