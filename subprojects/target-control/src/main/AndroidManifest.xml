@@ -4,7 +4,7 @@
 	<application>
 		<!-- Control channel host (ADFA-7720). Exported so apps built with CoGo (other uids) can
 			bind; every inbound call is checked in TargetControlHostService: the caller's uid must
-			own the package it names, and CoGo acts only on the package it expects. Disabled until
+			own the package it names, and CoGo accepts only the package it expects. Disabled until
 			the experiment that uses it enables it (ADFA-7162). -->
 		<service
 			android:name="org.appdevforall.codeonthego.targetcontrol.TargetControlHostService"

@@ -77,9 +77,19 @@ class TargetControlHostService : Service() {
 			}
 			// register refuses a binder that died after linkToDeath, whose death notice found
 			// nothing to clear.
-			if (!connections.register(packageName, uid, target, binder, recipient, appVersion)) {
-				log.info("{} died before its connect completed", packageName)
-				return
+			when (connections.register(packageName, uid, target, binder, recipient, appVersion)) {
+				TargetConnections.Registered.YES -> Unit
+
+				TargetConnections.Registered.DEAD -> {
+					log.info("{} died before its connect completed", packageName)
+					return
+				}
+
+				// The runtime logs the refusal and runs on without the channel.
+				TargetConnections.Registered.NOT_EXPECTED -> {
+					log.debug("Refused {}: CoGo expects {}", packageName, connections.expectedPackage)
+					throw SecurityException("$packageName is not the app CoGo expects")
+				}
 			}
 
 			// An app refused for its version stays registered on purpose: ADFA-7162 builds the
