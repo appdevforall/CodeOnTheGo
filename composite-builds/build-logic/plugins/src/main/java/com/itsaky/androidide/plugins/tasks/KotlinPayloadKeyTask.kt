@@ -44,6 +44,10 @@ abstract class KotlinPayloadKeyTask : DefaultTask() {
 	@get:PathSensitive(PathSensitivity.NONE)
 	abstract val desugarConfigJar: RegularFileProperty
 
+	/** The `android.jar` D8 reads through `--lib`. */
+	@get:Classpath
+	abstract val libraryJar: RegularFileProperty
+
 	@get:Input
 	abstract val d8Args: ListProperty<String>
 
@@ -62,6 +66,7 @@ abstract class KotlinPayloadKeyTask : DefaultTask() {
 				resourceJars.files.toList(),
 				d8Version(execOperations, d8),
 				KotlinPayloadArchive.readEntry(desugarConfigJar.get().asFile, KotlinPayloadArchive.DESUGAR_JSON),
+				libraryJar.get().asFile,
 				d8Args.get(),
 			)
 		keyFile.get().asFile.writeText(key)

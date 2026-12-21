@@ -819,6 +819,7 @@ val kotlinPayloadStableKey =
 		resourceJars.from(kotlinPayloadStableJars)
 		d8Jar.from(kotlinPayloadD8)
 		desugarConfigJar.fileProvider(kotlinPayloadDesugarConfig)
+		libraryJar.set(kotlinPayloadAndroidJar)
 		d8Args.set(kotlinPayloadD8Args)
 		keyFile.set(layout.buildDirectory.file("kotlinPayload/stable.key"))
 	}
