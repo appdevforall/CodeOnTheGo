@@ -65,6 +65,7 @@ public class CompileBatch implements AutoCloseable {
 	static final String[] ANALYSIS_FLAGS = {
 			"-proc:none",
 			"-g",
+			"-parameters",
 			"-XDcompilePolicy=byfile",
 			"-XD-Xprefer=source",
 			"-XDide",
