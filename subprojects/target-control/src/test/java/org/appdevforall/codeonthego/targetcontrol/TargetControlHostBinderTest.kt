@@ -66,6 +66,12 @@ class TargetControlHostBinderTest {
 		}
 	}
 
+	// A runtime that must never be called: the host takes the version from the connect call.
+	private fun targetThatMustNotBeCalled(): ITargetControl =
+		object : ITargetControl.Default() {
+			override fun interfaceVersion(): Int = throw AssertionError("the host called into the app's binder")
+		}
+
 	private fun targetOn(binder: IBinder): ITargetControl =
 		object : ITargetControl.Default() {
 			override fun interfaceVersion(): Int = ITargetControl.INTERFACE_VERSION
@@ -77,7 +83,7 @@ class TargetControlHostBinderTest {
 	fun `an app that connects while CoGo expects none is published once CoGo expects it`() {
 		val control = target()
 
-		binder.connect(APP, control)
+		binder.connect(APP, control, ITargetControl.INTERFACE_VERSION)
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 
 		connections.expect(APP)
@@ -91,7 +97,7 @@ class TargetControlHostBinderTest {
 		connections.expect(APP)
 		callingUid = OTHER_UID
 
-		val error = assertThrows(SecurityException::class.java) { binder.connect(APP, target()) }
+		val error = assertThrows(SecurityException::class.java) { binder.connect(APP, target(), ITargetControl.INTERFACE_VERSION) }
 
 		assertThat(error.message).contains("does not own $APP")
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
@@ -102,7 +108,7 @@ class TargetControlHostBinderTest {
 		connections.expect(APP)
 		callingUid = OTHER_UID
 
-		binder.connect("com.example.other", target())
+		binder.connect("com.example.other", target(), ITargetControl.INTERFACE_VERSION)
 
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 	}
@@ -111,7 +117,7 @@ class TargetControlHostBinderTest {
 	fun `a connect without a control interface is rejected`() {
 		connections.expect(APP)
 
-		assertThrows(SecurityException::class.java) { binder.connect(APP, null) }
+		assertThrows(SecurityException::class.java) { binder.connect(APP, null, ITargetControl.INTERFACE_VERSION) }
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 	}
 
@@ -120,7 +126,28 @@ class TargetControlHostBinderTest {
 		connections.expect(APP)
 		val appVersion = ITargetControl.INTERFACE_VERSION + 1
 
-		assertThrows(SecurityException::class.java) { binder.connect(APP, target(appVersion)) }
+		assertThrows(SecurityException::class.java) { binder.connect(APP, target(appVersion), appVersion) }
+
+		assertThat(connections.state.value)
+			.isEqualTo(TargetConnectionState.VersionMismatch(APP, appVersion, ITargetControl.INTERFACE_VERSION))
+	}
+
+	@Test
+	fun `connect never calls into the app's binder`() {
+		connections.expect(APP)
+		val control = targetThatMustNotBeCalled()
+
+		binder.connect(APP, control, ITargetControl.INTERFACE_VERSION)
+
+		assertThat((connections.state.value as TargetConnectionState.Connected).control).isSameInstanceAs(control)
+	}
+
+	@Test
+	fun `the version argument decides, not the app's interfaceVersion`() {
+		connections.expect(APP)
+		val appVersion = ITargetControl.INTERFACE_VERSION + 1
+
+		assertThrows(SecurityException::class.java) { binder.connect(APP, targetThatMustNotBeCalled(), appVersion) }
 
 		assertThat(connections.state.value)
 			.isEqualTo(TargetConnectionState.VersionMismatch(APP, appVersion, ITargetControl.INTERFACE_VERSION))
@@ -131,7 +158,7 @@ class TargetControlHostBinderTest {
 		connections.expect(APP)
 		val control = target()
 
-		binder.connect(APP, control)
+		binder.connect(APP, control, ITargetControl.INTERFACE_VERSION)
 
 		val state = connections.state.value as TargetConnectionState.Connected
 		assertThat(state.packageName).isEqualTo(APP)
@@ -144,7 +171,7 @@ class TargetControlHostBinderTest {
 	fun `an app no longer expected is unpublished and published again when expected again`() {
 		connections.expect(APP)
 		val control = target()
-		binder.connect(APP, control)
+		binder.connect(APP, control, ITargetControl.INTERFACE_VERSION)
 
 		connections.expect(null)
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
@@ -158,7 +185,7 @@ class TargetControlHostBinderTest {
 		connections.expect(APP)
 		val appBinder = FakeBinder(dieOnLink = true)
 
-		binder.connect(APP, targetOn(appBinder))
+		binder.connect(APP, targetOn(appBinder), ITargetControl.INTERFACE_VERSION)
 
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 		assertThat(appBinder.recipients).isEmpty()
@@ -168,7 +195,7 @@ class TargetControlHostBinderTest {
 	fun `the app's death unpublishes it`() {
 		connections.expect(APP)
 		val appBinder = FakeBinder()
-		binder.connect(APP, targetOn(appBinder))
+		binder.connect(APP, targetOn(appBinder), ITargetControl.INTERFACE_VERSION)
 
 		appBinder.die()
 
@@ -179,9 +206,9 @@ class TargetControlHostBinderTest {
 	fun `a restarted app replaces the old registration, whose death changes nothing`() {
 		connections.expect(APP)
 		val oldBinder = FakeBinder()
-		binder.connect(APP, targetOn(oldBinder))
+		binder.connect(APP, targetOn(oldBinder), ITargetControl.INTERFACE_VERSION)
 		val newControl = targetOn(FakeBinder())
-		binder.connect(APP, newControl)
+		binder.connect(APP, newControl, ITargetControl.INTERFACE_VERSION)
 
 		assertThat(oldBinder.recipients).isEmpty()
 		oldBinder.die()
@@ -192,7 +219,7 @@ class TargetControlHostBinderTest {
 	@Test
 	fun `a foreground report counts only from the connected uid`() {
 		connections.expect(APP)
-		binder.connect(APP, target())
+		binder.connect(APP, target(), ITargetControl.INTERFACE_VERSION)
 
 		callingUid = OTHER_UID
 		binder.onForegroundChanged(true)
@@ -206,7 +233,7 @@ class TargetControlHostBinderTest {
 	@Test
 	fun `expecting another app drops the connection`() {
 		connections.expect(APP)
-		binder.connect(APP, target())
+		binder.connect(APP, target(), ITargetControl.INTERFACE_VERSION)
 
 		connections.expect("com.example.other")
 

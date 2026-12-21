@@ -80,13 +80,16 @@ class TargetRuntimePluginTest {
 	}
 
 	@Test
-	fun `release variant does not get the runtime`(
+	fun `release variant does not get the runtime while debug does`(
 		@TempDir dir: File,
 	) {
 		val project = writeApp(dir, applicationId = "com.example.app")
 
-		buildWithRuntime(dir, project, ":app:processReleaseMainManifest")
+		buildWithRuntime(dir, project, ":app:processDebugMainManifest", moreTasks = listOf(":app:processReleaseMainManifest"))
 
+		// Debug in the same build proves the runtime was configured, so the release check
+		// cannot pass merely because the plugin did nothing.
+		assertThat(mergedManifest(project, "debug")).contains(PROVIDER)
 		assertThat(mergedManifest(project, "release")).doesNotContain(PROVIDER)
 	}
 
@@ -109,11 +112,13 @@ class TargetRuntimePluginTest {
 		ideCert: String? = CERT,
 		runtimeFlag: Boolean = true,
 		wrapSh: Boolean = false,
+		moreTasks: List<String> = emptyList(),
 	): String =
 		buildProject(
 			task = task,
 			projectDir = project.toPath(),
 			configureArgs = {
+				it += moreTasks
 				if (runtimeFlag) it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_ENABLED}=true"
 				if (wrapSh) it += "-P${GradlePluginConfig.PROPERTY_WRAPSH_ENABLED}=true"
 				it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_AAR}=${TargetRuntimeFixture.writeRuntimeAar(dir).absolutePath}"

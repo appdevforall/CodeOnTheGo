@@ -39,6 +39,7 @@ final class TargetControlBinder extends ITargetControl.Stub {
 	public boolean armJdwp(int port) {
 		enforceIde("armJdwp");
 		ApplicationInfo info = appContext.getApplicationInfo();
+		DebugGate.require(info.flags, "armJdwp");
 		return JdwpMarker.arm(new File(info.dataDir), port, ProcessNames.mainProcess(info));
 	}
 
@@ -64,14 +65,18 @@ final class TargetControlBinder extends ITargetControl.Stub {
 	 */
 	@Override
 	public void dumpHeap(ParcelFileDescriptor out) {
-		enforceIde("dumpHeap");
-		if (out == null) {
-			throw new IllegalArgumentException("No file descriptor to dump into");
-		}
-		File dump = new File(appContext.getCacheDir(), "cotg-heap-" + Process.myPid() + ".hprof");
+		// The descriptor belongs to this process from the moment it arrives, so close it on every
+		// exit, including a rejected caller.
+		File dump = null;
 		InputStream in = null;
-		OutputStream sink = new ParcelFileDescriptor.AutoCloseOutputStream(out);
+		OutputStream sink = null;
 		try {
+			enforceIde("dumpHeap");
+			if (out == null) {
+				throw new IllegalArgumentException("No file descriptor to dump into");
+			}
+			dump = new File(appContext.getCacheDir(), "cotg-heap-" + Process.myPid() + ".hprof");
+			sink = new ParcelFileDescriptor.AutoCloseOutputStream(out);
 			Debug.dumpHprofData(dump.getAbsolutePath());
 			in = new FileInputStream(dump);
 			Streams.copy(in, sink);
@@ -80,14 +85,19 @@ final class TargetControlBinder extends ITargetControl.Stub {
 			throw new IllegalStateException("Heap dump failed: " + e.getMessage());
 		} finally {
 			Streams.closeQuietly(in);
-			Streams.closeQuietly(sink);
-			dump.delete();
+			// Closing the stream closes the descriptor it wraps; close the descriptor directly only
+			// when no stream was made.
+			Streams.closeQuietly(sink != null ? sink : out);
+			if (dump != null) {
+				dump.delete();
+			}
 		}
 	}
 
 	@Override
 	public void exitProcess() {
 		enforceIde("exitProcess");
+		DebugGate.require(appContext.getApplicationInfo().flags, "exitProcess");
 		RuntimeLog.i("CoGo asked this process to exit");
 		ProcessExit.exit(appContext);
 	}

@@ -50,6 +50,7 @@ class TargetControlHostService : Service() {
 		override fun connect(
 			packageName: String?,
 			target: ITargetControl?,
+			interfaceVersion: Int,
 		) {
 			val uid = callingUid()
 			val rejection = TargetCallerGate.rejectionFor(uid, packageName, packagesForUid(uid))
@@ -59,7 +60,9 @@ class TargetControlHostService : Service() {
 				throw error
 			}
 
-			val appVersion = target.interfaceVersion()
+			// Never call into target here: it is the caller's binder, and a call that does not
+			// return would hold one of CoGo's Binder threads.
+			val appVersion = interfaceVersion
 			val binder = target.asBinder()
 			var recipient: IBinder.DeathRecipient? = null
 			if (binder != null) {
@@ -79,6 +82,8 @@ class TargetControlHostService : Service() {
 				return
 			}
 
+			// An app refused for its version stays registered on purpose: ADFA-7162 builds the
+			// version-mismatch message from that registration, until the app's binder dies.
 			if (!TargetCallerGate.isSupportedVersion(appVersion)) {
 				log.warn(
 					"{} has target runtime interface {}, this CoGo speaks {}",
