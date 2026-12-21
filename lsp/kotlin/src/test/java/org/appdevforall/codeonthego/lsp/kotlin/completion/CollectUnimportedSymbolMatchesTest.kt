@@ -84,7 +84,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex, libraryIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 1,
 			fetchBudget = 10,
 			accept = {
@@ -99,6 +98,32 @@ class CollectUnimportedSymbolMatchesTest {
 	}
 
 	@Test
+	fun `an exact top-level function match survives a cap already filled by an earlier index's prefix matches`() {
+		val sourceIndex = newIndex()
+		val libraryIndex = newIndex()
+
+		// A prefix match that is not an exact match, sitting in the index queried first.
+		sourceIndex.insertBlocking(classSymbol(sourceId = "proj", shortName = "fooBar"))
+		// The exact match the user is typing, a top-level function in the index queried last.
+		libraryIndex.insertBlocking(funSymbol(sourceId = "lib.jar", key = "com/example#foo()", shortName = "foo"))
+
+		val accepted = mutableListOf<JvmSymbol>()
+		collectUnimportedSymbolMatches(
+			indexes = listOf(sourceIndex, libraryIndex),
+			partial = "foo",
+			limit = 1,
+			fetchBudget = 10,
+			accept = {
+				accepted += it
+				true
+			},
+		)
+
+		// Only the exact stage's top-level half can find foo before the prefix stage spends the cap on fooBar.
+		assertThat(accepted.map { it.shortName }).containsExactly("foo")
+	}
+
+	@Test
 	fun `the same class indexed from two jars is offered once`() {
 		val libraryIndex = newIndex()
 		libraryIndex.insertBlocking(classSymbol(sourceId = "libA.jar", shortName = "Foo"))
@@ -108,7 +133,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(libraryIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 10,
 			fetchBudget = 10,
 			accept = {
@@ -130,7 +154,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 10,
 			fetchBudget = 10,
 			accept = {
@@ -159,7 +182,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex, libraryIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 10,
 			fetchBudget = 10,
 			accept = { symbol ->
@@ -186,7 +208,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex),
 			partial = "Foo",
-			kinds = setOf(JvmSymbolKind.CLASS),
 			limit = 10,
 			fetchBudget = 10,
 			accept = {
@@ -213,7 +234,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(sourceIndex),
 			partial = "foo",
-			kinds = setOf(JvmSymbolKind.FUNCTION),
 			limit = 10,
 			fetchBudget = 10,
 			accept = {
@@ -237,8 +257,6 @@ class CollectUnimportedSymbolMatchesTest {
 		collectUnimportedSymbolMatches(
 			indexes = listOf(libraryIndex),
 			partial = "get",
-			kinds = UNIMPORTED_SYMBOL_KINDS,
-			topLevelKinds = UNIMPORTED_TOP_LEVEL_SYMBOL_KINDS,
 			limit = 10,
 			fetchBudget = 3,
 			accept = { symbol -> isUnimportedSymbolCandidate(symbol).also { if (it) accepted += symbol } },
