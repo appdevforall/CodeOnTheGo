@@ -623,7 +623,7 @@ class EditorViewModel : ViewModel() {
 		return manager.projectDir.name
 	}
 
-	/** Starts a run and loads the project's stored total under [key] off the main thread. */
+	/** Starts a run and loads the project's stored total and duration under [key] off the main thread. */
 	fun startTransformRun(
 		projectDir: File?,
 		kind: TransformRunKind,
@@ -632,7 +632,7 @@ class EditorViewModel : ViewModel() {
 		val generation = transformProgress.start(kind, key)
 		if (projectDir == null) return
 		viewModelScope.launch {
-			transformProgress.setExpectedTotal(generation, transformCounts.expectedTotal(projectDir, key))
+			transformProgress.setExpected(generation, transformCounts.expected(projectDir, key))
 		}
 	}
 
@@ -641,7 +641,8 @@ class EditorViewModel : ViewModel() {
 		val key = transformProgress.key ?: return
 		val count = transformProgress.lastCount
 		if (projectDir == null || count < TransformCountStore.MIN_STORED_COUNT) return
-		viewModelScope.launch { transformCounts.record(projectDir, key, count) }
+		val durationMs = transformProgress.durationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+		viewModelScope.launch { transformCounts.record(projectDir, key, count, durationMs) }
 	}
 }
 

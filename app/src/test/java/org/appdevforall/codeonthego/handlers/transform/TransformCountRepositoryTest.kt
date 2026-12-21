@@ -32,17 +32,17 @@ class TransformCountRepositoryTest {
 	fun `a recorded total is read back under its key`() =
 		runTest {
 			val repository = repository(StandardTestDispatcher(testScheduler))
-			assertThat(repository.record(dir, "build :app:assembleDebug", 871)).isTrue()
-			assertThat(repository.expectedTotal(dir, "build :app:assembleDebug")).isEqualTo(871)
-			assertThat(repository.expectedTotal(dir, "sync")).isNull()
+			assertThat(repository.record(dir, "build :app:assembleDebug", 871, 1_000)).isTrue()
+			assertThat(repository.expected(dir, "build :app:assembleDebug")?.total).isEqualTo(871)
+			assertThat(repository.expected(dir, "sync")?.total).isNull()
 		}
 
 	@Test
 	fun `a count under 20 is not stored`() =
 		runTest {
 			val repository = repository(StandardTestDispatcher(testScheduler))
-			assertThat(repository.record(dir, "sync", 19)).isFalse()
-			assertThat(repository.expectedTotal(dir, "sync")).isNull()
+			assertThat(repository.record(dir, "sync", 19, 1_000)).isFalse()
+			assertThat(repository.expected(dir, "sync")?.total).isNull()
 		}
 
 	@Test
@@ -51,14 +51,14 @@ class TransformCountRepositoryTest {
 			val repository = repository(StandardTestDispatcher(testScheduler))
 			val results =
 				listOf(
-					async { repository.record(dir, "build a", 100) },
-					async { repository.record(dir, "build a", 40) },
-					async { repository.record(dir, "sync", 30) },
+					async { repository.record(dir, "build a", 100, 1_000) },
+					async { repository.record(dir, "build a", 40, 1_000) },
+					async { repository.record(dir, "sync", 30, 1_000) },
 				).awaitAll()
 			assertThat(results[0]).isTrue()
 			assertThat(results[2]).isTrue()
-			assertThat(repository.expectedTotal(dir, "build a")).isEqualTo(100)
-			assertThat(repository.expectedTotal(dir, "sync")).isEqualTo(30)
+			assertThat(repository.expected(dir, "build a")?.total).isEqualTo(100)
+			assertThat(repository.expected(dir, "sync")?.total).isEqualTo(30)
 		}
 
 	@Test
@@ -82,8 +82,8 @@ class TransformCountRepositoryTest {
 				)
 			runBlocking {
 				listOf(
-					async { repository.record(dir, "build a", 100) },
-					async { repository.record(dir, "sync", 30) },
+					async { repository.record(dir, "build a", 100, 1_000) },
+					async { repository.record(dir, "sync", 30, 1_000) },
 				).awaitAll()
 			}
 			assertThat(maxInside.get()).isEqualTo(1)

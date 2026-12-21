@@ -137,6 +137,8 @@
 	<string name="transform_progress_of_total">Preparing libraries: step %1$s of about %2$s</string>
 	<!-- Status line, right part, shown while the time left is unknown. %1$s is the time since preparing began, as m:ss or h:mm:ss. -->
 	<string name="transform_elapsed">%1$s elapsed</string>
+	<!-- Status line, right part, on the first run of a project's sync or build, which has no earlier run to estimate the time left from. %1$s is the time since preparing began, as m:ss or h:mm:ss. -->
+	<string name="transform_first_run">%1$s elapsed (first run)</string>
 	<!-- Status line, right part. %1$d is the whole minutes left, 1 or more. -->
 	<plurals name="transform_minutes_left">
 		<item quantity="one">about %1$d min left</item>

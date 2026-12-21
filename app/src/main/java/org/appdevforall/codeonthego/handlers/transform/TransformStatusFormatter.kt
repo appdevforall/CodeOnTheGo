@@ -14,6 +14,8 @@ interface TransformStatusStrings {
 
 	fun elapsed(time: String): String
 
+	fun firstRun(time: String): String
+
 	fun minutesLeft(minutes: Int): String
 
 	fun almostDone(): String
@@ -24,7 +26,10 @@ interface TransformStatusStrings {
 	): String
 }
 
-/** The status line during library transforms (ADFA-7442). "of about" shows only while the count is at most the total. */
+/**
+ * The status line during library transforms (ADFA-7442). "of about" shows only while the count is at most the total. A first run
+ * says why there is no time left, so the user doesn't wait for one.
+ */
 class TransformStatusFormatter(
 	private val strings: TransformStatusStrings,
 	private val locale: Locale,
@@ -38,12 +43,14 @@ class TransformStatusFormatter(
 		timeLeft: TimeLeft,
 	): String {
 		val countText = numbers.format(count.toLong())
+		val elapsedText = elapsed(elapsedMs)
+		val elapsedDetail = if (timeLeft == TimeLeft.FirstRun) strings.firstRun(elapsedText) else strings.elapsed(elapsedText)
 		if (expectedTotal == null || expectedTotal <= 0 || count > expectedTotal) {
-			return strings.line(strings.done(countText), strings.elapsed(elapsed(elapsedMs)))
+			return strings.line(strings.done(countText), elapsedDetail)
 		}
 		val detail =
 			when (timeLeft) {
-				TimeLeft.Hidden -> strings.elapsed(elapsed(elapsedMs))
+				TimeLeft.Hidden, TimeLeft.FirstRun -> elapsedDetail
 				is TimeLeft.Minutes -> strings.minutesLeft(timeLeft.minutes)
 				TimeLeft.AlmostDone -> strings.almostDone()
 			}

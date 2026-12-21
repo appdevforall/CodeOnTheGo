@@ -16,8 +16,15 @@ enum class TransformRunKind(
 	BUILD("build"),
 }
 
+/** A key's stored total, and how long the run that set it took to prepare libraries, if known. */
+data class ExpectedRun(
+	val total: Int,
+	val durationMs: Int?,
+)
+
 /**
- * Each run's full count, by key (ADFA-7442), e.g. `{"build :app:assembleDebug":871,"sync":406}`. Not thread-safe; use off the main thread.
+ * Each run's full count, by key (ADFA-7442), e.g. `{"build :app:assembleDebug":871,"ms build :app:assembleDebug":176000,"sync":406}`,
+ * with how long that run took under `"ms <key>"`. Not thread-safe; use off the main thread.
  *
  * A total only rises at once. A run that finishes lower may be the rest of a cancelled one, so it is kept
  * under `"lower <key>"` until a second lower run in a row confirms the project shrank; see [nextCounts].
@@ -25,14 +32,20 @@ enum class TransformRunKind(
 class TransformCountStore(
 	private val file: File,
 ) {
-	fun expectedTotal(key: String): Int? = read()[key]
+	fun expected(key: String): ExpectedRun? {
+		val counts = read()
+		val total = counts[key] ?: return null
+		return ExpectedRun(total, counts[durationKey(key)])
+	}
 
+	/** Returns whether the total under [key] changed. */
 	fun record(
 		key: String,
 		count: Int,
+		durationMs: Int,
 	): Boolean {
 		val counts = read()
-		val next = nextCounts(counts, key, count)
+		val next = nextCounts(counts, key, count, durationMs)
 		if (next == counts) return false
 		val json = JsonObject()
 		for ((name, value) in next.toSortedMap()) json.addProperty(name, value)
@@ -89,6 +102,8 @@ class TransformCountStore(
 
 		private fun lowerKey(key: String) = "lower $key"
 
+		private fun durationKey(key: String) = "ms $key"
+
 		/**
 		 * The counts after a successful run of [key] transformed [count] libraries.
 		 *
@@ -97,21 +112,26 @@ class TransformCountStore(
 		 * - Between half and the stored total: it may be the rest of a cancelled run (871 cancelled at 60% leaves
 		 *   about 500), so the first such run is only kept aside. A second one in a row means the project really
 		 *   shrank, say after dependencies were removed, and the larger of the two becomes the total.
+		 *
+		 * Whenever a run sets the total, its [durationMs] is kept too, so the next run's time left comes from it.
 		 */
 		internal fun nextCounts(
 			counts: Map<String, Int>,
 			key: String,
 			count: Int,
+			durationMs: Int,
 		): Map<String, Int> {
 			val stored = counts[key]
 			val lower = counts[lowerKey(key)]
-			return when {
-				count < MIN_STORED_COUNT -> counts
-				stored == null || count >= stored -> counts - lowerKey(key) + (key to count)
-				2L * count < stored -> counts
-				lower == null -> counts + (lowerKey(key) to count)
-				else -> counts - lowerKey(key) + (key to maxOf(count, lower))
-			}
+			val total =
+				when {
+					count < MIN_STORED_COUNT -> return counts
+					stored == null || count >= stored -> count
+					2L * count < stored -> return counts
+					lower == null -> return counts + (lowerKey(key) to count)
+					else -> maxOf(count, lower)
+				}
+			return counts - lowerKey(key) + (key to total) + (durationKey(key) to durationMs)
 		}
 	}
 }

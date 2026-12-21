@@ -19,6 +19,7 @@ class ResourceTransformStatusStringsTest {
 		assertThat(strings.done("412")).isEqualTo("Preparing libraries: step 412 done")
 		assertThat(strings.ofTotal("412", "1,277")).isEqualTo("Preparing libraries: step 412 of about 1,277")
 		assertThat(strings.elapsed("1:05")).isEqualTo("1:05 elapsed")
+		assertThat(strings.firstRun("0:03")).isEqualTo("0:03 elapsed (first run)")
 		assertThat(strings.minutesLeft(1)).isEqualTo("about 1 min left")
 		assertThat(strings.minutesLeft(5)).isEqualTo("about 5 min left")
 		assertThat(strings.almostDone()).isEqualTo("almost done")

@@ -15,14 +15,15 @@ class TransformCountRepository(
 ) {
 	private val lock = Mutex()
 
-	suspend fun expectedTotal(
+	suspend fun expected(
 		projectDir: File,
 		key: String,
-	): Int? = withContext(io) { lock.withLock { TransformCountStore(fileFor(projectDir)).expectedTotal(key) } }
+	): ExpectedRun? = withContext(io) { lock.withLock { TransformCountStore(fileFor(projectDir)).expected(key) } }
 
 	suspend fun record(
 		projectDir: File,
 		key: String,
 		count: Int,
-	): Boolean = withContext(io) { lock.withLock { TransformCountStore(fileFor(projectDir)).record(key, count) } }
+		durationMs: Int,
+	): Boolean = withContext(io) { lock.withLock { TransformCountStore(fileFor(projectDir)).record(key, count, durationMs) } }
 }

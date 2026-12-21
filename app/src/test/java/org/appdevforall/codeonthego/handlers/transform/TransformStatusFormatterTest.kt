@@ -15,6 +15,8 @@ class TransformStatusFormatterTest {
 
 		override fun elapsed(time: String) = "$time elapsed"
 
+		override fun firstRun(time: String) = "$time elapsed (first run)"
+
 		override fun minutesLeft(minutes: Int) = "about $minutes min left"
 
 		override fun almostDone() = "almost done"
@@ -31,6 +33,12 @@ class TransformStatusFormatterTest {
 	fun `without a total - the count and the elapsed time`() {
 		assertThat(formatter.format(412, null, 135_000L, TimeLeft.Hidden)).isEqualTo("Preparing libraries: step 412 done, 2:15 elapsed")
 		assertThat(formatter.format(5, null, 3_725_000L, TimeLeft.Hidden)).isEqualTo("Preparing libraries: step 5 done, 1:02:05 elapsed")
+	}
+
+	@Test
+	fun `a first run says there is no estimate yet`() {
+		assertThat(formatter.format(85, null, 3_000L, TimeLeft.FirstRun))
+			.isEqualTo("Preparing libraries: step 85 done, 0:03 elapsed (first run)")
 	}
 
 	@Test

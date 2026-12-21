@@ -15,6 +15,8 @@ class ResourceTransformStatusStrings(
 
 	override fun elapsed(time: String): String = context.getString(R.string.transform_elapsed, time)
 
+	override fun firstRun(time: String): String = context.getString(R.string.transform_first_run, time)
+
 	override fun minutesLeft(minutes: Int): String = context.resources.getQuantityString(R.plurals.transform_minutes_left, minutes, minutes)
 
 	override fun almostDone(): String = context.getString(R.string.transform_almost_done)
