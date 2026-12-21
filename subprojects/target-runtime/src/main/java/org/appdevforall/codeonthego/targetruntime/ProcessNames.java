@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.targetruntime;
 
 import android.app.Application;
+import android.content.pm.ApplicationInfo;
 import android.os.Build;
 
 import java.io.FileInputStream;
@@ -32,6 +33,11 @@ final class ProcessNames {
 	/** True when {@code processName} is {@code mainProcess}, the application's process name. */
 	static boolean isMainProcess(String processName, String mainProcess) {
 		return mainProcess != null && mainProcess.equals(processName);
+	}
+
+	/** The name the app's main process runs under: the manifest's application process, the package by default. */
+	static String mainProcess(ApplicationInfo info) {
+		return info.processName != null ? info.processName : info.packageName;
 	}
 
 	private static String fromProc() {

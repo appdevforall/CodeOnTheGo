@@ -46,6 +46,7 @@ public class ProviderCallsTest {
 		assertThat(dataDir.list()).asList().containsExactly(JdwpMarker.FILE_NAME);
 		String marker = new String(Files.readAllBytes(new File(dataDir, JdwpMarker.FILE_NAME).toPath()), StandardCharsets.US_ASCII);
 		assertThat(marker).startsWith("50000 ");
+		assertThat(marker).endsWith(" com.example.app:main\n");
 	}
 
 	@Test
@@ -132,7 +133,7 @@ public class ProviderCallsTest {
 	}
 
 	private ProviderCalls calls(CallerCheck.Identity identity, boolean eligible) {
-		return new ProviderCalls(new CallerCheck(identity, CallerCheckTest.IDE_CERT), eligible, folder.getRoot(), new Runnable() {
+		return new ProviderCalls(new CallerCheck(identity, CallerCheckTest.IDE_CERT), eligible, folder.getRoot(), "com.example.app:main", new Runnable() {
 
 			@Override
 			public void run() {

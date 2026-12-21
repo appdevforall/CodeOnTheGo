@@ -25,6 +25,8 @@ final class ProviderCalls {
 
 	private final CallerCheck callers;
 	private final File dataDir;
+
+	private final String mainProcess;
 	private final boolean eligible;
 	private final Runnable exit;
 
@@ -34,10 +36,11 @@ final class ProviderCalls {
 	 * @param exit
 	 *            ends the process; injected so tests survive exitProcess
 	 */
-	ProviderCalls(CallerCheck callers, boolean eligible, File dataDir, Runnable exit) {
+	ProviderCalls(CallerCheck callers, boolean eligible, File dataDir, String mainProcess, Runnable exit) {
 		this.callers = callers;
 		this.eligible = eligible;
 		this.dataDir = dataDir;
+		this.mainProcess = mainProcess;
 		this.exit = exit;
 	}
 
@@ -48,7 +51,7 @@ final class ProviderCalls {
 		callers.enforce(callingUid, String.valueOf(method));
 		if (TargetRuntimeInstaller.METHOD_ARM_JDWP.equals(method)) {
 			Bundle reply = new Bundle();
-			reply.putBoolean(TargetRuntimeInstaller.KEY_ARMED, JdwpMarker.arm(dataDir, parsePort(arg)));
+			reply.putBoolean(TargetRuntimeInstaller.KEY_ARMED, JdwpMarker.arm(dataDir, parsePort(arg), mainProcess));
 			return reply;
 		}
 		if (TargetRuntimeInstaller.METHOD_EXIT_PROCESS.equals(method)) {

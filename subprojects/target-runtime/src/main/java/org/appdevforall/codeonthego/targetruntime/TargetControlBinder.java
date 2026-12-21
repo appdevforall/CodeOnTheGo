@@ -38,7 +38,8 @@ final class TargetControlBinder extends ITargetControl.Stub {
 	@Override
 	public boolean armJdwp(int port) {
 		enforceIde("armJdwp");
-		return JdwpMarker.arm(new File(appContext.getApplicationInfo().dataDir), port);
+		ApplicationInfo info = appContext.getApplicationInfo();
+		return JdwpMarker.arm(new File(info.dataDir), port, ProcessNames.mainProcess(info));
 	}
 
 	@Override

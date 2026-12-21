@@ -100,7 +100,7 @@ public final class TargetRuntimeInstaller extends ContentProvider {
 			// Debuggable only: a profileable release build (ADFA-7190 Phase 4) exposes nothing here.
 			boolean eligible = TargetRuntime.isEligible(context.getPackageName(), debuggable, false);
 			final Context appContext = context.getApplicationContext();
-			current = new ProviderCalls(CallerCheck.forApp(context), eligible, new File(info.dataDir), new Runnable() {
+			current = new ProviderCalls(CallerCheck.forApp(context), eligible, new File(info.dataDir), ProcessNames.mainProcess(info), new Runnable() {
 
 				@Override
 				public void run() {
