@@ -61,14 +61,15 @@ class TemplateWidgetsListAdapter(
 	) {
 		holder.binding.apply {
 			val widget = widgets[position]
-			val view = viewProvider.createView(root.context, widget)
-			viewProvider.applyCallTooltip { tooltipTag ->
-				TooltipManager.showIdeCategoryTooltip(
-					context = root.context,
-					anchorView = root,
-					tag = tooltipTag,
-				)
-			}
+			// The callback anchors the tooltip on this row; only the created view keeps it.
+			val view =
+				viewProvider.createView(root.context, widget) { tooltipTag ->
+					TooltipManager.showIdeCategoryTooltip(
+						context = root.context,
+						anchorView = root,
+						tag = tooltipTag,
+					)
+				}
 			root.removeAllViews()
 			root.addView(
 				view,
