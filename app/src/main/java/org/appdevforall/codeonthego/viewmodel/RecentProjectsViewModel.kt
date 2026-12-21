@@ -31,6 +31,7 @@ import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.templates.Language
 import org.appdevforall.codeonthego.utils.FileUtils
 import org.appdevforall.codeonthego.utils.canonicalProjectLocation
+import org.appdevforall.codeonthego.utils.duplicateProjectDirectory
 import org.appdevforall.codeonthego.utils.getCreatedTime
 import org.appdevforall.codeonthego.utils.getLastModifiedTime
 import org.appdevforall.codeonthego.utils.isDeletedProjectDirectory
@@ -39,6 +40,7 @@ import org.appdevforall.codeonthego.utils.reconcileRecentProjectLocations
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
+import java.util.TreeSet
 
 enum class SortCriteria {
 	NAME,
@@ -88,6 +90,9 @@ class RecentProjectsViewModel(
 
 	private val _renameStatus = MutableSharedFlow<Boolean>()
 	val renameStatus = _renameStatus.asSharedFlow()
+
+	private val _duplicateStatus = MutableSharedFlow<Boolean>()
+	val duplicateStatus = _duplicateStatus.asSharedFlow()
 
 	// Get the database and DAO instance
 	private val recentProjectDatabase: RecentProjectRoomDatabase =
@@ -371,6 +376,62 @@ class RecentProjectsViewModel(
 			}
 			_renameStatus.emit(false)
 		}
+	}
+
+	/** Every name already used in the folder [project] is in, [project]'s own included; lookups ignore case. */
+	suspend fun siblingNames(project: ProjectFile): Set<String> =
+		withContext(Dispatchers.IO) {
+			File(project.path)
+				.parentFile
+				?.list()
+				.orEmpty()
+				.toCollection(TreeSet(String.CASE_INSENSITIVE_ORDER))
+		}
+
+	/** Copies [project] to a new folder named [newName] beside it and adds the copy to Recents. */
+	fun duplicateProject(
+		project: ProjectFile,
+		newName: String,
+	) = viewModelScope.launch {
+		val duplicated = withContext(Dispatchers.IO) { duplicateIntoRecents(File(project.path), newName) }
+		if (duplicated) loadProjects().join()
+		_duplicateStatus.emit(duplicated)
+	}
+
+	private suspend fun duplicateIntoRecents(
+		source: File,
+		newName: String,
+	): Boolean {
+		val target = File(source.parentFile, newName)
+		var copied = false
+		var added = false
+		try {
+			val original =
+				recentProjectDao.getProjectByLocation(source.canonicalProjectLocation())
+					?: throw IOException("$source is not in Recents")
+			duplicateProjectDirectory(source, target)
+			copied = true
+			val location = target.canonicalProjectLocation()
+			val now = System.currentTimeMillis().toString()
+			recentProjectDao.deleteByLocation(location)
+			recentProjectDao.insert(
+				original.copy(
+					id = 0,
+					name = newName,
+					location = location,
+					createdAt = now,
+					lastModified = now,
+				),
+			)
+			added = true
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			logger.error("Failed to duplicate {} as {}", source, target, e)
+		} finally {
+			if (copied && !added) FileUtils.delete(target)
+		}
+		return added
 	}
 
 	fun deleteSelectedProjects(selectedLocations: List<String>) =

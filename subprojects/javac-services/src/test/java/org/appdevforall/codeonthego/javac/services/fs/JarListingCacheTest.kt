@@ -232,6 +232,18 @@ class JarListingCacheTest {
 	}
 
 	@Test
+	fun `the compiled class never names ConcurrentHashMap's KeySetView`() {
+		// Android 9 has no ConcurrentHashMap.keySet() returning KeySetView (ADFA-7482); see the field comment.
+		val bytes =
+			JarListingCache::class.java
+				.getResourceAsStream("JarListingCache.class")!!
+				.use { it.readBytes() }
+		val classFile = String(bytes, Charsets.ISO_8859_1)
+
+		assertThat(classFile).doesNotContain("ConcurrentHashMap\$KeySetView")
+	}
+
+	@Test
 	fun `a failed build caches nothing and is retried`() {
 		val file = File(tmpDir, "bad.jar").apply { writeText("not a zip") }
 
