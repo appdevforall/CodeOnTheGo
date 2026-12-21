@@ -200,6 +200,48 @@ class DebugOverlayManagerTest {
 	}
 
 	@Test
+	fun givenTheRemovalFailedOnce_whenHiddenAgainAndShown_thenNoSecondOverlayIsAdded() {
+		val windowManager = RecordingWindowManager(realWindowManager())
+		val manager = managerWith(windowManager)
+		manager.show()
+		val shown = manager.overlayView!!
+		windowManager.removeFailure = IllegalStateException("a view's detach callback threw")
+		manager.hide()
+		// On Android a retry returns normally but removes nothing: ViewRootImpl marked itself removed.
+		windowManager.removeFailure = null
+
+		manager.hide()
+		manager.show()
+
+		assertThat(manager.overlayView).isSameInstanceAs(shown)
+		assertThat(windowManager.added).containsExactly(shown)
+	}
+
+	@Test
+	fun givenAKeptViewWasHidden_whenShownAgain_thenItsActionsAreRefreshed() {
+		val windowManager = RecordingWindowManager(realWindowManager(), addFailures = 1)
+		val manager = managerWith(windowManager)
+		manager.show()
+		manager.show()
+		manager.hide()
+		val adapter = windowManager.added[0].findViewById<RecyclerView>(R.id.actions).adapter!!
+		var refreshes = 0
+		adapter.registerAdapterDataObserver(
+			object : RecyclerView.AdapterDataObserver() {
+				override fun onChanged() {
+					refreshes++
+				}
+			},
+		)
+
+		manager.show()
+
+		// While hidden the view missed refreshActions(), so its buttons would show old states.
+		assertThat(manager.overlayView).isSameInstanceAs(windowManager.added[0])
+		assertThat(refreshes).isEqualTo(1)
+	}
+
+	@Test
 	fun givenTheWindowIsAlreadyGone_whenHidden_thenTheViewIsDropped() {
 		val windowManager = RecordingWindowManager(realWindowManager())
 		val manager = managerWith(windowManager)

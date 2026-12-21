@@ -55,6 +55,11 @@ class DebugOverlayManager private constructor(
 	// root lets go of its view, and only the next show reuses it.
 	private var failedLayout: DebuggerActionsWindowBinding? = null
 
+	// Set when a removal threw. The window may still be on screen, and a retry would return without
+	// removing it: ViewRootImpl marks itself removed before it detaches the views. So the view is kept
+	// for good, and show() adds no second overlay.
+	private var removalFailed = false
+
 	/** The overlay's view while it is shown. */
 	@VisibleForTesting
 	internal val overlayView: View?
@@ -147,6 +152,10 @@ class DebugOverlayManager private constructor(
 		return layout
 	}
 
+	/**
+	 * Shows the overlay, unless it is shown already or the overlay permission is missing. Main thread
+	 * only. The view from a failed show is kept and reused by later shows.
+	 */
 	fun show() {
 		if (binding != null) {
 			return
@@ -166,7 +175,10 @@ class DebugOverlayManager private constructor(
 			return
 		}
 
-		val layout = failedLayout ?: inflate()
+		val reused = failedLayout
+		val layout = reused ?: inflate()
+		// A kept view missed refreshActions() while it was hidden, so its buttons would show old states.
+		reused?.actions?.adapter?.notifyDataSetChanged()
 		try {
 			windowManager.addView(layout.root, overlayLayoutParams)
 		} catch (err: RuntimeException) {
@@ -199,7 +211,12 @@ class DebugOverlayManager private constructor(
 		}
 	}
 
+	/**
+	 * Removes the overlay's window and lets go of its view. Main thread only. If the removal throws, the
+	 * window may stay on screen: the view is then kept for good, and [show] adds no second overlay.
+	 */
 	fun hide() {
+		if (removalFailed) return
 		val layout = binding ?: return
 		// A tooltip left open over the overlay holds its root view.
 		try {
@@ -215,8 +232,8 @@ class DebugOverlayManager private constructor(
 			// The view is not attached, so nothing is left on screen.
 			logger.warn("The debugger overlay window was already removed", err)
 		} catch (err: RuntimeException) {
-			// Keep the view: it may still be on screen, and dropping it would let show() add a second one.
 			logger.error("Failed to hide debugger overlay window", err)
+			removalFailed = true
 			return
 		}
 		binding = null
