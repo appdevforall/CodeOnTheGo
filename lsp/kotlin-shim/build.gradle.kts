@@ -84,7 +84,13 @@ dependencies {
 
 val verifyNoKotlinCompiler by tasks.registering {
 	description = "Fails if the Kotlin compiler, ktfmt or google-java-format reaches this module (ADFA-7712)."
-	val configs = listOf("v8DebugRuntimeClasspath", "v8DebugCompileClasspath")
+	// Every variant, so a v7-, release- or instrumentation-only dependency cannot slip past.
+	val configs =
+		listOf("v7", "v8").flatMap { flavor ->
+			listOf("Debug", "Release", "Instrumentation").flatMap { type ->
+				listOf("RuntimeClasspath", "CompileClasspath").map { "$flavor$type$it" }
+			}
+		}
 	val roots = configs.map { configurations.named(it).flatMap { c -> c.incoming.resolutionResult.rootComponent } }
 	doLast {
 		val banned = mutableListOf<String>()
@@ -95,7 +101,10 @@ val verifyNoKotlinCompiler by tasks.registering {
 				if (!seen.add(c)) return
 				when (val id = c.id) {
 					is ProjectComponentIdentifier -> {
-						if (id.projectPath == ":subprojects:kotlin-analysis-api") banned += id.projectPath
+						// google-java-format arrives from the build-deps included build, as a project.
+						if (id.projectPath == ":subprojects:kotlin-analysis-api" || id.projectPath == ":google-java-format") {
+							banned += id.projectPath
+						}
 					}
 					is ModuleComponentIdentifier -> {
 						if (
