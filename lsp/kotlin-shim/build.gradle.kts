@@ -106,6 +106,7 @@ val verifyNoKotlinCompiler by tasks.registering {
 							banned += id.projectPath
 						}
 					}
+
 					is ModuleComponentIdentifier -> {
 						if (
 							(id.group == "com.facebook" && id.module == "ktfmt") ||
