@@ -22,6 +22,7 @@ import org.appdevforall.codeonthego.api.BuildOutputProvider
 import org.appdevforall.codeonthego.api.LogsProvider
 import org.appdevforall.codeonthego.assets.addons.BundleSyncAtStart
 import org.appdevforall.codeonthego.assets.addons.recordLoadFailures
+import org.appdevforall.codeonthego.documentation.OffDeviceRequests
 import org.appdevforall.codeonthego.editor.schemes.IDEColorSchemeProvider
 import org.appdevforall.codeonthego.eventbus.events.plugin.PluginCrashedEvent
 import org.appdevforall.codeonthego.eventbus.events.preferences.PreferenceChangeEvent
@@ -37,6 +38,8 @@ import org.appdevforall.codeonthego.plugins.manager.services.IdeLogServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeTerminalServiceImpl
 import org.appdevforall.codeonthego.preferences.internal.DevOpsPreferences
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
+import org.appdevforall.codeonthego.preferences.internal.StatPreferences
+import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 import org.appdevforall.codeonthego.resources.localization.LocaleProvider
 import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
@@ -127,6 +130,11 @@ internal object CredentialProtectedApplicationLoader :
 			if (!EventBus.getDefault().isRegistered(this)) {
 				EventBus.getDefault().register(this)
 			}
+
+			// Before plugins load, since they can open WebViews. Not in the device protected phase:
+			// this starts the WebView engine, whose data is in credential protected storage.
+			val offline = StatPreferences.telemetryConsent != TelemetryConsent.GRANTED
+			withContext(Dispatchers.Main) { OffDeviceRequests.setOffline(offline) }
 
 			// Load termux application
 			TermuxApplicationLoader.load(app)
