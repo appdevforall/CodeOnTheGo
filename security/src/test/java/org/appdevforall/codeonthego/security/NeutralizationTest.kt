@@ -217,7 +217,7 @@ class NeutralizationTest {
 
 				override fun neutralized(context: Context) = Neutralization.isNeutralized(context)
 			}
-		InstantHide.register(app) {}
+		InstantHide.register(app) { _, _ -> }
 
 		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
 

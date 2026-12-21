@@ -1,0 +1,155 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+package org.appdevforall.codeonthego.security
+
+import android.os.Process
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import java.io.File
+
+/**
+ * Kills every other process that runs as this app's uid (ADFA-6510): the Gradle tooling server and its
+ * daemons, the Termux shells, and whatever they started. Instant Wipe calls it before it deletes
+ * anything, so none of them can write a file back into a target the wipe has passed. This process is
+ * left alone.
+ *
+ * kill(2) lets a process signal any process of its own uid. /proc is mounted hidepid on every Android
+ * the app runs on, so it lists only the processes the app may read: those of its uid that have not made
+ * themselves non-dumpable. A child that has cannot be found here, and is not killed.
+ */
+object AppProcessKiller {
+	private const val MAX_KILL_ROUNDS = 10
+
+	// A SIGKILLed process can still finish the system call it is in, such as a write on slow storage.
+	// Waiting for it to exit closes that window; the cap keeps a process stuck in the kernel from
+	// holding up the wipe.
+	private const val EXIT_WAIT_MS = 2_000L
+	private const val POLL_MS = 10L
+
+	/** What one kill(2) did. */
+	internal enum class Kill { SENT, GONE, FAILED }
+
+	/** The fields of /proc/<pid>/stat this needs: the state letter and the start time in clock ticks. */
+	internal data class Stat(
+		val state: Char,
+		val startTime: Long,
+	) {
+		/** Z (zombie) and X (dead) have exited: they cannot write, and a signal does nothing to them. */
+		val exited: Boolean get() = state == 'Z' || state == 'X'
+	}
+
+	/** @return how many processes SIGKILL reached. */
+	fun killOthers(): Int =
+		killOthers(
+			procDir = File("/proc"),
+			myUid = Process.myUid(),
+			myPid = Process.myPid(),
+			uidOf = { dir -> runCatching { Os.stat(dir.path).st_uid }.getOrNull() },
+			statOf = { dir -> runCatching { parseStat(File(dir, "stat").readText()) }.getOrNull() },
+			// Os.kill, not Process.killProcess: that logs "Sending signal. PID: <pid> SIG: 9" for each kill,
+			// and a real wipe logs nothing.
+			kill = { pid ->
+				try {
+					Os.kill(pid, OsConstants.SIGKILL)
+					Kill.SENT
+				} catch (e: ErrnoException) {
+					if (e.errno == OsConstants.ESRCH) Kill.GONE else Kill.FAILED
+				}
+			},
+			nowMs = { System.nanoTime() / 1_000_000 },
+			sleepMs = { Thread.sleep(it) },
+		)
+
+	/**
+	 * Kills each running process in [procDir] owned by [myUid], except [myPid], then waits up to
+	 * [EXIT_WAIT_MS] for every process it killed to exit.
+	 *
+	 * Each scan also catches what the last one missed: a child a shell started between the scan and the
+	 * kill, a process whose kill failed (tried again, up to [MAX_KILL_ROUNDS] rounds), and a new process
+	 * that took the pid of one already killed (a different start time). A killed process stays in
+	 * [procDir] until it is reaped, so it is not killed twice.
+	 */
+	internal fun killOthers(
+		procDir: File,
+		myUid: Int,
+		myPid: Int,
+		uidOf: (File) -> Int?,
+		statOf: (File) -> Stat?,
+		kill: (Int) -> Kill,
+		nowMs: () -> Long,
+		sleepMs: (Long) -> Unit,
+	): Int {
+		// pid -> start time when it was killed; null when its stat could not be read.
+		val killed = mutableMapOf<Int, Long?>()
+		var sent = 0
+		val deadline = nowMs() + EXIT_WAIT_MS
+		var rounds = 0
+		while (true) {
+			val running = scan(procDir, myUid, myPid, uidOf, statOf)
+			val fresh = running.filter { (pid, stat) -> pid !in killed || isNewProcess(killed[pid], stat) }
+			if (fresh.isNotEmpty() && rounds < MAX_KILL_ROUNDS) {
+				rounds++
+				var failed = false
+				for ((pid, stat) in fresh) {
+					// GONE: it exited before the kill, so there is nothing to kill or wait for.
+					val result = runCatching { kill(pid) }.getOrDefault(Kill.FAILED)
+					if (result == Kill.SENT) {
+						killed[pid] = stat?.startTime
+						sent++
+					}
+					if (result == Kill.FAILED) failed = true
+				}
+				// Give a failed kill a moment before the next round tries it again.
+				if (failed) sleepMs(POLL_MS)
+				continue
+			}
+			val waiting = running.any { (pid, stat) -> pid in killed && !isNewProcess(killed[pid], stat) }
+			if (!waiting || nowMs() >= deadline) return sent
+			sleepMs(POLL_MS)
+		}
+	}
+
+	/** The pids in [procDir] owned by [myUid], except [myPid] and those that have exited, with their stat. */
+	private fun scan(
+		procDir: File,
+		myUid: Int,
+		myPid: Int,
+		uidOf: (File) -> Int?,
+		statOf: (File) -> Stat?,
+	): List<Pair<Int, Stat?>> =
+		procDir.listFiles().orEmpty().mapNotNull { dir ->
+			val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
+			if (pid == myPid || uidOf(dir) != myUid) return@mapNotNull null
+			// An unreadable stat says nothing about the process: kill it anyway.
+			val stat = statOf(dir)
+			if (stat?.exited == true) null else pid to stat
+		}
+
+	/** Whether [stat] belongs to a process started after the one killed with [killedStartTime]. */
+	private fun isNewProcess(
+		killedStartTime: Long?,
+		stat: Stat?,
+	): Boolean = killedStartTime != null && stat != null && stat.startTime != killedStartTime
+
+	/** Parses /proc/<pid>/stat: "pid (comm) state ppid ...", with the start time the 22nd field. */
+	internal fun parseStat(text: String): Stat {
+		// comm may hold spaces and ')', so the fields start after the last ')'.
+		val fields = text.substring(text.lastIndexOf(')') + 2).trim().split(' ')
+		return Stat(fields[0].single(), fields[19].toLong())
+	}
+}

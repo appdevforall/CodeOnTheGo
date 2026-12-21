@@ -153,7 +153,7 @@ class WipeManagerTest {
 	}
 
 	@Test
-	fun `a real wipe logs counts but no target path, and a dry run logs each path`() {
+	fun `a real wipe logs nothing, and a dry run logs each path`() {
 		val project = tmp.newFolder("CodeOnTheGoProjects", "MySecretApp")
 		val real = mutableListOf<String>()
 		val dry = mutableListOf<String>()
@@ -162,8 +162,31 @@ class WipeManagerTest {
 		WipeManager.wipe(plan(listOf(project), emptyList(), emptyList()), FakeTeardown(project), dryRun = false) { real += it }
 
 		assertThat(dry.filter { "MySecretApp" in it }).isNotEmpty()
-		assertThat(real.filter { "MySecretApp" in it }).isEmpty()
-		assertThat(real.first()).isEqualTo("Instant Wipe: 1 target(s)")
+		assertThat(real).isEmpty()
+	}
+
+	@Test
+	fun `a file written back after the first pass is removed by the second`() {
+		val project = tmp.newFolder("CodeOnTheGoProjects", "MyApp")
+		val cache = tmp.newFolder("gradle")
+		val source = File(project, "Main.kt").apply { writeText("secret") }
+		val cached = File(cache, "late.bin")
+
+		WipeManager.wipe(
+			plan(listOf(project.parentFile!!), listOf(cache), emptyList()),
+			FakeTeardown(project),
+			dryRun = false,
+			log = {},
+			betweenPasses = {
+				project.mkdirs()
+				source.writeText("written late")
+				cache.mkdirs()
+				cached.writeText("written late")
+			},
+		)
+
+		assertThat(source.exists()).isFalse()
+		assertThat(cached.exists()).isFalse()
 	}
 
 	@Test

@@ -214,7 +214,7 @@ class IDEApplication :
 		// other apps and would otherwise stay on top of the disguise. It uses remove, not close: close
 		// emits DockingEvent.Close, which the editor answers by saving the panel, and a hide is not a
 		// save point. Unsaved edits are dropped, as they are when the activity is finished.
-		InstantHide.register(this) {
+		InstantHide.register(this) { _, quiet ->
 			for (tab in DockingManager.windows.value) {
 				DockingManager.remove(tab.id)
 				val panel = tab.content as? EditorPanelDockableContent
@@ -223,7 +223,7 @@ class IDEApplication :
 				// covers a window that was never created. onDestroyView is idempotent.
 				if (panel == null) {
 					runCatching { tab.content.onDestroyView() }
-						.onFailure { logger.error("Failed to release floating content {}", tab.id, it) }
+						.onFailure { if (!quiet) logger.error("Failed to release floating content {}", tab.id, it) }
 				}
 			}
 		}

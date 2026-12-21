@@ -25,7 +25,9 @@ import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import com.termux.app.TermuxService
 import com.termux.shared.termux.TermuxConstants
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,6 +39,8 @@ import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.EnvironmentQuickBuildPaths
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
+import org.appdevforall.codeonthego.security.AppProcessKiller
+import org.appdevforall.codeonthego.security.GradleCacheDirs
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.LauncherAliasManager
 import org.appdevforall.codeonthego.security.Neutralization
@@ -50,6 +54,7 @@ import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.utils.Environment
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The `:app` implementation of [WipeService] (ADFA-6510). It resolves the real on-device paths, tears
@@ -61,14 +66,14 @@ class AppWipeService(
 	private val app: Context,
 ) : WipeService {
 	// Guards against a second circle (on the just-shown disguise) starting a concurrent wipe before the
-	// first finishes blanking the prefs. Never reset: a wipe is terminal (a fresh process re-creates it).
-	private val wipeStarted = AtomicBoolean(false)
+	// first finishes blanking the prefs.
+	private val gate = WipeGate()
 
 	override fun trigger(activity: Activity) {
 		// The /sdcard/Download/CodeOnTheGo.nowipe override is honoured only in debug builds, so a
 		// dropped file can never silently no-op a real wipe in a release build (F02).
 		val dryRun = BuildConfig.DEBUG && SecurityOverride.isWipeDryRun()
-		if (!wipeStarted.compareAndSet(false, true)) return
+		if (!gate.tryStart()) return
 		// The install is neutralized from here on. The answer kept in memory must say so before the
 		// wipe's last step clears the hidden flag (ADFA-7585).
 		if (!dryRun) Neutralization.markNeutralized(app)
@@ -76,30 +81,52 @@ class AppWipeService(
 		// Present the disguise immediately (reuse Instant Hide's presentation): the Code Breaker game
 		// covers the screen while the destroy pass runs behind it. Shown in dry-run too, so the whole
 		// flow is exercised; the exit gesture restores it since dry-run writes no marker.
-		SecurityPreferences.isHiddenStateActive = true
-		runCatching { LauncherAliasManager.setStealthMode(activity, true) }
+		// Nothing from here to launchWipe may throw: the gate is taken and the install counts as
+		// neutralized, so a throw would leave the work in place, with later gestures stopped at the gate.
+		// A real wipe logs nothing, not even a failure here: the stack trace would name the wipe.
+		val quiet = !dryRun
+		runCatching { SecurityPreferences.isHiddenStateActive = true }
+			.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to record the hidden state", e) }
+		runCatching { LauncherAliasManager.setStealthMode(activity, true, quiet) }
 		// As a hide does: floating windows and notifications outlive the activity and would show the IDE
 		// over the disguise until the teardown below reaches them.
-		InstantHide.hideOutsideActivities(app)
-		InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity))
+		InstantHide.hideOutsideActivities(app, quiet)
+		showDisguise(activity, quiet)
 
 		// File IO + build cancel: off the main thread, on the app scope so it survives the finished activity.
-		(app as IDEApplication).coroutineScope.launch(Dispatchers.IO) {
-			runCatching { Environment.init(app) }
-			val result = WipeManager.wipe(buildPlan(), teardown(dryRun), dryRun) { line -> Log.w(TAG, line) }
-			if (dryRun) {
-				// Advisory in dry-run only (QA). A real wipe shows nothing user-visible: a toast would
-				// pop over the disguise and announce the wipe to anyone watching the seized device (F01).
-				withContext(Dispatchers.Main) {
-					Toast
-						.makeText(
-							app,
-							"Instant Wipe dry run: ${result.enumeratedTargets.size} target(s), nothing deleted",
-							Toast.LENGTH_LONG,
-						).show()
-				}
-			} else {
-				Log.w(TAG, "Instant Wipe complete")
+		// The cast holds: IDEApplication creates this service with itself.
+		gate.launchWipe((app as IDEApplication).coroutineScope, dryRun) { runWipe(dryRun) }
+	}
+
+	/**
+	 * Shows the disguise. If it cannot start, the failure is caught so that the wipe still starts; [quiet]
+	 * drops its log. The IDE screen then stays up while the wipe runs: finishing it would resume another
+	 * IDE screen, whose own redirect to the disguise is not guarded and would fail the same way. A later
+	 * resume of the screen left up, before the wipe ends, can still do that.
+	 */
+	@VisibleForTesting
+	internal fun showDisguise(
+		activity: Activity,
+		quiet: Boolean,
+	) {
+		runCatching { InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity), quiet) }
+			.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to show the disguise", e) }
+	}
+
+	private suspend fun runWipe(dryRun: Boolean) {
+		runCatching { Environment.init(app) }
+		// WipeManager logs in a dry run only: a real wipe leaves no line in logcat.
+		val result = WipeManager.wipe(buildPlan(), teardown(dryRun), dryRun) { line -> Log.w(TAG, line) }
+		if (dryRun) {
+			// Advisory in dry-run only (QA). A real wipe shows nothing user-visible: a toast would
+			// pop over the disguise and announce the wipe to anyone watching the seized device (F01).
+			withContext(Dispatchers.Main) {
+				Toast
+					.makeText(
+						app,
+						"Instant Wipe dry run: ${result.enumeratedTargets.size} target(s), nothing deleted",
+						Toast.LENGTH_LONG,
+					).show()
 			}
 		}
 	}
@@ -111,10 +138,11 @@ class AppWipeService(
 		return WipePlan(
 			// The user's source plus the small Recents DB files (sensitive metadata: project
 			// names/paths). The DB is closed first in a real wipe (see teardown), so shredding its files
-			// carries no open-fd hazard. Cache dirs inside each project are fast-deleted (skipDirs) so
-			// the shred stays fast on a multi-GB workspace.
+			// carries no open-fd hazard. The build and .gradle folders Gradle makes inside each project
+			// are fast-deleted so the shred stays fast on a multi-GB workspace. The IDE's .cg folder is
+			// shredded: it is small, and its editor state names the user's files.
 			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles,
-			secureTargetSkipDirs = setOf("build", ".gradle", ".cg"),
+			isSecureTargetCache = GradleCacheDirs::isCache,
 			// Bulk regenerable caches. Build output lives outside the projects since ADFA-4930, and
 			// Quick Build's scratch beside it; both hold the compiled app, and the build output's folder
 			// names carry the project names.
@@ -142,12 +170,16 @@ class AppWipeService(
 						},
 					)
 				}
+				// Kill the app's other processes -- the tooling server, the Gradle daemons, the Termux shells
+				// and what they started -- so none writes into a target after the wipe passes it. The
+				// requests above are asynchronous; this is not: it waits, up to 2 s, until they have exited.
+				runCatching { AppProcessKiller.killOthers() }
 				// Release the open project's in-memory state (does not touch files).
 				runCatching { IProjectManager.getInstance().destroy() }
 				// Close the Recents Room DB before its files are shredded, so no connection holds or
 				// rewrites them. Real wipe only: afterwards the app is neutralized and the IDE -- the
 				// DB's only user -- never runs again, so the now-closed cached instance is never touched.
-				// Skipped in dry-run, which must not mutate state (and where the app keeps running).
+				// Skipped in dry-run, where the app keeps running and still uses the DB.
 				if (!dryRun) {
 					runCatching {
 						val db = RecentProjectRoomDatabase.getDatabase(app, MainScope())
@@ -168,5 +200,34 @@ class AppWipeService(
 	companion object {
 		private const val TAG = "AppWipeService"
 		private const val RECENTS_DB = "RecentProject_database"
+	}
+}
+
+/**
+ * Lets one wipe run at a time. A real wipe keeps it for good: the install is neutralized, and a new
+ * process makes a new one. A dry run gives it back when it ends, so QA can run another.
+ */
+internal class WipeGate {
+	private val running = AtomicBoolean(false)
+
+	fun tryStart(): Boolean = running.compareAndSet(false, true)
+
+	/** Runs [wipe] on [scope], after [tryStart]. A dry run gives the gate back when it ends, however it ends. */
+	fun launchWipe(
+		scope: CoroutineScope,
+		dryRun: Boolean,
+		context: CoroutineContext = Dispatchers.IO,
+		wipe: suspend () -> Unit,
+	): Job =
+		scope.launch(context) {
+			try {
+				wipe()
+			} finally {
+				end(dryRun)
+			}
+		}
+
+	private fun end(dryRun: Boolean) {
+		if (dryRun) running.set(false)
 	}
 }
