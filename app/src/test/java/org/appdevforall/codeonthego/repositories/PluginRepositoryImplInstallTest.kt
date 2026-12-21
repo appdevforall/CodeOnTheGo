@@ -67,44 +67,43 @@ class PluginRepositoryImplInstallTest {
 		}
 
 	@Test
-	fun aBuildThatFailsToLoadLeavesNoFailureBehind() =
+	fun aBuildThatFailsToLoadLeavesNoFailureBehindOnceNoFileIsLeft() =
 		runTest {
-			val build = temp.newFile("incoming.cgp").apply { writeText("broken build") }
-			val forgotten = mutableListOf<String>()
-			val manager =
-				mockk<PluginManager>(relaxed = true) {
-					every { getPluginValidation(any()) } returns
-						Result.success(
-							PluginValidation(
-								manifest = PluginManifest(ID, "Example", "1.0", "", "", "Main", "1.0"),
-								isDebug = false,
-								iconDayEntryExists = false,
-								iconNightEntryExists = false,
-							),
-						)
-					coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
-					coEvery { loadPlugins(any()) } coAnswers { firstArg<suspend () -> Unit>()() }
-					every { getPlugin(ID) } returns null
-				}
-
-			val result =
-				PluginRepositoryImpl({ manager }, temp.newFolder("plugins"), forgetLoadFailure = { forgotten += it })
-					.installPluginFromFile(build)
-
-			assertThat(result.isFailure).isTrue()
 			// The old build was uninstalled and the new one deleted, so the bar must not name the plugin.
-			assertThat(forgotten).containsExactly(ID)
+			assertThat(forgottenWhenTheBuildFailsToLoad(fileLeft = false)).containsExactly(ID)
+			// An old build that could not be deleted loads again, so its failure stays.
+			assertThat(forgottenWhenTheBuildFailsToLoad(fileLeft = true)).isEmpty()
 		}
+
+	private suspend fun forgottenWhenTheBuildFailsToLoad(fileLeft: Boolean): List<String> {
+		val build = temp.newFolder().resolve("incoming.cgp").apply { writeText("broken build") }
+		val forgotten = mutableListOf<String>()
+		val manager =
+			mockk<PluginManager>(relaxed = true) {
+				every { getPluginValidation(any()) } returns validation()
+				coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
+				coEvery { loadPlugins(any()) } coAnswers { firstArg<suspend () -> Unit>()() }
+				every { getPlugin(ID) } returns null
+				every { hasPluginFile(ID) } returns fileLeft
+			}
+
+		val result =
+			PluginRepositoryImpl({ manager }, temp.newFolder(), forgetLoadFailure = { forgotten += it })
+				.installPluginFromFile(build)
+
+		assertThat(result.isFailure).isTrue()
+		return forgotten
+	}
 
 	@Test
-	fun aCopyThatFailsAfterTheOldBuildWasRemovedLeavesNoFailureBehind() =
+	fun aCopyThatFailsLeavesNoFailureBehindOnceNoFileIsLeft() =
 		runTest {
-			assertThat(forgottenWhenTheCopyFails(oldBuildRemoved = true)).containsExactly(ID)
-			// Nothing was removed, so whatever the bar says about the plugin still holds.
-			assertThat(forgottenWhenTheCopyFails(oldBuildRemoved = false)).isEmpty()
+			assertThat(forgottenWhenTheCopyFails(fileLeft = false)).containsExactly(ID)
+			// An old build that could not be deleted loads again, so whatever the bar says about it holds.
+			assertThat(forgottenWhenTheCopyFails(fileLeft = true)).isEmpty()
 		}
 
-	private suspend fun forgottenWhenTheCopyFails(oldBuildRemoved: Boolean): List<String> {
+	private suspend fun forgottenWhenTheCopyFails(fileLeft: Boolean): List<String> {
 		val pluginsDir = temp.newFolder()
 		val build = temp.newFolder().resolve("incoming.cgp").apply { writeText("build B") }
 		// A non-empty directory where the build goes, so the copy cannot replace it.
@@ -112,18 +111,10 @@ class PluginRepositoryImplInstallTest {
 		val forgotten = mutableListOf<String>()
 		val manager =
 			mockk<PluginManager>(relaxed = true) {
-				every { getPluginValidation(any()) } returns
-					Result.success(
-						PluginValidation(
-							manifest = PluginManifest(ID, "Example", "1.0", "", "", "Main", "1.0"),
-							isDebug = false,
-							iconDayEntryExists = false,
-							iconNightEntryExists = false,
-						),
-					)
+				every { getPluginValidation(any()) } returns validation()
 				coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
-				every { uninstallPlugin(ID) } returns oldBuildRemoved
 				every { getPlugin(ID) } returns null
+				every { hasPluginFile(ID) } returns fileLeft
 			}
 
 		val result =
@@ -133,6 +124,16 @@ class PluginRepositoryImplInstallTest {
 		assertThat(result.isFailure).isTrue()
 		return forgotten
 	}
+
+	private fun validation() =
+		Result.success(
+			PluginValidation(
+				manifest = PluginManifest(ID, "Example", "1.0", "", "", "Main", "1.0"),
+				isDebug = false,
+				iconDayEntryExists = false,
+				iconNightEntryExists = false,
+			),
+		)
 
 	@Test
 	fun aReloadRecordsTheLoadFailures() =

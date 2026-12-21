@@ -1003,6 +1003,9 @@ class PluginManager private constructor(
 		}
 	}
 
+	/** True while a file of [pluginId] is in the plugins folder: the next load loads it again. */
+	fun hasPluginFile(pluginId: String): Boolean = buildFiles.filesOf(pluginId).isNotEmpty()
+
 	fun haveMatchingSignatures(
 		incomingFile: File,
 		existingPluginId: String,
