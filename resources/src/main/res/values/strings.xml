@@ -209,6 +209,7 @@
 
 	<!-- Templates -->
 	<string name="msg_confirm_project_close">When you close the project, all build tasks will be stopped and unsaved changes to your project file may be lost. Do you want to save the files before you close the project?</string>
+	<string name="msg_confirm_project_close_no_changes">Any build tasks in progress will be stopped. Do you want to close the project?</string>
 	<string name="template_basic">Basic Activity</string>
 	<string name="template_empty">Empty Activity</string>
 	<string name="template_navigation_drawer">Navigation Drawer Activity</string>
