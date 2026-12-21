@@ -6,10 +6,10 @@ import org.appdevforall.codeonthego.targetruntime.ITargetControl;
  * CoGo side of the control channel (ADFA-7720). The user's app binds it when its main process
  * starts and CoGo's service is running, then registers its {@link ITargetControl}.
  *
- * CoGo checks every call: the calling uid must own {@code packageName}. CoGo registers any such
- * app but acts only on the one it expects (the open project's applicationId), so an app that
- * connected before CoGo expected it needs no reconnect. Same append-only rule as
- * {@link ITargetControl}.
+ * CoGo checks every call: the calling uid must own {@code packageName}, and CoGo accepts only the
+ * app it expects (the applicationId of the app it is about to debug or profile). An app refused
+ * because CoGo did not expect it yet connects when it next starts, so CoGo sets the expected app
+ * before starting it. Same append-only rule as {@link ITargetControl}.
  */
 interface ITargetControlHost {
 

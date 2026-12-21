@@ -13,8 +13,7 @@ internal object TargetCallerGate {
 	 * @param claimedPackage the package the caller says it is
 	 * @param packagesForUid what PackageManager reports for [callingUid]; null when the uid is unknown
 	 * @return null when accepted, else the reason for the rejection. Whether CoGo expects the app
-	 *   is not checked here: [TargetConnections] registers it either way and acts only on the
-	 *   expected one.
+	 *   is not checked here: [TargetConnections.register] refuses an app CoGo does not expect.
 	 */
 	fun rejectionFor(
 		callingUid: Int,
