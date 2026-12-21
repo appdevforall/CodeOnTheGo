@@ -287,15 +287,16 @@ internal class JavaDebugAdapter :
 		}
 	}
 
+	// RemoteClient is a data class: two sessions of one app compare equal, so match the instance.
 	override fun releaseStart(client: RemoteClient) {
-		vms.firstOrNull { it.client == client }?.eventHandler?.releaseStart()
+		vms.firstOrNull { it.client === client }?.eventHandler?.releaseStart()
 	}
 
 	override suspend fun awaitClassPrepared(
 		client: RemoteClient,
 		className: String,
 	): Boolean {
-		val waits = vms.firstOrNull { it.client == client }?.eventHandler?.classPrepareWaits ?: return false
+		val waits = vms.firstOrNull { it.client === client }?.eventHandler?.classPrepareWaits ?: return false
 		return withContext(Dispatchers.IO) { waits.await(className) }
 	}
 

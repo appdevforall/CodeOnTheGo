@@ -100,6 +100,23 @@ class JavaDebugAdapterVmTest {
 	}
 
 	@Test
+	fun `releaseStart reaches the client's own VM when another session's client is equal`() {
+		val adapter = JavaDebugAdapter()
+		val earlier = mockk<EventHandler>(relaxed = true)
+		val later = mockk<EventHandler>(relaxed = true)
+		val stale = connection(adapter, JdiFake.of<VirtualMachine>().proxy, earlier)
+		val current = connection(adapter, JdiFake.of<VirtualMachine>().proxy, later)
+		adapter.vms += stale
+		adapter.vms += current
+		assertThat(current.client).isEqualTo(stale.client)
+
+		adapter.releaseStart(current.client)
+
+		verify(exactly = 0) { earlier.releaseStart() }
+		verify(exactly = 1) { later.releaseStart() }
+	}
+
+	@Test
 	fun `a step resumes every thread a SUSPEND_ALL stop suspended`() {
 		val adapter = JavaDebugAdapter()
 		val stepRequest = JdiFake.of<StepRequest>()

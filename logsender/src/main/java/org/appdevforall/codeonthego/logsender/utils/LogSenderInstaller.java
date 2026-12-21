@@ -29,6 +29,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
+import android.util.Log;
 import org.appdevforall.codeonthego.logsender.LogSender;
 import org.appdevforall.codeonthego.logsender.LogSenderService;
 
@@ -41,6 +42,8 @@ import org.appdevforall.codeonthego.logsender.LogSenderService;
  * @see <a href="https://github.com/square/leakcanary/blob/main/leakcanary-object-watcher-android/src/main/java/leakcanary/internal/MainProcessAppWatcherInstaller.kt">MainProcessAppWatcherInstaller</a>
  */
 public class LogSenderInstaller extends ContentProvider {
+
+	private static final String TAG = "LogSenderInstaller";
 
 	/** Set by CoGo's wrap.sh (gradle-plugin cotg/wrap.sh) when it starts the app with a JDWP agent. */
 	static final String ENV_JDWP = "COTG_JDWP";
@@ -100,6 +103,7 @@ public class LogSenderInstaller extends ContentProvider {
 							|| e instanceof ForegroundServiceStartNotAllowedException)) {
 				throw new RuntimeException(e);
 			}
+			Log.w(TAG, "LogSenderService not started; App Logs are unavailable for this process", e);
 		}
 		return true;
 	}

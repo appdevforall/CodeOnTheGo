@@ -13,6 +13,7 @@ import org.appdevforall.cotg.quickbuild.service.provision.InstalledPackages
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.security.MessageDigest
 
@@ -74,6 +75,8 @@ class AndroidInstalledPackages(
  * when the digests match, so a third-party app is never clobbered.
  */
 object ApkSigningCert {
+	private val log = LoggerFactory.getLogger(ApkSigningCert::class.java)
+
 	/** SHA-256 of [apk]'s signing cert via PackageManager, or null when unreadable. */
 	fun sha256(
 		context: Context,
@@ -94,7 +97,8 @@ object ApkSigningCert {
 			context.packageManager
 				.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
 				.let(::currentSigningCertSha256)
-		}.getOrNull()
+		}.onFailure { log.error("Cannot read CoGo's own signing certificate", it) }
+			.getOrNull()
 	}
 }
 
