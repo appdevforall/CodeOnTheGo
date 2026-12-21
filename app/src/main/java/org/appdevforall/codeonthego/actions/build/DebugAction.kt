@@ -9,6 +9,7 @@ import org.appdevforall.codeonthego.actions.handleMissingOverlayPermission
 import org.appdevforall.codeonthego.actions.showDebuggerNotReadyMessage
 import org.appdevforall.codeonthego.actions.showNotificationPermissionDialog
 import org.appdevforall.codeonthego.actions.showPairingDialog
+import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
@@ -92,10 +93,10 @@ class DebugAction(
 			return false
 		}
 
-		// The pairing notification and the overlay serve only the Shizuku path; the overlay
-		// stays hidden for direct debugging until Phase 3 of the ADFA-7190 plan.
+		// Both paths show the debugger overlay while a VM is attached (DebuggerService). The
+		// pairing notification serves only the Shizuku path, which keeps its order of prompts.
 		if (directDebug) {
-			return true
+			return ensureOverlayPermission(activity)
 		}
 
 		if (!canShowPairingNotification(activity)) {
@@ -107,15 +108,7 @@ class DebugAction(
 			return false
 		}
 
-		val overlayState =
-			withContext(Dispatchers.Main.immediate) {
-				PermissionsHelper.getOverlayPermissionState(activity)
-			}
-
-		if (overlayState != PermissionsHelper.OverlayPermissionState.GRANTED) {
-			handleMissingOverlayPermission(activity, overlayState, onError = {
-				log.error("Failed to launch overlay settings", it)
-			})
+		if (!ensureOverlayPermission(activity)) {
 			return false
 		}
 
@@ -130,5 +123,17 @@ class DebugAction(
 		}
 
 		return Shizuku.pingBinder()
+	}
+
+	private suspend fun ensureOverlayPermission(activity: EditorHandlerActivity): Boolean {
+		val overlayState =
+			withContext(Dispatchers.Main.immediate) {
+				PermissionsHelper.getOverlayPermissionState(activity)
+			}
+		if (overlayState == PermissionsHelper.OverlayPermissionState.GRANTED) return true
+		handleMissingOverlayPermission(activity, overlayState, onError = {
+			log.error("Failed to launch overlay settings", it)
+		})
+		return false
 	}
 }
