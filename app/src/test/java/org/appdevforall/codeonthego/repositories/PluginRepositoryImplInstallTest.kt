@@ -111,8 +111,9 @@ class PluginRepositoryImplInstallTest {
 				forgetLoadFailure = { forgotten += it },
 			).installPluginFromFile(build)
 
-		// A load between the unlock and the clean-up could record the deleted build's failure again.
-		assertWithMessage("the clean-up of a build that failed to load ran outside the load lock")
+		// Under the lock and before the record: a load in between, or the record itself, would keep
+		// the deleted build's failure.
+		assertWithMessage("the clean-up of a build that failed to load did not run under the load lock before the record")
 			.that(events)
 			.containsExactly("lock", "forget", "record", "unlock")
 			.inOrder()
