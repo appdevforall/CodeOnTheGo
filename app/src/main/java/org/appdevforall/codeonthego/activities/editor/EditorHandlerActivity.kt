@@ -75,6 +75,7 @@ import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.EditorEvents
 import org.appdevforall.codeonthego.app.EditorProviderImpl
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.assets.addons.reportAddonFailuresWhileInFront
 import org.appdevforall.codeonthego.commands.CommandContext
 import org.appdevforall.codeonthego.commands.Dismissible
 import org.appdevforall.codeonthego.commands.EditorDismissOrder
@@ -405,6 +406,8 @@ open class EditorHandlerActivity :
 		}
 		didCompleteLiveOnCreate = true
 		reloadKeymap(keymapStore)
+		// With "Open last project" on, this screen opens over the main screen at start-up and hides its bar.
+		reportAddonFailuresWhileInFront()
 
 		// Registered here (right after super.onCreate() finishes wiring the toolbar/action registry),
 		// not just onResume (see there too), so this instance is discoverable via
