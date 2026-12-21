@@ -35,82 +35,129 @@ sealed interface TargetConnectionState {
 }
 
 /**
- * The one record of the app connected over the control channel, and of the app CoGo expects.
+ * The one record of the apps registered over the control channel, and of the app CoGo expects.
+ *
+ * Every app whose uid owns its package is registered, expected or not, so an app that started
+ * before CoGo expected it connects as soon as it is expected, without restarting. [state] shows
+ * only the expected app's registration; the others are kept, never acted on.
  *
  * Nothing sets [expect] yet: the debug launch (ADFA-7162), the overlay (ADFA-7721) and the profiler
- * (ADFA-7722) do, behind the ADFA-7723 experiment. Until then every connect is refused.
+ * (ADFA-7722) do, behind the ADFA-7723 experiment.
  */
 class TargetConnections internal constructor() {
+	private class Registration(
+		val uid: Int,
+		val control: ITargetControl,
+		val binder: IBinder?,
+		val recipient: IBinder.DeathRecipient?,
+		val appVersion: Int,
+		var foreground: Boolean = false,
+	)
+
 	private val mutableState = MutableStateFlow<TargetConnectionState>(TargetConnectionState.Disconnected)
 
-	/** The current connection; observe it rather than polling. */
+	/** The expected app's connection; observe it rather than polling. */
 	val state: StateFlow<TargetConnectionState> = mutableState.asStateFlow()
 
-	/** The applicationId CoGo will accept a connect from; null accepts none. */
+	/** The applicationId CoGo acts on; null acts on none. */
 	@Volatile
 	var expectedPackage: String? = null
 		private set
 
-	/** The binder of the connected app, so a death from an older process cannot clear a newer one. */
-	private var connectedBinder: IBinder? = null
+	// By package. An app restarts under a new binder, which replaces its old registration.
+	private val registrations = HashMap<String, Registration>()
 
 	/**
-	 * Sets the app CoGo will accept, for the open project's selected variant. Passing another
-	 * package, or null, drops the current connection.
+	 * Sets the app CoGo acts on, for the open project's selected variant. [state] switches to its
+	 * registration at once if it has one, else to Disconnected.
 	 */
 	@Synchronized
 	fun expect(applicationId: String?) {
-		if (applicationId != expectedPackage) {
-			connectedBinder = null
-			mutableState.value = TargetConnectionState.Disconnected
-		}
 		expectedPackage = applicationId
+		publish()
 	}
 
 	/**
-	 * Publishes [state] unless CoGo stopped expecting its app while the connect ran. Returns
-	 * whether it did.
+	 * Registers [control], whose uid the caller has checked. Returns false, registering nothing,
+	 * when [binder] is already dead: its death notice may have run before this call, and would then
+	 * never clear the registration. [recipient] is unlinked when the registration is replaced or the
+	 * binder dies.
 	 */
 	@Synchronized
-	internal fun onConnected(
-		state: TargetConnectionState.Connected,
+	internal fun register(
+		packageName: String,
+		uid: Int,
+		control: ITargetControl,
 		binder: IBinder?,
+		recipient: IBinder.DeathRecipient?,
+		appVersion: Int,
 	): Boolean {
-		if (state.packageName != expectedPackage) return false
-		connectedBinder = binder
-		mutableState.value = state
-		return true
-	}
-
-	/** As [onConnected]. */
-	@Synchronized
-	internal fun onVersionMismatch(state: TargetConnectionState.VersionMismatch): Boolean {
-		if (state.packageName != expectedPackage) return false
-		connectedBinder = null
-		mutableState.value = state
-		return true
-	}
-
-	@Synchronized
-	internal fun onBinderDied(binder: IBinder) {
-		if (binder === connectedBinder) {
-			connectedBinder = null
-			mutableState.value = TargetConnectionState.Disconnected
+		if (binder != null && !binder.isBinderAlive) {
+			unlink(binder, recipient)
+			return false
 		}
+		registrations.put(packageName, Registration(uid, control, binder, recipient, appVersion))?.let {
+			unlink(it.binder, it.recipient)
+		}
+		publish()
+		return true
 	}
 
-	/** Records a foreground report, but only from the uid that connected. */
+	@Synchronized
+	internal fun onBinderDied(
+		packageName: String,
+		binder: IBinder,
+	) {
+		// Identity: the death of an older process must not clear its successor.
+		val current = registrations[packageName] ?: return
+		if (current.binder !== binder) return
+		registrations.remove(packageName)
+		unlink(binder, current.recipient)
+		publish()
+	}
+
+	/** Records a foreground report from [callingUid]; false when no app of that uid is registered. */
 	@Synchronized
 	internal fun onForegroundChanged(
 		callingUid: Int,
 		foreground: Boolean,
 	): Boolean {
-		val current = mutableState.value as? TargetConnectionState.Connected ?: return false
-		if (current.uid != callingUid) {
-			return false
+		var found = false
+		for (registration in registrations.values) {
+			if (registration.uid == callingUid) {
+				registration.foreground = foreground
+				found = true
+			}
 		}
-		mutableState.value = current.copy(foreground = foreground)
-		return true
+		if (found) publish()
+		return found
+	}
+
+	private fun publish() {
+		val packageName = expectedPackage
+		val registration = packageName?.let { registrations[it] }
+		mutableState.value =
+			when {
+				packageName == null || registration == null -> {
+					TargetConnectionState.Disconnected
+				}
+
+				!TargetCallerGate.isSupportedVersion(registration.appVersion) -> {
+					TargetConnectionState.VersionMismatch(packageName, registration.appVersion, ITargetControl.INTERFACE_VERSION)
+				}
+
+				else -> {
+					TargetConnectionState.Connected(packageName, registration.uid, registration.control, registration.foreground)
+				}
+			}
+	}
+
+	private fun unlink(
+		binder: IBinder?,
+		recipient: IBinder.DeathRecipient?,
+	) {
+		if (binder == null || recipient == null) return
+		runCatching { binder.unlinkToDeath(recipient, 0) }
 	}
 
 	companion object {

@@ -1,5 +1,7 @@
 package org.appdevforall.codeonthego.targetcontrol
 
+import android.os.Binder
+import android.os.IBinder
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.targetruntime.ITargetControl
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -31,13 +33,57 @@ class TargetControlHostBinderTest {
 			override fun interfaceVersion(): Int = version
 		}
 
-	@Test
-	fun `a connect is refused while CoGo expects no app`() {
-		val error = assertThrows(SecurityException::class.java) { binder.connect(APP, target()) }
+	// A binder whose death the test controls. dieOnLink simulates a death right after linkToDeath,
+	// before the host publishes the connection.
+	private class FakeBinder(
+		private val dieOnLink: Boolean = false,
+	) : Binder() {
+		var alive = true
+		val recipients = mutableListOf<IBinder.DeathRecipient>()
+		var unlinked = 0
 
-		// The message pins the no-app branch: without it, the not-expected branch also throws.
-		assertThat(error.message).contains("expects no app")
+		override fun isBinderAlive(): Boolean = alive
+
+		override fun linkToDeath(
+			recipient: IBinder.DeathRecipient,
+			flags: Int,
+		) {
+			recipients += recipient
+			if (dieOnLink) die()
+		}
+
+		override fun unlinkToDeath(
+			recipient: IBinder.DeathRecipient,
+			flags: Int,
+		): Boolean {
+			unlinked++
+			return recipients.remove(recipient)
+		}
+
+		fun die() {
+			alive = false
+			recipients.toList().forEach { it.binderDied() }
+		}
+	}
+
+	private fun targetOn(binder: IBinder): ITargetControl =
+		object : ITargetControl.Default() {
+			override fun interfaceVersion(): Int = ITargetControl.INTERFACE_VERSION
+
+			override fun asBinder(): IBinder = binder
+		}
+
+	@Test
+	fun `an app that connects while CoGo expects none is published once CoGo expects it`() {
+		val control = target()
+
+		binder.connect(APP, control)
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+
+		connections.expect(APP)
+
+		val state = connections.state.value as TargetConnectionState.Connected
+		assertThat(state.control).isSameInstanceAs(control)
 	}
 
 	@Test
@@ -52,13 +98,12 @@ class TargetControlHostBinderTest {
 	}
 
 	@Test
-	fun `an app that is not the expected one is rejected even from its own uid`() {
+	fun `an app that is not the expected one is registered but not published`() {
 		connections.expect(APP)
 		callingUid = OTHER_UID
 
-		val error = assertThrows(SecurityException::class.java) { binder.connect("com.example.other", target()) }
+		binder.connect("com.example.other", target())
 
-		assertThat(error.message).contains("expects $APP")
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 	}
 
@@ -95,34 +140,53 @@ class TargetControlHostBinderTest {
 		assertThat(state.foreground).isFalse()
 	}
 
-	// CoGo can stop expecting the app during the connect's own call into it.
-	private fun targetDroppedDuringConnect(version: Int = ITargetControl.INTERFACE_VERSION): ITargetControl =
-		object : ITargetControl.Default() {
-			override fun interfaceVersion(): Int {
-				connections.expect(null)
-				return version
-			}
-		}
+	@Test
+	fun `an app no longer expected is unpublished and published again when expected again`() {
+		connections.expect(APP)
+		val control = target()
+		binder.connect(APP, control)
+
+		connections.expect(null)
+		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+
+		connections.expect(APP)
+		assertThat((connections.state.value as TargetConnectionState.Connected).control).isSameInstanceAs(control)
+	}
 
 	@Test
-	fun `an app no longer expected by the end of its connect is not published`() {
+	fun `an app that dies during its connect is not published`() {
 		connections.expect(APP)
+		val appBinder = FakeBinder(dieOnLink = true)
 
-		val error = assertThrows(SecurityException::class.java) { binder.connect(APP, targetDroppedDuringConnect()) }
+		binder.connect(APP, targetOn(appBinder))
 
-		assertThat(error.message).contains("no longer expected")
+		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+		assertThat(appBinder.recipients).isEmpty()
+	}
+
+	@Test
+	fun `the app's death unpublishes it`() {
+		connections.expect(APP)
+		val appBinder = FakeBinder()
+		binder.connect(APP, targetOn(appBinder))
+
+		appBinder.die()
+
 		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
 	}
 
 	@Test
-	fun `a version mismatch from an app no longer expected is not published`() {
+	fun `a restarted app replaces the old registration, whose death changes nothing`() {
 		connections.expect(APP)
+		val oldBinder = FakeBinder()
+		binder.connect(APP, targetOn(oldBinder))
+		val newControl = targetOn(FakeBinder())
+		binder.connect(APP, newControl)
 
-		assertThrows(SecurityException::class.java) {
-			binder.connect(APP, targetDroppedDuringConnect(ITargetControl.INTERFACE_VERSION + 1))
-		}
+		assertThat(oldBinder.recipients).isEmpty()
+		oldBinder.die()
 
-		assertThat(connections.state.value).isEqualTo(TargetConnectionState.Disconnected)
+		assertThat((connections.state.value as TargetConnectionState.Connected).control).isSameInstanceAs(newControl)
 	}
 
 	@Test
