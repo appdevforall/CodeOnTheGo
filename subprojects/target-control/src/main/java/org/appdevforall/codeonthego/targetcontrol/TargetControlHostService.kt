@@ -78,7 +78,7 @@ class TargetControlHostService : Service() {
 			// register refuses a binder that died after linkToDeath, whose death notice found
 			// nothing to clear.
 			when (connections.register(packageName, uid, target, binder, recipient, appVersion)) {
-				TargetConnections.Registered.YES -> Unit
+				TargetConnections.Registered.YES -> {}
 
 				TargetConnections.Registered.DEAD -> {
 					log.info("{} died before its connect completed", packageName)
