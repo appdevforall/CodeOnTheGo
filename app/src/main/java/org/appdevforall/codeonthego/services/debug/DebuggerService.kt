@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.os.IBinder
 import com.itsaky.androidide.buildinfo.BuildInfo
 import kotlinx.coroutines.CoroutineScope
@@ -120,9 +121,15 @@ class DebuggerService : Service() {
 
 				override fun onServiceDisconnected(name: ComponentName?) = Unit
 			}
-		val intent =
-			Intent(this, TargetControlHostService::class.java)
-				.setAction(TargetControlHostService.ACTION_TARGET_CONTROL)
+		val component = ComponentName(this, TargetControlHostService::class.java)
+		// Declared disabled so a CoGo without the experiment serves no binding. Left enabled after:
+		// an app binds only at startup, and without an expected package the host acts on nothing.
+		packageManager.setComponentEnabledSetting(
+			component,
+			PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+			PackageManager.DONT_KILL_APP,
+		)
+		val intent = Intent().setComponent(component).setAction(TargetControlHostService.ACTION_TARGET_CONTROL)
 		if (bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
 			hostConnection = connection
 		} else {

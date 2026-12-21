@@ -12,15 +12,14 @@ internal object TargetCallerGate {
 	 * @param callingUid the Binder caller, for the rejection message
 	 * @param claimedPackage the package the caller says it is
 	 * @param packagesForUid what PackageManager reports for [callingUid]; null when the uid is unknown
-	 * @param expectedPackage the open project's applicationId CoGo is waiting for; null when CoGo
-	 *   expects no app, which rejects every caller
-	 * @return null when accepted, else the reason for the rejection
+	 * @return null when accepted, else the reason for the rejection. Whether CoGo expects the app
+	 *   is not checked here: [TargetConnections] registers it either way and acts only on the
+	 *   expected one.
 	 */
 	fun rejectionFor(
 		callingUid: Int,
 		claimedPackage: String?,
 		packagesForUid: Array<String>?,
-		expectedPackage: String?,
 	): String? =
 		when {
 			claimedPackage.isNullOrEmpty() -> {
@@ -29,14 +28,6 @@ internal object TargetCallerGate {
 
 			packagesForUid == null || claimedPackage !in packagesForUid -> {
 				"uid $callingUid does not own $claimedPackage"
-			}
-
-			expectedPackage == null -> {
-				"CoGo expects no app; $claimedPackage refused"
-			}
-
-			claimedPackage != expectedPackage -> {
-				"CoGo expects $expectedPackage, not $claimedPackage"
 			}
 
 			else -> {

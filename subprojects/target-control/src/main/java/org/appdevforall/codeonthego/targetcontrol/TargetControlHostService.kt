@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
+import android.os.RemoteException
 import org.appdevforall.codeonthego.targetruntime.ITargetControl
 import org.appdevforall.codeonthego.targetruntime.ITargetControlHost
 import org.slf4j.LoggerFactory
@@ -15,7 +16,9 @@ import org.slf4j.LoggerFactory
  * The app binds without BIND_AUTO_CREATE, so it only connects while CoGo keeps this service
  * created. A debug or profile session does that by binding it itself (Phase 2, ADFA-7162).
  *
- * The service is exported, so the checks in [HostBinder] are the whole trust boundary.
+ * The service is exported, so the checks in [HostBinder] are the whole trust boundary. The
+ * manifest declares it disabled: the experiment that uses it enables it, so a CoGo without the
+ * experiment on serves no binding at all.
  */
 class TargetControlHostService : Service() {
 	// A connected app holds this binder past onDestroy, so it must not reach the service: take
@@ -49,8 +52,7 @@ class TargetControlHostService : Service() {
 			target: ITargetControl?,
 		) {
 			val uid = callingUid()
-			val rejection =
-				TargetCallerGate.rejectionFor(uid, packageName, packagesForUid(uid), connections.expectedPackage)
+			val rejection = TargetCallerGate.rejectionFor(uid, packageName, packagesForUid(uid))
 			if (rejection != null || packageName == null || target == null) {
 				val error = SecurityException("Rejected connect: ${rejection ?: "uid $uid sent no control interface"}")
 				log.warn("Target control host rejected a connect", error)
@@ -58,6 +60,25 @@ class TargetControlHostService : Service() {
 			}
 
 			val appVersion = target.interfaceVersion()
+			val binder = target.asBinder()
+			var recipient: IBinder.DeathRecipient? = null
+			if (binder != null) {
+				val r = IBinder.DeathRecipient { connections.onBinderDied(packageName, binder) }
+				try {
+					binder.linkToDeath(r, 0)
+				} catch (e: RemoteException) {
+					log.info("{} died before its connect completed", packageName)
+					return
+				}
+				recipient = r
+			}
+			// register refuses a binder that died after linkToDeath, whose death notice found
+			// nothing to clear.
+			if (!connections.register(packageName, uid, target, binder, recipient, appVersion)) {
+				log.info("{} died before its connect completed", packageName)
+				return
+			}
+
 			if (!TargetCallerGate.isSupportedVersion(appVersion)) {
 				log.warn(
 					"{} has target runtime interface {}, this CoGo speaks {}",
@@ -66,36 +87,16 @@ class TargetControlHostService : Service() {
 					ITargetControl.INTERFACE_VERSION,
 				)
 				// TODO(ADFA-7162): the launch path shows "Rebuild to debug or profile" with both versions.
-				// Published only if still expected; refused either way.
-				connections.onVersionMismatch(
-					TargetConnectionState.VersionMismatch(packageName, appVersion, ITargetControl.INTERFACE_VERSION),
-				)
 				throw SecurityException("Unsupported target runtime interface $appVersion")
 			}
-
-			val binder = target.asBinder()
-			if (binder != null) {
-				try {
-					binder.linkToDeath({ connections.onBinderDied(binder) }, 0)
-				} catch (e: Exception) {
-					log.warn("{} died before its connect completed", packageName, e)
-					return
-				}
-			}
-			// The gate read the expected package before the calls into the app above; CoGo may have
-			// stopped expecting it since.
-			if (!connections.onConnected(TargetConnectionState.Connected(packageName, uid, target, foreground = false), binder)) {
-				val error = SecurityException("Rejected connect: $packageName is no longer expected")
-				log.warn("Target control host rejected a connect", error)
-				throw error
-			}
-			log.info("{} connected over the target control channel", packageName)
+			log.info("{} registered on the target control channel", packageName)
 		}
 
 		override fun onForegroundChanged(foreground: Boolean) {
 			val uid = callingUid()
 			if (!connections.onForegroundChanged(uid, foreground)) {
-				log.warn("Ignored a foreground report from uid {}, which is not the connected app", uid)
+				// Any app can send this oneway call, so not a warning.
+				log.debug("Ignored a foreground report from uid {}, which registered no app", uid)
 			}
 		}
 	}
