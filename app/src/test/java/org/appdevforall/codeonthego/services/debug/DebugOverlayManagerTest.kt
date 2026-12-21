@@ -133,6 +133,57 @@ class DebugOverlayManagerTest {
 	}
 
 	@Test
+	fun givenAddViewFailsAfterTheRootWasRegistered_whenShown_thenTheRootIsReleased() {
+		// Before Android 14, WindowManagerGlobal registers the root before setView throws.
+		val windowManager = RecordingWindowManager(realWindowManager(), addFailures = 1, failAfterAdd = true)
+		val manager = managerWith(windowManager)
+
+		manager.show()
+
+		assertThat(windowManager.added).hasSize(1)
+		assertThat(windowViews()).doesNotContain(windowManager.added[0])
+		assertThat(manager.overlayView).isNull()
+	}
+
+	@Test
+	fun givenAShowFailed_whenShownHiddenAndFailingAgain_thenEveryShowReusesTheFailedView() {
+		// Robolectric runs this class on Android 10.
+		val windowManager = RecordingWindowManager(realWindowManager(), addFailures = 1)
+		val manager = managerWith(windowManager)
+		manager.show()
+		manager.show()
+		manager.hide()
+		windowManager.addFailures = 1
+
+		manager.show()
+		manager.show()
+
+		// On Android 9 to 12 the failed root keeps the first view for good; a new view would be pinned by
+		// the second failure as well.
+		val first = windowManager.added[0]
+		assertThat(windowManager.added).containsExactly(first, first, first, first)
+		assertThat(manager.overlayView).isSameInstanceAs(first)
+	}
+
+	@Test
+	@Config(sdk = [33])
+	fun givenAShowFailedOnAndroid13_whenShownHiddenAndShownAgain_thenTheLastShowHasANewView() {
+		val windowManager = RecordingWindowManager(realWindowManager(), addFailures = 1)
+		val manager = managerWith(windowManager)
+		manager.show()
+		manager.show()
+		manager.hide()
+
+		manager.show()
+
+		// From Android 13 a failed root lets go of its view, so a hidden view is not kept.
+		assertThat(windowManager.added).hasSize(3)
+		assertThat(windowManager.added[1]).isSameInstanceAs(windowManager.added[0])
+		assertThat(windowManager.added[2]).isNotSameInstanceAs(windowManager.added[0])
+		assertThat(manager.overlayView).isSameInstanceAs(windowManager.added[2])
+	}
+
+	@Test
 	fun givenTheRemovalFails_whenHidden_thenTheViewIsKeptAndNoSecondOverlayIsAdded() {
 		val windowManager = RecordingWindowManager(realWindowManager())
 		val manager = managerWith(windowManager)
@@ -235,11 +286,15 @@ class DebugOverlayManagerTest {
 		assertThat(manager.overlayView).isNull()
 	}
 
-	/** Records adds and removals, and can fail the first adds or each immediate removal; the rest goes to the real window manager. */
+	/**
+	 * Records adds and removals, and can fail the next adds or each immediate removal; the rest goes to
+	 * the real window manager. With [failAfterAdd], a failing add reaches the real window manager first.
+	 */
 	private class RecordingWindowManager(
 		private val real: WindowManager,
-		private var addFailures: Int = 0,
+		var addFailures: Int = 0,
 		var removeFailure: RuntimeException? = null,
+		private val failAfterAdd: Boolean = false,
 	) : WindowManager by real {
 		val added = mutableListOf<View>()
 		val removedImmediately = mutableListOf<View>()
@@ -252,6 +307,7 @@ class DebugOverlayManagerTest {
 			added += view
 			if (addFailures > 0) {
 				addFailures--
+				if (failAfterAdd) real.addView(view, params)
 				throw WindowManager.InvalidDisplayException("display removed")
 			}
 			real.addView(view, params)

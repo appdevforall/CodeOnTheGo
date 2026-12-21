@@ -24,6 +24,7 @@ import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.appdevforall.codeonthego.utils.isAtLeastR
+import org.appdevforall.codeonthego.utils.isAtLeastT
 import org.slf4j.LoggerFactory
 import kotlin.math.abs
 
@@ -48,9 +49,10 @@ class DebugOverlayManager private constructor(
 	// view kept here after hide() would stay in memory, detached (ADFA-7743).
 	private var binding: DebuggerActionsWindowBinding? = null
 
-	// The view from the last failed show, which the next show reuses. On Android 9 to 12 a failed
-	// window root stays registered with AccessibilityManager and keeps its view, so a new view on each
-	// try would leak one view per failure.
+	// The view from a failed show, which later shows reuse. On Android 9 to 12 a failed window root
+	// stays registered with AccessibilityManager and keeps its view for good, so every later show
+	// reuses that view: a new one would be pinned by the next failure too. From Android 13 a failed
+	// root lets go of its view, and only the next show reuses it.
 	private var failedLayout: DebuggerActionsWindowBinding? = null
 
 	/** The overlay's view while it is shown. */
@@ -165,7 +167,6 @@ class DebugOverlayManager private constructor(
 		}
 
 		val layout = failedLayout ?: inflate()
-		failedLayout = null
 		try {
 			windowManager.addView(layout.root, overlayLayoutParams)
 		} catch (err: RuntimeException) {
@@ -173,6 +174,9 @@ class DebugOverlayManager private constructor(
 			removeFailedView(layout.root)
 			failedLayout = layout
 			return
+		}
+		if (isAtLeastT()) {
+			failedLayout = null
 		}
 		binding = layout
 	}
