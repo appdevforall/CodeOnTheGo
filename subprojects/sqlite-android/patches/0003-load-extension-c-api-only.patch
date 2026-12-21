@@ -1,0 +1,18 @@
+--- a/sqlite-android/src/main/jni/sqlite/android_database_SQLiteConnection.cpp
++++ b/sqlite-android/src/main/jni/sqlite/android_database_SQLiteConnection.cpp
+@@ -953,10 +953,13 @@
+ 
+ static void nativeLoadExtension(JNIEnv* env, jobject clazz,
+                                 jlong connectionPtr, jstring file, jstring proc) {
+-    char* errorMessage;
++    char* errorMessage = NULL;
+ 
+     SQLiteConnection* connection = reinterpret_cast<SQLiteConnection*>(connectionPtr);
+-    int result = sqlite3_enable_load_extension(connection->db, 1);
++    // Code on the Go: turn on loading extensions from this call only, not the SQL function
++    // load_extension(), which sqlite3_enable_load_extension also turns on and which would let any SQL
++    // run on this database load native code (ADFA-7457).
++    int result = sqlite3_db_config(connection->db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 1, NULL);
+     if (result == SQLITE_OK) {
+         const char* fileChars = env->GetStringUTFChars(file, NULL);
+         const char* procChars = NULL;
