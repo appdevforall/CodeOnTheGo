@@ -5,6 +5,8 @@ import com.google.common.truth.Truth.assertWithMessage
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.appdevforall.codeonthego.plugins.manager.core.PluginBuildFiles
@@ -17,6 +19,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.io.IOException
 
 /**
  * Each plugin build is installed under a name of its own. Android caches a plugin's resources and
@@ -148,6 +151,43 @@ class PluginRepositoryImplInstallTest {
 		assertThat(result.isFailure).isTrue()
 		return forgotten
 	}
+
+	@Test
+	fun aCopyCutShortLeavesNoPartialFileBehind() =
+		runTest {
+			val pluginsDir = temp.newFolder()
+			val build = temp.newFolder().resolve("incoming.cgp").apply { writeText("build C") }
+			var filesAtCheck: List<String>? = null
+			val manager =
+				mockk<PluginManager>(relaxed = true) {
+					every { getPluginValidation(any()) } returns validation()
+					coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
+					every { getPlugin(ID) } returns null
+					// The real check reads plugin IDs, so it can't see a copy cut short. Only what is left counts.
+					every { forgetLoadFailureWithoutFile(ID) } answers {
+						filesAtCheck = pluginsDir.list()!!.toList()
+						true
+					}
+				}
+
+			mockkStatic("kotlin.io.FilesKt__UtilsKt")
+			val result =
+				try {
+					every { build.copyTo(any(), any(), any()) } answers {
+						secondArg<File>().writeText("build")
+						throw IOException("No space left on device")
+					}
+					PluginRepositoryImpl({ manager }, pluginsDir).installPluginFromFile(build)
+				} finally {
+					unmockkStatic("kotlin.io.FilesKt__UtilsKt")
+				}
+
+			assertThat(result.isFailure).isTrue()
+			assertWithMessage("a copy cut short was left when the failure was forgotten")
+				.that(filesAtCheck)
+				.isEmpty()
+			assertThat(pluginsDir.list()!!.toList()).isEmpty()
+		}
 
 	private fun validation() =
 		Result.success(

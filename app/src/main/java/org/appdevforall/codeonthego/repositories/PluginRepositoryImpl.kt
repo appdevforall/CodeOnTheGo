@@ -178,6 +178,10 @@ class PluginRepositoryImpl(
 						pluginFile.delete()
 					} catch (e: Exception) {
 						Log.e(TAG, "Failed to copy plugin file to plugins directory", e)
+						// A copy cut short can't be read, so nothing finds it by its plugin ID: neither the
+						// check below nor a later uninstall. Each build has a name of its own, so this
+						// deletes only the failed copy.
+						finalFile.delete()
 						// With no file of the plugin left, the install error names it. An old build that
 						// could not be deleted loads again, so its failure stays.
 						if (manager.forgetLoadFailureWithoutFile(pluginId)) forgetLoadFailure(pluginId)
