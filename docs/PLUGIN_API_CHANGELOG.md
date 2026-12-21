@@ -40,11 +40,12 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   `IdeKeymapService` exposes the keymap that `docs/keybindings.md` documents.
   `getBindableTargets()` lists the commands (with their arguments as `KeymapParameter`s) and the
   actions registered so far, sorted by ID; the editor's actions appear once an editor screen has
-  opened. `getDefaultBindings()` returns the built-in bindings and `getUserKeymap()` the valid
+  opened, and file-tree actions, which a key press cannot run, never appear. `getDefaultBindings()` returns the built-in bindings and `getUserKeymap()` the valid
   entries of the user's `keybindings.json` with its problems (`KeymapIssue`). Keys use the file's
   notation, such as `ctrl+shift+e`. `writeUserEntries(List<KeymapUserEntry>)` replaces the file and
   applies it at once; it writes nothing when an entry is invalid, returning the problems with
-  `saved = false`, and drops entries of the old file that `getUserKeymap()` could not read. Reading
+  `saved = false`, also returns `saved = false` when the written file cannot be read back (the
+  defaults alone are then in effect), and drops entries of the old file that `getUserKeymap()` could not read. Reading
   needs no permission; writing needs the new `keymap.write` permission
   (`PluginPermission.KEYMAP_WRITE`) and throws `SecurityException` without it. Every call throws
   `IllegalStateException` on the main thread or when the IDE could not set up access to the keymap

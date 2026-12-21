@@ -186,6 +186,52 @@ class KeymapSourceImplTest {
 	}
 
 	@Test
+	fun nullArgumentReachesValidation() {
+		val arguments = mapOf("tab" to "ideLogs", "unexpected" to null)
+		val result =
+			source.writeUserEntries(listOf(KeymapUserEntry.Add(KeymapBinding("ctrl+e", "ide.command.bottomPanel.show", arguments))))
+
+		assertThat(result.saved).isFalse()
+		assertThat(result.problems.single().message).contains("unexpected")
+		assertThat(userFile.exists()).isFalse()
+	}
+
+	@Test
+	fun nonFiniteNumberIsRejected() {
+		val result =
+			source.writeUserEntries(listOf(KeymapUserEntry.Add(KeymapBinding("ctrl+e", "future.action", mapOf("n" to Double.NaN)))))
+
+		assertThat(result.saved).isFalse()
+		assertThat(result.problems.single().entryIndex).isEqualTo(0)
+		assertThat(result.problems.single().message).contains("\"n\"")
+		assertThat(userFile.exists()).isFalse()
+	}
+
+	@Test
+	fun addNamingARemovalIsRejected() {
+		val result = source.writeUserEntries(listOf(KeymapUserEntry.Add(KeymapBinding("ctrl+s", "-ide.editor.files.saveAll"))))
+
+		assertThat(result.saved).isFalse()
+		assertThat(result.problems.single().entryIndex).isEqualTo(0)
+		assertThat(targetsOn(ctrlS)).containsExactly("ide.editor.files.saveAll")
+		assertThat(userFile.exists()).isFalse()
+	}
+
+	@Test
+	fun failedReloadIsNotReportedAsSaved() {
+		// The write sees the real file; the reload after it sees a directory, which cannot be read.
+		var calls = 0
+		val parser = KeymapFileParser { id -> commands.firstOrNull { it.id == id } }
+		val failingStore = KeymapStore({ if (calls++ == 0) userFile else folder.root }, defaults, parser)
+		val failingSource = KeymapSourceImpl(failingStore, { commands }, { emptyList() })
+
+		val result = failingSource.writeUserEntries(listOf(KeymapUserEntry.Add(KeymapBinding("ctrl+e", "x"))))
+
+		assertThat(result.saved).isFalse()
+		assertThat(result.problems.single().message).contains("cannot read")
+	}
+
+	@Test
 	fun userKeymapReportsTheFileProblems() {
 		userFile.writeText("""{"version":1,"bindings":[{"key":"ctrl+e","command":"x"},{"key":"ctrl+","command":"y"}]}""")
 

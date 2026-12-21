@@ -67,7 +67,9 @@ class KeymapSourceImpl(
 		val report =
 			store.replaceUserFile(text)
 				?: return KeymapWriteResult(false, listOf(KeymapIssue(null, "the IDE home directory is not known yet")))
-		return KeymapWriteResult(true, report.problems.map { it.toApi() })
+		// The file is replaced by now, but a failed reload left the defaults alone in effect.
+		if (report.problems.isNotEmpty()) return KeymapWriteResult(false, report.problems.map { it.toApi() })
+		return KeymapWriteResult(true, emptyList())
 	}
 
 	private fun parametersOf(command: Command): List<KeymapParameter> =
@@ -90,8 +92,9 @@ class KeymapSourceImpl(
 /**
  * Every action registered in this process so far, as (ID, label) pairs: the live registry plus
  * [SeenActions]. The registry's per-location maps are not thread-safe and the UI changes them on
- * the main thread, so they are read there. Never call this on the main thread: it would block
- * waiting for itself.
+ * the main thread, so they are read there. File-tree actions are left out: they act on a tree
+ * node, which a key press never supplies, so a binding to one would do nothing. Never call this
+ * on the main thread: it would block waiting for itself.
  */
 fun registeredActions(): List<Pair<String, String>> =
 	runBlocking(Dispatchers.Main) {
@@ -100,17 +103,20 @@ fun registeredActions(): List<Pair<String, String>> =
 	}
 
 /**
- * The actions seen registered in this process, by ID. The editor clears its toolbar, file-tab
- * and file-tree actions whenever it pauses, which it always is while a plugin's settings screen
- * is open, so the live registry alone would list none of them. Call [remember] on the main thread,
- * where the registry is changed.
+ * The actions seen registered in this process, by ID. The editor clears its toolbar and file-tab
+ * actions whenever it pauses, and the main screen its own, and one of them is always paused while
+ * a plugin's settings screen is open, so the live registry alone would miss them. Call
+ * [remember] on the main thread, where the registry is changed.
  */
 object SeenActions {
 	private val labels = ConcurrentHashMap<String, String>()
 
-	/** Records every action [registry] holds now. A later label for the same ID replaces the earlier. */
+	/**
+	 * Records every action [registry] holds now, except file-tree actions. A later label for the
+	 * same ID replaces the earlier.
+	 */
 	fun remember(registry: ActionsRegistry) {
-		ActionItem.Location.entries.forEach { location ->
+		ActionItem.Location.entries.filter { it != ActionItem.Location.EDITOR_FILE_TREE }.forEach { location ->
 			registry.getActions(location).values.forEach { labels[it.id] = it.label }
 		}
 	}
@@ -156,13 +162,19 @@ internal object KeymapFileWriter {
 			val text: String,
 		) : Result
 
-		/** An entry holds a value JSON cannot carry. */
+		/** An entry cannot be written as given. */
 		data class Rejected(
 			val issue: KeymapIssue,
 		) : Result
 	}
 
-	private val gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
+	// serializeNulls keeps a null argument in the text, so the parser still sees its name.
+	private val gson =
+		GsonBuilder()
+			.setPrettyPrinting()
+			.disableHtmlEscaping()
+			.serializeNulls()
+			.create()
 
 	/** Writes [entries]; a binding's `when` is left out when it is only `global`, its default. */
 	fun write(entries: List<KeymapUserEntry>): Result {
@@ -170,8 +182,15 @@ internal object KeymapFileWriter {
 		entries.forEachIndexed { index, entry ->
 			val json =
 				when (entry) {
-					is KeymapUserEntry.Add -> addEntry(entry.binding) ?: return rejected(index, entry.binding)
-					is KeymapUserEntry.Remove -> removeEntry(entry)
+					is KeymapUserEntry.Add -> {
+						// The file marks a removal with a leading "-", so an Add cannot start with one.
+						if (entry.binding.command.startsWith("-")) return removalPrefixed(index, entry.binding.command)
+						addEntry(entry.binding) ?: return rejected(index, entry.binding)
+					}
+
+					is KeymapUserEntry.Remove -> {
+						removeEntry(entry)
+					}
 				}
 			bindings.add(json)
 		}
@@ -212,11 +231,25 @@ internal object KeymapFileWriter {
 	private fun primitiveOf(value: Any?) =
 		when (value) {
 			null -> JsonNull.INSTANCE
+
 			is String -> JsonPrimitive(value)
+
 			is Boolean -> JsonPrimitive(value)
+
+			// JSON has no NaN or infinity; Gson would write a bare token that reads back as a string.
+			is Double -> if (value.isFinite()) JsonPrimitive(value) else null
+
+			is Float -> if (value.isFinite()) JsonPrimitive(value) else null
+
 			is Number -> JsonPrimitive(value)
+
 			else -> null
 		}
+
+	private fun removalPrefixed(
+		index: Int,
+		command: String,
+	): Result = Result.Rejected(KeymapIssue(index, "command \"$command\" must not start with \"-\"; remove a binding with a Remove entry"))
 
 	private fun rejected(
 		index: Int,
@@ -226,6 +259,6 @@ internal object KeymapFileWriter {
 			binding.arguments.entries
 				.first { primitiveOf(it.value) == null }
 				.key
-		return Result.Rejected(KeymapIssue(index, "argument \"$name\" must be a string, number, boolean or null"))
+		return Result.Rejected(KeymapIssue(index, "argument \"$name\" must be a string, finite number, boolean or null"))
 	}
 }

@@ -11,6 +11,7 @@ import org.appdevforall.codeonthego.actions.main.DonateAction
 import org.appdevforall.codeonthego.actions.main.OpenProjectAction
 import org.appdevforall.codeonthego.actions.main.OpenTerminalAction
 import org.appdevforall.codeonthego.actions.main.PreferencesAction
+import org.appdevforall.codeonthego.shortcuts.SeenActions
 
 /**
  * Takes care of registering actions to the actions registry for the main screen.
@@ -28,6 +29,9 @@ object MainScreenActions {
 		registry.registerAction(PreferencesAction(context))
 		registry.registerAction(DonateAction(context))
 		registry.registerAction(DocsAction(context))
+
+		// The main screen drops these actions whenever it pauses; keep them listed for the keymap.
+		SeenActions.remember(registry)
 	}
 
 	@JvmStatic

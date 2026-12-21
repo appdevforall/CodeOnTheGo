@@ -13,8 +13,9 @@ import java.io.IOException
 interface IdeKeymapService {
 	/**
 	 * The commands and actions a binding can target, sorted by ID. Actions are listed only once
-	 * registered: the editor's actions appear after an editor screen has opened. A binding may still
-	 * name an ID not listed here, such as a plugin's action that has not registered yet.
+	 * registered: the editor's actions appear after an editor screen has opened. File-tree actions
+	 * are never listed, since a key press cannot run them. A binding may still name an ID not
+	 * listed here, such as a plugin's action that has not registered yet.
 	 */
 	fun getBindableTargets(): List<KeymapTarget>
 
@@ -117,7 +118,9 @@ data class KeymapIssue(
  * The outcome of [IdeKeymapService.writeUserEntries].
  *
  * @property saved Whether the file was written and applied.
- * @property problems Why it was not, when [saved] is false. Empty otherwise.
+ * @property problems Why it was not, when [saved] is false. Empty otherwise. When the file was
+ * written but could not be read back, [saved] is false, the defaults alone are in effect, and the
+ * next successful reload applies the file.
  */
 data class KeymapWriteResult(
 	val saved: Boolean,
