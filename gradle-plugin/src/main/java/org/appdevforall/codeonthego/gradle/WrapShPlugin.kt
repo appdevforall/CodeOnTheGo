@@ -21,6 +21,7 @@ import org.gradle.api.file.Directory
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.logging.Logging
+import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
@@ -98,6 +99,7 @@ class WrapShPlugin : Plugin<Project> {
 		val components = target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
 		val template = template()
 		var isCogo = false
+		var abiSplits = false
 		val abiFilters = AbiFilters()
 
 		components.finalizeDsl { ext ->
@@ -111,10 +113,9 @@ class WrapShPlugin : Plugin<Project> {
 			}
 
 			// Java resources are not split per ABI, so v7's wrap.sh would reach the v8 APK and
-			// change which ABI the phone installs.
-			if (ext.splits.abi.isEnable) {
-				throw GradleException(ABI_SPLITS_MESSAGE)
-			}
+			// change which ABI the phone installs. Only read here: cotg.wrapsh.enabled is
+			// build-wide, so failing here would fail a module that is not being debugged.
+			abiSplits = ext.splits.abi.isEnable
 
 			configureJniPackaging(ext)
 			abiFilters.read(ext, defaultConfig)
@@ -122,7 +123,7 @@ class WrapShPlugin : Plugin<Project> {
 
 		components.onDebuggableVariants { variant ->
 			if (!isCogo) {
-				configureVariant(target, variant, abiFilters.forVariant(variant), template)
+				configureVariant(target, variant, abiFilters.forVariant(variant), template, abiSplits)
 			}
 		}
 	}
@@ -151,6 +152,7 @@ class WrapShPlugin : Plugin<Project> {
 		variant: ApplicationVariant,
 		allowedAbis: Set<String>,
 		template: String,
+		abiSplits: Boolean,
 	) {
 		val variantCap = variant.name.replaceFirstChar { it.uppercase() }
 		val processJavaRes = "process${variantCap}JavaRes"
@@ -173,6 +175,18 @@ class WrapShPlugin : Plugin<Project> {
 			variant.sources.jniLibs
 				?: throw GradleException("wrap.sh cannot be added to variant '${variant.name}': it has no jniLibs sources")
 		jniLibs.addGeneratedSourceDirectory(userScripts, ExtractUserWrapShTask::outputDir)
+
+		// Fails when the variant is built, not when it is configured, and before the task that
+		// starts producing its wrap.sh.
+		val splitsCheck =
+			project.tasks.register(
+				variant.generateTaskName("check", "CotgAbiSplits"),
+				CheckAbiSplitsTask::class.java,
+			) { task ->
+				task.abiSplitsEnabled.set(abiSplits)
+				task.result.set(outDir.map { it.file("abi-splits-checked") })
+			}
+		userScripts.configure { it.dependsOn(splitsCheck) }
 
 		val check =
 			project.tasks.register(
@@ -263,6 +277,23 @@ abstract class ExtractUserWrapShTask : DefaultTask() {
 					}
 				}
 			}
+	}
+}
+
+/** Fails a Debug build of a module with ABI splits, whose wrap.sh would reach every split APK. */
+abstract class CheckAbiSplitsTask : DefaultTask() {
+	@get:Input
+	abstract val abiSplitsEnabled: Property<Boolean>
+
+	@get:OutputFile
+	abstract val result: RegularFileProperty
+
+	@TaskAction
+	fun check() {
+		if (abiSplitsEnabled.get()) {
+			throw GradleException(WrapShPlugin.ABI_SPLITS_MESSAGE)
+		}
+		result.get().asFile.writeText("ok\n")
 	}
 }
 

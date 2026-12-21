@@ -5,10 +5,7 @@ import com.itsaky.androidide.buildinfo.BuildInfo
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /**
  * ADFA-7720: the target runtime AAR reaches a user app's debug variant with its manifest entries,
@@ -16,10 +13,9 @@ import java.util.zip.ZipOutputStream
  */
 class TargetRuntimePluginTest {
 	private companion object {
-		const val RUNTIME_NAMESPACE = "${BuildInfo.PACKAGE_NAME}.targetruntime"
-		const val PROVIDER = "org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller"
-		const val SERVICE = "org.appdevforall.codeonthego.targetruntime.TargetControlService"
-		const val IDE_CERT_META = "org.appdevforall.codeonthego.targetruntime.IDE_CERT"
+		const val PROVIDER = TargetRuntimeFixture.PROVIDER
+		const val SERVICE = TargetRuntimeFixture.SERVICE
+		const val IDE_CERT_META = TargetRuntimeFixture.IDE_CERT_META
 		const val CERT = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	}
 
@@ -62,6 +58,28 @@ class TargetRuntimePluginTest {
 	}
 
 	@Test
+	fun `a build that adds wrap_sh carries the runtime without its own flag`(
+		@TempDir dir: File,
+	) {
+		val project = writeApp(dir, applicationId = "com.example.app")
+
+		buildWithRuntime(dir, project, ":app:processDebugMainManifest", runtimeFlag = false, wrapSh = true)
+
+		assertThat(mergedManifest(project, "debug")).contains(PROVIDER)
+	}
+
+	@Test
+	fun `a build with neither flag has no runtime`(
+		@TempDir dir: File,
+	) {
+		val project = writeApp(dir, applicationId = "com.example.app")
+
+		buildWithRuntime(dir, project, ":app:processDebugMainManifest", runtimeFlag = false)
+
+		assertThat(mergedManifest(project, "debug")).doesNotContain(PROVIDER)
+	}
+
+	@Test
 	fun `release variant does not get the runtime`(
 		@TempDir dir: File,
 	) {
@@ -89,13 +107,16 @@ class TargetRuntimePluginTest {
 		project: File,
 		task: String,
 		ideCert: String? = CERT,
+		runtimeFlag: Boolean = true,
+		wrapSh: Boolean = false,
 	): String =
 		buildProject(
 			task = task,
 			projectDir = project.toPath(),
 			configureArgs = {
-				it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_ENABLED}=true"
-				it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_AAR}=${writeRuntimeAar(dir).absolutePath}"
+				if (runtimeFlag) it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_ENABLED}=true"
+				if (wrapSh) it += "-P${GradlePluginConfig.PROPERTY_WRAPSH_ENABLED}=true"
+				it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_AAR}=${TargetRuntimeFixture.writeRuntimeAar(dir).absolutePath}"
 				if (ideCert != null) {
 					it += "-P${GradlePluginConfig.PROPERTY_IDE_CERT}=$ideCert"
 				}
@@ -152,35 +173,6 @@ class TargetRuntimePluginTest {
 		return project
 	}
 
-	/** A stand-in AAR with the runtime's manifest (keep it in step with target-runtime's), so the test needs no build of the real module. */
-	private fun writeRuntimeAar(dir: File): File {
-		val aar = File(dir, "target-runtime.aar")
-		if (aar.isFile) {
-			return aar
-		}
-		val manifest =
-			"""
-			<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$RUNTIME_NAMESPACE">
-				<queries><package android:name="${BuildInfo.PACKAGE_NAME}" /></queries>
-				<application>
-					<provider android:name="$PROVIDER" android:authorities="${'$'}{applicationId}.cotg-target-runtime" android:exported="true">
-						<meta-data android:name="$IDE_CERT_META" android:value="sha256:${'$'}{cotgIdeCert}" />
-					</provider>
-					<service android:name="$SERVICE" android:exported="true" />
-				</application>
-			</manifest>
-			""".trimIndent()
-		ZipOutputStream(aar.outputStream()).use { zip ->
-			zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
-			zip.write(manifest.toByteArray())
-			zip.closeEntry()
-			zip.putNextEntry(ZipEntry("classes.jar"))
-			zip.write(emptyJar())
-			zip.closeEntry()
-		}
-		return aar
-	}
-
 	private fun mergedManifest(
 		project: File,
 		variant: String,
@@ -189,10 +181,4 @@ class TargetRuntimePluginTest {
 			.walk()
 			.single { it.name == "AndroidManifest.xml" }
 			.readText()
-
-	private fun emptyJar(): ByteArray {
-		val bytes = ByteArrayOutputStream()
-		ZipOutputStream(bytes).use { it.putNextEntry(ZipEntry("META-INF/")) }
-		return bytes.toByteArray()
-	}
 }

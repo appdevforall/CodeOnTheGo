@@ -28,6 +28,10 @@ import kotlin.time.Duration.Companion.milliseconds
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class DirectDebugLauncherTest {
+	private companion object {
+		const val PACKAGE = "com.example.app"
+	}
+
 	private val events = CopyOnWriteArrayList<String>()
 	private val armArgs = CopyOnWriteArrayList<String?>()
 
@@ -92,6 +96,7 @@ class DirectDebugLauncherTest {
 		var suspended: Boolean = false,
 		val attachesOnConnect: Boolean = true,
 		val detachesOnExit: Boolean = true,
+		override val attachedPackage: String? = PACKAGE,
 	) : DirectDebugLauncher.VmPort {
 		override val isAttached get() = attached
 		override val isSuspended get() = suspended
@@ -124,6 +129,7 @@ class DirectDebugLauncherTest {
 		declared: Boolean = client != null,
 		process: DirectDebugLauncher.ProcessHandle? = null,
 	) = DirectDebugLauncher(
+		packageName = PACKAGE,
 		runtime = FakeRuntime(client, declared, process),
 		vm = vm,
 		startActivity = {
@@ -396,6 +402,84 @@ class DirectDebugLauncherTest {
 
 			assertThat(result).isEqualTo(Result.NotConnected)
 			assertThat(events.count { it == METHOD_ARM_JDWP }).isEqualTo(1)
+		}
+
+	@Test
+	fun `a running VM of another app is ended before this app is armed`() =
+		runBlocking<Unit> {
+			val vm = FakeVm(attached = true, suspended = false, attachedPackage = "com.example.other")
+
+			val result = launcher(FakeClient(armedThenDies), vm).launch()
+
+			assertThat(result).isEqualTo(Result.Attached)
+			assertThat(events.indexOf("exitVm")).isLessThan(events.indexOf("acquire"))
+			assertThat(events.indexOf("acquire")).isLessThan(events.indexOf(METHOD_ARM_JDWP))
+			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
+		}
+
+	@Test
+	fun `a VM of another app that stays attached stops the launch before arming`() =
+		runBlocking<Unit> {
+			val vm = FakeVm(attached = true, suspended = false, detachesOnExit = false, attachedPackage = "com.example.other")
+
+			val result = launcher(FakeClient(armedThenDies), vm).launch()
+
+			assertThat(result).isEqualTo(Result.PreviousVmAttached)
+			assertThat(events).containsExactly("exitVm")
+		}
+
+	@Test
+	fun `a running VM whose package is not known is treated as this app's`() =
+		runBlocking<Unit> {
+			val vm = FakeVm(attached = true, suspended = false, attachedPackage = null)
+
+			launcher(FakeClient(armedThenDiesWith(vm)), vm).launch()
+
+			assertThat(events).doesNotContain("exitVm")
+			assertThat(events.indexOf(METHOD_EXIT_PROCESS)).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
+		}
+
+	@Test
+	fun `an arm call that finds the process dying is made again on a fresh client`() =
+		runBlocking<Unit> {
+			var arms = 0
+			val client =
+				FakeClient { method ->
+					when {
+						method == METHOD_ARM_JDWP && ++arms == 1 -> throw DeadObjectException()
+						method == METHOD_ARM_JDWP -> armedReply()
+						else -> throw DeadObjectException()
+					}
+				}
+
+			val result = launcher(client).launch()
+
+			assertThat(result).isEqualTo(Result.Attached)
+			assertThat(events)
+				.containsExactly(
+					"acquire",
+					METHOD_ARM_JDWP,
+					"release",
+					"acquire",
+					METHOD_ARM_JDWP,
+					METHOD_EXIT_PROCESS,
+					"release",
+					"start",
+					"awaitAttach",
+				).inOrder()
+		}
+
+	@Test
+	fun `an arm call that keeps finding the process dead is made a bounded number of times`() =
+		runBlocking<Unit> {
+			val client = FakeClient { throw DeadObjectException() }
+
+			val result = launcher(client, FakeVm(attachesOnConnect = false)).launch()
+
+			assertThat(result).isEqualTo(Result.NotConnected)
+			// Three fresh clients per start, and the maybe-armed start is retried once.
+			assertThat(events.count { it == METHOD_ARM_JDWP }).isAtMost(8)
+			assertThat(events.count { it == "start" }).isEqualTo(2)
 		}
 
 	@Test

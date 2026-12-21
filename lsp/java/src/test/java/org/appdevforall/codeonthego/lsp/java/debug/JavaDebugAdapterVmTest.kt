@@ -16,6 +16,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
 import org.appdevforall.codeonthego.lsp.debug.model.StepRequestParams
@@ -65,13 +66,91 @@ class JavaDebugAdapterVmTest {
 		try {
 			assertThrows(NullPointerException::class.java) { adapter.onConnectedToVm(vm.proxy) }
 
+			// Released by the hold, or by the dispose that follows it and resumes the VM whatever
+			// the event thread got to: both end the wait, whichever wins the race.
 			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-			while (start.count("resume") == 0 && System.nanoTime() < deadline) Thread.sleep(10)
-			assertThat(start.count("resume")).isEqualTo(1)
+			while (start.count("resume") + vm.count("dispose") == 0 && System.nanoTime() < deadline) Thread.sleep(10)
+			assertThat(start.count("resume")).isAtMost(1)
+			assertThat(start.count("resume") + vm.count("dispose")).isAtLeast(1)
 		} finally {
 			sets.put(startSet(EventRequest.SUSPEND_NONE, JdiFake.of<VMDisconnectEvent>().proxy).proxy)
 			adapter.vms.forEach { it.eventHandler?.close() }
 		}
+	}
+
+	@Test
+	fun `a VM is unlisted before the client is told it disconnected`() {
+		val client = mockk<IDebugClient>(relaxed = true)
+		val adapter = adapterWith(client)
+		val first = JdiFake.of<VirtualMachine>()
+		adapter.vms += connection(adapter, first.proxy)
+		val second = quietVm()
+		var listedAtNotice: List<VmConnection>? = null
+		every { client.onDisconnect(any()) } answers {
+			listedAtNotice = adapter.vms.toList()
+			// A Restart starts the next VM as soon as the client reports detached.
+			Thread { adapter.onConnectedToVm(second.proxy) }.apply { start() }.join()
+		}
+
+		adapter.vmDisconnectEvent(JdiFake.of<VMDisconnectEvent> { name, _ -> if (name == "virtualMachine") first.proxy else null }.proxy)
+
+		assertThat(listedAtNotice).isEmpty()
+		assertThat(second.count("dispose")).isEqualTo(0)
+		verify(exactly = 1) { client.onAttach(any()) }
+		assertThat(first.count("dispose")).isEqualTo(1)
+		assertThat(adapter.vms.map { it.vm }).containsExactly(second.proxy)
+	}
+
+	@Test
+	fun `a VM whose attach fails is unlisted and disposed, and the next VM is accepted`() {
+		val client = mockk<IDebugClient>(relaxed = true)
+		every { client.onAttach(any()) } throws IllegalStateException("attach failed") andThen Unit
+		val adapter = adapterWith(client)
+		val first = quietVm()
+		val second = quietVm()
+
+		assertThrows(IllegalStateException::class.java) { adapter.onConnectedToVm(first.proxy) }
+
+		assertThat(adapter.vms).isEmpty()
+		assertThat(first.count("dispose")).isEqualTo(1)
+
+		adapter.onConnectedToVm(second.proxy)
+
+		assertThat(second.count("dispose")).isEqualTo(0)
+		assertThat(adapter.vms.map { it.vm }).containsExactly(second.proxy)
+		verify(exactly = 2) { client.onAttach(any()) }
+	}
+
+	/** A VM with no event handler and no threads, as far as the adapter reads one. */
+	private fun quietVm() =
+		JdiFake.of<VirtualMachine> { name, _ ->
+			when (name) {
+				"name" -> "app"
+				"version" -> "1"
+				"allThreads" -> emptyList<ThreadReference>()
+				else -> null
+			}
+		}
+
+	/**
+	 * An adapter whose listener belongs to [client]. The state is allocated without its
+	 * constructor: the connector it holds is a class of the JDK's non-exported jdi package here.
+	 */
+	private fun adapterWith(client: IDebugClient): JavaDebugAdapter {
+		val unsafeField = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }
+		val unsafe = unsafeField.get(null)
+		val state =
+			unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, ListenerState::class.java)
+		ListenerState::class.java
+			.getDeclaredField("client")
+			.apply { isAccessible = true }
+			.set(state, client)
+		val adapter = JavaDebugAdapter()
+		JavaDebugAdapter::class.java
+			.getDeclaredField("_listenerState")
+			.apply { isAccessible = true }
+			.set(adapter, state)
+		return adapter
 	}
 
 	private fun startSet(

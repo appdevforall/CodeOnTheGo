@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.utils
 
 import android.content.ContentProviderClient
 import android.content.Context
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,7 +27,14 @@ import kotlin.time.Duration
  */
 internal object DebuggeeKeepAlive {
 	private val log = LoggerFactory.getLogger(DebuggeeKeepAlive::class.java)
-	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+	// Nothing awaits the job, so a failure (a JDI error from the class prepare wait) would reach the
+	// default handler and end CoGo; it only means the app is not held.
+	private val scope =
+		CoroutineScope(
+			SupervisorJob() + Dispatchers.IO +
+				CoroutineExceptionHandler { _, e -> log.error("Holding the debugged app failed", e) },
+		)
 	private var job: Job? = null
 
 	/**

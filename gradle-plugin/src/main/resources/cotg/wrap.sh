@@ -1,9 +1,9 @@
 #!/system/bin/sh
 # Added by Code on the Go to Debug builds (ADFA-7162). Starts the app with a JDWP agent that
 # connects to CoGo's debugger, but only when CoGo armed this start less than 30 s ago.
-# The marker ("<port> <epochSeconds>\n") and the 30 s window are the target runtime's JdwpMarker;
-# keep the two in step.
-# POSIX sh for mksh and toybox: no arrays, no heredocs, no external tools but id and date.
+# The marker ("<port> <epochSeconds> <processName>\n") and the 30 s window are the target
+# runtime's JdwpMarker; keep the two in step.
+# POSIX sh for mksh and toybox: no arrays, no heredocs, no external tools but id, date and rm.
 cmd=$1
 shift
 

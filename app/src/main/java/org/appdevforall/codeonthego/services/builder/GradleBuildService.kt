@@ -737,7 +737,10 @@ class GradleBuildService :
 		val directDebug = enableJdwp && Experiments.isOn(Experiment.DIRECT_DEBUG)
 		extraArgs.add("-P${PROPERTY_TARGET_RUNTIME_ENABLED}=$directDebug")
 		extraArgs.add("-P${PROPERTY_TARGET_RUNTIME_AAR}=${Environment.TARGET_RUNTIME_AAR.absolutePath}")
-		if (directDebug) {
+		// Not tied to enableJdwp: that needs the task name assembleDebug, and a flavored Debug build
+		// (assembleFreeDebug) gets its runtime from wrap.sh (gradle-plugin), which still needs the
+		// certificate.
+		if (Experiments.isOn(Experiment.DIRECT_DEBUG) && !isSync) {
 			// Without it the runtime refuses every caller, CoGo included: it never trusts the
 			// package name alone.
 			ownSigningCert?.let { extraArgs.add("-P${PROPERTY_IDE_CERT}=$it") }

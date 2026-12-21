@@ -283,7 +283,19 @@ internal class JavaDebugAdapter :
 			this._listenerState!!.client.onAttach(client)
 			attached = true
 		} finally {
-			if (!attached) eventHandler?.releaseStart()
+			if (!attached) {
+				// Left listed, the VM would make every later one be refused as a second VM.
+				vms.remove(vmConnection)
+				eventHandler?.releaseStart()
+				try {
+					// Also stops its event handler, and the dispose resumes whatever is still held.
+					vmConnection.close()
+				} catch (err: Throwable) {
+					if (err !is VMDisconnectedException) {
+						logger.error("Failed to dispose of VM '{}' after a failed attach", client.name, err)
+					}
+				}
+			}
 		}
 	}
 
@@ -728,6 +740,10 @@ internal class JavaDebugAdapter :
 		e.virtualMachine().checkIsCurrentVm()
 		val vm = connVm()
 
+		// Unlisted before the client hears of it: a Restart waits for the client to be detached and
+		// starts the next VM at once, and that one is refused while this one is still listed.
+		vms.remove(vm)
+
 		try {
 			// notify client that the VM has disconnected
 			_listenerState?.client?.onDisconnect(vm.client)
@@ -741,8 +757,6 @@ internal class JavaDebugAdapter :
 			if (err !is VMDisconnectedException) {
 				logger.error("Failed to disconnect from VM '{}'", vm.client.name, err)
 			}
-		} finally {
-			vms.remove(vm)
 		}
 	}
 

@@ -81,6 +81,15 @@ class IDEDebugClientImpl(
 	val debugeePackage: String
 		get() = viewModel.debugeePackage
 
+	/**
+	 * The package the attached VM was launched for, or null when none is attached. Read from
+	 * [debugeePackage] at attach, because a later launch of another app replaces that before the
+	 * old VM is gone.
+	 */
+	@Volatile
+	var attachedPackage: String? = null
+		private set
+
 	internal val requireClient: RemoteClient
 		get() = checkNotNull(clientOrNull)
 
@@ -303,6 +312,7 @@ class IDEDebugClientImpl(
 		}
 
 		clients += client
+		attachedPackage = debugeePackage.ifEmpty { null }
 		connectionState = DebuggerConnectionState.ATTACHED
 		breakpoints.unhighlightHighlightedLocation()
 		launchUpdateThreadInfo(client)
@@ -315,6 +325,7 @@ class IDEDebugClientImpl(
 		logger.debug("onDisconnect: client={}", client)
 		breakpoints.unhighlightHighlightedLocation()
 		clients -= client
+		attachedPackage = null
 		connectionState = DebuggerConnectionState.DETACHED
 		launchUpdateThreadInfo(client)
 	}

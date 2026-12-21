@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.DeadObjectException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -24,10 +25,12 @@ import org.appdevforall.codeonthego.targetcontrol.TargetConnections
 import org.appdevforall.codeonthego.targetcontrol.TargetRuntimeContract
 import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * Starts an app built with Debug so that it attaches to CoGo's debugger without Shizuku
@@ -41,6 +44,7 @@ import kotlin.time.Duration.Companion.seconds
  * [DeadObjectException]; a failed arm reply does not mean the marker was not written.
  */
 class DirectDebugLauncher(
+	private val packageName: String,
 	private val runtime: RuntimePort,
 	private val vm: VmPort,
 	private val startActivity: suspend () -> Boolean,
@@ -82,6 +86,12 @@ class DirectDebugLauncher(
 	interface VmPort {
 		val isAttached: Boolean
 		val isSuspended: Boolean
+
+		/**
+		 * The package of the attached VM's app, or null when none is attached or it is not known.
+		 * A VM of another app than the one being launched has to be ended first.
+		 */
+		val attachedPackage: String?
 
 		/** The port CoGo listens on for the app's JDWP agent. */
 		val listenPort: Int
@@ -172,8 +182,16 @@ class DirectDebugLauncher(
 	}
 
 	private suspend fun armAndStart(): Started {
-		val runningVm = vm.isAttached && !vm.isSuspended
-		if (vm.isAttached && vm.isSuspended) {
+		// The debugger takes one VM at a time, and one of another app is neither armed nor
+		// replaced by this launch: left attached it would refuse the new VM. Its process does not
+		// matter to this app's provider, so only its VM is waited for.
+		val attachedElsewhere = vm.isAttached && vm.attachedPackage.let { it != null && it != packageName }
+		val runningVm = vm.isAttached && !vm.isSuspended && !attachedElsewhere
+		if (attachedElsewhere) {
+			log.info("Ending the VM of {} before debugging {}", vm.attachedPackage, packageName)
+			vm.exitVm()
+			if (!awaitNoVm()) return Started.Failed(Result.PreviousVmAttached)
+		} else if (vm.isAttached && vm.isSuspended) {
 			// A suspended VM cannot answer the provider; end it before arming. The debugger sees
 			// the VM go before the process dies, and a client acquired in between reaches the
 			// dying process: its arm is lost and the app runs undebugged until the retry (device
@@ -184,32 +202,28 @@ class DirectDebugLauncher(
 			if (old != null) awaitGone(old)
 		}
 
-		val client =
-			runtime.acquire()
-				?: return Started.Failed(if (runtime.isDeclared()) Result.DidNotStart else Result.NoRuntime)
+		var client = runtime.acquire() ?: return Started.Failed(noClientResult())
+		var held = true
 		val arm =
 			try {
 				val port = vm.listenPort.toString()
-				val outcome =
-					when (val reply = callAbandonable(timeouts.arm) { client.call(TargetRuntimeContract.METHOD_ARM_JDWP, port) }) {
-						is Call.Returned -> {
-							when (reply.value?.getBoolean(TargetRuntimeContract.KEY_ARMED, false)) {
-								true -> Arm.ARMED
-								false -> return Started.Failed(Result.Refused)
-								null -> Arm.MAYBE_ARMED
-							}
-						}
-
-						// The binder carries the runtime's SecurityException back to us: a refusal,
-						// not a lost reply.
-						is Call.Threw -> {
-							if (reply.error is SecurityException) return Started.Failed(Result.Refused) else Arm.MAYBE_ARMED
-						}
-
-						Call.TimedOut -> {
-							Arm.MAYBE_ARMED
-						}
-					}
+				// Before its control channel connects, a process suspended in Application.onCreate
+				// has no handle, so a Restart reaches it dying: the call fails with
+				// DeadObjectException and the marker may be lost. A fresh client starts the
+				// process again, so arm that one at once rather than wait out the connect timeout.
+				val giveUp = TimeSource.Monotonic.markNow() + timeouts.death
+				var rearms = 0
+				var reply = armCall(client, port)
+				while (reply.isDeadObject() && rearms < MAX_REARMS && giveUp.hasNotPassedNow()) {
+					if (++rearms > 1) delay(timeouts.pingInterval)
+					log.info("The process died under the arm call; arming a fresh client ({})", rearms)
+					client.release()
+					held = false
+					client = runtime.acquire() ?: return Started.Failed(noClientResult())
+					held = true
+					reply = armCall(client, port)
+				}
+				val outcome = armOutcome(reply) ?: return Started.Failed(Result.Refused)
 				log.debug("Arm result: {}", outcome)
 
 				if (runningVm) {
@@ -230,13 +244,44 @@ class DirectDebugLauncher(
 				}
 				outcome
 			} finally {
-				client.release()
+				if (held) client.release()
 			}
 
 		if (!awaitNoVm()) return Started.Failed(Result.PreviousVmAttached)
 		if (!startActivity()) return Started.Failed(Result.StartFailed)
 		return Started.Ok(arm)
 	}
+
+	private suspend fun armCall(
+		client: RuntimeClient,
+		port: String,
+	) = callAbandonable(timeouts.arm) { client.call(TargetRuntimeContract.METHOD_ARM_JDWP, port) }
+
+	/** How the arm call went; null when the runtime refused. */
+	private fun armOutcome(reply: Call): Arm? =
+		when (reply) {
+			is Call.Returned -> {
+				when (reply.value?.getBoolean(TargetRuntimeContract.KEY_ARMED, false)) {
+					true -> Arm.ARMED
+					false -> null
+					null -> Arm.MAYBE_ARMED
+				}
+			}
+
+			// The binder carries the runtime's SecurityException back to us: a refusal, not a lost
+			// reply.
+			is Call.Threw -> {
+				if (reply.error is SecurityException) null else Arm.MAYBE_ARMED
+			}
+
+			Call.TimedOut -> {
+				Arm.MAYBE_ARMED
+			}
+		}
+
+	private fun noClientResult() = if (runtime.isDeclared()) Result.DidNotStart else Result.NoRuntime
+
+	private fun Call.isDeadObject() = this is Call.Threw && error is DeadObjectException
 
 	/**
 	 * Waits for the binder to die, after asking the process to exit when [askToExit]. Never
@@ -309,6 +354,10 @@ class DirectDebugLauncher(
 	companion object {
 		private val log = LoggerFactory.getLogger(DirectDebugLauncher::class.java)
 
+		// A process that dies under an arm call is replaced by a start of the next acquire; a few
+		// tries cover one that is still dying, and timeouts.death bounds them in time.
+		private const val MAX_REARMS = 3
+
 		/** How long a launch that ended NotConnected still waits for the VM; the debugger service's stop delay. */
 		private val LATE_ATTACH = 60.seconds
 
@@ -316,8 +365,16 @@ class DirectDebugLauncher(
 		// start the same app in an interleaved order.
 		private val launching = Mutex()
 
-		// Outlives the launch call, which returns before a late attach can happen.
-		private val notices = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+		// Outlives the launch call, which returns before a late attach can happen. A failure here
+		// is only a missed notice and must not take CoGo down.
+		private val notices =
+			CoroutineScope(
+				SupervisorJob() + Dispatchers.Main +
+					CoroutineExceptionHandler { _, e -> log.error("A debug launch notice failed", e) },
+			)
+
+		// Counts launches, so a notice of an older one can tell a newer launch has replaced it.
+		private val launchGeneration = AtomicInteger()
 
 		private fun connectedControl(state: TargetConnectionState = TargetConnections.INSTANCE.state.value) =
 			(state as? TargetConnectionState.Connected)?.control?.asBinder()
@@ -362,6 +419,7 @@ class DirectDebugLauncher(
 					flashError(R.string.msg_app_launch_failed)
 					return false
 				}
+			val generation = launchGeneration.incrementAndGet()
 			TargetConnections.INSTANCE.expect(packageName)
 
 			// Off the main thread: acquiring the client can start the app's process (Phase 0: up
@@ -369,6 +427,7 @@ class DirectDebugLauncher(
 			val result =
 				withContext(Dispatchers.IO) {
 					DirectDebugLauncher(
+						packageName = packageName,
 						runtime = ContentProviderRuntime(context, packageName),
 						vm = DebugClientVm(debugClient, port),
 						startActivity = {
@@ -414,7 +473,11 @@ class DirectDebugLauncher(
 							withTimeoutOrNull(LATE_ATTACH) {
 								debugClient.connectionStateFlow.first { it >= DebuggerConnectionState.ATTACHED }
 							}
-						if (attached == null) flashError(R.string.err_debugger_not_connected_yet)
+						// A newer launch, or the end of the session (the debugger service clears the
+						// expected package), makes the notice false or moot.
+						val latest = launchGeneration.get() == generation
+						val live = TargetConnections.INSTANCE.expectedPackage == packageName
+						if (attached == null && latest && live) flashError(R.string.err_debugger_not_connected_yet)
 					}
 				}
 
@@ -501,6 +564,9 @@ class DirectDebugLauncher(
 
 		override val isSuspended: Boolean
 			get() = client.isVmSuspended()
+
+		override val attachedPackage: String?
+			get() = client.attachedPackage
 
 		override fun exitVm() {
 			client.killVm()

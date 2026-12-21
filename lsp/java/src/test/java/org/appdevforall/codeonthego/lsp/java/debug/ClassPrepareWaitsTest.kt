@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.sun.jdi.InternalException
 import com.sun.jdi.ReferenceType
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.event.ClassPrepareEvent
@@ -70,6 +71,24 @@ class ClassPrepareWaitsTest {
 		assertThat(result).isTrue()
 		assertThat(fake.suspendPolicy).containsExactly(EventRequest.SUSPEND_NONE)
 		assertThat(fake.request.count("addClassFilter")).isEqualTo(1)
+		assertThat(fake.requests.count("deleteEventRequest")).isEqualTo(1)
+	}
+
+	@Test
+	fun `a JDI failure that is not a disconnect ends the wait with false`() {
+		val fake = Vm(prepared = false)
+		val vm =
+			JdiFake.of<VirtualMachine> { name, _ ->
+				when (name) {
+					"eventRequestManager" -> fake.requests.proxy
+					"classesByName" -> throw InternalException("JDWP error", 502)
+					else -> null
+				}
+			}
+
+		val result = runBlocking { withTimeout(5_000) { ClassPrepareWaits(vm.proxy).await(activity) } }
+
+		assertThat(result).isFalse()
 		assertThat(fake.requests.count("deleteEventRequest")).isEqualTo(1)
 	}
 

@@ -421,6 +421,10 @@ abstract class BaseEditorActivity :
 			) {
 				debuggerService = (service as DebuggerService.Binder).getService()
 				debuggerService!!.targetPackage = debuggerViewModel.debugeePackageFlow.value
+				// A new service starts as detached and hears only later changes: after the editor is
+				// recreated with a VM attached, it would hide the overlay for good. Before
+				// showOverlay, which stays unconditional so the overlay shows before the app starts.
+				debuggerService!!.onConnectionStateUpdated(debuggerViewModel.connectionState.value)
 				debuggerService!!.showOverlay()
 
 				isDebuggerStarting = false

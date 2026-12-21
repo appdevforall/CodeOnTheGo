@@ -84,12 +84,14 @@ class AndroidIDEGradlePlugin : Plugin<Project> {
 			pluginManager.apply(JdwpPlugin::class.java)
 		}
 
-		val isTargetRuntimeEnabled = findProperty(PROPERTY_TARGET_RUNTIME_ENABLED) == "true"
+		// wrap.sh is only ever armed through the runtime, so a build that carries one carries the
+		// other, whatever the build type or flavor the IDE could tell from the task name.
+		val isWrapShEnabled = findProperty(PROPERTY_WRAPSH_ENABLED) == "true"
+		val isTargetRuntimeEnabled = findProperty(PROPERTY_TARGET_RUNTIME_ENABLED) == "true" || isWrapShEnabled
 		if (isTargetRuntimeEnabled) {
 			pluginManager.apply(TargetRuntimePlugin::class.java)
 		}
 
-		val isWrapShEnabled = findProperty(PROPERTY_WRAPSH_ENABLED) == "true"
 		if (isWrapShEnabled) {
 			pluginManager.apply(WrapShPlugin::class.java)
 		}

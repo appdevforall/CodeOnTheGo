@@ -138,6 +138,20 @@ class WrapShPluginTest {
 	}
 
 	@Test
+	fun `ABI splits in a module that is not built do not fail the build`(
+		@TempDir dir: File,
+	) {
+		val project = writeApp(dir, nativeAbis = listOf(V8))
+		addSplitApp(project)
+
+		build(project)
+
+		assertThat(wrapShAbis(project)).containsExactly(V8)
+		val failure = assertThrows<UnexpectedBuildFailure> { build(project, task = ":split:assembleDebug") }
+		assertThat(failure.buildResult.output).contains(WrapShPlugin.ABI_SPLITS_MESSAGE)
+	}
+
+	@Test
 	fun `the project's own wrap sh runs behind ours`(
 		@TempDir dir: File,
 	) {
@@ -258,14 +272,18 @@ class WrapShPluginTest {
 		vararg extraArgs: String,
 		wrapSh: Boolean = true,
 		gradleVersion: String = BuildInfo.AGP_VERSION_GRADLE_LATEST,
+		task: String = ":app:assembleDebug",
 	): String =
+		// wrap.sh brings the runtime, which needs its AAR.
 		buildProject(
-			task = ":app:assembleDebug",
+			task = task,
 			gradleVersion = gradleVersion,
 			projectDir = project.toPath(),
 			configureArgs = {
 				if (wrapSh) {
 					it += "-P${GradlePluginConfig.PROPERTY_WRAPSH_ENABLED}=true"
+					val aar = TargetRuntimeFixture.writeRuntimeAar(project.parentFile)
+					it += "-P${GradlePluginConfig.PROPERTY_TARGET_RUNTIME_AAR}=${aar.absolutePath}"
 				}
 				it += extraArgs
 			},
@@ -330,6 +348,29 @@ class WrapShPluginTest {
 			""".trimIndent(),
 		)
 		return project
+	}
+
+	/** A second app module, `:split`, with ABI splits on. */
+	private fun addSplitApp(project: File) {
+		val settings = File(project, "settings.gradle.kts")
+		settings.writeText(settings.readText() + "\ninclude(\":split\")\n")
+		val module = File(project, "split")
+		File(module, "src/main").mkdirs()
+		File(module, "src/main/AndroidManifest.xml").writeText("<manifest />\n")
+		File(module, "build.gradle.kts").writeText(
+			"""
+			plugins { id("com.android.application") }
+			android {
+				namespace = "com.example.split"
+				compileSdk = 36
+				defaultConfig {
+					applicationId = "com.example.split"
+					minSdk = 23
+				}
+				splits { abi { isEnable = true; reset(); include("$V7", "$V8") } }
+			}
+			""".trimIndent(),
+		)
 	}
 
 	private fun writeNativeAar(

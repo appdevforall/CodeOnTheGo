@@ -1,5 +1,7 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
+import com.sun.jdi.InternalException
+import com.sun.jdi.ObjectCollectedException
 import com.sun.jdi.ReferenceType
 import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
@@ -31,7 +33,20 @@ internal class ClassPrepareWaits(
 	 * Returns true once [className] is prepared, or false if the VM goes away first. Blocks on
 	 * JDWP: call it off the main thread.
 	 */
-	suspend fun await(className: String): Boolean {
+	suspend fun await(className: String): Boolean =
+		try {
+			awaitPrepared(className)
+		} catch (e: InternalException) {
+			// A JDWP failure that is not a disconnect: the VM is no use to wait on, and the caller
+			// is a keep-alive that must not take CoGo down with it.
+			logger.warn("Class prepare wait for '{}' failed", className, e)
+			false
+		} catch (e: ObjectCollectedException) {
+			logger.warn("Class prepare wait for '{}' failed", className, e)
+			false
+		}
+
+	private suspend fun awaitPrepared(className: String): Boolean {
 		val done = CompletableDeferred<Boolean>()
 		val manager =
 			try {
