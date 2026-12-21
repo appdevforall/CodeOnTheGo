@@ -19,11 +19,11 @@ package org.appdevforall.codeonthego.lsp.java.edits
 
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.widget.CodeEditor
-import org.slf4j.LoggerFactory
 import org.appdevforall.codeonthego.lsp.java.JavaCompilerProvider
 import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService
 import org.appdevforall.codeonthego.lsp.models.CompletionItem
 import org.appdevforall.codeonthego.projects.IProjectManager
+import org.slf4j.LoggerFactory
 import java.nio.file.Path
 
 /**

@@ -18,6 +18,14 @@
 package org.appdevforall.codeonthego.lsp.java
 
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.mockkStatic
+import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.javac.services.fs.CacheFSInfoSingleton
 import org.appdevforall.codeonthego.javac.services.fs.CachingJarFileSystemProvider
@@ -32,14 +40,6 @@ import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.api.ModuleProject
 import org.appdevforall.codeonthego.projects.api.Workspace
 import org.appdevforall.codeonthego.utils.Environment
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.mockkStatic
-import io.mockk.unmockkObject
-import io.mockk.unmockkStatic
-import io.mockk.verify
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.BeforeClass
