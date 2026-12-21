@@ -728,13 +728,22 @@ object BundledAddonFiles {
 			// core.cgt has its own asset entry; same rule as BundledAddons.isAddonFile.
 			!name.equals("core.cgt", ignoreCase = true)
 
-	/** The index line of the add-on [name] in [dir]: "<dir>/<name>\t<size>\t<sha256 hex>\n". */
+	/**
+	 * The index line of the add-on [name] in [dir]: "<dir>/<name>\t<size>\t<sha256 hex>\n". A name
+	 * with a tab or line break would make the app reject the whole index and skip every hash check.
+	 */
 	fun indexLine(
 		dir: String,
 		name: String,
 		size: Long,
 		sha256: ByteArray,
-	): String = "$dir/$name\t$size\t${sha256.joinToString("") { "%02x".format(it) }}\n"
+	): String {
+		if (name.any { it == '\t' || it == '\n' || it == '\r' }) {
+			val shown = name.replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+			throw GradleException("Bundled add-on file name has a tab or line break: $dir/$shown")
+		}
+		return "$dir/$name\t$size\t${sha256.joinToString("") { "%02x".format(it) }}\n"
+	}
 }
 
 abstract class StageBundledAddons : DefaultTask() {
