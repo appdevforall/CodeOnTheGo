@@ -216,8 +216,13 @@ class DirectDebugLauncher(
 					// End a running VM whatever the arm reply said, and start nothing until the
 					// process is gone: the debugger sees the VM disconnect before the process
 					// dies, and an activity started into the dying process dies with it (F05).
-					vm.exitVm()
-					awaitDeath(client, askToExit = false)
+					// exitProcess, not JDI exit, so ProcessExit closes the app's tasks first, or
+					// Android's cleanup after the death can restart the process unarmed or remove
+					// the task the new activity starts into. JDI exit only if that fails.
+					if (!awaitDeath(client, askToExit = true)) {
+						vm.exitVm()
+						awaitDeath(client, askToExit = false)
+					}
 				} else if (outcome == Arm.ARMED) {
 					// After a maybe-armed reply the process is dead or dying (Phase 0); asking it to
 					// exit again would only cost the death timeout.
@@ -235,25 +240,26 @@ class DirectDebugLauncher(
 
 	/**
 	 * Waits for the binder to die, after asking the process to exit when [askToExit]. Never
-	 * acquires a new client: that would start the process again.
+	 * acquires a new client: that would start the process again. Returns whether it died.
 	 */
 	private suspend fun awaitDeath(
 		client: RuntimeClient,
 		askToExit: Boolean,
-	) {
+	): Boolean {
 		if (askToExit) {
 			val exit = callAbandonable(timeouts.death) { client.call(TargetRuntimeContract.METHOD_EXIT_PROCESS, null) }
-			if (exit is Call.Threw && exit.error is DeadObjectException) return
+			if (exit is Call.Threw && exit.error is DeadObjectException) return true
 		}
 
 		// A reply that beat the death: ping until the binder is dead.
-		withTimeoutOrNull(timeouts.death) {
+		return withTimeoutOrNull(timeouts.death) {
 			while (true) {
 				val ping = callAbandonable(timeouts.death) { client.call(TargetRuntimeContract.METHOD_PING, null) }
-				if (ping is Call.Threw && ping.error is DeadObjectException) return@withTimeoutOrNull
+				if (ping is Call.Threw && ping.error is DeadObjectException) break
 				delay(timeouts.pingInterval)
 			}
-		} ?: log.warn("The app's process did not exit in {}", timeouts.death)
+			true
+		} ?: false.also { log.warn("The app's process did not exit in {}", timeouts.death) }
 	}
 
 	private suspend fun awaitGone(process: ProcessHandle) {

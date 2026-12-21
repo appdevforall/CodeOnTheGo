@@ -240,15 +240,48 @@ class DirectDebugLauncherTest {
 			assertThat(events).contains("start")
 		}
 
+	// A process that dies takes its VM with it.
+	private fun armedThenDiesWith(vm: FakeVm): (String) -> Bundle? =
+		{ method ->
+			when (method) {
+				METHOD_ARM_JDWP -> {
+					armedReply()
+				}
+
+				else -> {
+					vm.attached = false
+					throw DeadObjectException()
+				}
+			}
+		}
+
 	@Test
-	fun `a running VM is armed first, then ended through JDI instead of exitProcess`() =
+	fun `a running VM is armed first, then ended through exitProcess, not JDI`() =
 		runBlocking<Unit> {
 			val vm = FakeVm(attached = true, suspended = false)
 
-			launcher(FakeClient(armedThenDies), vm).launch()
+			val result = launcher(FakeClient(armedThenDiesWith(vm)), vm).launch()
 
-			assertThat(events).doesNotContain(METHOD_EXIT_PROCESS)
-			assertThat(events.indexOf("exitVm")).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
+			assertThat(result).isEqualTo(Result.Attached)
+			assertThat(events).doesNotContain("exitVm")
+			assertThat(events.indexOf(METHOD_EXIT_PROCESS)).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
+			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf(METHOD_EXIT_PROCESS))
+		}
+
+	@Test
+	fun `a running VM whose process outlives exitProcess is ended through JDI`() =
+		runBlocking<Unit> {
+			val client =
+				FakeClient { method ->
+					when (method) {
+						METHOD_ARM_JDWP -> armedReply()
+						else -> Bundle()
+					}
+				}
+
+			launcher(client, FakeVm(attached = true, suspended = false)).launch()
+
+			assertThat(events.indexOf("exitVm")).isGreaterThan(events.indexOf(METHOD_EXIT_PROCESS))
 			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf("exitVm"))
 		}
 
@@ -256,17 +289,20 @@ class DirectDebugLauncherTest {
 	fun `a running VM is started again only after its process has died`() =
 		runBlocking<Unit> {
 			var pings = 0
+			val vm = FakeVm(attached = true, suspended = false)
 			val client =
 				FakeClient { method ->
 					when (method) {
 						METHOD_ARM_JDWP -> armedReply()
-						else -> if (++pings < 3) Bundle() else throw DeadObjectException()
+						METHOD_EXIT_PROCESS -> Bundle()
+						else -> if (++pings < 3) Bundle() else armedThenDiesWith(vm)(method)
 					}
 				}
 
-			launcher(client, FakeVm(attached = true, suspended = false)).launch()
+			launcher(client, vm).launch()
 
 			assertThat(pings).isEqualTo(3)
+			assertThat(events).doesNotContain("exitVm")
 			assertThat(events.indexOf("start")).isGreaterThan(events.lastIndexOf(METHOD_PING))
 		}
 
@@ -305,12 +341,21 @@ class DirectDebugLauncherTest {
 	@Test
 	fun `a running VM is ended even when the arm reply was lost`() =
 		runBlocking<Unit> {
-			val client = FakeClient { method -> if (method == METHOD_ARM_JDWP) null else throw DeadObjectException() }
+			val vm = FakeVm(attached = true, suspended = false)
+			val client =
+				FakeClient { method ->
+					if (method == METHOD_ARM_JDWP) {
+						null
+					} else {
+						vm.attached = false
+						throw DeadObjectException()
+					}
+				}
 
-			launcher(client, FakeVm(attached = true, suspended = false)).launch()
+			launcher(client, vm).launch()
 
-			assertThat(events.indexOf("exitVm")).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
-			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf(METHOD_PING))
+			assertThat(events.indexOf(METHOD_EXIT_PROCESS)).isGreaterThan(events.indexOf(METHOD_ARM_JDWP))
+			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf(METHOD_EXIT_PROCESS))
 		}
 
 	@Test
