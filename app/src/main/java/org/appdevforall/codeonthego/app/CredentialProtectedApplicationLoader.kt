@@ -55,6 +55,7 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
@@ -407,12 +408,17 @@ internal object CredentialProtectedApplicationLoader :
 						BundleSyncAtStart.loading()
 						manager.loadPlugins()
 						if (synced) {
-							// Plugins are loaded already; this only records the bundled ones that failed.
-							BundledPluginStartup(
-								record = BundledAddonsRecord.inFilesDir(context.filesDir),
-								reloadPlugins = {},
-								loadError = manager::getLoadError,
-							).start()
+							// Plugins are loaded already; this only records the bundled ones that failed. A
+							// record that can't be written must not skip the editor setup below.
+							try {
+								BundledPluginStartup(
+									record = BundledAddonsRecord.inFilesDir(context.filesDir),
+									reloadPlugins = {},
+									loadError = manager::getLoadError,
+								).start()
+							} catch (e: IOException) {
+								logger.error("Could not record the bundled plugins that failed to load", e)
+							}
 						}
 					}
 					EditorDecorationBridge.init()
