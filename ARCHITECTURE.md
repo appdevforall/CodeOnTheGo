@@ -142,7 +142,7 @@ Large assets are not in this repo. They are `.gitignore`d and fetched at build t
 - `compress_docdb.yml` (daily) downloads `documentation.db`, and if its MD5 changed, Brotli-compresses it and uploads `documentation.db.br` back to Drive.
 - `release.yml` fetches dev-assets' release assets except `documentation.db.br` (`-PassetsSkip=<asset path>`), which its `download_documentation` job takes from Drive.
 - `generate_assets.yml` (manual) fetches dev-assets' debug assets except `assets/documentation.db` (`-PassetsSkip`), takes that from Drive, builds `assets-arm64-v8a.zip` / `assets-armeabi-v7a.zip` (`:app:assembleAssets`), and uploads them to Drive.
-- Each `assets-<arch>.zip` also carries the Kotlin compiler for debug builds, `kotlin-payload-stable-<key>.jar` (ADR 0020). A bump of the stripped compiler jar, ktfmt, D8, the desugar configuration or compileSdk (the `android.jar` D8 reads) changes the key, and debug builds report a mismatch until `generate_assets.yml` has run.
+- Each `assets-<arch>.zip` also carries the Kotlin compiler for debug builds, `kotlin-payload-stable-<key>.jar` (ADR 0020). A bump of the stripped compiler jar, ktfmt, D8, the desugar configuration or compileSdk (the level of the `android.jar` D8 reads; a new platform revision of the same level does not) changes the key, and debug builds report a mismatch until `generate_assets.yml` has run.
 
 Local builds get `documentation.db` from dev-assets instead, which is updated by hand and can lag Drive.
 

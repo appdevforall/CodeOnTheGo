@@ -47,7 +47,7 @@ internal object KotlinPayloadArchive {
 		resourceJars: List<File>,
 		d8Version: String,
 		desugarJson: ByteArray,
-		libraryJar: File,
+		compileSdk: Int,
 		d8Args: List<String>,
 	): String {
 		val text =
@@ -56,8 +56,9 @@ internal object KotlinPayloadArchive {
 				resourceJars.forEach { append("resource ${contentHash(it)}\n") }
 				append("d8 ${d8Version.trim()}\n")
 				append("desugar ${sha256(desugarJson)}\n")
-				// D8 desugars against android.jar (--lib), so a compileSdk bump can change the dex.
-				append("library ${contentHash(libraryJar)}\n")
+				// D8 desugars against android.jar (--lib). Its level counts, not its bytes: a platform
+				// revision rebuilds that jar, and hashing it would split developers' keys from CI's.
+				append("compileSdk $compileSdk\n")
 				append("args ${d8Args.joinToString("\u0000")}\n")
 			}
 		return sha256(text.toByteArray()).take(KEY_LENGTH)

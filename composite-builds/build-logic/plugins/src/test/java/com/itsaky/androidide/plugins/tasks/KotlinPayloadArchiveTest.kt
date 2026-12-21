@@ -130,9 +130,9 @@ class KotlinPayloadArchiveTest {
 		program: List<File> = listOf(compiler),
 		version: String = "D8 8.10.9-dev",
 		json: ByteArray = desugar,
-		library: File = compiler,
+		sdk: Int = 36,
 		d8Args: List<String> = args,
-	) = KotlinPayloadArchive.key(program, program, version, json, library, d8Args)
+	) = KotlinPayloadArchive.key(program, program, version, json, sdk, d8Args)
 
 	@Test
 	fun `the key is 16 hex characters and changes with every input`() {
@@ -143,7 +143,7 @@ class KotlinPayloadArchiveTest {
 		assertThat(key(program = listOf(changed))).isNotEqualTo(base)
 		assertThat(key(version = "D8 8.11.1")).isNotEqualTo(base)
 		assertThat(key(json = "{}".toByteArray())).isNotEqualTo(base)
-		assertThat(key(library = changed)).isNotEqualTo(base)
+		assertThat(key(sdk = 37)).isNotEqualTo(base)
 		assertThat(key(d8Args = args + "--debug")).isNotEqualTo(base)
 	}
 

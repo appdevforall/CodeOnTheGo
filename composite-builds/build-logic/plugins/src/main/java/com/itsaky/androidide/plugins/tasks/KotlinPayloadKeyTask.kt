@@ -6,6 +6,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
@@ -44,9 +45,9 @@ abstract class KotlinPayloadKeyTask : DefaultTask() {
 	@get:PathSensitive(PathSensitivity.NONE)
 	abstract val desugarConfigJar: RegularFileProperty
 
-	/** The `android.jar` D8 reads through `--lib`. */
-	@get:Classpath
-	abstract val libraryJar: RegularFileProperty
+	/** The API level of the `android.jar` D8 reads through `--lib`. */
+	@get:Input
+	abstract val compileSdk: Property<Int>
 
 	@get:Input
 	abstract val d8Args: ListProperty<String>
@@ -66,7 +67,7 @@ abstract class KotlinPayloadKeyTask : DefaultTask() {
 				resourceJars.files.toList(),
 				d8Version(execOperations, d8),
 				KotlinPayloadArchive.readEntry(desugarConfigJar.get().asFile, KotlinPayloadArchive.DESUGAR_JSON),
-				libraryJar.get().asFile,
+				compileSdk.get(),
 				d8Args.get(),
 			)
 		keyFile.get().asFile.writeText(key)
