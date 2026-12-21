@@ -28,6 +28,17 @@ printf '#!/bin/sh\nprintf "<%%s>\\n" "$@"\n' >"$tmp/cmd"
 printf '#!/bin/sh\necho "<user-script>"\nexec "$@"\n' >"$tmp/user"
 chmod +x "$tmp/cmd" "$tmp/user"
 
+# A fixed clock: wrap.sh reads the time with date +%s, so the freshness cases do not depend on how
+# long the test takes to run.
+real_date=$(command -v date)
+now=$("$real_date" +%s)
+mkdir -p "$tmp/bin"
+echo "$now" >"$tmp/now"
+printf '#!/bin/sh\nif [ "$1" = +%%s ]; then cat "%s"; else exec "%s" "$@"; fi\n' "$tmp/now" "$real_date" >"$tmp/bin/date"
+chmod +x "$tmp/bin/date"
+PATH=$tmp/bin:$PATH
+export PATH
+
 agent1=-Xplugin:libopenjdkjvmti.so
 agent2=-agentpath:libjdwp.so=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:41234
 
@@ -69,8 +80,6 @@ armed="<$agent1>
 <--nice-name=$pkg>
 <two words>"
 
-now=$(date +%s)
-
 printf '41234 %s %s\n' "$now" "$pkg" >"$marker"
 expect "armed now adds the agent line" "$(run $pkg)" "$armed"
 expect_marker "armed now" absent
@@ -86,6 +95,13 @@ expect "the second start after one arm is unarmed" "$(run $pkg)" "$unchanged"
 printf '41234 %s %s\n' $((now - 31)) "$pkg" >"$marker"
 expect "stale marker is ignored" "$(run $pkg)" "$unchanged"
 expect_marker "stale marker" absent
+
+# The clock check above holds only if wrap.sh reads the fixed clock: move it on 31 s and a marker
+# dated now is stale.
+echo $((now + 31)) >"$tmp/now"
+printf '41234 %s %s\n' "$now" "$pkg" >"$marker"
+expect "wrap.sh reads the test's clock" "$(run $pkg)" "$unchanged"
+echo "$now" >"$tmp/now"
 
 printf '41234 %s %s\n' $((now + 100)) "$pkg" >"$marker"
 expect "future-dated marker is ignored" "$(run $pkg)" "$unchanged"

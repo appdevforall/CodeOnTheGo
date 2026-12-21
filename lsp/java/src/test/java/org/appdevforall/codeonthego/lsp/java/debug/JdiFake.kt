@@ -41,7 +41,8 @@ internal class JdiFake<T : Any>(
 			},
 		)
 
-	fun count(name: String) = calls.count { it == name }
+	// A synchronized list needs its lock held while it is traversed.
+	fun count(name: String) = synchronized(calls) { calls.count { it == name } }
 
 	private fun defaultOf(type: Class<*>): Any? =
 		when (type) {
