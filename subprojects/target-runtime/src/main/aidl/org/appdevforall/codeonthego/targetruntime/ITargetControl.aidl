@@ -9,8 +9,8 @@ import android.os.ParcelFileDescriptor;
  *
  * Versioning: CoGo and an installed app can carry different revisions of this interface, because
  * the runtime AAR is baked into the app at build time. Only ever APPEND methods at the end, and
- * raise INTERFACE_VERSION when the meaning of an existing method changes. CoGo reads
- * interfaceVersion() first and refuses an app whose version it does not know.
+ * raise INTERFACE_VERSION when the meaning of an existing method changes. CoGo takes the app's
+ * version from the connect call and refuses an app whose version it does not know.
  */
 interface ITargetControl {
 

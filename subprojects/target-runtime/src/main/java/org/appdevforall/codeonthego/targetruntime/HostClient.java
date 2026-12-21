@@ -74,7 +74,7 @@ final class HostClient implements ServiceConnection {
 			public void run() {
 				host = null;
 				try {
-					connected.connect(appContext.getPackageName(), control);
+					connected.connect(appContext.getPackageName(), control, ITargetControl.INTERFACE_VERSION);
 				} catch (Throwable e) {
 					// SecurityException when CoGo rejects this app; not an error for the app.
 					RuntimeLog.w("CoGo refused the control channel", e);
@@ -98,6 +98,12 @@ final class HostClient implements ServiceConnection {
 		try {
 			if (!appContext.bindService(intent, this, 0)) {
 				RuntimeLog.i("CoGo is not installed or its control service is not enabled; no control channel");
+				// A false return still leaves a connection object that has to be released.
+				try {
+					appContext.unbindService(this);
+				} catch (RuntimeException e) {
+					RuntimeLog.w("Could not release the unused binding", e);
+				}
 			}
 		} catch (RuntimeException e) {
 			RuntimeLog.w("Could not bind CoGo's control service", e);

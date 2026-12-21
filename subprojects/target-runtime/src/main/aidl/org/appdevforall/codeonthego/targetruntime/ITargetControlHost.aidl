@@ -14,10 +14,12 @@ import org.appdevforall.codeonthego.targetruntime.ITargetControl;
 interface ITargetControlHost {
 
 	/**
-	 * Registers the app's control interface. Throws SecurityException when CoGo rejects the
-	 * caller or its interface revision; the app keeps running without the channel.
+	 * Registers the app's control interface. {@code interfaceVersion} is the app's
+	 * {@link ITargetControl#INTERFACE_VERSION}, passed in so CoGo never calls the app's binder
+	 * while handling this call. Throws SecurityException when CoGo rejects the caller or its
+	 * interface revision; the app keeps running without the channel.
 	 */
-	void connect(String packageName, ITargetControl target);
+	void connect(String packageName, ITargetControl target, int interfaceVersion);
 
 	/** The app's activities moved to the foreground (true) or all left it (false). */
 	oneway void onForegroundChanged(boolean foreground);
