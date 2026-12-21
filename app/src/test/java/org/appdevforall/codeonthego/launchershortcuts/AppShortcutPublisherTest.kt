@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.appdevforall.codeonthego.models.ShortcutRequest
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.repositories.RecentProjectRepositoryImpl
@@ -58,6 +59,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 class AppShortcutPublisherTest {
@@ -343,10 +345,12 @@ class AppShortcutPublisherTest {
 		refuse: Boolean = false,
 		refuseUpdate: Boolean = false,
 		repo: RecentProjectRepository = repository,
+		stub: ShortcutManager.() -> Unit = {},
 	): Pair<ShortcutManager, AppShortcutPublisher> {
 		val spied = spyk(manager())
 		if (refuse) every { spied.setDynamicShortcuts(any()) } returns false
 		if (refuseUpdate) every { spied.updateShortcuts(any()) } returns false
+		spied.stub()
 		val spiedContext =
 			object : ContextWrapper(context) {
 				override fun getSystemService(name: String): Any? {
@@ -480,6 +484,41 @@ class AppShortcutPublisherTest {
 		spiedPublisher.conceal()
 		assertThat(disabledPinnedIds()).contains(id("/p/a"))
 		assertThat(allDynamicIds()).isEmpty()
+	}
+
+	@Test
+	fun `a quiet conceal logs nothing when the launcher fails`() {
+		reconcile(project("a", 1))
+		pin(project("a", 1))
+		val (_, refusing) =
+			spiedPublisher(refuseUpdate = true) {
+				every { disableShortcuts(any()) } throws IllegalStateException("no launcher")
+				every { removeAllDynamicShortcuts() } throws IllegalStateException("no launcher")
+			}
+		val (_, throwing) = spiedPublisher { every { updateShortcuts(any()) } throws IllegalStateException("no launcher") }
+		val lines = CopyOnWriteArrayList<String>()
+		val sink =
+			IdeLogRouter.ExternalSink { _, loggerName, message, _ ->
+				if (loggerName == AppShortcutPublisher::class.java.name) lines += message
+			}
+		IdeLogRouter.addSink(sink)
+		try {
+			refusing.conceal(quiet = true)
+			throwing.conceal(quiet = true)
+			assertThat(lines).isEmpty()
+			// The same failures, not quiet, are logged: every step above did fail.
+			refusing.conceal()
+			throwing.conceal()
+			assertThat(lines)
+				.containsExactly(
+					"The launcher did not accept the neutral labels for the pinned shortcuts",
+					"Could not disable the pinned shortcuts",
+					"Could not remove the dynamic shortcuts",
+					"Could not relabel the pinned shortcuts",
+				).inOrder()
+		} finally {
+			IdeLogRouter.removeSink(sink)
+		}
 	}
 
 	@Test

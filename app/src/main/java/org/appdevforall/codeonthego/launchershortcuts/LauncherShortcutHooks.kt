@@ -29,12 +29,15 @@ internal class LauncherShortcutHooks(
 	private val publisher: () -> AppShortcutPublisher,
 	private val pendingOpen: () -> PendingDeepLinkOpen,
 ) {
-	/** Drops a project switch the editor holds, which would open as the hide closes the editor, and conceals. */
-	fun conceal() {
+	/**
+	 * Drops a project switch the editor holds, which would open as the hide closes the editor, and conceals.
+	 * [quiet] drops the failure logs, for a real wipe: their stack traces would name the wipe.
+	 */
+	fun conceal(quiet: Boolean = false) {
 		runCatching { pendingOpen().supersede() }
-			.onFailure { logger.warn("Could not drop the pending project switch", it) }
-		runCatching { publisher().conceal() }
-			.onFailure { logger.warn("Could not conceal the launcher shortcuts", it) }
+			.onFailure { if (!quiet) logger.warn("Could not drop the pending project switch", it) }
+		runCatching { publisher().conceal(quiet) }
+			.onFailure { if (!quiet) logger.warn("Could not conceal the launcher shortcuts", it) }
 	}
 
 	fun reveal() {

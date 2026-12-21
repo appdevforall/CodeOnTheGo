@@ -93,7 +93,7 @@ class AppShortcutPublisher(
 				// here. Nothing is done if a reveal came first.
 				scope.launch {
 					synchronized(lock) {
-						if (concealed && isConcealed(context) && anyShowing()) concealLocked()
+						if (concealed && isConcealed(context) && anyShowing()) concealLocked(quiet = false)
 					}
 				}
 				return
@@ -119,13 +119,14 @@ class AppShortcutPublisher(
 	 * Runs on the hide's own thread, before the launcher aliases are swapped. Pinned copies cannot be
 	 * removed, so they are relabelled with the disguise's name and disabled. The relabel can be refused
 	 * (rate-limited in the background); disabling and removing cannot, so those always happen. Never
-	 * touches the recent-projects database, which a wipe is about to close.
+	 * touches the recent-projects database, which a wipe is about to close. [quiet] drops the failure logs,
+	 * for a real wipe: their stack traces would name the wipe.
 	 */
-	fun conceal() {
-		synchronized(lock) { concealLocked() }
+	fun conceal(quiet: Boolean = false) {
+		synchronized(lock) { concealLocked(quiet) }
 	}
 
-	private fun concealLocked() {
+	private fun concealLocked(quiet: Boolean) {
 		concealed = true
 		job?.cancel()
 		job = null
@@ -134,15 +135,15 @@ class AppShortcutPublisher(
 		if (pinned.isNotEmpty()) {
 			runCatching {
 				val neutral = pinned.map { neutralShortcut(it.id) }
-				if (!ShortcutManagerCompat.updateShortcuts(context, neutral)) {
+				if (!ShortcutManagerCompat.updateShortcuts(context, neutral) && !quiet) {
 					logger.warn("The launcher did not accept the neutral labels for the pinned shortcuts")
 				}
-			}.onFailure { logger.warn("Could not relabel the pinned shortcuts", it) }
+			}.onFailure { if (!quiet) logger.warn("Could not relabel the pinned shortcuts", it) }
 			runCatching { manager.disableShortcuts(pinned.map { it.id }) }
-				.onFailure { logger.warn("Could not disable the pinned shortcuts", it) }
+				.onFailure { if (!quiet) logger.warn("Could not disable the pinned shortcuts", it) }
 		}
 		runCatching { manager.removeAllDynamicShortcuts() }
-			.onFailure { logger.warn("Could not remove the dynamic shortcuts", it) }
+			.onFailure { if (!quiet) logger.warn("Could not remove the dynamic shortcuts", it) }
 	}
 
 	// A pin still enabled, or one whose relabel a rate limit refused (not marked concealed), still shows the

@@ -17,12 +17,15 @@
 
 package org.appdevforall.codeonthego.launchershortcuts
 
+import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
 import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 class LauncherShortcutHooksTest {
 	private val publisher = mockk<AppShortcutPublisher>(relaxed = true)
@@ -52,5 +55,32 @@ class LauncherShortcutHooksTest {
 		every { pendingOpen.supersede() } throws IllegalStateException("no Koin")
 		hooks.conceal()
 		verify { publisher.conceal() }
+	}
+
+	@Test
+	fun `a quiet conceal passes quiet on and logs nothing when its steps fail`() {
+		every { pendingOpen.supersede() } throws IllegalStateException("no Koin")
+		every { publisher.conceal(any()) } throws IllegalStateException("no launcher")
+		val lines = CopyOnWriteArrayList<String>()
+		val sink =
+			IdeLogRouter.ExternalSink { _, loggerName, message, _ ->
+				if (loggerName == LauncherShortcutHooks::class.java.name) lines += message
+			}
+		IdeLogRouter.addSink(sink)
+		try {
+			hooks.conceal(quiet = true)
+			assertThat(lines).isEmpty()
+			// The same failures, not quiet, are logged: both steps above did fail.
+			hooks.conceal()
+			assertThat(lines)
+				.containsExactly("Could not drop the pending project switch", "Could not conceal the launcher shortcuts")
+				.inOrder()
+		} finally {
+			IdeLogRouter.removeSink(sink)
+		}
+		verifyOrder {
+			publisher.conceal(true)
+			publisher.conceal(false)
+		}
 	}
 }

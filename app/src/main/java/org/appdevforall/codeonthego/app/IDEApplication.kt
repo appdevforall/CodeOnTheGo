@@ -225,7 +225,7 @@ class IDEApplication :
 		// save point. Unsaved edits are dropped, as they are when the activity is finished.
 		InstantHide.register(
 			this,
-			onConceal = { shortcutHooks.conceal() },
+			onConceal = { _, quiet -> shortcutHooks.conceal(quiet) },
 			onReveal = { shortcutHooks.reveal() },
 		) { _, quiet ->
 			for (tab in DockingManager.windows.value) {

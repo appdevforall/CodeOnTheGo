@@ -34,6 +34,7 @@ import io.mockk.verifyOrder
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.LauncherAliasManager
+import org.appdevforall.codeonthego.security.SecurityOverride
 import org.appdevforall.codeonthego.security.WipeManager
 import org.appdevforall.codeonthego.security.WipeResult
 import org.junit.Test
@@ -66,12 +67,36 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `a wipe conceals the launcher shortcuts before the alias swap and before the teardown`() {
-		mockkObject(InstantHide, LauncherAliasManager, WipeManager)
+	fun `a wipe conceals the launcher shortcuts quietly, before the alias swap and before the teardown`() {
+		triggerMocked(dryRun = false) { hiddenAtConceal ->
+			verifyOrder {
+				InstantHide.conceal(any(), true)
+				LauncherAliasManager.setStealthMode(any(), true, any())
+				WipeManager.wipe(any(), any(), any(), any())
+			}
+			// The hidden flag is set first, so a failure from here on leaves the install hidden.
+			assertThat(hiddenAtConceal).isTrue()
+		}
+	}
+
+	@Test
+	fun `a dry run conceals the launcher shortcuts with their failure logs on`() {
+		triggerMocked(dryRun = true) {
+			verify { InstantHide.conceal(any(), false) }
+		}
+	}
+
+	/** Runs a wipe with its hide steps and [WipeManager] mocked; [assertions] gets the hidden flag the conceal saw. */
+	private fun triggerMocked(
+		dryRun: Boolean,
+		assertions: (hiddenAtConceal: Boolean?) -> Unit,
+	) {
+		mockkObject(InstantHide, LauncherAliasManager, WipeManager, SecurityOverride)
 		try {
 			SecurityPreferences.isHiddenStateActive = false
 			var hiddenAtConceal: Boolean? = null
-			every { InstantHide.conceal(any()) } answers { hiddenAtConceal = SecurityPreferences.isHiddenStateActive }
+			every { SecurityOverride.isWipeDryRun() } returns dryRun
+			every { InstantHide.conceal(any(), any()) } answers { hiddenAtConceal = SecurityPreferences.isHiddenStateActive }
 			every { InstantHide.hideOutsideActivities(any(), any()) } just Runs
 			every { InstantHide.showDisguise(any(), any(), any()) } just Runs
 			every { LauncherAliasManager.setStealthMode(any(), any(), any()) } just Runs
@@ -81,16 +106,10 @@ class AppWipeServiceTest {
 			AppWipeService(context).trigger(activity)
 
 			verify(timeout = 5_000) { WipeManager.wipe(any(), any(), any(), any()) }
-			verifyOrder {
-				InstantHide.conceal(any())
-				LauncherAliasManager.setStealthMode(any(), true, any())
-				WipeManager.wipe(any(), any(), any(), any())
-			}
-			// The hidden flag is set first, so a failure from here on leaves the install hidden.
-			assertThat(hiddenAtConceal).isTrue()
+			assertions(hiddenAtConceal)
 		} finally {
 			SecurityPreferences.isHiddenStateActive = false
-			unmockkObject(InstantHide, LauncherAliasManager, WipeManager)
+			unmockkObject(InstantHide, LauncherAliasManager, WipeManager, SecurityOverride)
 		}
 	}
 

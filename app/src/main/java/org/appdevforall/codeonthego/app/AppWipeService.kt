@@ -90,7 +90,7 @@ class AppWipeService(
 			.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to record the hidden state", e) }
 		// The launcher shortcuts go before the alias swap and before the teardown closes the recent-projects
 		// database they are built from (ADFA-7375).
-		InstantHide.conceal(app)
+		InstantHide.conceal(app, quiet)
 		runCatching { LauncherAliasManager.setStealthMode(activity, true, quiet) }
 		// As a hide does: floating windows and notifications outlive the activity and would show the IDE
 		// over the disguise until the teardown below reaches them.

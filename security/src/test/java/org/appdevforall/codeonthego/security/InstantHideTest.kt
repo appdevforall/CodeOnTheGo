@@ -72,7 +72,7 @@ class InstantHideTest {
 		InstantHide.state = state
 		InstantHide.register(
 			RuntimeEnvironment.getApplication(),
-			onConceal = { conceals += state.hidden to defaultAliasState() },
+			onConceal = { _, _ -> conceals += state.hidden to defaultAliasState() },
 		) { _, _ -> hides++ }
 	}
 
@@ -342,6 +342,15 @@ class InstantHideTest {
 			if (name == Context.ACTIVITY_SERVICE) throw IllegalStateException("no tasks")
 			return super.getSystemService(name)
 		}
+	}
+
+	@Test
+	fun `conceal passes quiet on to the hook`() {
+		val quietSeen = mutableListOf<Boolean>()
+		InstantHide.register(RuntimeEnvironment.getApplication(), onConceal = { _, quiet -> quietSeen += quiet }) { _, _ -> }
+		InstantHide.conceal(context, quiet = true)
+		InstantHide.conceal(context)
+		assertThat(quietSeen).containsExactly(true, false).inOrder()
 	}
 
 	@Test

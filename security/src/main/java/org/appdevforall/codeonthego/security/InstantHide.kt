@@ -60,7 +60,7 @@ object InstantHide {
 
 	private val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
-	private var onConceal: (Context) -> Unit = {}
+	private var onConceal: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
 	private var onReveal: (Context) -> Unit = {}
 
 	/**
@@ -68,7 +68,8 @@ object InstantHide {
 	 *
 	 * @param onConceal removes what would show the IDE from outside the app, such as launcher
 	 *   shortcuts (ADFA-7375); runs on every hide and wipe, right after the hidden flag is set and
-	 *   before the launcher aliases are swapped, so nothing that can fail runs before it.
+	 *   before the launcher aliases are swapped, so nothing that can fail runs before it. When `quiet` is
+	 *   true (a real wipe) it must not log.
 	 * @param onReveal brings back what [onConceal] removed; runs when the exit gesture ends a hide,
 	 *   after the default alias is restored.
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
@@ -76,7 +77,7 @@ object InstantHide {
 	 */
 	fun register(
 		application: Application,
-		onConceal: (Context) -> Unit = {},
+		onConceal: (context: Context, quiet: Boolean) -> Unit = { _, _ -> },
 		onReveal: (Context) -> Unit = {},
 		onHide: (context: Context, quiet: Boolean) -> Unit,
 	) {
@@ -97,9 +98,15 @@ object InstantHide {
 	 */
 	fun isConcealed(context: Context): Boolean = state.hidden || state.neutralized(context)
 
-	/** Runs the [register]ed `onConceal`. A failure is swallowed: it must never stop a hide or a wipe. */
-	fun conceal(context: Context) {
-		runCatching { onConceal(context) }
+	/**
+	 * Runs the [register]ed `onConceal`. A failure is swallowed: it must never stop a hide or a wipe. [quiet]
+	 * is passed on, for a real wipe: the hook's failure logs would name the wipe.
+	 */
+	fun conceal(
+		context: Context,
+		quiet: Boolean = false,
+	) {
+		runCatching { onConceal(context, quiet) }
 	}
 
 	internal fun reveal(context: Context) {
