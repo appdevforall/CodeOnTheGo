@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.repositories
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -78,20 +79,28 @@ class PluginRepositoryImplInstallTest {
 	private suspend fun forgottenWhenTheBuildFailsToLoad(fileLeft: Boolean): List<String> {
 		val build = temp.newFolder().resolve("incoming.cgp").apply { writeText("broken build") }
 		val forgotten = mutableListOf<String>()
+		var failure: String? = LOAD_ERROR
 		val manager =
 			mockk<PluginManager>(relaxed = true) {
 				every { getPluginValidation(any()) } returns validation()
 				coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
 				coEvery { loadPlugins(any()) } coAnswers { firstArg<suspend () -> Unit>()() }
 				every { getPlugin(ID) } returns null
-				every { hasPluginFile(ID) } returns fileLeft
+				// Like the real manager: the error is gone once the failure is forgotten.
+				every { getLoadError(ID) } answers { failure }
+				every { forgetLoadFailureWithoutFile(ID) } answers {
+					if (!fileLeft) failure = null
+					!fileLeft
+				}
 			}
 
 		val result =
 			PluginRepositoryImpl({ manager }, temp.newFolder(), forgetLoadFailure = { forgotten += it })
 				.installPluginFromFile(build)
 
-		assertThat(result.isFailure).isTrue()
+		assertWithMessage("the install error does not say why the build failed to load")
+			.that(result.exceptionOrNull()?.message)
+			.isEqualTo(LOAD_ERROR)
 		return forgotten
 	}
 
@@ -114,7 +123,7 @@ class PluginRepositoryImplInstallTest {
 				every { getPluginValidation(any()) } returns validation()
 				coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
 				every { getPlugin(ID) } returns null
-				every { hasPluginFile(ID) } returns fileLeft
+				every { forgetLoadFailureWithoutFile(ID) } returns !fileLeft
 			}
 
 		val result =
@@ -214,5 +223,6 @@ class PluginRepositoryImplInstallTest {
 	private companion object {
 		const val ID = "org.example.plugin"
 		const val OTHER = "org.example.other"
+		const val LOAD_ERROR = "activate() failed"
 	}
 }

@@ -1003,8 +1003,16 @@ class PluginManager private constructor(
 		}
 	}
 
-	/** True while a file of [pluginId] is in the plugins folder: the next load loads it again. */
-	fun hasPluginFile(pluginId: String): Boolean = buildFiles.filesOf(pluginId).isNotEmpty()
+	/**
+	 * Forgets why [pluginId] failed to load once no file of it is left. No load reports it again,
+	 * and a record of the failures taken later would name a plugin that is gone. While a file is
+	 * left, the next load loads it again, so the failure stays. True when no file is left.
+	 */
+	fun forgetLoadFailureWithoutFile(pluginId: String): Boolean {
+		if (buildFiles.filesOf(pluginId).isNotEmpty()) return false
+		loadFailures.remove(pluginId)
+		return true
+	}
 
 	fun haveMatchingSignatures(
 		incomingFile: File,
@@ -1044,6 +1052,7 @@ class PluginManager private constructor(
 		}
 
 		val deleted = buildFiles.delete(pluginId)
+		forgetLoadFailureWithoutFile(pluginId)
 
 		// Remove plugin state and cleanup contributions
 		if (deleted) {
