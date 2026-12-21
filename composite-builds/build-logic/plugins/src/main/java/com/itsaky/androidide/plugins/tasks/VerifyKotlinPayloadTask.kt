@@ -136,12 +136,9 @@ abstract class VerifyKotlinPayloadTask : DefaultTask() {
 		if (missing.isEmpty()) return text
 		// The desugared library's j$ classes are in the app's dex, not its class jars; the
 		// traceKotlinPayloadReferences task checks them against the APK.
-		val (desugared, other) = missing.partition { DESUGARED.containsMatchIn(it.substringBefore(" (referenced from")) }
+		// By the owner only: a member of an app class whose signature names a j$ type is the app's to hold.
+		val (desugared, other) = missing.partition { KotlinPayloadTrace.owner(it)?.startsWith("j$.") == true }
 		if (desugared.isNotEmpty()) logger.lifecycle("TraceReferences: ${desugared.size} j$ references left to the APK trace")
 		return other.ifEmpty { null }?.joinToString("\n", postfix = "\n")
-	}
-
-	private companion object {
-		val DESUGARED = Regex("""\bj\$\.""")
 	}
 }

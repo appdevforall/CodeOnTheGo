@@ -76,24 +76,57 @@ class KotlinPayloadTraceTest {
 			Missing class com.sun.jna.Native (referenced from: void k.K.l())
 			Missing class org.appdevforall.codeonthego.Gone (referenced from: void k.K.k())
 			Missing method void org.appdevforall.codeonthego.Here.renamed(int) (referenced from: void k.K.k())
+			Missing method void org.appdevforall.codeonthego.Here.take(j${'$'}.util.function.Consumer) (referenced from: void k.K.k())
 			Missing method void j${'$'}.util.Optional.ifPresent(j${'$'}.util.function.Consumer) (referenced from: void k.K.k())
 			Missing field int kotlin.Pair.gone (referenced from: void k.K.k())
 			Missing method void com.sun.jna.Native.load() (referenced from: void k.K.k())
 			""".trimIndent()
 
-		val result = KotlinPayloadTrace.read(output, apkClasses = setOf("j$.util.Optional"))
+		// As in a real APK, the dex holds the app's classes too, not only the desugared library.
+		val appClasses = setOf("org.appdevforall.codeonthego.Here", "kotlin.Pair")
+		val result = KotlinPayloadTrace.read(output, apkClasses = appClasses + "j$.util.Optional", targetClasses = appClasses)
 
 		assertThat(result.missingClasses)
 			.containsExactly("com.sun.jna.Native", "j$.util.stream.Stream", "org.appdevforall.codeonthego.Gone")
 			.inOrder()
 		assertThat(result.missingMembers.map { it.substringBefore(" (") })
-			.containsExactly("Missing field int kotlin.Pair.gone", "Missing method void org.appdevforall.codeonthego.Here.renamed(int)")
-			.inOrder()
+			.containsExactly(
+				"Missing field int kotlin.Pair.gone",
+				"Missing method void org.appdevforall.codeonthego.Here.renamed(int)",
+				"Missing method void org.appdevforall.codeonthego.Here.take(j$.util.function.Consumer)",
+			).inOrder()
 		assertThat(result.blockers.map { it.substringBefore(" (") })
 			.containsExactly(
 				"j$.util.stream.Stream",
 				"org.appdevforall.codeonthego.Gone",
 				"Missing method void org.appdevforall.codeonthego.Here.renamed(int)",
+				"Missing method void org.appdevforall.codeonthego.Here.take(j$.util.function.Consumer)",
 			)
+	}
+
+	@Test
+	fun `the owner of a line is its class, never a type in its signature`() {
+		assertThat(KotlinPayloadTrace.owner("Error: Missing class j${'$'}.util.Optional (referenced from: void k.K.k())"))
+			.isEqualTo("j$.util.Optional")
+		assertThat(KotlinPayloadTrace.owner("Missing method void a.B.c(j${'$'}.util.function.Consumer) (referenced from: void k.K.k())"))
+			.isEqualTo("a.B")
+		assertThat(KotlinPayloadTrace.owner("Missing field j${'$'}.util.Optional a.B.f (referenced from: void k.K.k())")).isEqualTo("a.B")
+		assertThat(KotlinPayloadTrace.owner("Warning: something else")).isNull()
+	}
+
+	@Test
+	fun `class names come from jars and directories, without other releases or module-info`() {
+		val jar = tmp.root.resolve("a.jar")
+		ZipOutputStream(jar.outputStream()).use { zip ->
+			for (name in listOf("a/A.class", "a/A\$1.class", "META-INF/versions/11/a/A.class", "module-info.class", "a/res.txt")) {
+				zip.putNextEntry(ZipEntry(name))
+				zip.closeEntry()
+			}
+		}
+		val dir = tmp.newFolder("classes")
+		dir.resolve("b").mkdirs()
+		dir.resolve("b/B.class").writeText("")
+
+		assertThat(KotlinPayloadTrace.classNames(listOf(jar, dir))).containsExactly("a.A", "a.A\$1", "b.B")
 	}
 }

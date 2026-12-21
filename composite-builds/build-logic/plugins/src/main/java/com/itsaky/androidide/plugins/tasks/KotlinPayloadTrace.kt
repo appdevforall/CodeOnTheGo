@@ -22,7 +22,7 @@ internal object KotlinPayloadTrace {
 	data class Result(
 		/** Classes no input defines, the APK's dex included. */
 		val missingClasses: List<String>,
-		/** Members missing from a class the app's class jars hold. */
+		/** Members missing from a class that some input defines, other than a class only the APK holds. */
 		val missingMembers: List<String>,
 	) {
 		/** The entries that name a class in [OWN_PACKAGES]. */
@@ -40,14 +40,22 @@ internal object KotlinPayloadTrace {
 
 	fun isOwn(className: String): Boolean = OWN_PACKAGES.any(className::startsWith)
 
+	/** The class a "Missing class" or "Missing method/field" line names, or null for any other line. */
+	fun owner(line: String): String? {
+		val text = line.removePrefix("Error: ").trim().substringBefore(" (referenced from")
+		return MISSING_CLASS.matchEntire(text)?.groupValues?.get(1) ?: MISSING_MEMBER.find(text)?.groupValues?.get(2)
+	}
+
 	/**
 	 * Splits [output] into the classes that neither the targets nor [apkClasses] define, and the missing
-	 * members of the rest. A member of a class only the APK holds (the desugared library) is left out:
-	 * a class list has no members to check it against.
+	 * members of the rest. A member of a class only the APK holds, not [targetClasses] (in practice the
+	 * desugared library's j$ classes), is left out: a class list has no members to check it against.
+	 * A member of a class the app's class jars hold is kept, though the APK holds that class too.
 	 */
 	fun read(
 		output: String,
 		apkClasses: Set<String>,
+		targetClasses: Set<String>,
 	): Result {
 		val lines =
 			output
@@ -63,9 +71,31 @@ internal object KotlinPayloadTrace {
 			lines
 				.filter { line ->
 					val owner = MISSING_MEMBER.find(line)?.groupValues?.get(2) ?: return@filter false
-					owner !in classes && owner !in apkClasses
+					owner !in classes && (owner in targetClasses || owner !in apkClasses)
 				}.sorted()
 		return Result(classes.filter { it !in apkClasses }, members)
+	}
+
+	/** The classes the class jars or directories in [files] hold, as Java names. */
+	fun classNames(files: Collection<File>): Set<String> =
+		buildSet {
+			files.forEach { file ->
+				when {
+					file.isDirectory ->
+						file
+							.walk()
+							.filter { it.isFile }
+							.forEach { addClass(it.relativeTo(file).invariantSeparatorsPath) }
+					file.isFile -> ZipFile(file).use { zip -> zip.entries().asSequence().forEach { addClass(it.name) } }
+				}
+			}
+		}
+
+	// META-INF/versions/<n>/ holds other releases of classes the jar's root already names.
+	private fun MutableSet<String>.addClass(path: String) {
+		if (path.endsWith(".class") && !path.startsWith("META-INF/") && path != "module-info.class") {
+			add(path.removeSuffix(".class").replace('/', '.'))
+		}
 	}
 
 	/** The classes every `classes*.dex` of [apk] defines, as Java names. */

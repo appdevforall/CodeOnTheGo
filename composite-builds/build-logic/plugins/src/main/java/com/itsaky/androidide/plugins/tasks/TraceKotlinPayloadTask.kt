@@ -77,19 +77,26 @@ abstract class TraceKotlinPayloadTask : DefaultTask() {
 			}.joinToString("\n"),
 		)
 		val output = ByteArrayOutputStream()
-		execOperations.javaexec {
-			classpath(d8)
-			mainClass.set("com.android.tools.r8.tracereferences.TraceReferences")
-			maxHeapSize = "4g"
-			args("@${argFile.absolutePath}")
-			standardOutput = output
-			errorOutput = output
-			isIgnoreExitValue = true
+		val exec =
+			execOperations.javaexec {
+				classpath(d8)
+				mainClass.set("com.android.tools.r8.tracereferences.TraceReferences")
+				maxHeapSize = "4g"
+				args("@${argFile.absolutePath}")
+				standardOutput = output
+				errorOutput = output
+				isIgnoreExitValue = true
+			}
+		val text = output.toString(Charsets.UTF_8)
+		// A crash, a rejected argument or a changed message format leaves no line to parse: that is not a pass.
+		if (exec.exitValue != 0 && text.lineSequence().none { KotlinPayloadTrace.owner(it) != null }) {
+			throw GradleException("TraceReferences failed (exit ${exec.exitValue}) without a missing reference:\n$text")
 		}
 
 		val apks = apkFiles.asFileTree.filter { it.extension == "apk" }.files
 		val apkFile = apks.singleOrNull() ?: throw GradleException("Expected one APK in ${apkFiles.files}, found ${apks.size}")
-		val result = KotlinPayloadTrace.read(output.toString(Charsets.UTF_8), KotlinPayloadTrace.apkClassNames(apkFile))
+		val result =
+			KotlinPayloadTrace.read(text, KotlinPayloadTrace.apkClassNames(apkFile), KotlinPayloadTrace.classNames(appJars.files))
 		val blockers = result.blockers
 		val report =
 			buildString {
