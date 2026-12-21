@@ -106,9 +106,10 @@ class ComponentProxiabilityResolver(
 		 * reason; everything else is detected from the bytes by [resolve], so this list stays small.
 		 * Detection cannot reach any of them: `InitializationProvider` is not final,
 		 * `ProfileInstallReceiver` is absent from the classpath (indistinguishable from a
-		 * not-yet-compiled project class), the keep-alive's finality depends on the classpath, and
+		 * not-yet-compiled project class), the keep-alive's finality depends on the classpath,
 		 * Firebase's `ComponentDiscoveryService` is an ordinary non-final class that happens to look
-		 * itself up by name, and the target runtime's components are on the runtime classpath only. Excluding them costs nothing - the daemon never recompiles them.
+		 * itself up by name, and the target runtime's components are on the runtime classpath only.
+		 * Excluding them costs nothing - the daemon never recompiles them.
 		 */
 		internal val UNPROXIABLE_BY_NAME =
 			mapOf(
