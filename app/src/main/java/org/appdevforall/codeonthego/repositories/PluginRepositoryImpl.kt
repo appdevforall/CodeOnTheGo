@@ -185,17 +185,26 @@ class PluginRepositoryImpl(
 					}
 				}
 
-				manager.loadPlugins { recordLoadFailures(manager) }
+				var failedToLoad = false
+				var loadError: String? = null
+				// The clean-up runs under the load lock: a load in between could list the file before
+				// the delete and record its failure again, or clear the error before it is read.
+				manager.loadPlugins {
+					if (manager.getPlugin(pluginId) == null) {
+						failedToLoad = true
+						// Read before the failure is forgotten below.
+						loadError = manager.getLoadError(pluginId)
+						// The new package replaced the previous one but failed to load. Remove the broken
+						// artifact so subsequent loadPlugins() calls don't keep retrying it.
+						finalFile.delete()
+						// With no file of the plugin left, the install error names it. An old build that
+						// could not be deleted loads again, so its failure stays.
+						if (manager.forgetLoadFailureWithoutFile(pluginId)) forgetLoadFailure(pluginId)
+					}
+					recordLoadFailures(manager)
+				}
 
-				if (manager.getPlugin(pluginId) == null) {
-					// Read before the failure is forgotten below.
-					val loadError = manager.getLoadError(pluginId)
-					// The new package replaced the previous one but failed to load. Remove the broken
-					// artifact so subsequent loadPlugins() calls don't keep retrying it.
-					finalFile.delete()
-					// With no file of the plugin left, the install error names it. An old build that
-					// could not be deleted loads again, so its failure stays.
-					if (manager.forgetLoadFailureWithoutFile(pluginId)) forgetLoadFailure(pluginId)
+				if (failedToLoad) {
 					throw IllegalStateException(
 						loadError ?: "Plugin \"$pluginId\" was installed but failed to load.",
 					)

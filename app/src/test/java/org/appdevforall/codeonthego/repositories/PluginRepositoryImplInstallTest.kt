@@ -79,25 +79,40 @@ class PluginRepositoryImplInstallTest {
 	private suspend fun forgottenWhenTheBuildFailsToLoad(fileLeft: Boolean): List<String> {
 		val build = temp.newFolder().resolve("incoming.cgp").apply { writeText("broken build") }
 		val forgotten = mutableListOf<String>()
+		val events = mutableListOf<String>()
 		var failure: String? = LOAD_ERROR
 		val manager =
 			mockk<PluginManager>(relaxed = true) {
 				every { getPluginValidation(any()) } returns validation()
 				coEvery { whileNotLoading<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>()() }
-				coEvery { loadPlugins(any()) } coAnswers { firstArg<suspend () -> Unit>()() }
+				coEvery { loadPlugins(any()) } coAnswers {
+					events += "lock"
+					firstArg<suspend () -> Unit>()()
+					events += "unlock"
+				}
 				every { getPlugin(ID) } returns null
 				// Like the real manager: the error is gone once the failure is forgotten.
 				every { getLoadError(ID) } answers { failure }
 				every { forgetLoadFailureWithoutFile(ID) } answers {
+					events += "forget"
 					if (!fileLeft) failure = null
 					!fileLeft
 				}
 			}
 
 		val result =
-			PluginRepositoryImpl({ manager }, temp.newFolder(), forgetLoadFailure = { forgotten += it })
-				.installPluginFromFile(build)
+			PluginRepositoryImpl(
+				{ manager },
+				temp.newFolder(),
+				recordLoadFailures = { events += "record" },
+				forgetLoadFailure = { forgotten += it },
+			).installPluginFromFile(build)
 
+		// A load between the unlock and the clean-up could record the deleted build's failure again.
+		assertWithMessage("the clean-up of a build that failed to load ran outside the load lock")
+			.that(events)
+			.containsExactly("lock", "forget", "record", "unlock")
+			.inOrder()
 		assertWithMessage("the install error does not say why the build failed to load")
 			.that(result.exceptionOrNull()?.message)
 			.isEqualTo(LOAD_ERROR)
