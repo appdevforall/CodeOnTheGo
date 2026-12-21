@@ -94,7 +94,7 @@ class DebugOverlayManagerTest {
 
 	@Test
 	fun givenAddViewFails_whenShown_thenTheNewViewIsRemovedAndNotKept() {
-		val windowManager = RecordingWindowManager(realWindowManager(), failAdd = true)
+		val windowManager = RecordingWindowManager(realWindowManager(), addFailures = 1)
 		val manager = managerWith(windowManager)
 
 		manager.show()
@@ -109,12 +109,72 @@ class DebugOverlayManagerTest {
 	fun givenAddViewFailsAndItsCleanupThrows_whenShown_thenShowReturnsWithoutAView() {
 		// Before Android 14, a root that let go of the view removes it and then throws this.
 		val failure = IllegalStateException("root let go of the view")
-		val windowManager = RecordingWindowManager(realWindowManager(), failAdd = true, removeFailure = failure)
+		val windowManager = RecordingWindowManager(realWindowManager(), addFailures = 1, removeFailure = failure)
 		val manager = managerWith(windowManager)
 
 		manager.show()
 
 		assertThat(windowManager.removedImmediately).containsExactlyElementsIn(windowManager.added)
+		assertThat(manager.overlayView).isNull()
+	}
+
+	@Test
+	fun givenAddViewFailed_whenShownAgain_thenItReusesTheFailedView() {
+		val windowManager = RecordingWindowManager(realWindowManager(), addFailures = 1)
+		val manager = managerWith(windowManager)
+		manager.show()
+
+		manager.show()
+
+		// On Android 9 to 12 a failed window root keeps its view, so a new view per try would leak.
+		assertThat(windowManager.added).hasSize(2)
+		assertThat(windowManager.added[1]).isSameInstanceAs(windowManager.added[0])
+		assertThat(manager.overlayView).isSameInstanceAs(windowManager.added[0])
+	}
+
+	@Test
+	fun givenTheRemovalFails_whenHidden_thenTheViewIsKeptAndNoSecondOverlayIsAdded() {
+		val windowManager = RecordingWindowManager(realWindowManager())
+		val manager = managerWith(windowManager)
+		manager.show()
+		val shown = manager.overlayView!!
+		windowManager.removeFailure = IllegalStateException("a view's detach callback threw")
+
+		manager.hide()
+		manager.show()
+
+		// The view may still be on screen; dropping it would let show() add a second overlay.
+		assertThat(manager.overlayView).isSameInstanceAs(shown)
+		assertThat(windowManager.added).containsExactly(shown)
+	}
+
+	@Test
+	fun givenTheWindowIsAlreadyGone_whenHidden_thenTheViewIsDropped() {
+		val windowManager = RecordingWindowManager(realWindowManager())
+		val manager = managerWith(windowManager)
+		manager.show()
+		windowManager.removeFailure = IllegalArgumentException("not attached to window manager")
+
+		manager.hide()
+
+		assertThat(manager.overlayView).isNull()
+	}
+
+	@Test
+	fun givenTheTooltipDismissalThrows_whenHidden_thenTheWindowIsStillRemoved() {
+		val windowManager = RecordingWindowManager(realWindowManager())
+		val manager = managerWith(windowManager)
+		manager.show()
+		val root = manager.overlayView!!
+		val tooltip =
+			object : PopupWindow(TextView(root.context), 100, 100) {
+				override fun dismiss(): Unit = throw IllegalStateException("dismiss failed")
+			}
+		ActiveTooltip.shown(tooltip, root)
+
+		manager.hide()
+
+		assertThat(windowManager.removedImmediately).containsExactly(root)
 		assertThat(manager.overlayView).isNull()
 	}
 
@@ -175,11 +235,11 @@ class DebugOverlayManagerTest {
 		assertThat(manager.overlayView).isNull()
 	}
 
-	/** Records adds and removals, and can fail every add or immediate removal; the rest goes to the real window manager. */
+	/** Records adds and removals, and can fail the first adds or each immediate removal; the rest goes to the real window manager. */
 	private class RecordingWindowManager(
 		private val real: WindowManager,
-		private val failAdd: Boolean = false,
-		private val removeFailure: RuntimeException? = null,
+		private var addFailures: Int = 0,
+		var removeFailure: RuntimeException? = null,
 	) : WindowManager by real {
 		val added = mutableListOf<View>()
 		val removedImmediately = mutableListOf<View>()
@@ -190,7 +250,10 @@ class DebugOverlayManagerTest {
 			params: ViewGroup.LayoutParams,
 		) {
 			added += view
-			if (failAdd) throw WindowManager.InvalidDisplayException("display removed")
+			if (addFailures > 0) {
+				addFailures--
+				throw WindowManager.InvalidDisplayException("display removed")
+			}
 			real.addView(view, params)
 		}
 

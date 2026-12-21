@@ -48,6 +48,11 @@ class DebugOverlayManager private constructor(
 	// view kept here after hide() would stay in memory, detached (ADFA-7743).
 	private var binding: DebuggerActionsWindowBinding? = null
 
+	// The view from the last failed show, which the next show reuses. On Android 9 to 12 a failed
+	// window root stays registered with AccessibilityManager and keeps its view, so a new view on each
+	// try would leak one view per failure.
+	private var failedLayout: DebuggerActionsWindowBinding? = null
+
 	/** The overlay's view while it is shown. */
 	@VisibleForTesting
 	internal val overlayView: View?
@@ -159,12 +164,14 @@ class DebugOverlayManager private constructor(
 			return
 		}
 
-		val layout = inflate()
+		val layout = failedLayout ?: inflate()
+		failedLayout = null
 		try {
 			windowManager.addView(layout.root, overlayLayoutParams)
 		} catch (err: RuntimeException) {
 			logger.error("Failed to show debugger overlay window", err)
 			removeFailedView(layout.root)
+			failedLayout = layout
 			return
 		}
 		binding = layout
@@ -190,16 +197,25 @@ class DebugOverlayManager private constructor(
 
 	fun hide() {
 		val layout = binding ?: return
-		binding = null
 		// A tooltip left open over the overlay holds its root view.
-		ActiveTooltip.dismissOver(layout.root)
+		try {
+			ActiveTooltip.dismissOver(layout.root)
+		} catch (err: RuntimeException) {
+			logger.error("Failed to dismiss the tooltip over the debugger overlay", err)
+		}
 		try {
 			// Detaches the root before hide() returns. removeView detaches it on a later message, and
 			// a tooltip lookup that resumes in between would still see the root attached and show.
 			windowManager.removeViewImmediate(layout.root)
+		} catch (err: IllegalArgumentException) {
+			// The view is not attached, so nothing is left on screen.
+			logger.warn("The debugger overlay window was already removed", err)
 		} catch (err: RuntimeException) {
+			// Keep the view: it may still be on screen, and dropping it would let show() add a second one.
 			logger.error("Failed to hide debugger overlay window", err)
+			return
 		}
+		binding = null
 	}
 
 	fun refreshActions() {
