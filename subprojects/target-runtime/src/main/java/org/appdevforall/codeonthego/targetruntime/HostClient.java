@@ -6,6 +6,11 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.IBinder;
 
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
 /**
  * The app's binding to CoGo's TargetControlHostService.
  *
@@ -20,12 +25,40 @@ final class HostClient implements ServiceConnection {
 	private final ITargetControl control;
 	private final ForegroundCounter foreground;
 
-	private volatile ITargetControlHost host;
+	// Every call to CoGo, and every change to host, runs in order on this one thread: a connect
+	// finishing after a disconnect cannot restore a dead binding, and the startup foreground
+	// snapshot cannot arrive after a newer report. The thread ends when idle.
+	private final ThreadPoolExecutor calls;
+
+	// Touched only on the calls thread.
+	private ITargetControlHost host;
 
 	HostClient(Context appContext, ITargetControl control, ForegroundCounter foreground) {
 		this.appContext = appContext;
 		this.control = control;
 		this.foreground = foreground;
+		calls = new ThreadPoolExecutor(1, 1, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>(), new ThreadFactory() {
+
+			@Override
+			public Thread newThread(Runnable r) {
+				Thread thread = new Thread(r, "cotg-target-control");
+				thread.setDaemon(true);
+				return thread;
+			}
+		});
+		calls.allowCoreThreadTimeOut(true);
+	}
+
+	@Override
+	public void onBindingDied(ComponentName name) {
+		// CoGo was updated or its service disabled: this binding never reconnects, so make a new one.
+		clearHost();
+		try {
+			appContext.unbindService(this);
+		} catch (RuntimeException e) {
+			RuntimeLog.w("Could not release the dead binding", e);
+		}
+		bind();
 	}
 
 	@Override
@@ -35,34 +68,36 @@ final class HostClient implements ServiceConnection {
 			return;
 		}
 		// The callback runs on the app's main thread, and connect is a synchronous binder call.
-		new Thread(new Runnable() {
+		calls.execute(new Runnable() {
 
 			@Override
 			public void run() {
+				host = null;
 				try {
 					connected.connect(appContext.getPackageName(), control);
-					host = connected;
-					reportForeground(foreground.isForeground());
-					RuntimeLog.i("Connected to CoGo");
 				} catch (Throwable e) {
-					// SecurityException when CoGo does not expect this app; not an error for the app.
+					// SecurityException when CoGo rejects this app; not an error for the app.
 					RuntimeLog.w("CoGo refused the control channel", e);
+					return;
 				}
+				host = connected;
+				send(foreground.isForeground());
+				RuntimeLog.i("Connected to CoGo");
 			}
-		}, "cotg-target-connect").start();
+		});
 	}
 
 	@Override
 	public void onServiceDisconnected(ComponentName name) {
 		// The binding stays registered; the framework reconnects when CoGo's service returns.
-		host = null;
+		clearHost();
 	}
 
 	void bind() {
 		Intent intent = new Intent(HOST_ACTION).setComponent(new ComponentName(CallerCheck.IDE_PACKAGE, HOST_CLASS));
 		try {
 			if (!appContext.bindService(intent, this, 0)) {
-				RuntimeLog.i("CoGo is not installed or its control service is not visible; no control channel");
+				RuntimeLog.i("CoGo is not installed or its control service is not enabled; no control channel");
 			}
 		} catch (RuntimeException e) {
 			RuntimeLog.w("Could not bind CoGo's control service", e);
@@ -70,7 +105,27 @@ final class HostClient implements ServiceConnection {
 	}
 
 	/** Reports a foreground change if CoGo is connected; dropped otherwise. */
-	void reportForeground(boolean isForeground) {
+	void reportForeground(final boolean isForeground) {
+		calls.execute(new Runnable() {
+
+			@Override
+			public void run() {
+				send(isForeground);
+			}
+		});
+	}
+
+	private void clearHost() {
+		calls.execute(new Runnable() {
+
+			@Override
+			public void run() {
+				host = null;
+			}
+		});
+	}
+
+	private void send(boolean isForeground) {
 		ITargetControlHost current = host;
 		if (current == null) {
 			return;

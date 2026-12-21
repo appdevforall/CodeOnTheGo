@@ -26,7 +26,9 @@ public final class TargetRuntime {
 		if (!isEligible(application.getPackageName(), debuggable, TargetControlBinder.isProfileableByShell(info))) {
 			return;
 		}
-		if (!ProcessNames.isMainProcess(ProcessNames.current(), application.getPackageName())) {
+		// The main process takes the name the manifest gives the application, the package by default.
+		String mainProcess = info.processName != null ? info.processName : application.getPackageName();
+		if (!ProcessNames.isMainProcess(ProcessNames.current(), mainProcess)) {
 			return;
 		}
 
