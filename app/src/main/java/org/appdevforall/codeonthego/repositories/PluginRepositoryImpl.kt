@@ -16,7 +16,8 @@ import java.io.File
  * Implementation of PluginRepository
  * Handles all plugin-related data operations
  *
- * [recordLoadFailures] runs after each load, still holding the load lock, and after an enable, which
+ * [recordLoadFailures] runs after each load, still holding the load lock unless the wait for it ran
+ * out (see [PluginManager.whileNotLoading]), and after an enable, which
  * activates the plugin and so clears or replaces its failure. [forgetLoadFailure] runs after an
  * uninstall, or an install that failed and left no file of the plugin. So the error bar stops naming a
  * plugin the user fixed or removed here (ADFA-7383).
