@@ -62,6 +62,28 @@ import org.appdevforall.codeonthego.utils.StopWatch;
 public class CompileBatch implements AutoCloseable {
 
 	public static final String DEFAULT_COMPILER_SOURCE_AND_TARGET_VERSION = "11";
+	static final String[] ANALYSIS_FLAGS = {
+			"-proc:none",
+			"-g",
+			"-XDcompilePolicy=byfile",
+			"-XD-Xprefer=source",
+			"-XDide",
+			"-XDkeepCommentsOverride=ignore",
+			"-XDsuppressAbortOnBadClassFile",
+			"-XDshould-stop.at=GENERATE",
+			"-XDdiags.formatterOptions=-source",
+			"-XDdiags.layout=%L%m|%L%m|%L%m",
+			"-XDbreakDocCommentParsingOnError=false",
+			"-Xlint:cast",
+			"-Xlint:deprecation",
+			"-Xlint:empty",
+			"-Xlint:fallthrough",
+			"-Xlint:finally",
+			"-Xlint:path",
+			"-Xlint:unchecked",
+			"-Xlint:varargs",
+			"-Xlint:static"
+	};
 	protected final JavaCompilerService parent;
 	protected final ReusableBorrow borrow;
 	protected final JavacTaskImpl task;
@@ -204,28 +226,7 @@ public class CompileBatch implements AutoCloseable {
 		}
 
 		setupCompileOptions(parent.module, options);
-		Collections.addAll(options, "-proc:none", "-g");
-
-		Collections.addAll(
-				options,
-				"-XDcompilePolicy=byfile",
-				"-XD-Xprefer=source",
-				"-XDide",
-				"-XDkeepCommentsOverride=ignore",
-				"-XDsuppressAbortOnBadClassFile",
-				"-XDshould-stop.at=GENERATE",
-				"-XDdiags.formatterOptions=-source",
-				"-XDdiags.layout=%L%m|%L%m|%L%m",
-				"-XDbreakDocCommentParsingOnError=false",
-				"-Xlint:cast",
-				"-Xlint:deprecation",
-				"-Xlint:empty",
-				"-Xlint:fallthrough",
-				"-Xlint:finally",
-				"-Xlint:path",
-				"-Xlint:unchecked",
-				"-Xlint:varargs",
-				"-Xlint:static");
+		Collections.addAll(options, ANALYSIS_FLAGS);
 
 		return options;
 	}
