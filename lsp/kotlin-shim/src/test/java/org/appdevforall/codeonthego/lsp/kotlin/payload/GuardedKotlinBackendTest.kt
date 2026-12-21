@@ -2,7 +2,10 @@ package org.appdevforall.codeonthego.lsp.kotlin.payload
 
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.runs
+import io.mockk.verify
 import org.appdevforall.codeonthego.lsp.kotlin.KotlinBackend
 import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.InlineRefusal
 import org.appdevforall.codeonthego.lsp.models.CompletionResult
@@ -14,7 +17,8 @@ import java.nio.file.Paths
 class GuardedKotlinBackendTest {
 	private val linkageErrors = mutableListOf<LinkageError>()
 	private val delegate = mockk<KotlinBackend>()
-	private val backend = GuardedKotlinBackend(delegate) { linkageErrors += it }
+	private var failed = false
+	private val backend = GuardedKotlinBackend(delegate, { failed }) { linkageErrors += it }
 
 	@Test
 	fun `a linkage error returns each method's fallback and is reported once per call`() {
@@ -26,6 +30,20 @@ class GuardedKotlinBackendTest {
 
 		assertThat(plan.refusal).isEqualTo(InlineRefusal.CouldNotAnalyse)
 		assertThat(linkageErrors).hasSize(2)
+	}
+
+	@Test
+	fun `after a failure only close reaches the delegate`() {
+		every { delegate.close() } just runs
+		failed = true
+
+		assertThat(backend.complete(mockk())).isSameInstanceAs(CompletionResult.EMPTY)
+		backend.onFileOpen(Paths.get("A.kt"))
+		backend.close()
+
+		verify(exactly = 0) { delegate.complete(any()) }
+		verify(exactly = 0) { delegate.onFileOpen(any()) }
+		verify(exactly = 1) { delegate.close() }
 	}
 
 	@Test

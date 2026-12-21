@@ -83,7 +83,7 @@ class LoadedKotlinPayload(
 				onLinkage(e)
 				throw KotlinPayloadUnavailableException(checkNotNull(synchronized(lock) { failure }))
 			}
-		return GuardedKotlinBackend(delegate, ::onLinkage)
+		return GuardedKotlinBackend(delegate, { synchronized(lock) { failure != null } }, ::onLinkage)
 	}
 
 	override fun format(content: CharSequence): CodeFormatResult =

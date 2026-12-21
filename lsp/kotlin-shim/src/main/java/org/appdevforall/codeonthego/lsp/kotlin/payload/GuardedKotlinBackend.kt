@@ -24,23 +24,35 @@ import java.nio.file.Path
  * A backend from the loaded payload. A class in it can still fail to link on first use; each
  * method then reports the failure through [onLinkage] and returns the fallback KotlinBackend
  * names, so no call site has to catch an Error. Other throwables pass through unchanged.
+ *
+ * Once [failed] (the load failed, here or in another backend), every method but [close] returns its
+ * fallback without calling the delegate: the failure deleted the files its class loader reads.
  */
 class GuardedKotlinBackend(
 	private val delegate: KotlinBackend,
+	private val failed: () -> Boolean,
 	private val onLinkage: (LinkageError) -> Unit,
 ) : KotlinBackend {
 	private inline fun <T> guard(
 		fallback: () -> T,
 		block: () -> T,
-	): T =
-		try {
+	): T {
+		if (failed()) return fallback()
+		return try {
 			block()
 		} catch (e: LinkageError) {
 			onLinkage(e)
 			fallback()
 		}
+	}
 
-	override fun close() = guard({}) { delegate.close() }
+	// Still forwarded after a failure, so the backend can stop its own work.
+	override fun close() =
+		try {
+			delegate.close()
+		} catch (e: LinkageError) {
+			onLinkage(e)
+		}
 
 	override fun updateLanguageClient(client: ILanguageClient?) = guard({}) { delegate.updateLanguageClient(client) }
 
