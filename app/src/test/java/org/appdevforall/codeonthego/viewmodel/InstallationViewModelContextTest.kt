@@ -55,7 +55,8 @@ class InstallationViewModelContextTest {
 					startBundledPlugins = { startedWith += it },
 				),
 			)
-		coEvery { viewModel.checkStorageAndNotify(any()) } returns true
+		val checkedWith = mutableListOf<Context>()
+		coEvery { viewModel.checkStorageAndNotify(capture(checkedWith)) } returns true
 		every { viewModel["checkToolsIsInstalled"]() } returns false
 
 		mockkObject(IJdkDistributionProvider)
@@ -71,6 +72,7 @@ class InstallationViewModelContextTest {
 		mainDispatcherRule.testDispatcher.scheduler.advanceUntilIdle()
 
 		assertThat(viewModel.state.value).isEqualTo(InstallationState.InstallationComplete)
+		assertThat(checkedWith).containsExactly(setupContext)
 		assertThat(installedWith).containsExactly(setupContext)
 		assertThat(startedWith).containsExactly(setupContext)
 	}

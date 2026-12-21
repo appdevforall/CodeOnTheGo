@@ -14,7 +14,8 @@ import java.io.IOException
  * the bundled plugin is reported instead) and a user's template with the same name, and bringing back
  * one the user removed. A recorded add-on the new bundle lacks is removed, so a thin APK removes them all. Other
  * user add-ons are left alone. One that can't be removed fails the sync. One that is not removed
- * because of a rejected copy stays in the record, for a later sync to remove.
+ * because of a rejected copy stays in the record and installed until a later bundle syncs; the
+ * same bundle does not sync again, since its fingerprint is now the recorded one.
  *
  * A bundled plugin whose build is already the only one installed for its ID is copied over in
  * place and keeps its state (enabled or not, crash count); only a real change of build goes
@@ -72,7 +73,8 @@ class BundleSync(
 
 		// A plugin rejected before its ID was read may be a recorded one the new bundle still has, and
 		// removing by the old record would then delete its working build. Its dropped IDs stay recorded
-		// instead, so the first sync without such a rejection removes them.
+		// instead, so the first sync of a later bundle without such a rejection removes them. The same
+		// bundle does not sync again, so until then they stay installed.
 		val keptPlugins =
 			if (rejected.any { it.kind == BundledAddonKind.PLUGIN && it.rejectedPluginId == null }) {
 				droppedPlugins
