@@ -1,4 +1,4 @@
-package com.itsaky.androidide.utils
+package org.appdevforall.codeonthego.utils
 
 import android.content.Context
 import android.content.DialogInterface
@@ -6,7 +6,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.resources.R
+import org.appdevforall.codeonthego.resources.R
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
