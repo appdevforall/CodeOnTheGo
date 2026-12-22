@@ -238,6 +238,22 @@ class IdeCommandServiceImplTest {
 	}
 
 	@Test
+	fun `cancel stops a child that moved to a group of its own`() {
+		assumeHostTools()
+		assumeTrue("needs GNU timeout", File(TIMEOUT).canExecute())
+		// GNU timeout moves itself and its command to a new group in the same session, as under
+		// Shell-Hooks' hook runner. A stop that signals only the command's group misses them.
+		val script = "$TIMEOUT 600 sh -c 'echo \$\$ >> \"\$1\"; exec sleep 600' sh \"\$1\" & echo \$\$ >> \"\$1\"; wait"
+		val execution = service().executeCommand(shell(script), 60_000)
+		val pids = pids(2)
+
+		execution.cancel()
+
+		assertThat(execution.awaitWithin(1_000)).isInstanceOf(CommandResult.Cancelled::class.java)
+		assertThat(goneWithin(pids, 1_000)).isTrue()
+	}
+
+	@Test
 	fun `cancel while the process is starting stops it once it has started`() {
 		assumeHostTools()
 		val starting = CountDownLatch(1)
@@ -814,6 +830,7 @@ class IdeCommandServiceImplTest {
 		const val SETSID = "/usr/bin/setsid"
 		const val KILL = "/usr/bin/kill"
 		const val SH = "/bin/sh"
+		const val TIMEOUT = "/usr/bin/timeout"
 
 		/**
 		 * Ends a script that leaves a child holding its output: the shell waits for `$2` to exist,

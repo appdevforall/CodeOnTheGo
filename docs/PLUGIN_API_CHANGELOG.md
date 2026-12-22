@@ -76,9 +76,10 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
 - **breaking — A `ShellCommand` stops at its timeout or `cancel()`, with every process it started** _(ADFA-7178)_
   A timeout used to wait for the command to exit, and a stop killed only the command's own
   process, never its children. Each command now runs in a process group of its own, and a
-  timeout, `cancel()` or `cancelAllCommands()` stops the whole group: SIGTERM, then SIGKILL
-  250 ms later. `await()` returns within a second of the timeout. A stopped command frees its slot,
-  and `await()` returns, once the group has stopped, so after a `cancel()` too it can take up to
+  timeout, `cancel()` or `cancelAllCommands()` stops the whole group, and any group in its session
+  that a child moved to, as GNU `timeout` does: SIGTERM, then SIGKILL 250 ms later.
+  `await()` returns within a second of the timeout. A stopped command frees its slot, and
+  `await()` returns, once the group has stopped, so after a `cancel()` too it can take up to
   about 750 ms.
   On Android 11, whose `setsid` always forks, the IDE uses the Terminal's `setsid` instead, if that
   one runs commands in place. The IDE checks which `setsid` to use on a thread of its own, starting

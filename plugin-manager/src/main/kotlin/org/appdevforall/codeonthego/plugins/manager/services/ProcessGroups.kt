@@ -124,8 +124,10 @@ internal class ProcessGroups(
 	}
 
 	/**
-	 * Stops [process] and, if it is [grouped], every process in its group: SIGTERM first, so a
+	 * Stops [process] and, if it is [grouped], every process in its session: SIGTERM first, so a
 	 * command such as pip can clean up, then SIGKILL for whatever is still there [KILL_AFTER_MS] later.
+	 * The session, not only the group, because a child may move to a group of its own, as GNU
+	 * `timeout` does, and still be the command's.
 	 */
 	suspend fun stop(
 		process: Process,
@@ -135,22 +137,31 @@ internal class ProcessGroups(
 		if (grouped && pgid == null) log.warn("No process id for a command's group; stopping only its own process")
 		var noGroupYet = false
 		if (pgid != null) {
-			var left = signal(pgid, GroupSignal.TERM)
+			var left = signalSession(pgid, GroupSignal.TERM)
 			// Expected only for a stop landing before setsid ran; otherwise setsid did not make a group.
 			noGroupYet = !left && process.isAlive
 			if (noGroupYet) log.warn("No process group {} yet; stopping the command's own process", pgid)
 			val deadline = System.nanoTime() + KILL_AFTER_MS * NANOS_PER_MILLI
 			while (left && System.nanoTime() < deadline) {
 				delay(POLL_MS)
-				left = signal(pgid, GroupSignal.PROBE)
+				left = signalSession(pgid, GroupSignal.PROBE)
 			}
-			if (left) signal(pgid, GroupSignal.KILL)
+			if (left) signalSession(pgid, GroupSignal.KILL)
 		}
 		// Also the whole story where there is no group.
 		process.destroyForcibly()
 		// setsid may have run since the TERM found no group, and the command started children in it.
 		if (noGroupYet && pgid != null) signal(pgid, GroupSignal.KILL)
 	}
+
+	/**
+	 * Sends [signal] to group [sid] and to every other group in session [sid], the session setsid made.
+	 * True if any of them is left. A session id, like a group id, is not reused while a process holds it.
+	 */
+	private fun signalSession(
+		sid: Int,
+		signal: GroupSignal,
+	): Boolean = (setOf(sid) + groupsInSession(sid)).map { signal(it, signal) }.any { it }
 
 	companion object {
 		private val log = LoggerFactory.getLogger(ProcessGroups::class.java)
@@ -271,6 +282,25 @@ private fun programPath(
 		}
 	return file?.takeIf { it.isFile && it.canExecute() }?.absolutePath
 }
+
+/**
+ * The groups of the processes in session [sid], from /proc: only the IDE's own processes, which are
+ * all a command can start, are visible there on Android. Empty where /proc cannot be read.
+ */
+private fun groupsInSession(sid: Int): Set<Int> =
+	File("/proc")
+		.list()
+		.orEmpty()
+		.mapNotNullTo(HashSet()) { pid ->
+			// pid (comm) state ppid pgrp session ...; comm may hold spaces and parentheses.
+			val fields =
+				runCatching { File("/proc/$pid/stat").readText() }
+					.getOrNull()
+					?.substringAfterLast(')')
+					?.trim()
+					?.split(' ')
+			fields?.getOrNull(2)?.toIntOrNull()?.takeIf { fields.getOrNull(3)?.toIntOrNull() == sid }
+		}
 
 /**
  * The process id, which Android's API does not offer. Android's process class keeps it in a `pid`
