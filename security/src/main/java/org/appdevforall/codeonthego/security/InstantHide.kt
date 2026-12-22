@@ -57,7 +57,13 @@ object InstantHide {
 	 * only closes what existed when it ran. A hidden flag that can't be read counts as [failClosed] says,
 	 * and a neutralized check that fails counts as neutralized.
 	 */
-	fun isHidden(context: Context): Boolean =
+	fun isHidden(context: Context): Boolean = isHidden(context, state)
+
+	/** [isHidden] read from [state], for a caller given its own. */
+	internal fun isHidden(
+		context: Context,
+		state: HideState,
+	): Boolean =
 		runCatching { state.hidden }.getOrElse { failClosed(state) } ||
 			runCatching { state.neutralized(context) }.getOrDefault(true)
 

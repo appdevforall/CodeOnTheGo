@@ -71,10 +71,7 @@ class CryptogramActivity : AppCompatActivity() {
 			context: Context,
 			state: HideState = InstantHide.state,
 		) {
-			val engaged =
-				runCatching { state.hidden }.getOrElse { InstantHide.failClosed(state) } ||
-					runCatching { state.neutralized(context) }.getOrDefault(true)
-			if (engaged) LauncherAliasManager.reconcile(context, disguiseActive = true)
+			if (InstantHide.isHidden(context, state)) LauncherAliasManager.reconcile(context, disguiseActive = true)
 		}
 	}
 
