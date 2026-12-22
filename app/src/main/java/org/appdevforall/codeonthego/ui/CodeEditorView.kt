@@ -111,6 +111,7 @@ class CodeEditorView(
 	context: Context,
 	file: File,
 	selection: Range,
+	private val onSaved: () -> Unit,
 ) : LinearLayoutCompat(context),
 	BreakpointHandler.EventListener,
 	Closeable {
@@ -438,6 +439,7 @@ class CodeEditorView(
 			markUnmodified()
 			notifySaved()
 		} finally {
+			onSaved()
 			// Here, not from DocumentSaveEvent: the editor also posts that on every Enter, with nothing
 			// written. After markUnmodified(), so a listener asking whether the file is modified hears
 			// no; in finally, because that throws once the tab is closed mid-save, though the file is
