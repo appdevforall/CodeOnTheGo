@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -416,6 +417,7 @@ class DirectDebugLauncher(
 			}
 		}
 
+		@OptIn(DelicateCoroutinesApi::class) // CoroutineStart.ATOMIC
 		private suspend fun launchLocked(
 			context: Context,
 			packageName: String,
