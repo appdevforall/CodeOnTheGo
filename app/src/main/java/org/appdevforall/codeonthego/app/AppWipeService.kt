@@ -32,6 +32,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.BuildConfig
+import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -141,7 +142,7 @@ class AppWipeService(
 			// carries no open-fd hazard. The build and .gradle folders Gradle makes inside each project
 			// are fast-deleted so the shred stays fast on a multi-GB workspace. The IDE's .cg folder is
 			// shredded: it is small, and its editor state names the user's files.
-			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles,
+			secureTargets = listOf(projectsRoot()) + dbFiles,
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			// The terminal's home folder: the user's shell history, SSH keys, git config and anything
 			// cloned there, with the IDE's own folder and Gradle's beside them. A wiped install never runs

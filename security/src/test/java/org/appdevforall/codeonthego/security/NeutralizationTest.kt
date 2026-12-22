@@ -130,8 +130,7 @@ class NeutralizationTest {
 	}
 
 	@Test
-	fun `a check that fails hides while a feature is on, and keeps hiding`() {
-		InstantHide.state = armedState(armed = true)
+	fun `a check that fails counts as neutralized, and keeps doing so`() {
 		var calls = 0
 		Neutralization.check = {
 			calls++
@@ -144,19 +143,8 @@ class NeutralizationTest {
 	}
 
 	@Test
-	fun `a check that fails does not lock out a user who armed neither feature`() {
+	fun `a check that fails counts as neutralized with both features off, as a wipe leaves them`() {
 		InstantHide.state = armedState(armed = false)
-		Neutralization.check = { error("PackageManager went away") }
-
-		assertThat(Neutralization.isNeutralized(app)).isFalse()
-	}
-
-	@Test
-	fun `a check that fails hides when whether a feature is on can't be read either`() {
-		InstantHide.state =
-			object : HideState by armedState(armed = false) {
-				override val armed: Boolean get() = error("prefs went away")
-			}
 		Neutralization.check = { error("PackageManager went away") }
 
 		assertThat(Neutralization.isNeutralized(app)).isTrue()

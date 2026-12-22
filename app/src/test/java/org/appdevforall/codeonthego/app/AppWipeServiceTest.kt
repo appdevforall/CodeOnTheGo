@@ -24,6 +24,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.utils.Environment
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,6 +68,17 @@ class AppWipeServiceTest {
 			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "home"))
 		} finally {
 			Environment.HOME = saved
+		}
+	}
+
+	@Test
+	fun `the wipe deletes the projects folder even when the folders were not set up`() {
+		val saved = Environment.PROJECTS_DIR
+		Environment.PROJECTS_DIR = null
+		try {
+			assertThat(AppWipeService(context).buildPlan().secureTargets).contains(projectsRoot())
+		} finally {
+			Environment.PROJECTS_DIR = saved
 		}
 	}
 

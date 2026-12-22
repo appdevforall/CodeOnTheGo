@@ -64,8 +64,8 @@ class CryptogramActivity : AppCompatActivity() {
 		 * disguise is engaged: hidden or neutralized. A stealth icon tapped on an install that is neither is
 		 * left over from a restore that failed halfway, beside the real icon. Disabling the real icon there
 		 * would leave the tamper fingerprint once both features are off, locking an install that was never
-		 * wiped in the disguise. A read that fails counts as [InstantHide.failClosed] says: engaged while
-		 * either feature is on, even at the cost of that lockout.
+		 * wiped in the disguise. A hidden flag that can't be read counts as [InstantHide.failClosed] says, and
+		 * a neutralized check that fails counts as neutralized, even at the cost of that lockout.
 		 */
 		internal fun healLauncherIcons(
 			context: Context,
@@ -73,7 +73,7 @@ class CryptogramActivity : AppCompatActivity() {
 		) {
 			val engaged =
 				runCatching { state.hidden }.getOrElse { InstantHide.failClosed(state) } ||
-					runCatching { state.neutralized(context) }.getOrElse { InstantHide.failClosed(state) }
+					runCatching { state.neutralized(context) }.getOrDefault(true)
 			if (engaged) LauncherAliasManager.reconcile(context, disguiseActive = true)
 		}
 	}
@@ -454,14 +454,17 @@ class CryptogramActivity : AppCompatActivity() {
 
 	override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
 		exitGestureDetector.onTouchEvent(ev)
-		if (SecurityPreferences.instantWipeEnabled) {
+		if (wipeArmed) {
 			wipeDetector.onTouchEvent(ev)
 		}
 		return super.dispatchTouchEvent(ev)
 	}
 
+	// A read that fails counts as on, so the gesture still wipes: an error wipes.
+	private val wipeArmed: Boolean get() = runCatching { SecurityPreferences.instantWipeEnabled }.getOrDefault(true)
+
 	private fun triggerInstantWipe() {
-		if (!SecurityPreferences.instantWipeEnabled || isFinishing) return
+		if (!wipeArmed || isFinishing) return
 		(applicationContext as? WipeServiceProvider)?.wipeService?.trigger(this)
 	}
 }

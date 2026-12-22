@@ -159,6 +159,44 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a wiped install whose hidden flag can't be read still goes to the disguise`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = false
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = true
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+	}
+
+	@Test
+	fun `a trigger whose arm flag can't be read still hides`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed: Boolean get() = error("prefs went away")
+				override val wipeArmed = false
+				override var hidden = false
+
+				override fun neutralized(context: Context) = false
+			}
+		val activity = focusedActivity().get()
+
+		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(hides).isEqualTo(1)
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
 	fun `a hide trigger whose read fails still hides`() {
 		var failReads = false
 		InstantHide.state =

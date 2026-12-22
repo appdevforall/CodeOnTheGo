@@ -61,8 +61,9 @@ internal class SecurityController(
 		private const val INACTIVITY_TIMEOUT_MS = 60_000L
 	}
 
-	private val enabled: Boolean get() = state.armed
-	private val wipeEnabled: Boolean get() = state.wipeArmed
+	// A read that fails counts as on, so every trigger still hides or wipes: an error hides or wipes.
+	private val enabled: Boolean get() = runCatching { state.armed }.getOrDefault(true)
+	private val wipeEnabled: Boolean get() = runCatching { state.wipeArmed }.getOrDefault(true)
 
 	private val triggersOn: Boolean get() = enabled && gesturesEnabled
 
@@ -213,8 +214,8 @@ internal class SecurityController(
 	private fun triggerInstantHide() {
 		// Every IDE activity keeps a screen-off receiver while paused, so one broadcast reaches them all;
 		// the first hides, and a second would restart the disguise and reset its puzzle.
-		// A read that fails goes on to hide: an error hides.
-		if (activity.isFinishing || runCatching { !enabled || state.hidden }.getOrDefault(false)) return
+		// A hidden flag that can't be read goes on to hide.
+		if (activity.isFinishing || !enabled || runCatching { state.hidden }.getOrDefault(false)) return
 		runCatching { state.hidden = true }
 		LauncherAliasManager.setStealthMode(activity, true)
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
@@ -224,8 +225,7 @@ internal class SecurityController(
 	}
 
 	private fun triggerInstantWipe() {
-		// A read that fails goes on to wipe.
-		if (activity.isFinishing || runCatching { !wipeEnabled }.getOrDefault(false)) return
+		if (activity.isFinishing || !wipeEnabled) return
 		(activity.applicationContext as? WipeServiceProvider)?.wipeService?.trigger(activity)
 	}
 }

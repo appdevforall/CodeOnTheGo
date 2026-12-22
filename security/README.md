@@ -6,11 +6,12 @@ Breaker"), swaps the launcher name/icon, and masks the app in Recents. The disgu
 restarts and reboots until the user performs the exit gesture. Instant Hide is **off by default**;
 the user arms it in Settings → Security.
 
-**An error hides.** A user who armed Instant Hide or Instant Wipe may be in danger, so while either is
-on, or when that can't be read, a check or read that fails on the hide path counts as hidden or
-neutralized (`InstantHide.failClosed`, used by `redirectIfHidden`, `Neutralization` and the disguise's
-icon repair), and a trigger whose read fails hides or wipes anyway. Locking the user in the disguise is
-the safer failure; there is no retry or recovery. A user who armed neither is not locked out by one.
+**An error hides.** A user who armed Instant Hide or Instant Wipe may be in danger. A neutralized check
+that fails counts as neutralized (`Neutralization`). A hidden flag that can't be read counts as hidden
+while either feature is on, or when that can't be read either (`InstantHide.failClosed`), so a user who
+armed neither is not locked out by it. An arm flag that can't be read counts as on, so a trigger still
+hides or wipes. Locking the user in the disguise, or wiping their work, is the safer failure; there is
+no retry or recovery.
 
 ## Triggers (when armed)
 
@@ -68,7 +69,7 @@ shows no icon rather than the real one beside the disguise (ADFA-6507).
 `LauncherAliasManager.reconcile` repairs a swap left half done: the disguise and `LauncherActivity`
 each check, as they start, that the launcher shows only their own icon, and redo the swap if it
 shows both icons or neither. The disguise does this only when it reads that it is hidden or
-neutralized, or a read fails while a feature is on. A stealth icon tapped beside the real one on an
+neutralized, or can't tell (see above). A stealth icon tapped beside the real one on an
 install that is neither is left from a failed restore, and making it the only icon would look like the
 tamper fingerprint once both features are off. The exit gesture, or the next start of the IDE,
 restores the real icon alone.
@@ -123,7 +124,7 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   before it finishes waits for it, and a wipe in the running process marks the answer at once. An
   answer found before the user unlocked the phone after a restart (Direct Boot), when neither the
   markers nor the prefs can be read, is checked again after unlock. A check that fails is not run
-  again in the process, and counts as `InstantHide.failClosed` says. Until that unlock the security
+  again in the process, and counts as neutralized. Until that unlock the security
   features do nothing: `SecurityPreferences` reads every flag as false and drops writes, and the
   tamper check answers no. After it they read the real settings, even in a process started before
   the unlock, whose shared `prefManager` stays on the empty device-protected storage.

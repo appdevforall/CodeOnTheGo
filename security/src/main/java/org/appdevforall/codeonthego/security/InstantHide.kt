@@ -59,9 +59,10 @@ object InstantHide {
 		get() = runCatching { state.hidden }.getOrElse { failClosed(state) }
 
 	/**
-	 * What a read that fails on the hide path counts as: hidden while Instant Hide or Instant Wipe is on,
-	 * or when that can't be read either. A user who armed either may be in danger, so an error hides; a
-	 * user who armed neither is not locked out by one.
+	 * What a hidden flag that can't be read counts as: hidden while Instant Hide or Instant Wipe is on, or
+	 * when that can't be read either. A user who armed either may be in danger, so an error hides; a user
+	 * who armed neither is not locked out by one. Not for the neutralized check: a wipe and a data clear
+	 * both leave the features off, so a failed one counts as neutralized whatever they read.
 	 */
 	internal fun failClosed(state: HideState): Boolean = runCatching { state.armed || state.wipeArmed }.getOrDefault(true)
 
@@ -89,11 +90,14 @@ object InstantHide {
 	 * is asked only when the hidden flag is clear, and [Neutralization] answers it from memory. An entry
 	 * point whose onCreate does work calls this right after `super.onCreate` and returns when it is true,
 	 * so the work never starts; the lifecycle callback has already redirected, and this does not repeat it.
-	 * A read that fails counts as [failClosed] says.
+	 * A hidden flag that can't be read counts as [failClosed] says, and the neutralized check is still asked.
 	 */
 	fun redirectIfHidden(activity: Activity): Boolean {
 		if (activity is CryptogramActivity) return false
-		if (!runCatching { state.hidden || state.neutralized(activity) }.getOrElse { failClosed(state) }) return false
+		val engaged =
+			runCatching { state.hidden }.getOrElse { failClosed(state) } ||
+				runCatching { state.neutralized(activity) }.getOrDefault(true)
+		if (!engaged) return false
 		if (!activity.isFinishing) showDisguise(activity, disguiseIntent(activity))
 		return true
 	}
