@@ -52,6 +52,7 @@ import org.appdevforall.codeonthego.app.DeviceProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.IDEApplication
 import org.appdevforall.codeonthego.databinding.LayoutDialogPrivacyConsentBinding
 import org.appdevforall.codeonthego.databinding.LayoutOnboardingPermissionsBinding
+import org.appdevforall.codeonthego.documentation.OffDeviceRequests
 import org.appdevforall.codeonthego.events.InstallationEvent
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
@@ -447,6 +448,7 @@ class PermissionsFragment :
 		binding.privacyAccept.setOnClickListener {
 			StatPreferences.telemetryConsent = TelemetryConsent.GRANTED
 			DeviceProtectedApplicationLoader.onTelemetryConsentGranted(IDEApplication.instance)
+			OffDeviceRequests.setOffline(false)
 			dialog.dismiss()
 		}
 

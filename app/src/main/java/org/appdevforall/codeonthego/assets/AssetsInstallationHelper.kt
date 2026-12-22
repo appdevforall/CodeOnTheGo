@@ -2,8 +2,10 @@ package org.appdevforall.codeonthego.assets
 
 import android.content.Context
 import android.os.StatFs
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.aayushatharva.brotli4j.Brotli4jLoader
+import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -19,7 +21,10 @@ import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
 import org.adfa.constants.LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME
 import org.adfa.constants.TEMPLATE_CORE_ARCHIVE
+import org.appdevforall.codeonthego.app.TermuxApplicationLoader
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
+import org.appdevforall.codeonthego.indexing.jvm.PrebuiltIndexBuilder
+import org.appdevforall.codeonthego.indexing.jvm.PrebuiltLibraries
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.ContainedPathResolver
 import org.appdevforall.codeonthego.utils.ContainedPathResolver.Resolution
@@ -112,6 +117,7 @@ object AssetsInstallationHelper {
 				return@withContext Result.Failure(cause, errorMessage = msg, shouldReportToGlitchTip = !isMissingAsset)
 			}
 
+			TermuxApplicationLoader.trustProjectRepositoriesIfPrefixExists()
 			return@withContext Result.Success
 		}
 
@@ -185,6 +191,9 @@ object AssetsInstallationHelper {
 					}
 				}
 
+			// From the APK's own assets, so it needs none of the entries and runs beside them.
+			val prebuiltIndexJob = async { buildPrebuiltSymbolIndex(context, entryStatusMap) }
+
 			val progressUpdater =
 				launch {
 					var previousSnapshot = ""
@@ -229,7 +238,7 @@ object AssetsInstallationHelper {
 				}
 
 			// wait for all jobs to complete
-			installerJobs.joinAll()
+			(installerJobs + prebuiltIndexJob).joinAll()
 
 			// then cancel progress updater
 			progressUpdater.cancel()
@@ -252,6 +261,41 @@ object AssetsInstallationHelper {
 			runCatching { stagingDir.deleteRecursively() }
 				.onFailure { e -> logger.warn("Failed to delete staging directory {}", stagingDir, e) }
 		}
+	}
+
+	/**
+	 * Builds the JVM symbol index from the libraries CoGo ships prebuilt (ADFA-7441), shown in the progress
+	 * as one more entry. A failure does not fail the installation: it only costs speed, as the index then
+	 * imports or scans each library when a project first needs it. It is reported to GlitchTip, since it
+	 * means a shipped file or the device is at fault. [LinkageError] is caught too: Brotli's native library
+	 * failing to load throws one. So is [OutOfMemoryError]: an import holds a library's strings in memory
+	 * while the other assets extract, and the build has by then closed and deleted its file.
+	 */
+	@VisibleForTesting
+	internal suspend fun buildPrebuiltSymbolIndex(
+		context: Context,
+		status: MutableMap<String, String>,
+	) {
+		status[PrebuiltLibraries.ASSET_DIR] = STATUS_INSTALLING
+		try {
+			PrebuiltLibraries.fromAssets(context)?.let { libraries ->
+				PrebuiltIndexBuilder.build(context, libraries) { library, e ->
+					Sentry.captureException(IllegalStateException("Prebuilt library ${library.file} not imported", e))
+				}
+			}
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
+			Sentry.captureException(e)
+		} catch (e: LinkageError) {
+			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
+			Sentry.captureException(e)
+		} catch (e: OutOfMemoryError) {
+			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
+			Sentry.captureException(e)
+		}
+		status[PrebuiltLibraries.ASSET_DIR] = STATUS_FINISHED
 	}
 
 	/** Logs [e] with [prefix], then rethrows it -- never swallow-and-return here. */
