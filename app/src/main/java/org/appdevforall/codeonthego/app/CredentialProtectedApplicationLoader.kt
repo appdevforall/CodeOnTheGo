@@ -315,10 +315,13 @@ internal object CredentialProtectedApplicationLoader :
 
 	private const val COLLATERAL_CRASH_WINDOW_MS = 3000L
 
+	/** Where a crash's stack trace is written, beside the projects folder. A wipe shreds it. */
+	internal fun crashLog(): File = File(FileUtil.getExternalStorageDir(), "idelog.txt")
+
 	private fun writeException(throwable: Throwable?) =
 		runCatching {
 			// ignore errors
-			File(FileUtil.getExternalStorageDir(), "idelog.txt")
+			crashLog()
 				.writer()
 				.buffered()
 				.use { outputStream ->

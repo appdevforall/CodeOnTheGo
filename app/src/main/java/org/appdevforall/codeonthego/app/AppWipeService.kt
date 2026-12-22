@@ -42,7 +42,6 @@ import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.EnvironmentQuickBuildPaths
-import org.appdevforall.codeonthego.quickbuild.PreferencesQuickBuildHistoryStore
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
 import org.appdevforall.codeonthego.security.AppProcessKiller
 import org.appdevforall.codeonthego.security.GradleCacheDirs
@@ -147,19 +146,22 @@ class AppWipeService(
 			// carries no open-fd hazard. The build and .gradle folders Gradle makes inside each project
 			// are fast-deleted so the shred stays fast on a multi-GB workspace. The IDE's .cg folder is
 			// shredded: it is small, and its editor state names the user's files.
-			secureTargets = listOf(projectsRoot()) + dbFiles,
+			// The crash log beside the projects folder holds stack traces, which name projects and files.
+			secureTargets = listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog()) + dbFiles,
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			// The terminal's home folder: the user's shell history, SSH keys, git config and anything
 			// cloned there, with the IDE's own folder and Gradle's beside them. A wiped install never runs
 			// the IDE again, so the SDK in it need not survive. Build output lives outside the projects
 			// since ADFA-4930, and Quick Build's scratch beside it; both hold the compiled app, and the
-			// build output's folder names carry the project names. The cache holds the build's log. The
-			// terminal's prefix goes last, as it is large and almost all packages: the system git config
-			// (`git config --system`) is in its etc, and its tmp can hold a clone.
+			// build output's folder names carry the project names. The plugins keep their files and data
+			// in theirs, and the cache holds the build's log. The terminal's prefix goes last, as it is
+			// large and almost all packages: the system git config (`git config --system`) is in its etc,
+			// and its tmp can hold a clone.
 			fastDeleteTargets =
 				listOf(Environment.HOME ?: File(app.filesDir, "home")) +
 					File(app.noBackupFilesDir, BuildOutputLocation.DIR_NAME) +
 					EnvironmentQuickBuildPaths(app).projectScratchRoot +
+					File(app.filesDir, "plugins") +
 					app.cacheDir +
 					(Environment.PREFIX ?: File(app.filesDir, "usr")),
 			markerFiles = listOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
@@ -168,11 +170,10 @@ class AppWipeService(
 
 	/**
 	 * Removes what opens the user's accounts or names their work outside the wiped folders: the saved Git
-	 * login, the settings that name a project, a file or the Git author, Quick Build's history (keyed by
-	 * project path), the plugins' settings and secrets, and every Keystore key the app holds, so no copy
-	 * of a secret left on the flash can be read. Each is on disk when this returns. A real wipe runs it
-	 * once the other processes are gone and the project is closed, before the shred, which can run for
-	 * minutes.
+	 * login, the settings that name a project, a file or the Git author, every other settings file, and
+	 * every Keystore key the app holds, so no copy of a secret left on the flash can be read. Each is on
+	 * disk when this returns. A real wipe runs it once the other processes are gone and the project is
+	 * closed, before the shred, which can run for minutes.
 	 */
 	internal fun clearAccounts() {
 		runCatching { GitCredentialsManager(app).destroy() }
@@ -185,12 +186,15 @@ class AppWipeService(
 				EditorHandlerActivity.PREF_KEY_OPEN_PLUGIN_TABS,
 			)
 		}
-		// A plugin's settings and secrets are in files of its own, named for it.
+		// Every other settings file goes whole: Quick Build's history is keyed by project path, and a
+		// plugin can keep settings and secrets under any name. The main one keeps the security settings,
+		// which the wipe blanks last.
+		val main = "${app.packageName}_preferences"
 		File(app.filesDir.parentFile, "shared_prefs")
 			.list()
 			.orEmpty()
 			.map { it.removeSuffix(".xml") }
-			.filter { it == PreferencesQuickBuildHistoryStore.PREFS_NAME || it.startsWith("plugin_") }
+			.filter { it != main }
 			.forEach { name ->
 				runCatching {
 					app

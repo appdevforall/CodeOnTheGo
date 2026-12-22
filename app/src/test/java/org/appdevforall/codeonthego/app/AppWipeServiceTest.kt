@@ -25,12 +25,13 @@ import android.os.Bundle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.preferences.internal.GitPreferences
-import org.appdevforall.codeonthego.quickbuild.PreferencesQuickBuildHistoryStore
 import org.appdevforall.codeonthego.utils.Environment
+import org.appdevforall.codeonthego.utils.FileUtil
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -77,19 +78,27 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `the wipe deletes the cache, and the terminal's prefix last, set up or not`() {
+	fun `the wipe deletes the plugins and the cache, and the terminal's prefix last, set up or not`() {
 		val saved = Environment.PREFIX
 		try {
 			// Its etc holds the system git config, and its tmp can hold a clone.
 			Environment.PREFIX = File(context.filesDir, "usr")
 			val targets = AppWipeService(context).buildPlan().fastDeleteTargets
 			assertThat(targets).contains(context.cacheDir)
+			// Each plugin's files and data are in its folder there.
+			assertThat(targets).contains(File(context.filesDir, "plugins"))
 			assertThat(targets.last()).isEqualTo(File(context.filesDir, "usr"))
 			Environment.PREFIX = null
 			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets.last()).isEqualTo(File(context.filesDir, "usr"))
 		} finally {
 			Environment.PREFIX = saved
 		}
+	}
+
+	@Test
+	fun `the wipe shreds the crash log, whose stack traces name projects and files`() {
+		assertThat(AppWipeService(context).buildPlan().secureTargets)
+			.contains(File(FileUtil.getExternalStorageDir(), "idelog.txt"))
 	}
 
 	@Test
@@ -116,7 +125,7 @@ class AppWipeServiceTest {
 
 	// What a wipe must remove: the Git login as GitCredentialsManager stores it (saving goes through the
 	// Android Keystore, which Robolectric lacks), settings that name the user's work, Quick Build's
-	// history and a plugin's secrets.
+	// history, a plugin's secrets, and a file a plugin opened under a name of its choosing.
 	private fun seedAccounts() {
 		context
 			.getSharedPreferences("git_credentials_prefs", Context.MODE_PRIVATE)
@@ -131,23 +140,29 @@ class AppWipeServiceTest {
 			.edit()
 			.putString(EditorHandlerActivity.PREF_KEY_OPEN_FILES_CACHE, "/sdcard/CodeOnTheGoProjects/MyApp/Secret.kt")
 			.commit()
-		prefs(
-			PreferencesQuickBuildHistoryStore.PREFS_NAME,
-		).edit().putBoolean("/sdcard/CodeOnTheGoProjects/MyApp::hasUsedQuickBuild", true).commit()
+		prefs("quick_build_mode").edit().putBoolean("/sdcard/CodeOnTheGoProjects/MyApp::hasUsedQuickBuild", true).commit()
 		prefs("plugin_org.example.ai_secrets").edit().putString("api_token", "x").commit()
+		prefs("AgentPrefs").edit().putString("last_prompt", "fix /sdcard/CodeOnTheGoProjects/MyApp").commit()
 	}
 
 	private fun prefs(name: String) = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
 	@Test
-	fun `a wipe clears the saved Git login, Quick Build's history and the plugins' files`() {
+	fun `a wipe clears every settings file but the main one, whose other settings it keeps`() {
 		seedAccounts()
+		// The main file holds the security settings, which the wipe blanks last.
+		PreferenceManager
+			.getDefaultSharedPreferences(context)
+			.edit()
+			.putBoolean("unrelated", true)
+			.commit()
 
 		AppWipeService(context).clearAccounts()
 
-		assertThat(prefs("git_credentials_prefs").all).isEmpty()
-		assertThat(prefs(PreferencesQuickBuildHistoryStore.PREFS_NAME).all).isEmpty()
-		assertThat(prefs("plugin_org.example.ai_secrets").all).isEmpty()
+		listOf("git_credentials_prefs", "quick_build_mode", "plugin_org.example.ai_secrets", "AgentPrefs").forEach {
+			assertWithMessage(it).that(prefs(it).all).isEmpty()
+		}
+		assertThat(PreferenceManager.getDefaultSharedPreferences(context).getBoolean("unrelated", false)).isTrue()
 	}
 
 	@Test
