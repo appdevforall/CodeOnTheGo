@@ -19,12 +19,14 @@ A plugin is a standalone Android module that compiles to a `.cgp` file
 
 ```
 my-plugin/
+├── README.md                        # Shown offline from the plugin's details
 ├── build.gradle.kts
 ├── proguard-rules.pro
 ├── settings.gradle.kts
 └── src/main/
     ├── AndroidManifest.xml          # All plugin metadata lives here
     ├── assets/                      # Theme icons go here (PNG/WebP)
+    │   ├── docs/index.html          # Shown offline from the plugin's details
     │   ├── icon_day.png
     │   └── icon_night.png
     ├── kotlin/.../MyPlugin.kt       # Implements IPlugin
@@ -246,6 +248,27 @@ device:
 
 Useful for confirming the install actually unpacked the files (see
 [Troubleshooting](#troubleshooting) below).
+
+## Readme and documentation
+
+Users read a plugin's readme and HTML documentation offline, from **Open readme**
+and **Open documentation** in the plugin's details in the Add-ons Manager. Each
+button appears only when the `.cgp` carries that file.
+
+- **Readme:** keep a `README.md` next to `build.gradle.kts`. The plugin builder
+  packages it as `assets/cgp-readme.md`; there is nothing to declare. It is shown
+  with basic Markdown formatting: tables show as plain text, and images don't
+  load because only the readme itself is packaged.
+- **Documentation:** put HTML pages under `src/main/assets/docs/`, starting at
+  `index.html`. Link pages, stylesheets and images under `docs/` with relative
+  paths. Code on the Go opens them from the device and asks before following a
+  link to the web.
+
+To check what a build carries:
+
+```bash
+unzip -l my-plugin/build/plugin/my-plugin.cgp | grep -E 'cgp-readme.md|assets/docs/'
+```
 
 ## Building & installing
 
