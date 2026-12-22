@@ -15,7 +15,6 @@ import org.appdevforall.codeonthego.gradle.quickbuild.QuickBuildGenerateSourcesT
 import org.appdevforall.codeonthego.gradle.quickbuild.QuickBuildPayloadDexTask
 import org.appdevforall.codeonthego.gradle.quickbuild.QuickBuildPayloadTransformTask
 import org.appdevforall.codeonthego.gradle.quickbuild.QuickBuildProxyAppReportTask
-import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_LOG_SENDER_AAR
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_QUICK_BUILD_BASELINE_GENERATION
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_QUICK_BUILD_RUNTIME_AAR
 import org.gradle.api.GradleException
@@ -23,7 +22,6 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition
-import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.FileCollection
 import org.gradle.api.logging.Logging
 import java.io.File
@@ -258,10 +256,7 @@ class QuickBuildPlugin : Plugin<Project> {
 				task.manifestInfoFile.set(generate.flatMap { it.manifestInfoFile })
 				task.compileClasspath.from(variant.compileClasspath)
 				task.runtimeClasspath.from(classesJars(variant.runtimeConfiguration, project))
-				// A proxied component's class can arrive on the RUNTIME-only classpath
-				// (CoGo's injected LogSender AAR carries the LogSenderInstaller provider):
-				// javac needs the superclass, so the injected AAR joins the proxy classpath.
-				task.runtimeAar.addRuntimeAars(project, runtimeAar)
+				task.runtimeAar.from(runtimeAar)
 				task.bootClasspath.from(bootClasspath)
 				task.minApiLevel.set(payloadMinApi)
 				task.proxyClasses.set(buildDirectory.dir("$variantDir/proxy-classes"))
@@ -361,24 +356,6 @@ class QuickBuildPlugin : Plugin<Project> {
 					.joinToString(":")
 			}.distinct()
 			.sorted()
-
-	/**
-	 * Wires the quick-build runtime AAR, plus CoGo's injected LogSender AAR when configured - the
-	 * runtime-only classpath a component's class can resolve from even though it never appears on
-	 * the variant compile classpath (the LogSender service is the one shipping case).
-	 */
-	private fun ConfigurableFileCollection.addRuntimeAars(
-		project: Project,
-		runtimeAar: File,
-	) {
-		from(runtimeAar)
-		project.findProperty(PROPERTY_LOG_SENDER_AAR)?.let { aarPath ->
-			val logsenderAar = File(aarPath.toString())
-			if (logsenderAar.isFile) {
-				from(logsenderAar)
-			}
-		}
-	}
 
 	/**
 	 * Every dependency's classes as jars: a lenient `ArtifactView` over [configuration] (the
