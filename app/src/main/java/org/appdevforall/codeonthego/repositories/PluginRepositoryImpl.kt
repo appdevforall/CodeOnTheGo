@@ -8,8 +8,12 @@ import org.appdevforall.codeonthego.plugins.PluginInfo
 import org.appdevforall.codeonthego.plugins.PluginMetadata
 import org.appdevforall.codeonthego.plugins.manager.core.PluginBuildFiles
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
+import org.appdevforall.codeonthego.plugins.manager.documentation.PluginOfflineDocs
 import org.appdevforall.codeonthego.plugins.manager.loaders.toPluginMetadata
+import org.commonmark.parser.Parser
+import org.commonmark.renderer.html.HtmlRenderer
 import java.io.File
+import java.io.FileNotFoundException
 
 /**
  * Implementation of PluginRepository
@@ -21,6 +25,7 @@ class PluginRepositoryImpl(
 ) : PluginRepository {
 	private companion object {
 		private const val TAG = "PluginRepository"
+		private const val README_PAGE = "readme.html"
 	}
 
 	private val pluginManager: PluginManager?
@@ -198,8 +203,61 @@ class PluginRepositoryImpl(
 			}
 		}
 
+	override suspend fun getOfflineDocs(pluginId: String): Result<PluginOfflineDocs> =
+		withContext(Dispatchers.IO) {
+			runCatching {
+				val manager =
+					pluginManager
+						?: throw IllegalStateException("Plugin system not available")
+				manager.getOfflineDocs(pluginId) ?: throw IllegalStateException("Plugin not loaded: $pluginId")
+			}.onFailure { exception ->
+				Log.e(TAG, "Failed to read offline docs of plugin: $pluginId", exception)
+			}
+		}
+
+	override suspend fun prepareReadmePage(pluginId: String): Result<File> =
+		prepareOfflineDocsPage(pluginId) { docsDir ->
+			val markdown = File(docsDir, PluginOfflineDocs.README_FILE).readText()
+			File(docsDir, README_PAGE).apply { writeText(markdownToHtmlPage(markdown)) }
+		}
+
+	override suspend fun prepareDocumentationPage(pluginId: String): Result<File> =
+		prepareOfflineDocsPage(pluginId) { docsDir ->
+			File(docsDir, PluginOfflineDocs.DOCUMENTATION_INDEX_FILE).takeIf { it.isFile }
+				?: throw FileNotFoundException(PluginOfflineDocs.DOCUMENTATION_INDEX_FILE)
+		}
+
+	private suspend fun prepareOfflineDocsPage(
+		pluginId: String,
+		page: (docsDir: File) -> File,
+	): Result<File> =
+		withContext(Dispatchers.IO) {
+			runCatching {
+				val manager =
+					pluginManager
+						?: throw IllegalStateException("Plugin system not available")
+				val docsDir = manager.extractOfflineDocs(pluginId) ?: throw IllegalStateException("Plugin not loaded: $pluginId")
+				page(docsDir)
+			}.onFailure { exception ->
+				Log.e(TAG, "Failed to open offline docs of plugin: $pluginId", exception)
+			}
+		}
+
 	override fun isPluginManagerAvailable(): Boolean {
 		val available = pluginManager != null
 		return available
 	}
+}
+
+private const val PAGE_STYLE =
+	"body{font-family:sans-serif;line-height:1.5;margin:16px;overflow-wrap:break-word}" +
+		"pre{overflow-x:auto;padding:8px;background:rgba(128,128,128,.15)}" +
+		"img{max-width:100%}"
+
+private fun markdownToHtmlPage(markdown: String): String {
+	val body = HtmlRenderer.builder().build().render(Parser.builder().build().parse(markdown))
+	return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
+		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+		"<meta name=\"color-scheme\" content=\"light dark\">" +
+		"<style>$PAGE_STYLE</style></head><body>$body</body></html>"
 }
