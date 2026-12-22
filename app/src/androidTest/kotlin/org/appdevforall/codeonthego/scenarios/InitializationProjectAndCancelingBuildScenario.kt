@@ -228,11 +228,12 @@ class InitializationProjectAndCancelingBuildScenario(
 				val closeDrawer = targetContext.getString(R.string.cd_drawer_close)
 				val closeProject = targetContext.getString(R.string.title_close_project)
 				val closeWithoutSaving = targetContext.getString(R.string.close_without_saving)
+				val closeButtonLabels = "${Regex.escape(closeWithoutSaving)}|${Regex.escape(targetContext.getString(R.string.close))}"
 				val saveAndClose = targetContext.getString(R.string.save_and_close)
 
 				fun findCloseDialogButton() =
 					listOf(
-						UiSelector().text(closeWithoutSaving),
+						UiSelector().textMatches(closeButtonLabels),
 						UiSelector().textContains("without saving"),
 						UiSelector().text(saveAndClose),
 					).firstNotNullOfOrNull { selector ->
@@ -337,7 +338,7 @@ class InitializationProjectAndCancelingBuildScenario(
 
 				val closeButton =
 					listOf(
-						UiSelector().text(closeWithoutSaving),
+						UiSelector().textMatches(closeButtonLabels),
 						UiSelector().textContains("without saving"),
 						UiSelector().text(saveAndClose),
 					).firstNotNullOfOrNull { selector ->
@@ -359,7 +360,7 @@ class InitializationProjectAndCancelingBuildScenario(
 
 						val fallbackCloseButton =
 							listOf(
-								UiSelector().text(closeWithoutSaving),
+								UiSelector().textMatches(closeButtonLabels),
 								UiSelector().textContains("without saving"),
 								UiSelector().text(saveAndClose),
 							).firstNotNullOfOrNull { selector ->
