@@ -1,0 +1,110 @@
+name: Release sqlite-android AAR (manual)
+
+# Publishes the sqlite-android AAR (subprojects/sqlite-android: requery's sqlite-android on our SQLite) to
+# the moving sqlite-android-latest release, from which dev-assets fetches it into the templates that use
+# it (ADFA-7451).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-sqlite-android
+  cancel-in-progress: false
+
+jobs:
+
+  release-sqlite-android:
+    runs-on: self-hosted
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Check the vendored requery and SQLite
+        run: subprojects/sqlite-android/vendor.sh --check
+
+      - name: Build the sqlite-android AAR
+        run: |
+          flox activate -d flox/base -- \
+              ./gradlew --console=plain --no-daemon :subprojects:sqlite-android:createSqliteAndroidAar
+
+      - name: Stage sqlite-android release assets
+        run: |
+          mkdir -p .release
+          cp subprojects/sqlite-android/build/libs/sqlite-android.aar .release/sqlite-android.aar
+          ( cd .release && sha256sum sqlite-android.aar > checksums.txt )
+          ls -la .release
+
+      # Once published, the release is updated in place, never deleted, so dev-assets can always
+      # fetch an AAR. If any step of the update fails, the previous assets (downloaded first) and
+      # tag are put back.
+      - name: Update sqlite-android-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: flox activate -d flox/base -- bash -eo pipefail {0}
+        run: |
+          TARGET_SHA="$(git rev-parse HEAD)"
+          NOTES="built from ${TARGET_SHA} on $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+          # gh release create makes a draft and publishes it once its assets are uploaded, so a first
+          # run that stopped during the upload leaves a draft. It has no tag yet and dev-assets cannot
+          # fetch from it: delete it, and create the release again.
+          if [ "$(gh release view sqlite-android-latest --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete sqlite-android-latest --yes
+          fi
+          # exists PATH: 0 if GitHub has it, 1 if GitHub answers 404; any other error stops the job, so a
+          # failed lookup is never taken for a missing release or tag
+          exists () {
+            local err
+            if err="$(gh api "$1" 2>&1 >/dev/null)"; then return 0; fi
+            if grep -q 'HTTP 404' <<<"$err"; then return 1; fi
+            echo "::error::$1: $err"
+            exit 1
+          }
+          TAG_REF="repos/${GITHUB_REPOSITORY}/git/refs/tags/sqlite-android-latest"
+          if ! exists "repos/${GITHUB_REPOSITORY}/releases/tags/sqlite-android-latest"; then
+            # A release deleted by hand, or one whose creation failed after it was published, can
+            # leave its tag behind. gh release create reuses an existing tag and ignores --target,
+            # which would publish this AAR under the old commit: move the tag first.
+            if exists "repos/${GITHUB_REPOSITORY}/git/ref/tags/sqlite-android-latest"; then
+              gh api -X PATCH "$TAG_REF" -f sha="$TARGET_SHA" -F force=true >/dev/null
+            fi
+            gh release create sqlite-android-latest \
+                --target "$TARGET_SHA" \
+                --latest=false \
+                --title "sqlite-android AAR (latest)" \
+                --notes "$NOTES" \
+                .release/sqlite-android.aar \
+                .release/checksums.txt
+            exit 0
+          fi
+          PREVIOUS_SHA="$(gh api "$TAG_REF" --jq .object.sha)"
+          mkdir -p .previous
+          # A run that stopped during an upload can leave an asset missing. Back up only the assets
+          # that exist: the upload below then replaces the missing ones, so running again repairs it.
+          PREVIOUS_ASSETS="$(gh release view sqlite-android-latest --json assets --jq '.assets[].name')"
+          for asset in sqlite-android.aar checksums.txt; do
+            if grep -qx "$asset" <<<"$PREVIOUS_ASSETS"; then
+              gh release download sqlite-android-latest --dir .previous --pattern "$asset"
+            fi
+          done
+          if ! { gh release upload sqlite-android-latest .release/sqlite-android.aar .release/checksums.txt --clobber &&
+                 gh api -X PATCH "$TAG_REF" -f sha="$TARGET_SHA" -F force=true >/dev/null &&
+                 gh release edit sqlite-android-latest --latest=false --notes "$NOTES"; }; then
+            echo "::error::updating sqlite-android-latest failed; putting back the previous assets and tag"
+            # each is attempted even if the other fails, since bash -e would stop at the first
+            if [ -f .previous/sqlite-android.aar ] && [ -f .previous/checksums.txt ]; then
+              gh release upload sqlite-android-latest .previous/sqlite-android.aar .previous/checksums.txt --clobber ||
+                echo "::error::could not put back the previous assets"
+            else
+              echo "::error::the release lacked an asset before this run, so none are put back; run the workflow again"
+            fi
+            gh api -X PATCH "$TAG_REF" -f sha="$PREVIOUS_SHA" -F force=true >/dev/null ||
+              echo "::error::could not put back the tag at $PREVIOUS_SHA"
+            exit 1
+          fi
