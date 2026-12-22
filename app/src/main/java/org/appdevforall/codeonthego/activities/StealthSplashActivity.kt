@@ -28,8 +28,9 @@ import org.appdevforall.codeonthego.security.InstantHide
  * branding: the OS paints the system starting window from the launched activity's theme before any
  * app code runs, so routing the stealth aliases through [LauncherActivity] (whose `AppTheme.Splash`
  * shows the IDE logo) flashed that logo for ~200ms before the disguise appeared. A stealth alias is
- * only ever enabled while the disguise is engaged, so tapping it must show only the game -- this
- * forwards straight to the cryptogram, never the IDE, reusing a running one so the puzzle survives.
+ * enabled while the disguise is engaged (or, beside the real icon, after a restore that failed halfway),
+ * so tapping it must show only the game -- this forwards straight to the cryptogram, never the IDE,
+ * reusing a running one so the puzzle survives.
  */
 class StealthSplashActivity : Activity() {
 	override fun onCreate(savedInstanceState: Bundle?) {

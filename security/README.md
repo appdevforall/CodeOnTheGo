@@ -61,7 +61,10 @@ A swap disables the default alias first, so if a `PackageManager` call throws mi
 shows no icon rather than the real one beside the disguise (ADFA-6507).
 `LauncherAliasManager.reconcile` repairs a swap left half done: the disguise and `LauncherActivity`
 each check, as they start, that the launcher shows only their own icon, and redo the swap if it
-shows both icons or neither.
+shows both icons or neither. The disguise does this only while hidden or neutralized: a stealth icon
+tapped beside the real one on an install that is neither is left from a failed restore, and making it
+the only icon would look like the tamper fingerprint once both features are off. The exit gesture, or
+the next start of the IDE, restores the real icon alone.
 
 ## Screenshot / Recents masking
 

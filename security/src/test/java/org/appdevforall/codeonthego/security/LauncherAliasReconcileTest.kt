@@ -125,6 +125,56 @@ class LauncherAliasReconcileTest {
 		}
 	}
 
+	private fun stateOf(
+		hidden: Boolean,
+		neutralized: () -> Boolean = { false },
+	): HideState =
+		object : HideState {
+			override val armed = false
+			override val wipeArmed = false
+			override var hidden = hidden
+
+			override fun neutralized(context: Context) = neutralized()
+		}
+
+	@Test
+	fun `the disguise leaves a stealth icon beside the real one when neither hidden nor neutralized`() {
+		// A restore that failed halfway, then both features disarmed, then a tap on the stealth icon.
+		launcherStates.getValue("both icons")()
+		CryptogramActivity.healLauncherIcons(context, stateOf(hidden = false))
+
+		val stealth = LauncherAliasManager.isStealthAliasEnabled(context)
+		val real = LauncherAliasManager.isRealIconEnabled(context)
+		assertThat(stealth).isTrue()
+		assertThat(real).isTrue()
+		// So the next start does not read the install as tampered and lock it in the disguise.
+		val tampered =
+			NeutralizationMarker.isTamperSignature(
+				wiped = false,
+				hideArmed = false,
+				wipeArmed = false,
+				stealthAliasEnabled = stealth,
+				realIconEnabled = real,
+			)
+		assertThat(tampered).isFalse()
+	}
+
+	@Test
+	fun `the disguise heals the icons while hidden, while neutralized, and when the state cannot be read`() {
+		val states =
+			mapOf(
+				"hidden" to stateOf(hidden = true),
+				"neutralized" to stateOf(hidden = false, neutralized = { true }),
+				"unreadable" to stateOf(hidden = false, neutralized = { throw IllegalStateException("no answer") }),
+			)
+		for ((name, state) in states) {
+			launcherStates.getValue("both icons")()
+			CryptogramActivity.healLauncherIcons(context, state)
+			assertWithMessage(name).that(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
+			assertWithMessage(name).that(LauncherAliasManager.isRealIconEnabled(context)).isFalse()
+		}
+	}
+
 	@Test
 	fun `the IDE leaves only the real icon, whatever the launcher showed`() {
 		for ((start, setUp) in launcherStates) {

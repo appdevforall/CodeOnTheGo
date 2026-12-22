@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.security
 
 import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Build
@@ -57,6 +58,21 @@ class CryptogramActivity : AppCompatActivity() {
 		private const val STATE_PUZZLE_INDEX = "puzzle_index"
 		private const val STATE_CIPHER = "cipher"
 		private const val STATE_REPLACEMENTS = "replacements"
+
+		/**
+		 * Makes the stealth icon the only launcher icon, healing a partial swap (ADFA-6507), while the
+		 * disguise is engaged: hidden or neutralized. A stealth icon tapped on an install that is neither is
+		 * left over from a restore that failed halfway, beside the real icon. Disabling the real icon there
+		 * would leave the tamper fingerprint once both features are off, locking an install that was never
+		 * wiped in the disguise. If the state cannot be read, it heals, failing hidden.
+		 */
+		internal fun healLauncherIcons(
+			context: Context,
+			state: HideState = InstantHide.state,
+		) {
+			val engaged = runCatching { state.hidden || state.neutralized(context) }.getOrDefault(true)
+			if (engaged) LauncherAliasManager.reconcile(context, disguiseActive = true)
+		}
 	}
 
 	private lateinit var binding: ActivityCryptogramBinding
@@ -122,11 +138,10 @@ class CryptogramActivity : AppCompatActivity() {
 			GestureDetectorHelper.SlowDoubleThreeFingerTapDetector(this) { exitDisguiseMode() }
 		wipeDetector = GestureDetectorHelper.CircleGestureDetector(this) { triggerInstantWipe() }
 
-		// ADFA-6507 (wipe-aware reconcile): CryptogramActivity is only ever the disguise (every launch
-		// site reaches it hidden, wiped, tampered, or via a stealth alias), so the stealth alias must be
-		// the only launcher icon. This heals a partial swap that left the real icon, or no icon, and
-		// cannot restore the real one, so it can't break the disguise or the tamper signal.
-		LauncherAliasManager.reconcile(this, disguiseActive = true)
+		// ADFA-6507 (wipe-aware reconcile): while hidden, wiped or tampered, the stealth alias must be the
+		// only launcher icon. This heals a partial swap that left the real icon, or no icon, and cannot
+		// restore the real one, so it can't break the disguise or the tamper signal.
+		healLauncherIcons(this)
 
 		binding.btnCheckSolution.setOnClickListener { checkSolution() }
 		binding.btnNextPuzzle.setOnClickListener {
