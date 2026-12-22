@@ -105,6 +105,7 @@ sealed class PluginManagerUiEffect {
 	data class ShowError(
 		@param:StringRes @get:StringRes val messageResId: Int,
 		val formatArgs: List<Any> = emptyList(),
+		val copyable: Boolean = false,
 	) : PluginManagerUiEffect()
 
 	data class ShowSuccess(
