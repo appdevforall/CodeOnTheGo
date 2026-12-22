@@ -115,8 +115,9 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   behind the first pass. One wipe runs at a time (`WipeGate` in `AppWipeService`); a dry run lets the
   next one start when it ends.
 - **Neutralize** (`NeutralizationMarker`): a wipe writes `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
-  markers before its teardown, so a process death during the wipe still leaves the install wiped, and
-  blanks the prefs last. Every activity, not only the launcher, then goes to the
+  markers before its teardown, so a process death after they are written still leaves the install wiped,
+  and blanks the prefs last. A death before then, while the wipe is being planned, leaves a hidden
+  install with its work in place, which the exit gesture restores. Every activity, not only the launcher, then goes to the
   disguise whenever a marker is present (`HideState.neutralized`, read by `InstantHide.redirectIfHidden`). **Tamper**: clearing app data strips the markers but the launcher stealth alias
   survives, so blank prefs + a stealth icon in place of the real one (any stealth alias enabled, the real
   icon disabled) + no marker is treated as tamper and also neutralizes. The real icon beside a stealth one
