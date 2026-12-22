@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.utils
 
-import org.appdevforall.codeonthego.lsp.kotlin.actions.OrganizeImportsAction
+import org.appdevforall.codeonthego.lsp.kotlin.actions.computeOrganizeEdit
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.models.Range
@@ -32,7 +32,7 @@ class OrganizeImportsEndToEndTest : KtLspTest() {
 		val mainPath = env.sourceRoots.first().resolve("Main.kt")
 
 		// Drive the action's real plumbing: fetch-before-read ordering + full guard chain.
-		val edits = OrganizeImportsAction().computeOrganizeEdit(env, mainPath, ICancelChecker.NOOP)
+		val edits = computeOrganizeEdit(env, mainPath, ICancelChecker.NOOP)
 
 		assertEquals(1, edits.size)
 		assertEquals("import lib.Used", edits.single().newText)
@@ -64,7 +64,7 @@ class OrganizeImportsEndToEndTest : KtLspTest() {
 			""".trimIndent(),
 		)
 		val mainPath = env.sourceRoots.first().resolve("Main.kt")
-		val edits = OrganizeImportsAction().computeOrganizeEdit(env, mainPath, ICancelChecker.NOOP)
+		val edits = computeOrganizeEdit(env, mainPath, ICancelChecker.NOOP)
 		// Already organized -> no edit. A dropped import would produce a rewrite that removes it.
 		assertTrue("constructor-only import must survive", edits.isEmpty())
 	}
@@ -87,7 +87,7 @@ class OrganizeImportsEndToEndTest : KtLspTest() {
 			""".trimIndent(),
 		)
 		val mainPath = env.sourceRoots.first().resolve("Main.kt")
-		val edits = OrganizeImportsAction().computeOrganizeEdit(env, mainPath, ICancelChecker.NOOP)
+		val edits = computeOrganizeEdit(env, mainPath, ICancelChecker.NOOP)
 		assertTrue("annotation-only import must survive", edits.isEmpty())
 	}
 
@@ -110,7 +110,7 @@ class OrganizeImportsEndToEndTest : KtLspTest() {
 			""".trimIndent(),
 		)
 		val mainPath = env.sourceRoots.first().resolve("Main.kt")
-		val edits = OrganizeImportsAction().computeOrganizeEdit(env, mainPath, ICancelChecker.NOOP)
+		val edits = computeOrganizeEdit(env, mainPath, ICancelChecker.NOOP)
 		assertTrue("typealias-only import used as constructor must survive", edits.isEmpty())
 	}
 }

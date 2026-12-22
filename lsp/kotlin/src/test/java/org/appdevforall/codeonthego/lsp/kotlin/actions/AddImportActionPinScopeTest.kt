@@ -80,7 +80,7 @@ internal class AddImportActionPinScopeTest : KtLspTest() {
 			}
 		}
 
-		val candidates = AddImportAction().computeImportCandidates(env, path, "Foo")
+		val candidates = computeImportCandidates(env, path, "Foo")
 		env.onSymbolIndexQuery = null
 
 		assertThat((candidates as ImportCandidates.Found).edits.keys).containsExactly("lib.Foo")

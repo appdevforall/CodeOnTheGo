@@ -139,6 +139,7 @@ include(
 	":lsp:jvm-symbol-index",
 	":lsp:jvm-symbol-models",
 	":lsp:kotlin",
+	":lsp:kotlin-shim",
 	":lsp:refactor-core",
 	":lsp:ui",
 	":lsp:xml",

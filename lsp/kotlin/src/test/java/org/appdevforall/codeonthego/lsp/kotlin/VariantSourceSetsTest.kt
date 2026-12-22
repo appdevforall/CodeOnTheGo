@@ -91,7 +91,7 @@ class VariantSourceSetsTest : KtLspTest() {
 
 	@Test
 	fun `a source of a variant that is not selected gets no diagnostics`() {
-		val server = KotlinLanguageServer()
+		val server = KotlinLanguageServer(KotlinPayloadImpl)
 		try {
 			val result = runBlocking { server.analyze(releaseConfig) }
 

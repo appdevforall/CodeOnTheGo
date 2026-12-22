@@ -13,7 +13,7 @@ import org.appdevforall.codeonthego.projects.api.Workspace
 import org.slf4j.LoggerFactory
 
 /** The steps [CompilerSession] runs for each project update, on its own thread. */
-internal interface CompilerLifecycle<C : Any> {
+interface CompilerLifecycle<C : Any> {
 	/** Returns the indexing manager of the current project session. */
 	fun currentManager(): IndexingServiceManager
 
@@ -28,6 +28,12 @@ internal interface CompilerLifecycle<C : Any> {
 
 	/** Waits for the previous compiler to finish closing; returns false if it is still closing. */
 	fun awaitClosed(): Boolean
+
+	/**
+	 * True if [layout] has Kotlin sources. A project without any gets no compiler until the first
+	 * Kotlin request (see [CompilerSession.demand]); the default builds for every project.
+	 */
+	fun hasKotlinSources(layout: KotlinModuleLayout): Boolean = true
 
 	/** Builds a compiler for [layout] against [manager]'s indexes. */
 	fun build(
@@ -53,7 +59,7 @@ internal interface CompilerLifecycle<C : Any> {
  * a time on a single thread; updates that arrive while one is handled collapse into the latest. A
  * rebuild closes the old compiler before building the new one, so [current] is null meanwhile.
  */
-internal class CompilerSession<C : Any>(
+class CompilerSession<C : Any>(
 	scope: CoroutineScope,
 	private val lifecycle: CompilerLifecycle<C>,
 	dispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
@@ -70,6 +76,24 @@ internal class CompilerSession<C : Any>(
 
 	/** Read and written only by the worker. */
 	private var currentLayout: KotlinModuleLayout? = null
+
+	/** Set by the first Kotlin request; from then on every update builds a compiler. */
+	@Volatile
+	private var demanded = false
+
+	/** The update that skipped its build because the project had no Kotlin sources; cleared by the next build. */
+	@Volatile
+	private var deferred: Workspace? = null
+
+	/** The newest submitted workspace: [demand] replays this one, never an older skipped one. */
+	@Volatile
+	private var latest: Workspace? = null
+
+	/**
+	 * Makes reading [latest] and sending it one step in [submit] and [demand], so a replay cannot
+	 * overwrite a newer workspace in the conflated channel. Never held while building.
+	 */
+	private val sendLock = Any()
 
 	/** The compiler serving the project, or null before the first build and during a rebuild. */
 	@Volatile
@@ -93,9 +117,28 @@ internal class CompilerSession<C : Any>(
 			}
 		}
 
-	/** Queues a project update; never blocks. */
+	/** Queues a project update; waits only for a concurrent [demand] to finish sending. */
 	fun submit(workspace: Workspace) {
-		updates.trySend(workspace)
+		synchronized(sendLock) {
+			latest = workspace
+			updates.trySend(workspace)
+		}
+	}
+
+	/**
+	 * Asks for a compiler. If the last build was skipped, the first call re-sends the newest workspace;
+	 * later calls do nothing.
+	 */
+	fun demand() {
+		if (demanded) return
+		synchronized(sendLock) {
+			if (demanded) return
+			demanded = true
+			if (deferred != null) {
+				deferred = null
+				latest?.let(updates::trySend)
+			}
+		}
 	}
 
 	/** Stops handling updates and closes the current compiler, and any compiler a running build returns. */
@@ -132,6 +175,17 @@ internal class CompilerSession<C : Any>(
 			if (!isStopped()) lifecycle.onReady(workspace, existing)
 			return
 		}
+
+		if (existing == null && !demanded && !lifecycle.hasKotlinSources(layout)) {
+			// Publish the workspace, then re-read the flag: demand() sets the flag, then reads the workspace.
+			deferred = workspace
+			if (!demanded) {
+				logger.info("No Kotlin sources; the compiler is built on the first Kotlin request")
+				return
+			}
+		}
+		// Past the skip, this update builds: a skipped workspace must not be replayed over it.
+		deferred = null
 
 		detachCurrent()
 		if (!awaitClosed() || isStopped()) return

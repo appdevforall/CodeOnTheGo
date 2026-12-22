@@ -21,10 +21,10 @@ dependencies {
 	api(projects.logger)
 	api(projects.lsp.indexing)
 	api(projects.lsp.jvmSymbolModels)
-	api(projects.subprojects.kotlinAnalysisApi)
 	api(projects.subprojects.projects)
 
 	implementation(libs.brotli4j)
+	implementation(libs.ow2.asm)
 	implementation(projects.shared)
 
 	testImplementation(projects.testing.unit)

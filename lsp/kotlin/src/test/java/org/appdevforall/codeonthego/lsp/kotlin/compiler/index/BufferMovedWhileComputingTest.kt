@@ -4,8 +4,8 @@ import org.appdevforall.codeonthego.eventbus.events.editor.ChangeType
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentOpenEvent
-import org.appdevforall.codeonthego.lsp.kotlin.actions.ImplementMembersAction
-import org.appdevforall.codeonthego.lsp.kotlin.actions.OrganizeImportsAction
+import org.appdevforall.codeonthego.lsp.kotlin.actions.computeImplementMembersEdit
+import org.appdevforall.codeonthego.lsp.kotlin.actions.computeOrganizeEdit
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.progress.ICancelChecker
@@ -84,14 +84,13 @@ internal class BufferMovedWhileComputingTest : KtLspTest() {
 			fun f(x: Used) {}
 			""".trimIndent()
 		val path = openDocument("Main.kt", content)
-		val action = OrganizeImportsAction()
 
-		assertFalse(action.computeOrganizeEdit(env, path, ICancelChecker.NOOP).isEmpty())
+		assertFalse(computeOrganizeEdit(env, path, ICancelChecker.NOOP).isEmpty())
 
 		// The user adds an import, shifting the import list this edit's range was measured against.
 		val edited = content.replaceFirst("import lib.Used\n", "import lib.Used\nimport lib.Other\n")
 
-		assertTrue(action.computeOrganizeEdit(env, path, editingOnFirstProbe(path, edited)).isEmpty())
+		assertTrue(computeOrganizeEdit(env, path, editingOnFirstProbe(path, edited)).isEmpty())
 	}
 
 	@Test
@@ -104,13 +103,12 @@ internal class BufferMovedWhileComputingTest : KtLspTest() {
 			""".trimIndent()
 		val path = openDocument("Members.kt", content)
 		val caret = content.indexOf("class C") + 2
-		val action = ImplementMembersAction()
 
-		assertFalse(action.computeImplementMembersEdit(env, path, caret, ICancelChecker.NOOP).isEmpty())
+		assertFalse(computeImplementMembersEdit(env, path, caret, ICancelChecker.NOOP).isEmpty())
 
 		// The user adds an import, shifting the insertion offset this edit was measured against.
 		val edited = content.replaceFirst("package p\n", "package p\nimport kotlin.math.max\n")
 
-		assertTrue(action.computeImplementMembersEdit(env, path, caret, editingOnFirstProbe(path, edited)).isEmpty())
+		assertTrue(computeImplementMembersEdit(env, path, caret, editingOnFirstProbe(path, edited)).isEmpty())
 	}
 }

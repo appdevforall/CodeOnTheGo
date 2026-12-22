@@ -69,4 +69,5 @@ Everything else in this ADR stands unchanged: the plain-data plan boundary, the 
 - [ADR 0009](0009-jetpack-compose-for-new-ui.md) — Compose for new UI; this ADR answers *where*, not *what*.
 - [ADR 0006](0006-koin-dependency-injection.md) — Koin DI, unchanged.
 - [ADR 0010](0010-navigation-resolves-via-analysis-api.md) — the K2 Analysis API as the Kotlin semantic source of truth.
+- [ADR 0020](0020-kotlin-compiler-sits-behind-two-interfaces.md) — splits `lsp/kotlin`; the Kotlin refactoring UI now lives in `lsp/kotlin-shim`, which has no compiler.
 - [ARCHITECTURE.md](../../ARCHITECTURE.md) — module map, layering, UDF.

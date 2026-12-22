@@ -33,3 +33,4 @@ Format is lightweight **MADR / Nygard**: Context → Decision → Consequences �
 | [0017](0017-rename-to-appdevforall-codeonthego-namespace.md) | Rename the application id / namespace to `org.appdevforall.codeonthego` | Proposed |
 | [0018](0018-android-studio-plugins-are-ported-not-run.md) | Android Studio plugins are ported to the CoGo plugin API, not run | Proposed |
 | [0019](0019-vscode-extensions-are-ported-not-hosted.md) | VS Code extensions are ported to the CoGo plugin API; the `vscode` API is not hosted | Proposed |
+| [0020](0020-kotlin-compiler-sits-behind-two-interfaces.md) | The Kotlin compiler sits behind two interfaces, in a module of its own | Proposed |

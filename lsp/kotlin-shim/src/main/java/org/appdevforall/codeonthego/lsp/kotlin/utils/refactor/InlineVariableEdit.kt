@@ -77,7 +77,7 @@ internal fun substitutionTextFor(
 private val KEYWORDS_REJECTED_AFTER_DOLLAR = setOf("true", "false", "null")
 
 /** Whether [text] is a bare Kotlin identifier, and so legal after a `$` in a template. */
-internal fun isPlainIdentifier(text: String): Boolean {
+fun isPlainIdentifier(text: String): Boolean {
 	if (text.isEmpty()) return false
 	if (text in KEYWORDS_REJECTED_AFTER_DOLLAR) return false
 	if (!(text[0].isLetter() || text[0] == '_')) return false
