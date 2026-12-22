@@ -30,6 +30,7 @@ import org.appdevforall.codeonthego.launchershortcuts.isOpenableFromShortcut
 import org.appdevforall.codeonthego.models.ShortcutRequest
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.resources.R.string
+import org.appdevforall.codeonthego.security.InstantHide
 import org.koin.android.ext.android.inject
 
 /**
@@ -46,6 +47,10 @@ class ShortcutActivity : ComponentActivity() {
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+
+		// Rule 0 (ADFA-7375): while Instant Hide or Instant Wipe conceals the IDE, a leftover pinned shortcut
+		// shows the disguise and nothing else, as LauncherActivity and DeepLinkActivity do.
+		if (InstantHide.redirectIfHidden(this)) return
 
 		// Rule 1: like DeepLinkActivity, never act before the IDE is usable. MainActivity sits past
 		// LauncherActivity and OnboardingActivity, which enforce the terms, permissions, JDK and SDK
@@ -78,7 +83,8 @@ class ShortcutActivity : ComponentActivity() {
 				// The newest request wins (rule 6). Every tap gets its own instance, and this check runs off the
 				// main thread, so a newer tap can be handed off while it runs. Handing this one off now would open
 				// the older project over it, and its "missing" message would be about a request already replaced.
-				if (tap != newestTap) {
+				// A hide can land while the lookup runs too: then neither the hand-off nor the toast may happen.
+				if (tap != newestTap || InstantHide.isConcealed(this@ShortcutActivity)) {
 					finish()
 					return@launch
 				}

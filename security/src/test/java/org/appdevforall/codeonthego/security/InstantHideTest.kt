@@ -26,6 +26,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -60,10 +61,19 @@ class InstantHideTest {
 	private var hides = 0
 	private val context: Context = RuntimeEnvironment.getApplication()
 
+	// What each conceal saw: the hidden flag, and the default launcher alias's state.
+	private val conceals = mutableListOf<Pair<Boolean, Int>>()
+
+	private fun defaultAliasState() =
+		context.packageManager.getComponentEnabledSetting(ComponentName(context, LauncherAliasManager.DEFAULT_ALIAS))
+
 	@Before
 	fun mount() {
 		InstantHide.state = state
-		InstantHide.register(RuntimeEnvironment.getApplication()) { _, _ -> hides++ }
+		InstantHide.register(
+			RuntimeEnvironment.getApplication(),
+			onConceal = { _, _ -> conceals += state.hidden to defaultAliasState() },
+		) { _, _ -> hides++ }
 	}
 
 	@After
@@ -204,6 +214,28 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a hide conceals once, after setting the flag and before the launcher alias swap`() {
+		state.armed = true
+		focusedActivity()
+
+		idle(61)
+
+		// ADFA-7375: the launcher shortcuts go while the default alias is still as the manifest left it.
+		assertThat(conceals).containsExactly(true to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+		assertThat(defaultAliasState()).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+	}
+
+	@Test
+	fun `concealed means hidden or neutralized`() {
+		assertThat(InstantHide.isConcealed(context)).isFalse()
+		state.wiped = true
+		assertThat(InstantHide.isConcealed(context)).isTrue()
+		state.wiped = false
+		state.hidden = true
+		assertThat(InstantHide.isConcealed(context)).isTrue()
+	}
+
+	@Test
 	fun `one screen-off broadcast hides once, however many IDE screens are open`() {
 		state.armed = true
 		// The screen below keeps its screen-off receiver while paused, as MainActivity under the editor.
@@ -310,6 +342,15 @@ class InstantHideTest {
 			if (name == Context.ACTIVITY_SERVICE) throw IllegalStateException("no tasks")
 			return super.getSystemService(name)
 		}
+	}
+
+	@Test
+	fun `conceal passes quiet on to the hook`() {
+		val quietSeen = mutableListOf<Boolean>()
+		InstantHide.register(RuntimeEnvironment.getApplication(), onConceal = { _, quiet -> quietSeen += quiet }) { _, _ -> }
+		InstantHide.conceal(context, quiet = true)
+		InstantHide.conceal(context)
+		assertThat(quietSeen).containsExactly(true, false).inOrder()
 	}
 
 	@Test

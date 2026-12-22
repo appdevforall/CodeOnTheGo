@@ -32,6 +32,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.BuildConfig
+import org.appdevforall.codeonthego.launchershortcuts.ShortcutIds
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -87,6 +88,9 @@ class AppWipeService(
 		val quiet = !dryRun
 		runCatching { SecurityPreferences.isHiddenStateActive = true }
 			.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to record the hidden state", e) }
+		// The launcher shortcuts go before the alias swap and before the teardown closes the recent-projects
+		// database they are built from (ADFA-7375).
+		InstantHide.conceal(app, quiet)
 		runCatching { LauncherAliasManager.setStealthMode(activity, true, quiet) }
 		// As a hide does: floating windows and notifications outlive the activity and would show the IDE
 		// over the disguise until the teardown below reaches them.
@@ -141,7 +145,9 @@ class AppWipeService(
 			// carries no open-fd hazard. The build and .gradle folders Gradle makes inside each project
 			// are fast-deleted so the shred stays fast on a multi-GB workspace. The IDE's .cg folder is
 			// shredded: it is small, and its editor state names the user's files.
-			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles,
+			// The shortcut-id key too: without it, a shortcut still pinned to the home screen cannot be
+			// matched to a project (ADFA-7375).
+			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles + File(app.noBackupFilesDir, ShortcutIds.KEY_FILE_NAME),
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			// Bulk regenerable caches. Build output lives outside the projects since ADFA-4930, and
 			// Quick Build's scratch beside it; both hold the compiled app, and the build output's folder

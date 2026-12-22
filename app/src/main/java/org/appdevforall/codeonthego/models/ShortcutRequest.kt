@@ -17,8 +17,12 @@
 
 package org.appdevforall.codeonthego.models
 
+import android.content.Context
+import android.content.Intent
 import android.os.Parcelable
+import androidx.core.content.IntentCompat
 import kotlinx.parcelize.Parcelize
+import org.appdevforall.codeonthego.security.InstantHide
 
 /**
  * What a launcher shortcut (a long-press on the app icon) asks for (ADFA-3010). [ShortcutActivity]
@@ -49,6 +53,18 @@ sealed interface ShortcutRequest : Parcelable {
 		const val ACTION_OPEN_PROJECT = "org.appdevforall.codeonthego.shortcut.OPEN_PROJECT"
 		const val ACTION_OPEN_RECENT = "org.appdevforall.codeonthego.shortcut.OPEN_RECENT"
 		const val EXTRA_LOCATION = "org.appdevforall.codeonthego.shortcut.LOCATION"
+
+		/**
+		 * The request [intent] carries, or null while Instant Hide or Instant Wipe conceals the IDE
+		 * (ADFA-7375): a leftover shortcut must never open a screen or a project then.
+		 */
+		fun from(
+			context: Context,
+			intent: Intent?,
+		): ShortcutRequest? {
+			if (intent == null || InstantHide.isConcealed(context)) return null
+			return IntentCompat.getParcelableExtra(intent, EXTRA_KEY, ShortcutRequest::class.java)
+		}
 
 		/**
 		 * The request for an intent action, or null for any action this app did not define, or for

@@ -235,8 +235,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 			openLastProject()
 		}
 
-		val shortcutRequest =
-			IntentCompat.getParcelableExtra(intent, ShortcutRequest.EXTRA_KEY, ShortcutRequest::class.java)
+		val shortcutRequest = ShortcutRequest.from(this, intent)
 
 		if (deepLinkRequest != null && deepLinkRequest !in consumedDeepLinkRequests) {
 			handleDeepLinkRequest(deepLinkRequest)
@@ -753,12 +752,10 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
 		setIntent(intent)
-		IntentCompat
-			.getParcelableExtra(intent, ShortcutRequest.EXTRA_KEY, ShortcutRequest::class.java)
-			?.let {
-				handleShortcutRequest(it)
-				return
-			}
+		ShortcutRequest.from(this, intent)?.let {
+			handleShortcutRequest(it)
+			return
+		}
 		IntentCompat
 			.getParcelableExtra(intent, DeepLinkRequest.EXTRA_KEY, DeepLinkRequest::class.java)
 			// The consumed gate applies to a RE-FORWARD only. BaseEditorActivity bounces a request back
