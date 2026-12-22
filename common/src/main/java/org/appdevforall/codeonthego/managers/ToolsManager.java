@@ -176,12 +176,7 @@ public class ToolsManager {
 	@VisibleForTesting
 	static void extractToolingJar(InputStream toolingJarStream, File toolingJarFile, File stampFile, String stamp) {
 		try {
-			final var tempFile = new File(toolingJarFile.getParentFile(), toolingJarFile.getName() + ".part");
-			Objects.requireNonNull(toolingJarFile.getParentFile()).mkdirs();
-			try (final var fos = new FileOutputStream(tempFile)) {
-				IoUtilsKt.transferToStream(toolingJarStream, fos);
-			}
-			if (!tempFile.renameTo(toolingJarFile)) {
+			if (!replaceAtomically(toolingJarStream, toolingJarFile)) {
 				LOG.error("Failed to move extracted tooling API jar into place");
 				return;
 			}
@@ -208,6 +203,25 @@ public class ToolsManager {
 		return toolingJarFile.isFile() && stamp != null && stamp.equals(readStampFile(stampFile));
 	}
 
+	/**
+	 * Copies the stream to a temp sibling of target, then renames it over target. A Gradle build can read target while app init runs, so target must never be missing or partial: rename(2) within one directory replaces it atomically. On failure target keeps its previous contents. Does not close the stream.
+	 *
+	 * @return true when the rename succeeded
+	 */
+	@VisibleForTesting
+	static boolean replaceAtomically(InputStream in, File target) throws IOException {
+		final var tempFile = new File(target.getParentFile(), target.getName() + ".part");
+		Objects.requireNonNull(target.getParentFile()).mkdirs();
+		try (final var fos = new FileOutputStream(tempFile)) {
+			IoUtilsKt.transferToStream(in, fos);
+		}
+		if (tempFile.renameTo(target)) {
+			return true;
+		}
+		tempFile.delete();
+		return false;
+	}
+
 	private static void deleteIdeenv() {
 		final var file = new File(Environment.BIN_DIR, "ideenv");
 		if (file.exists() && !file.delete()) {
@@ -216,12 +230,7 @@ public class ToolsManager {
 	}
 
 	private static void extractCogoPlugin() {
-		if (Environment.COGO_PLUGIN_JAR.exists()) {
-			FileUtils.delete(Environment.COGO_PLUGIN_JAR);
-		}
-
-		ResourceUtils.copyFileFromAssets(getCommonAsset("cogo-plugin.jar"),
-				Environment.COGO_PLUGIN_JAR.getAbsolutePath());
+		replaceFromAsset(getCommonAsset("cogo-plugin.jar"), Environment.COGO_PLUGIN_JAR);
 	}
 
 	private static void extractColorScheme(final BaseApplication app) {
@@ -347,16 +356,21 @@ public class ToolsManager {
 		}
 	}
 
-	@NonNull
-	private static String readInitScript() {
-		return ResourceUtils.readAssets2String(getCommonAsset("androidide.init.gradle"));
-	}
-
 	private static String readStampFile(File stampFile) {
 		try {
 			return stampFile.isFile() ? FileIOUtils.readFile2String(stampFile) : null;
 		} catch (Throwable err) {
 			return null;
+		}
+	}
+
+	private static void replaceFromAsset(String assetPath, File target) {
+		try (final var in = BaseApplication.getBaseInstance().getAssets().open(assetPath)) {
+			if (!replaceAtomically(in, target)) {
+				LOG.error("Failed to move {} into place", target);
+			}
+		} catch (IOException err) {
+			LOG.error("Failed to extract {}", target, err);
 		}
 	}
 
@@ -417,10 +431,7 @@ public class ToolsManager {
 	}
 
 	private static void writeInitScript() {
-		if (Environment.INIT_SCRIPT.exists()) {
-			FileUtils.delete(Environment.INIT_SCRIPT);
-		}
-		FileIOUtils.writeFileFromString(Environment.INIT_SCRIPT, readInitScript());
+		replaceFromAsset(getCommonAsset("androidide.init.gradle"), Environment.INIT_SCRIPT);
 	}
 
 	private static void writeNoMediaFile() {

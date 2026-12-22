@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -14,6 +15,7 @@ import org.appdevforall.codeonthego.indexing.api.PathLink
 import org.appdevforall.codeonthego.indexing.service.IndexKey
 import org.appdevforall.codeonthego.indexing.service.IndexRegistry
 import org.appdevforall.codeonthego.indexing.service.IndexingProgressTracker
+import org.appdevforall.codeonthego.indexing.service.IndexingState
 import org.appdevforall.codeonthego.projects.api.Workspace
 import org.junit.After
 import org.junit.Rule
@@ -129,6 +131,22 @@ class JarIndexingServicePrebuiltTest {
 	}
 
 	@Test
+	fun `an import reports its rows as work done`() {
+		// Unreported, an import read as a stalled rate behind the write lock it holds, and the time
+		// left as hours (ADFA-7443, seen on the J7 after the index was deleted).
+		ship(identity, *Array(30) { "p/C$it" })
+		jars = setOf(jar)
+		val tracker = IndexingProgressTracker()
+		// Keeps the tracker indexing after the import, so its work stays in the state.
+		tracker.openPass().track("other", Job(), 100)
+
+		TestService(prebuilt(manifest("$identity\tlib.db\t1000")), tracker).use { it.refreshAndAwait() }
+
+		val state = tracker.state.value as IndexingState.Indexing
+		assertThat(state.percent).isGreaterThan(0)
+	}
+
+	@Test
 	fun `a manifest built at another format is ignored`() {
 		assertThat(prebuilt(manifest("$identity\tlib.db\t1", format = JvmSymbolIndex.FORMAT_VERSION - 1))).isNull()
 	}
@@ -212,10 +230,11 @@ class JarIndexingServicePrebuiltTest {
 
 	private inner class TestService(
 		libraries: PrebuiltLibraries?,
+		tracker: IndexingProgressTracker = IndexingProgressTracker(),
 		loadError: Throwable? = null,
 	) : JarIndexingService(
 			context,
-			IndexingProgressTracker(),
+			tracker,
 			workspaceSupplier = { mockk<Workspace>() },
 			prebuiltLibraries = { if (loadError != null) throw loadError else libraries },
 		) {
