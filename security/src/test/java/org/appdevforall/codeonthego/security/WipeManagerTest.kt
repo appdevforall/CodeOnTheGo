@@ -31,9 +31,9 @@ class WipeManagerTest {
 	/**
 	 * Records the teardown calls and the order relative to deletion. [sourceStillPresentAtStop]
 	 * captures whether a known target still existed when [stopEverything] ran, which proves teardown
-	 * happens before any deletion. [markerPresentAtClear] captures whether [markerWitness] already
-	 * existed when [clearPreferences] ran, which proves the durable marker is written before prefs are
-	 * blanked (ADFA-6510 review F02).
+	 * happens before any deletion. [markerPresentAtStop] and [markerPresentAtClear] capture whether
+	 * [markerWitness] already existed when [stopEverything] and [clearPreferences] ran, which proves the
+	 * durable marker is written before the teardown and before prefs are blanked (ADFA-6510 review F02).
 	 */
 	private class FakeTeardown(
 		private val witness: File,
@@ -41,10 +41,12 @@ class WipeManagerTest {
 	) : WipeTeardown {
 		val calls = mutableListOf<String>()
 		var sourceStillPresentAtStop: Boolean? = null
+		var markerPresentAtStop: Boolean? = null
 		var markerPresentAtClear: Boolean? = null
 
 		override fun stopEverything() {
 			sourceStillPresentAtStop = witness.exists()
+			markerPresentAtStop = markerWitness?.exists()
 			calls += "stop"
 		}
 
@@ -123,6 +125,23 @@ class WipeManagerTest {
 		// If the process dies between clearPreferences() and the marker write, the install would look
 		// un-wiped on next launch. The marker must already exist by the time prefs are blanked.
 		assertThat(teardown.markerPresentAtClear).isTrue()
+	}
+
+	@Test
+	fun `the durable marker is written before the teardown starts`() {
+		val source = tmp.newFolder("CodeOnTheGoProjects").also { File(it, "App.kt").writeText("secret") }
+		val marker = File(tmp.root, "markers/.pip")
+		val teardown = FakeTeardown(witness = source, markerWitness = marker)
+
+		WipeManager.wipe(
+			plan(secure = listOf(source), fast = emptyList(), markers = listOf(marker)),
+			teardown,
+			dryRun = false,
+		)
+
+		// The teardown can wait 2 s for the other processes to exit. A death in that wait must still
+		// leave the install wiped on next launch, not hidden with its work in place.
+		assertThat(teardown.markerPresentAtStop).isTrue()
 	}
 
 	@Test

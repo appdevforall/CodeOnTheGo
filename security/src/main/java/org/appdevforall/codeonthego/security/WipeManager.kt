@@ -29,7 +29,7 @@ import java.io.File
  *   overwriting these would defeat "instant" and buys nothing (they hold no user secrets).
  * @property isSecureTargetCache which directories within [secureTargets] to fast plain-delete instead
  *   of shredding (regenerable caches, such as [GradleCacheDirs] -- keeps the shred fast).
- * @property markerFiles tripwire files to create after a real wipe (e.g. `.pip` / `.pip2`).
+ * @property markerFiles tripwire files a real wipe creates before anything else (e.g. `.pip` / `.pip2`).
  */
 data class WipePlan(
 	val secureTargets: List<File>,
@@ -74,8 +74,8 @@ data class WipeResult(
 )
 
 /**
- * Orchestrates Instant Wipe (ADFA-6510): stop the world, destroy the user's work, reset state, drop
- * the tripwire markers. Presenting the disguise ([CryptogramActivity]) is the caller's job.
+ * Orchestrates Instant Wipe (ADFA-6510): drop the tripwire markers, stop the world, destroy the user's
+ * work, reset state. Presenting the disguise ([CryptogramActivity]) is the caller's job.
  *
  * In **dry-run** mode (the `/sdcard/Download/CodeOnTheGo.nowipe` QA override, see
  * [SecurityOverride.isWipeDryRun]) it runs the real teardown, which stops the build, the shells and the
@@ -109,28 +109,32 @@ object WipeManager {
 			enumerated.forEach { log("  target: $it") }
 		}
 
-		// Release handles first, in both modes -- a delete while the build/editor holds files fails
-		// piecemeal, and running teardown in dry-run is how QA verifies it. A dry run deletes nothing,
+		// Drop the durable wipe markers FIRST, before the teardown, any destruction or pref-clearing. If the
+		// process dies mid-wipe (user swipes the app away, OS kill), the next launch must still read isWiped
+		// and stay the disguise -- independent of the now-blank prefs and of whether the alias swap succeeded
+		// (ADFA-6510 review F02). The teardown can wait 2 s for the other processes to exit: a death in that
+		// wait, with no marker yet, would leave a hidden install with its work in place, which the exit
+		// gesture restores. Safe to write before the shred: the markers live in filesDir /
+		// noBackupFilesDir, outside every secure-shred and fast-delete target.
+		var markers = 0
+		if (!dryRun) {
+			plan.markerFiles.forEach { marker ->
+				runCatching {
+					marker.parentFile?.mkdirs()
+					marker.createNewFile()
+					if (marker.exists()) markers++
+				}
+			}
+		}
+
+		// Release handles before the deletes, in both modes -- a delete while the build/editor holds files
+		// fails piecemeal, and running teardown in dry-run is how QA verifies it. A dry run deletes nothing,
 		// but it does stop the build, the shells and the tooling server.
 		teardown.stopEverything()
 
 		if (dryRun) {
 			log("DRY RUN: nothing destroyed; preferences and markers left untouched")
 			return WipeResult(dryRun = true, 0, 0, 0, enumerated)
-		}
-
-		// Drop the durable wipe markers FIRST, before any destruction or pref-clearing. If the process
-		// dies mid-wipe (user swipes the app away, OS kill), the next launch must still read isWiped and
-		// stay the disguise -- independent of the now-blank prefs and of whether the alias swap succeeded
-		// (ADFA-6510 review F02). Safe to write before the shred: the markers live in filesDir /
-		// noBackupFilesDir, outside every secure-shred and fast-delete target.
-		var markers = 0
-		plan.markerFiles.forEach { marker ->
-			runCatching {
-				marker.parentFile?.mkdirs()
-				marker.createNewFile()
-				if (marker.exists()) markers++
-			}
 		}
 
 		// Two passes. A write already under way when teardown killed the other processes, or one from a
