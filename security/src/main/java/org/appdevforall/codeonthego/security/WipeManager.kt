@@ -143,7 +143,8 @@ object WipeManager {
 		// what the first removed is gone. fastDeleted counts the targets gone after the second pass.
 		var shredded = 0
 		var deleted = 0
-		// An error on one target leaves the rest to run: the wipe never stops partway.
+		// An error of any kind on one target, an Error too, leaves the rest to run: the wipe never stops
+		// partway.
 		for (pass in 1..2) {
 			if (pass == 2) betweenPasses()
 			plan.secureTargets.forEach {

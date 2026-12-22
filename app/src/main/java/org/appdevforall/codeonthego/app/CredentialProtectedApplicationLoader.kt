@@ -271,17 +271,18 @@ internal object CredentialProtectedApplicationLoader :
 	 * responding", which names the app.
 	 */
 	private fun mainThreadCrashedBehindDisguise(app: Context): Nothing {
-		if (Neutralization.wipeRunningIn(app)) keepLooping()
+		if (Neutralization.wipeRunningIn(app)) keepLooping(app)
 		exitProcess(EXIT_CODE_CRASH)
 	}
 
-	private fun keepLooping(): Nothing {
+	private fun keepLooping(app: Context): Nothing {
 		while (true) {
 			try {
 				Looper.loop()
 			} catch (_: Throwable) {
 				// Dropped unlogged on purpose: once a wipe has started nothing is logged. The loop takes
-				// the next message.
+				// the next message while the wipe runs; once it has ended, the app ends as above.
+				if (!Neutralization.wipeRunningIn(app)) exitProcess(EXIT_CODE_CRASH)
 			}
 		}
 	}

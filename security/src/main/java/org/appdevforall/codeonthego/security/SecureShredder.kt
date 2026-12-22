@@ -114,7 +114,8 @@ object SecureShredder {
 		val (caches, rest) = listEntries(entry).orEmpty().partition { isRealDir(it) && isCacheDir(it) }
 		caches.forEach { deleteTree(it) }
 		var count = 0
-		// An entry that fails (a name java.nio cannot take) is deleted as it can be; the rest go on.
+		// An entry that fails in any way (a name java.nio cannot take) is deleted as it can be, a folder
+		// only if empty; the rest go on.
 		rest.forEach { child ->
 			count +=
 				runCatching { shredEntry(child, random, isCacheDir) }.getOrElse {

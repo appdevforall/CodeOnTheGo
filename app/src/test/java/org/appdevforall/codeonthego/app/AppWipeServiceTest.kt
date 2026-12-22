@@ -115,8 +115,12 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `the wipe shreds install staging, which can hold a plugin built from the user's project`() {
-		assertThat(AppWipeService(context).buildPlan().secureTargets).contains(File(context.filesDir, "temp"))
+	fun `the wipe deletes install staging without overwriting what an install may still read`() {
+		val plan = AppWipeService(context).buildPlan()
+		// It can hold a plugin built from the user's project.
+		assertThat(plan.fastDeleteTargets).contains(File(context.filesDir, "temp"))
+		// An install may have it mapped: overwriting it in place would crash the app mid-wipe.
+		assertThat(plan.secureTargets).doesNotContain(File(context.filesDir, "temp"))
 	}
 
 	@Test
