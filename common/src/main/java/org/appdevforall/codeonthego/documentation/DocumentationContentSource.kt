@@ -28,6 +28,7 @@ import io.pebbletemplates.pebble.error.PebbleException
 import org.appdevforall.codeonthego.utils.BrotliDictionaryCodec
 import org.appdevforall.codeonthego.utils.expectsCompressedTemplates
 import org.appdevforall.codeonthego.utils.loadCompressionDictionary
+import org.appdevforall.codeonthego.utils.openDatabaseKeepingFile
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.Closeable
@@ -846,7 +847,7 @@ class DocumentationContentSource internal constructor(
 		// past its own closed check when close() took the lock still cannot reopen a handle.
 		check(!closed) { "documentation content source for '$databaseFile' is closed" }
 
-		val opened = SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
+		val opened = openDatabaseKeepingFile(path, SQLiteDatabase.OPEN_READONLY)
 		val previous = database
 
 		database = opened
