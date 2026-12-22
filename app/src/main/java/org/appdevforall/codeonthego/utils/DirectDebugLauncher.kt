@@ -7,6 +7,7 @@ import android.os.DeadObjectException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -365,15 +366,17 @@ class DirectDebugLauncher(
 		// start the same app in an interleaved order.
 		private val launching = Mutex()
 
-		@Volatile
-		private var lateAttachEnds: TimeSource.Monotonic.ValueTimeMark? = null
+		// Closed by the notice coroutine when its wait ends, not by a time mark: the editor's stop
+		// runnable is posted after the mark would be taken, so at 60 s it fired first and unbound
+		// the service, and the notice found no expected package and said nothing.
+		private val lateAttach = LateAttachWindows()
 
 		/**
 		 * True while a launch runs or the app it started can still attach late. The editor keeps
 		 * the debugger service bound until then: Restart starts a launch without restarting the
 		 * service's stop delay, which was posted when the old VM detached (ADFA-7162).
 		 */
-		fun mayStillAttach(): Boolean = launching.isLocked || lateAttachEnds?.hasNotPassedNow() == true
+		fun mayStillAttach(): Boolean = launching.isLocked || lateAttach.isOpen
 
 		// Outlives the launch call, which returns before a late attach can happen. A failure here
 		// is only a missed notice and must not take CoGo down.
@@ -473,22 +476,29 @@ class DirectDebugLauncher(
 				}
 
 				Result.NotConnected -> {
-					lateAttachEnds = TimeSource.Monotonic.markNow() + LATE_ATTACH
 					// A slow start can still connect, so keep the app alive if it does.
 					holdWhileAttached(context, packageName, intent, debugClient, attachWithin = LATE_ATTACH)
+					// Opened before launch() returns, so it is open when the caller posts its stop,
+					// and right before the launch whose body closes it, so nothing can throw between.
+					val closeLateAttach = lateAttach.open()
 					// Only once the late attach has failed too: before then the app's start is on
 					// screen, and the bar would first show when CoGo returns at the breakpoint,
-					// already wrong (device run, case 2b).
-					notices.launch {
-						val attached =
-							withTimeoutOrNull(LATE_ATTACH) {
-								debugClient.connectionStateFlow.first { it >= DebuggerConnectionState.ATTACHED }
-							}
-						// A newer launch, or the end of the session (the debugger service clears the
-						// expected package), makes the notice false or moot.
-						val latest = launchGeneration.get() == generation
-						val live = TargetConnections.INSTANCE.expectedPackage == packageName
-						if (attached == null && latest && live) flashError(R.string.err_debugger_not_connected_yet)
+					// already wrong (device run, case 2b). ATOMIC: the body, and so the close,
+					// always runs.
+					notices.launch(start = CoroutineStart.ATOMIC) {
+						try {
+							val attached =
+								withTimeoutOrNull(LATE_ATTACH) {
+									debugClient.connectionStateFlow.first { it >= DebuggerConnectionState.ATTACHED }
+								}
+							// A newer launch, or the end of the session (the debugger service clears
+							// the expected package), makes the notice false or moot.
+							val latest = launchGeneration.get() == generation
+							val live = TargetConnections.INSTANCE.expectedPackage == packageName
+							if (attached == null && latest && live) flashError(R.string.err_debugger_not_connected_yet)
+						} finally {
+							closeLateAttach()
+						}
 					}
 				}
 
