@@ -156,6 +156,7 @@ import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.flashSuccess
 import org.appdevforall.codeonthego.utils.hasVisibleDialog
 import org.appdevforall.codeonthego.utils.isDeepLinkTargetOfOpenProject
+import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
 import org.appdevforall.codeonthego.utils.resolveDeepLinkProject
 import org.appdevforall.codeonthego.utils.resolveWithinDirectory
@@ -212,7 +213,7 @@ open class EditorHandlerActivity :
 	private val keyShortcutDispatcher by lazy { keyShortcutDispatcherFor(keymapStore) }
 
 	private val analyticsManager: IAnalyticsManager by inject()
-	private val recentProjectRepository: RecentProjectRepository by inject()
+	internal val recentProjectRepository: RecentProjectRepository by inject()
 	private val pendingDeepLinkOpen: PendingDeepLinkOpen by inject()
 
 	// The process-wide scope from AppModule, used by saveAllAsync and by "Save and close" after it --
@@ -1311,7 +1312,8 @@ open class EditorHandlerActivity :
 		// use it directly. The interface also declares `selection: Range?`, so `!!` turned a documented
 		// null into a KotlinNullPointerException for any caller honouring that nullability; no in-app
 		// caller passes null today, which is the only reason it had not fired.
-		val editor = CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE))
+		val editor =
+			CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE)) { recordProjectModified(recentProjectRepository) }
 		editor.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
 		if (tabPosition >= totalTabs) {
@@ -2828,7 +2830,12 @@ open class EditorHandlerActivity :
 
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.title_confirm_project_close)
-		builder.setMessage(string.msg_confirm_project_close)
+
+		fun hasUnsavedChanges() = hasUnsavedFiles() || floatingTabController.hasUnsavedChanges()
+		val offerToSave = hasUnsavedChanges()
+		builder.setMessage(
+			if (offerToSave) string.msg_confirm_project_close else string.msg_confirm_project_close_no_changes,
+		)
 
 		// If a later, superseding request (e.g. a second deep link arriving while this dialog was
 		// already showing) overwrote pendingCloseCallback, cancelling *this* dialog must not
@@ -2864,9 +2871,7 @@ open class EditorHandlerActivity :
 			cancelOrDecline()
 		}
 
-		// OPTION 1: Close without saving
-		builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
-			dialog.dismiss()
+		fun closeWithoutSaving() {
 			closeDialogAnswered = true
 			// Committed in the same breath: there is no write to wait on, and closeProject() runs
 			// below unconditionally. Only "Save and close" has a window between answered and
@@ -2887,9 +2892,21 @@ open class EditorHandlerActivity :
 			closeProject(saveFloatingFiles = false, onClosed = onClosedNow)
 		}
 
+		// OPTION 1: Close without saving
+		if (offerToSave) {
+			builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
+				dialog.dismiss()
+				closeWithoutSaving()
+			}
+		}
+
 		// OPTION 2: Save and close
-		builder.setPositiveButton(string.save_and_close) { dialog, _ ->
+		builder.setPositiveButton(if (offerToSave) string.save_and_close else string.close) { dialog, _ ->
 			dialog.dismiss()
+			if (!hasUnsavedChanges()) {
+				closeWithoutSaving()
+				return@setPositiveButton
+			}
 			closeDialogAnswered = true
 
 			saveAllAsync(notify = false) { saveSucceeded ->
@@ -3000,10 +3017,7 @@ open class EditorHandlerActivity :
 						if (isDestroyed) drainPendingDeepLinkOpen()
 						return@launch
 					}
-					recentProjectsViewModel.updateProjectModifiedDate(
-						ProjectManagerImpl.getInstance().projectDirPath,
-					)
-					// Captured then nulled before use, mirroring the neutral-button handler above --
+					// Captured then nulled before use, mirroring closeWithoutSaving above --
 					// otherwise onDestroy()'s own unconditional pendingCloseCallback?.invoke() would fire
 					// this same callback a second time.
 					val onClosedNow = pendingCloseCallback

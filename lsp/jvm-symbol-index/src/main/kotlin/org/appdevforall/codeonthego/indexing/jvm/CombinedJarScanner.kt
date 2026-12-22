@@ -15,6 +15,7 @@ import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.zip.CRC32
 import java.util.zip.ZipException
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.notExists
 import kotlin.io.path.pathString
 
@@ -34,11 +35,16 @@ object CombinedJarScanner {
 	 * that entry would mark the JAR's identity indexed without the class, for every intact copy too. A
 	 * class that is read but can't be parsed is logged and skipped instead. A JAR that no longer exists (deleted after the caller listed it)
 	 * rethrows the open failure unwrapped instead, since the file is gone rather than unreadable.
+	 *
+	 * [onClassFile], if given, is called once per indexable class entry after its symbols are
+	 * emitted, including an entry whose parse failed, so a caller can count work done as its
+	 * collector consumes the symbols.
 	 */
 	fun scan(
 		jarPath: Path,
 		sourceId: String = jarPath.pathString,
-	): Flow<JvmSymbol> = scan(jarPath, sourceId, expectedIdentity = null)
+		onClassFile: (() -> Unit)? = null,
+	): Flow<JvmSymbol> = scan(jarPath, sourceId, expectedIdentity = null, onClassFile)
 
 	/**
 	 * [scan], and with an [expectedIdentity], also checks that the JAR it reads still has it.
@@ -58,6 +64,7 @@ object CombinedJarScanner {
 		jarPath: Path,
 		sourceId: String,
 		expectedIdentity: String?,
+		onClassFile: (() -> Unit)? = null,
 	): Flow<JvmSymbol> =
 		flow {
 			val file = jarPath.toFile()
@@ -114,11 +121,29 @@ object CombinedJarScanner {
 						}
 
 					symbols?.forEach { emit(it) }
+					onClassFile?.invoke()
 				}
 			}
 			if (statBefore != null) {
 				val statAfter = jarFingerprint(file)
 				if (statAfter != statBefore) throw JarChangedException(jarPath, "stat $statAfter, was $statBefore")
+			}
+		}
+
+	/**
+	 * Counts the class entries [scan] would visit in [jarPath], reading only the zip central
+	 * directory, never a class. Returns 0 if the JAR cannot be opened, or is not a regular file (opening
+	 * a FIFO would block); [scan] reports an unreadable JAR itself.
+	 */
+	fun countClassFiles(jarPath: Path): Int =
+		if (!jarPath.isRegularFile()) {
+			0
+		} else {
+			try {
+				JarFile(jarPath.toFile()).use { jar -> jar.entries().asSequence().count { isIndexableClassEntry(it.name) } }
+			} catch (e: Exception) {
+				log.debug("Cannot count class files in {}: {}", jarPath, e.message)
+				0
 			}
 		}
 

@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.javac.services.compiler
 
 import org.appdevforall.codeonthego.javac.services.CancelService
+import org.appdevforall.codeonthego.progress.ProgressManager
 import org.appdevforall.codeonthego.utils.ILogger
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -39,5 +40,7 @@ class CancelServiceImpl : CancelService() {
 		return !cancelled.getAndSet(true)
 	}
 
-	override fun isCanceled(): Boolean = cancelled.get()
+	// Also polls the compiling thread's ProgressManager checker: that is what cancelling an analysis or
+	// a completion sets, and this instance is shared by every compiler, so its own flag can't serve one.
+	override fun isCanceled(): Boolean = cancelled.get() || ProgressManager.instance.isCancelled(Thread.currentThread())
 }
