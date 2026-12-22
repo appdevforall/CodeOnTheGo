@@ -94,3 +94,19 @@ fun recordProjectOpenedBookkeeping(
 
 	analyticsManager.trackProjectOpened(root.absolutePath)
 }
+
+/** Sets the open project's Modified date in Recents to now, on a scope that outlives the editor. */
+fun recordProjectModified(recentProjectRepository: RecentProjectRepository) {
+	val root = File(ProjectManagerImpl.getInstance().projectDirPath)
+	val modifiedAt = System.currentTimeMillis().toString()
+
+	ProcessLifecycleOwner.get().lifecycleScope.launch(Dispatchers.IO) {
+		try {
+			recentProjectRepository.updateLastModified(root.canonicalProjectLocation(), modifiedAt)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			log.warn("Failed to update the Modified date of '{}' in Recents", root.name, e)
+		}
+	}
+}
