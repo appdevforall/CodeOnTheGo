@@ -47,16 +47,18 @@ object NeutralizationMarker {
 	/**
 	 * True when the markers are gone but the install still looks wiped: no marker, security prefs
 	 * blank, yet a stealth launcher alias is enabled and the real icon is not. See the class doc for why
-	 * this is the data-clear tamper fingerprint.
+	 * this is the data-clear tamper fingerprint. False before the first unlock: the prefs can't be read
+	 * then, and would read blank.
 	 */
 	fun isTampered(context: Context): Boolean =
-		isTamperSignature(
-			wiped = isWiped(context),
-			hideArmed = SecurityPreferences.instantHideEnabled,
-			wipeArmed = SecurityPreferences.instantWipeEnabled,
-			stealthAliasEnabled = LauncherAliasManager.isStealthAliasEnabled(context),
-			realIconEnabled = LauncherAliasManager.isRealIconEnabled(context),
-		)
+		SecurityPreferences.readable &&
+			isTamperSignature(
+				wiped = isWiped(context),
+				hideArmed = SecurityPreferences.instantHideEnabled,
+				wipeArmed = SecurityPreferences.instantWipeEnabled,
+				stealthAliasEnabled = LauncherAliasManager.isStealthAliasEnabled(context),
+				realIconEnabled = LauncherAliasManager.isRealIconEnabled(context),
+			)
 
 	/**
 	 * The pure tamper decision, split out so it is unit-testable without a PackageManager or the

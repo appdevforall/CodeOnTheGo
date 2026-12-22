@@ -117,7 +117,10 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   before it finishes waits for it, and a wipe in the running process marks the answer at once. An
   answer found before the user unlocked the phone after a restart (Direct Boot), when neither the
   markers nor the prefs can be read, is checked again after unlock, and a check that fails is not
-  kept.
+  kept. Until that unlock the security features do nothing: `SecurityPreferences` reads every flag
+  as false and drops writes, and the tamper check answers no. After it they read the real settings,
+  even in a process started before the unlock, whose shared `prefManager` stays on the empty
+  device-protected storage.
 - **Module boundary**: the engine (`WipeManager`, `SecureShredder`, `CircleGestureDetector`) and the
   markers live in `:security`; the `:app` side (`AppWipeService`, which owns the build service, Termux,
   project manager and Room DB) implements the `WipeService` interface and is reached from `:security`
