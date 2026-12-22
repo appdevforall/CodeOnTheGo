@@ -1,11 +1,15 @@
 package org.appdevforall.codeonthego.lsp.java.compiler
 
 import com.google.common.truth.Truth.assertThat
+import jdkx.tools.JavaFileManager
 import jdkx.tools.JavaFileObject
 import jdkx.tools.StandardLocation
+import openjdk.tools.javac.api.BasicJavacTask
+import openjdk.tools.javac.file.JavacFileManager
 import org.appdevforall.codeonthego.eventbus.events.file.FileCreationEvent
 import org.appdevforall.codeonthego.eventbus.events.file.FileDeletionEvent
 import org.appdevforall.codeonthego.lsp.java.JavaCompilerProvider
+import org.appdevforall.codeonthego.lsp.java.parser.Parser
 import org.appdevforall.codeonthego.project.AndroidModels
 import org.appdevforall.codeonthego.project.GradleModels
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
@@ -23,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
@@ -93,14 +98,16 @@ class SourceFileManagerTestScopesTest {
 	fun `clearCache closes an idle manager at once`() {
 		val manager = SourceFileManager.forModule(module)
 
-		SourceFileManager.clearCache()
+		val closed = SourceFileManager.clearCache()
 
 		assertThat(manager.isClosed).isTrue()
+		assertThat(closed.isDone).isTrue()
 	}
 
 	@Test
 	fun `clearCache closes a manager only once no compile holds its lock, without waiting for it`() {
 		val manager = SourceFileManager.forModule(module)
+		lateinit var closed: CompletableFuture<Void>
 		val held = CountDownLatch(1)
 		val release = CountDownLatch(1)
 		val holder =
@@ -116,11 +123,15 @@ class SourceFileManagerTestScopesTest {
 		try {
 			assertThat(held.await(5, TimeUnit.SECONDS)).isTrue()
 			// Shutdown calls clearCache() and must not block (ILanguageServer.shutdown).
-			val clearer = thread(isDaemon = true) { SourceFileManager.clearCache() }
+			var cleared: CompletableFuture<Void>? = null
+			val clearer = thread(isDaemon = true) { cleared = SourceFileManager.clearCache() }
 			clearer.join(2_000)
 			assertThat(clearer.isAlive).isFalse()
 			// Not closed under a running compile (ADFA-7537); the next compile gets a new manager.
 			assertThat(manager.isClosed).isFalse()
+			// The JAR file systems that compile reads must outlive it, so shutdown waits on this.
+			assertThat(cleared!!.isDone).isFalse()
+			closed = cleared!!
 			assertThat(SourceFileManager.forModule(module)).isNotSameInstanceAs(manager)
 		} finally {
 			release.countDown()
@@ -132,6 +143,7 @@ class SourceFileManagerTestScopesTest {
 			Thread.sleep(10)
 		}
 		assertThat(manager.isClosed).isTrue()
+		closed.get(5, TimeUnit.SECONDS)
 	}
 
 	@Test
@@ -260,6 +272,37 @@ class SourceFileManagerTestScopesTest {
 			assertThat(main.isStale).isFalse()
 			assertThat(fixtures.isStale).isFalse()
 		}
+	}
+
+	@Test
+	fun `a parse task does not run on the module's compile file manager`() {
+		val file = File(mainDir, "com/app/Main.java")
+		val compileManager = SourceFileManager.forModule(module)
+
+		val task = Parser.parseFile(file.toPath()).task as BasicJavacTask
+		val used = unwrapClientManager(task.context.get(JavaFileManager::class.java))
+
+		assertThat(used).isNotNull()
+		assertThat(used).isNotSameInstanceAs(compileManager)
+		// Not only this module's main manager: no cached manager of any module or scope. And a plain
+		// JavacFileManager, so a wrapper the unwrap missed can't pass.
+		assertThat(used).isNotInstanceOf(SourceFileManager::class.java)
+		assertThat(used).isInstanceOf(JavacFileManager::class.java)
+	}
+
+	/**
+	 * javac wraps a manager it did not create (such as a SourceFileManager) in
+	 * ClientCodeWrapper.WrappedJavaFileManager or a subclass; this is the one the caller passed in. A plain
+	 * JavacFileManager is not wrapped. A wrapper without the field fails here, so a javac rename
+	 * can't make the test above pass without looking inside.
+	 */
+	private fun unwrapClientManager(manager: JavaFileManager): JavaFileManager {
+		val wrapper =
+			generateSequence<Class<*>>(manager.javaClass) { it.superclass }
+				.firstOrNull { it.name.endsWith("ClientCodeWrapper\$WrappedJavaFileManager") } ?: return manager
+		val field = wrapper.getDeclaredField("clientJavaFileManager")
+		field.isAccessible = true
+		return field.get(manager) as JavaFileManager
 	}
 
 	/** The scopes whose trie holds `com.app.[name]`. */
