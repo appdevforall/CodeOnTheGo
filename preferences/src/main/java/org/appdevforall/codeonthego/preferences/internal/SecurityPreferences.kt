@@ -92,12 +92,13 @@ object SecurityPreferences {
 	 * Blanks all security state (post-destruct). Used by Instant Wipe: after the wipe the app reads as
 	 * un-armed, which together with the stealth alias still being enabled is the tamper signature that
 	 * re-triggers neutralization if someone clears app data. All flags default to false, so setting
-	 * them false is equivalent to removing the keys.
+	 * them false is equivalent to removing the keys. On disk before this returns: the app can end right
+	 * after the wipe.
 	 */
 	fun clearAll() {
-		instantHideEnabled = false
-		instantWipeEnabled = false
-		isHiddenStateActive = false
-		instantWipeOfferPending = false
+		prefs
+			?.edit()
+			?.apply { listOf(INSTANT_HIDE, INSTANT_WIPE, IS_HIDDEN_STATE, INSTANT_WIPE_OFFER_PENDING).forEach { putBoolean(it, false) } }
+			?.commit()
 	}
 }

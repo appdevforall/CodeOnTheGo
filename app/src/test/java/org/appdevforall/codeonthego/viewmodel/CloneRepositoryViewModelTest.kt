@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -86,6 +87,14 @@ class CloneRepositoryViewModelTest {
 
 	@After
 	fun tearDown() {
+		// A clone's clean-up returns from the IO thread to the main dispatcher, which the rule resets
+		// after this: let it finish first, or it fails a later test.
+		runBlocking {
+			withTimeoutOrNull(2000) {
+				viewModel.viewModelScope.coroutineContext.job.children
+					.forEach { it.join() }
+			}
+		}
 		unmockkAll()
 		Environment.PROJECTS_DIR = savedProjectsDir
 	}
@@ -222,14 +231,6 @@ class CloneRepositoryViewModelTest {
 			withContext(Dispatchers.Default) {
 				withTimeoutOrNull(1000) { viewModel.uiState.first { it is CloneRepoUiState.Idle } } != null
 			}
-		// The clean-up returns to the main dispatcher, which the test resets when it ends: let it finish
-		// first, or it fails a later test.
-		withContext(Dispatchers.Default) {
-			withTimeoutOrNull(1000) {
-				viewModel.viewModelScope.coroutineContext.job.children
-					.forEach { it.join() }
-			}
-		}
 		return fetched to cleaned
 	}
 

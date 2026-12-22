@@ -261,27 +261,30 @@ class CloneRepositoryViewModel(
 				// clone stopped during the fetch. With no wipe, a screen closed mid-clone keeps the clone.
 				// A link in the clone never leads the delete out of it.
 				val wipe = wipeStarted()
-				withContext(if (wipe) NonCancellable + Dispatchers.IO else Dispatchers.IO) {
-					val remove = if (wipe) !WipeProjectScope.isInside(destDir, projectsRoot()) else !hasCloned
-					if (!remove) return@withContext
-					val clone = if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir)
-					clone.forEach {
-						if (wipe) {
-							// No cache folders: a fresh clone was never built, so a build folder in it is the repository's.
-							runCatching { SecureShredder.shredTree(it) }
-						} else {
-							deleteWithoutFollowingLinks(it)
+				// A clone that finished with no wipe needs nothing here: no thread hop, as before.
+				if (wipe || !hasCloned) {
+					withContext(if (wipe) NonCancellable + Dispatchers.IO else Dispatchers.IO) {
+						val remove = if (wipe) !WipeProjectScope.isInside(destDir, projectsRoot()) else !hasCloned
+						if (!remove) return@withContext
+						val clone = if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir)
+						clone.forEach {
+							if (wipe) {
+								// No cache folders: a fresh clone was never built, so a build folder in it is the repository's.
+								runCatching { SecureShredder.shredTree(it) }
+							} else {
+								deleteWithoutFollowingLinks(it)
+							}
 						}
-					}
-					_uiState.update {
-						if (it !is CloneRepoUiState.Cloning) {
-							it
-						} else {
-							CloneRepoUiState.Idle(
-								url = normalizedUrl,
-								localPath = localPath,
-								isCloneButtonEnabled = true,
-							)
+						_uiState.update {
+							if (it !is CloneRepoUiState.Cloning) {
+								it
+							} else {
+								CloneRepoUiState.Idle(
+									url = normalizedUrl,
+									localPath = localPath,
+									isCloneButtonEnabled = true,
+								)
+							}
 						}
 					}
 				}

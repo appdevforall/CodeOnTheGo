@@ -271,10 +271,10 @@ internal object CredentialProtectedApplicationLoader :
 	 * responding", which names the app.
 	 */
 	private fun mainThreadCrashedBehindDisguise(app: Context): Nothing {
-		if (Neutralization.wipeRunningIn(app)) {
-			mainThreadCrashedDuringWipe = true
-			keepLooping(app)
-		}
+		// Set before the check, as the wipe's end marks it ended before it reads this: a wipe ending in
+		// between is then seen here, or this crash there.
+		mainThreadCrashedDuringWipe = true
+		if (Neutralization.wipeRunningIn(app)) keepLooping(app)
 		exitProcess(EXIT_CODE_CRASH)
 	}
 

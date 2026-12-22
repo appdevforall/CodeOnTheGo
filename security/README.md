@@ -134,8 +134,10 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   goes back to its messages, so the disguise stays up and the wipe is not stopped partway, and on
   Android 10 and later the system logs a generic line ("Loop again would have the queued messages be
   executed before this one completed") that names nothing; once it has ended, or on an install hidden or
-  wiped earlier, the app ends without a word, as it does when the wipe ends after such a crash; that
-  stops a shred a clone outside the projects folder may still be running. A log line captured just
+  wiped earlier, the app ends without a word, as it does when the wipe ends after such a crash, even if
+  the disguise kept drawing; that stops a shred a clone outside the projects folder, or the offer to
+  delete the projects outside it, may still be running. A screen whose launch threw during the wipe
+  stays up until it ends, and a touch on it can bring up "isn't responding". A log line captured just
   before the wipe can still leave with Sentry's batch, sent up to 5 s later. Another thread that crashes
   ends alone.
   The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
