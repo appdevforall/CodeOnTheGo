@@ -252,15 +252,21 @@ internal object CredentialProtectedApplicationLoader :
 	/**
 	 * Once a wipe has started, a crash tells no one: no log, no report, no crash screen over the disguise
 	 * (its trace names the user's files). True when the crash is dropped, which ends only the thread
-	 * that threw, so the wipe runs on. The main thread is never ended: it goes back to running its
-	 * messages, as under [installPluginCrashLooperGuard], and never returns here. Ending the app would
-	 * stop the wipe partway; a dead main thread would freeze the disguise, and a touch would bring up
-	 * "isn't responding".
+	 * that threw, so the wipe runs on. On the main thread, while a wipe started in this process may
+	 * still run, it goes back to running its messages, as under [installPluginCrashLooperGuard], and
+	 * never returns here: ending the app would stop the wipe partway, and a dead main thread would freeze
+	 * the disguise. Otherwise, on an install hidden or wiped earlier, the app ends without a word: a
+	 * screen whose launch threw would never draw, and a touch would bring up "isn't responding", which
+	 * names the app.
 	 */
 	fun droppedByWipe(thread: Thread): Boolean {
-		if (!Neutralization.isNeutralized(BaseApplication.baseInstance)) return false
+		val app = BaseApplication.baseInstance
+		if (!Neutralization.isNeutralized(app)) return false
 		val main = Looper.getMainLooper()
-		if (thread === main.thread && main.isCurrentThread) keepLooping()
+		if (thread === main.thread && main.isCurrentThread) {
+			if (Neutralization.wipeStartedIn(app)) keepLooping()
+			exitProcess(EXIT_CODE_CRASH)
+		}
 		return true
 	}
 
@@ -269,7 +275,8 @@ internal object CredentialProtectedApplicationLoader :
 			try {
 				Looper.loop()
 			} catch (_: Throwable) {
-				// Dropped, as above; the loop takes the next message.
+				// Dropped unlogged on purpose: once a wipe has started nothing is logged. The loop takes
+				// the next message.
 			}
 		}
 	}

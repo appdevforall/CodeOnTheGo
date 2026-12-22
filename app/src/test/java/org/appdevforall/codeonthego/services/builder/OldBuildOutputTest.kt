@@ -171,4 +171,9 @@ class OldBuildOutputTest {
 		OldBuildOutput.removeOnce(tree, root, projects, buildDirs)
 		assertThat(notes.readText()).isEqualTo("mine")
 	}
+
+	@Test
+	fun `a path java nio cannot take is not deleted, and does not throw`() {
+		assertThat(deleteWithoutFollowingLinks(File(tmp.root, "Foo\u0000"))).isTrue()
+	}
 }

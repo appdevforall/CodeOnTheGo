@@ -1,9 +1,13 @@
 package org.appdevforall.codeonthego.app
 
 import com.google.common.truth.Truth.assertThat
+import io.sentry.EventProcessor
 import io.sentry.Hint
 import io.sentry.SentryEvent
+import io.sentry.SentryLogEvent
+import io.sentry.SentryLogLevel
 import io.sentry.SentryOptions
+import io.sentry.protocol.SentryId
 import org.appdevforall.codeonthego.security.Neutralization
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,5 +51,32 @@ class CrashDuringWipeTest {
 		val event = SentryEvent(IllegalStateException("/sdcard/CodeOnTheGoProjects/MyApp/Secret.kt"))
 		val send = checkNotNull(options.beforeSend) { "no filter: every event is sent" }
 		assertThat(send.execute(event, Hint())).isNull()
+	}
+
+	@Test
+	fun `behind the disguise no later processor sees an event, and no log line leaves`() {
+		val options = SentryOptions()
+		val builtIn = options.eventProcessors.size
+		DeviceProtectedApplicationLoader.dropBehindDisguise(options, app)
+		// Registered after it, as the metrics attachment is, and as Sentry's screenshot is at init.
+		var attached = false
+		options.addEventProcessor(
+			object : EventProcessor {
+				override fun process(
+					event: SentryEvent,
+					hint: Hint,
+				): SentryEvent = event.also { attached = true }
+			},
+		)
+		Neutralization.markNeutralized(app)
+
+		val sent =
+			options.eventProcessors.drop(builtIn).fold<EventProcessor, SentryEvent?>(SentryEvent()) { event, processor ->
+				event?.let { processor.process(it, Hint()) }
+			}
+		assertThat(sent).isNull()
+		assertThat(attached).isFalse()
+		val sendLog = checkNotNull(options.logs.beforeSend) { "no log filter: every log line is sent" }
+		assertThat(sendLog.execute(SentryLogEvent(SentryId(), 0.0, "/sdcard/CodeOnTheGoProjects/MyApp", SentryLogLevel.WARN))).isNull()
 	}
 }

@@ -86,6 +86,9 @@ object Neutralization {
 		wipedIn = appOf(context)
 	}
 
+	/** Whether a real wipe has started in this process, which may still be running, not on an earlier run. */
+	fun wipeStartedIn(context: Context): Boolean = wipedIn === appOf(context)
+
 	private fun appOf(context: Context): Context = context.applicationContext ?: context
 
 	// Kept per Application, which is one per process; a Robolectric test gets a new one. A process can

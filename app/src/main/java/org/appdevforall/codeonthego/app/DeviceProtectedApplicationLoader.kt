@@ -9,10 +9,14 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.termux.shared.reflection.ReflectionUtils
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.sentry.Breadcrumb
+import io.sentry.EventProcessor
+import io.sentry.Hint
 import io.sentry.Sentry
+import io.sentry.SentryEvent
 import io.sentry.SentryLevel
 import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
+import io.sentry.protocol.SentryTransaction
 import io.sentry.protocol.User
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -126,6 +130,9 @@ internal object DeviceProtectedApplicationLoader :
 			// Initialize the Sentry SDK; it reports to our GlitchTip backend
 			// (GlitchTip is Sentry-protocol-compatible), so the SDK types stay io.sentry.
 			SentryAndroid.init(app) { options ->
+				// First, so a step below that throws cannot leave Sentry running without it.
+				dropBehindDisguise(options, app)
+
 				options.environment =
 					if (BuildConfig.DEBUG) IDEApplication.GLITCHTIP_ENV_DEV else IDEApplication.GLITCHTIP_ENV_PROD
 
@@ -137,8 +144,6 @@ internal object DeviceProtectedApplicationLoader :
 				// survivable -- a crash handler is the wrong place to ask for memory.
 				MetricsScratch.install()
 				MetricsCrashAttachment.install(options, app)
-
-				dropBehindDisguise(options, app)
 			}
 
 			// Forward INFO+ logs to GlitchTip as breadcrumbs (never as events; crash events are
@@ -202,14 +207,33 @@ internal object DeviceProtectedApplicationLoader :
 	}
 
 	/**
-	 * Behind the disguise no event leaves the phone: a trace names the user's files. This also covers
-	 * Sentry's own crash handler, which reports a crash before the app's handler sees it.
+	 * Behind the disguise nothing leaves the phone: a trace or a log line names the user's files. This
+	 * also covers Sentry's own crash handler, which reports a crash before the app's handler sees it.
+	 * The processor goes first, so no later one builds an attachment (a metrics file in the cache, a
+	 * screenshot) for an event that is dropped.
 	 */
 	internal fun dropBehindDisguise(
 		options: SentryOptions,
 		app: Context,
 	) {
-		options.beforeSend = SentryOptions.BeforeSendCallback { event, _ -> event.takeUnless { Neutralization.isNeutralized(app) } }
+		val hidden = { Neutralization.isNeutralized(app) }
+		options.addEventProcessor(
+			object : EventProcessor {
+				override fun process(
+					event: SentryEvent,
+					hint: Hint,
+				): SentryEvent? = event.takeUnless { hidden() }
+
+				override fun process(
+					transaction: SentryTransaction,
+					hint: Hint,
+				): SentryTransaction? = transaction.takeUnless { hidden() }
+
+				override fun getOrder(): Long = Long.MIN_VALUE
+			},
+		)
+		options.beforeSend = SentryOptions.BeforeSendCallback { event, _ -> event.takeUnless { hidden() } }
+		options.logs.beforeSend = SentryOptions.Logs.BeforeSendLogCallback { log -> log.takeUnless { hidden() } }
 	}
 
 	private fun initializeAnalytics() {

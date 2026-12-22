@@ -11,6 +11,8 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -23,6 +25,7 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
+import org.appdevforall.codeonthego.security.SecureShredder
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.isNetworkConnected
 import org.eclipse.jgit.api.errors.TransportException
@@ -192,19 +195,24 @@ class CloneRepositoryViewModelTest {
 	// A clone the wipe overtakes, finished or stopped, into [folder]: a file it wrote, and whether its
 	// cleanup ran. A cleanup deletes on the IO thread, then settles the state to idle; it is given real
 	// time to, so it neither races the asserts nor outlives the test.
-	// [screenGone]: the disguise has closed the clone screen, which cancels the view model's work.
+	// [screenGone]: the clone screen has closed, as the disguise closes it, which cancels the view
+	// model's work; JGit runs on, and the manager throws on its return.
 	private suspend fun cloneOvertakenByWipe(
 		folder: File,
 		finishes: Boolean,
 		screenGone: Boolean = false,
+		wipe: Boolean = true,
 		checkout: () -> Unit = {},
 	): Pair<File, Boolean> {
 		val fetched = File(folder, "README.md")
 		coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
 			fetched.writeText("fetched")
 			checkout()
-			wiped = true
-			if (screenGone) viewModel.viewModelScope.cancel()
+			if (wipe) wiped = true
+			if (screenGone) {
+				viewModel.viewModelScope.cancel()
+				throw CancellationException("screen gone")
+			}
 			if (!finishes) throw TransportException("cancelled")
 			mockk()
 		}
@@ -260,6 +268,24 @@ class CloneRepositoryViewModelTest {
 			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
 			val (fetched, _) = cloneOvertakenByWipe(tempFolder.newFolder("Outside"), finishes = true, screenGone = true)
 			assertFalse(fetched.exists())
+		}
+
+	@Test
+	fun `a clone the wipe overtakes outside the projects folder is overwritten, not only deleted`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			mockkObject(SecureShredder)
+			val (fetched, _) = cloneOvertakenByWipe(tempFolder.newFolder("Outside"), finishes = true)
+			assertFalse(fetched.exists())
+			verify { SecureShredder.shredTree(fetched, any(), any()) }
+		}
+
+	@Test
+	fun `with no wipe, a clone whose screen closes keeps what it cloned`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.root
+			val (cloned, _) = cloneOvertakenByWipe(tempFolder.newFolder("Hidden"), finishes = true, screenGone = true, wipe = false)
+			assertTrue(cloned.exists())
 		}
 
 	@Test

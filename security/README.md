@@ -106,26 +106,32 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   each plugin's files, data and secrets; deleted, not overwritten, as the plugins still loaded run code
   mapped from it, and overwriting that would crash the app partway through the wipe), the databases
   folder, after the shred of the Recents DB in it (the code indexes name the user's classes and
-  projects), the cache (the build's log), and last, as it is large and almost all packages, the
-  terminal's prefix (`$PREFIX`: the system git config in `etc` and anything left in `tmp`). Once the
-  other processes are gone and the project is closed, before the shred, `AppWipeService.clearAccounts`
-  removes the saved Git login, the settings that name a project, a file or the Git author, every other
-  settings file (Quick Build's history, the plugins' settings and secrets), and every Keystore key the
-  app holds, each on disk at once and with no line in logcat; it runs again after the shred, for
-  settings that code still running wrote back. Settings are removed from the real ones, not only from
-  `prefManager`'s, which a process started before the first unlock keeps over device-protected storage.
-  The main settings file keeps the IDE's other settings; what a plugin writes into it or into
-  device-protected storage survives. A clone, pull or push running in the app stops (its JGit monitor
-  asks `Neutralization`); once a wipe has started none shows its outcome over the disguise, saves a
-  login or logs, and the editor does not write its open tabs back. Behind a wipe, finished or stopped, a
-  clone in the projects folder is left to the shred, and one outside it is deleted, even once its screen
-  is gone, without a link in it leading the delete out; JGit itself deletes, without overwriting it, a
-  clone stopped during the fetch. A crash once a wipe has started tells no one: the app logs nothing and
-  shows no crash screen (`CredentialProtectedApplicationLoader.droppedByWipe`), and behind the disguise
-  Sentry sends no event (`DeviceProtectedApplicationLoader.dropBehindDisguise`), though the system
-  itself puts a crash that ends a thread in logcat's crash buffer (on the main thread, only one that
-  escapes the plugin crash guard). The main thread is never ended: it goes back to its messages, so the
-  disguise stays up and the wipe is not stopped partway; another thread that crashes ends alone.
+  projects), install staging (`filesDir/temp`: a plugin built from the user's project) and the plugins'
+  state and crash counts, which name them, the cache (the build's log), and last, as it is large and
+  almost all packages, the terminal's prefix (`$PREFIX`: the system git config in `etc` and anything
+  left in `tmp`). Once the other processes are gone and the project is closed, before the shred,
+  `AppWipeService.clearAccounts` removes the saved Git login, the settings that name a project, a file
+  or the Git author, every other settings file (Quick Build's history, the plugins' settings and
+  secrets), and every Keystore key the app holds, each on disk at once and with no line in logcat; it
+  runs again after the shred, for settings that code still running wrote back. Settings are removed from
+  the real ones, not only from `prefManager`'s, which a process started before the first unlock keeps
+  over device-protected storage. The main settings file keeps the IDE's other settings; what a plugin
+  writes into it or into device-protected storage survives. A clone, pull or push running in the app
+  stops (its JGit monitor asks `Neutralization`); once a wipe has started none shows its outcome over
+  the disguise, saves a login or logs, and the editor does not write its open tabs back. Behind a wipe,
+  finished or stopped, a clone in the projects folder is left to the wipe's shred, and one outside it is
+  shredded by the clone itself, even once its screen is gone, without a link in it leading the shred
+  out; JGit itself deletes, without overwriting it, a clone stopped during the fetch. A crash once a
+  wipe has started tells no one: the app logs nothing and shows no crash screen
+  (`CredentialProtectedApplicationLoader.droppedByWipe`), and behind the disguise Sentry sends no event,
+  transaction or log line and builds no attachment
+  (`DeviceProtectedApplicationLoader.dropBehindDisguise`), though the system itself logs, in logcat's
+  crash buffer, a crash that reaches the top of its thread (on the main thread, only one outside the
+  plugin crash guard). While a wipe started in this process may still run, the main thread is never
+  ended: it goes back to its messages, so the disguise stays up and the wipe is not stopped partway, and
+  on Android 10 and later the system logs a generic line ("Loop again would have the queued messages be
+  executed before this one completed") that names nothing; on an install hidden or wiped earlier the app
+  ends without a word. Another thread that crashes ends alone.
   The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder is checked, so
   its name cannot lead out), the editor closes one left open, and

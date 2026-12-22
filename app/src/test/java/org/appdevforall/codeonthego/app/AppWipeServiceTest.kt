@@ -115,6 +115,16 @@ class AppWipeServiceTest {
 	}
 
 	@Test
+	fun `the wipe deletes install staging and the plugins' bookkeeping, which name the user's plugins`() {
+		val plan = AppWipeService(context).buildPlan()
+		assertThat(plan.fastDeleteTargets).containsAtLeast(
+			File(context.filesDir, "temp"),
+			File(context.filesDir, "plugin_states.properties"),
+			File(context.filesDir, "plugin_crash_counts.properties"),
+		)
+	}
+
+	@Test
 	fun `settings written back during the shred are cleared at its end`() {
 		val service = AppWipeService(context)
 		service.clearAccounts()
