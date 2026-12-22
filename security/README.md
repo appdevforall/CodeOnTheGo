@@ -381,7 +381,9 @@ takes two hooks, `onConceal` and `onReveal`; `IDEApplication` points them at `Ap
   seen on a phone. A concealed pin carries a mark in its extras, so a refused relabel is retried on
   the next cold start while hidden. It also drops a project switch the editor holds, which
   would otherwise open as the hide closes the editor.
-- **Gate**: `InstantHide.isConcealed` (hidden, or neutralized by a wipe). While it is true the publisher
+- **Gate**: `InstantHide.isConcealed` (hidden, or neutralized by a wipe). A hidden flag that can't be
+  read counts as hidden while Instant Hide or Instant Wipe is on, or when that can't be read either; a
+  wiped check that fails counts as wiped. While it is true the publisher
   never observes the recent-projects table and never opens its database; `ShortcutActivity` shows the
   disguise; `MainActivity` and the editor ignore a `ShortcutRequest`.
 - **Reveal** runs when the exit gesture ends a hide, after the default alias is restored: the menu is

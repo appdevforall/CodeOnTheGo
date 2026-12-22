@@ -630,6 +630,33 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a concealed check whose reads fail counts as concealed`() {
+		// Armed, with a hidden flag that can't be read: the launcher shortcuts stay hidden.
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = false
+			}
+		assertThat(InstantHide.isConcealed(context)).isTrue()
+
+		// A wiped-install check that fails counts as wiped, whatever the arm flags read.
+		InstantHide.state =
+			object : HideState {
+				override val armed = false
+				override val wipeArmed = false
+				override var hidden = false
+
+				override fun neutralized(context: Context): Boolean = error("no package service")
+			}
+		assertThat(InstantHide.isConcealed(context)).isTrue()
+	}
+
+	@Test
 	fun `one screen-off broadcast hides once, however many IDE screens are open`() {
 		state.armed = true
 		// Both paused, as MainActivity under the editor: the screen going off can pause them before the
