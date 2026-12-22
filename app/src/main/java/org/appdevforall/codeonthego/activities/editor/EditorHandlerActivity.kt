@@ -156,6 +156,7 @@ import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.flashSuccess
 import org.appdevforall.codeonthego.utils.hasVisibleDialog
 import org.appdevforall.codeonthego.utils.isDeepLinkTargetOfOpenProject
+import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
 import org.appdevforall.codeonthego.utils.resolveDeepLinkProject
 import org.appdevforall.codeonthego.utils.resolveWithinDirectory
@@ -212,11 +213,11 @@ open class EditorHandlerActivity :
 	private val keyShortcutDispatcher by lazy { keyShortcutDispatcherFor(keymapStore) }
 
 	private val analyticsManager: IAnalyticsManager by inject()
-	private val recentProjectRepository: RecentProjectRepository by inject()
+	internal val recentProjectRepository: RecentProjectRepository by inject()
 	private val pendingDeepLinkOpen: PendingDeepLinkOpen by inject()
 
-	// The process-wide scope from AppModule, used only by saveAllAsync -- see there for why the
-	// activity's own scope is not enough.
+	// The process-wide scope from AppModule, used by saveAllAsync and by "Save and close" after it --
+	// see saveAllAsync for why the activity's own scope is not enough.
 	private val appScope: CoroutineScope by inject(named(APPLICATION_SCOPE))
 
 	private var pluginEditorProvider: EditorProviderImpl? = null
@@ -1242,14 +1243,14 @@ open class EditorHandlerActivity :
 			// `== Position.NONE` "nothing found" sentinel check elsewhere in the app (e.g.
 			// GoToDefinition, FindUsages, OrganizeImportsAction) for the rest of the process.
 			val range = selection ?: Range(Range.NONE)
-			val isImage = withContext(Dispatchers.IO) { ImageUtils.isImage(file) }
-			if (isImage) {
-				openImage(this@EditorHandlerActivity, file)
+			val pluginHandled = IDEApplication.getPluginManager()?.delegateFileOpen(file) ?: false
+			if (pluginHandled) {
 				return@withContext null
 			}
 
-			val pluginHandled = IDEApplication.getPluginManager()?.delegateFileOpen(file) ?: false
-			if (pluginHandled) {
+			val isImage = withContext(Dispatchers.IO) { ImageUtils.isImage(file) }
+			if (isImage) {
+				openImage(this@EditorHandlerActivity, file)
 				return@withContext null
 			}
 
@@ -1311,7 +1312,8 @@ open class EditorHandlerActivity :
 		// use it directly. The interface also declares `selection: Range?`, so `!!` turned a documented
 		// null into a KotlinNullPointerException for any caller honouring that nullability; no in-app
 		// caller passes null today, which is the only reason it had not fired.
-		val editor = CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE))
+		val editor =
+			CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE)) { recordProjectModified(recentProjectRepository) }
 		editor.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
 		if (tabPosition >= totalTabs) {
@@ -2624,8 +2626,20 @@ open class EditorHandlerActivity :
 		val fileCount = editorViewModel.getOpenedFileCount()
 		for (i in 0 until fileCount) {
 			pluginManager?.notifyFileClosed(editorViewModel.getOpenedFile(i))
-			getEditorAtIndex(i)?.close()
 		}
+		// Not through getEditorAtIndex: it finds nothing once the activity is finishing, and preDestroy
+		// closes the files then. An editor left open stays registered with EventBus, the breakpoints and
+		// the actions registry, and keeps the destroyed activity alive. Deferred while a save is in flight,
+		// since closing nulls the file that save is about to read.
+		val editors =
+			_binding
+				?.content
+				?.editorContainer
+				?.children
+				?.filterIsInstance<CodeEditorView>()
+				?.toList()
+				.orEmpty()
+		editorViewModel.whenNoSaves { editors.forEach { it.close() } }
 
 		// Close all plugin tabs
 		val pluginTabIds = this.pluginTabIndices.keys.toList()
@@ -2820,7 +2834,12 @@ open class EditorHandlerActivity :
 
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.title_confirm_project_close)
-		builder.setMessage(string.msg_confirm_project_close)
+
+		fun hasUnsavedChanges() = hasUnsavedFiles() || floatingTabController.hasUnsavedChanges()
+		val offerToSave = hasUnsavedChanges()
+		builder.setMessage(
+			if (offerToSave) string.msg_confirm_project_close else string.msg_confirm_project_close_no_changes,
+		)
 
 		// If a later, superseding request (e.g. a second deep link arriving while this dialog was
 		// already showing) overwrote pendingCloseCallback, cancelling *this* dialog must not
@@ -2856,9 +2875,7 @@ open class EditorHandlerActivity :
 			cancelOrDecline()
 		}
 
-		// OPTION 1: Close without saving
-		builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
-			dialog.dismiss()
+		fun closeWithoutSaving() {
 			closeDialogAnswered = true
 			// Committed in the same breath: there is no write to wait on, and closeProject() runs
 			// below unconditionally. Only "Save and close" has a window between answered and
@@ -2879,13 +2896,33 @@ open class EditorHandlerActivity :
 			closeProject(saveFloatingFiles = false, onClosed = onClosedNow)
 		}
 
+		// OPTION 1: Close without saving
+		if (offerToSave) {
+			builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
+				dialog.dismiss()
+				closeWithoutSaving()
+			}
+		}
+
 		// OPTION 2: Save and close
-		builder.setPositiveButton(string.save_and_close) { dialog, _ ->
+		builder.setPositiveButton(if (offerToSave) string.save_and_close else string.close) { dialog, _ ->
 			dialog.dismiss()
+			if (!hasUnsavedChanges()) {
+				closeWithoutSaving()
+				return@setPositiveButton
+			}
 			closeDialogAnswered = true
 
 			saveAllAsync(notify = false) { saveSucceeded ->
-				runOnUiThread {
+				// A coroutine rather than runOnUiThread because the floating save below suspends, and on
+				// appScope for the reason saveAllAsync gives: it must still run if this activity is torn
+				// down meanwhile.
+				appScope.launch(Dispatchers.Main.immediate) {
+					// Saved before the decision below, so a floating file that fails to save aborts the
+					// close just as a docked one does. closeProject's closeAll(save = true) comes too late
+					// for that: the project is already closing, so it can only discard the edits.
+					val floatingSaved = floatingTabController.saveAll()
+
 					confirmCloseInProgress = false
 
 					// The save outcome is decided FIRST, before any teardown branching. It used to be
@@ -2898,7 +2935,7 @@ open class EditorHandlerActivity :
 					// retained ViewModel's areFilesModified once the binding is gone; it previously
 					// resolved every file through the binding and so reported "nothing failed" for a
 					// whole set of unwritten buffers.
-					if (!saveSucceeded || hasFilesThatFailedToSave()) {
+					if (!saveSucceeded || !floatingSaved || hasFilesThatFailedToSave()) {
 						// closeCommitted stays false, so onDestroy's drain leaves the callback alone.
 						val superseding = pendingCloseCallback
 						pendingCloseCallback = null
@@ -2912,7 +2949,7 @@ open class EditorHandlerActivity :
 								isFinishing,
 								isDestroyed,
 							)
-							return@runOnUiThread
+							return@launch
 						}
 						flashError(getString(string.save_failed))
 						// A later, superseding request (e.g. a third deep link arriving while this save
@@ -2926,7 +2963,7 @@ open class EditorHandlerActivity :
 							// close" is itself a decline of the switch, and nothing superseded it.
 							restoreIntentToStayingProject()
 						}
-						return@runOnUiThread
+						return@launch
 					}
 
 					// The save landed, so the close is now genuinely committed and onDestroy may act
@@ -2964,7 +3001,7 @@ open class EditorHandlerActivity :
 						// onDestroy has already run for this instance (isDestroyed), so its own
 						// ownership-keyed drain is behind us and nothing else will fire this.
 						drainPendingDeepLinkOpen()
-						return@runOnUiThread
+						return@launch
 					}
 					if (isFinishing) {
 						val onClosedDuringTeardown = pendingCloseCallback
@@ -2982,12 +3019,9 @@ open class EditorHandlerActivity :
 						// While it has not, onDestroy's own drain is still ahead of us and doing it here
 						// would fire the handoff twice.
 						if (isDestroyed) drainPendingDeepLinkOpen()
-						return@runOnUiThread
+						return@launch
 					}
-					recentProjectsViewModel.updateProjectModifiedDate(
-						ProjectManagerImpl.getInstance().projectDirPath,
-					)
-					// Captured then nulled before use, mirroring the neutral-button handler above --
+					// Captured then nulled before use, mirroring closeWithoutSaving above --
 					// otherwise onDestroy()'s own unconditional pendingCloseCallback?.invoke() would fire
 					// this same callback a second time.
 					val onClosedNow = pendingCloseCallback

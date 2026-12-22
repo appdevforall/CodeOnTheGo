@@ -37,6 +37,10 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.handlers.transform.TransformCountRepository
+import org.appdevforall.codeonthego.handlers.transform.TransformCountStore
+import org.appdevforall.codeonthego.handlers.transform.TransformProgress
+import org.appdevforall.codeonthego.handlers.transform.TransformRunKind
 import org.appdevforall.codeonthego.indexing.service.IndexingState
 import org.appdevforall.codeonthego.models.OpenedFilesCache
 import org.appdevforall.codeonthego.models.SearchResult
@@ -64,6 +68,11 @@ class EditorViewModel : ViewModel() {
 	 * one has never seen a failure, so the recovery flash that only fires after one is lost.
 	 */
 	val quickBuildFlashes = QuickBuildFlashes()
+
+	/** The running sync's or build's transform progress (ADFA-7442), here for the reason above. */
+	val transformProgress = TransformProgress()
+
+	private val transformCounts = TransformCountRepository()
 
 	data class SearchResultSection(
 		val title: String?,
@@ -329,9 +338,9 @@ class EditorViewModel : ViewModel() {
 	 */
 	fun updateIndexingStatus(
 		isSlotOwnedElsewhere: Boolean,
-		formatProgress: (done: Int, total: Int) -> CharSequence,
+		formatProgress: (IndexingState.Indexing) -> CharSequence,
 	) {
-		val indexingStatus = (indexingState as? IndexingState.Indexing)?.let { formatProgress(it.done, it.total) }
+		val indexingStatus = (indexingState as? IndexingState.Indexing)?.let(formatProgress)
 		val current = statusText
 		val next =
 			resolveIndexingStatus(isSlotOwnedElsewhere, indexingStatus, current, shownIndexingStatus, replacedStatus)
@@ -634,6 +643,28 @@ class EditorViewModel : ViewModel() {
 			return ""
 		}
 		return manager.projectDir.name
+	}
+
+	/** Starts a run and loads the project's stored total and duration under [key] off the main thread. */
+	fun startTransformRun(
+		projectDir: File?,
+		kind: TransformRunKind,
+		key: String,
+	) {
+		val generation = transformProgress.start(kind, key)
+		if (projectDir == null) return
+		viewModelScope.launch {
+			transformProgress.setExpected(generation, transformCounts.expected(projectDir, key))
+		}
+	}
+
+	/** After a successful run only. */
+	fun saveTransformCount(projectDir: File?) {
+		val key = transformProgress.key ?: return
+		val count = transformProgress.lastCount
+		if (projectDir == null || count < TransformCountStore.MIN_STORED_COUNT) return
+		val durationMs = transformProgress.durationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+		viewModelScope.launch { transformCounts.record(projectDir, key, count, durationMs) }
 	}
 }
 

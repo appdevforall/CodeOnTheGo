@@ -163,6 +163,7 @@ import org.appdevforall.codeonthego.viewmodel.EditorViewModel
 import org.appdevforall.codeonthego.viewmodel.FileManagerViewModel
 import org.appdevforall.codeonthego.viewmodel.FileOpResult
 import org.appdevforall.codeonthego.viewmodel.IDELogsViewModel
+import org.appdevforall.codeonthego.viewmodel.IndexingStatusFormatter
 import org.appdevforall.codeonthego.viewmodel.MetricsViewModel
 import org.appdevforall.codeonthego.viewmodel.RecentProjectsViewModel
 import org.appdevforall.codeonthego.viewmodel.WADBConnectionViewModel
@@ -1670,8 +1671,17 @@ abstract class BaseEditorActivity :
 	}
 
 	private fun onUpdateIndexingStatus() {
-		editorViewModel.updateIndexingStatus(isStatusOwnedElsewhere) { done, total ->
-			getString(string.status_indexing_classes, done, total)
+		editorViewModel.updateIndexingStatus(isStatusOwnedElsewhere) { state ->
+			IndexingStatusFormatter.format(
+				state,
+				jarCounts = { done, total -> getString(string.status_indexing_classes, done, total) },
+				percent = { pct -> getString(string.status_indexing_percent, pct) },
+				percentWithEta = { pct, left -> getString(string.status_indexing_percent_eta, pct, left) },
+				lessThanMinute = { getString(string.status_indexing_less_than_minute) },
+				minutesLeft = { min ->
+					resources.getQuantityString(R.plurals.status_indexing_minutes_left, min, min)
+				},
+			)
 		}
 	}
 
