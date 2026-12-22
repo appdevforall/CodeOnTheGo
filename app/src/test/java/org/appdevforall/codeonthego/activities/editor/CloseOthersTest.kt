@@ -7,11 +7,11 @@ import android.widget.ViewFlipper
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.tabs.TabLayout
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.databinding.ActivityEditorBinding
-import com.itsaky.androidide.databinding.ContentEditorBinding
 import io.mockk.every
 import io.mockk.mockk
 import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
+import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.ui.CodeEditorView
 import org.appdevforall.codeonthego.ui.EditorBottomSheet
 import org.junit.Test
