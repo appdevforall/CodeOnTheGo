@@ -103,13 +103,15 @@ object GestureDetectorHelper {
 	 * within [MAX_TAP_DURATION_MS] and with no pointer drifting more than [MAX_TAP_DRIFT_DP].
 	 */
 	class ThreeFingerTapDetector(
-		context: Context,
+		private val context: Context,
 		private val onDetected: (upEventTime: Long) -> Unit,
 	) {
 		private var maxPointerCount = 0
 		private val initialPositions = mutableMapOf<Int, PointF>()
 		private var driftExceeded = false
-		private val maxDriftPx = MAX_TAP_DRIFT_DP * context.resources.displayMetrics.density
+
+		// Read on use: an activity that handles a display size change itself keeps this detector across it.
+		private val maxDriftPx: Float get() = MAX_TAP_DRIFT_DP * context.resources.displayMetrics.density
 
 		fun onTouchEvent(event: MotionEvent): Boolean {
 			when (event.actionMasked) {
@@ -195,10 +197,12 @@ object GestureDetectorHelper {
 	 * stroke, so it never collides with the tap gestures.
 	 */
 	class CircleGestureDetector(
-		context: Context,
+		private val context: Context,
 		private val onDetected: () -> Unit,
 	) {
-		private val screenWidthPx = context.resources.displayMetrics.widthPixels
+		// Read on use: an activity that handles rotation itself keeps this detector across it, and a width
+		// from before the turn would make the circle impossible or let a much smaller one through.
+		private val screenWidthPx: Int get() = context.resources.displayMetrics.widthPixels
 
 		// The stroke's path: the DOWN point, every MOVE sample, and the UP point.
 		private val points = mutableListOf<PointF>()

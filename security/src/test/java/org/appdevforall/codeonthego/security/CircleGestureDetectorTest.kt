@@ -146,6 +146,29 @@ class CircleGestureDetectorTest {
 	}
 
 	@Test
+	fun `a turn to a narrower screen after the detector was made lowers the width threshold`() {
+		// Made 2000px wide (threshold 1400px), then turned to 1000px (700px): an 800px circle counts.
+		context.resources.displayMetrics.widthPixels = 2 * screenWidth
+		val detected =
+			detect {
+				context.resources.displayMetrics.widthPixels = screenWidth
+				feedCircle(it, radius = 400f, sweepDegrees = 360.0)
+			}
+		assertThat(detected).isTrue()
+	}
+
+	@Test
+	fun `a turn to a wider screen after the detector was made raises the width threshold`() {
+		// Made 1000px wide (threshold 700px), then turned to 2000px (1400px): an 800px circle is too small.
+		val detected =
+			detect {
+				context.resources.displayMetrics.widthPixels = 2 * screenWidth
+				feedCircle(it, radius = 400f, sweepDegrees = 360.0)
+			}
+		assertThat(detected).isFalse()
+	}
+
+	@Test
 	fun `a second finger disqualifies the stroke`() {
 		assertThat(detect { feedCircle(it, radius = 400f, sweepDegrees = 360.0, secondFingerAfterMove = 3) }).isFalse()
 	}
