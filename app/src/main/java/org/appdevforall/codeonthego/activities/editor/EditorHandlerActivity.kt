@@ -150,6 +150,7 @@ import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.ImageUtils
 import org.appdevforall.codeonthego.utils.IntentUtils.openImage
 import org.appdevforall.codeonthego.utils.UniqueNameBuilder
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.capHeightToSpaceBelow
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfoLong
@@ -170,6 +171,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Consumer
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Base class for EditorActivity. Handles logic for working with file editors.
@@ -672,6 +674,14 @@ open class EditorHandlerActivity :
 		// onResume() at all, so this can't re-expose a partially-constructed instance the way doing this
 		// unconditionally in onCreate() would.
 		ActionContextProvider.setActivity(this)
+		// While Instant Wipe is on, no project stays open outside the projects folder, the one place a
+		// wipe deletes: one opened before it was turned on, or restored here after the process died.
+		val open = IProjectManager.getInstance().projectDirPath
+		if (open.isNotBlank() && !WipeProjectScope.allows(File(open))) {
+			flashError(getString(ResR.string.instant_wipe_outside_blocked, projectsRoot().name))
+			closeProject(saveFloatingFiles = true)
+			return
+		}
 		isOpenedFilesSaved.set(false)
 		checkForExternalFileChanges()
 		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.

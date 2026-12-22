@@ -60,6 +60,17 @@ class AppWipeServiceTest {
 	}
 
 	@Test
+	fun `the wipe deletes the terminal's home folder even when the folders were not set up`() {
+		val saved = Environment.HOME
+		Environment.HOME = null
+		try {
+			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "home"))
+		} finally {
+			Environment.HOME = saved
+		}
+	}
+
+	@Test
 	fun `the wipe fast-deletes Gradle's folders and shreds the IDE's cg folder`() {
 		val project = File(context.cacheDir, "wipe-plan-test/MyApp").apply { mkdirs() }
 		File(project, "settings.gradle.kts").writeText("")

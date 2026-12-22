@@ -149,7 +149,7 @@ class AppWipeService(
 			// since ADFA-4930, and Quick Build's scratch beside it; both hold the compiled app, and the
 			// build output's folder names carry the project names.
 			fastDeleteTargets =
-				listOfNotNull(Environment.HOME) +
+				listOf(Environment.HOME ?: File(app.filesDir, "home")) +
 					File(app.noBackupFilesDir, BuildOutputLocation.DIR_NAME) +
 					EnvironmentQuickBuildPaths(app).projectScratchRoot,
 			markerFiles = listOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
