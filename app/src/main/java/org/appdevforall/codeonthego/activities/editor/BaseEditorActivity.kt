@@ -131,6 +131,7 @@ import org.appdevforall.codeonthego.ui.SwipeRevealLayout
 import org.appdevforall.codeonthego.uidesigner.UIDesignerActivity
 import org.appdevforall.codeonthego.utils.ActionMenuUtils.showPopupWindow
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
+import org.appdevforall.codeonthego.utils.DirectDebugLauncher
 import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.FileUtils
@@ -441,12 +442,16 @@ abstract class BaseEditorActivity :
 		}
 
 	private val debuggerServiceStopHandler = Handler(Looper.getMainLooper())
-	private val debuggerServiceStopRunnable =
-		Runnable {
-			if (debuggerService != null && debuggerViewModel.connectionState.value < DebuggerConnectionState.ATTACHED) {
-				unbindDebuggerService()
-			}
+	private val debuggerServiceStopRunnable = Runnable { stopDebuggerServiceIfNotConnected() }
+
+	private fun stopDebuggerServiceIfNotConnected() {
+		if (debuggerService == null || debuggerViewModel.connectionState.value >= DebuggerConnectionState.ATTACHED) return
+		if (DirectDebugLauncher.mayStillAttach()) {
+			postStopDebuggerServiceIfNotConnected()
+			return
 		}
+		unbindDebuggerService()
+	}
 
 	private fun unbindDebuggerService() {
 		try {

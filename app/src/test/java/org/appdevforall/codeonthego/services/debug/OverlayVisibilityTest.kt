@@ -18,35 +18,50 @@ class OverlayVisibilityTest {
 	private val targetInFront = ForegroundAppState(10123, 4567, arrayOf(target))
 	private val launcherInFront = ForegroundAppState(10001, 1234, arrayOf("com.example.launcher"))
 
+	private fun show(
+		state: ForegroundAppState,
+		activity: Activity?,
+		cogoInFront: Boolean,
+		isAttached: Boolean,
+		directDebug: Boolean,
+	) = shouldShowOverlay(state, activity, cogoInFront, target, isAttached, directDebug)
+
 	@Test
 	fun withoutShizuku_anAttachedVmShowsTheOverlayOutsideCoGo() {
-		assertThat(shouldShowOverlay(ForegroundAppState.EMPTY, null, target, isAttached = true, directDebug = true)).isTrue()
+		assertThat(show(ForegroundAppState.EMPTY, null, cogoInFront = false, isAttached = true, directDebug = true)).isTrue()
 	}
 
 	@Test
 	fun withoutShizuku_anAttachedVmShowsTheOverlayOverTheEditor() {
-		assertThat(shouldShowOverlay(ForegroundAppState.EMPTY, editor, target, isAttached = true, directDebug = true)).isTrue()
+		assertThat(show(ForegroundAppState.EMPTY, editor, cogoInFront = true, isAttached = true, directDebug = true)).isTrue()
 	}
 
 	@Test
 	fun withoutShizuku_otherCoGoScreensHideTheOverlay() {
-		assertThat(shouldShowOverlay(ForegroundAppState.EMPTY, otherScreen, target, isAttached = true, directDebug = true)).isFalse()
+		assertThat(show(ForegroundAppState.EMPTY, otherScreen, cogoInFront = true, isAttached = true, directDebug = true)).isFalse()
+	}
+
+	@Test
+	fun withoutShizuku_anAttachedVmShowsTheOverlayWhenCoGoIsInTheBackground() {
+		// The last resumed CoGo screen stays set while CoGo is in the background.
+		assertThat(show(ForegroundAppState.EMPTY, otherScreen, cogoInFront = false, isAttached = true, directDebug = true)).isTrue()
+		assertThat(show(ForegroundAppState.EMPTY, editor, cogoInFront = false, isAttached = true, directDebug = true)).isTrue()
 	}
 
 	@Test
 	fun withoutShizuku_noAttachedVmHidesTheOverlay() {
-		assertThat(shouldShowOverlay(ForegroundAppState.EMPTY, null, target, isAttached = false, directDebug = true)).isFalse()
+		assertThat(show(ForegroundAppState.EMPTY, null, cogoInFront = false, isAttached = false, directDebug = true)).isFalse()
 	}
 
 	@Test
 	fun experimentOff_anEmptyStateHidesTheOverlayAsBefore() {
-		assertThat(shouldShowOverlay(ForegroundAppState.EMPTY, null, target, isAttached = true, directDebug = false)).isFalse()
-		assertThat(shouldShowOverlay(ForegroundAppState.EMPTY, editor, target, isAttached = true, directDebug = false)).isFalse()
+		assertThat(show(ForegroundAppState.EMPTY, null, cogoInFront = false, isAttached = true, directDebug = false)).isFalse()
+		assertThat(show(ForegroundAppState.EMPTY, editor, cogoInFront = true, isAttached = true, directDebug = false)).isFalse()
 	}
 
 	@Test
 	fun withShizuku_theForegroundAppStillDecides() {
-		assertThat(shouldShowOverlay(targetInFront, null, target, isAttached = false, directDebug = false)).isTrue()
-		assertThat(shouldShowOverlay(launcherInFront, null, target, isAttached = true, directDebug = false)).isFalse()
+		assertThat(show(targetInFront, null, cogoInFront = false, isAttached = false, directDebug = false)).isTrue()
+		assertThat(show(launcherInFront, null, cogoInFront = false, isAttached = true, directDebug = false)).isFalse()
 	}
 }

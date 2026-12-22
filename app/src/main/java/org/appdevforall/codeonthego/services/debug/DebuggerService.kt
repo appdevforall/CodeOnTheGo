@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.itsaky.androidide.buildinfo.BuildInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,9 +88,11 @@ class DebuggerService : Service() {
 				.combine(
 					IDEApplication.instance.foregroundActivityState,
 				) { foregroundAppState, ourForegroundActivity -> foregroundAppState to ourForegroundActivity }
-				.collectLatest { (foregroundAppState, ourForegroundActivity) ->
+				.combine(ProcessLifecycleOwner.get().lifecycle.currentStateFlow) { (state, activity), process ->
+					Triple(state, activity, process.isAtLeast(Lifecycle.State.STARTED))
+				}.collectLatest { (foregroundAppState, ourForegroundActivity, cogoInFront) ->
 					withContext(Dispatchers.Main) {
-						onForegroundAppChanged(foregroundAppState, ourForegroundActivity)
+						onForegroundAppChanged(foregroundAppState, ourForegroundActivity, cogoInFront)
 					}
 				}
 		}
@@ -97,12 +101,18 @@ class DebuggerService : Service() {
 	private fun onForegroundAppChanged(
 		foregroundAppState: ForegroundAppState,
 		ourForegroundActivity: Activity? = IDEApplication.instance.foregroundActivity,
+		cogoInFront: Boolean =
+			ProcessLifecycleOwner
+				.get()
+				.lifecycle.currentState
+				.isAtLeast(Lifecycle.State.STARTED),
 	) {
 		logger.debug("onForegroundAppChanged(event={})", foregroundAppState)
 		setOverlayVisibility(
 			shouldShowOverlay(
 				foregroundAppState,
 				ourForegroundActivity,
+				cogoInFront,
 				targetPackage,
 				isAttached,
 				directDebug = Experiments.isOn(Experiment.DIRECT_DEBUG),
@@ -228,18 +238,20 @@ class DebuggerService : Service() {
  * Only the Shizuku server reports the foreground app. Without it (debugging without pairing,
  * ADFA-7162, [directDebug]) the state stays [ForegroundAppState.EMPTY], so the overlay shows for as
  * long as a VM is attached, except over a CoGo screen other than the editor. That includes over
- * other apps.
+ * other apps. [ourForegroundActivity] is the last resumed CoGo screen, kept while CoGo is in the
+ * background, so [cogoInFront] decides whether that screen is actually showing.
  */
 internal fun shouldShowOverlay(
 	foregroundAppState: ForegroundAppState,
 	ourForegroundActivity: Activity?,
+	cogoInFront: Boolean,
 	targetPackage: String?,
 	isAttached: Boolean,
 	directDebug: Boolean,
 ): Boolean {
 	val isEditorActivityInForeground = ourForegroundActivity is BaseEditorActivity
 	if (directDebug && foregroundAppState == ForegroundAppState.EMPTY) {
-		return isAttached && (ourForegroundActivity == null || isEditorActivityInForeground)
+		return isAttached && (!cogoInFront || isEditorActivityInForeground)
 	}
 	val packageNames = foregroundAppState.packageNames
 	val isCotg = BuildInfo.PACKAGE_NAME in packageNames

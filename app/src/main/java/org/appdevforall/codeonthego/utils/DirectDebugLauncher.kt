@@ -365,6 +365,16 @@ class DirectDebugLauncher(
 		// start the same app in an interleaved order.
 		private val launching = Mutex()
 
+		@Volatile
+		private var lateAttachEnds: TimeSource.Monotonic.ValueTimeMark? = null
+
+		/**
+		 * True while a launch runs or the app it started can still attach late. The editor keeps
+		 * the debugger service bound until then: Restart starts a launch without restarting the
+		 * service's stop delay, which was posted when the old VM detached (ADFA-7162).
+		 */
+		fun mayStillAttach(): Boolean = launching.isLocked || lateAttachEnds?.hasNotPassedNow() == true
+
 		// Outlives the launch call, which returns before a late attach can happen. A failure here
 		// is only a missed notice and must not take CoGo down.
 		private val notices =
@@ -463,6 +473,7 @@ class DirectDebugLauncher(
 				}
 
 				Result.NotConnected -> {
+					lateAttachEnds = TimeSource.Monotonic.markNow() + LATE_ATTACH
 					// A slow start can still connect, so keep the app alive if it does.
 					holdWhileAttached(context, packageName, intent, debugClient, attachWithin = LATE_ATTACH)
 					// Only once the late attach has failed too: before then the app's start is on
