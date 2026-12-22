@@ -75,6 +75,20 @@ class AppWipeServiceTest {
 	}
 
 	@Test
+	fun `the wipe deletes the terminal's prefix, set up or not`() {
+		val saved = Environment.PREFIX
+		try {
+			// Its etc holds the system git config, and its tmp can hold a clone.
+			Environment.PREFIX = File(context.filesDir, "usr")
+			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "usr"))
+			Environment.PREFIX = null
+			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "usr"))
+		} finally {
+			Environment.PREFIX = saved
+		}
+	}
+
+	@Test
 	fun `the wipe deletes the projects folder even when the folders were not set up`() {
 		val saved = Environment.PROJECTS_DIR
 		Environment.PROJECTS_DIR = null

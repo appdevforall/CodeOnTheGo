@@ -100,7 +100,8 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   `build` and `.gradle` folders Gradle makes in the projects (`GradleCacheDirs`: beside a build or
   settings script, so a source package, project or module of that name is still overwritten), the
   terminal's home folder (shell history, SSH keys, git config, anything cloned there, and the IDE and
-  Gradle homes and SDK inside it: a wiped install never runs the IDE again), and in `noBackupFilesDir`
+  Gradle homes and SDK inside it: a wiped install never runs the IDE again), the terminal's prefix
+  (`$PREFIX`: its packages, the system git config in `etc` and anything left in `tmp`), and in `noBackupFilesDir`
   the relocated build output (`gradle-build`, ADFA-4930) and Quick Build's `quickbuild-scratch`. As soon as
   the other processes are gone, before the shred, it removes the saved Git login with the Keystore key
   that decrypts it, the Git author name and email, and the last project's path, each on disk at once.
