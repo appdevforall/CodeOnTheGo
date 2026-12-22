@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,6 +34,8 @@ import java.io.File
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Base [IndexingService] for a persistent [JvmSymbolIndex] over a set of JARs derived from the
@@ -316,7 +319,6 @@ abstract class JarIndexingService(
 		val links = identify(jars, sources.pathRecords())
 		val notIndexed = sources.linkPaths(links, clock())
 		activeJars = jars
-		val jobs = mutableListOf<Job>()
 		val prebuilt = prebuilt
 		if (prebuilt != null && !pinsUpdated) updatePins(index, prebuilt)
 		val toIndex =
@@ -325,17 +327,49 @@ abstract class JarIndexingService(
 				.groupBy { it.identity }
 				.entries
 				.sortedByDescending { prebuilt?.get(it.key)?.rows ?: -1 }
-		for ((identity, group) in toIndex) {
-			val jarPath = group.minOf { it.path }
-			val library = prebuilt?.get(identity)
-			log.info("[{}] {} is {} as {}", id, jarPath, if (library != null) "imported" else "indexed", identity)
-			val importer: (suspend (String) -> Int)? = library?.let { { checkNotNull(prebuilt).importInto(index, identity) } }
-			val job =
-				index.indexSource(identity, skipIfExists = true, fingerprint = identity, importer = importer) { sourceId ->
-					scanTrackingUnreadable(jarPath, sourceId, identity, unreadableJars)
-				}
-			pass.track(identity, job)
-			jobs += job
+				.map { (identity, group) -> Triple(identity, group.minOf { it.path }, prebuilt?.get(identity)) }
+		// Every total is known before the first job runs: counting inside the submit loop would grow
+		// the total one JAR at a time while earlier jobs report, and the percent, which never falls,
+		// would latch against a partial total. An import's work is its rows, from the manifest.
+		val classFiles =
+			withContext(Dispatchers.IO) {
+				toIndex
+					.map { (_, jarPath, library) ->
+						async { library?.rows ?: CombinedJarScanner.countClassFiles(Paths.get(jarPath)) }
+					}.awaitAll()
+			}
+		val jobs = mutableListOf<Job>()
+		// Every total is registered before any publish, so a job finishing mid-loop can't latch the percent.
+		pass.submitting {
+			for ((i, entry) in toIndex.withIndex()) {
+				val (identity, jarPath, library) = entry
+				log.info("[{}] {} is {} as {}", id, jarPath, if (library != null) "imported" else "indexed", identity)
+				// Set once the job exists; until then (a job can start before indexSource returns) its
+				// reports are skipped, which costs nothing since counts are absolute.
+				val ownJob = AtomicReference<Job?>()
+				// Imports hold the write lock the scans share, so unreported they would read as a stalled
+				// rate and a time left of hours (ADFA-7443, seen on the J7 after the index was deleted).
+				val importer: (suspend (String) -> Int)? =
+					library?.let {
+						{
+							checkNotNull(prebuilt).importInto(index, identity) { rows ->
+								ownJob.get()?.let { pass.reportWork(identity, rows, job = it) }
+							}
+						}
+					}
+				val job =
+					index.indexSource(identity, skipIfExists = true, fingerprint = identity, importer = importer) { sourceId ->
+						val classFilesDone = AtomicInteger()
+						val symbolsDone = AtomicInteger()
+						scanTrackingUnreadable(jarPath, sourceId, identity, unreadableJars) {
+							val classes = classFilesDone.incrementAndGet()
+							ownJob.get()?.let { pass.reportWork(identity, classes, symbolsDone.get(), it) }
+						}.onEach { symbolsDone.incrementAndGet() }
+					}
+				ownJob.set(job)
+				pass.track(identity, job, classFiles[i], symbolsPerUnit = library?.let { 1.0 })
+				jobs += job
+			}
 		}
 
 		if (jobs.isNotEmpty()) {
@@ -383,26 +417,29 @@ abstract class JarIndexingService(
 
 	/**
 	 * Scans [jarPath] for [identity], the one the pass read, through [CombinedJarScanner.scan], which
-	 * checks it against the file it opened. Open so a test can rewrite the JAR before the scan.
+	 * checks it against the file it opened, calling [onClassFile] per class file scanned. Open so a
+	 * test can rewrite the JAR before the scan.
 	 */
 	internal open fun scanJar(
 		jarPath: Path,
 		sourceId: String,
 		identity: String,
-	): Flow<JvmSymbol> = CombinedJarScanner.scan(jarPath, sourceId, expectedIdentity = identity)
+		onClassFile: (() -> Unit)? = null,
+	): Flow<JvmSymbol> = CombinedJarScanner.scan(jarPath, sourceId, expectedIdentity = identity, onClassFile)
 
 	/**
 	 * Scans [jarPath], adding it to [unreadableJars] and rethrowing if the scan throws
 	 * [UnreadableJarException]. The caller's collection of the returned flow, not this call
-	 * itself, is what actually runs the scan.
+	 * itself, is what actually runs the scan. [onClassFile] is called per class file scanned.
 	 */
 	private fun scanTrackingUnreadable(
 		jarPath: String,
 		sourceId: String,
 		identity: String,
 		unreadableJars: MutableSet<String>,
+		onClassFile: () -> Unit,
 	): Flow<JvmSymbol> =
-		scanJar(Paths.get(jarPath), sourceId, identity).catch { e ->
+		scanJar(Paths.get(jarPath), sourceId, identity, onClassFile).catch { e ->
 			if (e is UnreadableJarException) unreadableJars += jarPath
 			throw e
 		}
