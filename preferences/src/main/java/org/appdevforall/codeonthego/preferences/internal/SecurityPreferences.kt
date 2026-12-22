@@ -80,6 +80,15 @@ object SecurityPreferences {
 		set(value) = write(INSTANT_WIPE_OFFER_PENDING, value)
 
 	/**
+	 * Removes [keys] of the IDE's other settings for good (Instant Wipe): from the real settings, on disk
+	 * before this returns, and from prefManager's, which may be over device-protected storage instead.
+	 */
+	fun wipe(vararg keys: String) {
+		keys.forEach { key -> runCatching { prefManager.remove(key) } }
+		prefs?.edit()?.apply { keys.forEach { remove(it) } }?.commit()
+	}
+
+	/**
 	 * Blanks all security state (post-destruct). Used by Instant Wipe: after the wipe the app reads as
 	 * un-armed, which together with the stealth alias still being enabled is the tamper signature that
 	 * re-triggers neutralization if someone clears app data. All flags default to false, so setting

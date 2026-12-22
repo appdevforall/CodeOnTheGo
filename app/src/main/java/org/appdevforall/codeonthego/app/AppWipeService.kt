@@ -33,8 +33,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.BuildConfig
 import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
+import org.appdevforall.codeonthego.preferences.internal.GitPreferences
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.builder.BuildService
@@ -157,6 +159,19 @@ class AppWipeService(
 		)
 	}
 
+	/**
+	 * Removes what opens the user's accounts or names them outside the wiped folders: the saved Git login
+	 * with the key that decrypts it, the Git author name and email, and the last project's path. Each is
+	 * on disk when this returns. A real wipe runs it as soon as the other processes are gone, before the
+	 * shred, which can run for minutes.
+	 */
+	internal fun clearAccounts() {
+		runCatching { GitCredentialsManager(app).destroy() }
+		runCatching {
+			SecurityPreferences.wipe(GitPreferences.GIT_USER_NAME, GitPreferences.GIT_USER_EMAIL, GeneralPreferences.LAST_OPENED_PROJECT)
+		}
+	}
+
 	private fun teardown(dryRun: Boolean): WipeTeardown =
 		object : WipeTeardown {
 			override fun stopEverything() {
@@ -188,6 +203,7 @@ class AppWipeService(
 						val db = RecentProjectRoomDatabase.getDatabase(app, MainScope())
 						if (db.isOpen) db.close()
 					}
+					clearAccounts()
 				}
 			}
 

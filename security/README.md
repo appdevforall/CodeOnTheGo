@@ -101,8 +101,11 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   settings script, so a source package, project or module of that name is still overwritten), the
   terminal's home folder (shell history, SSH keys, git config, anything cloned there, and the IDE and
   Gradle homes and SDK inside it: a wiped install never runs the IDE again), and in `noBackupFilesDir`
-  the relocated build output (`gradle-build`, ADFA-4930) and Quick Build's `quickbuild-scratch`. The
-  wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
+  the relocated build output (`gradle-build`, ADFA-4930) and Quick Build's `quickbuild-scratch`. As soon as
+  the other processes are gone, before the shred, it removes the saved Git login with the Keystore key
+  that decrypts it, the Git author name and email, and the last project's path, each on disk at once.
+  Settings are removed from the real ones, not only from `prefManager`'s, which a process started
+  before the first unlock keeps over device-protected storage. The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder is checked, so
   its name cannot lead out), the editor closes one left open, and
   turning it on offers to delete, after two confirmations, the projects Recents lists elsewhere

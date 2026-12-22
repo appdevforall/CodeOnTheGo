@@ -49,7 +49,7 @@ interface WipeTeardown {
 	 * Gradle build service, stop the Termux session, kill the app's other processes
 	 * ([AppProcessKiller]), close the project (`IProjectManager.destroy()`) and the editor tab cache,
 	 * and close the Recents Room database (so no live connection resurrects its file). Called in both
-	 * real and dry-run modes.
+	 * real and dry-run modes. A real wipe also removes the saved logins here, before the shred.
 	 */
 	fun stopEverything()
 

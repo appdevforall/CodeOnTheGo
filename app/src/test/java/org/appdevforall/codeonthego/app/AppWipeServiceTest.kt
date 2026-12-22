@@ -22,9 +22,12 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
+import org.appdevforall.codeonthego.preferences.internal.GitPreferences
 import org.appdevforall.codeonthego.utils.Environment
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,6 +94,29 @@ class AppWipeServiceTest {
 		assertThat(isCache(File(project, ".gradle").apply { mkdirs() })).isTrue()
 		assertThat(isCache(File(project, "build").apply { mkdirs() })).isTrue()
 		assertThat(isCache(File(project, ".cg").apply { mkdirs() })).isFalse()
+	}
+
+	@Test
+	fun `a wipe clears the saved Git login, the Git author and the last project`() {
+		// Saving goes through the Android Keystore, which Robolectric lacks: write what it stores.
+		val saved = context.getSharedPreferences("git_credentials_prefs", Context.MODE_PRIVATE)
+		saved
+			.edit()
+			.apply { listOf("git_username_iv", "git_username_data", "git_token_iv", "git_token_data").forEach { putString(it, "x") } }
+			.commit()
+		GitPreferences.userName = "Ada"
+		GitPreferences.userEmail = "ada@example.com"
+		GeneralPreferences.lastOpenedProject = "/sdcard/CodeOnTheGoProjects/MyApp"
+
+		AppWipeService(context).clearAccounts()
+
+		assertThat(saved.all).isEmpty()
+		assertThat(GitPreferences.userName).isNull()
+		assertThat(GitPreferences.userEmail).isNull()
+		assertThat(GeneralPreferences.lastOpenedProject).isEqualTo(GeneralPreferences.NO_OPENED_PROJECT)
+		// The real settings, which prefManager may not be over in a process started before the first unlock.
+		val real = PreferenceManager.getDefaultSharedPreferences(context).all.keys
+		assertThat(real).containsNoneOf(GitPreferences.GIT_USER_NAME, GitPreferences.GIT_USER_EMAIL, GeneralPreferences.LAST_OPENED_PROJECT)
 	}
 
 	@Test
