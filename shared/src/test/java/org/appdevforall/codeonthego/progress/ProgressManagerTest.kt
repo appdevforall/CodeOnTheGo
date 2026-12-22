@@ -42,6 +42,33 @@ class ProgressManagerTest {
 	}
 
 	@Test
+	fun `isCancelled reports a cancel without consuming it`() {
+		// A fresh thread, never started: the test thread may hold a cancel another test left behind.
+		val thread = Thread {}
+		try {
+			assertThat(ProgressManager.instance.isCancelled(thread)).isFalse()
+
+			ProgressManager.instance.cancel(thread)
+
+			assertThat(ProgressManager.instance.isCancelled(thread)).isTrue()
+			assertThat(ProgressManager.instance.isCancelled(thread)).isTrue()
+		} finally {
+			ProgressManager.instance.unregister(thread)
+		}
+	}
+
+	@Test
+	fun `isCancelled is false for a registered checker nobody cancelled`() {
+		val thread = Thread {}
+		ProgressManager.instance.register(thread, ICancelChecker.Default())
+		try {
+			assertThat(ProgressManager.instance.isCancelled(thread)).isFalse()
+		} finally {
+			ProgressManager.instance.unregister(thread)
+		}
+	}
+
+	@Test
 	fun `unregister detaches the checker so cancel no longer affects it`() {
 		val checker = ICancelChecker.Default()
 		val thread = Thread.currentThread()
