@@ -18,6 +18,7 @@ package org.appdevforall.codeonthego.utils;
 
 import static org.adfa.constants.ConstantsKt.GRADLE_DISTRIBUTION_VERSION;
 import static org.adfa.constants.ConstantsKt.LOGSENDER_AAR_NAME;
+import static org.adfa.constants.ConstantsKt.TARGET_RUNTIME_AAR_NAME;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -66,6 +67,8 @@ public final class Environment {
 	public static File OPT_DIR;
 	public static File LOGSENDER_DIR;
 	public static File LOGSENDER_AAR;
+	public static File TARGET_RUNTIME_DIR;
+	public static File TARGET_RUNTIME_AAR;
 	public static File PROJECTS_DIR;
 
 	// split assets vars
@@ -154,6 +157,8 @@ public final class Environment {
 		OPT_DIR = mkdirIfNotExists(new File(PREFIX, "opt"));
 		LOGSENDER_DIR = mkdirIfNotExists(new File(ANDROIDIDE_HOME, "logsender"));
 		LOGSENDER_AAR = mkdirIfNotExists(new File(LOGSENDER_DIR, LOGSENDER_AAR_NAME));
+		TARGET_RUNTIME_DIR = mkdirIfNotExists(new File(ANDROIDIDE_HOME, "target-runtime"));
+		TARGET_RUNTIME_AAR = new File(TARGET_RUNTIME_DIR, TARGET_RUNTIME_AAR_NAME);
 		PROJECTS_DIR = mkdirIfNotExists(new File(FileUtil.getExternalStorageDir(), PROJECTS_FOLDER));
 		// NOTE: change location of android.jar from ANDROIDIDE_HOME to inside android-sdk
 		// and don't create the dir if it doesn't exist

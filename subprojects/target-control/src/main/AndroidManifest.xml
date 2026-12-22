@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+	<application>
+		<!-- Control channel host (ADFA-7720). Exported so apps built with CoGo (other uids) can
+			bind; every inbound call is checked in TargetControlHostService: the caller's uid must
+			own the package it names, and CoGo accepts only the package it expects. Disabled until
+			the experiment that uses it enables it (ADFA-7162). -->
+		<service
+			android:name="org.appdevforall.codeonthego.targetcontrol.TargetControlHostService"
+			android:enabled="false"
+			android:exported="true">
+			<intent-filter>
+				<action android:name="org.appdevforall.codeonthego.TARGET_CONTROL_ACTION" />
+			</intent-filter>
+		</service>
+	</application>
+
+</manifest>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+	<!-- Package visibility (API 30+): the app binds CoGo's TargetControlHostService. -->
+	<queries>
+		<package android:name="org.appdevforall.codeonthego" />
+	</queries>
+
+	<application>
+		<!-- Starts the runtime before Application.onCreate; does nothing outside the main process,
+			inside CoGo, or in a build that is neither debuggable nor shell-profileable. -->
+		<provider
+			android:name="org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller"
+			android:authorities="${applicationId}.cotg-target-runtime"
+			android:exported="false" />
+		<!-- Exported because CoGo is another uid; no intent filter, so explicit component only.
+			Every call on its binder checks that the caller owns CoGo's package. -->
+		<service
+			android:name="org.appdevforall.codeonthego.targetruntime.TargetControlService"
+			android:exported="true" />
+	</application>
+
+</manifest>

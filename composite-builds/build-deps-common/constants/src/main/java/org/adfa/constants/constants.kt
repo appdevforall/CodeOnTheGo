@@ -82,6 +82,7 @@ const val TOML_FILE_NAME = "libs.versions.toml"
 const val DOCUMENTATION_DB = "documentation.db"
 
 const val LOGSENDER_AAR_NAME = "logsender.aar"
+const val TARGET_RUNTIME_AAR_NAME = "target-runtime.aar"
 
 // Generated Gradle Api Jar
 const val GRADLE_API_NAME_JAR = "gradle-api-$GRADLE_DISTRIBUTION_VERSION.jar"

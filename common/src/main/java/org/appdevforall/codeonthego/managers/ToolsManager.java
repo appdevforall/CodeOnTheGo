@@ -129,6 +129,7 @@ public class ToolsManager {
 
 			ensureToolingJar(app);
 			extractLogSender(app);
+			extractTargetRuntime();
 
 			writeNoMediaFile();
 			extractCogoPlugin();
@@ -268,6 +269,24 @@ public class ToolsManager {
 		final var variant = Build.SUPPORTED_ABIS[0].contains(V8_KEY) ? V8_KEY : V7_KEY;
 		ResourceUtils.copyFileFromAssets(getCommonAsset("logsender-" + variant + "-release.aar"),
 				Environment.LOGSENDER_AAR.getAbsolutePath());
+	}
+
+	/** The control-channel runtime injected into apps built with CoGo (ADFA-7720). Pure Java, so one AAR serves both ABIs. */
+	@WorkerThread
+	private static void extractTargetRuntime() {
+		Environment.mkdirIfNotExists(Environment.TARGET_RUNTIME_DIR);
+		// A build injects whatever file is at the AAR's path, so never leave a partial copy there.
+		final File temp = new File(Environment.TARGET_RUNTIME_DIR, Environment.TARGET_RUNTIME_AAR.getName() + ".tmp");
+		FileUtils.delete(temp);
+		if (!ResourceUtils.copyFileFromAssets(getCommonAsset("target-runtime.aar"), temp.getAbsolutePath())) {
+			FileUtils.delete(temp);
+			LOG.error("Failed to extract the target runtime; keeping {}", Environment.TARGET_RUNTIME_AAR);
+			return;
+		}
+		if (!temp.renameTo(Environment.TARGET_RUNTIME_AAR)) {
+			FileUtils.delete(temp);
+			LOG.error("Failed to replace {}", Environment.TARGET_RUNTIME_AAR);
+		}
 	}
 
 	private static void generateKeystore() {
