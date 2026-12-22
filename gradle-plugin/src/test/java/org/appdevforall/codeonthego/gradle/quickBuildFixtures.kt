@@ -4,6 +4,8 @@ import com.itsaky.androidide.buildinfo.BuildInfo
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_QUICK_BUILD_ENABLED
 import org.appdevforall.codeonthego.tooling.api.GradlePluginConfig.PROPERTY_QUICK_BUILD_RUNTIME_AAR
 import org.gradle.testkit.runner.BuildResult
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
@@ -34,10 +36,12 @@ internal const val RUNTIME_ONLY_PROVIDER_CLASS = "com.example.plumber.PlumberIns
 internal const val RUNTIME_ONLY_SERVICE_CLASS = "com.example.plumber.PlumberService"
 
 /**
- * Writes a two-module project whose `:app` depends on `:plumber` with `runtimeOnly`, so no
- * `:plumber` class is on the app's compile classpath. `:plumber` declares a non-final provider
+ * Writes a project whose `:app` depends on `:plumber` with `runtimeOnly`, so no `:plumber` class
+ * is on the app's compile classpath. `:plumber` declares a non-final provider
  * ([RUNTIME_ONLY_PROVIDER_CLASS]) and a non-final service ([RUNTIME_ONLY_SERVICE_CLASS]), the
- * shape of LeakCanary's PlumberInstaller arriving through plumber-android.
+ * shape of LeakCanary's PlumberInstaller arriving through plumber-android. `:app` also depends on
+ * `:common` with `implementation`, so one library's classes sit on both the compile and the
+ * runtime classpath, as in any real project.
  *
  * @return the project root, under [dir].
  */
@@ -62,7 +66,7 @@ internal fun writeRuntimeOnlyComponentProject(
 			}
 		}
 		rootProject.name = "runtime-only-component"
-		include(":app", ":plumber")
+		include(":app", ":plumber", ":common")
 		""".trimIndent(),
 	)
 	File(project, "build.gradle.kts").writeText(
@@ -78,13 +82,23 @@ internal fun writeRuntimeOnlyComponentProject(
 	File(app, "build.gradle.kts").appendText(
 		"""
 		android { namespace = "com.example.app" }
-		dependencies { runtimeOnly(project(":plumber")) }
+		dependencies {
+			runtimeOnly(project(":plumber"))
+			implementation(project(":common"))
+		}
 		""".trimIndent(),
 	)
 	val plumber = File(project, "plumber")
 	writeAndroidModule(plumber, "com.android.library", toolchain)
 	File(plumber, "build.gradle.kts").appendText("android { namespace = \"com.example.plumber\" }\n")
 	writePlumberSources(plumber)
+	val common = File(project, "common")
+	writeAndroidModule(common, "com.android.library", toolchain)
+	File(common, "build.gradle.kts").appendText("android { namespace = \"com.example.common\" }\n")
+	File(common, "src/main/java/com/example/common").mkdirs()
+	File(common, "src/main/java/com/example/common/Greeter.java").writeText(
+		"package com.example.common;\n\npublic class Greeter {}\n",
+	)
 	return project
 }
 
@@ -185,7 +199,11 @@ private fun writePlumberSources(plumber: File) {
 	)
 }
 
-/** A real zip: the payload dex task opens the runtime AAR as a jar, so an empty file fails. */
+/**
+ * A real zip with a class in its classes.jar: the payload dex task opens the runtime AAR as a
+ * jar, and the real runtime's classes reach the proxy classpath twice (extracted, and through
+ * the runtime configuration it is injected into), which D8 rejects unless deduplicated.
+ */
 private fun writeQuickBuildRuntimeAar(dir: File): File {
 	val aar = File(dir, "quickbuild-runtime.aar")
 	ZipOutputStream(aar.outputStream()).use { zip ->
@@ -193,14 +211,31 @@ private fun writeQuickBuildRuntimeAar(dir: File): File {
 		zip.write("<manifest package=\"org.appdevforall.codeonthego.quickbuild.runtime\" />\n".toByteArray())
 		zip.closeEntry()
 		zip.putNextEntry(ZipEntry("classes.jar"))
-		zip.write(emptyJar())
+		zip.write(jarWithEmptyClass("org.appdevforall.codeonthego.quickbuild.runtime.QuickBuildAppComponentFactory"))
 		zip.closeEntry()
 	}
 	return aar
 }
 
-private fun emptyJar(): ByteArray {
+/** A jar holding one empty, non-final, public class with a public no-arg constructor. */
+internal fun jarWithEmptyClass(className: String): ByteArray {
+	val internalName = className.replace('.', '/')
+	val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
+	writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC or Opcodes.ACC_SUPER, internalName, null, "java/lang/Object", null)
+	writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null).apply {
+		visitCode()
+		visitVarInsn(Opcodes.ALOAD, 0)
+		visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false)
+		visitInsn(Opcodes.RETURN)
+		visitMaxs(0, 0)
+		visitEnd()
+	}
+	writer.visitEnd()
 	val bytes = ByteArrayOutputStream()
-	ZipOutputStream(bytes).use { it.putNextEntry(ZipEntry("META-INF/")) }
+	ZipOutputStream(bytes).use { zip ->
+		zip.putNextEntry(ZipEntry("$internalName.class"))
+		zip.write(writer.toByteArray())
+		zip.closeEntry()
+	}
 	return bytes.toByteArray()
 }

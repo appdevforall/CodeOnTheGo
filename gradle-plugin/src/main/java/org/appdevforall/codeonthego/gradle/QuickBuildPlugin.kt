@@ -210,8 +210,13 @@ class QuickBuildPlugin : Plugin<Project> {
 				task.proxySources.set(buildDirectory.dir("$variantDir/proxy-sources"))
 				task.manifestInfoFile.set(buildDirectory.file("$variantDir/manifest-info.json"))
 				// Dependency artifacts only - see the task's dependencyClasspath KDoc for why
-				// variant.compileClasspath would be a circular task dependency here.
-				task.dependencyClasspath.from(dependencyClassesJars(variant, project))
+				// variant.compileClasspath would be a circular task dependency here. Both
+				// configurations: compileOnly classes are compile-only, and a library can
+				// declare a component whose class it pulls in runtime-only.
+				task.dependencyClasspath.from(
+					classesJars(variant.compileConfiguration, project),
+					classesJars(variant.runtimeConfiguration, project),
+				)
 			}
 		variant.artifacts
 			.use(generate)
@@ -252,6 +257,7 @@ class QuickBuildPlugin : Plugin<Project> {
 				task.proxySources.set(generate.flatMap { it.proxySources })
 				task.manifestInfoFile.set(generate.flatMap { it.manifestInfoFile })
 				task.compileClasspath.from(variant.compileClasspath)
+				task.runtimeClasspath.from(classesJars(variant.runtimeConfiguration, project))
 				// A proxied component's class can arrive on the RUNTIME-only classpath
 				// (CoGo's injected LogSender AAR carries the LogSenderInstaller provider):
 				// javac needs the superclass, so the injected AAR joins the proxy classpath.
@@ -375,19 +381,19 @@ class QuickBuildPlugin : Plugin<Project> {
 	}
 
 	/**
-	 * Every dependency's classes as jars: a lenient `ArtifactView` over the variant's COMPILE
-	 * configuration filtered to [CLASSES_JAR_ARTIFACT_TYPE].
+	 * Every dependency's classes as jars: a lenient `ArtifactView` over [configuration] (the
+	 * variant's compile or runtime configuration) filtered to [CLASSES_JAR_ARTIFACT_TYPE].
 	 *
-	 * The configuration, not `variant.compileClasspath`: that FileCollection also carries the
+	 * A configuration, not `variant.compileClasspath`: that FileCollection also carries the
 	 * project's own compile outputs, and wiring those into the task that PRODUCES the merged
 	 * manifest is a circular task dependency. Lenient because a skipped dependency at worst leaves a
 	 * component proxied that should not be, which `checkProxiability` still catches.
 	 */
-	private fun dependencyClassesJars(
-		variant: ApplicationVariant,
+	private fun classesJars(
+		configuration: Configuration,
 		project: Project,
 	): FileCollection =
-		variant.compileConfiguration.incoming
+		configuration.incoming
 			.artifactView { view ->
 				view.attributes {
 					it.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, CLASSES_JAR_ARTIFACT_TYPE)

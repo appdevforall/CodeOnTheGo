@@ -58,8 +58,9 @@ abstract class QuickBuildGenerateSourcesTask : DefaultTask() {
 	abstract val appComponentFactory: Property<String>
 
 	/**
-	 * The variant's dependency class artifacts, searched by [ComponentProxiabilityResolver] to skip
-	 * a library component that cannot be proxied.
+	 * The variant's dependency class artifacts from both its compile and runtime configurations,
+	 * searched by [ComponentProxiabilityResolver] to skip a library component that cannot be
+	 * proxied and to leave a library's own services and receivers unrecorded.
 	 *
 	 * Dependency artifacts, not `variant.compileClasspath`: AGP processes this task's merged-manifest
 	 * output before compilation, so wiring the compile classpath here is a circular task dependency.
@@ -276,6 +277,15 @@ abstract class QuickBuildPayloadDexTask : DefaultTask() {
 	@get:Classpath
 	abstract val compileClasspath: ConfigurableFileCollection
 
+	/**
+	 * Every dependency's classes jar from the variant RUNTIME classpath, searched after
+	 * [compileClasspath] by javac, D8 and [checkProxiability]. A merged-manifest component can
+	 * be declared by a library that arrives runtime-only (LeakCanary's PlumberInstaller, from
+	 * plumber-android), and its proxy cannot compile without the class it extends.
+	 */
+	@get:Classpath
+	abstract val runtimeClasspath: ConfigurableFileCollection
+
 	/** The android.jar boot classpath, for javac and as D8's library input. */
 	@get:Classpath
 	abstract val bootClasspath: ConfigurableFileCollection
@@ -290,7 +300,7 @@ abstract class QuickBuildPayloadDexTask : DefaultTask() {
 
 	/**
 	 * The variant's minSdk, the level AGP desugars the APK's libraries at; the payload has to be
-	 * desugared to match them, against [compileClasspath].
+	 * desugared to match them, against [compileClasspath] and [runtimeClasspath].
 	 */
 	@get:Input
 	abstract val minApiLevel: Property<Int>
@@ -355,7 +365,7 @@ abstract class QuickBuildPayloadDexTask : DefaultTask() {
 				proxyJavaFiles,
 				classpath =
 					bootClasspath.files + openedRoots + openedJars +
-						runtimeClassesJars + compileClasspath.files,
+						runtimeClassesJars + compileClasspath.files + runtimeClasspath.files,
 				outputDir = proxyClassesDir,
 			)
 		}
@@ -370,23 +380,30 @@ abstract class QuickBuildPayloadDexTask : DefaultTask() {
 		}
 
 		val minApi = minApiLevel.get()
-		val command =
-			D8Command
-				.builder()
-				.apply {
-					programFiles.forEach { addProgramFiles(it.toPath()) }
-					bootClasspath.files.forEach { addLibraryFiles(it.toPath()) }
-					(runtimeClassesJars + compileClasspath.files).forEach { addClasspathFiles(it.toPath()) }
-					setMinApiLevel(minApi)
-					setMode(CompilationMode.DEBUG)
-					setOutput(dexDir.toPath(), OutputMode.DexIndexed)
-				}.build()
+		// One first-wins provider rather than plain classpath files: every implementation
+		// dependency is on both the compile and the runtime classpath, which javac tolerates and
+		// D8 rejects as "Classpath type already present".
+		FirstWinsClassFileProvider
+			.open(runtimeClassesJars + compileClasspath.files + runtimeClasspath.files)
+			.use { classpath ->
+				val command =
+					D8Command
+						.builder()
+						.apply {
+							programFiles.forEach { addProgramFiles(it.toPath()) }
+							bootClasspath.files.forEach { addLibraryFiles(it.toPath()) }
+							addClasspathResourceProvider(classpath)
+							setMinApiLevel(minApi)
+							setMode(CompilationMode.DEBUG)
+							setOutput(dexDir.toPath(), OutputMode.DexIndexed)
+						}.build()
 
-		try {
-			D8.run(command)
-		} catch (e: CompilationFailedException) {
-			throw GradleException("Quick Build: dexing the baseline payload failed", e)
-		}
+				try {
+					D8.run(command)
+				} catch (e: CompilationFailedException) {
+					throw GradleException("Quick Build: dexing the baseline payload failed", e)
+				}
+			}
 
 		val dexFiles = dexDir.listFiles { file -> file.extension == "dex" }.orEmpty().sortedBy { it.name }
 		when {
@@ -424,7 +441,7 @@ abstract class QuickBuildPayloadDexTask : DefaultTask() {
 	 *   back the proxy class names the manifest info is keyed by.
 	 * @param payloadRoot the divert task's output, read for the set of project-compiled classes.
 	 * @param runtimeClassesJars the runtime AAR's extracted classes.jars, searched ahead of
-	 *   [compileClasspath].
+	 *   [compileClasspath] and then [runtimeClasspath].
 	 * @throws org.gradle.api.GradleException naming the first unproxiable component, with the
 	 *   resolver's reason and the action the user has.
 	 */
@@ -437,7 +454,10 @@ abstract class QuickBuildPayloadDexTask : DefaultTask() {
 		val userClassByProxyClass =
 			manifestInfo.components.mapNotNull { component -> component.proxyClass?.let { it to component.userClass } }.toMap()
 		val projectClasses = SupertypeResolver.supertypeIndex(payloadRoot).keys
-		val resolver = ComponentProxiabilityResolver.searchingClasspath(runtimeClassesJars + compileClasspath.files)
+		val resolver =
+			ComponentProxiabilityResolver.searchingClasspath(
+				runtimeClassesJars + compileClasspath.files + runtimeClasspath.files,
+			)
 		val proxySourcesRoot = proxySources.get().asFile
 		for (proxyFile in proxyJavaFiles) {
 			val proxyClassName =
