@@ -144,6 +144,24 @@ class SecureShredderTest {
 		assertThat(module.exists()).isFalse()
 	}
 
+	@Test
+	fun `an entry the shredder cannot take leaves the rest of the folder to be shredded`() {
+		val project = tmp.newFolder("MyApp")
+		File(project, "Secret.kt").writeText("secret")
+		val listed = SecureShredder.listEntries
+		// Listed first: a name java.nio cannot take.
+		SecureShredder.listEntries = { dir -> arrayOf(File(dir, "bad\u0000name")) + dir.listFiles().orEmpty() }
+		val count =
+			try {
+				SecureShredder.shredTree(project, random)
+			} finally {
+				SecureShredder.listEntries = listed
+			}
+
+		assertThat(count).isEqualTo(1)
+		assertThat(project.exists()).isFalse()
+	}
+
 	/** A folder outside the wipe holding one file, as a link in a target might point to. */
 	private fun outsideFolder(): File = tmp.newFolder("outside").also { File(it, "photo.jpg").writeText("keep") }
 

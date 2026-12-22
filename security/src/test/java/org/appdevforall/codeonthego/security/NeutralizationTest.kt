@@ -98,14 +98,17 @@ class NeutralizationTest {
 	}
 
 	@Test
-	fun `a wipe found on disk is not one started in this process`() {
+	fun `a wipe runs from its start in this process to its end, and one found on disk is not running`() {
 		Neutralization.check = { true }
 		assertThat(Neutralization.isNeutralized(app)).isTrue()
-		assertThat(Neutralization.wipeStartedIn(app)).isFalse()
+		assertThat(Neutralization.wipeRunningIn(app)).isFalse()
 
 		Neutralization.markNeutralized(app)
+		assertThat(Neutralization.wipeRunningIn(app)).isTrue()
 
-		assertThat(Neutralization.wipeStartedIn(app)).isTrue()
+		Neutralization.markWipeEnded(app)
+		assertThat(Neutralization.wipeRunningIn(app)).isFalse()
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
 	}
 
 	@Test

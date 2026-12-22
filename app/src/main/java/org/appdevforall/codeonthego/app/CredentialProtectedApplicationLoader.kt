@@ -252,22 +252,27 @@ internal object CredentialProtectedApplicationLoader :
 	/**
 	 * Once a wipe has started, a crash tells no one: no log, no report, no crash screen over the disguise
 	 * (its trace names the user's files). True when the crash is dropped, which ends only the thread
-	 * that threw, so the wipe runs on. On the main thread, while a wipe started in this process may
-	 * still run, it goes back to running its messages, as under [installPluginCrashLooperGuard], and
-	 * never returns here: ending the app would stop the wipe partway, and a dead main thread would freeze
-	 * the disguise. Otherwise, on an install hidden or wiped earlier, the app ends without a word: a
-	 * screen whose launch threw would never draw, and a touch would bring up "isn't responding", which
-	 * names the app.
+	 * that threw, so the wipe runs on. A crash on the main thread never returns here
+	 * ([mainThreadCrashedBehindDisguise]).
 	 */
 	fun droppedByWipe(thread: Thread): Boolean {
 		val app = BaseApplication.baseInstance
 		if (!Neutralization.isNeutralized(app)) return false
 		val main = Looper.getMainLooper()
-		if (thread === main.thread && main.isCurrentThread) {
-			if (Neutralization.wipeStartedIn(app)) keepLooping()
-			exitProcess(EXIT_CODE_CRASH)
-		}
+		if (thread === main.thread && main.isCurrentThread) mainThreadCrashedBehindDisguise(app)
 		return true
+	}
+
+	/**
+	 * While the wipe started in this process runs, the main thread goes back to running its messages:
+	 * ending the app would stop the wipe partway, and a dead main thread would freeze the disguise.
+	 * Otherwise (the wipe has ended, or the install was hidden or wiped earlier) the app ends without a
+	 * word: a screen whose launch threw would never draw, and a touch would bring up "isn't
+	 * responding", which names the app.
+	 */
+	private fun mainThreadCrashedBehindDisguise(app: Context): Nothing {
+		if (Neutralization.wipeRunningIn(app)) keepLooping()
+		exitProcess(EXIT_CODE_CRASH)
 	}
 
 	private fun keepLooping(): Nothing {
@@ -322,8 +327,9 @@ internal object CredentialProtectedApplicationLoader :
 					Looper.loop()
 					break
 				} catch (e: Throwable) {
-					// Behind a wipe the disguise stays up and the wipe runs on: the crash is dropped.
-					if (Neutralization.isNeutralized(BaseApplication.baseInstance)) continue
+					// Behind the disguise, as any main-thread crash there: never returns.
+					val app = BaseApplication.baseInstance
+					if (Neutralization.isNeutralized(app)) mainThreadCrashedBehindDisguise(app)
 					val pluginId =
 						runCatching {
 							PluginManager.getInstance()?.let { pm ->

@@ -143,11 +143,14 @@ object WipeManager {
 		// what the first removed is gone. fastDeleted counts the targets gone after the second pass.
 		var shredded = 0
 		var deleted = 0
+		// An error on one target leaves the rest to run: the wipe never stops partway.
 		for (pass in 1..2) {
 			if (pass == 2) betweenPasses()
-			plan.secureTargets.forEach { shredded += SecureShredder.shredTree(it, isCacheDir = plan.isSecureTargetCache) }
+			plan.secureTargets.forEach {
+				runCatching { shredded += SecureShredder.shredTree(it, isCacheDir = plan.isSecureTargetCache) }
+			}
 			plan.fastDeleteTargets.forEach { target ->
-				if (SecureShredder.deleteTree(target) && pass == 2) deleted++
+				if (runCatching { SecureShredder.deleteTree(target) }.getOrDefault(false) && pass == 2) deleted++
 			}
 		}
 

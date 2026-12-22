@@ -115,12 +115,19 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `the wipe deletes install staging and the plugins' bookkeeping, which name the user's plugins`() {
+	fun `the wipe shreds install staging, which can hold a plugin built from the user's project`() {
+		assertThat(AppWipeService(context).buildPlan().secureTargets).contains(File(context.filesDir, "temp"))
+	}
+
+	@Test
+	fun `the wipe deletes the plugins' bookkeeping, icons and libraries, which name the user's plugins`() {
 		val plan = AppWipeService(context).buildPlan()
 		assertThat(plan.fastDeleteTargets).containsAtLeast(
-			File(context.filesDir, "temp"),
 			File(context.filesDir, "plugin_states.properties"),
 			File(context.filesDir, "plugin_crash_counts.properties"),
+			File(context.dataDir, "app_plugin_icons"),
+			File(context.dataDir, "app_plugin_build_libs"),
+			File(context.dataDir, "app_plugin_native_libs"),
 		)
 	}
 

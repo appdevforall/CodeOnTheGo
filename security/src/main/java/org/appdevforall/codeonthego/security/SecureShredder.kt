@@ -114,12 +114,22 @@ object SecureShredder {
 		val (caches, rest) = listEntries(entry).orEmpty().partition { isRealDir(it) && isCacheDir(it) }
 		caches.forEach { deleteTree(it) }
 		var count = 0
-		rest.forEach { count += shredEntry(it, random, isCacheDir) }
+		// An entry that fails (a name java.nio cannot take) is deleted as it can be; the rest go on.
+		rest.forEach { child ->
+			count +=
+				runCatching { shredEntry(child, random, isCacheDir) }.getOrElse {
+					child.delete()
+					0
+				}
+		}
 		entry.delete()
 		return count
 	}
 
-	private fun isRealDir(file: File): Boolean = !Files.isSymbolicLink(file.toPath()) && file.isDirectory
+	private fun isRealDir(file: File): Boolean {
+		val link = runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(true)
+		return !link && file.isDirectory
+	}
 
 	/** Lists a directory's entries. The order depends on the file system; tests replace this to fix it. */
 	@Volatile

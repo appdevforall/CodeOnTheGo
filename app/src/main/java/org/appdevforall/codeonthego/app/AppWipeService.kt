@@ -100,7 +100,13 @@ class AppWipeService(
 
 		// File IO + build cancel: off the main thread, on the app scope so it survives the finished activity.
 		// The cast holds: IDEApplication creates this service with itself.
-		gate.launchWipe((app as IDEApplication).coroutineScope, dryRun) { runWipe(dryRun) }
+		gate.launchWipe((app as IDEApplication).coroutineScope, dryRun) {
+			try {
+				runWipe(dryRun)
+			} finally {
+				if (!dryRun) Neutralization.markWipeEnded(app)
+			}
+		}
 	}
 
 	/**
@@ -147,7 +153,8 @@ class AppWipeService(
 			// are fast-deleted so the shred stays fast on a multi-GB workspace. The IDE's .cg folder is
 			// shredded: it is small, and its editor state names the user's files.
 			// The crash log beside the projects folder holds stack traces, which name projects and files.
-			secureTargets = listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog()) + dbFiles,
+			// Install staging (`temp`) can hold a plugin built from the user's project.
+			secureTargets = listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog(), File(app.filesDir, "temp")) + dbFiles,
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			// The terminal's home folder: the user's shell history, SSH keys, git config and anything
 			// cloned there, with the IDE's own folder and Gradle's beside them. A wiped install never runs
@@ -157,8 +164,8 @@ class AppWipeService(
 			// secrets in theirs; it is deleted, not overwritten, as the plugins still loaded run code
 			// mapped from it, and overwriting that would crash the app partway through the wipe. The
 			// databases folder holds the code indexes, which name the user's classes and projects; it goes
-			// after the shred of the Recents DB in it. Install staging (`temp`) can hold a plugin built
-			// from the user's project; the plugins' state and crash counts name them. The cache holds the
+			// after the shred of the Recents DB in it. The plugins' state, crash counts, icons and native
+			// libraries name them (deleted, not overwritten: the libraries are mapped). The cache holds the
 			// build's log. The terminal's prefix goes last, as it is large and almost all
 			// packages: the system git config (`git config --system`) is in its etc, and its tmp can hold
 			// a clone.
@@ -168,9 +175,11 @@ class AppWipeService(
 					EnvironmentQuickBuildPaths(app).projectScratchRoot +
 					File(app.filesDir, "plugins") +
 					db.parentFile!! +
-					File(app.filesDir, "temp") +
 					File(app.filesDir, "plugin_states.properties") +
 					File(app.filesDir, "plugin_crash_counts.properties") +
+					File(app.dataDir, "app_plugin_icons") +
+					File(app.dataDir, "app_plugin_build_libs") +
+					File(app.dataDir, "app_plugin_native_libs") +
 					app.cacheDir +
 					(Environment.PREFIX ?: File(app.filesDir, "usr")),
 			markerFiles = listOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),

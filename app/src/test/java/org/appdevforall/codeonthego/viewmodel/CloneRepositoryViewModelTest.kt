@@ -286,6 +286,8 @@ class CloneRepositoryViewModelTest {
 			Environment.PROJECTS_DIR = tempFolder.root
 			val (cloned, _) = cloneOvertakenByWipe(tempFolder.newFolder("Hidden"), finishes = true, screenGone = true, wipe = false)
 			assertTrue(cloned.exists())
+			// No error for a screen that is gone: the cancellation is not taken for a failed clone.
+			assertFalse(viewModel.uiState.value is CloneRepoUiState.Error)
 		}
 
 	@Test

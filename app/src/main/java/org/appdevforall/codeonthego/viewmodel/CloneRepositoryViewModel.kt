@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.application
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +19,6 @@ import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
 import org.appdevforall.codeonthego.git.core.parseGitRepositoryUrl
 import org.appdevforall.codeonthego.resources.R
-import org.appdevforall.codeonthego.security.GradleCacheDirs
 import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.security.SecureShredder
 import org.appdevforall.codeonthego.services.builder.deleteWithoutFollowingLinks
@@ -207,6 +207,9 @@ class CloneRepositoryViewModel(
 					CloneRepoUiState.Success(localPath = localPath)
 				}
 				credentialsManager.saveCredentialsIfNeeded(username, token)
+			} catch (e: CancellationException) {
+				// The screen closed: the clean-up below decides; no error is shown on a screen that is gone.
+				throw e
 			} catch (e: Exception) {
 				// A wipe stopped it: no error shows over the disguise.
 				if (wipeStarted()) return@launch
@@ -264,7 +267,8 @@ class CloneRepositoryViewModel(
 					val clone = if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir)
 					clone.forEach {
 						if (wipe) {
-							runCatching { SecureShredder.shredTree(it, isCacheDir = GradleCacheDirs::isCache) }
+							// No cache folders: a fresh clone was never built, so a build folder in it is the repository's.
+							runCatching { SecureShredder.shredTree(it) }
 						} else {
 							deleteWithoutFollowingLinks(it)
 						}

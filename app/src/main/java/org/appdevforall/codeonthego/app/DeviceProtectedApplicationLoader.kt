@@ -216,7 +216,8 @@ internal object DeviceProtectedApplicationLoader :
 		options: SentryOptions,
 		app: Context,
 	) {
-		val hidden = { Neutralization.isNeutralized(app) }
+		// An error counts as hidden: nothing leaves.
+		val hidden = { runCatching { Neutralization.isNeutralized(app) }.getOrDefault(true) }
 		options.addEventProcessor(
 			object : EventProcessor {
 				override fun process(

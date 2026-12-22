@@ -95,6 +95,25 @@ class WipeManagerTest {
 	}
 
 	@Test
+	fun `a target that fails leaves the rest of the wipe to run`() {
+		// A name java.nio cannot take makes the shredder throw on it.
+		val broken = File(tmp.root, "bad\u0000name")
+		val source = tmp.newFolder("CodeOnTheGoProjects").also { File(it, "App.kt").writeText("secret") }
+		val home = tmp.newFolder("home").also { File(it, ".bash_history").writeText("ssh secret") }
+		val teardown = FakeTeardown(witness = source)
+
+		WipeManager.wipe(
+			plan(secure = listOf(broken, source), fast = listOf(broken, home), markers = emptyList()),
+			teardown,
+			dryRun = false,
+		)
+
+		assertThat(source.exists()).isFalse()
+		assertThat(home.exists()).isFalse()
+		assertThat(teardown.calls).containsExactly("stop", "reset", "clear").inOrder()
+	}
+
+	@Test
 	fun `a real wipe deletes a link in a bulk target but not what it points to`() {
 		val outside = tmp.newFolder("outside").also { File(it, "photo.jpg").writeText("keep") }
 		val tree = tmp.newFolder("gradle-build", "App-1a2b")

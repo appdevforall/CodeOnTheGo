@@ -94,24 +94,25 @@ a file whose save was under way does not float over the disguise, nor does a bui
 The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
 - **Destroy** (`WipeManager` + `SecureShredder`): cancel the build, stop Termux, kill the app's other
-  processes (`AppProcessKiller`: the tooling server, the Gradle daemons, the Termux shells and what
-  they started) and wait, up to 2 s, until they have exited, close the project and the Recents DB, then
+  processes (`AppProcessKiller`: the tooling server, the Gradle daemons, the Termux shells and what they
+  started) and wait, up to 2 s, until they have exited, close the project and the Recents DB, then
   overwrite-then-delete the source and DB files and the crash log (`idelog.txt` beside the projects
-  folder: stack traces name projects and files), and fast-delete the bulk caches: the `build` and
-  `.gradle` folders Gradle makes in the projects (`GradleCacheDirs`: beside a build or settings script,
-  so a source package, project or module of that name is still overwritten), the terminal's home folder
-  (shell history, SSH keys, git config, anything cloned there, and the IDE and Gradle homes and SDK
-  inside it: a wiped install never runs the IDE again), in `noBackupFilesDir` the relocated build output
-  (`gradle-build`, ADFA-4930) and Quick Build's `quickbuild-scratch`, the plugins (`filesDir/plugins`:
-  each plugin's files, data and secrets; deleted, not overwritten, as the plugins still loaded run code
-  mapped from it, and overwriting that would crash the app partway through the wipe), the databases
-  folder, after the shred of the Recents DB in it (the code indexes name the user's classes and
-  projects), install staging (`filesDir/temp`: a plugin built from the user's project) and the plugins'
-  state and crash counts, which name them, the cache (the build's log), and last, as it is large and
-  almost all packages, the terminal's prefix (`$PREFIX`: the system git config in `etc` and anything
-  left in `tmp`). Once the other processes are gone and the project is closed, before the shred,
-  `AppWipeService.clearAccounts` removes the saved Git login, the settings that name a project, a file
-  or the Git author, every other settings file (Quick Build's history, the plugins' settings and
+  folder: stack traces name projects and files) and install staging (`filesDir/temp`: a plugin built
+  from the user's project), and fast-delete the bulk caches: the `build` and `.gradle` folders Gradle
+  makes in the projects (`GradleCacheDirs`: beside a build or settings script, so a source package,
+  project or module of that name is still overwritten), the terminal's home folder (shell history, SSH
+  keys, git config, anything cloned there, and the IDE and Gradle homes and SDK inside it: a wiped
+  install never runs the IDE again), in `noBackupFilesDir` the relocated build output (`gradle-build`,
+  ADFA-4930) and Quick Build's `quickbuild-scratch`, the plugins (`filesDir/plugins`: each plugin's
+  files, data and secrets; deleted, not overwritten, as the plugins still loaded run code mapped from
+  it, and overwriting that would crash the app partway through the wipe), the databases folder, after
+  the shred of the Recents DB in it (the code indexes name the user's classes and projects), the
+  plugins' state, crash counts, icons and native libraries, which name them, the cache (the build's
+  log), and last, as it is large and almost all packages, the terminal's prefix (`$PREFIX`: the system
+  git config in `etc` and anything left in `tmp`). An error on one target, or on one file in it, leaves
+  the rest of the wipe to run. Once the other processes are gone and the project is closed, before the
+  shred, `AppWipeService.clearAccounts` removes the saved Git login, the settings that name a project, a
+  file or the Git author, every other settings file (Quick Build's history, the plugins' settings and
   secrets), and every Keystore key the app holds, each on disk at once and with no line in logcat; it
   runs again after the shred, for settings that code still running wrote back. Settings are removed from
   the real ones, not only from `prefManager`'s, which a process started before the first unlock keeps
@@ -127,11 +128,12 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   transaction or log line and builds no attachment
   (`DeviceProtectedApplicationLoader.dropBehindDisguise`), though the system itself logs, in logcat's
   crash buffer, a crash that reaches the top of its thread (on the main thread, only one outside the
-  plugin crash guard). While a wipe started in this process may still run, the main thread is never
-  ended: it goes back to its messages, so the disguise stays up and the wipe is not stopped partway, and
-  on Android 10 and later the system logs a generic line ("Loop again would have the queued messages be
-  executed before this one completed") that names nothing; on an install hidden or wiped earlier the app
-  ends without a word. Another thread that crashes ends alone.
+  plugin crash guard). While the wipe started in this process runs, the main thread is never ended: it
+  goes back to its messages, so the disguise stays up and the wipe is not stopped partway, and on
+  Android 10 and later the system logs a generic line ("Loop again would have the queued messages be
+  executed before this one completed") that names nothing; once it has ended, or on an install hidden or
+  wiped earlier, the app ends without a word. A log line captured just before the wipe can still leave
+  with Sentry's batch, sent up to 5 s later. Another thread that crashes ends alone.
   The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder is checked, so
   its name cannot lead out), the editor closes one left open, and

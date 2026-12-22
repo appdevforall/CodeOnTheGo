@@ -21,7 +21,7 @@ internal fun deleteWithoutFollowingLinks(dir: File): Boolean {
 	val start =
 		try {
 			dir.toPath()
-		} catch (e: InvalidPathException) {
+		} catch (_: InvalidPathException) {
 			return true
 		}
 	if (Files.notExists(start, LinkOption.NOFOLLOW_LINKS)) return true
