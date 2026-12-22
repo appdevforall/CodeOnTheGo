@@ -20,6 +20,7 @@ package org.appdevforall.codeonthego.fragments.onboarding
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -30,7 +31,10 @@ import android.view.animation.Animation
 import android.view.animation.AnimationUtils
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.fragment.app.viewModels
+import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
@@ -42,7 +46,7 @@ import com.itsaky.androidide.buildinfo.BuildInfo
 import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
@@ -50,13 +54,17 @@ import org.appdevforall.codeonthego.activities.OnboardingActivity
 import org.appdevforall.codeonthego.adapters.onboarding.OnboardingPermissionsAdapter
 import org.appdevforall.codeonthego.app.DeviceProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.assets.SetupProgress
+import org.appdevforall.codeonthego.assets.SetupStep
+import org.appdevforall.codeonthego.assets.SetupStepProgress
+import org.appdevforall.codeonthego.assets.SetupStepStatus
 import org.appdevforall.codeonthego.databinding.LayoutDialogPrivacyConsentBinding
 import org.appdevforall.codeonthego.databinding.LayoutOnboardingPermissionsBinding
+import org.appdevforall.codeonthego.databinding.LayoutSetupStepItemBinding
 import org.appdevforall.codeonthego.documentation.OffDeviceRequests
 import org.appdevforall.codeonthego.events.InstallationEvent
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
-import org.appdevforall.codeonthego.tasks.doAsyncWithProgress
 import org.appdevforall.codeonthego.utils.DialogUtils
 import org.appdevforall.codeonthego.utils.OverlayPermissionGuide
 import org.appdevforall.codeonthego.utils.PermissionsHelper
@@ -78,7 +86,7 @@ class PermissionsFragment :
 	SlidePolicy,
 	SlideSelectionListener {
 	var adapter: OnboardingPermissionsAdapter? = null
-	private val viewModel: InstallationViewModel by viewModels()
+	private val viewModel: InstallationViewModel by activityViewModels()
 	private var permissionsBinding: LayoutOnboardingPermissionsBinding? = null
 	private var recyclerView: RecyclerView? = null
 	private var finishButton: MaterialButton? = null
@@ -178,6 +186,7 @@ class PermissionsFragment :
 	private fun observeViewModelState() {
 		viewLifecycleScope.launch {
 			viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+				launch { viewModel.installationProgress.filterNotNull().collect(::showSetupProgress) }
 				viewModel.state.collect { state ->
 					handleState(state)
 				}
@@ -202,6 +211,7 @@ class PermissionsFragment :
 	}
 
 	private fun handleState(state: InstallationState) {
+		showSetupPanel(state is InstallationState.Installing || state is InstallationState.InstallationComplete)
 		when (state) {
 			is InstallationState.InstallationPending -> {
 				disableFinishButton()
@@ -218,6 +228,7 @@ class PermissionsFragment :
 			is InstallationState.InstallationComplete -> {
 				finishButton?.text = getString(R.string.finish_installation)
 				activity?.flashSuccess(getString(R.string.ide_setup_complete))
+				(activity as? OnboardingActivity)?.navigateToMain()
 			}
 
 			is InstallationState.InstallationError -> {
@@ -279,47 +290,66 @@ class PermissionsFragment :
 				return@launch
 			}
 
-			doAsyncWithProgress(
-				Dispatchers.IO,
-				configureFlashbar = { builder, _ ->
-					builder.title(getString(R.string.ide_setup_in_progress))
-				},
-			) { flashbar, _ ->
-				val progressJob =
-					launch(Dispatchers.Main) {
-						viewModel.installationProgress.collect { progress ->
-							if (progress.isNotEmpty()) {
-								flashbar.flashbarView.setMessage(progress)
-							}
-						}
-					}
+			viewModel.startIdeSetup(requireContext())
+		}
+	}
 
-				viewModel.startIdeSetup(requireContext())
+	private fun showSetupPanel(show: Boolean) {
+		val panel = permissionsBinding ?: return
+		panel.setupProgress.root.isVisible = show
+		panel.onboardingItems.isVisible = !show
+		panel.finishInstallationButton.isVisible = !show
 
-				try {
-					viewModel.state.first { state ->
-						when (state) {
-							is InstallationState.InstallationComplete -> {
-								withContext(Dispatchers.Main) {
-									(activity as? OnboardingActivity)?.navigateToMain()
-								}
-								true
-							}
+		val arguments = requireArguments()
+		binding.onboardingTitle.text =
+			if (show) getString(R.string.setup_title) else arguments.getCharSequence(KEY_ONBOARDING_TITLE)
+		binding.onboardingSubtitle.text =
+			if (show) getString(R.string.setup_subtitle) else arguments.getCharSequence(KEY_ONBOARDING_SUBTITLE)
 
-							is InstallationState.InstallationError -> {
-								true
-							}
+		// The permissions list fills what the title leaves and scrolls inside it. The panel takes
+		// its full height instead, so at a large font scale the whole page scrolls.
+		binding.contentContainer.updateLayoutParams<ConstraintLayout.LayoutParams> {
+			height = if (show) ViewGroup.LayoutParams.WRAP_CONTENT else 0
+			verticalBias = if (show) 0f else 1f
+		}
 
-							else -> {
-								false
-							}
-						}
-					}
-				} finally {
-					progressJob.cancel()
-				}
+		panel.setupProgress.elapsed.apply {
+			if (show) {
+				base = viewModel.setupStartedAt
+				start()
+			} else {
+				stop()
 			}
 		}
+	}
+
+	private fun showSetupProgress(progress: SetupProgress) {
+		val panel = permissionsBinding?.setupProgress ?: return
+		panel.percent.text = getString(R.string.setup_percent, progress.percent)
+		panel.progressBar.setProgressCompat(progress.percent, true)
+
+		if (panel.steps.childCount == 0) {
+			repeat(progress.steps.size) { LayoutSetupStepItemBinding.inflate(layoutInflater, panel.steps, true) }
+		}
+		progress.steps.forEachIndexed { index, item ->
+			showSetupStep(LayoutSetupStepItemBinding.bind(panel.steps.getChildAt(index)), item)
+		}
+
+		val lastStepRunning = progress.steps.all { it.status == SetupStepStatus.DONE || it.step == SetupStep.TERMINAL_CONFIGURE }
+		panel.lastStepNote.isVisible = lastStepRunning
+	}
+
+	private fun showSetupStep(
+		row: LayoutSetupStepItemBinding,
+		item: SetupStepProgress,
+	) {
+		val isRunning = item.status == SetupStepStatus.RUNNING
+		row.done.isVisible = item.status == SetupStepStatus.DONE
+		row.running.isVisible = isRunning
+		row.title.setText(item.step.title)
+		row.title.typeface = Typeface.create(row.title.typeface, if (isRunning) Typeface.BOLD else Typeface.NORMAL)
+		row.files.isVisible = item.fileCount > 0
+		row.files.text = getString(R.string.setup_files, item.filesDone, item.fileCount)
 	}
 
 	private fun requestPermission(permission: String) {

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:tools="http://schemas.android.com/tools"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:gravity="center_vertical"
+	android:minHeight="40dp"
+	android:orientation="horizontal">
+
+	<FrameLayout
+		android:layout_width="20dp"
+		android:layout_height="20dp"
+		android:layout_marginEnd="12dp">
+
+		<ImageView
+			android:id="@+id/done"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:contentDescription="@string/setup_step_done"
+			android:src="@drawable/ic_setup_step_done"
+			android:visibility="gone" />
+
+		<ProgressBar
+			android:id="@+id/running"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:contentDescription="@string/setup_step_in_progress"
+			android:visibility="gone" />
+	</FrameLayout>
+
+	<LinearLayout
+		android:layout_width="0dp"
+		android:layout_height="wrap_content"
+		android:layout_weight="1"
+		android:orientation="vertical">
+
+		<com.google.android.material.textview.MaterialTextView
+			android:id="@+id/title"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
+			tools:text="@string/setup_step_terminal_extract" />
+
+		<com.google.android.material.textview.MaterialTextView
+			android:id="@+id/files"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="@style/TextAppearance.Material3.BodySmall"
+			android:visibility="gone"
+			tools:text="9,140 / 22,305 files"
+			tools:visibility="visible" />
+	</LinearLayout>
+</LinearLayout>

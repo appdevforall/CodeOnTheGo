@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:app="http://schemas.android.com/apk/res-auto"
+	xmlns:tools="http://schemas.android.com/tools"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:keepScreenOn="true"
+	android:orientation="vertical">
+
+	<LinearLayout
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:orientation="horizontal">
+
+		<com.google.android.material.textview.MaterialTextView
+			android:id="@+id/percent"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:textAppearance="@style/TextAppearance.Material3.HeadlineLarge"
+			tools:text="74%" />
+
+		<Chronometer
+			android:id="@+id/elapsed"
+			android:layout_width="0dp"
+			android:layout_height="wrap_content"
+			android:layout_marginStart="16dp"
+			android:layout_weight="1"
+			android:format="@string/setup_elapsed"
+			android:gravity="end"
+			android:textAppearance="@style/TextAppearance.Material3.BodyMedium" />
+	</LinearLayout>
+
+	<com.google.android.material.progressindicator.LinearProgressIndicator
+		android:id="@+id/progress_bar"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="8dp"
+		android:layout_marginBottom="16dp"
+		app:trackCornerRadius="4dp"
+		app:trackThickness="8dp" />
+
+	<LinearLayout
+		android:id="@+id/steps"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:orientation="vertical" />
+
+	<com.google.android.material.textview.MaterialTextView
+		android:id="@+id/last_step_note"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginTop="16dp"
+		android:text="@string/setup_last_step_note"
+		android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+		android:visibility="gone" />
+</LinearLayout>

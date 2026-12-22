@@ -901,7 +901,6 @@
 	<string name="summary_open_source_licenses">Lihat lisensi sumber terbuka.</string>
 	<string name="idepref_jdkVersion_title">Versi JDK</string>
 	<string name="idepref_jdkVersion_summary">Pilihan saat ini: %1$s (perlu dimulai ulang jika diubah)</string>
-	<string name="ide_setup_in_progress">Proses penyiapan sedang berlangsung</string>
 	<string name="ide_setup_complete">Penyiapan Code on the Go selesai.</string>
 	<string name="msg_complete_ide_setup">Selesaikan penyiapan IDE untuk melanjutkan.</string>
 	<string name="debugger_title">Debugger</string>

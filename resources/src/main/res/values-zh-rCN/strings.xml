@@ -777,7 +777,6 @@
 	<string name="summary_open_source_licenses">查看开源许可证 </string>
 	<string name="idepref_jdkVersion_title">JDK 版本</string>
 	<string name="idepref_jdkVersion_summary">当前选择：%1$s（更改后需重启）</string>
-	<string name="ide_setup_in_progress">设置正在进行中</string>
 	<string name="ide_setup_complete">Code on the Go 设置完成 </string>
 	<string name="msg_complete_ide_setup">请完成 IDE 设置以继续 </string>
 	<string name="debugger_title">调试器</string>

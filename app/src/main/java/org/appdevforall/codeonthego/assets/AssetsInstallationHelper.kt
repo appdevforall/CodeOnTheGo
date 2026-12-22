@@ -1,7 +1,6 @@
 package org.appdevforall.codeonthego.assets
 
 import android.content.Context
-import android.os.StatFs
 import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.aayushatharva.brotli4j.Brotli4jLoader
@@ -39,21 +38,17 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
-import kotlin.math.pow
 
-typealias AssetsInstallerProgressConsumer = (AssetsInstallationHelper.Progress) -> Unit
+typealias AssetsInstallerProgressConsumer = (SetupProgress) -> Unit
 
 object AssetsInstallationHelper {
-	private const val STATUS_INSTALLING = "Installing"
-	private const val STATUS_FINISHED = "FINISHED"
+	private const val PROGRESS_INTERVAL_MS = 500L
 
 	sealed interface Result {
 		data object Success : Result
@@ -65,10 +60,6 @@ object AssetsInstallationHelper {
 		) : Result
 	}
 
-	data class Progress(
-		val message: String,
-	)
-
 	const val PLUGIN_ARTIFACTS_ZIP = "plugin-artifacts.zip"
 	private val logger = LoggerFactory.getLogger(AssetsInstallationHelper::class.java)
 	private val ASSETS_INSTALLER = AssetsInstaller.CURRENT_INSTALLER
@@ -79,7 +70,7 @@ object AssetsInstallationHelper {
 		onProgress: AssetsInstallerProgressConsumer = {},
 	): Result =
 		withContext(Dispatchers.IO) {
-			checkStorageAccessibility(context, onProgress)?.let { return@withContext it }
+			checkStorageAccessibility(context)?.let { return@withContext it }
 
 			val result =
 				runCatching {
@@ -113,7 +104,6 @@ object AssetsInstallationHelper {
 						e.message ?: context.getString(R.string.error_installation_failed)
 					}
 				logger.error("Failed to install assets", e)
-				onProgress(Progress(msg))
 				return@withContext Result.Failure(cause, errorMessage = msg, shouldReportToGlitchTip = !isMissingAsset)
 			}
 
@@ -126,8 +116,6 @@ object AssetsInstallationHelper {
 		context: Context,
 		onProgress: AssetsInstallerProgressConsumer,
 	) = coroutineScope {
-		onProgress(Progress("Preparing..."))
-
 		val buildConfig = IDEBuildConfigProvider.getInstance()
 		val cpuArch = buildConfig.cpuArch
 		val expectedEntries =
@@ -153,7 +141,7 @@ object AssetsInstallationHelper {
 			// runCatching actually observes it -- returning a Result.Failure value here
 			// instead would be silently discarded, since doInstall() otherwise has no
 			// meaningful return value on its success path. The user-facing message is
-			// left entirely to install()'s failure handling (onProgress/ShowError), so
+			// left entirely to install()'s failure handling (ShowError), so
 			// there is exactly one notification per failure, not one here plus another
 			// once the exception unwinds.
 			try {
@@ -171,69 +159,32 @@ object AssetsInstallationHelper {
 					ASSETS_INSTALLER.expectedSize(entry)
 				}
 
-			val totalSize = entrySizes.values.sum()
-
-			val entryStatusMap = ConcurrentHashMap<String, String>()
+			val progress = InstallProgressTracker(entrySizes)
 
 			val installerJobs =
 				expectedEntries.map { entry ->
 					async {
-						entryStatusMap[entry] = STATUS_INSTALLING
-
 						ASSETS_INSTALLER.doInstall(
 							context = context,
 							stagingDir = stagingDir,
 							cpuArch = cpuArch,
 							entryName = entry,
+							progress = progress,
 						)
 
-						entryStatusMap[entry] = STATUS_FINISHED
+						progress.finish(entry)
+						logger.info("Installed {}", entry)
 					}
 				}
 
 			// From the APK's own assets, so it needs none of the entries and runs beside them.
-			val prebuiltIndexJob = async { buildPrebuiltSymbolIndex(context, entryStatusMap) }
+			val prebuiltIndexJob = async { buildPrebuiltSymbolIndex(context, progress) }
 
 			val progressUpdater =
 				launch {
-					var previousSnapshot = ""
 					while (isActive) {
-						val installedSize =
-							entryStatusMap
-								.filterValues { it == STATUS_FINISHED }
-								.keys
-								.sumOf { entrySizes[it] ?: 0 }
-
-						val percent =
-							if (totalSize > 0) {
-								(installedSize * 100.0 / totalSize)
-							} else {
-								0.0
-							}
-
-						val freeStorage = getAvailableStorage(File(DEFAULT_ROOT))
-
-						val snapshot =
-							if (percent >= 99.0) {
-								"Post install processing in progress...."
-							} else {
-								buildString {
-									entryStatusMap.forEach { (entry, status) ->
-										appendLine("$entry ${if (status == STATUS_FINISHED) "✓" else ""}")
-									}
-									appendLine("--------------------")
-									appendLine("Progress: ${formatPercent(percent)}")
-									appendLine("Installed: ${formatBytes(installedSize)} / ${formatBytes(totalSize)}")
-									appendLine("Remaining storage: ${formatBytes(freeStorage)}")
-								}
-							}
-
-						if (snapshot != previousSnapshot) {
-							onProgress(Progress(snapshot))
-							previousSnapshot = snapshot
-						}
-
-						delay(500)
+						onProgress(progress.snapshot())
+						delay(PROGRESS_INTERVAL_MS)
 					}
 				}
 
@@ -264,8 +215,8 @@ object AssetsInstallationHelper {
 	}
 
 	/**
-	 * Builds the JVM symbol index from the libraries CoGo ships prebuilt (ADFA-7441), shown in the progress
-	 * as one more entry. A failure does not fail the installation: it only costs speed, as the index then
+	 * Builds the JVM symbol index from the libraries CoGo ships prebuilt (ADFA-7441), as part of the
+	 * libraries step. A failure does not fail the installation: it only costs speed, as the index then
 	 * imports or scans each library when a project first needs it. It is reported to GlitchTip, since it
 	 * means a shipped file or the device is at fault. [LinkageError] is caught too: Brotli's native library
 	 * failing to load throws one. So is [OutOfMemoryError]: an import holds a library's strings in memory
@@ -274,9 +225,8 @@ object AssetsInstallationHelper {
 	@VisibleForTesting
 	internal suspend fun buildPrebuiltSymbolIndex(
 		context: Context,
-		status: MutableMap<String, String>,
+		progress: InstallProgressTracker,
 	) {
-		status[PrebuiltLibraries.ASSET_DIR] = STATUS_INSTALLING
 		try {
 			PrebuiltLibraries.fromAssets(context)?.let { libraries ->
 				PrebuiltIndexBuilder.build(context, libraries) { library, e ->
@@ -295,7 +245,7 @@ object AssetsInstallationHelper {
 			logger.warn("Could not build the symbol index from the prebuilt libraries", e)
 			Sentry.captureException(e)
 		}
-		status[PrebuiltLibraries.ASSET_DIR] = STATUS_FINISHED
+		progress.finish(PrebuiltLibraries.ASSET_DIR)
 	}
 
 	/** Logs [e] with [prefix], then rethrows it -- never swallow-and-return here. */
@@ -399,34 +349,7 @@ object AssetsInstallationHelper {
 		}
 	}
 
-	private fun getAvailableStorage(path: File): Long =
-		try {
-			val stat = StatFs(path.absolutePath)
-			stat.availableBytes
-		} catch (e: Exception) {
-			logger.warn("Failed to get available storage for {}: {}", path, e.message)
-			-1L
-		}
-
-	private fun formatBytes(bytes: Long): String {
-		val unit = 1024
-		if (bytes < unit) return "$bytes B"
-		val exp = (Math.log(bytes.toDouble()) / Math.log(unit.toDouble())).toInt()
-		val pre = "KMGTPE"[exp - 1]
-		return String.format(
-			Locale.getDefault(), // use device locale
-			"%.1f %sB",
-			bytes / unit.toDouble().pow(exp.toDouble()),
-			pre,
-		)
-	}
-
-	private fun formatPercent(value: Double): String = String.format(Locale.getDefault(), "%.1f%%", value)
-
-	private fun checkStorageAccessibility(
-		context: Context,
-		onProgress: AssetsInstallerProgressConsumer,
-	): Result.Failure? {
+	private fun checkStorageAccessibility(context: Context): Result.Failure? {
 		val rootDir = File(DEFAULT_ROOT)
 
 		if (!rootDir.exists()) {
@@ -438,7 +361,6 @@ object AssetsInstallationHelper {
 		if (!rootDir.exists() || !rootDir.canWrite()) {
 			val errorMsg = context.getString(R.string.storage_not_accessible)
 			logger.error("Storage not accessible: {}", DEFAULT_ROOT)
-			onProgress(Progress(errorMsg))
 			return Result.Failure(
 				IllegalStateException(errorMsg),
 				errorMsg,

@@ -14,6 +14,7 @@ import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import org.adfa.constants.LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME
 import org.appdevforall.codeonthego.app.configuration.CpuArch
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper.Result.Failure
@@ -60,7 +61,7 @@ class AssetsInstallationHelperTest {
 
 		mockkObject(helper)
 		every {
-			helper["checkStorageAccessibility"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			helper["checkStorageAccessibility"](any<Context>())
 		} returns null
 	}
 
@@ -173,11 +174,13 @@ class AssetsInstallationHelperTest {
 		runBlocking {
 			mockkObject(PrebuiltLibraries.Companion)
 			every { PrebuiltLibraries.fromAssets(any()) } throws OutOfMemoryError("test")
-			val status = mutableMapOf<String, String>()
+			val progress = InstallProgressTracker(emptyMap())
+			progress.finish(LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME)
 
-			helper.buildPrebuiltSymbolIndex(ctx, status)
+			helper.buildPrebuiltSymbolIndex(ctx, progress)
 
-			assertEquals("FINISHED", status[PrebuiltLibraries.ASSET_DIR])
+			val libraries = progress.snapshot().steps.single { it.step == SetupStep.LIBRARIES }
+			assertEquals(SetupStepStatus.DONE, libraries.status)
 		}
 
 	@Test

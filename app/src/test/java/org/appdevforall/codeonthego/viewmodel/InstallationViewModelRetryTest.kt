@@ -1,11 +1,13 @@
 package org.appdevforall.codeonthego.viewmodel
 
 import android.content.Context
+import android.os.SystemClock
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,6 +45,9 @@ class InstallationViewModelRetryTest {
 			val viewModel = spyk(InstallationViewModel(ioDispatcher = mainDispatcherRule.testDispatcher))
 			coEvery { viewModel.checkStorageAndNotify(any()) } returns true
 			every { viewModel["checkToolsIsInstalled"]() } returns false
+
+			mockkStatic(SystemClock::class)
+			every { SystemClock.elapsedRealtime() } returns 0L
 
 			mockkObject(AssetsInstallationHelper)
 			coEvery {

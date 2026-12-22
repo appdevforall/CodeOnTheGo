@@ -113,13 +113,19 @@ object TerminalInstaller {
 		data object Preparing : ProgressType
 
 		data class Unzipping(
-			val entry: String,
+			val filesDone: Int,
+			val fileCount: Int,
+			val bytesDone: Long,
+			val byteCount: Long,
 		) : ProgressType
 
 		data class Linking(
 			val source: String,
 			val destination: String,
 		) : ProgressType
+
+		/** The second stage: a script that configures the extracted packages. */
+		data object Configuring : ProgressType
 	}
 
 	/**
@@ -288,7 +294,10 @@ object TerminalInstaller {
 			.setSeekableByteChannel(byteChannel)
 			.get()
 			.use { zipFile ->
-				zipFile.entries.asSequence().forEach { entry ->
+				val entries = zipFile.entries.toList()
+				val byteCount = entries.sumOf { it.size.coerceAtLeast(0) }
+				var bytesDone = 0L
+				entries.forEachIndexed { filesDone, entry ->
 					val entryStream = zipFile.getInputStream(entry)
 					if (entry.name == "SYMLINKS.txt") {
 						val symlinksReader = BufferedReader(InputStreamReader(entryStream))
@@ -324,7 +333,7 @@ object TerminalInstaller {
 						}
 					} else {
 						val zipEntryName = entry.name
-						onProgress(ProgressType.Unzipping(zipEntryName))
+						onProgress(ProgressType.Unzipping(filesDone, entries.size, bytesDone, byteCount))
 
 						val targetFile =
 							File(TermuxConstants.TERMUX_STAGING_PREFIX_DIR_PATH, zipEntryName)
@@ -349,6 +358,8 @@ object TerminalInstaller {
 									) != -1
 								) {
 									outStream.write(buffer, 0, readBytes)
+									bytesDone += readBytes
+									onProgress(ProgressType.Unzipping(filesDone, entries.size, bytesDone, byteCount))
 								}
 							}
 
@@ -395,6 +406,7 @@ object TerminalInstaller {
 			}
 
 			logger.info("Running Termux bootstrap second stage.")
+			onProgress(ProgressType.Configuring)
 
 			val executionCommand =
 				ExecutionCommand(
