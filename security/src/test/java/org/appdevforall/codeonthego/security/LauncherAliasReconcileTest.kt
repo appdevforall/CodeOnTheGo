@@ -179,6 +179,7 @@ class LauncherAliasReconcileTest {
 			mapOf(
 				"hidden" to stateOf(hidden = true),
 				"neutralized" to stateOf(hidden = false, neutralized = { true }),
+				"neutralized, hidden unreadable" to stateOf(readHidden = noAnswer, neutralized = { true }),
 			)
 		for ((name, state) in states) {
 			launcherStates.getValue("both icons")()
