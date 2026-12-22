@@ -21,6 +21,7 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
+import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.isNetworkConnected
 import org.eclipse.jgit.api.errors.TransportException
 import org.eclipse.jgit.lib.ProgressMonitor
@@ -57,6 +58,8 @@ class CloneRepositoryViewModelTest {
 	// Whether a wipe has started, as the view model sees it.
 	private var wiped = false
 
+	private val savedProjectsDir = Environment.PROJECTS_DIR
+
 	@Before
 	fun setup() {
 		// Stub the connectivity check so cloneRepository() proceeds to the
@@ -77,6 +80,7 @@ class CloneRepositoryViewModelTest {
 	@After
 	fun tearDown() {
 		unmockkAll()
+		Environment.PROJECTS_DIR = savedProjectsDir
 	}
 
 	@Test
@@ -182,47 +186,64 @@ class CloneRepositoryViewModelTest {
 			assertTrue(monitors.single()!!.isCancelled)
 		}
 
+	// A clone the wipe overtakes, finished or stopped, into [folder]: a file it wrote, and whether its
+	// cleanup ran. A cleanup deletes on the IO thread, then settles the state to idle; it is given real
+	// time to, so it neither races the asserts nor outlives the test.
+	private suspend fun cloneOvertakenByWipe(
+		folder: File,
+		finishes: Boolean,
+	): Pair<File, Boolean> {
+		val fetched = File(folder, "README.md")
+		coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
+			fetched.writeText("fetched")
+			wiped = true
+			if (!finishes) throw TransportException("cancelled")
+			mockk()
+		}
+		viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
+		val cleaned =
+			withContext(Dispatchers.Default) {
+				withTimeoutOrNull(1000) { viewModel.uiState.first { it is CloneRepoUiState.Idle } } != null
+			}
+		return fetched to cleaned
+	}
+
 	@Test
 	fun `a clone that ends after a wipe started saves no login and shows no outcome`() =
 		runTest {
-			val folder = tempFolder.newFolder("NewProject")
-			val cloned = File(folder, "README.md")
-			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
-				cloned.writeText("cloned")
-				wiped = true
-				mockk()
-			}
-
-			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
-			advanceUntilIdle()
-			// A cleanup would delete on the IO thread, then settle the state: give it real time to.
-			withContext(Dispatchers.Default) { withTimeoutOrNull(500) { viewModel.uiState.first { it is CloneRepoUiState.Idle } } }
+			Environment.PROJECTS_DIR = tempFolder.root
+			val (cloned, cleaned) = cloneOvertakenByWipe(tempFolder.newFolder("NewProject"), finishes = true)
 
 			coVerify(exactly = 0) { credentialsManager.saveCredentialsIfNeeded(any(), any()) }
 			// The clone screen flashes its outcome over whatever screen is in front.
 			assertTrue(viewModel.uiState.value is CloneRepoUiState.Cloning)
-			// As on stage, a finished clone stays: the wipe shreds it, where a plain delete would not.
+			// In the projects folder it stays, for the wipe to shred: a plain delete would leave it on the flash.
+			assertFalse(cleaned)
 			assertTrue(cloned.exists())
 		}
 
 	@Test
-	fun `a clone stopped by a wipe shows no error and removes what it fetched`() =
+	fun `a clone a wipe stops in the projects folder shows no error and is left to the shred`() =
 		runTest {
-			val folder = tempFolder.newFolder("NewProject")
-			val fetched = File(folder, "README.md")
-			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
-				fetched.writeText("fetched")
-				wiped = true
-				throw TransportException("cancelled")
-			}
+			Environment.PROJECTS_DIR = tempFolder.root
+			val (fetched, cleaned) = cloneOvertakenByWipe(tempFolder.newFolder("NewProject"), finishes = false)
 
-			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
-			// The cleanup deletes on the IO thread, then settles the state: wait for it, so it neither races
-			// the asserts nor outlives the test.
-			viewModel.uiState.first { it is CloneRepoUiState.Idle }
+			assertFalse(viewModel.uiState.value is CloneRepoUiState.Error)
+			assertFalse(cleaned)
+			assertTrue(fetched.exists())
+		}
 
-			// As on stage: the wipe reaches only the projects folder, and the clone may be outside it.
-			assertFalse(fetched.exists())
+	@Test
+	fun `a clone the wipe overtakes outside the projects folder is deleted, finished or not`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			// Started there before Instant Wipe was on: the wipe never reaches it.
+			val (stopped, _) = cloneOvertakenByWipe(tempFolder.newFolder("Stopped"), finishes = false)
+			assertFalse(stopped.exists())
+
+			wiped = false
+			val (finished, _) = cloneOvertakenByWipe(tempFolder.newFolder("Finished"), finishes = true)
+			assertFalse(finished.exists())
 		}
 
 	@Test

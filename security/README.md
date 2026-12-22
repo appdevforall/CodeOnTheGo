@@ -116,11 +116,13 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   IDE's other settings; what a plugin writes into it, into device-protected storage or into a database
   survives. A clone, pull or push running in the app stops (its JGit monitor asks `Neutralization`);
   once a wipe has started none shows its outcome over the disguise, saves a login or logs, and the
-  editor does not write its open tabs back. What a stopped clone fetched is deleted without being
-  overwritten first: JGit removes a cancelled clone itself. A crash once a wipe has started tells no
-  one: no log, no Sentry report, no crash screen. On another thread it ends only that thread, and the
-  wipe runs on; on the main thread it ends the app, as before, stopping the wipe partway: left alive,
-  the disguise would freeze.
+  editor does not write its open tabs back. Behind a wipe, finished or stopped, a clone in the projects
+  folder is left to the shred, and one outside it is deleted; JGit itself deletes, without overwriting
+  it, a clone stopped during the fetch. A crash once a wipe has started tells no one: the app logs
+  nothing, sends no Sentry report and shows no crash screen
+  (`CredentialProtectedApplicationLoader.droppedByWipe`), though the system itself puts a crash on any
+  thread but the main one in logcat's crash buffer. The main thread drops it and keeps running, so the
+  disguise stays up; another thread that crashes ends alone; the wipe runs on.
   The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder is checked, so
   its name cannot lead out), the editor closes one left open, and

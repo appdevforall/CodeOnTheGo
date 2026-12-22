@@ -210,14 +210,7 @@ internal object CredentialProtectedApplicationLoader :
 		thread: Thread,
 		exception: Throwable,
 	) {
-		// Once a wipe has started, a crash tells no one: no log, no report, no crash screen over the
-		// disguise (its trace names the user's files). On another thread it ends only that thread, so the
-		// wipe runs on. On the main thread, which the disguise needs, it ends the app, as before: left
-		// alive, the disguise would freeze, and a touch would bring up "isn't responding".
-		if (Neutralization.isNeutralized(BaseApplication.baseInstance)) {
-			if (thread === Looper.getMainLooper().thread) exitProcess(EXIT_CODE_CRASH)
-			return
-		}
+		if (droppedByWipe(thread)) return
 		val pluginManager = PluginManager.getInstance()
 		val pluginId =
 			runCatching {
@@ -254,6 +247,19 @@ internal object CredentialProtectedApplicationLoader :
 		IDEApplication.instance.uncaughtExceptionHandler?.uncaughtException(thread, exception)
 
 		exitProcess(EXIT_CODE_CRASH)
+	}
+
+	/**
+	 * Once a wipe has started, a crash tells no one: no log, no report, no crash screen over the disguise
+	 * (its trace names the user's files). True when the crash is dropped, which ends only the thread
+	 * that threw, so the wipe runs on. The main thread's crashes stay on it ([installPluginCrashLooperGuard]
+	 * keeps it looping); one that reaches here anyway ends the app, as before: left alive without its
+	 * main thread, the disguise would freeze, and a touch would bring up "isn't responding".
+	 */
+	fun droppedByWipe(thread: Thread): Boolean {
+		if (!Neutralization.isNeutralized(BaseApplication.baseInstance)) return false
+		if (thread === Looper.getMainLooper().thread) exitProcess(EXIT_CODE_CRASH)
+		return true
 	}
 
 	private fun handlePluginCrash(
@@ -297,6 +303,8 @@ internal object CredentialProtectedApplicationLoader :
 					Looper.loop()
 					break
 				} catch (e: Throwable) {
+					// Behind a wipe the disguise stays up and the wipe runs on: the crash is dropped.
+					if (Neutralization.isNeutralized(BaseApplication.baseInstance)) continue
 					val pluginId =
 						runCatching {
 							PluginManager.getInstance()?.let { pm ->

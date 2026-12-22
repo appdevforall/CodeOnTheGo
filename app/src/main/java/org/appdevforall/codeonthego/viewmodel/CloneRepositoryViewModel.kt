@@ -11,12 +11,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
 import org.appdevforall.codeonthego.git.core.parseGitRepositoryUrl
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.Neutralization
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.isNetworkConnected
 import org.eclipse.jgit.api.errors.TransportException
 import org.eclipse.jgit.lib.ProgressMonitor
@@ -195,8 +197,7 @@ class CloneRepositoryViewModel(
 				}
 
 				hasCloned = true
-				// Behind the disguise: no outcome shows over it and no login is saved. The clone stays for
-				// the wipe to shred.
+				// Behind the disguise: no outcome shows over it and no login is saved.
 				if (wipeStarted()) return@launch
 				_uiState.update {
 					CloneRepoUiState.Success(localPath = localPath)
@@ -247,8 +248,11 @@ class CloneRepositoryViewModel(
 					)
 				}
 			} finally {
-				// Clean up partial clone directories
-				if (!hasCloned) {
+				// Clean up partial clone directories. Behind a wipe, finished or not, a clone in the projects
+				// folder is left to the shred, which overwrites it, and one outside, which the wipe never
+				// reaches, is deleted. JGit itself deletes a clone stopped during the fetch.
+				val remove = if (wipeStarted()) !WipeProjectScope.isInside(destDir, projectsRoot()) else !hasCloned
+				if (remove) {
 					withContext(Dispatchers.IO) {
 						if (!isExistingDir) {
 							destDir.deleteRecursively()

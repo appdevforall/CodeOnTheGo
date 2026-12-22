@@ -290,6 +290,8 @@ class IDEApplication :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		// First: the branches below log and report, and the one before unlock has no check of its own.
+		if (CredentialProtectedApplicationLoader.droppedByWipe(thread)) return
 		if (isNonFatalGcCleanupFailure(exception)) {
 			logger.warn("Non-fatal: ZipFile GC cleanup failed with I/O error", exception)
 			return
