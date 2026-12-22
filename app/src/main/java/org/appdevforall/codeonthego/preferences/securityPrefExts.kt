@@ -28,6 +28,8 @@ import org.appdevforall.codeonthego.security.WipePracticeActivity
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_SECURITY
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.utils.flashError
 
 @Parcelize
 class SecurityPreferencesScreen(
@@ -105,6 +107,11 @@ class InstantWipe(
 			SecurityPreferences.instantWipeEnabled = false
 			return true
 		}
+		// A project open outside the projects folder would stay open, and a wipe would leave it.
+		OutsideProjectsOffer.openProjectOutside()?.let { open ->
+			flashError(preference.context.getString(R.string.instant_wipe_close_project_first, open.name, projectsRoot().name))
+			return false
+		}
 		// Arming is destructive and has no per-trigger confirmation, so gate it behind an explicit,
 		// non-dismissable warning. Reject the toggle now; only the dialog's positive button actually
 		// arms and re-checks the switch.
@@ -116,8 +123,10 @@ class InstantWipe(
 			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->
 				SecurityPreferences.instantWipeEnabled = true
 				switch?.isChecked = true
-				// Immediately offer a safe rehearsal of the irreversible gesture (nothing is wiped there).
-				preference.context.startActivity(Intent(preference.context, WipePracticeActivity::class.java))
+				// Then a safe rehearsal of the irreversible gesture (nothing is wiped there).
+				OutsideProjectsOffer.show(preference.context) {
+					preference.context.startActivity(Intent(preference.context, WipePracticeActivity::class.java))
+				}
 			}
 			.show()
 		return false

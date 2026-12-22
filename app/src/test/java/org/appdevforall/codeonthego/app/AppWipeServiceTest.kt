@@ -24,6 +24,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -45,6 +46,17 @@ class AppWipeServiceTest {
 			File(context.noBackupFilesDir, "gradle-build"),
 			File(context.noBackupFilesDir, "quickbuild-scratch"),
 		)
+	}
+
+	@Test
+	fun `the wipe deletes the terminal's home folder`() {
+		val saved = Environment.HOME
+		Environment.HOME = File(context.filesDir, "home")
+		try {
+			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "home"))
+		} finally {
+			Environment.HOME = saved
+		}
 	}
 
 	@Test

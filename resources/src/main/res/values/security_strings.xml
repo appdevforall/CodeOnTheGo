@@ -23,6 +23,20 @@
 		understand the risk.</string>
 	<string name="instant_wipe_arm_confirm">Enable</string>
 
+	<!-- Instant Wipe deletes only the projects folder (%1$s is its name), so while it is on no project may live elsewhere. -->
+	<string name="instant_wipe_outside_blocked">Instant Wipe is on, so projects can only be opened, created or cloned in %1$s.</string>
+	<string name="instant_wipe_close_project_first">Close %1$s first. It is outside %2$s, so Instant Wipe could not delete it.</string>
+	<string name="instant_wipe_outside_title">Projects outside %1$s</string>
+	<string name="instant_wipe_outside_message">Instant Wipe deletes only the projects in %1$s. These are elsewhere, so a wipe would leave
+		them, and they can\'t be opened while Instant Wipe is on:\n\n%2$s\n\nDelete them now?</string>
+	<string name="instant_wipe_outside_delete">Delete</string>
+	<string name="instant_wipe_outside_keep">Keep</string>
+	<string name="instant_wipe_outside_confirm_title">Delete permanently?</string>
+	<string name="instant_wipe_outside_confirm_message">This deletes these folders and everything in them. It cannot be undone.\n\n%1$s</string>
+	<string name="instant_wipe_outside_confirm">Delete permanently</string>
+	<string name="instant_wipe_outside_deleted">Deleted the projects outside %1$s.</string>
+	<string name="instant_wipe_outside_failed">Could not delete:\n%1$s</string>
+
 	<!-- Safe gesture rehearsal shown when arming Instant Hide; nothing is actually hidden. -->
 	<string name="practice_hide_instructions">Practice Instant Hide: tap the screen with three fingers at once to disguise the app.</string>
 	<string name="practice_hide_exit_instructions">Now the exit gesture: two three-finger taps in a row (a slow double tap) returns to the

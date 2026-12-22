@@ -143,11 +143,13 @@ class AppWipeService(
 			// shredded: it is small, and its editor state names the user's files.
 			secureTargets = listOfNotNull(Environment.PROJECTS_DIR) + dbFiles,
 			isSecureTargetCache = GradleCacheDirs::isCache,
-			// Bulk regenerable caches. Build output lives outside the projects since ADFA-4930, and
-			// Quick Build's scratch beside it; both hold the compiled app, and the build output's folder
-			// names carry the project names.
+			// The terminal's home folder: the user's shell history, SSH keys, git config and anything
+			// cloned there, with the IDE's own folder and Gradle's beside them. A wiped install never runs
+			// the IDE again, so the SDK in it need not survive. Build output lives outside the projects
+			// since ADFA-4930, and Quick Build's scratch beside it; both hold the compiled app, and the
+			// build output's folder names carry the project names.
 			fastDeleteTargets =
-				listOfNotNull(Environment.ANDROIDIDE_HOME, Environment.GRADLE_USER_HOME) +
+				listOfNotNull(Environment.HOME) +
 					File(app.noBackupFilesDir, BuildOutputLocation.DIR_NAME) +
 					EnvironmentQuickBuildPaths(app).projectScratchRoot,
 			markerFiles = listOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),

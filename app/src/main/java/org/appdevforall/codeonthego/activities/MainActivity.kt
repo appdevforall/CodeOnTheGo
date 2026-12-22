@@ -84,6 +84,7 @@ import org.appdevforall.codeonthego.utils.Experiment
 import org.appdevforall.codeonthego.utils.Experiments
 import org.appdevforall.codeonthego.utils.MainScreenActions
 import org.appdevforall.codeonthego.utils.UrlManager
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.applyBottomWindowInsetsPadding
 import org.appdevforall.codeonthego.utils.findValidProjects
 import org.appdevforall.codeonthego.utils.flashError
@@ -660,6 +661,11 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		hasTemplateIssues: Boolean = false,
 		pendingFileRequest: PendingFileRequest? = null,
 	) {
+		if (!WipeProjectScope.allows(root)) {
+			flashError(getString(string.instant_wipe_outside_blocked, projectsRoot().name))
+			return
+		}
+
 		// Captured before the bookkeeping call below overwrites it: EditorHandlerActivity.onNewIntent
 		// (already-live singleTask instance) needs to know what project WAS open to tell a genuine
 		// switch from a same-project no-op, but recordProjectOpenedBookkeeping's synchronous

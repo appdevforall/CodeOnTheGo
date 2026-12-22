@@ -89,9 +89,14 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   they started) and wait, up to 2 s, until they have exited, close the project and the Recents DB, then
   overwrite-then-delete the source and DB files and fast-delete the bulk regenerable caches: the
   `build` and `.gradle` folders Gradle makes in the projects (`GradleCacheDirs`: beside a build or
-  settings script, so a source package, project or module of that name is still overwritten), the IDE
-  and Gradle homes, and in `noBackupFilesDir` the relocated build output (`gradle-build`, ADFA-4930)
-  and Quick Build's `quickbuild-scratch`. Neither the shred nor the fast delete follows a symbolic
+  settings script, so a source package, project or module of that name is still overwritten), the
+  terminal's home folder (shell history, SSH keys, git config, anything cloned there, and the IDE and
+  Gradle homes and SDK inside it: a wiped install never runs the IDE again), and in `noBackupFilesDir`
+  the relocated build output (`gradle-build`, ADFA-4930) and Quick Build's `quickbuild-scratch`. The
+  wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
+  opened, created or cloned anywhere else (`WipeProjectScope`), and turning it on offers to delete,
+  after two confirmations, the projects Recents lists elsewhere (`OutsideProjectsOffer`).
+  Neither the shred nor the fast delete follows a symbolic
   link: a link is removed, never what it points to, which may be outside the wipe. The overwrite is
   **best-effort only** -- not a guaranteed erase on flash -- so strings say "delete", not "securely
   erase"; device at-rest encryption is the real protection. The deletes run twice: a write from a

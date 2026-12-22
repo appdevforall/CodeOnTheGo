@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.R.string
 import org.appdevforall.codeonthego.activities.MainActivity
+import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.adapters.TemplateWidgetsListAdapter
 import org.appdevforall.codeonthego.databinding.FragmentTemplateDetailsBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
@@ -42,13 +43,17 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag.SETUP_CREATE_PROJECT
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.SETUP_OVERVIEW
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.SETUP_PREVIOUS
 import org.appdevforall.codeonthego.templates.ParameterWidget
+import org.appdevforall.codeonthego.templates.StringParameter
 import org.appdevforall.codeonthego.templates.Template
 import org.appdevforall.codeonthego.utils.ProjectCreationManager
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
 import org.appdevforall.codeonthego.utils.ui.TemplateScrollGateKeeper
 import org.appdevforall.codeonthego.viewmodel.MainViewModel
 import org.koin.androidx.viewmodel.ext.android.activityViewModel
+import java.io.File
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * A fragment which shows a wizard-like interface for creating templates.
@@ -173,6 +178,16 @@ class TemplateDetailsFragment :
 				viewModel.setScreen(MainViewModel.SCREEN_MAIN)
 				return
 			}
+
+		val saveLocation =
+			template.parameters
+				.filterIsInstance<StringParameter>()
+				.firstOrNull { it.name == ResR.string.wizard_save_location }
+				?.value
+		if (saveLocation != null && !WipeProjectScope.allows(File(saveLocation))) {
+			flashError(getString(ResR.string.instant_wipe_outside_blocked, projectsRoot().name))
+			return
+		}
 
 		projectCreationManager.execute(
 			template = template,
