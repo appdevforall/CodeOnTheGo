@@ -155,8 +155,9 @@ class AppWipeService(
 			// since ADFA-4930, and Quick Build's scratch beside it; both hold the compiled app, and the
 			// build output's folder names carry the project names. The plugins keep their files, data and
 			// secrets in theirs; it is deleted, not overwritten, as the plugins still loaded run code
-			// mapped from it, and overwriting that would crash the app partway through the wipe. The cache
-			// holds the build's log. The terminal's prefix goes last, as it is large and almost all
+			// mapped from it, and overwriting that would crash the app partway through the wipe. The
+			// databases folder holds the code indexes, which name the user's classes and projects; it goes
+			// after the shred of the Recents DB in it. The cache holds the build's log. The terminal's prefix goes last, as it is large and almost all
 			// packages: the system git config (`git config --system`) is in its etc, and its tmp can hold
 			// a clone.
 			fastDeleteTargets =
@@ -164,6 +165,7 @@ class AppWipeService(
 					File(app.noBackupFilesDir, BuildOutputLocation.DIR_NAME) +
 					EnvironmentQuickBuildPaths(app).projectScratchRoot +
 					File(app.filesDir, "plugins") +
+					db.parentFile!! +
 					app.cacheDir +
 					(Environment.PREFIX ?: File(app.filesDir, "usr")),
 			markerFiles = listOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),

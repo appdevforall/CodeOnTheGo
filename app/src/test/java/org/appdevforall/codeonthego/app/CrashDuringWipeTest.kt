@@ -1,6 +1,9 @@
 package org.appdevforall.codeonthego.app
 
 import com.google.common.truth.Truth.assertThat
+import io.sentry.Hint
+import io.sentry.SentryEvent
+import io.sentry.SentryOptions
 import org.appdevforall.codeonthego.security.Neutralization
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,5 +36,16 @@ class CrashDuringWipeTest {
 
 		assertThat(log.exists()).isFalse()
 		assertThat(shadowOf(app).nextStartedActivity).isNull()
+	}
+
+	@Test
+	fun `behind the disguise no Sentry event leaves the phone`() {
+		val options = SentryOptions()
+		DeviceProtectedApplicationLoader.dropBehindDisguise(options, app)
+		Neutralization.markNeutralized(app)
+
+		val event = SentryEvent(IllegalStateException("/sdcard/CodeOnTheGoProjects/MyApp/Secret.kt"))
+		val send = checkNotNull(options.beforeSend) { "no filter: every event is sent" }
+		assertThat(send.execute(event, Hint())).isNull()
 	}
 }

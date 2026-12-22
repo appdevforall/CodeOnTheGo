@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.app
 
+import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -10,6 +11,7 @@ import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.sentry.Breadcrumb
 import io.sentry.Sentry
 import io.sentry.SentryLevel
+import io.sentry.SentryOptions
 import io.sentry.android.core.SentryAndroid
 import io.sentry.protocol.User
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,7 @@ import org.appdevforall.codeonthego.handlers.MetricsCrashAttachment
 import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
+import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.syntax.colorschemes.SchemeAndroidIDE
 import org.appdevforall.codeonthego.ui.themes.IThemeManager
 import org.appdevforall.codeonthego.utils.Environment
@@ -134,6 +137,8 @@ internal object DeviceProtectedApplicationLoader :
 				// survivable -- a crash handler is the wrong place to ask for memory.
 				MetricsScratch.install()
 				MetricsCrashAttachment.install(options, app)
+
+				dropBehindDisguise(options, app)
 			}
 
 			// Forward INFO+ logs to GlitchTip as breadcrumbs (never as events; crash events are
@@ -194,6 +199,17 @@ internal object DeviceProtectedApplicationLoader :
 			logger.info("Migrating legacy privacy disclosure acceptance to telemetry consent")
 			StatPreferences.telemetryConsent = TelemetryConsent.GRANTED
 		}
+	}
+
+	/**
+	 * Behind the disguise no event leaves the phone: a trace names the user's files. This also covers
+	 * Sentry's own crash handler, which reports a crash before the app's handler sees it.
+	 */
+	internal fun dropBehindDisguise(
+		options: SentryOptions,
+		app: Context,
+	) {
+		options.beforeSend = SentryOptions.BeforeSendCallback { event, _ -> event.takeUnless { Neutralization.isNeutralized(app) } }
 	}
 
 	private fun initializeAnalytics() {

@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.viewmodel
 import android.app.Application
 import android.content.Context
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
+import androidx.lifecycle.viewModelScope
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -12,6 +13,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -38,6 +40,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import java.io.File
+import java.nio.file.Files
 
 @RunWith(JUnit4::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -189,14 +192,19 @@ class CloneRepositoryViewModelTest {
 	// A clone the wipe overtakes, finished or stopped, into [folder]: a file it wrote, and whether its
 	// cleanup ran. A cleanup deletes on the IO thread, then settles the state to idle; it is given real
 	// time to, so it neither races the asserts nor outlives the test.
+	// [screenGone]: the disguise has closed the clone screen, which cancels the view model's work.
 	private suspend fun cloneOvertakenByWipe(
 		folder: File,
 		finishes: Boolean,
+		screenGone: Boolean = false,
+		checkout: () -> Unit = {},
 	): Pair<File, Boolean> {
 		val fetched = File(folder, "README.md")
 		coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
 			fetched.writeText("fetched")
+			checkout()
 			wiped = true
+			if (screenGone) viewModel.viewModelScope.cancel()
 			if (!finishes) throw TransportException("cancelled")
 			mockk()
 		}
@@ -244,6 +252,30 @@ class CloneRepositoryViewModelTest {
 			wiped = false
 			val (finished, _) = cloneOvertakenByWipe(tempFolder.newFolder("Finished"), finishes = true)
 			assertFalse(finished.exists())
+		}
+
+	@Test
+	fun `a clone outside the projects folder is deleted behind a wipe even once its screen is gone`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			val (fetched, _) = cloneOvertakenByWipe(tempFolder.newFolder("Outside"), finishes = true, screenGone = true)
+			assertFalse(fetched.exists())
+		}
+
+	@Test
+	fun `deleting a clone the wipe overtakes never follows a link out of it`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			val photos = tempFolder.newFolder("DCIM")
+			val photo = File(photos, "photo.jpg").apply { writeText("photo") }
+			val folder = tempFolder.newFolder("Outside")
+			// A repository can check out a link to anywhere on the phone.
+			val (fetched, _) =
+				cloneOvertakenByWipe(folder, finishes = true) {
+					Files.createSymbolicLink(File(folder, "docs").toPath(), photos.toPath())
+				}
+			assertFalse(fetched.exists())
+			assertTrue(photo.exists())
 		}
 
 	@Test

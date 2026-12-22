@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.application
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,7 @@ import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
 import org.appdevforall.codeonthego.git.core.parseGitRepositoryUrl
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.Neutralization
+import org.appdevforall.codeonthego.services.builder.deleteWithoutFollowingLinks
 import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.isNetworkConnected
 import org.eclipse.jgit.api.errors.TransportException
@@ -250,20 +252,22 @@ class CloneRepositoryViewModel(
 			} finally {
 				// Clean up partial clone directories. Behind a wipe, finished or not, a clone in the projects
 				// folder is left to the shred, which overwrites it, and one outside, which the wipe never
-				// reaches, is deleted. JGit itself deletes a clone stopped during the fetch.
-				val remove = if (wipeStarted()) !WipeProjectScope.isInside(destDir, projectsRoot()) else !hasCloned
-				if (remove) {
-					withContext(Dispatchers.IO) {
-						if (!isExistingDir) {
-							destDir.deleteRecursively()
-						} else {
-							destDir.listFiles()?.forEach { it.deleteRecursively() }
-						}
+				// reaches, is deleted. JGit itself deletes a clone stopped during the fetch. Not cancellable:
+				// it still runs once the screen is gone, as when the disguise closes it. A link in the clone
+				// never leads the delete out of it.
+				val wipe = wipeStarted()
+				withContext(NonCancellable + Dispatchers.IO) {
+					val remove = if (wipe) !WipeProjectScope.isInside(destDir, projectsRoot()) else !hasCloned
+					if (!remove) return@withContext
+					if (!isExistingDir) {
+						deleteWithoutFollowingLinks(destDir)
+					} else {
+						destDir.listFiles()?.forEach { deleteWithoutFollowingLinks(it) }
 					}
-
-					val currentState = _uiState.value
-					if (currentState is CloneRepoUiState.Cloning) {
-						_uiState.update {
+					_uiState.update {
+						if (it !is CloneRepoUiState.Cloning) {
+							it
+						} else {
 							CloneRepoUiState.Idle(
 								url = normalizedUrl,
 								localPath = localPath,

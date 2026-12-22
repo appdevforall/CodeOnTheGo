@@ -109,6 +109,12 @@ class AppWipeServiceTest {
 	}
 
 	@Test
+	fun `the wipe deletes the databases, whose code indexes name the user's classes and projects`() {
+		val plan = AppWipeService(context).buildPlan()
+		assertThat(plan.fastDeleteTargets).contains(context.getDatabasePath("jvm_module_output_symbol_index.db").parentFile)
+	}
+
+	@Test
 	fun `settings written back during the shred are cleared at its end`() {
 		val service = AppWipeService(context)
 		service.clearAccounts()
