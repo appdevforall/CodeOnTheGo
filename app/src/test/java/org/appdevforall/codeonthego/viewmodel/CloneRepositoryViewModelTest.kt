@@ -17,7 +17,9 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
+import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.utils.isNetworkConnected
+import org.eclipse.jgit.lib.ProgressMonitor
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 import org.junit.After
 import org.junit.Assert
@@ -156,6 +158,22 @@ class CloneRepositoryViewModelTest {
 					progressMonitor = any(),
 				)
 			}
+		}
+
+	@Test
+	fun `a clone stops once a wipe has started`() =
+		runTest {
+			every { context.applicationContext } returns context
+			val folder = tempFolder.newFolder("NewProject")
+			val monitors = mutableListOf<ProgressMonitor?>()
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors)) } returns mockk()
+
+			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath)
+			advanceUntilIdle()
+
+			// JGit asks the monitor whether to stop as it fetches and checks out.
+			Neutralization.markNeutralized(context)
+			assertTrue(monitors.single()!!.isCancelled)
 		}
 
 	@Test

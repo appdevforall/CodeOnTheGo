@@ -16,6 +16,7 @@ import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
 import org.appdevforall.codeonthego.git.core.parseGitRepositoryUrl
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.utils.isNetworkConnected
 import org.eclipse.jgit.api.errors.TransportException
 import org.eclipse.jgit.lib.ProgressMonitor
@@ -149,7 +150,9 @@ class CloneRepositoryViewModel(
 
 						override fun endTask() {}
 
-						override fun isCancelled(): Boolean = isCloneCancelled
+						// JGit runs on in this process after a wipe starts, and would write the clone
+						// back into the projects folder behind the shred.
+						override fun isCancelled(): Boolean = isCloneCancelled || Neutralization.isNeutralized(application)
 
 						override fun showDuration(enabled: Boolean) {}
 
