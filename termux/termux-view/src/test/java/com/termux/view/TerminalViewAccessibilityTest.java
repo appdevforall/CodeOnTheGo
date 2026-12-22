@@ -5,6 +5,7 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -78,6 +79,29 @@ public class TerminalViewAccessibilityTest {
 
 		assertThat(node(2).hasRequestInitialAccessibilityFocus()).isTrue();
 		assertThat(node(0).hasRequestInitialAccessibilityFocus()).isFalse();
+	}
+
+	@Test
+	public void screenReadersCanAskWhichRowHasFocus() {
+		print("Welcome\r\nTips\r\n$ ");
+
+		AccessibilityNodeInfo focused = view.getAccessibilityNodeProvider().findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+
+		assertThat(focused).isNotNull();
+		assertThat(focused.getText().toString()).isEqualTo("$");
+		assertThat(focused.isAccessibilityFocused()).isTrue();
+	}
+
+	@Test
+	public void touchExploringATerminalBeforeItHasAFontFindsNoRow() {
+		Context context = ApplicationProvider.getApplicationContext();
+		shadowOf(context.getSystemService(AccessibilityManager.class)).setTouchExplorationEnabled(true);
+		view.mRenderer = null;
+		view.mEmulator = null;
+
+		MotionEvent hover = MotionEvent.obtain(0, 0, MotionEvent.ACTION_HOVER_MOVE, 10, 10, 0);
+
+		assertThat(view.dispatchHoverEvent(hover)).isFalse();
 	}
 
 	private void print(String text) {

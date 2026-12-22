@@ -92,6 +92,12 @@ final class TerminalAccessibilityProvider extends AccessibilityNodeProvider {
     }
 
     @Override
+    public AccessibilityNodeInfo findFocus(int focus) {
+        if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || mFocusedRow == NO_ROW) return null;
+        return createAccessibilityNodeInfo(mFocusedRow);
+    }
+
+    @Override
     public boolean performAction(int virtualViewId, int action, Bundle arguments) {
         if (virtualViewId == HOST_VIEW_ID) return mView.performAccessibilityAction(action, arguments);
         switch (action) {
@@ -164,6 +170,7 @@ final class TerminalAccessibilityProvider extends AccessibilityNodeProvider {
 
     private int rowAt(float y) {
         TerminalRenderer renderer = mView.mRenderer;
+        if (renderer == null) return NO_ROW;
         int row = (int) Math.floor((y - renderer.mFontLineSpacingAndAscent) / renderer.mFontLineSpacing);
         return isListedRow(row) ? row : NO_ROW;
     }
