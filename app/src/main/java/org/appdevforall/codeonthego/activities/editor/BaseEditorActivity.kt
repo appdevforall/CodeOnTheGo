@@ -447,7 +447,9 @@ abstract class BaseEditorActivity :
 	private fun stopDebuggerServiceIfNotConnected() {
 		if (debuggerService == null || debuggerViewModel.connectionState.value >= DebuggerConnectionState.ATTACHED) return
 		if (DirectDebugLauncher.mayStillAttach()) {
-			postStopDebuggerServiceIfNotConnected()
+			// Re-check soon: the late-attach window closes within a minute, and a full delay here kept
+			// the service bound up to twice as long.
+			postStopDebuggerServiceIfNotConnected(LATE_ATTACH_RECHECK_MS)
 			return
 		}
 		unbindDebuggerService()
@@ -504,11 +506,11 @@ abstract class BaseEditorActivity :
 		}
 	}
 
-	private fun postStopDebuggerServiceIfNotConnected() {
+	private fun postStopDebuggerServiceIfNotConnected(delayMs: Long = DEBUGGER_SERVICE_STOP_DELAY_MS) {
 		debuggerServiceStopHandler.removeCallbacks(debuggerServiceStopRunnable)
 		debuggerServiceStopHandler.postDelayed(
 			debuggerServiceStopRunnable,
-			DEBUGGER_SERVICE_STOP_DELAY_MS,
+			delayMs,
 		)
 	}
 
@@ -529,6 +531,7 @@ abstract class BaseEditorActivity :
 
 	companion object {
 		const val DEBUGGER_SERVICE_STOP_DELAY_MS: Long = 60 * 1000
+		private const val LATE_ATTACH_RECHECK_MS: Long = 1000
 
 		/**
 		 * The plot colour for a watched process.
