@@ -28,6 +28,8 @@ import java.net.UnknownHostException
 class CloneRepositoryViewModel(
 	application: Application,
 	private val credentialsManager: GitCredentialsManager,
+	// Whether a wipe has started: a clone then stops, and ends with no outcome shown and no login saved.
+	private val wipeStarted: () -> Boolean = { Neutralization.isNeutralized(application) },
 ) : AndroidViewModel(application) {
 	private val _uiState = MutableStateFlow<CloneRepoUiState>(CloneRepoUiState.Idle())
 	val uiState: StateFlow<CloneRepoUiState> = _uiState.asStateFlow()
@@ -152,7 +154,7 @@ class CloneRepositoryViewModel(
 
 						// JGit runs on in this process after a wipe starts, and would write the clone
 						// back into the projects folder behind the shred.
-						override fun isCancelled(): Boolean = isCloneCancelled || Neutralization.isNeutralized(application)
+						override fun isCancelled(): Boolean = isCloneCancelled || wipeStarted()
 
 						override fun showDuration(enabled: Boolean) {}
 
@@ -187,6 +189,8 @@ class CloneRepositoryViewModel(
 					}
 
 				GitRepositoryManager.cloneRepository(normalizedUrl, destDir, credentials, progressMonitor)
+				// Behind the disguise: no outcome shows over it and no login is saved.
+				if (wipeStarted()) return@launch
 
 				if (!destDir.exists()) {
 					throw Exception("Destination directory was not created.")
@@ -196,9 +200,10 @@ class CloneRepositoryViewModel(
 				_uiState.update {
 					CloneRepoUiState.Success(localPath = localPath)
 				}
-				// A wipe that started meanwhile has removed the saved login; this must not bring it back.
-				if (!Neutralization.isNeutralized(application)) credentialsManager.saveCredentialsIfNeeded(username, token)
+				credentialsManager.saveCredentialsIfNeeded(username, token)
 			} catch (e: Exception) {
+				// A wipe stopped it: no error shows over the disguise.
+				if (wipeStarted()) return@launch
 				// Error handling
 				if (isCloneCancelled) {
 					_uiState.update {
@@ -241,8 +246,9 @@ class CloneRepositoryViewModel(
 					)
 				}
 			} finally {
-				// Clean up partial clone directories
-				if (!hasCloned) {
+				// Clean up partial clone directories. Not behind a wipe: a plain delete would leave their
+				// contents on the flash, where the shred overwrites them first.
+				if (!hasCloned && !wipeStarted()) {
 					withContext(Dispatchers.IO) {
 						if (!isExistingDir) {
 							destDir.deleteRecursively()

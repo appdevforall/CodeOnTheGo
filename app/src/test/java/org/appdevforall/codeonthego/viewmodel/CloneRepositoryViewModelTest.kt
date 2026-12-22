@@ -17,8 +17,8 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
-import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.utils.isNetworkConnected
+import org.eclipse.jgit.api.errors.TransportException
 import org.eclipse.jgit.lib.ProgressMonitor
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 import org.junit.After
@@ -50,6 +50,9 @@ class CloneRepositoryViewModelTest {
 	private val context = mockk<Application>(relaxed = true)
 	private val credentialsManager = mockk<GitCredentialsManager>(relaxed = true)
 
+	// Whether a wipe has started, as the view model sees it.
+	private var wiped = false
+
 	@Before
 	fun setup() {
 		// Stub the connectivity check so cloneRepository() proceeds to the
@@ -58,7 +61,7 @@ class CloneRepositoryViewModelTest {
 		every { context.isNetworkConnected() } returns true
 
 		mockkObject(GitRepositoryManager)
-		viewModel = CloneRepositoryViewModel(context, credentialsManager)
+		viewModel = CloneRepositoryViewModel(context, credentialsManager, wipeStarted = { wiped })
 
 		// Mock the application string responses for error messages
 		every { context.getString(any(), *anyVararg()) } answers {
@@ -163,7 +166,6 @@ class CloneRepositoryViewModelTest {
 	@Test
 	fun `a clone stops once a wipe has started`() =
 		runTest {
-			every { context.applicationContext } returns context
 			val folder = tempFolder.newFolder("NewProject")
 			val monitors = mutableListOf<ProgressMonitor?>()
 			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors)) } returns mockk()
@@ -172,17 +174,16 @@ class CloneRepositoryViewModelTest {
 			advanceUntilIdle()
 
 			// JGit asks the monitor whether to stop as it fetches and checks out.
-			Neutralization.markNeutralized(context)
+			wiped = true
 			assertTrue(monitors.single()!!.isCancelled)
 		}
 
 	@Test
-	fun `a clone that ends after a wipe started saves no login`() =
+	fun `a clone that ends after a wipe started saves no login and shows no outcome`() =
 		runTest {
-			every { context.applicationContext } returns context
 			val folder = tempFolder.newFolder("NewProject")
 			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
-				Neutralization.markNeutralized(context)
+				wiped = true
 				mockk()
 			}
 
@@ -190,6 +191,27 @@ class CloneRepositoryViewModelTest {
 			advanceUntilIdle()
 
 			coVerify(exactly = 0) { credentialsManager.saveCredentialsIfNeeded(any(), any()) }
+			// The clone screen flashes its outcome over whatever screen is in front.
+			assertTrue(viewModel.uiState.value is CloneRepoUiState.Cloning)
+		}
+
+	@Test
+	fun `a clone stopped by a wipe shows no error and leaves its files to the shred`() =
+		runTest {
+			val folder = tempFolder.newFolder("NewProject")
+			val fetched = File(folder, "README.md")
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
+				fetched.writeText("fetched")
+				wiped = true
+				throw TransportException("cancelled")
+			}
+
+			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
+			advanceUntilIdle()
+
+			assertTrue(viewModel.uiState.value is CloneRepoUiState.Cloning)
+			// A plain delete would leave its contents on the flash; the shred overwrites them first.
+			assertTrue(fetched.exists())
 		}
 
 	@Test

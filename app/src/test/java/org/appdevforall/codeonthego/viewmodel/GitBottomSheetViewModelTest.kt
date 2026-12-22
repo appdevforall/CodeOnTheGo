@@ -57,6 +57,7 @@ class GitBottomSheetViewModelTest {
 				credentialsManager = credentialsManager,
 				isNetworkConnected = { true },
 				repository = repository,
+				wipeStarted = { false },
 			)
 	}
 
@@ -398,6 +399,7 @@ class GitBottomSheetViewModelTest {
 						watcherCallback = onStateChanged
 						fakeWatcher
 					},
+					wipeStarted = { false },
 				)
 
 			coVerify { fakeWatcher.start() }
@@ -424,6 +426,7 @@ class GitBottomSheetViewModelTest {
 					isNetworkConnected = { true },
 					repository = repository,
 					watcherFactory = { _, _, _ -> fakeWatcher },
+					wipeStarted = { false },
 				)
 
 			coEvery { repository.stageFiles(any()) } answers {
@@ -448,6 +451,7 @@ class GitBottomSheetViewModelTest {
 					isNetworkConnected = { true },
 					repository = repository,
 					watcherFactory = { _, _, _ -> fakeWatcher },
+					wipeStarted = { false },
 				)
 
 			coEvery { repository.push(any()) } answers {
@@ -506,6 +510,22 @@ class GitBottomSheetViewModelTest {
 		}
 
 	@Test
+	fun `a push or pull that ends after a wipe started shows no outcome over the disguise`() =
+		runTest {
+			val wiped = wipedViewModel()
+			coEvery { repository.push(any(), any(), any()) } returns emptyList()
+
+			// Read before the reset to idle runs: an outcome flashes over whatever screen is in front.
+			wiped.push("user", "token")
+			assertEquals(GitBottomSheetViewModel.PushUiState.Pushing, wiped.pushState.value)
+			wiped.pull("user", "token")
+			assertEquals(GitBottomSheetViewModel.PullUiState.Pulling, wiped.pullState.value)
+			coEvery { repository.push(any(), any(), any()) } throws CanceledException("stopped")
+			wiped.push("user", "token")
+			assertEquals(GitBottomSheetViewModel.PushUiState.Pushing, wiped.pushState.value)
+		}
+
+	@Test
 	fun `a pull stopped by a wipe takes no failure path, which logs`() =
 		runTest {
 			val wiped = wipedViewModel()
@@ -527,6 +547,7 @@ class GitBottomSheetViewModelTest {
 					isNetworkConnected = { true },
 					repository = repository,
 					watcherFactory = { _, _, _ -> fakeWatcher },
+					wipeStarted = { false },
 				)
 
 			customViewModel.onCleared()
