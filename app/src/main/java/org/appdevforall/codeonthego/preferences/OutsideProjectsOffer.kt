@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.preferences
 
+import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
@@ -28,7 +29,9 @@ import java.lang.ref.WeakReference
  * folder. A wipe deletes only that folder, and while Instant Wipe is on those projects can't be
  * opened. Deleting them takes two confirmations. An offer stays pending until it is answered: a screen
  * recreated while it is up (a dark-mode or font-size change, or the app killed in the background) loses
- * the dialog, and Settings shows it again.
+ * the dialog, and Settings shows it again. One offer is up at a time: another Settings screen takes it
+ * over, since the screen that holds it may be out of sight in another task. An offer with no screen to
+ * show on is settled without asking.
  */
 internal object OutsideProjectsOffer {
 	@VisibleForTesting
@@ -36,9 +39,10 @@ internal object OutsideProjectsOffer {
 		WipeProjectScope.outside(dao(context).dumpAll().orEmpty().map { it.location })
 	}
 
-	// The screen the offer is up on: one at a time in the process. A screen restored after the app was
-	// killed builds each preference twice, and a second Settings window builds its own.
+	// The screen the offer is up on, and its dialog. A screen restored after the app was killed builds
+	// each preference twice; that second build is not a new screen.
 	private var shownOn = WeakReference<ComponentActivity>(null)
+	private var dialog = WeakReference<Dialog>(null)
 
 	/** The open project, if it lies outside the projects folder: Instant Wipe can't be turned on under it. */
 	fun openProjectOutside(): File? {
@@ -49,7 +53,11 @@ internal object OutsideProjectsOffer {
 		return open.takeUnless { WipeProjectScope.isInside(it, projectsRoot()) }
 	}
 
-	/** Shows the offer when there is something to delete; [then] runs once it is answered, whatever the answer. */
+	/**
+	 * Shows the offer when there is something to delete; [then] runs once it is answered, whatever the
+	 * answer, or at once when there is nothing to delete or no screen to show on. A screen whose offer
+	 * another screen takes over never runs its [then].
+	 */
 	fun show(
 		context: Context,
 		then: () -> Unit,
@@ -72,11 +80,14 @@ internal object OutsideProjectsOffer {
 		then: () -> Unit,
 	) {
 		val activity = activityOf(context) ?: return answered(then)
-		val up = shownOn.get()
-		if (up != null && !up.isDestroyed && !up.isFinishing) return
+		if (shownOn.get() === activity) return
+		// A dialog on a destroyed screen is already gone, and dismissing it can throw.
+		runCatching { dialog.get()?.dismiss() }
 		shownOn = WeakReference(activity)
 		activity.lifecycleScope.launch {
 			val outside = withContext(Dispatchers.IO) { runCatching { findOutside(activity) }.getOrDefault(emptyList()) }
+			// Another screen took the offer over while this one was looking.
+			if (shownOn.get() !== activity) return@launch
 			if (outside.isEmpty()) return@launch answered(then)
 			ask(activity, outside, then)
 		}
@@ -86,6 +97,7 @@ internal object OutsideProjectsOffer {
 	internal fun settle() {
 		runCatching { SecurityPreferences.instantWipeOfferPending = false }
 		shownOn = WeakReference(null)
+		dialog = WeakReference(null)
 	}
 
 	private fun answered(then: () -> Unit) {
@@ -100,22 +112,28 @@ internal object OutsideProjectsOffer {
 	) {
 		val root = projectsRoot().name
 		val list = outside.joinToString("\n") { it.path }
-		MaterialAlertDialogBuilder(activity)
-			.setTitle(activity.getString(R.string.instant_wipe_outside_title, root))
-			.setMessage(activity.getString(R.string.instant_wipe_outside_message, root, list))
-			.setCancelable(false)
-			.setNegativeButton(R.string.instant_wipe_outside_keep) { _, _ -> answered(then) }
-			.setPositiveButton(R.string.instant_wipe_outside_delete) { _, _ ->
+		dialog =
+			WeakReference(
 				MaterialAlertDialogBuilder(activity)
-					.setTitle(R.string.instant_wipe_outside_confirm_title)
-					.setMessage(activity.getString(R.string.instant_wipe_outside_confirm_message, list))
+					.setTitle(activity.getString(R.string.instant_wipe_outside_title, root))
+					.setMessage(activity.getString(R.string.instant_wipe_outside_message, root, list))
 					.setCancelable(false)
-					.setNegativeButton(android.R.string.cancel) { _, _ -> answered(then) }
-					.setPositiveButton(R.string.instant_wipe_outside_confirm) { _, _ ->
-						settle()
-						delete(activity, outside, then)
-					}.show()
-			}.show()
+					.setNegativeButton(R.string.instant_wipe_outside_keep) { _, _ -> answered(then) }
+					.setPositiveButton(R.string.instant_wipe_outside_delete) { _, _ ->
+						dialog =
+							WeakReference(
+								MaterialAlertDialogBuilder(activity)
+									.setTitle(R.string.instant_wipe_outside_confirm_title)
+									.setMessage(activity.getString(R.string.instant_wipe_outside_confirm_message, list))
+									.setCancelable(false)
+									.setNegativeButton(android.R.string.cancel) { _, _ -> answered(then) }
+									.setPositiveButton(R.string.instant_wipe_outside_confirm) { _, _ ->
+										settle()
+										delete(activity, outside, then)
+									}.show(),
+							)
+					}.show(),
+			)
 	}
 
 	private fun delete(

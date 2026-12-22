@@ -21,6 +21,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The offer to delete the projects outside the projects folder lives in dialogs, which a recreated
@@ -55,7 +57,7 @@ class OutsideProjectsOfferTest {
 	@After
 	fun tearDown() {
 		OutsideProjectsOffer.findOutside = saved
-		// Each test leaves its screens alive, and one offer up anywhere stops the next.
+		// Each test leaves its screens alive; the next starts with no offer up.
 		OutsideProjectsOffer.settle()
 		SecurityPreferences.clearAll()
 	}
@@ -99,14 +101,37 @@ class OutsideProjectsOfferTest {
 	}
 
 	@Test
-	fun `two Settings screens show one offer`() {
+	fun `another Settings screen takes the offer over`() {
 		OutsideProjectsOffer.show(screen()) { answers++ }
-		awaitOffer(previous = null)
+		val first = awaitOffer(previous = null)
 
+		// The first screen may be out of sight in another task.
 		OutsideProjectsOffer.showIfPending(screen()) { answers++ }
+		val second = awaitOffer(previous = first)
+
+		assertThat(first.isShowing).isFalse()
+		assertThat(second.isShowing).isTrue()
+		assertThat(answers).isEqualTo(0)
+	}
+
+	@Test
+	fun `a screen whose query ends after another took the offer over shows nothing`() {
+		val slow = CountDownLatch(1)
+		val first = screen()
+		// Keyed on the screen, not the call order: the two queries run on IO threads in either order.
+		OutsideProjectsOffer.findOutside = { context ->
+			if (context === first) slow.await(5, TimeUnit.SECONDS)
+			listOf(File("/sdcard/Work/App"))
+		}
+		OutsideProjectsOffer.show(first) { answers++ }
+		OutsideProjectsOffer.showIfPending(screen()) { answers++ }
+		val second = awaitOffer(previous = null)
+
+		slow.countDown()
 		drain()
 
-		assertThat(queries).isEqualTo(1)
+		assertThat(ShadowDialog.getShownDialogs().filter { it.isShowing }).containsExactly(second)
+		assertThat(answers).isEqualTo(0)
 	}
 
 	@Test

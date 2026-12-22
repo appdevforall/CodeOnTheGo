@@ -105,7 +105,8 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`), the editor closes one left open, and
   turning it on offers to delete, after two confirmations, the projects Recents lists elsewhere
-  (`OutsideProjectsOffer`; an offer the screen loses before it is answered shows again). Neither the shred nor the fast delete follows a symbolic link: a link is
+  (`OutsideProjectsOffer`; one offer is up at a time, and one the screen loses before it is answered
+  shows again). Neither the shred nor the fast delete follows a symbolic link: a link is
   removed, never what it points to, which may be outside the wipe. The overwrite is
   **best-effort only** -- not a guaranteed erase on flash -- so strings say "delete", not "securely
   erase"; device at-rest encryption is the real protection. The deletes run twice: a write from a
