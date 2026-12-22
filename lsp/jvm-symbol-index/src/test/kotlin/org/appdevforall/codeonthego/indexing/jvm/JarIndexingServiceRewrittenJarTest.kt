@@ -94,13 +94,14 @@ class JarIndexingServiceRewrittenJarTest {
 			jarPath: Path,
 			sourceId: String,
 			identity: String,
+			onClassFile: (() -> Unit)?,
 		): Flow<JvmSymbol> {
 			if (rewriteBeforeFirstScan.getAndSet(false)) {
 				val jar = jarPath.toFile()
 				writeClassesJar(jar, "p/Zz")
 				jar.setLastModified(jar.lastModified() + 10_000L)
 			}
-			return super.scanJar(jarPath, sourceId, identity)
+			return super.scanJar(jarPath, sourceId, identity, onClassFile)
 		}
 
 		override val id = "jar-indexing-service-rewritten-jar-test"
