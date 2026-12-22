@@ -17,7 +17,7 @@ class OldBuildOutputTest {
 	): List<File> = paths.map { File(root, it).apply { mkdirs() } }
 
 	@Test
-	fun `finds each relocated project's build folder and the Gradle and Kotlin caches`() {
+	fun `finds each relocated project's build folder and the Kotlin caches`() {
 		val root = tmp.newFolder("project")
 		val tree = tmp.newFolder("tree")
 		dirs(root, "build", "app/build", ".gradle", ".kotlin", "buildSrc/build", "buildSrc/.kotlin", "buildSrc/.gradle", ".cxx")
@@ -27,10 +27,20 @@ class OldBuildOutputTest {
 		assertThat(found.map { it.relativeTo(root).path }).containsExactly(
 			"build",
 			"app/build",
-			".gradle",
 			".kotlin",
 			"buildSrc/.kotlin",
 		)
+	}
+
+	@Test
+	fun `the root's project cache is kept, as builds still use it`() {
+		val root = tmp.newFolder("project")
+		val tree = tmp.newFolder("tree")
+		dirs(root, "app/build", ".gradle")
+
+		val found = OldBuildOutput.find(root, tree, listOf(root, File(root, "app")), listOf(File(tree, "root"), File(tree, "app")))
+
+		assertThat(found.map { it.relativeTo(root).path }).doesNotContain(".gradle")
 	}
 
 	@Test
@@ -89,13 +99,13 @@ class OldBuildOutputTest {
 	fun `old output is removed once`() {
 		val root = tmp.newFolder("project")
 		val tree = tmp.newFolder("tree")
-		dirs(root, "app/build/outputs", ".gradle")
+		dirs(root, "app/build/outputs", ".kotlin")
 		val projects = listOf(root, File(root, "app"))
 		val buildDirs = listOf(File(tree, "root"), File(tree, "app"))
 
 		assertThat(OldBuildOutput.removeOnce(tree, root, projects, buildDirs)).isEqualTo(2)
 		assertThat(File(root, "app/build").exists()).isFalse()
-		assertThat(File(root, ".gradle").exists()).isFalse()
+		assertThat(File(root, ".kotlin").exists()).isFalse()
 		assertThat(File(root, "app").isDirectory).isTrue()
 
 		// A later build from the terminal writes here again; that output is the user's to keep.
@@ -123,7 +133,7 @@ class OldBuildOutputTest {
 	fun `a deletion that fails is tried again at the next initialization`() {
 		val root = tmp.newFolder("project")
 		val tree = tmp.newFolder("tree")
-		dirs(root, "app/build/outputs", ".gradle")
+		dirs(root, "app/build/outputs", ".kotlin")
 		val locked = File(root, "app/build/outputs").apply { File(this, "app-debug.apk").writeText("apk") }
 		val projects = listOf(root, File(root, "app"))
 		val buildDirs = listOf(File(tree, "root"), File(tree, "app"))

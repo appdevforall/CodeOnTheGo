@@ -2,7 +2,6 @@ package com.itsaky.androidide.plugins.conf
 
 import com.google.protobuf.gradle.ProtobufExtension
 import com.itsaky.androidide.build.config.BuildConfig
-import com.itsaky.androidide.build.config.ShellUtils
 import org.gradle.api.Project
 import org.gradle.api.provider.Provider
 import java.io.File
@@ -18,36 +17,19 @@ fun Project.configureProtoc(
 
 private fun Project.configureOnDeviceProtoc(protobuf: ProtobufExtension): Boolean {
 	if (isTermuxAppPackageNameSet() || isTermuxJdk()) {
-		// this is an on-device build
-		// find path to the protoc binary
-
-		val protocPath = ShellUtils.which("protoc")
-		if (protocPath == null) {
+		// Search PATH in-process instead of running `which`: the configuration cache
+		// rejects an external process started at configuration time.
+		val searchPath = providers.environmentVariable("PATH").orNull.orEmpty()
+		val protoc = findExecutableOnPath("protoc", searchPath)
+		if (protoc == null) {
 			logger.warn(
-				"Unable to get path to protoc binary for on-device build." +
+				"Unable to find an executable protoc on PATH for on-device build." +
 					" Falling back to using maven artifact, which is likely to fail.",
 			)
 			return false
 		}
 
-		val protoc = File(protocPath)
-		if (!protoc.exists()) {
-			logger.warn(
-				"protoc path $protocPath does not exist." +
-					" Falling back to using maven artifact",
-			)
-			return false
-		}
-
-		if (!protoc.canExecute()) {
-			logger.warn(
-				"protoc path $protocPath is not executable." +
-					" Falling back to using maven artifact",
-			)
-			return false
-		}
-
-		logger.lifecycle("Using protoc from $protocPath")
+		logger.lifecycle("Using protoc from ${protoc.absolutePath}")
 		protobuf.protoc {
 			path = protoc.absolutePath
 		}
@@ -57,6 +39,22 @@ private fun Project.configureOnDeviceProtoc(protobuf: ProtobufExtension): Boolea
 
 	return false
 }
+
+/**
+ * Returns the first executable regular file named [name] in the [path] entries, as `which`
+ * would, or null if there is none. Unlike `which`, an empty entry does not mean the working
+ * directory, since a daemon's working directory is arbitrary.
+ */
+internal fun findExecutableOnPath(
+	name: String,
+	path: String,
+): File? =
+	path
+		.split(File.pathSeparator)
+		.asSequence()
+		.filter { it.isNotEmpty() }
+		.map { File(it, name) }
+		.firstOrNull { it.isFile && it.canExecute() }
 
 fun Project.configureProtocArtifact(
 	protobuf: ProtobufExtension,

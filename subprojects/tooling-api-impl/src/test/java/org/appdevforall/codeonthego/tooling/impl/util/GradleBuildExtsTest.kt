@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.tooling.impl.util
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import org.appdevforall.codeonthego.tooling.api.messages.ClientGradleBuildConfig
 import org.appdevforall.codeonthego.tooling.api.messages.GradleBuildParams
 import org.gradle.tooling.BuildLauncher
@@ -65,5 +66,18 @@ class GradleBuildExtsTest {
 		launcher.configureFrom(buildParams = GradleBuildParams(gradleArgs = listOf("-Pa=b")))
 
 		assertThat(arguments).containsExactly("-Pa=b")
+	}
+
+	@Test
+	fun givenAnyConfig_whenConfiguring_thenItReturnsTheListenerItAdded() {
+		val listener = slot<ProgressListener>()
+		val types = slot<Set<OperationType>>()
+		every { launcher.addProgressListener(capture(listener), capture(types)) } returns launcher
+
+		val returned = launcher.configureFrom()
+
+		assertThat(returned).isSameInstanceAs(listener.captured)
+		// No transform events: library transforms never produce them, so the cache is counted instead.
+		assertThat(types.captured).containsExactly(OperationType.TASK, OperationType.PROJECT_CONFIGURATION)
 	}
 }
