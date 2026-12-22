@@ -23,10 +23,11 @@ import java.io.File
  * What Instant Wipe destroys, resolved by the caller (`:app` owns the real paths like
  * `Environment.PROJECTS_DIR` and the Room database files -- `:security` must not depend on `:app`).
  *
- * @property secureTargets small, sensitive files/trees to overwrite-then-delete (project source, the
- *   Recents DB files). See [SecureShredder] for why "secure" is best-effort only.
- * @property fastDeleteTargets bulk, regenerable trees to plain-delete fast (Gradle/build/`cacheDir`);
- *   overwriting these would defeat "instant" and buys nothing (they hold no user secrets).
+ * @property secureTargets sensitive files/trees to overwrite-then-delete (project source, the Recents
+ *   DB files). See [SecureShredder] for why "secure" is best-effort only.
+ * @property fastDeleteTargets trees to plain-delete fast: regenerable ones (Gradle/build/`cacheDir`),
+ *   and ones too large to overwrite in an instant, such as the terminal's home folder with its SDK,
+ *   which also holds secrets (SSH keys, shell history).
  * @property isSecureTargetCache which directories within [secureTargets] to fast plain-delete instead
  *   of shredding (regenerable caches, such as [GradleCacheDirs] -- keeps the shred fast).
  * @property markerFiles tripwire files a real wipe creates before anything else (e.g. `.pip` / `.pip2`).

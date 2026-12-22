@@ -147,21 +147,21 @@ class AppWipeService(
 			// are fast-deleted so the shred stays fast on a multi-GB workspace. The IDE's .cg folder is
 			// shredded: it is small, and its editor state names the user's files.
 			// The crash log beside the projects folder holds stack traces, which name projects and files.
-			secureTargets = listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog()) + dbFiles,
+			// The plugins keep their files, data and secrets in theirs.
+			secureTargets =
+				listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog(), File(app.filesDir, "plugins")) + dbFiles,
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			// The terminal's home folder: the user's shell history, SSH keys, git config and anything
 			// cloned there, with the IDE's own folder and Gradle's beside them. A wiped install never runs
 			// the IDE again, so the SDK in it need not survive. Build output lives outside the projects
 			// since ADFA-4930, and Quick Build's scratch beside it; both hold the compiled app, and the
-			// build output's folder names carry the project names. The plugins keep their files and data
-			// in theirs, and the cache holds the build's log. The terminal's prefix goes last, as it is
-			// large and almost all packages: the system git config (`git config --system`) is in its etc,
-			// and its tmp can hold a clone.
+			// build output's folder names carry the project names. The cache holds the build's log. The
+			// terminal's prefix goes last, as it is large and almost all packages: the system git config
+			// (`git config --system`) is in its etc, and its tmp can hold a clone.
 			fastDeleteTargets =
 				listOf(Environment.HOME ?: File(app.filesDir, "home")) +
 					File(app.noBackupFilesDir, BuildOutputLocation.DIR_NAME) +
 					EnvironmentQuickBuildPaths(app).projectScratchRoot +
-					File(app.filesDir, "plugins") +
 					app.cacheDir +
 					(Environment.PREFIX ?: File(app.filesDir, "usr")),
 			markerFiles = listOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
@@ -173,7 +173,7 @@ class AppWipeService(
 	 * login, the settings that name a project, a file or the Git author, every other settings file, and
 	 * every Keystore key the app holds, so no copy of a secret left on the flash can be read. Each is on
 	 * disk when this returns. A real wipe runs it once the other processes are gone and the project is
-	 * closed, before the shred, which can run for minutes.
+	 * closed, before the shred, which can run for minutes, and again after it.
 	 */
 	internal fun clearAccounts() {
 		runCatching { GitCredentialsManager(app).destroy() }
@@ -210,7 +210,7 @@ class AppWipeService(
 		}
 	}
 
-	private fun teardown(dryRun: Boolean): WipeTeardown =
+	internal fun teardown(dryRun: Boolean): WipeTeardown =
 		object : WipeTeardown {
 			override fun stopEverything() {
 				// Cancel any in-progress Gradle build (async; fire-and-forget). Null when not running.
@@ -250,6 +250,9 @@ class AppWipeService(
 			}
 
 			override fun clearPreferences() {
+				// Again: code still running in this process, a plugin's for one, can write settings back
+				// during the shred.
+				clearAccounts()
 				SecurityPreferences.clearAll()
 			}
 		}

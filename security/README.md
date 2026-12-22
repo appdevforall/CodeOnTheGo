@@ -96,23 +96,28 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
 - **Destroy** (`WipeManager` + `SecureShredder`): cancel the build, stop Termux, kill the app's other
   processes (`AppProcessKiller`: the tooling server, the Gradle daemons, the Termux shells and what
   they started) and wait, up to 2 s, until they have exited, close the project and the Recents DB, then
-  overwrite-then-delete the source and DB files and the crash log (`idelog.txt` beside the projects
-  folder: stack traces name projects and files), and fast-delete the bulk regenerable caches: the
-  `build` and `.gradle` folders Gradle makes in the projects (`GradleCacheDirs`: beside a build or
-  settings script, so a source package, project or module of that name is still overwritten), the
-  terminal's home folder (shell history, SSH keys, git config, anything cloned there, and the IDE and
-  Gradle homes and SDK inside it: a wiped install never runs the IDE again), in `noBackupFilesDir`
-  the relocated build output (`gradle-build`, ADFA-4930) and Quick Build's `quickbuild-scratch`, the
-  plugins (`filesDir/plugins`: each plugin's files and data), the cache (the build's log), and last,
-  as it is large and almost all packages, the terminal's prefix (`$PREFIX`: the system git config in
-  `etc` and anything left in `tmp`). Once the other processes are gone and the project is closed,
-  before the shred, `AppWipeService.clearAccounts` removes the saved Git login, the settings that name
-  a project, a file or the Git author, every other settings file (Quick Build's history, the plugins'
-  settings and secrets), and every Keystore key the app holds, each on disk at once and with no line
-  in logcat. Settings are removed from the real ones, not only from `prefManager`'s, which a process
-  started before the first unlock keeps over device-protected storage. A clone, pull or push running
-  in the app stops (its JGit monitor asks `Neutralization`); once a wipe has started none shows its
-  outcome over the disguise, saves a login or logs, and the editor does not write its open tabs back.
+  overwrite-then-delete the source and DB files, the crash log (`idelog.txt` beside the projects
+  folder: stack traces name projects and files) and the plugins (`filesDir/plugins`: each plugin's
+  files, data and secrets), and fast-delete the bulk caches: the `build` and `.gradle` folders Gradle
+  makes in the projects (`GradleCacheDirs`: beside a build or settings script, so a source package,
+  project or module of that name is still overwritten), the terminal's home folder (shell history, SSH
+  keys, git config, anything cloned there, and the IDE and Gradle homes and SDK inside it: a wiped
+  install never runs the IDE again), in `noBackupFilesDir` the relocated build output (`gradle-build`,
+  ADFA-4930) and Quick Build's `quickbuild-scratch`, the cache (the build's log), and last, as it is
+  large and almost all packages, the terminal's prefix (`$PREFIX`: the system git config in `etc` and
+  anything left in `tmp`). Once the other processes are gone and the project is closed, before the
+  shred, `AppWipeService.clearAccounts` removes the saved Git login, the settings that name a project,
+  a file or the Git author, every other settings file (Quick Build's history, the plugins' settings
+  and secrets), and every Keystore key the app holds, each on disk at once and with no line in logcat;
+  it runs again after the shred, for settings that code still running wrote back. Settings are removed
+  from the real ones, not only from `prefManager`'s, which a process started before the first unlock
+  keeps over device-protected storage. The main settings file keeps the IDE's other settings; what a
+  plugin writes into it, into device-protected storage or into a database survives. A clone, pull or
+  push running in the app stops (its JGit monitor asks `Neutralization`); once a wipe has started none
+  shows its outcome over the disguise, saves a login or logs, and the editor does not write its open
+  tabs back. What a stopped clone fetched is deleted without being overwritten first: JGit removes a
+  cancelled clone itself. A crash once a wipe has started ends only its own thread: no log, no Sentry
+  report, no crash screen, no exit to stop the wipe.
   The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder is checked, so
   its name cannot lead out), the editor closes one left open, and

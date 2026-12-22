@@ -78,15 +78,13 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `the wipe deletes the plugins and the cache, and the terminal's prefix last, set up or not`() {
+	fun `the wipe deletes the cache, and the terminal's prefix last, set up or not`() {
 		val saved = Environment.PREFIX
 		try {
 			// Its etc holds the system git config, and its tmp can hold a clone.
 			Environment.PREFIX = File(context.filesDir, "usr")
 			val targets = AppWipeService(context).buildPlan().fastDeleteTargets
 			assertThat(targets).contains(context.cacheDir)
-			// Each plugin's files and data are in its folder there.
-			assertThat(targets).contains(File(context.filesDir, "plugins"))
 			assertThat(targets.last()).isEqualTo(File(context.filesDir, "usr"))
 			Environment.PREFIX = null
 			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets.last()).isEqualTo(File(context.filesDir, "usr"))
@@ -96,9 +94,24 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `the wipe shreds the crash log, whose stack traces name projects and files`() {
-		assertThat(AppWipeService(context).buildPlan().secureTargets)
-			.contains(File(FileUtil.getExternalStorageDir(), "idelog.txt"))
+	fun `the wipe shreds the crash log and the plugins, which name the user's work or hold secrets`() {
+		val targets = AppWipeService(context).buildPlan().secureTargets
+		// Stack traces name projects and files.
+		assertThat(targets).contains(File(FileUtil.getExternalStorageDir(), "idelog.txt"))
+		// Each plugin's files, data and secrets are in its folder there.
+		assertThat(targets).contains(File(context.filesDir, "plugins"))
+	}
+
+	@Test
+	fun `settings written back during the shred are cleared at its end`() {
+		val service = AppWipeService(context)
+		service.clearAccounts()
+		// A plugin still running in this process, for one.
+		prefs("AgentPrefs").edit().putString("last_prompt", "fix /sdcard/CodeOnTheGoProjects/MyApp").commit()
+
+		service.teardown(dryRun = false).clearPreferences()
+
+		assertThat(prefs("AgentPrefs").all).isEmpty()
 	}
 
 	@Test

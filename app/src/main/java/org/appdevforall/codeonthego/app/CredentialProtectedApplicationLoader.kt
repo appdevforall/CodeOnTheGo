@@ -39,6 +39,7 @@ import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 import org.appdevforall.codeonthego.resources.localization.LocaleProvider
+import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
 import org.appdevforall.codeonthego.ui.themes.IDETheme
@@ -209,6 +210,10 @@ internal object CredentialProtectedApplicationLoader :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		// Once a wipe has started, a crash tells no one and ends nothing but its own thread: no log, no
+		// report, no crash screen over the disguise (its trace names the user's files), and no exit,
+		// which would stop the wipe partway.
+		if (Neutralization.isNeutralized(BaseApplication.baseInstance)) return
 		val pluginManager = PluginManager.getInstance()
 		val pluginId =
 			runCatching {
