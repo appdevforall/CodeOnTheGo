@@ -189,14 +189,15 @@ class CloneRepositoryViewModel(
 					}
 
 				GitRepositoryManager.cloneRepository(normalizedUrl, destDir, credentials, progressMonitor)
-				// Behind the disguise: no outcome shows over it and no login is saved.
-				if (wipeStarted()) return@launch
 
 				if (!destDir.exists()) {
 					throw Exception("Destination directory was not created.")
 				}
 
 				hasCloned = true
+				// Behind the disguise: no outcome shows over it and no login is saved. The clone stays for
+				// the wipe to shred.
+				if (wipeStarted()) return@launch
 				_uiState.update {
 					CloneRepoUiState.Success(localPath = localPath)
 				}
@@ -246,9 +247,8 @@ class CloneRepositoryViewModel(
 					)
 				}
 			} finally {
-				// Clean up partial clone directories. Not behind a wipe: a plain delete would leave their
-				// contents on the flash, where the shred overwrites them first.
-				if (!hasCloned && !wipeStarted()) {
+				// Clean up partial clone directories
+				if (!hasCloned) {
 					withContext(Dispatchers.IO) {
 						if (!isExistingDir) {
 							destDir.deleteRecursively()

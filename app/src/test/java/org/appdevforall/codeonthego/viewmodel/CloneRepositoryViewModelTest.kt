@@ -10,9 +10,13 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.git.core.GitRepositoryManager
@@ -182,21 +186,27 @@ class CloneRepositoryViewModelTest {
 	fun `a clone that ends after a wipe started saves no login and shows no outcome`() =
 		runTest {
 			val folder = tempFolder.newFolder("NewProject")
+			val cloned = File(folder, "README.md")
 			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
+				cloned.writeText("cloned")
 				wiped = true
 				mockk()
 			}
 
 			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
 			advanceUntilIdle()
+			// A cleanup would delete on the IO thread, then settle the state: give it real time to.
+			withContext(Dispatchers.Default) { withTimeoutOrNull(500) { viewModel.uiState.first { it is CloneRepoUiState.Idle } } }
 
 			coVerify(exactly = 0) { credentialsManager.saveCredentialsIfNeeded(any(), any()) }
 			// The clone screen flashes its outcome over whatever screen is in front.
 			assertTrue(viewModel.uiState.value is CloneRepoUiState.Cloning)
+			// As on stage, a finished clone stays: the wipe shreds it, where a plain delete would not.
+			assertTrue(cloned.exists())
 		}
 
 	@Test
-	fun `a clone stopped by a wipe shows no error and leaves its files to the shred`() =
+	fun `a clone stopped by a wipe shows no error and removes what it fetched`() =
 		runTest {
 			val folder = tempFolder.newFolder("NewProject")
 			val fetched = File(folder, "README.md")
@@ -207,11 +217,12 @@ class CloneRepositoryViewModelTest {
 			}
 
 			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
-			advanceUntilIdle()
+			// The cleanup deletes on the IO thread, then settles the state: wait for it, so it neither races
+			// the asserts nor outlives the test.
+			viewModel.uiState.first { it is CloneRepoUiState.Idle }
 
-			assertTrue(viewModel.uiState.value is CloneRepoUiState.Cloning)
-			// A plain delete would leave its contents on the flash; the shred overwrites them first.
-			assertTrue(fetched.exists())
+			// As on stage: the wipe reaches only the projects folder, and the clone may be outside it.
+			assertFalse(fetched.exists())
 		}
 
 	@Test
