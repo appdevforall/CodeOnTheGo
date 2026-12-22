@@ -20,6 +20,7 @@ import org.appdevforall.codeonthego.git.core.models.GitBranch
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.eclipse.jgit.api.MergeResult.MergeStatus
 import org.eclipse.jgit.api.PullResult
+import org.eclipse.jgit.api.errors.CanceledException
 import org.eclipse.jgit.api.errors.CheckoutConflictException
 import org.eclipse.jgit.lib.ProgressMonitor
 import org.junit.After
@@ -502,6 +503,18 @@ class GitBottomSheetViewModelTest {
 			advanceUntilIdle()
 
 			coVerify(exactly = 0) { credentialsManager.saveCredentialsIfNeeded(any(), any()) }
+		}
+
+	@Test
+	fun `a pull stopped by a wipe takes no failure path, which logs`() =
+		runTest {
+			val wiped = wipedViewModel()
+			coEvery { repository.pull(any(), any(), any()) } throws CanceledException("stopped")
+
+			wiped.pull("user", "token")
+
+			// Read before the reset to idle runs: the failure paths log the exception.
+			assertEquals(GitBottomSheetViewModel.PullUiState.Pulling, wiped.pullState.value)
 		}
 
 	@Test

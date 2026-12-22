@@ -501,12 +501,15 @@ class GitBottomSheetViewModel(
 
 					handlePullSuccess(username, token)
 				} catch (e: CheckoutConflictException) {
+					// A wipe stopped it, or it ended behind the disguise: say nothing, as a wipe logs nothing.
+					if (wipeStarted()) return@withGuardedGitOperation
 					log.error("Pull checkout conflict occurred", e)
 					val paths = e.conflictingPaths?.joinToString("\n") ?: ""
 					_pullState.value = PullUiState.Error(errorResId = R.string.checkout_conflict_message, errorArgs = listOf(paths))
 				} catch (e: CancellationException) {
 					throw e
 				} catch (e: Exception) {
+					if (wipeStarted()) return@withGuardedGitOperation
 					log.error("Pull failed", e)
 					if (e.message?.contains("not authorized", ignoreCase = true) == true) {
 						credentialsManager.clearCredentials()

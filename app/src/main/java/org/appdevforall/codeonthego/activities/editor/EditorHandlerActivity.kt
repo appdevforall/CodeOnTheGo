@@ -132,6 +132,7 @@ import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.builder.BuildResult
 import org.appdevforall.codeonthego.quickbuild.GenerateSourcesDeferral
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
+import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.shortcuts.KeyDispatchRequest
 import org.appdevforall.codeonthego.shortcuts.KeymapStore
 import org.appdevforall.codeonthego.shortcuts.ShortcutContext
@@ -523,7 +524,9 @@ open class EditorHandlerActivity :
 				fileTimestamps[file.absolutePath] = file.lastModified()
 			}
 		}
-		if (!isOpenedFilesSaved.get()) {
+		// The tab lists name the project and its files: once a wipe has started, which removes them,
+		// they must not be written back (or logged). The disguise pausing this screen is what calls this.
+		if (!isOpenedFilesSaved.get() && !Neutralization.isNeutralized(this)) {
 			saveOpenedFiles()
 			saveOpenedPluginTabs()
 		}
