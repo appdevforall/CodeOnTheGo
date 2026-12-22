@@ -1,8 +1,6 @@
 package org.appdevforall.codeonthego.ui.compose.plugins
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Parcelable
@@ -46,13 +44,10 @@ import org.appdevforall.codeonthego.plugins.PluginMetadata
 import org.appdevforall.codeonthego.ui.models.PluginInstallSource
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiEffect
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiEvent
-import org.appdevforall.codeonthego.utils.DURATION_INDEFINITE
 import org.appdevforall.codeonthego.utils.DialogUtils
-import org.appdevforall.codeonthego.utils.errorIcon
+import org.appdevforall.codeonthego.utils.flashCopyableError
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
-import org.appdevforall.codeonthego.utils.flashbarBuilder
-import org.appdevforall.codeonthego.utils.showOnUiThread
 import org.appdevforall.codeonthego.viewmodels.PluginManagerViewModel
 import org.slf4j.LoggerFactory
 
@@ -134,24 +129,11 @@ fun PluginManagerContent(
 				when (effect) {
 					is PluginManagerUiEffect.ShowError -> {
 						val message = activity.getString(effect.messageResId, *effect.formatArgs.toTypedArray())
-						val builder =
-							activity
-								.flashbarBuilder(duration = if (effect.formatArgs.isEmpty()) 5000L else DURATION_INDEFINITE)
-								.errorIcon()
-								.message(message)
-						if (effect.formatArgs.isNotEmpty()) {
-							builder
-								.positiveActionText(R.string.copy)
-								.positiveActionTapListener { bar ->
-									activity
-										.getSystemService(ClipboardManager::class.java)
-										?.setPrimaryClip(
-											ClipData.newPlainText(activity.getString(R.string.msg_plugin_error_clip_label), message),
-										)
-									bar.dismiss()
-								}
+						if (effect.copyable) {
+							activity.flashCopyableError(message, activity.getString(R.string.msg_plugin_error_clip_label))
+						} else {
+							activity.flashError(message)
 						}
-						builder.showOnUiThread()
 					}
 
 					is PluginManagerUiEffect.ShowSuccess -> {

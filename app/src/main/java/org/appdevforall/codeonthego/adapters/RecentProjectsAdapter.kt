@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.view.animation.AnimationUtils
 import android.widget.FrameLayout
 import android.widget.PopupWindow
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.TooltipCompat
 import androidx.recyclerview.widget.RecyclerView
@@ -21,7 +22,9 @@ import org.appdevforall.codeonthego.databinding.SavedRecentProjectItemBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DELETE_PROJECT
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DELETE_PROJECT_DIALOG
+import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_DUPLICATE_DIALOG
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_INFO_TOOLTIP
+import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RECENT_DUPLICATE
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RECENT_RENAME
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RECENT_TOP
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PROJECT_RENAME_DIALOG
@@ -42,6 +45,7 @@ class RecentProjectsAdapter(
 	private val onRemoveProjectClick: (ProjectFile) -> Unit,
 	private val onFileRenamed: (RenamedFile) -> Unit,
 	private val onInfoClick: (ProjectFile) -> Unit,
+	private val onDuplicateClick: (ProjectFile) -> Unit,
 	private val renameTargetExists: (ProjectFile, String) -> Boolean,
 ) : RecyclerView.Adapter<RecentProjectsAdapter.ProjectViewHolder>() {
 	private var projectOptionsPopup: PopupWindow? = null
@@ -150,6 +154,7 @@ class RecentProjectsAdapter(
 
 		val infoItem = popupView.findViewById<View>(R.id.menu_info)
 		val renameItem = popupView.findViewById<View>(R.id.menu_rename)
+		val duplicateItem = popupView.findViewById<View>(R.id.menu_duplicate)
 		val deleteItem = popupView.findViewById<View>(R.id.menu_delete)
 
 		infoItem.setOnClickListener {
@@ -178,6 +183,21 @@ class RecentProjectsAdapter(
 				context = view.context,
 				anchorView = view,
 				tag = PROJECT_RECENT_RENAME,
+			)
+			true
+		}
+
+		duplicateItem.setOnClickListener {
+			onDuplicateClick(project)
+			popupWindow.dismiss()
+		}
+
+		duplicateItem.setOnLongClickListener {
+			popupWindow.dismiss()
+			TooltipManager.showIdeCategoryTooltip(
+				context = view.context,
+				anchorView = view,
+				tag = PROJECT_RECENT_DUPLICATE,
 			)
 			true
 		}
@@ -235,29 +255,16 @@ class RecentProjectsAdapter(
 		project: ProjectFile,
 		position: Int,
 	) {
-		val context = view.context
 		val oldName = project.name
-		val builder = MaterialAlertDialogBuilder(context).setTitle(R.string.rename_project)
-
-		val binding = RenameProjectTextinputBinding.inflate(LayoutInflater.from(context))
-		binding.textinputEdittext.setText(project.name)
-		binding.textinputLayout.hint = context.getString(R.string.msg_new_project_name)
-		val padding = (16 * context.resources.displayMetrics.density).toInt()
-		// Pad a wrapper, as the deprecated setView(view, l, t, r, b) did, so the layout's own 10dp
-		// padding is kept on top of it rather than overwritten.
-		val container =
-			FrameLayout(context).apply {
-				setPadding(padding, padding, padding, padding)
-				addView(binding.root)
-			}
-		builder.setView(container)
-
-		builder.setNegativeButton(R.string.cancel) { dialog, _ -> dialog.dismiss() }
-		builder.setPositiveButton(R.string.rename) { _, _ ->
-			val newName =
-				binding.textinputEdittext.text
-					.toString()
-					.trim()
+		promptProjectName(
+			view.context,
+			title = R.string.rename_project,
+			confirm = R.string.rename,
+			initialName = oldName,
+			unchangedName = oldName,
+			isNameTaken = { renameTargetExists(project, it) },
+			dialogTooltipTag = PROJECT_RENAME_DIALOG,
+		) { newName ->
 			val oldPath = project.path
 			val newPath = oldPath.substringBeforeLast("/") + "/" + newName
 			executeAsyncProvideError({
@@ -284,6 +291,73 @@ class RecentProjectsAdapter(
 				notifyItemChanged(position)
 			}
 		}
+	}
+
+	/**
+	 * Asks for the name of a copy of [project], suggesting the first free one, and passes it to [onConfirm].
+	 *
+	 * [takenNames] must ignore case when looked up, as shared storage does.
+	 */
+	fun promptDuplicateProject(
+		context: Context,
+		project: ProjectFile,
+		takenNames: Set<String>,
+		onConfirm: (String) -> Unit,
+	) {
+		val suggestedName =
+			generateSequence(1) { it + 1 }
+				.map { copyNumber ->
+					if (copyNumber == 1) {
+						context.getString(R.string.duplicate_project_name, project.name)
+					} else {
+						context.getString(R.string.duplicate_project_name_numbered, project.name, copyNumber)
+					}
+				}.first { it !in takenNames }
+		promptProjectName(
+			context,
+			title = R.string.duplicate_project,
+			confirm = R.string.duplicate,
+			initialName = suggestedName,
+			unchangedName = null,
+			isNameTaken = takenNames::contains,
+			dialogTooltipTag = PROJECT_DUPLICATE_DIALOG,
+			onConfirm = onConfirm,
+		)
+	}
+
+	private fun promptProjectName(
+		context: Context,
+		@StringRes title: Int,
+		@StringRes confirm: Int,
+		initialName: String,
+		unchangedName: String?,
+		isNameTaken: (String) -> Boolean,
+		dialogTooltipTag: String,
+		onConfirm: (String) -> Unit,
+	) {
+		val builder = MaterialAlertDialogBuilder(context).setTitle(title)
+
+		val binding = RenameProjectTextinputBinding.inflate(LayoutInflater.from(context))
+		binding.textinputEdittext.setText(initialName)
+		binding.textinputLayout.hint = context.getString(R.string.msg_new_project_name)
+		val padding = (16 * context.resources.displayMetrics.density).toInt()
+		// Pad a wrapper, as the deprecated setView(view, l, t, r, b) did, so the layout's own 10dp
+		// padding is kept on top of it rather than overwritten.
+		val container =
+			FrameLayout(context).apply {
+				setPadding(padding, padding, padding, padding)
+				addView(binding.root)
+			}
+		builder.setView(container)
+
+		builder.setNegativeButton(R.string.cancel) { dialog, _ -> dialog.dismiss() }
+		builder.setPositiveButton(confirm) { _, _ ->
+			onConfirm(
+				binding.textinputEdittext.text
+					.toString()
+					.trim(),
+			)
+		}
 
 		val dialog = builder.create()
 		dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
@@ -295,7 +369,7 @@ class RecentProjectsAdapter(
 				TooltipManager.showIdeCategoryTooltip(
 					context = context,
 					anchorView = contentView,
-					tag = PROJECT_RENAME_DIALOG,
+					tag = dialogTooltipTag,
 				)
 				true
 			}
@@ -320,32 +394,32 @@ class RecentProjectsAdapter(
 				) {}
 
 				override fun afterTextChanged(s: Editable?) {
-					validateProjectName(binding.textinputLayout, project, s.toString().trim(), oldName, dialog)
+					validateProjectName(binding.textinputLayout, s.toString().trim(), unchangedName, isNameTaken, dialog)
 				}
 			},
 		)
 
 		validateProjectName(
 			binding.textinputLayout,
-			project,
 			binding.textinputEdittext.text
 				.toString()
 				.trim(),
-			oldName,
+			unchangedName,
+			isNameTaken,
 			dialog,
 		)
 	}
 
 	private fun validateProjectName(
 		inputLayout: TextInputLayout,
-		project: ProjectFile,
 		newName: String,
-		oldName: String,
+		unchangedName: String?,
+		isNameTaken: (String) -> Boolean,
 		dialog: AlertDialog,
 	) {
 		val positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
 		when {
-			newName == oldName -> {
+			newName == unchangedName -> {
 				positiveButton.isEnabled = false
 				inputLayout.error = null
 			}
@@ -364,7 +438,7 @@ class RecentProjectsAdapter(
 				positiveButton.isEnabled = false
 			}
 
-			newName != oldName && renameTargetExists(project, newName) -> {
+			isNameTaken(newName) -> {
 				inputLayout.error =
 					dialog.context.getString(R.string.msg_current_name_unavailable)
 				positiveButton.isEnabled = false

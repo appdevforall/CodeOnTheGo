@@ -1,0 +1,32 @@
+name: Test sqlite-android
+
+# What the Android build cannot check (ADFA-7451): that upstream/ is requery's sqlite-android release
+# with any patches/ applied, plus the SQLite amalgamation that vendor.sh names, and that the license
+# notices match them. See subprojects/sqlite-android/vendor.sh.
+
+on:
+  pull_request:
+    paths:
+      - 'subprojects/sqlite-android/**'
+      - '.github/workflows/test-sqlite-android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+
+  test-sqlite-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download requery's sqlite-android and the SQLite amalgamation
+        run: |
+          eval "$(grep -E '^(REQUERY_VERSION|REQUERY_URL|SQLITE_URL)=' subprojects/sqlite-android/vendor.sh)"
+          curl -fsSL -o "$RUNNER_TEMP/requery.tar.gz" "$REQUERY_URL"
+          curl -fsSL -o "$RUNNER_TEMP/sqlite.zip" "$SQLITE_URL"
+
+      - name: Check the vendored requery and SQLite
+        run: subprojects/sqlite-android/vendor.sh --check "$RUNNER_TEMP/requery.tar.gz" "$RUNNER_TEMP/sqlite.zip"
