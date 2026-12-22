@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.gradle
 import com.android.build.api.artifact.ScopedArtifact
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.component.analytics.AnalyticsEnabledApplicationVariant
+import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.android.build.api.variant.ApplicationVariant
 import com.android.build.api.variant.ScopedArtifacts
@@ -152,7 +153,10 @@ class QuickBuildPlugin : Plugin<Project> {
 		// composeOptions) and the Kotlin 2.x Compose compiler Gradle plugin.
 		var composeEnabled = false
 		components.finalizeDsl { extension ->
-			composeEnabled = extension.buildFeatures.compose == true ||
+			// Through CommonExtension: AGP 9 redeclares ApplicationExtension.getBuildFeatures()
+			// with a narrower return type, which AGP 8 lacks (NoSuchMethodError at configure).
+			val buildFeatures = (extension as CommonExtension).buildFeatures
+			composeEnabled = buildFeatures.compose == true ||
 				target.pluginManager.hasPlugin("org.jetbrains.kotlin.plugin.compose")
 		}
 
