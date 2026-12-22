@@ -26,6 +26,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import org.appdevforall.codeonthego.security.LauncherAliasManager.AliasOp
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.shadows.ShadowLog
@@ -172,6 +173,23 @@ class LauncherAliasReconcileTest {
 			CryptogramActivity.healLauncherIcons(context, state)
 			assertWithMessage(name).that(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
 			assertWithMessage(name).that(LauncherAliasManager.isRealIconEnabled(context)).isFalse()
+		}
+	}
+
+	@Test
+	fun `the disguise heals the icons as it starts only while engaged`() {
+		val saved = InstantHide.state
+		try {
+			launcherStates.getValue("both icons")()
+			InstantHide.state = stateOf(hidden = false)
+			Robolectric.buildActivity(CryptogramActivity::class.java).create()
+			assertWithMessage("not engaged").that(LauncherAliasManager.isRealIconEnabled(context)).isTrue()
+
+			InstantHide.state = stateOf(hidden = true)
+			Robolectric.buildActivity(CryptogramActivity::class.java).create()
+			assertWithMessage("hidden").that(LauncherAliasManager.isRealIconEnabled(context)).isFalse()
+		} finally {
+			InstantHide.state = saved
 		}
 	}
 

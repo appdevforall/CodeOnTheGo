@@ -21,6 +21,7 @@ import android.content.Context
 import android.graphics.PointF
 import android.view.MotionEvent
 import com.google.common.truth.Truth.assertThat
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,10 +39,18 @@ class CircleGestureDetectorTest {
 	private val centerX = 500f
 	private val centerY = 700f
 
+	private var originalWidth = 0
+
 	@Before
 	fun fixScreenWidth() {
 		// Deterministic width so MIN_CIRCLE_WIDTH_FRACTION (0.70 -> 700px) is predictable.
+		originalWidth = context.resources.displayMetrics.widthPixels
 		context.resources.displayMetrics.widthPixels = screenWidth
+	}
+
+	@After
+	fun restoreScreenWidth() {
+		context.resources.displayMetrics.widthPixels = originalWidth
 	}
 
 	private fun newDetector(onDetected: () -> Unit) = GestureDetectorHelper.CircleGestureDetector(context, onDetected)
