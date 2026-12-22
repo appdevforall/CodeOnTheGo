@@ -179,12 +179,10 @@ class TemplateDetailsFragment :
 				return
 			}
 
-		val saveLocation =
-			template.parameters
-				.filterIsInstance<StringParameter>()
-				.firstOrNull { it.name == ResR.string.wizard_save_location }
-				?.value
-		if (saveLocation != null && !WipeProjectScope.allows(File(saveLocation))) {
+		val strings = template.parameters.filterIsInstance<StringParameter>()
+		val saveLocation = strings.firstOrNull { it.name == ResR.string.wizard_save_location }?.value
+		val name = strings.firstOrNull { it.name == ResR.string.project_app_name }?.value
+		if (saveLocation != null && !WipeProjectScope.allowsNew(File(saveLocation), name)) {
 			flashError(getString(ResR.string.instant_wipe_outside_blocked, projectsRoot().name))
 			return
 		}

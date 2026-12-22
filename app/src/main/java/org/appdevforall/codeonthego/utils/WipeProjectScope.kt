@@ -16,6 +16,17 @@ internal object WipeProjectScope {
 		root: File = projectsRoot(),
 	): Boolean = !wipeArmed || isInside(dir, root)
 
+	/**
+	 * Whether a project named [name] may be created in [saveLocation] now. Its folder is the location
+	 * plus the name, and a name such as "../x" leads out of the location.
+	 */
+	fun allowsNew(
+		saveLocation: File,
+		name: String?,
+		wipeArmed: Boolean = SecurityPreferences.instantWipeEnabled,
+		root: File = projectsRoot(),
+	): Boolean = allows(if (name == null) saveLocation else File(saveLocation, name), wipeArmed, root)
+
 	fun isInside(
 		dir: File,
 		root: File,

@@ -103,7 +103,8 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   Gradle homes and SDK inside it: a wiped install never runs the IDE again), and in `noBackupFilesDir`
   the relocated build output (`gradle-build`, ADFA-4930) and Quick Build's `quickbuild-scratch`. The
   wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
-  opened, created or cloned anywhere else (`WipeProjectScope`), the editor closes one left open, and
+  opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder is checked, so
+  its name cannot lead out), the editor closes one left open, and
   turning it on offers to delete, after two confirmations, the projects Recents lists elsewhere
   (`OutsideProjectsOffer`; one offer is up at a time, and one the screen loses before it is answered
   shows again). Neither the shred nor the fast delete follows a symbolic link: a link is

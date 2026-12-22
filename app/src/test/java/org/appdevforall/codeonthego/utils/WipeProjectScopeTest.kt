@@ -23,6 +23,14 @@ class WipeProjectScopeTest {
 	}
 
 	@Test
+	fun `a project name cannot lead a new project out of the projects folder`() {
+		dir("Work")
+		assertThat(WipeProjectScope.allowsNew(root, "MyApp", wipeArmed = true, root = root)).isTrue()
+		assertThat(WipeProjectScope.allowsNew(root, "../Work/App", wipeArmed = true, root = root)).isFalse()
+		assertThat(WipeProjectScope.allowsNew(dir("Download"), "../CodeOnTheGoProjects/App", wipeArmed = true, root = root)).isTrue()
+	}
+
+	@Test
 	fun `while disarmed anywhere is allowed`() {
 		assertThat(WipeProjectScope.allows(dir("Download/MyApp"), wipeArmed = false, root = root)).isTrue()
 	}
