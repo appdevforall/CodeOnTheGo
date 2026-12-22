@@ -23,7 +23,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -131,16 +130,16 @@ class NeutralizationTest {
 	}
 
 	@Test
-	fun `a check that fails is tried again by the next screen`() {
+	fun `a check that fails hides, and keeps hiding`() {
 		var calls = 0
 		Neutralization.check = {
-			if (++calls == 1) error("PackageManager went away")
-			true
+			calls++
+			error("PackageManager went away")
 		}
 
-		assertThrows(IllegalStateException::class.java) { Neutralization.isNeutralized(app) }
-
 		assertThat(Neutralization.isNeutralized(app)).isTrue()
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+		assertThat(calls).isEqualTo(1)
 	}
 
 	@Test

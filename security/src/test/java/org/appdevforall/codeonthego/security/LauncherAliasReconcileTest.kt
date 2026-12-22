@@ -144,14 +144,9 @@ class LauncherAliasReconcileTest {
 		}
 
 	@Test
-	fun `the disguise leaves a stealth icon beside the real one unless it knows it is hidden or neutralized`() {
+	fun `the disguise leaves a stealth icon beside the real one when it is neither hidden nor neutralized`() {
 		// A restore that failed halfway, then both features disarmed, then a tap on the stealth icon.
-		val states =
-			mapOf(
-				"neither" to stateOf(hidden = false),
-				"neutralized unreadable" to stateOf(hidden = false, neutralized = noAnswer),
-				"hidden unreadable" to stateOf(readHidden = noAnswer),
-			)
+		val states = mapOf("neither" to stateOf(hidden = false))
 		for ((name, state) in states) {
 			launcherStates.getValue("both icons")()
 			CryptogramActivity.healLauncherIcons(context, state)
@@ -174,12 +169,13 @@ class LauncherAliasReconcileTest {
 	}
 
 	@Test
-	fun `the disguise heals the icons while hidden or neutralized`() {
+	fun `the disguise heals the icons while hidden or neutralized, or when it can't tell`() {
 		val states =
 			mapOf(
 				"hidden" to stateOf(hidden = true),
 				"neutralized" to stateOf(hidden = false, neutralized = { true }),
-				"neutralized, hidden unreadable" to stateOf(readHidden = noAnswer, neutralized = { true }),
+				"hidden unreadable" to stateOf(readHidden = noAnswer),
+				"neutralized unreadable" to stateOf(hidden = false, neutralized = noAnswer),
 			)
 		for ((name, state) in states) {
 			launcherStates.getValue("both icons")()

@@ -64,18 +64,16 @@ class CryptogramActivity : AppCompatActivity() {
 		 * disguise is engaged: hidden or neutralized. A stealth icon tapped on an install that is neither is
 		 * left over from a restore that failed halfway, beside the real icon. Disabling the real icon there
 		 * would leave the tamper fingerprint once both features are off, locking an install that was never
-		 * wiped in the disguise. The two are read apart, and one that cannot be read counts as false: the
-		 * neutralized check throws only when no marker was found and there was no wipe in this process, so a
-		 * heal then could only make that fingerprint, and a failed hidden read still lets that check answer.
-		 * A heal missed here is done by the next hide, or the next start of the disguise.
+		 * wiped in the disguise. A read that fails counts as engaged: an error hides, even at the cost of
+		 * that lockout.
 		 */
 		internal fun healLauncherIcons(
 			context: Context,
 			state: HideState = InstantHide.state,
 		) {
 			val engaged =
-				runCatching { state.hidden }.getOrDefault(false) ||
-					runCatching { state.neutralized(context) }.getOrDefault(false)
+				runCatching { state.hidden }.getOrDefault(true) ||
+					runCatching { state.neutralized(context) }.getOrDefault(true)
 			if (engaged) LauncherAliasManager.reconcile(context, disguiseActive = true)
 		}
 	}

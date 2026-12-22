@@ -121,6 +121,26 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a screen that can't read whether it is hidden goes to the disguise`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = false
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
 	fun `a redirect while hidden reuses the running disguise instead of clearing its task`() {
 		state.hidden = true
 

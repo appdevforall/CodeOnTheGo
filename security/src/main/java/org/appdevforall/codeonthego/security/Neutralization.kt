@@ -30,8 +30,8 @@ import java.util.concurrent.FutureTask
  *
  * The answer can turn true while the process runs only through a wipe, which reports it with
  * [markNeutralized]. Clearing app data, the other way to change what the check reads, ends the process.
- * The check runs again after the user unlocks the phone if it first ran before (Direct Boot), and after
- * a check that failed.
+ * The check runs again after the user unlocks the phone if it first ran before (Direct Boot). A check
+ * that fails counts as neutralized for the rest of the process: an error hides.
  */
 object Neutralization {
 	/** The check itself. A test replaces it. */
@@ -71,11 +71,10 @@ object Neutralization {
 		val answer = answerFor(app)
 		return try {
 			answer.task.getUninterruptibly() || wipedIn === app
-		} catch (e: ExecutionException) {
-			if (wipedIn === app) return true
-			// A failed check isn't kept: the next screen checks again, as every screen did before.
-			synchronized(this) { if (this.answer === answer) this.answer = null }
-			throw e.cause ?: e
+		} catch (_: ExecutionException) {
+			// An error hides: a user who armed this is in danger, and a lockout is the safer failure. The
+			// failed answer is kept, so every later screen hides too.
+			true
 		}
 	}
 

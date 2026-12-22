@@ -82,9 +82,11 @@ object InstantHide {
 	 * is asked only when the hidden flag is clear, and [Neutralization] answers it from memory. An entry
 	 * point whose onCreate does work calls this right after `super.onCreate` and returns when it is true,
 	 * so the work never starts; the lifecycle callback has already redirected, and this does not repeat it.
+	 * A read that fails counts as hidden: an error hides.
 	 */
 	fun redirectIfHidden(activity: Activity): Boolean {
-		if (activity is CryptogramActivity || !(state.hidden || state.neutralized(activity))) return false
+		if (activity is CryptogramActivity) return false
+		if (!runCatching { state.hidden || state.neutralized(activity) }.getOrDefault(true)) return false
 		if (!activity.isFinishing) showDisguise(activity, disguiseIntent(activity))
 		return true
 	}

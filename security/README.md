@@ -6,6 +6,11 @@ Breaker"), swaps the launcher name/icon, and masks the app in Recents. The disgu
 restarts and reboots until the user performs the exit gesture. Instant Hide is **off by default**;
 the user arms it in Settings → Security.
 
+**An error hides.** A user who armed Instant Hide or Instant Wipe may be in danger, so a check or read
+that fails on the hide path counts as hidden or neutralized (`InstantHide.redirectIfHidden`,
+`Neutralization`, the disguise's icon repair). Locking the user in the disguise is the safer failure;
+there is no retry or recovery.
+
 ## Triggers (when armed)
 
 Owned by `SecurityController`. `InstantHide.register`, called from `IDEApplication`, mounts one on
@@ -62,9 +67,9 @@ shows no icon rather than the real one beside the disguise (ADFA-6507).
 `LauncherAliasManager.reconcile` repairs a swap left half done: the disguise and `LauncherActivity`
 each check, as they start, that the launcher shows only their own icon, and redo the swap if it
 shows both icons or neither. The disguise does this only when it reads that it is hidden or
-neutralized; a read that fails counts as no. A stealth icon tapped beside the real one on an install
-that is neither is left from a failed restore, and making it the only icon would look like the tamper
-fingerprint once both features are off. The exit gesture, or the next start of the IDE, restores the
+neutralized. A stealth icon tapped beside the real one on an install that is neither is left from a
+failed restore, and making it the only icon would look like the tamper fingerprint once both features
+are off. The exit gesture, or the next start of the IDE, restores the
 real icon alone.
 
 ## Screenshot / Recents masking
@@ -116,8 +121,8 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   `Application`, and its answer is kept in memory (`Neutralization`, ADFA-7585): a screen that asks
   before it finishes waits for it, and a wipe in the running process marks the answer at once. An
   answer found before the user unlocked the phone after a restart (Direct Boot), when neither the
-  markers nor the prefs can be read, is checked again after unlock, and a check that fails is not
-  kept. Until that unlock the security features do nothing: `SecurityPreferences` reads every flag
+  markers nor the prefs can be read, is checked again after unlock, and a check that fails counts as
+  neutralized for the rest of the process. Until that unlock the security features do nothing: `SecurityPreferences` reads every flag
   as false and drops writes, and the tamper check answers no. After it they read the real settings,
   even in a process started before the unlock, whose shared `prefManager` stays on the empty
   device-protected storage.
