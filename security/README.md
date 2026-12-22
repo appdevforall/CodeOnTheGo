@@ -89,6 +89,8 @@ most of the screen wide, a near-full turn, and round in any direction, so a swip
 on any surface -- IDE, the disguise, or the terminal -- irreversibly destroys the user's work and
 neutralizes the app to the disguise. Instant, no dialog, no undo. As for a hide, the disguise shows at
 once, with the floating windows closed and the notifications masked (`InstantHide.hideOutsideActivities`).
+A wipe clears the hidden flag with the other settings, so `InstantHide.isHidden` also asks `Neutralization`:
+a file whose save was under way does not float over the disguise, nor does a build notification show.
 The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
 - **Destroy** (`WipeManager` + `SecureShredder`): cancel the build, stop Termux, kill the app's other
@@ -103,7 +105,7 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`), the editor closes one left open, and
   turning it on offers to delete, after two confirmations, the projects Recents lists elsewhere
-  (`OutsideProjectsOffer`). Neither the shred nor the fast delete follows a symbolic link: a link is
+  (`OutsideProjectsOffer`; an offer the screen loses before it is answered shows again). Neither the shred nor the fast delete follows a symbolic link: a link is
   removed, never what it points to, which may be outside the wipe. The overwrite is
   **best-effort only** -- not a guaranteed erase on flash -- so strings say "delete", not "securely
   erase"; device at-rest encryption is the real protection. The deletes run twice: a write from a

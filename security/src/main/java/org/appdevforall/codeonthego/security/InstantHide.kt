@@ -51,12 +51,15 @@ object InstantHide {
 	internal var state: HideState = PreferencesHideState
 
 	/**
-	 * Whether the disguise is engaged. Work that resumes after a suspension (a save, a load) checks
-	 * this before showing anything outside the activity, such as a floating window: the hide's
-	 * clean-up only closes what existed when it ran.
+	 * Whether the disguise is engaged: hidden, or neutralized, since a wipe clears the hidden flag with
+	 * the rest of the settings. Work that resumes after a suspension (a save, a load) checks this before
+	 * showing anything outside the activity, such as a floating window: the clean-up of a hide or a wipe
+	 * only closes what existed when it ran. A hidden flag that can't be read counts as [failClosed] says,
+	 * and a neutralized check that fails counts as neutralized.
 	 */
-	val isHidden: Boolean
-		get() = runCatching { state.hidden }.getOrElse { failClosed(state) }
+	fun isHidden(context: Context): Boolean =
+		runCatching { state.hidden }.getOrElse { failClosed(state) } ||
+			runCatching { state.neutralized(context) }.getOrDefault(true)
 
 	/**
 	 * What a hidden flag that can't be read counts as: hidden while Instant Hide or Instant Wipe is on, or
@@ -90,14 +93,11 @@ object InstantHide {
 	 * is asked only when the hidden flag is clear, and [Neutralization] answers it from memory. An entry
 	 * point whose onCreate does work calls this right after `super.onCreate` and returns when it is true,
 	 * so the work never starts; the lifecycle callback has already redirected, and this does not repeat it.
-	 * A hidden flag that can't be read counts as [failClosed] says, and the neutralized check is still asked.
+	 * Errors count as [isHidden] says.
 	 */
 	fun redirectIfHidden(activity: Activity): Boolean {
 		if (activity is CryptogramActivity) return false
-		val engaged =
-			runCatching { state.hidden }.getOrElse { failClosed(state) } ||
-				runCatching { state.neutralized(activity) }.getOrDefault(true)
-		if (!engaged) return false
+		if (!isHidden(activity)) return false
 		if (!activity.isFinishing) showDisguise(activity, disguiseIntent(activity))
 		return true
 	}

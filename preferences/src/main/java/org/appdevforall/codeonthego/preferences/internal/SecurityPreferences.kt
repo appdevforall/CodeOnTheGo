@@ -39,6 +39,7 @@ object SecurityPreferences {
 	const val INSTANT_HIDE = "idepref_security_instantHide"
 	const val INSTANT_WIPE = "idepref_security_instantWipe"
 	const val IS_HIDDEN_STATE = "idepref_security_isHiddenStateActive"
+	const val INSTANT_WIPE_OFFER_PENDING = "idepref_security_instantWipeOfferPending"
 
 	/**
 	 * Whether the settings can be read: false before the first unlock after a boot. The security
@@ -73,6 +74,11 @@ object SecurityPreferences {
 		get() = read(IS_HIDDEN_STATE)
 		set(value) = write(IS_HIDDEN_STATE, value)
 
+	/** The offer to delete the projects outside the projects folder, made as Instant Wipe is turned on, is not answered yet. */
+	var instantWipeOfferPending: Boolean
+		get() = read(INSTANT_WIPE_OFFER_PENDING)
+		set(value) = write(INSTANT_WIPE_OFFER_PENDING, value)
+
 	/**
 	 * Blanks all security state (post-destruct). Used by Instant Wipe: after the wipe the app reads as
 	 * un-armed, which together with the stealth alias still being enabled is the tamper signature that
@@ -83,5 +89,6 @@ object SecurityPreferences {
 		instantHideEnabled = false
 		instantWipeEnabled = false
 		isHiddenStateActive = false
+		instantWipeOfferPending = false
 	}
 }

@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.preferences
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
@@ -19,13 +21,25 @@ import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
 import java.io.File
+import java.lang.ref.WeakReference
 
 /**
  * As Instant Wipe is turned on, offers to delete the projects Recents lists outside the projects
  * folder. A wipe deletes only that folder, and while Instant Wipe is on those projects can't be
- * opened. Deleting them takes two confirmations.
+ * opened. Deleting them takes two confirmations. An offer stays pending until it is answered: a screen
+ * recreated while it is up (a dark-mode or font-size change, or the app killed in the background) loses
+ * the dialog, and Settings shows it again.
  */
 internal object OutsideProjectsOffer {
+	@VisibleForTesting
+	internal var findOutside: suspend (Context) -> List<File> = { context ->
+		WipeProjectScope.outside(dao(context).dumpAll().orEmpty().map { it.location })
+	}
+
+	// The screen the offer is up on. A screen restored after the app was killed builds each preference
+	// twice, and both would show it.
+	private var shownOn = WeakReference<ComponentActivity>(null)
+
 	/** The open project, if it lies outside the projects folder: Instant Wipe can't be turned on under it. */
 	fun openProjectOutside(): File? {
 		val manager = runCatching { IProjectManager.getInstance() }.getOrNull() ?: return null
@@ -35,21 +49,47 @@ internal object OutsideProjectsOffer {
 		return open.takeUnless { WipeProjectScope.isInside(it, projectsRoot()) }
 	}
 
-	/** Shows the offer when there is something to delete; [then] runs once it is done with, whatever the answer. */
+	/** Shows the offer when there is something to delete; [then] runs once it is answered, whatever the answer. */
 	fun show(
 		context: Context,
 		then: () -> Unit,
 	) {
+		runCatching { SecurityPreferences.instantWipeOfferPending = true }
+		present(context, then)
+	}
+
+	/** Shows again, while Instant Wipe is on, an offer the screen lost before the user answered it. */
+	fun showIfPending(
+		context: Context,
+		then: () -> Unit,
+	) {
+		val pending = runCatching { SecurityPreferences.instantWipeEnabled && SecurityPreferences.instantWipeOfferPending }
+		if (pending.getOrDefault(false)) present(context, then)
+	}
+
+	private fun present(
+		context: Context,
+		then: () -> Unit,
+	) {
 		val activity = activityOf(context) ?: return then()
+		if (shownOn.get() === activity) return
+		shownOn = WeakReference(activity)
 		activity.lifecycleScope.launch {
-			val outside = withContext(Dispatchers.IO) { runCatching { outsideProjects(activity) }.getOrDefault(emptyList()) }
-			if (outside.isEmpty()) return@launch then()
+			val outside = withContext(Dispatchers.IO) { runCatching { findOutside(activity) }.getOrDefault(emptyList()) }
+			if (outside.isEmpty()) return@launch answered(then)
 			ask(activity, outside, then)
 		}
 	}
 
-	private suspend fun outsideProjects(context: Context): List<File> =
-		WipeProjectScope.outside(dao(context).dumpAll().orEmpty().map { it.location })
+	private fun settle() {
+		runCatching { SecurityPreferences.instantWipeOfferPending = false }
+		shownOn = WeakReference(null)
+	}
+
+	private fun answered(then: () -> Unit) {
+		settle()
+		then()
+	}
 
 	private fun ask(
 		activity: ComponentActivity,
@@ -62,15 +102,17 @@ internal object OutsideProjectsOffer {
 			.setTitle(activity.getString(R.string.instant_wipe_outside_title, root))
 			.setMessage(activity.getString(R.string.instant_wipe_outside_message, root, list))
 			.setCancelable(false)
-			.setNegativeButton(R.string.instant_wipe_outside_keep) { _, _ -> then() }
+			.setNegativeButton(R.string.instant_wipe_outside_keep) { _, _ -> answered(then) }
 			.setPositiveButton(R.string.instant_wipe_outside_delete) { _, _ ->
 				MaterialAlertDialogBuilder(activity)
 					.setTitle(R.string.instant_wipe_outside_confirm_title)
 					.setMessage(activity.getString(R.string.instant_wipe_outside_confirm_message, list))
 					.setCancelable(false)
-					.setNegativeButton(android.R.string.cancel) { _, _ -> then() }
-					.setPositiveButton(R.string.instant_wipe_outside_confirm) { _, _ -> delete(activity, outside, then) }
-					.show()
+					.setNegativeButton(android.R.string.cancel) { _, _ -> answered(then) }
+					.setPositiveButton(R.string.instant_wipe_outside_confirm) { _, _ ->
+						settle()
+						delete(activity, outside, then)
+					}.show()
 			}.show()
 	}
 

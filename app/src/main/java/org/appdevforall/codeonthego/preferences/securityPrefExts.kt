@@ -97,8 +97,13 @@ class InstantWipe(
 	override fun onCreatePreference(context: Context): Preference {
 		val pref = super.onCreatePreference(context) as androidx.preference.SwitchPreference
 		pref.isChecked = SecurityPreferences.instantWipeEnabled
+		// An offer the screen lost before it was answered comes back.
+		OutsideProjectsOffer.showIfPending(context) { practice(context) }
 		return pref
 	}
+
+	// A safe rehearsal of the irreversible gesture (nothing is wiped there).
+	private fun practice(context: Context) = context.startActivity(Intent(context, WipePracticeActivity::class.java))
 
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		val switch = preference as? androidx.preference.SwitchPreference
@@ -123,10 +128,7 @@ class InstantWipe(
 			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->
 				SecurityPreferences.instantWipeEnabled = true
 				switch?.isChecked = true
-				// Then a safe rehearsal of the irreversible gesture (nothing is wiped there).
-				OutsideProjectsOffer.show(preference.context) {
-					preference.context.startActivity(Intent(preference.context, WipePracticeActivity::class.java))
-				}
+				OutsideProjectsOffer.show(preference.context) { practice(preference.context) }
 			}
 			.show()
 		return false

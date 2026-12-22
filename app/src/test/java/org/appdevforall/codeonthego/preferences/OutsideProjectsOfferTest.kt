@@ -1,0 +1,128 @@
+package org.appdevforall.codeonthego.preferences
+
+import android.app.Dialog
+import android.content.Context
+import android.content.DialogInterface
+import android.os.Bundle
+import android.os.Looper
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import java.io.File
+
+/**
+ * The offer to delete the projects outside the projects folder lives in dialogs, which a recreated
+ * screen loses. It must come back until the user answers it.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = OutsideProjectsOfferTest.TestApp::class)
+class OutsideProjectsOfferTest {
+	open class TestApp : BaseApplication()
+
+	class Screen : AppCompatActivity() {
+		override fun onCreate(savedInstanceState: Bundle?) {
+			setTheme(com.google.android.material.R.style.Theme_Material3_DayNight)
+			super.onCreate(savedInstanceState)
+		}
+	}
+
+	private lateinit var saved: suspend (Context) -> List<File>
+	private var queries = 0
+	private var answers = 0
+
+	@Before
+	fun setUp() {
+		saved = OutsideProjectsOffer.findOutside
+		OutsideProjectsOffer.findOutside = {
+			queries++
+			listOf(File("/sdcard/Work/App"))
+		}
+		SecurityPreferences.instantWipeEnabled = true
+	}
+
+	@After
+	fun tearDown() {
+		OutsideProjectsOffer.findOutside = saved
+		SecurityPreferences.clearAll()
+	}
+
+	@Test
+	fun `an offer the screen lost before it was answered is shown again`() {
+		val first = Robolectric.buildActivity(Screen::class.java).setup()
+		OutsideProjectsOffer.show(first.get()) { answers++ }
+		val lost = awaitOffer(previous = null)
+		// A dark-mode change recreates the screen; its dialog goes with it, unanswered.
+		first.pause().stop().destroy()
+
+		OutsideProjectsOffer.showIfPending(screen()) { answers++ }
+
+		assertThat(awaitOffer(previous = lost).isShowing).isTrue()
+		assertThat(answers).isEqualTo(0)
+	}
+
+	@Test
+	fun `an answered offer is not shown again`() {
+		OutsideProjectsOffer.show(screen()) { answers++ }
+		(awaitOffer(previous = null) as AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+		shadowOf(Looper.getMainLooper()).idle()
+
+		OutsideProjectsOffer.showIfPending(screen()) { answers++ }
+		drain()
+
+		assertThat(answers).isEqualTo(1)
+		assertThat(queries).isEqualTo(1)
+	}
+
+	@Test
+	fun `a screen that builds its preferences twice shows one offer`() {
+		val screen = screen()
+		OutsideProjectsOffer.show(screen) { answers++ }
+		OutsideProjectsOffer.showIfPending(screen) { answers++ }
+		awaitOffer(previous = null)
+		drain()
+
+		assertThat(queries).isEqualTo(1)
+	}
+
+	@Test
+	fun `a pending offer is not shown once Instant Wipe is off`() {
+		SecurityPreferences.instantWipeOfferPending = true
+		SecurityPreferences.instantWipeEnabled = false
+
+		OutsideProjectsOffer.showIfPending(screen()) { answers++ }
+		drain()
+
+		assertThat(queries).isEqualTo(0)
+	}
+
+	private fun screen(): Screen = Robolectric.buildActivity(Screen::class.java).setup().get()
+
+	// Gives a query that should not have started time to run, so a negative check can fail.
+	private fun drain() {
+		repeat(30) {
+			shadowOf(Looper.getMainLooper()).idle()
+			Thread.sleep(10)
+		}
+	}
+
+	// The Recents query runs off the main thread; the dialog shows once its answer reaches the main looper.
+	private fun awaitOffer(previous: Dialog?): Dialog {
+		repeat(500) {
+			shadowOf(Looper.getMainLooper()).idle()
+			ShadowDialog.getLatestDialog()?.takeIf { it !== previous && it.isShowing }?.let { return it }
+			Thread.sleep(10)
+		}
+		error("The offer was not shown")
+	}
+}
