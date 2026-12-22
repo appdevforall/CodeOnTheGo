@@ -16,12 +16,13 @@ private val logger = LoggerFactory.getLogger("GradleBuildExts")
  * Configures this launcher's output, progress and arguments. [tasks] go into the argument list,
  * between the client's arguments and [buildParams]', as on a command line: a task option such as
  * `--tests` or `--rerun` binds to the task before it, and `forTasks` would leave it unbound.
+ * Returns the progress listener it adds; call its [ForwardingProgressListener.flush] when the run ends.
  */
 fun ConfigurableLauncher<*>.configureFrom(
 	clientConfig: ClientGradleBuildConfig? = null,
 	buildParams: GradleBuildParams? = null,
 	tasks: List<String> = emptyList(),
-) {
+): ForwardingProgressListener {
 	logger.debug(
 		"configuring build launcher: hasClientConfig={}, hasBuildParams: {}",
 		clientConfig != null,
@@ -32,7 +33,8 @@ fun ConfigurableLauncher<*>.configureFrom(
 	setStandardError(out)
 	setStandardOutput(out)
 	setStandardInput(ByteArrayInputStream("".toByteArray(StandardCharsets.UTF_8)))
-	addProgressListener(ForwardingProgressListener(), Main.progressUpdateTypes())
+	val progressListener = ForwardingProgressListener()
+	addProgressListener(progressListener, Main.progressUpdateTypes())
 
 	if (clientConfig != null) {
 		val clientGradleArgs =
@@ -60,4 +62,6 @@ fun ConfigurableLauncher<*>.configureFrom(
 		addArguments(gradleArgs)
 		addJvmArguments(jvmArgs)
 	}
+
+	return progressListener
 }
