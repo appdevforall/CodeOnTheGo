@@ -177,6 +177,22 @@ class CloneRepositoryViewModelTest {
 		}
 
 	@Test
+	fun `a clone that ends after a wipe started saves no login`() =
+		runTest {
+			every { context.applicationContext } returns context
+			val folder = tempFolder.newFolder("NewProject")
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
+				Neutralization.markNeutralized(context)
+				mockk()
+			}
+
+			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
+			advanceUntilIdle()
+
+			coVerify(exactly = 0) { credentialsManager.saveCredentialsIfNeeded(any(), any()) }
+		}
+
+	@Test
 	fun `cloneRepository failure updates UI with error message`() =
 		runTest {
 			val folder = tempFolder.newFolder("NewProject")

@@ -29,6 +29,7 @@ import org.appdevforall.codeonthego.git.core.models.GitStatus
 import org.appdevforall.codeonthego.preferences.internal.GitPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.utils.isNetworkConnected
 import org.eclipse.jgit.api.MergeResult.MergeStatus
 import org.eclipse.jgit.api.PullResult
@@ -49,6 +50,8 @@ class GitBottomSheetViewModel(
 	private val isNetworkConnected: () -> Boolean = { BaseApplication.baseInstance.isNetworkConnected() },
 	repository: GitRepository? = null,
 	private val watcherFactory: ((GitRepository, CoroutineScope, suspend () -> Unit) -> GitRepositoryWatcher)? = null,
+	// Whether a wipe has started: a push or pull then stops, and saves no login.
+	private val wipeStarted: () -> Boolean = { Neutralization.isNeutralized(BaseApplication.baseInstance) },
 ) : ViewModel() {
 	private val log = LoggerFactory.getLogger(GitBottomSheetViewModel::class.java)
 
@@ -403,7 +406,7 @@ class GitBottomSheetViewModel(
 					_pushState.value = PushUiState.Pushing
 					val repository = currentRepository ?: return@withGuardedGitOperation
 					val credentials = buildCredentials(username, token)
-					val results = repository.push(credentialsProvider = credentials)
+					val results = repository.push(credentialsProvider = credentials, progressMonitor = StopOnWipe(wipeStarted))
 					val error =
 						results
 							.flatMap { it.remoteUpdates }
@@ -466,7 +469,7 @@ class GitBottomSheetViewModel(
 		token: String?,
 	) {
 		_pushState.value = PushUiState.Success
-		credentialsManager.saveCredentialsIfNeeded(username, token)
+		if (!wipeStarted()) credentialsManager.saveCredentialsIfNeeded(username, token)
 		refreshStatus(force = true)
 		getLocalCommitsCount()
 		getCommitHistoryList()
@@ -489,7 +492,7 @@ class GitBottomSheetViewModel(
 					_pullState.value = PullUiState.Pulling
 					val repository = currentRepository ?: return@withGuardedGitOperation
 					val credentials = buildCredentials(username, token)
-					val result = repository.pull(credentialsProvider = credentials)
+					val result = repository.pull(credentialsProvider = credentials, progressMonitor = StopOnWipe(wipeStarted))
 
 					if (!result.isSuccessful) {
 						handlePullError(result)
@@ -539,7 +542,7 @@ class GitBottomSheetViewModel(
 		token: String?,
 	) {
 		_pullState.value = PullUiState.Success
-		credentialsManager.saveCredentialsIfNeeded(username, token)
+		if (!wipeStarted()) credentialsManager.saveCredentialsIfNeeded(username, token)
 		refreshStatus(force = true)
 		getCommitHistoryList()
 	}

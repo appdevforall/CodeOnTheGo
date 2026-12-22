@@ -108,8 +108,9 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   login, the settings that name a project, a file or the Git author, Quick Build's history, the
   plugins' settings and secrets, and every Keystore key the app holds, each on disk at once and with no
   line in logcat. Settings are removed from the real ones, not only from `prefManager`'s, which a
-  process started before the first unlock keeps over device-protected storage. A clone running in the app stops (its JGit monitor asks
-  `Neutralization`); a pull takes no monitor and runs on. The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
+  process started before the first unlock keeps over device-protected storage. A clone, pull or push
+  running in the app stops (its JGit monitor asks `Neutralization`), and none saves a login once a wipe
+  has started. The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder is checked, so
   its name cannot lead out), the editor closes one left open, and
   turning it on offers to delete, after two confirmations, the projects Recents lists elsewhere

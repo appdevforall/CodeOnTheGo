@@ -196,7 +196,8 @@ class CloneRepositoryViewModel(
 				_uiState.update {
 					CloneRepoUiState.Success(localPath = localPath)
 				}
-				credentialsManager.saveCredentialsIfNeeded(username, token)
+				// A wipe that started meanwhile has removed the saved login; this must not bring it back.
+				if (!Neutralization.isNeutralized(application)) credentialsManager.saveCredentialsIfNeeded(username, token)
 			} catch (e: Exception) {
 				// Error handling
 				if (isCloneCancelled) {
