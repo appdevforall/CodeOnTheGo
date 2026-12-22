@@ -84,7 +84,7 @@ object SecurityPreferences {
 	 * before this returns, and from prefManager's, which may be over device-protected storage instead.
 	 */
 	fun wipe(vararg keys: String) {
-		keys.forEach { key -> runCatching { prefManager.remove(key) } }
+		runCatching { prefManager.removeQuietly(*keys) }
 		prefs?.edit()?.apply { keys.forEach { remove(it) } }?.commit()
 	}
 

@@ -25,9 +25,11 @@ import android.os.Bundle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.preferences.internal.GitPreferences
+import org.appdevforall.codeonthego.quickbuild.PreferencesQuickBuildHistoryStore
 import org.appdevforall.codeonthego.utils.Environment
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,14 +77,16 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `the wipe deletes the terminal's prefix, set up or not`() {
+	fun `the wipe deletes the cache, and the terminal's prefix last, set up or not`() {
 		val saved = Environment.PREFIX
 		try {
 			// Its etc holds the system git config, and its tmp can hold a clone.
 			Environment.PREFIX = File(context.filesDir, "usr")
-			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "usr"))
+			val targets = AppWipeService(context).buildPlan().fastDeleteTargets
+			assertThat(targets).contains(context.cacheDir)
+			assertThat(targets.last()).isEqualTo(File(context.filesDir, "usr"))
 			Environment.PREFIX = null
-			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "usr"))
+			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets.last()).isEqualTo(File(context.filesDir, "usr"))
 		} finally {
 			Environment.PREFIX = saved
 		}
@@ -110,27 +114,68 @@ class AppWipeServiceTest {
 		assertThat(isCache(File(project, ".cg").apply { mkdirs() })).isFalse()
 	}
 
-	@Test
-	fun `a wipe clears the saved Git login, the Git author and the last project`() {
-		// Saving goes through the Android Keystore, which Robolectric lacks: write what it stores.
-		val saved = context.getSharedPreferences("git_credentials_prefs", Context.MODE_PRIVATE)
-		saved
+	// What a wipe must remove: the Git login as GitCredentialsManager stores it (saving goes through the
+	// Android Keystore, which Robolectric lacks), settings that name the user's work, Quick Build's
+	// history and a plugin's secrets.
+	private fun seedAccounts() {
+		context
+			.getSharedPreferences("git_credentials_prefs", Context.MODE_PRIVATE)
 			.edit()
 			.apply { listOf("git_username_iv", "git_username_data", "git_token_iv", "git_token_data").forEach { putString(it, "x") } }
 			.commit()
 		GitPreferences.userName = "Ada"
 		GitPreferences.userEmail = "ada@example.com"
 		GeneralPreferences.lastOpenedProject = "/sdcard/CodeOnTheGoProjects/MyApp"
+		PreferenceManager
+			.getDefaultSharedPreferences(context)
+			.edit()
+			.putString(EditorHandlerActivity.PREF_KEY_OPEN_FILES_CACHE, "/sdcard/CodeOnTheGoProjects/MyApp/Secret.kt")
+			.commit()
+		prefs(
+			PreferencesQuickBuildHistoryStore.PREFS_NAME,
+		).edit().putBoolean("/sdcard/CodeOnTheGoProjects/MyApp::hasUsedQuickBuild", true).commit()
+		prefs("plugin_org.example.ai_secrets").edit().putString("api_token", "x").commit()
+	}
+
+	private fun prefs(name: String) = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+
+	@Test
+	fun `a wipe clears the saved Git login, Quick Build's history and the plugins' files`() {
+		seedAccounts()
 
 		AppWipeService(context).clearAccounts()
 
-		assertThat(saved.all).isEmpty()
+		assertThat(prefs("git_credentials_prefs").all).isEmpty()
+		assertThat(prefs(PreferencesQuickBuildHistoryStore.PREFS_NAME).all).isEmpty()
+		assertThat(prefs("plugin_org.example.ai_secrets").all).isEmpty()
+	}
+
+	@Test
+	fun `a wipe removes the settings that name the user's work from the real settings`() {
+		seedAccounts()
+
+		AppWipeService(context).clearAccounts()
+
 		assertThat(GitPreferences.userName).isNull()
-		assertThat(GitPreferences.userEmail).isNull()
 		assertThat(GeneralPreferences.lastOpenedProject).isEqualTo(GeneralPreferences.NO_OPENED_PROJECT)
 		// The real settings, which prefManager may not be over in a process started before the first unlock.
-		val real = PreferenceManager.getDefaultSharedPreferences(context).all.keys
-		assertThat(real).containsNoneOf(GitPreferences.GIT_USER_NAME, GitPreferences.GIT_USER_EMAIL, GeneralPreferences.LAST_OPENED_PROJECT)
+		assertThat(PreferenceManager.getDefaultSharedPreferences(context).all.keys).containsNoneOf(
+			GitPreferences.GIT_USER_NAME,
+			GitPreferences.GIT_USER_EMAIL,
+			GeneralPreferences.LAST_OPENED_PROJECT,
+			EditorHandlerActivity.PREF_KEY_OPEN_FILES_CACHE,
+		)
+	}
+
+	@Test
+	fun `clearing the accounts logs nothing`() {
+		seedAccounts()
+		ShadowLog.clear()
+
+		AppWipeService(context).clearAccounts()
+
+		// A real wipe leaves no line in logcat: the event bus logs a settings event that nothing hears.
+		assertThat(ShadowLog.getLogs()).isEmpty()
 	}
 
 	@Test

@@ -27,12 +27,6 @@ object CryptoManager {
 		}
 	}
 
-	/** Deletes the key, so nothing it encrypted can be read again. The next [encrypt] makes a new one. */
-	fun deleteKey() {
-		val ks = keyStore ?: throw IllegalStateException("KeyStore could not be initialized")
-		ks.deleteEntry(KEY_ALIAS)
-	}
-
 	private fun getSecretKey(): SecretKey {
 		val ks = keyStore ?: throw IllegalStateException("KeyStore could not be initialized")
 		return (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey

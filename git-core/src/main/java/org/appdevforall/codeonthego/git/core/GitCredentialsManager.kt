@@ -81,13 +81,9 @@ class GitCredentialsManager(
 		}
 	}
 
-	/**
-	 * Removes the saved login for good (Instant Wipe): the stored data, on disk before this returns,
-	 * then the key that decrypts it, so no copy left on the flash can be read.
-	 */
+	/** Removes the saved login for good (Instant Wipe), on disk before this returns. */
 	fun destroy() {
 		getPrefs().edit(commit = true) { clear() }
-		CryptoManager.deleteKey()
 	}
 
 	fun clearCredentials() {

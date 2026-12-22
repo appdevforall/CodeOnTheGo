@@ -32,6 +32,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.BuildConfig
+import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.lookup.Lookup
@@ -41,6 +42,7 @@ import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.EnvironmentQuickBuildPaths
+import org.appdevforall.codeonthego.quickbuild.PreferencesQuickBuildHistoryStore
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
 import org.appdevforall.codeonthego.security.AppProcessKiller
 import org.appdevforall.codeonthego.security.GradleCacheDirs
@@ -56,6 +58,7 @@ import org.appdevforall.codeonthego.security.WipeTeardown
 import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.utils.Environment
 import java.io.File
+import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 
@@ -147,29 +150,59 @@ class AppWipeService(
 			secureTargets = listOf(projectsRoot()) + dbFiles,
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			// The terminal's home folder: the user's shell history, SSH keys, git config and anything
-			// cloned there, with the IDE's own folder and Gradle's beside them. Its prefix too: the system
-			// git config (`git config --system`) is in its etc, and its tmp can hold a clone. A wiped
-			// install never runs the IDE again, so the SDK and packages in them need not survive. Build
-			// output lives outside the projects since ADFA-4930, and Quick Build's scratch beside it; both
-			// hold the compiled app, and the build output's folder names carry the project names.
+			// cloned there, with the IDE's own folder and Gradle's beside them. A wiped install never runs
+			// the IDE again, so the SDK in it need not survive. Build output lives outside the projects
+			// since ADFA-4930, and Quick Build's scratch beside it; both hold the compiled app, and the
+			// build output's folder names carry the project names. The cache holds the build's log. The
+			// terminal's prefix goes last, as it is large and almost all packages: the system git config
+			// (`git config --system`) is in its etc, and its tmp can hold a clone.
 			fastDeleteTargets =
-				listOf(Environment.HOME ?: File(app.filesDir, "home"), Environment.PREFIX ?: File(app.filesDir, "usr")) +
+				listOf(Environment.HOME ?: File(app.filesDir, "home")) +
 					File(app.noBackupFilesDir, BuildOutputLocation.DIR_NAME) +
-					EnvironmentQuickBuildPaths(app).projectScratchRoot,
+					EnvironmentQuickBuildPaths(app).projectScratchRoot +
+					app.cacheDir +
+					(Environment.PREFIX ?: File(app.filesDir, "usr")),
 			markerFiles = listOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
 		)
 	}
 
 	/**
-	 * Removes what opens the user's accounts or names them outside the wiped folders: the saved Git login
-	 * with the key that decrypts it, the Git author name and email, and the last project's path. Each is
-	 * on disk when this returns. A real wipe runs it as soon as the other processes are gone, before the
-	 * shred, which can run for minutes.
+	 * Removes what opens the user's accounts or names their work outside the wiped folders: the saved Git
+	 * login, the settings that name a project, a file or the Git author, Quick Build's history (keyed by
+	 * project path), the plugins' settings and secrets, and every Keystore key the app holds, so no copy
+	 * of a secret left on the flash can be read. Each is on disk when this returns. A real wipe runs it
+	 * once the other processes are gone and the project is closed, before the shred, which can run for
+	 * minutes.
 	 */
 	internal fun clearAccounts() {
 		runCatching { GitCredentialsManager(app).destroy() }
 		runCatching {
-			SecurityPreferences.wipe(GitPreferences.GIT_USER_NAME, GitPreferences.GIT_USER_EMAIL, GeneralPreferences.LAST_OPENED_PROJECT)
+			SecurityPreferences.wipe(
+				GitPreferences.GIT_USER_NAME,
+				GitPreferences.GIT_USER_EMAIL,
+				GeneralPreferences.LAST_OPENED_PROJECT,
+				EditorHandlerActivity.PREF_KEY_OPEN_FILES_CACHE,
+				EditorHandlerActivity.PREF_KEY_OPEN_PLUGIN_TABS,
+			)
+		}
+		// A plugin's settings and secrets are in files of its own, named for it.
+		File(app.filesDir.parentFile, "shared_prefs")
+			.list()
+			.orEmpty()
+			.map { it.removeSuffix(".xml") }
+			.filter { it == PreferencesQuickBuildHistoryStore.PREFS_NAME || it.startsWith("plugin_") }
+			.forEach { name ->
+				runCatching {
+					app
+						.getSharedPreferences(name, Context.MODE_PRIVATE)
+						.edit()
+						.clear()
+						.commit()
+				}
+			}
+		runCatching {
+			val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+			keyStore.aliases().toList().forEach { alias -> runCatching { keyStore.deleteEntry(alias) } }
 		}
 	}
 

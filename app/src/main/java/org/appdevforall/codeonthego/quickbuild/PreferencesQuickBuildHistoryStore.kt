@@ -16,7 +16,7 @@ class PreferencesQuickBuildHistoryStore(
 	private val projectPath: () -> String?,
 ) : QuickBuildHistoryStore {
 	private val prefs: SharedPreferences =
-		context.getSharedPreferences("quick_build_mode", Context.MODE_PRIVATE)
+		context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
 	override fun hasUsedQuickBuild(): Boolean = key(KEY_HAS_USED)?.let { prefs.getBoolean(it, false) } == true
 
@@ -29,7 +29,9 @@ class PreferencesQuickBuildHistoryStore(
 		return "$path::$suffix"
 	}
 
-	private companion object {
+	companion object {
+		/** Its keys name the projects, so a wipe clears it. */
+		const val PREFS_NAME = "quick_build_mode"
 		private const val KEY_HAS_USED = "hasUsedQuickBuild"
 	}
 }
