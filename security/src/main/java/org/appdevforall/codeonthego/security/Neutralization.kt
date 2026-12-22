@@ -31,7 +31,7 @@ import java.util.concurrent.FutureTask
  * The answer can turn true while the process runs only through a wipe, which reports it with
  * [markNeutralized]. Clearing app data, the other way to change what the check reads, ends the process.
  * The check runs again after the user unlocks the phone if it first ran before (Direct Boot). A check
- * that fails counts as neutralized for the rest of the process: an error hides.
+ * that fails is not run again in the process, and counts as [InstantHide.failClosed] says.
  */
 object Neutralization {
 	/** The check itself. A test replaces it. */
@@ -72,9 +72,8 @@ object Neutralization {
 		return try {
 			answer.task.getUninterruptibly() || wipedIn === app
 		} catch (_: ExecutionException) {
-			// An error hides: a user who armed this is in danger, and a lockout is the safer failure. The
-			// failed answer is kept, so every later screen hides too.
-			true
+			// An error hides a user who armed either feature: a lockout is the safer failure.
+			InstantHide.failClosed(InstantHide.state)
 		}
 	}
 

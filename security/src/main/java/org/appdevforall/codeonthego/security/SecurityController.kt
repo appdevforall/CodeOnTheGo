@@ -213,8 +213,9 @@ internal class SecurityController(
 	private fun triggerInstantHide() {
 		// Every IDE activity keeps a screen-off receiver while paused, so one broadcast reaches them all;
 		// the first hides, and a second would restart the disguise and reset its puzzle.
-		if (!enabled || state.hidden || activity.isFinishing) return
-		state.hidden = true
+		// A read that fails goes on to hide: an error hides.
+		if (activity.isFinishing || runCatching { !enabled || state.hidden }.getOrDefault(false)) return
+		runCatching { state.hidden = true }
 		LauncherAliasManager.setStealthMode(activity, true)
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
 		// Best effort: one failing clean-up must not keep the disguise from starting.
@@ -223,7 +224,8 @@ internal class SecurityController(
 	}
 
 	private fun triggerInstantWipe() {
-		if (!wipeEnabled || activity.isFinishing) return
+		// A read that fails goes on to wipe.
+		if (activity.isFinishing || runCatching { !wipeEnabled }.getOrDefault(false)) return
 		(activity.applicationContext as? WipeServiceProvider)?.wipeService?.trigger(activity)
 	}
 }

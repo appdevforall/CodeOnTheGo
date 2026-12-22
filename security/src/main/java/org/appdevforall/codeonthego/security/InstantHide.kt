@@ -56,7 +56,14 @@ object InstantHide {
 	 * clean-up only closes what existed when it ran.
 	 */
 	val isHidden: Boolean
-		get() = state.hidden
+		get() = runCatching { state.hidden }.getOrElse { failClosed(state) }
+
+	/**
+	 * What a read that fails on the hide path counts as: hidden while Instant Hide or Instant Wipe is on,
+	 * or when that can't be read either. A user who armed either may be in danger, so an error hides; a
+	 * user who armed neither is not locked out by one.
+	 */
+	internal fun failClosed(state: HideState): Boolean = runCatching { state.armed || state.wipeArmed }.getOrDefault(true)
 
 	private val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
@@ -82,11 +89,11 @@ object InstantHide {
 	 * is asked only when the hidden flag is clear, and [Neutralization] answers it from memory. An entry
 	 * point whose onCreate does work calls this right after `super.onCreate` and returns when it is true,
 	 * so the work never starts; the lifecycle callback has already redirected, and this does not repeat it.
-	 * A read that fails counts as hidden: an error hides.
+	 * A read that fails counts as [failClosed] says.
 	 */
 	fun redirectIfHidden(activity: Activity): Boolean {
 		if (activity is CryptogramActivity) return false
-		if (!runCatching { state.hidden || state.neutralized(activity) }.getOrDefault(true)) return false
+		if (!runCatching { state.hidden || state.neutralized(activity) }.getOrElse { failClosed(state) }) return false
 		if (!activity.isFinishing) showDisguise(activity, disguiseIntent(activity))
 		return true
 	}

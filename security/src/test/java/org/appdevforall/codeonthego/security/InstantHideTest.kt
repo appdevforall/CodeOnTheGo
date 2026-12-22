@@ -141,6 +141,51 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a screen that can't read whether it is hidden, with neither feature on, is left alone`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = false
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = false
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isFalse()
+	}
+
+	@Test
+	fun `a hide trigger whose read fails still hides`() {
+		var failReads = false
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean = false
+					get() = if (failReads) error("prefs went away") else field
+					set(value) {
+						if (failReads) error("prefs went away")
+						field = value
+					}
+
+				override fun neutralized(context: Context) = false
+			}
+		val activity = focusedActivity().get()
+		failReads = true
+
+		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(hides).isEqualTo(1)
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
 	fun `a redirect while hidden reuses the running disguise instead of clearing its task`() {
 		state.hidden = true
 
