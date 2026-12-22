@@ -210,10 +210,14 @@ internal object CredentialProtectedApplicationLoader :
 		thread: Thread,
 		exception: Throwable,
 	) {
-		// Once a wipe has started, a crash tells no one and ends nothing but its own thread: no log, no
-		// report, no crash screen over the disguise (its trace names the user's files), and no exit,
-		// which would stop the wipe partway.
-		if (Neutralization.isNeutralized(BaseApplication.baseInstance)) return
+		// Once a wipe has started, a crash tells no one: no log, no report, no crash screen over the
+		// disguise (its trace names the user's files). On another thread it ends only that thread, so the
+		// wipe runs on. On the main thread, which the disguise needs, it ends the app, as before: left
+		// alive, the disguise would freeze, and a touch would bring up "isn't responding".
+		if (Neutralization.isNeutralized(BaseApplication.baseInstance)) {
+			if (thread === Looper.getMainLooper().thread) exitProcess(EXIT_CODE_CRASH)
+			return
+		}
 		val pluginManager = PluginManager.getInstance()
 		val pluginId =
 			runCatching {

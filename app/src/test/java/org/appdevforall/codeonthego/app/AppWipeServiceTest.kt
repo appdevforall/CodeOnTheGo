@@ -94,12 +94,18 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `the wipe shreds the crash log and the plugins, which name the user's work or hold secrets`() {
-		val targets = AppWipeService(context).buildPlan().secureTargets
-		// Stack traces name projects and files.
-		assertThat(targets).contains(File(FileUtil.getExternalStorageDir(), "idelog.txt"))
+	fun `the wipe shreds the crash log, whose stack traces name projects and files`() {
+		assertThat(AppWipeService(context).buildPlan().secureTargets)
+			.contains(File(FileUtil.getExternalStorageDir(), "idelog.txt"))
+	}
+
+	@Test
+	fun `the wipe deletes the plugins without overwriting the code they still run`() {
+		val plan = AppWipeService(context).buildPlan()
 		// Each plugin's files, data and secrets are in its folder there.
-		assertThat(targets).contains(File(context.filesDir, "plugins"))
+		assertThat(plan.fastDeleteTargets).contains(File(context.filesDir, "plugins"))
+		// Loaded plugins run code mapped from it: overwriting it in place would crash the app mid-wipe.
+		assertThat(plan.secureTargets).doesNotContain(File(context.filesDir, "plugins"))
 	}
 
 	@Test

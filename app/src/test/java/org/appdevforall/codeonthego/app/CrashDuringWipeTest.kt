@@ -16,7 +16,7 @@ class CrashDuringWipeTest {
 	private val app get() = RuntimeEnvironment.getApplication()
 
 	@Test
-	fun `a crash once a wipe has started writes no trace and shows no crash screen`() {
+	fun `a crash off the main thread once a wipe has started writes no trace and ends nothing else`() {
 		val log = CredentialProtectedApplicationLoader.crashLog()
 		log.delete()
 		Neutralization.markNeutralized(app)
@@ -25,7 +25,8 @@ class CrashDuringWipeTest {
 		// lacks, where it would start the crash screen and end the process. The trace is what is checked.
 		runCatching {
 			CredentialProtectedApplicationLoader.handleUncaughtException(
-				Thread.currentThread(),
+				// Not the main thread, which is this one: a crash there ends the app, and the test with it.
+				Thread(),
 				IllegalStateException("/sdcard/CodeOnTheGoProjects/MyApp/Secret.kt"),
 			)
 		}

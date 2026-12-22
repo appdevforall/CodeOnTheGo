@@ -147,21 +147,23 @@ class AppWipeService(
 			// are fast-deleted so the shred stays fast on a multi-GB workspace. The IDE's .cg folder is
 			// shredded: it is small, and its editor state names the user's files.
 			// The crash log beside the projects folder holds stack traces, which name projects and files.
-			// The plugins keep their files, data and secrets in theirs.
-			secureTargets =
-				listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog(), File(app.filesDir, "plugins")) + dbFiles,
+			secureTargets = listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog()) + dbFiles,
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			// The terminal's home folder: the user's shell history, SSH keys, git config and anything
 			// cloned there, with the IDE's own folder and Gradle's beside them. A wiped install never runs
 			// the IDE again, so the SDK in it need not survive. Build output lives outside the projects
 			// since ADFA-4930, and Quick Build's scratch beside it; both hold the compiled app, and the
-			// build output's folder names carry the project names. The cache holds the build's log. The
-			// terminal's prefix goes last, as it is large and almost all packages: the system git config
-			// (`git config --system`) is in its etc, and its tmp can hold a clone.
+			// build output's folder names carry the project names. The plugins keep their files, data and
+			// secrets in theirs; it is deleted, not overwritten, as the plugins still loaded run code
+			// mapped from it, and overwriting that would crash the app partway through the wipe. The cache
+			// holds the build's log. The terminal's prefix goes last, as it is large and almost all
+			// packages: the system git config (`git config --system`) is in its etc, and its tmp can hold
+			// a clone.
 			fastDeleteTargets =
 				listOf(Environment.HOME ?: File(app.filesDir, "home")) +
 					File(app.noBackupFilesDir, BuildOutputLocation.DIR_NAME) +
 					EnvironmentQuickBuildPaths(app).projectScratchRoot +
+					File(app.filesDir, "plugins") +
 					app.cacheDir +
 					(Environment.PREFIX ?: File(app.filesDir, "usr")),
 			markerFiles = listOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
