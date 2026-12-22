@@ -1179,7 +1179,7 @@
   <string name="msg_no_file_manager">Nenhum gerenciador de arquivos encontrado</string>
   <string name="msg_plugin_manager_init_failed">Falha ao inicializar o Gerenciador de plugins: %1$s</string>
   <string name="checkbox_delete_source_after_install">Excluir o arquivo de instalação após instalar</string>
-  <string name="action_discover_plugins">Descobrir plugins</string>
+  <string name="action_discover_addons">Descobrir complementos</string>
   <string name="title_uninstall_plugin">Desinstalar plugin</string>
   <string name="msg_uninstall_plugin_confirm">Tem certeza de que deseja desinstalar \'%1$s\'?</string>
   <string name="label_plugin_name">Nome</string>
