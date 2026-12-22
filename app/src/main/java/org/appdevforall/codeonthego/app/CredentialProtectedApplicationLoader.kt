@@ -271,8 +271,22 @@ internal object CredentialProtectedApplicationLoader :
 	 * responding", which names the app.
 	 */
 	private fun mainThreadCrashedBehindDisguise(app: Context): Nothing {
-		if (Neutralization.wipeRunningIn(app)) keepLooping(app)
+		if (Neutralization.wipeRunningIn(app)) {
+			mainThreadCrashedDuringWipe = true
+			keepLooping(app)
+		}
 		exitProcess(EXIT_CODE_CRASH)
+	}
+
+	@Volatile private var mainThreadCrashedDuringWipe = false
+
+	/**
+	 * Called as the wipe ends. A main-thread crash dropped during it may have left a screen that never
+	 * draws, which a touch would turn into "isn't responding", naming the app: the app ends without a
+	 * word, as it does for a crash once the wipe has ended.
+	 */
+	fun wipeEnded() {
+		if (mainThreadCrashedDuringWipe) exitProcess(EXIT_CODE_CRASH)
 	}
 
 	private fun keepLooping(app: Context): Nothing {

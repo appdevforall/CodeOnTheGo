@@ -104,7 +104,10 @@ class AppWipeService(
 			try {
 				runWipe(dryRun)
 			} finally {
-				if (!dryRun) Neutralization.markWipeEnded(app)
+				if (!dryRun) {
+					Neutralization.markWipeEnded(app)
+					CredentialProtectedApplicationLoader.wipeEnded()
+				}
 			}
 		}
 	}

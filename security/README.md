@@ -119,24 +119,25 @@ The Settings and practice screens are `InstantHide.GesturesExempt`, so arming/pr
   wrote back. Settings are removed from the real ones, not only from `prefManager`'s, which a process
   started before the first unlock keeps over device-protected storage. The main settings file keeps the
   IDE's other settings; what a plugin writes into it, into device-protected storage or under a name of
-  its own in the app's storage survives. A clone, pull or push running in the app stops (its JGit
-  monitor asks `Neutralization`); once a wipe has started none shows its outcome over the disguise,
-  saves a login or logs, and the editor does not write its open tabs back. Behind a wipe, finished or
-  stopped, a clone in the projects folder is left to the wipe's shred, and one outside it is shredded by
-  the clone itself, even once its screen is gone, without a link in it leading the shred out; JGit
-  itself deletes, without overwriting it, a clone stopped during the fetch. A crash once a wipe has
-  started tells no one: the app logs nothing and shows no crash screen
-  (`CredentialProtectedApplicationLoader.droppedByWipe`), and behind the disguise Sentry sends no event,
-  transaction or log line and builds no attachment
+  its own in the app's storage survives, as does a plugin an install under way when the wipe starts
+  copies in after it. A clone, pull or push running in the app stops (its JGit monitor asks
+  `Neutralization`); once a wipe has started none shows its outcome over the disguise, saves a login or
+  logs, and the editor does not write its open tabs back. Behind a wipe, finished or stopped, a clone in
+  the projects folder is left to the wipe's shred, and one outside it is shredded by the clone itself,
+  even once its screen is gone, without a link in it leading the shred out; JGit itself deletes, without
+  overwriting it, a clone stopped during the fetch. A crash once a wipe has started tells no one: the
+  app logs nothing and shows no crash screen (`CredentialProtectedApplicationLoader.droppedByWipe`), and
+  behind the disguise Sentry sends no event, transaction or log line and builds no attachment
   (`DeviceProtectedApplicationLoader.dropBehindDisguise`), though the system itself logs, in logcat's
   crash buffer, a crash that reaches the top of its thread (on the main thread, only one outside the
   plugin crash guard). While the wipe started in this process runs, the main thread is never ended: it
   goes back to its messages, so the disguise stays up and the wipe is not stopped partway, and on
   Android 10 and later the system logs a generic line ("Loop again would have the queued messages be
   executed before this one completed") that names nothing; once it has ended, or on an install hidden or
-  wiped earlier, the app ends without a word, which stops a shred a clone outside the projects folder
-  may still be running. A log line captured just before the wipe can still leave with Sentry's batch,
-  sent up to 5 s later. Another thread that crashes ends alone.
+  wiped earlier, the app ends without a word, as it does when the wipe ends after such a crash; that
+  stops a shred a clone outside the projects folder may still be running. A log line captured just
+  before the wipe can still leave with Sentry's batch, sent up to 5 s later. Another thread that crashes
+  ends alone.
   The wipe deletes projects only in the projects folder, so while Instant Wipe is on no project can be
   opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder is checked, so
   its name cannot lead out), the editor closes one left open, and
