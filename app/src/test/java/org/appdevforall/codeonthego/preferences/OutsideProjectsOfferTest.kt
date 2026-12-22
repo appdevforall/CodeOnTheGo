@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -54,6 +55,8 @@ class OutsideProjectsOfferTest {
 	@After
 	fun tearDown() {
 		OutsideProjectsOffer.findOutside = saved
+		// Each test leaves its screens alive, and one offer up anywhere stops the next.
+		OutsideProjectsOffer.settle()
 		SecurityPreferences.clearAll()
 	}
 
@@ -93,6 +96,27 @@ class OutsideProjectsOfferTest {
 		drain()
 
 		assertThat(queries).isEqualTo(1)
+	}
+
+	@Test
+	fun `two Settings screens show one offer`() {
+		OutsideProjectsOffer.show(screen()) { answers++ }
+		awaitOffer(previous = null)
+
+		OutsideProjectsOffer.showIfPending(screen()) { answers++ }
+		drain()
+
+		assertThat(queries).isEqualTo(1)
+	}
+
+	@Test
+	fun `an offer with no screen to show on is not left pending`() {
+		val app = ApplicationProvider.getApplicationContext<Context>()
+		OutsideProjectsOffer.show(app) { answers++ }
+
+		OutsideProjectsOffer.showIfPending(app) { answers++ }
+
+		assertThat(answers).isEqualTo(1)
 	}
 
 	@Test

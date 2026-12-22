@@ -36,8 +36,8 @@ internal object OutsideProjectsOffer {
 		WipeProjectScope.outside(dao(context).dumpAll().orEmpty().map { it.location })
 	}
 
-	// The screen the offer is up on. A screen restored after the app was killed builds each preference
-	// twice, and both would show it.
+	// The screen the offer is up on: one at a time in the process. A screen restored after the app was
+	// killed builds each preference twice, and a second Settings window builds its own.
 	private var shownOn = WeakReference<ComponentActivity>(null)
 
 	/** The open project, if it lies outside the projects folder: Instant Wipe can't be turned on under it. */
@@ -71,8 +71,9 @@ internal object OutsideProjectsOffer {
 		context: Context,
 		then: () -> Unit,
 	) {
-		val activity = activityOf(context) ?: return then()
-		if (shownOn.get() === activity) return
+		val activity = activityOf(context) ?: return answered(then)
+		val up = shownOn.get()
+		if (up != null && !up.isDestroyed && !up.isFinishing) return
 		shownOn = WeakReference(activity)
 		activity.lifecycleScope.launch {
 			val outside = withContext(Dispatchers.IO) { runCatching { findOutside(activity) }.getOrDefault(emptyList()) }
@@ -81,7 +82,8 @@ internal object OutsideProjectsOffer {
 		}
 	}
 
-	private fun settle() {
+	@VisibleForTesting
+	internal fun settle() {
 		runCatching { SecurityPreferences.instantWipeOfferPending = false }
 		shownOn = WeakReference(null)
 	}
