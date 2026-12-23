@@ -61,6 +61,7 @@ import org.appdevforall.codeonthego.databinding.LayoutOnboardingPermissionsBindi
 import org.appdevforall.codeonthego.databinding.LayoutSetupStepItemBinding
 import org.appdevforall.codeonthego.documentation.OffDeviceRequests
 import org.appdevforall.codeonthego.events.InstallationEvent
+import org.appdevforall.codeonthego.flashbar.Flashbar
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 import org.appdevforall.codeonthego.utils.DialogUtils
@@ -70,6 +71,7 @@ import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.isTestMode
+import org.appdevforall.codeonthego.utils.showErrorBar
 import org.appdevforall.codeonthego.utils.viewLifecycleScope
 import org.appdevforall.codeonthego.utils.viewLifecycleScopeOrNull
 import org.appdevforall.codeonthego.viewmodel.InstallationState
@@ -88,6 +90,7 @@ class PermissionsFragment :
 	private var permissionsBinding: LayoutOnboardingPermissionsBinding? = null
 	private var recyclerView: RecyclerView? = null
 	private var finishButton: MaterialButton? = null
+	private var errorBar: Flashbar? = null
 	private lateinit var pulseAnimation: Animation
 
 	private val storagePermissionRequestLauncher =
@@ -198,7 +201,7 @@ class PermissionsFragment :
 				viewModel.events.collect { event ->
 					when (event) {
 						is InstallationEvent.ShowError -> {
-							activity?.flashError(event.message)
+							showError(event.message)
 						}
 
 						is InstallationEvent.InstallationResultEvent -> {}
@@ -221,6 +224,9 @@ class PermissionsFragment :
 
 			is InstallationState.Installing -> {
 				disableFinishButton()
+				// The bar has no time limit and would cover the setup panel.
+				errorBar?.dismiss()
+				errorBar = null
 			}
 
 			is InstallationState.InstallationComplete -> {
@@ -234,6 +240,11 @@ class PermissionsFragment :
 				finishButton?.text = getString(R.string.finish_installation)
 			}
 		}
+	}
+
+	private fun showError(message: String) {
+		errorBar?.dismiss()
+		errorBar = activity?.showErrorBar(message)
 	}
 
 	override fun onDestroyView() {
@@ -440,9 +451,9 @@ class PermissionsFragment :
 
 	override fun onUserIllegallyRequestedNextPage() {
 		if (!permissions.all { it.isOptional || it.isGranted }) {
-			activity?.flashError(R.string.msg_grant_permissions)
+			showError(getString(R.string.msg_grant_permissions))
 		} else if (!viewModel.isSetupComplete()) {
-			activity?.flashError(R.string.msg_complete_ide_setup)
+			showError(getString(R.string.msg_complete_ide_setup))
 		}
 	}
 

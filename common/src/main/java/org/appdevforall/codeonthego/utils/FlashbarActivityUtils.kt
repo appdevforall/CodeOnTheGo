@@ -156,6 +156,10 @@ fun Activity.flashSuccess(msg: String?) = showFlashBar(msg, IconType.SUCCESS)
 
 fun Activity.flashError(msg: String?) = showFlashBar(msg, IconType.ERROR, duration = DURATION_INDEFINITE)
 
+/** Like [flashError], but returns the bar so the caller can dismiss it. Call it on the UI thread. */
+fun Activity.showErrorBar(msg: String): Flashbar? =
+	configureFlashbar(msg, IconType.ERROR, TOP, DURATION_INDEFINITE)?.build()?.also { it.show() }
+
 /**
  * Like [flashError], plus a secondary Copy action that copies [msg] to the clipboard with
  * [clipLabel] before dismissing - for diagnostic errors whose details a user may paste into a
