@@ -82,10 +82,12 @@ class WiperLinkTest {
 	}
 
 	@Test
-	fun `a bind that fails is tried again on the next`() {
+	fun `a bind that fails is released, and tried again on the next`() {
 		bindWorks = false
 		WiperLink.bind(context)
 		assertThat(WiperLink.bound).isFalse()
+		// Released, which Android needs whatever the bind returned.
+		assertThat(shadowOf(RuntimeEnvironment.getApplication()).unboundServiceConnections).containsExactly(binds.single().second)
 
 		bindWorks = true
 		WiperLink.bind(context)

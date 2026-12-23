@@ -31,6 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -88,10 +89,12 @@ class DisguiseLinkTest {
 	}
 
 	@Test
-	fun `a bind that fails is tried again on the next update`() {
+	fun `a bind that fails is released, and tried again on the next update`() {
 		bindWorks = false
 		DisguiseLink.update(context, state(hide = true, wipe = false))
 		assertThat(DisguiseLink.bound).isFalse()
+		// Released, which Android needs whatever the bind returned.
+		assertThat(shadowOf(RuntimeEnvironment.getApplication()).unboundServiceConnections).containsExactly(binds.single())
 
 		bindWorks = true
 		DisguiseLink.update(context, state(hide = true, wipe = false))

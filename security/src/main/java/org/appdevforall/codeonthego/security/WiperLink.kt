@@ -65,7 +65,12 @@ object WiperLink {
 			if (link != null) return
 			val app = context.applicationContext
 			val next = Link()
-			if (runCatching { bindService(app, WiperService.ACTION_WAIT, next) }.getOrDefault(false)) link = next
+			if (runCatching { bindService(app, WiperService.ACTION_WAIT, next) }.getOrDefault(false)) {
+				link = next
+			} else {
+				// Android keeps a connection whose bind failed, or threw, until it is unbound.
+				runCatching { app.unbindService(next) }
+			}
 		}
 
 	/** Lets the wiper's process end: Instant Wipe is turned off. */
