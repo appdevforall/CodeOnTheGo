@@ -18,20 +18,24 @@
 package org.appdevforall.codeonthego.security
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * What Instant Wipe destroys, resolved by the caller (`:app` owns the real paths like the projects
  * folder and the Room database files -- `:security` must not depend on `:app`).
  *
  * @property first small folders of secrets in plain text, the settings, emptied before anything else
- *   but the keys: the shred of the projects can take minutes, and a phone turned off meanwhile keeps
+ *   but the keys: the delete of the projects can take minutes, and a phone turned off meanwhile keeps
  *   what the wipe has not reached.
- * @property secureTargets the user's work, overwritten then deleted: the projects folder, the crash log
- *   beside it, the Recents DB files. See [SecureShredder] for why "secure" is best-effort only.
- * @property isSecureTargetCache which directories within [secureTargets] to delete without overwriting
- *   (Gradle's caches in the projects, [GradleCacheDirs]), so the shred stays fast.
- * @property emptied everything else the app keeps, emptied whole after the shred: all of each folder
- *   goes but [keep].
+ * @property secureTargets the user's work: the projects folder, the crash log beside it, the Recents DB
+ *   files. Each is deleted on a thread of its own, the user's own files before Gradle's caches.
+ * @property isSecureTargetCache which directories within [secureTargets] to delete last (Gradle's caches
+ *   in the projects, [GradleCacheDirs]): they are the biggest trees and the least the user's.
+ * @property bulkDelete deletes, in a few calls, what shared storage's index (MediaStore) holds under a
+ *   secure target, files and their index entries; asked before and after the file-by-file delete,
+ *   which takes what the index missed. See [MediaIndex].
+ * @property emptied everything else the app keeps, emptied whole, on a thread of its own: all of each
+ *   folder goes but [keep].
  * @property keep the marker files that keep the install the disguise ([NeutralizationMarker]).
  * @property forgetKeys removes the app's Keystore keys: what they encrypted can then never be read.
  */
@@ -42,6 +46,7 @@ data class WipePlan(
 	val isSecureTargetCache: (File) -> Boolean = { false },
 	val forgetKeys: () -> Unit = {},
 	val first: List<File> = emptyList(),
+	val bulkDelete: (File) -> Unit = {},
 )
 
 /**
@@ -83,17 +88,40 @@ object WipeManager {
 		// An error of any kind on one step, an Error too, leaves the rest to run: the wipe never stops
 		// partway. The keys first: it takes a moment, and the saved logins they encrypt are then unreadable.
 		runCatching { plan.forgetKeys() }
-		var deleted = 0
-		plan.first.forEach { deleted += runCatching { empty(it, plan.keep) }.getOrDefault(0) }
-		var shredded = 0
-		// A cache check that fails overwrites the folder: slower, not less. A shred that fails still deletes.
+		val deleted = AtomicInteger()
+		plan.first.forEach { deleted.addAndGet(runCatching { empty(it, plan.keep) }.getOrDefault(0)) }
+		val shredded = AtomicInteger()
+		// A cache check that fails puts the folder among the user's files: it goes, only sooner.
 		val isCache = { dir: File -> runCatching { plan.isSecureTargetCache(dir) }.getOrDefault(false) }
-		plan.secureTargets.forEach { target ->
-			runCatching { shredded += SecureShredder.shredTree(target, isCacheDir = isCache) }
-				.onFailure { runCatching { SecureShredder.deleteTree(target) } }
-		}
-		plan.emptied.forEach { deleted += runCatching { empty(it, plan.keep) }.getOrDefault(0) }
-		return WipeResult(dryRun = false, shredded, deleted, enumerated)
+		val secure: List<() -> Unit> =
+			plan.secureTargets.map { target ->
+				{
+					runCatching { plan.bulkDelete(target) }
+					runCatching { shredded.addAndGet(SecureShredder.shredTree(target, isCacheDir = isCache)) }
+						.onFailure { runCatching { SecureShredder.deleteTree(target) } }
+					// The index entries of what the file-by-file delete took.
+					runCatching { plan.bulkDelete(target) }
+				}
+			}
+		val private = { plan.emptied.forEach { deleted.addAndGet(runCatching { empty(it, plan.keep) }.getOrDefault(0)) } }
+		// Shared storage goes a file at a time through Android's storage layer (FUSE), the app's own
+		// folders a hundred times faster: neither waits for the other.
+		runAll(secure + private)
+		return WipeResult(dryRun = false, shredded.get(), deleted.get(), enumerated)
+	}
+
+	/** Runs each job on a thread of its own and waits for them all; a job whose thread cannot start runs here. */
+	private fun runAll(jobs: List<() -> Unit>) {
+		val threads =
+			jobs.mapNotNull { job ->
+				runCatching { Thread({ runCatching(job) }, "Wipe").apply { start() } }
+					.getOrElse {
+						runCatching(job)
+						null
+					}
+			}
+		// An interrupt does not cut the wait short: the wipe ends only when every job has.
+		threads.forEach { thread -> while (thread.isAlive) runCatching { thread.join() } }
 	}
 
 	/**

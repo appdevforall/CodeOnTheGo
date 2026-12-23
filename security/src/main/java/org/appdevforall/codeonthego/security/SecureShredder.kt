@@ -19,109 +19,81 @@ package org.appdevforall.codeonthego.security
 
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
-import java.security.SecureRandom
-import java.util.Random
 
 /**
- * Best-effort overwrite-then-delete for Instant Wipe (ADFA-6510).
+ * Deletes for Instant Wipe (ADFA-6510), the user's own files first.
  *
- * Caveat: an overwrite-in-place is NOT a guaranteed physical erase on flash storage with a
- * flash-translation layer / wear-levelling, and even less on emulated external storage -- the new
- * bytes may land on different physical blocks. This raises the bar over a plain delete but must not
- * be described to users as a "secure erase". The real protections are deletion plus the app no longer
- * exposing the data (FLAG_SECURE, no backup). Reserve this routine for small, sensitive files
- * (source, the Recents DB); bulk regenerable caches are faster to plain-delete.
+ * Nothing is overwritten first. On flash storage an overwrite lands on other blocks, and Android's
+ * file-based encryption, not the overwrite, keeps deleted data unreadable; an overwrite only made the
+ * wipe slower.
  */
 object SecureShredder {
-	private const val CHUNK_SIZE = 4096
+	/** Deletes [file]. A file already gone counts as deleted. Never throws; returns whether it is gone. */
+	fun shredFile(file: File): Boolean = runCatching { !file.exists() || file.delete() || !file.exists() }.getOrDefault(false)
 
 	/**
-	 * Overwrites [file]'s bytes with random data, fsyncs, truncates to zero, then deletes it.
-	 * A non-existent file counts as already shredded. Never throws; returns whether the file is gone.
+	 * Deletes a file or a directory tree, every file before the folders that held them, and returns the
+	 * number of files deleted (folders are not counted).
 	 *
-	 * @param random source of overwrite bytes; defaults to [SecureRandom]. Injectable for tests.
-	 */
-	fun shredFile(
-		file: File,
-		random: Random = SecureRandom(),
-	): Boolean {
-		if (!file.exists()) return true
-		runCatching {
-			// A read-only file (Git makes its objects so) is overwritten too: the app owns it.
-			file.setWritable(true, true)
-			// "rw", not "rws": "rws" syncs every 4 KiB write. The one sync() below, before the truncate,
-			// puts the overwrite on disk just as well.
-			RandomAccessFile(file, "rw").use { raf ->
-				var remaining = raf.length()
-				val buffer = ByteArray(CHUNK_SIZE)
-				raf.seek(0)
-				while (remaining > 0) {
-					val n = minOf(remaining, CHUNK_SIZE.toLong()).toInt()
-					random.nextBytes(buffer)
-					raf.write(buffer, 0, n)
-					remaining -= n
-				}
-				raf.fd.sync()
-				raf.setLength(0)
-			}
-		}
-		// Delete regardless: even if the overwrite failed partway, removal is still the priority.
-		return file.delete() || !file.exists()
-	}
-
-	/**
-	 * Depth-first shred of a file or directory tree: shreds every file, then removes the emptied
-	 * directories. Returns the number of files shredded (directories are not counted).
-	 *
-	 * A directory for which [isCacheDir] is true is **fast plain-deleted** instead of shredded -- for
-	 * regenerable caches (build output, Gradle caches) that hold no user secrets, so overwriting them
-	 * would only cost time and defeat an "instant" wipe. [isCacheDir] may look at a directory's
-	 * siblings, so it is asked about every entry of a directory before any of them is shredded.
+	 * The folders for which [isCacheDir] is true, regenerable output such as a project's `build`, go
+	 * last, after everything else under [root]: they are the biggest trees and the least the user's, and
+	 * on shared storage each file takes a round trip through Android's storage layer (FUSE), so the
+	 * user's own files would otherwise wait minutes behind them. [isCacheDir] may look at a directory's
+	 * siblings, so it is asked about every entry of a directory before any of them is deleted.
 	 */
 	fun shredTree(
 		root: File,
-		random: Random = SecureRandom(),
 		isCacheDir: (File) -> Boolean = { false },
+	): Int = shredTree(root, isCacheDir, ::deleteTree)
+
+	/** [shredTree] with [deleteCache] in place of [deleteTree] for the cache directories. A test watches it. */
+	internal fun shredTree(
+		root: File,
+		isCacheDir: (File) -> Boolean,
+		deleteCache: (File) -> Unit,
 	): Int {
 		if (isRealDir(root) && isCacheDir(root)) {
-			deleteTree(root)
+			deleteCache(root)
 			return 0
 		}
-		return shredEntry(root, random, isCacheDir)
+		val caches = mutableListOf<File>()
+		val count = shredEntry(root, isCacheDir, caches)
+		caches.forEach { runCatching { deleteCache(it) } }
+		// The folders that held them, which could not go while they did.
+		if (caches.isNotEmpty()) deleteTree(root)
+		return count
 	}
 
-	/** [shredTree] for an entry already found not to be a cache directory. */
+	/** [shredTree] for an entry already found not to be a cache directory; the caches found go in [caches]. */
 	private fun shredEntry(
 		entry: File,
-		random: Random,
 		isCacheDir: (File) -> Boolean,
+		caches: MutableList<File>,
 	): Int {
-		// A link is removed, never followed: what it points to may be outside the wipe, and shredding
-		// through it would overwrite that.
+		// A link is removed, never followed: what it points to may be outside the wipe.
 		if (Files.isSymbolicLink(entry.toPath())) {
 			entry.delete()
 			return 0
 		}
 		if (!entry.exists()) return 0
-		if (!entry.isDirectory) return if (shredFile(entry, random)) 1 else 0
+		if (!entry.isDirectory) return if (shredFile(entry)) 1 else 0
 		openUp(entry)
-		// Sort out the cache directories before shredding anything here: the Gradle script beside a build
+		// Sort out the cache directories before deleting anything here: the Gradle script beside a build
 		// directory, which tells it is Gradle's, would otherwise be gone if it came first in the listing.
-		val (caches, rest) = listEntries(entry).orEmpty().partition { isRealDir(it) && isCacheDir(it) }
-		caches.forEach { deleteTree(it) }
+		val (found, rest) = listEntries(entry).orEmpty().partition { isRealDir(it) && isCacheDir(it) }
+		caches += found
 		var count = 0
 		// An entry that fails in any way (a name java.nio cannot take) is deleted as it can be, a folder
 		// only if empty; the rest go on.
 		rest.forEach { child ->
 			count +=
-				runCatching { shredEntry(child, random, isCacheDir) }.getOrElse {
+				runCatching { shredEntry(child, isCacheDir, caches) }.getOrElse {
 					child.delete()
 					0
 				}

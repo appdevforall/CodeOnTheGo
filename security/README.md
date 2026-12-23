@@ -142,18 +142,22 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
   the app holds (what they encrypted, the saved Git login, can never be read), empties the settings
   folders on both storages (the Git name and email, the last project and its open files, the plugins'
-  settings: the shred that follows can take minutes), overwrites then deletes the projects folder, the
-  crash log beside it (`idelog.txt`: stack traces name projects and files), the Recents DB and what the IDE
-  was deleting outside the projects folder as it ended (`OutsideDeletes`, below) (`SecureShredder`; the
-  `build` and `.gradle` folders Gradle makes in the projects are deleted without the overwrite,
-  `GradleCacheDirs`), then empties all the app's own storage: its data
-  folder (settings, the terminal's home and prefix, the code indexes, the build output, the plugins and
-  their data, the caches), its device-protected storage, and its folders on shared storage
-  (`Android/data`, `obb`, `media`). Only the two markers are kept. An error on one step, an `Error` too,
-  leaves the rest to run. Neither the shred nor the delete follows a symbolic link; both make a read-only
-  folder or file writable first (Go's module cache, Git's objects), since the app owns it. The overwrite is
-  **best-effort only** -- not a guaranteed erase on flash -- so strings say "delete", not "securely
-  erase"; device at-rest encryption is the real protection. A real wipe logs nothing.
+  settings: the delete that follows can take minutes), then at once, each on a thread of its own, deletes
+  the projects folder, the crash log beside it (`idelog.txt`: stack traces name projects and files), the
+  Recents DB and what the IDE was deleting outside the projects folder as it ended (`OutsideDeletes`,
+  below), and empties all the app's own storage: its data folder (settings, the terminal's home and
+  prefix, the code indexes, the build output, the plugins and their data, the caches), its
+  device-protected storage, and its folders on shared storage (`Android/data`, `obb`, `media`). Only the
+  two markers are kept. In the projects the user's files go first, the `build` and `.gradle` folders
+  Gradle makes last (`SecureShredder`, `GradleCacheDirs`): from Android 11 each file on shared storage
+  takes a round trip through Android's storage layer (FUSE), about 70 a second, so a large workspace
+  takes minutes. MediaStore deletes what it indexes there several times faster, in one call, so the wipe
+  asks it first, then deletes the rest file by file, then asks it again: the app's own deletes skip
+  MediaStore's database, and would leave the paths and names of the user's files in it (`MediaIndex`).
+  Nothing is overwritten: on flash an overwrite lands on other blocks, and Android's file-based
+  encryption is what keeps deleted data unreadable. An error on one step, an `Error` too, leaves the rest
+  to run. No delete follows a symbolic link; each makes a read-only folder or file writable first (Go's
+  module cache, Git's objects), since the app owns it. A real wipe logs nothing.
 - **A wipe cut short is finished** (the game swiped away, the phone turned off): the disguise wipes again,
   unasked, each time it starts on an install that has the markers. One real wipe runs per process.
 - **After the wipe** the app starts nothing of the IDE: `IDEApplication` and
@@ -166,8 +170,7 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
 - **Only the projects folder**: the wipe deletes projects only there, so while Instant Wipe is on no
   project can be opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder
   is checked, so its name cannot lead out), and the editor closes one left open. Turning it on stops a
-  clone running outside the projects folder (`RunningClones`): what it has written is overwritten and
-  deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
+  clone running outside the projects folder (`RunningClones`): what it has written is deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
   `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
   ends, even once its screen is gone. Settings says at once which clone stopped and why
   (`StoppedClonesNotice`), and the clone screen says it too once the delete has ended. It also offers to
@@ -295,8 +298,9 @@ its `Application` and libraries start up meanwhile, showing nothing.
 | `IdeComponents.kt` | Switches the IDE's components off while the disguise is up, and back on at the exit (unit-tested). |
 | `Wiper.kt` | Runs the wipe in the disguise's process, killing the app's other processes before and during it (unit-tested). |
 | `WipeJob.kt` | Keeps the wipe's process from being cached and frozen once the game leaves the screen, and starts the wipe if the disguise could not (unit-tested). |
-| `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: overwrite-then-delete of the user's work, then the app's storage emptied but the markers (unit-tested). |
-| `GradleCacheDirs.kt` | Which folders in a project are Gradle's, fast-deleted rather than overwritten (unit-tested). |
+| `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: deletes the user's work, caches last, while the app's storage is emptied but the markers (unit-tested). |
+| `MediaIndex.kt` | Deletes through MediaStore what it indexes under the projects folder, before and after the file-by-file delete (unit-tested). |
+| `GradleCacheDirs.kt` | Which folders in a project are Gradle's, deleted after the user's files (unit-tested). |
 | `AppProcessKiller.kt` | Kills the app's other processes and waits for them to exit (unit-tested). |
 | `WipeService.kt` | `WipeService` / `WipeServiceProvider` boundary interfaces (impl in `:app`). |
 | `NeutralizationMarker.kt` | `.pip`/`.pip2` tripwire + the tamper signature (`isWiped`/`isTampered`). |

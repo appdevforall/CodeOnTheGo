@@ -27,6 +27,7 @@ import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.GradleCacheDirs
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.LauncherAliasManager
+import org.appdevforall.codeonthego.security.MediaIndex
 import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.security.NeutralizationMarker
 import org.appdevforall.codeonthego.security.SecurityOverride
@@ -105,15 +106,15 @@ class AppWipeService(
 				(app.getExternalFilesDirs(null).map { it?.ownFolder() } + app.obbDirs + app.externalMediaDirs)
 			}.getOrNull().orEmpty()
 		return WipePlan(
-			// The user's work, overwritten before it goes: the projects folder, the crash log beside it
-			// (its stack traces name projects and files) and the Recents DB, which names the projects. The
-			// build and .gradle folders Gradle makes in each project are deleted without the overwrite,
-			// which would take minutes on a large workspace for nothing of the user's.
+			// The user's work: the projects folder, the crash log beside it (its stack traces name projects
+			// and files) and the Recents DB, which names the projects. The build and .gradle folders Gradle
+			// makes in each project go last, being the biggest and nothing of the user's.
 			// And what the IDE was deleting outside the projects folder as it ended (OutsideDeletes).
 			secureTargets =
 				listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog()) +
 					listOf(db, File(db.path + "-wal"), File(db.path + "-shm")) + OutsideDeletes.pending(app),
 			isSecureTargetCache = GradleCacheDirs::isCache,
+			bulkDelete = { MediaIndex.delete(app.contentResolver, it) },
 			// Then everything else the app keeps: the settings, the saved Git login, the terminal's home and
 			// prefix, the code indexes, the build output, the plugins and their data, the caches.
 			emptied = (listOf(app.dataDir) + listOfNotNull(deviceProtected) + shared).filterNotNull().distinct(),

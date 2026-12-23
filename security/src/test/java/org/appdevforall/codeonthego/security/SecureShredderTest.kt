@@ -23,41 +23,36 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
-import java.util.Random
 
 class SecureShredderTest {
 	@get:Rule
 	val tmp = TemporaryFolder()
 
-	// Fixed seed so the overwrite path is exercised deterministically.
-	private val random = Random(1234)
-
 	@Test
 	fun `shredFile removes an existing file`() {
 		val f = tmp.newFile("secret.kt").apply { writeText("api_key = 42") }
-		assertThat(SecureShredder.shredFile(f, random)).isTrue()
+		assertThat(SecureShredder.shredFile(f)).isTrue()
 		assertThat(f.exists()).isFalse()
 	}
 
 	@Test
 	fun `shredFile treats a missing file as already gone`() {
 		val f = File(tmp.root, "does-not-exist")
-		assertThat(SecureShredder.shredFile(f, random)).isTrue()
+		assertThat(SecureShredder.shredFile(f)).isTrue()
 	}
 
 	@Test
 	fun `shredFile handles a zero-length file`() {
 		val f = tmp.newFile("empty")
 		assertThat(f.length()).isEqualTo(0)
-		assertThat(SecureShredder.shredFile(f, random)).isTrue()
+		assertThat(SecureShredder.shredFile(f)).isTrue()
 		assertThat(f.exists()).isFalse()
 	}
 
 	@Test
-	fun `shredFile handles a file larger than one chunk`() {
-		// > 4096 bytes so the chunked overwrite loop runs multiple times.
+	fun `shredFile deletes a large file`() {
 		val f = tmp.newFile("big.bin").apply { writeBytes(ByteArray(10_000) { 0x5A }) }
-		assertThat(SecureShredder.shredFile(f, random)).isTrue()
+		assertThat(SecureShredder.shredFile(f)).isTrue()
 		assertThat(f.exists()).isFalse()
 	}
 
@@ -69,7 +64,7 @@ class SecureShredderTest {
 		val sub = File(root, "src/main").apply { mkdirs() }
 		File(sub, "c.kt").writeText("three")
 
-		val count = SecureShredder.shredTree(root, random)
+		val count = SecureShredder.shredTree(root)
 
 		assertThat(count).isEqualTo(3)
 		assertThat(root.exists()).isFalse()
@@ -78,13 +73,13 @@ class SecureShredderTest {
 	@Test
 	fun `shredTree on a single file returns one`() {
 		val f = tmp.newFile("lonely.kt").apply { writeText("x") }
-		assertThat(SecureShredder.shredTree(f, random)).isEqualTo(1)
+		assertThat(SecureShredder.shredTree(f)).isEqualTo(1)
 		assertThat(f.exists()).isFalse()
 	}
 
 	@Test
 	fun `shredTree on a missing path is a no-op`() {
-		assertThat(SecureShredder.shredTree(File(tmp.root, "nope"), random)).isEqualTo(0)
+		assertThat(SecureShredder.shredTree(File(tmp.root, "nope"))).isEqualTo(0)
 	}
 
 	@Test
@@ -96,7 +91,7 @@ class SecureShredderTest {
 		val gradle = File(project, ".gradle").apply { mkdirs() }
 		File(gradle, "cache.lock").writeText("lock")
 
-		val count = SecureShredder.shredTree(project, random, isCacheDir = { it.name in setOf("build", ".gradle") })
+		val count = SecureShredder.shredTree(project, isCacheDir = { it.name in setOf("build", ".gradle") })
 
 		// Only the source file is shredded (counted); the cache dirs are fast-deleted (not counted).
 		assertThat(count).isEqualTo(1)
@@ -115,7 +110,7 @@ class SecureShredderTest {
 		val pkg = File(app, "src/main/java/com/example/build").apply { mkdirs() }
 		File(pkg, "Secret.kt").writeText("secret source")
 
-		val count = SecureShredder.shredTree(project, random, isCacheDir = GradleCacheDirs::isCache)
+		val count = SecureShredder.shredTree(project, isCacheDir = GradleCacheDirs::isCache)
 
 		// The two scripts and Secret.kt are shredded (counted); app/build is fast-deleted (not counted).
 		assertThat(count).isEqualTo(3)
@@ -124,8 +119,8 @@ class SecureShredderTest {
 
 	@Test
 	fun `a build folder is fast-deleted even when its script is listed before it`() {
-		// The cache test looks for the script beside build. Had the script been shredded before build was
-		// tested, build would have been overwritten file by file.
+		// The cache test looks for the script beside build. Had the script been deleted before build was
+		// tested, build would have gone file by file, among the source.
 		val module = tmp.newFolder("MyApp", "app")
 		File(module, "build.gradle.kts").writeText("")
 		File(module, "build").mkdirs()
@@ -134,7 +129,7 @@ class SecureShredderTest {
 		SecureShredder.listEntries = { dir -> dir.listFiles()?.sortedByDescending { it.isFile }?.toTypedArray() }
 		val count =
 			try {
-				SecureShredder.shredTree(module, random, isCacheDir = GradleCacheDirs::isCache)
+				SecureShredder.shredTree(module, isCacheDir = GradleCacheDirs::isCache)
 			} finally {
 				SecureShredder.listEntries = listed
 			}
@@ -153,7 +148,7 @@ class SecureShredderTest {
 		SecureShredder.listEntries = { dir -> arrayOf(File(dir, "bad\u0000name")) + dir.listFiles().orEmpty() }
 		val count =
 			try {
-				SecureShredder.shredTree(project, random)
+				SecureShredder.shredTree(project)
 			} finally {
 				SecureShredder.listEntries = listed
 			}
@@ -260,23 +255,44 @@ class SecureShredderTest {
 		val readOnly = readOnlyTree()
 		val sealed = sealedTree()
 
-		SecureShredder.shredTree(readOnly, random)
-		SecureShredder.shredTree(sealed, random)
+		SecureShredder.shredTree(readOnly)
+		SecureShredder.shredTree(sealed)
 
 		assertThat(readOnly.exists()).isFalse()
 		assertThat(sealed.exists()).isFalse()
 	}
 
 	@Test
-	fun `a read-only file is overwritten, not only deleted`() {
+	fun `a read-only file is deleted`() {
 		val file = tmp.newFile("pack-1.pack").apply { writeText("objects") }
 		file.setWritable(false, false)
-		// A second name for the same bytes: it sees the overwrite and the truncation, once the first is gone.
-		val witness = File(tmp.newFolder("witness"), "pack-1.pack")
-		Files.createLink(witness.toPath(), file.toPath())
 
-		assertThat(SecureShredder.shredFile(file, random)).isTrue()
+		assertThat(SecureShredder.shredFile(file)).isTrue()
 
-		assertThat(witness.length()).isEqualTo(0)
+		assertThat(file.exists()).isFalse()
+	}
+
+	@Test
+	fun `the user's files go before the caches, which go last`() {
+		val project = tmp.newFolder("MyApp")
+		File(project, "build").mkdirs()
+		File(project, "build/out.bin").writeBytes(ByteArray(64))
+		val source = File(project, "src/Main.kt").apply { parentFile!!.mkdirs() }
+		source.writeText("secret")
+		// Caches listed first, as a folder named build sorts before src.
+		val listed = SecureShredder.listEntries
+		SecureShredder.listEntries = { dir -> dir.listFiles()?.sortedBy { it.name }?.toTypedArray() }
+		val sourceLeftAtCache = mutableListOf<Boolean>()
+		try {
+			SecureShredder.shredTree(project, { it.name == "build" }) { cache ->
+				sourceLeftAtCache += source.exists()
+				SecureShredder.deleteTree(cache)
+			}
+		} finally {
+			SecureShredder.listEntries = listed
+		}
+
+		assertThat(sourceLeftAtCache).containsExactly(false)
+		assertThat(project.exists()).isFalse()
 	}
 }

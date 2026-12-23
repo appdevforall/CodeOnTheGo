@@ -264,8 +264,7 @@ class CloneRepositoryViewModel(
 				}
 			} finally {
 				// Clean up partial clone directories. A clone Instant Wipe stopped goes whole, finished or not,
-				// overwritten first as a wipe does, and even once its screen has closed: a wipe would never reach
-				// it. A link in the clone never leads the delete out of it.
+				// and even once its screen has closed: a wipe would never reach it. A link in the clone never leads the delete out of it.
 				val stopped = RunningClones.end(clone)
 				try {
 					if (stopped || !hasCloned) {

@@ -336,7 +336,7 @@ class CloneRepositoryViewModelTest {
 			mockkObject(SecureShredder)
 			// What the list held at each shred.
 			val listed = CopyOnWriteArrayList<List<File>>()
-			every { SecureShredder.shredTree(any(), any(), any()) } answers {
+			every { SecureShredder.shredTree(any(), any()) } answers {
 				listed += OutsideDeletes.pending(context)
 				callOriginal()
 			}
@@ -361,7 +361,7 @@ class CloneRepositoryViewModelTest {
 		}
 
 	@Test
-	fun `a clone Instant Wipe stops is overwritten, not only deleted`() =
+	fun `a clone Instant Wipe stops goes through the wipe's delete`() =
 		runTest {
 			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
 			mockkObject(SecureShredder)
@@ -371,7 +371,7 @@ class CloneRepositoryViewModelTest {
 
 			assertFalse(fetched.exists())
 			// The folder was there, empty, before the clone: what the clone wrote in it is what goes.
-			verify { SecureShredder.shredTree(fetched, any(), any()) }
+			verify { SecureShredder.shredTree(fetched, any()) }
 		}
 
 	@Test

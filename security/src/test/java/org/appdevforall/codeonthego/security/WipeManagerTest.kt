@@ -23,6 +23,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
 
 class WipeManagerTest {
 	@get:Rule
@@ -133,7 +134,7 @@ class WipeManagerTest {
 			)
 
 		assertThat(projects.exists()).isFalse()
-		// A cache check that fails overwrites the folder rather than leaving it to a plain delete.
+		// A cache check that fails counts the folder among the user's files.
 		assertThat(result.secureShredded).isEqualTo(1)
 		assertThat(data.dir.list()!!.toList()).isEmpty()
 	}
@@ -179,7 +180,7 @@ class WipeManagerTest {
 	}
 
 	@Test
-	fun `the Gradle caches in the projects are deleted without the overwrite`() {
+	fun `the Gradle caches in the projects are not counted among the user's files`() {
 		val projects = tmp.newFolder("projects2")
 		File(projects, "app/src/App.kt").write("secret")
 		val cache = File(projects, "app/build").apply { mkdirs() }
@@ -197,8 +198,73 @@ class WipeManagerTest {
 			)
 
 		assertThat(projects.exists()).isFalse()
-		// Only App.kt was overwritten; the cache's file was deleted without it.
+		// Only App.kt is the user's; the cache's file went with its folder.
 		assertThat(result.secureShredded).isEqualTo(1)
+	}
+
+	@Test
+	fun `the index is asked to delete each secure target before and after the file-by-file delete`() {
+		val projects = tmp.newFolder("projects6").also { File(it, "App.kt").writeText("secret") }
+		val log = tmp.newFile("idelog.txt")
+		// Each call, with whether the target was still there.
+		val calls = CopyOnWriteArrayList<Pair<File, Boolean>>()
+
+		WipeManager.wipe(
+			WipePlan(
+				secureTargets = listOf(projects, log),
+				emptied = emptyList(),
+				keep = emptySet(),
+				bulkDelete = { calls += it to it.exists() },
+			),
+			dryRun = false,
+		)
+
+		assertThat(calls.filter { it.first == projects }).containsExactly(projects to true, projects to false).inOrder()
+		assertThat(calls.filter { it.first == log }).containsExactly(log to true, log to false).inOrder()
+	}
+
+	@Test
+	fun `an index delete that fails leaves the file-by-file delete to run`() {
+		val projects = tmp.newFolder("projects7").also { File(it, "App.kt").writeText("secret") }
+
+		WipeManager.wipe(
+			WipePlan(
+				secureTargets = listOf(projects),
+				emptied = emptyList(),
+				keep = emptySet(),
+				bulkDelete = { throw StackOverflowError("MediaProvider") },
+			),
+			dryRun = false,
+		)
+
+		assertThat(projects.exists()).isFalse()
+	}
+
+	@Test
+	fun `the app's own storage is emptied while the projects are still being deleted`() {
+		val projects = tmp.newFolder("projects8").also { File(it, "App.kt").writeText("secret") }
+		val data = DataDir(tmp.newFolder("slow"))
+		var emptiedMeanwhile = false
+
+		WipeManager.wipe(
+			WipePlan(
+				secureTargets = listOf(projects),
+				emptied = listOf(data.dir),
+				keep = emptySet(),
+				// Shared storage at its slowest: the projects wait until the private storage is empty, up to 5 s.
+				bulkDelete = {
+					val until = System.nanoTime() + 5_000_000_000L
+					while (!emptiedMeanwhile && System.nanoTime() < until) {
+						emptiedMeanwhile = data.dir.list().isNullOrEmpty()
+						Thread.sleep(10)
+					}
+				},
+			),
+			dryRun = false,
+		)
+
+		assertThat(emptiedMeanwhile).isTrue()
+		assertThat(projects.exists()).isFalse()
 	}
 
 	@Test

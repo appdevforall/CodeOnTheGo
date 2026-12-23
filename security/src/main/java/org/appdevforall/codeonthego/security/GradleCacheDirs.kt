@@ -19,8 +19,8 @@ package org.appdevforall.codeonthego.security
 import java.io.File
 
 /**
- * The folders Gradle writes inside a project, which Instant Wipe plain-deletes instead of overwriting
- * (ADFA-6510): they hold only what a build regenerates, and overwriting them would slow the wipe.
+ * The folders Gradle writes inside a project, which Instant Wipe deletes after the user's own files
+ * (ADFA-6510): they hold only what a build regenerates, and are the biggest part of a project.
  */
 object GradleCacheDirs {
 	private val NAMES = setOf("build", ".gradle")

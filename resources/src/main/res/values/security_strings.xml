@@ -14,8 +14,8 @@
 	<string name="idepref_security_instantWipe_summary">Permanently delete all projects and everything else the app keeps on a full-circle gesture.
 		Instant, with no confirmation and no undo.</string>
 
-	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation, so the warning says "delete"
-		(not "securely erase": an overwrite is not a guaranteed erase on flash). -->
+	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation. It says "delete", not "securely
+		erase": nothing is overwritten. -->
 	<string name="instant_wipe_arm_title">Enable Instant Wipe?</string>
 	<string name="instant_wipe_arm_message">While armed, drawing a full circle anywhere in the app immediately and permanently deletes all
 		your projects and everything else the app keeps: the terminal\'s files, including shell history, SSH keys and
