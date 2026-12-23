@@ -917,7 +917,6 @@
   <string name="loading_project">Carregando projeto…</string>
   <string name="project_directory_invalid">%s não é uma pasta de projeto Android válida. Abra outra pasta.</string>
   <string name="open_from_folder">Abrir de uma pasta</string>
-  <string name="msg_delete_selected_project">Tem certeza de que deseja excluir o(s) projeto(s) selecionado(s)? Esta ação não pode ser desfeita.</string>
   <string name="feedback_email">feedback@appdevforall.org</string>
   <string name="no_email_apps">Nenhum aplicativo de e-mail encontrado</string>
   <string name="msg_internet_access_required">É necessário acesso à internet.</string>
