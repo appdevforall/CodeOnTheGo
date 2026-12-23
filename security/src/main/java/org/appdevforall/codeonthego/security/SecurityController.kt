@@ -26,19 +26,15 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.MotionEvent
-import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.Toast
 import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Drives the Instant Hide (ADFA-40) triggers for one IDE activity: the three-finger tap, the
- * screen-off broadcast, the face-down sensor, and the inactivity timer. Any of them engages the
- * disguise. It also applies FLAG_SECURE while Instant Hide is armed (masking the IDE in Recents and
+ * screen-off broadcast and the face-down sensor. Any of them engages the disguise. It also applies FLAG_SECURE while Instant Hide is armed (masking the IDE in Recents and
  * blocking screenshots), unless the testing override file is present, in which case it leaves
  * screenshots working and warns once.
  *
@@ -47,18 +43,15 @@ import org.appdevforall.codeonthego.resources.R as ResR
  * @param gesturesEnabled false where the triggers must not fire; FLAG_SECURE still applies.
  * @param onHide covers what outlives the activity (floating windows, notifications); runs on every
  *   hide, before the disguise starts.
- * @param keyboardShown whether the soft keyboard shows over the activity.
  */
 internal class SecurityController(
 	private val activity: Activity,
 	private val gesturesEnabled: Boolean,
 	private val onHide: (Context) -> Unit,
 	private val state: HideState,
-	private val keyboardShown: (Activity) -> Boolean,
 ) {
 	companion object {
 		private const val TAG = "SecurityController"
-		private const val INACTIVITY_TIMEOUT_MS = 60_000L
 	}
 
 	// A read that fails counts as on, so every trigger still hides or wipes: an error hides or wipes.
@@ -80,25 +73,7 @@ internal class SecurityController(
 			?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 	private val faceDown = FaceDownDetector()
 
-	private val inactivityHandler = Handler(Looper.getMainLooper())
-	private val inactivityRunnable =
-		Runnable {
-			if (userMayBeActive()) resetInactivityTimer() else triggerInstantHide()
-		}
-
 	private var advisoryShown = false
-
-	// Typing on the soft keyboard reaches the keyboard's window, and so does the key that closes it, so
-	// its opening and closing are the input this window sees. Either one lays the window out again.
-	private var keyboardWasShown = false
-	private val keyboardWatcher =
-		ViewTreeObserver.OnGlobalLayoutListener {
-			val shown = keyboardShown(activity)
-			if (shown != keyboardWasShown) {
-				keyboardWasShown = shown
-				onUserInput()
-			}
-		}
 
 	private val sensorListener =
 		object : SensorEventListener {
@@ -149,10 +124,6 @@ internal class SecurityController(
 			hideDetector = GestureDetectorHelper.ThreeFingerTapDetector(activity) { triggerInstantHide() }
 			faceDown.reset()
 			gravitySensor?.let { sensorManager?.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI) }
-			keyboardWasShown = keyboardShown(activity)
-			activity.window.decorView.viewTreeObserver
-				.addOnGlobalLayoutListener(keyboardWatcher)
-			resetInactivityTimer()
 		} else {
 			hideDetector = null
 		}
@@ -160,14 +131,10 @@ internal class SecurityController(
 
 	fun onPause() {
 		sensorManager?.unregisterListener(sensorListener)
-		activity.window.decorView.viewTreeObserver
-			.removeOnGlobalLayoutListener(keyboardWatcher)
-		stopInactivityTimer()
 	}
 
 	fun onDestroy() {
 		sensorManager?.unregisterListener(sensorListener)
-		stopInactivityTimer()
 		screenOffReceiver?.let {
 			runCatching { activity.unregisterReceiver(it) }
 				.onFailure { e -> Log.w(TAG, "Failed to unregister the screen-off receiver", e) }
@@ -177,39 +144,9 @@ internal class SecurityController(
 
 	fun onTouchEvent(ev: MotionEvent) {
 		if (!gesturesEnabled) return
-		if (enabled) {
-			resetInactivityTimer()
-			hideDetector?.onTouchEvent(ev)
-		}
-		if (wipeEnabled) {
-			wipeDetector.onTouchEvent(ev)
-		}
+		if (enabled) hideDetector?.onTouchEvent(ev)
+		if (wipeEnabled) wipeDetector.onTouchEvent(ev)
 	}
-
-	/** Any input other than a touch on the activity's window: a key, a mouse or trackball move. */
-	fun onUserInput() {
-		if (triggersOn) resetInactivityTimer()
-	}
-
-	/** The window getting the focus back from a dialog or popup, which took input the window never saw. */
-	fun onWindowFocusChanged(hasFocus: Boolean) {
-		if (hasFocus) onUserInput()
-	}
-
-	private fun resetInactivityTimer() {
-		stopInactivityTimer()
-		if (triggersOn) inactivityHandler.postDelayed(inactivityRunnable, INACTIVITY_TIMEOUT_MS)
-	}
-
-	/**
-	 * Whether the user may still be at the screen although no input reached its window: typing on the
-	 * soft keyboard, whose touches go to the keyboard's window, or working in a dialog or popup, which
-	 * holds the focus. A phone left like that still hides when its screen times out, through the
-	 * screen-off trigger. Closing either restarts the minute.
-	 */
-	private fun userMayBeActive(): Boolean = keyboardShown(activity) || !activity.hasWindowFocus()
-
-	private fun stopInactivityTimer() = inactivityHandler.removeCallbacks(inactivityRunnable)
 
 	private fun triggerInstantHide() {
 		// Every IDE activity keeps a screen-off receiver while paused, so one broadcast reaches them all;

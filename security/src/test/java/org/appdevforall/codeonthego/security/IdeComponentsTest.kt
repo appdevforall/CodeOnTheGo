@@ -1,0 +1,141 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.appdevforall.codeonthego.security
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.pm.ComponentInfo
+import android.content.pm.PackageManager
+import android.content.pm.ProviderInfo
+import android.content.pm.ServiceInfo
+import com.google.common.truth.Truth.assertThat
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+
+@RunWith(RobolectricTestRunner::class)
+class IdeComponentsTest {
+	private class FakeState(
+		override var armed: Boolean = true,
+		override var wipeArmed: Boolean = false,
+		override var hidden: Boolean = true,
+	) : HideState {
+		override fun neutralized(context: Context): Boolean = false
+	}
+
+	private val context: Context = RuntimeEnvironment.getApplication()
+	private val pm = context.packageManager
+	private val ideProcess = context.packageName
+	private val disguiseProcess = context.packageName + ":disguise"
+
+	// The IDE's process: what the system or another app could start it with.
+	private val bootReceiver = ComponentName(context, "org.example.BootReceiver")
+	private val filesProvider = ComponentName(context, "org.example.FilesProvider")
+	private val ideService = ComponentName(context, "org.example.IdeService")
+	private val openWith = ComponentName(context, "org.example.OpenWithActivity")
+
+	// Left alone: the disguise's process, a launcher alias and the activity it opens.
+	private val disguiseService = ComponentName(context, "org.example.DisguiseService")
+	private val alias = ComponentName(context, "org.example.LauncherAlias")
+	private val aliasTarget = ComponentName(context, "org.example.LauncherActivity")
+	private val disguise = ComponentName(context, CryptogramActivity::class.java)
+
+	private val ide = listOf(bootReceiver, filesProvider, ideService, openWith)
+	private val kept = listOf(disguiseService, alias, aliasTarget, disguise)
+
+	private val state = FakeState()
+	private val realCheck = Neutralization.check
+
+	private fun <T : ComponentInfo> T.at(
+		component: ComponentName,
+		process: String,
+	): T =
+		apply {
+			name = component.className
+			packageName = context.packageName
+			processName = process
+			applicationInfo = context.applicationInfo
+		}
+
+	@Before
+	fun install() {
+		val shadow = shadowOf(pm)
+		shadow.addOrUpdateReceiver(ActivityInfo().at(bootReceiver, ideProcess))
+		shadow.addOrUpdateProvider(ProviderInfo().at(filesProvider, ideProcess).apply { authority = "org.example.files" })
+		shadow.addOrUpdateService(ServiceInfo().at(ideService, ideProcess))
+		shadow.addOrUpdateActivity(ActivityInfo().at(openWith, ideProcess))
+		shadow.addOrUpdateService(ServiceInfo().at(disguiseService, disguiseProcess))
+		shadow.addOrUpdateActivity(ActivityInfo().at(aliasTarget, ideProcess))
+		shadow.addOrUpdateActivity(ActivityInfo().at(alias, ideProcess).apply { targetActivity = aliasTarget.className })
+		InstantHide.state = state
+		// Not wiped: the exit refuses on a wiped install.
+		Neutralization.check = { false }
+	}
+
+	@After
+	fun restore() {
+		InstantHide.state = PreferencesHideState
+		Neutralization.check = realCheck
+	}
+
+	private fun stateOf(component: ComponentName) = pm.getComponentEnabledSetting(component)
+
+	@Test
+	fun `a hide switches off what runs in the IDE's process, and nothing of the disguise's or the launcher's`() {
+		IdeComponents.switchOff(context) { true }
+
+		ide.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED) }
+		kept.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
+	}
+
+	@Test
+	fun `switching back on gives each component what its manifest says`() {
+		IdeComponents.switchOff(context) { true }
+
+		IdeComponents.switchOn(context)
+
+		(ide + kept).forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
+	}
+
+	@Test
+	fun `a switch-off that comes after the exit leaves the IDE's components on`() {
+		IdeComponents.switchOff(context) { false }
+
+		ide.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
+	}
+
+	@Test
+	fun `the exit switches the IDE's components back on`() {
+		IdeComponents.switchOff(context) { true }
+		val game = Robolectric.buildActivity(CryptogramActivity::class.java).setup().get()
+
+		CryptogramActivity::class.java
+			.getDeclaredMethod("exitDisguiseMode")
+			.apply { isAccessible = true }
+			.invoke(game)
+
+		assertThat(state.hidden).isFalse()
+		ide.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
+	}
+}

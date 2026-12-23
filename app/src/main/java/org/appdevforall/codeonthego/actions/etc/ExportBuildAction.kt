@@ -163,10 +163,27 @@ class ExportBuildAction(
 			) { _, which ->
 				if (which == 0) {
 					IntentUtils.shareFile(activity, output.file, output.kind.mimeType)
-				} else if (!isBuilding()) {
-					activity.activityScope.launch(Dispatchers.IO) { copyToDownload(activity, output, name) }
+				} else {
+					confirmCopyOut(activity) {
+						if (!isBuilding()) activity.activityScope.launch(Dispatchers.IO) { copyToDownload(activity, output, name) }
+					}
 				}
 			}.setNegativeButton(android.R.string.cancel, null)
+			.show()
+	}
+
+	/** Copies at once, or asks first when the copy would land where Instant Hide does not reach. */
+	private fun confirmCopyOut(
+		activity: EditorHandlerActivity,
+		copy: () -> Unit,
+	) {
+		val warning = BuildExport.copyOutWarning() ?: return copy()
+		DialogUtils
+			.newMaterialDialogBuilder(activity)
+			.setTitle(R.string.instant_security_copy_out_title)
+			.setMessage(warning)
+			.setPositiveButton(R.string.instant_security_copy_anyway) { _, _ -> copy() }
+			.setNegativeButton(android.R.string.cancel, null)
 			.show()
 	}
 

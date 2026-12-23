@@ -8,8 +8,8 @@
 	<string name="idepref_security_summary">Quickly disguise the IDE in an emergency</string>
 	<string name="idepref_security_emergency_group">Emergency hiding</string>
 	<string name="idepref_security_instantHide_title">Instant Hide</string>
-	<string name="idepref_security_instantHide_summary">Disguise the app as a puzzle game on a three-finger tap, screen off, face-down, or one minute
-		idle. A slow double three-finger tap returns to the IDE.</string>
+	<string name="idepref_security_instantHide_summary">Disguise the app as a puzzle game on a three-finger tap, screen off, or face-down. A
+		slow double three-finger tap returns to the IDE.</string>
 	<string name="idepref_security_instantWipe_title">Instant Wipe</string>
 	<string name="idepref_security_instantWipe_summary">Permanently delete all projects and everything else the app keeps on a full-circle gesture.
 		Instant, with no confirmation and no undo.</string>
@@ -50,6 +50,12 @@
 	<!-- The same, said by Settings as Instant Wipe is turned on, while the delete runs: %1$s, %2$s and %3$s as above. -->
 	<string name="instant_wipe_clone_stopping">Instant Wipe stopped the clone of %1$s into %2$s and is deleting what it wrote. While
 		Instant Wipe is on, projects can only be in %3$s.</string>
+
+	<!-- Asked before a build is copied to the Download folder while Instant Hide is on. -->
+	<string name="instant_security_copy_out_title">Copy out of the app?</string>
+	<string name="instant_security_copy_anyway">Copy anyway</string>
+	<string name="instant_hide_copy_out">Instant Hide won\'t hide this copy. It stays in the Download folder under its own name, where
+		anyone who looks through the phone\'s files can see it.</string>
 
 	<!-- Safe gesture rehearsal shown when arming Instant Hide; nothing is actually hidden. -->
 	<string name="practice_hide_instructions">Practice Instant Hide: tap the screen with three fingers at once to disguise the app.</string>

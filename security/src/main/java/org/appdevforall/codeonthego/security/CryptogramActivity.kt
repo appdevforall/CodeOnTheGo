@@ -445,7 +445,8 @@ class CryptogramActivity : AppCompatActivity() {
 		// prefs and no marker, so the exit gesture works for them as before.
 		if (Neutralization.isNeutralized(this)) return
 
-		SecurityPreferences.isHiddenStateActive = false
+		InstantHide.state.hidden = false
+		IdeComponents.switchOn(this)
 		LauncherAliasManager.setStealthMode(this, false)
 
 		val launch =

@@ -19,6 +19,8 @@ package org.appdevforall.codeonthego.security
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
@@ -27,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -38,6 +41,7 @@ class DisguiseProcessTest {
 	private val originalName = DisguiseProcess.processName
 	private val originalKillIde = DisguiseProcess.killIde
 	private val originalExit = DisguiseProcess.exit
+	private val originalHidden = DisguiseProcess.hidden
 
 	// One entry per time the IDE was ended; the end runs on a thread of its own.
 	private val ends = LinkedBlockingQueue<Unit>()
@@ -54,6 +58,7 @@ class DisguiseProcessTest {
 		DisguiseProcess.processName = originalName
 		DisguiseProcess.killIde = originalKillIde
 		DisguiseProcess.exit = originalExit
+		DisguiseProcess.hidden = originalHidden
 	}
 
 	private fun inProcess(name: String) {
@@ -87,6 +92,33 @@ class DisguiseProcessTest {
 
 		disguise.pause().resume()
 		awaitEnd()
+	}
+
+	@Test
+	fun `once the IDE is ended, nothing can start it again while the disguise is up`() {
+		val receiver = ComponentName(context, "org.example.BootReceiver")
+		shadowOf(context.packageManager).addOrUpdateReceiver(
+			ActivityInfo().apply {
+				name = receiver.className
+				packageName = context.packageName
+				processName = context.packageName
+				applicationInfo = context.applicationInfo
+			},
+		)
+		DisguiseProcess.hidden = { true }
+		inProcess(disguiseProcess)
+
+		Robolectric.buildActivity(CryptogramActivity::class.java).setup()
+		awaitEnd()
+
+		val deadline = System.currentTimeMillis() + 5_000
+		while (context.packageManager.getComponentEnabledSetting(receiver) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
+			System.currentTimeMillis() < deadline
+		) {
+			Thread.sleep(10)
+		}
+		assertThat(context.packageManager.getComponentEnabledSetting(receiver))
+			.isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
 	}
 
 	@Test

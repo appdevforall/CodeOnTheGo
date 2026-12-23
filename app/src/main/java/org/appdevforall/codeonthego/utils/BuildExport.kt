@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.utils
 
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.models.ApkMetadata
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.cotg.quickbuild.data.ProxyAppInfo
@@ -14,6 +15,14 @@ import java.io.IOException
  */
 internal object BuildExport {
 	private val log = LoggerFactory.getLogger(BuildExport::class.java)
+
+	/**
+	 * What to tell the user before a copy to the Download folder, or null when nothing needs saying.
+	 * While Instant Hide is on (ADFA-40) the copy stays there under its own name, out of the disguise's
+	 * reach, so the user chooses. A check that fails counts as on.
+	 */
+	fun copyOutWarning(hideOn: () -> Boolean = { SecurityPreferences.instantHideEnabled }): Int? =
+		if (runCatching(hideOn).getOrDefault(true)) R.string.instant_hide_copy_out else null
 
 	/** A kind of build output, with what a share or a copy of it needs. */
 	enum class Kind(

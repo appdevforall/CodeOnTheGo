@@ -35,7 +35,13 @@ object DisguiseProcess {
 	internal var processName: () -> String? = { Application.getProcessName() }
 
 	/** Whether this is the disguise's process. The Application asks, to start nothing of the IDE in it. */
-	fun isCurrent(context: Context): Boolean = processName() == context.packageName + SUFFIX
+	fun isCurrent(context: Context): Boolean = runsIn(processName(), context)
+
+	/** Whether [process], a component's process name, is the disguise's. */
+	internal fun runsIn(
+		process: String?,
+		context: Context,
+	): Boolean = process == context.packageName + SUFFIX
 
 	/** Kills the IDE's processes and clears what they posted. A test replaces it. */
 	internal var killIde: (Context) -> Unit = { context ->
@@ -45,13 +51,23 @@ object DisguiseProcess {
 	}
 
 	/**
+	 * Whether the disguise is still up: hidden, or wiped for good, whose settings, the hidden flag among
+	 * them, the wipe deleted. A test replaces it. A check that fails says it is.
+	 */
+	internal var hidden: (Context) -> Boolean = { runCatching { InstantHide.isHidden(it) }.getOrDefault(true) }
+
+	/**
 	 * Ends the IDE, on a thread of its own: the kill waits for the processes to exit. Only in the
-	 * disguise's process, the one place the IDE is not running.
+	 * disguise's process, the one place the IDE is not running. Then switches off what could start the
+	 * IDE's process again while the disguise is up.
 	 */
 	fun endIde(context: Context) {
 		if (!isCurrent(context)) return
 		val app = context.applicationContext
-		Thread({ runCatching { killIde(app) } }, "EndIde").start()
+		Thread({
+			runCatching { killIde(app) }
+			IdeComponents.switchOff(app) { hidden(app) }
+		}, "EndIde").start()
 	}
 
 	/** Ends this process. A test replaces it. */

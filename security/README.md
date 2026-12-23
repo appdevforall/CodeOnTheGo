@@ -1,7 +1,7 @@
 # :security
 
 Instant Hide (ADFA-40): a single, eyes-free way to disguise the IDE for a user who may be in
-danger. Any of four triggers swaps Code On The Go to a working offline cryptogram game ("Code
+danger. Any of three triggers swaps Code On The Go to a working offline cryptogram game ("Code
 Breaker"), swaps the launcher name/icon, and masks the app in Recents. The disguise persists across
 restarts and reboots until the user performs the exit gesture. Instant Hide is **off by default**;
 the user arms it in Settings → Security.
@@ -26,11 +26,6 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright
   reading, so a phone already face down when a screen opens (held overhead, lying on your back) does
   not fire.
-- **60s inactivity**: a `Handler` reset by every touch, key and mouse event on the window. When it runs
-  out while the soft keyboard is showing or a dialog or popup has the focus, it starts again instead
-  of hiding, since those take input the window never sees. The keyboard opening or closing, and the
-  window getting the focus back, reset it too. A phone left like that still hides when its screen
-  times out.
 
 Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
@@ -63,6 +58,17 @@ process may be killed before a queued write lands. The exit gesture writes it th
 the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this one read the settings
 before the IDE ran again, and a stale copy would miss a feature turned on since, or undo settings
 changed since when written back.
+
+Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
+switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no
+broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, and the system
+file picker no longer lists the IDE's documents provider: that root, the terminal's home folder, showed
+under the app's real name and icon, and anyone could browse it while the app was hidden. The disguise's
+own process keeps its components; the launcher aliases, and the activity they open, are
+`LauncherAliasManager`'s. The exit switches the components back to what the manifest declares before it
+starts the IDE. Only WorkManager sets one of them at run time, its job service, which it switches on
+again whenever it starts. Both run under one lock, and a switch-off that comes after the exit leaves the
+components on.
 
 ## Telemetry
 
@@ -248,9 +254,6 @@ The CPU profiler, an experiment that is off unless `CodeOnTheGo.exp` is present,
 shell user through Shizuku. A hide or a wipe cannot end it: a profile being recorded goes on, and its
 file in `/data/local/tmp` stays.
 
-While the app is hidden but not wiped, a broadcast to one of its receivers starts the IDE's main process
-in the background, with nothing on screen; the disguise ends it the next time it comes to the front.
-
 A hide ends the IDE wherever it is. A Git operation cut short can leave a `.lock` file in the project's
 `.git` folder, and Git then refuses that repository until the file is deleted; a clone into the projects
 folder leaves the folder it was writing, which a new clone into it refuses as not empty.
@@ -263,6 +266,13 @@ disguise fails partway, leaving no stealth icon, or if someone with root enables
 again, clearing the app's data afterwards leaves no tamper signature: the markers, which a data clear
 removes, were the only record of the wipe.
 
+A build copied to the Download folder keeps its own name there, out of the disguise's reach, so
+Export asks first while Instant Hide is on: Copy anyway, or Cancel. Sharing a build sends it wherever
+the user picks, and asks nothing.
+
+The stealth icon opens `StealthSplashActivity`, in the IDE's process, which the disguise then ends again;
+its `Application` and libraries start up meanwhile, showing nothing.
+
 ## Pieces
 
 | File | Role |
@@ -273,10 +283,11 @@ removes, were the only record of the wipe.
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
-| `SecurityController.kt` | Owns the hide triggers, the inactivity timer, the `FLAG_SECURE` policy, and the wipe circle detector. |
+| `SecurityController.kt` | Owns the hide triggers, the `FLAG_SECURE` policy, and the wipe circle detector. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` (FLAG_SECURE) and `CodeOnTheGo.nowipe` (debug-only wipe dry-run) magic-file checks. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
+| `IdeComponents.kt` | Switches the IDE's components off while the disguise is up, and back on at the exit (unit-tested). |
 | `Wiper.kt` | Runs the wipe in the disguise's process, killing the app's other processes before and during it (unit-tested). |
 | `WipeJob.kt` | Keeps the wipe's process from being cached and frozen once the game leaves the screen, and starts the wipe if the disguise could not (unit-tested). |
 | `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: overwrite-then-delete of the user's work, then the app's storage emptied but the markers (unit-tested). |
