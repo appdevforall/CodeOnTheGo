@@ -118,7 +118,12 @@ class CloneRepositoryViewModel(
 
 		viewModelScope.launch {
 			var hasCloned = false
-			val clone = RunningClones.start(normalizedUrl, destDir, cloneAllowed)
+			// What the clone wrote: a folder that was there already was empty.
+			val written = { if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir) }
+			val clone =
+				RunningClones.start(normalizedUrl, destDir, cloneAllowed) {
+					written().forEach { runCatching { SecureShredder.shredTree(it) } }
+				}
 			_uiState.update {
 				CloneRepoUiState.Cloning(
 					url = normalizedUrl,
@@ -194,7 +199,7 @@ class CloneRepositoryViewModel(
 						}
 					}
 
-				GitRepositoryManager.cloneRepository(normalizedUrl, destDir, credentials, progressMonitor)
+				GitRepositoryManager.cloneRepository(normalizedUrl, destDir, credentials, progressMonitor) { clone.stopped }
 
 				if (!destDir.exists()) {
 					throw Exception("Destination directory was not created.")
@@ -262,8 +267,7 @@ class CloneRepositoryViewModel(
 				try {
 					if (stopped || !hasCloned) {
 						withContext(if (stopped) NonCancellable + Dispatchers.IO else Dispatchers.IO) {
-							val written = if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir)
-							written.forEach {
+							written().forEach {
 								if (stopped) runCatching { SecureShredder.shredTree(it) } else deleteWithoutFollowingLinks(it)
 							}
 						}

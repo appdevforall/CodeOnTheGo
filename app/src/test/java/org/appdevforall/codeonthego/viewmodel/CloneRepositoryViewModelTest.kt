@@ -10,6 +10,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
@@ -46,6 +47,8 @@ import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(JUnit4::class)
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -167,7 +170,7 @@ class CloneRepositoryViewModelTest {
 			val url = "https://github.com/username/newproject.git"
 
 			coEvery {
-				GitRepositoryManager.cloneRepository(any(), any(), any(), any())
+				GitRepositoryManager.cloneRepository(any(), any(), any(), any(), any())
 			} returns mockk()
 
 			viewModel.cloneRepository(url, folder.absolutePath)
@@ -183,6 +186,7 @@ class CloneRepositoryViewModelTest {
 					destDir = any(),
 					credentialsProvider = null,
 					progressMonitor = any(),
+					stopped = any(),
 				)
 			}
 		}
@@ -193,7 +197,7 @@ class CloneRepositoryViewModelTest {
 			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
 			val folder = tempFolder.newFolder("Outside")
 			val monitors = mutableListOf<ProgressMonitor?>()
-			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors)) } answers {
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors), any()) } answers {
 				// JGit asks the monitor whether to stop as it fetches and checks out.
 				assertFalse(monitors.single()!!.isCancelled)
 				RunningClones.stopOutside(Environment.PROJECTS_DIR)
@@ -219,7 +223,7 @@ class CloneRepositoryViewModelTest {
 	): Pair<File, List<RunningClones.Clone>> {
 		val fetched = File(folder, "README.md")
 		var stopped = emptyList<RunningClones.Clone>()
-		coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
+		coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any(), any()) } answers {
 			fetched.writeText("fetched")
 			checkout()
 			if (arm) stopped = RunningClones.stopOutside(Environment.PROJECTS_DIR)
@@ -240,6 +244,49 @@ class CloneRepositoryViewModelTest {
 		}
 		return fetched to stopped
 	}
+
+	@Test
+	fun `a clone Instant Wipe stops is told to stop its transfer`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			val stopped = slot<() -> Boolean>()
+			var before = true
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any(), capture(stopped)) } answers {
+				before = stopped.captured()
+				RunningClones.stopOutside(Environment.PROJECTS_DIR)
+				throw TransportException("stopped")
+			}
+
+			viewModel.cloneRepository("https://github.com/username/newproject.git", tempFolder.newFolder("Outside").absolutePath)
+
+			assertFalse(before)
+			assertTrue(stopped.captured())
+		}
+
+	@Test
+	fun `what a clone Instant Wipe stops has written goes at once, while its transfer is stalled`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			val folder = tempFolder.newFolder("Outside")
+			val fetched = File(folder, "README.md")
+			val stalled = CountDownLatch(1)
+			var goneWhileStalled = false
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any(), any()) } answers {
+				fetched.writeText("fetched")
+				RunningClones.stopOutside(Environment.PROJECTS_DIR)
+				// The transfer is stalled: no read comes back for it to fail on.
+				val deadline = System.currentTimeMillis() + 2000
+				while (fetched.exists() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+				goneWhileStalled = !fetched.exists()
+				stalled.countDown()
+				throw TransportException("stopped")
+			}
+
+			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath)
+			stalled.await(5, TimeUnit.SECONDS)
+
+			assertTrue(goneWhileStalled)
+		}
 
 	@Test
 	fun `a clone Instant Wipe stops is deleted, finished or not, and the screen says why`() =
@@ -298,7 +345,7 @@ class CloneRepositoryViewModelTest {
 			allowed = false
 			val folder = tempFolder.newFolder("Outside")
 			val monitors = mutableListOf<ProgressMonitor?>()
-			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors)) } answers {
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors), any()) } answers {
 				File(folder, "README.md").writeText("fetched")
 				assertTrue(monitors.single()!!.isCancelled)
 				throw TransportException("cancelled")
@@ -345,7 +392,7 @@ class CloneRepositoryViewModelTest {
 			val errorMsg = "Network Timeout"
 
 			coEvery {
-				GitRepositoryManager.cloneRepository(any(), any(), any(), any())
+				GitRepositoryManager.cloneRepository(any(), any(), any(), any(), any())
 			} throws Exception(errorMsg)
 
 			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath)
@@ -364,7 +411,7 @@ class CloneRepositoryViewModelTest {
 			val url = "https://github.com/username/newproject.git"
 
 			coEvery {
-				GitRepositoryManager.cloneRepository(any(), any(), any(), any())
+				GitRepositoryManager.cloneRepository(any(), any(), any(), any(), any())
 			} returns mockk()
 
 			viewModel.cloneRepository(
@@ -384,6 +431,7 @@ class CloneRepositoryViewModelTest {
 					destDir = folder,
 					credentialsProvider = ofType(UsernamePasswordCredentialsProvider::class),
 					progressMonitor = any(),
+					stopped = any(),
 				)
 			}
 		}
@@ -406,7 +454,7 @@ class CloneRepositoryViewModelTest {
 			val folder = File(tempFolder.root, "MissingFolder")
 
 			coEvery {
-				GitRepositoryManager.cloneRepository(any(), any(), any(), any())
+				GitRepositoryManager.cloneRepository(any(), any(), any(), any(), any())
 			} returns mockk()
 
 			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath)

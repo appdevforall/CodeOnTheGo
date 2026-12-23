@@ -148,8 +148,10 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
 - **Only the projects folder**: the wipe deletes projects only there, so while Instant Wipe is on no
   project can be opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder
   is checked, so its name cannot lead out), and the editor closes one left open. Turning it on stops a
-  clone running outside the projects folder (`RunningClones`): the clone overwrites and deletes what it
-  wrote, even once its screen is gone, and Settings then says which clone stopped and why
+  clone running outside the projects folder (`RunningClones`): what it has written is overwritten and
+  deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
+  `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
+  ends, even once its screen is gone, and Settings then says which clone stopped and why
   (`StoppedClonesNotice`), as does the clone screen. It also offers to delete, after two confirmations,
   the projects Recents lists elsewhere (`OutsideProjectsOffer`; one offer is up at a time, and one the
   screen loses before it is answered shows again). A build is not copied to Downloads either
@@ -210,6 +212,9 @@ not killed. A file whose name is not valid UTF-8 cannot be reached through Java 
 with the folders holding it. In each of these cases the wipe deletes anyway and reports nothing:
 waiting longer leaves the work on a phone that may be taken, and a report could tell an observer that a
 wipe ran.
+
+A clone over a transport other than HTTP(S), such as `git://`, has no read to fail, so it stops only
+at the end of an object; what it writes until then is deleted when it ends.
 
 After the wipe, a broadcast to one of the app's receivers still starts its main process. The IDE stays
 down, but the libraries that start before `Application.onCreate` (Firebase, the profile installer)

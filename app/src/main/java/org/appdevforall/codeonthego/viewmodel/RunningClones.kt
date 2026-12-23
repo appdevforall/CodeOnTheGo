@@ -12,6 +12,7 @@ internal object RunningClones {
 	class Clone(
 		val url: String,
 		val dir: File,
+		private val onStop: () -> Unit = {},
 	) {
 		@Volatile var stopped = false
 			private set
@@ -19,8 +20,14 @@ internal object RunningClones {
 		/** Completes once the clone has ended and, when stopped, deleted what it wrote. */
 		val ended = CompletableDeferred<Unit>()
 
+		/**
+		 * Stops the clone, and runs [onStop] at once on a thread of its own: a stalled transfer never
+		 * reaches its next read, so what it has written already must not wait for it to end.
+		 */
 		internal fun stop() {
+			if (stopped) return
 			stopped = true
+			Thread({ runCatching(onStop) }, "StopClone").start()
 		}
 	}
 
@@ -29,13 +36,15 @@ internal object RunningClones {
 	/**
 	 * Lists a clone as it starts. One [allowed] refuses starts stopped: the clone screen refuses a folder
 	 * outside the projects folder while Instant Wipe is on, but Instant Wipe may have been turned on since.
+	 * [onStop] deletes what the clone has written so far.
 	 */
 	fun start(
 		url: String,
 		dir: File,
 		allowed: (File) -> Boolean,
+		onStop: () -> Unit = {},
 	): Clone =
-		Clone(url, dir).also {
+		Clone(url, dir, onStop).also {
 			synchronized(this) {
 				running += it
 				if (!allowed(dir)) it.stop()
