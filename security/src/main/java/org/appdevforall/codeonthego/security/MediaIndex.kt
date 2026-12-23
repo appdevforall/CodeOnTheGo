@@ -21,6 +21,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.MediaStore
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Deletes through shared storage's index, MediaStore, what it holds under a folder (ADFA-6510).
@@ -44,13 +45,16 @@ object MediaIndex {
 
 	/**
 	 * Deletes [root] and what MediaStore indexes under it, the user's files first, then, with [caches],
-	 * Gradle's output. Never throws.
+	 * Gradle's output. A [root] that is a symbolic link is left alone: no delete of the app's follows a
+	 * link ([SecureShredder] removes the link only), and its canonical path would name what it points to.
+	 * Never throws.
 	 */
 	fun delete(
 		resolver: ContentResolver,
 		root: File,
 		caches: Boolean = true,
 	) {
+		if (runCatching { Files.isSymbolicLink(root.toPath()) }.getOrDefault(true)) return
 		val files = runCatching { files() }.getOrNull() ?: return
 		val args = runCatching { selectionArgs(root) }.getOrNull() ?: return
 		(if (caches) selections else selections.take(1)).forEach { selection -> runCatching { resolver.delete(files, selection, args) } }

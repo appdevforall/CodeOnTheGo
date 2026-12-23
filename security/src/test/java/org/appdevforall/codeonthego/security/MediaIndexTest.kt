@@ -24,15 +24,21 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.provider.MediaStore
 import com.google.common.truth.Truth.assertThat
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import java.io.File
+import java.nio.file.Files
 
 @RunWith(RobolectricTestRunner::class)
 class MediaIndexTest {
+	@get:Rule
+	val tmp = TemporaryFolder()
+
 	/** MediaStore's files table, with each delete run on a real SQLite table. */
 	class FakeMediaStore : ContentProvider() {
 		private val db = SQLiteDatabase.create(null).apply { execSQL("CREATE TABLE files (_data TEXT)") }
@@ -124,6 +130,18 @@ class MediaIndexTest {
 		MediaIndex.delete(RuntimeEnvironment.getApplication().contentResolver, File(root), caches = false)
 
 		assertThat(store.after).containsExactly(listOf("$root/App/.gradle/8.7/lock", "$root/App/build/out.bin"))
+	}
+
+	@Test
+	fun `a folder that is a link is left alone, and what it points to stays`() {
+		val store = Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
+		val photos = tmp.newFolder("DCIM")
+		val project = Files.createSymbolicLink(File(tmp.root, "proj").toPath(), photos.toPath()).toFile()
+		store.add(photos.canonicalPath, "${photos.canonicalPath}/Camera/IMG_1.jpg")
+
+		MediaIndex.delete(RuntimeEnvironment.getApplication().contentResolver, project)
+
+		assertThat(store.uris).isEmpty()
 	}
 
 	@Test
