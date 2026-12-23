@@ -11,8 +11,8 @@
 	<string name="idepref_security_instantHide_summary">Disguise the app as a puzzle game on a three-finger tap, screen off, face-down, or one minute
 		idle. A slow double three-finger tap returns to the IDE.</string>
 	<string name="idepref_security_instantWipe_title">Instant Wipe</string>
-	<string name="idepref_security_instantWipe_summary">Permanently delete all projects on a full-circle gesture. Instant, with no confirmation and no
-		undo.</string>
+	<string name="idepref_security_instantWipe_summary">Permanently delete all projects and everything else the app keeps on a full-circle gesture.
+		Instant, with no confirmation and no undo.</string>
 
 	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation, so the warning says "delete"
 		(not "securely erase": an overwrite is not a guaranteed erase on flash). -->
@@ -41,6 +41,9 @@
 	<string name="instant_wipe_outside_failed">Could not delete:\n%1$s</string>
 	<!-- A clone running outside the projects folder as Instant Wipe is turned on: %1$s is the repository URL, %2$s the folder
 		it was cloning into, %3$s the projects folder's name. -->
+	<string name="instant_wipe_no_copy_to_download">While Instant Wipe is on, builds are not copied to Downloads, where a wipe cannot reach them.
+		Share
+		the build instead.</string>
 	<string name="instant_wipe_clone_stopped_title">Clone stopped</string>
 	<string name="instant_wipe_clone_stopped">Instant Wipe stopped the clone of %1$s into %2$s and deleted what it had written. While
 		Instant Wipe is on, projects can only be in %3$s.</string>

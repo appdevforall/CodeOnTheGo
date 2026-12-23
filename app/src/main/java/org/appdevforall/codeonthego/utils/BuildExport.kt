@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.utils
 
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
 import org.appdevforall.codeonthego.models.ApkMetadata
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.cotg.quickbuild.data.ProxyAppInfo
 import org.slf4j.LoggerFactory
 import java.io.File
@@ -126,9 +127,14 @@ internal object BuildExport {
 	 * that is taken, so an earlier export is never overwritten. The copy goes to a temporary name
 	 * first, so one that fails part-way never leaves a broken file under the export's name.
 	 *
+	 * Nothing is copied while Instant Wipe is on (ADFA-6510): [dir] is outside the app, where a wipe
+	 * cannot reach the copy.
+	 *
 	 * @param name the file name without its extension; characters a file name cannot hold are
 	 *   replaced.
+	 * @param wipeArmed whether Instant Wipe is on; a check that fails counts as on.
 	 * @return the copy.
+	 * @throws InstantWipeOn while Instant Wipe is on.
 	 * @throws IOException when [dir] cannot be created or the copy fails.
 	 */
 	fun copyTo(
@@ -136,8 +142,10 @@ internal object BuildExport {
 		dir: File,
 		name: String,
 		extension: String,
+		wipeArmed: () -> Boolean = { SecurityPreferences.instantWipeEnabled },
 		copy: (File, File) -> Unit = { from, to -> from.copyTo(to) },
 	): File {
+		if (runCatching(wipeArmed).getOrDefault(true)) throw InstantWipeOn()
 		if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create $dir")
 		val target = freeTarget(dir, safeFileName(name, "app"), extension)
 		val partial = File(dir, ".${target.name}.partial")
@@ -160,3 +168,6 @@ internal object BuildExport {
 			.map { n -> File(dir, if (n == 1) "$name.$extension" else "$name ($n).$extension") }
 			.first { !it.exists() }
 }
+
+/** A copy out of the app refused because Instant Wipe is on. */
+class InstantWipeOn : IOException("Instant Wipe is on")

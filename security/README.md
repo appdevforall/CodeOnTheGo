@@ -152,7 +152,8 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   wrote, even once its screen is gone, and Settings then says which clone stopped and why
   (`StoppedClonesNotice`), as does the clone screen. It also offers to delete, after two confirmations,
   the projects Recents lists elsewhere (`OutsideProjectsOffer`; one offer is up at a time, and one the
-  screen loses before it is answered shows again). What the terminal writes elsewhere on shared storage
+  screen loses before it is answered shows again). A build is not copied to Downloads either
+  (`BuildExport.copyTo`); sharing it still works. What the terminal writes elsewhere on shared storage
   is the user's to manage.
 - **Turning it on** also turns telemetry off and stops build scans, as Instant Hide does (see Telemetry),
   and erases the crash log; while it is on no crash is written there.
@@ -209,6 +210,13 @@ not killed. A file whose name is not valid UTF-8 cannot be reached through Java 
 with the folders holding it. In each of these cases the wipe deletes anyway and reports nothing:
 waiting longer leaves the work on a phone that may be taken, and a report could tell an observer that a
 wipe ran.
+
+After the wipe, a broadcast to one of the app's receivers still starts its main process. The IDE stays
+down, but the libraries that start before `Application.onCreate` (Firebase, the profile installer)
+write their own small files again: a Firebase heartbeat, measurement and phenotype settings. None holds
+user content, and the next start of the disguise, which ends that process, deletes them. Android also
+makes the empty `Android/data` and `Android/obb` folders named for the package whenever the app asks
+for them, as the wipe does.
 
 The tamper check needs a stealth icon in place of the real one. If the wipe's own switch to the
 disguise fails partway, leaving no stealth icon, or if someone with root enables the real icon
