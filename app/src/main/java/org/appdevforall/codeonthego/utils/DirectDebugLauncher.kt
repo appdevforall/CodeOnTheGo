@@ -235,13 +235,16 @@ class DirectDebugLauncher(
 					// exitProcess, not JDI exit, so ProcessExit closes the app's tasks first, or
 					// Android's cleanup after the death can restart the process unarmed or remove
 					// the task the new activity starts into. JDI exit only if that fails.
+					// A process that outlives both waits does not stop the launch (logged in
+					// awaitDeath): at worst the start reaches it unarmed and the launch ends as
+					// NotConnected, as for a suspended VM's process that outlives awaitGone.
 					if (!awaitDeath(client, askToExit = true)) {
 						vm.exitVm()
 						awaitDeath(client, askToExit = false)
 					}
 				} else if (outcome == Arm.ARMED) {
 					// After a maybe-armed reply the process is dead or dying (Phase 0); asking it to
-					// exit again would only cost the death timeout.
+					// exit again would only cost the death timeout. A survivor goes on as above.
 					awaitDeath(client, askToExit = true)
 				}
 				outcome
@@ -566,6 +569,7 @@ class DirectDebugLauncher(
 
 		override fun isDeclared(): Boolean =
 			runCatching { context.packageManager.resolveContentProvider(authority, 0)?.exported == true }
+				.onFailure { log.warn("Could not resolve the runtime provider {}", authority, it) }
 				.getOrDefault(false)
 
 		// The control channel the app connected, if it got that far: a breakpoint before
