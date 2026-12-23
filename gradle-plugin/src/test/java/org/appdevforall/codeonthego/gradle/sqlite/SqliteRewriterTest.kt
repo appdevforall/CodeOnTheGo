@@ -882,6 +882,55 @@ class SqliteRewriterTest {
 	}
 
 	@Test
+	fun `a cursor the app constructs itself is tainted, SQLiteCursor or a subclass of it`() {
+		val classes =
+			Compiler.compile(
+				listOf(
+					src(
+						"p.MyCursor",
+						"""
+						package p;
+						import android.database.sqlite.*;
+						public class MyCursor extends SQLiteCursor {
+							public MyCursor(SQLiteCursorDriver d, String t, SQLiteQuery q) { super(d, t, q); }
+						}
+						""",
+					),
+					src(
+						"p.News",
+						"""
+						package p;
+						import android.database.*;
+						import android.database.sqlite.*;
+						public class News {
+							Object constructed(SQLiteCursorDriver d, SQLiteQuery q) {
+								Cursor c = new SQLiteCursor(d, "t", q);
+								return (AbstractWindowedCursor) c;
+							}
+							Object subclassed(SQLiteCursorDriver d, SQLiteQuery q) {
+								Cursor c = new MyCursor(d, "t", q);
+								return (AbstractWindowedCursor) c;
+							}
+						}
+						""",
+					),
+				),
+			)
+		val withMyCursor =
+			ClassHierarchy { name ->
+				if (name == "p/MyCursor") {
+					listOf(A + "SQLiteCursor", "android/database/AbstractWindowedCursor", "java/lang/Object")
+				} else {
+					null
+				}
+			}
+		val e = assertThrows(SqliteRewriteException::class.java) { SqliteRewriter.rewrite(classes["p/News"]!!, withMyCursor) }
+		assertThat(e.message).contains("constructed")
+		assertThat(e.message).contains("subclassed")
+		assertThat(e.message).contains("cast of an SQLite cursor to android.database.AbstractWindowedCursor")
+	}
+
+	@Test
 	fun `taint of an SQLite cursor survives a join point`() {
 		val classes =
 			Compiler.compile(

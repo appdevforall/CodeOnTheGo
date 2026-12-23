@@ -1097,12 +1097,12 @@ object SqliteRewriter {
 
 		/**
 		 * The CHECKCASTs to AbstractWindowedCursor whose operand came from an SQLite API (a call on
-		 * one of the renamed classes returning a cursor, or a parameter or instance field declared as
-		 * SQLiteCursor), through locals and the stack, unless an `instanceof` of the cast's type proved
-		 * the operand on every path to the cast (see [GuardFrame]): `if (c instanceof X) ((X) c)`, `&&`,
-		 * `?:` and an early exit when it is false, but not `b || c instanceof X`, which reaches the cast
-		 * with `b` alone. Approximate: values that went through other calls, array elements or static
-		 * fields are not followed (a miss).
+		 * one of the renamed classes returning a cursor, a parameter or instance field declared as
+		 * SQLiteCursor, or a `new` of SQLiteCursor or a subclass of it), through locals and the stack,
+		 * unless an `instanceof` of the cast's type proved the operand on every path to the cast (see
+		 * [GuardFrame]): `if (c instanceof X) ((X) c)`, `&&`, `?:` and an early exit when it is false,
+		 * but not `b || c instanceof X`, which reaches the cast with `b` alone. Approximate: values that
+		 * went through other calls, array elements or static fields are not followed (a miss).
 		 */
 		fun cursorCastTaint(m: MethodNode): Set<AbstractInsnNode> {
 			val casts =
@@ -1130,6 +1130,14 @@ object SqliteRewriter {
 					): BasicValue? {
 						val r = super.newParameterValue(isInstanceMethod, local, type)
 						return if (r != null && type?.descriptor == "L${Rules.SQLITE_CURSOR};") TaintValue(r.type, true) else r
+					}
+
+					// BasicInterpreter answers a plain reference for NEW, so the class comes from the instruction
+					override fun newOperation(insn: AbstractInsnNode): BasicValue? {
+						val r = super.newOperation(insn)
+						val created = (insn as? TypeInsnNode)?.takeIf { it.opcode == Opcodes.NEW }?.desc
+						val cursor = created != null && isRenamedCursorType(Type.getObjectType(created))
+						return if (r != null && cursor) TaintValue(r.type, true) else r
 					}
 
 					override fun unaryOperation(
