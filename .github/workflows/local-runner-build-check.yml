@@ -4,12 +4,16 @@ name: Local runner build check
 # plugin-api jar with the same command as release-plugin-api.yml and stops there: nothing is
 # uploaded, released or pushed.
 #
-# Keep this workflow unable to change anything: a read-only token, no secrets, no publish steps.
+# Keep this workflow unable to change anything outside the runner: a read-only token, no secrets,
+# no publish steps. The build does write to the runner's own disk (SDK packages, Gradle caches).
+#
+# Manual runs only. No pull request event may start this job: the runner keeps its files between
+# jobs, so a pull request's own code must not run there.
+#
+# No workflow that publishes, releases, deploys, pushes or receives secrets may ever use the
+# adfa-macpro label.
 
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/local-runner-build-check.yml'
   workflow_dispatch:
 
 permissions:
