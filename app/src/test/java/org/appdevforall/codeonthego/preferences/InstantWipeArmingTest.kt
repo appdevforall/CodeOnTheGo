@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
+import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
@@ -98,7 +99,7 @@ class InstantWipeArmingTest {
 	}
 
 	@Test
-	fun `turning Instant Wipe on stops a clone outside the projects folder, and says which and why once it has ended`() {
+	fun `turning Instant Wipe on stops a clone outside the projects folder, and says which and why at once`() {
 		val outside = RunningClones.start("https://example.com/secret.git", tmp.newFolder("Work"), allowed = { true })
 		val inside = RunningClones.start("https://example.com/app.git", File(Environment.PROJECTS_DIR, "App"), allowed = { true })
 		try {
@@ -108,17 +109,30 @@ class InstantWipeArmingTest {
 
 			assertThat(outside.stopped).isTrue()
 			assertThat(inside.stopped).isFalse()
-			// The notice waits for the clone to have deleted what it wrote.
-			val early = ShadowDialog.getShownDialogs().filter { it !== before && it.isShowing && it.message().contains("secret.git") }
-			assertThat(early).isEmpty()
-
-			outside.ended.complete(Unit)
+			// The notice does not wait for the clone's delete to end: Settings may be gone by then.
+			assertThat(outside.ended.isCompleted).isFalse()
 			val notice = awaitDialog(before) { it.message().contains("secret.git") }
 			assertThat(notice.message()).contains(outside.dir.path)
+			assertThat(notice.message()).contains("is deleting what it wrote")
 		} finally {
 			RunningClones.end(outside)
 			RunningClones.end(inside)
 		}
+	}
+
+	@Test
+	fun `turning Instant Wipe off clears the list of deletes for the wipe to finish`() {
+		val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+		val screen = arm()
+
+		OutsideDeletes.during(context, listOf(File("/sdcard/Work/App"))) {
+			InstantWipe().onCreateView(screen).callChangeListener(false)
+		}
+		runCatching { OutsideDeletes.during(context, listOf(File("/sdcard/Work/Other"))) { error("cut short") } }
+		InstantWipe().onCreateView(screen).callChangeListener(false)
+
+		assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
+		assertThat(OutsideDeletes.pending(context)).isEmpty()
 	}
 
 	private fun Dialog.message(): String = findViewById<TextView>(android.R.id.message)?.text?.toString().orEmpty()

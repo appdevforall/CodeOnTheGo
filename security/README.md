@@ -120,17 +120,25 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
 
 - **Trigger** (`AppWipeService.trigger`): writes the `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
   markers, sets the hidden flag, switches to the stealth icon, closes the floating windows and masks the
-  notifications as a hide does, and starts the disguise with the wipe asked for (`Wiper.intent`). If the
-  disguise cannot start, the wipe runs in the IDE's process instead, behind the IDE screen left up.
+  notifications as a hide does, and starts the disguise with the wipe asked for (`Wiper.intent`). It also
+  schedules `WipeJob`, which runs in the disguise's process too: it starts the wipe there when the
+  disguise could not start, and keeps the wipe running once the game leaves the screen. A process with no
+  screen in front is cached, and from Android 14 a cached process is frozen within seconds; while the
+  system runs a job, its process is not cached, and nothing shows, where a foreground service would post
+  a notification naming the app. Only if neither can start does the wipe run in the IDE's process,
+  behind the IDE screen left up.
 - **Wipe** (`Wiper`, in the disguise's own process, `:disguise`): SIGKILLs every other process of the app
   first (`AppProcessKiller`: the IDE's, the tooling server and Gradle daemons, the Termux shells and what
   they started), and keeps killing any that starts again (a service Android restarts, the stealth icon
   tapped) until the wipe ends. Nothing of the IDE gets to save, clean up or write behind it: a clone,
   pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
-  the app holds (what they encrypted, the saved Git login, can never be read), overwrites then deletes
-  the projects folder, the crash log beside it (`idelog.txt`: stack traces name projects and files) and
-  the Recents DB (`SecureShredder`; the `build` and `.gradle` folders Gradle makes in the projects are
-  deleted without the overwrite, `GradleCacheDirs`), then empties all the app's own storage: its data
+  the app holds (what they encrypted, the saved Git login, can never be read), empties the settings
+  folders on both storages (the Git name and email, the last project and its open files, the plugins'
+  settings: the shred that follows can take minutes), overwrites then deletes the projects folder, the
+  crash log beside it (`idelog.txt`: stack traces name projects and files), the Recents DB and what the IDE
+  was deleting outside the projects folder as it ended (`OutsideDeletes`, below) (`SecureShredder`; the
+  `build` and `.gradle` folders Gradle makes in the projects are deleted without the overwrite,
+  `GradleCacheDirs`), then empties all the app's own storage: its data
   folder (settings, the terminal's home and prefix, the code indexes, the build output, the plugins and
   their data, the caches), its device-protected storage, and its folders on shared storage
   (`Android/data`, `obb`, `media`). Only the two markers are kept. An error on one step, an `Error` too,
@@ -153,12 +161,15 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   clone running outside the projects folder (`RunningClones`): what it has written is overwritten and
   deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
   `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
-  ends, even once its screen is gone, and Settings then says which clone stopped and why
-  (`StoppedClonesNotice`), as does the clone screen. It also offers to delete, after two confirmations,
+  ends, even once its screen is gone. Settings says at once which clone stopped and why
+  (`StoppedClonesNotice`), and the clone screen says it too once the delete has ended. It also offers to
+  delete, after two confirmations,
   the projects Recents lists elsewhere (`OutsideProjectsOffer`; one offer is up at a time, and one the
   screen loses before it is answered shows again). A build is not copied to Downloads either
   (`BuildExport.copyTo`); sharing it still works. What the terminal writes elsewhere on shared storage
-  is the user's to manage.
+  is the user's to manage. Each delete outside the projects folder, a stopped clone's or the offer's, is
+  listed on disk while it runs (`OutsideDeletes`): a hide or a wipe that ends the IDE midway leaves the
+  rest to the next wipe. Turning Instant Wipe off clears the list.
 - **Turning it on** also turns telemetry off and stops build scans, as Instant Hide does (see Telemetry),
   and erases the crash log; while it is on no crash is written there.
 - **Neutralize** (`NeutralizationMarker`): every activity, not only the launcher, goes to the disguise
@@ -225,6 +236,26 @@ user content, and the next start of the disguise, which ends that process, delet
 makes the empty `Android/data` and `Android/obb` folders named for the package whenever the app asks
 for them, as the wipe does.
 
+Android stops a job after about ten minutes. A wipe still running then goes on while the game is in
+front; behind it, the process can freeze until the job runs again, which Android does after a pause.
+
+If neither the disguise nor `WipeJob` can start, the wipe runs in the IDE's process: the IDE's own
+threads can write behind it, and a crash ends it, until the disguise next starts and wipes again.
+
+The CPU profiler, an experiment that is off unless `CodeOnTheGo.exp` is present, runs `simpleperf` as the
+shell user through Shizuku. A hide or a wipe cannot end it: a profile being recorded goes on, and its
+file in `/data/local/tmp` stays.
+
+While the app is hidden but not wiped, a broadcast to one of its receivers starts the IDE's main process
+in the background, with nothing on screen; the disguise ends it the next time it comes to the front.
+
+A hide ends the IDE wherever it is. A Git operation cut short can leave a `.lock` file in the project's
+`.git` folder, and Git then refuses that repository until the file is deleted; a clone into the projects
+folder leaves the folder it was writing, which a new clone into it refuses as not empty.
+
+Apps the user built and installed stay installed after a wipe: Android lets one app uninstall another
+only once the user confirms, and the dialog would name the wipe.
+
 The tamper check needs a stealth icon in place of the real one. If the wipe's own switch to the
 disguise fails partway, leaving no stealth icon, or if someone with root enables the real icon
 again, clearing the app's data afterwards leaves no tamper signature: the markers, which a data clear
@@ -245,6 +276,7 @@ removes, were the only record of the wipe.
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
 | `Wiper.kt` | Runs the wipe in the disguise's process, killing the app's other processes before and during it (unit-tested). |
+| `WipeJob.kt` | Keeps the wipe's process from being cached and frozen once the game leaves the screen, and starts the wipe if the disguise could not (unit-tested). |
 | `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: overwrite-then-delete of the user's work, then the app's storage emptied but the markers (unit-tested). |
 | `GradleCacheDirs.kt` | Which folders in a project are Gradle's, fast-deleted rather than overwritten (unit-tested). |
 | `AppProcessKiller.kt` | Kills the app's other processes and waits for them to exit (unit-tested). |

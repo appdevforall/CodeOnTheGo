@@ -1,0 +1,59 @@
+package org.appdevforall.codeonthego.app
+
+import android.content.Context
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/**
+ * What the IDE is deleting outside the projects folder for Instant Wipe (ADFA-6510): a clone turning it on
+ * stopped, or the projects the user chose to delete. Listed on disk while the delete runs: a hide or a wipe
+ * ends the IDE at once, and the next wipe then deletes the rest ([AppWipeService.plan]), which it would
+ * otherwise never reach. Turning Instant Wipe off clears the list: what is left is the user's again.
+ */
+object OutsideDeletes {
+	/** The list, beside the wipe marker: kept from backups, and emptied by the wipe once it is read. */
+	internal fun file(context: Context): File = File(context.noBackupFilesDir, "outside-deletes")
+
+	/** Runs [delete] with [targets] on the list, and takes them off once it returns; one that throws leaves them. */
+	fun <T> during(
+		context: Context,
+		targets: List<File>,
+		delete: () -> T,
+	): T {
+		update(context) { it + targets.map { file -> file.absolutePath } }
+		val result = delete()
+		update(context) { list -> targets.fold(list) { left, file -> left - file.absolutePath } }
+		return result
+	}
+
+	/** What deletes the IDE did not live to end left behind. Never throws. */
+	fun pending(context: Context): List<File> =
+		runCatching {
+			file(context).takeIf { it.exists() }?.readLines().orEmpty().filter { it.isNotBlank() }.map(::File)
+		}.getOrDefault(emptyList())
+
+	fun clear(context: Context) {
+		update(context) { emptyList() }
+	}
+
+	// Whole or not at all, written aside and renamed over the list: a path cut short would name another
+	// folder, and the wipe would delete it.
+	@Synchronized
+	private fun update(
+		context: Context,
+		change: (List<String>) -> List<String>,
+	) {
+		runCatching {
+			val list = change(pending(context).map { it.path })
+			val target = file(context)
+			val written = File(target.path + ".new")
+			FileOutputStream(written).use { out ->
+				out.write(list.joinToString("\n").toByteArray())
+				out.fd.sync()
+			}
+			Files.move(written.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+		}
+	}
+}

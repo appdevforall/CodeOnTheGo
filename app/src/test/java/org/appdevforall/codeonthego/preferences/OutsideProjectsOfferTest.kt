@@ -9,11 +9,18 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.security.SecureShredder
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -21,6 +28,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -39,6 +47,9 @@ class OutsideProjectsOfferTest {
 			super.onCreate(savedInstanceState)
 		}
 	}
+
+	@get:Rule
+	val tmp = TemporaryFolder()
 
 	private lateinit var saved: suspend (Context) -> List<File>
 	private var queries = 0
@@ -146,6 +157,37 @@ class OutsideProjectsOfferTest {
 		OutsideProjectsOffer.showIfPending(app) { answers++ }
 
 		assertThat(answers).isEqualTo(1)
+	}
+
+	@Test
+	fun `projects the user deletes are listed for the wipe while they go`() {
+		val work = tmp.newFolder("Work").also { File(it, "App.kt").writeText("secret") }
+		OutsideProjectsOffer.findOutside = { listOf(work) }
+		val context = ApplicationProvider.getApplicationContext<Context>()
+		val listed = CopyOnWriteArrayList<File>()
+		mockkObject(SecureShredder)
+		every { SecureShredder.shredTree(any(), any(), any()) } answers {
+			listed += OutsideDeletes.pending(context)
+			callOriginal()
+		}
+		try {
+			OutsideProjectsOffer.show(screen()) { answers++ }
+			val offer = awaitOffer(previous = null) as AlertDialog
+			offer.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+			(awaitOffer(previous = offer) as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+			repeat(500) {
+				shadowOf(Looper.getMainLooper()).idle()
+				if (answers > 0) return@repeat
+				Thread.sleep(10)
+			}
+		} finally {
+			unmockkObject(SecureShredder)
+		}
+
+		assertThat(answers).isEqualTo(1)
+		assertThat(listed).contains(work)
+		assertThat(work.exists()).isFalse()
+		assertThat(OutsideDeletes.pending(context)).isEmpty()
 	}
 
 	@Test

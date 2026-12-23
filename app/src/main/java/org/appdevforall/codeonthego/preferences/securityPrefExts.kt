@@ -22,6 +22,7 @@ import android.content.Intent
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
+import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.HidePracticeActivity
@@ -112,8 +113,10 @@ class InstantWipe(
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		val switch = preference as? androidx.preference.SwitchPreference
 		if (newValue != true) {
-			// Disarming is immediate and needs no confirmation.
+			// Disarming is immediate and needs no confirmation. What a delete outside the projects folder
+			// left is the user's again.
 			SecurityPreferences.instantWipeEnabled = false
+			OutsideDeletes.clear(preference.context)
 			return true
 		}
 		// A project open outside the projects folder would stay open, and a wipe would leave it.

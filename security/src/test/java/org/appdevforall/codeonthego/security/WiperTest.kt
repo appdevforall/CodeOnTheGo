@@ -27,6 +27,8 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,6 +42,10 @@ class WiperTest {
 	private val originalKillIde = DisguiseProcess.killIde
 	private val originalRun = Wiper.run
 	private val originalWiped = Wiper.wiped
+	private val originalKeepRunning = Wiper.keepRunning
+
+	// The contexts the keep-running job was scheduled for.
+	private val kept = LinkedBlockingQueue<Context>()
 
 	// One entry per wipe run: whether it was a dry run. Wipes run on threads of their own.
 	private val runs = LinkedBlockingQueue<Boolean>()
@@ -50,6 +56,7 @@ class WiperTest {
 		DisguiseProcess.killIde = {}
 		Wiper.run = { _, dryRun -> runs.put(dryRun) }
 		Wiper.wiped = { false }
+		Wiper.keepRunning = { kept.put(it) }
 	}
 
 	@After
@@ -58,7 +65,9 @@ class WiperTest {
 		DisguiseProcess.killIde = originalKillIde
 		Wiper.run = originalRun
 		Wiper.wiped = originalWiped
+		Wiper.keepRunning = originalKeepRunning
 		Wiper.started.set(false)
+		Wiper.ended = CountDownLatch(1)
 	}
 
 	private fun showDisguise(intent: Intent) = Robolectric.buildActivity(CryptogramActivity::class.java, intent).setup()
@@ -76,10 +85,46 @@ class WiperTest {
 	}
 
 	@Test
-	fun `a disguise started for a dry run runs one`() {
+	fun `a disguise started for a wipe schedules the job that keeps it running`() {
+		showDisguise(Wiper.intent(context, dryRun = false))
+
+		assertThat(kept.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a disguise started for a dry run runs one, with no job`() {
 		showDisguise(Wiper.intent(context, dryRun = true))
 
 		assertThat(nextRun()).isTrue()
+		assertThat(kept.poll(500, TimeUnit.MILLISECONDS)).isNull()
+	}
+
+	@Test
+	fun `the wipe job starts the wipe, and ends only once the wipe has`() {
+		val release = CountDownLatch(1)
+		Wiper.run = { _, dryRun ->
+			runs.put(dryRun)
+			release.await()
+		}
+		val job = Robolectric.buildService(WipeJob::class.java).create().get()
+
+		assertThat(job.onStartJob(null)).isTrue()
+		assertThat(nextRun()).isFalse()
+		Thread.sleep(300)
+		assertThat(shadowOf(job).isJobFinished).isFalse()
+
+		release.countDown()
+		val deadline = System.currentTimeMillis() + 5_000
+		while (!shadowOf(job).isJobFinished && System.currentTimeMillis() < deadline) Thread.sleep(10)
+		assertThat(shadowOf(job).isJobFinished).isTrue()
+		assertThat(shadowOf(job).isRescheduleNeeded).isFalse()
+	}
+
+	@Test
+	fun `a wipe job the system stops before the wipe ends runs again`() {
+		val job = Robolectric.buildService(WipeJob::class.java).create().get()
+
+		assertThat(job.onStopJob(null)).isTrue()
 	}
 
 	@Test

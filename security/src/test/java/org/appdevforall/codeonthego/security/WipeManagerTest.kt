@@ -88,6 +88,34 @@ class WipeManagerTest {
 	}
 
 	@Test
+	fun `the settings go right after the keys, before the user's work is shredded`() {
+		val projects = tmp.newFolder("projects6").also { File(it, "App.kt").writeText("secret") }
+		val data = DataDir(tmp.root)
+		var prefsAtForget: Boolean? = null
+		var prefsAtShred: Boolean? = null
+
+		WipeManager.wipe(
+			WipePlan(
+				first = listOf(data.prefs.parentFile!!),
+				secureTargets = listOf(projects),
+				emptied = listOf(data.dir),
+				keep = emptySet(),
+				forgetKeys = { prefsAtForget = data.prefs.exists() },
+				// Asked about the projects folder as its shred starts.
+				isSecureTargetCache = {
+					if (it == projects) prefsAtShred = data.prefs.exists()
+					false
+				},
+			),
+			dryRun = false,
+		)
+
+		assertThat(prefsAtForget).isTrue()
+		assertThat(prefsAtShred).isFalse()
+		assertThat(projects.exists()).isFalse()
+	}
+
+	@Test
 	fun `a step that fails, an Error too, leaves the rest of the wipe to run`() {
 		val projects = tmp.newFolder("projects").also { File(it, "App.kt").writeText("secret") }
 		val data = DataDir(tmp.root)

@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.R
+import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
@@ -47,6 +48,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -79,6 +81,8 @@ class CloneRepositoryViewModelTest {
 		every { context.isNetworkConnected() } returns true
 
 		mockkObject(GitRepositoryManager)
+		// Where a stopped clone's delete is listed for the wipe (OutsideDeletes).
+		every { context.noBackupFilesDir } returns tempFolder.newFolder("no_backup")
 		viewModel = CloneRepositoryViewModel(context, credentialsManager, cloneAllowed = { allowed })
 
 		// Mock the application string responses for error messages
@@ -213,12 +217,14 @@ class CloneRepositoryViewModelTest {
 
 	// A clone into [folder] during which Instant Wipe is turned on when [arm]: a file it wrote, and the
 	// clones that stopped, once each has ended. [screenGone]: the clone screen has closed, which cancels
-	// the view model's work; JGit runs on, and the manager throws on its return.
+	// the view model's work; JGit runs on, and the manager throws on its return. [afterStop] runs in the
+	// clone once it is stopped.
 	private suspend fun cloneWhileArming(
 		folder: File,
 		finishes: Boolean,
 		screenGone: Boolean = false,
 		arm: Boolean = true,
+		afterStop: (fetched: File) -> Unit = {},
 		checkout: () -> Unit = {},
 	): Pair<File, List<RunningClones.Clone>> {
 		val fetched = File(folder, "README.md")
@@ -227,6 +233,7 @@ class CloneRepositoryViewModelTest {
 			fetched.writeText("fetched")
 			checkout()
 			if (arm) stopped = RunningClones.stopOutside(Environment.PROJECTS_DIR)
+			afterStop(fetched)
 			if (screenGone) {
 				viewModel.viewModelScope.cancel()
 				throw CancellationException("screen gone")
@@ -307,10 +314,50 @@ class CloneRepositoryViewModelTest {
 	fun `a clone Instant Wipe stops is deleted even once its screen is gone`() =
 		runTest {
 			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
-			val (fetched, stopped) = cloneWhileArming(tempFolder.newFolder("Outside"), finishes = true, screenGone = true)
+			val folder = tempFolder.newFolder("Outside")
+			val late = File(folder, "late.txt")
+			// A write after the stop's own delete has run: only the clean-up as the clone ends can take it.
+			val (fetched, stopped) =
+				cloneWhileArming(folder, finishes = true, screenGone = true, afterStop = { fetched ->
+					val deadline = System.currentTimeMillis() + 2000
+					while (fetched.exists() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+					late.writeText("written after the stop")
+				})
 
 			assertTrue(stopped.single().ended.isCompleted)
 			assertFalse(fetched.exists())
+			assertFalse(late.exists())
+		}
+
+	@Test
+	fun `a clone Instant Wipe stops is listed for the wipe while its work is deleted`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			mockkObject(SecureShredder)
+			// What the list held at each shred.
+			val listed = CopyOnWriteArrayList<List<File>>()
+			every { SecureShredder.shredTree(any(), any(), any()) } answers {
+				listed += OutsideDeletes.pending(context)
+				callOriginal()
+			}
+			val folder = tempFolder.newFolder("Outside")
+			var atStop = emptyList<List<File>>()
+
+			cloneWhileArming(folder, finishes = true, afterStop = { fetched ->
+				// The stop's own delete, on a thread of its own, ends before the clone does.
+				val deadline = System.currentTimeMillis() + 2000
+				while ((fetched.exists() || OutsideDeletes.pending(context).isNotEmpty()) && System.currentTimeMillis() < deadline) {
+					Thread.sleep(10)
+				}
+				atStop = listed.toList()
+				// Written after it: only the clean-up as the clone ends deletes it.
+				File(folder, "late.txt").writeText("late")
+			})
+
+			val atEnd = listed.drop(atStop.size)
+			assertTrue(atStop.isNotEmpty() && atStop.all { folder.absoluteFile in it })
+			assertTrue(atEnd.isNotEmpty() && atEnd.all { folder.absoluteFile in it })
+			assertTrue(OutsideDeletes.pending(context).isEmpty())
 		}
 
 	@Test

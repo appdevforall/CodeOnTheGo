@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
@@ -122,7 +123,9 @@ class CloneRepositoryViewModel(
 			val written = { if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir) }
 			val clone =
 				RunningClones.start(normalizedUrl, destDir, cloneAllowed) {
-					written().forEach { runCatching { SecureShredder.shredTree(it) } }
+					OutsideDeletes.during(application, listOf(destDir)) {
+						written().forEach { runCatching { SecureShredder.shredTree(it) } }
+					}
 				}
 			_uiState.update {
 				CloneRepoUiState.Cloning(
@@ -267,8 +270,12 @@ class CloneRepositoryViewModel(
 				try {
 					if (stopped || !hasCloned) {
 						withContext(if (stopped) NonCancellable + Dispatchers.IO else Dispatchers.IO) {
-							written().forEach {
-								if (stopped) runCatching { SecureShredder.shredTree(it) } else deleteWithoutFollowingLinks(it)
+							if (stopped) {
+								OutsideDeletes.during(application, listOf(destDir)) {
+									written().forEach { runCatching { SecureShredder.shredTree(it) } }
+								}
+							} else {
+								written().forEach { deleteWithoutFollowingLinks(it) }
 							}
 						}
 						_uiState.update {

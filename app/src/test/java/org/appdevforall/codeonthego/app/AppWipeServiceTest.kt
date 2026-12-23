@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.app
 
 import android.app.Activity
+import android.app.job.JobScheduler
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
@@ -30,6 +31,7 @@ import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.CryptogramActivity
 import org.appdevforall.codeonthego.security.NeutralizationMarker
+import org.appdevforall.codeonthego.security.WipeJob
 import org.appdevforall.codeonthego.security.WipeManager
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.FileUtil
@@ -144,6 +146,24 @@ class AppWipeServiceTest {
 	}
 
 	@Test
+	fun `the wipe deletes what the IDE was deleting outside the projects folder as it ended`() {
+		val outside = File("/sdcard/Work/App")
+
+		val plan = OutsideDeletes.during(context, listOf(outside)) { AppWipeService(context).plan() }
+
+		assertThat(plan.secureTargets).contains(outside)
+		assertThat(AppWipeService(context).plan().secureTargets).doesNotContain(outside)
+	}
+
+	@Test
+	fun `the wipe empties the settings first, on the phone's both storages`() {
+		val plan = AppWipeService(context).plan()
+
+		val storages = listOf(context.dataDir, context.createDeviceProtectedStorageContext().dataDir).distinct()
+		assertThat(plan.first).containsExactlyElementsIn(storages.map { File(it, "shared_prefs") })
+	}
+
+	@Test
 	fun `a real trigger marks the install wiped and starts the disguise for the wipe`() {
 		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 
@@ -155,21 +175,35 @@ class AppWipeServiceTest {
 		assertThat(started.component).isEqualTo(ComponentName(context, CryptogramActivity::class.java))
 		assertThat(started.extras!!.keySet()).contains("org.appdevforall.codeonthego.security.extra.WIPE")
 		assertThat(activity.isFinishing).isTrue()
+		// And the job that wipes in the disguise's process too, and keeps it running.
+		val jobs = context.getSystemService(JobScheduler::class.java).allPendingJobs
+		assertThat(jobs.map { it.service }).containsExactly(ComponentName(context, WipeJob::class.java))
 	}
 
 	@Test
-	fun `a disguise that cannot start runs the wipe here, and logs only in a dry run`() {
+	fun `a disguise that cannot start leaves the wipe to the job, and runs it here only if the job cannot start either`() {
 		val activity = Robolectric.buildActivity(NoDisguiseActivity::class.java).setup().get()
 		val runs = mutableListOf<Boolean>()
-		val service = AppWipeService(context).apply { startWipe = { _, dryRun -> runs += dryRun } }
+		var scheduled = true
+		val service =
+			AppWipeService(context).apply {
+				startWipe = { _, dryRun -> runs += dryRun }
+				scheduleWipeJob = { scheduled }
+			}
 
 		fun logs() = ShadowLog.getLogsForTag("AppWipeService").map { it.msg }
 		ShadowLog.clear()
 
 		service.showDisguise(activity, dryRun = false)
+		assertThat(runs).isEmpty()
+
+		scheduled = false
+		service.showDisguise(activity, dryRun = false)
 		assertThat(runs).containsExactly(false)
 		assertThat(logs()).isEmpty()
 
+		// A dry run schedules no job: it runs here, and logs.
+		scheduled = true
 		service.showDisguise(activity, dryRun = true)
 		assertThat(runs).containsExactly(false, true).inOrder()
 		assertThat(logs()).containsExactly("Failed to show the disguise")

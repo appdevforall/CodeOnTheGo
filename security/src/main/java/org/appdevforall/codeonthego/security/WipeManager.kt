@@ -23,6 +23,9 @@ import java.io.File
  * What Instant Wipe destroys, resolved by the caller (`:app` owns the real paths like the projects
  * folder and the Room database files -- `:security` must not depend on `:app`).
  *
+ * @property first small folders of secrets in plain text, the settings, emptied before anything else
+ *   but the keys: the shred of the projects can take minutes, and a phone turned off meanwhile keeps
+ *   what the wipe has not reached.
  * @property secureTargets the user's work, overwritten then deleted: the projects folder, the crash log
  *   beside it, the Recents DB files. See [SecureShredder] for why "secure" is best-effort only.
  * @property isSecureTargetCache which directories within [secureTargets] to delete without overwriting
@@ -38,6 +41,7 @@ data class WipePlan(
 	val keep: Set<File>,
 	val isSecureTargetCache: (File) -> Boolean = { false },
 	val forgetKeys: () -> Unit = {},
+	val first: List<File> = emptyList(),
 )
 
 /**
@@ -68,7 +72,7 @@ object WipeManager {
 		dryRun: Boolean,
 		log: (String) -> Unit = {},
 	): WipeResult {
-		val enumerated = (plan.secureTargets + plan.emptied).map { it.absolutePath }
+		val enumerated = (plan.first + plan.secureTargets + plan.emptied).map { it.absolutePath }
 		if (dryRun) {
 			log("Instant Wipe: ${enumerated.size} target(s) (DRY RUN)")
 			enumerated.forEach { log("  target: $it") }
@@ -79,6 +83,8 @@ object WipeManager {
 		// An error of any kind on one step, an Error too, leaves the rest to run: the wipe never stops
 		// partway. The keys first: it takes a moment, and the saved logins they encrypt are then unreadable.
 		runCatching { plan.forgetKeys() }
+		var deleted = 0
+		plan.first.forEach { deleted += runCatching { empty(it, plan.keep) }.getOrDefault(0) }
 		var shredded = 0
 		// A cache check that fails overwrites the folder: slower, not less. A shred that fails still deletes.
 		val isCache = { dir: File -> runCatching { plan.isSecureTargetCache(dir) }.getOrDefault(false) }
@@ -86,7 +92,6 @@ object WipeManager {
 			runCatching { shredded += SecureShredder.shredTree(target, isCacheDir = isCache) }
 				.onFailure { runCatching { SecureShredder.deleteTree(target) } }
 		}
-		var deleted = 0
 		plan.emptied.forEach { deleted += runCatching { empty(it, plan.keep) }.getOrDefault(0) }
 		return WipeResult(dryRun = false, shredded, deleted, enumerated)
 	}

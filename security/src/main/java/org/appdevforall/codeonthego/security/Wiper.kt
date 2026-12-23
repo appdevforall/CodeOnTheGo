@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -34,7 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * It runs when the disguise was started for it ([intent]), and again each time the disguise starts on a
  * wiped install ([NeutralizationMarker]): a wipe cut short, by the game swiped away or the phone turned
- * off, is then finished the next time the app is opened.
+ * off, is then finished the next time the app is opened. [WipeJob] keeps it running once the game leaves
+ * the screen.
  */
 object Wiper {
 	private const val TAG = "Wiper"
@@ -44,6 +46,9 @@ object Wiper {
 
 	// One real wipe per process. A dry run takes no turn, so QA can run several.
 	internal val started = AtomicBoolean(false)
+
+	// Counted down as this process's real wipe ends. A test replaces it with a new one.
+	@Volatile internal var ended = CountDownLatch(1)
 
 	/** Starts the disguise with a new puzzle, and the wipe behind it. */
 	fun intent(
@@ -67,8 +72,16 @@ object Wiper {
 		val asked = intent?.getBooleanExtra(EXTRA_WIPE, false) == true
 		val dryRun = asked && intent.getBooleanExtra(EXTRA_DRY_RUN, false)
 		val app = activity.applicationContext
-		Thread({ if (asked || wiped(app)) start(app, dryRun) }, "WipeCheck").start()
+		Thread({
+			if (asked || wiped(app)) {
+				start(app, dryRun)
+				if (!dryRun) keepRunning(app)
+			}
+		}, "WipeCheck").start()
 	}
+
+	/** Schedules [WipeJob], which keeps the wipe running. A test replaces it. */
+	internal var keepRunning: (Context) -> Unit = { WipeJob.schedule(it) }
 
 	/** Starts the wipe on a thread of its own, unless a real one has already started in this process. */
 	fun start(
@@ -76,7 +89,19 @@ object Wiper {
 		dryRun: Boolean,
 	) {
 		if (!dryRun && !started.compareAndSet(false, true)) return
-		Thread({ run(app, dryRun) }, "Wipe").start()
+		val end = if (dryRun) null else ended
+		Thread({
+			try {
+				run(app, dryRun)
+			} finally {
+				end?.countDown()
+			}
+		}, "Wipe").start()
+	}
+
+	/** Waits for this process's real wipe to end; returns at once if none has started. */
+	internal fun awaitEnd() {
+		if (started.get()) ended.await()
 	}
 
 	private fun wipe(

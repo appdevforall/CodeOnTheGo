@@ -30,6 +30,7 @@ import org.appdevforall.codeonthego.security.LauncherAliasManager
 import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.security.NeutralizationMarker
 import org.appdevforall.codeonthego.security.SecurityOverride
+import org.appdevforall.codeonthego.security.WipeJob
 import org.appdevforall.codeonthego.security.WipePlan
 import org.appdevforall.codeonthego.security.WipeService
 import org.appdevforall.codeonthego.security.Wiper
@@ -70,20 +71,26 @@ class AppWipeService(
 	@VisibleForTesting
 	internal var startWipe: (app: Context, dryRun: Boolean) -> Unit = Wiper::start
 
+	/** Schedules [WipeJob], which wipes in the disguise's process; returns whether it could. A test replaces it. */
+	@VisibleForTesting
+	internal var scheduleWipeJob: (Context) -> Boolean = WipeJob::schedule
+
 	/**
-	 * Starts the disguise, which wipes in its own process. If it cannot start, the wipe runs here, behind
-	 * the IDE screen it leaves up.
+	 * Starts the disguise, which wipes in its own process, and for a real wipe [WipeJob], which wipes there
+	 * too, and so also when the disguise cannot start. Only if neither can does the wipe run here, behind
+	 * the IDE screen it leaves up: a wipe here and one there would each end the other's process.
 	 */
 	@VisibleForTesting
 	internal fun showDisguise(
 		activity: Activity,
 		dryRun: Boolean,
 	) {
-		runCatching { InstantHide.showDisguise(activity, Wiper.intent(activity, dryRun), quiet = !dryRun) }
-			.onFailure { e ->
-				if (dryRun) Log.w(TAG, "Failed to show the disguise", e)
-				startWipe(app, dryRun)
-			}
+		val shown =
+			runCatching { InstantHide.showDisguise(activity, Wiper.intent(activity, dryRun), quiet = !dryRun) }
+				.onFailure { e -> if (dryRun) Log.w(TAG, "Failed to show the disguise", e) }
+				.isSuccess
+		val scheduled = !dryRun && scheduleWipeJob(app)
+		if (!shown && !scheduled) startWipe(app, dryRun)
 	}
 
 	override fun plan(): WipePlan {
@@ -102,15 +109,19 @@ class AppWipeService(
 			// (its stack traces name projects and files) and the Recents DB, which names the projects. The
 			// build and .gradle folders Gradle makes in each project are deleted without the overwrite,
 			// which would take minutes on a large workspace for nothing of the user's.
+			// And what the IDE was deleting outside the projects folder as it ended (OutsideDeletes).
 			secureTargets =
 				listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog()) +
-					listOf(db, File(db.path + "-wal"), File(db.path + "-shm")),
+					listOf(db, File(db.path + "-wal"), File(db.path + "-shm")) + OutsideDeletes.pending(app),
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			// Then everything else the app keeps: the settings, the saved Git login, the terminal's home and
 			// prefix, the code indexes, the build output, the plugins and their data, the caches.
 			emptied = (listOf(app.dataDir) + listOfNotNull(deviceProtected) + shared).filterNotNull().distinct(),
 			keep = setOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
 			forgetKeys = ::forgetKeys,
+			// The settings first: the Git name and email, the last project and its open files, the plugins'
+			// settings.
+			first = (listOf(app.dataDir) + listOfNotNull(deviceProtected)).distinct().map { File(it, "shared_prefs") },
 		)
 	}
 

@@ -12,6 +12,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.resources.R
@@ -145,7 +146,9 @@ internal object OutsideProjectsOffer {
 		MainScope().launch {
 			val left =
 				withContext(Dispatchers.IO) {
-					outside.forEach { dir -> runCatching { SecureShredder.shredTree(dir, isCacheDir = GradleCacheDirs::isCache) } }
+					OutsideDeletes.during(activity, outside) {
+						outside.forEach { dir -> runCatching { SecureShredder.shredTree(dir, isCacheDir = GradleCacheDirs::isCache) } }
+					}
 					val (kept, gone) = outside.partition { it.exists() }
 					runCatching { dao(activity).deleteByLocations(gone.map { it.path }) }
 					kept

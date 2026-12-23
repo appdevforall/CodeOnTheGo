@@ -39,13 +39,16 @@
 	<string name="instant_wipe_outside_confirm">Delete permanently</string>
 	<string name="instant_wipe_outside_deleted">Deleted the projects outside %1$s.</string>
 	<string name="instant_wipe_outside_failed">Could not delete:\n%1$s</string>
-	<!-- A clone running outside the projects folder as Instant Wipe is turned on: %1$s is the repository URL, %2$s the folder
-		it was cloning into, %3$s the projects folder's name. -->
 	<string name="instant_wipe_no_copy_to_download">While Instant Wipe is on, builds are not copied to Downloads, where a wipe cannot reach them.
 		Share
 		the build instead.</string>
 	<string name="instant_wipe_clone_stopped_title">Clone stopped</string>
+	<!-- A clone running outside the projects folder as Instant Wipe is turned on: %1$s is the repository URL, %2$s the folder
+		it was cloning into, %3$s the projects folder's name. The clone screen says it once the delete has ended. -->
 	<string name="instant_wipe_clone_stopped">Instant Wipe stopped the clone of %1$s into %2$s and deleted what it had written. While
+		Instant Wipe is on, projects can only be in %3$s.</string>
+	<!-- The same, said by Settings as Instant Wipe is turned on, while the delete runs: %1$s, %2$s and %3$s as above. -->
+	<string name="instant_wipe_clone_stopping">Instant Wipe stopped the clone of %1$s into %2$s and is deleting what it wrote. While
 		Instant Wipe is on, projects can only be in %3$s.</string>
 
 	<!-- Safe gesture rehearsal shown when arming Instant Hide; nothing is actually hidden. -->
