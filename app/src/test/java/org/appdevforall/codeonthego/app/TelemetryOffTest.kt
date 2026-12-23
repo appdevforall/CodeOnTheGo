@@ -19,6 +19,8 @@ package org.appdevforall.codeonthego.app
 
 import android.app.Activity
 import com.google.common.truth.Truth.assertThat
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
@@ -29,6 +31,8 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import org.appdevforall.codeonthego.preferences.InstantHide as InstantHidePreference
 
 // BaseApplication, not the IDE's: its start-up runs on in the background, and with telemetry consented
@@ -67,6 +71,23 @@ class TelemetryOffTest {
 		preference.callChangeListener(false)
 
 		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.GRANTED)
+	}
+
+	@Test
+	fun `telemetry does not start while Instant Hide is on, though consent says yes`() {
+		SecurityPreferences.instantHideEnabled = true
+		val started =
+			DeviceProtectedApplicationLoader::class.java
+				.getDeclaredField("telemetryInitialized")
+				.apply { isAccessible = true }
+				.get(DeviceProtectedApplicationLoader) as AtomicBoolean
+		started.set(false)
+
+		// Off the main thread: a start that went on would wait there for the main looper, which this test holds.
+		thread(isDaemon = true) { runBlocking { DeviceProtectedApplicationLoader.initTelemetryIfConsented(mockk(relaxed = true)) } }
+			.join(5_000)
+
+		assertThat(started.get()).isFalse()
 	}
 
 	@Test

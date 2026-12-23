@@ -122,6 +122,11 @@ internal object DeviceProtectedApplicationLoader :
 			return
 		}
 
+		// Not while Instant Hide or Instant Wipe is on, whatever consent says: the decline it records may not have been
+		// written, and the credential-protected phase, which writes it again, runs after this one. Nothing
+		// is logged: the line would name the feature.
+		if (TelemetryOff.required) return
+
 		if (!telemetryInitialized.compareAndSet(false, true)) {
 			return
 		}
