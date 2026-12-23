@@ -17,8 +17,9 @@
 
 package org.appdevforall.codeonthego.preferences.internal
 
+import android.content.Context
 import android.content.SharedPreferences
-import androidx.preference.PreferenceManager
+import android.os.StrictMode
 import org.appdevforall.codeonthego.app.BaseApplication
 
 /**
@@ -50,8 +51,35 @@ object SecurityPreferences {
 
 	// Opened on each use once unlocked, not through prefManager: a process started before the first
 	// unlock built prefManager over empty device-protected storage and keeps it for its whole life.
-	private val prefs: SharedPreferences?
-		get() = if (readable) PreferenceManager.getDefaultSharedPreferences(BaseApplication.baseInstance) else null
+	// Reads come from what this process last read of the file, without touching the disk: the triggers read
+	// the flags on every touch event. [reread] reads the file again.
+	private val prefs: SharedPreferences? get() = open(Context.MODE_PRIVATE)
+
+	private fun open(mode: Int): SharedPreferences? {
+		if (!readable) return null
+		val app = BaseApplication.baseInstance
+		return app.getSharedPreferences(app.packageName + "_preferences", mode)
+	}
+
+	/**
+	 * Reads the settings file again if another process changed it since this one read it. A process keeps
+	 * what it read for its whole life and writes all of it back with any change, and the game's process,
+	 * which can outlive the IDE's, would otherwise act on settings older than the IDE's and undo them.
+	 * Called as each screen opens and resumes, and before each write. Android compares the file's mtime
+	 * and size with what it read (MODE_MULTI_PROCESS).
+	 */
+	fun reread() {
+		// One stat of the file on the main thread, and a read if it changed: allowed, not logged by
+		// StrictMode in debug builds as each screen resumes.
+		val policy = StrictMode.allowThreadDiskReads()
+		try {
+			// contains() waits for the read to finish, inside the allowance.
+			@Suppress("DEPRECATION")
+			open(Context.MODE_MULTI_PROCESS)?.contains(IS_HIDDEN_STATE)
+		} finally {
+			StrictMode.setThreadPolicy(policy)
+		}
+	}
 
 	private fun read(key: String): Boolean = prefs?.getBoolean(key, false) ?: false
 
@@ -60,6 +88,7 @@ object SecurityPreferences {
 		value: Boolean,
 		now: Boolean = false,
 	) {
+		reread()
 		val edit = prefs?.edit()?.putBoolean(key, value) ?: return
 		if (now) edit.commit() else edit.apply()
 	}

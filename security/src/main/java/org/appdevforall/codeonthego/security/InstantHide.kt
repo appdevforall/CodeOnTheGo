@@ -176,6 +176,7 @@ object InstantHide {
 			activity: Activity,
 			savedInstanceState: Bundle?,
 		) {
+			reread()
 			if (activity is CryptogramActivity || redirectIfHidden(activity)) return
 			val controller =
 				SecurityController(
@@ -189,12 +190,22 @@ object InstantHide {
 		}
 
 		override fun onActivityResumed(activity: Activity) {
+			reread()
 			// An IDE screen left in another app's task when the disguise engaged.
 			if (redirectIfHidden(activity)) return
 			controllers[activity]?.apply {
 				applyScreenSecurity()
 				onResume()
 			}
+		}
+
+		// Another process may have changed the settings since this one read them: the exit gesture clears
+		// the hidden flag in the game's, and an IDE process started again while the game showed holds it
+		// set. Every IDE screen reads them again as it opens and resumes (the game, in a process that runs
+		// none of these callbacks, does so itself); reads in between come from memory. A failure is left to
+		// the reads that follow, which make the same calls, and a read that fails counts as on.
+		private fun reread() {
+			runCatching { state.reread() }
 		}
 
 		override fun onActivityPaused(activity: Activity) {

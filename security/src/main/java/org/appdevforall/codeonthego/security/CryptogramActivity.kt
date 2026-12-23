@@ -117,6 +117,7 @@ class CryptogramActivity : AppCompatActivity() {
 		// First, before anything here can fail: the wipe this disguise was started for, or the rest of one
 		// cut short.
 		Wiper.startIfAsked(this)
+		rereadSettings()
 		binding = ActivityCryptogramBinding.inflate(layoutInflater)
 		setContentView(binding.root)
 
@@ -184,6 +185,7 @@ class CryptogramActivity : AppCompatActivity() {
 
 	override fun onResume() {
 		super.onResume()
+		rereadSettings()
 		// Whenever the disguise is in front, nothing of the IDE runs behind it: not after a hide, nor after a
 		// link or the stealth icon started the IDE's process again to reach the disguise.
 		DisguiseProcess.endIde(this)
@@ -434,6 +436,13 @@ class CryptogramActivity : AppCompatActivity() {
 		val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
 		imm?.hideSoftInputFromWindow(binding.editReplacementLetter.windowToken, 0)
 		binding.editReplacementLetter.clearFocus()
+	}
+
+	// This process runs none of InstantHide's callbacks, which read the settings again for the IDE's
+	// screens, and may have read them before the IDE changed them: it was loaded early, or left from an
+	// earlier game. A failure is left to the reads that follow, which count a failed read as on.
+	private fun rereadSettings() {
+		runCatching { InstantHide.state.reread() }
 	}
 
 	/** Leaves the disguise and returns to the IDE via its launcher entry point. */

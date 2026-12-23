@@ -54,11 +54,15 @@ whatever triggered it. An IDE screen the stealth icon or a link opens while hidd
 process again to reach the disguise, which ends it once more. The wiper's process, `:wiper`, is spared:
 loaded but not asked, it ends with the IDE's binding. The `Application` starts nothing of the IDE in
 `:disguise` or `:wiper`, telemetry included, and a crash there ends it without the system's crash dialog,
-which would name the IDE. The hidden flag is written to disk before the hide goes on, since the IDE's
-process may be killed before a queued write lands. The exit gesture writes it the same way, starts
-the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this one read the settings
-before the IDE ran again, and a stale copy would miss a feature turned on since, or undo settings
-changed since when written back.
+which would name the IDE. A process keeps what it read of the settings file and writes all of it back
+with any change, so Instant Hide's and Instant Wipe's settings (`SecurityPreferences`) are read again
+from the file, if another process changed it, as each screen opens and resumes (`InstantHide`; the
+game, whose process runs none of its callbacks, in `CryptogramActivity`) and before each write: a
+`:disguise` left from an earlier game acts on what the IDE wrote since, and the exit does not undo it.
+Reads in between, such as the triggers' on every touch event, come from memory. The hidden flag is
+written to disk before the hide goes on, since the IDE's process may be killed before a queued write
+lands. The exit gesture writes it the same way, starts the IDE fresh, and ends `:disguise`, so the next
+hide starts a fresh one.
 
 Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
 switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no

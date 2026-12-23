@@ -52,7 +52,12 @@ class InstantHideTest {
 		override var hidden: Boolean = false,
 		var wiped: Boolean = false,
 	) : HideState {
+		/** What reading the settings file again finds: another process's change, if a test sets one. */
+		var onReread: () -> Unit = {}
+
 		override fun neutralized(context: Context): Boolean = wiped
+
+		override fun reread() = onReread()
 	}
 
 	private val state = FakeState()
@@ -106,6 +111,27 @@ class InstantHideTest {
 		assertThat(activity.isFinishing).isTrue()
 		val next = shadowOf(activity).nextStartedActivity
 		assertThat(next.component?.className).isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen reads the settings again as it opens, so a hide another process recorded counts`() {
+		state.onReread = { state.hidden = true }
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen reads the settings again as it resumes`() {
+		val screen = Robolectric.buildActivity(Activity::class.java).create().start()
+		state.onReread = { state.hidden = true }
+
+		screen.resume()
+
+		assertThat(screen.get().isFinishing).isTrue()
 	}
 
 	@Test

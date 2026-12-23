@@ -42,7 +42,11 @@ class IdeComponentsTest {
 		override var hidden: Boolean = true,
 		var wiped: Boolean = false,
 	) : HideState {
+		var onReread: () -> Unit = {}
+
 		override fun neutralized(context: Context): Boolean = wiped
+
+		override fun reread() = onReread()
 	}
 
 	private val context: Context = RuntimeEnvironment.getApplication()
@@ -141,6 +145,19 @@ class IdeComponentsTest {
 
 		state.wiped = false
 		assertThat(DisguiseProcess.hidden(context)).isFalse()
+	}
+
+	@Test
+	fun `the game reads the settings again itself as it opens and as it resumes`() {
+		// As in its own process, nothing here registers InstantHide's callbacks, which reread for the IDE's screens.
+		var rereads = 0
+		state.onReread = { rereads++ }
+
+		val game = Robolectric.buildActivity(CryptogramActivity::class.java).create()
+		assertThat(rereads).isEqualTo(1)
+
+		game.start().resume()
+		assertThat(rereads).isEqualTo(2)
 	}
 
 	@Test

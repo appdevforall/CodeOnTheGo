@@ -90,8 +90,7 @@ object DisguiseProcess {
 
 	/**
 	 * Ends the disguise's process once the exit gesture has started the IDE, so the next hide starts a
-	 * fresh one. This one read the settings before the IDE ran again: a stale copy would miss a feature
-	 * turned on since, and writing it back would undo the settings changed since.
+	 * fresh one, which keeps nothing this one worked out once for its whole life ([Neutralization]).
 	 */
 	fun endAfterExit(context: Context) {
 		if (isCurrent(context)) exit()
