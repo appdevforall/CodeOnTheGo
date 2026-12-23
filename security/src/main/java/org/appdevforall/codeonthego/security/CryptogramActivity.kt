@@ -33,7 +33,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.R
 import org.appdevforall.codeonthego.security.databinding.ActivityCryptogramBinding
 import org.appdevforall.codeonthego.resources.R as ResR
@@ -412,7 +411,8 @@ class CryptogramActivity : AppCompatActivity() {
 
 	/** Leaves the disguise and returns to the IDE via its launcher entry point. */
 	private fun exitDisguiseMode() {
-		SecurityPreferences.isHiddenStateActive = false
+		InstantHide.state.hidden = false
+		IdeComponents.switchOn(this)
 		LauncherAliasManager.setStealthMode(this, false)
 
 		val launch =

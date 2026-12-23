@@ -52,6 +52,17 @@ the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this o
 before the IDE ran again, and a stale copy would miss a feature turned on since, or undo settings
 changed since when written back.
 
+Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
+switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no
+broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, and the system
+file picker no longer lists the IDE's documents provider: that root, the terminal's home folder, showed
+under the app's real name and icon, and anyone could browse it while the app was hidden. The disguise's
+own process keeps its components; the launcher aliases, and the activity they open, are
+`LauncherAliasManager`'s. The exit switches the components back to what the manifest declares before it
+starts the IDE. Only WorkManager sets one of them at run time, its job service, which it switches on
+again whenever it starts. Both run under one lock, and a switch-off that comes after the exit leaves the
+components on.
+
 ## Telemetry
 
 Turning Instant Hide on turns telemetry off (`TelemetryOff`): the consent is recorded as declined in
@@ -102,6 +113,9 @@ it lists the app, so these still say "Code on the Go" while hidden:
 
 Renaming the app would rename it everywhere, hidden or not, and tie the disguise's name to the IDE.
 
+The stealth icon opens `LauncherActivity`, in the IDE's process, which the disguise then ends again;
+its `Application` and libraries start up meanwhile, showing nothing.
+
 ## Pieces
 
 | File | Role |
@@ -116,6 +130,7 @@ Renaming the app would rename it everywhere, hidden or not, and tie the disguise
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` magic-file check. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
+| `IdeComponents.kt` | Switches the IDE's components off while the disguise is up, and back on at the exit (unit-tested). |
 | `AppProcessKiller.kt` | Kills the app's other processes and waits for them to exit (unit-tested). |
 
 The on/off flag and hidden-state flag live in `:preferences`
