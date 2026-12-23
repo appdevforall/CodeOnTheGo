@@ -843,6 +843,11 @@ abstract class BaseEditorActivity :
 	private fun releaseUnusedDebuggerService() {
 		if (debuggerService != null && debuggerViewModel.connectionState.value < DebuggerConnectionState.ATTACHED) {
 			debuggerServiceStopHandler.removeCallbacks(debuggerServiceStopRunnable)
+			// An earlier launch may still attach; leave the unbind to the stop path's re-check.
+			if (DirectDebugLauncher.mayStillAttach()) {
+				postStopDebuggerServiceIfNotConnected(LATE_ATTACH_RECHECK_MS)
+				return
+			}
 			unbindDebuggerService()
 		}
 	}
