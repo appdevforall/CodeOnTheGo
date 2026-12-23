@@ -178,9 +178,10 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   interface, and an IDE built between ADFA-4058 and 26.43 has neither: there, any interface method
   the plugin does not override fails with `AbstractMethodError`, and a call that omits a defaulted
   argument of an interface method (such as `IdeArchiveService.extract` or
-  `IdeCommandService.executeCommand`) fails with `NoSuchMethodError`. Floor
-  `plugin.min_ide_version` at `26.44`, or override every method of the interfaces you implement and
-  pass every argument when you call an interface method.
+  `IdeCommandService.executeCommand`) fails with `NoSuchMethodError`. Only the plugin can avoid
+  that on such an IDE: override every method of the interfaces you implement, and pass every
+  argument when you call an interface method. Floor `plugin.min_ide_version` at `26.44` as well,
+  to record the need; the IDE does not check it (see "How to use this").
 
 ### 26.43 — 2026-10-20
 - **added — Tell whether a server is on this device, the local network or the internet** _(ADFA-6536)_ **[verified]**
