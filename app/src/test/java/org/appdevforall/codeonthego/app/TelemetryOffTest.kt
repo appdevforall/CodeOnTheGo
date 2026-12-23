@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.app
 
 import android.app.Activity
+import android.os.UserManager
 import com.google.common.truth.Truth.assertThat
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -30,6 +31,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -105,5 +108,42 @@ class TelemetryOffTest {
 		SecurityPreferences.instantWipeEnabled = true
 
 		assertThat(TelemetryOff.required).isTrue()
+	}
+
+	private fun unlocked(value: Boolean) {
+		shadowOf(RuntimeEnvironment.getApplication().getSystemService(UserManager::class.java)).setUserUnlocked(value)
+	}
+
+	@Test
+	fun `before the first unlock telemetry counts as off, whatever the settings say`() {
+		SecurityPreferences.instantHideEnabled = false
+		unlocked(false)
+		try {
+			assertThat(TelemetryOff.required).isTrue()
+		} finally {
+			unlocked(true)
+		}
+	}
+
+	@Test
+	fun `once the settings can be read, telemetry starts if Instant Hide is off`() {
+		SecurityPreferences.instantHideEnabled = false
+		var started = false
+
+		runBlocking { TelemetryOff.whenReadable { started = true } }
+
+		assertThat(started).isTrue()
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.GRANTED)
+	}
+
+	@Test
+	fun `once the settings can be read, Instant Hide turns telemetry off instead of starting it`() {
+		SecurityPreferences.instantHideEnabled = true
+		var started = false
+
+		runBlocking { TelemetryOff.whenReadable { started = true } }
+
+		assertThat(started).isFalse()
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.DECLINED)
 	}
 }

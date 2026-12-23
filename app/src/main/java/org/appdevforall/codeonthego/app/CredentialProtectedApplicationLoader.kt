@@ -138,8 +138,8 @@ internal object CredentialProtectedApplicationLoader :
 			}
 
 			// Also for an install that turned Instant Hide on before it turned telemetry off; settings are
-			// readable from here on.
-			if (TelemetryOff.required) TelemetryOff.apply()
+			// readable from here on. A process started before the unlock starts telemetry now, if it may.
+			TelemetryOff.whenReadable { DeviceProtectedApplicationLoader.initTelemetryIfConsented(app) }
 			// And one that turned Instant Wipe on before it erased the crash log.
 			if (crashLogOff) eraseCrashLog()
 			// The wiper, loaded while Instant Wipe is on, so a wipe never waits on a process starting.
