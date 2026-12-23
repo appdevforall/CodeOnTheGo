@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.utils
 
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.R
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -177,5 +178,12 @@ class BuildExportTest {
 
 		assertThat(BuildExport.copyTo(bundle, download, "MyApp-release", "aab").name).isEqualTo("MyApp-release.aab")
 		assertThat(BuildExport.copyTo(bundle, download, "MyApp-release", "aab").name).isEqualTo("MyApp-release (2).aab")
+	}
+
+	@Test
+	fun `a copy to the Download folder warns first while Instant Hide is on, and when the check fails`() {
+		assertThat(BuildExport.copyOutWarning { true }).isEqualTo(R.string.instant_hide_copy_out)
+		assertThat(BuildExport.copyOutWarning { error("unreadable") }).isEqualTo(R.string.instant_hide_copy_out)
+		assertThat(BuildExport.copyOutWarning { false }).isNull()
 	}
 }

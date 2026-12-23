@@ -113,6 +113,10 @@ it lists the app, so these still say "Code on the Go" while hidden:
 
 Renaming the app would rename it everywhere, hidden or not, and tie the disguise's name to the IDE.
 
+A build copied to the Download folder keeps its own name there, out of the disguise's reach, so
+Export asks first while Instant Hide is on: Copy anyway, or Cancel. Sharing a build sends it wherever
+the user picks, and asks nothing.
+
 The stealth icon opens `LauncherActivity`, in the IDE's process, which the disguise then ends again;
 its `Application` and libraries start up meanwhile, showing nothing.
 

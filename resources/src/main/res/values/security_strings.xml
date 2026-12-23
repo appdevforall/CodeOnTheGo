@@ -11,6 +11,12 @@
 	<string name="idepref_security_instantHide_summary">Disguise the app as a puzzle game on a three-finger tap, screen off, or face-down. A
 		slow double three-finger tap returns to the IDE.</string>
 
+	<!-- Asked before a build is copied to the Download folder while Instant Hide is on. -->
+	<string name="instant_security_copy_out_title">Copy out of the app?</string>
+	<string name="instant_security_copy_anyway">Copy anyway</string>
+	<string name="instant_hide_copy_out">Instant Hide won\'t hide this copy. It stays in the Download folder under its own name, where
+		anyone who looks through the phone\'s files can see it.</string>
+
 	<!-- Cryptogram disguise. stealth_app_name is also the launcher label for the activity-aliases declared in the app manifest. -->
 	<string name="stealth_app_name">Code Breaker</string>
 	<string name="cryptogram_title">Code Breaker - Cryptogram</string>
