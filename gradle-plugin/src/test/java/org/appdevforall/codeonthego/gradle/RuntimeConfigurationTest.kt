@@ -28,6 +28,7 @@ class RuntimeConfigurationTest {
 		assertThat(failure).isInstanceOf(GradleException::class.java)
 		assertThat(failure!!.message).contains("variant 'stagingDebug'")
 		assertThat(failure.message).contains(unknownVariant.javaClass.name)
+		assertThat(failure.message).contains("Set cogo.sqliteDebugger=false in gradle.properties")
 		assertThat(ran).isFalse()
 	}
 

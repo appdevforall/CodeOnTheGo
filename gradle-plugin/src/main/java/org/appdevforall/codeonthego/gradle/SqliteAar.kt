@@ -24,12 +24,12 @@ internal fun Project.requireSqliteAar(
 		findProperty(property)?.let { File(it.toString()) }
 			?: throw GradleException(
 				"'$PROPERTY_SQLITE_DEBUGGER_ENABLED' is true but no property '$property' is set. " +
-					"Remove the line from gradle.properties to build without the $feature.",
+					"Set $PROPERTY_SQLITE_DEBUGGER_ENABLED=false in gradle.properties to build without the $feature.",
 			)
 	if (!aar.isFile) {
 		throw GradleException(
 			"$aarLabel not found at '${aar.absolutePath}'. " +
-				"Remove '$PROPERTY_SQLITE_DEBUGGER_ENABLED' from gradle.properties to build without it, " +
+				"Set $PROPERTY_SQLITE_DEBUGGER_ENABLED=false in gradle.properties to build without it, " +
 				"or retry in a few seconds if Code on the Go has just started.",
 		)
 	}

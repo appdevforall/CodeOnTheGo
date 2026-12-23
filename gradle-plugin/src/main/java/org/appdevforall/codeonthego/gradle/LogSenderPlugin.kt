@@ -163,7 +163,7 @@ internal fun ApplicationVariant.requireRuntimeConfiguration(action: Configuratio
 			?: throw GradleException(
 				"Cannot reach the runtime classpath of variant '$name': its type ${javaClass.name} is not one this " +
 					"plugin knows. The SQLite debugger cannot add its runtime dependencies to it, so the app would " +
-					"fail at run time. Remove 'cogo.sqliteDebugger' from gradle.properties to build without it.",
+					"fail at run time. Set cogo.sqliteDebugger=false in gradle.properties to build without it.",
 			)
 	configuration.action()
 }

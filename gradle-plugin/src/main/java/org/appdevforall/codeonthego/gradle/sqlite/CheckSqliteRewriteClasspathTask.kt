@@ -95,7 +95,7 @@ abstract class CheckSqliteRewriteClasspathTask : DefaultTask() {
 			"dependencies: add requery's AAR to libs/ (implementation(files(\"libs/sqlite-android.aar\"))), androidx.sqlite " +
 			"(implementation(\"androidx.sqlite:sqlite:<version>\"), or a library that depends on it, such as Room or WorkManager) " +
 			"and androidx.core (implementation(\"androidx.core:core:<version>\"), or a library that depends on it, such as AppCompat). " +
-			"Remove cogo.sqliteDebugger from gradle.properties to build without them." +
+			"Set cogo.sqliteDebugger=false in gradle.properties to build without them." +
 			unreadable.entries.joinToString("") { (file, cause) -> "\nCould not read: ${file.path} ($cause)" }
 
 		/** The tasks of a variant that must not start before the check: compiling and the rewrite itself. */

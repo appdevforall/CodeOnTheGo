@@ -53,7 +53,7 @@ class AndroidIDEGradlePlugin : Plugin<Project> {
 		internal const val QUICK_BUILD_SQLITE_DEBUGGER_MESSAGE =
 			"Quick Build is not applied: cogo.sqliteDebugger=true moves the app to requery at build time, " +
 				"and Quick Build's hot payload is compiled separately and would still use android.database.sqlite. " +
-				"Building normally; use a Standard Run, or remove the property to use Quick Build."
+				"Building normally; use a Standard Run, or set cogo.sqliteDebugger=false to use Quick Build."
 	}
 
 	override fun apply(target: Project) {

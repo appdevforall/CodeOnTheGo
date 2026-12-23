@@ -87,7 +87,7 @@ class SqliteRewritePluginTest {
 		val message = failureOf { build(dir, ":app:printRuntimeDeps", runtimeAar = null) }
 
 		assertThat(message).contains("no property '$PROPERTY_SQLITE_REWRITE_RUNTIME_AAR' is set")
-		assertThat(message).contains("Remove the line from gradle.properties")
+		assertThat(message).contains("Set $PROPERTY_SQLITE_DEBUGGER_ENABLED=false in gradle.properties")
 	}
 
 	@Test
@@ -98,7 +98,7 @@ class SqliteRewritePluginTest {
 
 		assertThat(message).contains("SQLite rewrite runtime AAR not found")
 		assertThat(message).contains(
-			"Remove '$PROPERTY_SQLITE_DEBUGGER_ENABLED' from gradle.properties to build without it, " +
+			"Set $PROPERTY_SQLITE_DEBUGGER_ENABLED=false in gradle.properties to build without it, " +
 				"or retry in a few seconds if Code on the Go has just started.",
 		)
 	}
@@ -117,6 +117,9 @@ class SqliteRewritePluginTest {
 		assertThat(message).contains("Could not read: ${garbage.path} (java.util.zip.ZipException")
 		assertThat(CheckSqliteRewriteClasspathTask.message("demoDebug", listOf("requery")))
 			.doesNotContain("Could not read")
+		// findProperty is hierarchical: removing the line can expose a parent file's true, so the way out is false
+		assertThat(CheckSqliteRewriteClasspathTask.message("demoDebug", listOf("requery")))
+			.endsWith("Set cogo.sqliteDebugger=false in gradle.properties to build without them.")
 	}
 
 	private fun jar(
