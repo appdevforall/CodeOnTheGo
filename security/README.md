@@ -172,8 +172,9 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   (`MediaIndex`).
   Nothing is overwritten: on flash an overwrite lands on other blocks, and Android's file-based
   encryption is what keeps deleted data unreadable. An error on one step, an `Error` too, leaves the rest
-  to run. No delete follows a symbolic link; each makes a read-only folder or file writable first (Go's
-  module cache, Git's objects), since the app owns it. A real wipe logs nothing.
+  to run. No delete follows a symbolic link; each makes a read-only folder writable first (Go's module
+  cache), since the app owns it, and changes no other: on shared storage each change is a round trip
+  through FUSE. A real wipe logs nothing.
 - **A wipe cut short is finished** (the game swiped away, the phone turned off): the disguise wipes again,
   unasked, each time it starts on an install that has the markers. One real wipe runs per process.
 - **After the wipe** the app starts nothing of the IDE: `IDEApplication` and

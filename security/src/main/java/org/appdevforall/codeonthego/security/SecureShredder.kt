@@ -25,6 +25,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermission
 
 /**
  * Deletes for Instant Wipe (ADFA-6510), the user's own files first.
@@ -104,12 +105,24 @@ object SecureShredder {
 
 	/**
 	 * Lets the owner list and empty [dir]: a read-only folder, such as Go's module cache (0555), keeps
-	 * what is in it from being deleted. The app owns everything it wipes, so it may change the mode.
+	 * what is in it from being deleted. The app owns everything it wipes, so it may change the mode. Only a
+	 * folder its owner cannot use is changed: on shared storage each change is three round trips through
+	 * Android's storage layer (FUSE), and nearly every folder there is open already.
 	 */
-	private fun openUp(dir: File): Boolean =
-		runCatching {
-			dir.setReadable(true, true) && dir.setWritable(true, true) && dir.setExecutable(true, true)
-		}.getOrDefault(false)
+	private fun openUp(dir: File): Boolean {
+		val open =
+			runCatching { Files.getPosixFilePermissions(dir.toPath(), LinkOption.NOFOLLOW_LINKS).containsAll(OWNER_ALL) }
+				.getOrDefault(false)
+		return open || runCatching { changeMode(dir) }.getOrDefault(false)
+	}
+
+	private val OWNER_ALL = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE)
+
+	/** Gives [dir]'s owner read, write and search. A test replaces it, to count the changes. */
+	@Volatile
+	internal var changeMode: (File) -> Boolean = { dir ->
+		dir.setReadable(true, true) && dir.setWritable(true, true) && dir.setExecutable(true, true)
+	}
 
 	internal fun isRealDir(file: File): Boolean {
 		val link = runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(true)

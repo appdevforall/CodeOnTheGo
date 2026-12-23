@@ -215,8 +215,8 @@ class SecureShredderTest {
 	}
 
 	// Go's module cache, under the terminal's home: read-only folders of read-only files.
-	private fun readOnlyTree(): File {
-		val home = tmp.newFolder("home")
+	private fun readOnlyTree(name: String = "home"): File {
+		val home = tmp.newFolder(name)
 		val module = File(home, "go/pkg/mod/example.com/secret@v1.0.0").apply { mkdirs() }
 		File(module, "secret.go").apply { writeText("package secret") }.setWritable(false, false)
 		generateSequence(module) { it.parentFile }.takeWhile { it != home }.forEach { it.setWritable(false, false) }
@@ -230,6 +230,26 @@ class SecureShredderTest {
 		File(sealed, "key.pem").writeText("key")
 		Files.setPosixFilePermissions(sealed.toPath(), emptySet())
 		return home
+	}
+
+	@Test
+	fun `only a folder its owner cannot use has its mode changed`() {
+		val home = readOnlyTree()
+		File(home, "src/main/kotlin").mkdirs()
+		File(home, "src/main/kotlin/App.kt").writeText("secret")
+		val changed = mutableListOf<String>()
+		val change = SecureShredder.changeMode
+		SecureShredder.changeMode = { dir -> change(dir).also { changed += dir.relativeTo(home).path } }
+		try {
+			SecureShredder.shredTree(home)
+			SecureShredder.deleteTree(readOnlyTree("home2"))
+		} finally {
+			SecureShredder.changeMode = change
+		}
+
+		val readOnly = listOf("go", "go/pkg", "go/pkg/mod", "go/pkg/mod/example.com", "go/pkg/mod/example.com/secret@v1.0.0")
+		assertThat(changed).containsExactlyElementsIn(readOnly + readOnly.map { "../home2/$it" })
+		assertThat(home.exists()).isFalse()
 	}
 
 	@Test
