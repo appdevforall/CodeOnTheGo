@@ -67,7 +67,6 @@ class FAQActivity : EdgeToEdgeIDEActivity() {
 //            }
 			// Enable JavaScript if required
 			webView.settings.javaScriptEnabled = true
-			OffDeviceRequests.keepOnDevice(webView.settings)
 
 			// Set WebViewClient to handle page navigation within the WebView. ADFA-5176: it answers
 			// documentation from the database in-process, falling through to the local web server
@@ -96,7 +95,7 @@ class FAQActivity : EdgeToEdgeIDEActivity() {
 				}
 
 			// Load the HTML file from the assets folder
-			htmlContent?.let { webView.loadUrl(it) }
+			htmlContent?.let { OffDeviceRequests.keepOnDevice(webView.settings) { webView.loadUrl(it) } }
 		}
 	}
 
