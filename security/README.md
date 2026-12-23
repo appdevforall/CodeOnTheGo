@@ -54,15 +54,22 @@ whatever triggered it. An IDE screen the stealth icon or a link opens while hidd
 process again to reach the disguise, which ends it once more. The wiper's process, `:wiper`, is spared:
 loaded but not asked, it ends with the IDE's binding. The `Application` starts nothing of the IDE in
 `:disguise` or `:wiper`, telemetry included, and a crash there ends it without the system's crash dialog,
-which would name the IDE. A process keeps what it read of the settings file and writes all of it back
-with any change, so Instant Hide's and Instant Wipe's settings (`SecurityPreferences`) are read again
-from the file, if another process changed it, as each screen opens and resumes (`InstantHide`; the
-game, whose process runs none of its callbacks, in `CryptogramActivity`) and before each write: a
-`:disguise` left from an earlier game acts on what the IDE wrote since, and the exit does not undo it.
-Reads in between, such as the triggers' on every touch event, come from memory. The hidden flag is
-written to disk before the hide goes on, since the IDE's process may be killed before a queued write
-lands. The exit gesture writes it the same way, starts the IDE fresh, and ends `:disguise`, so the next
-hide starts a fresh one.
+which would name the IDE. While the IDE runs with Instant Hide or Instant Wipe on, it keeps `:disguise`
+loaded (`DisguiseService`, bound by `DisguiseLink` as the IDE starts and as either feature is turned on
+or off), so a hide shows the game without waiting for a process to start. The binding
+(`BIND_NOT_PERCEPTIBLE`) ranks it below the IDE, in front or in the background with a project open, so a
+phone short of memory reclaims it before the IDE (from Android 11; Android 10 only while the IDE is in
+front, and Android 9 ranks the two alike once the IDE leaves the screen); Android starts it again after a
+delay, a second at first and longer while memory is short or it keeps being reclaimed, and a hide in
+between starts the game's process itself, about a second slower. A process keeps what it read of the
+settings file and writes all of it back with any change, so Instant Hide's and Instant Wipe's settings
+(`SecurityPreferences`) are read again from the file, if another process changed it, as each screen opens
+and resumes (`InstantHide`; the game, whose process runs none of its callbacks, in `CryptogramActivity`)
+and before each write: a `:disguise` loaded early, or left from an earlier game, acts on what the IDE
+wrote since, and the exit does not undo it. Reads in between, such as the triggers' on every touch event,
+come from memory. The hidden flag is written to disk before the hide goes on, since the IDE's process may
+be killed before a queued write lands. The exit gesture writes it the same way, starts the IDE fresh, and
+ends `:disguise`, which the IDE loads again fresh.
 
 Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
 switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no
@@ -137,8 +144,11 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
 - **The wiper is loaded before it is needed** (`WiperService`, a process of its own, `:wiper`): the IDE
   binds it as it starts with Instant Wipe on and as Instant Wipe is turned on (`WiperLink`), so a wipe
   never waits on a process starting, which can fail or lag on a phone short of memory. It reads nothing
-  and waits. Turning Instant Wipe off unbinds it, and so does the IDE's process ending (a hide, or
-  Android reclaiming it): with no wipe started or asked for, its process ends.
+  and waits, at the IDE's own priority, unlike the game's process: a phone short of memory treats it as
+  it treats the IDE, since a wipe that waits matters more than a hide that does. The game's process is
+  loaded too (`DisguiseLink`, above), so the wipe starts the game in a process already running under
+  its own name. Turning Instant Wipe off unbinds it, and so does the IDE's process ending
+  (a hide, or Android reclaiming it): with no wipe started or asked for, its process ends.
 - **Trigger** (`AppWipeService.trigger`): writes the `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
   markers, sets the hidden flag, switches to the stealth icon, closes the floating windows and masks the
   notifications as a hide does, starts the disguise with the wipe asked for (`Wiper.intent`), then sends
@@ -157,7 +167,9 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   Termux shells and what they started), and keeps killing any that starts again (a service Android
   restarts, the stealth icon tapped) until the wipe ends. The game's process and the wiper's spare each
   other. A process just forked bears zygote's name for some milliseconds before its own, so the killer
-  waits for its name before it decides (for up to 2 s from when it first sees it, then kills it). Nothing
+  waits for its name before it decides (for up to 2 s from when it first sees it, then kills it). The
+  game's process is loaded before the wipe, so only a game whose process Android had ended is born
+  during the kill. Nothing
   of the IDE gets to save, clean up or write behind it: a clone, pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
   the app holds (what they encrypted, the saved Git login, can never be read), empties the settings
   folders on both storages (the Git name and email, the last project and its open files, the plugins'
@@ -332,6 +344,7 @@ Cancel (`BuildExport.copyOutWarning`). Sharing a build sends it wherever the use
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
 | `IdeComponents.kt` | Switches the IDE's components off while the disguise is up, and back on at the exit (unit-tested). |
 | `Wiper.kt` | Runs the wipe, killing the app's other processes before and during it but the game's and the wiper's (unit-tested). |
+| `DisguiseService.kt` + `DisguiseLink.kt` | The game's process, loaded while Instant Hide or Instant Wipe is on (unit-tested). |
 | `WiperService.kt` + `WiperLink.kt` | The wiper's process, loaded while Instant Wipe is on, and the IDE's and the game's side of it: bind, message, hand-off (unit-tested). |
 | `WipeJob.kt` | Keeps the wiper's process from being cached and frozen once the game leaves the screen, and starts the wipe if the message did not (unit-tested). |
 | `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: deletes the user's work, caches last, while the app's storage is emptied but the markers (unit-tested). |

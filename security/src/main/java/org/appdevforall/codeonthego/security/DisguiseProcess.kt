@@ -89,8 +89,9 @@ object DisguiseProcess {
 	internal var exit: () -> Unit = { exitProcess(0) }
 
 	/**
-	 * Ends the disguise's process once the exit gesture has started the IDE, so the next hide starts a
-	 * fresh one, which keeps nothing this one worked out once for its whole life ([Neutralization]).
+	 * Ends the disguise's process once the exit gesture has started the IDE, so the next hide shows the game
+	 * in a fresh one, which the IDE loads again ([DisguiseLink]) and which keeps nothing this one worked out
+	 * once for its whole life ([Neutralization]).
 	 */
 	fun endAfterExit(context: Context) {
 		if (isCurrent(context)) exit()

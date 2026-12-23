@@ -15,6 +15,7 @@ import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
+import org.appdevforall.codeonthego.security.DisguiseLink
 import org.appdevforall.codeonthego.security.WiperLink
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.viewmodel.RunningClones
@@ -70,6 +71,7 @@ class InstantWipeArmingTest {
 			.edit()
 			.clear()
 			.commit()
+		DisguiseLink.update(ApplicationProvider.getApplicationContext())
 	}
 
 	private fun arm(): Screen {
@@ -130,6 +132,25 @@ class InstantWipeArmingTest {
 		InstantWipe().onCreateView(screen).callChangeListener(false)
 
 		assertThat(WiperLink.bound).isFalse()
+	}
+
+	@Test
+	fun `the game's process stays loaded while either feature is on`() {
+		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
+		InstantHide().onCreateView(screen).callChangeListener(true)
+		assertThat(DisguiseLink.bound).isTrue()
+		InstantHide().onCreateView(screen).callChangeListener(false)
+		assertThat(DisguiseLink.bound).isFalse()
+
+		arm()
+		assertThat(DisguiseLink.bound).isTrue()
+		InstantHide().onCreateView(screen).callChangeListener(true)
+		InstantHide().onCreateView(screen).callChangeListener(false)
+		assertThat(DisguiseLink.bound).isTrue()
+
+		InstantWipe().onCreateView(screen).callChangeListener(false)
+
+		assertThat(DisguiseLink.bound).isFalse()
 	}
 
 	@Test

@@ -25,6 +25,7 @@ import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.DisguiseLink
 import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.WipePracticeActivity
@@ -79,6 +80,7 @@ class InstantHide(
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		SecurityPreferences.instantHideEnabled =
 			newValue as Boolean? ?: SecurityPreferences.instantHideEnabled
+		DisguiseLink.update(preference.context)
 		if (newValue == true) TelemetryOff.apply()
 		// Apply the FLAG_SECURE policy to every window with a controller now, not just this Settings
 		// one: on a large screen another IDE window can stay resumed beside it, and applyScreenSecurity()
@@ -119,6 +121,7 @@ class InstantWipe(
 			SecurityPreferences.instantWipeEnabled = false
 			OutsideDeletes.clear(preference.context)
 			WiperLink.unbind(preference.context)
+			DisguiseLink.update(preference.context)
 			return true
 		}
 		// A project open outside the projects folder would stay open, and a wipe would leave it.
@@ -138,6 +141,7 @@ class InstantWipe(
 				SecurityPreferences.instantWipeEnabled = true
 				switch?.isChecked = true
 				WiperLink.bind(preference.context)
+				DisguiseLink.update(preference.context)
 				// A clone outside the projects folder would outlive a wipe: it stops, and its work goes.
 				StoppedClonesNotice.show(preference.context, RunningClones.stopOutside(projectsRoot()))
 				TelemetryOff.apply()

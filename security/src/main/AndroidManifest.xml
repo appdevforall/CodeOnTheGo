@@ -17,6 +17,11 @@
 			android:taskAffinity="org.appdevforall.codeonthego.disguise"
 			android:theme="@style/Theme.Material3.DayNight.NoActionBar"
 			android:windowSoftInputMode="adjustResize" />
+		<!-- Keeps the game's process loaded while Instant Hide or Instant Wipe is on (DisguiseService). -->
+		<service
+			android:name="org.appdevforall.codeonthego.security.DisguiseService"
+			android:exported="false"
+			android:process=":disguise" />
 		<!-- Keeps a wipe running, in the wiper's process, once the game leaves the screen (WipeJob). -->
 		<service
 			android:name="org.appdevforall.codeonthego.security.WipeJob"
