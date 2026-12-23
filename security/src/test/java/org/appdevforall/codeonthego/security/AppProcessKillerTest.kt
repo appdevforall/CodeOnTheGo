@@ -132,6 +132,35 @@ class AppProcessKillerTest {
 	}
 
 	@Test
+	fun `a process born late in the wait for a stuck one gets two seconds of its own to take its name`() {
+		// The IDE, stuck in a write, does not exit; the game is forked 1.99 s in and named 40 ms later.
+		proc("100", myUid)
+		val unnamed = mutableSetOf<String>()
+		val spared = mutableSetOf<String>()
+
+		killOthers(
+			spared = { it.name in spared },
+			unnamed = { it.name in unnamed },
+			onSleep = {
+				when (nowMs) {
+					1_990L -> {
+						proc("200", myUid)
+						unnamed += "200"
+					}
+
+					2_030L -> {
+						unnamed.clear()
+						spared += "200"
+					}
+				}
+			},
+			onKill = { Kill.SENT },
+		)
+
+		assertThat(killed).containsExactly(100)
+	}
+
+	@Test
 	fun `a process still unnamed after two seconds is killed, and so is one whose name cannot be told`() {
 		proc("100", myUid)
 		proc("200", myUid)

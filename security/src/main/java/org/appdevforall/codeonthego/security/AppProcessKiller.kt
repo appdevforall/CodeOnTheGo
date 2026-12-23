@@ -98,7 +98,8 @@ object AppProcessKiller {
 	/**
 	 * Kills each running process in [procDir] owned by [myUid], except [myPid] and the [spared], then waits
 	 * up to [EXIT_WAIT_MS] for every process it killed to exit. One still [unnamed] is not killed until it
-	 * has its name, or until [EXIT_WAIT_MS] has passed with none.
+	 * has its name, or until [EXIT_WAIT_MS] has passed with none since it was first seen: a process born
+	 * late in the wait for a stuck one gets the same time as one born at the start.
 	 *
 	 * Each scan also catches what the last one missed: a child a shell started between the scan and the
 	 * kill, a process whose kill failed (tried again, up to [MAX_KILL_ROUNDS] rounds), and a new process
@@ -119,15 +120,18 @@ object AppProcessKiller {
 	): Int {
 		// pid -> start time when it was killed; null when its stat could not be read.
 		val killed = mutableMapOf<Int, Long?>()
+		// pid -> when it was first seen still unnamed.
+		val unnamedSince = mutableMapOf<Int, Long>()
 		var sent = 0
 		val deadline = nowMs() + EXIT_WAIT_MS
 		var rounds = 0
 		while (true) {
-			// Past the deadline a process still unnamed, or one whose name cannot be told, is killed with the rest.
-			val waitForNames = nowMs() < deadline
+			val now = nowMs()
+			// One unnamed for longer, or whose name cannot be told, is killed with the rest.
 			val running =
 				scan(procDir, myUid, myPid, uidOf, statOf, spared) { dir ->
-					waitForNames && runCatching { unnamed(dir) }.getOrDefault(false)
+					runCatching { unnamed(dir) }.getOrDefault(false) &&
+						now - unnamedSince.getOrPut(dir.name.toInt()) { now } < EXIT_WAIT_MS
 				}
 			val fresh = running.filter { (pid, stat, born) -> !born && (pid !in killed || isNewProcess(killed[pid], stat)) }
 			if (fresh.isNotEmpty() && rounds < MAX_KILL_ROUNDS) {
@@ -146,8 +150,10 @@ object AppProcessKiller {
 				if (failed) sleepMs(POLL_MS)
 				continue
 			}
-			val waiting = running.any { (pid, stat, born) -> born || (pid in killed && !isNewProcess(killed[pid], stat)) }
-			if (!waiting || nowMs() >= deadline) return sent
+			val born = running.any { it.born }
+			val waiting = born || running.any { (pid, stat) -> pid in killed && !isNewProcess(killed[pid], stat) }
+			// Past the deadline only a process still being born is waited for: its own time is not up.
+			if (!waiting || (nowMs() >= deadline && !born)) return sent
 			sleepMs(POLL_MS)
 		}
 	}

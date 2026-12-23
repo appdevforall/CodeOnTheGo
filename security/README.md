@@ -151,8 +151,8 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   Termux shells and what they started), and keeps killing any that starts again (a service Android
   restarts, the stealth icon tapped) until the wipe ends. The game's process and the wiper's spare each
   other. A process just forked bears zygote's name for some milliseconds before its own, so the killer
-  waits for its name before it decides (for up to 2 s, then kills it). Nothing of the IDE gets to save, clean up or write behind it: a clone,
-  pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
+  waits for its name before it decides (for up to 2 s from when it first sees it, then kills it). Nothing
+  of the IDE gets to save, clean up or write behind it: a clone, pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
   the app holds (what they encrypted, the saved Git login, can never be read), empties the settings
   folders on both storages (the Git name and email, the last project and its open files, the plugins'
   settings: the delete that follows can take minutes), then at once, each on a thread of its own, deletes
