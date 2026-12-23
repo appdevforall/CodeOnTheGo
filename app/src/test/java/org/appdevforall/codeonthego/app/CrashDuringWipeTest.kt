@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.app
 
+import androidx.preference.PreferenceManager
 import com.google.common.truth.Truth.assertThat
 import io.sentry.EventProcessor
 import io.sentry.Hint
@@ -8,7 +9,10 @@ import io.sentry.SentryLogEvent
 import io.sentry.SentryLogLevel
 import io.sentry.SentryOptions
 import io.sentry.protocol.SentryId
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.Neutralization
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -16,30 +20,71 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** A crash while a wipe runs must not tell anyone what was on the phone, nor stop the wipe. */
+/** A crash on a wiped install, or while Instant Wipe is on, must not tell anyone what was on the phone. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = BaseApplication::class)
 class CrashDuringWipeTest {
 	private val app get() = RuntimeEnvironment.getApplication()
+	private val log = CredentialProtectedApplicationLoader.crashLog()
+	private val originalEnd = CredentialProtectedApplicationLoader.endSilently
 
-	@Test
-	fun `a crash off the main thread once a wipe has started writes no trace and ends nothing else`() {
-		val log = CredentialProtectedApplicationLoader.crashLog()
+	private class Ended : RuntimeException()
+
+	@Before
+	fun clean() {
 		log.delete()
-		Neutralization.markNeutralized(app)
+		CredentialProtectedApplicationLoader.endSilently = { throw Ended() }
+	}
 
-		// Without the check the handler writes the trace, then throws on the IDE application this test
-		// lacks, where it would start the crash screen and end the process. The trace is what is checked.
+	@After
+	fun restore() {
+		CredentialProtectedApplicationLoader.endSilently = originalEnd
+		PreferenceManager
+			.getDefaultSharedPreferences(app)
+			.edit()
+			.clear()
+			.commit()
+	}
+
+	// Without the IDE application this test lacks, the handler throws once it has written the trace,
+	// where it would start the crash screen and end the process. The trace is what is checked.
+	private fun crash() =
 		runCatching {
 			CredentialProtectedApplicationLoader.handleUncaughtException(
-				// Not the main thread, which is this one: a crash there ends the app, and the test with it.
 				Thread(),
 				IllegalStateException("/sdcard/CodeOnTheGoProjects/MyApp/Secret.kt"),
 			)
-		}
+		}.exceptionOrNull()
 
+	@Test
+	fun `a crash on a wiped install writes no trace and ends the app without a word`() {
+		Neutralization.markNeutralized(app)
+
+		assertThat(crash()).isInstanceOf(Ended::class.java)
 		assertThat(log.exists()).isFalse()
 		assertThat(shadowOf(app).nextStartedActivity).isNull()
+	}
+
+	@Test
+	fun `while Instant Wipe is on a crash writes no trace, and with it off one does`() {
+		SecurityPreferences.instantWipeEnabled = true
+		crash()
+		assertThat(log.exists()).isFalse()
+
+		SecurityPreferences.instantWipeEnabled = false
+		crash()
+		assertThat(log.readText()).contains("Secret.kt")
+	}
+
+	@Test
+	fun `turning Instant Wipe on erases the crash log`() {
+		log.writeText("/sdcard/CodeOnTheGoProjects/MyApp/Secret.kt")
+
+		CredentialProtectedApplicationLoader.eraseCrashLog()
+
+		val deadline = System.currentTimeMillis() + 5_000
+		while (log.exists() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+		assertThat(log.exists()).isFalse()
 	}
 
 	@Test

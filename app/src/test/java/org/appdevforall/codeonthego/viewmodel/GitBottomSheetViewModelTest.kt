@@ -19,10 +19,7 @@ import org.appdevforall.codeonthego.git.core.GitRepositoryWatcher
 import org.appdevforall.codeonthego.git.core.models.GitBranch
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.eclipse.jgit.api.MergeResult.MergeStatus
-import org.eclipse.jgit.api.PullResult
-import org.eclipse.jgit.api.errors.CanceledException
 import org.eclipse.jgit.api.errors.CheckoutConflictException
-import org.eclipse.jgit.lib.ProgressMonitor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -57,7 +54,6 @@ class GitBottomSheetViewModelTest {
 				credentialsManager = credentialsManager,
 				isNetworkConnected = { true },
 				repository = repository,
-				wipeStarted = { false },
 			)
 	}
 
@@ -399,7 +395,6 @@ class GitBottomSheetViewModelTest {
 						watcherCallback = onStateChanged
 						fakeWatcher
 					},
-					wipeStarted = { false },
 				)
 
 			coVerify { fakeWatcher.start() }
@@ -426,7 +421,6 @@ class GitBottomSheetViewModelTest {
 					isNetworkConnected = { true },
 					repository = repository,
 					watcherFactory = { _, _, _ -> fakeWatcher },
-					wipeStarted = { false },
 				)
 
 			coEvery { repository.stageFiles(any()) } answers {
@@ -451,7 +445,6 @@ class GitBottomSheetViewModelTest {
 					isNetworkConnected = { true },
 					repository = repository,
 					watcherFactory = { _, _, _ -> fakeWatcher },
-					wipeStarted = { false },
 				)
 
 			coEvery { repository.push(any()) } answers {
@@ -466,77 +459,6 @@ class GitBottomSheetViewModelTest {
 			verify { fakeWatcher.resume() }
 		}
 
-	private fun wipedViewModel(): GitBottomSheetViewModel {
-		coEvery { repository.pull(any(), any(), any()) } returns mockk<PullResult>(relaxed = true) { every { isSuccessful } returns true }
-		return GitBottomSheetViewModel(
-			credentialsManager = credentialsManager,
-			isNetworkConnected = { true },
-			repository = repository,
-			watcherFactory = { _, _, _ -> mockk(relaxed = true) },
-			wipeStarted = { true },
-		)
-	}
-
-	@Test
-	fun `a push or pull stops once a wipe has started`() =
-		runTest {
-			val wiped = wipedViewModel()
-			val monitors = mutableListOf<ProgressMonitor?>()
-			coEvery { repository.push(any(), any(), captureNullable(monitors)) } returns emptyList()
-			coEvery { repository.pull(any(), any(), captureNullable(monitors)) } returns
-				mockk<PullResult>(relaxed = true) { every { isSuccessful } returns true }
-
-			wiped.push("user", "token")
-			advanceUntilIdle()
-			wiped.pull("user", "token")
-			advanceUntilIdle()
-
-			assertEquals(2, monitors.size)
-			assertTrue(monitors.all { it?.isCancelled == true })
-		}
-
-	@Test
-	fun `a push or pull that ends after a wipe started saves no login`() =
-		runTest {
-			val wiped = wipedViewModel()
-			coEvery { repository.push(any(), any(), any()) } returns emptyList()
-
-			wiped.push("user", "token")
-			advanceUntilIdle()
-			wiped.pull("user", "token")
-			advanceUntilIdle()
-
-			coVerify(exactly = 0) { credentialsManager.saveCredentialsIfNeeded(any(), any()) }
-		}
-
-	@Test
-	fun `a push or pull that ends after a wipe started shows no outcome over the disguise`() =
-		runTest {
-			val wiped = wipedViewModel()
-			coEvery { repository.push(any(), any(), any()) } returns emptyList()
-
-			// Read before the reset to idle runs: an outcome flashes over whatever screen is in front.
-			wiped.push("user", "token")
-			assertEquals(GitBottomSheetViewModel.PushUiState.Pushing, wiped.pushState.value)
-			wiped.pull("user", "token")
-			assertEquals(GitBottomSheetViewModel.PullUiState.Pulling, wiped.pullState.value)
-			coEvery { repository.push(any(), any(), any()) } throws CanceledException("stopped")
-			wiped.push("user", "token")
-			assertEquals(GitBottomSheetViewModel.PushUiState.Pushing, wiped.pushState.value)
-		}
-
-	@Test
-	fun `a pull stopped by a wipe takes no failure path, which logs`() =
-		runTest {
-			val wiped = wipedViewModel()
-			coEvery { repository.pull(any(), any(), any()) } throws CanceledException("stopped")
-
-			wiped.pull("user", "token")
-
-			// Read before the reset to idle runs: the failure paths log the exception.
-			assertEquals(GitBottomSheetViewModel.PullUiState.Pulling, wiped.pullState.value)
-		}
-
 	@Test
 	fun `onCleared stops and closes repoWatcher`() =
 		runTest {
@@ -547,7 +469,6 @@ class GitBottomSheetViewModelTest {
 					isNetworkConnected = { true },
 					repository = repository,
 					watcherFactory = { _, _, _ -> fakeWatcher },
-					wipeStarted = { false },
 				)
 
 			customViewModel.onCleared()

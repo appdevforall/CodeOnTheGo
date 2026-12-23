@@ -28,7 +28,8 @@ import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 
 /**
- * Turns telemetry off for a user who turns on Instant Hide (ADFA-40): they may be in danger, and Sentry
+ * Turns telemetry off for a user who turns on Instant Hide (ADFA-40) or Instant Wipe (ADFA-6510): they may
+ * be in danger, and Sentry
  * (to GlitchTip) and Firebase Analytics send the device's identity and what the IDE did. The answer is
  * recorded as declined where the IDE reads it before the phone is unlocked, so neither starts again; the
  * help pages go offline, as for any decline. Nothing turns it back on: consent is asked only at setup.
@@ -36,7 +37,7 @@ import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 object TelemetryOff {
 	/** Whether a feature that turns telemetry off is on. One that can't be read counts as on. */
 	val required: Boolean
-		get() = runCatching { SecurityPreferences.instantHideEnabled }.getOrDefault(true)
+		get() = runCatching { SecurityPreferences.instantHideEnabled || SecurityPreferences.instantWipeEnabled }.getOrDefault(true)
 
 	fun apply() {
 		runCatching { StatPreferences.telemetryConsent = TelemetryConsent.DECLINED }

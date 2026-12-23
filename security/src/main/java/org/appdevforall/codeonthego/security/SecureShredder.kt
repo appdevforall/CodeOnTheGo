@@ -127,7 +127,7 @@ object SecureShredder {
 		return count
 	}
 
-	private fun isRealDir(file: File): Boolean {
+	internal fun isRealDir(file: File): Boolean {
 		val link = runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(true)
 		return !link && file.isDirectory
 	}

@@ -59,7 +59,11 @@ class OutsideProjectsOfferTest {
 		OutsideProjectsOffer.findOutside = saved
 		// Each test leaves its screens alive; the next starts with no offer up.
 		OutsideProjectsOffer.settle()
-		SecurityPreferences.clearAll()
+		androidx.preference.PreferenceManager
+			.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+			.edit()
+			.clear()
+			.commit()
 	}
 
 	@Test

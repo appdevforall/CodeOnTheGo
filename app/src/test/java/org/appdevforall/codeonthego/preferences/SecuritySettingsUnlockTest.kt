@@ -31,7 +31,11 @@ class SecuritySettingsUnlockTest {
 	@Before
 	fun clean() {
 		userManager.setUserUnlocked(true)
-		SecurityPreferences.clearAll()
+		androidx.preference.PreferenceManager
+			.getDefaultSharedPreferences(app)
+			.edit()
+			.clear()
+			.commit()
 		NeutralizationMarker.pipFile(app).delete()
 		NeutralizationMarker.pip2File(app).delete()
 	}

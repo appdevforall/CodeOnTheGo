@@ -81,11 +81,6 @@ class GitCredentialsManager(
 		}
 	}
 
-	/** Removes the saved login for good (Instant Wipe), on disk before this returns. */
-	fun destroy() {
-		getPrefs().edit(commit = true) { clear() }
-	}
-
 	fun clearCredentials() {
 		getPrefs().edit {
 			remove(KEY_USERNAME_IV)

@@ -19,7 +19,6 @@ import org.appdevforall.codeonthego.git.core.GitRepositoryManager
 import org.appdevforall.codeonthego.git.core.models.CloneRepoUiState
 import org.appdevforall.codeonthego.git.core.parseGitRepositoryUrl
 import org.appdevforall.codeonthego.resources.R
-import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.security.SecureShredder
 import org.appdevforall.codeonthego.services.builder.deleteWithoutFollowingLinks
 import org.appdevforall.codeonthego.utils.WipeProjectScope
@@ -34,8 +33,9 @@ import java.net.UnknownHostException
 class CloneRepositoryViewModel(
 	application: Application,
 	private val credentialsManager: GitCredentialsManager,
-	// Whether a wipe has started: a clone then stops, and ends with no outcome shown and no login saved.
-	private val wipeStarted: () -> Boolean = { Neutralization.isNeutralized(application) },
+	// Whether a clone may run into a folder: not outside the projects folder while Instant Wipe is on. A
+	// check that fails stops the clone.
+	private val cloneAllowed: (File) -> Boolean = { runCatching { WipeProjectScope.allows(it) }.getOrDefault(false) },
 ) : AndroidViewModel(application) {
 	private val _uiState = MutableStateFlow<CloneRepoUiState>(CloneRepoUiState.Idle())
 	val uiState: StateFlow<CloneRepoUiState> = _uiState.asStateFlow()
@@ -118,6 +118,7 @@ class CloneRepositoryViewModel(
 
 		viewModelScope.launch {
 			var hasCloned = false
+			val clone = RunningClones.start(normalizedUrl, destDir, cloneAllowed)
 			_uiState.update {
 				CloneRepoUiState.Cloning(
 					url = normalizedUrl,
@@ -158,9 +159,8 @@ class CloneRepositoryViewModel(
 
 						override fun endTask() {}
 
-						// JGit runs on in this process after a wipe starts, and would write the clone
-						// back into the projects folder behind the shred.
-						override fun isCancelled(): Boolean = isCloneCancelled || wipeStarted()
+						// Turning Instant Wipe on stops a clone outside the projects folder (RunningClones).
+						override fun isCancelled(): Boolean = isCloneCancelled || clone.stopped
 
 						override fun showDuration(enabled: Boolean) {}
 
@@ -201,8 +201,8 @@ class CloneRepositoryViewModel(
 				}
 
 				hasCloned = true
-				// Behind the disguise: no outcome shows over it and no login is saved.
-				if (wipeStarted()) return@launch
+				// Stopped by Instant Wipe as it finished: it goes all the same, and saves no login.
+				if (clone.stopped) return@launch
 				_uiState.update {
 					CloneRepoUiState.Success(localPath = localPath)
 				}
@@ -211,8 +211,8 @@ class CloneRepositoryViewModel(
 				// The screen closed: the clean-up below decides; no error is shown on a screen that is gone.
 				throw e
 			} catch (e: Exception) {
-				// A wipe stopped it: no error shows over the disguise.
-				if (wipeStarted()) return@launch
+				// Stopped by Instant Wipe: the clean-up below says why.
+				if (clone.stopped) return@launch
 				// Error handling
 				if (isCloneCancelled) {
 					_uiState.update {
@@ -255,38 +255,44 @@ class CloneRepositoryViewModel(
 					)
 				}
 			} finally {
-				// Clean up partial clone directories. Behind a wipe, finished or not, a clone in the projects
-				// folder is left to the wipe's shred, and one outside, which the wipe never reaches, is
-				// shredded here; not cancellable, as the disguise closes this screen. JGit itself deletes a
-				// clone stopped during the fetch. With no wipe, a screen closed mid-clone keeps the clone.
-				// A link in the clone never leads the delete out of it.
-				val wipe = wipeStarted()
-				// A clone that finished with no wipe needs nothing here: no thread hop, as before.
-				if (wipe || !hasCloned) {
-					withContext(if (wipe) NonCancellable + Dispatchers.IO else Dispatchers.IO) {
-						val remove = if (wipe) !WipeProjectScope.isInside(destDir, projectsRoot()) else !hasCloned
-						if (!remove) return@withContext
-						val clone = if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir)
-						clone.forEach {
-							if (wipe) {
-								// No cache folders: a fresh clone was never built, so a build folder in it is the repository's.
-								runCatching { SecureShredder.shredTree(it) }
-							} else {
-								deleteWithoutFollowingLinks(it)
+				// Clean up partial clone directories. A clone Instant Wipe stopped goes whole, finished or not,
+				// overwritten first as a wipe does, and even once its screen has closed: a wipe would never reach
+				// it. A link in the clone never leads the delete out of it.
+				val stopped = RunningClones.end(clone)
+				try {
+					if (stopped || !hasCloned) {
+						withContext(if (stopped) NonCancellable + Dispatchers.IO else Dispatchers.IO) {
+							val written = if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir)
+							written.forEach {
+								if (stopped) runCatching { SecureShredder.shredTree(it) } else deleteWithoutFollowingLinks(it)
 							}
 						}
 						_uiState.update {
-							if (it !is CloneRepoUiState.Cloning) {
-								it
-							} else {
-								CloneRepoUiState.Idle(
-									url = normalizedUrl,
-									localPath = localPath,
-									isCloneButtonEnabled = true,
-								)
+							when {
+								stopped -> {
+									CloneRepoUiState.Error(
+										url = normalizedUrl,
+										localPath = localPath,
+										errorMessage = stoppedMessage(clone),
+									)
+								}
+
+								it is CloneRepoUiState.Cloning -> {
+									CloneRepoUiState.Idle(
+										url = normalizedUrl,
+										localPath = localPath,
+										isCloneButtonEnabled = true,
+									)
+								}
+
+								else -> {
+									it
+								}
 							}
 						}
 					}
+				} finally {
+					clone.ended.complete(Unit)
 				}
 			}
 		}
@@ -303,4 +309,7 @@ class CloneRepositoryViewModel(
 			}
 		}
 	}
+
+	private fun stoppedMessage(clone: RunningClones.Clone): String =
+		application.getString(R.string.instant_wipe_clone_stopped, clone.url, clone.dir.path, projectsRoot().name)
 }

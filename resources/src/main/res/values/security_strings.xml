@@ -18,10 +18,11 @@
 		(not "securely erase": an overwrite is not a guaranteed erase on flash). -->
 	<string name="instant_wipe_arm_title">Enable Instant Wipe?</string>
 	<string name="instant_wipe_arm_message">While armed, drawing a full circle anywhere in the app immediately and permanently deletes all
-		your projects and the terminal\'s files, including shell history, SSH keys and Git settings. The app then stays
-		a
-		puzzle game; to use the IDE again, uninstall it and install it again. There is no confirmation and no undo, and
-		deleted work cannot be recovered. Only enable this if you understand the risk.</string>
+		your projects and everything else the app keeps: the terminal\'s files, including shell history, SSH keys and
+		Git
+		settings, saved Git logins, and the app\'s settings. The app then stays a puzzle game; to use the IDE again,
+		uninstall it and install it again. There is no confirmation and no undo, and deleted work cannot be recovered.
+		Only enable this if you understand the risk.</string>
 	<string name="instant_wipe_arm_confirm">Enable</string>
 
 	<!-- Of the user's projects, Instant Wipe deletes only those in the projects folder (%1$s is its name), so while it is
@@ -38,6 +39,11 @@
 	<string name="instant_wipe_outside_confirm">Delete permanently</string>
 	<string name="instant_wipe_outside_deleted">Deleted the projects outside %1$s.</string>
 	<string name="instant_wipe_outside_failed">Could not delete:\n%1$s</string>
+	<!-- A clone running outside the projects folder as Instant Wipe is turned on: %1$s is the repository URL, %2$s the folder
+		it was cloning into, %3$s the projects folder's name. -->
+	<string name="instant_wipe_clone_stopped_title">Clone stopped</string>
+	<string name="instant_wipe_clone_stopped">Instant Wipe stopped the clone of %1$s into %2$s and deleted what it had written. While
+		Instant Wipe is on, projects can only be in %3$s.</string>
 
 	<!-- Safe gesture rehearsal shown when arming Instant Hide; nothing is actually hidden. -->
 	<string name="practice_hide_instructions">Practice Instant Hide: tap the screen with three fingers at once to disguise the app.</string>

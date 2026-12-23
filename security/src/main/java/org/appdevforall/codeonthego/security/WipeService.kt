@@ -20,18 +20,21 @@ package org.appdevforall.codeonthego.security
 import android.app.Activity
 
 /**
- * The entry point to Instant Wipe (ADFA-6510). Implemented in `:app`, which owns the Gradle build
- * service, Termux, the project manager and the Room database that a wipe must tear down. `:security`
- * resolves it through [WipeServiceProvider] on the `Application`, so `:security` keeps no dependency
- * on `:app`.
+ * The entry point to Instant Wipe (ADFA-6510). Implemented in `:app`, which knows the projects folder
+ * and the Room database a wipe destroys. `:security` resolves it through [WipeServiceProvider] on the
+ * `Application`, so `:security` keeps no dependency on `:app`.
  */
 interface WipeService {
 	/**
-	 * Engages Instant Wipe from [activity]: present the disguise, then irreversibly destroy the user's
-	 * work behind it -- or, when the dry-run override is present ([SecurityOverride.isWipeDryRun]),
-	 * enumerate and log the targets without deleting anything.
+	 * Engages Instant Wipe from [activity]: marks the install wiped and starts the disguise, whose own
+	 * process ends the IDE and destroys the user's work behind it ([Wiper]) -- or, when the dry-run
+	 * override is present ([SecurityOverride.isWipeDryRun]), enumerates and logs the targets without
+	 * deleting anything.
 	 */
 	fun trigger(activity: Activity)
+
+	/** What the wipe destroys, with the real paths. Never throws: a path it cannot resolve is left out. */
+	fun plan(): WipePlan
 }
 
 /**

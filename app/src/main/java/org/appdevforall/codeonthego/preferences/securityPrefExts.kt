@@ -21,6 +21,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.HidePracticeActivity
@@ -31,6 +32,7 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_SECURITY
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.utils.flashError
+import org.appdevforall.codeonthego.viewmodel.RunningClones
 
 @Parcelize
 class SecurityPreferencesScreen(
@@ -130,6 +132,10 @@ class InstantWipe(
 			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->
 				SecurityPreferences.instantWipeEnabled = true
 				switch?.isChecked = true
+				// A clone outside the projects folder would outlive a wipe: it stops, and its work goes.
+				StoppedClonesNotice.show(preference.context, RunningClones.stopOutside(projectsRoot()))
+				TelemetryOff.apply()
+				CredentialProtectedApplicationLoader.eraseCrashLog()
 				OutsideProjectsOffer.show(preference.context) { practice(preference.context) }
 			}
 			.show()

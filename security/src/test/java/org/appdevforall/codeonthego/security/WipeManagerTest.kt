@@ -28,213 +28,186 @@ class WipeManagerTest {
 	@get:Rule
 	val tmp = TemporaryFolder()
 
-	/**
-	 * Records the teardown calls and the order relative to deletion. [sourceStillPresentAtStop]
-	 * captures whether a known target still existed when [stopEverything] ran, which proves teardown
-	 * happens before any deletion. [markerPresentAtStop] and [markerPresentAtClear] capture whether
-	 * [markerWitness] already existed when [stopEverything] and [clearPreferences] ran, which proves the
-	 * durable marker is written before the teardown and before prefs are blanked (ADFA-6510 review F02).
-	 */
-	private class FakeTeardown(
-		private val witness: File,
-		private val markerWitness: File? = null,
-	) : WipeTeardown {
-		val calls = mutableListOf<String>()
-		var sourceStillPresentAtStop: Boolean? = null
-		var markerPresentAtStop: Boolean? = null
-		var markerPresentAtClear: Boolean? = null
-
-		override fun stopEverything() {
-			sourceStillPresentAtStop = witness.exists()
-			markerPresentAtStop = markerWitness?.exists()
-			calls += "stop"
-		}
-
-		override fun resetBookkeeping() {
-			calls += "reset"
-		}
-
-		override fun clearPreferences() {
-			markerPresentAtClear = markerWitness?.exists()
-			calls += "clear"
-		}
+	/** An app data folder: settings, the terminal's home, a database, and the two markers. */
+	private class DataDir(
+		root: File,
+	) {
+		val dir = File(root, "data").apply { mkdirs() }
+		val prefs = File(dir, "shared_prefs/app_preferences.xml").write("git.user.name=someone")
+		val home = File(dir, "files/home/.ssh/id_ed25519").write("key")
+		val db = File(dir, "databases/index.db").write("rows")
+		val pip = File(dir, "files/.pip").write("")
+		val pip2 = File(dir, "no_backup/.pip2").write("")
 	}
 
-	private fun plan(
-		secure: List<File>,
-		fast: List<File>,
-		markers: List<File>,
-	) = WipePlan(secureTargets = secure, fastDeleteTargets = fast, markerFiles = markers)
-
 	@Test
-	fun `real wipe shreds secure targets, deletes bulk, writes markers, and tears down`() {
-		val source = tmp.newFolder("CodeOnTheGoProjects").also { File(it, "App.kt").writeText("secret") }
-		val db = tmp.newFile("RecentProject_database").apply { writeText("rows") }
-		val caches = tmp.newFolder("caches", "gradle").also { File(it, "big.bin").writeBytes(ByteArray(8192)) }
-		val marker = File(tmp.root, "markers/.pip")
-		val teardown = FakeTeardown(witness = source)
+	fun `a real wipe shreds the user's work and empties the app's folders but the markers`() {
+		val projects = tmp.newFolder("CodeOnTheGoProjects").also { File(it, "App.kt").writeText("secret") }
+		val data = DataDir(tmp.root)
 
 		val result =
 			WipeManager.wipe(
-				plan(secure = listOf(source, db), fast = listOf(caches.parentFile!!), markers = listOf(marker)),
-				teardown,
+				WipePlan(secureTargets = listOf(projects), emptied = listOf(data.dir), keep = setOf(data.pip, data.pip2)),
 				dryRun = false,
 			)
 
-		assertThat(source.exists()).isFalse()
-		assertThat(db.exists()).isFalse()
-		assertThat(caches.parentFile!!.exists()).isFalse()
-		assertThat(marker.exists()).isTrue()
-		assertThat(result.dryRun).isFalse()
-		assertThat(result.secureShredded).isEqualTo(2) // App.kt + the db file
-		assertThat(result.fastDeleted).isEqualTo(1)
-		assertThat(result.markersWritten).isEqualTo(1)
-		assertThat(teardown.calls).containsExactly("stop", "reset", "clear").inOrder()
-		// Teardown must run before anything is deleted.
-		assertThat(teardown.sourceStillPresentAtStop).isTrue()
+		assertThat(projects.exists()).isFalse()
+		assertThat(result.secureShredded).isEqualTo(1)
+		assertThat(data.prefs.exists()).isFalse()
+		assertThat(data.home.exists()).isFalse()
+		assertThat(File(data.dir, "files/home").exists()).isFalse()
+		assertThat(data.db.parentFile!!.exists()).isFalse()
+		assertThat(data.pip.exists()).isTrue()
+		assertThat(data.pip2.exists()).isTrue()
+		// The folders that hold the markers keep nothing else.
+		assertThat(
+			data.pip.parentFile!!
+				.list()!!
+				.toList(),
+		).containsExactly(".pip")
+		assertThat(data.dir.list()!!.toList()).containsExactly("files", "no_backup")
 	}
 
 	@Test
-	fun `a target that fails leaves the rest of the wipe to run`() {
-		// A name java.nio cannot take makes the shredder throw on it.
-		val broken = File(tmp.root, "bad\u0000name")
-		val source = tmp.newFolder("CodeOnTheGoProjects").also { File(it, "App.kt").writeText("secret") }
-		val home = tmp.newFolder("home").also { File(it, ".bash_history").writeText("ssh secret") }
-		val teardown = FakeTeardown(witness = source)
+	fun `the keys go first, before anything is deleted`() {
+		val projects = tmp.newFolder("projects").also { File(it, "App.kt").writeText("secret") }
+		var projectsPresentAtForget: Boolean? = null
 
 		WipeManager.wipe(
-			plan(secure = listOf(broken, source), fast = listOf(broken, home), markers = emptyList()),
-			teardown,
+			WipePlan(
+				secureTargets = listOf(projects),
+				emptied = emptyList(),
+				keep = emptySet(),
+				forgetKeys = { projectsPresentAtForget = projects.exists() },
+			),
 			dryRun = false,
 		)
 
-		assertThat(source.exists()).isFalse()
-		assertThat(home.exists()).isFalse()
-		assertThat(teardown.calls).containsExactly("stop", "reset", "clear").inOrder()
+		assertThat(projectsPresentAtForget).isTrue()
+		assertThat(projects.exists()).isFalse()
 	}
 
 	@Test
-	fun `a real wipe deletes a link in a bulk target but not what it points to`() {
-		val outside = tmp.newFolder("outside").also { File(it, "photo.jpg").writeText("keep") }
-		val tree = tmp.newFolder("gradle-build", "App-1a2b")
-		Files.createSymbolicLink(File(tree, "linked").toPath(), outside.toPath())
-
-		WipeManager.wipe(
-			plan(secure = emptyList(), fast = listOf(tree.parentFile!!), markers = emptyList()),
-			FakeTeardown(witness = tree),
-			dryRun = false,
-		)
-
-		assertThat(tree.parentFile!!.exists()).isFalse()
-		assertThat(File(outside, "photo.jpg").readText()).isEqualTo("keep")
-	}
-
-	@Test
-	fun `the durable marker is written before preferences are cleared (crash-window safety)`() {
-		val source = tmp.newFolder("CodeOnTheGoProjects").also { File(it, "App.kt").writeText("secret") }
-		val marker = File(tmp.root, "markers/.pip")
-		val teardown = FakeTeardown(witness = source, markerWitness = marker)
-
-		WipeManager.wipe(
-			plan(secure = listOf(source), fast = emptyList(), markers = listOf(marker)),
-			teardown,
-			dryRun = false,
-		)
-
-		// If the process dies between clearPreferences() and the marker write, the install would look
-		// un-wiped on next launch. The marker must already exist by the time prefs are blanked.
-		assertThat(teardown.markerPresentAtClear).isTrue()
-	}
-
-	@Test
-	fun `the durable marker is written before the teardown starts`() {
-		val source = tmp.newFolder("CodeOnTheGoProjects").also { File(it, "App.kt").writeText("secret") }
-		val marker = File(tmp.root, "markers/.pip")
-		val teardown = FakeTeardown(witness = source, markerWitness = marker)
-
-		WipeManager.wipe(
-			plan(secure = listOf(source), fast = emptyList(), markers = listOf(marker)),
-			teardown,
-			dryRun = false,
-		)
-
-		// The teardown can wait 2 s for the other processes to exit. A death in that wait must still
-		// leave the install wiped on next launch, not hidden with its work in place.
-		assertThat(teardown.markerPresentAtStop).isTrue()
-	}
-
-	@Test
-	fun `dry run destroys nothing, writes no markers, and skips state mutation`() {
-		val source = tmp.newFolder("CodeOnTheGoProjects").also { File(it, "App.kt").writeText("secret") }
-		val caches = tmp.newFolder("caches")
-		val marker = File(tmp.root, "markers/.pip")
-		val teardown = FakeTeardown(witness = source)
+	fun `a step that fails, an Error too, leaves the rest of the wipe to run`() {
+		val projects = tmp.newFolder("projects").also { File(it, "App.kt").writeText("secret") }
+		val data = DataDir(tmp.root)
 
 		val result =
 			WipeManager.wipe(
-				plan(secure = listOf(source), fast = listOf(caches), markers = listOf(marker)),
-				teardown,
-				dryRun = true,
+				WipePlan(
+					secureTargets = listOf(projects),
+					emptied = listOf(data.dir),
+					keep = emptySet(),
+					forgetKeys = { throw OutOfMemoryError("keystore") },
+					isSecureTargetCache = { throw IllegalStateException("cache check") },
+				),
+				dryRun = false,
 			)
 
-		// Nothing destroyed.
-		assertThat(source.exists()).isTrue()
-		assertThat(File(source, "App.kt").exists()).isTrue()
-		assertThat(caches.exists()).isTrue()
-		assertThat(marker.exists()).isFalse()
-		// Teardown still runs (QA verifies it), but no state is mutated.
-		assertThat(result.dryRun).isTrue()
-		assertThat(teardown.calls).containsExactly("stop")
-		assertThat(result.secureShredded).isEqualTo(0)
-		assertThat(result.fastDeleted).isEqualTo(0)
-		assertThat(result.markersWritten).isEqualTo(0)
+		assertThat(projects.exists()).isFalse()
+		// A cache check that fails overwrites the folder rather than leaving it to a plain delete.
+		assertThat(result.secureShredded).isEqualTo(1)
+		assertThat(data.dir.list()!!.toList()).isEmpty()
 	}
 
 	@Test
-	fun `a real wipe logs nothing, and a dry run logs each path`() {
-		val project = tmp.newFolder("CodeOnTheGoProjects", "MySecretApp")
-		val real = mutableListOf<String>()
-		val dry = mutableListOf<String>()
+	fun `a shred that fails still deletes`() {
+		val projects = tmp.newFolder("projects5").also { File(it, "App.kt").writeText("secret") }
+		val saved = SecureShredder.listEntries
+		SecureShredder.listEntries = { throw IllegalStateException("listing") }
+		try {
+			WipeManager.wipe(WipePlan(secureTargets = listOf(projects), emptied = emptyList(), keep = emptySet()), dryRun = false)
+		} finally {
+			SecureShredder.listEntries = saved
+		}
 
-		WipeManager.wipe(plan(listOf(project), emptyList(), emptyList()), FakeTeardown(project), dryRun = true) { dry += it }
-		WipeManager.wipe(plan(listOf(project), emptyList(), emptyList()), FakeTeardown(project), dryRun = false) { real += it }
-
-		assertThat(dry.filter { "MySecretApp" in it }).isNotEmpty()
-		assertThat(real).isEmpty()
+		assertThat(projects.exists()).isFalse()
 	}
 
 	@Test
-	fun `a file written back after the first pass is removed by the second`() {
-		val project = tmp.newFolder("CodeOnTheGoProjects", "MyApp")
-		val cache = tmp.newFolder("gradle")
-		val source = File(project, "Main.kt").apply { writeText("secret") }
-		val cached = File(cache, "late.bin")
+	fun `a link in an emptied folder is removed, not what it points to`() {
+		val outside = tmp.newFolder("outside").also { File(it, "keep.txt").writeText("not ours") }
+		val data = tmp.newFolder("data2")
+		Files.createSymbolicLink(File(data, "link").toPath(), outside.toPath())
 
-		WipeManager.wipe(
-			plan(listOf(project.parentFile!!), listOf(cache), emptyList()),
-			FakeTeardown(project),
-			dryRun = false,
-			log = {},
-			betweenPasses = {
-				project.mkdirs()
-				source.writeText("written late")
-				cache.mkdirs()
-				cached.writeText("written late")
-			},
-		)
+		WipeManager.wipe(WipePlan(secureTargets = emptyList(), emptied = listOf(data), keep = emptySet()), dryRun = false)
 
-		assertThat(source.exists()).isFalse()
-		assertThat(cached.exists()).isFalse()
+		assertThat(File(data, "link").exists()).isFalse()
+		assertThat(File(outside, "keep.txt").readText()).isEqualTo("not ours")
 	}
 
 	@Test
-	fun `enumerated targets are reported in both modes`() {
-		val a = tmp.newFolder("a")
-		val b = tmp.newFolder("b")
-		val teardown = FakeTeardown(witness = a)
+	fun `a link beside a marker is removed, not followed`() {
+		val elsewhere = tmp.newFolder("elsewhere").also { File(it, "other.txt").writeText("not ours") }
+		val data = tmp.newFolder("data3")
+		val marker = File(data, "files/.pip").write("")
+		Files.createSymbolicLink(File(data, "files/linked").toPath(), elsewhere.toPath())
 
-		val result = WipeManager.wipe(plan(listOf(a), listOf(b), emptyList()), teardown, dryRun = true)
+		WipeManager.wipe(WipePlan(secureTargets = emptyList(), emptied = listOf(data), keep = setOf(marker)), dryRun = false)
 
-		assertThat(result.enumeratedTargets).containsExactly(a.absolutePath, b.absolutePath).inOrder()
+		assertThat(marker.exists()).isTrue()
+		assertThat(File(data, "files/linked").exists()).isFalse()
+		assertThat(File(elsewhere, "other.txt").exists()).isTrue()
+	}
+
+	@Test
+	fun `the Gradle caches in the projects are deleted without the overwrite`() {
+		val projects = tmp.newFolder("projects2")
+		File(projects, "app/src/App.kt").write("secret")
+		val cache = File(projects, "app/build").apply { mkdirs() }
+		File(cache, "out.bin").writeBytes(ByteArray(64))
+
+		val result =
+			WipeManager.wipe(
+				WipePlan(
+					secureTargets = listOf(projects),
+					emptied = emptyList(),
+					keep = emptySet(),
+					isSecureTargetCache = { it == cache },
+				),
+				dryRun = false,
+			)
+
+		assertThat(projects.exists()).isFalse()
+		// Only App.kt was overwritten; the cache's file was deleted without it.
+		assertThat(result.secureShredded).isEqualTo(1)
+	}
+
+	@Test
+	fun `a dry run destroys nothing, forgets no key, and logs each target`() {
+		val projects = tmp.newFolder("projects3").also { File(it, "App.kt").writeText("secret") }
+		val data = DataDir(tmp.root)
+		var forgot = false
+		val log = mutableListOf<String>()
+
+		val result =
+			WipeManager.wipe(
+				WipePlan(secureTargets = listOf(projects), emptied = listOf(data.dir), keep = emptySet(), forgetKeys = { forgot = true }),
+				dryRun = true,
+				log = { log += it },
+			)
+
+		assertThat(File(projects, "App.kt").readText()).isEqualTo("secret")
+		assertThat(data.prefs.exists()).isTrue()
+		assertThat(forgot).isFalse()
+		assertThat(result.enumeratedTargets).containsExactly(projects.absolutePath, data.dir.absolutePath)
+		assertThat(log.joinToString("\n")).contains(projects.absolutePath)
+		assertThat(log.joinToString("\n")).contains(data.dir.absolutePath)
+	}
+
+	@Test
+	fun `a real wipe logs nothing`() {
+		val projects = tmp.newFolder("projects4").also { File(it, "App.kt").writeText("secret") }
+		val log = mutableListOf<String>()
+
+		WipeManager.wipe(WipePlan(secureTargets = listOf(projects), emptied = emptyList(), keep = emptySet()), dryRun = false) { log += it }
+
+		assertThat(log).isEmpty()
 	}
 }
+
+private fun File.write(text: String): File =
+	apply {
+		parentFile!!.mkdirs()
+		writeText(text)
+	}

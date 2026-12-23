@@ -86,22 +86,6 @@ object Neutralization {
 		wipedIn = appOf(context)
 	}
 
-	@Volatile private var wipeEndedIn: Context? = null
-
-	/** The real wipe started in this process has returned, done or failed. */
-	fun markWipeEnded(context: Context) {
-		wipeEndedIn = appOf(context)
-	}
-
-	/**
-	 * Whether a real wipe started in this process may still be running: from [markNeutralized] until
-	 * [markWipeEnded]. Not one from an earlier run.
-	 */
-	fun wipeRunningIn(context: Context): Boolean {
-		val app = appOf(context)
-		return wipedIn === app && wipeEndedIn !== app
-	}
-
 	private fun appOf(context: Context): Context = context.applicationContext ?: context
 
 	// Kept per Application, which is one per process; a Robolectric test gets a new one. A process can

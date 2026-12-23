@@ -41,6 +41,19 @@ object NeutralizationMarker {
 
 	fun pip2File(context: Context): File = File(context.noBackupFilesDir, PIP2)
 
+	/**
+	 * Creates both markers, the first thing a real wipe does, so that an install the wipe has not yet
+	 * finished is the disguise for good however the wipe ends. Never throws.
+	 */
+	fun write(context: Context) {
+		listOf(pipFile(context), pip2File(context)).forEach { marker ->
+			runCatching {
+				marker.parentFile?.mkdirs()
+				marker.createNewFile()
+			}
+		}
+	}
+
 	/** True once Instant Wipe has neutralized this install (either marker present). */
 	fun isWiped(context: Context): Boolean = runCatching { pipFile(context).exists() || pip2File(context).exists() }.getOrDefault(false)
 

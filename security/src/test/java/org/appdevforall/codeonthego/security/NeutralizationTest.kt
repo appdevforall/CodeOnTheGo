@@ -98,20 +98,6 @@ class NeutralizationTest {
 	}
 
 	@Test
-	fun `a wipe runs from its start in this process to its end, and one found on disk is not running`() {
-		Neutralization.check = { true }
-		assertThat(Neutralization.isNeutralized(app)).isTrue()
-		assertThat(Neutralization.wipeRunningIn(app)).isFalse()
-
-		Neutralization.markNeutralized(app)
-		assertThat(Neutralization.wipeRunningIn(app)).isTrue()
-
-		Neutralization.markWipeEnded(app)
-		assertThat(Neutralization.wipeRunningIn(app)).isFalse()
-		assertThat(Neutralization.isNeutralized(app)).isTrue()
-	}
-
-	@Test
 	fun `an answer found before the user unlocked is checked again after`() {
 		var unlocked = false
 		var checks = 0

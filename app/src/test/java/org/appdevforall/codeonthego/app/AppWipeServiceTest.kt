@@ -19,132 +19,54 @@ package org.appdevforall.codeonthego.app
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import com.google.common.truth.Truth.assertWithMessage
-import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.activities.projectsRoot
-import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
-import org.appdevforall.codeonthego.preferences.internal.GitPreferences
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.security.CryptogramActivity
+import org.appdevforall.codeonthego.security.NeutralizationMarker
+import org.appdevforall.codeonthego.security.WipeManager
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.FileUtil
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29])
+@Config(sdk = [29], application = BaseApplication::class)
 class AppWipeServiceTest {
 	private val context: Context = ApplicationProvider.getApplicationContext()
 
-	@Test
-	fun `the wipe deletes the relocated build output and Quick Build's scratch`() {
-		val targets = AppWipeService(context).buildPlan().fastDeleteTargets
+	@After
+	fun restore() {
+		NeutralizationMarker.pipFile(context).delete()
+		NeutralizationMarker.pip2File(context).delete()
+	}
 
-		assertThat(targets).containsAtLeast(
-			File(context.noBackupFilesDir, "gradle-build"),
-			File(context.noBackupFilesDir, "quickbuild-scratch"),
+	private fun plan() = AppWipeService(context).plan()
+
+	@Test
+	fun `the wipe shreds the projects folder, the crash log beside it and the Recents DB`() {
+		val db = context.getDatabasePath("RecentProject_database")
+
+		assertThat(plan().secureTargets).containsAtLeast(
+			projectsRoot(),
+			File(FileUtil.getExternalStorageDir(), "idelog.txt"),
+			db,
+			File(db.path + "-wal"),
+			File(db.path + "-shm"),
 		)
-	}
-
-	@Test
-	fun `the wipe deletes the terminal's home folder`() {
-		val saved = Environment.HOME
-		Environment.HOME = File(context.filesDir, "home")
-		try {
-			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "home"))
-		} finally {
-			Environment.HOME = saved
-		}
-	}
-
-	@Test
-	fun `the wipe deletes the terminal's home folder even when the folders were not set up`() {
-		val saved = Environment.HOME
-		Environment.HOME = null
-		try {
-			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets).contains(File(context.filesDir, "home"))
-		} finally {
-			Environment.HOME = saved
-		}
-	}
-
-	@Test
-	fun `the wipe deletes the cache, and the terminal's prefix last, set up or not`() {
-		val saved = Environment.PREFIX
-		try {
-			// Its etc holds the system git config, and its tmp can hold a clone.
-			Environment.PREFIX = File(context.filesDir, "usr")
-			val targets = AppWipeService(context).buildPlan().fastDeleteTargets
-			assertThat(targets).contains(context.cacheDir)
-			assertThat(targets.last()).isEqualTo(File(context.filesDir, "usr"))
-			Environment.PREFIX = null
-			assertThat(AppWipeService(context).buildPlan().fastDeleteTargets.last()).isEqualTo(File(context.filesDir, "usr"))
-		} finally {
-			Environment.PREFIX = saved
-		}
-	}
-
-	@Test
-	fun `the wipe shreds the crash log, whose stack traces name projects and files`() {
-		assertThat(AppWipeService(context).buildPlan().secureTargets)
-			.contains(File(FileUtil.getExternalStorageDir(), "idelog.txt"))
-	}
-
-	@Test
-	fun `the wipe deletes the plugins without overwriting the code they still run`() {
-		val plan = AppWipeService(context).buildPlan()
-		// Each plugin's files, data and secrets are in its folder there.
-		assertThat(plan.fastDeleteTargets).contains(File(context.filesDir, "plugins"))
-		// Loaded plugins run code mapped from it: overwriting it in place would crash the app mid-wipe.
-		assertThat(plan.secureTargets).doesNotContain(File(context.filesDir, "plugins"))
-	}
-
-	@Test
-	fun `the wipe deletes the databases, whose code indexes name the user's classes and projects`() {
-		val plan = AppWipeService(context).buildPlan()
-		assertThat(plan.fastDeleteTargets).contains(context.getDatabasePath("jvm_module_output_symbol_index.db").parentFile)
-	}
-
-	@Test
-	fun `the wipe deletes install staging without overwriting what an install may still read`() {
-		val plan = AppWipeService(context).buildPlan()
-		// It can hold a plugin built from the user's project.
-		assertThat(plan.fastDeleteTargets).contains(File(context.filesDir, "temp"))
-		// An install may have it mapped: overwriting it in place would crash the app mid-wipe.
-		assertThat(plan.secureTargets).doesNotContain(File(context.filesDir, "temp"))
-	}
-
-	@Test
-	fun `the wipe deletes the plugins' bookkeeping, icons and libraries, which name the user's plugins`() {
-		val plan = AppWipeService(context).buildPlan()
-		assertThat(plan.fastDeleteTargets).containsAtLeast(
-			File(context.filesDir, "plugin_states.properties"),
-			File(context.filesDir, "plugin_crash_counts.properties"),
-			File(context.dataDir, "app_plugin_icons"),
-			File(context.dataDir, "app_plugin_build_libs"),
-			File(context.dataDir, "app_plugin_native_libs"),
-		)
-	}
-
-	@Test
-	fun `settings written back during the shred are cleared at its end`() {
-		val service = AppWipeService(context)
-		service.clearAccounts()
-		// A plugin still running in this process, for one.
-		prefs("AgentPrefs").edit().putString("last_prompt", "fix /sdcard/CodeOnTheGoProjects/MyApp").commit()
-
-		service.teardown(dryRun = false).clearPreferences()
-
-		assertThat(prefs("AgentPrefs").all).isEmpty()
 	}
 
 	@Test
@@ -152,7 +74,7 @@ class AppWipeServiceTest {
 		val saved = Environment.PROJECTS_DIR
 		Environment.PROJECTS_DIR = null
 		try {
-			assertThat(AppWipeService(context).buildPlan().secureTargets).contains(projectsRoot())
+			assertThat(plan().secureTargets).contains(projectsRoot())
 		} finally {
 			Environment.PROJECTS_DIR = saved
 		}
@@ -162,95 +84,94 @@ class AppWipeServiceTest {
 	fun `the wipe fast-deletes Gradle's folders and shreds the IDE's cg folder`() {
 		val project = File(context.cacheDir, "wipe-plan-test/MyApp").apply { mkdirs() }
 		File(project, "settings.gradle.kts").writeText("")
-		val isCache = AppWipeService(context).buildPlan().isSecureTargetCache
+		val isCache = plan().isSecureTargetCache
 
 		assertThat(isCache(File(project, ".gradle").apply { mkdirs() })).isTrue()
 		assertThat(isCache(File(project, "build").apply { mkdirs() })).isTrue()
 		assertThat(isCache(File(project, ".cg").apply { mkdirs() })).isFalse()
 	}
 
-	// What a wipe must remove: the Git login as GitCredentialsManager stores it (saving goes through the
-	// Android Keystore, which Robolectric lacks), settings that name the user's work, Quick Build's
-	// history, a plugin's secrets, and a file a plugin opened under a name of its choosing.
-	private fun seedAccounts() {
+	@Test
+	fun `the wipe empties all the app's storage, on the phone and on shared storage, and keeps only the markers`() {
+		val plan = plan()
+
+		assertThat(plan.emptied).containsAtLeast(
+			context.dataDir,
+			context.createDeviceProtectedStorageContext().dataDir,
+			sharedFolder(),
+		)
+		assertThat(plan.keep).containsExactly(NeutralizationMarker.pipFile(context), NeutralizationMarker.pip2File(context))
+	}
+
+	@Test
+	fun `a real wipe of the plan leaves nothing of the app's own storage but the markers`() {
+		// The Git login and author, a plugin's secrets, the terminal's home, a code index.
 		context
 			.getSharedPreferences("git_credentials_prefs", Context.MODE_PRIVATE)
 			.edit()
-			.apply { listOf("git_username_iv", "git_username_data", "git_token_iv", "git_token_data").forEach { putString(it, "x") } }
+			.putString("git_token_data", "x")
 			.commit()
-		GitPreferences.userName = "Ada"
-		GitPreferences.userEmail = "ada@example.com"
-		GeneralPreferences.lastOpenedProject = "/sdcard/CodeOnTheGoProjects/MyApp"
 		PreferenceManager
 			.getDefaultSharedPreferences(context)
 			.edit()
-			.putString(EditorHandlerActivity.PREF_KEY_OPEN_FILES_CACHE, "/sdcard/CodeOnTheGoProjects/MyApp/Secret.kt")
+			.putString("git_user_name", "Ada")
 			.commit()
-		prefs("quick_build_mode").edit().putBoolean("/sdcard/CodeOnTheGoProjects/MyApp::hasUsedQuickBuild", true).commit()
-		prefs("plugin_org.example.ai_secrets").edit().putString("api_token", "x").commit()
-		prefs("AgentPrefs").edit().putString("last_prompt", "fix /sdcard/CodeOnTheGoProjects/MyApp").commit()
-	}
-
-	private fun prefs(name: String) = context.getSharedPreferences(name, Context.MODE_PRIVATE)
-
-	@Test
-	fun `a wipe clears every settings file but the main one, whose other settings it keeps`() {
-		seedAccounts()
-		// The main file holds the security settings, which the wipe blanks last.
-		PreferenceManager
-			.getDefaultSharedPreferences(context)
+		context
+			.getSharedPreferences("plugin_org.example.ai_secrets", Context.MODE_PRIVATE)
 			.edit()
-			.putBoolean("unrelated", true)
+			.putString("api_token", "x")
 			.commit()
+		File(context.filesDir, "home/.ssh/id_ed25519").apply { parentFile!!.mkdirs() }.writeText("key")
+		context.getDatabasePath("jvm_module_output_symbol_index.db").apply { parentFile!!.mkdirs() }.writeText("rows")
+		File(context.getExternalFilesDir(null), "log.txt").writeText("MyApp")
+		NeutralizationMarker.write(context)
 
-		AppWipeService(context).clearAccounts()
+		WipeManager.wipe(plan(), dryRun = false)
 
-		listOf("git_credentials_prefs", "quick_build_mode", "plugin_org.example.ai_secrets", "AgentPrefs").forEach {
-			assertWithMessage(it).that(prefs(it).all).isEmpty()
-		}
-		assertThat(PreferenceManager.getDefaultSharedPreferences(context).getBoolean("unrelated", false)).isTrue()
+		val left =
+			context.dataDir
+				.walkTopDown()
+				.filter { it.isFile }
+				.toList()
+		assertThat(left).containsExactly(NeutralizationMarker.pipFile(context), NeutralizationMarker.pip2File(context))
+		assertThat(sharedFolder().list().orEmpty().toList()).isEmpty()
+	}
+
+	// Android/data/<package> on a phone; Robolectric puts the files folder elsewhere, beside other things.
+	private fun sharedFolder(): File {
+		val files = context.getExternalFilesDir(null)!!
+		return files.parentFile!!.takeIf { it.name == context.packageName } ?: files
 	}
 
 	@Test
-	fun `a wipe removes the settings that name the user's work from the real settings`() {
-		seedAccounts()
+	fun `a real trigger marks the install wiped and starts the disguise for the wipe`() {
+		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 
-		AppWipeService(context).clearAccounts()
+		AppWipeService(context).trigger(activity)
 
-		assertThat(GitPreferences.userName).isNull()
-		assertThat(GeneralPreferences.lastOpenedProject).isEqualTo(GeneralPreferences.NO_OPENED_PROJECT)
-		// The real settings, which prefManager may not be over in a process started before the first unlock.
-		assertThat(PreferenceManager.getDefaultSharedPreferences(context).all.keys).containsNoneOf(
-			GitPreferences.GIT_USER_NAME,
-			GitPreferences.GIT_USER_EMAIL,
-			GeneralPreferences.LAST_OPENED_PROJECT,
-			EditorHandlerActivity.PREF_KEY_OPEN_FILES_CACHE,
-		)
+		assertThat(NeutralizationMarker.isWiped(context)).isTrue()
+		assertThat(SecurityPreferences.isHiddenStateActive).isTrue()
+		val started = shadowOf(activity).nextStartedActivity
+		assertThat(started.component).isEqualTo(ComponentName(context, CryptogramActivity::class.java))
+		assertThat(started.extras!!.keySet()).contains("org.appdevforall.codeonthego.security.extra.WIPE")
+		assertThat(activity.isFinishing).isTrue()
 	}
 
 	@Test
-	fun `clearing the accounts logs nothing`() {
-		seedAccounts()
-		ShadowLog.clear()
-
-		AppWipeService(context).clearAccounts()
-
-		// A real wipe leaves no line in logcat: the event bus logs a settings event that nothing hears.
-		assertThat(ShadowLog.getLogs()).isEmpty()
-	}
-
-	@Test
-	fun `a disguise that cannot start does not throw, and is logged only when not quiet`() {
+	fun `a disguise that cannot start runs the wipe here, and logs only in a dry run`() {
 		val activity = Robolectric.buildActivity(NoDisguiseActivity::class.java).setup().get()
-		val service = AppWipeService(context)
+		val runs = mutableListOf<Boolean>()
+		val service = AppWipeService(context).apply { startWipe = { _, dryRun -> runs += dryRun } }
 
 		fun logs() = ShadowLog.getLogsForTag("AppWipeService").map { it.msg }
+		ShadowLog.clear()
 
-		// A throw here would leave trigger() before it starts the wipe.
-		service.showDisguise(activity, quiet = true)
+		service.showDisguise(activity, dryRun = false)
+		assertThat(runs).containsExactly(false)
 		assertThat(logs()).isEmpty()
-		// The same failure, not quiet, is logged: the call above did fail.
-		service.showDisguise(activity, quiet = false)
+
+		service.showDisguise(activity, dryRun = true)
+		assertThat(runs).containsExactly(false, true).inOrder()
 		assertThat(logs()).containsExactly("Failed to show the disguise")
 	}
 

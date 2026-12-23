@@ -1,0 +1,167 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.appdevforall.codeonthego.security
+
+import android.content.Context
+import android.content.Intent
+import com.google.common.truth.Truth.assertThat
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+class WiperTest {
+	private val context: Context = RuntimeEnvironment.getApplication()
+	private val disguiseProcess = context.packageName + ":disguise"
+
+	private val originalName = DisguiseProcess.processName
+	private val originalKillIde = DisguiseProcess.killIde
+	private val originalRun = Wiper.run
+	private val originalWiped = Wiper.wiped
+
+	// One entry per wipe run: whether it was a dry run. Wipes run on threads of their own.
+	private val runs = LinkedBlockingQueue<Boolean>()
+
+	@Before
+	fun fake() {
+		DisguiseProcess.processName = { disguiseProcess }
+		DisguiseProcess.killIde = {}
+		Wiper.run = { _, dryRun -> runs.put(dryRun) }
+		Wiper.wiped = { false }
+	}
+
+	@After
+	fun restore() {
+		DisguiseProcess.processName = originalName
+		DisguiseProcess.killIde = originalKillIde
+		Wiper.run = originalRun
+		Wiper.wiped = originalWiped
+		Wiper.started.set(false)
+	}
+
+	private fun showDisguise(intent: Intent) = Robolectric.buildActivity(CryptogramActivity::class.java, intent).setup()
+
+	private fun nextRun(): Boolean? = runs.poll(5, TimeUnit.SECONDS)
+
+	// Long enough for a wipe that was going to start to have started.
+	private fun noRun(): Boolean? = runs.poll(500, TimeUnit.MILLISECONDS)
+
+	@Test
+	fun `a disguise started for a wipe runs it`() {
+		showDisguise(Wiper.intent(context, dryRun = false))
+
+		assertThat(nextRun()).isFalse()
+	}
+
+	@Test
+	fun `a disguise started for a dry run runs one`() {
+		showDisguise(Wiper.intent(context, dryRun = true))
+
+		assertThat(nextRun()).isTrue()
+	}
+
+	@Test
+	fun `a disguise on a wiped install wipes again, unasked, to finish a wipe cut short`() {
+		Wiper.wiped = { true }
+
+		showDisguise(InstantHide.disguiseIntent(context))
+
+		assertThat(nextRun()).isFalse()
+	}
+
+	@Test
+	fun `a hide wipes nothing`() {
+		showDisguise(InstantHide.newDisguiseIntent(context))
+
+		assertThat(noRun()).isNull()
+	}
+
+	@Test
+	fun `no wipe runs in the IDE's process`() {
+		DisguiseProcess.processName = { context.packageName }
+
+		showDisguise(Wiper.intent(context, dryRun = false))
+
+		assertThat(noRun()).isNull()
+	}
+
+	@Test
+	fun `a real wipe runs once in a process, and dry runs as often as asked`() {
+		Wiper.start(context, dryRun = false)
+		Wiper.start(context, dryRun = false)
+		Wiper.start(context, dryRun = true)
+		Wiper.start(context, dryRun = true)
+
+		assertThat(listOf(nextRun(), nextRun(), nextRun())).containsExactly(false, true, true)
+		assertThat(noRun()).isNull()
+	}
+
+	@Test
+	fun `the other processes are killed before the plan is read, and again and again until the wipe ends`() {
+		val kills = AtomicInteger()
+		var killsAtPlan = 0
+		var killsDuringWipe = 0
+
+		Wiper.runWipe(
+			dryRun = false,
+			killOthers = { kills.incrementAndGet() },
+			plan = {
+				killsAtPlan = kills.get()
+				WipePlan(
+					secureTargets = emptyList(),
+					emptied = emptyList(),
+					keep = emptySet(),
+					forgetKeys = {
+						val start = kills.get()
+						Thread.sleep(300)
+						killsDuringWipe = kills.get() - start
+					},
+				)
+			},
+			reapEveryMs = 10,
+			log = {},
+		)
+		val atEnd = kills.get()
+		Thread.sleep(200)
+
+		assertThat(killsAtPlan).isAtLeast(1)
+		assertThat(killsDuringWipe).isAtLeast(3)
+		// The reaper may be mid-kill as the wipe returns; after that it stops.
+		assertThat(kills.get()).isAtMost(atEnd + 1)
+	}
+
+	@Test
+	fun `a plan that throws still ends the reaper`() {
+		val kills = AtomicInteger()
+
+		runCatching {
+			Wiper.runWipe(false, { kills.incrementAndGet() }, { throw IllegalStateException("no plan") }, reapEveryMs = 10, log = {})
+		}
+		val atEnd = kills.get()
+		Thread.sleep(200)
+
+		assertThat(kills.get()).isAtMost(atEnd + 1)
+	}
+}

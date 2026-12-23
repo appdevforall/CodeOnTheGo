@@ -63,8 +63,8 @@ class CloneRepositoryViewModelTest {
 	private val context = mockk<Application>(relaxed = true)
 	private val credentialsManager = mockk<GitCredentialsManager>(relaxed = true)
 
-	// Whether a wipe has started, as the view model sees it.
-	private var wiped = false
+	// Whether Instant Wipe allows a clone into a folder, as the view model asks it as a clone starts.
+	private var allowed = true
 
 	private val savedProjectsDir = Environment.PROJECTS_DIR
 
@@ -76,7 +76,7 @@ class CloneRepositoryViewModelTest {
 		every { context.isNetworkConnected() } returns true
 
 		mockkObject(GitRepositoryManager)
-		viewModel = CloneRepositoryViewModel(context, credentialsManager, wipeStarted = { wiped })
+		viewModel = CloneRepositoryViewModel(context, credentialsManager, cloneAllowed = { allowed })
 
 		// Mock the application string responses for error messages
 		every { context.getString(any(), *anyVararg()) } answers {
@@ -95,8 +95,8 @@ class CloneRepositoryViewModelTest {
 					.forEach { it.join() }
 			}
 		}
-		unmockkAll()
 		Environment.PROJECTS_DIR = savedProjectsDir
+		unmockkAll()
 	}
 
 	@Test
@@ -188,37 +188,41 @@ class CloneRepositoryViewModelTest {
 		}
 
 	@Test
-	fun `a clone stops once a wipe has started`() =
+	fun `turning Instant Wipe on stops a clone outside the projects folder`() =
 		runTest {
-			val folder = tempFolder.newFolder("NewProject")
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			val folder = tempFolder.newFolder("Outside")
 			val monitors = mutableListOf<ProgressMonitor?>()
-			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors)) } returns mockk()
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors)) } answers {
+				// JGit asks the monitor whether to stop as it fetches and checks out.
+				assertFalse(monitors.single()!!.isCancelled)
+				RunningClones.stopOutside(Environment.PROJECTS_DIR)
+				assertTrue(monitors.single()!!.isCancelled)
+				throw TransportException("cancelled")
+			}
 
 			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath)
 			advanceUntilIdle()
 
-			// JGit asks the monitor whether to stop as it fetches and checks out.
-			wiped = true
-			assertTrue(monitors.single()!!.isCancelled)
+			assertEquals(1, monitors.size)
 		}
 
-	// A clone the wipe overtakes, finished or stopped, into [folder]: a file it wrote, and whether its
-	// cleanup ran. A cleanup deletes on the IO thread, then settles the state to idle; it is given real
-	// time to, so it neither races the asserts nor outlives the test.
-	// [screenGone]: the clone screen has closed, as the disguise closes it, which cancels the view
-	// model's work; JGit runs on, and the manager throws on its return.
-	private suspend fun cloneOvertakenByWipe(
+	// A clone into [folder] during which Instant Wipe is turned on when [arm]: a file it wrote, and the
+	// clones that stopped, once each has ended. [screenGone]: the clone screen has closed, which cancels
+	// the view model's work; JGit runs on, and the manager throws on its return.
+	private suspend fun cloneWhileArming(
 		folder: File,
 		finishes: Boolean,
 		screenGone: Boolean = false,
-		wipe: Boolean = true,
+		arm: Boolean = true,
 		checkout: () -> Unit = {},
-	): Pair<File, Boolean> {
+	): Pair<File, List<RunningClones.Clone>> {
 		val fetched = File(folder, "README.md")
+		var stopped = emptyList<RunningClones.Clone>()
 		coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), any()) } answers {
 			fetched.writeText("fetched")
 			checkout()
-			if (wipe) wiped = true
+			if (arm) stopped = RunningClones.stopOutside(Environment.PROJECTS_DIR)
 			if (screenGone) {
 				viewModel.viewModelScope.cancel()
 				throw CancellationException("screen gone")
@@ -227,93 +231,111 @@ class CloneRepositoryViewModelTest {
 			mockk()
 		}
 		viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
-		val cleaned =
-			withContext(Dispatchers.Default) {
-				withTimeoutOrNull(1000) { viewModel.uiState.first { it is CloneRepoUiState.Idle } } != null
+		// The clean-up deletes on the IO thread after the outcome shows: wait for the clone's work to end.
+		withContext(Dispatchers.Default) {
+			withTimeoutOrNull(2000) {
+				viewModel.viewModelScope.coroutineContext.job.children
+					.forEach { it.join() }
 			}
-		return fetched to cleaned
+		}
+		return fetched to stopped
 	}
 
 	@Test
-	fun `a clone that ends after a wipe started saves no login and shows no outcome`() =
+	fun `a clone Instant Wipe stops is deleted, finished or not, and the screen says why`() =
 		runTest {
-			Environment.PROJECTS_DIR = tempFolder.root
-			val (cloned, cleaned) = cloneOvertakenByWipe(tempFolder.newFolder("NewProject"), finishes = true)
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			listOf(false, true).forEach { finishes ->
+				val (fetched, stopped) = cloneWhileArming(tempFolder.newFolder("Outside$finishes"), finishes)
 
+				assertEquals(1, stopped.size)
+				assertFalse(fetched.exists())
+				val state = viewModel.uiState.value as CloneRepoUiState.Error
+				assertTrue(state.errorMessage!!.contains("https://github.com/username/newproject.git"))
+			}
 			coVerify(exactly = 0) { credentialsManager.saveCredentialsIfNeeded(any(), any()) }
-			// The clone screen flashes its outcome over whatever screen is in front.
-			assertTrue(viewModel.uiState.value is CloneRepoUiState.Cloning)
-			// In the projects folder it stays, for the wipe to shred: a plain delete would leave it on the flash.
-			assertFalse(cleaned)
-			assertTrue(cloned.exists())
 		}
 
 	@Test
-	fun `a clone a wipe stops in the projects folder shows no error and is left to the shred`() =
-		runTest {
-			Environment.PROJECTS_DIR = tempFolder.root
-			val (fetched, cleaned) = cloneOvertakenByWipe(tempFolder.newFolder("NewProject"), finishes = false)
-
-			assertFalse(viewModel.uiState.value is CloneRepoUiState.Error)
-			assertFalse(cleaned)
-			assertTrue(fetched.exists())
-		}
-
-	@Test
-	fun `a clone the wipe overtakes outside the projects folder is deleted, finished or not`() =
+	fun `a clone Instant Wipe stops is deleted even once its screen is gone`() =
 		runTest {
 			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
-			// Started there before Instant Wipe was on: the wipe never reaches it.
-			val (stopped, _) = cloneOvertakenByWipe(tempFolder.newFolder("Stopped"), finishes = false)
-			assertFalse(stopped.exists())
+			val (fetched, stopped) = cloneWhileArming(tempFolder.newFolder("Outside"), finishes = true, screenGone = true)
 
-			wiped = false
-			val (finished, _) = cloneOvertakenByWipe(tempFolder.newFolder("Finished"), finishes = true)
-			assertFalse(finished.exists())
-		}
-
-	@Test
-	fun `a clone outside the projects folder is deleted behind a wipe even once its screen is gone`() =
-		runTest {
-			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
-			val (fetched, _) = cloneOvertakenByWipe(tempFolder.newFolder("Outside"), finishes = true, screenGone = true)
+			assertTrue(stopped.single().ended.isCompleted)
 			assertFalse(fetched.exists())
 		}
 
 	@Test
-	fun `a clone the wipe overtakes outside the projects folder is overwritten, not only deleted`() =
+	fun `a clone Instant Wipe stops is overwritten, not only deleted`() =
 		runTest {
 			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
 			mockkObject(SecureShredder)
-			val (fetched, _) = cloneOvertakenByWipe(tempFolder.newFolder("Outside"), finishes = true)
+			val folder = tempFolder.newFolder("Outside")
+
+			val (fetched, _) = cloneWhileArming(folder, finishes = true)
+
 			assertFalse(fetched.exists())
+			// The folder was there, empty, before the clone: what the clone wrote in it is what goes.
 			verify { SecureShredder.shredTree(fetched, any(), any()) }
 		}
 
 	@Test
-	fun `with no wipe, a clone whose screen closes keeps what it cloned`() =
+	fun `a clone in the projects folder runs on when Instant Wipe is turned on`() =
 		runTest {
 			Environment.PROJECTS_DIR = tempFolder.root
-			val (cloned, _) = cloneOvertakenByWipe(tempFolder.newFolder("Hidden"), finishes = true, screenGone = true, wipe = false)
+			val (fetched, stopped) = cloneWhileArming(tempFolder.newFolder("Inside"), finishes = true)
+
+			assertTrue(stopped.isEmpty())
+			assertTrue(fetched.exists())
+			assertTrue(viewModel.uiState.value is CloneRepoUiState.Success)
+		}
+
+	@Test
+	fun `a clone into a folder Instant Wipe refuses starts stopped and is deleted`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			allowed = false
+			val folder = tempFolder.newFolder("Outside")
+			val monitors = mutableListOf<ProgressMonitor?>()
+			coEvery { GitRepositoryManager.cloneRepository(any(), any(), any(), captureNullable(monitors)) } answers {
+				File(folder, "README.md").writeText("fetched")
+				assertTrue(monitors.single()!!.isCancelled)
+				throw TransportException("cancelled")
+			}
+
+			viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath)
+			withContext(Dispatchers.Default) { withTimeoutOrNull(2000) { viewModel.uiState.first { it is CloneRepoUiState.Error } } }
+
+			assertFalse(File(folder, "README.md").exists())
+		}
+
+	@Test
+	fun `a clone whose screen closes keeps what it cloned, and shows no error`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.root
+			val (cloned, _) = cloneWhileArming(tempFolder.newFolder("Closed"), finishes = true, screenGone = true, arm = false)
+
 			assertTrue(cloned.exists())
 			// No error for a screen that is gone: the cancellation is not taken for a failed clone.
 			assertFalse(viewModel.uiState.value is CloneRepoUiState.Error)
 		}
 
 	@Test
-	fun `deleting a clone the wipe overtakes never follows a link out of it`() =
+	fun `deleting a clone never follows a link out of it`() =
 		runTest {
 			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
 			val photos = tempFolder.newFolder("DCIM")
 			val photo = File(photos, "photo.jpg").apply { writeText("photo") }
-			val folder = tempFolder.newFolder("Outside")
 			// A repository can check out a link to anywhere on the phone.
-			val (fetched, _) =
-				cloneOvertakenByWipe(folder, finishes = true) {
+			listOf(true, false).forEach { arm ->
+				val folder = tempFolder.newFolder("Outside$arm")
+				cloneWhileArming(folder, finishes = false, arm = arm) {
 					Files.createSymbolicLink(File(folder, "docs").toPath(), photos.toPath())
 				}
-			assertFalse(fetched.exists())
-			assertTrue(photo.exists())
+				assertFalse(File(folder, "README.md").exists())
+				assertTrue(photo.exists())
+			}
 		}
 
 	@Test

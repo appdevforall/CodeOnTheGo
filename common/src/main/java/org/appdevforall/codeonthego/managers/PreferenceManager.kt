@@ -46,14 +46,6 @@ class PreferenceManager
 			prefMode = Context.MODE_PRIVATE,
 		)
 
-		/**
-		 * Removes [keys] for good, on disk before this returns, without the change events: with nothing
-		 * listening, the event bus logs each one, and a wipe must leave no line in logcat.
-		 */
-		fun removeQuietly(vararg keys: String) {
-			prefs.edit().apply { keys.forEach { remove(it) } }.commit()
-		}
-
 		fun remove(key: String) =
 			apply {
 				val edit = prefs.edit()

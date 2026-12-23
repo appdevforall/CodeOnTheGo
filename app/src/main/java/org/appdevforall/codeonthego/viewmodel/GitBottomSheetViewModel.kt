@@ -29,7 +29,6 @@ import org.appdevforall.codeonthego.git.core.models.GitStatus
 import org.appdevforall.codeonthego.preferences.internal.GitPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.resources.R
-import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.utils.isNetworkConnected
 import org.eclipse.jgit.api.MergeResult.MergeStatus
 import org.eclipse.jgit.api.PullResult
@@ -50,9 +49,6 @@ class GitBottomSheetViewModel(
 	private val isNetworkConnected: () -> Boolean = { BaseApplication.baseInstance.isNetworkConnected() },
 	repository: GitRepository? = null,
 	private val watcherFactory: ((GitRepository, CoroutineScope, suspend () -> Unit) -> GitRepositoryWatcher)? = null,
-	// Whether a wipe has started: a push or pull then stops, and ends with no outcome shown, no login
-	// saved and nothing logged.
-	private val wipeStarted: () -> Boolean = { Neutralization.isNeutralized(BaseApplication.baseInstance) },
 ) : ViewModel() {
 	private val log = LoggerFactory.getLogger(GitBottomSheetViewModel::class.java)
 
@@ -407,9 +403,7 @@ class GitBottomSheetViewModel(
 					_pushState.value = PushUiState.Pushing
 					val repository = currentRepository ?: return@withGuardedGitOperation
 					val credentials = buildCredentials(username, token)
-					val results = repository.push(credentialsProvider = credentials, progressMonitor = StopOnWipe(wipeStarted))
-					// Behind the disguise: no outcome shows over it, no login is saved and nothing is logged.
-					if (wipeStarted()) return@withGuardedGitOperation
+					val results = repository.push(credentialsProvider = credentials)
 					val error =
 						results
 							.flatMap { it.remoteUpdates }
@@ -427,7 +421,6 @@ class GitBottomSheetViewModel(
 				} catch (e: CancellationException) {
 					throw e
 				} catch (e: Exception) {
-					if (wipeStarted()) return@withGuardedGitOperation
 					if (e.message?.contains("not authorized", ignoreCase = true) == true) {
 						credentialsManager.clearCredentials()
 						_pushState.value = PushUiState.Error(errorResId = R.string.repo_authorization_error)
@@ -496,8 +489,7 @@ class GitBottomSheetViewModel(
 					_pullState.value = PullUiState.Pulling
 					val repository = currentRepository ?: return@withGuardedGitOperation
 					val credentials = buildCredentials(username, token)
-					val result = repository.pull(credentialsProvider = credentials, progressMonitor = StopOnWipe(wipeStarted))
-					if (wipeStarted()) return@withGuardedGitOperation
+					val result = repository.pull(credentialsProvider = credentials)
 
 					if (!result.isSuccessful) {
 						handlePullError(result)
@@ -506,15 +498,12 @@ class GitBottomSheetViewModel(
 
 					handlePullSuccess(username, token)
 				} catch (e: CheckoutConflictException) {
-					// A wipe stopped it: say nothing, as a wipe logs nothing.
-					if (wipeStarted()) return@withGuardedGitOperation
 					log.error("Pull checkout conflict occurred", e)
 					val paths = e.conflictingPaths?.joinToString("\n") ?: ""
 					_pullState.value = PullUiState.Error(errorResId = R.string.checkout_conflict_message, errorArgs = listOf(paths))
 				} catch (e: CancellationException) {
 					throw e
 				} catch (e: Exception) {
-					if (wipeStarted()) return@withGuardedGitOperation
 					log.error("Pull failed", e)
 					if (e.message?.contains("not authorized", ignoreCase = true) == true) {
 						credentialsManager.clearCredentials()

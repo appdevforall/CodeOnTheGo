@@ -114,6 +114,9 @@ class CryptogramActivity : AppCompatActivity() {
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+		// First, before anything here can fail: the wipe this disguise was started for, or the rest of one
+		// cut short.
+		Wiper.startIfAsked(this)
 		binding = ActivityCryptogramBinding.inflate(layoutInflater)
 		setContentView(binding.root)
 
@@ -469,7 +472,9 @@ class CryptogramActivity : AppCompatActivity() {
 	private val wipeArmed: Boolean get() = runCatching { SecurityPreferences.instantWipeEnabled }.getOrDefault(true)
 
 	private fun triggerInstantWipe() {
-		if (!wipeArmed || isFinishing) return
+		// A wiped install has been wiped, or is being wiped, in this process. A second trigger would write
+		// the hidden flag, and with it every setting this process read before the wipe deleted them.
+		if (!wipeArmed || isFinishing || Neutralization.isNeutralized(this)) return
 		(applicationContext as? WipeServiceProvider)?.wipeService?.trigger(this)
 	}
 }

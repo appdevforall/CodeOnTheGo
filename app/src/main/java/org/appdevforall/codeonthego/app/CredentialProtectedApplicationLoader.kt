@@ -36,10 +36,12 @@ import org.appdevforall.codeonthego.plugins.manager.services.IdeLogServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeTerminalServiceImpl
 import org.appdevforall.codeonthego.preferences.internal.DevOpsPreferences
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 import org.appdevforall.codeonthego.resources.localization.LocaleProvider
 import org.appdevforall.codeonthego.security.Neutralization
+import org.appdevforall.codeonthego.security.SecureShredder
 import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
 import org.appdevforall.codeonthego.ui.themes.IDETheme
@@ -91,6 +93,10 @@ internal object CredentialProtectedApplicationLoader :
 			return
 		}
 
+		// A wiped install (ADFA-6510) whose process started before the user unlocked: nothing of the IDE
+		// starts on it, as IDEApplication does when it starts after.
+		if (Neutralization.isNeutralized(app)) return
+
 		logger.info("Loading credential protected storage context components...")
 
 		if (!isCredentialStorageReady(app)) {
@@ -133,6 +139,8 @@ internal object CredentialProtectedApplicationLoader :
 			// Also for an install that turned Instant Hide on before it turned telemetry off; settings are
 			// readable from here on.
 			if (TelemetryOff.required) TelemetryOff.apply()
+			// And one that turned Instant Wipe on before it erased the crash log.
+			if (crashLogOff) eraseCrashLog()
 
 			// Before plugins load, since they can open WebViews. Not in the device protected phase:
 			// this starts the WebView engine, whose data is in credential protected storage.
@@ -214,7 +222,7 @@ internal object CredentialProtectedApplicationLoader :
 		thread: Thread,
 		exception: Throwable,
 	) {
-		if (droppedByWipe(thread)) return
+		endIfWiped()
 		val pluginManager = PluginManager.getInstance()
 		val pluginId =
 			runCatching {
@@ -254,56 +262,18 @@ internal object CredentialProtectedApplicationLoader :
 	}
 
 	/**
-	 * Once a wipe has started, a crash tells no one: no log, no report, no crash screen over the disguise
-	 * (its trace names the user's files). True when the crash is dropped, which ends only the thread
-	 * that threw, so the wipe runs on. A crash on the main thread never returns here
-	 * ([mainThreadCrashedBehindDisguise]).
+	 * On a wiped install a crash tells no one: no log, no report, no crash screen over the disguise (its
+	 * trace names the user's files). The app ends without a word: a screen whose launch threw would never
+	 * draw, and a touch would bring up "isn't responding", which names the app. The wipe runs in the
+	 * disguise's process ([org.appdevforall.codeonthego.security.Wiper]), which this does not touch.
 	 */
-	fun droppedByWipe(thread: Thread): Boolean {
-		val app = BaseApplication.baseInstance
-		if (!Neutralization.isNeutralized(app)) return false
-		val main = Looper.getMainLooper()
-		if (thread === main.thread && main.isCurrentThread) mainThreadCrashedBehindDisguise(app)
-		return true
+	fun endIfWiped() {
+		if (Neutralization.isNeutralized(BaseApplication.baseInstance)) endSilently()
 	}
 
-	/**
-	 * While the wipe started in this process runs, the main thread goes back to running its messages:
-	 * ending the app would stop the wipe partway, and a dead main thread would freeze the disguise.
-	 * Otherwise (the wipe has ended, or the install was hidden or wiped earlier) the app ends without a
-	 * word: a screen whose launch threw would never draw, and a touch would bring up "isn't
-	 * responding", which names the app.
-	 */
-	private fun mainThreadCrashedBehindDisguise(app: Context): Nothing {
-		// Set before the check, as the wipe's end marks it ended before it reads this: a wipe ending in
-		// between is then seen here, or this crash there.
-		mainThreadCrashedDuringWipe = true
-		if (Neutralization.wipeRunningIn(app)) keepLooping(app)
-		exitProcess(EXIT_CODE_CRASH)
-	}
-
-	@Volatile private var mainThreadCrashedDuringWipe = false
-
-	/**
-	 * Called as the wipe ends. A main-thread crash dropped during it may have left a screen that never
-	 * draws, which a touch would turn into "isn't responding", naming the app: the app ends without a
-	 * word, as it does for a crash once the wipe has ended.
-	 */
-	fun wipeEnded() {
-		if (mainThreadCrashedDuringWipe) exitProcess(EXIT_CODE_CRASH)
-	}
-
-	private fun keepLooping(app: Context): Nothing {
-		while (true) {
-			try {
-				Looper.loop()
-			} catch (_: Throwable) {
-				// Dropped unlogged on purpose: once a wipe has started nothing is logged. The loop takes
-				// the next message while the wipe runs; once it has ended, the app ends as above.
-				if (!Neutralization.wipeRunningIn(app)) exitProcess(EXIT_CODE_CRASH)
-			}
-		}
-	}
+	/** Ends the app without a word. A test replaces it. */
+	@VisibleForTesting
+	internal var endSilently: () -> Unit = { exitProcess(EXIT_CODE_CRASH) }
 
 	private fun handlePluginCrash(
 		pluginId: String,
@@ -346,9 +316,8 @@ internal object CredentialProtectedApplicationLoader :
 					Looper.loop()
 					break
 				} catch (e: Throwable) {
-					// Behind the disguise, as any main-thread crash there: never returns.
-					val app = BaseApplication.baseInstance
-					if (Neutralization.isNeutralized(app)) mainThreadCrashedBehindDisguise(app)
+					// On a wiped install, as any crash there: never returns.
+					endIfWiped()
 					val pluginId =
 						runCatching {
 							PluginManager.getInstance()?.let { pm ->
@@ -379,8 +348,21 @@ internal object CredentialProtectedApplicationLoader :
 	/** Where a crash's stack trace is written, beside the projects folder. A wipe shreds it. */
 	internal fun crashLog(): File = File(FileUtil.getExternalStorageDir(), "idelog.txt")
 
+	/**
+	 * While Instant Wipe is on no crash is written: its stack trace names the user's projects and files,
+	 * on shared storage any app with storage access can read. Settings that can't be read count as on.
+	 */
+	private val crashLogOff: Boolean
+		get() = runCatching { !SecurityPreferences.readable || SecurityPreferences.instantWipeEnabled }.getOrDefault(true)
+
+	/** Overwrites and deletes the crash log, as Instant Wipe is turned on (ADFA-6510). Off the main thread. */
+	fun eraseCrashLog() {
+		Thread({ runCatching { SecureShredder.shredFile(crashLog()) } }, "EraseCrashLog").start()
+	}
+
 	private fun writeException(throwable: Throwable?) =
 		runCatching {
+			if (crashLogOff) return@runCatching
 			// ignore errors
 			crashLog()
 				.writer()
