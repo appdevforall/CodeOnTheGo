@@ -254,6 +254,29 @@ class SecureShredderTest {
 	}
 
 	@Test
+	fun `a folder that is itself a cache has the hook run before it goes`() {
+		val build = File(tmp.root, "App/build").apply { mkdirs() }
+		val out = File(build, "out.bin").apply { writeText("bin") }
+		var thereAtHook = false
+
+		SecureShredder.shredTree(build, isCacheDir = { it.name == "build" }) { thereAtHook = out.exists() }
+
+		assertThat(thereAtHook).isTrue()
+		assertThat(build.exists()).isFalse()
+	}
+
+	@Test
+	fun `a hook that throws stops nothing`() {
+		val project = tmp.newFolder("hooked")
+		File(project, "src/Main.kt").apply { parentFile!!.mkdirs() }.writeText("secret")
+		File(project, "build/out.bin").apply { parentFile!!.mkdirs() }.writeText("bin")
+
+		SecureShredder.shredTree(project, isCacheDir = { it.name == "build" }) { error("index unreachable") }
+
+		assertThat(project.exists()).isFalse()
+	}
+
+	@Test
 	fun `a folder still unreadable once opened up is not walked again`() {
 		// A storage layer that takes the change of mode and ignores it: the folder stays sealed.
 		val home = sealedTree()

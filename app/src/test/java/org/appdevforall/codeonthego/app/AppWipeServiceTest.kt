@@ -156,6 +156,17 @@ class AppWipeServiceTest {
 	}
 
 	@Test
+	fun `once the wipe has run, the list keeps only the folders outside the projects that survived it`() {
+		val gone = File(context.cacheDir, "Gone")
+		val survived = File(context.cacheDir, "Survived").apply { mkdirs() }
+		runCatching { OutsideDeletes.during(context, listOf(gone, survived)) { error("ended by the wipe") } }
+
+		AppWipeService(context).plan().finish()
+
+		assertThat(OutsideDeletes.pending(context)).containsExactly(survived)
+	}
+
+	@Test
 	fun `the wipe empties the settings first, on the phone's both storages`() {
 		val plan = AppWipeService(context).plan()
 
