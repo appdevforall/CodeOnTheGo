@@ -26,7 +26,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
-import android.view.KeyEvent
 import android.view.WindowManager
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
@@ -63,10 +62,14 @@ class InstantHideTest {
 	@After
 	fun unmount() {
 		InstantHide.state = PreferencesHideState
-		InstantHide.keyboardShown = InstantHide::softKeyboardShown
 	}
 
 	private fun idle(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+
+	private fun screenOff() {
+		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+		shadowOf(Looper.getMainLooper()).idle()
+	}
 
 	/** A resumed, focused activity with no base class of the IDE's, as the terminal is. */
 	private fun focusedActivity(): ActivityController<Activity> =
@@ -74,10 +77,6 @@ class InstantHideTest {
 			.buildActivity(Activity::class.java)
 			.setup()
 			.windowFocusChanged(true)
-
-	private fun pressKey(activity: Activity) {
-		activity.window.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
-	}
 
 	/** A task of the app's in Recents, started by [baseClass]. */
 	private fun appTask(baseClass: String): ActivityManager.AppTask =
@@ -132,7 +131,7 @@ class InstantHideTest {
 		setAppTasks(ide, disguise)
 		focusedActivity()
 
-		idle(61)
+		screenOff()
 
 		assertThat(state.hidden).isTrue()
 		assertThat(removed(ide)).isTrue()
@@ -162,23 +161,22 @@ class InstantHideTest {
 	}
 
 	@Test
-	fun `typing keeps an armed screen from hiding for inactivity`() {
+	fun `an armed screen left with no input does not hide on its own`() {
 		state.armed = true
-		val activity = focusedActivity().get()
+		focusedActivity()
 
-		idle(50)
-		pressKey(activity)
-		idle(50)
+		idle(600)
 
 		assertThat(state.hidden).isFalse()
+		assertThat(hides).isEqualTo(0)
 	}
 
 	@Test
-	fun `an armed screen with no input hides after a minute and closes the floating windows`() {
+	fun `the screen going off hides an armed screen and closes the floating windows`() {
 		state.armed = true
 		val activity = focusedActivity().get()
 
-		idle(61)
+		screenOff()
 
 		assertThat(state.hidden).isTrue()
 		assertThat(hides).isEqualTo(1)
@@ -193,51 +191,10 @@ class InstantHideTest {
 		Robolectric.buildActivity(Activity::class.java).setup()
 		Robolectric.buildActivity(Activity::class.java).setup()
 
-		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
-		shadowOf(Looper.getMainLooper()).idle()
+		screenOff()
 
 		assertThat(state.hidden).isTrue()
 		assertThat(hides).isEqualTo(1)
-	}
-
-	@Test
-	fun `a screen whose dialog or popup has the focus does not hide until a minute after it is back`() {
-		state.armed = true
-		val controller = focusedActivity()
-
-		controller.windowFocusChanged(false)
-		idle(130)
-		assertThat(state.hidden).isFalse()
-
-		controller.windowFocusChanged(true)
-		idle(59)
-		assertThat(state.hidden).isFalse()
-		idle(2)
-		assertThat(state.hidden).isTrue()
-	}
-
-	@Test
-	fun `closing the soft keyboard starts the inactivity minute again`() {
-		state.armed = true
-		var keyboard = false
-		InstantHide.keyboardShown = { keyboard }
-		val activity = focusedActivity().get()
-		val layout = {
-			activity.window.decorView.viewTreeObserver
-				.dispatchOnGlobalLayout()
-		}
-
-		// The user taps the editor, types on the keyboard for 50 s, then closes it with the keyboard's key.
-		keyboard = true
-		layout()
-		idle(50)
-		keyboard = false
-		layout()
-
-		idle(59)
-		assertThat(state.hidden).isFalse()
-		idle(2)
-		assertThat(state.hidden).isTrue()
 	}
 
 	@Test

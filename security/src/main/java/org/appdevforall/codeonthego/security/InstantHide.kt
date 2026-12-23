@@ -24,13 +24,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
-import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MotionEvent
 import android.view.Window
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import java.util.WeakHashMap
 
 /**
@@ -119,12 +116,6 @@ object InstantHide {
 		activity.finish()
 	}
 
-	/** Whether the soft keyboard shows over [activity]. Robolectric has no keyboard, so tests replace it. */
-	internal var keyboardShown: (Activity) -> Boolean = ::softKeyboardShown
-
-	internal fun softKeyboardShown(activity: Activity): Boolean =
-		ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-
 	/**
 	 * Re-applies FLAG_SECURE to every activity that has a controller, at once, for a caller that has
 	 * just armed or disarmed: another window can stay resumed beside the caller's. Call on the main
@@ -146,7 +137,6 @@ object InstantHide {
 					gesturesEnabled = activity !is GesturesExempt,
 					onHide = onHide,
 					state = state,
-					keyboardShown = { keyboardShown(it) },
 				)
 			controllers[activity] = controller
 			activity.window.callback = InputWatcher(activity.window.callback, controller)
@@ -179,10 +169,7 @@ object InstantHide {
 		) = Unit
 	}
 
-	/**
-	 * Passes every input the window receives to [controller] on its way to the activity: touches for the
-	 * gestures, and all of it for the inactivity timer.
-	 */
+	/** Passes every touch the window receives to [controller], for the gestures, on its way to the activity. */
 	private class InputWatcher(
 		private val delegate: Window.Callback,
 		private val controller: SecurityController,
@@ -190,26 +177,6 @@ object InstantHide {
 		override fun dispatchTouchEvent(event: MotionEvent): Boolean {
 			controller.onTouchEvent(event)
 			return delegate.dispatchTouchEvent(event)
-		}
-
-		override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-			controller.onUserInput()
-			return delegate.dispatchKeyEvent(event)
-		}
-
-		override fun dispatchKeyShortcutEvent(event: KeyEvent): Boolean {
-			controller.onUserInput()
-			return delegate.dispatchKeyShortcutEvent(event)
-		}
-
-		override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-			controller.onUserInput()
-			return delegate.dispatchGenericMotionEvent(event)
-		}
-
-		override fun dispatchTrackballEvent(event: MotionEvent): Boolean {
-			controller.onUserInput()
-			return delegate.dispatchTrackballEvent(event)
 		}
 
 		// Java default methods: forwarded by hand so the activity's own still run.
@@ -220,10 +187,5 @@ object InstantHide {
 		) = delegate.onProvideKeyboardShortcuts(data, menu, deviceId)
 
 		override fun onPointerCaptureChanged(hasCapture: Boolean) = delegate.onPointerCaptureChanged(hasCapture)
-
-		override fun onWindowFocusChanged(hasFocus: Boolean) {
-			controller.onWindowFocusChanged(hasFocus)
-			delegate.onWindowFocusChanged(hasFocus)
-		}
 	}
 }

@@ -1,7 +1,7 @@
 # :security
 
 Instant Hide (ADFA-40): a single, eyes-free way to disguise the IDE for a user who may be in
-danger. Any of four triggers swaps Code On The Go to a working offline cryptogram game ("Code
+danger. Any of three triggers swaps Code On The Go to a working offline cryptogram game ("Code
 Breaker"), swaps the launcher name/icon, and masks the app in Recents. The disguise persists across
 restarts and reboots until the user performs the exit gesture. Instant Hide is **off by default**;
 the user arms it in Settings → Security.
@@ -19,11 +19,6 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright
   reading, so a phone already face down when a screen opens (held overhead, lying on your back) does
   not fire.
-- **60s inactivity**: a `Handler` reset by every touch, key and mouse event on the window. When it runs
-  out while the soft keyboard is showing or a dialog or popup has the focus, it starts again instead
-  of hiding, since those take input the window never sees. The keyboard opening or closing, and the
-  window getting the focus back, reset it too. A phone left like that still hides when its screen
-  times out.
 
 Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
@@ -117,7 +112,7 @@ Renaming the app would rename it everywhere, hidden or not, and tie the disguise
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
-| `SecurityController.kt` | Owns the four triggers, the inactivity timer, and the `FLAG_SECURE` policy. |
+| `SecurityController.kt` | Owns the three triggers and the `FLAG_SECURE` policy. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` magic-file check. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
