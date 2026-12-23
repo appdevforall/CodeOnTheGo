@@ -27,9 +27,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import org.appdevforall.codeonthego.preferences.InstantHide as InstantHidePreference
 
+// BaseApplication, not the IDE's: its start-up runs on in the background, and with telemetry consented
+// it crashes there in a test, through a handler each earlier IDE application chained.
 @RunWith(RobolectricTestRunner::class)
+@Config(application = BaseApplication::class)
 class TelemetryOffTest {
 	@Before
 	fun setUp() {
