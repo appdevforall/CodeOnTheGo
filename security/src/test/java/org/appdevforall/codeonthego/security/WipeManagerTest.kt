@@ -270,11 +270,12 @@ class WipeManagerTest {
 	}
 
 	@Test
-	fun `the list of folders outside the projects stays until they are deleted, and goes after`() {
+	fun `the list of folders outside the projects stays while they are deleted, and is finished after every step`() {
 		val outside = tmp.newFolder("outside").also { File(it, "App.kt").writeText("secret") }
 		val data = DataDir(tmp.newFolder("lastly"))
 		val list = File(data.dir, "no_backup/outside-deletes").write(outside.path)
 		var listedWhileDeleting = false
+		var finishedAfterAll = false
 
 		WipeManager.wipe(
 			WipePlan(
@@ -282,6 +283,7 @@ class WipeManagerTest {
 				emptied = listOf(data.dir),
 				keep = setOf(data.pip, data.pip2),
 				last = listOf(list),
+				finish = { finishedAfterAll = !outside.exists() && listOf(data.prefs, data.home, data.db).none { it.exists() } },
 				// The outside folder, on slow shared storage, waits until the app's own storage is empty, up to 5 s.
 				bulkDelete = { _, caches ->
 					if (!caches) {
@@ -297,7 +299,7 @@ class WipeManagerTest {
 		)
 
 		assertThat(listedWhileDeleting).isTrue()
-		assertThat(list.exists()).isFalse()
+		assertThat(finishedAfterAll).isTrue()
 		assertThat(outside.exists()).isFalse()
 		assertThat(data.pip.exists()).isTrue()
 	}

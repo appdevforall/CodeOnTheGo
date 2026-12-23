@@ -131,6 +131,7 @@ class AppWipeService(
 			keep = setOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
 			// Until the folders it names are gone: a wipe cut short finds them there again.
 			last = listOf(OutsideDeletes.file(app)),
+			finish = { OutsideDeletes.dropGone(app) },
 			forgetKeys = ::forgetKeys,
 			// The settings first: the Git name and email, the last project and its open files, the plugins'
 			// settings.

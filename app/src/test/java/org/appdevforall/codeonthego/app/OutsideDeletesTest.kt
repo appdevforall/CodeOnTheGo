@@ -73,6 +73,21 @@ class OutsideDeletesTest {
 	}
 
 	@Test
+	fun `after a wipe the list keeps the folders that survived it, and goes once none is left`() {
+		val survived = File(context.cacheDir, "Survived").apply { mkdirs() }
+		val gone = File(context.cacheDir, "Gone").apply { mkdirs() }
+		runCatching { OutsideDeletes.during(context, listOf(survived, gone)) { error("ended by the wipe") } }
+		gone.delete()
+
+		OutsideDeletes.dropGone(context)
+		assertThat(OutsideDeletes.pending(context)).containsExactly(survived)
+
+		survived.delete()
+		OutsideDeletes.dropGone(context)
+		assertThat(OutsideDeletes.file(context).exists()).isFalse()
+	}
+
+	@Test
 	fun `clearing the list empties it`() {
 		OutsideDeletes.during(context, listOf(work)) { OutsideDeletes.clear(context) }
 

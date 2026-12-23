@@ -163,15 +163,16 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   below), and empties all the app's own storage: its data folder (settings, the terminal's home and
   prefix, the code indexes, the build output, the plugins and their data, the caches), its
   device-protected storage, and its folders on shared storage (`Android/data`, `obb`, `media`). Only the
-  two markers are kept, and the `OutsideDeletes` list until the folders it names are gone, so a wipe cut
-  short finds them again. In the projects the user's files go first, the `build` and `.gradle` folders
-  Gradle makes last (`SecureShredder`, `GradleCacheDirs`): from Android 11 each file on shared storage
-  takes a round trip through Android's storage layer (FUSE), about 70 a second, so a large workspace
-  takes minutes. MediaStore deletes what it indexes there several times faster, in one call, so the wipe
-  asks it first for the user's files, then deletes the rest of them file by file (such as `.git`, which
-  it does not index), then asks it for Gradle's output, then deletes the rest of that file by file, then
-  asks it once more for everything: the app's own deletes skip MediaStore's database, and would leave the
-  paths and names of the user's files in it (`MediaIndex`).
+  two markers are kept, and the `OutsideDeletes` list while the folders it names are deleted, so a wipe
+  cut short finds them again; after, it keeps only those that survived, for the next wipe. In the
+  projects the user's files go first, the `build` and `.gradle` folders Gradle makes last
+  (`SecureShredder`, `GradleCacheDirs`): from Android 11 each file on shared storage takes a round trip
+  through Android's storage layer (FUSE), about 70 a second, so a large workspace takes minutes.
+  MediaStore deletes what it indexes there several times faster, in one call, so the wipe asks it first
+  for the user's files, then deletes the rest of them file by file (such as `.git`, which it does not
+  index), then asks it for Gradle's output, then deletes the rest of that file by file, then asks it
+  once more for everything: the app's own deletes skip MediaStore's database, and would leave the paths
+  and names of the user's files in it (`MediaIndex`).
   Nothing is overwritten: on flash an overwrite lands on other blocks, and Android's file-based
   encryption is what keeps deleted data unreadable. An error on one step, an `Error` too, leaves the rest
   to run. No delete follows a symbolic link; each makes a read-only folder writable first (Go's module

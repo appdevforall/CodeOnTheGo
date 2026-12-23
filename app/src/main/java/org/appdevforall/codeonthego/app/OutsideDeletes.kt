@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 
 /**
@@ -16,7 +17,7 @@ object OutsideDeletes {
 	// Not a line break: a folder's name may hold one, and the pieces would name other folders for the wipe.
 	private const val SEPARATOR = '\u0000'
 
-	/** The list, beside the wipe marker: kept from backups, and deleted by the wipe once what it names is gone. */
+	/** The list, beside the wipe marker: kept from backups, and deleted once it is empty. */
 	internal fun file(context: Context): File = File(context.noBackupFilesDir, "outside-deletes")
 
 	/** Runs [delete] with [targets] on the list, and takes them off once it returns; one that throws leaves them. */
@@ -47,6 +48,11 @@ object OutsideDeletes {
 		update(context) { emptyList() }
 	}
 
+	/** After a wipe: takes off the folders it deleted. One that survived stays, for the next wipe. Never throws. */
+	fun dropGone(context: Context) {
+		update(context) { list -> list.filter { Files.exists(File(it).toPath(), LinkOption.NOFOLLOW_LINKS) } }
+	}
+
 	// Whole or not at all, written aside and renamed over the list: a path cut short would name another
 	// folder, and the wipe would delete it.
 	@Synchronized
@@ -57,6 +63,11 @@ object OutsideDeletes {
 		runCatching {
 			val list = change(pending(context).map { it.path })
 			val target = file(context)
+			// Empty, it goes: a list of nothing still tells that the feature ran.
+			if (list.isEmpty()) {
+				Files.deleteIfExists(target.toPath())
+				return@runCatching
+			}
 			val written = File(target.path + ".new")
 			FileOutputStream(written).use { out ->
 				out.write(list.joinToString(SEPARATOR.toString()).toByteArray())

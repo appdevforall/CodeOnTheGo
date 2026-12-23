@@ -39,8 +39,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * @property emptied everything else the app keeps, emptied whole, on a thread of its own: all of each
  *   folder goes but [keep].
  * @property keep the marker files that keep the install the disguise ([NeutralizationMarker]).
- * @property last files kept until every other step has ended, then deleted: the list of folders outside
- *   the projects folder that the wipe is deleting, which a wipe cut short must find again to finish them.
+ * @property last files kept while every other step runs, for [finish]: the list of folders outside the
+ *   projects folder that the wipe is deleting, which a wipe cut short must find again to finish them.
+ * @property finish runs once every other step has ended: takes off that list the folders now gone, and
+ *   deletes it once none is left. One that survived stays listed for the next wipe.
  * @property forgetKeys removes the app's Keystore keys: what they encrypted can then never be read.
  */
 data class WipePlan(
@@ -52,6 +54,7 @@ data class WipePlan(
 	val first: List<File> = emptyList(),
 	val bulkDelete: (target: File, caches: Boolean) -> Unit = { _, _ -> },
 	val last: List<File> = emptyList(),
+	val finish: () -> Unit = {},
 )
 
 /**
@@ -117,7 +120,7 @@ object WipeManager {
 		// Shared storage goes a file at a time through Android's storage layer (FUSE), the app's own
 		// folders a hundred times faster: neither waits for the other.
 		runAll(secure + private)
-		plan.last.forEach { file -> if (runCatching { file.delete() }.getOrDefault(false)) deleted.incrementAndGet() }
+		runCatching { plan.finish() }
 		return WipeResult(dryRun = false, shredded.get(), deleted.get(), enumerated)
 	}
 
