@@ -39,9 +39,6 @@
 	<string name="instant_wipe_outside_confirm">Delete permanently</string>
 	<string name="instant_wipe_outside_deleted">Deleted the projects outside %1$s.</string>
 	<string name="instant_wipe_outside_failed">Could not delete:\n%1$s</string>
-	<string name="instant_wipe_no_copy_to_download">While Instant Wipe is on, builds are not copied to Downloads, where a wipe cannot reach them.
-		Share
-		the build instead.</string>
 	<string name="instant_wipe_clone_stopped_title">Clone stopped</string>
 	<!-- A clone running outside the projects folder as Instant Wipe is turned on: %1$s is the repository URL, %2$s the folder
 		it was cloning into, %3$s the projects folder's name. The clone screen says it once the delete has ended. -->
@@ -56,6 +53,10 @@
 	<string name="instant_security_copy_anyway">Copy anyway</string>
 	<string name="instant_hide_copy_out">Instant Hide won\'t hide this copy. It stays in the Download folder under its own name, where
 		anyone who looks through the phone\'s files can see it.</string>
+	<string name="instant_wipe_copy_out">Instant Wipe won\'t delete this copy. It stays in the Download folder under its own name, where
+		anyone who looks through the phone\'s files can see it.</string>
+	<string name="instant_security_copy_out_both">Instant Hide won\'t hide this copy, and Instant Wipe won\'t delete it. It stays in the
+		Download folder under its own name, where anyone who looks through the phone\'s files can see it.</string>
 
 	<!-- Safe gesture rehearsal shown when arming Instant Hide; nothing is actually hidden. -->
 	<string name="practice_hide_instructions">Practice Instant Hide: tap the screen with three fingers at once to disguise the app.</string>

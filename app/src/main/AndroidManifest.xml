@@ -99,6 +99,7 @@
         <activity
             android:name="org.appdevforall.codeonthego.activities.StealthSplashActivity"
             android:exported="false"
+            android:process=":disguise"
             android:theme="@style/AppTheme.Splash.Stealth" />
 
         <activity-alias

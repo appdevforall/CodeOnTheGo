@@ -23,7 +23,6 @@ import org.appdevforall.codeonthego.projects.models.buildDir
 import org.appdevforall.codeonthego.quickbuild.QuickBuildTaskPaths
 import org.appdevforall.codeonthego.utils.BuildExport
 import org.appdevforall.codeonthego.utils.DialogUtils
-import org.appdevforall.codeonthego.utils.InstantWipeOn
 import org.appdevforall.codeonthego.utils.IntentUtils
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
@@ -197,8 +196,6 @@ class ExportBuildAction(
 		try {
 			val copy = BuildExport.copyTo(output.file, download, name, output.kind.extension)
 			flashSuccess(activity.getString(R.string.msg_export_saved, copy.name))
-		} catch (e: InstantWipeOn) {
-			flashError(R.string.instant_wipe_no_copy_to_download)
 		} catch (e: IOException) {
 			log.error("Cannot copy {} to {}", output.file, download, e)
 			flashError(R.string.msg_export_failed)

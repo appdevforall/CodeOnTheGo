@@ -40,8 +40,9 @@ class IdeComponentsTest {
 		override var armed: Boolean = true,
 		override var wipeArmed: Boolean = false,
 		override var hidden: Boolean = true,
+		var wiped: Boolean = false,
 	) : HideState {
-		override fun neutralized(context: Context): Boolean = false
+		override fun neutralized(context: Context): Boolean = wiped
 	}
 
 	private val context: Context = RuntimeEnvironment.getApplication()
@@ -125,6 +126,16 @@ class IdeComponentsTest {
 		IdeComponents.switchOff(context) { false }
 
 		ide.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
+	}
+
+	@Test
+	fun `a wiped install, whose hidden flag the wipe deleted, still counts as hidden for the switch-off`() {
+		state.hidden = false
+		state.wiped = true
+		assertThat(DisguiseProcess.hidden(context)).isTrue()
+
+		state.wiped = false
+		assertThat(DisguiseProcess.hidden(context)).isFalse()
 	}
 
 	@Test

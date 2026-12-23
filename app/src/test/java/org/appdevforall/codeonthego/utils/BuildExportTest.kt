@@ -2,7 +2,6 @@ package org.appdevforall.codeonthego.utils
 
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.R
-import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -62,7 +61,7 @@ class BuildExportTest {
 		val download = tmp.newFolder("Download")
 
 		try {
-			BuildExport.copyTo(apk, download, "app-debug", "apk", wipeArmed = off) { _, to ->
+			BuildExport.copyTo(apk, download, "app-debug", "apk") { _, to ->
 				to.writeText("half an ap")
 				throw IOException("disk full")
 			}
@@ -105,7 +104,7 @@ class BuildExportTest {
 	fun `the copy is named after the project and variant`() {
 		val download = tmp.newFolder("Download")
 
-		val copy = BuildExport.copyTo(apk, download, "My Application-debug", "apk", wipeArmed = off)
+		val copy = BuildExport.copyTo(apk, download, "My Application-debug", "apk")
 
 		assertThat(copy).isEqualTo(File(download, "My Application-debug.apk"))
 		assertThat(copy.readText()).isEqualTo("apk")
@@ -117,7 +116,7 @@ class BuildExportTest {
 		File(download, "app-debug.apk").writeText("first")
 		File(download, "app-debug (2).apk").writeText("second")
 
-		val copy = BuildExport.copyTo(apk, download, "app-debug", "apk", wipeArmed = off)
+		val copy = BuildExport.copyTo(apk, download, "app-debug", "apk")
 
 		assertThat(copy.name).isEqualTo("app-debug (3).apk")
 		assertThat(File(download, "app-debug.apk").readText()).isEqualTo("first")
@@ -125,7 +124,7 @@ class BuildExportTest {
 
 	@Test
 	fun `characters a file name cannot hold are replaced`() {
-		val copy = BuildExport.copyTo(apk, tmp.newFolder("Download"), "a/b:c-debug", "apk", wipeArmed = off)
+		val copy = BuildExport.copyTo(apk, tmp.newFolder("Download"), "a/b:c-debug", "apk")
 
 		assertThat(copy.name).isEqualTo("a_b_c-debug.apk")
 	}
@@ -134,14 +133,14 @@ class BuildExportTest {
 	fun `a missing Download folder is created`() {
 		val download = File(tmp.root, "sdcard/Download")
 
-		assertThat(BuildExport.copyTo(apk, download, "app-debug", "apk", wipeArmed = off).isFile).isTrue()
+		assertThat(BuildExport.copyTo(apk, download, "app-debug", "apk").isFile).isTrue()
 	}
 
 	@Test(expected = IOException::class)
 	fun `a Download folder that cannot be created is reported`() {
 		val blocker = tmp.newFile("sdcard")
 
-		BuildExport.copyTo(apk, File(blocker, "Download"), "app-debug", "apk", wipeArmed = off)
+		BuildExport.copyTo(apk, File(blocker, "Download"), "app-debug", "apk")
 	}
 
 	@Test
@@ -175,40 +174,31 @@ class BuildExportTest {
 	}
 
 	@Test
-	fun `while Instant Wipe is on nothing is copied out of the app`() {
-		val apk = tmp.newFile("app-debug.apk").apply { writeText("an apk") }
-		val download = tmp.newFolder("Download")
-
-		assertThrows(InstantWipeOn::class.java) { BuildExport.copyTo(apk, download, "app-debug", "apk", wipeArmed = { true }) }
-
-		assertThat(download.list()!!.toList()).isEmpty()
-	}
-
-	@Test
-	fun `a copy whose Instant Wipe check fails is refused`() {
-		val apk = tmp.newFile("app-debug.apk").apply { writeText("an apk") }
-		val download = tmp.newFolder("Download")
-
-		assertThrows(InstantWipeOn::class.java) {
-			BuildExport.copyTo(apk, download, "app-debug", "apk", wipeArmed = { throw IllegalStateException("unreadable") })
-		}
-
-		assertThat(download.list()!!.toList()).isEmpty()
-	}
-
-	@Test
 	fun `a copy keeps its kind's extension`() {
 		val download = tmp.newFolder("Download")
 		val bundle = File(tmp.root, "app-release.aab").apply { writeText("aab") }
 
-		assertThat(BuildExport.copyTo(bundle, download, "MyApp-release", "aab", wipeArmed = off).name).isEqualTo("MyApp-release.aab")
-		assertThat(BuildExport.copyTo(bundle, download, "MyApp-release", "aab", wipeArmed = off).name).isEqualTo("MyApp-release (2).aab")
+		assertThat(BuildExport.copyTo(bundle, download, "MyApp-release", "aab").name).isEqualTo("MyApp-release.aab")
+		assertThat(BuildExport.copyTo(bundle, download, "MyApp-release", "aab").name).isEqualTo("MyApp-release (2).aab")
 	}
 
 	@Test
-	fun `a copy to the Download folder warns first while Instant Hide is on, and when the check fails`() {
-		assertThat(BuildExport.copyOutWarning { true }).isEqualTo(R.string.instant_hide_copy_out)
-		assertThat(BuildExport.copyOutWarning { error("unreadable") }).isEqualTo(R.string.instant_hide_copy_out)
-		assertThat(BuildExport.copyOutWarning { false }).isNull()
+	fun `a copy to the Download folder warns first while Instant Hide or Instant Wipe is on, and when a check fails`() {
+		val on = { true }
+		val unreadable = { error("unreadable") }
+
+		assertThat(BuildExport.copyOutWarning(hideOn = on, wipeOn = off)).isEqualTo(R.string.instant_hide_copy_out)
+		assertThat(BuildExport.copyOutWarning(hideOn = unreadable, wipeOn = off)).isEqualTo(R.string.instant_hide_copy_out)
+		assertThat(BuildExport.copyOutWarning(hideOn = off, wipeOn = on)).isEqualTo(R.string.instant_wipe_copy_out)
+		assertThat(BuildExport.copyOutWarning(hideOn = off, wipeOn = unreadable)).isEqualTo(R.string.instant_wipe_copy_out)
+		assertThat(BuildExport.copyOutWarning(hideOn = on, wipeOn = on)).isEqualTo(R.string.instant_security_copy_out_both)
+		assertThat(BuildExport.copyOutWarning(hideOn = off, wipeOn = off)).isNull()
+	}
+
+	@Test
+	fun `a copy is made while Instant Wipe is on, once the user has chosen it`() {
+		val apk = tmp.newFile("app-debug.apk").apply { writeText("an apk") }
+
+		assertThat(BuildExport.copyTo(apk, tmp.newFolder("Download"), "app-debug", "apk").readText()).isEqualTo("an apk")
 	}
 }

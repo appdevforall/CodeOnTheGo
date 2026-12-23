@@ -17,12 +17,23 @@ internal object BuildExport {
 	private val log = LoggerFactory.getLogger(BuildExport::class.java)
 
 	/**
-	 * What to tell the user before a copy to the Download folder, or null when nothing needs saying.
-	 * While Instant Hide is on (ADFA-40) the copy stays there under its own name, out of the disguise's
-	 * reach, so the user chooses. A check that fails counts as on.
+	 * What to tell the user before a copy to the Download folder, or null when nothing needs saying. The
+	 * copy stays there under its own name, where neither Instant Hide (ADFA-40) nor Instant Wipe (ADFA-6510)
+	 * reaches, so while either is on the user chooses. A check that fails counts as on.
 	 */
-	fun copyOutWarning(hideOn: () -> Boolean = { SecurityPreferences.instantHideEnabled }): Int? =
-		if (runCatching(hideOn).getOrDefault(true)) R.string.instant_hide_copy_out else null
+	fun copyOutWarning(
+		hideOn: () -> Boolean = { SecurityPreferences.instantHideEnabled },
+		wipeOn: () -> Boolean = { SecurityPreferences.instantWipeEnabled },
+	): Int? {
+		val hide = runCatching(hideOn).getOrDefault(true)
+		val wipe = runCatching(wipeOn).getOrDefault(true)
+		return when {
+			hide && wipe -> R.string.instant_security_copy_out_both
+			wipe -> R.string.instant_wipe_copy_out
+			hide -> R.string.instant_hide_copy_out
+			else -> null
+		}
+	}
 
 	/** A kind of build output, with what a share or a copy of it needs. */
 	enum class Kind(
@@ -136,14 +147,9 @@ internal object BuildExport {
 	 * that is taken, so an earlier export is never overwritten. The copy goes to a temporary name
 	 * first, so one that fails part-way never leaves a broken file under the export's name.
 	 *
-	 * Nothing is copied while Instant Wipe is on (ADFA-6510): [dir] is outside the app, where a wipe
-	 * cannot reach the copy.
-	 *
 	 * @param name the file name without its extension; characters a file name cannot hold are
 	 *   replaced.
-	 * @param wipeArmed whether Instant Wipe is on; a check that fails counts as on.
 	 * @return the copy.
-	 * @throws InstantWipeOn while Instant Wipe is on.
 	 * @throws IOException when [dir] cannot be created or the copy fails.
 	 */
 	fun copyTo(
@@ -151,10 +157,8 @@ internal object BuildExport {
 		dir: File,
 		name: String,
 		extension: String,
-		wipeArmed: () -> Boolean = { SecurityPreferences.instantWipeEnabled },
 		copy: (File, File) -> Unit = { from, to -> from.copyTo(to) },
 	): File {
-		if (runCatching(wipeArmed).getOrDefault(true)) throw InstantWipeOn()
 		if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create $dir")
 		val target = freeTarget(dir, safeFileName(name, "app"), extension)
 		val partial = File(dir, ".${target.name}.partial")
@@ -177,6 +181,3 @@ internal object BuildExport {
 			.map { n -> File(dir, if (n == 1) "$name.$extension" else "$name ($n).$extension") }
 			.first { !it.exists() }
 }
-
-/** A copy out of the app refused because Instant Wipe is on. */
-class InstantWipeOn : IOException("Instant Wipe is on")

@@ -65,7 +65,8 @@ switches off every component of the app's that runs in the IDE's process (`IdeCo
 broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, and the system
 file picker no longer lists the IDE's documents provider: that root, the terminal's home folder, showed
 under the app's real name and icon, and anyone could browse it while the app was hidden. The disguise's
-own process keeps its components; the launcher aliases, and the activity they open, are
+process and the wiper's keep their components, the stealth icon's `StealthSplashActivity` among them,
+which runs in `:disguise`; the launcher aliases, and the activity they open, are
 `LauncherAliasManager`'s. The exit switches the components back to what the manifest declares before it
 starts the IDE. Only WorkManager sets one of them at run time, its job service, which it switches on
 again whenever it starts. Both run under one lock, and a switch-off that comes after the exit leaves the
@@ -127,12 +128,12 @@ on any surface -- IDE, the disguise, or the terminal -- irreversibly destroys ev
 and leaves it the disguise for good. Instant, no dialog, no undo. The Settings and practice screens are
 `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
-- **Trigger** (`AppWipeService.trigger`): writes the `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
 - **The wiper is loaded before it is needed** (`WiperService`, a process of its own, `:wiper`): the IDE
   binds it as it starts with Instant Wipe on and as Instant Wipe is turned on (`WiperLink`), so a wipe
   never waits on a process starting, which can fail or lag on a phone short of memory. It reads nothing
   and waits. Turning Instant Wipe off unbinds it, and so does the IDE's process ending (a hide, or
   Android reclaiming it): with no wipe started or asked for, its process ends.
+- **Trigger** (`AppWipeService.trigger`): writes the `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
   markers, sets the hidden flag, switches to the stealth icon, closes the floating windows and masks the
   notifications as a hide does, starts the disguise with the wipe asked for (`Wiper.intent`), then sends
   the wiper its message. It also schedules `WipeJob`, which runs in the wiper's process: it starts the
@@ -187,8 +188,7 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   (`StoppedClonesNotice`), and the clone screen says it too once the delete has ended. It also offers to
   delete, after two confirmations,
   the projects Recents lists elsewhere (`OutsideProjectsOffer`; one offer is up at a time, and one the
-  screen loses before it is answered shows again). A build is not copied to Downloads either
-  (`BuildExport.copyTo`); sharing it still works. What the terminal writes elsewhere on shared storage
+  screen loses before it is answered shows again). What the terminal writes elsewhere on shared storage
   is the user's to manage. Each delete outside the projects folder, a stopped clone's or the offer's, is
   listed on disk while it runs (`OutsideDeletes`): a hide or a wipe that ends the IDE midway leaves the
   rest to the next wipe. Turning Instant Wipe off clears the list.
@@ -256,12 +256,11 @@ wipe ran.
 A clone over a transport other than HTTP(S), such as `git://`, has no read to fail, so it stops only
 at the end of an object; what it writes until then is deleted when it ends.
 
-After the wipe, a broadcast to one of the app's receivers still starts its main process. The IDE stays
-down, but the libraries that start before `Application.onCreate` (Firebase, the profile installer)
-write their own small files again: a Firebase heartbeat, measurement and phenotype settings. None holds
-user content, and the next start of the disguise, which ends that process, deletes them. Android also
-makes the empty `Android/data` and `Android/obb` folders named for the package whenever the app asks
-for them, as the wipe does.
+After the wipe the components stay off: the wipe deletes the hidden flag with the settings, and a wiped
+install counts as hidden (`DisguiseProcess.hidden`). So nothing starts the IDE's process, and the
+libraries that start before `Application.onCreate` (Firebase, the profile installer) write nothing
+again. Android makes the empty `Android/data` and `Android/obb` folders named for the package whenever
+the app asks for them, as the wipe does.
 
 Android stops a job after about ten minutes. A wipe still running then goes on while the game is in
 front; behind it, the process can freeze until the job runs again, which Android does after a pause.
@@ -287,12 +286,9 @@ disguise fails partway, leaving no stealth icon, or if someone with root enables
 again, clearing the app's data afterwards leaves no tamper signature: the markers, which a data clear
 removes, were the only record of the wipe.
 
-A build copied to the Download folder keeps its own name there, out of the disguise's reach, so
-Export asks first while Instant Hide is on: Copy anyway, or Cancel. Sharing a build sends it wherever
-the user picks, and asks nothing.
-
-The stealth icon opens `StealthSplashActivity`, in the IDE's process, which the disguise then ends again;
-its `Application` and libraries start up meanwhile, showing nothing.
+A build copied to the Download folder keeps its own name there, where neither the disguise nor a wipe
+reaches, so Export asks first while Instant Hide or Instant Wipe is on, saying which: Copy anyway, or
+Cancel (`BuildExport.copyOutWarning`). Sharing a build sends it wherever the user picks, and asks nothing.
 
 ## Pieces
 
