@@ -166,7 +166,7 @@ class OutsideProjectsOfferTest {
 		val context = ApplicationProvider.getApplicationContext<Context>()
 		val listed = CopyOnWriteArrayList<File>()
 		mockkObject(SecureShredder)
-		every { SecureShredder.shredTree(any(), any()) } answers {
+		every { SecureShredder.shredTree(any(), any(), any()) } answers {
 			listed += OutsideDeletes.pending(context)
 			callOriginal()
 		}

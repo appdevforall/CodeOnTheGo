@@ -168,10 +168,10 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   Gradle makes last (`SecureShredder`, `GradleCacheDirs`): from Android 11 each file on shared storage
   takes a round trip through Android's storage layer (FUSE), about 70 a second, so a large workspace
   takes minutes. MediaStore deletes what it indexes there several times faster, in one call, so the wipe
-  asks it first for all but Gradle's output, then deletes the rest file by file (the user's files it does
-  not index, such as `.git`, before Gradle's), then asks it again for everything: the app's own deletes
-  skip MediaStore's database, and would leave the paths and names of the user's files in it
-  (`MediaIndex`).
+  asks it first for the user's files, then deletes the rest of them file by file (such as `.git`, which
+  it does not index), then asks it for Gradle's output, then deletes the rest of that file by file, then
+  asks it once more for everything: the app's own deletes skip MediaStore's database, and would leave the
+  paths and names of the user's files in it (`MediaIndex`).
   Nothing is overwritten: on flash an overwrite lands on other blocks, and Android's file-based
   encryption is what keeps deleted data unreadable. An error on one step, an `Error` too, leaves the rest
   to run. No delete follows a symbolic link; each makes a read-only folder writable first (Go's module
@@ -318,7 +318,7 @@ Cancel (`BuildExport.copyOutWarning`). Sharing a build sends it wherever the use
 | `WiperService.kt` + `WiperLink.kt` | The wiper's process, loaded while Instant Wipe is on, and the IDE's and the game's side of it: bind, message, hand-off (unit-tested). |
 | `WipeJob.kt` | Keeps the wiper's process from being cached and frozen once the game leaves the screen, and starts the wipe if the message did not (unit-tested). |
 | `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: deletes the user's work, caches last, while the app's storage is emptied but the markers (unit-tested). |
-| `MediaIndex.kt` | Deletes through MediaStore what it indexes under the projects folder: before the file-by-file delete all but Gradle's output, after it everything (unit-tested). |
+| `MediaIndex.kt` | Deletes through MediaStore what it indexes under the projects folder: the user's files before their file-by-file delete, Gradle's output before its own, and everything once more after (unit-tested). |
 | `GradleCacheDirs.kt` | Which folders in a project are Gradle's, deleted after the user's files (unit-tested). |
 | `AppProcessKiller.kt` | Kills the app's other processes and waits for them to exit (unit-tested). |
 | `WipeService.kt` | `WipeService` / `WipeServiceProvider` boundary interfaces (impl in `:app`). |

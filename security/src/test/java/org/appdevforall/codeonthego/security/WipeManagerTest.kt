@@ -303,6 +303,29 @@ class WipeManagerTest {
 	}
 
 	@Test
+	fun `the index takes the caches once the user's files are gone, before the caches go file by file`() {
+		val projects = tmp.newFolder("projects9")
+		val source = File(projects, "App/src/Main.kt").write("secret")
+		val build = File(projects, "App/build/out.bin").write("bin").parentFile!!
+		// Each pass with the caches: whether the user's file, and the build folder, were still there.
+		val withCaches = CopyOnWriteArrayList<Pair<Boolean, Boolean>>()
+
+		WipeManager.wipe(
+			WipePlan(
+				secureTargets = listOf(projects),
+				emptied = emptyList(),
+				keep = emptySet(),
+				isSecureTargetCache = { it.name == "build" },
+				bulkDelete = { _, caches -> if (caches) withCaches += source.exists() to build.exists() },
+			),
+			dryRun = false,
+		)
+
+		assertThat(withCaches).containsExactly(false to true, false to false).inOrder()
+		assertThat(projects.exists()).isFalse()
+	}
+
+	@Test
 	fun `a dry run destroys nothing, forgets no key, and logs each target`() {
 		val projects = tmp.newFolder("projects3").also { File(it, "App.kt").writeText("secret") }
 		val data = DataDir(tmp.root)

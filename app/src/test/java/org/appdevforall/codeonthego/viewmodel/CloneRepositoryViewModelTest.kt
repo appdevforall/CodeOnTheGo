@@ -336,7 +336,7 @@ class CloneRepositoryViewModelTest {
 			mockkObject(SecureShredder)
 			// What the list held at each shred.
 			val listed = CopyOnWriteArrayList<List<File>>()
-			every { SecureShredder.shredTree(any(), any()) } answers {
+			every { SecureShredder.shredTree(any(), any(), any()) } answers {
 				listed += OutsideDeletes.pending(context)
 				callOriginal()
 			}
@@ -371,7 +371,7 @@ class CloneRepositoryViewModelTest {
 
 			assertFalse(fetched.exists())
 			// The folder was there, empty, before the clone: what the clone wrote in it is what goes.
-			verify { SecureShredder.shredTree(fetched, any()) }
+			verify { SecureShredder.shredTree(fetched, any(), any()) }
 		}
 
 	@Test

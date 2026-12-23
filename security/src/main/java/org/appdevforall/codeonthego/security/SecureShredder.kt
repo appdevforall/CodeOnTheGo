@@ -47,24 +47,33 @@ object SecureShredder {
 	 * on shared storage each file takes a round trip through Android's storage layer (FUSE), so the
 	 * user's own files would otherwise wait minutes behind them. [isCacheDir] may look at a directory's
 	 * siblings, so it is asked about every entry of a directory before any of them is deleted.
+	 * [beforeCaches] runs once the rest is gone and before the caches go: the wipe deletes there, in a few
+	 * calls, what shared storage's index holds of them ([MediaIndex]).
 	 */
 	fun shredTree(
 		root: File,
 		isCacheDir: (File) -> Boolean = { false },
-	): Int = shredTree(root, isCacheDir, ::deleteTree)
+		beforeCaches: () -> Unit = {},
+	): Int = shredTreeWith(root, isCacheDir, beforeCaches, ::deleteTree)
 
-	/** [shredTree] with [deleteCache] in place of [deleteTree] for the cache directories. A test watches it. */
-	internal fun shredTree(
+	/**
+	 * [shredTree] with [deleteCache] in place of [deleteTree] for the cache directories. A test watches it,
+	 * and passes it last, outside the parentheses.
+	 */
+	internal fun shredTreeWith(
 		root: File,
 		isCacheDir: (File) -> Boolean,
+		beforeCaches: () -> Unit = {},
 		deleteCache: (File) -> Unit,
 	): Int {
 		if (isRealDir(root) && isCacheDir(root)) {
+			runCatching(beforeCaches)
 			deleteCache(root)
 			return 0
 		}
 		val caches = mutableListOf<File>()
 		val count = shredEntry(root, isCacheDir, caches)
+		if (caches.isNotEmpty()) runCatching(beforeCaches)
 		caches.forEach { runCatching { deleteCache(it) } }
 		// The folders that held them, which could not go while they did.
 		if (caches.isNotEmpty()) deleteTree(root)

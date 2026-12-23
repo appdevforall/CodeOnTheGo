@@ -304,7 +304,7 @@ class SecureShredderTest {
 		SecureShredder.listEntries = { dir -> dir.listFiles()?.sortedBy { it.name }?.toTypedArray() }
 		val sourceLeftAtCache = mutableListOf<Boolean>()
 		try {
-			SecureShredder.shredTree(project, { it.name == "build" }) { cache ->
+			SecureShredder.shredTreeWith(project, { it.name == "build" }) { cache ->
 				sourceLeftAtCache += source.exists()
 				SecureShredder.deleteTree(cache)
 			}
