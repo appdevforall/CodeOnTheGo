@@ -13,7 +13,10 @@ import java.nio.file.StandardCopyOption
  * otherwise never reach. Turning Instant Wipe off clears the list: what is left is the user's again.
  */
 object OutsideDeletes {
-	/** The list, beside the wipe marker: kept from backups, and emptied by the wipe once it is read. */
+	// Not a line break: a folder's name may hold one, and the pieces would name other folders for the wipe.
+	private const val SEPARATOR = '\u0000'
+
+	/** The list, beside the wipe marker: kept from backups, and deleted by the wipe once what it names is gone. */
 	internal fun file(context: Context): File = File(context.noBackupFilesDir, "outside-deletes")
 
 	/** Runs [delete] with [targets] on the list, and takes them off once it returns; one that throws leaves them. */
@@ -33,9 +36,10 @@ object OutsideDeletes {
 		runCatching {
 			file(context)
 				.takeIf { it.exists() }
-				?.readLines()
+				?.readText()
+				?.split(SEPARATOR)
 				.orEmpty()
-				.filter { it.isNotBlank() }
+				.filter { it.isNotEmpty() }
 				.map(::File)
 		}.getOrDefault(emptyList())
 
@@ -55,7 +59,7 @@ object OutsideDeletes {
 			val target = file(context)
 			val written = File(target.path + ".new")
 			FileOutputStream(written).use { out ->
-				out.write(list.joinToString("\n").toByteArray())
+				out.write(list.joinToString(SEPARATOR.toString()).toByteArray())
 				out.fd.sync()
 			}
 			Files.move(written.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

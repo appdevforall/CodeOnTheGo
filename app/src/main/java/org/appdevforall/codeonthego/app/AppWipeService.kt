@@ -129,6 +129,8 @@ class AppWipeService(
 			// prefix, the code indexes, the build output, the plugins and their data, the caches.
 			emptied = (listOf(app.dataDir) + listOfNotNull(deviceProtected) + shared).filterNotNull().distinct(),
 			keep = setOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
+			// Until the folders it names are gone: a wipe cut short finds them there again.
+			last = listOf(OutsideDeletes.file(app)),
 			forgetKeys = ::forgetKeys,
 			// The settings first: the Git name and email, the last project and its open files, the plugins'
 			// settings.

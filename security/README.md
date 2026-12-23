@@ -161,7 +161,8 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   below), and empties all the app's own storage: its data folder (settings, the terminal's home and
   prefix, the code indexes, the build output, the plugins and their data, the caches), its
   device-protected storage, and its folders on shared storage (`Android/data`, `obb`, `media`). Only the
-  two markers are kept. In the projects the user's files go first, the `build` and `.gradle` folders
+  two markers are kept, and the `OutsideDeletes` list until the folders it names are gone, so a wipe cut
+  short finds them again. In the projects the user's files go first, the `build` and `.gradle` folders
   Gradle makes last (`SecureShredder`, `GradleCacheDirs`): from Android 11 each file on shared storage
   takes a round trip through Android's storage layer (FUSE), about 70 a second, so a large workspace
   takes minutes. MediaStore deletes what it indexes there several times faster, in one call, so the wipe
@@ -193,8 +194,8 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   the projects Recents lists elsewhere (`OutsideProjectsOffer`; one offer is up at a time, and one the
   screen loses before it is answered shows again). What the terminal writes elsewhere on shared storage
   is the user's to manage. Each delete outside the projects folder, a stopped clone's or the offer's, is
-  listed on disk while it runs (`OutsideDeletes`): a hide or a wipe that ends the IDE midway leaves the
-  rest to the next wipe. Turning Instant Wipe off clears the list.
+  listed on disk while it runs (`OutsideDeletes`, separated by NUL, since a folder's name may hold a line
+  break): a hide or a wipe that ends the IDE midway leaves the rest to the next wipe. Turning Instant Wipe off clears the list.
 - **Turning it on** also turns telemetry off and stops build scans, as Instant Hide does (see Telemetry),
   and erases the crash log; while it is on no crash is written there.
 - **Neutralize** (`NeutralizationMarker`): every activity, not only the launcher, goes to the disguise

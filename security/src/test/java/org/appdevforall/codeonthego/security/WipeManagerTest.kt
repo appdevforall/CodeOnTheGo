@@ -270,6 +270,39 @@ class WipeManagerTest {
 	}
 
 	@Test
+	fun `the list of folders outside the projects stays until they are deleted, and goes after`() {
+		val outside = tmp.newFolder("outside").also { File(it, "App.kt").writeText("secret") }
+		val data = DataDir(tmp.newFolder("lastly"))
+		val list = File(data.dir, "no_backup/outside-deletes").write(outside.path)
+		var listedWhileDeleting = false
+
+		WipeManager.wipe(
+			WipePlan(
+				secureTargets = listOf(outside),
+				emptied = listOf(data.dir),
+				keep = setOf(data.pip, data.pip2),
+				last = listOf(list),
+				// The outside folder, on slow shared storage, waits until the app's own storage is empty, up to 5 s.
+				bulkDelete = { _, caches ->
+					if (!caches) {
+						val until = System.nanoTime() + 5_000_000_000L
+						while (listOf(data.prefs, data.home, data.db).any { it.exists() } && System.nanoTime() < until) {
+							Thread.sleep(10)
+						}
+						listedWhileDeleting = list.exists()
+					}
+				},
+			),
+			dryRun = false,
+		)
+
+		assertThat(listedWhileDeleting).isTrue()
+		assertThat(list.exists()).isFalse()
+		assertThat(outside.exists()).isFalse()
+		assertThat(data.pip.exists()).isTrue()
+	}
+
+	@Test
 	fun `a dry run destroys nothing, forgets no key, and logs each target`() {
 		val projects = tmp.newFolder("projects3").also { File(it, "App.kt").writeText("secret") }
 		val data = DataDir(tmp.root)

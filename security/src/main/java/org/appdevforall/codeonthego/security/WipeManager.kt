@@ -37,6 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * @property emptied everything else the app keeps, emptied whole, on a thread of its own: all of each
  *   folder goes but [keep].
  * @property keep the marker files that keep the install the disguise ([NeutralizationMarker]).
+ * @property last files kept until every other step has ended, then deleted: the list of folders outside
+ *   the projects folder that the wipe is deleting, which a wipe cut short must find again to finish them.
  * @property forgetKeys removes the app's Keystore keys: what they encrypted can then never be read.
  */
 data class WipePlan(
@@ -47,6 +49,7 @@ data class WipePlan(
 	val forgetKeys: () -> Unit = {},
 	val first: List<File> = emptyList(),
 	val bulkDelete: (target: File, caches: Boolean) -> Unit = { _, _ -> },
+	val last: List<File> = emptyList(),
 )
 
 /**
@@ -77,7 +80,7 @@ object WipeManager {
 		dryRun: Boolean,
 		log: (String) -> Unit = {},
 	): WipeResult {
-		val enumerated = (plan.first + plan.secureTargets + plan.emptied).map { it.absolutePath }
+		val enumerated = (plan.first + plan.secureTargets + plan.emptied + plan.last).map { it.absolutePath }
 		if (dryRun) {
 			log("Instant Wipe: ${enumerated.size} target(s) (DRY RUN)")
 			enumerated.forEach { log("  target: $it") }
@@ -89,7 +92,8 @@ object WipeManager {
 		// partway. The keys first: it takes a moment, and the saved logins they encrypt are then unreadable.
 		runCatching { plan.forgetKeys() }
 		val deleted = AtomicInteger()
-		plan.first.forEach { deleted.addAndGet(runCatching { empty(it, plan.keep) }.getOrDefault(0)) }
+		val keep = plan.keep + plan.last
+		plan.first.forEach { deleted.addAndGet(runCatching { empty(it, keep) }.getOrDefault(0)) }
 		val shredded = AtomicInteger()
 		// A cache check that fails puts the folder among the user's files: it goes, only sooner.
 		val isCache = { dir: File -> runCatching { plan.isSecureTargetCache(dir) }.getOrDefault(false) }
@@ -104,10 +108,11 @@ object WipeManager {
 					runCatching { plan.bulkDelete(target, true) }
 				}
 			}
-		val private = { plan.emptied.forEach { deleted.addAndGet(runCatching { empty(it, plan.keep) }.getOrDefault(0)) } }
+		val private = { plan.emptied.forEach { deleted.addAndGet(runCatching { empty(it, keep) }.getOrDefault(0)) } }
 		// Shared storage goes a file at a time through Android's storage layer (FUSE), the app's own
 		// folders a hundred times faster: neither waits for the other.
 		runAll(secure + private)
+		plan.last.forEach { file -> if (runCatching { file.delete() }.getOrDefault(false)) deleted.incrementAndGet() }
 		return WipeResult(dryRun = false, shredded.get(), deleted.get(), enumerated)
 	}
 

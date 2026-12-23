@@ -63,6 +63,16 @@ class OutsideDeletesTest {
 	}
 
 	@Test
+	fun `a folder whose name holds a line break is listed whole, and taken off once deleted`() {
+		val odd = File("/sdcard/Work/My\n/storage/emulated/0/DCIM\rX")
+
+		val listed = OutsideDeletes.during(context, listOf(odd)) { OutsideDeletes.pending(context) }
+
+		assertThat(listed).containsExactly(odd)
+		assertThat(OutsideDeletes.pending(context)).isEmpty()
+	}
+
+	@Test
 	fun `clearing the list empties it`() {
 		OutsideDeletes.during(context, listOf(work)) { OutsideDeletes.clear(context) }
 
