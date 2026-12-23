@@ -213,6 +213,11 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   (`WipePracticeOverlayView` / `HidePracticeOverlayView`) that recognises the real gestures but never
   hides or wipes.
 
+## Testing on a device
+
+`adb shell input` cannot make the hide, exit or wipe gestures. [`tools/inject-gestures`](tools/inject-gestures/README.md)
+injects them from a computer: a three-finger tap, the slow double tap and the circle.
+
 ## Known limits
 
 The app's own name, `<application android:label>`, is fixed at install; only the launcher entry's name
