@@ -197,7 +197,8 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   ends, even once its screen is gone. Settings says at once which clone stopped and why
   (`StoppedClonesNotice`), and the clone screen says it too once the delete has ended. It also offers to
   delete, after two confirmations, the projects Recents lists elsewhere (`OutsideProjectsOffer`; one
-  offer is up at a time, and one the screen loses before it is answered shows again). What the terminal
+  offer is up at a time, and one the screen loses before it is answered shows again; a project that is a
+  symbolic link is shown and deleted as the folder it names, and the link goes too). What the terminal
   writes elsewhere on shared storage is the user's to manage. Each delete outside the projects folder, a
   stopped clone's or the offer's, is listed on disk while it runs (`OutsideDeletes`, separated by NUL,
   since a folder's name may hold a line break): a hide or a wipe that ends the IDE midway leaves the

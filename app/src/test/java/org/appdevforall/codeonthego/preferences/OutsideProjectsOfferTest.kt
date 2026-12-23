@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.DialogInterface
 import android.os.Bundle
 import android.os.Looper
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +29,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -188,6 +191,28 @@ class OutsideProjectsOfferTest {
 		assertThat(listed).contains(work)
 		assertThat(work.exists()).isFalse()
 		assertThat(OutsideDeletes.pending(context)).isEmpty()
+	}
+
+	@Test
+	fun `a project that is a link goes with the folder it names, which the offer shows`() {
+		val folder = tmp.newFolder("Documents", "Foo").also { File(it, "App.kt").writeText("secret") }
+		val link = Files.createSymbolicLink(File(tmp.root, "Foo").toPath(), folder.toPath()).toFile()
+		OutsideProjectsOffer.findOutside = { listOf(link) }
+
+		OutsideProjectsOffer.show(screen()) { answers++ }
+		val offer = awaitOffer(previous = null) as AlertDialog
+		val shown = offer.findViewById<TextView>(android.R.id.message)?.text.toString()
+		offer.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+		(awaitOffer(previous = offer) as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+		repeat(500) {
+			shadowOf(Looper.getMainLooper()).idle()
+			if (answers > 0) return@repeat
+			Thread.sleep(10)
+		}
+
+		assertThat(shown).contains(folder.canonicalPath)
+		assertThat(folder.exists()).isFalse()
+		assertThat(Files.exists(link.toPath(), LinkOption.NOFOLLOW_LINKS)).isFalse()
 	}
 
 	@Test

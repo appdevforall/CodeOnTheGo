@@ -24,6 +24,8 @@ import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashSuccess
 import java.io.File
 import java.lang.ref.WeakReference
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * As Instant Wipe is turned on, offers to delete the projects Recents lists outside the projects
@@ -112,7 +114,7 @@ internal object OutsideProjectsOffer {
 		then: () -> Unit,
 	) {
 		val root = projectsRoot().name
-		val list = outside.joinToString("\n") { it.path }
+		val list = outside.joinToString("\n") { real(it).path }
 		dialog =
 			WeakReference(
 				MaterialAlertDialogBuilder(activity)
@@ -146,12 +148,16 @@ internal object OutsideProjectsOffer {
 		MainScope().launch {
 			val left =
 				withContext(Dispatchers.IO) {
-					OutsideDeletes.during(activity, outside) {
-						outside.forEach { dir -> runCatching { SecureShredder.shredTree(dir, isCacheDir = GradleCacheDirs::isCache) } }
+					val real = outside.associateWith(::real)
+					val links = outside.filter { runCatching { Files.isSymbolicLink(it.toPath()) }.getOrDefault(false) }
+					OutsideDeletes.during(activity, real.values.toList() + links) {
+						real.values.forEach { dir -> runCatching { SecureShredder.shredTree(dir, isCacheDir = GradleCacheDirs::isCache) } }
+						links.forEach { link -> runCatching { SecureShredder.shredTree(link) } }
 					}
-					val (kept, gone) = outside.partition { it.exists() }
+					val (kept, gone) =
+						outside.partition { real.getValue(it).exists() || Files.exists(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
 					runCatching { dao(activity).deleteByLocations(gone.map { it.path }) }
-					kept
+					kept.map { real.getValue(it) }
 				}
 			if (left.isEmpty()) {
 				flashSuccess(activity.getString(R.string.instant_wipe_outside_deleted, projectsRoot().name))
@@ -161,6 +167,10 @@ internal object OutsideProjectsOffer {
 			then()
 		}
 	}
+
+	// A project in Recents may be a link to its folder: the folder is what the offer names and deletes, and
+	// the link goes with it. A delete never follows a link, so the folder is named by its real path.
+	private fun real(dir: File): File = runCatching { dir.canonicalFile }.getOrDefault(dir)
 
 	private fun dao(context: Context) = RecentProjectRoomDatabase.getDatabase(context.applicationContext, MainScope()).recentProjectDao()
 
