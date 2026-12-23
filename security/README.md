@@ -70,10 +70,12 @@ device-protected storage, which the IDE reads before the phone is unlocked, so S
 and Firebase Analytics never start again; Sentry is closed, Firebase's own saved collection setting
 is turned off, and the help pages go offline, as for any decline. The IDE does the same as it starts,
 for an install that turned the feature on before this existed, and telemetry does not start while the
-feature is on, whatever the recorded consent says, in case that record was never written. Nothing
-turns telemetry back on:
-consent is asked only at setup. While the feature is on, a build does not upload a Gradle build scan
-(`--scan` sends the build's details, project names included), whatever the build setting says.
+feature is on, whatever the recorded consent says, in case that record was never written. Nor does
+it start before the first unlock after a boot, when the setting can't be read: a process started then
+starts it once the phone is unlocked, if the feature is off and consent allows. Nothing turns
+telemetry back on: consent is asked only at setup. While the feature is on, a build does not upload
+a Gradle build scan (`--scan` sends the build's details, project names included), whatever the build
+setting says.
 
 ## Notifications
 

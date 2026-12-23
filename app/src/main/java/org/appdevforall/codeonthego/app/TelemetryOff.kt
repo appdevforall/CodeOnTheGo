@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.app
 
 import android.os.Handler
 import android.os.Looper
+import androidx.preference.PreferenceManager
 import com.google.firebase.analytics.ktx.analytics
 import com.google.firebase.ktx.Firebase
 import io.sentry.Sentry
@@ -34,9 +35,26 @@ import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
  * help pages go offline, as for any decline. Nothing turns it back on: consent is asked only at setup.
  */
 object TelemetryOff {
-	/** Whether a feature that turns telemetry off is on. One that can't be read counts as on. */
+	/**
+	 * Whether a feature that turns telemetry off is on. One that can't be read counts as on, and so does
+	 * every one before the first unlock after a boot, when the settings can't be read and would read off.
+	 */
 	val required: Boolean
-		get() = runCatching { SecurityPreferences.instantHideEnabled }.getOrDefault(true)
+		get() =
+			runCatching {
+				val app = BaseApplication.baseInstance
+				// Read afresh: a process started before the unlock keeps the blank settings it found then.
+				val settings = if (app.isUserUnlocked) PreferenceManager.getDefaultSharedPreferences(app) else null
+				settings?.getBoolean(SecurityPreferences.INSTANT_HIDE, false) ?: true
+			}.getOrDefault(true)
+
+	/**
+	 * Once the settings can be read, after the first unlock: turns telemetry off if a feature asks, or else
+	 * [start]s it, which a process started before the unlock held off until now.
+	 */
+	suspend fun whenReadable(start: suspend () -> Unit) {
+		if (required) apply() else start()
+	}
 
 	fun apply() {
 		runCatching { StatPreferences.telemetryConsent = TelemetryConsent.DECLINED }
