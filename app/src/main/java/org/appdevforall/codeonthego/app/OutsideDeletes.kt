@@ -31,7 +31,12 @@ object OutsideDeletes {
 	/** What deletes the IDE did not live to end left behind. Never throws. */
 	fun pending(context: Context): List<File> =
 		runCatching {
-			file(context).takeIf { it.exists() }?.readLines().orEmpty().filter { it.isNotBlank() }.map(::File)
+			file(context)
+				.takeIf { it.exists() }
+				?.readLines()
+				.orEmpty()
+				.filter { it.isNotBlank() }
+				.map(::File)
 		}.getOrDefault(emptyList())
 
 	fun clear(context: Context) {
