@@ -146,4 +146,16 @@ class TelemetryOffTest {
 		assertThat(started).isFalse()
 		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.DECLINED)
 	}
+
+	@Test
+	fun `once the settings can be read, Instant Wipe turns telemetry off instead of starting it`() {
+		SecurityPreferences.instantHideEnabled = false
+		SecurityPreferences.instantWipeEnabled = true
+		var started = false
+
+		runBlocking { TelemetryOff.whenReadable { started = true } }
+
+		assertThat(started).isFalse()
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.DECLINED)
+	}
 }

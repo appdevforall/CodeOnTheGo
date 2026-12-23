@@ -48,11 +48,13 @@ public class Inject {
 		}
 		System.out.println("screen " + screen[0] + "x" + screen[1] + ", centre " + cx + "," + cy + ", radius " + r);
 		switch (args.length > 0 ? args[0] : "") {
+			// The taps go in the upper third unless placed by hand: in the game the keyboard covers the lower
+			// part, and a finger that lands on it is not the game's, so its exit would not be seen.
 			case "hide":
-				threeFingerTaps(1, cx, cy, screen[0] * 0.19f);
+				threeFingerTaps(1, cx, args.length == 4 ? cy : screen[1] * 0.3f, screen[0] * 0.19f);
 				break;
 			case "exit":
-				threeFingerTaps(2, cx, cy, screen[0] * 0.19f);
+				threeFingerTaps(2, cx, args.length == 4 ? cy : screen[1] * 0.3f, screen[0] * 0.19f);
 				break;
 			case "circle":
 				circle(cx, cy, r);

@@ -110,7 +110,7 @@ class IdeComponentsTest {
 	private fun stateOf(component: ComponentName) = pm.getComponentEnabledSetting(component)
 
 	@Test
-	fun `a hide switches off what runs in the IDE's process, the real icon's activity too, and nothing of the disguise's, the wiper's or the aliases`() {
+	fun `a hide switches off what runs in the IDE's process, the real icon's activity too, and nothing else`() {
 		IdeComponents.switchOff(context) { true }
 
 		ide.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED) }

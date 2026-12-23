@@ -17,7 +17,7 @@
 			android:taskAffinity="org.appdevforall.codeonthego.disguise"
 			android:theme="@style/Theme.Material3.DayNight.NoActionBar"
 			android:windowSoftInputMode="adjustResize" />
-		<!-- Keeps a wipe running, in the disguise's process, once the game leaves the screen (WipeJob). -->
+		<!-- Keeps a wipe running, in the wiper's process, once the game leaves the screen (WipeJob). -->
 		<service
 			android:name="org.appdevforall.codeonthego.security.WipeJob"
 			android:exported="false"
