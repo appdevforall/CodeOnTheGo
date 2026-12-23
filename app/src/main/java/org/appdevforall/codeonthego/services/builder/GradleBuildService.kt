@@ -595,7 +595,7 @@ class GradleBuildService :
 						GradleBuildTuner
 							.toGradleBuildParams(tuningConfig = newTuningConfig)
 							.run {
-								copy(gradleArgs = BuildOutputLocation.withoutWatchConflict(gradleArgs + extraArgs))
+								copy(gradleArgs = gradleArgs + extraArgs)
 							}
 					}.onFailure { err ->
 						log.error("Failed to auto-tune Gradle build", err)

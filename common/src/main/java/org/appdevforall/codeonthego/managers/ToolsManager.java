@@ -178,7 +178,9 @@ public class ToolsManager {
 	@VisibleForTesting
 	static void extractSqliteAar(String asset, File aar, SqliteAarSource source) {
 		try (InputStream stream = source.open()) {
-			replaceAtomically(stream, aar);
+			if (!replaceAtomically(stream, aar)) {
+				LOG.error("Failed to move {} into place", aar);
+			}
 		} catch (Exception err) {
 			LOG.error("Failed to extract {} to {}", asset, aar, err);
 		}
@@ -190,12 +192,7 @@ public class ToolsManager {
 	@VisibleForTesting
 	static void extractToolingJar(InputStream toolingJarStream, File toolingJarFile, File stampFile, String stamp) {
 		try {
-			final var tempFile = new File(toolingJarFile.getParentFile(), toolingJarFile.getName() + ".part");
-			Objects.requireNonNull(toolingJarFile.getParentFile()).mkdirs();
-			try (final var fos = new FileOutputStream(tempFile)) {
-				IoUtilsKt.transferToStream(toolingJarStream, fos);
-			}
-			if (!tempFile.renameTo(toolingJarFile)) {
+			if (!replaceAtomically(toolingJarStream, toolingJarFile)) {
 				LOG.error("Failed to move extracted tooling API jar into place");
 				return;
 			}
@@ -223,10 +220,12 @@ public class ToolsManager {
 	}
 
 	/**
-	 * Copies the stream to a temp sibling of the target, syncs it, then renames it over the target. {@link #init} extracts the SQLite AARs in the background, and GradleBuildService passes their paths to a build without waiting, so a build that starts meanwhile must find the previous complete file or the new one, never a missing or partly written one. rename(2) within one directory atomically replaces the target on Linux; syncing first means a power loss after the rename cannot leave the target empty. The temp file is deleted when any step fails. Its name is fixed, not unique: init runs once per process, and the next run overwrites what a killed process left. Does not close the stream.
+	 * Copies the stream to a temp sibling of the target, syncs it, then renames it over the target. Another process can read the target meanwhile (a Gradle build reads the cogo plugin, the init script and the SQLite AARs; the tooling server runs the tooling API jar), so it must find the previous complete file or the new one, never a missing or partly written one. rename(2) within one directory atomically replaces the target on Linux; syncing first means a power loss after the rename cannot leave the target empty. When any step fails the target keeps its previous contents and the temp file is deleted. Its name is fixed, not unique: init runs once per process, and the next run overwrites what a killed process left. Does not close the stream.
+	 *
+	 * @return true when the rename succeeded
 	 */
 	@VisibleForTesting
-	static void replaceAtomically(InputStream source, File target) throws IOException {
+	static boolean replaceAtomically(InputStream source, File target) throws IOException {
 		final var dir = Objects.requireNonNull(target.getParentFile());
 		dir.mkdirs();
 		final var tempFile = new File(dir, target.getName() + ".part");
@@ -235,11 +234,9 @@ public class ToolsManager {
 				IoUtilsKt.transferToStream(source, fos);
 				fos.getFD().sync();
 			}
-			if (!tempFile.renameTo(target)) {
-				throw new IOException("Could not move " + tempFile + " to " + target);
-			}
+			return tempFile.renameTo(target);
 		} finally {
-			// gone after a successful rename; a leftover of a failed copy is what this removes
+			// gone after a successful rename; a leftover of a failed copy or rename is what this removes
 			tempFile.delete();
 		}
 	}
@@ -252,12 +249,7 @@ public class ToolsManager {
 	}
 
 	private static void extractCogoPlugin() {
-		if (Environment.COGO_PLUGIN_JAR.exists()) {
-			FileUtils.delete(Environment.COGO_PLUGIN_JAR);
-		}
-
-		ResourceUtils.copyFileFromAssets(getCommonAsset("cogo-plugin.jar"),
-				Environment.COGO_PLUGIN_JAR.getAbsolutePath());
+		replaceFromAsset(getCommonAsset("cogo-plugin.jar"), Environment.COGO_PLUGIN_JAR);
 	}
 
 	private static void extractColorScheme(final BaseApplication app) {
@@ -399,16 +391,21 @@ public class ToolsManager {
 		}
 	}
 
-	@NonNull
-	private static String readInitScript() {
-		return ResourceUtils.readAssets2String(getCommonAsset("androidide.init.gradle"));
-	}
-
 	private static String readStampFile(File stampFile) {
 		try {
 			return stampFile.isFile() ? FileIOUtils.readFile2String(stampFile) : null;
 		} catch (Throwable err) {
 			return null;
+		}
+	}
+
+	private static void replaceFromAsset(String assetPath, File target) {
+		try (final var in = BaseApplication.getBaseInstance().getAssets().open(assetPath)) {
+			if (!replaceAtomically(in, target)) {
+				LOG.error("Failed to move {} into place", target);
+			}
+		} catch (IOException err) {
+			LOG.error("Failed to extract {}", target, err);
 		}
 	}
 
@@ -469,10 +466,7 @@ public class ToolsManager {
 	}
 
 	private static void writeInitScript() {
-		if (Environment.INIT_SCRIPT.exists()) {
-			FileUtils.delete(Environment.INIT_SCRIPT);
-		}
-		FileIOUtils.writeFileFromString(Environment.INIT_SCRIPT, readInitScript());
+		replaceFromAsset(getCommonAsset("androidide.init.gradle"), Environment.INIT_SCRIPT);
 	}
 
 	private static void writeNoMediaFile() {

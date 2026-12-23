@@ -130,6 +130,26 @@
 	<string name="msg_sync_after_build">A build is running. Sync once it finishes.</string>
 	<string name="preparing">Preparing</string>
 	<string name="preparing_first">Initializing a project may take a few moments.</string>
+	<!-- ADFA-7442: the status line while Gradle transforms a project's libraries. -->
+	<!-- Status line, left part, when the total is unknown. %1$s is the number of preparation steps (Gradle transforms) finished so far; one library can take several, so the line says steps, not libraries. -->
+	<string name="transform_progress_done">Preparing libraries: step %1$s done</string>
+	<!-- Status line, left part, when the total is known. %1$s is the number of the preparation step reached; %2$s is the expected number of steps. Both count steps, not libraries. -->
+	<string name="transform_progress_of_total">Preparing libraries: step %1$s of about %2$s</string>
+	<!-- Status line, right part, shown while the time left is unknown. %1$s is the time since preparing began, as m:ss or h:mm:ss. -->
+	<string name="transform_elapsed">%1$s elapsed</string>
+	<!-- Status line, right part, on the first run of a project's sync or build, which has no earlier run to estimate the time left from. %1$s is the time since preparing began, as m:ss or h:mm:ss. -->
+	<string name="transform_first_run">%1$s elapsed (first run)</string>
+	<!-- Status line, right part. %1$d is the whole minutes left, 1 or more. -->
+	<plurals name="transform_minutes_left">
+		<item quantity="one">about %1$d min left</item>
+		<item quantity="other">about %1$d min left</item>
+	</plurals>
+	<!-- Status line, right part, when under a minute is left. -->
+	<string name="transform_almost_done">almost done</string>
+	<!-- Status line. %1$s is the left part (progress); %2$s is the right part (time elapsed or left). -->
+	<string name="transform_status_line">%1$s, %2$s</string>
+	<!-- Notice shown once after an app update, while libraries are being prepared again. -->
+	<string name="msg_transform_notice">The first build after this update prepares the project\'s libraries again. This takes several minutes on slower phones.</string>
 	<string name="msg_installing_gradlew">Gradle wrapper is not available.\nInstalling a default one. Gradle v7.4 will be downloaded if necessary.</string>
 	<string name="run">Run</string>
 	<string name="gradle" translatable="false">Gradle</string>
@@ -209,6 +229,7 @@
 
 	<!-- Templates -->
 	<string name="msg_confirm_project_close">When you close the project, all build tasks will be stopped and unsaved changes to your project file may be lost. Do you want to save the files before you close the project?</string>
+	<string name="msg_confirm_project_close_no_changes">Any build tasks in progress will be stopped. Do you want to close the project?</string>
 	<string name="template_basic">Basic Activity</string>
 	<string name="template_empty">Empty Activity</string>
 	<string name="template_navigation_drawer">Navigation Drawer Activity</string>
@@ -308,6 +329,12 @@
 	<string name="msg_rename_file">Enter a new name for the file/folder.</string>
 	<string name="renamed">Renamed successfully</string>
 	<string name="rename_failed">Unable to rename file</string>
+	<string name="duplicate">Duplicate</string>
+	<string name="duplicate_project">Duplicate project</string>
+	<string name="duplicate_project_name">%1$s copy</string>
+	<string name="duplicate_project_name_numbered">%1$s copy %2$d</string>
+	<string name="msg_project_duplicated">Project duplicated</string>
+	<string name="msg_project_duplicate_failed">Could not duplicate the project</string>
     <string name="file_name_too_long">File name cannot exceed 40 characters</string>
 	<string name="deleted">Deleted successfully</string>
 	<string name="delete_failed">Unable to delete file</string>
@@ -1327,6 +1354,15 @@
 	<string name="status_installing_plugin">Installing plugin…</string>
 	<!-- Editor status line while library JARs are indexed for code completion. %1$d is the number of JARs finished, %2$d the number queued so far. -->
 	<string name="status_indexing_classes">Indexing classes (%1$d/%2$d)</string>
+	<!-- Editor status line once indexing progress is known. %1$d is the percent of class files indexed. -->
+	<string name="status_indexing_percent">Indexing classes: %1$d%%</string>
+	<!-- %1$d is the percent done, %2$s the time left, e.g. "less than a minute left" or "about 2 min left". -->
+	<string name="status_indexing_percent_eta">Indexing classes: %1$d%%, %2$s</string>
+	<string name="status_indexing_less_than_minute">less than a minute left</string>
+	<plurals name="status_indexing_minutes_left">
+		<item quantity="one">about %d min left</item>
+		<item quantity="other">about %d min left</item>
+	</plurals>
 	<string name="title_install_plugin">Install Plugin</string>
 	<string name="title_plugin_already_installed">Plugin Already Installed</string>
 	<string name="msg_plugin_overwrite_confirm">\'%1$s\' v%2$s is already installed. Replace it with v%3$s?</string>
@@ -1367,8 +1403,8 @@
 	<string name="label_download_file_details">%1$s · %2$s</string>
 	<string name="msg_plugin_manager_init_failed">Failed to initialize Plugin Manager: %1$s</string>
 	<string name="checkbox_delete_source_after_install">Delete installation file after install</string>
-	<string name="action_discover_plugins">Discover plugins</string>
-	<string name="url_discover_plugins" translatable="false">https://addons.appdevforall.org</string>
+	<string name="action_discover_addons">Discover add-ons</string>
+	<string name="url_discover_addons" translatable="false">https://addons.appdevforall.org</string>
 	<string name="title_uninstall_plugin">Uninstall Plugin</string>
 	<string name="msg_uninstall_plugin_confirm">Are you sure you want to uninstall \'%1$s\'?</string>
 	<string name="label_plugin_name">Name</string>

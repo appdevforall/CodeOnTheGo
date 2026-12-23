@@ -401,8 +401,16 @@ class EditorBottomSheet
 			}
 
 			ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+				val insetBottomBefore = insetBottom
 				this.windowInsets =
 					insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
+				// Before API 29 these insets include the keyboard, and the activity hears the keyboard
+				// close before this view does: showChild has already sized the header with the
+				// keyboard's height in insetBottom, which pushed the status line below the screen.
+				if (insetBottom != insetBottomBefore) {
+					applyCollapsedHeaderHeight()
+					applyCollapsedHeaderChrome()
+				}
 				insets
 			}
 
