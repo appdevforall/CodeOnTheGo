@@ -23,8 +23,8 @@ import org.appdevforall.codeonthego.resources.R as Res
 /**
  * The Quick Build status line takes the tap its text asks for (F221).
  *
- * While the SQLite debugger is on, the line reads "Quick Build: off while the SQLite debugger is
- * on - tap for details", and tapping it did nothing: only the toolbar button showed the refusal.
+ * While the SQLite debugger is on, the line reads "Tap for details: Quick Build is off while the
+ * SQLite debugger is on", and tapping it did nothing: only the toolbar button showed the refusal.
  * A tap on the line must now run the button's tap, which shows the refusal again.
  *
  * The editor activity is far beyond a JVM test, so this drives the parts it joins: the real
@@ -85,6 +85,14 @@ class QuickBuildStatusLineTapTest {
 		assertThat(line.statusText.performClick()).isTrue()
 
 		assertThat(quickBuildTaps).isEqualTo(1)
+	}
+
+	@Test
+	fun `the refused line names its tap first, where a 3-line cut cannot reach it`() {
+		// At font scale 2.0 on a 360dp phone the line needs more than its 3 lines and ends in "...";
+		// a cue at the end was cut, leaving no sign that the line takes a tap.
+		assertThat(context.getString(Res.string.quick_build_status_off_sqlite_debugger))
+			.startsWith("Tap for details")
 	}
 
 	@Test
