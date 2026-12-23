@@ -28,6 +28,7 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.WipePracticeActivity
+import org.appdevforall.codeonthego.security.WiperLink
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_SECURITY
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -117,6 +118,7 @@ class InstantWipe(
 			// left is the user's again.
 			SecurityPreferences.instantWipeEnabled = false
 			OutsideDeletes.clear(preference.context)
+			WiperLink.unbind(preference.context)
 			return true
 		}
 		// A project open outside the projects folder would stay open, and a wipe would leave it.
@@ -135,6 +137,7 @@ class InstantWipe(
 			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->
 				SecurityPreferences.instantWipeEnabled = true
 				switch?.isChecked = true
+				WiperLink.bind(preference.context)
 				// A clone outside the projects folder would outlive a wipe: it stops, and its work goes.
 				StoppedClonesNotice.show(preference.context, RunningClones.stopOutside(projectsRoot()))
 				TelemetryOff.apply()

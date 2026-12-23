@@ -22,7 +22,11 @@
 			android:name="org.appdevforall.codeonthego.security.WipeJob"
 			android:exported="false"
 			android:permission="android.permission.BIND_JOB_SERVICE"
-			android:process=":disguise" />
+			android:process=":wiper" />
+		<service
+			android:name="org.appdevforall.codeonthego.security.WiperService"
+			android:exported="false"
+			android:process=":wiper" />
 		<activity
 			android:name="org.appdevforall.codeonthego.security.WipePracticeActivity"
 			android:exported="false"

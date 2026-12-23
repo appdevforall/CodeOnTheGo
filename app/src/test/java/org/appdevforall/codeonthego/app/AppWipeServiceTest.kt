@@ -181,14 +181,20 @@ class AppWipeServiceTest {
 	}
 
 	@Test
-	fun `a disguise that cannot start leaves the wipe to the job, and runs it here only if the job cannot start either`() {
+	fun `a disguise that cannot start leaves the wipe to the wiper and the job, and runs it here only if neither can`() {
 		val activity = Robolectric.buildActivity(NoDisguiseActivity::class.java).setup().get()
 		val runs = mutableListOf<Boolean>()
 		var scheduled = true
+		var told = false
+		var tells = 0
 		val service =
 			AppWipeService(context).apply {
 				startWipe = { _, dryRun -> runs += dryRun }
 				scheduleWipeJob = { scheduled }
+				tellWiper = {
+					tells++
+					told
+				}
 			}
 
 		fun logs() = ShadowLog.getLogsForTag("AppWipeService").map { it.msg }
@@ -202,11 +208,38 @@ class AppWipeServiceTest {
 		assertThat(runs).containsExactly(false)
 		assertThat(logs()).isEmpty()
 
-		// A dry run schedules no job: it runs here, and logs.
+		// The loaded wiper took it.
+		told = true
+		service.showDisguise(activity, dryRun = false)
+		assertThat(runs).containsExactly(false)
+		assertThat(tells).isEqualTo(3)
+
+		// A dry run tells no wiper and schedules no job: it runs here, and logs.
 		scheduled = true
 		service.showDisguise(activity, dryRun = true)
 		assertThat(runs).containsExactly(false, true).inOrder()
+		assertThat(tells).isEqualTo(3)
 		assertThat(logs()).containsExactly("Failed to show the disguise")
+	}
+
+	@Test
+	fun `a real wipe tells the loaded wiper once the game is asked for`() {
+		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+		var gameAskedFirst: Boolean? = null
+		val service =
+			AppWipeService(context).apply {
+				startWipe = { _, _ -> }
+				scheduleWipeJob = { true }
+				tellWiper = {
+					// Only the first call counts: a wiper told before the game is asked for is the bug.
+					if (gameAskedFirst == null) gameAskedFirst = shadowOf(activity).peekNextStartedActivity() != null
+					true
+				}
+			}
+
+		service.showDisguise(activity, dryRun = false)
+
+		assertThat(gameAskedFirst).isTrue()
 	}
 
 	class NoDisguiseActivity : Activity() {

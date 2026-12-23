@@ -16,6 +16,7 @@
  */
 package org.appdevforall.codeonthego.security
 
+import android.content.Context
 import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
@@ -32,6 +33,9 @@ import java.io.File
  * kill(2) lets a process signal any process of its own uid. /proc is mounted hidepid on every Android
  * the app runs on, so it lists only the processes the app may read: those of its uid that have not made
  * themselves non-dumpable. A child that has cannot be found here, and is not killed.
+ *
+ * The disguise's process and the wiper's are spared, besides this one ([DisguiseProcess.runsApart]): the
+ * game stays on screen while the wiper runs, and a wiper loaded but not asked ends itself with the IDE.
  */
 object AppProcessKiller {
 	private const val MAX_KILL_ROUNDS = 10
@@ -55,12 +59,17 @@ object AppProcessKiller {
 	}
 
 	/** @return how many processes SIGKILL reached. */
-	fun killOthers(): Int =
+	fun killOthers(context: Context): Int =
 		killOthers(
 			procDir = File("/proc"),
 			myUid = Process.myUid(),
 			myPid = Process.myPid(),
 			uidOf = { dir -> runCatching { Os.stat(dir.path).st_uid }.getOrNull() },
+			// An app's process is named in its cmdline. One that cannot be read is not spared.
+			spared = { dir ->
+				val name = runCatching { File(dir, "cmdline").readText().substringBefore('\u0000') }.getOrNull()
+				DisguiseProcess.runsApart(name, context.packageName)
+			},
 			statOf = { dir -> runCatching { parseStat(File(dir, "stat").readText()) }.getOrNull() },
 			// Os.kill, not Process.killProcess: that logs "Sending signal. PID: <pid> SIG: 9" for each kill,
 			// which would tell whoever reads logcat that the disguise had engaged.
@@ -94,6 +103,7 @@ object AppProcessKiller {
 		kill: (Int) -> Kill,
 		nowMs: () -> Long,
 		sleepMs: (Long) -> Unit,
+		spared: (File) -> Boolean = { false },
 	): Int {
 		// pid -> start time when it was killed; null when its stat could not be read.
 		val killed = mutableMapOf<Int, Long?>()
@@ -101,7 +111,7 @@ object AppProcessKiller {
 		val deadline = nowMs() + EXIT_WAIT_MS
 		var rounds = 0
 		while (true) {
-			val running = scan(procDir, myUid, myPid, uidOf, statOf)
+			val running = scan(procDir, myUid, myPid, uidOf, statOf, spared)
 			val fresh = running.filter { (pid, stat) -> pid !in killed || isNewProcess(killed[pid], stat) }
 			if (fresh.isNotEmpty() && rounds < MAX_KILL_ROUNDS) {
 				rounds++
@@ -125,17 +135,18 @@ object AppProcessKiller {
 		}
 	}
 
-	/** The pids in [procDir] owned by [myUid], except [myPid] and those that have exited, with their stat. */
+	/** The pids in [procDir] owned by [myUid], except [myPid], the [spared] and those that have exited, with their stat. */
 	private fun scan(
 		procDir: File,
 		myUid: Int,
 		myPid: Int,
 		uidOf: (File) -> Int?,
 		statOf: (File) -> Stat?,
+		spared: (File) -> Boolean,
 	): List<Pair<Int, Stat?>> =
 		procDir.listFiles().orEmpty().mapNotNull { dir ->
 			val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
-			if (pid == myPid || uidOf(dir) != myUid) return@mapNotNull null
+			if (pid == myPid || uidOf(dir) != myUid || runCatching { spared(dir) }.getOrDefault(false)) return@mapNotNull null
 			// An unreadable stat says nothing about the process: kill it anyway.
 			val stat = statOf(dir)
 			if (stat?.exited == true) null else pid to stat

@@ -57,12 +57,13 @@ class IdeComponentsTest {
 
 	// Left alone: the disguise's process, a launcher alias and the activity it opens.
 	private val disguiseService = ComponentName(context, "org.example.DisguiseService")
+	private val wiperService = ComponentName(context, "org.example.WiperService")
 	private val alias = ComponentName(context, "org.example.LauncherAlias")
 	private val aliasTarget = ComponentName(context, "org.example.LauncherActivity")
 	private val disguise = ComponentName(context, CryptogramActivity::class.java)
 
 	private val ide = listOf(bootReceiver, filesProvider, ideService, openWith)
-	private val kept = listOf(disguiseService, alias, aliasTarget, disguise)
+	private val kept = listOf(disguiseService, wiperService, alias, aliasTarget, disguise)
 
 	private val state = FakeState()
 	private val realCheck = Neutralization.check
@@ -86,6 +87,7 @@ class IdeComponentsTest {
 		shadow.addOrUpdateService(ServiceInfo().at(ideService, ideProcess))
 		shadow.addOrUpdateActivity(ActivityInfo().at(openWith, ideProcess))
 		shadow.addOrUpdateService(ServiceInfo().at(disguiseService, disguiseProcess))
+		shadow.addOrUpdateService(ServiceInfo().at(wiperService, context.packageName + ":wiper"))
 		shadow.addOrUpdateActivity(ActivityInfo().at(aliasTarget, ideProcess))
 		shadow.addOrUpdateActivity(ActivityInfo().at(alias, ideProcess).apply { targetActivity = aliasTarget.className })
 		InstantHide.state = state
@@ -102,7 +104,7 @@ class IdeComponentsTest {
 	private fun stateOf(component: ComponentName) = pm.getComponentEnabledSetting(component)
 
 	@Test
-	fun `a hide switches off what runs in the IDE's process, and nothing of the disguise's or the launcher's`() {
+	fun `a hide switches off what runs in the IDE's process, and nothing of the disguise's, the wiper's or the launcher's`() {
 		IdeComponents.switchOff(context) { true }
 
 		ide.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED) }

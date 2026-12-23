@@ -28,15 +28,17 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Runs Instant Wipe (ADFA-6510) in the disguise's own process ([DisguiseProcess]), behind the game.
- * Before it deletes anything it SIGKILLs every other process of the app, the IDE's included, and until it
- * ends it kills any that starts again (a service Android restarts, the stealth icon tapped): nothing of the
- * IDE gets to save, clean up or write behind it, so one pass is enough.
+ * Runs Instant Wipe (ADFA-6510) behind the game, in the wiper's own process ([WiperService]), loaded while
+ * Instant Wipe is on, or in the disguise's ([DisguiseProcess]) when the wiper cannot be reached. Before it
+ * deletes anything it SIGKILLs every other process of the app, the IDE's included, and until it ends it
+ * kills any that starts again (a service Android restarts, the stealth icon tapped): nothing of the IDE
+ * gets to save, clean up or write behind it, so one pass is enough. The game's process and the wiper's
+ * spare each other ([AppProcessKiller]).
  *
- * It runs when the disguise was started for it ([intent]), and again each time the disguise starts on a
- * wiped install ([NeutralizationMarker]): a wipe cut short, by the game swiped away or the phone turned
- * off, is then finished the next time the app is opened. [WipeJob] keeps it running once the game leaves
- * the screen.
+ * The IDE's circle asks the loaded wiper. The disguise, started for the wipe ([intent]) and each time it
+ * starts on a wiped install ([NeutralizationMarker]), asks it too: a wipe cut short, by the game swiped
+ * away or the phone turned off, is then finished the next time the app is opened. [WipeJob] keeps it
+ * running once the game leaves the screen.
  */
 object Wiper {
 	private const val TAG = "Wiper"
@@ -63,8 +65,9 @@ object Wiper {
 	internal var wiped: (Context) -> Boolean = NeutralizationMarker::isWiped
 
 	/**
-	 * Called by the disguise as it is created, in the disguise's process only: wipes, on a thread of its
-	 * own, when its intent asks or the install is marked wiped.
+	 * Called by the disguise as it is created, in the disguise's process only, when its intent asks or the
+	 * install is marked wiped: hands a real wipe to the wiper's process, and wipes on a thread of its own
+	 * when that does not answer, and for a dry run.
 	 */
 	fun startIfAsked(activity: Activity) {
 		if (!DisguiseProcess.isCurrent(activity)) return
@@ -74,11 +77,15 @@ object Wiper {
 		val app = activity.applicationContext
 		Thread({
 			if (asked || wiped(app)) {
+				if (!dryRun && runCatching { handOff(app) }.getOrDefault(false)) return@Thread
 				start(app, dryRun)
 				if (!dryRun) keepRunning(app)
 			}
 		}, "WipeCheck").start()
 	}
+
+	/** Hands a real wipe to the wiper's process; returns whether it took it. A test replaces it. */
+	internal var handOff: (Context) -> Boolean = { WiperLink.bindForWipe(it) }
 
 	/** Schedules [WipeJob], which keeps the wipe running. A test replaces it. */
 	internal var keepRunning: (Context) -> Unit = { WipeJob.schedule(it) }
@@ -112,7 +119,7 @@ object Wiper {
 		// A real wipe logs nothing: a line in logcat would tell whoever holds the phone.
 		// A failure here ends the wipe, not the process: the game stays up.
 		val result =
-			runCatching { runWipe(dryRun, { AppProcessKiller.killOthers() }, service::plan) { if (dryRun) Log.w(TAG, it) } }
+			runCatching { runWipe(dryRun, { AppProcessKiller.killOthers(app) }, service::plan) { if (dryRun) Log.w(TAG, it) } }
 				.getOrNull() ?: return
 		if (dryRun) {
 			// Advisory in dry-run only (QA). A real wipe shows nothing: a toast over the disguise would

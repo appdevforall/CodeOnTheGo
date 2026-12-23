@@ -15,6 +15,7 @@ import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
+import org.appdevforall.codeonthego.security.WiperLink
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.viewmodel.RunningClones
 import org.junit.After
@@ -63,6 +64,7 @@ class InstantWipeArmingTest {
 		Environment.PROJECTS_DIR = savedProjectsDir
 		OutsideProjectsOffer.findOutside = savedFindOutside
 		OutsideProjectsOffer.settle()
+		WiperLink.unbind(ApplicationProvider.getApplicationContext())
 		androidx.preference.PreferenceManager
 			.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
 			.edit()
@@ -118,6 +120,16 @@ class InstantWipeArmingTest {
 			RunningClones.end(outside)
 			RunningClones.end(inside)
 		}
+	}
+
+	@Test
+	fun `turning Instant Wipe on loads the wiper, and turning it off lets it go`() {
+		val screen = arm()
+		assertThat(WiperLink.bound).isTrue()
+
+		InstantWipe().onCreateView(screen).callChangeListener(false)
+
+		assertThat(WiperLink.bound).isFalse()
 	}
 
 	@Test

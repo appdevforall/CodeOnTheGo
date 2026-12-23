@@ -43,6 +43,7 @@ class WiperTest {
 	private val originalRun = Wiper.run
 	private val originalWiped = Wiper.wiped
 	private val originalKeepRunning = Wiper.keepRunning
+	private val originalHandOff = Wiper.handOff
 
 	// The contexts the keep-running job was scheduled for.
 	private val kept = LinkedBlockingQueue<Context>()
@@ -57,6 +58,8 @@ class WiperTest {
 		Wiper.run = { _, dryRun -> runs.put(dryRun) }
 		Wiper.wiped = { false }
 		Wiper.keepRunning = { kept.put(it) }
+		// No wiper answers: the disguise wipes itself.
+		Wiper.handOff = { false }
 	}
 
 	@After
@@ -66,6 +69,7 @@ class WiperTest {
 		Wiper.run = originalRun
 		Wiper.wiped = originalWiped
 		Wiper.keepRunning = originalKeepRunning
+		Wiper.handOff = originalHandOff
 		Wiper.started.set(false)
 		Wiper.ended = CountDownLatch(1)
 	}
@@ -89,6 +93,44 @@ class WiperTest {
 		showDisguise(Wiper.intent(context, dryRun = false))
 
 		assertThat(kept.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a disguise started for a wipe hands it to the wiper, and runs none itself when the wiper takes it`() {
+		val handed = LinkedBlockingQueue<Context>()
+		Wiper.handOff = {
+			handed.put(it)
+			true
+		}
+
+		showDisguise(Wiper.intent(context, dryRun = false))
+
+		assertThat(handed.poll(5, TimeUnit.SECONDS)).isNotNull()
+		assertThat(noRun()).isNull()
+		assertThat(kept).isEmpty()
+	}
+
+	@Test
+	fun `a disguise whose hand-off fails wipes itself`() {
+		Wiper.handOff = { error("binder died") }
+
+		showDisguise(Wiper.intent(context, dryRun = false))
+
+		assertThat(nextRun()).isFalse()
+	}
+
+	@Test
+	fun `a dry run is never handed to the wiper`() {
+		var handed = false
+		Wiper.handOff = {
+			handed = true
+			true
+		}
+
+		showDisguise(Wiper.intent(context, dryRun = true))
+
+		assertThat(nextRun()).isTrue()
+		assertThat(handed).isFalse()
 	}
 
 	@Test

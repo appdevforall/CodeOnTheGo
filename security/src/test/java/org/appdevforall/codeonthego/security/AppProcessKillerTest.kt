@@ -53,6 +53,7 @@ class AppProcessKillerTest {
 	}
 
 	private fun killOthers(
+		spared: (File) -> Boolean = { false },
 		onSleep: () -> Unit = {},
 		onKill: (Int) -> Kill = { pid ->
 			exit(pid)
@@ -74,7 +75,36 @@ class AppProcessKillerTest {
 			sleeps++
 			onSleep()
 		},
+		spared = spared,
 	)
+
+	@Test
+	fun `the disguise's process and the wiper's are spared, and a spare check that fails spares nothing`() {
+		proc("100", myUid)
+		proc("200", myUid)
+		proc("300", myUid)
+
+		killOthers(spared = { dir ->
+			when (dir.name) {
+				"100" -> true
+				"200" -> error("cmdline unreadable")
+				else -> false
+			}
+		})
+
+		assertThat(killed).containsExactly(200, 300)
+	}
+
+	@Test
+	fun `the processes spared are the disguise's and the wiper's, by name`() {
+		val pkg = "org.appdevforall.codeonthego"
+
+		assertThat(DisguiseProcess.runsApart("$pkg:disguise", pkg)).isTrue()
+		assertThat(DisguiseProcess.runsApart("$pkg:wiper", pkg)).isTrue()
+		assertThat(DisguiseProcess.runsApart(pkg, pkg)).isFalse()
+		assertThat(DisguiseProcess.runsApart("$pkg:gradle", pkg)).isFalse()
+		assertThat(DisguiseProcess.runsApart(null, pkg)).isFalse()
+	}
 
 	@Test
 	fun `kills the other processes of the app's uid, and no other`() {

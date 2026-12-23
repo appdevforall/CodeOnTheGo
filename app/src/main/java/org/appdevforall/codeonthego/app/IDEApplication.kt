@@ -203,10 +203,10 @@ class IDEApplication :
 	@OptIn(DelicateCoroutinesApi::class)
 	override fun onCreate() {
 		instance = this
-		if (DisguiseProcess.isCurrent(this)) {
-			// The disguise's own process (ADFA-40) runs the game and nothing of the IDE, whose processes it
-			// ends: no components, no telemetry. A crash there ends it without a word: the system's crash
-			// dialog would name the IDE.
+		if (DisguiseProcess.isApart(this)) {
+			// The disguise's own process (ADFA-40) runs the game, and the wiper's (ADFA-6510) waits for a
+			// wipe: nothing of the IDE, no components, no telemetry. A crash there ends it without a word:
+			// the system's crash dialog would name the IDE.
 			Thread.setDefaultUncaughtExceptionHandler { _, _ -> exitProcess(EXIT_CODE_CRASH) }
 			super.onCreate()
 			return

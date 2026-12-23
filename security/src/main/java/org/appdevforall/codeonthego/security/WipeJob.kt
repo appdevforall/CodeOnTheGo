@@ -31,9 +31,9 @@ import android.os.Build
  * would stop until the game came back. While the system runs a job, its process is not cached, and nothing
  * shows; a foreground service, the other way, must post a notification, which names the app.
  *
- * It runs in the disguise's process, and starts the wipe there itself, so the wipe also runs when the
- * disguise could not start: the trigger schedules it either way, and [Wiper.start] runs one wipe however
- * often it is called.
+ * It runs in the wiper's process ([WiperService]), and starts the wipe there itself, so the wipe also
+ * runs when the wiper was not loaded or its message was lost: the trigger and the wiper schedule it either
+ * way, and [Wiper.start] runs one wipe however often it is called.
  */
 class WipeJob : JobService() {
 	override fun onStartJob(params: JobParameters?): Boolean {

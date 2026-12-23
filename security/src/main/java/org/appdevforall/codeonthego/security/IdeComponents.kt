@@ -62,7 +62,7 @@ object IdeComponents {
 			activities.filter { it.targetActivity == null && it.name !in aliasTargets } +
 				info.receivers.orEmpty() + info.services.orEmpty() + info.providers.orEmpty()
 		return components
-			.filterNot { DisguiseProcess.runsIn(it.processName, context) }
+			.filterNot { DisguiseProcess.runsApart(it.processName, context.packageName) }
 			.map { ComponentName(context.packageName, it.name) }
 	}
 

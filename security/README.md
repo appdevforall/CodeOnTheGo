@@ -51,8 +51,9 @@ the Gradle tooling server and daemons, the Termux shells and what they started),
 app's notifications. Nothing the IDE was doing gets the chance to save, clean up or show anything over
 the disguise: a build, a Git job, the terminal sessions and unsaved edits all end, on every hide,
 whatever triggered it. An IDE screen the stealth icon or a link opens while hidden starts the IDE's
-process again to reach the disguise, which ends it once more. The `Application` starts nothing of the
-IDE in `:disguise`, telemetry included, and a crash there ends it without the system's crash dialog,
+process again to reach the disguise, which ends it once more. The wiper's process, `:wiper`, is spared:
+loaded but not asked, it ends with the IDE's binding. The `Application` starts nothing of the IDE in
+`:disguise` or `:wiper`, telemetry included, and a crash there ends it without the system's crash dialog,
 which would name the IDE. The hidden flag is written to disk before the hide goes on, since the IDE's
 process may be killed before a queued write lands. The exit gesture writes it the same way, starts
 the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this one read the settings
@@ -127,18 +128,28 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
 `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
 - **Trigger** (`AppWipeService.trigger`): writes the `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
+- **The wiper is loaded before it is needed** (`WiperService`, a process of its own, `:wiper`): the IDE
+  binds it as it starts with Instant Wipe on and as Instant Wipe is turned on (`WiperLink`), so a wipe
+  never waits on a process starting, which can fail or lag on a phone short of memory. It reads nothing
+  and waits. Turning Instant Wipe off unbinds it, and so does the IDE's process ending (a hide, or
+  Android reclaiming it): with no wipe started or asked for, its process ends.
   markers, sets the hidden flag, switches to the stealth icon, closes the floating windows and masks the
-  notifications as a hide does, and starts the disguise with the wipe asked for (`Wiper.intent`). It also
-  schedules `WipeJob`, which runs in the disguise's process too: it starts the wipe there when the
-  disguise could not start, and keeps the wipe running once the game leaves the screen. A process with no
-  screen in front is cached, and from Android 14 a cached process is frozen within seconds; while the
-  system runs a job, its process is not cached, and nothing shows, where a foreground service would post
-  a notification naming the app. Only if neither can start does the wipe run in the IDE's process,
-  behind the IDE screen left up.
-- **Wipe** (`Wiper`, in the disguise's own process, `:disguise`): SIGKILLs every other process of the app
-  first (`AppProcessKiller`: the IDE's, the tooling server and Gradle daemons, the Termux shells and what
-  they started), and keeps killing any that starts again (a service Android restarts, the stealth icon
-  tapped) until the wipe ends. Nothing of the IDE gets to save, clean up or write behind it: a clone,
+  notifications as a hide does, starts the disguise with the wipe asked for (`Wiper.intent`), then sends
+  the wiper its message. It also schedules `WipeJob`, which runs in the wiper's process: it starts the
+  wipe there when the wiper was not loaded or the message was lost, and keeps the wipe running once the
+  game leaves the screen. A process with no screen in front is cached, and from Android 14 a cached
+  process is frozen within seconds; while the system runs a job, its process is not cached, and nothing
+  shows, where a foreground service would post a notification naming the app. The disguise, started for
+  the wipe or on a wiped install, binds the wiper for the wipe too: that starts it if the message did
+  not, keeps the wiper's process at the game's priority while the game is on screen, and has Android
+  start it again should it die. A wiper that does not answer within two seconds leaves the wipe to the
+  disguise's own process. Only if the disguise, the message and the job all fail does the wipe run in
+  the IDE's process, behind the IDE screen left up.
+- **Wipe** (`Wiper`, in `:wiper`, or in `:disguise` when the wiper does not answer): SIGKILLs every other
+  process of the app first (`AppProcessKiller`: the IDE's, the tooling server and Gradle daemons, the
+  Termux shells and what they started), and keeps killing any that starts again (a service Android
+  restarts, the stealth icon tapped) until the wipe ends. The game's process and the wiper's spare each
+  other. Nothing of the IDE gets to save, clean up or write behind it: a clone,
   pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
   the app holds (what they encrypted, the saved Git login, can never be read), empties the settings
   folders on both storages (the Git name and email, the last project and its open files, the plugins'
@@ -255,8 +266,10 @@ for them, as the wipe does.
 Android stops a job after about ten minutes. A wipe still running then goes on while the game is in
 front; behind it, the process can freeze until the job runs again, which Android does after a pause.
 
-If neither the disguise nor `WipeJob` can start, the wipe runs in the IDE's process: the IDE's own
-threads can write behind it, and a crash ends it, until the disguise next starts and wipes again.
+If the disguise, the wiper's message and `WipeJob` all fail, the wipe runs in the IDE's process: the
+IDE's own threads can write behind it, and a crash ends it, until the disguise next starts and wipes
+again. A wiper that answers the game late wipes beside the game's own wipe: both delete the same files,
+which is slower, not wrong.
 
 The CPU profiler, an experiment that is off unless `CodeOnTheGo.exp` is present, runs `simpleperf` as the
 shell user through Shizuku. A hide or a wipe cannot end it: a profile being recorded goes on, and its
@@ -296,8 +309,9 @@ its `Application` and libraries start up meanwhile, showing nothing.
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
 | `IdeComponents.kt` | Switches the IDE's components off while the disguise is up, and back on at the exit (unit-tested). |
-| `Wiper.kt` | Runs the wipe in the disguise's process, killing the app's other processes before and during it (unit-tested). |
-| `WipeJob.kt` | Keeps the wipe's process from being cached and frozen once the game leaves the screen, and starts the wipe if the disguise could not (unit-tested). |
+| `Wiper.kt` | Runs the wipe, killing the app's other processes before and during it but the game's and the wiper's (unit-tested). |
+| `WiperService.kt` + `WiperLink.kt` | The wiper's process, loaded while Instant Wipe is on, and the IDE's and the game's side of it: bind, message, hand-off (unit-tested). |
+| `WipeJob.kt` | Keeps the wiper's process from being cached and frozen once the game leaves the screen, and starts the wipe if the message did not (unit-tested). |
 | `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: deletes the user's work, caches last, while the app's storage is emptied but the markers (unit-tested). |
 | `MediaIndex.kt` | Deletes through MediaStore what it indexes under the projects folder, before and after the file-by-file delete (unit-tested). |
 | `GradleCacheDirs.kt` | Which folders in a project are Gradle's, deleted after the user's files (unit-tested). |

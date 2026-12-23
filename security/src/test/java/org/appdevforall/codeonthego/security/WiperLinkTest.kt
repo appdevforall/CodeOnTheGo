@@ -1,0 +1,137 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.appdevforall.codeonthego.security
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.os.Handler
+import android.os.Looper
+import android.os.Messenger
+import com.google.common.truth.Truth.assertThat
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+
+@RunWith(RobolectricTestRunner::class)
+class WiperLinkTest {
+	private val context: Context = RuntimeEnvironment.getApplication()
+	private val originalBind = WiperLink.bindService
+
+	// Each bind: its action and its connection.
+	private val binds = mutableListOf<Pair<String, ServiceConnection>>()
+	private var bindWorks = true
+	private var connectAtOnce = false
+	private val messages = mutableListOf<Int>()
+	private val wiper =
+		Messenger(
+			Handler(Looper.getMainLooper()) {
+				messages += it.what
+				true
+			},
+		)
+
+	@Before
+	fun fake() {
+		WiperLink.bindService = { _, action, connection ->
+			binds += action to connection
+			if (connectAtOnce) connection.onServiceConnected(ComponentName(context, WiperService::class.java), wiper.binder)
+			bindWorks
+		}
+	}
+
+	@After
+	fun restore() {
+		WiperLink.unbind(context)
+		WiperLink.bindService = originalBind
+	}
+
+	private fun connect(connection: ServiceConnection) =
+		connection.onServiceConnected(ComponentName(context, WiperService::class.java), wiper.binder)
+
+	@Test
+	fun `the IDE binds the wiper once, to wait, and unbinding lets it go`() {
+		WiperLink.bind(context)
+		WiperLink.bind(context)
+
+		assertThat(binds.map { it.first }).containsExactly(WiperService.ACTION_WAIT)
+		assertThat(WiperLink.bound).isTrue()
+
+		WiperLink.unbind(context)
+
+		assertThat(WiperLink.bound).isFalse()
+	}
+
+	@Test
+	fun `a bind that fails is tried again on the next`() {
+		bindWorks = false
+		WiperLink.bind(context)
+		assertThat(WiperLink.bound).isFalse()
+
+		bindWorks = true
+		WiperLink.bind(context)
+
+		assertThat(binds).hasSize(2)
+		assertThat(WiperLink.bound).isTrue()
+	}
+
+	@Test
+	fun `the circle's message reaches a connected wiper, and says it could not otherwise`() {
+		assertThat(WiperLink.wipe()).isFalse()
+		WiperLink.bind(context)
+		// Bound, not yet connected.
+		assertThat(WiperLink.wipe()).isFalse()
+
+		connect(binds.single().second)
+
+		assertThat(WiperLink.wipe()).isTrue()
+		shadowOf(Looper.getMainLooper()).idle()
+		assertThat(messages).containsExactly(WiperService.WIPE)
+	}
+
+	@Test
+	fun `a wiper whose process died takes no message until it is connected again`() {
+		WiperLink.bind(context)
+		val connection = binds.single().second
+		connect(connection)
+
+		connection.onServiceDisconnected(ComponentName(context, WiperService::class.java))
+
+		assertThat(WiperLink.wipe()).isFalse()
+		connect(connection)
+		assertThat(WiperLink.wipe()).isTrue()
+	}
+
+	@Test
+	fun `the game's hand-off binds for the wipe and says whether the wiper answered`() {
+		connectAtOnce = true
+		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isTrue()
+		assertThat(binds.last().first).isEqualTo(WiperService.ACTION_WIPE)
+
+		connectAtOnce = false
+		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isFalse()
+
+		bindWorks = false
+		connectAtOnce = true
+		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isFalse()
+	}
+}

@@ -31,6 +31,9 @@ import kotlin.system.exitProcess
 object DisguiseProcess {
 	private const val SUFFIX = ":disguise"
 
+	/** The wiper's process ([WiperService]), which, like this one, runs nothing of the IDE. */
+	private const val WIPER = ":wiper"
+
 	/** This process's name. A test replaces it. */
 	internal var processName: () -> String? = { Application.getProcessName() }
 
@@ -43,9 +46,21 @@ object DisguiseProcess {
 		context: Context,
 	): Boolean = process == context.packageName + SUFFIX
 
+	/** Whether this is the disguise's process or the wiper's. The Application asks, to start nothing of the IDE in either. */
+	fun isApart(context: Context): Boolean = runsApart(processName(), context.packageName)
+
+	/**
+	 * Whether [process] is the disguise's or the wiper's: no kill ends them but their own, and nothing
+	 * switches their components off.
+	 */
+	internal fun runsApart(
+		process: String?,
+		packageName: String,
+	): Boolean = process == packageName + SUFFIX || process == packageName + WIPER
+
 	/** Kills the IDE's processes and clears what they posted. A test replaces it. */
 	internal var killIde: (Context) -> Unit = { context ->
-		AppProcessKiller.killOthers()
+		AppProcessKiller.killOthers(context)
 		// What the IDE posted outlives it; a foreground service's notification goes with its service.
 		NotificationManagerCompat.from(context).cancelAll()
 	}

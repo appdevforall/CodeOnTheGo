@@ -35,13 +35,16 @@ import org.appdevforall.codeonthego.security.WipeJob
 import org.appdevforall.codeonthego.security.WipePlan
 import org.appdevforall.codeonthego.security.WipeService
 import org.appdevforall.codeonthego.security.Wiper
+import org.appdevforall.codeonthego.security.WiperLink
+import org.appdevforall.codeonthego.security.WiperService
 import java.io.File
 import java.security.KeyStore
 
 /**
- * The `:app` implementation of [WipeService] (ADFA-6510). The trigger marks the install wiped and starts
- * the disguise, whose own process runs [Wiper]: it ends every other process of the app, this one
- * included, then destroys what [plan] names. Honours the `/sdcard/Download/CodeOnTheGo.nowipe` dry-run
+ * The `:app` implementation of [WipeService] (ADFA-6510). The trigger marks the install wiped, starts
+ * the disguise and tells the wiper, loaded in a process of its own ([WiperService]), which runs [Wiper]:
+ * it ends every other process of the app but the game's, this one included, then destroys what [plan]
+ * names. Honours the `/sdcard/Download/CodeOnTheGo.nowipe` dry-run
  * override (debug-only dev/QA scaffold; remove before GA).
  */
 class AppWipeService(
@@ -72,14 +75,19 @@ class AppWipeService(
 	@VisibleForTesting
 	internal var startWipe: (app: Context, dryRun: Boolean) -> Unit = Wiper::start
 
-	/** Schedules [WipeJob], which wipes in the disguise's process; returns whether it could. A test replaces it. */
+	/** Schedules [WipeJob], which wipes in the wiper's process; returns whether it could. A test replaces it. */
 	@VisibleForTesting
 	internal var scheduleWipeJob: (Context) -> Boolean = WipeJob::schedule
 
+	/** Tells the loaded wiper to wipe; returns whether the message went. A test replaces it. */
+	@VisibleForTesting
+	internal var tellWiper: () -> Boolean = WiperLink::wipe
+
 	/**
-	 * Starts the disguise, which wipes in its own process, and for a real wipe [WipeJob], which wipes there
-	 * too, and so also when the disguise cannot start. Only if neither can does the wipe run here, behind
-	 * the IDE screen it leaves up: a wipe here and one there would each end the other's process.
+	 * Starts the disguise, then for a real wipe tells the loaded wiper and schedules [WipeJob], which wipes
+	 * in the wiper's process too, and so also when the wiper was not loaded. The disguise hands the wipe to
+	 * the wiper as well, or runs it itself when the wiper does not answer. Only if none of these can does
+	 * the wipe run here, behind the IDE screen it leaves up: a wipe there ends this process.
 	 */
 	@VisibleForTesting
 	internal fun showDisguise(
@@ -90,8 +98,10 @@ class AppWipeService(
 			runCatching { InstantHide.showDisguise(activity, Wiper.intent(activity, dryRun), quiet = !dryRun) }
 				.onFailure { e -> if (dryRun) Log.w(TAG, "Failed to show the disguise", e) }
 				.isSuccess
+		// After the game is asked for: the wiper ends this process at once.
+		val told = !dryRun && runCatching { tellWiper() }.getOrDefault(false)
 		val scheduled = !dryRun && scheduleWipeJob(app)
-		if (!shown && !scheduled) startWipe(app, dryRun)
+		if (!shown && !told && !scheduled) startWipe(app, dryRun)
 	}
 
 	override fun plan(): WipePlan {

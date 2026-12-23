@@ -42,6 +42,7 @@ import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 import org.appdevforall.codeonthego.resources.localization.LocaleProvider
 import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.security.SecureShredder
+import org.appdevforall.codeonthego.security.WiperLink
 import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
 import org.appdevforall.codeonthego.ui.themes.IDETheme
@@ -141,6 +142,8 @@ internal object CredentialProtectedApplicationLoader :
 			if (TelemetryOff.required) TelemetryOff.apply()
 			// And one that turned Instant Wipe on before it erased the crash log.
 			if (crashLogOff) eraseCrashLog()
+			// The wiper, loaded while Instant Wipe is on, so a wipe never waits on a process starting.
+			if (runCatching { SecurityPreferences.instantWipeEnabled }.getOrDefault(false)) WiperLink.bind(app)
 
 			// Before plugins load, since they can open WebViews. Not in the device protected phase:
 			// this starts the WebView engine, whose data is in credential protected storage.
