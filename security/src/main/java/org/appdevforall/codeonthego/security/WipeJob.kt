@@ -51,7 +51,7 @@ class WipeJob : JobService() {
 	override fun onStopJob(params: JobParameters?): Boolean = true
 
 	companion object {
-		private const val JOB_ID = 0x6510
+		internal const val JOB_ID = 0x6510
 
 		/**
 		 * Schedules the job: expedited, so it runs at once, or, without quota for one or before Android 12,

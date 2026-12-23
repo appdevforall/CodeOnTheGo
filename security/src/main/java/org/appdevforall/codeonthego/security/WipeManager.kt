@@ -64,8 +64,9 @@ data class WipeResult(
 )
 
 /**
- * Destroys what a [WipePlan] names (ADFA-6510). [Wiper] runs it in the disguise's process once every
- * other process of the app is dead, so nothing writes behind it and one pass is enough.
+ * Destroys what a [WipePlan] names (ADFA-6510). [Wiper] runs it in the wiper's process, or in the
+ * disguise's when the wiper cannot be reached, once every other process of the app is dead, so nothing
+ * writes behind it and one pass is enough.
  *
  * In **dry-run** mode (the `/sdcard/Download/CodeOnTheGo.nowipe` QA override, see
  * [SecurityOverride.isWipeDryRun]) it enumerates every target for the log and destroys nothing.
