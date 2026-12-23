@@ -20,6 +20,16 @@ class FailedStartToneTest {
 			.state
 	}
 
+	/** A start Quick Build refused because the project opts in to the SQLite debugger. */
+	private fun refusedStartIdle(): QuickBuildSessionState {
+		val provisioning =
+			reducer.reduce(QuickBuildSessionState.Idle(), SessionEvent.QuickBuildTapped()).state
+		val refused =
+			reducer.reduce(provisioning, SessionEvent.ProvisioningFailed(QuickBuildMessage.DisabledBySqliteDebugger)).state
+		assertThat(refused).isEqualTo(QuickBuildSessionState.Idle(lastStartFailed = true, startRefused = true))
+		return refused
+	}
+
 	@Test
 	fun `a failed start reads as ERROR, not READY`() {
 		val state = failedStartIdle()
@@ -127,6 +137,51 @@ class FailedStartToneTest {
 		val transition = reducer.reduce(failedStartIdle(), SessionEvent.SessionRestartRequested)
 
 		// Project close / Standard Run takeover: the tone must not survive into what follows.
+		assertThat(transition.state).isEqualTo(QuickBuildSessionState.Idle())
+		assertThat(transition.effects).isEmpty()
+	}
+
+	@Test
+	fun `a save after a refused start keeps the refusal`() {
+		// A save cannot lift the refusal: the project still opts in, so the next tap would be
+		// refused the same way. A plain Idle here turned the bolt green READY (Hal, #2262).
+		val transition = reducer.reduce(refusedStartIdle(), SessionEvent.FileSaved)
+
+		assertThat(transition.state)
+			.isEqualTo(QuickBuildSessionState.Idle(lastStartFailed = true, startRefused = true))
+		assertThat(transition.effects).isEmpty()
+		assertThat(QuickBuildStatus.from(transition.state))
+			.isEqualTo(QuickBuildStatus.Hidden(lastStartFailed = true, startRefused = true))
+		assertThat(QuickBuildStatus.from(transition.state).toTone()).isEqualTo(QuickBuildTone.SLOW)
+	}
+
+	@Test
+	fun `a save during the warm build keeps a refusal`() {
+		val prebuilding = reducer.reduce(refusedStartIdle(), SessionEvent.PrebuildRequested).state
+		assertThat(prebuilding)
+			.isEqualTo(QuickBuildSessionState.Prebuilding(lastStartFailed = true, startRefused = true))
+
+		val saved = reducer.reduce(prebuilding, SessionEvent.FileSaved)
+
+		assertThat(saved.state)
+			.isEqualTo(QuickBuildSessionState.Prebuilding(lastStartFailed = true, startRefused = true))
+		assertThat(saved.effects).isEmpty()
+		assertThat(QuickBuildStatus.from(saved.state).toTone()).isEqualTo(QuickBuildTone.SLOW)
+	}
+
+	@Test
+	fun `a tap after a refused start checks again`() {
+		val transition = reducer.reduce(refusedStartIdle(), SessionEvent.QuickBuildTapped())
+
+		assertThat(transition.state).isEqualTo(QuickBuildSessionState.Provisioning())
+		assertThat(transition.effects).containsExactly(SessionEffect.RecordAsk, SessionEffect.StartProvisioning).inOrder()
+	}
+
+	@Test
+	fun `an explicit session teardown clears a refusal too`() {
+		// Project close is the usual cause, and the next project may not opt in.
+		val transition = reducer.reduce(refusedStartIdle(), SessionEvent.SessionRestartRequested)
+
 		assertThat(transition.state).isEqualTo(QuickBuildSessionState.Idle())
 		assertThat(transition.effects).isEmpty()
 	}

@@ -70,7 +70,7 @@ class FloatingWindowProjectCloseTest {
 	fun `closing the project tears down every floating window`() =
 		runTest {
 			DockingManager.undock(PluginTabDockableContent("keygen.tab", "Keystore Generator"), BOUNDS)
-			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Main.kt")), BOUNDS)
+			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Main.kt")) {}, BOUNDS)
 			assertThat(DockingManager.windows.value).hasSize(2)
 
 			controller.closeAll(save = false)
@@ -90,7 +90,7 @@ class FloatingWindowProjectCloseTest {
 			backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
 				DockingManager.events.collect(events::add)
 			}
-			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Notes.md")), BOUNDS)
+			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Notes.md")) {}, BOUNDS)
 
 			controller.closeAll(save = false)
 
@@ -208,6 +208,22 @@ class FloatingWindowProjectCloseTest {
 			assertThat(controller.saveAll()).isTrue()
 			assertThat(DockingManager.windows.value).hasSize(2)
 		}
+
+	@Test
+	fun `saved floating panels and plugin tabs leave nothing unsaved`() {
+		DockingManager.undock(PluginTabDockableContent("keygen.tab", "Keystore Generator"), BOUNDS)
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Saved.kt", modified = false), BOUNDS)
+
+		assertThat(controller.hasUnsavedChanges()).isFalse()
+	}
+
+	@Test
+	fun `a floating panel with edits is an unsaved change`() {
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Saved.kt", modified = false), BOUNDS)
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Draft.kt", modified = true), BOUNDS)
+
+		assertThat(controller.hasUnsavedChanges()).isTrue()
+	}
 
 	private fun floatingPanel(
 		path: String,

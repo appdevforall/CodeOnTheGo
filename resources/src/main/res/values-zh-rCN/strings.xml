@@ -1054,8 +1054,7 @@
 	<string name="msg_no_file_manager">未找到文件管理器</string>
 	<string name="msg_plugin_manager_init_failed">初始化插件管理器失败：%1$s</string>
 	<string name="checkbox_delete_source_after_install">安装后删除安装文件</string>
-	<string name="action_discover_plugins">发现插件</string>
-	<string name="url_discover_plugins" translatable="false">https://www.appdevforall.org/contribute/</string>
+	<string name="action_discover_addons">发现插件和模板</string>
 	<string name="init_failed_with_reason">%1$s：%2$s</string>
 
 	<string name="msg_template_warnings">\n\n项目创建已完成，但有警告/错误 请打开 IDE 日志查看详情 </string>

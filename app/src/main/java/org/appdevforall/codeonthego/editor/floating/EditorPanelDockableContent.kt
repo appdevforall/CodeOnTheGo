@@ -35,6 +35,7 @@ import org.appdevforall.codeonthego.resources.R as ResR
  */
 class EditorPanelDockableContent(
 	val file: File,
+	private val onSaved: () -> Unit,
 ) : DockableContent {
 	override val id: String = file.absolutePath
 	override val title: String = file.name
@@ -55,7 +56,7 @@ class EditorPanelDockableContent(
 		context: Context,
 		host: FloatingWindowHost,
 	): View {
-		val view = CodeEditorView(context, file, Range(Position(0, 0), Position(0, 0)))
+		val view = CodeEditorView(context, file, Range(Position(0, 0), Position(0, 0)), onSaved)
 		editorView = view
 		dockActions =
 			listOf(
