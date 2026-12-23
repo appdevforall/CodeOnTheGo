@@ -54,6 +54,7 @@ class AppProcessKillerTest {
 
 	private fun killOthers(
 		spared: (File) -> Boolean = { false },
+		unnamed: (File) -> Boolean = { false },
 		onSleep: () -> Unit = {},
 		onKill: (Int) -> Kill = { pid ->
 			exit(pid)
@@ -76,6 +77,7 @@ class AppProcessKillerTest {
 			onSleep()
 		},
 		spared = spared,
+		unnamed = unnamed,
 	)
 
 	@Test
@@ -104,6 +106,52 @@ class AppProcessKillerTest {
 		assertThat(DisguiseProcess.runsApart(pkg, pkg)).isFalse()
 		assertThat(DisguiseProcess.runsApart("$pkg:gradle", pkg)).isFalse()
 		assertThat(DisguiseProcess.runsApart(null, pkg)).isFalse()
+	}
+
+	@Test
+	fun `a process still being born is not killed until it has its name, which then decides`() {
+		// The game started for a wipe, and an IDE process, each for two scans under zygote's name.
+		proc("100", myUid)
+		proc("200", myUid)
+		val unnamed = mutableSetOf("100", "200")
+		val spared = mutableSetOf<String>()
+
+		killOthers(
+			spared = { it.name in spared },
+			unnamed = { it.name in unnamed },
+			onSleep = {
+				if (sleeps == 2) {
+					unnamed.clear()
+					spared += "100"
+				}
+			},
+		)
+
+		assertThat(killed).containsExactly(200)
+		assertThat(nowMs).isLessThan(2_000L)
+	}
+
+	@Test
+	fun `a process still unnamed after two seconds is killed, and so is one whose name cannot be told`() {
+		proc("100", myUid)
+		proc("200", myUid)
+
+		killOthers(unnamed = { if (it.name == "200") error("cmdline unreadable") else true })
+
+		assertThat(killed).containsExactly(200, 100).inOrder()
+		assertThat(nowMs).isAtLeast(2_000L)
+	}
+
+	@Test
+	fun `the names a process bears before its own are zygote's and the pool's`() {
+		val pkg = "org.appdevforall.codeonthego"
+
+		for (name in listOf("zygote", "zygote64", "<pre-initialized>", "usap32", "usap64")) {
+			assertThat(AppProcessKiller.isBirthName(name)).isTrue()
+		}
+		for (name in listOf(pkg, "$pkg:disguise", "$pkg:wiper", "/data/data/$pkg/files/usr/bin/bash", "", null)) {
+			assertThat(AppProcessKiller.isBirthName(name)).isFalse()
+		}
 	}
 
 	@Test
