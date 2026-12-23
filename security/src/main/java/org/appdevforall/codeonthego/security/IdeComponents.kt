@@ -26,8 +26,9 @@ import android.content.pm.PackageManager
  * Switches off, while the disguise is up, every component of the app's that runs in the IDE's
  * process, so that nothing can start that process again: no broadcast (a restart's BOOT_COMPLETED),
  * no file picker listing the IDE's storage under the app's real name, no other app opening a file
- * with it. The disguise's own process keeps its components. The launcher aliases, and the
- * activities they open, are [LauncherAliasManager]'s.
+ * with it, no explicit start of the activity the real icon opens. The disguise's own process keeps its
+ * components, the activity the disguise's icon opens among them. The launcher aliases are
+ * [LauncherAliasManager]'s.
  */
 object IdeComponents {
 	/**
@@ -50,16 +51,14 @@ object IdeComponents {
 			set(context, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
 		}
 
-	/** The components that run in the IDE's process, but for the launcher aliases and what they open. */
+	/** The components that run in the IDE's process, but for the launcher aliases. */
 	internal fun of(context: Context): List<ComponentName> {
 		val flags =
 			PackageManager.GET_ACTIVITIES or PackageManager.GET_RECEIVERS or PackageManager.GET_SERVICES or
 				PackageManager.GET_PROVIDERS or PackageManager.MATCH_DISABLED_COMPONENTS
 		val info = context.packageManager.getPackageInfo(context.packageName, flags)
-		val activities = info.activities.orEmpty()
-		val aliasTargets = activities.mapNotNull { it.targetActivity }.toSet()
 		val components: List<ComponentInfo> =
-			activities.filter { it.targetActivity == null && it.name !in aliasTargets } +
+			info.activities.orEmpty().filter { it.targetActivity == null } +
 				info.receivers.orEmpty() + info.services.orEmpty() + info.providers.orEmpty()
 		return components
 			.filterNot { DisguiseProcess.runsApart(it.processName, context.packageName) }

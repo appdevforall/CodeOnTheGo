@@ -62,12 +62,12 @@ changed since when written back.
 
 Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
 switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no
-broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, and the system
-file picker no longer lists the IDE's documents provider: that root, the terminal's home folder, showed
-under the app's real name and icon, and anyone could browse it while the app was hidden. The disguise's
-process and the wiper's keep their components, the stealth icon's `StealthSplashActivity` among them,
-which runs in `:disguise`; the launcher aliases, and the activity they open, are
-`LauncherAliasManager`'s. The exit switches the components back to what the manifest declares before it
+broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, no app or
+`adb shell am start` starts `LauncherActivity`, which the real icon opens and which is exported, and the
+system file picker no longer lists the IDE's documents provider: that root, the terminal's home folder,
+showed under the app's real name and icon, and anyone could browse it while the app was hidden. The
+disguise's process and the wiper's keep their components, the stealth icon's `StealthSplashActivity`
+among them, which runs in `:disguise`; the launcher aliases are `LauncherAliasManager`'s. The exit switches the components back to what the manifest declares before it
 starts the IDE. Only WorkManager sets one of them at run time, its job service, which it switches on
 again whenever it starts. Both run under one lock, and a switch-off that comes after the exit leaves the
 components on.
