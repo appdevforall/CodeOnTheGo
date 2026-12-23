@@ -47,6 +47,7 @@ import org.appdevforall.codeonthego.analytics.gradle.BuildCompletedMetric
 import org.appdevforall.codeonthego.analytics.gradle.BuildStartedMetric
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.eventbus.events.BuildCompletedEvent
 import org.appdevforall.codeonthego.eventbus.events.BuildStartedEvent
 import org.appdevforall.codeonthego.lookup.Lookup
@@ -755,7 +756,9 @@ class GradleBuildService :
 		if (BuildPreferences.isOfflineEnabled) {
 			extraArgs.add("--offline")
 		}
-		if (BuildPreferences.isScanEnabled) {
+		// A scan uploads the build's details, project names included, to Gradle's servers: never while
+		// Instant Hide is on (ADFA-40).
+		if (BuildPreferences.isScanEnabled && !TelemetryOff.required) {
 			if (isGradleEnterprisePluginAvailable()) {
 				extraArgs.add("--scan")
 			} else {

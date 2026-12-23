@@ -6,12 +6,14 @@
 			A task of its own: a hide disables the launcher alias, and Android then removes the task that
 			alias started, with everything in it. In the IDE's task the disguise vanished about a second
 			after it appeared.
+			A process of its own, which ends the IDE's (DisguiseProcess).
 		-->
 		<activity
 			android:name="org.appdevforall.codeonthego.security.CryptogramActivity"
 			android:exported="false"
 			android:icon="@drawable/ic_launcher_stealth_1"
 			android:label="@string/stealth_app_name"
+			android:process=":disguise"
 			android:taskAffinity="org.appdevforall.codeonthego.disguise"
 			android:theme="@style/Theme.Material3.DayNight.NoActionBar"
 			android:windowSoftInputMode="adjustResize" />

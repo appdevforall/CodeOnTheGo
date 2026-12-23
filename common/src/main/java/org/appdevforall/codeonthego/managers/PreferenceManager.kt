@@ -125,6 +125,15 @@ class PreferenceManager
 			dispatchChangeEvent(key, value)
 		}
 
+		/** As [putBoolean], but on disk before this returns, for a value the process may end right after writing. */
+		fun putBooleanNow(
+			key: String,
+			value: Boolean,
+		) = apply {
+			prefs.edit().putBoolean(key, value).commit()
+			dispatchChangeEvent(key, value)
+		}
+
 		fun getLong(
 			key: String,
 			defaultValue: Long,

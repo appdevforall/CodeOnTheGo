@@ -58,8 +58,10 @@ object SecurityPreferences {
 	private fun write(
 		key: String,
 		value: Boolean,
+		now: Boolean = false,
 	) {
-		prefs?.edit()?.putBoolean(key, value)?.apply()
+		val edit = prefs?.edit()?.putBoolean(key, value) ?: return
+		if (now) edit.commit() else edit.apply()
 	}
 
 	var instantHideEnabled: Boolean
@@ -70,9 +72,13 @@ object SecurityPreferences {
 		get() = read(INSTANT_WIPE)
 		set(value) = write(INSTANT_WIPE, value)
 
+	/**
+	 * On disk before the setter returns: the disguise ends the IDE's process as it shows, and the exit
+	 * gesture ends the disguise's, so a write still queued would be lost, and with it the hide or the exit.
+	 */
 	var isHiddenStateActive: Boolean
 		get() = read(IS_HIDDEN_STATE)
-		set(value) = write(IS_HIDDEN_STATE, value)
+		set(value) = write(IS_HIDDEN_STATE, value, now = true)
 
 	/** The offer to delete the projects outside the projects folder, made as Instant Wipe is turned on, is not answered yet. */
 	var instantWipeOfferPending: Boolean

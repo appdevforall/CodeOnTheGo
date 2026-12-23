@@ -21,6 +21,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
@@ -74,6 +75,7 @@ class InstantHide(
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		SecurityPreferences.instantHideEnabled =
 			newValue as Boolean? ?: SecurityPreferences.instantHideEnabled
+		if (newValue == true) TelemetryOff.apply()
 		// Apply the FLAG_SECURE policy to every window with a controller now, not just this Settings
 		// one: on a large screen another IDE window can stay resumed beside it, and applyScreenSecurity()
 		// otherwise only runs on a window's next onResume, leaving a gap right after arming. Also clears

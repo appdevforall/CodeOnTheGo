@@ -23,10 +23,11 @@ import android.system.OsConstants
 import java.io.File
 
 /**
- * Kills every other process that runs as this app's uid (ADFA-6510): the Gradle tooling server and its
- * daemons, the Termux shells, and whatever they started. Instant Wipe calls it before it deletes
- * anything, so none of them can write a file back into a target the wipe has passed. This process is
- * left alone.
+ * Kills every other process that runs as this app's uid: the IDE, the Gradle tooling server and its
+ * daemons, the Termux shells, and whatever they started. The disguise calls it from its own process
+ * ([DisguiseProcess]), so nothing of the IDE runs behind it (ADFA-40), and a wipe calls it before it
+ * deletes anything and until it ends ([Wiper]), so nothing writes behind it (ADFA-6510). This process
+ * is left alone.
  *
  * kill(2) lets a process signal any process of its own uid. /proc is mounted hidepid on every Android
  * the app runs on, so it lists only the processes the app may read: those of its uid that have not made
@@ -37,7 +38,7 @@ object AppProcessKiller {
 
 	// A SIGKILLed process can still finish the system call it is in, such as a write on slow storage.
 	// Waiting for it to exit closes that window; the cap keeps a process stuck in the kernel from
-	// holding up the wipe.
+	// holding up its caller.
 	private const val EXIT_WAIT_MS = 2_000L
 	private const val POLL_MS = 10L
 
@@ -62,7 +63,7 @@ object AppProcessKiller {
 			uidOf = { dir -> runCatching { Os.stat(dir.path).st_uid }.getOrNull() },
 			statOf = { dir -> runCatching { parseStat(File(dir, "stat").readText()) }.getOrNull() },
 			// Os.kill, not Process.killProcess: that logs "Sending signal. PID: <pid> SIG: 9" for each kill,
-			// and a real wipe logs nothing.
+			// which would tell whoever reads logcat that the disguise had engaged.
 			kill = { pid ->
 				try {
 					Os.kill(pid, OsConstants.SIGKILL)
