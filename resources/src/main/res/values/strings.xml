@@ -1262,6 +1262,9 @@
 	<string name="quick_build_status_needs_full_build">Quick Build: starting a full build…</string>
 	<string name="quick_build_status_rebuild_failed">Quick Build failed - see Build Output</string>
 	<string name="quick_build_status_start_failed">Quick Build: setup failed - tap to retry</string>
+	<string name="quick_build_status_off_sqlite_debugger">Tap for details: Quick Build is off while the SQLite debugger is on</string>
+	<!-- TalkBack reads this after "Double-tap to" on the line above, which takes a tap. -->
+	<string name="quick_build_status_off_sqlite_debugger_action">show why Quick Build is off</string>
 	<string name="quick_build_flash_failed">Quick Build failed. See the Build Output panel for more details.</string>
 	<string name="quick_build_flash_recovered">Quick Build successful</string>
 	<string name="quick_build_status_reconnecting">Quick Build compiler restarting…</string>
@@ -1277,6 +1280,7 @@
 	<string name="quick_build_no_app_module">Quick Build needs an Android app module, and this project has none.</string>
 	<string name="quick_build_non_debuggable_variant">Quick Build needs a debuggable build variant, and \"%1$s\" is a release variant. Open Build Variants in the sidebar and select a debug variant.</string>
 	<string name="quick_build_variant_setup_missing">Quick Build could not set up \"%1$s\". If that variant is not debuggable, open Build Variants in the sidebar and select a debug variant.</string>
+	<string name="quick_build_disabled_sqlite_debugger">Quick Build is off while the SQLite debugger is on (cogo.sqliteDebugger=true in gradle.properties), because it would compile your source without the move to requery. Use Run to build the app, or set cogo.sqliteDebugger=false to use Quick Build.</string>
 	<string name="quick_build_setup_failed">Quick Build setup failed. Check the Build Output for what went wrong.</string>
 	<string name="quick_build_slot_busy">Another build is running. Wait for it to finish, then start Quick Build again.</string>
 	<string name="quick_build_rebuild_failed">Quick Build could not rebuild your app. Check the Build Output for what went wrong.</string>
@@ -1399,8 +1403,8 @@
 	<string name="label_download_file_details">%1$s · %2$s</string>
 	<string name="msg_plugin_manager_init_failed">Failed to initialize Plugin Manager: %1$s</string>
 	<string name="checkbox_delete_source_after_install">Delete installation file after install</string>
-	<string name="action_discover_plugins">Discover plugins</string>
-	<string name="url_discover_plugins" translatable="false">https://addons.appdevforall.org</string>
+	<string name="action_discover_addons">Discover add-ons</string>
+	<string name="url_discover_addons" translatable="false">https://addons.appdevforall.org</string>
 	<string name="title_uninstall_plugin">Uninstall Plugin</string>
 	<string name="msg_uninstall_plugin_confirm">Are you sure you want to uninstall \'%1$s\'?</string>
 	<string name="label_plugin_name">Name</string>
