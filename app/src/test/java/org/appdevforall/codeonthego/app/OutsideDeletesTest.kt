@@ -3,12 +3,18 @@ package org.appdevforall.codeonthego.app
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import org.appdevforall.codeonthego.security.MediaIndex
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -85,6 +91,72 @@ class OutsideDeletesTest {
 		survived.delete()
 		OutsideDeletes.dropGone(context)
 		assertThat(OutsideDeletes.file(context).exists()).isFalse()
+	}
+
+	@Test
+	fun `a folder the delete leaves stays listed for the wipe, and one it empties does not`() {
+		val left = File(context.cacheDir, "Left").apply { mkdirs() }
+		File(left, "kept.txt").writeText("secret")
+		val emptied = File(context.cacheDir, "Emptied").apply { mkdirs() }
+
+		OutsideDeletes.during(context, listOf(left, emptied, work)) {}
+
+		assertThat(OutsideDeletes.pending(context)).containsExactly(left)
+	}
+
+	@Test
+	fun `once a delete ends, shared storage's index drops what it held under each folder`() {
+		var deleted = false
+		val asked = mutableListOf<Pair<File, Boolean>>()
+		mockkObject(MediaIndex)
+		every { MediaIndex.delete(any(), any(), any()) } answers { asked += secondArg<File>() to deleted }
+		try {
+			OutsideDeletes.during(context, listOf(work, clone)) { deleted = true }
+		} finally {
+			unmockkObject(MediaIndex)
+		}
+
+		assertThat(asked).containsExactly(work to true, clone to true)
+	}
+
+	@Test
+	fun `after a wipe a folder that cannot be told gone stays listed`() {
+		// Its parent cannot be searched, so whether it is there cannot be told.
+		val sealed = File(context.cacheDir, "Sealed")
+		val hidden = File(sealed, "Hidden").apply { mkdirs() }
+		runCatching { OutsideDeletes.during(context, listOf(hidden)) { error("ended by the wipe") } }
+		Files.setPosixFilePermissions(sealed.toPath(), emptySet())
+		try {
+			OutsideDeletes.dropGone(context)
+		} finally {
+			Files.setPosixFilePermissions(sealed.toPath(), PosixFilePermissions.fromString("rwx------"))
+		}
+
+		assertThat(OutsideDeletes.pending(context)).containsExactly(hidden)
+	}
+
+	@Test
+	fun `a list that cannot be read is left as it is`() {
+		runCatching { OutsideDeletes.during(context, listOf(work)) { error("ended by the wipe") } }
+		val list = OutsideDeletes.file(context)
+		Files.setPosixFilePermissions(list.toPath(), emptySet())
+		try {
+			OutsideDeletes.dropGone(context)
+		} finally {
+			// Gone if it was written over.
+			if (list.exists()) Files.setPosixFilePermissions(list.toPath(), PosixFilePermissions.fromString("rw-------"))
+		}
+
+		assertThat(OutsideDeletes.pending(context)).containsExactly(work)
+	}
+
+	@Test
+	fun `clearing the list also deletes what a writer killed before its rename left aside`() {
+		val aside = File(OutsideDeletes.file(context).path + ".new.99999").apply { writeText(work.path) }
+
+		OutsideDeletes.clear(context)
+
+		assertThat(aside.exists()).isFalse()
 	}
 
 	@Test
