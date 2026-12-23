@@ -242,9 +242,10 @@ class CloneRepositoryViewModelTest {
 			mockk()
 		}
 		viewModel.cloneRepository("https://github.com/username/newproject.git", folder.absolutePath, "user", "token")
-		// The clean-up deletes on the IO thread after the outcome shows: wait for the clone's work to end.
+		// The clean-up deletes on the IO thread after the outcome shows: wait for the clone's work to end,
+		// longer than an afterStop that waits two seconds.
 		withContext(Dispatchers.Default) {
-			withTimeoutOrNull(2000) {
+			withTimeoutOrNull(5000) {
 				viewModel.viewModelScope.coroutineContext.job.children
 					.forEach { it.join() }
 			}
@@ -342,14 +343,17 @@ class CloneRepositoryViewModelTest {
 			}
 			val folder = tempFolder.newFolder("Outside")
 			var atStop = emptyList<List<File>>()
+			var afterStopDelete = emptyList<File>()
 
 			cloneWhileArming(folder, finishes = true, afterStop = { fetched ->
-				// The stop's own delete, on a thread of its own, ends before the clone does.
+				// The stop's own delete, on a thread of its own, ends before the clone does; the folder stays
+				// listed while the clone runs on, so this waits out the deadline unless it was taken off.
 				val deadline = System.currentTimeMillis() + 2000
 				while ((fetched.exists() || OutsideDeletes.pending(context).isNotEmpty()) && System.currentTimeMillis() < deadline) {
 					Thread.sleep(10)
 				}
 				atStop = listed.toList()
+				afterStopDelete = OutsideDeletes.pending(context)
 				// Written after it: only the clean-up as the clone ends deletes it.
 				File(folder, "late.txt").writeText("late")
 			})
@@ -357,6 +361,38 @@ class CloneRepositoryViewModelTest {
 			val atEnd = listed.drop(atStop.size)
 			assertTrue(atStop.isNotEmpty() && atStop.all { folder.absoluteFile in it })
 			assertTrue(atEnd.isNotEmpty() && atEnd.all { folder.absoluteFile in it })
+			// JGit may write on after the stop's delete: only the clone's end takes the folder off.
+			assertTrue(folder.absoluteFile in afterStopDelete)
+			assertTrue(OutsideDeletes.pending(context).isEmpty())
+		}
+
+	@Test
+	fun `a clone that ends before its stop's delete does is taken off the list by that delete`() =
+		runTest {
+			Environment.PROJECTS_DIR = tempFolder.newFolder("Projects")
+			mockkObject(SecureShredder)
+			every { SecureShredder.shredTree(any(), any(), any()) } answers {
+				// The stop's delete is slow: it ends only after the clone and its own delete have.
+				if (Thread.currentThread().name == "StopClone") {
+					val deadline = System.currentTimeMillis() + 3000
+					while (viewModel.viewModelScope.coroutineContext.job.children
+							.any { it.isActive } &&
+						System.currentTimeMillis() < deadline
+					) {
+						Thread.sleep(10)
+					}
+				}
+				callOriginal()
+			}
+			val folder = tempFolder.newFolder("Outside")
+
+			val (fetched, _) = cloneWhileArming(folder, finishes = true)
+			val deadline = System.currentTimeMillis() + 3000
+			while (OutsideDeletes.pending(context).isNotEmpty() && System.currentTimeMillis() < deadline) {
+				Thread.sleep(10)
+			}
+
+			assertFalse(fetched.exists())
 			assertTrue(OutsideDeletes.pending(context).isEmpty())
 		}
 

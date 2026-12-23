@@ -28,14 +28,18 @@ object OutsideDeletes {
 
 	/**
 	 * Runs [delete] with [targets] on the list, once each, has shared storage's index drop what it held
-	 * under them ([MediaIndex]: the app's own deletes leave it there), and takes off those now gone or
-	 * empty that no other delete here still runs on. A clone into a folder that was there already, empty,
-	 * deletes what it wrote and leaves the folder, the user's, with its index entry. One that throws leaves
-	 * them all.
+	 * under them ([MediaIndex]: the app's own deletes leave it there), and takes off those now gone that no
+	 * other delete here still runs on. With [contentsOnly] the folders are the user's and only what is in
+	 * them goes (a clone into a folder that was there, empty): an emptied one comes off too, and keeps its
+	 * index entry. One that throws leaves them all, and so does one whose [keepListed] holds as it ends: a
+	 * clone's stop deletes while the clone may still write, so it leaves the folder until the clone has
+	 * ended, and whichever of the two deletes ends last takes it off.
 	 */
 	fun <T> during(
 		context: Context,
 		targets: List<File>,
+		contentsOnly: Boolean = false,
+		keepListed: () -> Boolean = { false },
 		delete: () -> T,
 	): T {
 		val paths = targets.map { it.absolutePath }
@@ -45,40 +49,54 @@ object OutsideDeletes {
 			update(context) { list -> (list + paths).distinct() }
 			val result = delete()
 			ended = true
-			targets.forEach { MediaIndex.delete(context.contentResolver, it, keepRoot = !gone(it.absolutePath)) }
+			targets.forEach { target ->
+				MediaIndex.delete(context.contentResolver, target, keepRoot = contentsOnly && !gone(target.absolutePath))
+			}
 			return result
 		} finally {
 			synchronized(this) {
 				paths.forEach { path -> running[path]?.let { if (it > 1) running[path] = it - 1 else running.remove(path) } }
-				if (ended) update(context) { list -> list.filterNot { it in paths && it !in running && done(it) } }
+				val done = { path: String -> gone(path) || (contentsOnly && empty(path)) }
+				if (ended && !keepListed()) {
+					update(context) { list -> list.filterNot { it in paths && it !in running && done(it) } }
+				}
 			}
 		}
 	}
 
 	/** What deletes the IDE did not live to end left behind. Never throws. */
-	fun pending(context: Context): List<File> = read(context).map(::File)
+	fun pending(context: Context): List<File> = read(context).orEmpty().map(::File)
 
+	/** Turning Instant Wipe off: what is left is the user's again. Never throws. */
+	@Synchronized
 	fun clear(context: Context) {
-		update(context) { emptyList() }
+		runCatching { remove(file(context)) }
 	}
 
-	/** After a wipe: takes off the folders it deleted. One that survived stays, for the next wipe. Never throws. */
+	/**
+	 * After a wipe: takes off the folders it deleted. One that survived stays, for the next wipe. A list
+	 * that cannot be read goes: the wipe could not use it, and kept, it would only name the user's folders.
+	 * Never throws.
+	 */
+	@Synchronized
 	fun dropGone(context: Context) {
-		update(context) { list -> list.filterNot(::gone) }
+		if (read(context) == null) {
+			runCatching { remove(file(context)) }
+		} else {
+			update(context) { list -> list.filterNot(::gone) }
+		}
 	}
 
 	// Surely gone: exists() is false too when it cannot tell, and a folder still there would not be wiped again.
 	private fun gone(path: String) = Files.notExists(File(path).toPath(), LinkOption.NOFOLLOW_LINKS)
 
-	private fun done(path: String) =
-		gone(path) ||
-			(Files.isDirectory(File(path).toPath(), LinkOption.NOFOLLOW_LINKS) && File(path).list()?.isEmpty() == true)
+	private fun empty(path: String): Boolean {
+		val dir = File(path)
+		return Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS) && dir.list()?.isEmpty() == true
+	}
 
-	/**
-	 * The paths on the list. One that cannot be read counts as empty: the wipe cannot use it either, and
-	 * kept, it would only name the user's folders, after a wipe too, and outlive Instant Wipe turned off.
-	 */
-	private fun read(context: Context): List<String> =
+	/** The paths on the list; null when there is one that cannot be read. */
+	private fun read(context: Context): List<String>? =
 		runCatching {
 			file(context)
 				.takeIf { it.exists() }
@@ -86,26 +104,28 @@ object OutsideDeletes {
 				?.split(SEPARATOR)
 				?.filter { it.isNotEmpty() }
 				.orEmpty()
-		}.getOrDefault(emptyList())
+		}.getOrNull()
+
+	// The list, and what a writer killed before its rename left aside: a list of nothing still tells that
+	// the feature ran.
+	private fun remove(list: File) {
+		Files.deleteIfExists(list.toPath())
+		list.parentFile?.listFiles { file -> file.name.startsWith(list.name + ".new") }?.forEach { it.delete() }
+	}
 
 	// Whole or not at all, written aside and renamed over the list: a path cut short would name another
 	// folder, and the wipe would delete it. Aside in a new file each time: the wiper's and the game's
-	// processes can end a wipe at once, and two writes to one file would splice their paths.
+	// processes can end a wipe at once, and two writes to one file would splice their paths. A list that
+	// cannot be read is left as it is: one read that fails once would drop the folders it names.
 	@Synchronized
 	private fun update(
 		context: Context,
 		change: (List<String>) -> List<String>,
 	) {
 		runCatching {
-			val list = change(read(context))
+			val list = change(read(context) ?: return@runCatching)
 			val target = file(context)
-			// Empty, it goes, and so does what a writer killed before its rename left aside: a list of
-			// nothing still tells that the feature ran.
-			if (list.isEmpty()) {
-				Files.deleteIfExists(target.toPath())
-				target.parentFile?.listFiles { file -> file.name.startsWith(target.name + ".new") }?.forEach { it.delete() }
-				return@runCatching
-			}
+			if (list.isEmpty()) return@runCatching remove(target)
 			val written = Files.createTempFile(target.parentFile!!.toPath(), target.name + ".new.", null).toFile()
 			FileOutputStream(written).use { out ->
 				out.write(list.joinToString(SEPARATOR.toString()).toByteArray())

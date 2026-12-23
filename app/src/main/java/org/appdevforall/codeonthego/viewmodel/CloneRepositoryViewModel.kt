@@ -30,6 +30,7 @@ import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider
 import java.io.EOFException
 import java.io.File
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class CloneRepositoryViewModel(
 	application: Application,
@@ -119,11 +120,19 @@ class CloneRepositoryViewModel(
 
 		viewModelScope.launch {
 			var hasCloned = false
+			// Set once JGit has returned, so writes no more: the stop's delete may then take the folder off.
+			val cloneEnded = AtomicBoolean(false)
 			// What the clone wrote: a folder that was there already was empty.
 			val written = { if (isExistingDir) destDir.listFiles().orEmpty().toList() else listOf(destDir) }
 			val clone =
 				RunningClones.start(normalizedUrl, destDir, cloneAllowed) {
-					OutsideDeletes.during(application, listOf(destDir)) {
+					// The clone may write on until it ends: the last delete to end after it takes the folder off.
+					OutsideDeletes.during(
+						application,
+						listOf(destDir),
+						contentsOnly = isExistingDir,
+						keepListed = { !cloneEnded.get() },
+					) {
 						written().forEach { runCatching { SecureShredder.shredTree(it) } }
 					}
 				}
@@ -265,12 +274,13 @@ class CloneRepositoryViewModel(
 			} finally {
 				// Clean up partial clone directories. A clone Instant Wipe stopped goes whole, finished or not,
 				// and even once its screen has closed: a wipe would never reach it. A link in the clone never leads the delete out of it.
+				cloneEnded.set(true)
 				val stopped = RunningClones.end(clone)
 				try {
 					if (stopped || !hasCloned) {
 						withContext(if (stopped) NonCancellable + Dispatchers.IO else Dispatchers.IO) {
 							if (stopped) {
-								OutsideDeletes.during(application, listOf(destDir)) {
+								OutsideDeletes.during(application, listOf(destDir), contentsOnly = isExistingDir) {
 									written().forEach { runCatching { SecureShredder.shredTree(it) } }
 								}
 							} else {

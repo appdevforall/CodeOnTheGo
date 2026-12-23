@@ -17,6 +17,7 @@ import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** The list of deletes outside the projects folder that a wipe finishes (ADFA-6510). */
@@ -94,18 +95,41 @@ class OutsideDeletesTest {
 	}
 
 	@Test
-	fun `a folder the delete leaves stays listed for the wipe, and one it empties does not`() {
+	fun `a folder the delete leaves stays listed for the wipe, and so does an emptied one it was to delete`() {
 		val left = File(context.cacheDir, "Left").apply { mkdirs() }
 		File(left, "kept.txt").writeText("secret")
 		val emptied = File(context.cacheDir, "Emptied").apply { mkdirs() }
 
 		OutsideDeletes.during(context, listOf(left, emptied, work)) {}
 
+		assertThat(OutsideDeletes.pending(context)).containsExactly(left, emptied)
+	}
+
+	@Test
+	fun `a folder of the user's that the delete only empties comes off the list`() {
+		val left = File(context.cacheDir, "Left").apply { mkdirs() }
+		File(left, "kept.txt").writeText("secret")
+		val emptied = File(context.cacheDir, "Emptied").apply { mkdirs() }
+
+		OutsideDeletes.during(context, listOf(left, emptied, work), contentsOnly = true) {}
+
 		assertThat(OutsideDeletes.pending(context)).containsExactly(left)
 	}
 
 	@Test
-	fun `once a delete ends, the index drops what it held under each folder, but an emptied one's own entry stays`() {
+	fun `a delete leaves a list that cannot be read as it is`() {
+		val list = unreadableList()
+		try {
+			OutsideDeletes.during(context, listOf(clone)) {}
+		} finally {
+			if (list.exists()) Files.setPosixFilePermissions(list.toPath(), PosixFilePermissions.fromString("rw-------"))
+		}
+
+		assertThat(OutsideDeletes.pending(context)).containsExactly(work)
+	}
+
+	@Test
+	fun `once a delete ends, the index drops what it held under each folder, and the user's own folder keeps its entry`() {
 		val emptied = File(context.cacheDir, "Emptied").apply { mkdirs() }
 		var deleted = false
 		// Each folder asked for, whether the delete had ended, and whether the folder's own entry stays.
@@ -114,11 +138,14 @@ class OutsideDeletesTest {
 		every { MediaIndex.delete(any(), any(), any(), any()) } answers { asked += Triple(secondArg<File>(), deleted, arg<Boolean>(3)) }
 		try {
 			OutsideDeletes.during(context, listOf(work, emptied)) { deleted = true }
+			OutsideDeletes.during(context, listOf(emptied), contentsOnly = true) {}
 		} finally {
 			unmockkObject(MediaIndex)
 		}
 
-		assertThat(asked).containsExactly(Triple(work, true, false), Triple(emptied, true, true))
+		assertThat(asked)
+			.containsExactly(Triple(work, true, false), Triple(emptied, true, false), Triple(emptied, true, true))
+			.inOrder()
 	}
 
 	@Test
@@ -127,9 +154,39 @@ class OutsideDeletesTest {
 		val folder = File(context.cacheDir, "Clone").apply { mkdirs() }
 		val pack = File(folder, "pack").apply { writeText("objects") }
 
-		OutsideDeletes.during(context, listOf(folder)) {}
-		OutsideDeletes.during(context, listOf(folder)) { pack.delete() }
+		OutsideDeletes.during(context, listOf(folder), contentsOnly = true) {}
+		OutsideDeletes.during(context, listOf(folder), contentsOnly = true) { pack.delete() }
 
+		assertThat(OutsideDeletes.pending(context)).isEmpty()
+	}
+
+	@Test
+	fun `a delete that keeps its folders listed leaves them for the next delete or the wipe`() {
+		OutsideDeletes.during(context, listOf(work), keepListed = { true }) {}
+
+		assertThat(OutsideDeletes.pending(context)).containsExactly(work)
+	}
+
+	@Test
+	fun `a delete that kept its folders listed for one that ended first takes them off as it ends`() {
+		val inside = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val ownerEnded = AtomicBoolean(false)
+		val stop =
+			thread {
+				OutsideDeletes.during(context, listOf(clone), keepListed = { !ownerEnded.get() }) {
+					inside.countDown()
+					release.await(5, TimeUnit.SECONDS)
+				}
+			}
+		inside.await(5, TimeUnit.SECONDS)
+
+		ownerEnded.set(true)
+		OutsideDeletes.during(context, listOf(clone)) {}
+
+		assertThat(OutsideDeletes.pending(context)).containsExactly(clone)
+		release.countDown()
+		stop.join(5_000)
 		assertThat(OutsideDeletes.pending(context)).isEmpty()
 	}
 

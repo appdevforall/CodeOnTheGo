@@ -196,21 +196,23 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
   ends, even once its screen is gone. Settings says at once which clone stopped and why
   (`StoppedClonesNotice`), and the clone screen says it too once the delete has ended. It also offers to
-  delete, after two confirmations,
-  the projects Recents lists elsewhere (`OutsideProjectsOffer`; one offer is up at a time, and one the
-  screen loses before it is answered shows again). What the terminal writes elsewhere on shared storage
-  is the user's to manage. Each delete outside the projects folder, a stopped clone's or the offer's, is
-  listed on disk while it runs (`OutsideDeletes`, separated by NUL, since a folder's name may hold a
-  line break): a hide or a wipe that ends the IDE midway leaves the rest to the next wipe. Once it ends,
-  MediaStore drops what it indexed under each folder, as for the wipe (`MediaIndex`; a folder that is a
-  symbolic link is left alone, as every delete leaves one), and a folder still there stays listed, so
-  the next wipe tries it again, unless it is empty: a stopped clone into a folder that was there
-  already, empty, deletes what it wrote and leaves the folder, the user's, with its MediaStore entry. A
-  folder is listed once, and comes off only when no other delete in the IDE still runs on it (a stopped
-  clone's has two, the stop's and the clone's own). Each write goes aside in a new file, renamed over
-  the list; a list that cannot be read counts as empty, as the wipe cannot use it either. So the list
-  can outlive a wipe, naming in the disguise's storage a folder that survived it, until a later wipe
-  deletes the folder. Turning Instant Wipe off clears the list.
+  delete, after two confirmations, the projects Recents lists elsewhere (`OutsideProjectsOffer`; one
+  offer is up at a time, and one the screen loses before it is answered shows again). What the terminal
+  writes elsewhere on shared storage is the user's to manage. Each delete outside the projects folder, a
+  stopped clone's or the offer's, is listed on disk while it runs (`OutsideDeletes`, separated by NUL,
+  since a folder's name may hold a line break): a hide or a wipe that ends the IDE midway leaves the
+  rest to the next wipe. Once it ends, MediaStore drops what it indexed under each folder, as for the
+  wipe (`MediaIndex`; a folder that is a symbolic link is left alone, as every delete leaves one), and a
+  folder still there stays listed, so the next wipe tries it again. A stopped clone into a folder that
+  was there already, empty, deletes what it wrote and leaves the folder, the user's, with its MediaStore
+  entry; the stop's delete leaves the folder listed while the clone may write on, and whichever of the
+  two deletes ends last, once the clone has, takes it off. A folder is listed once, and comes off only
+  when no other delete in the IDE still runs on it (a stopped clone's has two, the stop's and the
+  clone's own). Each write goes aside in a new file, renamed over the list. A list that cannot be read
+  is left as it is by a delete, which would otherwise drop what it names on one failed read, and is
+  deleted when Instant Wipe is turned off or a wipe ends, as the wipe cannot use it. So the list can
+  outlive a wipe, naming in the disguise's storage a folder that survived it, until a later wipe deletes
+  the folder. Turning Instant Wipe off clears the list.
 - **Turning it on** also turns telemetry off and stops build scans, as Instant Hide does (see Telemetry),
   and erases the crash log; while it is on no crash is written there.
 - **Neutralize** (`NeutralizationMarker`): every activity, not only the launcher, goes to the disguise
