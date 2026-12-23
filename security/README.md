@@ -63,7 +63,9 @@ Turning Instant Hide on turns telemetry off (`TelemetryOff`): the consent is rec
 device-protected storage, which the IDE reads before the phone is unlocked, so Sentry (to GlitchTip)
 and Firebase Analytics never start again; Sentry is closed, Firebase's own saved collection setting
 is turned off, and the help pages go offline, as for any decline. The IDE does the same as it starts,
-for an install that turned the feature on before this existed. Nothing turns telemetry back on:
+for an install that turned the feature on before this existed, and telemetry does not start while the
+feature is on, whatever the recorded consent says, in case that record was never written. Nothing
+turns telemetry back on:
 consent is asked only at setup. While the feature is on, a build does not upload a Gradle build scan
 (`--scan` sends the build's details, project names included), whatever the build setting says.
 
