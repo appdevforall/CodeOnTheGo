@@ -54,6 +54,8 @@ object SecureShredder {
 	): Boolean {
 		if (!file.exists()) return true
 		runCatching {
+			// A read-only file (Git makes its objects so) is overwritten too: the app owns it.
+			file.setWritable(true, true)
 			// "rw", not "rws": "rws" syncs every 4 KiB write. The one sync() below, before the truncate,
 			// puts the overwrite on disk just as well.
 			RandomAccessFile(file, "rw").use { raf ->
@@ -109,6 +111,7 @@ object SecureShredder {
 		}
 		if (!entry.exists()) return 0
 		if (!entry.isDirectory) return if (shredFile(entry, random)) 1 else 0
+		openUp(entry)
 		// Sort out the cache directories before shredding anything here: the Gradle script beside a build
 		// directory, which tells it is Gradle's, would otherwise be gone if it came first in the listing.
 		val (caches, rest) = listEntries(entry).orEmpty().partition { isRealDir(it) && isCacheDir(it) }
@@ -126,6 +129,15 @@ object SecureShredder {
 		entry.delete()
 		return count
 	}
+
+	/**
+	 * Lets the owner list and empty [dir]: a read-only folder, such as Go's module cache (0555), keeps
+	 * what is in it from being deleted. The app owns everything it wipes, so it may change the mode.
+	 */
+	private fun openUp(dir: File): Boolean =
+		runCatching {
+			dir.setReadable(true, true) && dir.setWritable(true, true) && dir.setExecutable(true, true)
+		}.getOrDefault(false)
 
 	internal fun isRealDir(file: File): Boolean {
 		val link = runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(true)
@@ -150,15 +162,29 @@ object SecureShredder {
 			Files.walkFileTree(
 				path,
 				object : SimpleFileVisitor<Path>() {
+					override fun preVisitDirectory(
+						dir: Path,
+						attrs: BasicFileAttributes,
+					): FileVisitResult {
+						openUp(dir.toFile())
+						return FileVisitResult.CONTINUE
+					}
+
 					override fun visitFile(
 						file: Path,
 						attrs: BasicFileAttributes,
 					): FileVisitResult = deleteAndContinue(file)
 
+					// A folder the owner could not list is opened only here: the walk lists a folder before it
+					// visits it. Opened up, it is deleted on its own.
 					override fun visitFileFailed(
 						file: Path,
 						exc: IOException,
-					): FileVisitResult = deleteAndContinue(file)
+					): FileVisitResult {
+						val folder = Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)
+						if (folder && !Files.isReadable(file) && openUp(file.toFile())) deleteTree(file.toFile())
+						return deleteAndContinue(file)
+					}
 
 					override fun postVisitDirectory(
 						dir: Path,

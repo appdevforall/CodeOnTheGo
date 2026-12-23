@@ -134,7 +134,8 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   folder (settings, the terminal's home and prefix, the code indexes, the build output, the plugins and
   their data, the caches), its device-protected storage, and its folders on shared storage
   (`Android/data`, `obb`, `media`). Only the two markers are kept. An error on one step, an `Error` too,
-  leaves the rest to run. Neither the shred nor the delete follows a symbolic link. The overwrite is
+  leaves the rest to run. Neither the shred nor the delete follows a symbolic link; both make a read-only
+  folder or file writable first (Go's module cache, Git's objects), since the app owns it. The overwrite is
   **best-effort only** -- not a guaranteed erase on flash -- so strings say "delete", not "securely
   erase"; device at-rest encryption is the real protection. A real wipe logs nothing.
 - **A wipe cut short is finished** (the game swiped away, the phone turned off): the disguise wipes again,

@@ -218,4 +218,65 @@ class SecureShredderTest {
 		assertThat(tree.parentFile!!.exists()).isFalse()
 		assertThat(File(outside, "photo.jpg").readText()).isEqualTo("keep")
 	}
+
+	// Go's module cache, under the terminal's home: read-only folders of read-only files.
+	private fun readOnlyTree(): File {
+		val home = tmp.newFolder("home")
+		val module = File(home, "go/pkg/mod/example.com/secret@v1.0.0").apply { mkdirs() }
+		File(module, "secret.go").apply { writeText("package secret") }.setWritable(false, false)
+		generateSequence(module) { it.parentFile }.takeWhile { it != home }.forEach { it.setWritable(false, false) }
+		return home
+	}
+
+	// A folder its owner cannot even list.
+	private fun sealedTree(): File {
+		val home = tmp.newFolder("sealed-home")
+		val sealed = File(home, "sealed").apply { mkdirs() }
+		File(sealed, "key.pem").writeText("key")
+		Files.setPosixFilePermissions(sealed.toPath(), emptySet())
+		return home
+	}
+
+	@Test
+	fun `deleteTree deletes what read-only folders hold`() {
+		val home = readOnlyTree()
+
+		assertThat(SecureShredder.deleteTree(home)).isTrue()
+
+		assertThat(home.exists()).isFalse()
+	}
+
+	@Test
+	fun `deleteTree deletes a folder its owner cannot list`() {
+		val home = sealedTree()
+
+		assertThat(SecureShredder.deleteTree(home)).isTrue()
+
+		assertThat(home.exists()).isFalse()
+	}
+
+	@Test
+	fun `shredTree shreds what read-only folders hold, and a folder its owner cannot list`() {
+		val readOnly = readOnlyTree()
+		val sealed = sealedTree()
+
+		SecureShredder.shredTree(readOnly, random)
+		SecureShredder.shredTree(sealed, random)
+
+		assertThat(readOnly.exists()).isFalse()
+		assertThat(sealed.exists()).isFalse()
+	}
+
+	@Test
+	fun `a read-only file is overwritten, not only deleted`() {
+		val file = tmp.newFile("pack-1.pack").apply { writeText("objects") }
+		file.setWritable(false, false)
+		// A second name for the same bytes: it sees the overwrite and the truncation, once the first is gone.
+		val witness = File(tmp.newFolder("witness"), "pack-1.pack")
+		Files.createLink(witness.toPath(), file.toPath())
+
+		assertThat(SecureShredder.shredFile(file, random)).isTrue()
+
+		assertThat(witness.length()).isEqualTo(0)
+	}
 }
