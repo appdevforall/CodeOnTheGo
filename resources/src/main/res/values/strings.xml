@@ -403,6 +403,13 @@
 	<string name="idepref_build_clearCache_summary">Clear Gradle caches directory. This will delete all dependencies downloaded by Gradle. Required files will be downloaded again in next build.</string>
 	<string name="idepref_build_customgradlecommands_title">Additional Gradle flags</string>
 	<string name="idepref_build_customgradlecommands_summary">Choose additional Gradle flags to execute with every task.</string>
+	<string name="idepref_build_cpuCores_title">CPU cores for builds</string>
+	<string name="idepref_build_cpuCores_summary">Use fewer if your phone overheats or restarts during builds. Applies from the next build.</string>
+	<string name="build_cpu_cores_all">All %1$d cores</string>
+	<plurals name="build_cpu_cores_count">
+		<item quantity="one">%1$d core</item>
+		<item quantity="other">%1$d cores</item>
+	</plurals>
 	<string name="idepref_editor_fontsize_title">Font size</string>
 	<string name="idepref_editor_fontsize_summary">Set the default font size (measured in sp).</string>
 	<string name="idepref_editor_paintingflags_title">Show non-printing characters</string>

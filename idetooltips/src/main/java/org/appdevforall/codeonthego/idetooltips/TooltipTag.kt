@@ -98,6 +98,7 @@ object TooltipTag {
 
 	// Preferences - Build & Run screen
 	const val PREFS_BUILDRUN_AUTOLAUNCH = "prefs.buildrun.autolaunch"
+	const val PREFS_BUILDRUN_CPU_CORES = "prefs.buildrun.cpucores"
 	const val PREFS_BUILDRUN_FLAGS = "prefs.buildrun.flags"
 	const val PREFS_BUILDRUN_FLAGS_STACKTRACE = "prefs.buildrun.flags.stacktrace"
 	const val PREFS_BUILDRUN_FLAGS_INFO = "prefs.buildrun.flags.info"
