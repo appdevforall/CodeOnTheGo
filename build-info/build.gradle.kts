@@ -31,7 +31,7 @@ import org.adfa.constants.GRADLE_DISTRIBUTION_VERSION
 plugins {
 //noinspection JavaPluginLanguageLevel
 	id("java-library")
-	id("com.vanniktech.maven.publish.base")
+	alias(libs.plugins.maven.publish)
 }
 
 description = "Information about the AndroidIDE build"
@@ -43,47 +43,48 @@ val buildInfoGenDir: Provider<Directory> =
 
 sourceSets { getByName("main").java.srcDir(buildInfoGenDir) }
 
-tasks.create("generateBuildInfo") {
+tasks.register("generateBuildInfo") {
 	val buildInfoPath = "com/itsaky/androidide/buildinfo/BuildInfo.java"
 	val buildInfo = buildInfoGenDir.get().file(buildInfoPath)
 	val buildInfoIn = project.file("src/main/java/$buildInfoPath.in")
-	// Task.project is deprecated at execution time, so take it while configuring.
-	val gitProject = project
+	// Resolved while configuring: the configuration cache cannot serialize a task action
+	// that reads Project or the build script.
+	val candidates =
+		arrayOf(
+			"INTERNAL_NAME" to BuildConfig.INTERNAL_NAME,
+			"PACKAGE_NAME" to BuildConfig.PACKAGE_NAME,
+			"MVN_GROUP_ID" to BuildConfig.PACKAGE_NAME,
+			"VERSION_NAME" to rootProject.version.toString(),
+			"VERSION_NAME_SIMPLE" to rootProject.simpleVersionName,
+			"RELEASE_VERSION" to rootProject.releaseVersion,
+			"VERSION_NAME_PUBLISHING" to rootProject.publishingVersion,
+			"VERSION_NAME_DOWNLOAD" to rootProject.downloadVersion,
+			"FDROID_BUILD" to FDroidConfig.isFDroidBuild.toString(),
+			"FDROID_BUILD_VERSION_NAME" to (FDroidConfig.fDroidVersionName ?: "null"),
+			"FDROID_BUILD_VERSION_CODE" to (FDroidConfig.fDroidVersionCode ?: -1).toString(),
+			"CI_BUILD" to CI.isCiBuild.toString(),
+			"CI_GIT_BRANCH" to CI.branchName(project),
+			"CI_COMMIT_HASH" to CI.commitHash(project),
+			"REPO_HOST" to ProjectConfig.REPO_HOST,
+			"REPO_OWNER" to ProjectConfig.REPO_OWNER,
+			"REPO_NAME" to ProjectConfig.REPO_NAME,
+			"PROJECT_SITE" to ProjectConfig.PROJECT_SITE,
+			"AGP_VERSION_MININUM" to AGP_VERSION_MINIMUM,
+			"AGP_VERSION_LATEST" to
+				libs.versions.agp.tooling
+					.get(),
+			// Read from the constant rather than repeated: AGP refuses to configure on a Gradle
+			// distribution older than it expects, so a stale copy here fails every TestKit test.
+			"AGP_VERSION_GRADLE_LATEST" to GRADLE_DISTRIBUTION_VERSION,
+			"SNAPSHOTS_REPOSITORY" to VersionUtils.SONATYPE_SNAPSHOTS_REPO,
+			"PUBLIC_REPOSITORY" to VersionUtils.SONATYPE_PUBLIC_REPO,
+		)
 
 	doLast {
 		buildInfoIn.replaceContents(
 			dest = buildInfo.asFile,
 			comment = "//",
-			candidates =
-				arrayOf(
-					"INTERNAL_NAME" to BuildConfig.INTERNAL_NAME,
-					"PACKAGE_NAME" to BuildConfig.PACKAGE_NAME,
-					"MVN_GROUP_ID" to BuildConfig.PACKAGE_NAME,
-					"VERSION_NAME" to rootProject.version.toString(),
-					"VERSION_NAME_SIMPLE" to rootProject.simpleVersionName,
-					"RELEASE_VERSION" to rootProject.releaseVersion,
-					"VERSION_NAME_PUBLISHING" to rootProject.publishingVersion,
-					"VERSION_NAME_DOWNLOAD" to rootProject.downloadVersion,
-					"FDROID_BUILD" to FDroidConfig.isFDroidBuild.toString(),
-					"FDROID_BUILD_VERSION_NAME" to (FDroidConfig.fDroidVersionName ?: "null"),
-					"FDROID_BUILD_VERSION_CODE" to (FDroidConfig.fDroidVersionCode ?: -1).toString(),
-					"CI_BUILD" to CI.isCiBuild.toString(),
-					"CI_GIT_BRANCH" to CI.branchName(gitProject),
-					"CI_COMMIT_HASH" to CI.commitHash(gitProject),
-					"REPO_HOST" to ProjectConfig.REPO_HOST,
-					"REPO_OWNER" to ProjectConfig.REPO_OWNER,
-					"REPO_NAME" to ProjectConfig.REPO_NAME,
-					"PROJECT_SITE" to ProjectConfig.PROJECT_SITE,
-					"AGP_VERSION_MININUM" to AGP_VERSION_MINIMUM,
-					"AGP_VERSION_LATEST" to
-						libs.versions.agp.tooling
-							.get(),
-					// Read from the constant rather than repeated: AGP refuses to configure on a Gradle
-					// distribution older than it expects, so a stale copy here fails every TestKit test.
-					"AGP_VERSION_GRADLE_LATEST" to GRADLE_DISTRIBUTION_VERSION,
-					"SNAPSHOTS_REPOSITORY" to VersionUtils.SONATYPE_SNAPSHOTS_REPO,
-					"PUBLIC_REPOSITORY" to VersionUtils.SONATYPE_PUBLIC_REPO,
-				),
+			candidates = candidates,
 		)
 	}
 }
