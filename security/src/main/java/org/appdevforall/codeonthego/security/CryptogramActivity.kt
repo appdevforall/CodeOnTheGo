@@ -473,8 +473,9 @@ class CryptogramActivity : AppCompatActivity() {
 
 	private fun triggerInstantWipe() {
 		// A wiped install has been wiped, or is being wiped, in this process. A second trigger would write
-		// the hidden flag, and with it every setting this process read before the wipe deleted them.
-		if (!wipeArmed || isFinishing || Neutralization.isNeutralized(this)) return
+		// the hidden flag, and with it every setting this process read before the wipe deleted them. Not
+		// isNeutralized: it answers yes when its check fails, and the gesture would then never wipe.
+		if (!wipeArmed || isFinishing || Neutralization.isKnownWiped(this)) return
 		(applicationContext as? WipeServiceProvider)?.wipeService?.trigger(this)
 	}
 }

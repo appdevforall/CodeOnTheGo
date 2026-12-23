@@ -79,6 +79,17 @@ object Neutralization {
 	}
 
 	/**
+	 * Whether the install is known to be wiped: a wipe has started in this process, or the check found
+	 * the markers. Unlike [isNeutralized], a check that failed answers no: for a caller about to wipe, as
+	 * the game's gesture is, a no wipes, and an error must wipe.
+	 */
+	fun isKnownWiped(context: Context): Boolean {
+		val app = appOf(context)
+		if (wipedIn === app) return true
+		return runCatching { answerFor(app).task.getUninterruptibly() }.getOrDefault(false) || wipedIn === app
+	}
+
+	/**
 	 * A real wipe has started in this process. The install counts as neutralized from now on: before
 	 * the wipe writes its markers, and after it clears the hidden flag.
 	 */

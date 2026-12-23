@@ -88,6 +88,18 @@ class NeutralizationTest {
 	}
 
 	@Test
+	fun `a check that fails counts as neutralized, but not as known wiped`() {
+		Neutralization.check = { error("PackageManager died") }
+
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+		assertThat(Neutralization.isKnownWiped(app)).isFalse()
+
+		Neutralization.markNeutralized(app)
+
+		assertThat(Neutralization.isKnownWiped(app)).isTrue()
+	}
+
+	@Test
 	fun `a wipe in this process counts at once, before its markers exist`() {
 		Neutralization.check = { false }
 		assertThat(Neutralization.isNeutralized(app)).isFalse()
