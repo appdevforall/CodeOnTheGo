@@ -140,4 +140,36 @@ class SqliteReleaseApkTest {
 		assertWithMessage(other.output).that(other.exitCode).isEqualTo(0)
 		assertThat(other.output).contains("OK: no SQLite debugger found")
 	}
+
+	@Test
+	fun `an APK the script cannot read exits 2 instead of passing as clean`(
+		@TempDir dir: File,
+	) {
+		val aapt2 =
+			File(dir, "aapt2").apply {
+				writeText("#!/usr/bin/env bash\necho 'E: manifest (line=2)'\n")
+				setExecutable(true)
+			}
+
+		fun check(apk: File) = runBounded(listOf("env", "AAPT2=${aapt2.path}", "bash", script.path, apk.path), timeoutSeconds = 60)
+
+		val notZip = check(File(dir, "not-a-zip.apk").apply { writeText("not a zip") })
+		assertWithMessage(notZip.output).that(notZip.exitCode).isEqualTo(2)
+		assertThat(notZip.output).contains("cannot list the entries")
+
+		// The entries list, but the deflated dex does not inflate: its first data bytes are overwritten
+		val apk = File(dir, "bad-dex.apk")
+		ZipOutputStream(apk.outputStream()).use { zip ->
+			zip.putNextEntry(ZipEntry("classes.dex"))
+			zip.write(ByteArray(4096) { (it % 251).toByte() })
+			zip.closeEntry()
+		}
+		val bytes = apk.readBytes()
+		val data = 30 + "classes.dex".length + ((bytes[28].toInt() and 0xff) or ((bytes[29].toInt() and 0xff) shl 8))
+		for (i in data until data + 8) bytes[i] = 0xff.toByte()
+		apk.writeBytes(bytes)
+		val badDex = check(apk)
+		assertWithMessage(badDex.output).that(badDex.exitCode).isEqualTo(2)
+		assertThat(badDex.output).contains("cannot read the dex files")
+	}
 }

@@ -9,7 +9,8 @@
 # INTERNET is only a WARNING line, not a failure: the app may declare it for itself, and the
 # manifest cannot say which declaration it came from. Without the provider above, treat the
 # warning as the app's own.
-# Exit 2 on bad usage or when aapt2, unzip or the APK cannot be found.
+# Exit 2 on bad usage, when aapt2, unzip or the APK cannot be found, or when the APK cannot be read:
+# a read error must not pass as a clean APK.
 #
 # aapt2 comes from $AAPT2, else the newest build-tools under $ANDROID_HOME / $ANDROID_SDK_ROOT
 # / ~/Android/Sdk.
@@ -55,7 +56,12 @@ fail() {
 	failed=1
 }
 
-libs=$(unzip -Z1 "$apk" | grep -E '^lib/[^/]+/libsqlitedbg\.so$' || true)
+entries=$(unzip -Z1 "$apk") || {
+	echo "cannot list the entries of $apk" >&2
+	exit 2
+}
+
+libs=$(grep -E '^lib/[^/]+/libsqlitedbg\.so$' <<<"$entries" || true)
 for entry in $libs; do
 	fail "native library $entry"
 done
@@ -81,9 +87,18 @@ fi
 # A dex stores type descriptors as plain strings, so a debugger class that got in shows up here even when
 # the manifest is clean (a library that registers nothing). R8 can rename or drop classes in a minified release,
 # so this check can miss them: the manifest and native-library checks above are the ones that hold.
-# grep -c reads all its input: with pipefail, grep -q exiting early would make unzip die of SIGPIPE
-# and the pipeline report failure.
-dex_hits=$(unzip -p "$apk" 'classes*.dex' 2>/dev/null | grep -ac 'Lorg/appdevforall/sqlitedebugger/' || true)
+# grep -c reads all its input, so unzip never dies of SIGPIPE: its status is a real read error. grep -c
+# exits 1 on no match, so the substitution answers unzip's status. An APK without dex has nothing to read.
+dex_hits=0
+if grep -qE '^classes.*\.dex$' <<<"$entries"; then
+	dex_hits=$(
+		unzip -p "$apk" 'classes*.dex' | grep -ac 'Lorg/appdevforall/sqlitedebugger/'
+		exit "${PIPESTATUS[0]}"
+	) || {
+		echo "cannot read the dex files of $apk" >&2
+		exit 2
+	}
+fi
 if [ "${dex_hits:-0}" -gt 0 ]; then
 	fail "a classes*.dex contains org.appdevforall.sqlitedebugger classes"
 fi
