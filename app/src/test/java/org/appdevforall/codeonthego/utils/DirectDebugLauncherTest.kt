@@ -277,6 +277,27 @@ class DirectDebugLauncherTest {
 	@Test
 	fun `a running VM whose process outlives exitProcess is ended through JDI`() =
 		runBlocking<Unit> {
+			val vm = FakeVm(attached = true, suspended = false)
+			// The process ignores exitProcess and dies only once JDI ends its VM.
+			val client =
+				FakeClient { method ->
+					when {
+						method == METHOD_ARM_JDWP -> armedReply()
+						"exitVm" in events -> throw DeadObjectException()
+						else -> Bundle()
+					}
+				}
+
+			val result = launcher(client, vm).launch()
+
+			assertThat(result).isEqualTo(Result.Attached)
+			assertThat(events.indexOf("exitVm")).isGreaterThan(events.indexOf(METHOD_EXIT_PROCESS))
+			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf("exitVm"))
+		}
+
+	@Test
+	fun `a running VM whose process outlives JDI exit too starts nothing`() =
+		runBlocking<Unit> {
 			val client =
 				FakeClient { method ->
 					when (method) {
@@ -285,10 +306,32 @@ class DirectDebugLauncherTest {
 					}
 				}
 
-			launcher(client, FakeVm(attached = true, suspended = false)).launch()
+			val result = launcher(client, FakeVm(attached = true, suspended = false)).launch()
 
-			assertThat(events.indexOf("exitVm")).isGreaterThan(events.indexOf(METHOD_EXIT_PROCESS))
-			assertThat(events.indexOf("start")).isGreaterThan(events.indexOf("exitVm"))
+			assertThat(result).isEqualTo(Result.PreviousVmAttached)
+			assertThat(events).contains("exitVm")
+			assertThat(events).contains("release")
+			assertThat(events).doesNotContain("start")
+			assertThat(events).doesNotContain("awaitAttach")
+		}
+
+	@Test
+	fun `an armed process that outlives exitProcess starts nothing`() =
+		runBlocking<Unit> {
+			val client =
+				FakeClient { method ->
+					when (method) {
+						METHOD_ARM_JDWP -> armedReply()
+						else -> Bundle()
+					}
+				}
+
+			val result = launcher(client).launch()
+
+			assertThat(result).isEqualTo(Result.PreviousVmAttached)
+			assertThat(events).contains("release")
+			assertThat(events).doesNotContain("start")
+			assertThat(events).doesNotContain("awaitAttach")
 		}
 
 	@Test

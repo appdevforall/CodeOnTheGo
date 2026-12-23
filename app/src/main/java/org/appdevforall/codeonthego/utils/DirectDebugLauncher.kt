@@ -140,8 +140,9 @@ class DirectDebugLauncher(
 		data object NotConnected : Result
 
 		/**
-		 * The previous VM was still attached when the new start was due. The debugger takes one VM
-		 * at a time, so the new one would have run undebugged.
+		 * The previous VM was still attached when the new start was due, or the process asked to
+		 * exit after arming was still alive. The debugger takes one VM at a time, and a start into
+		 * the old process runs unarmed, so either way the app would have run undebugged.
 		 */
 		data object PreviousVmAttached : Result
 	}
@@ -235,17 +236,15 @@ class DirectDebugLauncher(
 					// exitProcess, not JDI exit, so ProcessExit closes the app's tasks first, or
 					// Android's cleanup after the death can restart the process unarmed or remove
 					// the task the new activity starts into. JDI exit only if that fails.
-					// A process that outlives both waits does not stop the launch (logged in
-					// awaitDeath): at worst the start reaches it unarmed and the launch ends as
-					// NotConnected, as for a suspended VM's process that outlives awaitGone.
+					// A process that outlives both would take the start unarmed, so stop here.
 					if (!awaitDeath(client, askToExit = true)) {
 						vm.exitVm()
-						awaitDeath(client, askToExit = false)
+						if (!awaitDeath(client, askToExit = false)) return Started.Failed(Result.PreviousVmAttached)
 					}
 				} else if (outcome == Arm.ARMED) {
 					// After a maybe-armed reply the process is dead or dying (Phase 0); asking it to
-					// exit again would only cost the death timeout. A survivor goes on as above.
-					awaitDeath(client, askToExit = true)
+					// exit again would only cost the death timeout.
+					if (!awaitDeath(client, askToExit = true)) return Started.Failed(Result.PreviousVmAttached)
 				}
 				outcome
 			} finally {
