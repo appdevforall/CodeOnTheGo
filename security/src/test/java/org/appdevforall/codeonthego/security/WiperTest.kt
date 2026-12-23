@@ -120,6 +120,24 @@ class WiperTest {
 	}
 
 	@Test
+	fun `a game started for a wipe the wiper runs knows the install is wiped, though its check said not`() {
+		Wiper.handOff = { true }
+		val check = Neutralization.check
+		// The markers the IDE wrote cannot be read here.
+		Neutralization.check = { false }
+		try {
+			val activity = showDisguise(Wiper.intent(context, dryRun = false)).get()
+
+			val deadline = System.currentTimeMillis() + 5_000
+			while (!Neutralization.isKnownWiped(activity) && System.currentTimeMillis() < deadline) Thread.sleep(10)
+
+			assertThat(Neutralization.isKnownWiped(activity)).isTrue()
+		} finally {
+			Neutralization.check = check
+		}
+	}
+
+	@Test
 	fun `a dry run is never handed to the wiper`() {
 		var handed = false
 		Wiper.handOff = {

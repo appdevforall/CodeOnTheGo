@@ -183,7 +183,9 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   (`CredentialProtectedApplicationLoader.endIfWiped`), and behind the disguise Sentry sends nothing
   (`DeviceProtectedApplicationLoader.dropBehindDisguise`). The game's own circle does nothing more: its
   process read the settings before the wipe deleted them, and a second trigger would write them back.
-  That check (`Neutralization.isKnownWiped`) answers no when it fails, so an error there still wipes.
+  A game started for a wipe, or on a wiped install, knows it at once, whichever process wipes
+  (`Wiper.startIfAsked`). Otherwise that check (`Neutralization.isKnownWiped`) answers no when it fails,
+  so an error there still wipes.
 - **Only the projects folder**: the wipe deletes projects only there, so while Instant Wipe is on no
   project can be opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder
   is checked, so its name cannot lead out), and the editor closes one left open. Turning it on stops a

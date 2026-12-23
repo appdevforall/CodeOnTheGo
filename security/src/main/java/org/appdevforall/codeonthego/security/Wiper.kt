@@ -77,6 +77,9 @@ object Wiper {
 		val app = activity.applicationContext
 		Thread({
 			if (asked || wiped(app)) {
+				// Known here from now on, whichever process wipes: a second circle in the game must not write
+				// back the settings this process read before the wipe deleted them (AppWipeService.trigger).
+				if (!dryRun) Neutralization.markNeutralized(app)
 				if (!dryRun && runCatching { handOff(app) }.getOrDefault(false)) return@Thread
 				start(app, dryRun)
 				if (!dryRun) keepRunning(app)
