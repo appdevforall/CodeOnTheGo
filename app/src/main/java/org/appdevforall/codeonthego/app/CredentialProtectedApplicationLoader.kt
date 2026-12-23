@@ -129,6 +129,10 @@ internal object CredentialProtectedApplicationLoader :
 				EventBus.getDefault().register(this)
 			}
 
+			// Also for an install that turned Instant Hide on before it turned telemetry off; settings are
+			// readable from here on.
+			if (TelemetryOff.required) TelemetryOff.apply()
+
 			// Before plugins load, since they can open WebViews. Not in the device protected phase:
 			// this starts the WebView engine, whose data is in credential protected storage.
 			val offline = StatPreferences.telemetryConsent != TelemetryConsent.GRANTED

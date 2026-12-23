@@ -156,6 +156,13 @@ class CryptogramActivity : AppCompatActivity() {
 		}
 	}
 
+	override fun onResume() {
+		super.onResume()
+		// Whenever the disguise is in front, nothing of the IDE runs behind it: not after a hide, nor after a
+		// link or the stealth icon started the IDE's process again to reach the disguise.
+		DisguiseProcess.endIde(this)
+	}
+
 	override fun onSaveInstanceState(outState: Bundle) {
 		super.onSaveInstanceState(outState)
 		outState.putInt(STATE_PUZZLE_INDEX, currentPuzzleIndex)
@@ -417,6 +424,7 @@ class CryptogramActivity : AppCompatActivity() {
 		}
 		// The disguise has a task of its own; a plain finish would leave its card in Recents.
 		finishAndRemoveTask()
+		DisguiseProcess.endAfterExit(this)
 	}
 
 	override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

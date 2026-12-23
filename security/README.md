@@ -41,13 +41,41 @@ The redirect removes the entry point's own task too, so Recents keeps one card, 
 exit gesture (slow double three-finger tap) clears the flag, restores the default alias, returns to
 the IDE, and removes the disguise's task.
 
+## The IDE ends behind the disguise
+
+`CryptogramActivity` runs in a process of its own, `:disguise` (`DisguiseProcess`). Each time it comes
+to the front it ends the IDE: SIGKILL to every other process of the app (`AppProcessKiller`: the IDE's,
+the Gradle tooling server and daemons, the Termux shells and what they started), then it clears the
+app's notifications. Nothing the IDE was doing gets the chance to save, clean up or show anything over
+the disguise: a build, a Git job, the terminal sessions and unsaved edits all end, on every hide,
+whatever triggered it. An IDE screen the stealth icon or a link opens while hidden starts the IDE's
+process again to reach the disguise, which ends it once more. The `Application` starts nothing of the
+IDE in `:disguise`, telemetry included, and a crash there ends it without the system's crash dialog,
+which would name the IDE. The hidden flag is written to disk before the hide goes on, since the IDE's
+process may be killed before a queued write lands. The exit gesture writes it the same way, starts
+the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this one read the settings
+before the IDE ran again, and a stale copy would miss a feature turned on since, or undo settings
+changed since when written back.
+
+## Telemetry
+
+Turning Instant Hide on turns telemetry off (`TelemetryOff`): the consent is recorded as declined in
+device-protected storage, which the IDE reads before the phone is unlocked, so Sentry (to GlitchTip)
+and Firebase Analytics never start again; Sentry is closed, Firebase's own saved collection setting
+is turned off, and the help pages go offline, as for any decline. The IDE does the same as it starts,
+for an install that turned the feature on before this existed. Nothing turns telemetry back on:
+consent is asked only at setup. While the feature is on, a build does not upload a Gradle build scan
+(`--scan` sends the build's details, project names included), whatever the build setting says.
+
 ## Notifications
 
-On a hide, `NeutralNotifications.mask` removes the app's ordinary notifications. A
+On a hide, before the disguise starts, `NeutralNotifications.mask` removes the app's ordinary
+notifications, and the disguise clears them again once the IDE is gone. A
 foreground-service notification cannot be removed while the service runs, so it is replaced under
 the same id by one that shows only the disguise's name and a neutral icon. `GradleBuildService` and
 `TermuxService` build that neutral notification themselves while the flag is set, so their updates do
-not bring the IDE's text back. After the exit gesture each shows its own again on its next update.
+not bring the IDE's text back, nor does a service Android restarts after the disguise killed it.
+After the exit gesture each shows its own again on its next update.
 
 ## Launcher aliases
 
@@ -90,6 +118,8 @@ Renaming the app would rename it everywhere, hidden or not, and tie the disguise
 | `SecurityController.kt` | Owns the four triggers, the inactivity timer, and the `FLAG_SECURE` policy. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` magic-file check. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
+| `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
+| `AppProcessKiller.kt` | Kills the app's other processes and waits for them to exit (unit-tested). |
 
 The on/off flag and hidden-state flag live in `:preferences`
 (`preferences/.../internal/SecurityPreferences.kt`, `PreferenceManager`-backed). The Settings UI and
