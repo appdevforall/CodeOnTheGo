@@ -124,6 +124,7 @@ class EditorBottomSheet
 		 * back to fit once the build ends.
 		 */
 		private var statusHeightRatchet = false
+		private val statusTap by lazy { StatusLineTapBinding(binding.buildStatus.statusText) }
 
 		/**
 		 * The part of the sheet above the header: its status-bar top padding and the divider row.
@@ -173,6 +174,18 @@ class EditorBottomSheet
 		private var isImeVisible = false
 		private var isSearchModeActive = false
 		private var windowInsets: Insets? = null
+		private var lastNotifiedVisiblePeekHeight = -1
+
+		/** Visible height of the collapsed sheet above the bottom edge, excluding transparent top padding. */
+		val visibleCollapsedHeight: Int
+			get() = visibleCollapsedHeightPx(behavior.peekHeight, paddingTop)
+
+		/** Invoked when [visibleCollapsedHeight] changes due to peek height, font scale, search mode, or top inset updates. */
+		var onVisiblePeekHeightChanged: ((Int) -> Unit)? = null
+			set(value) {
+				field = value
+				lastNotifiedVisiblePeekHeight = -1
+			}
 
 		private val insetBottom: Int
 			get() = if (isImeVisible) 0 else windowInsets?.bottom ?: 0
@@ -388,8 +401,16 @@ class EditorBottomSheet
 			}
 
 			ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+				val insetBottomBefore = insetBottom
 				this.windowInsets =
 					insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures())
+				// Before API 29 these insets include the keyboard, and the activity hears the keyboard
+				// close before this view does: showChild has already sized the header with the
+				// keyboard's height in insetBottom, which pushed the status line below the screen.
+				if (insetBottom != insetBottomBefore) {
+					applyCollapsedHeaderHeight()
+					applyCollapsedHeaderChrome()
+				}
 				insets
 			}
 
@@ -421,6 +442,7 @@ class EditorBottomSheet
 			binding.viewOptionsOutputAction.clearLongPressHelp()
 			binding.copyDiagnosticsFab.setOnClickListener(null)
 			binding.headerContainer.setOnClickListener(null)
+			setStatusTap(null, null)
 			removeOnLayoutChangeListener(fabLayoutChangeListener)
 			ViewCompat.setOnApplyWindowInsetsListener(this, null)
 
@@ -496,6 +518,17 @@ class EditorBottomSheet
 
 		private fun applyPeekHeight() {
 			behavior.peekHeight = if (isSearchModeActive) 0 else collapsedHeight.roundToInt()
+			notifyVisiblePeekHeightChanged()
+		}
+
+		fun notifyVisiblePeekHeightChanged() {
+			val listener = onVisiblePeekHeightChanged ?: return
+			val visibleHeight = visibleCollapsedHeight
+			if (visibleHeight == lastNotifiedVisiblePeekHeight) {
+				return
+			}
+			lastNotifiedVisiblePeekHeight = visibleHeight
+			listener(visibleHeight)
 		}
 
 		/**
@@ -751,10 +784,26 @@ class EditorBottomSheet
 					it.statusText.gravity = gravity
 					it.statusText.text = text
 				}
+				// A tap belongs to the text it was bound for; other text, from any writer, is plain.
+				statusTap.onTextWritten(text)
 				// A longer line can take more rows than the last one did, so the header has to be
 				// re-measured against the new text rather than against the dimen.
 				post { refreshCollapsedHeight() }
 			}
+		}
+
+		/**
+		 * Makes the status line a button for a line that asks for a tap, or plain text again with a
+		 * null [onTap]. Main thread only, like the status writes it follows; see [bindStatusLineTap].
+		 *
+		 * @param actionLabel what the tap does, for TalkBack's "double-tap to" announcement.
+		 * @param onTap what the tap does, or null for plain text.
+		 */
+		fun setStatusTap(
+			actionLabel: CharSequence?,
+			onTap: (() -> Unit)?,
+		) {
+			statusTap.bind(actionLabel, onTap)
 		}
 
 		/**
@@ -965,6 +1014,12 @@ internal fun statusHeightAfterMeasure(
 	measuredPx: Float,
 	buildNarrating: Boolean,
 ): Float = if (buildNarrating) maxOf(previousPx, measuredPx) else measuredPx
+
+/** Visible height of the collapsed bottom sheet excluding its transparent status-bar top padding. */
+internal fun visibleCollapsedHeightPx(
+	peekHeight: Int,
+	topPadding: Int,
+): Int = (peekHeight - topPadding).coerceAtLeast(0)
 
 /** How far the header has collapsed: 0 with the sheet at its peek, 1 from the half-expanded position up. */
 internal fun headerCollapseFraction(

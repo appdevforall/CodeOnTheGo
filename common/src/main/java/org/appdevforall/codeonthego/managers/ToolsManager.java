@@ -129,6 +129,8 @@ public class ToolsManager {
 
 			ensureToolingJar(app);
 			extractLogSender(app);
+			extractSqliteDebugger();
+			extractSqliteRewriteRuntime();
 
 			writeNoMediaFile();
 			extractCogoPlugin();
@@ -171,17 +173,26 @@ public class ToolsManager {
 	}
 
 	/**
+	 * Replaces aar with the asset, and logs any failure instead of throwing it. {@link #init} runs the steps after this one (the cogo plugin, the init script, the keystore) only when it returns, so a RuntimeException is caught too, not only an IOException. A failed extraction leaves the previous AAR, or none, which {@link #init} replaces on the next start.
+	 */
+	@VisibleForTesting
+	static void extractSqliteAar(String asset, File aar, SqliteAarSource source) {
+		try (InputStream stream = source.open()) {
+			if (!replaceAtomically(stream, aar)) {
+				LOG.error("Failed to move {} into place", aar);
+			}
+		} catch (Exception err) {
+			LOG.error("Failed to extract {} to {}", asset, aar, err);
+		}
+	}
+
+	/**
 	 * Copies the stream to a temp sibling of toolingJarFile, renames it into place, then writes the stamp. This runs asynchronously from app init while the tooling server launches `java -jar` against the same path on project open, and launching against a half-written jar kills project init ("An unexpected error occurred while trying to open file ..."), so a partial jar must never be visible at the final path. rename(2) within one directory atomically replaces the target on Linux. The stamp is written only after a successful rename, so a failure at any step leaves the stamp absent and the next launch retries. The stale-jar half of the same race - the server reaching the final path before this rename and running the previous install's jar - is closed by {@link #ensureToolingJar(Context)}, which the server calls before launching. Always closes the stream.
 	 */
 	@VisibleForTesting
 	static void extractToolingJar(InputStream toolingJarStream, File toolingJarFile, File stampFile, String stamp) {
 		try {
-			final var tempFile = new File(toolingJarFile.getParentFile(), toolingJarFile.getName() + ".part");
-			Objects.requireNonNull(toolingJarFile.getParentFile()).mkdirs();
-			try (final var fos = new FileOutputStream(tempFile)) {
-				IoUtilsKt.transferToStream(toolingJarStream, fos);
-			}
-			if (!tempFile.renameTo(toolingJarFile)) {
+			if (!replaceAtomically(toolingJarStream, toolingJarFile)) {
 				LOG.error("Failed to move extracted tooling API jar into place");
 				return;
 			}
@@ -208,6 +219,28 @@ public class ToolsManager {
 		return toolingJarFile.isFile() && stamp != null && stamp.equals(readStampFile(stampFile));
 	}
 
+	/**
+	 * Copies the stream to a temp sibling of the target, syncs it, then renames it over the target. Another process can read the target meanwhile (a Gradle build reads the cogo plugin, the init script and the SQLite AARs; the tooling server runs the tooling API jar), so it must find the previous complete file or the new one, never a missing or partly written one. rename(2) within one directory atomically replaces the target on Linux; syncing first means a power loss after the rename cannot leave the target empty. When any step fails the target keeps its previous contents and the temp file is deleted. Its name is fixed, not unique: init runs once per process, and the next run overwrites what a killed process left. Does not close the stream.
+	 *
+	 * @return true when the rename succeeded
+	 */
+	@VisibleForTesting
+	static boolean replaceAtomically(InputStream source, File target) throws IOException {
+		final var dir = Objects.requireNonNull(target.getParentFile());
+		dir.mkdirs();
+		final var tempFile = new File(dir, target.getName() + ".part");
+		try {
+			try (final var fos = new FileOutputStream(tempFile)) {
+				IoUtilsKt.transferToStream(source, fos);
+				fos.getFD().sync();
+			}
+			return tempFile.renameTo(target);
+		} finally {
+			// gone after a successful rename; a leftover of a failed copy or rename is what this removes
+			tempFile.delete();
+		}
+	}
+
 	private static void deleteIdeenv() {
 		final var file = new File(Environment.BIN_DIR, "ideenv");
 		if (file.exists() && !file.delete()) {
@@ -216,12 +249,7 @@ public class ToolsManager {
 	}
 
 	private static void extractCogoPlugin() {
-		if (Environment.COGO_PLUGIN_JAR.exists()) {
-			FileUtils.delete(Environment.COGO_PLUGIN_JAR);
-		}
-
-		ResourceUtils.copyFileFromAssets(getCommonAsset("cogo-plugin.jar"),
-				Environment.COGO_PLUGIN_JAR.getAbsolutePath());
+		replaceFromAsset(getCommonAsset("cogo-plugin.jar"), Environment.COGO_PLUGIN_JAR);
 	}
 
 	private static void extractColorScheme(final BaseApplication app) {
@@ -259,6 +287,22 @@ public class ToolsManager {
 		final var variant = Build.SUPPORTED_ABIS[0].contains(V8_KEY) ? V8_KEY : V7_KEY;
 		ResourceUtils.copyFileFromAssets(getCommonAsset("logsender-" + variant + "-release.aar"),
 				Environment.LOGSENDER_AAR.getAbsolutePath());
+	}
+
+	private static void extractSqliteAar(String asset, File aar) {
+		extractSqliteAar(asset, aar, () -> BaseApplication.getBaseInstance().getAssets().open(asset));
+	}
+
+	@WorkerThread
+	private static void extractSqliteDebugger() {
+		// One AAR with both ABIs, unlike logsender's per-flavor AARs
+		extractSqliteAar(getCommonAsset("sqlite-debugger-release.aar"), Environment.SQLITE_DEBUGGER_AAR);
+	}
+
+	@WorkerThread
+	private static void extractSqliteRewriteRuntime() {
+		// Java only, so one AAR for both ABIs
+		extractSqliteAar(getCommonAsset("sqlite-rewrite-runtime-release.aar"), Environment.SQLITE_REWRITE_RUNTIME_AAR);
 	}
 
 	private static void generateKeystore() {
@@ -347,16 +391,21 @@ public class ToolsManager {
 		}
 	}
 
-	@NonNull
-	private static String readInitScript() {
-		return ResourceUtils.readAssets2String(getCommonAsset("androidide.init.gradle"));
-	}
-
 	private static String readStampFile(File stampFile) {
 		try {
 			return stampFile.isFile() ? FileIOUtils.readFile2String(stampFile) : null;
 		} catch (Throwable err) {
 			return null;
+		}
+	}
+
+	private static void replaceFromAsset(String assetPath, File target) {
+		try (final var in = BaseApplication.getBaseInstance().getAssets().open(assetPath)) {
+			if (!replaceAtomically(in, target)) {
+				LOG.error("Failed to move {} into place", target);
+			}
+		} catch (IOException err) {
+			LOG.error("Failed to extract {}", target, err);
 		}
 	}
 
@@ -417,10 +466,7 @@ public class ToolsManager {
 	}
 
 	private static void writeInitScript() {
-		if (Environment.INIT_SCRIPT.exists()) {
-			FileUtils.delete(Environment.INIT_SCRIPT);
-		}
-		FileIOUtils.writeFileFromString(Environment.INIT_SCRIPT, readInitScript());
+		replaceFromAsset(getCommonAsset("androidide.init.gradle"), Environment.INIT_SCRIPT);
 	}
 
 	private static void writeNoMediaFile() {
@@ -434,6 +480,13 @@ public class ToolsManager {
 				LOG.error("Failed to create .nomedia file in projects directory");
 			}
 		}
+	}
+
+	/** Opens a bundled SQLite AAR asset. */
+	@VisibleForTesting
+	interface SqliteAarSource {
+
+		InputStream open() throws IOException;
 	}
 
 	/** Opens the bundled tooling jar asset. Called only when the jar on disk is not this install's. */

@@ -111,6 +111,7 @@ fun ContentEditorBinding.applyImmersiveModeInsets(systemBars: Insets) {
 	}
 
 	bottomSheet.updatePadding(top = systemBars.top)
+	bottomSheet.notifyVisiblePeekHeightChanged()
 }
 
 /**
