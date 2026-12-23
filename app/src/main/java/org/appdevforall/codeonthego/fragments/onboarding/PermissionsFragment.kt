@@ -33,7 +33,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
-import androidx.core.view.updateLayoutParams
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -46,7 +45,6 @@ import com.itsaky.androidide.buildinfo.BuildInfo
 import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
@@ -186,7 +184,7 @@ class PermissionsFragment :
 	private fun observeViewModelState() {
 		viewLifecycleScope.launch {
 			viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-				launch { viewModel.installationProgress.filterNotNull().collect(::showSetupProgress) }
+				launch { viewModel.installationProgress.collect(::showSetupProgress) }
 				viewModel.state.collect { state ->
 					handleState(state)
 				}
@@ -307,10 +305,12 @@ class PermissionsFragment :
 			if (show) getString(R.string.setup_subtitle) else arguments.getCharSequence(KEY_ONBOARDING_SUBTITLE)
 
 		// The permissions list fills what the title leaves and scrolls inside it. The panel takes
-		// its full height instead, so at a large font scale the whole page scrolls.
-		binding.contentContainer.updateLayoutParams<ConstraintLayout.LayoutParams> {
-			height = if (show) ViewGroup.LayoutParams.WRAP_CONTENT else 0
-			verticalBias = if (show) 0f else 1f
+		// its full height instead, so at a large font scale the whole page scrolls. The landscape and
+		// tablet layouts hold the container in a LinearLayout that already scrolls.
+		(binding.contentContainer.layoutParams as? ConstraintLayout.LayoutParams)?.let { params ->
+			params.height = if (show) ViewGroup.LayoutParams.WRAP_CONTENT else 0
+			params.verticalBias = if (show) 0f else 1f
+			binding.contentContainer.layoutParams = params
 		}
 
 		panel.setupProgress.elapsed.apply {
@@ -323,8 +323,17 @@ class PermissionsFragment :
 		}
 	}
 
-	private fun showSetupProgress(progress: SetupProgress) {
+	private fun showSetupProgress(progress: SetupProgress?) {
 		val panel = permissionsBinding?.setupProgress ?: return
+		if (progress == null) {
+			// Nothing reported yet. After a failure the panel still holds the last attempt's progress.
+			panel.percent.text = null
+			panel.progressBar.progress = 0
+			panel.steps.removeAllViews()
+			panel.lastStepNote.isVisible = false
+			return
+		}
+
 		panel.percent.text = getString(R.string.setup_percent, progress.percent)
 		panel.progressBar.setProgressCompat(progress.percent, true)
 

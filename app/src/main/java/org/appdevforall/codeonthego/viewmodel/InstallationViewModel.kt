@@ -52,6 +52,14 @@ class InstallationViewModel(
 	var setupStartedAt = 0L
 		private set
 
+	/**
+	 * True while setup runs and after it failed. The JDK and the SDK are in place minutes before setup
+	 * ends, and a failure can delete the JDK while the provider still lists it, so finding both proves
+	 * nothing in these states.
+	 */
+	val isSetupUnfinished: Boolean
+		get() = _state.value is Installing || _state.value is InstallationError
+
 	private val _events = MutableSharedFlow<InstallationEvent>()
 	val events = _events.asSharedFlow()
 
@@ -69,6 +77,8 @@ class InstallationViewModel(
 			return
 		}
 
+		val isRetry = isSetupUnfinished
+
 		// Set before launching, so that a retry shows its progress at once instead of the previous
 		// attempt's error, and OnboardingActivity knows not to leave while setup runs.
 		_installationProgress.value = null
@@ -80,7 +90,7 @@ class InstallationViewModel(
 				_state.update { InstallationError(context.getString(R.string.title_installation_failed)) }
 				return@launch
 			}
-			if (withContext(ioDispatcher) { checkToolsIsInstalled() }) {
+			if (!isRetry && withContext(ioDispatcher) { checkToolsIsInstalled() }) {
 				// Tools already installed
 				_state.update { InstallationComplete }
 				return@launch
@@ -134,9 +144,9 @@ class InstallationViewModel(
 		}
 	}
 
-	fun isSetupComplete(): Boolean = checkToolsIsInstalled()
+	fun isSetupComplete(): Boolean = !isSetupUnfinished && checkToolsIsInstalled()
 
-	suspend fun isSetupCompleteAsync(): Boolean = withContext(ioDispatcher) { checkToolsIsInstalled() }
+	suspend fun isSetupCompleteAsync(): Boolean = !isSetupUnfinished && withContext(ioDispatcher) { checkToolsIsInstalled() }
 
 	private fun checkToolsIsInstalled(): Boolean =
 		IJdkDistributionProvider.getInstance().installedDistributions.isNotEmpty() &&

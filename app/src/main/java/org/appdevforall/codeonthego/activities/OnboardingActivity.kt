@@ -60,7 +60,6 @@ import org.appdevforall.codeonthego.utils.isAtLeastV
 import org.appdevforall.codeonthego.utils.isSystemInDarkMode
 import org.appdevforall.codeonthego.utils.isTestMode
 import org.appdevforall.codeonthego.utils.resolveAttr
-import org.appdevforall.codeonthego.viewmodel.InstallationState
 import org.appdevforall.codeonthego.viewmodel.InstallationViewModel
 import org.slf4j.LoggerFactory
 
@@ -159,7 +158,7 @@ class OnboardingActivity : AppIntro2() {
 			return
 		}
 
-		if (isSetupRunning || !PermissionsHelper.areAllPermissionsGranted(this) || !checkToolsIsInstalled()) {
+		if (installationViewModel.isSetupUnfinished || !PermissionsHelper.areAllPermissionsGranted(this) || !checkToolsIsInstalled()) {
 			addSlide(PermissionsFragment.newInstance(this))
 		}
 	}
@@ -258,7 +257,7 @@ class OnboardingActivity : AppIntro2() {
 	// The deep-link gate asks the weaker on-disk question because it runs on a cold-start main
 	// thread and cannot wait -- see SetupState.kt.
 	private fun isSetupCompleted(): Boolean =
-		!isSetupRunning &&
+		!installationViewModel.isSetupUnfinished &&
 			checkToolsIsInstalled() &&
 			PermissionsHelper.areAllPermissionsGranted(this)
 
@@ -277,11 +276,6 @@ class OnboardingActivity : AppIntro2() {
 
 		return false
 	}
-
-	// The JDK and the SDK are in place minutes before setup ends, so their presence alone would hand
-	// over to MainActivity while the terminal is still being configured.
-	private val isSetupRunning: Boolean
-		get() = installationViewModel.state.value is InstallationState.Installing
 
 	private suspend fun reloadJdkDistInfo(distConsumer: (List<JdkDistribution>) -> Unit) {
 		val distributionProvider = IJdkDistributionProvider.getInstance()

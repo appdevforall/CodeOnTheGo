@@ -8,6 +8,7 @@ import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -192,7 +193,8 @@ object AssetsInstallationHelper {
 			(installerJobs + prebuiltIndexJob).joinAll()
 
 			// then cancel progress updater
-			progressUpdater.cancel()
+			progressUpdater.cancelAndJoin()
+			onProgress(progress.snapshot())
 		} finally {
 			// Always run postInstall so zip/FS resources are closed (e.g. SplitAssetsInstaller.zipFile),
 			// and always clean up the staging dir -- on any exit path, including a preInstall
