@@ -352,6 +352,7 @@ object TooltipTag {
 	const val CAROUSEL_CHART_NETWORK = "carousel.chart.network"
 	const val CAROUSEL_CHART_POWER = "carousel.chart.power"
 	const val CAROUSEL_BATTERY = "carousel.battery"
+	const val CAROUSEL_BUILD_CORES = "carousel.buildcores"
 	const val CAROUSEL_AXIS_TIME = "carousel.axis.time"
 	const val CAROUSEL_RATE = "carousel.rate"
 	const val CAROUSEL_UNDOCKED = "carousel.undocked"

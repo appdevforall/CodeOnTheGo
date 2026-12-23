@@ -1903,6 +1903,7 @@
 	<string name="metrics_sampling_rate_entry">Every %1$s</string>
 	<string name="metrics_sampling_rate_unavailable">%1$s (needs a 64-bit device)</string>
 	<string name="metrics_title_power">Temperature and power</string>
+	<string name="metrics_build_cores">Build cores: %1$d of %2$d</string>
 	<!-- Markers drawn on the metrics charts when a build starts, finishes or fails (ADFA-5509). -->
 	<string name="metrics_annotation_build_started">Build started</string>
 	<string name="metrics_annotation_build_finished">Build finished</string>

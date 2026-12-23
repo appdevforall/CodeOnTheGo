@@ -132,6 +132,7 @@ class MetricsCarouselLayoutTest {
 		// was -- which is how the defect survived a test already named for it, and how the first
 		// version of this one passed with the fix removed.
 		binding.metricsBattery.isVisible = true
+		binding.metricsBuildCores.isVisible = true
 
 		binding.root.setUndocked(true)
 
@@ -169,10 +170,12 @@ class MetricsCarouselLayoutTest {
 		// know. Restoring it here would show a battery level over every other chart; the
 		// controller puts it back on the rebind that follows a dock.
 		binding.metricsBattery.isVisible = true
+		binding.metricsBuildCores.isVisible = true
 		binding.root.setUndocked(true)
 		binding.root.setUndocked(false)
 
 		assertThat(binding.metricsBattery.isVisible).isFalse()
+		assertThat(binding.metricsBuildCores.isVisible).isFalse()
 	}
 
 	@Test
