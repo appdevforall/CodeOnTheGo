@@ -105,18 +105,62 @@ class OutsideDeletesTest {
 	}
 
 	@Test
-	fun `once a delete ends, shared storage's index drops what it held under each folder`() {
+	fun `once a delete ends, the index drops what it held under each folder, but an emptied one's own entry stays`() {
+		val emptied = File(context.cacheDir, "Emptied").apply { mkdirs() }
 		var deleted = false
-		val asked = mutableListOf<Pair<File, Boolean>>()
+		// Each folder asked for, whether the delete had ended, and whether the folder's own entry stays.
+		val asked = mutableListOf<Triple<File, Boolean, Boolean>>()
 		mockkObject(MediaIndex)
-		every { MediaIndex.delete(any(), any(), any()) } answers { asked += secondArg<File>() to deleted }
+		every { MediaIndex.delete(any(), any(), any(), any()) } answers { asked += Triple(secondArg<File>(), deleted, arg<Boolean>(3)) }
 		try {
-			OutsideDeletes.during(context, listOf(work, clone)) { deleted = true }
+			OutsideDeletes.during(context, listOf(work, emptied)) { deleted = true }
 		} finally {
 			unmockkObject(MediaIndex)
 		}
 
-		assertThat(asked).containsExactly(work to true, clone to true)
+		assertThat(asked).containsExactly(Triple(work, true, false), Triple(emptied, true, true))
+	}
+
+	@Test
+	fun `a folder deleted twice, left by the first delete and emptied by the second, comes off the list`() {
+		// A stopped clone: the stop's delete ends while the clone still writes, and the clone's own ends after.
+		val folder = File(context.cacheDir, "Clone").apply { mkdirs() }
+		val pack = File(folder, "pack").apply { writeText("objects") }
+
+		OutsideDeletes.during(context, listOf(folder)) {}
+		OutsideDeletes.during(context, listOf(folder)) { pack.delete() }
+
+		assertThat(OutsideDeletes.pending(context)).isEmpty()
+	}
+
+	@Test
+	fun `turning Instant Wipe off clears even a list that cannot be read`() {
+		val list = unreadableList()
+		try {
+			OutsideDeletes.clear(context)
+		} finally {
+			if (list.exists()) Files.setPosixFilePermissions(list.toPath(), PosixFilePermissions.fromString("rw-------"))
+		}
+
+		assertThat(list.exists()).isFalse()
+	}
+
+	@Test
+	fun `after a wipe a list that cannot be read goes, since the wipe could not use it`() {
+		val list = unreadableList()
+		try {
+			OutsideDeletes.dropGone(context)
+		} finally {
+			if (list.exists()) Files.setPosixFilePermissions(list.toPath(), PosixFilePermissions.fromString("rw-------"))
+		}
+
+		assertThat(list.exists()).isFalse()
+	}
+
+	// A list naming a folder that is not there, which the app cannot read.
+	private fun unreadableList(): File {
+		runCatching { OutsideDeletes.during(context, listOf(work)) { error("ended by the wipe") } }
+		return OutsideDeletes.file(context).also { Files.setPosixFilePermissions(it.toPath(), emptySet()) }
 	}
 
 	@Test
@@ -133,21 +177,6 @@ class OutsideDeletesTest {
 		}
 
 		assertThat(OutsideDeletes.pending(context)).containsExactly(hidden)
-	}
-
-	@Test
-	fun `a list that cannot be read is left as it is`() {
-		runCatching { OutsideDeletes.during(context, listOf(work)) { error("ended by the wipe") } }
-		val list = OutsideDeletes.file(context)
-		Files.setPosixFilePermissions(list.toPath(), emptySet())
-		try {
-			OutsideDeletes.dropGone(context)
-		} finally {
-			// Gone if it was written over.
-			if (list.exists()) Files.setPosixFilePermissions(list.toPath(), PosixFilePermissions.fromString("rw-------"))
-		}
-
-		assertThat(OutsideDeletes.pending(context)).containsExactly(work)
 	}
 
 	@Test

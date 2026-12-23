@@ -133,6 +133,17 @@ class MediaIndexTest {
 	}
 
 	@Test
+	fun `keeping the folder, its own entry stays and what is under it goes`() {
+		val store = Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
+		val root = "/storage/emulated/0/Documents/Repo"
+		store.add(root, "$root/README.md", "$root/build/out.bin")
+
+		MediaIndex.delete(RuntimeEnvironment.getApplication().contentResolver, File(root), keepRoot = true)
+
+		assertThat(store.after.last()).containsExactly(root)
+	}
+
+	@Test
 	fun `a folder that is a link is left alone, and what it points to stays`() {
 		val store = Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
 		val photos = tmp.newFolder("DCIM")

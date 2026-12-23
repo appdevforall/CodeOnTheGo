@@ -40,24 +40,30 @@ object MediaIndex {
 	// MediaStore.MediaColumns.DATA, deprecated for reads; the delete still matches on it.
 	private const val UNDER = "(_data = ? OR _data LIKE ? ESCAPE '\\')"
 
+	// What is under the folder, not the folder's own entry.
+	private const val BELOW = "_data LIKE ? ESCAPE '\\'"
+
 	// Gradle's output goes in the second call: it is the biggest part and the least the user's.
 	private const val NOT_CACHE = "_data NOT LIKE '%/build/%' AND _data NOT LIKE '%/.gradle/%'"
 
 	/**
 	 * Deletes [root] and what MediaStore indexes under it, the user's files first, then, with [caches],
-	 * Gradle's output. A [root] that is a symbolic link is left alone: no delete of the app's follows a
-	 * link ([SecureShredder] removes the link only), and its canonical path would name what it points to.
-	 * Never throws.
+	 * Gradle's output. With [keepRoot], [root]'s own entry stays: MediaStore can delete a folder with its
+	 * entry, and a folder the app emptied but did not delete is the user's. A [root] that is a symbolic
+	 * link is left alone: no delete of the app's follows a link ([SecureShredder] removes the link only),
+	 * and its canonical path would name what it points to. Never throws.
 	 */
 	fun delete(
 		resolver: ContentResolver,
 		root: File,
 		caches: Boolean = true,
+		keepRoot: Boolean = false,
 	) {
 		if (runCatching { Files.isSymbolicLink(root.toPath()) }.getOrDefault(true)) return
 		val files = runCatching { files() }.getOrNull() ?: return
-		val args = runCatching { selectionArgs(root) }.getOrNull() ?: return
-		(if (caches) selections else selections.take(1)).forEach { selection -> runCatching { resolver.delete(files, selection, args) } }
+		val both = runCatching { selectionArgs(root) }.getOrNull() ?: return
+		val (chosen, args) = if (keepRoot) selectionsBelow to arrayOf(both[1]) else selections to both
+		(if (caches) chosen else chosen.take(1)).forEach { selection -> runCatching { resolver.delete(files, selection, args) } }
 	}
 
 	/** The selection's arguments: [root]'s path as MediaStore spells it (/storage/emulated/0, not /sdcard). */
@@ -68,6 +74,9 @@ object MediaIndex {
 
 	/** The selections [delete] runs, in order, for a test to run on a database of its own. */
 	internal val selections = listOf("$UNDER AND $NOT_CACHE", UNDER)
+
+	/** [selections] for [delete] with keepRoot: they take the second of [selectionArgs] alone. */
+	internal val selectionsBelow = listOf("$BELOW AND $NOT_CACHE", BELOW)
 
 	// A path's own _ and % would match any character.
 	private fun escape(path: String) = path.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

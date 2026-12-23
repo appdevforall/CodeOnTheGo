@@ -202,12 +202,15 @@ and leaves it the disguise for good. Instant, no dialog, no undo. The Settings a
   is the user's to manage. Each delete outside the projects folder, a stopped clone's or the offer's, is
   listed on disk while it runs (`OutsideDeletes`, separated by NUL, since a folder's name may hold a
   line break): a hide or a wipe that ends the IDE midway leaves the rest to the next wipe. Once it ends,
-  MediaStore drops what it indexed under each folder, as for the wipe (`MediaIndex`), and a folder still
-  there stays listed, so the next wipe tries it again, unless it is empty: a stopped clone into a folder
-  that was there already, empty, deletes what it wrote and leaves the folder, the user's. Each write
-  goes aside in a new file, renamed over the list, and a list that cannot be read is left as it is. So
-  the list can outlive a wipe, naming in the disguise's storage a folder that survived it, until a later
-  wipe deletes the folder. Turning Instant Wipe off clears the list.
+  MediaStore drops what it indexed under each folder, as for the wipe (`MediaIndex`; a folder that is a
+  symbolic link is left alone, as every delete leaves one), and a folder still there stays listed, so
+  the next wipe tries it again, unless it is empty: a stopped clone into a folder that was there
+  already, empty, deletes what it wrote and leaves the folder, the user's, with its MediaStore entry. A
+  folder is listed once, and comes off only when no other delete in the IDE still runs on it (a stopped
+  clone's has two, the stop's and the clone's own). Each write goes aside in a new file, renamed over
+  the list; a list that cannot be read counts as empty, as the wipe cannot use it either. So the list
+  can outlive a wipe, naming in the disguise's storage a folder that survived it, until a later wipe
+  deletes the folder. Turning Instant Wipe off clears the list.
 - **Turning it on** also turns telemetry off and stops build scans, as Instant Hide does (see Telemetry),
   and erases the crash log; while it is on no crash is written there.
 - **Neutralize** (`NeutralizationMarker`): every activity, not only the launcher, goes to the disguise
