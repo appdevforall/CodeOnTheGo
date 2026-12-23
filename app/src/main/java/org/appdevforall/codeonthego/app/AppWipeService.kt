@@ -124,7 +124,7 @@ class AppWipeService(
 				listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog()) +
 					listOf(db, File(db.path + "-wal"), File(db.path + "-shm")) + OutsideDeletes.pending(app),
 			isSecureTargetCache = GradleCacheDirs::isCache,
-			bulkDelete = { MediaIndex.delete(app.contentResolver, it) },
+			bulkDelete = { target, caches -> MediaIndex.delete(app.contentResolver, target, caches) },
 			// Then everything else the app keeps: the settings, the saved Git login, the terminal's home and
 			// prefix, the code indexes, the build output, the plugins and their data, the caches.
 			emptied = (listOf(app.dataDir) + listOfNotNull(deviceProtected) + shared).filterNotNull().distinct(),

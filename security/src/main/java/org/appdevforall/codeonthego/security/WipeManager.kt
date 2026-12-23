@@ -32,8 +32,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * @property isSecureTargetCache which directories within [secureTargets] to delete last (Gradle's caches
  *   in the projects, [GradleCacheDirs]): they are the biggest trees and the least the user's.
  * @property bulkDelete deletes, in a few calls, what shared storage's index (MediaStore) holds under a
- *   secure target, files and their index entries; asked before and after the file-by-file delete,
- *   which takes what the index missed. See [MediaIndex].
+ *   secure target, files and their index entries; asked before the file-by-file delete, which takes what
+ *   the index missed, for all but Gradle's caches, and after it with them. See [MediaIndex].
  * @property emptied everything else the app keeps, emptied whole, on a thread of its own: all of each
  *   folder goes but [keep].
  * @property keep the marker files that keep the install the disguise ([NeutralizationMarker]).
@@ -46,7 +46,7 @@ data class WipePlan(
 	val isSecureTargetCache: (File) -> Boolean = { false },
 	val forgetKeys: () -> Unit = {},
 	val first: List<File> = emptyList(),
-	val bulkDelete: (File) -> Unit = {},
+	val bulkDelete: (target: File, caches: Boolean) -> Unit = { _, _ -> },
 )
 
 /**
@@ -96,11 +96,12 @@ object WipeManager {
 		val secure: List<() -> Unit> =
 			plan.secureTargets.map { target ->
 				{
-					runCatching { plan.bulkDelete(target) }
+					// Not the caches yet: the user's files the index does not hold, such as .git, go before them.
+					runCatching { plan.bulkDelete(target, false) }
 					runCatching { shredded.addAndGet(SecureShredder.shredTree(target, isCacheDir = isCache)) }
 						.onFailure { runCatching { SecureShredder.deleteTree(target) } }
 					// The index entries of what the file-by-file delete took.
-					runCatching { plan.bulkDelete(target) }
+					runCatching { plan.bulkDelete(target, true) }
 				}
 			}
 		val private = { plan.emptied.forEach { deleted.addAndGet(runCatching { empty(it, plan.keep) }.getOrDefault(0)) } }

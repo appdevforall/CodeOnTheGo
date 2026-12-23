@@ -116,6 +116,17 @@ class MediaIndexTest {
 	}
 
 	@Test
+	fun `without the caches the user's files go, and Gradle's output stays for later`() {
+		val store = Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
+		val root = "/storage/emulated/0/Projects"
+		store.add(root, "$root/App/src/Main.kt", "$root/App/build/out.bin", "$root/App/.gradle/8.7/lock")
+
+		MediaIndex.delete(RuntimeEnvironment.getApplication().contentResolver, File(root), caches = false)
+
+		assertThat(store.after).containsExactly(listOf("$root/App/.gradle/8.7/lock", "$root/App/build/out.bin"))
+	}
+
+	@Test
 	fun `an index that refuses the deletes throws nothing, and each is still asked`() {
 		val store = Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
 		store.refusal = SecurityException("not the owner")

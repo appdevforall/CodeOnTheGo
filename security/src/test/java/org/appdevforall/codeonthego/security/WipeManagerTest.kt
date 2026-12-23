@@ -203,24 +203,26 @@ class WipeManagerTest {
 	}
 
 	@Test
-	fun `the index is asked to delete each secure target before and after the file-by-file delete`() {
+	fun `the index deletes each secure target but its caches before the file-by-file delete, and with them after`() {
 		val projects = tmp.newFolder("projects6").also { File(it, "App.kt").writeText("secret") }
 		val log = tmp.newFile("idelog.txt")
-		// Each call, with whether the target was still there.
-		val calls = CopyOnWriteArrayList<Pair<File, Boolean>>()
+		// Each call, with whether the target was still there, and whether the caches were asked for.
+		val calls = CopyOnWriteArrayList<Triple<File, Boolean, Boolean>>()
 
 		WipeManager.wipe(
 			WipePlan(
 				secureTargets = listOf(projects, log),
 				emptied = emptyList(),
 				keep = emptySet(),
-				bulkDelete = { calls += it to it.exists() },
+				bulkDelete = { target, caches -> calls += Triple(target, target.exists(), caches) },
 			),
 			dryRun = false,
 		)
 
-		assertThat(calls.filter { it.first == projects }).containsExactly(projects to true, projects to false).inOrder()
-		assertThat(calls.filter { it.first == log }).containsExactly(log to true, log to false).inOrder()
+		assertThat(calls.filter { it.first == projects })
+			.containsExactly(Triple(projects, true, false), Triple(projects, false, true))
+			.inOrder()
+		assertThat(calls.filter { it.first == log }).containsExactly(Triple(log, true, false), Triple(log, false, true)).inOrder()
 	}
 
 	@Test
@@ -232,7 +234,7 @@ class WipeManagerTest {
 				secureTargets = listOf(projects),
 				emptied = emptyList(),
 				keep = emptySet(),
-				bulkDelete = { throw StackOverflowError("MediaProvider") },
+				bulkDelete = { _, _ -> throw StackOverflowError("MediaProvider") },
 			),
 			dryRun = false,
 		)
@@ -252,7 +254,7 @@ class WipeManagerTest {
 				emptied = listOf(data.dir),
 				keep = emptySet(),
 				// Shared storage at its slowest: the projects wait until the private storage is empty, up to 5 s.
-				bulkDelete = {
+				bulkDelete = { _, _ ->
 					val until = System.nanoTime() + 5_000_000_000L
 					while (!emptiedMeanwhile && System.nanoTime() < until) {
 						emptiedMeanwhile = data.dir.list().isNullOrEmpty()

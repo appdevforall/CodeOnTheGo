@@ -41,13 +41,17 @@ object MediaIndex {
 	// Gradle's output goes in the second call: it is the biggest part and the least the user's.
 	private const val NOT_CACHE = "_data NOT LIKE '%/build/%' AND _data NOT LIKE '%/.gradle/%'"
 
-	/** Deletes [root] and everything MediaStore indexes under it, the user's files first. Never throws. */
+	/**
+	 * Deletes [root] and what MediaStore indexes under it, the user's files first, then, with [caches],
+	 * Gradle's output. Never throws.
+	 */
 	fun delete(
 		resolver: ContentResolver,
 		root: File,
+		caches: Boolean = true,
 	) {
 		val args = runCatching { selectionArgs(root) }.getOrNull() ?: return
-		selections.forEach { selection -> runCatching { resolver.delete(FILES, selection, args) } }
+		(if (caches) selections else selections.take(1)).forEach { selection -> runCatching { resolver.delete(FILES, selection, args) } }
 	}
 
 	/** The selection's arguments: [root]'s path as MediaStore spells it (/storage/emulated/0, not /sdcard). */
