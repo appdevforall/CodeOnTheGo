@@ -120,8 +120,8 @@ object AppProcessKiller {
 	): Int {
 		// pid -> start time when it was killed; null when its stat could not be read.
 		val killed = mutableMapOf<Int, Long?>()
-		// pid -> when it was first seen still unnamed.
-		val unnamedSince = mutableMapOf<Int, Long>()
+		// (pid, start time) -> when it was first seen still unnamed: a pid used again is another process.
+		val unnamedSince = mutableMapOf<Pair<Int, Long?>, Long>()
 		var sent = 0
 		val deadline = nowMs() + EXIT_WAIT_MS
 		var rounds = 0
@@ -129,9 +129,9 @@ object AppProcessKiller {
 			val now = nowMs()
 			// One unnamed for longer, or whose name cannot be told, is killed with the rest.
 			val running =
-				scan(procDir, myUid, myPid, uidOf, statOf, spared) { dir ->
+				scan(procDir, myUid, myPid, uidOf, statOf, spared) { dir, stat ->
 					runCatching { unnamed(dir) }.getOrDefault(false) &&
-						now - unnamedSince.getOrPut(dir.name.toInt()) { now } < EXIT_WAIT_MS
+						now - unnamedSince.getOrPut(dir.name.toInt() to stat?.startTime) { now } < EXIT_WAIT_MS
 				}
 			val fresh = running.filter { (pid, stat, born) -> !born && (pid !in killed || isNewProcess(killed[pid], stat)) }
 			if (fresh.isNotEmpty() && rounds < MAX_KILL_ROUNDS) {
@@ -173,14 +173,14 @@ object AppProcessKiller {
 		uidOf: (File) -> Int?,
 		statOf: (File) -> Stat?,
 		spared: (File) -> Boolean,
-		unnamed: (File) -> Boolean,
+		unnamed: (File, Stat?) -> Boolean,
 	): List<Running> =
 		procDir.listFiles().orEmpty().mapNotNull { dir ->
 			val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
 			if (pid == myPid || uidOf(dir) != myUid || runCatching { spared(dir) }.getOrDefault(false)) return@mapNotNull null
 			// An unreadable stat says nothing about the process: kill it anyway.
 			val stat = statOf(dir)
-			if (stat?.exited == true) null else Running(pid, stat, unnamed(dir))
+			if (stat?.exited == true) null else Running(pid, stat, unnamed(dir, stat))
 		}
 
 	/** Whether [stat] belongs to a process started after the one killed with [killedStartTime]. */

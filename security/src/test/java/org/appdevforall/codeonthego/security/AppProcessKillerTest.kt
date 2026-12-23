@@ -161,6 +161,51 @@ class AppProcessKillerTest {
 	}
 
 	@Test
+	fun `a pid used again is a new process, with two seconds of its own to take its name`() {
+		// The IDE does not exit, and 300, born at 1.9 s, keeps the call going: pid 200, named at once, is used
+		// again at 2.1 s by the game, named 40 ms later.
+		proc("100", myUid)
+		proc("200", myUid)
+		val unnamed = mutableSetOf("200")
+		val spared = mutableSetOf<String>()
+
+		killOthers(
+			spared = { it.name in spared },
+			unnamed = { it.name in unnamed },
+			onSleep = {
+				when (nowMs) {
+					10L -> {
+						unnamed -= "200"
+						spared += "200"
+					}
+
+					1_900L -> {
+						proc("300", myUid)
+						unnamed += "300"
+					}
+
+					2_100L -> {
+						stats["200"] = Stat('S', 2_000)
+						spared -= "200"
+						unnamed += "200"
+					}
+
+					2_140L -> {
+						unnamed -= "200"
+						spared += "200"
+					}
+				}
+			},
+			onKill = { pid ->
+				if (pid != 100) exit(pid)
+				Kill.SENT
+			},
+		)
+
+		assertThat(killed).containsExactly(100, 300).inOrder()
+	}
+
+	@Test
 	fun `a process still unnamed after two seconds is killed, and so is one whose name cannot be told`() {
 		proc("100", myUid)
 		proc("200", myUid)
