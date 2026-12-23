@@ -13,8 +13,8 @@ may call.
 | `Inject exit` | Two three-finger taps 0.5 s apart | Leaves the disguise |
 | `Inject circle` | A one-finger circle, 80% of the screen wide, in 0.9 s | Instant Wipe, when armed: **deletes everything the app keeps** |
 
-The gestures are centred on the screen, which the injector reads; `circle cx cy r` places the circle by
-hand, in pixels. Tested on a Pixel 8a running Android 17.
+The gestures are centred on the screen, whose size the injector reads from `wm size` and prints;
+`circle cx cy r` places the circle by hand, in pixels. Tested on a Pixel 8a running Android 17.
 
 ## Build
 

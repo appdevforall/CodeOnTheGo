@@ -1,13 +1,15 @@
-import android.content.res.Resources;
 import android.hardware.input.InputManager;
 import android.os.SystemClock;
-import android.util.DisplayMetrics;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.MotionEvent;
 import android.view.MotionEvent.PointerCoords;
 import android.view.MotionEvent.PointerProperties;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.lang.reflect.Method;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Injects the Instant Hide and Instant Wipe gestures with real multi-touch and timing, which
@@ -34,22 +36,23 @@ public class Inject {
 		inputManager = getInstance.invoke(null);
 		injectInputEvent = c.getMethod("injectInputEvent", InputEvent.class, int.class);
 
-		DisplayMetrics screen = Resources.getSystem().getDisplayMetrics();
-		float cx = screen.widthPixels / 2f;
-		float cy = screen.heightPixels / 2f;
+		int[] screen = screenSize();
+		float cx = screen[0] / 2f;
+		float cy = screen[1] / 2f;
 		// The circle must be at least 70% of the screen wide (GestureDetectorHelper.MIN_CIRCLE_WIDTH_FRACTION).
-		float r = screen.widthPixels * 0.4f;
+		float r = screen[0] * 0.4f;
 		if (args.length == 4) {
 			cx = Float.parseFloat(args[1]);
 			cy = Float.parseFloat(args[2]);
 			r = Float.parseFloat(args[3]);
 		}
+		System.out.println("screen " + screen[0] + "x" + screen[1] + ", centre " + cx + "," + cy + ", radius " + r);
 		switch (args.length > 0 ? args[0] : "") {
 			case "hide":
-				threeFingerTaps(1, cx, cy, screen.widthPixels * 0.19f);
+				threeFingerTaps(1, cx, cy, screen[0] * 0.19f);
 				break;
 			case "exit":
-				threeFingerTaps(2, cx, cy, screen.widthPixels * 0.19f);
+				threeFingerTaps(2, cx, cy, screen[0] * 0.19f);
 				break;
 			case "circle":
 				circle(cx, cy, r);
@@ -77,6 +80,27 @@ public class Inject {
 				0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
 		injectInputEvent.invoke(inputManager, event, WAIT_FOR_FINISH);
 		event.recycle();
+	}
+
+	/**
+	 * The screen's width and height in pixels, from `wm size` (an override size, when set, over the
+	 * physical one). Resources.getSystem() cannot tell: under app_process its metrics are 0x0.
+	 */
+	private static int[] screenSize() throws Exception {
+		Process wm = Runtime.getRuntime().exec(new String[] {"wm", "size"});
+		Pattern size = Pattern.compile("(Physical|Override) size: (\\d+)x(\\d+)");
+		int[] found = null;
+		try (BufferedReader out = new BufferedReader(new InputStreamReader(wm.getInputStream()))) {
+			for (String line; (line = out.readLine()) != null; ) {
+				Matcher m = size.matcher(line);
+				if (m.find() && (found == null || m.group(1).equals("Override"))) {
+					found = new int[] {Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))};
+				}
+			}
+		}
+		wm.waitFor();
+		if (found == null) throw new IllegalStateException("`wm size` gave no size: pass circle cx cy r");
+		return found;
 	}
 
 	/** One finger round a full circle and a bit more (375 degrees) in 0.9 s, 36 moves. */
