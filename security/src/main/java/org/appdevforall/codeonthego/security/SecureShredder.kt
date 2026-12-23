@@ -170,13 +170,16 @@ object SecureShredder {
 					): FileVisitResult = deleteAndContinue(file)
 
 					// A folder the owner could not list is opened only here: the walk lists a folder before it
-					// visits it. Opened up, it is deleted on its own.
+					// visits it. Opened up, it is deleted on its own; one still unreadable (another owner, a rule
+					// of the storage layer) is not walked again, which would never end.
 					override fun visitFileFailed(
 						file: Path,
 						exc: IOException,
 					): FileVisitResult {
 						val folder = Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)
-						if (folder && !Files.isReadable(file) && openUp(file.toFile())) deleteTree(file.toFile())
+						if (folder && !Files.isReadable(file) && openUp(file.toFile()) && Files.isReadable(file)) {
+							deleteTree(file.toFile())
+						}
 						return deleteAndContinue(file)
 					}
 

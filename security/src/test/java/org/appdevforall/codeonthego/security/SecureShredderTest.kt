@@ -23,6 +23,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 
 class SecureShredderTest {
 	@get:Rule
@@ -250,6 +251,27 @@ class SecureShredderTest {
 		val readOnly = listOf("go", "go/pkg", "go/pkg/mod", "go/pkg/mod/example.com", "go/pkg/mod/example.com/secret@v1.0.0")
 		assertThat(changed).containsExactlyElementsIn(readOnly + readOnly.map { "../home2/$it" })
 		assertThat(home.exists()).isFalse()
+	}
+
+	@Test
+	fun `a folder still unreadable once opened up is not walked again`() {
+		// A storage layer that takes the change of mode and ignores it: the folder stays sealed.
+		val home = sealedTree()
+		val sealed = File(home, "sealed")
+		var changes = 0
+		val change = SecureShredder.changeMode
+		SecureShredder.changeMode = {
+			changes++
+			true
+		}
+		try {
+			SecureShredder.deleteTree(home)
+		} finally {
+			SecureShredder.changeMode = change
+			Files.setPosixFilePermissions(sealed.toPath(), PosixFilePermissions.fromString("rwx------"))
+		}
+
+		assertThat(changes).isEqualTo(1)
 	}
 
 	@Test
