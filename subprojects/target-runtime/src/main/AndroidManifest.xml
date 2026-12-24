@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+	<!-- The caller check looks up CoGo's package on Android 11+. -->
+	<queries>
+		<package android:name="org.appdevforall.codeonthego" />
+	</queries>
+
 	<application>
 		<!-- initOrder: Integer.MAX_VALUE, so the debugger attaches before the app's own providers
 			and Application.onCreate run.

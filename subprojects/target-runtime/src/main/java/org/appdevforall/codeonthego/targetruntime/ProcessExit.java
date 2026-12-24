@@ -9,6 +9,8 @@ import android.os.Process;
 /**
  * Ends this process for CoGo's debug launch, closing the app's tasks first.
  *
+ * CoGo must call exitProcess (and armJdwp) through acquireUnstableContentProviderClient(authority) and ContentProviderClient.call, never ContentResolver.call: a stable provider reference makes ActivityManager kill CoGo when this process dies.
+ *
  * Killed with an activity on screen, the process leaves Android to clean that activity up after the death: it either starts the process again for it, unarmed, or removes its task, taking with it the activity CoGo has just started there (ADFA-7162). With no task left there is nothing to restart or remove.
  */
 final class ProcessExit {

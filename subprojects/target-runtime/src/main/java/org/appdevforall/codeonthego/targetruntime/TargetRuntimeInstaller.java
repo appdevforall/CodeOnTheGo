@@ -17,6 +17,9 @@ import java.io.File;
 public final class TargetRuntimeInstaller extends ContentProvider {
 
 	// Contract with CoGo's debug launcher, which declares the same values.
+	// CoGo must make both calls through acquireUnstableContentProviderClient(authority) and
+	// ContentProviderClient.call, never ContentResolver.call: a stable provider reference makes
+	// ActivityManager kill CoGo when this process dies.
 
 	/** Appended to the applicationId to form this provider's authority. */
 	public static final String AUTHORITY_SUFFIX = ".cotg-target-runtime";
