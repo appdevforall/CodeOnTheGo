@@ -78,8 +78,8 @@ switches off every component of the app's that runs in the IDE's process (`IdeCo
 broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, and the system
 file picker no longer lists the IDE's documents provider: that root, the terminal's home folder, showed
 under the app's real name and icon, and anyone could browse it while the app was hidden. The disguise's
-own process keeps its components; the launcher aliases, and the activity they open, are
-`LauncherAliasManager`'s. The exit switches the components back to what the manifest declares before it
+own process keeps its components, the stealth icon's `StealthSplashActivity` among them; the launcher
+aliases are `LauncherAliasManager`'s, and `LauncherActivity`, which the real icon opens, is left on. The exit switches the components back to what the manifest declares before it
 starts the IDE. Only WorkManager sets one of them at run time, its job service, which it switches on
 again whenever it starts. Both run under one lock, and a switch-off that comes after the exit leaves the
 components on.
@@ -112,9 +112,12 @@ After the exit gesture each shows its own again on its next update.
 
 The real launcher activity is `LauncherActivity`, with no launcher filter. The default alias is named
 `org.appdevforall.codeonthego.activities.SplashActivity`, the launcher component from before Instant
-Hide, so `adb shell am start -n` commands that name it keep working. The five stealth aliases share
-the target. The
-disguise's Recents entry uses this device's stealth alias icon (`LauncherAliasManager.stealthIcon`).
+Hide, so `adb shell am start -n` commands that name it keep working. The five stealth aliases target
+`StealthSplashActivity`, in `:disguise`, whose splash theme (`AppTheme.Splash.Stealth`) has no Code On
+the Go logo: the system paints the starting window from the activity's theme before any app code runs,
+and `LauncherActivity`'s shows the IDE's. It shows the disguise and starts nothing of the IDE. It is not
+exported, so no other app can start it and, through `showDisguise`, close the IDE. The disguise's
+Recents entry uses this device's stealth alias icon (`LauncherAliasManager.stealthIcon`).
 
 ## Screenshot / Recents masking
 
@@ -152,9 +155,6 @@ stays on the empty device-protected storage.
 
 The three-finger tap is seen on an activity's own window only: a dialog or popup over it takes its own
 touches. The screen-off and face-down triggers still work there.
-
-The stealth icon opens `LauncherActivity`, in the IDE's process, which the disguise then ends again;
-its `Application` and libraries start up meanwhile, showing nothing.
 
 ## Pieces
 
