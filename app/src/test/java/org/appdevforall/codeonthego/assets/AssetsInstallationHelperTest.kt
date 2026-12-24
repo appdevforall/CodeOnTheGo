@@ -14,6 +14,7 @@ import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -90,9 +91,10 @@ class AssetsInstallationHelperTest {
 	fun `the setup marker exists while setup runs and is gone once it succeeds`() =
 		runBlocking {
 			var markedWhileRunning = false
-			coEvery {
-				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
-			} coAnswers { markedWhileRunning = SetupMarker.exists() }
+			stubInstaller()
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers {
+				markedWhileRunning = SetupMarker.exists()
+			}
 
 			assertEquals(AssetsInstallationHelper.Result.Success, helper.install(ctx))
 
@@ -103,13 +105,41 @@ class AssetsInstallationHelperTest {
 	@Test
 	fun `the setup marker stays after setup failed`() =
 		runBlocking {
-			coEvery {
-				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
-			} throws IOException("failed")
+			stubInstaller()
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } throws IOException("failed")
 
 			assertTrue(helper.install(ctx) is Failure)
 
 			assertTrue(SetupMarker.exists())
+		}
+
+	@Test
+	fun `a run that waited for a successful one does not install again`() =
+		runBlocking {
+			val firstStarted = CompletableDeferred<Unit>()
+			val firstMayEnd = CompletableDeferred<Unit>()
+			var runs = 0
+			coEvery {
+				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			} coAnswers {
+				runs++
+				firstStarted.complete(Unit)
+				firstMayEnd.await()
+			}
+
+			val first = async { helper.install(ctx) }
+			firstStarted.await()
+			// Undispatched, so that it is waiting for the first run before that one ends.
+			val second = async(start = CoroutineStart.UNDISPATCHED) { helper.install(ctx) }
+			firstMayEnd.complete(Unit)
+
+			assertEquals(AssetsInstallationHelper.Result.Success, first.await())
+			assertEquals(AssetsInstallationHelper.Result.Success, second.await())
+			assertEquals(1, runs)
+
+			// Only a run that waited is skipped.
+			helper.install(ctx)
+			assertEquals(2, runs)
 		}
 
 	@Test
@@ -141,6 +171,24 @@ class AssetsInstallationHelperTest {
 			assertEquals(AssetsInstallationHelper.Result.Success, second.await())
 			assertEquals(listOf("first ended", "second started"), events)
 		}
+
+	/** Lets the real doInstall() run, with everything it needs from a device stubbed. */
+	private fun stubInstaller() {
+		mockkObject(IDEBuildConfigProvider.Companion)
+		mockkStatic(Brotli4jLoader::class)
+		mockkObject(SplitAssetsInstaller)
+		mockkObject(PrebuiltLibraries.Companion)
+
+		val buildConfigProvider = mockk<IDEBuildConfigProvider>(relaxed = true)
+		every { buildConfigProvider.cpuArch } returns CpuArch.AARCH64
+		every { IDEBuildConfigProvider.getInstance() } returns buildConfigProvider
+		every { Brotli4jLoader.ensureAvailability() } just Runs
+		every { PrebuiltLibraries.fromAssets(any()) } returns null
+
+		coEvery { SplitAssetsInstaller.preInstall(any(), any()) } just Runs
+		// The real one needs Environment.init().
+		coEvery { SplitAssetsInstaller.postInstall(any(), any()) } just Runs
+	}
 
 	private fun assertMissingAssetFailure(result: AssetsInstallationHelper.Result): Failure {
 		assertTrue("Expected Result.Failure", result is Failure)
@@ -202,32 +250,12 @@ class AssetsInstallationHelperTest {
 			// Run via :app:testV8DebugUnitTest, which satisfies that -- a bare aggregate `test`
 			// task fanning out to other build variants would silently bypass this stub instead
 			// of exercising the intended code path.
-			mockkObject(IDEBuildConfigProvider.Companion)
-			mockkStatic(Brotli4jLoader::class)
-			mockkObject(SplitAssetsInstaller)
-
-			// doInstall() looks up the build's CpuArch before reaching preInstall; the
-			// real IDEBuildConfigProviderImpl needs a live BaseApplication instance to
-			// do that, which isn't available in this unit test, so stub it directly.
-			val buildConfigProvider = mockk<IDEBuildConfigProvider>(relaxed = true)
-			every { buildConfigProvider.cpuArch } returns CpuArch.AARCH64
-			every { IDEBuildConfigProvider.getInstance() } returns buildConfigProvider
-
-			// doInstall() also loads the Brotli native library before reaching
-			// preInstall; it isn't available in this unit test either.
-			every { Brotli4jLoader.ensureAvailability() } just Runs
+			stubInstaller()
 
 			val stagingDirSlot = slot<Path>()
 			coEvery {
 				SplitAssetsInstaller.preInstall(any(), capture(stagingDirSlot))
 			} throws FileNotFoundException("assets-arm64-v8a.zip")
-
-			// Stubbed (rather than left to call the real implementation) because the
-			// real postInstall() chmods paths under Environment.BUILD_TOOLS_DIR, which
-			// requires Environment.init() -- unrelated to what this test verifies.
-			coEvery {
-				SplitAssetsInstaller.postInstall(any(), any())
-			} just Runs
 
 			assertMissingAssetFailure(helper.install(ctx))
 
@@ -239,6 +267,7 @@ class AssetsInstallationHelperTest {
 				"Expected staging directory to be deleted even though preInstall failed",
 				Files.exists(stagingDirSlot.captured),
 			)
+			assertFalse("Nothing was changed, so the install must not be marked unfinished", SetupMarker.exists())
 		}
 
 	@Test
