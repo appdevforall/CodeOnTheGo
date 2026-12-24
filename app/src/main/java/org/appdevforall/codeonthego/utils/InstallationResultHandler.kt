@@ -17,14 +17,12 @@
 
 package org.appdevforall.codeonthego.utils
 
+import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
-import android.content.IntentSender
 import android.content.pm.PackageInstaller
 import android.net.Uri
-import androidx.core.app.PendingIntentCompat
+import androidx.core.os.BundleCompat
 import org.appdevforall.codeonthego.services.InstallationResultReceiver
 import org.slf4j.LoggerFactory
 
@@ -36,14 +34,17 @@ import org.slf4j.LoggerFactory
 object InstallationResultHandler {
 	private val log = LoggerFactory.getLogger(InstallationResultHandler::class.java)
 
+	/** EXTRA_STATUS default; 0 would read a missing status as STATUS_SUCCESS. */
+	private const val STATUS_MISSING = Int.MIN_VALUE
+
 	@JvmStatic
 	fun onResult(
 		context: Activity?,
 		intent: Intent?,
-	): String? {
+	): InstallationOutcome {
 		if (context == null || intent == null || intent.action != InstallationResultReceiver.ACTION_INSTALL_STATUS) {
 			log.warn("Invalid broadcast received. action={}", intent?.action)
-			return null
+			return InstallationOutcome.NoAction
 		}
 
 		log.debug("onResult: intent={}, intent.extras={}", intent, intent.extras)
@@ -52,65 +53,111 @@ object InstallationResultHandler {
 			intent.extras
 				?: run {
 					log.warn("Invalid intent received in broadcast")
-					return null
+					return InstallationOutcome.NoAction
 				}
 
 		val packageName = extras.getString(PackageInstaller.EXTRA_PACKAGE_NAME)
-		val status = extras.getInt(PackageInstaller.EXTRA_STATUS)
+		val status = extras.getInt(PackageInstaller.EXTRA_STATUS, STATUS_MISSING)
 		val message = extras.getString(PackageInstaller.EXTRA_STATUS_MESSAGE)
+		val quickBuild = extras.getBoolean(ApkInstaller.EXTRA_SUPPRESS_POST_INSTALL_LAUNCH, false)
 
 		return when (status) {
 			PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-				log.debug("PENDING_USER_ACTION: extras={}", extras)
-				@Suppress("DEPRECATION")
-				extras.get(Intent.EXTRA_INTENT)?.let { intent ->
-					if (intent is Intent) {
-						if ((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != Intent.FLAG_ACTIVITY_NEW_TASK) {
-							intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-						}
-						log.debug("startingActivity: intent={}, intent.extras={}", intent, intent.extras)
-						context.startActivity(intent)
-					}
+				val confirm = BundleCompat.getParcelable(extras, Intent.EXTRA_INTENT, Intent::class.java)
+				if (confirm == null) {
+					log.error("PENDING_USER_ACTION without a confirmation intent: extras={}", extras)
+					failure(PackageInstaller.STATUS_FAILURE, packageName, quickBuild)
+				} else {
+					// Never suppressed for Quick Build: only CoGo can raise the confirm screen.
+					confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+					log.debug("startingActivity: intent={}, intent.extras={}", confirm, confirm.extras)
+					context.startActivity(confirm)
+					InstallationOutcome.NoAction
 				}
-				null
 			}
 
 			PackageInstaller.STATUS_SUCCESS -> {
-				if (extras.getBoolean(ApkInstaller.EXTRA_SUPPRESS_POST_INSTALL_LAUNCH, false)) {
-					// A Quick Build proxy-app install (ADFA-4128): the session switches to
-					// the proxy app itself on provisioning success, so returning null here
-					// keeps the generic launch-after-install from firing a second launch
-					// of the app the user just watched appear.
-					log.info("Package {} installed; post-install launch suppressed (Quick Build)", packageName)
-					null
-				} else {
-					log.info("Package installed successfully!")
-					packageName
-				}
-			}
-
-			PackageInstaller.STATUS_FAILURE,
-			PackageInstaller.STATUS_FAILURE_ABORTED,
-			PackageInstaller.STATUS_FAILURE_BLOCKED,
-			PackageInstaller.STATUS_FAILURE_CONFLICT,
-			PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,
-			PackageInstaller.STATUS_FAILURE_INVALID,
-			PackageInstaller.STATUS_FAILURE_STORAGE,
-			-> {
-				log.error(
-					"Package installation failed with status code {} and message {}",
-					status,
-					message,
-				)
-				null
+				success(packageName, quickBuild)
 			}
 
 			else -> {
-				log.warn("Invalid status code received in broadcast: {}", status)
-				null
+				log.error("Package installation failed with status code {} and message {}", status, message)
+				failure(status, packageName, quickBuild)
 			}
 		}
 	}
+
+	private fun success(
+		packageName: String?,
+		quickBuild: Boolean,
+	): InstallationOutcome {
+		if (quickBuild) {
+			// A Quick Build proxy-app install (ADFA-4128): the session switches to the proxy
+			// app itself on provisioning success, so launching here would launch it twice.
+			log.info("Package {} installed; post-install launch suppressed (Quick Build)", packageName)
+			return InstallationOutcome.NoAction
+		}
+		if (packageName.isNullOrBlank()) {
+			log.warn("Package installed, but the broadcast carried no package name to launch")
+			return InstallationOutcome.NoAction
+		}
+		log.info("Package {} installed successfully", packageName)
+		return InstallationOutcome.Success(packageName)
+	}
+
+	private fun failure(
+		status: Int,
+		packageName: String?,
+		quickBuild: Boolean,
+	): InstallationOutcome {
+		if (quickBuild) {
+			// InstallationEventFlow receives this same broadcast and reports the failure itself.
+			log.info("Install failure (status {}) left to Quick Build", status)
+			return InstallationOutcome.NoAction
+		}
+		return failureFor(status, packageName)
+	}
+
+	// STATUS_FAILURE_TIMEOUT is a compile-time constant; platforms that predate it never send it.
+	@SuppressLint("InlinedApi")
+	private fun failureFor(
+		status: Int,
+		packageName: String?,
+	): InstallationOutcome.Failure =
+		when (status) {
+			PackageInstaller.STATUS_FAILURE_ABORTED -> {
+				InstallationOutcome.Failure.Aborted
+			}
+
+			PackageInstaller.STATUS_FAILURE_BLOCKED -> {
+				InstallationOutcome.Failure.Blocked
+			}
+
+			PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+				InstallationOutcome.Failure.Conflict(packageName?.takeIf { it.isNotBlank() })
+			}
+
+			PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> {
+				InstallationOutcome.Failure.Incompatible
+			}
+
+			PackageInstaller.STATUS_FAILURE_INVALID -> {
+				InstallationOutcome.Failure.Invalid
+			}
+
+			PackageInstaller.STATUS_FAILURE_STORAGE -> {
+				InstallationOutcome.Failure.Storage
+			}
+
+			PackageInstaller.STATUS_FAILURE_TIMEOUT -> {
+				InstallationOutcome.Failure.Timeout
+			}
+
+			// STATUS_FAILURE, a missing status, and any code newer than this build.
+			else -> {
+				InstallationOutcome.Failure.Unknown
+			}
+		}
 
 	/**
 	 * Returns the conflicting package name when an ordinary (non-Quick-Build) install fails with
