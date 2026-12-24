@@ -61,6 +61,12 @@ class InstallationViewModel(
 	val isSetupUnfinished: Boolean
 		get() = _state.value is Installing || _state.value is InstallationError
 
+	/**
+	 * Whether the user has been told why the last setup failed. Kept here, not in the screen, because
+	 * a font size or dark mode change recreates the screen, and a retry can fail with no screen started.
+	 */
+	var isFailureShown = false
+
 	private val _events = MutableSharedFlow<InstallationEvent>()
 	val events = _events.asSharedFlow()
 
@@ -83,6 +89,7 @@ class InstallationViewModel(
 		// Set before launching, so that a retry shows its progress at once instead of the previous
 		// attempt's error, and OnboardingActivity knows not to leave while setup runs.
 		_installationProgress.value = null
+		isFailureShown = false
 		setupStartedAt = SystemClock.elapsedRealtime()
 		_state.update { Installing() }
 

@@ -29,6 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 /** The onboarding slide has a different parent for its content in each of these layouts. */
 @RunWith(RobolectricTestRunner::class)
@@ -95,20 +96,62 @@ class PermissionsFragmentSetupPanelTest {
 
 	@Test
 	@Config(qualifiers = "w360dp-h720dp-port")
-	fun `the same failure after a retry is shown again`() =
-		withPermissionsSlide { activity, _ ->
+	fun `a retry that fails the same way in the background is shown again`() =
+		withPermissionsSlide { activity, controller ->
 			mockkStatic(Activity::showErrorBar)
 			every { any<Activity>().showErrorBar(any()) } returns mockk(relaxed = true)
 			val viewModel = ViewModelProvider(activity)[InstallationViewModel::class.java]
 
-			repeat(2) {
-				setState(viewModel, InstallationState.Installing())
-				shadowOf(Looper.getMainLooper()).idle()
-				setState(viewModel, InstallationState.InstallationError("out of space"))
-				shadowOf(Looper.getMainLooper()).idle()
-			}
-			verify(exactly = 2) { any<Activity>().showErrorBar("out of space") }
+			failSetup(viewModel, activity)
+			verify(exactly = 1) { any<Activity>().showErrorBar(any()) }
+
+			controller.pause().stop()
+			failSetup(viewModel, activity)
+			controller.restart().start().resume()
+			shadowOf(Looper.getMainLooper()).idle()
+			verify(exactly = 2) { any<Activity>().showErrorBar(any()) }
 		}
+
+	@Test
+	@Config(qualifiers = "w360dp-h720dp-port")
+	fun `a dismissed failure stays dismissed when the screen is recreated`() = assertBarsAfterRecreation(dismissed = true, expected = 1)
+
+	@Test
+	@Config(qualifiers = "w360dp-h720dp-port")
+	fun `a failure still on the screen is shown again when the screen is recreated`() =
+		assertBarsAfterRecreation(dismissed = false, expected = 2)
+
+	private fun assertBarsAfterRecreation(
+		dismissed: Boolean,
+		expected: Int,
+	) = withPermissionsSlide { activity, controller ->
+		val errorBar = mockk<Flashbar>(relaxed = true)
+		every { errorBar.isShown() } returns !dismissed
+		mockkStatic(Activity::showErrorBar)
+		every { any<Activity>().showErrorBar(any()) } returns errorBar
+		val viewModel = ViewModelProvider(activity)[InstallationViewModel::class.java]
+		failSetup(viewModel, activity)
+
+		controller.recreate()
+		shadowOf(Looper.getMainLooper()).idle()
+
+		verify(exactly = expected) { any<Activity>().showErrorBar(any()) }
+	}
+
+	/** Robolectric reports no free storage, so a real setup run fails at once, with the same message each time. */
+	private fun failSetup(
+		viewModel: InstallationViewModel,
+		activity: Activity,
+	) {
+		viewModel.startIdeSetup(activity)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (viewModel.state.value !is InstallationState.InstallationError && System.nanoTime() < deadline) {
+			Thread.sleep(5)
+			shadowOf(Looper.getMainLooper()).idle()
+		}
+		assertThat(viewModel.state.value).isInstanceOf(InstallationState.InstallationError::class.java)
+		shadowOf(Looper.getMainLooper()).idle()
+	}
 
 	private fun assertPanelReplacesPermissions() =
 		withPermissionsSlide { activity, _ ->

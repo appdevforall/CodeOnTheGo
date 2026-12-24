@@ -91,9 +91,6 @@ class PermissionsFragment :
 	private var recyclerView: RecyclerView? = null
 	private var finishButton: MaterialButton? = null
 	private var errorBar: Flashbar? = null
-
-	/** The failure already shown, so that coming back to the app does not bring back a dismissed bar. */
-	private var shownFailure: String? = null
 	private lateinit var pulseAnimation: Animation
 
 	private val storagePermissionRequestLauncher =
@@ -230,7 +227,6 @@ class PermissionsFragment :
 				// The bar has no time limit and would cover the setup panel.
 				errorBar?.dismiss()
 				errorBar = null
-				shownFailure = null
 			}
 
 			is InstallationState.InstallationComplete -> {
@@ -242,8 +238,8 @@ class PermissionsFragment :
 			is InstallationState.InstallationError -> {
 				enableFinishButton()
 				finishButton?.text = getString(R.string.finish_installation)
-				if (state.errorMessage != shownFailure) {
-					shownFailure = state.errorMessage
+				if (!viewModel.isFailureShown) {
+					viewModel.isFailureShown = true
 					showError(state.errorMessage)
 				}
 			}
@@ -257,6 +253,11 @@ class PermissionsFragment :
 
 	override fun onDestroyView() {
 		super.onDestroyView()
+		// The bar goes away with the activity. If the user had not dismissed it, the next one shows it again.
+		if (errorBar?.let { it.isShown() || it.isShowing() } == true) {
+			viewModel.isFailureShown = false
+		}
+		errorBar = null
 		privacyDialog?.dismiss()
 		privacyDialog = null
 		consentResolutionJob = null
