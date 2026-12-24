@@ -138,8 +138,10 @@ class TelemetryOffTest {
 		main.idle()
 		worker.join(5_000)
 
-		assertThat(lifecycle.observerCount).isEqualTo(observers)
 		assertThat(worker.isAlive).isFalse()
+		// A start that threw adds no observer either; it would pass the check below without the fix.
+		failure.get()?.let { throw it }
+		assertThat(lifecycle.observerCount).isEqualTo(observers)
 	}
 
 	@Test
