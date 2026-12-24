@@ -61,7 +61,21 @@ class EmergencyHidingConfig(
 	init {
 		addPreference(InstantHide())
 		addPreference(InstantWipe())
+		addPreference(BuiltAppsNotice())
 	}
+}
+
+/**
+ * Says that the apps the user built and installed stay in view, and to uninstall them: each is an app of
+ * its own, and Android lets one app uninstall another only once the user confirms.
+ */
+@Parcelize
+class BuiltAppsNotice(
+	override val key: String = "idepref_security_builtApps",
+	override val title: Int = R.string.idepref_security_builtApps_title,
+	override val summary: Int? = R.string.idepref_security_builtApps_summary,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference = super.onCreatePreference(context).apply { isSelectable = false }
 }
 
 @Parcelize

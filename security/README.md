@@ -316,6 +316,10 @@ A hide ends the IDE wherever it is. A Git operation cut short can leave a `.lock
 `.git` folder, and Git then refuses that repository until the file is deleted; a clone into the projects
 folder leaves the folder it was writing, which a new clone into it refuses as not empty.
 
+Apps the user built and installed stay in view while hidden: each is an app of its own, and Android
+lets one app uninstall another only once the user confirms. Settings says so below the switch, and to
+uninstall them (`BuiltAppsNotice`).
+
 Apps the user built and installed stay installed after a wipe: Android lets one app uninstall another
 only once the user confirms, and the dialog would name the wipe.
 

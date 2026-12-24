@@ -13,6 +13,10 @@
 	<string name="idepref_security_instantWipe_title">Instant Wipe</string>
 	<string name="idepref_security_instantWipe_summary">Permanently delete all projects and everything else the app keeps on a full-circle gesture.
 		Instant, with no confirmation and no undo.</string>
+	<!-- Below the switch, always shown: an app the user built and installed is a separate app, which no disguise reaches. -->
+	<string name="idepref_security_builtApps_title">Apps you built</string>
+	<string name="idepref_security_builtApps_summary">Instant Hide doesn\'t hide apps you built and installed: anyone who looks through the
+		phone can see them. Uninstall them.</string>
 
 	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation. It says "delete", not "securely
 		erase": nothing is overwritten. -->
