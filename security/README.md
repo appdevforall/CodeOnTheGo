@@ -174,7 +174,8 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   it treats the IDE, since a wipe that waits matters more than a hide that does. The game's process is
   loaded too (`DisguiseLink`, above), so the wipe starts the game in a process already running under
   its own name. Turning Instant Wipe off unbinds it, and so does the IDE's process ending
-  (a hide, or Android reclaiming it): with no wipe started or asked for, its process ends.
+  (a hide, or Android reclaiming it): with no wipe started or asked for, its process ends. A binding
+  Android gave up, to the wiper or to the game's process, is replaced on the next bind.
 - **Trigger** (`AppWipeService.trigger`): writes the `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
   markers, sets the hidden flag, switches to the stealth icon, closes the floating windows and masks the
   notifications as a hide does, starts the disguise with the wipe asked for (`Wiper.intent`), then sends
@@ -233,7 +234,8 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   so an error there still wipes.
 - **Only the projects folder**: the wipe deletes projects only there, so while Instant Wipe is on no
   project can be opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder
-  is checked, so its name cannot lead out), and the editor closes one left open. Turning it on stops a
+  is checked, so its name cannot lead out), and the editor closes one left open, without saving: unsaved
+  edits there are lost. Turning it on stops a
   clone running outside the projects folder (`RunningClones`): what it has written is deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
   `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
   ends, even once its screen is gone. Settings says at once which clone stopped and why
