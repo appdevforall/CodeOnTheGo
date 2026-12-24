@@ -9,6 +9,7 @@ import io.sentry.Sentry
 import io.sentry.protocol.SentryId
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.isQueuedOnLock
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.read
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.lsp.kotlin.utils.toVirtualFileOrNull
@@ -18,6 +19,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.junit.Test
 import java.nio.file.Path
+import kotlin.concurrent.thread
 import kotlin.io.path.writeText
 
 @OptIn(ResolutionSideKtFileAccess::class)
@@ -50,6 +52,35 @@ internal class DiskCopyEvictionTest : KtLspTest() {
 		val reported = indexReportingToSentry(path)
 
 		assertThat(reported).isEmpty()
+		assertThat(
+			env.ktSymbolIndex.sourceIndex
+				.findByPrefix("")
+				.map { it.shortName }
+				.toList(),
+		).containsExactly("first", "second")
+	}
+
+	@Test(timeout = 60_000)
+	fun aReaderRacingTheReloadDoesNotKeepTheFileOutOfTheIndex() {
+		createSourceFile("Used.kt", "package p\n\nfun first(a: Int): Int = a\n")
+		val path = env.sourceRoots.first().resolve("Used.kt")
+		val vf = checkNotNull(path.toVirtualFileOrNull())
+		assertThat(diskText(path)).doesNotContain("second")
+		path.writeText("package p\n\nfun first(a: Int): Int = a\nfun second(): Int = 2\n")
+
+		lateinit var reload: Thread
+		env.project.read {
+			reload = thread { env.ktSymbolIndex.diskCopyForIndexing(vf) }
+			// The reload has seen the change and now waits for the write lock behind this reader.
+			while (!env.project.isQueuedOnLock(reload)) {
+				check(reload.isAlive) { "the reload finished without waiting for the write lock" }
+				Thread.onSpinWait()
+			}
+			env.ktSymbolIndex.getKtFile(path)
+		}
+		reload.join()
+
+		assertThat(indexReportingToSentry(path)).isEmpty()
 		assertThat(
 			env.ktSymbolIndex.sourceIndex
 				.findByPrefix("")
