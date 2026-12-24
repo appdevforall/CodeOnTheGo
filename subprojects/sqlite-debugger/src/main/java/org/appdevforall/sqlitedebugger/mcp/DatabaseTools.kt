@@ -513,6 +513,8 @@ class DatabaseTools internal constructor(
 	private fun argsSchema() =
 		JSONObject()
 			.put("type", JSONArray(listOf("array", "object")))
+			// Typing the values lets a model fill an object by name: Gemini sends {} for one whose keys are untyped.
+			.put("additionalProperties", JSONObject().put("type", JSONArray(listOf("string", "number", "null"))))
 			.put(
 				"description",
 				"Values to bind: null, numbers or strings. An array binds by position (? and ?NNN, by number); an object binds " +
