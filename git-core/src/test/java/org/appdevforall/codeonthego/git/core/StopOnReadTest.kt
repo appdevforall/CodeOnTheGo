@@ -95,11 +95,17 @@ class StopOnReadTest {
 		clone.start()
 		val deadline = System.currentTimeMillis() + 10_000
 		while (sent.get() < 200_000 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+		// Else what follows would pass for a clone that failed on its own, before the large object.
+		assertTrue("the pack did not start to arrive", sent.get() >= 200_000)
+		assertTrue("the clone ended before its stop", clone.isAlive)
 		stopped.set(true)
 		clone.join(3_000)
 
 		assertFalse("the clone ran on after its stop", clone.isAlive)
-		assertTrue("the clone did not fail", thrown.get() != null)
+		assertTrue(
+			"the clone did not fail at a stopped read: ${thrown.get()}",
+			generateSequence(thrown.get()) { it.cause }.any { it is InterruptedIOException },
+		)
 		assertTrue("the whole pack was sent", sent.get() < pack.length() / 2)
 	}
 
