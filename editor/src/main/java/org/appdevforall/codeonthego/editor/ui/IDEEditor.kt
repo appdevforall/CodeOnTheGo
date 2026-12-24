@@ -105,7 +105,6 @@ import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.preferences.internal.EditorPreferences
 import org.appdevforall.codeonthego.progress.ICancelChecker
-import org.appdevforall.codeonthego.resources.ImeInput
 import org.appdevforall.codeonthego.syntax.colorschemes.DynamicColorScheme
 import org.appdevforall.codeonthego.syntax.colorschemes.SchemeAndroidIDE
 import org.appdevforall.codeonthego.tasks.JobCancelChecker
@@ -639,8 +638,7 @@ open class IDEEditor
 				outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_EXTRACT_UI
 			}
 
-			// Instant Hide's inactivity timer sees soft-keyboard typing only through this.
-			return ImeInput.wrap(this, connection)
+			return connection
 		}
 
 		override fun getExtraArguments(): Bundle =

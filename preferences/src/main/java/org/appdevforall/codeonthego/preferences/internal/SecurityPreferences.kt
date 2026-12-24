@@ -36,9 +36,13 @@ object SecurityPreferences {
 			prefManager.putBoolean(INSTANT_HIDE, value)
 		}
 
+	/**
+	 * On disk before the setter returns: the disguise ends the IDE's process as it shows, and the exit
+	 * gesture ends the disguise's, so a write still queued would be lost, and with it the hide or the exit.
+	 */
 	var isHiddenStateActive: Boolean
 		get() = prefManager.getBoolean(IS_HIDDEN_STATE, false)
 		set(value) {
-			prefManager.putBoolean(IS_HIDDEN_STATE, value)
+			prefManager.putBooleanNow(IS_HIDDEN_STATE, value)
 		}
 }

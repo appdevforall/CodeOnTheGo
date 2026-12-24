@@ -21,29 +21,13 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
-import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MotionEvent
-import android.view.View
 import android.view.Window
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import curtains.Curtains
-import curtains.OnKeyEventListener
-import curtains.OnRootViewAddedListener
-import curtains.OnTouchEventListener
-import curtains.OnWindowFocusChangedListener
-import curtains.keyEventInterceptors
-import curtains.onWindowFocusChangedListeners
-import curtains.phoneWindow
-import curtains.touchEventInterceptors
-import org.appdevforall.codeonthego.resources.ImeInput
-import java.util.Collections
 import java.util.WeakHashMap
 
 /**
@@ -74,9 +58,6 @@ object InstantHide {
 	private val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (Context) -> Unit = {}
 
-	private var dialogsWatched = false
-	private val watchedWindows: MutableSet<Window> = Collections.newSetFromMap(WeakHashMap())
-
 	/**
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
 	 *   every hide, before the disguise starts.
@@ -87,50 +68,6 @@ object InstantHide {
 	) {
 		this.onHide = onHide
 		application.registerActivityLifecycleCallbacks(Callbacks)
-		// To the activity typed in, not one beside it: two windows can be resumed at once.
-		ImeInput.setListener { view -> view.context.activity()?.let { controllers[it]?.onImeInput() } }
-		if (!dialogsWatched) {
-			dialogsWatched = true
-			Curtains.onRootViewsChangedListeners += OnRootViewAddedListener(::watchWindow)
-		}
-	}
-
-	/**
-	 * Feeds the input of a dialog's window to the controller of the activity that shows it, as
-	 * [InputWatcher] does for the activity's own window: a dialog is a window of its own, whose input
-	 * the activity never sees (ADFA-7657). Android has no public way to see every window an app adds,
-	 * so Curtains, which LeakCanary also uses, reports each one through hidden APIs.
-	 *
-	 * A popup window (a menu, a dropdown, the completion list) has no Window to hook, so its input
-	 * stays unseen; the Instant Hide summary in Settings warns of it.
-	 */
-	internal fun watchWindow(rootView: View) {
-		val window = rootView.phoneWindow ?: return
-		val activity = window.context.activity() ?: return
-		if (window === activity.window) return
-		// Each show of a dialog attaches its views to a new tree observer, so this listener is added at
-		// every show; the window's callback, and with it the interceptors below, lasts.
-		rootView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
-			controllers[activity]?.onDialogFocusMoved(window, newFocus)
-		}
-		if (!watchedWindows.add(window)) return
-		// Looked up at each event: the dialog outlives neither its activity nor that activity's controller.
-		window.touchEventInterceptors += OnTouchEventListener { controllers[activity]?.onTouchEvent(it) }
-		window.keyEventInterceptors += OnKeyEventListener { controllers[activity]?.onUserInput() }
-		window.onWindowFocusChangedListeners +=
-			OnWindowFocusChangedListener { hasFocus -> controllers[activity]?.onDialogFocusChanged(window, hasFocus) }
-		// Curtains has no interceptor for these. Wrapped around the callback Curtains installed above, so
-		// its interceptors still run.
-		window.callback = DialogInputWatcher(window.callback) { controllers[activity]?.onUserInput() }
-	}
-
-	private fun Context.activity(): Activity? {
-		var context: Context? = this
-		while (context is ContextWrapper) {
-			if (context is Activity) return context
-			context = context.baseContext
-		}
-		return null
 	}
 
 	/**
@@ -179,12 +116,6 @@ object InstantHide {
 		activity.finish()
 	}
 
-	/** Whether the soft keyboard shows over [window]. Robolectric has no keyboard, so tests replace it. */
-	internal var keyboardShown: (Window) -> Boolean = ::softKeyboardShown
-
-	internal fun softKeyboardShown(window: Window): Boolean =
-		ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
-
 	/**
 	 * Re-applies FLAG_SECURE to every activity that has a controller, at once, for a caller that has
 	 * just armed or disarmed: another window can stay resumed beside the caller's. Call on the main
@@ -206,7 +137,6 @@ object InstantHide {
 					gesturesEnabled = activity !is GesturesExempt,
 					onHide = onHide,
 					state = state,
-					keyboardShown = { keyboardShown(it) },
 				)
 			controllers[activity] = controller
 			activity.window.callback = InputWatcher(activity.window.callback, controller)
@@ -239,10 +169,7 @@ object InstantHide {
 		) = Unit
 	}
 
-	/**
-	 * Passes every input the window receives to [controller] on its way to the activity: touches for the
-	 * gestures, and all of it for the inactivity timer.
-	 */
+	/** Passes every touch the window receives to [controller], for the gestures, on its way to the activity. */
 	private class InputWatcher(
 		private val delegate: Window.Callback,
 		private val controller: SecurityController,
@@ -252,62 +179,7 @@ object InstantHide {
 			return delegate.dispatchTouchEvent(event)
 		}
 
-		override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-			controller.onUserInput()
-			return delegate.dispatchKeyEvent(event)
-		}
-
-		override fun dispatchKeyShortcutEvent(event: KeyEvent): Boolean {
-			controller.onUserInput()
-			return delegate.dispatchKeyShortcutEvent(event)
-		}
-
-		override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-			controller.onUserInput()
-			return delegate.dispatchGenericMotionEvent(event)
-		}
-
-		override fun dispatchTrackballEvent(event: MotionEvent): Boolean {
-			controller.onUserInput()
-			return delegate.dispatchTrackballEvent(event)
-		}
-
 		// Java default methods: forwarded by hand so the activity's own still run.
-		override fun onProvideKeyboardShortcuts(
-			data: MutableList<KeyboardShortcutGroup>?,
-			menu: Menu?,
-			deviceId: Int,
-		) = delegate.onProvideKeyboardShortcuts(data, menu, deviceId)
-
-		override fun onPointerCaptureChanged(hasCapture: Boolean) = delegate.onPointerCaptureChanged(hasCapture)
-
-		override fun onWindowFocusChanged(hasFocus: Boolean) {
-			controller.onWindowFocusChanged(hasFocus)
-			delegate.onWindowFocusChanged(hasFocus)
-		}
-	}
-
-	/** Reports a dialog's mouse-wheel, trackball and key-shortcut input to the inactivity timer. */
-	private class DialogInputWatcher(
-		private val delegate: Window.Callback,
-		private val onInput: () -> Unit,
-	) : Window.Callback by delegate {
-		override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-			onInput()
-			return delegate.dispatchGenericMotionEvent(event)
-		}
-
-		override fun dispatchTrackballEvent(event: MotionEvent): Boolean {
-			onInput()
-			return delegate.dispatchTrackballEvent(event)
-		}
-
-		override fun dispatchKeyShortcutEvent(event: KeyEvent): Boolean {
-			onInput()
-			return delegate.dispatchKeyShortcutEvent(event)
-		}
-
-		// Java default methods: forwarded by hand so the dialog's own still run.
 		override fun onProvideKeyboardShortcuts(
 			data: MutableList<KeyboardShortcutGroup>?,
 			menu: Menu?,

@@ -115,6 +115,12 @@ internal object DeviceProtectedApplicationLoader :
 			return
 		}
 
+		// Not while Instant Hide is on, whatever consent says: the decline it records may not have been
+		// written, and the credential-protected phase, which writes it again, runs after this one. Nor
+		// before the first unlock, when that can't be told: that phase starts telemetry then, if it may.
+		// Nothing is logged: the line would name the feature.
+		if (TelemetryOff.required) return
+
 		if (!telemetryInitialized.compareAndSet(false, true)) {
 			return
 		}

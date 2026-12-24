@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.preferences
 
 import android.content.Context
 import androidx.preference.Preference
+import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.InstantHide
 import kotlinx.parcelize.Parcelize
@@ -48,7 +49,21 @@ class EmergencyHidingConfig(
 
 	init {
 		addPreference(InstantHide())
+		addPreference(BuiltAppsNotice())
 	}
+}
+
+/**
+ * Says that the apps the user built and installed stay in view, and to uninstall them: each is an app of
+ * its own, and Android lets one app uninstall another only once the user confirms.
+ */
+@Parcelize
+class BuiltAppsNotice(
+	override val key: String = "idepref_security_builtApps",
+	override val title: Int = R.string.idepref_security_builtApps_title,
+	override val summary: Int? = R.string.idepref_security_builtApps_summary,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference = super.onCreatePreference(context).apply { isSelectable = false }
 }
 
 @Parcelize
@@ -67,6 +82,7 @@ class InstantHide(
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		SecurityPreferences.instantHideEnabled =
 			newValue as Boolean? ?: SecurityPreferences.instantHideEnabled
+		if (newValue == true) TelemetryOff.apply()
 		// Apply the FLAG_SECURE policy to every window with a controller now, not just this Settings
 		// one: on a large screen another IDE window can stay resumed beside it, and applyScreenSecurity()
 		// otherwise only runs on a window's next onResume, leaving a gap right after arming. Also clears

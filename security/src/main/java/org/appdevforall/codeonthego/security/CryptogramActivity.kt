@@ -33,7 +33,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.R
 import org.appdevforall.codeonthego.security.databinding.ActivityCryptogramBinding
 import org.appdevforall.codeonthego.resources.R as ResR
@@ -154,6 +153,13 @@ class CryptogramActivity : AppCompatActivity() {
 		} else {
 			loadPuzzle()
 		}
+	}
+
+	override fun onResume() {
+		super.onResume()
+		// Whenever the disguise is in front, nothing of the IDE runs behind it: not after a hide, nor after a
+		// link or the stealth icon started the IDE's process again to reach the disguise.
+		DisguiseProcess.endIde(this)
 	}
 
 	override fun onSaveInstanceState(outState: Bundle) {
@@ -405,7 +411,8 @@ class CryptogramActivity : AppCompatActivity() {
 
 	/** Leaves the disguise and returns to the IDE via its launcher entry point. */
 	private fun exitDisguiseMode() {
-		SecurityPreferences.isHiddenStateActive = false
+		InstantHide.state.hidden = false
+		IdeComponents.switchOn(this)
 		LauncherAliasManager.setStealthMode(this, false)
 
 		val launch =
@@ -417,6 +424,7 @@ class CryptogramActivity : AppCompatActivity() {
 		}
 		// The disguise has a task of its own; a plain finish would leave its card in Recents.
 		finishAndRemoveTask()
+		DisguiseProcess.endAfterExit(this)
 	}
 
 	override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

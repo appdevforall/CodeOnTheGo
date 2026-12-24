@@ -1,0 +1,135 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.appdevforall.codeonthego.app
+
+import android.os.UserManager
+import com.google.common.truth.Truth.assertThat
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.preferences.internal.StatPreferences
+import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import org.appdevforall.codeonthego.preferences.InstantHide as InstantHidePreference
+
+// BaseApplication, not the IDE's: its start-up runs on in the background, and with telemetry consented
+// it crashes there in a test, through a handler each earlier IDE application chained.
+@RunWith(RobolectricTestRunner::class)
+@Config(application = BaseApplication::class)
+class TelemetryOffTest {
+	@Before
+	fun setUp() {
+		System.setProperty("androidide.test.mode", "true")
+		StatPreferences.telemetryConsent = TelemetryConsent.GRANTED
+	}
+
+	@After
+	fun tearDown() {
+		SecurityPreferences.instantHideEnabled = false
+	}
+
+	@Test
+	fun `turning Instant Hide on in Settings records telemetry as declined`() {
+		val preference = InstantHidePreference().onCreateView(RuntimeEnvironment.getApplication())
+
+		preference.callChangeListener(true)
+
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.DECLINED)
+	}
+
+	@Test
+	fun `turning Instant Hide off leaves telemetry as it was`() {
+		val preference = InstantHidePreference().onCreateView(RuntimeEnvironment.getApplication())
+
+		preference.callChangeListener(false)
+
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.GRANTED)
+	}
+
+	@Test
+	fun `telemetry does not start while Instant Hide is on, though consent says yes`() {
+		SecurityPreferences.instantHideEnabled = true
+		val started =
+			DeviceProtectedApplicationLoader::class.java
+				.getDeclaredField("telemetryInitialized")
+				.apply { isAccessible = true }
+				.get(DeviceProtectedApplicationLoader) as AtomicBoolean
+		started.set(false)
+
+		// Off the main thread: a start that went on would wait there for the main looper, which this test holds.
+		thread(isDaemon = true) { runBlocking { DeviceProtectedApplicationLoader.initTelemetryIfConsented(mockk(relaxed = true)) } }
+			.join(5_000)
+
+		assertThat(started.get()).isFalse()
+	}
+
+	@Test
+	fun `telemetry must stay off exactly while Instant Hide is on`() {
+		SecurityPreferences.instantHideEnabled = false
+		assertThat(TelemetryOff.required).isFalse()
+
+		SecurityPreferences.instantHideEnabled = true
+		assertThat(TelemetryOff.required).isTrue()
+	}
+
+	private fun unlocked(value: Boolean) {
+		shadowOf(RuntimeEnvironment.getApplication().getSystemService(UserManager::class.java)).setUserUnlocked(value)
+	}
+
+	@Test
+	fun `before the first unlock telemetry counts as off, whatever the settings say`() {
+		SecurityPreferences.instantHideEnabled = false
+		unlocked(false)
+		try {
+			assertThat(TelemetryOff.required).isTrue()
+		} finally {
+			unlocked(true)
+		}
+	}
+
+	@Test
+	fun `once the settings can be read, telemetry starts if Instant Hide is off`() {
+		SecurityPreferences.instantHideEnabled = false
+		var started = false
+
+		runBlocking { TelemetryOff.whenReadable { started = true } }
+
+		assertThat(started).isTrue()
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.GRANTED)
+	}
+
+	@Test
+	fun `once the settings can be read, Instant Hide turns telemetry off instead of starting it`() {
+		SecurityPreferences.instantHideEnabled = true
+		var started = false
+
+		runBlocking { TelemetryOff.whenReadable { started = true } }
+
+		assertThat(started).isFalse()
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.DECLINED)
+	}
+}

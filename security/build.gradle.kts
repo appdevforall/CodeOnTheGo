@@ -12,7 +12,6 @@ dependencies {
 	implementation(libs.androidx.appcompat.v171)
 	implementation(libs.androidx.core.ktx.v1120)
 	implementation(libs.google.material)
-	implementation(libs.common.curtains)
 	implementation(projects.preferences)
 	implementation(projects.resources)
 

@@ -1,0 +1,144 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.appdevforall.codeonthego.security
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import com.google.common.truth.Truth.assertThat
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+class DisguiseProcessTest {
+	private val context: Context = RuntimeEnvironment.getApplication()
+	private val disguiseProcess = context.packageName + ":disguise"
+
+	private val originalName = DisguiseProcess.processName
+	private val originalKillIde = DisguiseProcess.killIde
+	private val originalExit = DisguiseProcess.exit
+	private val originalHidden = DisguiseProcess.hidden
+
+	// One entry per time the IDE was ended; the end runs on a thread of its own.
+	private val ends = LinkedBlockingQueue<Unit>()
+	private var exits = 0
+
+	@Before
+	fun fake() {
+		DisguiseProcess.killIde = { ends.put(Unit) }
+		DisguiseProcess.exit = { exits++ }
+	}
+
+	@After
+	fun restore() {
+		DisguiseProcess.processName = originalName
+		DisguiseProcess.killIde = originalKillIde
+		DisguiseProcess.exit = originalExit
+		DisguiseProcess.hidden = originalHidden
+	}
+
+	private fun inProcess(name: String) {
+		DisguiseProcess.processName = { name }
+	}
+
+	private fun awaitEnd() = assertThat(ends.poll(5, TimeUnit.SECONDS)).isNotNull()
+
+	@Test
+	fun `the disguise runs in a process of its own`() {
+		val info = context.packageManager.getActivityInfo(ComponentName(context, CryptogramActivity::class.java), 0)
+
+		assertThat(info.processName).isEqualTo(disguiseProcess)
+	}
+
+	@Test
+	fun `only the disguise's process is the disguise's`() {
+		inProcess(disguiseProcess)
+		assertThat(DisguiseProcess.isCurrent(context)).isTrue()
+
+		inProcess(context.packageName)
+		assertThat(DisguiseProcess.isCurrent(context)).isFalse()
+	}
+
+	@Test
+	fun `the disguise ends the IDE each time it comes to the front`() {
+		inProcess(disguiseProcess)
+
+		val disguise = Robolectric.buildActivity(CryptogramActivity::class.java).setup()
+		awaitEnd()
+
+		disguise.pause().resume()
+		awaitEnd()
+	}
+
+	@Test
+	fun `once the IDE is ended, nothing can start it again while the disguise is up`() {
+		val receiver = ComponentName(context, "org.example.BootReceiver")
+		shadowOf(context.packageManager).addOrUpdateReceiver(
+			ActivityInfo().apply {
+				name = receiver.className
+				packageName = context.packageName
+				processName = context.packageName
+				applicationInfo = context.applicationInfo
+			},
+		)
+		DisguiseProcess.hidden = { true }
+		inProcess(disguiseProcess)
+
+		Robolectric.buildActivity(CryptogramActivity::class.java).setup()
+		awaitEnd()
+
+		val deadline = System.currentTimeMillis() + 5_000
+		while (context.packageManager.getComponentEnabledSetting(receiver) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
+			System.currentTimeMillis() < deadline
+		) {
+			Thread.sleep(10)
+		}
+		assertThat(context.packageManager.getComponentEnabledSetting(receiver))
+			.isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+	}
+
+	@Test
+	fun `nothing is ended from the IDE's own process`() {
+		inProcess(context.packageName)
+
+		Robolectric.buildActivity(CryptogramActivity::class.java).setup()
+
+		// endIde returns before it starts its thread outside the disguise's process.
+		assertThat(ends).isEmpty()
+	}
+
+	@Test
+	fun `the exit ends the disguise's process, and no other`() {
+		inProcess(disguiseProcess)
+		DisguiseProcess.endAfterExit(context)
+		assertThat(exits).isEqualTo(1)
+
+		inProcess(context.packageName)
+		DisguiseProcess.endAfterExit(context)
+		assertThat(exits).isEqualTo(1)
+	}
+}

@@ -1,7 +1,7 @@
 # :security
 
 Instant Hide (ADFA-40): a single, eyes-free way to disguise the IDE for a user who may be in
-danger. Any of four triggers swaps Code On The Go to a working offline cryptogram game ("Code
+danger. Any of three triggers swaps Code On The Go to a working offline cryptogram game ("Code
 Breaker"), swaps the launcher name/icon, and masks the app in Recents. The disguise persists across
 restarts and reboots until the user performs the exit gesture. Instant Hide is **off by default**;
 the user arms it in Settings → Security.
@@ -13,25 +13,12 @@ every activity through `ActivityLifecycleCallbacks` and wraps its window callbac
 the triggers are live on every screen whatever its base class, the terminal included. The security
 Settings screen implements `InstantHide.GesturesExempt`, so arming the feature there does not hide it.
 
-- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window
-  and on its dialogs).
+- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
   pause races the broadcast).
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright
   reading, so a phone already face down when a screen opens (held overhead, lying on your back) does
   not fire.
-- **60s inactivity**: a `Handler` reset by every touch, key and mouse event on the window, and by
-  soft-keyboard typing, which reaches the focused view rather than the window: an `EditText` reports
-  it through a `TextWatcher`, the code editor and the terminal through `ImeInput` (in `:resources`),
-  which wraps their `InputConnection` (ADFA-7656). A dialog is a window of its own: `InstantHide`
-  learns of each one through [Curtains](https://github.com/square/curtains), which LeakCanary also uses,
-  and feeds its touches, keys, mouse-wheel and trackball input, and text-field typing to the activity's
-  timer (ADFA-7657). When the timer runs out while a popup (a menu, a dropdown) or a system dialog
-  has the focus, or while the soft keyboard shows over a view whose typing is not seen (a Compose
-  field, a WebView, a plugin's view), on the activity's window or a focused dialog's, it starts again
-  instead of hiding. The keyboard opening or closing over the activity's window, and the window getting
-  the focus back, reset it too; over a dialog only the typing does. A phone left like that still hides
-  when its screen times out.
 
 Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
@@ -49,13 +36,56 @@ The redirect removes the entry point's own task too, so Recents keeps one card, 
 exit gesture (slow double three-finger tap) clears the flag, restores the default alias, returns to
 the IDE, and removes the disguise's task.
 
+## The IDE ends behind the disguise
+
+`CryptogramActivity` runs in a process of its own, `:disguise` (`DisguiseProcess`). Each time it comes
+to the front it ends the IDE: SIGKILL to every other process of the app (`AppProcessKiller`: the IDE's,
+the Gradle tooling server and daemons, the Termux shells and what they started), then it clears the
+app's notifications. Nothing the IDE was doing gets the chance to save, clean up or show anything over
+the disguise: a build, a Git job, the terminal sessions and unsaved edits all end, on every hide,
+whatever triggered it. An IDE screen the stealth icon or a link opens while hidden starts the IDE's
+process again to reach the disguise, which ends it once more. The `Application` starts nothing of the
+IDE in `:disguise`, telemetry included, and a crash there ends it without the system's crash dialog,
+which would name the IDE. The hidden flag is written to disk before the hide goes on, since the IDE's
+process may be killed before a queued write lands. The exit gesture writes it the same way, starts
+the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this one read the settings
+before the IDE ran again, and a stale copy would miss a feature turned on since, or undo settings
+changed since when written back.
+
+Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
+switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no
+broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, and the system
+file picker no longer lists the IDE's documents provider: that root, the terminal's home folder, showed
+under the app's real name and icon, and anyone could browse it while the app was hidden. The disguise's
+own process keeps its components; the launcher aliases, and the activity they open, are
+`LauncherAliasManager`'s. The exit switches the components back to what the manifest declares before it
+starts the IDE. Only WorkManager sets one of them at run time, its job service, which it switches on
+again whenever it starts. Both run under one lock, and a switch-off that comes after the exit leaves the
+components on.
+
+## Telemetry
+
+Turning Instant Hide on turns telemetry off (`TelemetryOff`): the consent is recorded as declined in
+device-protected storage, which the IDE reads before the phone is unlocked, so Sentry (to GlitchTip)
+and Firebase Analytics never start again; Sentry is closed, Firebase's own saved collection setting
+is turned off, and the help pages go offline, as for any decline. The IDE does the same as it starts,
+for an install that turned the feature on before this existed, and telemetry does not start while the
+feature is on, whatever the recorded consent says, in case that record was never written. Nor does
+it start before the first unlock after a boot, when the setting can't be read: a process started then
+starts it once the phone is unlocked, if the feature is off and consent allows. Nothing turns
+telemetry back on: consent is asked only at setup. While the feature is on, a build does not upload
+a Gradle build scan (`--scan` sends the build's details, project names included), whatever the build
+setting says.
+
 ## Notifications
 
-On a hide, `NeutralNotifications.mask` removes the app's ordinary notifications. A
+On a hide, before the disguise starts, `NeutralNotifications.mask` removes the app's ordinary
+notifications, and the disguise clears them again once the IDE is gone. A
 foreground-service notification cannot be removed while the service runs, so it is replaced under
 the same id by one that shows only the disguise's name and a neutral icon. `GradleBuildService` and
 `TermuxService` build that neutral notification themselves while the flag is set, so their updates do
-not bring the IDE's text back. After the exit gesture each shows its own again on its next update.
+not bring the IDE's text back, nor does a service Android restarts after the disguise killed it.
+After the exit gesture each shows its own again on its next update.
 
 ## Launcher aliases
 
@@ -85,13 +115,16 @@ it lists the app, so these still say "Code on the Go" while hidden:
 
 Renaming the app would rename it everywhere, hidden or not, and tie the disguise's name to the IDE.
 
-A popup window (a popup menu, a dropdown, the editor's completion list) has no `Window` whose input can
-be watched, so a three-finger tap on one does nothing, and while a focusable one is open the screen does
-not hide for inactivity. A tap on a popup that does not take the focus, such as the completion list, does
-not count as input. The Instant Hide summary in Settings warns of this. Curtains reaches the app's
-windows through hidden APIs; if a future Android blocks them, dialogs fall back to the popups' behaviour.
-A dialog built on a context that is not an activity (the application's, for example) belongs to no
-activity's timer, so it behaves as a popup too.
+A build copied to the Download folder keeps its own name there, out of the disguise's reach, so
+Export asks first while Instant Hide is on: Copy anyway, or Cancel. Sharing a build sends it wherever
+the user picks, and asks nothing.
+
+Apps the user built and installed stay in view while hidden: each is an app of its own, and Android
+lets one app uninstall another only once the user confirms. Settings says so below the switch, and to
+uninstall them (`BuiltAppsNotice`).
+
+The stealth icon opens `LauncherActivity`, in the IDE's process, which the disguise then ends again;
+its `Application` and libraries start up meanwhile, showing nothing.
 
 ## Pieces
 
@@ -103,9 +136,12 @@ activity's timer, so it behaves as a popup too.
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
-| `SecurityController.kt` | Owns the four triggers, the inactivity timer, and the `FLAG_SECURE` policy. |
+| `SecurityController.kt` | Owns the three triggers and the `FLAG_SECURE` policy. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` magic-file check. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
+| `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
+| `IdeComponents.kt` | Switches the IDE's components off while the disguise is up, and back on at the exit (unit-tested). |
+| `AppProcessKiller.kt` | Kills the app's other processes and waits for them to exit (unit-tested). |
 
 The on/off flag and hidden-state flag live in `:preferences`
 (`preferences/.../internal/SecurityPreferences.kt`, `PreferenceManager`-backed). The Settings UI and
