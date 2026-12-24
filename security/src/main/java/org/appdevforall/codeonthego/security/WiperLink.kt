@@ -33,7 +33,12 @@ object WiperLink {
 
 	private class Link : ServiceConnection {
 		@Volatile var messenger: Messenger? = null
-		val connected = CountDownLatch(1)
+
+		// Opens as the wiper connects; a new one closes again while it is gone.
+		@Volatile var connected = CountDownLatch(1)
+
+		// Android gave the binding up, as after the wiper kept crashing: it connects no more.
+		@Volatile var dead = false
 
 		override fun onServiceConnected(
 			name: ComponentName?,
@@ -45,8 +50,17 @@ object WiperLink {
 
 		// The wiper's process died: Android starts it again and connects anew.
 		override fun onServiceDisconnected(name: ComponentName?) {
+			connected = CountDownLatch(1)
 			messenger = null
 		}
+
+		override fun onBindingDied(name: ComponentName?) {
+			dead = true
+			messenger = null
+			connected.countDown()
+		}
+
+		override fun onNullBinding(name: ComponentName?) = onBindingDied(name)
 	}
 
 	@Volatile private var link: Link? = null
@@ -97,7 +111,8 @@ object WiperLink {
 	 * started, keeps that process at the game's priority while the game is on screen, and has Android start
 	 * it again should it die. Returns whether the wiper answered in time; if not, the game wipes itself.
 	 * The binding stays either way: a wiper that answers late wipes beside it, and the two spare each other.
-	 * A game created again, as on a rotation, reuses it.
+	 * A game created again, as on a rotation, reuses it, unless Android gave it up, when it binds anew. A
+	 * wiper that died and has not connected again does not answer.
 	 */
 	fun bindForWipe(
 		context: Context,
@@ -105,8 +120,11 @@ object WiperLink {
 	): Boolean {
 		val game =
 			synchronized(this) {
-				gameLink ?: run {
+				gameLink?.takeUnless { it.dead } ?: run {
 					val app = context.applicationContext
+					// Android keeps a binding it gave up until it is unbound.
+					gameLink?.let { old -> runCatching { app.unbindService(old) } }
+					gameLink = null
 					val next = Link()
 					if (!runCatching { bindService(app, WiperService.ACTION_WIPE, next) }.getOrDefault(false)) {
 						// Android keeps a connection whose bind failed, or threw, until it is unbound.
@@ -116,7 +134,7 @@ object WiperLink {
 					next.also { gameLink = it }
 				}
 			}
-		return runCatching { game.connected.await(waitMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+		return runCatching { game.connected.await(waitMs, TimeUnit.MILLISECONDS) && game.messenger != null }.getOrDefault(false)
 	}
 
 	/** Lets the game's binding go. Only a test: the game keeps it for its process's life. */

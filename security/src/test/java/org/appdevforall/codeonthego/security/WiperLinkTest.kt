@@ -152,4 +152,27 @@ class WiperLinkTest {
 		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isTrue()
 		assertThat(binds).hasSize(1)
 	}
+
+	@Test
+	fun `a game created again while its wiper is gone says it does not answer`() {
+		connectAtOnce = true
+		WiperLink.bindForWipe(context, waitMs = 100)
+		binds.single().second.onServiceDisconnected(ComponentName(context, WiperService::class.java))
+
+		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isFalse()
+		connect(binds.single().second)
+		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isTrue()
+	}
+
+	@Test
+	fun `a game created again after Android gave up the binding binds anew`() {
+		connectAtOnce = true
+		WiperLink.bindForWipe(context, waitMs = 100)
+		val old = binds.single().second
+		old.onBindingDied(ComponentName(context, WiperService::class.java))
+
+		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isTrue()
+		assertThat(binds).hasSize(2)
+		assertThat(shadowOf(RuntimeEnvironment.getApplication()).unboundServiceConnections).contains(old)
+	}
 }
