@@ -12,6 +12,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.api.ActionContextProvider
 import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
@@ -47,11 +48,16 @@ internal object OutsideProjectsOffer {
 	private var shownOn = WeakReference<ComponentActivity>(null)
 	private var dialog = WeakReference<Dialog>(null)
 
+	/** Whether an editor is up. A test replaces it. */
+	@VisibleForTesting
+	internal var editorUp: () -> Boolean = { ActionContextProvider.getLiveActivity() != null }
+
 	/** The open project, if it lies outside the projects folder: Instant Wipe can't be turned on under it. */
 	fun openProjectOutside(): File? {
 		val manager = runCatching { IProjectManager.getInstance() }.getOrNull() ?: return null
-		// destroy() clears the workspace when a project closes; the path is kept.
-		if (manager.workspace == null) return null
+		// destroy() clears the workspace when a project closes, and keeps the path. The workspace is also
+		// null for the whole of a project's first sync, with its editor up: the editor tells them apart.
+		if (manager.workspace == null && !editorUp()) return null
 		val open = manager.projectDirPath.takeIf { it.isNotBlank() }?.let(::File) ?: return null
 		return open.takeUnless { WipeProjectScope.isInside(it, projectsRoot()) }
 	}
@@ -88,7 +94,12 @@ internal object OutsideProjectsOffer {
 		runCatching { dialog.get()?.dismiss() }
 		shownOn = WeakReference(activity)
 		activity.lifecycleScope.launch {
-			val outside = withContext(Dispatchers.IO) { runCatching { findOutside(activity) }.getOrDefault(emptyList()) }
+			// Each with its real path, found once: the dialogs and the delete name the same folders, though a
+			// link changes between them.
+			val outside =
+				withContext(Dispatchers.IO) {
+					runCatching { findOutside(activity) }.getOrDefault(emptyList()).associateWith(::real)
+				}
 			// Another screen took the offer over while this one was looking.
 			if (shownOn.get() !== activity) return@launch
 			if (outside.isEmpty()) return@launch answered(then)
@@ -108,13 +119,14 @@ internal object OutsideProjectsOffer {
 		then()
 	}
 
+	/** [outside] maps each project in Recents to its real path. */
 	private fun ask(
 		activity: ComponentActivity,
-		outside: List<File>,
+		outside: Map<File, File>,
 		then: () -> Unit,
 	) {
 		val root = projectsRoot().name
-		val list = outside.joinToString("\n") { real(it).path }
+		val list = outside.values.joinToString("\n") { it.path }
 		dialog =
 			WeakReference(
 				MaterialAlertDialogBuilder(activity)
@@ -139,16 +151,17 @@ internal object OutsideProjectsOffer {
 			)
 	}
 
+	/** [real] maps each project in Recents to the real path the dialogs showed. */
 	private fun delete(
 		activity: ComponentActivity,
-		outside: List<File>,
+		real: Map<File, File>,
 		then: () -> Unit,
 	) {
 		// Not the activity's scope: the user confirmed twice, so leaving the screen must not stop the delete.
 		MainScope().launch {
 			val left =
 				withContext(Dispatchers.IO) {
-					val real = outside.associateWith(::real)
+					val outside = real.keys
 					val links = outside.filter { runCatching { Files.isSymbolicLink(it.toPath()) }.getOrDefault(false) }
 					OutsideDeletes.during(activity, real.values.toList() + links) {
 						real.values.forEach { dir -> runCatching { SecureShredder.shredTree(dir, isCacheDir = GradleCacheDirs::isCache) } }

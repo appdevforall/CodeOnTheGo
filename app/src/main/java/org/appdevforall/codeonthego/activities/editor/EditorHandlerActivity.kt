@@ -677,10 +677,11 @@ open class EditorHandlerActivity :
 		// While Instant Wipe is on, no project stays open outside the projects folder, the one place a
 		// wipe deletes: one opened before it was turned on, or restored here after the process died.
 		// A check that fails closes it. Skipped when the disguise has just taken over this screen.
+		// Its open files are saved first: no wipe has run, and the edits are the user's.
 		val open = IProjectManager.getInstance().projectDirPath
 		if (!isFinishing && open.isNotBlank() && runCatching { !WipeProjectScope.allows(File(open)) }.getOrDefault(true)) {
 			flashError(getString(ResR.string.instant_wipe_outside_blocked, projectsRoot().name))
-			closeProject(saveFloatingFiles = true)
+			saveAllAsync(notify = false, requestSync = false) { closeProject(saveFloatingFiles = true) }
 			return
 		}
 		isOpenedFilesSaved.set(false)

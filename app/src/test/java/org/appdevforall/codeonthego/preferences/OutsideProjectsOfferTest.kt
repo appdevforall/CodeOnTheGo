@@ -11,11 +11,13 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.security.SecureShredder
 import org.junit.After
 import org.junit.Before
@@ -213,6 +215,51 @@ class OutsideProjectsOfferTest {
 		assertThat(shown).contains(folder.canonicalPath)
 		assertThat(folder.exists()).isFalse()
 		assertThat(Files.exists(link.toPath(), LinkOption.NOFOLLOW_LINKS)).isFalse()
+	}
+
+	@Test
+	fun `a link changed between the dialogs and the delete deletes the folder shown, not its new one`() {
+		val shown = tmp.newFolder("Documents", "Foo").also { File(it, "App.kt").writeText("secret") }
+		val other = tmp.newFolder("Keep").also { File(it, "Notes.txt").writeText("mine") }
+		val link = Files.createSymbolicLink(File(tmp.root, "Foo").toPath(), shown.toPath()).toFile()
+		OutsideProjectsOffer.findOutside = { listOf(link) }
+
+		OutsideProjectsOffer.show(screen()) { answers++ }
+		val offer = awaitOffer(previous = null) as AlertDialog
+		Files.delete(link.toPath())
+		Files.createSymbolicLink(link.toPath(), other.toPath())
+		offer.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+		(awaitOffer(previous = offer) as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+		repeat(500) {
+			shadowOf(Looper.getMainLooper()).idle()
+			if (answers > 0) return@repeat
+			Thread.sleep(10)
+		}
+
+		assertThat(answers).isEqualTo(1)
+		assertThat(shown.exists()).isFalse()
+		assertThat(File(other, "Notes.txt").exists()).isTrue()
+	}
+
+	@Test
+	fun `a project outside the projects folder counts as open in its first sync, and not once closed`() {
+		val saved = OutsideProjectsOffer.editorUp
+		val manager = mockk<IProjectManager>(relaxed = true)
+		every { manager.projectDirPath } returns "/sdcard/Work/App"
+		// No workspace until the first sync ends, and none once the project closes (F2133).
+		every { manager.workspace } returns null
+		mockkObject(IProjectManager.Companion)
+		every { IProjectManager.getInstance() } returns manager
+		try {
+			OutsideProjectsOffer.editorUp = { true }
+			assertThat(OutsideProjectsOffer.openProjectOutside()).isEqualTo(File("/sdcard/Work/App"))
+
+			OutsideProjectsOffer.editorUp = { false }
+			assertThat(OutsideProjectsOffer.openProjectOutside()).isNull()
+		} finally {
+			OutsideProjectsOffer.editorUp = saved
+			unmockkObject(IProjectManager.Companion)
+		}
 	}
 
 	@Test
