@@ -35,6 +35,7 @@ import android.view.MotionEvent
 import android.view.Window
 import android.view.WindowManager
 import com.google.common.truth.Truth.assertThat
+import curtains.Curtains
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -119,8 +120,10 @@ class InstantHideTest {
 		val dialog = Dialog(activity)
 		dialog.show()
 		// Robolectric replaces WindowManagerGlobal for each test, so Curtains, installed once, sees no
-		// window after the first test's.
-		InstantHide.watchWindow(dialog.window!!.decorView)
+		// window after the first test's. Reporting the window to Curtains' listeners still tests that
+		// register() hooks dialogs.
+		val rootView = dialog.window!!.decorView
+		Curtains.onRootViewsChangedListeners.forEach { it.onRootViewsChanged(rootView, true) }
 		shadowOf(Looper.getMainLooper()).idle()
 		return dialog
 	}
