@@ -79,10 +79,17 @@ object InstantHide {
 	 * work never starts; the lifecycle callback has already redirected, and this does not repeat it.
 	 */
 	fun redirectIfHidden(activity: Activity): Boolean {
-		if (activity is CryptogramActivity || !state.hidden) return false
+		if (activity is CryptogramActivity || !(state.hidden || stealthIconShows(activity))) return false
 		if (!activity.isFinishing) showDisguise(activity, disguiseIntent(activity))
 		return true
 	}
+
+	/**
+	 * The stealth icon outlasts a hidden flag that wasn't saved, so an IDE screen opened while it shows,
+	 * as by a tap on it, goes to the disguise too. A launcher that can't be read counts as showing it.
+	 */
+	private fun stealthIconShows(context: Context): Boolean =
+		runCatching { LauncherAliasManager.isStealthModeActive(context) }.getOrDefault(true)
 
 	/**
 	 * Brings the disguise forward. A running one is reused rather than recreated, so a link or a file

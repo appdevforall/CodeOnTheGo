@@ -51,7 +51,7 @@ class DisguiseProcessTest {
 
 	@Before
 	fun fake() {
-		DisguiseProcess.killIde = { ends.put(Unit) }
+		DisguiseProcess.killIde = { _, _ -> ends.put(Unit) }
 		DisguiseProcess.exit = { exits++ }
 	}
 
@@ -65,12 +65,13 @@ class DisguiseProcessTest {
 	}
 
 	// What the end from the IDE's own process did, in order, once its thread has ended.
-	private fun endHere(): List<String> {
+	private fun endHere(saved: Boolean = true): List<String> {
 		val steps = CopyOnWriteArrayList<String>()
-		DisguiseProcess.killIde = { steps += "others" }
+		// A real kill whose keepGoing is false stops before its first process.
+		DisguiseProcess.killIde = { _, keepGoing -> if (keepGoing()) steps += "others" }
 		DisguiseProcess.killThis = { steps += "this" }
 		val before = Thread.getAllStackTraces().keys
-		DisguiseProcess.endIdeHere(context)
+		DisguiseProcess.endIdeHere(context, saved)
 		(Thread.getAllStackTraces().keys - before).filter { it.name == "EndIde" }.forEach { it.join(5_000) }
 		return steps
 	}
@@ -149,6 +150,14 @@ class DisguiseProcessTest {
 		DisguiseProcess.hidden = { false }
 
 		assertThat(endHere()).doesNotContain("this")
+	}
+
+	@Test
+	fun `a hide whose flag wasn't saved ends the IDE though the flag reads as no hide`() {
+		inProcess(context.packageName)
+		DisguiseProcess.hidden = { false }
+
+		assertThat(endHere(saved = false)).containsExactly("others", "this").inOrder()
 	}
 
 	@Test

@@ -57,7 +57,7 @@ object SecurityPreferences {
 		now: Boolean = false,
 	) {
 		val edit = prefs?.edit()?.putBoolean(key, value) ?: return
-		if (now) edit.commit() else edit.apply()
+		if (now) check(edit.commit()) { "$key was not saved" } else edit.apply()
 	}
 
 	var instantHideEnabled: Boolean
@@ -67,6 +67,7 @@ object SecurityPreferences {
 	/**
 	 * On disk before the setter returns: the disguise ends the IDE's process as it shows, and the exit
 	 * gesture ends the disguise's, so a write still queued would be lost, and with it the hide or the exit.
+	 * Throws if the write fails, as on a full disk: the hide then ends the IDE without the flag.
 	 */
 	var isHiddenStateActive: Boolean
 		get() = read(IS_HIDDEN_STATE)

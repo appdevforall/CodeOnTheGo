@@ -47,11 +47,11 @@ object DisguiseProcess {
 	): Boolean = process == context.packageName + SUFFIX
 
 	/**
-	 * Kills the IDE's processes and clears what they posted, stopping if the disguise ends meanwhile: the
-	 * exit gesture then starts the IDE. A test replaces it.
+	 * Kills the IDE's processes and clears what they posted, stopping once `keepGoing` is false: the
+	 * disguise has ended meanwhile, and the exit gesture starts the IDE. A test replaces it.
 	 */
-	internal var killIde: (Context) -> Unit = { context ->
-		AppProcessKiller.killOthers(keepGoing = { hidden() })
+	internal var killIde: (Context, keepGoing: () -> Boolean) -> Unit = { context, keepGoing ->
+		AppProcessKiller.killOthers(keepGoing)
 		// What the IDE posted outlives it; a foreground service's notification goes with its service.
 		NotificationManagerCompat.from(context).cancelAll()
 	}
@@ -68,7 +68,7 @@ object DisguiseProcess {
 		if (!isCurrent(context)) return
 		val app = context.applicationContext
 		Thread({
-			runCatching { killIde(app) }
+			runCatching { killIde(app) { hidden() } }
 			IdeComponents.switchOff(app, hidden)
 		}, "EndIde").start()
 	}
@@ -78,13 +78,19 @@ object DisguiseProcess {
 	 * activity for an app with none on screen, as when the screen goes off. Kills the IDE's other
 	 * processes and switches off what could start it again, as [endIde] does, then ends this process.
 	 */
-	fun endIdeHere(context: Context) {
+	fun endIdeHere(
+		context: Context,
+		saved: Boolean = true,
+	) {
 		if (isCurrent(context)) return
 		val app = context.applicationContext
+		// A hidden flag that wasn't saved reads as no hide, so it can't tell this hide from one the user has
+		// left: the end then goes through whatever it reads.
+		val stillHidden: () -> Boolean = if (saved) ({ hidden() }) else ({ true })
 		Thread({
-			runCatching { killIde(app) }
-			runCatching { IdeComponents.switchOff(app, hidden) }
-			if (hidden()) killThis()
+			runCatching { killIde(app, stillHidden) }
+			runCatching { IdeComponents.switchOff(app, stillHidden) }
+			if (stillHidden()) killThis()
 		}, "EndIde").start()
 	}
 

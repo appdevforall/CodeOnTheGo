@@ -25,6 +25,7 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Bundle
@@ -84,7 +85,8 @@ class InstantHideTest {
 	fun mount() {
 		InstantHide.state = state
 		InstantHide.register(RuntimeEnvironment.getApplication()) { hides++ }
-		DisguiseProcess.killIde = { endedHere.put(Unit) }
+		// Counts a kill only if it would go on: a flag that reads as no hide stops a real one at once.
+		DisguiseProcess.killIde = { _, keepGoing -> if (keepGoing()) endedHere.put(Unit) }
 		DisguiseProcess.killThis = {}
 	}
 
@@ -268,8 +270,8 @@ class InstantHideTest {
 		assertThat(endedHere.poll(500, TimeUnit.MILLISECONDS)).isNull()
 	}
 
-	@Test
-	fun `a hidden flag that can't be saved still shows the disguise`() {
+	// A hidden flag whose write fails, as on a full disk: it reads as no hide.
+	private fun unsavedFlag() {
 		InstantHide.state =
 			object : HideState {
 				override val armed = true
@@ -277,11 +279,55 @@ class InstantHideTest {
 					get() = false
 					set(_) = error("disk full")
 			}
+	}
+
+	@Test
+	fun `a hidden flag that can't be saved still shows the disguise`() {
+		unsavedFlag()
 		val activity = focusedActivity().get()
 
 		screenOff()
 
 		assertThat(hides).isEqualTo(1)
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a hide whose flag can't be saved ends the IDE when Android refuses the disguise`() {
+		unsavedFlag()
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a hide whose flag can't be saved ends the IDE though the disguise starts`() {
+		// The disguise reads the same flag to know whether to end the IDE: it reads as no hide.
+		unsavedFlag()
+		setAppTasks(appTask(CryptogramActivity::class.java.name))
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `the stealth icon opens the disguise though the hidden flag was lost`() {
+		// LauncherAliasManager tells the stealth icon is on by the real icon being off.
+		context.packageManager.setComponentEnabledSetting(
+			ComponentName(context, "org.appdevforall.codeonthego.activities.SplashActivity"),
+			PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+			PackageManager.DONT_KILL_APP,
+		)
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(state.hidden).isFalse()
+		assertThat(activity.isFinishing).isTrue()
 		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
 			.isEqualTo(CryptogramActivity::class.java.name)
 	}
