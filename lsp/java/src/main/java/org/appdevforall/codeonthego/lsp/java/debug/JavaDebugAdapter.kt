@@ -299,6 +299,15 @@ internal class JavaDebugAdapter :
 		vms.firstOrNull { it.client === client }?.let { StartGateRelease.release(it.vm) }
 	}
 
+	override fun disposeClient(client: RemoteClient) {
+		val vm = vms.firstOrNull { it.client === client } ?: return
+		try {
+			vm.vm.dispose()
+		} catch (e: VMDisconnectedException) {
+			logger.debug("VM '{}' already disconnected", client.name, e)
+		}
+	}
+
 	override suspend fun connectedRemoteClients(): Set<RemoteClient> = vms.map(VmConnection::client).toSet()
 
 	override suspend fun suspendClient(client: RemoteClient) =

@@ -1,0 +1,158 @@
+package org.appdevforall.codeonthego.debug
+
+import android.app.ActivityManager
+import android.content.ContentProviderClient
+import android.content.Context
+import android.content.Intent
+import android.os.DeadObjectException
+import android.os.RemoteException
+import androidx.core.content.getSystemService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
+import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
+import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
+import org.slf4j.LoggerFactory
+
+/**
+ * Starts an app built with Run or Debug so that its VM connects to CoGo's debugger (ADFA-7162). One
+ * session at a time; [DebugSession] holds the steps.
+ */
+object DebugLauncher {
+	private val log = LoggerFactory.getLogger(DebugLauncher::class.java)
+
+	/** The session of the last launch, read by the debug client when a VM connects or goes. */
+	@Volatile
+	var current: DebugSession? = null
+		private set
+
+	/**
+	 * Launches [packageName] for debugging. On failure shows a message with Try again, which needs an
+	 * activity [context]. Returns whether the VM attached.
+	 */
+	suspend fun launch(
+		context: Context,
+		packageName: String,
+	): Boolean {
+		val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+		if (launchIntent == null) {
+			showFailure(context, packageName, context.getString(R.string.msg_app_launch_failed))
+			return false
+		}
+
+		current?.end()
+		val session =
+			DebugSession(
+				runtime = ProviderRuntime(context.applicationContext, packageName),
+				listenPort = JdwpOptions::activeJdwpPort,
+				disposeVm = { IDEDebugClientImpl.getInstance()?.disposeVm() },
+				startActivity = {
+					withContext(Dispatchers.Main.immediate) {
+						context.startActivity(launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+					}
+					true
+				},
+				isLowMemory = {
+					val info = ActivityManager.MemoryInfo()
+					context.getSystemService<ActivityManager>()?.getMemoryInfo(info)
+					info.lowMemory
+				},
+			)
+		current = session
+
+		val result = withContext(Dispatchers.IO) { session.launch() }
+		if (result is DebugSession.Result.Failed) {
+			showFailure(context, packageName, context.getString(messageOf(result.failure)))
+			return false
+		}
+		return true
+	}
+
+	private fun messageOf(failure: DebugSession.Failure) =
+		when (failure) {
+			DebugSession.Failure.LOW_MEMORY -> R.string.debug_err_low_memory
+			DebugSession.Failure.COULD_NOT_REACH -> R.string.debug_err_could_not_reach
+			DebugSession.Failure.DID_NOT_STOP -> R.string.debug_err_did_not_stop
+			DebugSession.Failure.STOPPED_WHILE_STARTING -> R.string.debug_err_stopped_while_starting
+			DebugSession.Failure.START_FAILED -> R.string.msg_app_launch_failed
+			DebugSession.Failure.NOT_CONNECTED -> R.string.debug_err_not_connected
+		}
+
+	private suspend fun showFailure(
+		context: Context,
+		packageName: String,
+		message: String,
+	) = withContext(Dispatchers.Main.immediate) {
+		log.info("Debug launch of {} failed: {}", packageName, message)
+		try {
+			newMaterialDialogBuilder(context)
+				.setMessage(message)
+				.setPositiveButton(R.string.debug_try_again) { _, _ ->
+					IDEApplication.instance.coroutineScope.launch { launch(context, packageName) }
+				}.setNegativeButton(android.R.string.cancel, null)
+				.show()
+		} catch (e: RuntimeException) {
+			// Not an activity, or one that is finishing.
+			log.warn("Cannot show the debug launch failure", e)
+		}
+	}
+
+	/** The app's target runtime provider, reached through unstable clients only (ADFA-7162). */
+	private class ProviderRuntime(
+		private val context: Context,
+		packageName: String,
+	) : DebugSession.Runtime {
+		private val authority = packageName + TargetRuntimeContract.AUTHORITY_SUFFIX
+
+		// Unstable: a stable reference would make Android kill CoGo when the app's process dies.
+		override fun acquire(): DebugSession.Client? =
+			context.contentResolver.acquireUnstableContentProviderClient(authority)?.let(::ProviderClient)
+
+		override fun isDeclared() = context.packageManager.resolveContentProvider(authority, 0) != null
+
+		private inner class ProviderClient(
+			private val client: ContentProviderClient,
+		) : DebugSession.Client {
+			override fun arm(port: Int): DebugSession.ArmReply =
+				try {
+					val reply = client.call(TargetRuntimeContract.METHOD_ARM_JDWP, port.toString(), null)
+					if (reply?.getBoolean(TargetRuntimeContract.KEY_ARMED, false) == true) {
+						DebugSession.ArmReply.ARMED
+					} else {
+						DebugSession.ArmReply.NOT_ARMED
+					}
+				} catch (e: SecurityException) {
+					log.warn("The target runtime refused CoGo", e)
+					DebugSession.ArmReply.REFUSED
+				} catch (e: RemoteException) {
+					DebugSession.ArmReply.DIED
+				}
+
+			override fun exit(): DebugSession.ExitReply =
+				try {
+					client.call(TargetRuntimeContract.METHOD_EXIT_PROCESS, null, null)
+					DebugSession.ExitReply.OTHER
+				} catch (e: DeadObjectException) {
+					DebugSession.ExitReply.DIED
+				} catch (e: Exception) {
+					log.warn("The exit call failed", e)
+					DebugSession.ExitReply.OTHER
+				}
+
+			override fun release() {
+				client.close()
+			}
+		}
+	}
+}
+
+/** CoGo's side of the contract with the target runtime's `TargetRuntimeInstaller`; the values must match. */
+internal object TargetRuntimeContract {
+	const val AUTHORITY_SUFFIX = ".cotg-target-runtime"
+	const val METHOD_ARM_JDWP = "armJdwp"
+	const val METHOD_EXIT_PROCESS = "exitProcess"
+	const val KEY_ARMED = "armed"
+}

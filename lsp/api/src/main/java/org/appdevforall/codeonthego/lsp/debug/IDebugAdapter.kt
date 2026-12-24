@@ -80,6 +80,12 @@ interface IDebugAdapter {
 	fun releaseStart(client: RemoteClient) {}
 
 	/**
+	 * Detach from the VM of [client] and let it run, without ending it. Blocks on JDWP: call it off
+	 * the main thread.
+	 */
+	fun disposeClient(client: RemoteClient) {}
+
+	/**
 	 * Step through a suspended program.
 	 */
 	suspend fun step(request: StepRequestParams): StepResponse
