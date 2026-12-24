@@ -167,10 +167,9 @@ internal class SecurityController(
 			.onFailure { e -> Log.e(TAG, "Failed to close the app's floating windows on hide", e) }
 		runCatching { NeutralNotifications.mask(activity) }
 			.onFailure { e -> Log.e(TAG, "Failed to mask the notifications on hide", e) }
-		// Android refused the disguise: the IDE ends itself rather than run on behind the hide. The disguise
-		// shows the next time the app is opened.
-		if (!InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity))) {
-			DisguiseProcess.endIdeHere(activity.applicationContext)
-		}
+		// Android refused the disguise, or the start threw: the IDE ends itself rather than run on behind the
+		// hide. The disguise shows the next time the app is opened.
+		val shown = runCatching { InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity)) }.getOrDefault(false)
+		if (!shown) DisguiseProcess.endIdeHere(activity.applicationContext)
 	}
 }
