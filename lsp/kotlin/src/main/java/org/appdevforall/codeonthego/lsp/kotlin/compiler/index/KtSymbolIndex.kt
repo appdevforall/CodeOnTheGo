@@ -564,14 +564,26 @@ internal class KtSymbolIndex(
 	internal fun isDiskCopyCached(path: Path): Boolean = ktFileCache.getIfPresent(path) != null
 
 	fun evictDiskCopy(path: Path) {
-		ktFileCache.invalidate(path)
-		if (project.isDisposed) return
-		val vf = path.toVirtualFileOrNull() ?: return
-		project.writeUnlessDisposed {
-			ApplicationManager.getApplication().runWriteAction {
-				(PsiManagerEx.getInstanceEx(project).fileManager as FileManagerImpl).setViewProvider(vf, null)
-			}
+		val vf = if (project.isDisposed) null else path.toVirtualFileOrNull()
+		if (vf == null) {
+			ktFileCache.invalidate(path)
+			return
 		}
+		project.writeUnlessDisposed {
+			ApplicationManager.getApplication().runWriteAction { dropDiskCopy(path, vf) }
+		}
+	}
+
+	/**
+	 * Drops PsiManager's copy of [vf] and the cached one. Caller holds [write] inside runWriteAction:
+	 * [getKtFile] finds and caches a copy in one [read], so no reader can cache the old copy again.
+	 */
+	private fun dropDiskCopy(
+		path: Path,
+		vf: VirtualFile,
+	) {
+		(PsiManagerEx.getInstanceEx(project).fileManager as FileManagerImpl).setViewProvider(vf, null)
+		ktFileCache.invalidate(path)
 	}
 
 	/** Drops the cached current file for [path] (e.g. on close). */
@@ -896,9 +908,8 @@ internal class KtSymbolIndex(
 			return null
 		}
 
-		val ktFile = diskCopy(file, path.diskStamp()) as KtFile
-		ktFileCache.put(path, ktFile)
-		return ktFile
+		// One read section, so an eviction cannot fall between the find and the put and leave the old copy cached.
+		return project.read { (diskCopy(file, path.diskStamp()) as KtFile).also { ktFileCache.put(path, it) } }
 	}
 
 	/**
@@ -926,17 +937,17 @@ internal class KtSymbolIndex(
 		val ktFile = diskCopy(vf, stamp) ?: return null
 		if (path == null || stamp == null || ktFile.getUserData(DISK_STAMP) == stamp) return ktFile
 
-		evictDiskCopy(path)
-		val fresh = diskCopy(vf, stamp) ?: return null
-		// FIR still holds what it built from the evicted copy.
-		project.writeUnlessDisposed {
-			ApplicationManager.getApplication().runWriteAction {
-				KaSourceModificationService
-					.getInstance(project)
-					.handleElementModification(fresh, KaElementModificationType.Unknown)
+		// One write section, so no analysis sees the fresh copy while FIR still holds what it built from the old one.
+		return project.writeUnlessDisposed {
+			ApplicationManager.getApplication().runWriteAction<KtFile?> {
+				dropDiskCopy(path, vf)
+				diskCopy(vf, stamp)?.also { fresh ->
+					KaSourceModificationService
+						.getInstance(project)
+						.handleElementModification(fresh, KaElementModificationType.Unknown)
+				}
 			}
 		}
-		return fresh
 	}
 
 	suspend fun close() {
