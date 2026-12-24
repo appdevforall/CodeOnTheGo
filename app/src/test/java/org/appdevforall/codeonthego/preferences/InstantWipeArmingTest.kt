@@ -9,17 +9,12 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.unmockkObject
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
-import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.security.DisguiseLink
 import org.appdevforall.codeonthego.security.WiperLink
 import org.appdevforall.codeonthego.utils.Environment
@@ -126,30 +121,6 @@ class InstantWipeArmingTest {
 		} finally {
 			RunningClones.end(outside)
 			RunningClones.end(inside)
-		}
-	}
-
-	@Test
-	fun `a project opened outside the projects folder while the warning shows keeps Instant Wipe off`() {
-		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
-		InstantWipe().onCreateView(screen).callChangeListener(true)
-		val warning = awaitDialog(null) as AlertDialog
-		val savedEditorUp = OutsideProjectsOffer.editorUp
-		val manager = mockk<IProjectManager>(relaxed = true)
-		every { manager.projectDirPath } returns tmp.newFolder("Work").path
-		mockkObject(IProjectManager.Companion)
-		every { IProjectManager.getInstance() } returns manager
-		try {
-			OutsideProjectsOffer.editorUp = { true }
-
-			warning.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
-			shadowOf(Looper.getMainLooper()).idle()
-
-			assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
-			assertThat(WiperLink.bound).isFalse()
-		} finally {
-			OutsideProjectsOffer.editorUp = savedEditorUp
-			unmockkObject(IProjectManager.Companion)
 		}
 	}
 

@@ -237,8 +237,7 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
 - **Only the projects folder**: the wipe deletes projects only there, so while Instant Wipe is on no
   project can be opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder
   is checked, so its name cannot lead out), and the editor closes one left open, without saving: unsaved
-  edits there are lost. Turning it on is refused while one is open, asked again as the user confirms
-  (one can open while the warning shows, as in another window). Turning it on stops a
+  edits there are lost. Turning it on stops a
   clone running outside the projects folder (`RunningClones`): what it has written is deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
   `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
   ends, even once its screen is gone. Settings says at once which clone stopped and why
