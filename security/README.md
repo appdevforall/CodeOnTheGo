@@ -192,7 +192,8 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
 - **Wipe** (`Wiper`, in `:wiper`, or in `:disguise` when the wiper does not answer): SIGKILLs every other
   process of the app first (`AppProcessKiller`: the IDE's, the tooling server and Gradle daemons, the
   Termux shells and what they started), and keeps killing any that starts again (a service Android
-  restarts, the stealth icon tapped) until the wipe ends. The game's process and the wiper's spare each
+  restarts, the stealth icon tapped) until the wipe ends; when that thread can't start, as when memory
+  runs out, the wipe still runs after the first kill. The game's process and the wiper's spare each
   other. A process just forked bears zygote's name for some milliseconds before its own, so the killer
   waits for its name before it decides (for up to 2 s from when it first sees it, then kills it). The
   game's process is loaded before the wipe, so only a game whose process Android had ended is born
@@ -218,8 +219,8 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   and names of the user's files in it (`MediaIndex`).
   Nothing is overwritten: on flash an overwrite lands on other blocks, and Android's file-based
   encryption is what keeps deleted data unreadable. An error on one step, an `Error` too, leaves the rest
-  to run. No delete follows a symbolic link; each makes a read-only folder writable first (Go's module
-  cache), since the app owns it, and changes no other: on shared storage each change is a round trip
+  to run. No delete follows a symbolic link; each opens a folder its owner cannot list or change first
+  (Go's module cache is read-only; a folder that holds a marker is opened too), since the app owns it, and changes no other: on shared storage each change is a round trip
   through FUSE. A real wipe logs nothing.
 - **A wipe cut short is finished** (the game swiped away, the phone turned off): the disguise wipes again,
   unasked, each time it starts on an install that has the markers. One real wipe runs per process.
@@ -235,7 +236,8 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
 - **Only the projects folder**: the wipe deletes projects only there, so while Instant Wipe is on no
   project can be opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder
   is checked, so its name cannot lead out), and the editor closes one left open, without saving: unsaved
-  edits there are lost. Turning it on stops a
+  edits there are lost. Turning it on is refused while one is open, asked again as the user confirms
+  (one can open while the warning shows, as in another window). Turning it on stops a
   clone running outside the projects folder (`RunningClones`): what it has written is deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
   `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
   ends, even once its screen is gone. Settings says at once which clone stopped and why
