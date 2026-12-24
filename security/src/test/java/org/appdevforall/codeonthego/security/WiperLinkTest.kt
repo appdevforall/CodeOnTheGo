@@ -181,6 +181,26 @@ class WiperLinkTest {
 	}
 
 	@Test
+	fun `a game created again while its wiper restarts waits for it to connect`() {
+		connectAtOnce = true
+		WiperLink.bindForWipe(context, waitMs = 100)
+		val connection = binds.single().second
+		connection.onServiceDisconnected(ComponentName(context, WiperService::class.java))
+		val game = Thread.currentThread()
+		// Android starts the wiper again and connects it while the game waits for it.
+		val restart =
+			Thread {
+				val until = System.nanoTime() + 5_000_000_000L
+				while (game.state != Thread.State.TIMED_WAITING && System.nanoTime() < until) Thread.yield()
+				connect(connection)
+			}
+		restart.start()
+
+		assertThat(WiperLink.bindForWipe(context, waitMs = 10_000)).isTrue()
+		restart.join()
+	}
+
+	@Test
 	fun `a game created again after Android gave up the binding binds anew`() {
 		connectAtOnce = true
 		WiperLink.bindForWipe(context, waitMs = 100)
