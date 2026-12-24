@@ -17,7 +17,8 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
   and on its dialogs). A dialog is a window of its own: `InstantHide` learns of each one through
   [Curtains](https://github.com/square/curtains), which LeakCanary also uses, and feeds its touches to
   the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
-  completion list) has no `Window` to hook, so a tap on one does nothing. A dialog built on a context
+  completion list) has no `Window` to hook, so a tap on one does nothing; the Settings summary warns
+  that an open menu may block the hide. A dialog built on a context
   that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
   windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
