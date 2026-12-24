@@ -71,7 +71,17 @@ class TargetRuntimePlugin : Plugin<Project> {
 		target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java).apply {
 			onDebuggableVariants { variant ->
 				variant.manifestPlaceholders.put(IDE_CERT_PLACEHOLDER, ideCert)
-				variant.withRuntimeConfiguration {
+				val runtimeConfiguration = variant.runtimeConfigurationOrNull()
+				if (runtimeConfiguration == null) {
+					logger.warn(
+						"Not adding the target runtime to variant '{}' of project '{}': unrecognized variant type {}",
+						variant.name,
+						target.path,
+						variant.javaClass.name,
+					)
+					return@onDebuggableVariants
+				}
+				runtimeConfiguration.apply {
 					// Decided when the files are resolved: the applicationId is final only then.
 					val runtimeFiles by lazy {
 						if (variant.applicationId.get() == BuildInfo.PACKAGE_NAME) {

@@ -144,8 +144,8 @@ internal fun ApplicationVariant.runtimeConfigurationOrNull(): Configuration? =
 	}
 
 /**
- * Runs [action] on the variant's runtime classpath configuration. Used by [LogSenderPlugin] and
- * [TargetRuntimePlugin], and does nothing for a variant type it does not recognize; the SQLite plugins use
+ * Runs [action] on the variant's runtime classpath configuration. Used by [LogSenderPlugin], and
+ * does nothing for a variant type it does not recognize; the SQLite plugins use
  * [requireRuntimeConfiguration] instead.
  */
 internal fun ApplicationVariant.withRuntimeConfiguration(action: Configuration.() -> Unit) {
