@@ -92,8 +92,6 @@
             android:name="org.appdevforall.codeonthego.activities.SplashActivity"
             android:targetActivity="org.appdevforall.codeonthego.activities.LauncherActivity"
             android:label="@string/app_name"
-            android:icon="@drawable/ic_launcher"
-            android:roundIcon="@drawable/ic_launcher"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
