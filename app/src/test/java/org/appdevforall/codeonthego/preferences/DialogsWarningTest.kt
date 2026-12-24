@@ -2,13 +2,14 @@ package org.appdevforall.codeonthego.preferences
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceViewHolder
 import androidx.test.core.app.ApplicationProvider
-import com.google.android.material.color.MaterialColors
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.resources.R
 import org.junit.Test
@@ -34,11 +35,23 @@ class DialogsWarningTest {
 	}
 
 	@Test
-	fun `the warning is bold, in the error color, with all its lines`() {
+	fun `the warning is bold and red, with all its lines`() = checkBoldRed()
+
+	// The theme's error color is pink there; the warning stays red, light enough to read on the dark background.
+	@Test
+	@Config(qualifiers = "night")
+	fun `the warning is red in dark mode too`() {
+		val dark = ContextCompat.getColor(context, R.color.security_warning)
+		assertThat(Color.red(dark)).isGreaterThan(2 * Color.green(dark))
+		assertThat(Color.luminance(dark)).isGreaterThan(0.2f)
+		checkBoldRed()
+	}
+
+	private fun checkBoldRed() {
 		val view = LayoutInflater.from(context).inflate(androidx.preference.R.layout.preference_material, null)
 		val title = view.findViewById<TextView>(android.R.id.title)
 		val summary = view.findViewById<TextView>(android.R.id.summary)
-		val red = MaterialColors.getColor(summary, MaterialR.attr.colorError)
+		val red = ContextCompat.getColor(context, R.color.security_warning)
 		check(summary.currentTextColor != red && summary.typeface?.isBold != true) { "the standard row is already red and bold" }
 
 		DialogsWarning().onCreateView(context).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))

@@ -18,15 +18,13 @@
 package org.appdevforall.codeonthego.preferences
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
-import com.google.android.material.color.MaterialColors
 import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
-import com.google.android.material.R as MaterialR
 import org.appdevforall.codeonthego.security.InstantHide
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_SECURITY
@@ -62,7 +60,7 @@ class EmergencyHidingConfig(
 
 /**
  * Says to close a dialog or menu before the gesture: each is a window of its own and takes the touches, so
- * the watcher on the screen below never sees them. Bold, in the theme's error color, so it is not read past.
+ * the watcher on the screen below never sees them. Bold and red, so it is not read past.
  */
 @Parcelize
 class DialogsWarning(
@@ -76,7 +74,7 @@ class DialogsWarning(
 				super.onBindViewHolder(holder)
 				for (id in listOf(android.R.id.title, android.R.id.summary)) {
 					val text = holder.findViewById(id) as? TextView ?: continue
-					text.setTextColor(MaterialColors.getColor(text, MaterialR.attr.colorError, Color.RED))
+					text.setTextColor(ContextCompat.getColor(text.context, R.color.security_warning))
 					text.setTypeface(text.typeface, Typeface.BOLD)
 					text.maxLines = Int.MAX_VALUE
 				}
