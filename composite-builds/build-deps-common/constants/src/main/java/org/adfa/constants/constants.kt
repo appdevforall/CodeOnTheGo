@@ -89,6 +89,7 @@ const val SQLITE_DEBUGGER_AAR_NAME = "sqlite-debugger.aar"
 // The helpers the build-time android.database.sqlite -> requery rewrite redirects to (ADFA-7138),
 // injected into every variant of apps built with CoGo that opted in
 const val SQLITE_REWRITE_RUNTIME_AAR_NAME = "sqlite-rewrite-runtime.aar"
+const val TARGET_RUNTIME_AAR_NAME = "target-runtime.aar"
 
 // Generated Gradle Api Jar
 const val GRADLE_API_NAME_JAR = "gradle-api-$GRADLE_DISTRIBUTION_VERSION.jar"

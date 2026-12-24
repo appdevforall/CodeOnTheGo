@@ -220,6 +220,8 @@ jobs:
       #     (EventDecoder, McpProtocol, McpHttp, DatabaseTools). Its own workflow,
       #     test-sqlite-debugger.yml, runs only test.sh (the C and JNI tests) on ubuntu-latest. Like
       #     :plugin-api it has no product flavors.
+      #   :subprojects:target-runtime:testDebugUnitTest   the debugger runtime injected into user apps
+      #     (ADFA-7162). No product flavors either.
       #   :common:compileV8DebugKotlin spotlessCheck   combined on purpose: spotlessCheck alone never
       #     pulls a source-tree-writing task into the graph, so the implicit-dependency failure
       #     ADFA-5244 fixed cannot reproduce in a standalone run. Without the compile task a
@@ -233,6 +235,7 @@ jobs:
             :plugin-api:apiCheck \
             :plugin-api:testDebugUnitTest \
             :subprojects:sqlite-debugger:testDebugUnitTest \
+            :subprojects:target-runtime:testDebugUnitTest \
             :common:compileV8DebugKotlin spotlessCheck \
             --continue --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS" 2>&1 | tee "$log"
           status=${PIPESTATUS[0]}
@@ -260,6 +263,10 @@ jobs:
               echo "::error::Task :subprojects:sqlite-debugger:testDebugUnitTest failed: see the failing tests in the Gradle output above."
               found=true
             fi
+            if failed ':subprojects:target-runtime:testDebugUnitTest'; then
+              echo "::error::Task :subprojects:target-runtime:testDebugUnitTest failed: see the failing tests in the Gradle output above."
+              found=true
+            fi
             if failed ':common:compileV8DebugKotlin'; then
               echo "::error::Task :common:compileV8DebugKotlin failed: a compile error, which spotlessApply will not fix. The Gradle output above shows it."
               found=true
@@ -277,7 +284,7 @@ jobs:
             if [ -n "$others" ]; then
               while IFS= read -r task; do
                 case "$task" in
-                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
+                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :subprojects:target-runtime:testDebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
                   *)
                     echo "::error::Task '$task' failed. The Gradle output above says why."
                     found=true
