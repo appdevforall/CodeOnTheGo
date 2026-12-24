@@ -10,8 +10,11 @@ the user arms it in Settings → Security.
 
 Owned by `SecurityController`. `InstantHide.register`, called from `IDEApplication`, mounts one on
 every activity through `ActivityLifecycleCallbacks` and wraps its window callback to see its input, so
-the triggers are live on every screen whatever its base class, the terminal included. The security
-Settings screen implements `InstantHide.GesturesExempt`, so arming the feature there does not hide it.
+the triggers are live on every screen whatever its base class, the terminal included. Settings is
+`InstantHide.GesturesExempt` only while the page with the Instant Hide switch is on show (read at each
+trigger), so arming the feature there does not hide it; every other Settings page hides as any screen
+does. Arming or disarming starts or stops the triggers at once on every open window
+(`InstantHide.armedChanged`), one resumed beside Settings on a large screen included.
 
 - **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
@@ -20,7 +23,8 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
   reading, so a phone already face down when a screen opens (held overhead, lying on your back) does
   not fire.
 
-Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher
+Any trigger calls `triggerInstantHide()`: set the hidden-state flag (one that can't be saved does not
+stop the hide), swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
 then `InstantHide.showDisguise`: launch `CryptogramActivity` (`NEW_TASK | CLEAR_TASK`), remove the app's
 other tasks, finish the IDE screen. The disguise has a task affinity of its own because disabling the
@@ -51,6 +55,13 @@ process may be killed before a queued write lands. The exit gesture writes it th
 the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this one read the settings
 before the IDE ran again, and a stale copy would miss a feature turned on since, or undo settings
 changed since when written back.
+
+Android starts no activity for an app with nothing on screen, so a hide as the screen goes off cannot
+show the disguise: `showDisguise` finds no task of the disguise's. The IDE then ends itself
+(`DisguiseProcess.endIdeHere`): it kills its other processes and switches off its components, as the
+disguise would, then SIGKILLs its own process. The phone wakes to the home screen, and the stealth icon
+opens the disguise. A kill stops at once if the disguise ends meanwhile: the exit gesture starts the
+IDE while the disguise may still be killing the old one.
 
 Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
 switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no
@@ -97,8 +108,9 @@ disguise's Recents entry uses this device's stealth alias icon (`LauncherAliasMa
 
 ## Screenshot / Recents masking
 
-`FLAG_SECURE` is applied whenever Instant Hide is armed — it blocks screenshots and masks the Recents
-thumbnail (a single flag; the two can't be separated). There is **no UI toggle**. The only override is
+`FLAG_SECURE` is applied to each activity's window whenever Instant Hide is armed — it blocks
+screenshots and masks the Recents thumbnail (a single flag; the two can't be separated). A dialog or
+popup has a window of its own, which the flag does not cover. There is **no UI toggle**. The only override is
 a QA escape hatch: if `/sdcard/Download/CodeOnTheGo.mfs` exists (`SecurityOverride`), `FLAG_SECURE` is
 not applied and the app shows a one-time advisory, so QA can capture screenshots and bug reports.
 
@@ -127,6 +139,9 @@ The settings live in credential-protected storage, which can't be read before th
 boot. Until then Instant Hide reads as off and does nothing (`SecurityPreferences.readable`); after it,
 every process reads the real settings, even one started before the unlock, whose shared `prefManager`
 stays on the empty device-protected storage.
+
+The three-finger tap is seen on an activity's own window only: a dialog or popup over it takes its own
+touches. The screen-off and face-down triggers still work there.
 
 The stealth icon opens `LauncherActivity`, in the IDE's process, which the disguise then ends again;
 its `Application` and libraries start up meanwhile, showing nothing.

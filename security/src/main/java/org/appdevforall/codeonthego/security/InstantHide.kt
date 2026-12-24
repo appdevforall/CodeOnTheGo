@@ -40,10 +40,13 @@ object InstantHide {
 	private const val TAG = "InstantHide"
 
 	/**
-	 * A screen whose gestures and sensors must not hide the IDE: the security settings, where the user
+	 * A screen whose gestures and sensors must not hide the IDE while [gesturesExempt]: where the user
 	 * arms and practises them. FLAG_SECURE still applies there.
 	 */
-	interface GesturesExempt
+	interface GesturesExempt {
+		/** Read at each trigger. A screen exempt only part of the time, such as one page of Settings, overrides it. */
+		val gesturesExempt: Boolean get() = true
+	}
 
 	internal var state: HideState = PreferencesHideState
 
@@ -100,29 +103,37 @@ object InstantHide {
 	 * Starts [disguise], removes the app's other tasks, and finishes [activity]. The disguise has a task of
 	 * its own, so the IDE's task stays behind it in Recents unless removed here; [activity] is finished
 	 * as well in case it runs in another app's task, which is not the app's to remove.
+	 *
+	 * @return whether the disguise's task is there. Android starts no activity for an app with none on
+	 *   screen, as when a hide comes as the screen goes off, and says so to no one but logcat.
 	 */
 	fun showDisguise(
 		activity: Activity,
 		disguise: Intent,
-	) {
+	): Boolean {
 		activity.startActivity(disguise)
+		var shown = false
 		activity.getSystemService(ActivityManager::class.java)?.appTasks?.forEach { task ->
 			// A task can be gone by now: Android removes the one the disabled launcher alias started.
 			runCatching {
 				val base = task.taskInfo.baseIntent.component
-				if (base?.className != CryptogramActivity::class.java.name) task.finishAndRemoveTask()
+				if (base?.className == CryptogramActivity::class.java.name) shown = true else task.finishAndRemoveTask()
 			}.onFailure { e -> Log.w(TAG, "Failed to remove a task while showing the disguise", e) }
 		}
 		activity.finish()
+		return shown
 	}
 
 	/**
-	 * Re-applies FLAG_SECURE to every activity that has a controller, at once, for a caller that has
-	 * just armed or disarmed: another window can stay resumed beside the caller's. Call on the main
-	 * thread.
+	 * Re-applies FLAG_SECURE and starts or stops the triggers on every activity that has a controller, at
+	 * once, for a caller that has just armed or disarmed: another window can stay resumed beside the
+	 * caller's, and would otherwise wait for its next resume. Call on the main thread.
 	 */
-	fun applyScreenSecurity() {
-		controllers.values.toList().forEach { it.applyScreenSecurity() }
+	fun armedChanged() {
+		controllers.values.toList().forEach {
+			it.applyScreenSecurity()
+			it.refreshTriggers()
+		}
 	}
 
 	private object Callbacks : Application.ActivityLifecycleCallbacks {
@@ -134,7 +145,7 @@ object InstantHide {
 			val controller =
 				SecurityController(
 					activity,
-					gesturesEnabled = activity !is GesturesExempt,
+					gesturesEnabled = { (activity as? GesturesExempt)?.gesturesExempt != true },
 					onHide = onHide,
 					state = state,
 				)

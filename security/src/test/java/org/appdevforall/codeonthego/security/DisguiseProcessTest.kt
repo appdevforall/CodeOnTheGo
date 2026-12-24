@@ -30,6 +30,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +43,7 @@ class DisguiseProcessTest {
 	private val originalKillIde = DisguiseProcess.killIde
 	private val originalExit = DisguiseProcess.exit
 	private val originalHidden = DisguiseProcess.hidden
+	private val originalKillThis = DisguiseProcess.killThis
 
 	// One entry per time the IDE was ended; the end runs on a thread of its own.
 	private val ends = LinkedBlockingQueue<Unit>()
@@ -59,6 +61,18 @@ class DisguiseProcessTest {
 		DisguiseProcess.killIde = originalKillIde
 		DisguiseProcess.exit = originalExit
 		DisguiseProcess.hidden = originalHidden
+		DisguiseProcess.killThis = originalKillThis
+	}
+
+	// What the end from the IDE's own process did, in order, once its thread has ended.
+	private fun endHere(): List<String> {
+		val steps = CopyOnWriteArrayList<String>()
+		DisguiseProcess.killIde = { steps += "others" }
+		DisguiseProcess.killThis = { steps += "this" }
+		val before = Thread.getAllStackTraces().keys
+		DisguiseProcess.endIdeHere(context)
+		(Thread.getAllStackTraces().keys - before).filter { it.name == "EndIde" }.forEach { it.join(5_000) }
+		return steps
 	}
 
 	private fun inProcess(name: String) {
@@ -119,6 +133,30 @@ class DisguiseProcessTest {
 		}
 		assertThat(context.packageManager.getComponentEnabledSetting(receiver))
 			.isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+	}
+
+	@Test
+	fun `a hide whose disguise Android refused ends the IDE's other processes, then its own`() {
+		inProcess(context.packageName)
+		DisguiseProcess.hidden = { true }
+
+		assertThat(endHere()).containsExactly("others", "this").inOrder()
+	}
+
+	@Test
+	fun `the IDE's process stays if the user left the disguise meanwhile`() {
+		inProcess(context.packageName)
+		DisguiseProcess.hidden = { false }
+
+		assertThat(endHere()).doesNotContain("this")
+	}
+
+	@Test
+	fun `the disguise's own process is never ended this way`() {
+		inProcess(disguiseProcess)
+		DisguiseProcess.hidden = { true }
+
+		assertThat(endHere()).isEmpty()
 	}
 
 	@Test
