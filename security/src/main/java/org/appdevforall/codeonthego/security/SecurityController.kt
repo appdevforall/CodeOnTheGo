@@ -167,15 +167,16 @@ internal class SecurityController(
 		// the first hides, and a second would restart the disguise and reset its puzzle.
 		// A hidden flag that can't be read or saved goes on to hide.
 		if (activity.isFinishing || !enabled || runCatching { state.hidden }.getOrDefault(false)) return
-		runCatching { state.hidden = true }.onFailure { e -> Log.w(TAG, "Failed to record the hidden state", e) }
+		val saved = runCatching { state.hidden = true }.onFailure { e -> Log.w(TAG, "Failed to record the hidden state", e) }.isSuccess
 		LauncherAliasManager.setStealthMode(activity, true)
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
 		// Best effort: one failing clean-up must not keep the disguise from starting.
 		runCatching { onHide(activity.applicationContext) }
 		// Android refused the disguise, or the start threw: the IDE ends itself rather than run on behind the
-		// hide. The disguise shows the next time the app is opened.
+		// hide. The disguise shows the next time the app is opened. A flag that wasn't saved can't tell the
+		// disguise to end the IDE either, so the IDE ends itself then too, whatever the flag reads.
 		val shown = runCatching { InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity)) }.getOrDefault(false)
-		if (!shown) DisguiseProcess.endIdeHere(activity.applicationContext)
+		if (!shown || !saved) DisguiseProcess.endIdeHere(activity.applicationContext, saved)
 	}
 
 	private fun triggerInstantWipe() {

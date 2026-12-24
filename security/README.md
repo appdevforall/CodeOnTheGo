@@ -40,8 +40,10 @@ other tasks, finish the IDE screen. The disguise has a task affinity of its own 
 default alias makes Android remove the task that alias started, about a second later, with everything
 in it.
 
-While the flag is set, or the install is neutralized by Instant Wipe (below), the same lifecycle
-callbacks send every activity but the disguise to it as it is created or resumed, so no entry point can surface IDE UI. Entry points whose `onCreate` does work —
+While the flag is set, the install is neutralized by Instant Wipe (below), or the stealth icon is on, the
+same lifecycle callbacks send every activity but the disguise to it as it is created or resumed, so no
+entry point can surface IDE UI. The icon counts because it outlasts a flag that couldn't be saved; a
+launcher that can't be read counts as showing it. Entry points whose `onCreate` does work —
 `LauncherActivity`, `DeepLinkActivity`, `ExternalFileInstallActivity`, `CrashHandlerActivity` — also
 call `InstantHide.redirectIfHidden` and return, so the work never starts. The redirect reuses a running
 disguise (`CLEAR_TOP | SINGLE_TOP`), so a link or file opened while hidden does not reset the puzzle.
@@ -74,7 +76,11 @@ and resumes (`InstantHide`; the game, whose process runs none of its callbacks, 
 and before each write: a `:disguise` loaded early, or left from an earlier game, acts on what the IDE
 wrote since, and the exit does not undo it. Reads in between, such as the triggers' on every touch event,
 come from memory. The hidden flag is written to disk before the hide goes on, since the IDE's process may
-be killed before a queued write lands. The exit gesture writes it the same way, starts the IDE fresh, and
+be killed before a queued write lands. A write that fails, as on a full disk, leaves a flag that reads as
+no hide, which can tell neither the disguise to end the IDE nor the IDE's own end that it is still
+hidden: the IDE then ends itself, as for a refused disguise, whatever the flag reads. An exit whose write
+fails throws, which ends `:disguise` as any crash there does: the IDE does not start, and the stealth
+icon opens the disguise again. The exit gesture writes it the same way, starts the IDE fresh, and
 ends `:disguise`, which the IDE loads again fresh.
 
 Android starts no activity for an app with nothing on screen, so a hide as the screen goes off cannot

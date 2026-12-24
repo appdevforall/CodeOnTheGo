@@ -55,7 +55,7 @@ class WiperTest {
 	@Before
 	fun fake() {
 		DisguiseProcess.processName = { disguiseProcess }
-		DisguiseProcess.killIde = {}
+		DisguiseProcess.killIde = { _, _ -> }
 		Wiper.run = { _, dryRun -> runs.put(dryRun) }
 		Wiper.wiped = { false }
 		Wiper.keepRunning = { kept.put(it) }

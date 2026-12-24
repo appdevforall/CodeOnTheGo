@@ -95,18 +95,26 @@ object InstantHide {
 
 	/**
 	 * Shows the disguise and finishes [activity] if the disguise is engaged or the install is
-	 * neutralized (ADFA-6510): a wipe, or the tamper fingerprint, leaves it the disguise for good. That
-	 * is asked only when the hidden flag is clear, and [Neutralization] answers it from memory. An entry
+	 * neutralized (ADFA-6510): a wipe, or the tamper fingerprint, leaves it the disguise for good. The
+	 * neutralized check is asked only when the hidden flag is clear, and [Neutralization] answers it from
+	 * memory. A stealth icon that shows counts too: it outlasts a hidden flag that wasn't saved. An entry
 	 * point whose onCreate does work calls this right after `super.onCreate` and returns when it is true,
 	 * so the work never starts; the lifecycle callback has already redirected, and this does not repeat it.
 	 * Errors count as [isHidden] says.
 	 */
 	fun redirectIfHidden(activity: Activity): Boolean {
 		if (activity is CryptogramActivity) return false
-		if (!isHidden(activity)) return false
+		if (!isHidden(activity) && !stealthIconShows(activity)) return false
 		if (!activity.isFinishing) showDisguise(activity, disguiseIntent(activity))
 		return true
 	}
+
+	/**
+	 * The stealth icon outlasts a hidden flag that wasn't saved, so an IDE screen opened while it shows goes
+	 * to the disguise too: the real icon off is how it shows. A launcher that can't be read counts as showing it.
+	 */
+	private fun stealthIconShows(context: Context): Boolean =
+		runCatching { !LauncherAliasManager.isRealIconEnabled(context) }.getOrDefault(true)
 
 	/**
 	 * Brings the disguise forward. A running one is reused rather than recreated, so a link or a file
