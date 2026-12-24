@@ -12,7 +12,7 @@ import android.os.ParcelFileDescriptor;
 import java.io.File;
 
 /**
- * The runtime's one component (ADFA-7162). Its {@link #onCreate} runs before the app's own start-up code and, when CoGo has armed this start, attaches the debugger ({@link DebugStart}). Its {@link #call} is how CoGo arms and ends the process: exported, it reaches a stopped app (the call starts it) and runs on a binder thread even while the main thread is busy. Every method checks the caller with {@link CallerCheck} and serves only a debuggable build; a refusal or an unknown method throws SecurityException. The data methods always throw.
+ * The runtime's one component (ADFA-7162). Its {@link #onCreate} runs after the app's {@code Application} is constructed (so its constructor and {@code attachBaseContext} run before the attach) and before {@code Application.onCreate}, the other providers and any activity, and, when CoGo has armed this start, attaches the debugger ({@link DebugStart}). Its {@link #call} is how CoGo arms and ends the process: exported, it reaches a stopped app (the call starts it) and runs on a binder thread even while the main thread is busy. Every method checks the caller with {@link CallerCheck} and serves only a debuggable build; a refusal or an unknown method throws SecurityException. The data methods always throw.
  */
 public final class TargetRuntimeInstaller extends ContentProvider {
 

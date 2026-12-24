@@ -40,7 +40,8 @@ class StartGateTest {
 		long waited = assertTimeoutPreemptively(Duration.ofSeconds(8), StartGateTest::millisToHold);
 		debugger.join();
 
-		assertThat(waited).isAtLeast(150);
+		// No lower bound: a test thread paused before hold() may find the gate already released.
+		assertThat(StartGate.released).isTrue();
 		assertThat(waited).isLessThan(2000);
 	}
 

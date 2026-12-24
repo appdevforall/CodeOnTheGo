@@ -1,7 +1,7 @@
 package org.appdevforall.codeonthego.targetruntime;
 
 /**
- * Holds the main thread after the attach, so CoGo can set its breakpoints before the app's start-up code runs. CoGo releases it by setting {@link #released} over JDI ({@code ClassType.setValue}), which needs no suspended thread. The attach cannot wait by itself: libjdwp refuses {@code suspend=y} on a live process (ADFA-7162).
+ * Holds the main thread after the attach, so CoGo can set its breakpoints before {@code Application.onCreate} and the first activity run. CoGo releases it by setting {@link #released} over JDI ({@code ClassType.setValue}), which needs no suspended thread. The attach cannot wait by itself: libjdwp refuses {@code suspend=y} on a live process (ADFA-7162).
  */
 public final class StartGate {
 
