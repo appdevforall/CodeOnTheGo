@@ -281,6 +281,24 @@ class WiperTest {
 	}
 
 	@Test
+	fun `a reaper that can't start leaves the wipe to run`() {
+		var planned = false
+
+		Wiper.runWipe(
+			dryRun = false,
+			killOthers = {},
+			plan = {
+				planned = true
+				WipePlan(secureTargets = emptyList(), emptied = emptyList(), keep = emptySet())
+			},
+			startThread = { throw OutOfMemoryError("unable to create native thread") },
+			log = {},
+		)
+
+		assertThat(planned).isTrue()
+	}
+
+	@Test
 	fun `a plan that throws still ends the reaper`() {
 		val kills = AtomicInteger()
 

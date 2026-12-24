@@ -152,10 +152,12 @@ object Wiper {
 		killOthers: () -> Unit,
 		plan: () -> WipePlan,
 		reapEveryMs: Long = REAP_EVERY_MS,
+		startThread: (Thread) -> Unit = Thread::start,
 		log: (String) -> Unit,
 	): WipeResult {
 		runCatching(killOthers)
-		val reaper = Reaper(killOthers, reapEveryMs).apply { start() }
+		// A reaper that can't start, as when memory runs out, leaves only the kill above: the wipe still runs.
+		val reaper = Reaper(killOthers, reapEveryMs).also { runCatching { startThread(it) } }
 		try {
 			return WipeManager.wipe(plan(), dryRun, log)
 		} finally {
