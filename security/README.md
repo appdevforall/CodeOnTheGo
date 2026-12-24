@@ -81,7 +81,9 @@ Android starts no activity for an app with nothing on screen, so a hide as the s
 show the disguise: `showDisguise` finds no task of the disguise's. The IDE then ends itself
 (`DisguiseProcess.endIdeHere`): it kills its other processes and switches off its components, as the
 disguise would, then SIGKILLs its own process. The phone wakes to the home screen, and the stealth icon
-opens the disguise. A kill stops at once if the disguise ends meanwhile: the exit gesture starts the
+opens the disguise. A start that throws, or app tasks that can't be read, count as refused too: the
+IDE ends either way. Had the game in fact started, it stays on screen: the kill spares the game's
+process and the wiper's. A kill stops at once if the disguise ends meanwhile: the exit gesture starts the
 IDE while the disguise may still be killing the old one.
 
 Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread

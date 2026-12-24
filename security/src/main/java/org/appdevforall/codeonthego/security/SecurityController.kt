@@ -172,11 +172,10 @@ internal class SecurityController(
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
 		// Best effort: one failing clean-up must not keep the disguise from starting.
 		runCatching { onHide(activity.applicationContext) }
-		// Android refused the disguise: the IDE ends itself rather than run on behind the hide. The disguise
-		// shows the next time the app is opened.
-		if (!InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity))) {
-			DisguiseProcess.endIdeHere(activity.applicationContext)
-		}
+		// Android refused the disguise, or the start threw: the IDE ends itself rather than run on behind the
+		// hide. The disguise shows the next time the app is opened.
+		val shown = runCatching { InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity)) }.getOrDefault(false)
+		if (!shown) DisguiseProcess.endIdeHere(activity.applicationContext)
 	}
 
 	private fun triggerInstantWipe() {

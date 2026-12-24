@@ -28,6 +28,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Bundle
 import android.os.Looper
 import android.view.WindowManager
 import com.google.common.truth.Truth.assertThat
@@ -71,6 +72,14 @@ class InstantHideTest {
 		InstantHide.GesturesExempt {
 		var exempt = true
 		override val gesturesExempt: Boolean get() = exempt
+	}
+
+	/** A screen whose every activity start throws, as one Android refuses with an exception does. */
+	class RefusingActivity : Activity() {
+		override fun startActivity(
+			intent: Intent?,
+			options: Bundle?,
+		): Unit = throw SecurityException("refused")
 	}
 
 	private val state = FakeState()
@@ -372,6 +381,20 @@ class InstantHideTest {
 		// no task of the disguise's then.
 		state.armed = true
 		focusedActivity()
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a hide whose disguise can't even be asked for still ends the IDE`() {
+		state.armed = true
+		Robolectric
+			.buildActivity(RefusingActivity::class.java)
+			.setup()
+			.windowFocusChanged(true)
 
 		screenOff()
 
