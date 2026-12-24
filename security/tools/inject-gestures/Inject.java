@@ -36,17 +36,15 @@ public class Inject {
 		inputManager = getInstance.invoke(null);
 		injectInputEvent = c.getMethod("injectInputEvent", InputEvent.class, int.class);
 
-		int[] screen = screenSize();
-		float cx = screen[0] / 2f;
-		float cy = screen[1] / 2f;
+		boolean placed = args.length == 4;
+		// A circle placed by hand needs no screen size: the way to go on when it can't be read.
+		int[] screen = placed && "circle".equals(args[0]) ? null : screenSize();
+		float cx = placed ? Float.parseFloat(args[1]) : screen[0] / 2f;
+		float cy = placed ? Float.parseFloat(args[2]) : screen[1] / 2f;
 		// The circle must be at least 70% of the screen wide (GestureDetectorHelper.MIN_CIRCLE_WIDTH_FRACTION).
-		float r = screen[0] * 0.4f;
-		if (args.length == 4) {
-			cx = Float.parseFloat(args[1]);
-			cy = Float.parseFloat(args[2]);
-			r = Float.parseFloat(args[3]);
-		}
-		System.out.println("screen " + screen[0] + "x" + screen[1] + ", centre " + cx + "," + cy + ", radius " + r);
+		float r = placed ? Float.parseFloat(args[3]) : screen[0] * 0.4f;
+		System.out.println((screen == null ? "" : "screen " + screen[0] + "x" + screen[1] + ", ")
+				+ "centre " + cx + "," + cy + ", radius " + r);
 		switch (args.length > 0 ? args[0] : "") {
 			// The taps go in the upper third unless placed by hand: in the game the keyboard covers the lower
 			// part, and a finger that lands on it is not the game's, so its exit would not be seen.
