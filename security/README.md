@@ -11,7 +11,9 @@ that fails counts as neutralized (`Neutralization`). A hidden flag that can't be
 while either feature is on, or when that can't be read either (`InstantHide.failClosed`), so a user who
 armed neither is not locked out by it. An arm flag that can't be read counts as on, so a trigger still
 hides or wipes. Locking the user in the disguise, or wiping their work, is the safer failure; there is
-no retry or recovery.
+no retry or recovery. The neutralized check that fails locks out even a user who armed neither: the
+tamper half of it, a `PackageManager` call, can't be told from a tamper, whose fingerprint is that
+neither feature reads as armed. The failed answer lasts as long as the process that found it.
 
 ## Triggers (when armed)
 
@@ -123,7 +125,8 @@ shows both icons or neither. The disguise does this only when it reads that it i
 neutralized, or can't tell (see above). A stealth icon tapped beside the real one on an
 install that is neither is left from a failed restore, and making it the only icon would look like the
 tamper fingerprint once both features are off. The exit gesture, or the next start of the IDE,
-restores the real icon alone.
+restores the real icon alone. That stealth icon still opens the game, which ends the IDE as it does
+after any hide, unsaved edits included; the exit gesture brings the IDE back.
 
 ## Screenshot / Recents masking
 

@@ -112,6 +112,7 @@ class TelemetryOffTest {
 
 	private fun unlocked(value: Boolean) {
 		shadowOf(RuntimeEnvironment.getApplication().getSystemService(UserManager::class.java)).setUserUnlocked(value)
+		if (!value) SecurityPreferences.forgetUnlock()
 	}
 
 	@Test

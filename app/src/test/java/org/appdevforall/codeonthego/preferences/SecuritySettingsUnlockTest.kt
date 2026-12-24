@@ -45,10 +45,27 @@ class SecuritySettingsUnlockTest {
 		userManager.setUserUnlocked(true)
 	}
 
+	// As after a boot: this process has not seen the phone unlocked.
+	private fun lock() {
+		userManager.setUserUnlocked(false)
+		SecurityPreferences.forgetUnlock()
+	}
+
+	@Test
+	fun `once the phone is unlocked it is not asked again`() {
+		// Android 9 and 10 ask the system each time, and the triggers read the settings on every touch (F2136).
+		assertThat(SecurityPreferences.readable).isTrue()
+
+		// No phone locks a process's user again; this one would be asked again if it were not kept.
+		userManager.setUserUnlocked(false)
+
+		assertThat(SecurityPreferences.readable).isTrue()
+	}
+
 	@Test
 	fun `before the unlock every flag reads false and a write is dropped`() {
 		SecurityPreferences.instantWipeEnabled = true
-		userManager.setUserUnlocked(false)
+		lock()
 
 		assertThat(SecurityPreferences.readable).isFalse()
 		assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
@@ -78,7 +95,7 @@ class SecuritySettingsUnlockTest {
 		showOnly("org.appdevforall.codeonthego.StealthAliasActivity1")
 		assertThat(NeutralizationMarker.isTampered(app)).isTrue()
 
-		userManager.setUserUnlocked(false)
+		lock()
 		assertThat(NeutralizationMarker.isTampered(app)).isFalse()
 	}
 

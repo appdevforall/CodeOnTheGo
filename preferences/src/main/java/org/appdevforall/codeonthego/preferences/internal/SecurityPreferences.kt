@@ -20,6 +20,7 @@ package org.appdevforall.codeonthego.preferences.internal
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.StrictMode
+import androidx.annotation.VisibleForTesting
 import org.appdevforall.codeonthego.app.BaseApplication
 
 /**
@@ -47,7 +48,17 @@ object SecurityPreferences {
 	 * features act on nothing until then, since blank settings would read as both features off.
 	 */
 	val readable: Boolean
-		get() = BaseApplication.baseInstance.isUserUnlocked
+		get() = unlocked || BaseApplication.baseInstance.isUserUnlocked.also { if (it) unlocked = true }
+
+	// True from the first unlock until the next boot, which ends this process: asked once, then kept. On
+	// Android 9 and 10 each ask is a call to the system, and the triggers read the settings on every touch.
+	@Volatile private var unlocked = false
+
+	/** Forgets that the phone was unlocked, for a test that locks it again, which no phone does. */
+	@VisibleForTesting
+	fun forgetUnlock() {
+		unlocked = false
+	}
 
 	// Opened on each use once unlocked, not through prefManager: a process started before the first
 	// unlock built prefManager over empty device-protected storage and keeps it for its whole life.
