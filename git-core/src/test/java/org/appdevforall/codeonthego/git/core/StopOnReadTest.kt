@@ -119,7 +119,11 @@ class StopOnReadTest {
 			emptySequence()
 		} else {
 			sequenceOf(t) + failures(t.cause) +
-				(t as? CompoundException)?.allCauses.orEmpty().asSequence().flatMap { failures(it) }
+				(t as? CompoundException)
+					?.allCauses
+					.orEmpty()
+					.asSequence()
+					.flatMap { failures(it) }
 		}
 
 	private val sent = AtomicLong()
