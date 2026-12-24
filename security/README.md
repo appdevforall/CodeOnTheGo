@@ -123,6 +123,11 @@ Apps the user built and installed stay in view while hidden: each is an app of i
 lets one app uninstall another only once the user confirms. Settings says so below the switch, and to
 uninstall them (`BuiltAppsNotice`).
 
+The settings live in credential-protected storage, which can't be read before the first unlock after a
+boot. Until then Instant Hide reads as off and does nothing (`SecurityPreferences.readable`); after it,
+every process reads the real settings, even one started before the unlock, whose shared `prefManager`
+stays on the empty device-protected storage.
+
 The stealth icon opens `LauncherActivity`, in the IDE's process, which the disguise then ends again;
 its `Application` and libraries start up meanwhile, showing nothing.
 

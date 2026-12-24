@@ -17,6 +17,10 @@
 
 package org.appdevforall.codeonthego.preferences.internal
 
+import android.content.SharedPreferences
+import androidx.preference.PreferenceManager
+import org.appdevforall.codeonthego.app.BaseApplication
+
 /**
  * Preferences for the "Instant Hide" emergency security feature (ADFA-40).
  *
@@ -24,25 +28,47 @@ package org.appdevforall.codeonthego.preferences.internal
  * state: it records that the disguise is currently engaged, so the app re-enters the disguise on the
  * next launch (surviving restarts/reboots) until the user performs the exit gesture. Both are backed
  * by shared preferences, which persist across restarts and clear on uninstall.
+ *
+ * They live in credential-protected storage, which can't be read before the first unlock after a
+ * boot. Until then every flag reads false and a write does nothing; see [readable].
  */
 @Suppress("MemberVisibilityCanBePrivate")
 object SecurityPreferences {
 	const val INSTANT_HIDE = "idepref_security_instantHide"
 	const val IS_HIDDEN_STATE = "idepref_security_isHiddenStateActive"
 
+	/**
+	 * Whether the settings can be read: false before the first unlock after a boot. Instant Hide acts
+	 * on nothing until then, since blank settings would read as off.
+	 */
+	val readable: Boolean
+		get() = BaseApplication.baseInstance.isUserUnlocked
+
+	// Opened on each use once unlocked, not through prefManager: a process started before the first
+	// unlock built prefManager over empty device-protected storage and keeps it for its whole life.
+	private val prefs: SharedPreferences?
+		get() = if (readable) PreferenceManager.getDefaultSharedPreferences(BaseApplication.baseInstance) else null
+
+	private fun read(key: String): Boolean = prefs?.getBoolean(key, false) ?: false
+
+	private fun write(
+		key: String,
+		value: Boolean,
+		now: Boolean = false,
+	) {
+		val edit = prefs?.edit()?.putBoolean(key, value) ?: return
+		if (now) edit.commit() else edit.apply()
+	}
+
 	var instantHideEnabled: Boolean
-		get() = prefManager.getBoolean(INSTANT_HIDE, false)
-		set(value) {
-			prefManager.putBoolean(INSTANT_HIDE, value)
-		}
+		get() = read(INSTANT_HIDE)
+		set(value) = write(INSTANT_HIDE, value)
 
 	/**
 	 * On disk before the setter returns: the disguise ends the IDE's process as it shows, and the exit
 	 * gesture ends the disguise's, so a write still queued would be lost, and with it the hide or the exit.
 	 */
 	var isHiddenStateActive: Boolean
-		get() = prefManager.getBoolean(IS_HIDDEN_STATE, false)
-		set(value) {
-			prefManager.putBooleanNow(IS_HIDDEN_STATE, value)
-		}
+		get() = read(IS_HIDDEN_STATE)
+		set(value) = write(IS_HIDDEN_STATE, value, now = true)
 }
