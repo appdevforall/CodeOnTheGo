@@ -154,6 +154,25 @@ class WipeManagerTest {
 	}
 
 	@Test
+	fun `a file written into a folder after it was listed is still deleted`() {
+		val projects = tmp.newFolder("projects6")
+		val app = File(projects, "app").apply { mkdirs() }
+		File(app, "App.kt").writeText("secret")
+		val saved = SecureShredder.listEntries
+		// A writer still running, such as a build, between the listing and the folder's delete.
+		SecureShredder.listEntries = { dir ->
+			saved(dir).also { if (dir == app) File(app, "Late.kt").writeText("secret") }
+		}
+		try {
+			WipeManager.wipe(WipePlan(secureTargets = listOf(projects), emptied = emptyList(), keep = emptySet()), dryRun = false)
+		} finally {
+			SecureShredder.listEntries = saved
+		}
+
+		assertThat(projects.exists()).isFalse()
+	}
+
+	@Test
 	fun `a link in an emptied folder is removed, not what it points to`() {
 		val outside = tmp.newFolder("outside").also { File(it, "keep.txt").writeText("not ours") }
 		val data = tmp.newFolder("data2")

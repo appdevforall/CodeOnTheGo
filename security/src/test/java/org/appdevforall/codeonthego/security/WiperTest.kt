@@ -44,6 +44,7 @@ class WiperTest {
 	private val originalWiped = Wiper.wiped
 	private val originalKeepRunning = Wiper.keepRunning
 	private val originalHandOff = Wiper.handOff
+	private val originalNewThread = Wiper.newThread
 
 	// The contexts the keep-running job was scheduled for.
 	private val kept = LinkedBlockingQueue<Context>()
@@ -70,6 +71,7 @@ class WiperTest {
 		Wiper.wiped = originalWiped
 		Wiper.keepRunning = originalKeepRunning
 		Wiper.handOff = originalHandOff
+		Wiper.newThread = originalNewThread
 		Wiper.started.set(false)
 		Wiper.ended = CountDownLatch(1)
 	}
@@ -167,10 +169,15 @@ class WiperTest {
 			release.await()
 		}
 		val job = Robolectric.buildService(WipeJob::class.java).create().get()
+		val before = Thread.getAllStackTraces().keys
 
 		assertThat(job.onStartJob(null)).isTrue()
 		assertThat(nextRun()).isFalse()
-		Thread.sleep(300)
+		// The job's thread waits for the wipe to end: a finish from here on would be a bug, not a slow thread.
+		val waiter = { (Thread.getAllStackTraces().keys - before).firstOrNull { it.name == "WipeJob" } }
+		val waitDeadline = System.currentTimeMillis() + 5_000
+		while (waiter()?.state != Thread.State.WAITING && System.currentTimeMillis() < waitDeadline) Thread.sleep(10)
+		assertThat(waiter()?.state).isEqualTo(Thread.State.WAITING)
 		assertThat(shadowOf(job).isJobFinished).isFalse()
 
 		release.countDown()
@@ -240,7 +247,9 @@ class WiperTest {
 					keep = emptySet(),
 					forgetKeys = {
 						val start = kills.get()
-						Thread.sleep(300)
+						// Until the reaper has run three times, however slow the machine, or five seconds pass.
+						val deadline = System.currentTimeMillis() + 5_000
+						while (kills.get() - start < 3 && System.currentTimeMillis() < deadline) Thread.sleep(5)
 						killsDuringWipe = kills.get() - start
 					},
 				)
@@ -255,6 +264,20 @@ class WiperTest {
 		assertThat(killsDuringWipe).isAtLeast(3)
 		// The reaper may be mid-kill as the wipe returns; after that it stops.
 		assertThat(kills.get()).isAtMost(atEnd + 1)
+	}
+
+	@Test
+	fun `a wipe whose thread can't be made runs on the caller's, and ends`() {
+		Wiper.newThread = { wipe ->
+			object : Thread(wipe) {
+				override fun start(): Unit = throw OutOfMemoryError("unable to create native thread")
+			}
+		}
+
+		Wiper.start(context, dryRun = false)
+
+		assertThat(runs.poll()).isFalse()
+		assertThat(Wiper.ended.count).isEqualTo(0)
 	}
 
 	@Test

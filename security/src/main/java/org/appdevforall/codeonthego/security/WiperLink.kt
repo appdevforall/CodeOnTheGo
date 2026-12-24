@@ -51,6 +51,9 @@ object WiperLink {
 
 	@Volatile private var link: Link? = null
 
+	// The game's binding for the wipe: one per process, however often the game is created.
+	@Volatile private var gameLink: Link? = null
+
 	/** Whether the IDE holds the wiper loaded. */
 	val bound: Boolean get() = link != null
 
@@ -94,13 +97,33 @@ object WiperLink {
 	 * started, keeps that process at the game's priority while the game is on screen, and has Android start
 	 * it again should it die. Returns whether the wiper answered in time; if not, the game wipes itself.
 	 * The binding stays either way: a wiper that answers late wipes beside it, and the two spare each other.
+	 * A game created again, as on a rotation, reuses it.
 	 */
 	fun bindForWipe(
 		context: Context,
 		waitMs: Long = CONNECT_WAIT_MS,
 	): Boolean {
-		val game = Link()
-		val bound = runCatching { bindService(context.applicationContext, WiperService.ACTION_WIPE, game) }.getOrDefault(false)
-		return bound && runCatching { game.connected.await(waitMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+		val game =
+			synchronized(this) {
+				gameLink ?: run {
+					val app = context.applicationContext
+					val next = Link()
+					if (!runCatching { bindService(app, WiperService.ACTION_WIPE, next) }.getOrDefault(false)) {
+						// Android keeps a connection whose bind failed, or threw, until it is unbound.
+						runCatching { app.unbindService(next) }
+						return false
+					}
+					next.also { gameLink = it }
+				}
+			}
+		return runCatching { game.connected.await(waitMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
 	}
+
+	/** Lets the game's binding go. Only a test: the game keeps it for its process's life. */
+	internal fun unbindGame(context: Context): Unit =
+		synchronized(this) {
+			val current = gameLink ?: return
+			gameLink = null
+			runCatching { context.applicationContext.unbindService(current) }
+		}
 }

@@ -111,7 +111,10 @@ object WipeManager {
 					runCatching { plan.bulkDelete(target, false) }
 					runCatching {
 						shredded.addAndGet(SecureShredder.shredTree(target, isCache) { plan.bulkDelete(target, true) })
-					}.onFailure { runCatching { SecureShredder.deleteTree(target) } }
+					}
+					// Whatever is left: the file-by-file delete leaves a file it could not delete, and a folder a
+					// file was written into after it was listed, without throwing.
+					runCatching { SecureShredder.deleteTree(target) }
 					// The index entries of what the file-by-file delete took.
 					runCatching { plan.bulkDelete(target, true) }
 				}

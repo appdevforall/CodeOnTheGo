@@ -93,20 +93,28 @@ object Wiper {
 	/** Schedules [WipeJob], which keeps the wipe running. A test replaces it. */
 	internal var keepRunning: (Context) -> Unit = { WipeJob.schedule(it) }
 
-	/** Starts the wipe on a thread of its own, unless a real one has already started in this process. */
+	/** Makes the wipe's thread. A test replaces it. */
+	internal var newThread: (Runnable) -> Thread = { Thread(it, "Wipe") }
+
+	/**
+	 * Starts the wipe on a thread of its own, unless a real one has already started in this process. A
+	 * thread that can't be made, as when memory runs out, does not stop it: it runs on the caller's.
+	 */
 	fun start(
 		app: Context,
 		dryRun: Boolean,
 	) {
 		if (!dryRun && !started.compareAndSet(false, true)) return
 		val end = if (dryRun) null else ended
-		Thread({
-			try {
-				run(app, dryRun)
-			} finally {
-				end?.countDown()
+		val wipe =
+			Runnable {
+				try {
+					run(app, dryRun)
+				} finally {
+					end?.countDown()
+				}
 			}
-		}, "Wipe").start()
+		if (runCatching { newThread(wipe).start() }.isFailure) wipe.run()
 	}
 
 	/** Waits for this process's real wipe to end; returns at once if none has started. */

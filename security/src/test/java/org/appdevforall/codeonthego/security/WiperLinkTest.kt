@@ -62,6 +62,7 @@ class WiperLinkTest {
 	@After
 	fun restore() {
 		WiperLink.unbind(context)
+		WiperLink.unbindGame(context)
 		WiperLink.bindService = originalBind
 	}
 
@@ -124,16 +125,31 @@ class WiperLinkTest {
 	}
 
 	@Test
-	fun `the game's hand-off binds for the wipe and says whether the wiper answered`() {
+	fun `the game's hand-off binds for the wipe and says the wiper answered`() {
 		connectAtOnce = true
 		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isTrue()
-		assertThat(binds.last().first).isEqualTo(WiperService.ACTION_WIPE)
+		assertThat(binds.single().first).isEqualTo(WiperService.ACTION_WIPE)
+	}
 
-		connectAtOnce = false
+	@Test
+	fun `the game's hand-off says when the wiper does not answer in time`() {
 		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isFalse()
+	}
 
+	@Test
+	fun `the game's hand-off whose bind fails says so and is released`() {
 		bindWorks = false
 		connectAtOnce = true
 		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isFalse()
+		assertThat(shadowOf(RuntimeEnvironment.getApplication()).unboundServiceConnections).containsExactly(binds.single().second)
+	}
+
+	@Test
+	fun `a game created again reuses its binding rather than adding one`() {
+		connectAtOnce = true
+		WiperLink.bindForWipe(context, waitMs = 100)
+
+		assertThat(WiperLink.bindForWipe(context, waitMs = 100)).isTrue()
+		assertThat(binds).hasSize(1)
 	}
 }
