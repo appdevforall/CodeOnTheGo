@@ -98,6 +98,17 @@ class AppProcessKillerTest {
 	}
 
 	@Test
+	fun `a disguise that takes its name between the two reads of it is spared`() {
+		proc("100", myUid)
+		// The first read finds the birth name, every later one the disguise's.
+		var reads = 0
+
+		killOthers(spared = { reads++ > 0 }, unnamed = { reads++ == 0 })
+
+		assertThat(killed).isEmpty()
+	}
+
+	@Test
 	fun `the processes spared are the disguise's and the wiper's, by name`() {
 		val pkg = "org.appdevforall.codeonthego"
 

@@ -177,10 +177,14 @@ object AppProcessKiller {
 	): List<Running> =
 		procDir.listFiles().orEmpty().mapNotNull { dir ->
 			val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
-			if (pid == myPid || uidOf(dir) != myUid || runCatching { spared(dir) }.getOrDefault(false)) return@mapNotNull null
+			if (pid == myPid || uidOf(dir) != myUid) return@mapNotNull null
 			// An unreadable stat says nothing about the process: kill it anyway.
 			val stat = statOf(dir)
-			if (stat?.exited == true) null else Running(pid, stat, unnamed(dir, stat))
+			// Each reads the name again. Unnamed first: a process takes its own name once, after its birth
+			// name, so one that does so between the two reads is still spared, not killed as neither.
+			val young = unnamed(dir, stat)
+			if (runCatching { spared(dir) }.getOrDefault(false)) return@mapNotNull null
+			if (stat?.exited == true) null else Running(pid, stat, young)
 		}
 
 	/** Whether [stat] belongs to a process started after the one killed with [killedStartTime]. */
