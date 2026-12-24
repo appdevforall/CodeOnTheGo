@@ -94,10 +94,11 @@ class AppWipeService(
 		activity: Activity,
 		dryRun: Boolean,
 	) {
+		// Android can refuse the game without throwing, as when the screen is off: that is no game either.
 		val shown =
 			runCatching { InstantHide.showDisguise(activity, Wiper.intent(activity, dryRun), quiet = !dryRun) }
 				.onFailure { e -> if (dryRun) Log.w(TAG, "Failed to show the disguise", e) }
-				.isSuccess
+				.getOrDefault(false)
 		// After the game is asked for: the wiper ends this process at once.
 		val told = !dryRun && runCatching { tellWiper() }.getOrDefault(false)
 		val scheduled = !dryRun && scheduleWipeJob(app)

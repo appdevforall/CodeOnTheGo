@@ -234,6 +234,23 @@ class AppWipeServiceTest {
 	}
 
 	@Test
+	fun `a disguise Android refuses without an error counts as not started`() {
+		// No task of the game's: Android started nothing, as for an app with no screen on.
+		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+		val runs = mutableListOf<Boolean>()
+		val service =
+			AppWipeService(context).apply {
+				startWipe = { _, dryRun -> runs += dryRun }
+				scheduleWipeJob = { false }
+				tellWiper = { false }
+			}
+
+		service.showDisguise(activity, dryRun = false)
+
+		assertThat(runs).containsExactly(false)
+	}
+
+	@Test
 	fun `a real wipe tells the loaded wiper once the game is asked for`() {
 		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 		var gameAskedFirst: Boolean? = null
