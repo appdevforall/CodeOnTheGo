@@ -35,6 +35,15 @@ object DisguiseLink {
 
 		// The game's process died: Android starts it again and connects anew.
 		override fun onServiceDisconnected(name: ComponentName?) = Unit
+
+		// Android gave the binding up: it loads the process no more.
+		@Volatile var dead = false
+
+		override fun onBindingDied(name: ComponentName?) {
+			dead = true
+		}
+
+		override fun onNullBinding(name: ComponentName?) = onBindingDied(name)
 	}
 
 	@Volatile private var link: Link? = null
@@ -64,7 +73,7 @@ object DisguiseLink {
 	/**
 	 * Loads the game's process while Instant Hide or Instant Wipe is on, and lets it go once both are off:
 	 * the IDE calls it as it starts and as either feature is turned on or off. A setting that can't be read
-	 * counts as on.
+	 * counts as on. A binding Android gave up is replaced.
 	 */
 	fun update(context: Context): Unit = update(context, InstantHide.state)
 
@@ -78,8 +87,11 @@ object DisguiseLink {
 
 	private fun bind(context: Context): Unit =
 		synchronized(this) {
-			if (link != null) return
+			if (link?.dead == false) return
 			val app = context.applicationContext
+			// Android keeps a binding it gave up until it is unbound.
+			link?.let { old -> runCatching { app.unbindService(old) } }
+			link = null
 			val next = Link()
 			if (runCatching { bindService(app, next) }.getOrDefault(false)) {
 				link = next

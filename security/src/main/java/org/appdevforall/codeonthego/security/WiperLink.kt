@@ -76,11 +76,17 @@ object WiperLink {
 		app.bindService(WiperService.intent(app, action), connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
 	}
 
-	/** Loads the wiper: the IDE calls it as it starts with Instant Wipe on, and as Instant Wipe is turned on. */
+	/**
+	 * Loads the wiper: the IDE calls it as it starts with Instant Wipe on, and as Instant Wipe is turned on.
+	 * A binding Android gave up is replaced.
+	 */
 	fun bind(context: Context): Unit =
 		synchronized(this) {
-			if (link != null) return
+			if (link?.dead == false) return
 			val app = context.applicationContext
+			// Android keeps a binding it gave up until it is unbound.
+			link?.let { old -> runCatching { app.unbindService(old) } }
+			link = null
 			val next = Link()
 			if (runCatching { bindService(app, WiperService.ACTION_WAIT, next) }.getOrDefault(false)) {
 				link = next

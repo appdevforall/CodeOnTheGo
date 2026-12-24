@@ -98,6 +98,22 @@ class WiperLinkTest {
 	}
 
 	@Test
+	fun `a binding Android gave up is replaced when the IDE binds again`() {
+		WiperLink.bind(context)
+		val old = binds.single().second
+		connect(old)
+		old.onBindingDied(ComponentName(context, WiperService::class.java))
+		assertThat(WiperLink.wipe()).isFalse()
+
+		WiperLink.bind(context)
+
+		assertThat(binds).hasSize(2)
+		assertThat(shadowOf(RuntimeEnvironment.getApplication()).unboundServiceConnections).contains(old)
+		connect(binds.last().second)
+		assertThat(WiperLink.wipe()).isTrue()
+	}
+
+	@Test
 	fun `the circle's message reaches a connected wiper, and says it could not otherwise`() {
 		assertThat(WiperLink.wipe()).isFalse()
 		WiperLink.bind(context)

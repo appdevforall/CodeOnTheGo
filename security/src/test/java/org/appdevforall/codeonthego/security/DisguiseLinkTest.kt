@@ -102,6 +102,19 @@ class DisguiseLinkTest {
 		assertThat(DisguiseLink.bound).isTrue()
 	}
 
+	@Test
+	fun `a binding Android gave up is replaced on the next update`() {
+		DisguiseLink.update(context, state(hide = true, wipe = false))
+		val old = binds.single()
+		old.onBindingDied(ComponentName(context, DisguiseService::class.java))
+
+		DisguiseLink.update(context, state(hide = true, wipe = false))
+
+		assertThat(binds).hasSize(2)
+		assertThat(shadowOf(RuntimeEnvironment.getApplication()).unboundServiceConnections).contains(old)
+		assertThat(DisguiseLink.bound).isTrue()
+	}
+
 	// This module's tests run at Android 9 otherwise, which has no such flag.
 	@Config(sdk = [Build.VERSION_CODES.Q])
 	@Test
