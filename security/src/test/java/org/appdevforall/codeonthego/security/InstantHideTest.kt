@@ -26,6 +26,10 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.os.Bundle
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.Window
@@ -42,7 +46,10 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
+import org.robolectric.shadows.ShadowSensor
 import java.time.Duration
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.appdevforall.codeonthego.resources.R as ResR
 
 @RunWith(RobolectricTestRunner::class)
@@ -52,19 +59,45 @@ class InstantHideTest {
 		override var hidden: Boolean = false,
 	) : HideState
 
+	/** Exempt only while [exempt], as Settings is only on the Instant Hide page. */
+	class PartlyExemptActivity :
+		Activity(),
+		InstantHide.GesturesExempt {
+		var exempt = true
+		override val gesturesExempt: Boolean get() = exempt
+	}
+
+	/** A screen whose every activity start throws, as one Android refuses with an exception does. */
+	class RefusingActivity : Activity() {
+		override fun startActivity(
+			intent: Intent?,
+			options: Bundle?,
+		): Unit = throw SecurityException("refused")
+	}
+
 	private val state = FakeState()
 	private var hides = 0
+
+	// One entry each time the IDE ended itself, for a disguise Android refused; that runs on a thread.
+	private val endedHere = LinkedBlockingQueue<Unit>()
+	private val originalKillIde = DisguiseProcess.killIde
+	private val originalKillThis = DisguiseProcess.killThis
 	private val context: Context = RuntimeEnvironment.getApplication()
 
 	@Before
 	fun mount() {
 		InstantHide.state = state
 		InstantHide.register(RuntimeEnvironment.getApplication()) { hides++ }
+		// Counts a kill only if it would go on: a flag that reads as no hide stops a real one at once.
+		DisguiseProcess.killIde = { _, keepGoing -> if (keepGoing()) endedHere.put(Unit) }
+		DisguiseProcess.killThis = {}
 	}
 
 	@After
 	fun unmount() {
 		InstantHide.state = PreferencesHideState
+		DisguiseProcess.killIde = originalKillIde
+		DisguiseProcess.killThis = originalKillThis
 	}
 
 	private fun idle(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
@@ -212,14 +245,147 @@ class InstantHideTest {
 	@Test
 	fun `one screen-off broadcast hides once, however many IDE screens are open`() {
 		state.armed = true
-		// The screen below keeps its screen-off receiver while paused, as MainActivity under the editor.
-		Robolectric.buildActivity(Activity::class.java).setup()
-		Robolectric.buildActivity(Activity::class.java).setup()
+		// Each keeps its screen-off receiver while paused, as MainActivity under the editor: the screen
+		// going off can pause them before the broadcast arrives.
+		Robolectric.buildActivity(Activity::class.java).setup().pause()
+		Robolectric.buildActivity(Activity::class.java).setup().pause()
 
 		screenOff()
 
 		assertThat(state.hidden).isTrue()
 		assertThat(hides).isEqualTo(1)
+	}
+
+	@Test
+	fun `a hide whose disguise Android refuses ends the IDE itself`() {
+		// Android starts no activity for an app with none on screen, as when the screen goes off (F2125):
+		// no task of the disguise's then.
+		state.armed = true
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a hide whose disguise can't even be asked for still ends the IDE`() {
+		state.armed = true
+		Robolectric
+			.buildActivity(RefusingActivity::class.java)
+			.setup()
+			.windowFocusChanged(true)
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a hide whose disguise starts leaves ending the IDE to the disguise`() {
+		state.armed = true
+		setAppTasks(appTask(CryptogramActivity::class.java.name))
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(endedHere.poll(500, TimeUnit.MILLISECONDS)).isNull()
+	}
+
+	// A hidden flag whose write fails, as on a full disk: it reads as no hide.
+	private fun unsavedFlag() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override var hidden: Boolean
+					get() = false
+					set(_) = error("disk full")
+			}
+	}
+
+	@Test
+	fun `a hidden flag that can't be saved still shows the disguise`() {
+		unsavedFlag()
+		val activity = focusedActivity().get()
+
+		screenOff()
+
+		assertThat(hides).isEqualTo(1)
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a hide whose flag can't be saved ends the IDE when Android refuses the disguise`() {
+		unsavedFlag()
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a hide whose flag can't be saved ends the IDE though the disguise starts`() {
+		// The disguise reads the same flag to know whether to end the IDE: it reads as no hide.
+		unsavedFlag()
+		setAppTasks(appTask(CryptogramActivity::class.java.name))
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `the stealth icon opens the disguise though the hidden flag was lost`() {
+		// LauncherAliasManager tells the stealth icon is on by the real icon being off.
+		context.packageManager.setComponentEnabledSetting(
+			ComponentName(context, "org.appdevforall.codeonthego.activities.SplashActivity"),
+			PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+			PackageManager.DONT_KILL_APP,
+		)
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(state.hidden).isFalse()
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen exempt only part of the time hides once its exemption ends`() {
+		// Settings is exempt only on the Instant Hide page; every other page hides (F2127).
+		state.armed = true
+		val activity = Robolectric.buildActivity(PartlyExemptActivity::class.java).setup().get()
+
+		screenOff()
+		assertThat(state.hidden).isFalse()
+
+		activity.exempt = false
+		screenOff()
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `arming starts the face-down sensor of a screen already resumed, and disarming stops it`() {
+		val sensors = shadowOf(context.getSystemService(SensorManager::class.java))
+		sensors.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+		// On a large screen this one stays resumed beside Settings, where the user arms.
+		focusedActivity()
+		assertThat(sensors.listeners).isEmpty()
+
+		state.armed = true
+		InstantHide.armedChanged()
+		assertThat(sensors.listeners).hasSize(1)
+
+		state.armed = false
+		InstantHide.armedChanged()
+		assertThat(sensors.listeners).isEmpty()
 	}
 
 	@Test

@@ -40,12 +40,13 @@ import org.appdevforall.codeonthego.resources.R as ResR
  *
  * [InstantHide] mounts one on every activity and forwards its lifecycle and input.
  *
- * @param gesturesEnabled false where the triggers must not fire; FLAG_SECURE still applies.
+ * @param gesturesEnabled false where the triggers must not fire, read at each trigger; FLAG_SECURE still
+ *   applies.
  * @param onHide runs on every hide, before the disguise starts.
  */
 internal class SecurityController(
 	private val activity: Activity,
-	private val gesturesEnabled: Boolean,
+	private val gesturesEnabled: () -> Boolean,
 	private val onHide: (Context) -> Unit,
 	private val state: HideState,
 ) {
@@ -55,7 +56,9 @@ internal class SecurityController(
 
 	private val enabled: Boolean get() = state.armed
 
-	private val triggersOn: Boolean get() = enabled && gesturesEnabled
+	private val triggersOn: Boolean get() = enabled && gesturesEnabled()
+
+	private var resumed = false
 
 	private var hideDetector: GestureDetectorHelper.ThreeFingerTapDetector? = null
 	private var screenOffReceiver: BroadcastReceiver? = null
@@ -97,7 +100,7 @@ internal class SecurityController(
 	}
 
 	fun onResume() {
-		if (!gesturesEnabled) return
+		resumed = true
 		// The screen-off receiver must survive onPause (the pause races the screen-off broadcast), so
 		// it is registered once here and torn down only in onDestroy.
 		if (screenOffReceiver == null) {
@@ -107,22 +110,33 @@ internal class SecurityController(
 						context: Context?,
 						intent: Intent?,
 					) {
-						if (intent?.action == Intent.ACTION_SCREEN_OFF && enabled) triggerInstantHide()
+						if (intent?.action == Intent.ACTION_SCREEN_OFF && triggersOn) triggerInstantHide()
 					}
 				}
 			activity.registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
 		}
+		startOrStopTriggers()
+	}
 
+	/** Starts or stops the tap detector and the sensor after an arm or disarm, if this activity is resumed. */
+	fun refreshTriggers() {
+		if (resumed) startOrStopTriggers()
+	}
+
+	// The sensor only while armed: it would drain the battery of every user who never arms.
+	private fun startOrStopTriggers() {
 		if (enabled) {
 			hideDetector = GestureDetectorHelper.ThreeFingerTapDetector(activity) { triggerInstantHide() }
 			faceDown.reset()
 			gravitySensor?.let { sensorManager?.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI) }
 		} else {
 			hideDetector = null
+			sensorManager?.unregisterListener(sensorListener)
 		}
 	}
 
 	fun onPause() {
+		resumed = false
 		sensorManager?.unregisterListener(sensorListener)
 	}
 
@@ -143,8 +157,9 @@ internal class SecurityController(
 	private fun triggerInstantHide() {
 		// Every IDE activity keeps a screen-off receiver while paused, so one broadcast reaches them all;
 		// the first hides, and a second would restart the disguise and reset its puzzle.
-		if (!enabled || state.hidden || activity.isFinishing) return
-		state.hidden = true
+		// A hidden flag that can't be read or saved goes on to hide.
+		if (!enabled || runCatching { state.hidden }.getOrDefault(false) || activity.isFinishing) return
+		val saved = runCatching { state.hidden = true }.onFailure { e -> Log.w(TAG, "Failed to record the hidden state", e) }.isSuccess
 		LauncherAliasManager.setStealthMode(activity, true)
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
 		// Best effort: one failing clean-up must not keep the disguise from starting.
@@ -152,6 +167,10 @@ internal class SecurityController(
 			.onFailure { e -> Log.e(TAG, "Failed to close the app's floating windows on hide", e) }
 		runCatching { NeutralNotifications.mask(activity) }
 			.onFailure { e -> Log.e(TAG, "Failed to mask the notifications on hide", e) }
-		InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity))
+		// Android refused the disguise, or the start threw: the IDE ends itself rather than run on behind the
+		// hide. The disguise shows the next time the app is opened. A flag that wasn't saved can't tell the
+		// disguise to end the IDE either, so the IDE ends itself then too, whatever the flag reads.
+		val shown = runCatching { InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity)) }.getOrDefault(false)
+		if (!shown || !saved) DisguiseProcess.endIdeHere(activity.applicationContext, saved)
 	}
 }

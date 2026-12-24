@@ -52,9 +52,22 @@ object AppProcessKiller {
 		val exited: Boolean get() = state == 'Z' || state == 'X'
 	}
 
-	/** @return how many processes SIGKILL reached. */
-	fun killOthers(): Int =
-		killOthers(
+	/**
+	 * Whether this runs on Android's own runtime. On a computer, in a test, every process of the user's
+	 * has the same uid, and [killOthers] would kill them all.
+	 */
+	internal val onAndroid: Boolean get() = System.getProperty("java.vm.name") == "Dalvik"
+
+	/**
+	 * Does nothing but on Android ([onAndroid]).
+	 *
+	 * @param keepGoing asked before each scan; false stops at once. The exit gesture can start the IDE
+	 *   while a kill still runs, and that new process must live.
+	 * @return how many processes SIGKILL reached.
+	 */
+	fun killOthers(keepGoing: () -> Boolean = { true }): Int {
+		if (!onAndroid) return 0
+		return killOthers(
 			procDir = File("/proc"),
 			myUid = Process.myUid(),
 			myPid = Process.myPid(),
@@ -72,7 +85,9 @@ object AppProcessKiller {
 			},
 			nowMs = { System.nanoTime() / 1_000_000 },
 			sleepMs = { Thread.sleep(it) },
+			keepGoing = keepGoing,
 		)
+	}
 
 	/**
 	 * Kills each running process in [procDir] owned by [myUid], except [myPid], then waits up to
@@ -92,6 +107,7 @@ object AppProcessKiller {
 		kill: (Int) -> Kill,
 		nowMs: () -> Long,
 		sleepMs: (Long) -> Unit,
+		keepGoing: () -> Boolean = { true },
 	): Int {
 		// pid -> start time when it was killed; null when its stat could not be read.
 		val killed = mutableMapOf<Int, Long?>()
@@ -99,6 +115,7 @@ object AppProcessKiller {
 		val deadline = nowMs() + EXIT_WAIT_MS
 		var rounds = 0
 		while (true) {
+			if (!keepGoing()) return sent
 			val running = scan(procDir, myUid, myPid, uidOf, statOf)
 			val fresh = running.filter { (pid, stat) -> pid !in killed || isNewProcess(killed[pid], stat) }
 			if (fresh.isNotEmpty() && rounds < MAX_KILL_ROUNDS) {

@@ -83,11 +83,10 @@ class InstantHide(
 		SecurityPreferences.instantHideEnabled =
 			newValue as Boolean? ?: SecurityPreferences.instantHideEnabled
 		if (newValue == true) TelemetryOff.apply()
-		// Apply the FLAG_SECURE policy to every window with a controller now, not just this Settings
-		// one: on a large screen another IDE window can stay resumed beside it, and applyScreenSecurity()
-		// otherwise only runs on a window's next onResume, leaving a gap right after arming. Also clears
-		// the flag at once when the user turns it back off.
-		InstantHide.applyScreenSecurity()
+		// Every window with a controller now, not just this Settings one: on a large screen another IDE
+		// window can stay resumed beside it, and would otherwise get FLAG_SECURE and its triggers only on
+		// its next resume. Also clears both at once when the user turns it back off.
+		InstantHide.armedChanged()
 		return true
 	}
 }
