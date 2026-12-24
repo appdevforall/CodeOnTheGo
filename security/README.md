@@ -53,14 +53,16 @@ whatever triggered it. An IDE screen the stealth icon or a link opens while hidd
 process again to reach the disguise, which ends it once more. The `Application` starts nothing of the
 IDE in `:disguise`, telemetry included, and a crash there ends it without the system's crash dialog,
 which would name the IDE. The hidden flag is written to disk before the hide goes on, since the IDE's
-process may be killed before a queued write lands. A write that fails, as on a full disk, leaves a flag
-that reads as no hide, which can tell neither the disguise to end the IDE nor the IDE's own end that it
-is still hidden: the IDE then ends itself, as for a refused disguise, whatever the flag reads. An exit
-whose write fails throws, which ends `:disguise` as any crash there does: the IDE does not start, and
-the stealth icon opens the disguise again. The exit gesture writes it the same way, starts
+process may be killed before a queued write lands. The exit gesture writes it the same way, starts
 the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this one read the settings
 before the IDE ran again, and a stale copy would miss a feature turned on since, or undo settings
 changed since when written back.
+
+A write of the flag that fails, as on a full disk, leaves a flag that reads as no hide, which can tell
+neither the disguise to end the IDE nor the IDE's own end that it is still hidden: the IDE then ends
+itself, as for a refused disguise (below), whatever the flag reads. An exit whose write fails throws,
+which ends `:disguise` as any crash there does: the IDE does not start, and the stealth icon opens the
+disguise again.
 
 Android starts no activity for an app with nothing on screen, so a hide as the screen goes off cannot
 show the disguise: `showDisguise` finds no task of the disguise's. The IDE then ends itself
