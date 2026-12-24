@@ -282,6 +282,8 @@ it lists the app, so these still say "Code on the Go" while hidden:
   task's title when the two differ, so TalkBack says "Code on the Go Code Breaker" aloud.
 
 Renaming the app would rename it everywhere, hidden or not, and tie the disguise's name to the IDE.
+The warning shown as Instant Wipe is turned on says so: the game is still Code on the Go, its App info
+names it, and a competent investigator can find it.
 
 A process SIGKILLed by the wipe can still finish the system call it is in; `AppProcessKiller` waits up
 to 2 s for each to exit, so one stuck longer, such as a write on stalled storage, is not waited for. A
@@ -319,7 +321,8 @@ folder leaves the folder it was writing, which a new clone into it refuses as no
 Apps the user built and installed stay in view while hidden, and installed after a wipe: each is an
 app of its own, and Android lets one app uninstall another only once the user confirms, in a dialog
 that would name the wipe. Settings says so below the switches, and to uninstall them
-(`BuiltAppsNotice`).
+(`BuiltAppsNotice`); it also says that the app stays, as the game, and that open editors close and
+their unsaved changes are lost.
 
 The tamper check needs a stealth icon in place of the real one. If the wipe's own switch to the
 disguise fails partway, leaving no stealth icon, or if someone with root enables the real icon

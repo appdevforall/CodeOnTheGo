@@ -19,7 +19,9 @@ package org.appdevforall.codeonthego.preferences
 
 import android.content.Context
 import android.content.Intent
+import android.widget.TextView
 import androidx.preference.Preference
+import androidx.preference.PreferenceViewHolder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.OutsideDeletes
@@ -67,7 +69,8 @@ class EmergencyHidingConfig(
 
 /**
  * Says that the apps the user built and installed stay in view, and to uninstall them: each is an app of
- * its own, and Android lets one app uninstall another only once the user confirms.
+ * its own, and Android lets one app uninstall another only once the user confirms. Also that the app
+ * stays, as the game, and that unsaved edits are lost.
  */
 @Parcelize
 class BuiltAppsNotice(
@@ -75,7 +78,14 @@ class BuiltAppsNotice(
 	override val title: Int = R.string.idepref_security_builtApps_title,
 	override val summary: Int? = R.string.idepref_security_builtApps_summary,
 ) : SimplePreference() {
-	override fun onCreatePreference(context: Context): Preference = super.onCreatePreference(context).apply { isSelectable = false }
+	override fun onCreatePreference(context: Context): Preference =
+		object : Preference(context) {
+			override fun onBindViewHolder(holder: PreferenceViewHolder) {
+				super.onBindViewHolder(holder)
+				// The standard row cuts a summary at 10 lines, which this one passes at twice the font size.
+				(holder.findViewById(android.R.id.summary) as? TextView)?.maxLines = Int.MAX_VALUE
+			}
+		}.apply { isSelectable = false }
 }
 
 @Parcelize
