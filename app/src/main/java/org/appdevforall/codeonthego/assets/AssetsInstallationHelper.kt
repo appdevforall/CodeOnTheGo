@@ -142,7 +142,7 @@ object AssetsInstallationHelper {
 			// runCatching actually observes it -- returning a Result.Failure value here
 			// instead would be silently discarded, since doInstall() otherwise has no
 			// meaningful return value on its success path. The user-facing message is
-			// left entirely to install()'s failure handling (ShowError), so
+			// left entirely to install()'s failure handling (InstallationError), so
 			// there is exactly one notification per failure, not one here plus another
 			// once the exception unwinds.
 			try {

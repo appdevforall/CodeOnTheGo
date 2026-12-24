@@ -27,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 /** The onboarding slide has a different parent for its content in each of these layouts. */
@@ -53,7 +54,7 @@ class PermissionsFragmentSetupPanelTest {
 	@Test
 	@Config(qualifiers = "w360dp-h720dp-port")
 	fun `starting setup removes the error bar of the last attempt`() =
-		withPermissionsSlide { activity ->
+		withPermissionsSlide { activity, _ ->
 			val errorBar = mockk<Flashbar>(relaxed = true)
 			mockkStatic(Activity::showErrorBar)
 			every { any<Activity>().showErrorBar(any()) } returns errorBar
@@ -69,8 +70,48 @@ class PermissionsFragmentSetupPanelTest {
 			verify(exactly = 1) { errorBar.dismiss() }
 		}
 
+	@Test
+	@Config(qualifiers = "w360dp-h720dp-port")
+	fun `a failure in the background is shown once when the user comes back`() =
+		withPermissionsSlide { activity, controller ->
+			mockkStatic(Activity::showErrorBar)
+			every { any<Activity>().showErrorBar(any()) } returns mockk(relaxed = true)
+			val viewModel = ViewModelProvider(activity)[InstallationViewModel::class.java]
+			setState(viewModel, InstallationState.Installing())
+			shadowOf(Looper.getMainLooper()).idle()
+
+			controller.pause().stop()
+			setState(viewModel, InstallationState.InstallationError("out of space"))
+			shadowOf(Looper.getMainLooper()).idle()
+			verify(exactly = 0) { any<Activity>().showErrorBar(any()) }
+
+			repeat(2) {
+				controller.restart().start().resume()
+				shadowOf(Looper.getMainLooper()).idle()
+				verify(exactly = 1) { any<Activity>().showErrorBar("out of space") }
+				controller.pause().stop()
+			}
+		}
+
+	@Test
+	@Config(qualifiers = "w360dp-h720dp-port")
+	fun `the same failure after a retry is shown again`() =
+		withPermissionsSlide { activity, _ ->
+			mockkStatic(Activity::showErrorBar)
+			every { any<Activity>().showErrorBar(any()) } returns mockk(relaxed = true)
+			val viewModel = ViewModelProvider(activity)[InstallationViewModel::class.java]
+
+			repeat(2) {
+				setState(viewModel, InstallationState.Installing())
+				shadowOf(Looper.getMainLooper()).idle()
+				setState(viewModel, InstallationState.InstallationError("out of space"))
+				shadowOf(Looper.getMainLooper()).idle()
+			}
+			verify(exactly = 2) { any<Activity>().showErrorBar("out of space") }
+		}
+
 	private fun assertPanelReplacesPermissions() =
-		withPermissionsSlide { activity ->
+		withPermissionsSlide { activity, _ ->
 			val panel = activity.findViewById<View>(R.id.setup_progress)
 			val button = activity.findViewById<View>(R.id.finish_installation_button)
 			assertThat(panel.isVisible).isFalse()
@@ -82,7 +123,7 @@ class PermissionsFragmentSetupPanelTest {
 			assertThat(button.isVisible).isFalse()
 		}
 
-	private fun withPermissionsSlide(test: (FragmentActivity) -> Unit) {
+	private fun withPermissionsSlide(test: (FragmentActivity, ActivityController<FragmentActivity>) -> Unit) {
 		mockkObject(PermissionsHelper)
 		every { PermissionsHelper.getRequiredPermissions(any()) } returns emptyList()
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
@@ -96,7 +137,7 @@ class PermissionsFragmentSetupPanelTest {
 				.commitNow()
 			shadowOf(Looper.getMainLooper()).idle()
 
-			test(activity)
+			test(activity, controller)
 		}
 	}
 

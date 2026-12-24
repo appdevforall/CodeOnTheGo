@@ -91,6 +91,9 @@ class PermissionsFragment :
 	private var recyclerView: RecyclerView? = null
 	private var finishButton: MaterialButton? = null
 	private var errorBar: Flashbar? = null
+
+	/** The failure already shown, so that coming back to the app does not bring back a dismissed bar. */
+	private var shownFailure: String? = null
 	private lateinit var pulseAnimation: Animation
 
 	private val storagePermissionRequestLauncher =
@@ -227,6 +230,7 @@ class PermissionsFragment :
 				// The bar has no time limit and would cover the setup panel.
 				errorBar?.dismiss()
 				errorBar = null
+				shownFailure = null
 			}
 
 			is InstallationState.InstallationComplete -> {
@@ -238,6 +242,10 @@ class PermissionsFragment :
 			is InstallationState.InstallationError -> {
 				enableFinishButton()
 				finishButton?.text = getString(R.string.finish_installation)
+				if (state.errorMessage != shownFailure) {
+					shownFailure = state.errorMessage
+					showError(state.errorMessage)
+				}
 			}
 		}
 	}

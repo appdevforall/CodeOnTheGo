@@ -4,6 +4,7 @@ package org.appdevforall.codeonthego.viewmodel
 import android.content.Context
 import android.os.StatFs
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.sentry.Sentry
@@ -86,8 +87,8 @@ class InstallationViewModel(
 		_state.update { Installing() }
 
 		viewModelScope.launch {
-			if (!checkStorageAndNotify(context)) {
-				_state.update { InstallationError(context.getString(R.string.title_installation_failed)) }
+			lowStorageMessage(context)?.let { message ->
+				_state.update { InstallationError(message) }
 				return@launch
 			}
 			if (!isRetry && withContext(ioDispatcher) { checkToolsIsInstalled() }) {
@@ -121,7 +122,6 @@ class InstallationViewModel(
 							val errorMsg =
 								result.errorMessage
 									?: context.getString(R.string.title_installation_failed)
-							_events.emit(InstallationEvent.ShowError(errorMsg))
 							_state.update {
 								InstallationError(errorMsg)
 							}
@@ -136,7 +136,6 @@ class InstallationViewModel(
 				Sentry.captureException(e)
 				log.error("IDE setup installation failed", e)
 				val errorMsg = e.message ?: context.getString(R.string.unknown_error)
-				_events.emit(InstallationEvent.ShowError(errorMsg))
 				_state.update {
 					InstallationError(errorMsg)
 				}
@@ -171,25 +170,25 @@ class InstallationViewModel(
 		return StorageInfo(isLowStorage, availableStorageInBytes, additionalBytesNeeded)
 	}
 
-	suspend fun checkStorageAndNotify(context: Context): Boolean =
+	suspend fun checkStorageAndNotify(context: Context): Boolean {
+		val message = lowStorageMessage(context) ?: return true
+		_events.emit(InstallationEvent.ShowError(message))
+		return false
+	}
+
+	/** What to tell the user if there is too little free storage for setup, or null if there is enough. */
+	@VisibleForTesting
+	internal suspend fun lowStorageMessage(context: Context): String? =
 		withContext(ioDispatcher) {
 			val storageInfo = getStorageInfo(context)
-
-			if (storageInfo.isLowStorage) {
-				val additionalGBNeeded = storageInfo.additionalBytesNeeded.bytesToGigabytes()
-				val availableGB = storageInfo.availableBytes.bytesToGigabytes()
-
-				val errorMessage =
-					context.getString(
-						R.string.not_enough_storage,
-						additionalGBNeeded,
-						availableGB,
-					)
-
-				_events.emit(InstallationEvent.ShowError(errorMessage))
-				return@withContext false
+			if (!storageInfo.isLowStorage) {
+				return@withContext null
 			}
 
-			return@withContext true
+			context.getString(
+				R.string.not_enough_storage,
+				storageInfo.additionalBytesNeeded.bytesToGigabytes(),
+				storageInfo.availableBytes.bytesToGigabytes(),
+			)
 		}
 }

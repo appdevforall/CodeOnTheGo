@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.activities
 
+import android.app.Activity
 import android.os.Looper
 import android.view.View
 import androidx.lifecycle.ViewModelProvider
@@ -7,6 +8,7 @@ import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.appdevforall.codeonthego.R
@@ -17,6 +19,7 @@ import org.appdevforall.codeonthego.fragments.onboarding.PermissionsFragment
 import org.appdevforall.codeonthego.models.JdkDistribution
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.PermissionsHelper
+import org.appdevforall.codeonthego.utils.showErrorBar
 import org.appdevforall.codeonthego.viewmodel.InstallationState
 import org.appdevforall.codeonthego.viewmodel.InstallationViewModel
 import org.junit.After
@@ -59,6 +62,10 @@ class OnboardingActivitySetupStateTest {
 		mockkObject(PermissionsHelper)
 		every { PermissionsHelper.getRequiredPermissions(any()) } returns emptyList()
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
+
+		// The real one asks the activity for its display, which a Robolectric activity does not have.
+		mockkStatic(Activity::showErrorBar)
+		every { any<Activity>().showErrorBar(any()) } returns mockk(relaxed = true)
 	}
 
 	@After
