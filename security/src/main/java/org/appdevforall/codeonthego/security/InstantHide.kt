@@ -23,7 +23,6 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.util.Log
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MotionEvent
@@ -37,8 +36,6 @@ import java.util.WeakHashMap
  * shows, and while it is armed every screen gets the triggers and FLAG_SECURE.
  */
 object InstantHide {
-	private const val TAG = "InstantHide"
-
 	/**
 	 * A screen whose gestures and sensors must not hide the IDE while [gesturesExempt]: where the user
 	 * arms and practises them. FLAG_SECURE still applies there.
@@ -121,11 +118,12 @@ object InstantHide {
 		activity.startActivity(disguise)
 		var shown = false
 		activity.getSystemService(ActivityManager::class.java)?.appTasks?.forEach { task ->
-			// A task can be gone by now: Android removes the one the disabled launcher alias started.
+			// A task can be gone by now: Android removes the one the disabled launcher alias started. That
+			// happens on a normal hide, so it is not logged: a line on each hide would tell logcat of it.
 			runCatching {
 				val base = task.taskInfo.baseIntent.component
 				if (base?.className == CryptogramActivity::class.java.name) shown = true else task.finishAndRemoveTask()
-			}.onFailure { e -> Log.w(TAG, "Failed to remove a task while showing the disguise", e) }
+			}
 		}
 		activity.finish()
 		return shown
