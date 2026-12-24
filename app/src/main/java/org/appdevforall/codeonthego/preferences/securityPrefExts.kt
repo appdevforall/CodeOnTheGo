@@ -73,8 +73,8 @@ class EmergencyHidingConfig(
 }
 
 /**
- * Says to close a dialog or menu before the gesture: each is a window of its own and takes the touches, so
- * the watcher on the screen below never sees them. Bold, in the theme's error color, so it is not read past.
+ * Says to close a dialog or menu before either gesture: each is a window of its own and takes the touches,
+ * so the watcher on the screen below never sees them. Bold, in the theme's error color, so it is not read past.
  */
 @Parcelize
 class DialogsWarning(

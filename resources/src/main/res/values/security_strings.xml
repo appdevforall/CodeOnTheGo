@@ -13,11 +13,11 @@
 	<string name="idepref_security_instantWipe_title">Instant Wipe</string>
 	<string name="idepref_security_instantWipe_summary">Permanently delete all projects and everything else the app keeps on a full-circle gesture.
 		Instant, with no confirmation and no undo.</string>
-	<!-- Below the switch, always shown in bold red: a dialog or menu is a window of its own and takes the touches, so the
-		gesture is not seen until it is closed. -->
+	<!-- Below the switches, always shown in bold red: a dialog or menu is a window of its own and takes the touches, so
+		neither gesture is seen until it is closed. -->
 	<string name="idepref_security_dialogs_title">Close dialogs first</string>
-	<string name="idepref_security_dialogs_summary">The three-finger tap does not work while a dialog or menu is open. Close it first with
-		Back, or with its Cancel button.</string>
+	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle do not work while a dialog or menu is open. Close
+		it first with Back, or with its Cancel button.</string>
 	<!-- Below the switches, always shown: what neither feature removes (an app the user built and installed is a separate
 		app, and Code on the Go itself stays), and that open files close unsaved. -->
 	<string name="idepref_security_builtApps_title">Limits</string>
