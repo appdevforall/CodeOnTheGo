@@ -27,6 +27,7 @@ import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.junit.Rule
@@ -111,6 +112,32 @@ class DeepLinkSetupGateTest {
 			assertThat(context.isIdeSetupComplete()).isTrue()
 		} finally {
 			unmockkAll()
+			Environment.PREFIX = previousPrefix
+			Environment.ANDROID_HOME = previousHome
+		}
+	}
+
+	@Test
+	fun `the setup predicate is false when the app was closed during setup`() {
+		val context = ApplicationProvider.getApplicationContext<Context>()
+		val prefix = tempFolder.newFolder("prefix-interrupted")
+		File(prefix, "lib/jvm/jdk-17").mkdirs()
+		val previousRoot = Environment.ROOT
+		val previousPrefix = Environment.PREFIX
+		val previousHome = Environment.ANDROID_HOME
+		Environment.ROOT = tempFolder.root
+		Environment.PREFIX = prefix
+		Environment.ANDROID_HOME = tempFolder.newFolder("android-sdk-interrupted")
+		mockkObject(PermissionsHelper)
+		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
+		try {
+			SetupMarker.create()
+			assertThat(context.isIdeSetupComplete()).isFalse()
+			SetupMarker.delete()
+			assertThat(context.isIdeSetupComplete()).isTrue()
+		} finally {
+			unmockkAll()
+			Environment.ROOT = previousRoot
 			Environment.PREFIX = previousPrefix
 			Environment.ANDROID_HOME = previousHome
 		}

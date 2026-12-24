@@ -14,6 +14,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.adfa.constants.ANDROID_SDK_ZIP
 import org.adfa.constants.DOCUMENTATION_DB
@@ -66,16 +68,29 @@ object AssetsInstallationHelper {
 	private val ASSETS_INSTALLER = AssetsInstaller.CURRENT_INSTALLER
 	const val BOOTSTRAP_ENTRY_NAME = "bootstrap.zip"
 
+	/**
+	 * Cancelling a run does not stop an extraction halfway through an entry. The next run deletes and
+	 * rewrites the same folders, so it waits until the cancelled one has really ended.
+	 */
+	private val installLock = Mutex()
+
 	suspend fun install(
 		context: Context,
 		onProgress: AssetsInstallerProgressConsumer = {},
+	): Result = installLock.withLock { installLocked(context, onProgress) }
+
+	private suspend fun installLocked(
+		context: Context,
+		onProgress: AssetsInstallerProgressConsumer,
 	): Result =
 		withContext(Dispatchers.IO) {
 			checkStorageAccessibility(context)?.let { return@withContext it }
 
 			val result =
 				runCatching {
+					SetupMarker.create()
 					doInstall(context, onProgress)
+					SetupMarker.delete()
 				}
 
 			if (result.isFailure) {

@@ -13,20 +13,29 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.adfa.constants.LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME
 import org.appdevforall.codeonthego.app.configuration.CpuArch
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper.Result.Failure
 import org.appdevforall.codeonthego.indexing.jvm.PrebuiltLibraries
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -41,6 +50,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class AssetsInstallationHelperTest {
+	@get:Rule
+	val tempFolder = TemporaryFolder()
+
+	private val previousRoot = Environment.ROOT
 	private val ctx: Context = mockk(relaxed = true)
 	private val helper = AssetsInstallationHelper
 
@@ -59,6 +72,8 @@ class AssetsInstallationHelperTest {
 			println("brotli native unavailable on this host, continuing: ${e.message}")
 		}
 
+		Environment.ROOT = tempFolder.root
+
 		mockkObject(helper)
 		every {
 			helper["checkStorageAccessibility"](any<Context>())
@@ -68,7 +83,64 @@ class AssetsInstallationHelperTest {
 	@After
 	fun tearDown() {
 		unmockkAll()
+		Environment.ROOT = previousRoot
 	}
+
+	@Test
+	fun `the setup marker exists while setup runs and is gone once it succeeds`() =
+		runBlocking {
+			var markedWhileRunning = false
+			coEvery {
+				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			} coAnswers { markedWhileRunning = SetupMarker.exists() }
+
+			assertEquals(AssetsInstallationHelper.Result.Success, helper.install(ctx))
+
+			assertTrue("Expected the marker while setup runs", markedWhileRunning)
+			assertFalse("Expected no marker after setup succeeded", SetupMarker.exists())
+		}
+
+	@Test
+	fun `the setup marker stays after setup failed`() =
+		runBlocking {
+			coEvery {
+				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			} throws IOException("failed")
+
+			assertTrue(helper.install(ctx) is Failure)
+
+			assertTrue(SetupMarker.exists())
+		}
+
+	@Test
+	fun `a new run waits until a cancelled one has stopped writing`() =
+		runBlocking {
+			val firstStarted = CompletableDeferred<Unit>()
+			val firstMayEnd = CompletableDeferred<Unit>()
+			val events = mutableListOf<String>()
+			coEvery {
+				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			} coAnswers {
+				if (firstStarted.complete(Unit)) {
+					// Like an extraction, which does not notice that it was cancelled.
+					withContext(NonCancellable) { firstMayEnd.await() }
+					events += "first ended"
+				} else {
+					events += "second started"
+				}
+			}
+
+			val first = launch { helper.install(ctx) }
+			firstStarted.await()
+			first.cancel()
+			val second = async { helper.install(ctx) }
+			// Long enough for an unguarded second run to start.
+			delay(200)
+			firstMayEnd.complete(Unit)
+
+			assertEquals(AssetsInstallationHelper.Result.Success, second.await())
+			assertEquals(listOf("first ended", "second started"), events)
+		}
 
 	private fun assertMissingAssetFailure(result: AssetsInstallationHelper.Result): Failure {
 		assertTrue("Expected Result.Failure", result is Failure)
