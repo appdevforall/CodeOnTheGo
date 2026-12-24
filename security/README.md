@@ -119,6 +119,10 @@ A build copied to the Download folder keeps its own name there, out of the disgu
 Export asks first while Instant Hide is on: Copy anyway, or Cancel. Sharing a build sends it wherever
 the user picks, and asks nothing.
 
+Apps the user built and installed stay in view while hidden: each is an app of its own, and Android
+lets one app uninstall another only once the user confirms. Settings says so below the switch, and to
+uninstall them (`BuiltAppsNotice`).
+
 The stealth icon opens `LauncherActivity`, in the IDE's process, which the disguise then ends again;
 its `Application` and libraries start up meanwhile, showing nothing.
 

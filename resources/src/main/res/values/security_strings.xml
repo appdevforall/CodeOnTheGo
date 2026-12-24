@@ -10,6 +10,10 @@
 	<string name="idepref_security_instantHide_title">Instant Hide</string>
 	<string name="idepref_security_instantHide_summary">Disguise the app as a puzzle game on a three-finger tap, screen off, or face-down. A
 		slow double three-finger tap returns to the IDE.</string>
+	<!-- Below the switch, always shown: an app the user built and installed is a separate app, which no disguise reaches. -->
+	<string name="idepref_security_builtApps_title">Apps you built</string>
+	<string name="idepref_security_builtApps_summary">Instant Hide doesn\'t hide apps you built and installed: anyone who looks through the
+		phone can see them. Uninstall them.</string>
 
 	<!-- Asked before a build is copied to the Download folder while Instant Hide is on. -->
 	<string name="instant_security_copy_out_title">Copy out of the app?</string>
