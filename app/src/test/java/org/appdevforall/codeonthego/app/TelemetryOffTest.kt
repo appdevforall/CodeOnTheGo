@@ -17,7 +17,10 @@
 
 package org.appdevforall.codeonthego.app
 
+import android.os.Looper
 import android.os.UserManager
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.common.truth.Truth.assertThat
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -33,6 +36,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.appdevforall.codeonthego.preferences.InstantHide as InstantHidePreference
 
@@ -70,21 +74,66 @@ class TelemetryOffTest {
 		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.GRANTED)
 	}
 
-	@Test
-	fun `telemetry does not start while Instant Hide is on, though consent says yes`() {
-		SecurityPreferences.instantHideEnabled = true
-		val started =
+	private val started: AtomicBoolean
+		get() =
 			DeviceProtectedApplicationLoader::class.java
 				.getDeclaredField("telemetryInitialized")
 				.apply { isAccessible = true }
 				.get(DeviceProtectedApplicationLoader) as AtomicBoolean
+
+	/**
+	 * Starts telemetry off the main thread, as the app does: a start that goes on waits for the main looper,
+	 * which this test holds. What the start threw goes to [failure].
+	 */
+	private fun startTelemetry(failure: AtomicReference<Throwable?>): Thread =
+		thread(isDaemon = true) {
+			try {
+				runBlocking { DeviceProtectedApplicationLoader.initTelemetryIfConsented(mockk(relaxed = true)) }
+			} catch (t: Throwable) {
+				failure.set(t)
+			}
+		}
+
+	@Test
+	fun `telemetry does not start while Instant Hide is on, though consent says yes`() {
+		SecurityPreferences.instantHideEnabled = true
 		started.set(false)
+		val failure = AtomicReference<Throwable?>()
 
-		// Off the main thread: a start that went on would wait there for the main looper, which this test holds.
-		thread(isDaemon = true) { runBlocking { DeviceProtectedApplicationLoader.initTelemetryIfConsented(mockk(relaxed = true)) } }
-			.join(5_000)
+		val worker = startTelemetry(failure)
+		worker.join(5_000)
 
+		// Ended, and without throwing: else it never reached the check this test is for.
+		assertThat(worker.isAlive).isFalse()
+		failure.get()?.let { throw it }
 		assertThat(started.get()).isFalse()
+	}
+
+	@Test
+	fun `Instant Hide turned on while Sentry starts turns telemetry off before analytics starts`() {
+		SecurityPreferences.instantHideEnabled = false
+		started.set(false)
+		val failure = AtomicReference<Throwable?>()
+		val main = shadowOf(Looper.getMainLooper())
+
+		val worker = startTelemetry(failure)
+		// Past the first check, Sentry started, and waiting for the main thread to start analytics.
+		val deadline = System.currentTimeMillis() + 10_000
+		while (main.isIdle && worker.isAlive && System.currentTimeMillis() < deadline) Thread.sleep(10)
+		assertThat(main.isIdle).isFalse()
+
+		// The Settings switch, on the main thread.
+		SecurityPreferences.instantHideEnabled = true
+		TelemetryOff.apply()
+		// Analytics starts by observing the app's lifecycle.
+		val lifecycle = ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry
+		lifecycle.removeObserver(DeviceProtectedApplicationLoader)
+		val observers = lifecycle.observerCount
+		main.idle()
+		worker.join(5_000)
+
+		assertThat(lifecycle.observerCount).isEqualTo(observers)
+		assertThat(worker.isAlive).isFalse()
 	}
 
 	@Test

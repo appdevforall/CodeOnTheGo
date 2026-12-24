@@ -175,9 +175,13 @@ internal object DeviceProtectedApplicationLoader :
 			logger.error("Failed to initialize crash and log reporting", it)
 		}
 
-		withContext(Dispatchers.Main) {
-			initializeAnalytics()
-		}
+		// Instant Hide may have been turned on while Sentry started, after the check above. Its switch runs on
+		// the main thread, so checking there again leaves no gap: a later switch turns off what started.
+		val off =
+			withContext(Dispatchers.Main) {
+				TelemetryOff.required.also { if (it) TelemetryOff.apply() else initializeAnalytics() }
+			}
+		if (off) return
 
 		trackAttachedDevicesMetric(app)
 	}
