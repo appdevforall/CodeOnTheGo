@@ -147,11 +147,13 @@ class InstantWipe(
 			DisguiseLink.update(preference.context)
 			return true
 		}
-		// A project open outside the projects folder would stay open, and a wipe would leave it.
-		OutsideProjectsOffer.openProjectOutside()?.let { open ->
-			flashError(preference.context.getString(R.string.instant_wipe_close_project_first, open.name, projectsRoot().name))
-			return false
-		}
+		// A project open outside the projects folder would stay open, and a wipe would leave it. Asked again as
+		// the user confirms: one can open while the warning shows, as in another window.
+		fun outsideOpen(): Boolean =
+			OutsideProjectsOffer.openProjectOutside()?.also { open ->
+				flashError(preference.context.getString(R.string.instant_wipe_close_project_first, open.name, projectsRoot().name))
+			} != null
+		if (outsideOpen()) return false
 		// Arming is destructive and has no per-trigger confirmation, so gate it behind an explicit,
 		// non-dismissable warning. Reject the toggle now; only the dialog's positive button actually
 		// arms and re-checks the switch.
@@ -161,6 +163,10 @@ class InstantWipe(
 			.setCancelable(false)
 			.setNegativeButton(android.R.string.cancel) { _, _ -> switch?.isChecked = false }
 			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->
+				if (outsideOpen()) {
+					switch?.isChecked = false
+					return@setPositiveButton
+				}
 				SecurityPreferences.instantWipeEnabled = true
 				switch?.isChecked = true
 				WiperLink.bind(preference.context)
