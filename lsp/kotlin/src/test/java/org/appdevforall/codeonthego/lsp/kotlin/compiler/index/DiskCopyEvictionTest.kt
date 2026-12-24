@@ -12,7 +12,9 @@ import kotlinx.coroutines.withTimeout
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.read
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.lsp.kotlin.utils.toVirtualFileOrNull
+import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.junit.Test
 import java.nio.file.Path
@@ -55,6 +57,25 @@ internal class DiskCopyEvictionTest : KtLspTest() {
 				.toList(),
 		).containsExactly("first", "second")
 	}
+
+	@Test
+	fun aCallerSeesASignatureRewrittenOnDiskOnceTheFileIsIndexed() {
+		createSourceFile("Used.kt", "package p\n\nfun first(a: Int): Int = a\n")
+		val user = createSourceFile("User.kt", "package p\n\nfun user(): Int = first(1)\n")
+		val path = env.sourceRoots.first().resolve("Used.kt")
+		// Builds Used.kt's FIR from its old text.
+		assertThat(diagnosticsOf(user)).isEmpty()
+		path.writeText("package p\n\nfun first(a: String): Int = a.length\n")
+
+		assertThat(indexReportingToSentry(path)).isEmpty()
+
+		assertThat(diagnosticsOf(user)).containsExactly("ARGUMENT_TYPE_MISMATCH")
+	}
+
+	private fun diagnosticsOf(file: KtFile): List<String> =
+		analyzeMaybeDanglingForTest(file) {
+			file.collectDiagnostics(KaDiagnosticCheckerFilter.EXTENDED_AND_COMMON_CHECKERS).map { it.factoryName }
+		}
 
 	/** Runs one index pass over [path] and returns what it reported to Sentry. */
 	private fun indexReportingToSentry(path: Path): List<Throwable> {
