@@ -32,8 +32,10 @@ import android.hardware.SensorManager
 import android.os.Bundle
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.widget.Button
 import com.google.common.truth.Truth.assertThat
 import curtains.Curtains
 import org.junit.After
@@ -116,8 +118,9 @@ class InstantHideTest {
 			.windowFocusChanged(true)
 
 	/** A dialog shown over [activity], its window watched as Curtains reports it on a device. */
-	private fun shownDialog(activity: Activity): Dialog {
-		val dialog = Dialog(activity)
+	private fun shownDialog(activity: Activity): Dialog = watchShown(Dialog(activity))
+
+	private fun watchShown(dialog: Dialog): Dialog {
 		dialog.show()
 		// Robolectric replaces WindowManagerGlobal for each test, so Curtains, installed once, sees no
 		// window after the first test's. Reporting the window to Curtains' listeners still tests that
@@ -441,5 +444,38 @@ class InstantHideTest {
 		threeFingerTap(dialog.window!!.callback)
 
 		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	fun `a three-finger tap that hides does not click the dialog button it lands on`() {
+		state.armed = true
+		val activity = focusedActivity().get()
+		var clicked = false
+		val button = Button(activity).apply { setOnClickListener { clicked = true } }
+		val dialog = Dialog(activity)
+		dialog.setContentView(button, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+		watchShown(dialog)
+
+		threeFingerTap(dialog.window!!.callback)
+
+		assertThat(state.hidden).isTrue()
+		assertThat(clicked).isFalse()
+	}
+
+	@Test
+	fun `a tap on a dialog button still clicks it`() {
+		val activity = focusedActivity().get()
+		var clicked = false
+		val button = Button(activity).apply { setOnClickListener { clicked = true } }
+		val dialog = Dialog(activity)
+		dialog.setContentView(button, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+		watchShown(dialog)
+
+		val callback = dialog.window!!.callback
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, listOf(100f to 100f)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_050, listOf(100f to 100f)))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(clicked).isTrue()
 	}
 }

@@ -31,7 +31,7 @@ import android.view.View
 import android.view.Window
 import curtains.Curtains
 import curtains.OnRootViewAddedListener
-import curtains.OnTouchEventListener
+import curtains.TouchEventInterceptor
 import curtains.phoneWindow
 import curtains.touchEventInterceptors
 import java.util.Collections
@@ -100,7 +100,19 @@ object InstantHide {
 		val activity = window.context.activity() ?: return
 		if (window === activity.window || !watchedWindows.add(window)) return
 		// Looked up at each event: the dialog outlives neither its activity nor that activity's controller.
-		window.touchEventInterceptors += OnTouchEventListener { controllers[activity]?.onTouchEvent(it) }
+		window.touchEventInterceptors +=
+			TouchEventInterceptor { event, dispatch ->
+				controllers[activity]?.onTouchEvent(event)
+				if (!isHidden) return@TouchEventInterceptor dispatch(event)
+				// The rest of the gesture would click whatever the first finger is on, as an uninstall
+				// button, and that could start a screen over the disguise.
+				val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+				try {
+					dispatch(cancel)
+				} finally {
+					cancel.recycle()
+				}
+			}
 	}
 
 	private fun Context.activity(): Activity? {
