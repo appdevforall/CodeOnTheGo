@@ -17,8 +17,8 @@ import org.slf4j.LoggerFactory
  *
  * These settings reach a build only when the Experiments switch is on. [GradleBuildService] calls
  * the tuner behind `Experiment.GRADLE_AUTO_TUNE` and, with the switch off, passes Gradle
- * nothing but the IDE's usual extra arguments, so Gradle keeps its own defaults. So the 384m
- * Metaspace floor (see [BalancedStrategy.GRADLE_METASPACE_MB], which fixes builds that died in
+ * nothing but the IDE's usual extra arguments, so Gradle keeps its own defaults. So the raised
+ * Metaspace caps (see [BalancedStrategy.GRADLE_METASPACE_MB], which fix builds that died in
  * OutOfMemoryError: Metaspace) and the tiered daemon idle timeouts that keep the daemon resident
  * on low-RAM devices are Experiments-only, even though the tuner has shipped since 2026-02.
  *
