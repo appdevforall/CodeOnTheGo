@@ -148,6 +148,7 @@ class InstallProgressTracker(
 			when (terminalNow) {
 				// Linking is too short to be a step of its own.
 				is ProgressType.Preparing, is ProgressType.Unzipping, is ProgressType.Linking -> SetupStep.TERMINAL_EXTRACT
+
 				is ProgressType.Configuring -> SetupStep.TERMINAL_CONFIGURE
 			}
 		val status =
