@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+	<application>
+		<!-- initOrder: Integer.MAX_VALUE, so the debugger attaches before the app's own providers
+			and Application.onCreate run.
+			Exported so CoGo can arm the debugger through call(): every method checks that the caller
+			owns CoGo's package and is signed with the certificate TargetRuntimePlugin bakes into
+			the meta-data below from cotg.ide.cert. The prefix keeps aapt2 from reading it as a number. -->
+		<provider
+			android:name="org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller"
+			android:authorities="${applicationId}.cotg-target-runtime"
+			android:exported="true"
+			android:initOrder="2147483647">
+			<meta-data
+				android:name="org.appdevforall.codeonthego.targetruntime.IDE_CERT"
+				android:value="sha256:${cotgIdeCert}" />
+		</provider>
+	</application>
+
+</manifest>
