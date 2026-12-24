@@ -5,6 +5,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.runBlocking
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.errors.CompoundException
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.ProgressMonitor
 import org.junit.After
@@ -104,10 +105,22 @@ class StopOnReadTest {
 		assertFalse("the clone ran on after its stop", clone.isAlive)
 		assertTrue(
 			"the clone did not fail at a stopped read: ${thrown.get()}",
-			generateSequence(thrown.get()) { it.cause }.any { it is InterruptedIOException },
+			failures(thrown.get()).any { it is InterruptedIOException },
 		)
 		assertTrue("the whole pack was sent", sent.get() < pack.length() / 2)
 	}
+
+	/**
+	 * [t] and every failure behind it. JGit's dumb fetch tries an object more than one way, and when more
+	 * than one way fails it keeps them all in a [CompoundException], which is not a cause chain.
+	 */
+	private fun failures(t: Throwable?): Sequence<Throwable> =
+		if (t == null) {
+			emptySequence()
+		} else {
+			sequenceOf(t) + failures(t.cause) +
+				(t as? CompoundException)?.allCauses.orEmpty().asSequence().flatMap { failures(it) }
+		}
 
 	private val sent = AtomicLong()
 	private lateinit var url: String
