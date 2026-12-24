@@ -35,7 +35,7 @@ sealed interface InstallationOutcome {
 
 	/** The install failed; [messageRes] explains why to the user. */
 	sealed class Failure(
-		@StringRes val messageRes: Int,
+		@param:StringRes val messageRes: Int,
 	) : InstallationOutcome {
 		object Aborted : Failure(R.string.msg_install_failed_aborted)
 
