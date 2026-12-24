@@ -39,15 +39,15 @@ class InstallProgressTrackerTest {
 	fun `each bootstrap phase is named in turn`() {
 		tracker.onTerminalProgress(unzipping(50))
 		assertThat(status(SetupStep.TERMINAL_EXTRACT)).isEqualTo(SetupStepStatus.RUNNING)
-		assertThat(status(SetupStep.TERMINAL_MOVE)).isEqualTo(SetupStepStatus.WAITING)
+		assertThat(status(SetupStep.TERMINAL_CONFIGURE)).isEqualTo(SetupStepStatus.WAITING)
 		assertThat(step(SetupStep.TERMINAL_EXTRACT).filesDone).isEqualTo(5)
 
 		tracker.onTerminalProgress(ProgressType.Linking("a", "b"))
-		assertThat(status(SetupStep.TERMINAL_EXTRACT)).isEqualTo(SetupStepStatus.DONE)
-		assertThat(status(SetupStep.TERMINAL_MOVE)).isEqualTo(SetupStepStatus.RUNNING)
+		assertThat(status(SetupStep.TERMINAL_EXTRACT)).isEqualTo(SetupStepStatus.RUNNING)
+		assertThat(status(SetupStep.TERMINAL_CONFIGURE)).isEqualTo(SetupStepStatus.WAITING)
 
 		tracker.onTerminalProgress(ProgressType.Configuring)
-		assertThat(status(SetupStep.TERMINAL_MOVE)).isEqualTo(SetupStepStatus.DONE)
+		assertThat(status(SetupStep.TERMINAL_EXTRACT)).isEqualTo(SetupStepStatus.DONE)
 		assertThat(status(SetupStep.TERMINAL_CONFIGURE)).isEqualTo(SetupStepStatus.RUNNING)
 	}
 

@@ -28,7 +28,6 @@ enum class SetupStep(
 		setOf(TEMPLATE_CORE_ARCHIVE, AssetsInstallationHelper.PLUGIN_ARTIFACTS_ZIP),
 	),
 	TERMINAL_EXTRACT(R.string.setup_step_terminal_extract),
-	TERMINAL_MOVE(R.string.setup_step_terminal_move),
 	TERMINAL_CONFIGURE(R.string.setup_step_terminal_configure),
 }
 
@@ -147,8 +146,8 @@ class InstallProgressTracker(
 
 		val current =
 			when (terminalNow) {
-				is ProgressType.Preparing, is ProgressType.Unzipping -> SetupStep.TERMINAL_EXTRACT
-				is ProgressType.Linking -> SetupStep.TERMINAL_MOVE
+				// Linking is too short to be a step of its own.
+				is ProgressType.Preparing, is ProgressType.Unzipping, is ProgressType.Linking -> SetupStep.TERMINAL_EXTRACT
 				is ProgressType.Configuring -> SetupStep.TERMINAL_CONFIGURE
 			}
 		val status =

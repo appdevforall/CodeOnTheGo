@@ -1021,7 +1021,6 @@
 	<string name="setup_step_documentation">Documentation</string>
 	<string name="setup_step_templates_plugins">Templates and plugins</string>
 	<string name="setup_step_terminal_extract">Extracting terminal tools</string>
-	<string name="setup_step_terminal_move">Moving files into place</string>
 	<string name="setup_step_terminal_configure">Configuring terminal tools</string>
 	<string name="ide_setup_complete">Code on the Go setup complete.</string>
 	<string name="msg_complete_ide_setup">Please complete the IDE setup to continue.</string>
