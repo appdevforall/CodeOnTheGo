@@ -154,7 +154,9 @@ every process reads the real settings, even one started before the unlock, whose
 stays on the empty device-protected storage.
 
 The three-finger tap is seen on an activity's own window only: a dialog or popup over it takes its own
-touches. The screen-off and face-down triggers still work there.
+touches. The screen-off and face-down triggers still work there. The Security page says so in bold red,
+and to close it first with Back or its Cancel button (`DialogsWarning`). A short progress sheet
+(searching for a project, applying a quick fix) has neither, and closes by itself.
 
 ## Pieces
 
