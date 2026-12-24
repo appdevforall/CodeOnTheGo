@@ -150,6 +150,8 @@ object WipeManager {
 		keep: Set<File>,
 	): Int {
 		var deleted = 0
+		// A folder its owner cannot read lists as empty, which would keep all that is in it.
+		if (SecureShredder.isRealDir(dir)) SecureShredder.openUp(dir)
 		dir.listFiles().orEmpty().forEach { child ->
 			runCatching {
 				when {

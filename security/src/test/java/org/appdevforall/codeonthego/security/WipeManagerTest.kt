@@ -18,11 +18,13 @@
 package org.appdevforall.codeonthego.security
 
 import com.google.common.truth.Truth.assertThat
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CopyOnWriteArrayList
 
 class WipeManagerTest {
@@ -182,6 +184,24 @@ class WipeManagerTest {
 
 		assertThat(File(data, "link").exists()).isFalse()
 		assertThat(File(outside, "keep.txt").readText()).isEqualTo("not ours")
+	}
+
+	@Test
+	fun `a folder its owner cannot read is still emptied, but the markers`() {
+		assumeFalse("root reads any folder", System.getProperty("user.name") == "root")
+		val data = tmp.newFolder("data5")
+		val marker = File(data, "files/.pip").write("")
+		val key = File(data, "files/home/.ssh/id_ed25519").write("secret")
+		val files = File(data, "files")
+		Files.setPosixFilePermissions(files.toPath(), emptySet())
+		try {
+			WipeManager.wipe(WipePlan(secureTargets = emptyList(), emptied = listOf(data), keep = setOf(marker)), dryRun = false)
+		} finally {
+			Files.setPosixFilePermissions(files.toPath(), PosixFilePermissions.fromString("rwx------"))
+		}
+
+		assertThat(marker.exists()).isTrue()
+		assertThat(key.exists()).isFalse()
 	}
 
 	@Test

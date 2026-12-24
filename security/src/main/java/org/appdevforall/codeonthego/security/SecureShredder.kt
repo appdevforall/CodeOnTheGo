@@ -118,7 +118,7 @@ object SecureShredder {
 	 * folder its owner cannot use is changed: on shared storage each change is three round trips through
 	 * Android's storage layer (FUSE), and nearly every folder there is open already.
 	 */
-	private fun openUp(dir: File): Boolean {
+	internal fun openUp(dir: File): Boolean {
 		val open =
 			runCatching { Files.getPosixFilePermissions(dir.toPath(), LinkOption.NOFOLLOW_LINKS).containsAll(OWNER_ALL) }
 				.getOrDefault(false)
