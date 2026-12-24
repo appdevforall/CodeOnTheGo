@@ -18,7 +18,7 @@
 package org.appdevforall.codeonthego.security
 
 import com.google.common.truth.Truth.assertThat
-import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -188,13 +188,14 @@ class WipeManagerTest {
 
 	@Test
 	fun `a folder its owner cannot read is still emptied, but the markers`() {
-		assumeFalse("root reads any folder", System.getProperty("user.name") == "root")
 		val data = tmp.newFolder("data5")
 		val marker = File(data, "files/.pip").write("")
 		val key = File(data, "files/home/.ssh/id_ed25519").write("secret")
 		val files = File(data, "files")
 		Files.setPosixFilePermissions(files.toPath(), emptySet())
 		try {
+			// A user who reads any folder, such as root, can't make one unreadable.
+			assumeTrue("this user reads any folder", files.listFiles() == null)
 			WipeManager.wipe(WipePlan(secureTargets = emptyList(), emptied = listOf(data), keep = setOf(marker)), dryRun = false)
 		} finally {
 			Files.setPosixFilePermissions(files.toPath(), PosixFilePermissions.fromString("rwx------"))

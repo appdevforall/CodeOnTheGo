@@ -220,8 +220,9 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   Nothing is overwritten: on flash an overwrite lands on other blocks, and Android's file-based
   encryption is what keeps deleted data unreadable. An error on one step, an `Error` too, leaves the rest
   to run. No delete follows a symbolic link; each opens a folder its owner cannot list or change first
-  (Go's module cache is read-only; a folder that holds a marker is opened too), since the app owns it, and changes no other: on shared storage each change is a round trip
-  through FUSE. A real wipe logs nothing.
+  (Go's module cache is read-only; a folder that holds a marker is opened too), since the app owns it,
+  and changes no other: on shared storage each change is a round trip through FUSE. A real wipe logs
+  nothing.
 - **A wipe cut short is finished** (the game swiped away, the phone turned off): the disguise wipes again,
   unasked, each time it starts on an install that has the markers. One real wipe runs per process.
 - **After the wipe** the app starts nothing of the IDE: `IDEApplication` and
