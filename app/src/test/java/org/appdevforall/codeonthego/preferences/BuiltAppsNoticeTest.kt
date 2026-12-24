@@ -23,7 +23,7 @@ class BuiltAppsNoticeTest {
 	@Test
 	fun `the security page ends with the notice, below the switches`() {
 		assertThat(EmergencyHidingConfig().children.map { it.javaClass })
-			.containsExactly(InstantHide::class.java, InstantWipe::class.java, BuiltAppsNotice::class.java)
+			.containsExactly(InstantHide::class.java, InstantWipe::class.java, DialogsWarning::class.java, BuiltAppsNotice::class.java)
 			.inOrder()
 	}
 
