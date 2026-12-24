@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.IdeComponents
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,5 +24,14 @@ class LauncherIconTest {
 		val info = context.packageManager.getActivityInfo(alias, 0)
 
 		assertThat(info.iconResource).isEqualTo(R.mipmap.ic_launcher_cogo)
+	}
+
+	@Test
+	fun `the exit turns on the activity the real icon opens`() {
+		// IdeComponents names it as a string: :security can't see the app module's classes.
+		val alias = ComponentName(context, "org.appdevforall.codeonthego.activities.SplashActivity")
+		val info = context.packageManager.getActivityInfo(alias, 0)
+
+		assertThat(info.targetActivity).isEqualTo(IdeComponents.LAUNCHER_ACTIVITY)
 	}
 }
