@@ -68,6 +68,18 @@ interface IDebugAdapter {
 	suspend fun setBreakpoints(request: BreakpointRequest): BreakpointResponse
 
 	/**
+	 * Let the app of [client] go on past its start gate, where the target runtime holds it after the
+	 * debugger attaches so the client can set its breakpoints before `Application.onCreate` runs
+	 * (ADFA-7162). The client calls this once those are set, or have failed. Releasing a VM that
+	 * holds no gate does nothing.
+	 *
+	 * Not suspending, so it can run where the caller has been cancelled.
+	 *
+	 * @param client The client whose app to release.
+	 */
+	fun releaseStart(client: RemoteClient) {}
+
+	/**
 	 * Step through a suspended program.
 	 */
 	suspend fun step(request: StepRequestParams): StepResponse

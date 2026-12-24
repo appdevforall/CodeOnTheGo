@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
+import com.sun.jdi.connect.Connector
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.seconds
 
@@ -49,6 +50,35 @@ object JdwpOptions {
 	 * to wait for a VM to connect.
 	 */
 	const val CONNECTOR_TIMEOUT = "timeout"
+
+	/**
+	 * The argument of the socket listening connector that names the address to bind. Unset, it
+	 * binds every interface.
+	 */
+	const val CONNECTOR_LOCAL_ADDRESS = "localAddress"
+
+	/**
+	 * The address the listener binds. IPv4, because the target runtime connects to 127.0.0.1.
+	 */
+	const val LOOPBACK_ADDRESS = "127.0.0.1"
+
+	/**
+	 * Bind the listener to loopback only. JDWP has no authentication, so a listener reachable
+	 * from the network would hand any host that connects control of the app.
+	 *
+	 * @throws IllegalStateException if the connector cannot be bound to an address.
+	 */
+	fun listenOnLoopback(args: Map<String, Connector.Argument>) {
+		val localAddress =
+			checkNotNull(args[CONNECTOR_LOCAL_ADDRESS]) {
+				"The JDWP connector has no '$CONNECTOR_LOCAL_ADDRESS' argument"
+			}
+		localAddress.setValue(LOOPBACK_ADDRESS)
+		// Compared as text: InetAddress.getByName("") is loopback too, yet binds every interface here.
+		check(localAddress.value() == LOOPBACK_ADDRESS) {
+			"The JDWP listen address '${localAddress.value()}' is not loopback"
+		}
+	}
 
 	/**
 	 * The port at which the debug adapter is currently listening for
