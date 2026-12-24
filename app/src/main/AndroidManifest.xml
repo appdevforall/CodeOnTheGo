@@ -372,25 +372,6 @@
             </intent-filter>
         </receiver>
 
-        <!--
-         Receiver used to receive broadcasts when foreground application changes
-         This receiver *must* have permissions that are not usually granted to
-         normal Android applications so that only the `shell` user can send
-         broadcasts to this receiver.
-         -->
-        <receiver
-            android:name="org.appdevforall.codeonthego.services.debug.ForegroundAppReceiver"
-            android:enabled="true"
-            android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
-            android:multiprocess="false"
-            tools:ignore="ExportedReceiver">
-            <intent-filter>
-                <!-- Must be the same as the one defined in ShizukuServerConstants.java -->
-                <action android:name="org.appdevforall.codeonthego.shizuku.ACTION_FOREGROUND_CHANGED" />
-            </intent-filter>
-        </receiver>
-
         <service
             android:name="org.appdevforall.codeonthego.services.builder.GradleBuildService"
             android:exported="false" />

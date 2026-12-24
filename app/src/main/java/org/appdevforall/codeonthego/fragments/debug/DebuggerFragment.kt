@@ -43,7 +43,6 @@ import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
 import org.appdevforall.codeonthego.viewmodel.DebuggerViewModel
 import org.appdevforall.codeonthego.viewmodel.WADBConnectionViewModel
 import org.slf4j.LoggerFactory
-import rikka.shizuku.Shizuku
 
 /**
  * @author Akash Yadav
@@ -253,17 +252,9 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 	private fun shouldShowEmptyState(
 		currentView: Int = viewModel.currentView,
 		debuggerConnectionState: DebuggerConnectionState = viewModel.connectionState.value,
-		isShizukuServiceRunning: Boolean = Shizuku.pingBinder(),
 		hasThreadData: Boolean = viewModel.allThreads.value.isNotEmpty(),
 	): Boolean {
 		val logMsg = "Showing empty state because: {}"
-		if (!isShizukuServiceRunning) {
-			// Shizuku server is not running. User can never use the debugger
-			// in this case.
-			logger.debug(logMsg, "Shizuku server is not running")
-			return true
-		}
-
 		if (debuggerConnectionState < DebuggerConnectionState.ATTACHED) {
 			// we're not debugging anything
 			logger.debug(logMsg, "No VM is attached.")
@@ -291,12 +282,7 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 	private fun getEmptyStateMessage(
 		newMessage: String? = null,
 		debuggerConnectionState: DebuggerConnectionState = viewModel.connectionState.value,
-		isShizukuServiceRunning: Boolean = Shizuku.pingBinder(),
 	): String {
-		if (!isShizukuServiceRunning) {
-			return getString(R.string.debugger_state_not_paired)
-		}
-
 		val message =
 			when (debuggerConnectionState) {
 				// not connected to a VM
