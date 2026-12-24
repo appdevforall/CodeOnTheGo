@@ -169,11 +169,12 @@ object InstantHide {
 				.getOrNull()
 		var shown = false
 		tasks?.forEach { task ->
-			// A task can be gone by now: Android removes the one the disabled launcher alias started.
+			// A task can be gone by now: Android removes the one the disabled launcher alias started. That
+			// happens on a normal hide, so it is not logged: a line on each hide would tell logcat of it.
 			runCatching {
 				val base = task.taskInfo.baseIntent.component
 				if (base?.className == CryptogramActivity::class.java.name) shown = true else task.finishAndRemoveTask()
-			}.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to remove a task while showing the disguise", e) }
+			}
 		}
 		activity.finish()
 		return shown
