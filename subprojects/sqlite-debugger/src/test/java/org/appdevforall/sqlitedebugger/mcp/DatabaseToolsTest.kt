@@ -1161,6 +1161,8 @@ class DatabaseToolsTest {
 		val args = query.inputSchema.getJSONObject("properties").getJSONObject("args")
 		assertEquals(listOf("array", "object"), args.getJSONArray("type").let { a -> (0 until a.length()).map { a.getString(it) } })
 		for (form in listOf(":name", "@name", "\$name", "?NNN")) assertTrue(form, args.getString("description").contains(form))
+		val values = args.getJSONObject("additionalProperties").getJSONArray("type")
+		assertEquals(listOf("string", "number", "null"), (0 until values.length()).map { values.getString(it) })
 	}
 
 	@Test fun queryReturnsDeclaredTypesAndStorageClasses() {
