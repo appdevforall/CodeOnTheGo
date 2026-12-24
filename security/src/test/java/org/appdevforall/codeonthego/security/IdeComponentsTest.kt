@@ -105,8 +105,13 @@ class IdeComponentsTest {
 		Neutralization.check = { false }
 	}
 
+	private val realLauncher = IdeComponents.launcher
+	private val realComponents = IdeComponents.components
+
 	@After
 	fun restore() {
+		IdeComponents.launcher = realLauncher
+		IdeComponents.components = realComponents
 		InstantHide.state = PreferencesHideState
 		Neutralization.check = realCheck
 	}
@@ -128,6 +133,17 @@ class IdeComponentsTest {
 		IdeComponents.switchOn(context)
 
 		(ide + kept).forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
+	}
+
+	@Test
+	fun `switching back on turns the real icon's activity on though the components can't be listed`() {
+		IdeComponents.launcher = { launcher }
+		IdeComponents.switchOff(context) { true }
+		IdeComponents.components = { error("package manager died") }
+
+		IdeComponents.switchOn(context)
+
+		assertThat(stateOf(launcher)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
 	}
 
 	@Test

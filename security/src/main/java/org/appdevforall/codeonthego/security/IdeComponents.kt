@@ -48,8 +48,26 @@ object IdeComponents {
 	 */
 	fun switchOn(context: Context) =
 		synchronized(this) {
+			// The activity the real icon opens, named here too: should the list of components fail to load,
+			// the icon still opens the IDE.
+			runCatching {
+				context.packageManager.setComponentEnabledSetting(
+					launcher(context),
+					PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+					PackageManager.DONT_KILL_APP,
+				)
+			}
 			set(context, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
 		}
+
+	/** The activity the real icon's alias opens, in the app module; a test there checks it. */
+	const val LAUNCHER_ACTIVITY = "org.appdevforall.codeonthego.activities.LauncherActivity"
+
+	/** The activity the real icon opens. A test replaces it. */
+	internal var launcher: (Context) -> ComponentName = { ComponentName(it.packageName, LAUNCHER_ACTIVITY) }
+
+	/** The components [set] switches. A test replaces it. */
+	internal var components: (Context) -> List<ComponentName> = ::of
 
 	/** The components that run in the IDE's process, but for the launcher aliases. */
 	internal fun of(context: Context): List<ComponentName> {
@@ -71,7 +89,7 @@ object IdeComponents {
 		state: Int,
 	) {
 		val pm = context.packageManager
-		val components = runCatching { of(context) }.getOrDefault(emptyList())
+		val components = runCatching { components(context) }.getOrDefault(emptyList())
 		components.forEach { runCatching { pm.setComponentEnabledSetting(it, state, PackageManager.DONT_KILL_APP) } }
 	}
 }
