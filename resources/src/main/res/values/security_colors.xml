@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Security page's warning to close a dialog first (ADFA-40). Red on purpose, not the theme's error color, which is
+	pink in dark mode. Each passes 4.5:1 on its theme's background. -->
+<resources>
+	<color name="security_warning">#B3261E</color>
+</resources>

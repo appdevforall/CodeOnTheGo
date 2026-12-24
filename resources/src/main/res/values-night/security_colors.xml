@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Security page's warning in dark mode: a red light enough to read on the dark background. -->
+<resources>
+	<color name="security_warning">#EF5350</color>
+</resources>
