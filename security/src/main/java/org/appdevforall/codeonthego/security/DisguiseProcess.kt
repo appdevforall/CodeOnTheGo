@@ -19,6 +19,9 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Application
 import android.content.Context
+import android.os.Process
+import android.system.Os
+import android.system.OsConstants
 import androidx.core.app.NotificationManagerCompat
 import kotlin.system.exitProcess
 
@@ -58,9 +61,12 @@ object DisguiseProcess {
 		packageName: String,
 	): Boolean = process == packageName + SUFFIX || process == packageName + WIPER
 
-	/** Kills the IDE's processes and clears what they posted. A test replaces it. */
+	/**
+	 * Kills the IDE's processes and clears what they posted, stopping if the disguise ends meanwhile: the
+	 * exit gesture then starts the IDE. A test replaces it.
+	 */
 	internal var killIde: (Context) -> Unit = { context ->
-		AppProcessKiller.killOthers(context)
+		AppProcessKiller.killOthers(context, keepGoing = { hidden(context) })
 		// What the IDE posted outlives it; a foreground service's notification goes with its service.
 		NotificationManagerCompat.from(context).cancelAll()
 	}
@@ -83,6 +89,29 @@ object DisguiseProcess {
 			runCatching { killIde(app) }
 			IdeComponents.switchOff(app) { hidden(app) }
 		}, "EndIde").start()
+	}
+
+	/**
+	 * Ends the IDE from its own process, for a hide whose disguise Android would not start: it starts no
+	 * activity for an app with none on screen, as when the screen goes off. Kills the IDE's other
+	 * processes and switches off what could start it again, as [endIde] does, then ends this process.
+	 */
+	fun endIdeHere(context: Context) {
+		if (isApart(context)) return
+		val app = context.applicationContext
+		Thread({
+			runCatching { killIde(app) }
+			runCatching { IdeComponents.switchOff(app) { hidden(app) } }
+			if (hidden(app)) killThis()
+		}, "EndIde").start()
+	}
+
+	/**
+	 * Ends this process, SIGKILL rather than [exit], without a line in logcat. Only on Android: the same
+	 * call on a computer, in a test, would end the test's own process. A test replaces it.
+	 */
+	internal var killThis: () -> Unit = {
+		if (AppProcessKiller.onAndroid) Os.kill(Process.myPid(), OsConstants.SIGKILL)
 	}
 
 	/** Ends this process. A test replaces it. */

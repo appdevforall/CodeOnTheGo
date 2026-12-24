@@ -70,10 +70,12 @@ class SecuritySettingsUnlockTest {
 		assertThat(SecurityPreferences.readable).isFalse()
 		assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
 		SecurityPreferences.instantHideEnabled = true
+		SecurityPreferences.isHiddenStateActive = true
 
 		userManager.setUserUnlocked(true)
 		assertThat(SecurityPreferences.instantWipeEnabled).isTrue()
 		assertThat(SecurityPreferences.instantHideEnabled).isFalse()
+		assertThat(SecurityPreferences.isHiddenStateActive).isFalse()
 	}
 
 	@Test
@@ -85,9 +87,11 @@ class SecuritySettingsUnlockTest {
 		}
 
 		SecurityPreferences.instantWipeEnabled = true
+		SecurityPreferences.isHiddenStateActive = true
 
 		val real = PreferenceManager.getDefaultSharedPreferences(app)
 		assertThat(real.getBoolean(SecurityPreferences.INSTANT_WIPE, false)).isTrue()
+		assertThat(real.getBoolean(SecurityPreferences.IS_HIDDEN_STATE, false)).isTrue()
 	}
 
 	@Test

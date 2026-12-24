@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.app
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.google.firebase.analytics.ktx.analytics
 import com.google.firebase.ktx.Firebase
 import io.sentry.Sentry
@@ -35,6 +36,8 @@ import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
  * help pages go offline, as for any decline. Nothing turns it back on: consent is asked only at setup.
  */
 object TelemetryOff {
+	private const val TAG = "TelemetryOff"
+
 	/**
 	 * Whether a feature that turns telemetry off is on. One that can't be read counts as on, and so does
 	 * every one before the first unlock after a boot, when the settings can't be read and would read off.
@@ -53,11 +56,18 @@ object TelemetryOff {
 		if (required) apply() else start()
 	}
 
+	/**
+	 * Each step on its own, so one that fails does not keep the rest from running. A failure goes to logcat
+	 * only, through android.util.Log: an SLF4J line could reach a crash report (security/README.md).
+	 */
 	fun apply() {
 		runCatching { StatPreferences.telemetryConsent = TelemetryConsent.DECLINED }
-		runCatching { Sentry.close() }
+			.onFailure { Log.w(TAG, "Failed to record telemetry as declined", it) }
+		runCatching { Sentry.close() }.onFailure { Log.w(TAG, "Failed to stop crash reporting", it) }
 		// Firebase keeps its own "collection on" setting from the consent, and starts on its own.
 		runCatching { Firebase.analytics.setAnalyticsCollectionEnabled(false) }
+			.onFailure { Log.w(TAG, "Failed to stop analytics", it) }
 		runCatching { Handler(Looper.getMainLooper()).post { OffDeviceRequests.setOffline(true) } }
+			.onFailure { Log.w(TAG, "Failed to take the help pages offline", it) }
 	}
 }

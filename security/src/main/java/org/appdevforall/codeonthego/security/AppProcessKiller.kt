@@ -67,9 +67,25 @@ object AppProcessKiller {
 		val exited: Boolean get() = state == 'Z' || state == 'X'
 	}
 
-	/** @return how many processes SIGKILL reached. */
-	fun killOthers(context: Context): Int =
-		killOthers(
+	/**
+	 * Whether this runs on Android's own runtime. On a computer, in a test, every process of the user's
+	 * has the same uid, and [killOthers] would kill them all.
+	 */
+	internal val onAndroid: Boolean get() = System.getProperty("java.vm.name") == "Dalvik"
+
+	/**
+	 * Does nothing but on Android ([onAndroid]).
+	 *
+	 * @param keepGoing asked before each scan; false stops at once. The exit gesture can start the IDE
+	 *   while a kill still runs, and that new process must live.
+	 * @return how many processes SIGKILL reached.
+	 */
+	fun killOthers(
+		context: Context,
+		keepGoing: () -> Boolean = { true },
+	): Int {
+		if (!onAndroid) return 0
+		return killOthers(
 			procDir = File("/proc"),
 			myUid = Process.myUid(),
 			myPid = Process.myPid(),
@@ -90,7 +106,9 @@ object AppProcessKiller {
 			},
 			nowMs = { System.nanoTime() / 1_000_000 },
 			sleepMs = { Thread.sleep(it) },
+			keepGoing = keepGoing,
 		)
+	}
 
 	/** The process name in [dir]'s cmdline, or null if it cannot be read. */
 	private fun nameOf(dir: File): String? = runCatching { File(dir, "cmdline").readText().substringBefore('\u0000') }.getOrNull()
@@ -117,6 +135,7 @@ object AppProcessKiller {
 		sleepMs: (Long) -> Unit,
 		spared: (File) -> Boolean = { false },
 		unnamed: (File) -> Boolean = { false },
+		keepGoing: () -> Boolean = { true },
 	): Int {
 		// pid -> start time when it was killed; null when its stat could not be read.
 		val killed = mutableMapOf<Int, Long?>()
@@ -126,6 +145,7 @@ object AppProcessKiller {
 		val deadline = nowMs() + EXIT_WAIT_MS
 		var rounds = 0
 		while (true) {
+			if (!keepGoing()) return sent
 			val now = nowMs()
 			// One unnamed for longer, or whose name cannot be told, is killed with the rest.
 			val running =

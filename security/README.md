@@ -19,8 +19,11 @@ neither feature reads as armed. The failed answer lasts as long as the process t
 
 Owned by `SecurityController`. `InstantHide.register`, called from `IDEApplication`, mounts one on
 every activity through `ActivityLifecycleCallbacks` and wraps its window callback to see its input, so
-the triggers are live on every screen whatever its base class, the terminal included. The security
-Settings screen implements `InstantHide.GesturesExempt`, so arming the feature there does not hide it.
+the triggers are live on every screen whatever its base class, the terminal included. Settings is
+`InstantHide.GesturesExempt` only while the page with the Instant Hide switch is on show (read at each
+trigger), so arming the feature there does not hide it; every other Settings page hides as any screen
+does. Arming or disarming starts or stops the triggers at once on every open window
+(`InstantHide.armedChanged`), one resumed beside Settings on a large screen included.
 
 - **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
@@ -29,7 +32,8 @@ Settings screen implements `InstantHide.GesturesExempt`, so arming the feature t
   reading, so a phone already face down when a screen opens (held overhead, lying on your back) does
   not fire.
 
-Any trigger calls `triggerInstantHide()`: set the hidden-state flag, swap to the stealth launcher
+Any trigger calls `triggerInstantHide()`: set the hidden-state flag (one that can't be saved does not
+stop the hide), swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
 then `InstantHide.showDisguise`: launch `CryptogramActivity` (`NEW_TASK | CLEAR_TASK`), remove the app's
 other tasks, finish the IDE screen. The disguise has a task affinity of its own because disabling the
@@ -72,6 +76,13 @@ wrote since, and the exit does not undo it. Reads in between, such as the trigge
 come from memory. The hidden flag is written to disk before the hide goes on, since the IDE's process may
 be killed before a queued write lands. The exit gesture writes it the same way, starts the IDE fresh, and
 ends `:disguise`, which the IDE loads again fresh.
+
+Android starts no activity for an app with nothing on screen, so a hide as the screen goes off cannot
+show the disguise: `showDisguise` finds no task of the disguise's. The IDE then ends itself
+(`DisguiseProcess.endIdeHere`): it kills its other processes and switches off its components, as the
+disguise would, then SIGKILLs its own process. The phone wakes to the home screen, and the stealth icon
+opens the disguise. A kill stops at once if the disguise ends meanwhile: the exit gesture starts the
+IDE while the disguise may still be killing the old one.
 
 Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
 switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no
@@ -130,8 +141,9 @@ after any hide, unsaved edits included; the exit gesture brings the IDE back.
 
 ## Screenshot / Recents masking
 
-`FLAG_SECURE` is applied whenever Instant Hide is armed — it blocks screenshots and masks the Recents
-thumbnail (a single flag; the two can't be separated). There is **no UI toggle**. The only override is
+`FLAG_SECURE` is applied to each activity's window whenever Instant Hide is armed — it blocks
+screenshots and masks the Recents thumbnail (a single flag; the two can't be separated). A dialog or
+popup has a window of its own, which the flag does not cover. There is **no UI toggle**. The only override is
 a QA escape hatch: if `/sdcard/Download/CodeOnTheGo.mfs` exists (`SecurityOverride`), `FLAG_SECURE` is
 not applied and the app shows a one-time advisory, so QA can capture screenshots and bug reports.
 
@@ -141,8 +153,8 @@ A separately-armed escalation (its own Settings toggle, off by default, behind a
 warning). When armed, a single-finger **circular sweep** (`GestureDetectorHelper.CircleGestureDetector`:
 most of the screen wide, a near-full turn, and round in any direction, so a swipe out and back is not one)
 on any surface -- IDE, the disguise, or the terminal -- irreversibly destroys everything the app keeps
-and leaves it the disguise for good. Instant, no dialog, no undo. The Settings and practice screens are
-`InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
+and leaves it the disguise for good. Instant, no dialog, no undo. The Security page of Settings and the
+practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
 - **The wiper is loaded before it is needed** (`WiperService`, a process of its own, `:wiper`): the IDE
   binds it as it starts with Instant Wipe on and as Instant Wipe is turned on (`WiperLink`), so a wipe
@@ -335,6 +347,9 @@ removes, were the only record of the wipe.
 A build copied to the Download folder keeps its own name there, where neither the disguise nor a wipe
 reaches, so Export asks first while Instant Hide or Instant Wipe is on, saying which: Copy anyway, or
 Cancel (`BuildExport.copyOutWarning`). Sharing a build sends it wherever the user picks, and asks nothing.
+
+The three-finger tap is seen on an activity's own window only: a dialog or popup over it takes its own
+touches. The screen-off and face-down triggers still work there.
 
 ## Pieces
 

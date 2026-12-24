@@ -56,6 +56,7 @@ class AppProcessKillerTest {
 		spared: (File) -> Boolean = { false },
 		unnamed: (File) -> Boolean = { false },
 		onSleep: () -> Unit = {},
+		keepGoing: () -> Boolean = { true },
 		onKill: (Int) -> Kill = { pid ->
 			exit(pid)
 			Kill.SENT
@@ -78,6 +79,7 @@ class AppProcessKillerTest {
 		},
 		spared = spared,
 		unnamed = unnamed,
+		keepGoing = keepGoing,
 	)
 
 	@Test
@@ -260,6 +262,33 @@ class AppProcessKillerTest {
 			Kill.SENT
 		})
 		assertThat(killed).containsExactly(100, 101).inOrder()
+	}
+
+	@Test
+	fun `the real kill knows it is not on Android here, and so kills nothing`() {
+		// Run for real on a computer it would kill every process of the user's: all have this uid.
+		assertThat(AppProcessKiller.onAndroid).isFalse()
+	}
+
+	@Test
+	fun `stops before the next scan once told to, sparing a process started since`() {
+		// The exit gesture starts the IDE while the disguise's kill of the old one still runs (F2126).
+		var hidden = true
+		proc("100", myUid)
+		killOthers(keepGoing = { hidden }, onKill = { pid ->
+			hidden = false
+			proc("101", myUid)
+			exit(pid)
+			Kill.SENT
+		})
+		assertThat(killed).containsExactly(100)
+	}
+
+	@Test
+	fun `kills nothing when told to stop before it starts`() {
+		proc("100", myUid)
+		assertThat(killOthers(keepGoing = { false })).isEqualTo(0)
+		assertThat(killed).isEmpty()
 	}
 
 	@Test
