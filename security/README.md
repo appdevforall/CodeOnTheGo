@@ -316,12 +316,10 @@ A hide ends the IDE wherever it is. A Git operation cut short can leave a `.lock
 `.git` folder, and Git then refuses that repository until the file is deleted; a clone into the projects
 folder leaves the folder it was writing, which a new clone into it refuses as not empty.
 
-Apps the user built and installed stay in view while hidden: each is an app of its own, and Android
-lets one app uninstall another only once the user confirms. Settings says so below the switch, and to
-uninstall them (`BuiltAppsNotice`).
-
-Apps the user built and installed stay installed after a wipe: Android lets one app uninstall another
-only once the user confirms, and the dialog would name the wipe.
+Apps the user built and installed stay in view while hidden, and installed after a wipe: each is an
+app of its own, and Android lets one app uninstall another only once the user confirms, in a dialog
+that would name the wipe. Settings says so below the switches, and to uninstall them
+(`BuiltAppsNotice`).
 
 The tamper check needs a stealth icon in place of the real one. If the wipe's own switch to the
 disguise fails partway, leaving no stealth icon, or if someone with root enables the real icon
