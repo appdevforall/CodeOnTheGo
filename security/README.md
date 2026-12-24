@@ -13,7 +13,13 @@ every activity through `ActivityLifecycleCallbacks` and wraps its window callbac
 the triggers are live on every screen whatever its base class, the terminal included. The security
 Settings screen implements `InstantHide.GesturesExempt`, so arming the feature there does not hide it.
 
-- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
+- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window
+  and on its dialogs). A dialog is a window of its own: `InstantHide` learns of each one through
+  [Curtains](https://github.com/square/curtains), which LeakCanary also uses, and feeds its touches to
+  the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
+  completion list) has no `Window` to hook, so a tap on one does nothing. A dialog built on a context
+  that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
+  windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
   pause races the broadcast).
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright

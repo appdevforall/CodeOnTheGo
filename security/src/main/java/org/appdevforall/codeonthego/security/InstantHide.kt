@@ -21,13 +21,21 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MotionEvent
+import android.view.View
 import android.view.Window
+import curtains.Curtains
+import curtains.OnRootViewAddedListener
+import curtains.OnTouchEventListener
+import curtains.phoneWindow
+import curtains.touchEventInterceptors
+import java.util.Collections
 import java.util.WeakHashMap
 
 /**
@@ -58,6 +66,9 @@ object InstantHide {
 	private val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (Context) -> Unit = {}
 
+	private var dialogsWatched = false
+	private val watchedWindows: MutableSet<Window> = Collections.newSetFromMap(WeakHashMap())
+
 	/**
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
 	 *   every hide, before the disguise starts.
@@ -68,6 +79,37 @@ object InstantHide {
 	) {
 		this.onHide = onHide
 		application.registerActivityLifecycleCallbacks(Callbacks)
+		if (!dialogsWatched) {
+			dialogsWatched = true
+			Curtains.onRootViewsChangedListeners += OnRootViewAddedListener(::watchWindow)
+		}
+	}
+
+	/**
+	 * Feeds the touches on a dialog's window to the controller of the activity that shows it, as
+	 * [InputWatcher] does for the activity's own window, so a three-finger tap on a dialog hides: a dialog
+	 * is a window of its own, whose touches the activity never sees (ADFA-7657). Android has no public
+	 * way to see every window an app adds, so Curtains, which LeakCanary also uses, reports each one
+	 * through hidden APIs.
+	 *
+	 * A popup window (a menu, a dropdown, the completion list) has no Window to hook, so a tap on it
+	 * stays unseen.
+	 */
+	internal fun watchWindow(rootView: View) {
+		val window = rootView.phoneWindow ?: return
+		val activity = window.context.activity() ?: return
+		if (window === activity.window || !watchedWindows.add(window)) return
+		// Looked up at each event: the dialog outlives neither its activity nor that activity's controller.
+		window.touchEventInterceptors += OnTouchEventListener { controllers[activity]?.onTouchEvent(it) }
+	}
+
+	private fun Context.activity(): Activity? {
+		var context: Context? = this
+		while (context is ContextWrapper) {
+			if (context is Activity) return context
+			context = context.baseContext
+		}
+		return null
 	}
 
 	/**

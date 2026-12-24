@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.Dialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,6 +27,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import android.view.MotionEvent
+import android.view.Window
 import android.view.WindowManager
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
@@ -77,6 +80,28 @@ class InstantHideTest {
 			.buildActivity(Activity::class.java)
 			.setup()
 			.windowFocusChanged(true)
+
+	/** A dialog shown over [activity], its window watched as Curtains reports it on a device. */
+	private fun shownDialog(activity: Activity): Dialog {
+		val dialog = Dialog(activity)
+		dialog.show()
+		// Robolectric replaces WindowManagerGlobal for each test, so Curtains, installed once, sees no
+		// window after the first test's.
+		InstantHide.watchWindow(dialog.window!!.decorView)
+		shadowOf(Looper.getMainLooper()).idle()
+		return dialog
+	}
+
+	private fun threeFingerTap(callback: Window.Callback) {
+		val p1 = 100f to 100f
+		val p2 = 200f to 100f
+		val p3 = 300f to 100f
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, listOf(p1)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_005, listOf(p1, p2), actionIndex = 1))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_010, listOf(p1, p2, p3), actionIndex = 2))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_300, listOf(p1)))
+		shadowOf(Looper.getMainLooper()).idle()
+	}
 
 	/** A task of the app's in Recents, started by [baseClass]. */
 	private fun appTask(baseClass: String): ActivityManager.AppTask =
@@ -228,5 +253,24 @@ class InstantHideTest {
 				.notification.extras
 				.getString(Notification.EXTRA_TITLE),
 		).isEqualTo(context.getString(ResR.string.stealth_app_name))
+	}
+
+	@Test
+	fun `a three-finger tap on a dialog hides the screen`() {
+		state.armed = true
+		val dialog = shownDialog(focusedActivity().get())
+
+		threeFingerTap(dialog.window!!.callback)
+
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a three-finger tap on a dialog does not hide while Instant Hide is off`() {
+		val dialog = shownDialog(focusedActivity().get())
+
+		threeFingerTap(dialog.window!!.callback)
+
+		assertThat(state.hidden).isFalse()
 	}
 }
