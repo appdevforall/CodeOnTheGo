@@ -146,8 +146,9 @@ shows both icons or neither. The disguise does this only when it reads that it i
 neutralized, or can't tell (see above). A stealth icon tapped beside the real one on an
 install that is neither is left from a failed restore, and making it the only icon would look like the
 tamper fingerprint once both features are off. The exit gesture, or the next start of the IDE,
-restores the real icon alone. That stealth icon still opens the game, which ends the IDE as it does
-after any hide, unsaved edits included; the exit gesture brings the IDE back.
+restores the real icon alone. That stealth icon still opens the game, which removes the IDE's screens,
+unsaved edits included, but not its process: the app is not hidden, so the game ends nothing. The exit
+gesture brings the IDE back.
 
 ## Screenshot / Recents masking
 
