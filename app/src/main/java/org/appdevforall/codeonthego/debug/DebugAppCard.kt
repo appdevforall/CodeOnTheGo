@@ -16,8 +16,9 @@ import kotlinx.coroutines.withContext
 object DebugAppCard {
 	private const val PREFS = "debug_app_card"
 
-	// Main thread only.
+	// Main thread only. The id lets a closing card answer only the request that opened it.
 	private var pending: CompletableDeferred<Boolean>? = null
+	private var pendingId = 0
 
 	fun state(
 		context: Context,
@@ -65,9 +66,11 @@ object DebugAppCard {
 				pending?.complete(false)
 				val deferred = CompletableDeferred<Boolean>()
 				pending = deferred
+				pendingId++
 				val intent =
 					Intent(context, DebugAppActivity::class.java)
 						.putExtra(DebugAppActivity.EXTRA_PACKAGE, packageName)
+						.putExtra(DebugAppActivity.EXTRA_REQUEST, pendingId)
 				if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 				context.startActivity(intent)
 				deferred
@@ -76,7 +79,11 @@ object DebugAppCard {
 	}
 
 	/** Called by the card. A no-op when nothing waits, as after CoGo was killed while Settings was in front. */
-	internal fun answer(debug: Boolean) {
+	internal fun answer(
+		request: Int,
+		debug: Boolean,
+	) {
+		if (request != pendingId) return
 		pending?.complete(debug)
 		pending = null
 	}

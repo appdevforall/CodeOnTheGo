@@ -128,7 +128,11 @@ class DebugSession(
 
 		val deadline = attached ?: return finish(Result.Failed(Failure.NOT_CONNECTED))
 		val connected = withTimeoutOrNull(timeouts.connect) { deadline.await() } != null
-		if (!connected) return finish(Result.Failed(Failure.NOT_CONNECTED))
+		if (!connected) {
+			// A VM that attached just as the wait ran out is attached: keep it.
+			synchronized(lock) { if (state == State.ATTACHED) return Result.Attached }
+			return finish(Result.Failed(Failure.NOT_CONNECTED))
+		}
 		return Result.Attached
 	}
 
@@ -288,6 +292,7 @@ class DebugSession(
 			state = State.ENDED
 			attached = null
 		}
+		releaseKeepAlive()
 		log.info("Debug launch failed: {}", result.failure)
 		return result
 	}

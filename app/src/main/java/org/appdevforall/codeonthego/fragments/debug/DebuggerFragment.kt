@@ -117,6 +117,14 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 						}
 					}
 				}
+				launch {
+					// A VM that attaches while the pairing view shows takes the tab back.
+					viewModel.connectionState.collectLatest { state ->
+						if (state >= DebuggerConnectionState.ATTACHED && viewModel.currentView == VIEW_WADB_PAIRING) {
+							viewModel.currentView = VIEW_DEBUGGER
+						}
+					}
+				}
 			}
 		}
 
@@ -351,7 +359,9 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 		logger.debug("Shizuku service status changed: {}", status)
 		var newView = VIEW_DEBUGGER
 
+		// Debugging no longer needs Shizuku: never hide an attached session behind the profiler's pairing.
 		if (isAtLeastR() &&
+			viewModel.connectionState.value < DebuggerConnectionState.ATTACHED &&
 			status?.isRunning != true &&
 			wadbConnection.status.value is WADBConnectionViewModel.ConnectionStatus.Connecting
 		) {

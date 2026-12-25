@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.debug
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -25,6 +26,7 @@ class DebugAppActivity : IDEActivity() {
 	private lateinit var binding: ActivityDebugAppBinding
 	private lateinit var targetPackage: String
 	private var answered = false
+	private var request = 0
 
 	override fun bindLayout(): View {
 		binding = ActivityDebugAppBinding.inflate(layoutInflater)
@@ -39,6 +41,7 @@ class DebugAppActivity : IDEActivity() {
 			return
 		}
 		targetPackage = pkg
+		request = intent.getIntExtra(EXTRA_REQUEST, 0)
 		binding.coloros.isVisible = isColorOs(Build.MANUFACTURER)
 		binding.dontAsk.isChecked = DebugAppCard.isDontAsk(this, pkg)
 		binding.dontAsk.setOnCheckedChangeListener { _, checked -> DebugAppCard.setDontAsk(this, pkg, checked) }
@@ -53,6 +56,7 @@ class DebugAppActivity : IDEActivity() {
 		setIntent(intent)
 		val pkg = intent.getStringExtra(EXTRA_PACKAGE) ?: return
 		targetPackage = pkg
+		request = intent.getIntExtra(EXTRA_REQUEST, 0)
 		answered = false
 		binding.dontAsk.setOnCheckedChangeListener(null)
 		binding.dontAsk.isChecked = DebugAppCard.isDontAsk(this, pkg)
@@ -66,12 +70,12 @@ class DebugAppActivity : IDEActivity() {
 
 	override fun onDestroy() {
 		super.onDestroy()
-		if (isFinishing && !answered) DebugAppCard.answer(false)
+		if (isFinishing && !answered) DebugAppCard.answer(request, false)
 	}
 
 	private fun answer(debug: Boolean) {
 		answered = true
-		DebugAppCard.answer(debug)
+		DebugAppCard.answer(request, debug)
 		finish()
 	}
 
@@ -134,7 +138,8 @@ class DebugAppActivity : IDEActivity() {
 	private fun appLabel(): String =
 		try {
 			packageManager.getApplicationLabel(packageManager.getApplicationInfo(targetPackage, 0)).toString()
-		} catch (e: Exception) {
+		} catch (e: PackageManager.NameNotFoundException) {
+			log.warn("No label for {}", targetPackage, e)
 			targetPackage
 		}
 
@@ -166,6 +171,7 @@ class DebugAppActivity : IDEActivity() {
 
 	companion object {
 		const val EXTRA_PACKAGE = "org.appdevforall.codeonthego.debug.PACKAGE"
+		const val EXTRA_REQUEST = "org.appdevforall.codeonthego.debug.REQUEST"
 
 		private val log = LoggerFactory.getLogger(DebugAppActivity::class.java)
 

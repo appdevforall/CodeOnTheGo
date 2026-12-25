@@ -291,7 +291,13 @@ class IDEDebugClientImpl(
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
 
-	override fun onAttach(client: RemoteClient) {
+	// Attach and disconnect come on different threads; a disconnect while a VM is being accepted
+	// must still end its session.
+	private val attachLock = Any()
+
+	override fun onAttach(client: RemoteClient) = synchronized(attachLock) { attach(client) }
+
+	private fun attach(client: RemoteClient) {
 		logger.debug("onAttach: client={}", client)
 
 		if (client in clients || DebugLauncher.current?.onVmAttached() == false) {
@@ -312,7 +318,9 @@ class IDEDebugClientImpl(
 		clientScope.launchStartBreakpoints(client) { breakpoints.allBreakpoints }
 	}
 
-	override fun onDisconnect(client: RemoteClient) {
+	override fun onDisconnect(client: RemoteClient) = synchronized(attachLock) { disconnect(client) }
+
+	private fun disconnect(client: RemoteClient) {
 		logger.debug("onDisconnect: client={}", client)
 		if (client !in clients) return
 		DebugLauncher.current?.onVmDisconnected()

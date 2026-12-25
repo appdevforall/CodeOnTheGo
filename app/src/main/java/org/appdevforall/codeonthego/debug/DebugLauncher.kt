@@ -50,19 +50,26 @@ object DebugLauncher {
 			showFailure(context, packageName, context.getString(R.string.msg_app_launch_failed))
 			return false
 		}
-		// After the install and before the memory check; Run never comes here.
-		if (DebugAppCard.shouldShow(context, packageName) && !DebugAppCard.ask(context, packageName)) return false
-
-		// One launch at a time: a second Restart or Debug tap would race this one on the same app.
+		// One launch at a time, card included: a second Restart or Debug tap would race this one.
 		if (!launching.tryLock()) {
 			log.info("A debug launch of {} is already running", packageName)
 			return false
 		}
 		try {
+			// After the install and before the memory check; Run never comes here. On IO: the first
+			// read of the card's preferences reads a file.
+			val showCard = withContext(Dispatchers.IO) { DebugAppCard.shouldShow(context, packageName) }
+			if (showCard && !DebugAppCard.ask(context, packageName)) return false
 			return launchSession(context.applicationContext, packageName, launchIntent)
 		} finally {
 			launching.unlock()
 		}
+	}
+
+	private fun isLowMemory(context: Context): Boolean {
+		val info = ActivityManager.MemoryInfo()
+		context.getSystemService<ActivityManager>()?.getMemoryInfo(info)
+		return info.lowMemory
 	}
 
 	// [context] is the application context: the session can outlive the activity that asked for it.
@@ -71,6 +78,11 @@ object DebugLauncher {
 		packageName: String,
 		launchIntent: Intent,
 	): Boolean {
+		// Before ending the attached session: a Restart refused for memory leaves it attached and held.
+		if (isLowMemory(context)) {
+			showFailure(context, packageName, context.getString(R.string.debug_err_low_memory))
+			return false
+		}
 		current?.end()
 		val session =
 			DebugSession(
@@ -83,11 +95,7 @@ object DebugLauncher {
 					}
 					true
 				},
-				isLowMemory = {
-					val info = ActivityManager.MemoryInfo()
-					context.getSystemService<ActivityManager>()?.getMemoryInfo(info)
-					info.lowMemory
-				},
+				isLowMemory = { isLowMemory(context) },
 				abandoned = abandonedCall,
 			)
 		current = session

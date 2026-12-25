@@ -269,6 +269,8 @@ class DebugSessionTest {
 
 		session.onVmDisconnected()
 
+		// The keep-alive thread may still be storing the client; it then releases it itself.
+		waitFor { keepAlive.released.takeIf { it > 0 } }
 		assertThat(keepAlive.released).isEqualTo(1)
 		assertThat(session.state).isEqualTo(DebugSession.State.ENDED)
 	}
