@@ -21,6 +21,7 @@ import com.itsaky.androidide.eventbus.events.file.FileDeletionEvent
 import com.itsaky.androidide.eventbus.events.file.FileRenameEvent
 import com.itsaky.androidide.lsp.java.parser.IJavaParser
 import com.itsaky.androidide.treesitter.TSParser
+import com.itsaky.androidide.treesitter.TSTree
 import com.itsaky.androidide.treesitter.java.TSLanguageJava
 import com.itsaky.androidide.utils.StopWatch
 import jdkx.tools.JavaFileObject
@@ -43,16 +44,11 @@ internal var isTSJavaParserInUse = false
  * @author Akash Yadav
  */
 object TSJavaParser : IJavaParser<TSParseResult> {
+	// Also the lock for the native parser and the cached trees: each module's compiler can parse on
+	// its own thread, and closing or evicting one of these while it is in use can crash the app.
 	private val cache = TSParseCache(15) // cache 15 results at max
-
-	@Volatile
 	private var isClosed = false
-	private val nativeParser = TSParser.create().also { it.language = TSLanguageJava.getInstance() }
-	private val parser: TSParser
-		get() {
-			check(!isClosed) { "${javaClass.simpleName} instance has been closed" }
-			return nativeParser
-		}
+	private val parser = TSParser.create().also { it.language = TSLanguageJava.getInstance() }
 
 	private val log = LoggerFactory.getLogger(TSJavaParser::class.java)
 
@@ -95,47 +91,48 @@ object TSJavaParser : IJavaParser<TSParseResult> {
 		}
 	}
 
+	/** Parses [file] and runs [action] on its tree, which stays open until [action] returns. */
+	fun <T> withTree(
+		file: JavaFileObject,
+		action: (TSTree) -> T,
+	): T = synchronized(this.cache) { action(parse(file).tree) }
+
 	override fun parse(file: JavaFileObject): TSParseResult {
 		check(file.kind == JavaFileObject.Kind.SOURCE) { "File must a source file object" }
 
 		synchronized(this.cache) {
-			val result = this.cache[file.toUri()]
-			if (result != null) {
-				if (result.fileModified == file.lastModified) {
+			check(!isClosed) { "${javaClass.simpleName} instance has been closed" }
+
+			val cached = this.cache[file.toUri()]
+			if (cached != null) {
+				if (cached.fileModified == file.lastModified) {
 					// cache hit and cache modified == file modified
 					log.info("Using cached parse tree")
-					return result
+					return cached
 				}
 				// cache hit, but cache modified != file modified
 				// need to reparse
 			}
+
+			parser.reset()
+			val watch = StopWatch("[TreeSitter] Parsing")
+			val content = file.getCharContent(false).toString()
+			val parseTree = parser.parseString(content)
+			watch.log()
+
+			val result = TSParseResult(file, parseTree)
+			this.cache.put(result.uri, result)
+			return result
 		}
-
-		parser.reset()
-		val watch = StopWatch("[TreeSitter] Parsing")
-		val content = file.getCharContent(false).toString()
-		if (parser.isParsing) {
-			parser.requestCancellationAndWait()
-		}
-		val parseTree = parser.parseString(content)
-		watch.log()
-
-		val result = TSParseResult(file, parseTree)
-
-		synchronized(this.cache) { this.cache.put(result.uri, result) }
-
-		return result
 	}
 
 	override fun close() {
-		if (isClosed) return
-		// First, so that no new parse can start on the native parser freed below.
-		isClosed = true
-		EventBus.getDefault().unregister(this)
-		synchronized(this.cache) { this.cache.evictAll() }
-		if (nativeParser.isParsing) {
-			nativeParser.requestCancellationAndWait()
+		synchronized(this.cache) {
+			if (isClosed) return
+			isClosed = true
+			EventBus.getDefault().unregister(this)
+			this.cache.evictAll()
+			parser.close()
 		}
-		nativeParser.close()
 	}
 }

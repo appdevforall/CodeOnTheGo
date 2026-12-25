@@ -65,17 +65,16 @@ class JavaCompilerImpl(
 			withStopWatch("${if (file is SourceFileObject) "[${file.path.name}] " else ""}Prune method bodies") { watch ->
 				val contentBuilder = StringBuilder(content)
 
-				// TSJavaParser.parse() returns a result owned by its own LRU cache (see
-				// TSParseCache), which closes the tree on eviction -- closing it here too,
-				// e.g. via .use{}, would double-close it and use-after-free it on the next
-				// cache hit for this file.
-				val parseResult = TSJavaParser.parse(file)
-
-				prune(
-					contentBuilder,
-					parseResult.tree,
-					compilerConfig.completionInfo?.cursor?.index ?: -1,
-				)
+				// The tree is owned by TSJavaParser's LRU cache (see TSParseCache), which closes it
+				// on eviction -- closing it here too, e.g. via .use{}, would double-close it and
+				// use-after-free it on the next cache hit for this file.
+				TSJavaParser.withTree(file) { tree ->
+					prune(
+						contentBuilder,
+						tree,
+						compilerConfig.completionInfo?.cursor?.index ?: -1,
+					)
+				}
 
 				watch.log()
 
