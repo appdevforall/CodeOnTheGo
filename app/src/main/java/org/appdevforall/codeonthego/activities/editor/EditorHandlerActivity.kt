@@ -520,7 +520,7 @@ open class EditorHandlerActivity :
 	override fun onPause() {
 		super.onPause()
 		// Record timestamps for all currently open files before saving the cache
-		val openFiles = editorViewModel.getOpenedFiles()
+		val openFiles = editorViewModel.getOpenedFiles().toList()
 		lifecycleScope.launch(Dispatchers.IO) {
 			openFiles.forEach { file ->
 				// Note: Using the file's absolutePath as the key

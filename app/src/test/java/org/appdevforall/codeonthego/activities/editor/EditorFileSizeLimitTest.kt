@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.activities.editor
 
+import android.content.Context
 import android.os.Looper
 import androidx.lifecycle.lifecycleScope
 import com.google.common.truth.Truth.assertThat
@@ -14,7 +15,9 @@ import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
 import org.appdevforall.codeonthego.editor.ui.IDEEditor
+import org.appdevforall.codeonthego.eventbus.events.filetree.FileClickEvent
 import org.appdevforall.codeonthego.floating.model.DockingManager
+import org.appdevforall.codeonthego.handlers.FileTreeActionHandler
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.models.OpenedFile
@@ -23,6 +26,7 @@ import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.ui.CodeEditorView
+import org.appdevforall.codeonthego.ui.ContentTranslatingDrawerLayout
 import org.appdevforall.codeonthego.ui.MAX_EDITOR_FILE_BYTES
 import org.appdevforall.codeonthego.utils.ImageUtils
 import org.appdevforall.codeonthego.utils.flashError
@@ -66,10 +70,8 @@ class EditorFileSizeLimitTest {
 		if (startedKoin) startKoin { modules(binds) } else GlobalContext.get().loadModules(listOf(binds), allowOverride = true)
 		activity = Robolectric.buildActivity(EditorHandlerActivity::class.java).get()
 		binding = mockk(relaxed = true)
-		ActivityEditorBinding::class.java
-			.getDeclaredField("content")
-			.apply { isAccessible = true }
-			.set(binding, ContentEditorBinding.inflate(activity.layoutInflater))
+		setBindingView("content", ContentEditorBinding.inflate(activity.layoutInflater))
+		setBindingView("editorDrawerLayout", mockk<ContentTranslatingDrawerLayout>(relaxed = true))
 		activity._binding = binding
 		binding.content.tabs.addOnTabSelectedListener(activity)
 		Lookup.getDefault().update(IDEDebugClientImpl::class.java, mockk(relaxed = true))
@@ -191,6 +193,25 @@ class EditorFileSizeLimitTest {
 	}
 
 	@Test
+	fun `the file tree refuses a file over the limit but selects one that is already open`() {
+		val open = tempFolder.newFile("open.txt")
+		addFileTab(open, modified = true)
+		addFileTab(tempFolder.newFile("other.txt"))
+		val closed = tempFolder.newFile("closed.txt")
+		listOf(open, closed).forEach { setSize(it, MAX_EDITOR_FILE_BYTES + 1) }
+		binding.content.tabs
+			.getTabAt(1)!!
+			.select()
+
+		tapInFileTree(closed)
+		assertThat(errors.single()).contains("closed.txt")
+
+		tapInFileTree(open)
+		assertThat(errors).hasSize(1)
+		assertThat(activity.editorViewModel.getCurrentFile()).isEqualTo(open)
+	}
+
+	@Test
 	fun `restoring tabs skips files over the limit and names them once`() {
 		val small = tempFolder.newFile("small.txt")
 		// Already open, so the restore selects its tab instead of building a real editor view.
@@ -229,6 +250,14 @@ class EditorFileSizeLimitTest {
 		assertThat(errors.single()).contains("big.txt")
 	}
 
+	private fun setBindingView(
+		name: String,
+		value: Any,
+	) = ActivityEditorBinding::class.java
+		.getDeclaredField(name)
+		.apply { isAccessible = true }
+		.set(binding, value)
+
 	private fun addFileTab(
 		file: File,
 		modified: Boolean = false,
@@ -253,6 +282,11 @@ class EditorFileSizeLimitTest {
 	private fun assertNotReloaded(view: CodeEditorView) {
 		val editor = view.editor!!
 		verify(exactly = 0) { editor.setText(any<CharSequence>()) }
+	}
+
+	private fun tapInFileTree(file: File) {
+		val event = FileClickEvent(file).apply { put(Context::class.java, activity) }
+		waitForCoroutinesOf { FileTreeActionHandler().onFileClicked(event) }
 	}
 
 	/** What onPause does: remembers the time each open file last changed. */

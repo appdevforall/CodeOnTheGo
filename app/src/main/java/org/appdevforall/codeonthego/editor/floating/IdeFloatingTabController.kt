@@ -58,7 +58,8 @@ class IdeFloatingTabController(
 			panel.markAsSaved()
 			// The floating panel reads the file again, and it may have grown since this tab loaded it.
 			if (activity.refuseIfTooLarge(file)) return@launch
-			activity.closeFile(fileIndex) {}
+			// Looked up again: another tab can have closed during the save.
+			activity.closeFile(activity.findIndexOfEditorByFile(file)) {}
 			DockingManager.undock(
 				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
 				InitialBounds.cascaded(activity, undockCounter++),

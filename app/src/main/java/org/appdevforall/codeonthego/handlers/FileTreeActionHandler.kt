@@ -71,7 +71,9 @@ class FileTreeActionHandler : BaseEventHandler() {
 		val context = event[Context::class.java]!! as EditorHandlerActivity
 		context.binding.editorDrawerLayout.closeDrawer(GravityCompat.START)
 
-		if (context.refuseIfTooLarge(event.file)) {
+		// A file that outgrew the limit can still have a tab, kept for its unsaved changes.
+		val isOpen = context.findIndexOfEditorByFile(event.file) >= 0
+		if (!isOpen && context.refuseIfTooLarge(event.file)) {
 			return
 		}
 
