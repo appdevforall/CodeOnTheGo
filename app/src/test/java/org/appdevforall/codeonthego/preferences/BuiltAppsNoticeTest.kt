@@ -23,7 +23,7 @@ class BuiltAppsNoticeTest {
 	private val context: Context = ApplicationProvider.getApplicationContext()
 
 	@Test
-	fun `the warnings sit below the switch, under a heading that names the feature`() {
+	fun `the warnings sit below the switches, under a heading that names both features`() {
 		assertThat(SecurityPreferencesScreen().children.map { it.javaClass })
 			.containsExactly(EmergencyHidingConfig::class.java, SecurityWarnings::class.java)
 			.inOrder()
@@ -35,6 +35,7 @@ class BuiltAppsNoticeTest {
 			.containsExactly(DialogsWarning::class.java, BuiltAppsNotice::class.java)
 			.inOrder()
 		assertThat(context.getString(warnings.title)).contains("Instant Hide")
+		assertThat(context.getString(warnings.title)).contains("Instant Wipe")
 	}
 
 	@Test
@@ -67,14 +68,13 @@ class BuiltAppsNoticeTest {
 
 		val text = summary.text as Spanned
 		val lines = text.toString().split('\n')
-		assertThat(lines).hasSize(3)
+		assertThat(lines).hasSize(2)
 		assertThat(lines.map { it.trim() }).isEqualTo(lines)
 		val bullets = text.getSpans(0, text.length, BulletSpan::class.java)
 		assertThat(bullets.map { text.getSpanStart(it) to text.getSpanEnd(it) })
 			.containsExactly(
 				0 to lines[0].length,
-				lines[0].length + 1 to lines[0].length + 1 + lines[1].length,
-				text.length - lines[2].length to text.length,
+				lines[0].length + 1 to text.length,
 			).inOrder()
 	}
 }

@@ -14,19 +14,18 @@
 	<string name="idepref_security_instantWipe_title">Instant Wipe</string>
 	<string name="idepref_security_instantWipe_summary">Permanently delete all projects and everything else the app keeps on a full-circle gesture.
 		Instant, with no confirmation and no undo.</string>
-	<!-- Heading of the warnings below the switch, naming the feature they apply to. -->
-	<string name="idepref_security_warnings_group">Warnings for Instant Hide</string>
+	<!-- Heading of the warnings below the switches, naming both features they apply to. -->
+	<string name="idepref_security_warnings_group">Warnings for Instant Hide and Instant Wipe</string>
 	<!-- Below the switches, always shown in bold red: a dialog or menu is a window of its own and takes the touches, so
 		neither gesture is seen until it is closed. -->
 	<string name="idepref_security_dialogs_title">Close dialogs first</string>
 	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle do not work while a dialog or menu is open. Close
 		the dialog or menu first with Back, or with the dialog\'s Cancel button.</string>
 	<!-- Below the switches, always shown: what neither feature removes (an app the user built and installed is a separate
-		app, and Code on the Go itself stays), and that open files close unsaved. Each line (after \n) shows as a bullet. -->
+		app, and Code on the Go itself stays). Each line (after \n) shows as a bullet. -->
 	<string name="idepref_security_builtApps_title">Limits</string>
 	<string name="idepref_security_builtApps_summary">Apps you built and installed are not hidden or deleted. You must uninstall them.
-		\nCode on the Go stays on the phone, disguised as the puzzle game.
-		\nWhen Instant Hide or Instant Wipe starts, Code on the Go closes all open files. Changes you did not save are lost.</string>
+		\nCode on the Go stays on the phone, disguised as the puzzle game.</string>
 
 	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation. It says "delete", not "securely
 		erase": nothing is overwritten. -->

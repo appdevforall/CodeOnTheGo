@@ -352,9 +352,10 @@ folder leaves the folder it was writing, which a new clone into it refuses as no
 
 Apps the user built and installed stay in view while hidden, and installed after a wipe: each is an
 app of its own, and Android lets one app uninstall another only once the user confirms, in a dialog
-that would name the wipe. Settings says so below the switches, and to uninstall them
-(`BuiltAppsNotice`); it also says that the app stays, as the game, and that open editors close and
-their unsaved changes are lost.
+that would name the wipe. Settings says so below the switches, under a heading that names both
+features (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`); it also says that the app
+stays, as the game. Instant Hide's own summary says that open files close unsaved; a wipe deletes
+them anyway.
 
 The tamper check needs a stealth icon in place of the real one. If the wipe's own switch to the
 disguise fails partway, leaving no stealth icon, or if someone with root enables the real icon

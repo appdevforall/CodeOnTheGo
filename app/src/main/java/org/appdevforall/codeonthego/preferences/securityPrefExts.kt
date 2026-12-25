@@ -73,7 +73,7 @@ class EmergencyHidingConfig(
 }
 
 /**
- * The warnings, under a heading that names the feature they apply to: right below the last switch, they
+ * The warnings, under a heading that names both features they apply to: right below the last switch, they
  * read as that switch's alone.
  */
 @Parcelize
@@ -115,7 +115,7 @@ class DialogsWarning(
 /**
  * Says that the apps the user built and installed stay in view, and to uninstall them: each is an app of
  * its own, and Android lets one app uninstall another only once the user confirms. Also that the app
- * stays, as the game, and that unsaved edits are lost. One bullet per line of the summary.
+ * stays, as the game. One bullet per line of the summary.
  */
 @Parcelize
 class BuiltAppsNotice(
