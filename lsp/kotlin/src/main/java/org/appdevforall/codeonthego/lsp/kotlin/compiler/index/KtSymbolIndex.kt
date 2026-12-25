@@ -913,23 +913,29 @@ internal class KtSymbolIndex(
 	}
 
 	/**
-	 * PsiManager's copy of [vf], stamped with [stamp] the first time it is handed out. Read the stamp
-	 * before calling, so a write racing the load reads as a change later, never as a match.
+	 * PsiManager's copy of [vf], stamped with [stamp] if this call created it. Read the stamp before
+	 * calling, so a write racing the load reads as a change later, never as a match. A copy that already
+	 * existed stays as it is: one created elsewhere (onFileChangedOnDisk, the Analysis API) may have read
+	 * its text before [stamp].
 	 */
 	private fun diskCopy(
 		vf: VirtualFile,
 		stamp: DiskStamp?,
 	): KtFile? =
-		(project.read { PsiManager.getInstance(project).findFile(vf) } as? KtFile)?.also { ktFile ->
-			stamp?.let { ktFile.putUserDataIfAbsent(DISK_STAMP, it) }
+		project.read {
+			val created = PsiManagerEx.getInstanceEx(project).fileManager.findCachedViewProvider(vf) == null
+			(PsiManager.getInstance(project).findFile(vf) as? KtFile)?.also { ktFile ->
+				if (created && stamp != null) ktFile.putUserDataIfAbsent(DISK_STAMP, stamp)
+			}
 		}
 
 	/**
 	 * The disk copy of [vf] for the indexer, reloaded first if the file changed on disk since its text
-	 * was read. A stale copy keeps its old stubs and FIR but can load its tree from the new text, so FIR
-	 * has no declaration for what the indexer walks ("No fir element was found", ADFA-7561). IntelliJ
-	 * reloads such a file on a VFS refresh. This file system has none, and a build or a save writes the
-	 * file with no event that reaches here. Must not be called under [read].
+	 * was read, or if the copy has no stamp, so when its text was read is unknown. A stale copy keeps
+	 * its old stubs and FIR but can load its tree from the new text, so FIR has no declaration for what
+	 * the indexer walks ("No fir element was found", ADFA-7561). IntelliJ reloads such a file on a VFS
+	 * refresh. This file system has none, and a build or a save writes the file with no event that
+	 * reaches here. Must not be called under [read].
 	 */
 	internal fun diskCopyForIndexing(vf: VirtualFile): KtFile? {
 		val path = vf.toNioPathOrNull()
