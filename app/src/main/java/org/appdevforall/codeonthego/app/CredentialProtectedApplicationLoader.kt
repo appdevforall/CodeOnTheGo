@@ -34,6 +34,7 @@ import org.appdevforall.codeonthego.plugins.manager.services.DebuggerEndpointSou
 import org.appdevforall.codeonthego.plugins.manager.services.IdeBuildServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeLogServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeTerminalServiceImpl
+import org.appdevforall.codeonthego.plugins.manager.services.KeymapSource
 import org.appdevforall.codeonthego.preferences.internal.DevOpsPreferences
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
@@ -342,11 +343,13 @@ internal object CredentialProtectedApplicationLoader :
 		ideLogcatReader = null
 	}
 
-	/** [context] and [endpointSource] are parameters only so a test can start the plugin system without the app. */
+	/** [context], [endpointSource] and [keymapSource] are parameters only so a test can start the plugin system without the app. */
 	@VisibleForTesting
 	@OptIn(DelicateCoroutinesApi::class)
 	internal fun initializePluginSystem(
 		context: Context = application,
+		// Before endpointSource, so a caller's trailing lambda still means the endpoint source.
+		keymapSource: () -> KeymapSource = { get() },
 		endpointSource: () -> DebuggerEndpointSource = { get() },
 	) {
 		try {
@@ -396,7 +399,7 @@ internal object CredentialProtectedApplicationLoader :
 			pluginManager?.setLanguageContributionsListener(PluginLanguageSupport::refresh)
 
 			// Set up plugin service providers
-			setupPluginServices(endpointSource)
+			setupPluginServices(endpointSource, keymapSource)
 			setupPluginInflationErrorHandler()
 
 			// Load plugins asynchronously
@@ -418,13 +421,17 @@ internal object CredentialProtectedApplicationLoader :
 	/**
 	 * Sets up the plugin service providers to integrate with AndroidIDE's actual systems.
 	 */
-	private fun setupPluginServices(endpointSource: () -> DebuggerEndpointSource) {
+	private fun setupPluginServices(
+		endpointSource: () -> DebuggerEndpointSource,
+		keymapSource: () -> KeymapSource,
+	) {
 		pluginManager?.let { manager ->
 			manager.setActivityProvider { application.foregroundActivity }
 			setupBuildServiceProviders()
 			setupProjectManipulationProviders()
 			IdeLogServiceImpl.getInstance().setLogReader(LogsProvider::read)
 			installDebuggerEndpointSource(manager, endpointSource)
+			installKeymapSource(manager, keymapSource)
 			IdeTerminalServiceImpl.setSessionLauncher(PluginTerminalLauncher { application.foregroundActivity })
 			logger.info("Plugin services configured successfully")
 		}
@@ -449,6 +456,29 @@ internal object CredentialProtectedApplicationLoader :
 		} catch (e: LinkageError) {
 			reportEndpointSourceFailure(e)
 		}
+	}
+
+	/**
+	 * Installs where every plugin's IdeKeymapService reads and writes the keymap. Handled like
+	 * [installDebuggerEndpointSource]: a failure is reported and plugins load anyway, and the
+	 * service's calls then throw IllegalStateException saying the keymap is unavailable.
+	 */
+	private fun installKeymapSource(
+		manager: PluginManager,
+		keymapSource: () -> KeymapSource,
+	) {
+		try {
+			manager.installKeymapSource(keymapSource())
+		} catch (e: Exception) {
+			reportKeymapSourceFailure(e)
+		} catch (e: LinkageError) {
+			reportKeymapSourceFailure(e)
+		}
+	}
+
+	private fun reportKeymapSourceFailure(e: Throwable) {
+		Sentry.captureException(e)
+		logger.error("Could not set up the keymap for plugins; plugins load without it", e)
 	}
 
 	private fun reportEndpointSourceFailure(e: Throwable) {

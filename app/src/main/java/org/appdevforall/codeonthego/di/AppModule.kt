@@ -13,13 +13,16 @@ import org.appdevforall.codeonthego.editor.language.outline.OutlineProvider
 import org.appdevforall.codeonthego.editor.language.outline.TreeSitterOutlineProvider
 import org.appdevforall.codeonthego.git.core.GitCredentialsManager
 import org.appdevforall.codeonthego.plugins.manager.services.DebuggerEndpointSource
+import org.appdevforall.codeonthego.plugins.manager.services.KeymapSource
 import org.appdevforall.codeonthego.repositories.DebuggerEndpointRepository
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.repositories.RecentProjectRepositoryImpl
 import org.appdevforall.codeonthego.roomData.recentproject.RecentProjectRoomDatabase
 import org.appdevforall.codeonthego.shortcuts.DefaultKeymap
 import org.appdevforall.codeonthego.shortcuts.KeymapFileParser
+import org.appdevforall.codeonthego.shortcuts.KeymapSourceImpl
 import org.appdevforall.codeonthego.shortcuts.KeymapStore
+import org.appdevforall.codeonthego.shortcuts.registeredActions
 import org.appdevforall.codeonthego.sqlitedebugger.DebuggerEndpointAnnounce
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.viewmodel.CloneRepositoryViewModel
@@ -102,5 +105,10 @@ val coreModule =
 				DefaultKeymap.layer(),
 				KeymapFileParser(CommandRegistry.instance::find),
 			)
+		}
+
+		// What IdeKeymapService reads and writes. Plugins call it off the main thread.
+		single<KeymapSource> {
+			KeymapSourceImpl(get(), CommandRegistry.instance::commands, ::registeredActions)
 		}
 	}
