@@ -17,10 +17,16 @@ class BuiltAppsNoticeTest {
 	private val context: Context = ApplicationProvider.getApplicationContext()
 
 	@Test
-	fun `the security page ends with the notice, below the switches`() {
-		assertThat(EmergencyHidingConfig().children.map { it.javaClass })
-			.containsExactly(InstantHide::class.java, DialogsWarning::class.java, BuiltAppsNotice::class.java)
+	fun `the warnings sit below the switch, under a heading that names the feature`() {
+		assertThat(SecurityPreferencesScreen().children.map { it.javaClass })
+			.containsExactly(EmergencyHidingConfig::class.java, SecurityWarnings::class.java)
 			.inOrder()
+		assertThat(EmergencyHidingConfig().children.map { it.javaClass }).containsExactly(InstantHide::class.java)
+		val warnings = SecurityWarnings()
+		assertThat(warnings.children.map { it.javaClass })
+			.containsExactly(DialogsWarning::class.java, BuiltAppsNotice::class.java)
+			.inOrder()
+		assertThat(context.getString(warnings.title)).contains("Instant Hide")
 	}
 
 	@Test
