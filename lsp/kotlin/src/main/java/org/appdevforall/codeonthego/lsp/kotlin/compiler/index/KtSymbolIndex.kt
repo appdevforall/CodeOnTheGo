@@ -909,7 +909,7 @@ internal class KtSymbolIndex(
 		}
 
 		// One read section, so an eviction cannot fall between the find and the put and leave the old copy cached.
-		return project.read { (diskCopy(file, path.diskStamp()) as KtFile).also { ktFileCache.put(path, it) } }
+		return project.read { diskCopy(file, path.diskStamp())?.also { ktFileCache.put(path, it) } }
 	}
 
 	/**
