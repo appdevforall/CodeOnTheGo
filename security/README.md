@@ -17,6 +17,8 @@ does. Arming or disarming starts or stops the triggers at once on every open win
 (`InstantHide.armedChanged`), one resumed beside Settings on a large screen included.
 
 - **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
+  Once hidden, the window gets a cancel in place of each touch, so the rest of the tap that hid clicks
+  nothing under the first finger (`InputWatcher`).
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
   pause races the broadcast).
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright

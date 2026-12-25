@@ -30,6 +30,7 @@ import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Bundle
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.WindowManager
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
@@ -70,6 +71,16 @@ class InstantHideTest {
 			intent: Intent?,
 			options: Bundle?,
 		): Unit = throw SecurityException("refused")
+	}
+
+	/** Records the action of each touch the activity itself gets. */
+	class TouchRecordingActivity : Activity() {
+		val actions = mutableListOf<Int>()
+
+		override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+			actions += ev.actionMasked
+			return true
+		}
 	}
 
 	private val state = FakeState()
@@ -203,6 +214,22 @@ class InstantHideTest {
 		assertThat(state.hidden).isFalse()
 		assertThat(hides).isEqualTo(0)
 	}
+
+	@Test
+	fun `once hidden, the rest of the tap that hid reaches the screen as a cancel, not a click`() {
+		state.armed = true
+		val activity = Robolectric.buildActivity(TouchRecordingActivity::class.java).setup().get()
+		val window = activity.window.callback
+
+		window.dispatchTouchEvent(touch(MotionEvent.ACTION_DOWN))
+		// The tap's third finger hid; the first finger is still on a button, as Run.
+		state.hidden = true
+		window.dispatchTouchEvent(touch(MotionEvent.ACTION_UP))
+
+		assertThat(activity.actions).containsExactly(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL).inOrder()
+	}
+
+	private fun touch(action: Int) = MotionEvent.obtain(0L, 0L, action, 100f, 100f, 0)
 
 	@Test
 	fun `the screen going off hides an armed screen and closes the floating windows`() {
