@@ -19,8 +19,9 @@ fun Context.getTextWithIcon(
 	@DrawableRes icon: Int,
 ): CharSequence {
 	val drawable = checkNotNull(AppCompatResources.getDrawable(this, icon)).mutate()
-	// A space, so that TalkBack reads only the words.
-	val image = SpannableString(" ")
+	// A space, so that TalkBack reads only the words. No-break: Android does not draw a plain space
+	// that ends a wrapped line.
+	val image = SpannableString("\u00A0")
 	image.setSpan(TextIconSpan(drawable), 0, image.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 	return TextUtils.expandTemplate(getText(text), image)
 }

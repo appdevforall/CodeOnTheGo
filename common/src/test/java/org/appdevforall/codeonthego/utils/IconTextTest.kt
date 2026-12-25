@@ -49,16 +49,31 @@ class IconTextTest {
 		assertThat(redPixels(large)).isGreaterThan(redPixels(small) * 2)
 	}
 
+	/** At font scale 2.0 the Debug tab's hint wraps right after the icon. */
+	@Test
+	fun theIconIsDrawnWhenTheLineWrapsRightAfterIt() {
+		val text = context.getTextWithIcon(R.string.debugger_state_detached, R.drawable.ic_db_startdebugger) as Spanned
+		val span = text.getSpans(0, text.length, TextIconSpan::class.java).single()
+		val fromIcon = text.subSequence(text.getSpanStart(span), text.length)
+		val iconSize = draw(fromIcon.subSequence(0, 1), 40f)
+
+		val wrapped = draw(fromIcon, 40f, width = iconSize.width + 10)
+
+		val firstLine = Bitmap.createBitmap(wrapped, 0, 0, wrapped.width, iconSize.height)
+		assertThat(redPixels(firstLine)).isAtLeast(redPixels(iconSize) / 2)
+	}
+
 	private fun draw(
 		text: CharSequence,
 		size: Float,
+		width: Int? = null,
 	): Bitmap {
 		val view = TextView(context)
 		view.setTextColor(Color.RED)
 		view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
 		view.text = text
 		val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-		view.measure(any, any)
+		view.measure(width?.let { MeasureSpec.makeMeasureSpec(it, MeasureSpec.EXACTLY) } ?: any, any)
 		view.layout(0, 0, view.measuredWidth, view.measuredHeight)
 		return Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
 	}
