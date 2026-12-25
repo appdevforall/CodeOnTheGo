@@ -2392,6 +2392,8 @@ open class EditorHandlerActivity :
 
 			withContext(Dispatchers.Main) {
 				val content = contentOrNull ?: return@withContext
+				// The files changed meanwhile, so a newer update sets the names.
+				if (editorViewModel.getOpenedFiles() != files) return@withContext
 				names.forEach { index, (name, iconId) ->
 					val tab = content.tabs.getTabAt(index) ?: return@forEach
 					tab.icon = ResourcesCompat.getDrawable(resources, iconId, theme)
