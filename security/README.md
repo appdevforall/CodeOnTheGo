@@ -359,7 +359,8 @@ app of its own, and Android lets one app uninstall another only once the user co
 that would name the wipe. Settings says so below the switches, under a heading that names both
 features (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`); it also says that the app
 stays, as the game. Instant Hide's own summary says that open files close unsaved; a wipe deletes
-them anyway.
+them anyway. Each switch shows all the lines of its summary at any font size: the standard row stops at
+ten.
 
 The tamper check needs a stealth icon in place of the real one. If the wipe's own switch to the
 disguise fails partway, leaving no stealth icon, or if someone with root enables the real icon

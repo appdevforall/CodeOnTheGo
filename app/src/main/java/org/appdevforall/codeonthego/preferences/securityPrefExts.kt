@@ -206,7 +206,7 @@ class InstantWipe(
 ) : SwitchPreference() {
 
 	override fun onCreatePreference(context: Context): Preference {
-		val pref = super.onCreatePreference(context) as androidx.preference.SwitchPreference
+		val pref = wholeSummarySwitch(context)
 		pref.isChecked = SecurityPreferences.instantWipeEnabled
 		// An offer the screen lost before it was answered comes back.
 		OutsideProjectsOffer.showIfPending(context) { practice(context) }
