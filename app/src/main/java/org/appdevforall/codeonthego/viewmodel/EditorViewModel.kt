@@ -99,7 +99,7 @@ class EditorViewModel : ViewModel() {
 
 	private val _openedFiles = MutableLiveData<OpenedFilesCache>()
 	private val _isBoundToBuildService = MutableLiveData(false)
-	private val _files = MutableLiveData<MutableList<File>>(ArrayList())
+	private val _files = MutableLiveData<List<File>>(emptyList())
 	private val _uiState = MutableStateFlow(UiState())
 
 	private val _searchResultSections = MutableStateFlow<List<SearchResultSection>>(emptyList())
@@ -426,16 +426,21 @@ class EditorViewModel : ViewModel() {
 		updateFullscreen(false)
 	}
 
-	internal var files: MutableList<File>
-		get() = this._files.value ?: Collections.emptyList()
-		set(value) {
-			this._files.value = value
-		}
+	/**
+	 * The opened files. Replaced on each change, never changed in place: other threads read it
+	 * while the main thread opens and closes files.
+	 */
+	@Volatile
+	private var files: List<File> = emptyList()
 
-	private inline fun updateFiles(crossinline action: (files: MutableList<File>) -> Unit) {
-		val files = this.files
-		action(files)
-		this.files = files
+	/** [onChanged] runs once the new list is in place, before its observers are told. */
+	private inline fun updateFiles(
+		change: (files: MutableList<File>) -> Unit,
+		onChanged: () -> Unit = {},
+	) {
+		files = Collections.unmodifiableList(ArrayList(files).also(change))
+		onChanged()
+		_files.value = files
 	}
 
 	/**
@@ -443,10 +448,7 @@ class EditorViewModel : ViewModel() {
 	 *
 	 * @param file The file that has been opened.
 	 */
-	fun addFile(file: File) =
-		updateFiles { files ->
-			files.add(file)
-		}
+	fun addFile(file: File) = updateFiles({ it.add(file) })
 
 	/**
 	 * Remove the file at the given index from the list of opened files.
@@ -454,9 +456,7 @@ class EditorViewModel : ViewModel() {
 	 * @param index The index of the closed file.
 	 */
 	fun removeFile(index: Int) =
-		updateFiles { files ->
-			files.removeAt(index)
-
+		updateFiles({ it.removeAt(index) }) {
 			if (files.isEmpty()) {
 				// As removeAllFiles does: no tab is left to select, so nothing else would tell the
 				// displayed-file observers that no file is shown.
@@ -464,11 +464,7 @@ class EditorViewModel : ViewModel() {
 			}
 		}
 
-	fun removeAllFiles() =
-		updateFiles { files ->
-			files.clear()
-			setCurrentFile(-1, null)
-		}
+	fun removeAllFiles() = updateFiles({ it.clear() }) { setCurrentFile(-1, null) }
 
 	fun setCurrentFile(
 		index: Int,
@@ -483,9 +479,7 @@ class EditorViewModel : ViewModel() {
 	fun updateFile(
 		index: Int,
 		newFile: File,
-	) = updateFiles { files ->
-		files[index] = newFile
-	}
+	) = updateFiles({ it[index] = newFile })
 
 	/**
 	 * Get the opened file at the given index.
@@ -503,11 +497,12 @@ class EditorViewModel : ViewModel() {
 	fun getOpenedFileCount(): Int = files.size
 
 	/**
-	 * Get the list of currently opened files.
+	 * Get the list of currently opened files. Safe to read on any thread: it is a snapshot, so files
+	 * opened or closed later do not change it.
 	 *
 	 * @return The list of opened files.
 	 */
-	fun getOpenedFiles(): List<File> = Collections.unmodifiableList(files)
+	fun getOpenedFiles(): List<File> = files
 
 	/**
 	 * Add an observer to the list of opened files.
@@ -517,7 +512,7 @@ class EditorViewModel : ViewModel() {
 	 */
 	fun observeFiles(
 		lifecycleOwner: LifecycleOwner?,
-		observer: Observer<MutableList<File>?>?,
+		observer: Observer<List<File>>?,
 	) {
 		_files.observe(lifecycleOwner!!, observer!!)
 	}

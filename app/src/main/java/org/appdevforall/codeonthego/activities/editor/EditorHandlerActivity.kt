@@ -33,7 +33,6 @@ import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
-import androidx.collection.MutableIntObjectMap
 import androidx.core.content.IntentCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.GravityCompat
@@ -50,6 +49,7 @@ import com.google.gson.JsonSyntaxException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -194,6 +194,7 @@ open class EditorHandlerActivity :
 
 	private val pluginTabIndices = mutableMapOf<String, Int>()
 	private val tabIndexToPluginId = mutableMapOf<Int, String>()
+	private var tabUpdate: Job? = null
 	private val pluginTextScaler = PluginTextScaler(EditorPreferences.editorFontScale)
 
 	private val pluginFontScalingListener =
@@ -2303,52 +2304,67 @@ open class EditorHandlerActivity :
 		}
 	}
 
-	private fun updateTabs() {
-		editorActivityScope.launch {
-			val files = editorViewModel.getOpenedFiles()
-			val dupliCount = mutableMapOf<String, Int>()
-			val names = MutableIntObjectMap<Pair<String, Int>>()
-			val nameBuilder = UniqueNameBuilder<File>("", File.separator)
+	private class FileTab(
+		val tab: TabLayout.Tab,
+		val file: File,
+		val editor: CodeEditorView?,
+	)
 
-			files.forEach {
-				var count = dupliCount[it.name] ?: 0
-				dupliCount[it.name] = ++count
-				nameBuilder.addPath(it, it.path)
+	/** Sets each file tab's name and icon. Main thread only. */
+	private fun updateTabs() {
+		// An update still running would put back names from before this change.
+		tabUpdate?.cancel()
+		val content = contentOrNull ?: return
+
+		// Read here, not in the background, so that each tab is paired with its own file.
+		val files = editorViewModel.getOpenedFiles()
+		val fileTabs =
+			(0 until content.tabs.tabCount).mapNotNull { position ->
+				val fileIndex = getFileIndexForTabPosition(position)
+				val file = files.getOrNull(fileIndex) ?: return@mapNotNull null
+				val tab = content.tabs.getTabAt(position) ?: return@mapNotNull null
+				FileTab(tab, file, getEditorAtIndex(fileIndex))
 			}
 
-			for (tabPos in 0 until content.tabs.tabCount) {
-				if (isPluginTab(tabPos)) continue
-				val fileIndex = getFileIndexForTabPosition(tabPos)
-				if (fileIndex < 0) continue
-				val file = files.getOrNull(fileIndex) ?: continue
-				val count = dupliCount[file.name] ?: 0
+		tabUpdate =
+			editorActivityScope.launch {
+				val dupliCount = mutableMapOf<String, Int>()
+				val nameBuilder = UniqueNameBuilder<File>("", File.separator)
 
-				val isModified = getEditorAtIndex(fileIndex)?.isModified ?: false
-				var name = if (count > 1) nameBuilder.getShortPath(file) else file.name
-				if (isModified) {
-					name = "*$name"
+				files.forEach {
+					var count = dupliCount[it.name] ?: 0
+					dupliCount[it.name] = ++count
+					nameBuilder.addPath(it, it.path)
 				}
 
-				names[tabPos] = name to FileExtension.Factory.forFile(file, file.isDirectory).icon
-			}
+				val labels =
+					fileTabs.map { fileTab ->
+						val file = fileTab.file
+						val count = dupliCount[file.name] ?: 0
+						val name = if (count > 1) nameBuilder.getShortPath(file) else file.name
+						name to FileExtension.Factory.forFile(file, file.isDirectory).icon
+					}
 
-			withContext(Dispatchers.Main) {
-				val content = contentOrNull ?: return@withContext
-				names.forEach { index, (name, iconId) ->
-					val tab = content.tabs.getTabAt(index) ?: return@forEach
-					tab.icon = ResourcesCompat.getDrawable(resources, iconId, theme)
-					tab.text = name
-					tab.view.setOnLongClickListener {
-						TooltipManager.showIdeCategoryTooltip(
-							context = this@EditorHandlerActivity,
-							anchorView = tab.view,
-							tag = TooltipTag.PROJECT_FILENAME,
-						)
-						true
+				withContext(Dispatchers.Main) {
+					val tabs = contentOrNull?.tabs ?: return@withContext
+					fileTabs.zip(labels).forEach { (fileTab, label) ->
+						val tab = fileTab.tab
+						// Closing every file removes the tabs without a new update.
+						if (tabs.getTabAt(tab.position) !== tab) return@forEach
+						val (name, iconId) = label
+						tab.icon = ResourcesCompat.getDrawable(resources, iconId, theme)
+						tab.text = if (fileTab.editor?.isModified == true) "*$name" else name
+						tab.view.setOnLongClickListener {
+							TooltipManager.showIdeCategoryTooltip(
+								context = this@EditorHandlerActivity,
+								anchorView = tab.view,
+								tag = TooltipTag.PROJECT_FILENAME,
+							)
+							true
+						}
 					}
 				}
 			}
-		}
 	}
 
 	/**
