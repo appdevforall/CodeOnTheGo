@@ -195,12 +195,13 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   process of the app first (`AppProcessKiller`: the IDE's, the tooling server and Gradle daemons, the
   Termux shells and what they started), and keeps killing any that starts again (a service Android
   restarts, the stealth icon tapped) until the wipe ends; when that thread can't start, as when memory
-  runs out, the wipe still runs after the first kill. The game's process and the wiper's spare each
+  runs out, the wipe still runs after the first kill, but a process that starts again during the wipe
+  is not killed. The game's process and the wiper's spare each
   other. A process just forked bears zygote's name for some milliseconds before its own, so the killer
   waits for its name before it decides (for up to 2 s from when it first sees it, then kills it). The
   game's process is loaded before the wipe, so only a game whose process Android had ended is born
   during the kill. Nothing
-  of the IDE gets to save, clean up or write behind it: a clone, pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
+  the IDE was running gets to save, clean up or write behind it: a clone, pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
   the app holds (what they encrypted, the saved Git login, can never be read), empties the settings
   folders on both storages (the Git name and email, the last project and its open files, the plugins'
   settings: the delete that follows can take minutes), then at once, each on a thread of its own, deletes
@@ -226,7 +227,10 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   and changes no other: on shared storage each change is a round trip through FUSE. A real wipe logs
   nothing.
 - **A wipe cut short is finished** (the game swiped away, the phone turned off): the disguise wipes again,
-  unasked, each time it starts on an install that has the markers. One real wipe runs per process.
+  unasked, each time it starts on an install that has the markers. One real wipe runs per process: a
+  wipe that fails in a wiper process that stays alive, as when its plan can't be made, runs again only
+  once Android has ended that process, since until then the disguise hands each wipe to it, and it does
+  nothing.
 - **After the wipe** the app starts nothing of the IDE: `IDEApplication` and
   `CredentialProtectedApplicationLoader` stop at the markers, so no folder is made again; the first screen
   goes to the disguise. A crash there ends the app without a word
