@@ -92,7 +92,11 @@ public abstract class RelativePath implements Comparable<RelativePath> {
         return path;
     }
 
-    protected final String path;
+    // public, not protected: PathFileObject, JavacFileManager and JRTIndex (isolated in the javac
+    // carrier per ADFA-5053) read this field but are not subclasses, and a different defining
+    // class loader means a different runtime package -- same cross-classloader access
+    // rationale as CacheFSInfo.getAttributes above.
+    public final String path;
 
     /**
      * Used to represent a platform-neutral subdirectory within a platform-specific
