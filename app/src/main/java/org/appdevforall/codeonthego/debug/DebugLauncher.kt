@@ -9,6 +9,8 @@ import android.os.DeadObjectException
 import android.os.RemoteException
 import android.widget.Toast
 import androidx.core.content.getSystemService
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -37,6 +39,10 @@ object DebugLauncher {
 
 	private val launching = Mutex()
 
+	/** Whether a launch is running, card included. Debug checks this before it builds. */
+	val isLaunching: Boolean
+		get() = launching.isLocked
+
 	/**
 	 * Launches [packageName] for debugging. On failure shows a message with Try again on the CoGo
 	 * screen in front, or a toast without one. Returns whether the VM attached.
@@ -53,6 +59,9 @@ object DebugLauncher {
 		// One launch at a time, card included: a second Restart or Debug tap would race this one.
 		if (!launching.tryLock()) {
 			log.info("A debug launch of {} is already running", packageName)
+			withContext(Dispatchers.Main.immediate) {
+				Toast.makeText(context.applicationContext, R.string.debug_err_launch_running, Toast.LENGTH_SHORT).show()
+			}
 			return false
 		}
 		try {
@@ -123,9 +132,15 @@ object DebugLauncher {
 	) = withContext(Dispatchers.Main.immediate) {
 		log.info("Debug launch of {} failed: {}", packageName, message)
 		// The screen in front, not the one that asked: that one may have been recreated meanwhile.
+		// foregroundActivity keeps a stopped screen, so a dialog there is unseen (Restart from the overlay).
+		val inFront =
+			ProcessLifecycleOwner
+				.get()
+				.lifecycle.currentState
+				.isAtLeast(Lifecycle.State.STARTED)
 		val activity =
 			(IDEApplication.instance.foregroundActivity ?: context as? Activity)
-				?.takeUnless { it.isFinishing || it.isDestroyed }
+				?.takeUnless { !inFront || it.isFinishing || it.isDestroyed }
 		try {
 			checkNotNull(activity) { "No activity in front" }
 			newMaterialDialogBuilder(activity)

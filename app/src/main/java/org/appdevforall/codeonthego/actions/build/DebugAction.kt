@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.handleMissingOverlayPermission
 import org.appdevforall.codeonthego.actions.showDebuggerNotReadyMessage
+import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
@@ -14,6 +15,7 @@ import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.isPluginProject
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.PermissionsHelper
+import org.appdevforall.codeonthego.utils.flashError
 
 /**
  * Run the application to
@@ -49,6 +51,12 @@ class DebugAction(
 
 	override suspend fun preExec(data: ActionData): Boolean {
 		val activity = data.requireActivity()
+
+		// Building now would reinstall over the app that launch is starting.
+		if (DebugLauncher.isLaunching) {
+			withContext(Dispatchers.Main.immediate) { activity.flashError(R.string.debug_err_launch_running) }
+			return false
+		}
 
 		val javaLsp =
 			ILanguageServerRegistry.default
