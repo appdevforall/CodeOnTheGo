@@ -32,7 +32,8 @@ import java.util.function.Supplier
  * Pebble never looks at the interrupt flag, so in this engine only every body of a template checks for an interrupt
  * when it starts ([InterruptCheckVisitorFactory]: a loop's pass, a macro call, an include), `for` checks on every pass,
  * and `range` refuses more than [CappedRangeFunction.MAX_ELEMENTS] values. The strings and lists a template builds without
- * printing them are bounded too (see [SqlLimits]).
+ * printing them are bounded too (see [SqlLimits]), and a template calls only getters,
+ * none with arguments ([SqlMethodAccessValidator]).
  */
 internal object SqlTemplateRenderer {
 	/** The most characters a render writes, as the documentation pages' renderer allows. */
@@ -108,6 +109,8 @@ internal object SqlTemplateRenderer {
 				.maxRenderedSize(MAX_RENDERED_CHARS)
 				// Lets SqlExtension replace `+` and `~` with the checked ones (SqlLimits).
 				.allowOverrideCoreOperators(true)
+				// Pebble's default lets a template call any method with arguments, such as l.addAll(l), past every SqlLimits cap.
+				.methodAccessValidator(SqlMethodAccessValidator)
 				.extension(SqlExtension(functions, scope))
 				.build()
 		val task =

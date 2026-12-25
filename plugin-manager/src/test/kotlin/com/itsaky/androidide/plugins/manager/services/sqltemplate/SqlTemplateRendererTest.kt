@@ -2,6 +2,7 @@ package com.itsaky.androidide.plugins.manager.services.sqltemplate
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.itsaky.androidide.plugins.services.RoomSchema
 import com.itsaky.androidide.plugins.services.SqlTemplateException
 import com.itsaky.androidide.plugins.services.SqlTemplateFunction
 import org.junit.Assert.assertThrows
@@ -337,6 +338,30 @@ class SqlTemplateRendererTest {
 		assertThat(failure("\${% set s = \"xxxxxxxx\" %}\${% for i in range(1, 40) %}$grow\${% endfor %}")).contains("the most is 4194304")
 		assertThat(failure("\${{ s | replace({\"x\": s}) }}", mapOf("s" to "x".repeat(3_000)))).contains("replace would make a string")
 		assertThat(failure("\${{ l | join(s) }}", mapOf("l" to List(100) { "a" }, "s" to "x".repeat(100_000)))).contains("join would make")
+	}
+
+	// set checks only a call's result (addAll's Boolean), so a method call must not grow a value past the caps.
+	@Test
+	fun `a template cannot call a method with arguments or one that changes a value`() {
+		val doubling = "\${% set l = [1] %}\${% for i in range(1, 25) %}\${% set ok = l.addAll(l) %}\${% endfor %}\${{ l.size() }}"
+		assertThat(failure(doubling)).contains("addAll(java.util.Collection) method is denied")
+		assertThat(failure("\${{ s.concat(s) }}", mapOf("s" to "x"))).contains("String.concat(java.lang.String) method is denied")
+		assertThat(failure("\${% set l = [1] %}\${{ l.clear() }}")).contains("is denied")
+		assertThat(failure("\${% set l = [1] %}\${{ l.clear }}")).contains("is denied")
+		// The engine's own `template` global.
+		assertThat(failure("\${{ template.name }}")).contains("is denied")
+		assertThat(failure("\${{ template.evaluate(null) }}")).contains("is denied")
+	}
+
+	@Test
+	fun `a template still reads getters, sizes and entries`() {
+		val schema = RoomSchema("com.example.AppDb", 3, "h", "schemas/AppDb/3.json", listOf(mapOf("tableName" to "users")), emptyList())
+		val text =
+			"\${{ s.version }} \${{ s.className }} \${{ s.entities[0].tableName }} \${{ l.size }} \${{ l.size() }} " +
+				"\${{ l.empty }} \${{ n.length }} \${% for e in m %}\${{ e.key }}=\${{ e.getValue() }}\${% endfor %} \${{ project.name }}"
+		val variables =
+			mapOf("s" to schema, "l" to listOf(1L, 2L), "n" to "abc", "m" to mapOf("a" to 1L), "project" to mapOf("name" to "p"))
+		assertThat(render(text, variables)).isEqualTo("3 com.example.AppDb users 2 2 false 3 a=1 p")
 	}
 
 	// F09: the last item and its separator count toward the limit too.

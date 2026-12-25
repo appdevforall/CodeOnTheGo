@@ -54,7 +54,9 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   so it bounds the render, not the whole call. A function that fails, or a template error, throws the checked
   `SqlTemplateException` with a message to show as it is. Pebble's `range` is limited to 100,000 values here (more fails
   the render), so is a string a template builds past 4 MiB (4,194,304 characters) or a list or map past 1,000,000
-  entries (the render fails, naming the operation and the limit). That does not make a render safe: chaining filters in one
+  entries (the render fails, naming the operation and the limit). A template reads a value's properties
+  (`schema.entities`, `entry.key`, `list.size`) but calls no other method, and none with arguments: `l.addAll(l)` fails
+  the render. That does not make a render safe: chaining filters in one
   expression (such as `base64encode` or `urlencode` repeated many times on a long string) or nesting a list in itself
   and printing or joining it can still run the app out of memory, so render only templates you trust. A `for` loop, a macro and an include end when the render is stopped. `listTemplates()` lists the
   project's `*.sql.peb` files, and `getRoomSchemas()` the schemas Room exported (`RoomSchema`: class name from the

@@ -26,7 +26,8 @@ import java.util.regex.Pattern
  * The memory bounds of an SQL-template render (ADFA-7302). The output cap only counts what a template prints, so a
  * template could still grow a string or a list that it never prints (`{% set s = s ~ s %}` in a loop reaches
  * hundreds of MB in milliseconds) and take down the IDE's process. In this engine every value a template builds by `~`,
- * `+`, `{% set %}`, `replace` or `join` is checked against these limits, and the render fails with a message.
+ * `+`, `{% set %}`, `replace` or `join` is checked against these limits, and the render fails with a message. Nor can a
+ * template grow a value by calling its methods (`l.addAll(l)`): it calls only getters ([SqlMethodAccessValidator]).
  *
  * Not covered, so a template can still run the app out of memory by: chaining filters in one expression (nothing is checked
  * between them, so `|base64encode` repeated 20 times on a 2 Mi string exhausts the heap, and `|urlencode` repeated 200 times

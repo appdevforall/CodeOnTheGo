@@ -1,5 +1,7 @@
 package com.itsaky.androidide.plugins.manager.services.sqltemplate
 
+import io.pebbletemplates.pebble.attributes.methodaccess.BlacklistMethodAccessValidator
+import io.pebbletemplates.pebble.attributes.methodaccess.MethodAccessValidator
 import io.pebbletemplates.pebble.error.ParserException
 import io.pebbletemplates.pebble.error.PebbleException
 import io.pebbletemplates.pebble.extension.AbstractNodeVisitor
@@ -19,6 +21,7 @@ import io.pebbletemplates.pebble.template.PebbleTemplate
 import io.pebbletemplates.pebble.template.PebbleTemplateImpl
 import io.pebbletemplates.pebble.tokenParser.TokenParser
 import java.io.Writer
+import java.lang.reflect.Method
 import java.math.BigInteger
 
 /** Thrown inside a render whose thread was interrupted (the time limit passed, or the caller was). */
@@ -200,4 +203,26 @@ internal object CappedRangeFunction : Function {
 		}
 		fail("Arguments of range function must be of type Number or String with a length of 1")
 	}
+}
+
+/**
+ * Lets a template read a value's properties, never call a method that does work: only a public method with no arguments
+ * named like a getter (`getX`, `isX`, `hasX`), `size` or `length`, and not one Pebble's own validator refuses
+ * (`getClass`, a Class, Thread...), on anything but the `template` global (the engine's own; Pebble adds it to every
+ * render, with `_context`, a map of the globals). Pebble's default allows any other method with any arguments, so
+ * `l.addAll(l)` doubled a list past every [SqlLimits] cap while `set` checked only its Boolean result. Map keys, list
+ * indexes, macros and public fields are read without this check, but a method called on what they give is checked.
+ */
+internal object SqlMethodAccessValidator : MethodAccessValidator {
+	private val GETTER = Regex("(get|is|has)[A-Z].*")
+	private val pebbleDefault = BlacklistMethodAccessValidator()
+
+	override fun isMethodAccessAllowed(
+		target: Any,
+		method: Method,
+	): Boolean =
+		method.parameterCount == 0 &&
+			(GETTER.matches(method.name) || method.name == "size" || method.name == "length") &&
+			target !is PebbleTemplate &&
+			pebbleDefault.isMethodAccessAllowed(target, method)
 }
