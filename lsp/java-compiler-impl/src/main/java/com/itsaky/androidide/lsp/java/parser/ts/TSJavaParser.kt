@@ -117,6 +117,9 @@ object TSJavaParser : IJavaParser<TSParseResult> {
 	}
 
 	override fun close() {
+		// Idempotent: JavaCompilerSessionImpl.close() calls this, and unregister() would throw
+		// if called a second time.
+		if (isClosed) return
 		synchronized(this.cache) { this.cache.evictAll() }
 		parser.close()
 		EventBus.getDefault().unregister(this)
