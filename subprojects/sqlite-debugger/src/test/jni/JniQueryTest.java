@@ -1,6 +1,7 @@
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -74,6 +75,104 @@ public class JniQueryTest {
 		out.declaredTypes = (String[]) r[3];
 		eq(out.declaredTypes.length, out.columns.length, "one declared type per column");
 		return out;
+	}
+
+	/** A column's value in dump's INSERT from a UTF-8 database, as DatabaseTools.dumpValue writes it. */
+	static String dumpValue(String column) {
+		String c = "\"" + column + "\"";
+		return "CASE WHEN typeof(" + c + ") = 'text' AND instr(" + c + ", char(0)) THEN 'CAST(X''' || hex(" + c + ") || ''' AS TEXT)' "
+				+ "ELSE quote(" + c + ") END";
+	}
+
+	/** The last line of sql's EXPLAIN QUERY PLAN, or all of them joined when there are more. */
+	static String plan(long h, String sql, Object[] args) throws DebugEngineException {
+		List<String> lines = new ArrayList<>();
+		for (Object[] row : query(h, "EXPLAIN QUERY PLAN " + sql, args, 0, 100, 4096, 1024, MAX, FAR).rows) lines.add((String) row[3]);
+		return String.join("; ", lines);
+	}
+
+	/**
+	 * The keys of table(k), as hex, paged one row at a time as dump pages a WITHOUT ROWID table: with bytes, k is read
+	 * as its bytes when TEXT and bound back as CAST(? AS TEXT); without, as a value (a String for TEXT) bound as is.
+	 * Stops at 20 pages.
+	 */
+	static List<String> pageByKey(long h, String table, boolean bytes) throws DebugEngineException {
+		String key = bytes ? "CASE WHEN typeof(k) = 'text' THEN CAST(k AS BLOB) ELSE k END, typeof(k) = 'text'" : "k";
+		String select = "SELECT hex(CAST(k AS BLOB)), " + key + " FROM \"" + table + "\"";
+		String order = " ORDER BY k COLLATE \"BINARY\"";
+		List<String> seen = new ArrayList<>();
+		Object[] last = null;
+		for (int i = 0; i < 20; i++) {
+			Result page;
+			if (last == null) {
+				page = query(h, select + order, new Object[0], 0, 1, 4096, 4096, MAX, FAR);
+			} else {
+				boolean text = bytes && Long.valueOf(1).equals(last[2]);
+				page = query(h, select + " WHERE k > " + (text ? "CAST(? AS TEXT)" : "?") + " COLLATE \"BINARY\"" + order,
+						new Object[] {last[1]}, 0, 1, 4096, 4096, MAX, FAR);
+			}
+			if (page.rows.isEmpty()) break;
+			last = page.rows.get(0);
+			seen.add((String) last[0]);
+		}
+		return seen;
+	}
+
+	/**
+	 * dump from a UTF-16 database (ADFA-7301): a TEXT key's bytes (CAST AS BLOB, in the database's encoding) are bound
+	 * back as a String of their code units. A bound BLOB under CAST(? AS TEXT), as from UTF-8, is read as UTF-8 whatever
+	 * the encoding, so it started the next page elsewhere: paging one row at a time looped, or repeated and skipped rows.
+	 */
+	static void utf16Keys(Path dir) throws Exception {
+		for (String encoding : new String[] {"UTF-16le", "UTF-16be"}) {
+			boolean be = encoding.endsWith("be");
+			String p = dir.resolve(encoding + ".db").toString();
+			long app = Helper.open(p);
+			eq(Helper.exec(app, "PRAGMA encoding = '" + encoding + "'"), 0, encoding);
+			eq(Helper.exec(app, "CREATE TABLE kt(k TEXT PRIMARY KEY) WITHOUT ROWID"), 0, encoding + ": a TEXT key");
+			// a lone surrogate is written as its bytes in the database's encoding
+			String lone = be ? "X'D800'" : "X'00D8'";
+			eq(Helper.exec(app, "INSERT INTO kt VALUES('a'), ('z'), ('\u00e9'), ('\u4e2d'), (CAST(" + (be ? "X'D83DDE00'" : "X'3DD800DE'") + " AS TEXT)), ('\uffef'), (CAST(" + lone
+					+ " AS TEXT)), (CAST(" + lone + " || X'" + (be ? "0061" : "6100") + "' AS TEXT))"), 0, encoding + ": keys");
+			long srv = NativeBridge.openServer(p.getBytes(StandardCharsets.UTF_8), false);
+			eq(q(srv, "PRAGMA encoding").rows.get(0)[0], encoding, encoding + ": as the server reads it");
+			List<String> all = new ArrayList<>();
+			for (Object[] row : q(srv, "SELECT hex(CAST(k AS BLOB)) FROM kt ORDER BY k").rows) all.add((String) row[0]);
+			eq(all.size(), 8, encoding + ": every key");
+			eq(pageUtf16(srv, be, true), all, encoding + ": paged by its code units, every row once");
+			check(!pageUtf16(srv, be, false).equals(all), encoding + ": as a BLOB under CAST(? AS TEXT), not");
+			NativeBridge.close(srv);
+			Helper.close(app);
+		}
+	}
+
+	/** kt's keys as hex, paged one row at a time; with codeUnits the TEXT key is bound as dump binds it from UTF-16. */
+	static List<String> pageUtf16(long h, boolean be, boolean codeUnits) throws DebugEngineException {
+		String select = "SELECT hex(CAST(k AS BLOB)), CAST(k AS BLOB) FROM kt";
+		String order = " ORDER BY k COLLATE \"BINARY\"";
+		List<String> seen = new ArrayList<>();
+		byte[] last = null;
+		for (int i = 0; i < 20; i++) {
+			Result page;
+			if (last == null) {
+				page = query(h, select + order, new Object[0], 0, 1, 4096, 4096, MAX, FAR);
+			} else if (codeUnits) {
+				char[] units = new char[last.length / 2];
+				for (int u = 0; u < units.length; u++) {
+					int hi = last[2 * u + (be ? 0 : 1)] & 0xff, lo = last[2 * u + (be ? 1 : 0)] & 0xff;
+					units[u] = (char) ((hi << 8) | lo);
+				}
+				page = query(h, select + " WHERE k > ? COLLATE \"BINARY\"" + order, new Object[] {new String(units)}, 0, 1, 4096, 4096, MAX,
+						FAR);
+			} else {
+				page = query(h, select + " WHERE k > CAST(? AS TEXT) COLLATE \"BINARY\"" + order, new Object[] {last}, 0, 1, 4096, 4096,
+						MAX, FAR);
+			}
+			if (page.rows.isEmpty()) break;
+			seen.add((String) page.rows.get(0)[0]);
+			last = (byte[]) page.rows.get(0)[1];
+		}
+		return seen;
 	}
 
 	static Result q(long h, String sql) throws DebugEngineException {
@@ -182,6 +281,31 @@ public class JniQueryTest {
 	}
 
 	/**
+	 * Returns once another connection has held path's SHARED lock (a read, on a database not in WAL mode) for
+	 * 20 ms: a probe's BEGIN EXCLUSIVE, with no busy timeout, then fails with SQLITE_BUSY at every try. A read
+	 * that long is not a statement's schema check but the long read itself.
+	 */
+	static void awaitLongRead(String path) throws InterruptedException {
+		long probe = Helper.open(path);
+		try {
+			long giveUp = System.currentTimeMillis() + 5000, busySince = 0;
+			while (System.currentTimeMillis() < giveUp) {
+				if (Helper.exec(probe, "BEGIN EXCLUSIVE") == 5) {
+					if (busySince == 0) busySince = System.currentTimeMillis();
+					if (System.currentTimeMillis() - busySince >= 20) return;
+				} else {
+					Helper.exec(probe, "ROLLBACK");
+					busySince = 0;
+				}
+				Thread.sleep(1);
+			}
+			check(false, "no read took the database's SHARED lock within 5 s");
+		} finally {
+			Helper.close(probe);
+		}
+	}
+
+	/**
 	 * ADFA-7136 acceptance criterion 5: on a database not in WAL mode, a long read does not hold up the
 	 * app's commit past requery's 2500 ms busy timeout. And a WAL database keeps the call's deadline.
 	 */
@@ -211,6 +335,70 @@ public class JniQueryTest {
 		eq(shorter.code, 9, "a 400 ms deadline: SQLITE_INTERRUPT");
 		check(shorter.message != null && shorter.message.contains("time limit") && !shorter.message.contains("WAL"),
 				"the call's own deadline is reported as such: " + shorter.message);
+		// suggest_indexes with sampling reads the app's rows: the same cap, with a message about sampling. Without
+		// sampling it reads no rows and has no cap. The cap, not the app's commit, is what stops sampling, so sampling
+		// must still run at 1.5 s on any machine: the query below has 10 candidate indexes, and sampling reads and
+		// sorts all 6,000,000 rows once for each. That took 55 s without the cap on a laptop (one index took 3.4 to
+		// 5.5 s there, and under 1.5 s on a CI runner, which then finished inside the cap: CI run 48737096836).
+		eq(Helper.exec(app, "CREATE TABLE big(a INTEGER, b INTEGER, c INTEGER)"), 0, "a big table");
+		eq(Helper.exec(app, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 6000000) "
+				+ "INSERT INTO big SELECT x % 1000, x % 977, x % 991 FROM c"), 0, "6,000,000 rows");
+		byte[] tenIndexes = ("SELECT * FROM big w, big x, big y, big z WHERE w.a = 1 AND w.b > 2 AND x.b = w.c AND x.c > 3 "
+				+ "AND y.c = x.a AND y.a > 4 AND z.a = y.b AND z.b = 5 AND z.c > 6").getBytes(StandardCharsets.UTF_8);
+		Ran sampled = new Ran();
+		Thread sampler = new Thread(() -> {
+			long t = System.currentTimeMillis();
+			try {
+				NativeBridge.suggestIndexes(srv, tenIndexes, 100, System.currentTimeMillis() + 8000);
+			} catch (DebugEngineException e) {
+				sampled.code = e.sqliteCode;
+				sampled.message = e.getMessage();
+			}
+			sampled.ms = System.currentTimeMillis() - t;
+		});
+		sampler.start();
+		// the app commits while sampling reads, so the commit waits for the cap
+		awaitLongRead(delPath);
+		t0 = System.currentTimeMillis();
+		eq(Helper.exec(app, "INSERT INTO t(id) VALUES(5002)"), 0, "the app commits while suggest_indexes samples");
+		commitMs = System.currentTimeMillis() - t0;
+		sampler.join();
+		check(commitMs < 2500, "the commit waited " + commitMs + " ms, under the busy timeout");
+		eq(sampled.code, 9, "sampling was interrupted: SQLITE_INTERRUPT");
+		check(sampled.message != null && sampled.message.contains("not in WAL mode") && sampled.message.contains("lower sample"),
+				"the message says why and what to do: " + sampled.message);
+		check(sampled.ms < 2500, "sampling stopped after " + sampled.ms + " ms");
+		String[] unsampled = NativeBridge.suggestIndexes(srv, tenIndexes, 0, System.currentTimeMillis() + 8000);
+		check(unsampled[2] != null && unsampled[2].contains("big("), "without sampling: a suggestion, no cap: " + unsampled[2]);
+		Helper.exec(app, "DELETE FROM t WHERE id = 5002");
+		// dump (ADFA-7301) pages a table by key: a page near the end of the 6,000,000 rows seeks to the last row's rowid.
+		// Skipping to it by offset, as dump did, builds the INSERT text of every row before it: 1.4 s for the 3 integers
+		// of quote() alone on the test-farm NUC, and with dump's CASE the 1.5 s non-WAL cap, so every page from there on
+		// failed at the same cursor. A faster machine may finish under the cap, so 500 ms passes too.
+		String inserts = "SELECT 'INSERT INTO \"big\" VALUES(' || " + dumpValue("a") + " || ',' || " + dumpValue("b") + " || ',' || "
+				+ dumpValue("c") + " || ');', _rowid_ FROM \"big\"";
+		Result plan = query(srv, "EXPLAIN QUERY PLAN " + inserts + " WHERE _rowid_ > ? ORDER BY _rowid_", new Object[] {5999000L}, 0,
+				100, 4096, 1024, MAX, FAR);
+		eq(plan.rows.get(0)[3], "SEARCH big USING INTEGER PRIMARY KEY (rowid>?)", "dump: a page seeks to its first rowid");
+		long pageStart = System.currentTimeMillis();
+		Result page = query(srv, inserts + " WHERE _rowid_ > ? ORDER BY _rowid_", new Object[] {5999000L}, 0, 1000, MAX, MAX, MAX,
+				System.currentTimeMillis() + 8000);
+		long pageMs = System.currentTimeMillis() - pageStart;
+		eq(page.rows.size(), 1000, "dump: the last page by key");
+		eq(page.rows.get(0)[1], 5999001L, "dump: starting after the key");
+		eq(page.rows.get(0)[0], "INSERT INTO \"big\" VALUES(1,221,478);", "dump: with its INSERT");
+		check(pageMs < 1000, "dump: the last page by key took " + pageMs + " ms");
+		int byOffset = 0;
+		long offsetStart = System.currentTimeMillis();
+		try {
+			query(srv, inserts + " ORDER BY _rowid_", new Object[0], 5999000, 1000, MAX, MAX, MAX, System.currentTimeMillis() + 8000);
+		} catch (DebugEngineException e) {
+			byOffset = e.sqliteCode;
+		}
+		long offsetMs = System.currentTimeMillis() - offsetStart;
+		check(byOffset == 9 || offsetMs >= 500, "dump: the same page by offset reads every row before it: " + offsetMs + " ms, code "
+				+ byOffset);
+		Helper.exec(app, "DROP TABLE big");
 		NativeBridge.close(srv);
 		Helper.close(app);
 
@@ -506,6 +694,167 @@ public class JniQueryTest {
 
 		// the server connection is not listed
 		eq(((String[]) NativeBridge.connections()[1]).length, 1, "server not listed");
+		// The SQL the sqlite3 shell tools send (DatabaseTools, ADFA-7301), on this read-only server connection
+		eq(Helper.exec(app, "CREATE TABLE parent(id INTEGER PRIMARY KEY, code TEXT UNIQUE)"), 0, "fk parent");
+		eq(Helper.exec(app, "CREATE TABLE lines(id INTEGER PRIMARY KEY, pid INTEGER REFERENCES parent, x REAL)"), 0, "fk child");
+		eq(Helper.exec(app, "CREATE TABLE notes(id INTEGER PRIMARY KEY, pcode TEXT REFERENCES parent(code))"), 0, "fk child 2");
+		eq(Helper.exec(app, "CREATE INDEX notes_pcode ON notes(pcode)"), 0, "fk index");
+		eq(Helper.exec(app, "CREATE TABLE g(a INTEGER, b AS (a + 1), c TEXT) "), 0, "generated column");
+		eq(Helper.exec(app, "CREATE TABLE w(k TEXT PRIMARY KEY, v) WITHOUT ROWID"), 0, "without rowid");
+		eq(Helper.exec(app, "INSERT INTO lines VALUES(1, NULL, 0.1),(2, NULL, 1e300)"), 0, "fk rows");
+		r = q(srv, "SELECT s.name, f.id, f.\"table\", f.\"from\", f.\"to\" FROM sqlite_master AS s, "
+				+ "pragma_foreign_key_list(s.name) AS f WHERE s.type = 'table' ORDER BY s.name, f.id, f.seq");
+		eq(r.rows.size(), 2, "lint: both foreign keys listed");
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList("lines", 0L, "parent", "pid", null), "lint: a key naming no parent column");
+		eq(Arrays.asList(r.rows.get(1)), Arrays.asList("notes", 0L, "parent", "pcode", "code"), "lint: a key naming one");
+		r = query(srv, "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", new Object[] {"parent"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[0], "id", "lint: the parent's primary key");
+		r = query(srv, "EXPLAIN QUERY PLAN SELECT 1 FROM \"lines\" WHERE \"lines\".\"pid\"=?", new Object[] {null}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[3], "SCAN lines", "lint: an uncovered key scans the child");
+		r = query(srv, "EXPLAIN QUERY PLAN SELECT 1 FROM \"notes\" WHERE \"notes\".\"pcode\"=?", new Object[] {null}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[3], "SEARCH notes USING COVERING INDEX notes_pcode (pcode=?)", "lint: a covered key, as the shell's glob expects");
+		r = query(srv, "SELECT name, hidden FROM pragma_table_xinfo(?)", new Object[] {"g"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(1)[1], 2L, "dump: a virtual generated column is hidden 2");
+		// dump of a virtual table: its shadow tables are found by name and type 'shadow', and the server's authorizer allows it
+		eq(Helper.exec(app, "CREATE VIRTUAL TABLE docs USING fts5(body)"), 0, "fts5 table");
+		eq(Helper.exec(app, "CREATE TABLE docs_extra(a)"), 0, "a plain table that starts with the virtual table's name");
+		r = query(srv, "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow' "
+				+ "AND substr(name, 1, length(?) + 1) = ? || '_' ORDER BY name", new Object[] {"docs", "docs"}, 0, 100, 4096, 1024, MAX, FAR);
+		List<Object> shadowNames = new ArrayList<>();
+		for (Object[] shadow : r.rows) shadowNames.add(shadow[0]);
+		eq(shadowNames, Arrays.asList("docs_config", "docs_content", "docs_data", "docs_docsize", "docs_idx"),
+				"dump: the shadow tables of a virtual table, and not docs_extra");
+		eq(Helper.exec(app, "DROP TABLE docs"), 0, "drop the fts5 table");
+		eq(Helper.exec(app, "DROP TABLE docs_extra"), 0, "drop the plain table");
+		// export asks for the column count with a LIMIT 0 wrapper: SQLite must stop before stepping the inner query, so
+		// an endless one (here a recursive CTE with no end) returns at once, with its columns and no rows
+		long probeStart = System.currentTimeMillis();
+		r = query(srv, "SELECT * FROM (\nWITH RECURSIVE c(x, y) AS (SELECT 1, 2 UNION ALL SELECT x + 1, y FROM c) SELECT x, y FROM c\n) LIMIT 0",
+				new Object[0], 0, 1, 4096, 1024, MAX, System.currentTimeMillis() + 3000);
+		eq(r.columns.length, 2, "export: the wrapper reports the column count");
+		eq(r.rows.size(), 0, "export: and runs no row");
+		check(System.currentTimeMillis() - probeStart < 2000, "export: the wrapper did not step the inner query");
+		r = query(srv, "SELECT wr FROM pragma_table_list WHERE schema = 'main' AND name = ?", new Object[] {"w"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[0], 1L, "dump: pragma_table_list knows WITHOUT ROWID");
+		// dump pages a WITHOUT ROWID table by its primary key, with the key's collations; the COLLATE goes on the
+		// parameters, as on the columns it keeps SQLite from searching the index
+		eq(Helper.exec(app, "CREATE TABLE wk(a TEXT, b INTEGER, c, PRIMARY KEY(a COLLATE NOCASE, b)) WITHOUT ROWID"), 0, "composite key");
+		eq(Helper.exec(app, "INSERT INTO wk VALUES('a', 1, 0), ('B', 1, 0), ('b', 2, 0), ('C', 0, 0)"), 0, "composite key rows");
+		r = query(srv, "SELECT x.name, x.coll FROM pragma_index_list(?) AS l, pragma_index_xinfo(l.name) AS x "
+				+ "WHERE l.origin = 'pk' AND x.key ORDER BY x.seqno", new Object[] {"wk"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.size(), 2, "dump: the primary key's columns");
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList("a", "NOCASE"), "dump: the first, with its collation");
+		eq(Arrays.asList(r.rows.get(1)), Arrays.asList("b", "BINARY"), "dump: the second");
+		String wkPage = "SELECT \"a\", \"b\" FROM \"wk\" WHERE (\"a\", \"b\") > (? COLLATE \"NOCASE\", ? COLLATE \"BINARY\") "
+				+ "ORDER BY \"a\" COLLATE \"NOCASE\", \"b\" COLLATE \"BINARY\"";
+		r = query(srv, "EXPLAIN QUERY PLAN " + wkPage, new Object[] {"b", 1L}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[3], "SEARCH wk USING PRIMARY KEY ((a,b)>(?,?))", "dump: a page seeks in the primary key");
+		r = query(srv, wkPage, new Object[] {"b", 1L}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.size(), 2, "dump: the rows after ('b', 1) without case");
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList("b", 2L), "dump: ('b', 2), equal in a but after in b");
+		eq(Arrays.asList(r.rows.get(1)), Arrays.asList("C", 0L), "dump: then 'C', after 'b' without case");
+		eq(Helper.exec(app, "DROP TABLE wk"), 0, "drop the composite key table");
+		// a TEXT key is carried as its bytes: read back as a String, invalid UTF-8 became U+FFFD, and the next page started
+		// after other bytes. Paging one row at a time as dump does, every row comes once; the String round trip skipped
+		// 'é' and '中' after X'80', and repeated X'FF' for ever (the same cursor each page).
+		eq(Helper.exec(app, "CREATE TABLE kt(k TEXT PRIMARY KEY) WITHOUT ROWID"), 0, "a TEXT key");
+		eq(Helper.exec(app, "INSERT INTO kt VALUES('a'), (CAST(X'80' AS TEXT)), ('\u00e9'), ('\u4e2d'), ('z')"), 0, "invalid UTF-8 keys");
+		List<String> textKeys = Arrays.asList("61", "7A", "80", "C3A9", "E4B8AD");
+		eq(pageByKey(srv, "kt", true), textKeys, "dump: TEXT keys as bytes page every row once");
+		check(!pageByKey(srv, "kt", false).equals(textKeys), "dump: as a String they do not");
+		eq(Helper.exec(app, "DELETE FROM kt"), 0, "empty the TEXT key table");
+		eq(Helper.exec(app, "INSERT INTO kt VALUES('a'), (CAST(X'FF' AS TEXT)), (CAST(X'FF01' AS TEXT)), (CAST(X'FF02' AS TEXT))"), 0,
+				"keys that read back as the same String");
+		eq(pageByKey(srv, "kt", true), Arrays.asList("61", "FF", "FF01", "FF02"), "dump: and those too, with no loop");
+		eq(pageByKey(srv, "kt", false).size(), 20, "dump: as a String they loop");
+		eq(plan(srv, "SELECT k FROM kt WHERE k > CAST(? AS TEXT) COLLATE \"BINARY\" ORDER BY k COLLATE \"BINARY\"", new Object[] {new byte[] {97}}),
+				"SEARCH kt USING PRIMARY KEY (k>?)", "dump: a TEXT key bound as its bytes still seeks");
+		eq(Helper.exec(app, "DROP TABLE kt"), 0, "drop the TEXT key table");
+		// a BLOB key over 1 KiB is read whole with the statement limit, not cut at the 1 KiB BLOB limit of query
+		eq(Helper.exec(app, "CREATE TABLE kb(h BLOB PRIMARY KEY, v) WITHOUT ROWID"), 0, "a BLOB key");
+		eq(Helper.exec(app, "INSERT INTO kb VALUES(randomblob(2048), 1)"), 0, "a 2 KiB key");
+		r = query(srv, "SELECT h FROM kb", new Object[0], 0, 1000, 4 << 20, 4 << 20, 8 << 20, FAR);
+		eq(r.truncated, 0L, "dump: a 2 KiB key is whole");
+		eq(((byte[]) r.rows.get(0)[0]).length, 2048, "dump: all of it");
+		eq(Helper.exec(app, "DROP TABLE kb"), 0, "drop the BLOB key table");
+		// PRIMARY KEY(a, b DESC): a page reads in the index's directions, one query a column, each a SEARCH and none
+		// sorting; a row value in one direction sorted each run of equal a, past the non-WAL cap on a big run
+		eq(Helper.exec(app, "CREATE TABLE mk(a, b, PRIMARY KEY(a, b DESC)) WITHOUT ROWID"), 0, "a mixed-direction key");
+		eq(Helper.exec(app, "INSERT INTO mk VALUES(1, 1), (1, 2), (1, 3), (2, 1), (2, 5)"), 0, "mixed-direction rows");
+		r = query(srv, "SELECT x.name, x.coll, x.desc FROM pragma_index_list(?) AS l, pragma_index_xinfo(l.name) AS x "
+				+ "WHERE l.origin = 'pk' AND x.key ORDER BY x.seqno", new Object[] {"mk"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(Arrays.asList(r.rows.get(1)), Arrays.asList("b", "BINARY", 1L), "dump: the key's direction");
+		String mkOrder = " ORDER BY \"a\" COLLATE \"BINARY\", \"b\" COLLATE \"BINARY\" DESC";
+		String mkRun = "SELECT a, b FROM \"mk\" WHERE \"a\" = ? COLLATE \"BINARY\" AND \"b\" < ? COLLATE \"BINARY\"" + mkOrder;
+		String mkPast = "SELECT a, b FROM \"mk\" WHERE \"a\" > ? COLLATE \"BINARY\"" + mkOrder;
+		eq(plan(srv, "SELECT a, b FROM \"mk\"" + mkOrder, new Object[0]), "SCAN mk", "dump: the first page reads the index in order");
+		eq(plan(srv, mkRun, new Object[] {1L, 3L}), "SEARCH mk USING PRIMARY KEY (a=? AND b<?)", "dump: the rest of a run");
+		eq(plan(srv, mkPast, new Object[] {1L}), "SEARCH mk USING PRIMARY KEY (a>?)", "dump: the rows past it");
+		check(plan(srv, "SELECT a, b FROM mk WHERE (a, b) > (?, ?) ORDER BY a, b", new Object[] {1L, 3L}).contains("TEMP B-TREE"),
+				"dump: a row value in one direction sorts");
+		List<String> mkRows = new ArrayList<>();
+		Object[] after = null;
+		for (int i = 0; i < 20; i++) {
+			List<Object[]> page = new ArrayList<>();
+			if (after == null) {
+				page.addAll(query(srv, "SELECT a, b FROM \"mk\"" + mkOrder, new Object[0], 0, 1, 4096, 1024, MAX, FAR).rows);
+			} else {
+				page.addAll(query(srv, mkRun, after, 0, 1, 4096, 1024, MAX, FAR).rows);
+				if (page.isEmpty()) page.addAll(query(srv, mkPast, new Object[] {after[0]}, 0, 1, 4096, 1024, MAX, FAR).rows);
+			}
+			if (page.isEmpty()) break;
+			mkRows.add(page.get(0)[0] + "," + page.get(0)[1]);
+			after = page.get(0);
+		}
+		eq(mkRows, Arrays.asList("1,3", "1,2", "1,1", "2,5", "2,1"), "dump: a mixed-direction key pages every row once, in index order");
+		eq(Helper.exec(app, "DROP TABLE mk"), 0, "drop the mixed-direction table");
+		r = q(srv, "SELECT 'INSERT INTO \"lines\" VALUES(' || quote(\"id\") || ',' || quote(\"pid\") || ',' || quote(\"x\") || ');' "
+				+ "FROM \"lines\" ORDER BY _rowid_");
+		eq(r.rows.get(0)[0], "INSERT INTO \"lines\" VALUES(1,NULL,0.1);", "dump: quote() keeps 0.1");
+		eq(r.rows.get(1)[0], "INSERT INTO \"lines\" VALUES(2,NULL,1.0e+300);", "dump: and 1e300");
+		r = q(srv, "SELECT 0, CAST(quote(x) AS REAL) = x FROM lines");
+		eq(r.rows.get(0)[1], 1L, "dump: a quoted REAL reads back the same");
+		// dump: TEXT with a NUL, which quote() cuts, is written as its bytes cast to TEXT (CodeRabbit on #2323); export's
+		// sqlLiteral writes the same form, which reads back as the same value
+		r = q(srv, "SELECT CASE WHEN typeof(v) = 'text' AND instr(v, char(0)) THEN 'CAST(X''' || hex(v) || ''' AS TEXT)' "
+				+ "ELSE quote(v) END, quote(v) FROM (SELECT 'a' || char(0) || 'b' AS v)");
+		eq(r.rows.get(0)[0], "CAST(X'610062' AS TEXT)", "dump: a NUL in TEXT is kept");
+		eq(r.rows.get(0)[1], "'a'", "dump: quote() alone cuts at the NUL");
+		r = q(srv, "SELECT CAST(X'610062' AS TEXT) = 'a' || char(0) || 'b', typeof(CAST(X'610062' AS TEXT))");
+		eq(r.rows.get(0)[0], 1L, "dump: the cast reads back the same");
+		eq(r.rows.get(0)[1], "text", "dump: as TEXT");
+		r = query(srv, "SELECT name FROM sqlite_master WHERE type = 'table' AND name COLLATE NOCASE IN (?)", new Object[] {"LINES"}, 0, 100,
+				4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[0], "lines", "dump: table is found without ASCII case, by its stored name");
+		r = query(srv, "SELECT 1 FROM sqlite_master WHERE name = ? COLLATE NOCASE", new Object[] {"NOTES_PCODE"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.size(), 1, "lint: a suggested index name is checked against the schema without ASCII case");
+		r = q(srv, "SELECT type, count(*), total(length(CAST(sql AS BLOB))) FROM sqlite_master GROUP BY type");
+		check(r.rows.size() >= 2, "get_stats: schema objects by type");
+		eq(refusal(srv, "SELECT data FROM sqlite_dbpage WHERE pgno = 1"), "1 no such table: sqlite_dbpage",
+				"get_stats: this SQLite has no sqlite_dbpage, as requery's may not");
+		String[] ex = NativeBridge.suggestIndexes(srv, "SELECT * FROM lines WHERE x = 1; SELECT id FROM notes WHERE pcode = 'a'"
+				.getBytes(StandardCharsets.UTF_8), 0, FAR);
+		eq(ex.length, 7, "suggest_indexes: candidates, then sql, indexes and plan for two statements");
+		check(ex[2] != null && ex[2].contains("CREATE INDEX") && ex[2].contains("lines(x)"), "suggest_indexes: an index on lines(x): " + ex[2]);
+		eq(ex[5], null, "suggest_indexes: notes_pcode already covers the second");
+		check(ex[6] != null && ex[6].contains("notes_pcode"), "suggest_indexes: its plan uses it: " + ex[6]);
+		try {
+			NativeBridge.suggestIndexes(srv, "SELECT 1\0".getBytes(StandardCharsets.UTF_8), 0, FAR);
+			check(false, "suggest_indexes: a NUL was accepted");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 1, "suggest_indexes: a NUL is refused");
+		}
+		try {
+			NativeBridge.suggestIndexes(srv, "SELECT 1".getBytes(StandardCharsets.UTF_8), 0, 1);
+			check(false, "suggest_indexes: ran past its deadline");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 9, "suggest_indexes: the deadline is SQLITE_INTERRUPT");
+		}
+		eq(((String[]) NativeBridge.connections()[1]).length, 1, "suggest_indexes: expert's connections are not listed");
+		// sample 100: the statistics show a scan of two rows is cheap, so no index is suggested for lines(x)
+		ex = NativeBridge.suggestIndexes(srv, "SELECT * FROM lines WHERE x = 1".getBytes(StandardCharsets.UTF_8), 100, FAR);
+		eq(ex[2], null, "suggest_indexes: sampling changes the estimate");
+
 		NativeBridge.close(srv);
 
 		// the backstop: a writable connection that opens a transaction does not keep it
@@ -550,6 +899,7 @@ public class JniQueryTest {
 		NativeBridge.close(w);
 		Helper.exec(app, "DELETE FROM t WHERE id = 4245");
 
+		utf16Keys(dir);
 		nonWalCap(dir, path);
 
 		try {
