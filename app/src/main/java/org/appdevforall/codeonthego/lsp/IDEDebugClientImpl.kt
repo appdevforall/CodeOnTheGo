@@ -17,6 +17,7 @@ import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.eventbus.events.EventReceiver
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.lookup.Lookup
+import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.debug.IDebugEventHandler
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
@@ -310,12 +311,47 @@ class IDEDebugClientImpl(
 		}
 
 		clients += client
+		restoreDebugeePackage()
 		connectionState = DebuggerConnectionState.ATTACHED
 		breakpoints.unhighlightHighlightedLocation()
 		launchUpdateThreadInfo(client)
 
 		// The app waits at the target runtime's start gate until this releases it.
 		clientScope.launchStartBreakpoints(client) { breakpoints.allBreakpoints }
+	}
+
+	override fun onTakeOver(
+		client: RemoteClient,
+		stop: DebugStop?,
+	) = synchronized(attachLock) {
+		logger.debug("onTakeOver: client={}, stop={}", client, stop)
+
+		// No breakpoints are sent: the VM has them, and this client's own may not be loaded yet.
+		clients += client
+		restoreDebugeePackage()
+		when (stop) {
+			null -> {
+				connectionState = DebuggerConnectionState.ATTACHED
+				launchUpdateThreadInfo(client)
+			}
+
+			DebugStop.ByUser -> {
+				connectionState = DebuggerConnectionState.SUSPENDED
+				launchUpdateThreadInfo(client)
+			}
+
+			is DebugStop.At -> {
+				connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
+				launchUpdateThreadInfo(client, stop.threadId) { openLocation(stop.location) }
+			}
+		}
+	}
+
+	// The view model of a recreated editor starts without the package that Restart launches.
+	private fun restoreDebugeePackage() {
+		if (viewModel.debugeePackage.isEmpty()) {
+			DebugLauncher.currentPackage?.let { viewModel.debugeePackage = it }
+		}
 	}
 
 	override fun onDisconnect(client: RemoteClient) = synchronized(attachLock) { disconnect(client) }

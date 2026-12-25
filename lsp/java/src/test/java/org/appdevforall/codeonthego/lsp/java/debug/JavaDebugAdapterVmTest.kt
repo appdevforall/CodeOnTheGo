@@ -6,6 +6,7 @@ import com.sun.jdi.Field
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.connect.Connector
+import com.sun.jdi.event.BreakpointEvent
 import com.sun.jdi.event.VMDisconnectEvent
 import com.sun.jdi.request.EventRequestManager
 import com.sun.jdi.request.StepRequest
@@ -13,15 +14,19 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
+import org.appdevforall.codeonthego.lsp.debug.model.Location
+import org.appdevforall.codeonthego.lsp.debug.model.Source
 import org.appdevforall.codeonthego.lsp.debug.model.StepRequestParams
 import org.appdevforall.codeonthego.lsp.debug.model.StepResult
 import org.appdevforall.codeonthego.lsp.debug.model.StepType
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.net.InetAddress
+import com.sun.jdi.Location as JdiLocation
 
 class JavaDebugAdapterVmTest {
 	@Test
@@ -84,6 +89,105 @@ class JavaDebugAdapterVmTest {
 		assertThat(second.count("dispose")).isEqualTo(0)
 		assertThat(adapter.vms.map { it.vm }).containsExactly(second.proxy)
 		verify(exactly = 2) { client.onAttach(any()) }
+	}
+
+	@Test
+	fun `a new client takes over the attached VM, paused where it stopped`() {
+		val old = mockk<IDebugClient>(relaxed = true)
+		val new = mockk<IDebugClient>(relaxed = true)
+		val adapter = adapterWith(old)
+		val stop = DebugStop.At("7", Location(Source("Main.java", "/p/Main.java"), 3))
+		val attached = connection(adapter, JdiFake.of<VirtualMachine>().proxy).also { it.stop = stop }
+		adapter.vms += attached
+
+		adapter.takeOver(adapter.listenerState, new)
+
+		verify(exactly = 1) { new.onTakeOver(refEq(attached.client), stop) }
+		assertThat(adapter.listenerState.client).isSameInstanceAs(new)
+	}
+
+	@Test
+	fun `the same client connecting again does not take over its own VM`() {
+		val client = mockk<IDebugClient>(relaxed = true)
+		val adapter = adapterWith(client)
+		adapter.vms += connection(adapter, JdiFake.of<VirtualMachine>().proxy)
+
+		adapter.takeOver(adapter.listenerState, client)
+
+		verify(exactly = 0) { client.onTakeOver(any(), any()) }
+	}
+
+	@Test
+	fun `a VM that disconnects after a takeover tells the new client only`() {
+		val old = mockk<IDebugClient>(relaxed = true)
+		val new = mockk<IDebugClient>(relaxed = true)
+		val adapter = adapterWith(old)
+		val vm = JdiFake.of<VirtualMachine>()
+		adapter.vms += connection(adapter, vm.proxy)
+
+		adapter.takeOver(adapter.listenerState, new)
+		adapter.vmDisconnectEvent(JdiFake.of<VMDisconnectEvent> { name, _ -> if (name == "virtualMachine") vm.proxy else null }.proxy)
+
+		verify(exactly = 1) { new.onDisconnect(any()) }
+		verify(exactly = 0) { old.onDisconnect(any()) }
+	}
+
+	@Test
+	fun `a pause and a resume are remembered for the next client`() {
+		val adapter = JavaDebugAdapter()
+		val attached = connection(adapter, JdiFake.of<VirtualMachine>().proxy, mockk(relaxed = true))
+		adapter.vms += attached
+
+		runBlocking { adapter.suspendClient(attached.client) }
+		assertThat(attached.stop).isEqualTo(DebugStop.ByUser)
+
+		runBlocking { adapter.resumeClient(attached.client) }
+		assertThat(attached.stop).isNull()
+	}
+
+	@Test
+	fun `a resume that fails leaves the VM remembered as paused`() {
+		val adapter = JavaDebugAdapter()
+		val vm = JdiFake.of<VirtualMachine> { name, _ -> if (name == "resume") throw IllegalStateException("no") else null }
+		val attached = connection(adapter, vm.proxy, mockk(relaxed = true)).also { it.stop = DebugStop.ByUser }
+		adapter.vms += attached
+
+		runBlocking { adapter.resumeClient(attached.client) }
+
+		assertThat(attached.stop).isEqualTo(DebugStop.ByUser)
+	}
+
+	@Test
+	fun `a breakpoint hit is remembered for the next client`() {
+		val adapter = adapterWith(mockk(relaxed = true))
+		val vm = JdiFake.of<VirtualMachine>()
+		val attached = connection(adapter, vm.proxy)
+		adapter.vms += attached
+		val type = JdiFake.of<ClassType> { name, _ -> if (name == "availableStrata") emptyList<String>() else null }
+		val location =
+			JdiFake.of<JdiLocation> { name, _ ->
+				when (name) {
+					"lineNumber" -> 4
+					"sourceName" -> "Main.java"
+					"sourcePath" -> "p/Main.java"
+					"declaringType" -> type.proxy
+					else -> null
+				}
+			}
+		val thread = JdiFake.of<ThreadReference> { name, _ -> if (name == "uniqueID") 7L else null }
+		val event =
+			JdiFake.of<BreakpointEvent> { name, _ ->
+				when (name) {
+					"virtualMachine" -> vm.proxy
+					"location" -> location.proxy
+					"thread" -> thread.proxy
+					else -> null
+				}
+			}
+
+		adapter.breakpointEvent(event.proxy)
+
+		assertThat(attached.stop).isEqualTo(DebugStop.At("7", Location(Source("Main.java", "p/Main.java"), 3)))
 	}
 
 	private val quiet: (String, Array<out Any?>) -> Any? = { name, _ ->
@@ -179,12 +283,14 @@ class JavaDebugAdapterVmTest {
 		every { threadState.current } returns ThreadInfo(thread.proxy, null)
 		val attached = connection(adapter, vm.proxy, mockk(relaxed = true), threadState)
 		adapter.vms += attached
+		attached.stop = DebugStop.ByUser
 
 		val response = runBlocking { adapter.step(StepRequestParams(attached.client, StepType.Over)) }
 
 		assertThat(response.result).isEqualTo(StepResult.Success)
 		assertThat(stepRequest.count("enable")).isEqualTo(1)
 		assertThat(vm.count("resume")).isEqualTo(1)
+		assertThat(attached.stop).isNull()
 		assertThat(thread.count("resume")).isEqualTo(0)
 	}
 

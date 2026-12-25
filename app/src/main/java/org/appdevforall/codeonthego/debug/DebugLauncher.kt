@@ -34,6 +34,11 @@ object DebugLauncher {
 	var current: DebugSession? = null
 		private set
 
+	/** The app of [current]. Outlives the editor that launched it. */
+	@Volatile
+	var currentPackage: String? = null
+		private set
+
 	// Outlives each session: Try again builds a new one, which must wait for the last one's hung call.
 	private val abandonedCall = DebugSession.AbandonedCall()
 
@@ -106,6 +111,7 @@ object DebugLauncher {
 				},
 				abandoned = abandonedCall,
 			)
+		currentPackage = packageName
 		current = session
 
 		val result = withContext(Dispatchers.IO) { session.launch() }

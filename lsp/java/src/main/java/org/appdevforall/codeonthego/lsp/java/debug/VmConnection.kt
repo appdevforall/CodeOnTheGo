@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.lsp.java.debug
 
 import androidx.annotation.WorkerThread
 import com.sun.jdi.VirtualMachine
+import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.java.debug.spec.EventRequestSpecList
 import org.appdevforall.codeonthego.lsp.java.debug.utils.EvaluationContext
@@ -20,6 +21,10 @@ internal data class VmConnection(
 	val eventHandler: EventHandler? = null,
 	val evalContext: EvaluationContext = EvaluationContext(),
 ) : AutoCloseable {
+	/** Where the VM is paused, or `null` while it runs. Kept for a debug client that takes it over. */
+	@Volatile
+	var stop: DebugStop? = null
+
 	val isHandlingEvents: Boolean
 		get() = eventHandler != null
 
