@@ -110,6 +110,18 @@ class BuiltAppsNotice(
 	override fun onCreatePreference(context: Context): Preference = super.onCreatePreference(context).apply { isSelectable = false }
 }
 
+/**
+ * A switch that shows all of its summary. The standard row stops at ten lines, and at a large font size
+ * a security switch's summary runs near that, with the feature's limits at its end.
+ */
+private fun wholeSummarySwitch(context: Context): androidx.preference.SwitchPreference =
+	object : androidx.preference.SwitchPreference(context) {
+		override fun onBindViewHolder(holder: PreferenceViewHolder) {
+			super.onBindViewHolder(holder)
+			(holder.findViewById(android.R.id.summary) as? TextView)?.maxLines = Int.MAX_VALUE
+		}
+	}
+
 @Parcelize
 class InstantHide(
 	override val key: String = SecurityPreferences.INSTANT_HIDE,
@@ -118,7 +130,7 @@ class InstantHide(
 ) : SwitchPreference() {
 
 	override fun onCreatePreference(context: Context): Preference {
-		val pref = super.onCreatePreference(context) as androidx.preference.SwitchPreference
+		val pref = wholeSummarySwitch(context)
 		pref.isChecked = SecurityPreferences.instantHideEnabled
 		return pref
 	}

@@ -149,7 +149,8 @@ the user picks, and asks nothing.
 Apps the user built and installed stay in view while hidden: each is an app of its own, and Android
 lets one app uninstall another only once the user confirms. Settings says so below the switch, under a
 heading that names the feature (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`). The
-switch's own summary says that open files close unsaved.
+switch's own summary says that open files close unsaved, and shows all of its lines at any font size:
+the standard row stops at ten.
 
 The settings live in credential-protected storage, which can't be read before the first unlock after a
 boot. Until then Instant Hide reads as off and does nothing (`SecurityPreferences.readable`); after it,
