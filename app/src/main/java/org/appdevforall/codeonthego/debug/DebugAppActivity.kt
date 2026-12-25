@@ -99,6 +99,8 @@ class DebugAppActivity : IDEActivity() {
 			it.isVisible = true
 		}
 		b.dontAsk.isVisible = state != DebugAppState.SELECTED && state != DebugAppState.WAIT_FOR_DEBUGGER_ON
+		// The app would wait for a debugger that cannot connect, and Android kills it after 10 s.
+		b.debugNow.isVisible = state != DebugAppState.WAIT_FOR_DEBUGGER_ON
 		when (state) {
 			DebugAppState.DEVELOPER_OPTIONS_OFF -> {
 				b.intro.html(R.string.debug_app_dev_off_intro)

@@ -110,7 +110,9 @@ object DebugLauncher {
 
 		val result = withContext(Dispatchers.IO) { session.launch() }
 		if (result is DebugSession.Result.Failed) {
-			showFailure(context, packageName, context.getString(messageOf(result.failure)))
+			// Try again would run the same APK, which crashes the same way: the fix needs a rebuild.
+			val retry = result.failure != DebugSession.Failure.STOPPED_WHILE_STARTING
+			showFailure(context, packageName, context.getString(messageOf(result.failure)), retry)
 			return false
 		}
 		return true
@@ -129,6 +131,7 @@ object DebugLauncher {
 		context: Context,
 		packageName: String,
 		message: String,
+		retry: Boolean = true,
 	) = withContext(Dispatchers.Main.immediate) {
 		log.info("Debug launch of {} failed: {}", packageName, message)
 		// The screen in front, not the one that asked: that one may have been recreated meanwhile.
@@ -143,12 +146,16 @@ object DebugLauncher {
 				?.takeUnless { !inFront || it.isFinishing || it.isDestroyed }
 		try {
 			checkNotNull(activity) { "No activity in front" }
-			newMaterialDialogBuilder(activity)
-				.setMessage(message)
-				.setPositiveButton(R.string.debug_try_again) { _, _ ->
-					IDEApplication.instance.coroutineScope.launch { launch(activity, packageName) }
-				}.setNegativeButton(android.R.string.cancel, null)
-				.show()
+			val dialog = newMaterialDialogBuilder(activity).setMessage(message)
+			if (retry) {
+				dialog
+					.setPositiveButton(R.string.debug_try_again) { _, _ ->
+						IDEApplication.instance.coroutineScope.launch { launch(activity, packageName) }
+					}.setNegativeButton(android.R.string.cancel, null)
+			} else {
+				dialog.setPositiveButton(android.R.string.ok, null)
+			}
+			dialog.show()
 		} catch (e: RuntimeException) {
 			// CoGo is not in front (Restart from the overlay), or the activity is going away.
 			log.warn("Cannot show the debug launch failure", e)

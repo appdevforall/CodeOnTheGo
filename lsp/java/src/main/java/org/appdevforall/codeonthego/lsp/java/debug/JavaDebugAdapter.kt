@@ -141,6 +141,15 @@ internal class JavaDebugAdapter :
 	fun evalContext() = connVm().evalContext
 
 	override suspend fun connectDebugClient(client: IDebugClient): DebugClientConnectionResult {
+		// A recreated editor connects a new client. A new listener would get a new port, and an app
+		// already armed with the old one could not connect, so hand the open listener over instead.
+		val open = _listenerState
+		if (open != null && isReady) {
+			logger.debug("Reusing the JDWP listener at {} for a new client", open.listenAddress)
+			open.client = client
+			return DebugClientConnectionResult.Success
+		}
+
 		val listeningConnectors = vmm.listeningConnectors()
 		listeningConnectors.forEach { conn ->
 			logger.info("Listening connector: {}", conn.javaClass.canonicalName)

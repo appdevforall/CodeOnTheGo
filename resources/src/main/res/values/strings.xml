@@ -820,7 +820,7 @@
 	<string name="debug_err_low_memory">The phone is low on memory. Close other apps and try again.</string>
 	<string name="debug_err_could_not_reach">Code on the Go could not reach the app\'s debug support. Rebuild and try again.</string>
 	<string name="debug_err_did_not_stop">The app did not stop. Close it and try again.</string>
-	<string name="debug_err_stopped_while_starting">The app stopped while starting. See App Logs.</string>
+	<string name="debug_err_stopped_while_starting">The app stopped while starting. See App Logs, fix the code, then tap Debug.</string>
 	<string name="debug_err_not_connected">The app did not connect to the debugger. If it crashes as it starts, see App Logs.</string>
 	<string name="debug_try_again">Try again</string>
 	<string name="debug_err_launch_running">A debug launch is already running.</string>
