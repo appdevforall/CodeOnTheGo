@@ -207,6 +207,18 @@ class SQLiteIndexExportImportTest {
 		}
 
 	@Test
+	fun `an import reports the rows imported so far after each batch`() =
+		runTest {
+			exportClasses(25)
+			phoneWithBatchesOf10().use { phone ->
+				phone.linkPaths(listOf(PathLink(PATH, "s", ID)), 0L)
+				val reported = mutableListOf<Int>()
+				phone.importSource(ID, ID, file) { reported += it }
+				assertThat(reported).containsExactly(10, 20, 25).inOrder()
+			}
+		}
+
+	@Test
 	fun `an import failing after a batch is not completed, and a scan afterwards replaces its rows`() =
 		runTest {
 			exportClasses(25)

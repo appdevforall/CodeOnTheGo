@@ -67,6 +67,7 @@ import org.appdevforall.codeonthego.tooling.events.test.TestOperationDescriptor
 import org.appdevforall.codeonthego.tooling.events.test.TestOperationResult
 import org.appdevforall.codeonthego.tooling.events.test.TestProgressEvent
 import org.appdevforall.codeonthego.tooling.events.test.TestStartEvent
+import org.appdevforall.codeonthego.tooling.events.transform.TransformCountEvent
 import org.appdevforall.codeonthego.tooling.events.transform.TransformFinishEvent
 import org.appdevforall.codeonthego.tooling.events.transform.TransformOperationDescriptor
 import org.appdevforall.codeonthego.tooling.events.transform.TransformProgressEvent
@@ -163,6 +164,7 @@ object ToolingApiLauncher {
 			TransformProgressEvent::class.java,
 			TransformStartEvent::class.java,
 			TransformFinishEvent::class.java,
+			TransformCountEvent::class.java,
 			WorkItemProgressEvent::class.java,
 			WorkItemStartEvent::class.java,
 			WorkItemFinishEvent::class.java,
