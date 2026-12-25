@@ -62,7 +62,6 @@ class DebugSessionTest {
 	private fun session(
 		runtime: DebugSession.Runtime,
 		started: Boolean = true,
-		lowMemory: Boolean = false,
 		dispose: () -> Unit = {},
 		onStart: (DebugSession) -> Unit = { it.onVmAttached() },
 		abandoned: DebugSession.AbandonedCall = DebugSession.AbandonedCall(),
@@ -81,7 +80,6 @@ class DebugSessionTest {
 					if (started) onStart(session)
 					started
 				},
-				isLowMemory = { lowMemory },
 				timeouts = fast,
 				abandoned = abandoned,
 			)
@@ -198,14 +196,6 @@ class DebugSessionTest {
 		assertThat(session.onVmAttached()).isFalse()
 		Thread.sleep(100)
 		assertThat(events.count { it == "acquire" }).isEqualTo(acquiresBefore)
-	}
-
-	@Test
-	fun `low memory stops before anything is called`() {
-		val session = session(FakeRuntime({ armed() }), lowMemory = true)
-
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.LOW_MEMORY))
-		assertThat(events).isEmpty()
 	}
 
 	@Test

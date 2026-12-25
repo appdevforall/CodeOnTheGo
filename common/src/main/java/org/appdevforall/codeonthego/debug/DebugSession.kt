@@ -27,7 +27,6 @@ class DebugSession(
 	private val listenPort: () -> Int,
 	private val disposeVm: () -> Unit,
 	private val startActivity: suspend () -> Boolean,
-	private val isLowMemory: () -> Boolean = { false },
 	private val timeouts: Timeouts = Timeouts(),
 	private val abandoned: AbandonedCall = AbandonedCall(),
 ) {
@@ -97,8 +96,6 @@ class DebugSession(
 	}
 
 	enum class Failure {
-		LOW_MEMORY,
-
 		/** The provider is missing, or refused CoGo. */
 		COULD_NOT_REACH,
 
@@ -128,11 +125,7 @@ class DebugSession(
 
 		val deadline = attached ?: return finish(Result.Failed(Failure.NOT_CONNECTED))
 		val connected = withTimeoutOrNull(timeouts.connect) { deadline.await() } != null
-		if (!connected) {
-			// A VM that attached just as the wait ran out is attached: keep it.
-			synchronized(lock) { if (state == State.ATTACHED) return Result.Attached }
-			return finish(Result.Failed(Failure.NOT_CONNECTED))
-		}
+		if (!connected) return finish(Result.Failed(Failure.NOT_CONNECTED), keepAttached = true)
 		return Result.Attached
 	}
 
@@ -183,8 +176,6 @@ class DebugSession(
 	}
 
 	private suspend fun armAndStart(): Failure? {
-		if (isLowMemory()) return Failure.LOW_MEMORY
-
 		abandoned.done?.let { pending ->
 			if (withTimeoutOrNull(timeouts.arm) { pending.await() } == null) return Failure.DID_NOT_STOP
 		}
@@ -287,8 +278,14 @@ class DebugSession(
 			}
 		}
 
-	private fun finish(result: Result.Failed): Result {
+	private fun finish(
+		result: Result.Failed,
+		keepAttached: Boolean = false,
+	): Result {
 		synchronized(lock) {
+			// A VM that attached just as the wait ran out is attached: keep it. Checked under the lock
+			// that onVmAttached takes, so no VM can attach between this check and ENDED.
+			if (keepAttached && state == State.ATTACHED) return Result.Attached
 			state = State.ENDED
 			attached = null
 		}

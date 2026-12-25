@@ -95,7 +95,6 @@ object DebugLauncher {
 					}
 					true
 				},
-				isLowMemory = { isLowMemory(context) },
 				abandoned = abandonedCall,
 			)
 		current = session
@@ -110,7 +109,6 @@ object DebugLauncher {
 
 	private fun messageOf(failure: DebugSession.Failure) =
 		when (failure) {
-			DebugSession.Failure.LOW_MEMORY -> R.string.debug_err_low_memory
 			DebugSession.Failure.COULD_NOT_REACH -> R.string.debug_err_could_not_reach
 			DebugSession.Failure.DID_NOT_STOP -> R.string.debug_err_did_not_stop
 			DebugSession.Failure.STOPPED_WHILE_STARTING -> R.string.debug_err_stopped_while_starting
