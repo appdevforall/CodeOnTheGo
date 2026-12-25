@@ -356,6 +356,25 @@ class EditorFileSizeLimitTest {
 		assertThat(errors.single()).contains("grown.txt")
 	}
 
+	@Test
+	fun `text typed while undock saves is saved too, before the tab closes`() {
+		ShadowSettings.setCanDrawOverlays(true)
+		val file = tempFolder.newFile("notes.txt")
+		var unsavedEdits = 2
+		val view = addFileTab(file)
+		every { view.isModified } answers { unsavedEdits > 0 }
+		coEvery { view.save() } answers {
+			unsavedEdits--
+			true
+		}
+
+		waitForCoroutinesOf { IdeFloatingTabController(activity).undock(0) }
+
+		assertThat(unsavedEdits).isEqualTo(0)
+		assertThat(DockingManager.windows.value).hasSize(1)
+		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+	}
+
 	private fun setBindingView(
 		name: String,
 		value: Any,

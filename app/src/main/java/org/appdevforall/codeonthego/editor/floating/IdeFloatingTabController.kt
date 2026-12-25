@@ -52,12 +52,16 @@ class IdeFloatingTabController(
 
 		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
-			val wasModified = panel.isModified
-			val saved = activity.saveFileResult(file)
-			if (wasModified && !saved) {
-				Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
-				return@launch
-			}
+			// Repeated because the user can type between the write and this coroutine resuming, and
+			// closing the tab would lose that text.
+			do {
+				val wasModified = panel.isModified
+				val saved = activity.saveFileResult(file)
+				if (wasModified && !saved) {
+					Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
+					return@launch
+				}
+			} while (panel.isModified)
 			// Again, now that unsaved text is on disk: it can be larger than the file it replaced.
 			if (activity.refuseIfTooLarge(file)) return@launch
 			panel.markAsSaved()
