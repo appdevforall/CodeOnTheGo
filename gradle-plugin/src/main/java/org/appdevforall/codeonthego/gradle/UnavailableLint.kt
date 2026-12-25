@@ -1,8 +1,9 @@
 package org.appdevforall.codeonthego.gradle
 
-import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.file.FileCollection
+import org.gradle.api.invocation.Gradle
+import org.gradle.api.logging.Logger
 
 internal const val LINT_UNAVAILABLE_MESSAGE =
 	"Code On The Go: Android lint was skipped. Its libraries are not included in Code On The Go " +
@@ -16,13 +17,14 @@ private const val AGP_LINT_PACKAGE = "com.android.build.gradle.internal.lint."
  * does not ship them (ADFA-7805), and `build`, `check` and release builds run lint too, so an
  * offline build would otherwise fail in all of them. Whoever can download lint keeps it.
  *
- * Decided once the task graph is known, so a build without lint tasks resolves nothing. Such a
- * build is left out of the configuration cache: storing it fails on the missing libraries, and a
- * cached skip would outlive the lost connection.
+ * Decided once the task graph is known, so a build without lint tasks resolves nothing. Covers
+ * every project, the root one included: a Code On The Go plugin's app module is its root project.
+ * A build that skips lint is left out of the configuration cache: storing it fails on the missing
+ * libraries, and a cached skip would outlive the lost connection.
  */
-internal fun Project.skipLintWhenUnavailable() {
-	gradle.taskGraph.whenReady { graph ->
-		val lintTasks = graph.allTasks.filter { it.project == this && it.isAgpLintTask() }
+internal fun Gradle.skipLintWhenUnavailable(logger: Logger) {
+	taskGraph.whenReady { graph ->
+		val lintTasks = graph.allTasks.filter { it.isAgpLintTask() }
 		val classpaths = lintTasks.mapNotNull { it.lintToolClasspath() }
 		if (classpaths.all { it.isResolvable() }) return@whenReady
 

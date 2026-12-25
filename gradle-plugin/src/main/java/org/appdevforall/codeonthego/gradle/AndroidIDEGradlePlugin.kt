@@ -71,8 +71,6 @@ class AndroidIDEGradlePlugin : Plugin<Project> {
 				applyApplicationPlugins()
 			}
 
-			skipLintWhenUnavailable()
-
 			tasks.configureEach { task ->
 				val message = adbTaskReplacementMessage(task) ?: return@configureEach
 				task.setActions(emptyList())
