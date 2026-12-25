@@ -17,9 +17,12 @@ import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
@@ -384,32 +387,39 @@ class EditorFileSizeLimitTest {
 		val file = tempFolder.newFile("notes.txt").apply { writeText("old") }
 		activity.setTheme(R.style.Theme_AndroidIDE)
 		val view = CodeEditorView(activity, file, Range.NONE) {}
-		val editor = view.editor!!
-		waitUntil { editor.text.toString() == "old" && editor.isEditable && !view.isModified }
-		editor.setText("edited")
-		editor.markModified()
+		val scope = CoroutineScope(SupervisorJob())
+		try {
+			val editor = view.editor!!
+			waitUntil { editor.text.toString() == "old" && editor.isEditable && !view.isModified }
+			editor.setText("edited")
+			editor.markModified()
 
-		// save() resumes here, off the main thread, right after it allows typing again.
-		var typed = false
-		val typesOnResume =
-			object : CoroutineDispatcher() {
-				override fun dispatch(
-					context: CoroutineContext,
-					block: Runnable,
-				) {
-					if (!typed && editor.isEditable && file.readText() == "edited") {
-						typed = true
-						editor.text.insert(0, 0, "more ")
+			// save() resumes here, off the main thread, right after it allows typing again.
+			var typed = false
+			val typesOnResume =
+				object : CoroutineDispatcher() {
+					override fun dispatch(
+						context: CoroutineContext,
+						block: Runnable,
+					) {
+						if (!typed && editor.isEditable && file.readText() == "edited") {
+							typed = true
+							editor.text.insert(0, 0, "more ")
+						}
+						Dispatchers.IO.dispatch(context, block)
 					}
-					Dispatchers.IO.dispatch(context, block)
 				}
-			}
-		val save = CoroutineScope(typesOnResume).async { view.save() }
-		waitUntil { save.isCompleted }
+			val save = scope.async(typesOnResume) { view.save() }
+			waitUntil { save.isCompleted }
 
-		assertThat(typed).isTrue()
-		assertThat(view.isModified).isTrue()
-		assertThat(file.readText()).isEqualTo("edited")
+			assertThat(runBlocking { save.await() }).isTrue()
+			assertThat(typed).isTrue()
+			assertThat(view.isModified).isTrue()
+			assertThat(file.readText()).isEqualTo("edited")
+		} finally {
+			scope.cancel()
+			view.close()
+		}
 	}
 
 	private fun waitUntil(condition: () -> Boolean) {
