@@ -30,9 +30,9 @@ import java.nio.file.attribute.PosixFilePermission
 /**
  * Deletes for Instant Wipe (ADFA-6510), the user's own files first.
  *
- * Nothing is overwritten first. On flash storage an overwrite lands on other blocks, and Android's
- * file-based encryption, not the overwrite, keeps deleted data unreadable; an overwrite only made the
- * wipe slower.
+ * Nothing is overwritten first. On flash storage an overwrite lands on other blocks: it only made the
+ * wipe slower. What a delete leaves there stays under Android's own storage encryption, whose keys are
+ * the phone's: the wipe cannot delete them.
  */
 object SecureShredder {
 	/** Deletes [file]. A file already gone counts as deleted. Never throws; returns whether it is gone. */

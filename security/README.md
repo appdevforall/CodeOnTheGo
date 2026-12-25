@@ -171,8 +171,9 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
 
 - **The wiper is loaded before it is needed** (`WiperService`, a process of its own, `:wiper`): the IDE
   binds it as it starts with Instant Wipe on and as Instant Wipe is turned on (`WiperLink`), so a wipe
-  never waits on a process starting, which can fail or lag on a phone short of memory. It reads nothing
-  and waits, at the IDE's own priority, unlike the game's process: a phone short of memory treats it as
+  does not wait on a process starting, which can fail or lag on a phone short of memory. Only when no
+  wiper answers does it wait, up to two seconds, and then run in the disguise's process. The wiper reads
+  nothing and waits, at the IDE's own priority, unlike the game's process: a phone short of memory treats it as
   it treats the IDE, since a wipe that waits matters more than a hide that does. The game's process is
   loaded too (`DisguiseLink`, above), so the wipe starts the game in a process already running under
   its own name. Turning Instant Wipe off unbinds it, and so does the IDE's process ending
@@ -195,13 +196,13 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   process of the app first (`AppProcessKiller`: the IDE's, the tooling server and Gradle daemons, the
   Termux shells and what they started), and keeps killing any that starts again (a service Android
   restarts, the stealth icon tapped) until the wipe ends; when that thread can't start, as when memory
-  runs out, the wipe still runs after the first kill, but a process that starts again during the wipe
-  is not killed. The game's process and the wiper's spare each
-  other. A process just forked bears zygote's name for some milliseconds before its own, so the killer
-  waits for its name before it decides (for up to 2 s from when it first sees it, then kills it). The
-  game's process is loaded before the wipe, so only a game whose process Android had ended is born
-  during the kill. Nothing
-  the IDE was running gets to save, clean up or write behind it: a clone, pull, push, build or unsaved edit just ends. Then `WipeManager`, in one pass: deletes every Keystore key
+  runs out, the wipe still runs after the first kill, but a process that starts again during the wipe is
+  not killed. The game's process and the wiper's spare each other. A process just forked bears zygote's
+  name for some milliseconds before its own, so the killer waits for its name before it decides (for up
+  to 2 s from when it first sees it, then kills it). The game's process is loaded before the wipe, so
+  only a game whose process Android had ended is born during the kill. Nothing the IDE was running gets
+  to save, clean up or write behind it: a clone, pull, push, build or unsaved edit just ends. Then
+  `WipeManager`, in one pass: deletes every Keystore key
   the app holds (what they encrypted, the saved Git login, can never be read), empties the settings
   folders on both storages (the Git name and email, the last project and its open files, the plugins'
   settings: the delete that follows can take minutes), then at once, each on a thread of its own, deletes
@@ -220,9 +221,10 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   index), then asks it for Gradle's output, then deletes the rest of that file by file, then asks it
   once more for everything: the app's own deletes skip MediaStore's database, and would leave the paths
   and names of the user's files in it (`MediaIndex`).
-  Nothing is overwritten: on flash an overwrite lands on other blocks, and Android's file-based
-  encryption is what keeps deleted data unreadable. An error on one step, an `Error` too, leaves the rest
-  to run. No delete follows a symbolic link; each opens a folder its owner cannot list or change first
+  Nothing is overwritten: on flash an overwrite lands on other blocks. What a delete leaves on the flash
+  is still under Android's own storage encryption, but its keys are the phone's, not the app's: the wipe
+  cannot delete them, so that data is only as safe as the phone itself, its screen lock included. An
+  error on one step, an `Error` too, leaves the rest to run. No delete follows a symbolic link; each opens a folder its owner cannot list or change first
   (Go's module cache is read-only; a folder that holds a marker is opened too), since the app owns it,
   and changes no other: on shared storage each change is a round trip through FUSE. A real wipe logs
   nothing.
