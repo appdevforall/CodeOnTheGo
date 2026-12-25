@@ -46,7 +46,7 @@ class InstallationViewModelRetryTest {
 	fun `retry after a failed install replaces the stale error before returning`() =
 		run {
 			val viewModel = spyk(InstallationViewModel(ioDispatcher = mainDispatcherRule.testDispatcher))
-			coEvery { viewModel.checkStorageAndNotify(any()) } returns true
+			coEvery { viewModel.lowStorageMessage(any()) } returns null
 			every { viewModel["checkToolsIsInstalled"]() } returns false
 
 			mockkStatic(SystemClock::class)
@@ -72,7 +72,7 @@ class InstallationViewModelRetryTest {
 	fun `retry after a failed install runs setup again although the tools look installed`() =
 		runTest(mainDispatcherRule.testDispatcher) {
 			val viewModel = spyk(InstallationViewModel(ioDispatcher = mainDispatcherRule.testDispatcher))
-			coEvery { viewModel.checkStorageAndNotify(any()) } returns true
+			coEvery { viewModel.lowStorageMessage(any()) } returns null
 			// The provider's list goes stale when the failure deletes the JDK it had found.
 			every { viewModel["checkToolsIsInstalled"]() } returns false andThen true
 
@@ -96,5 +96,20 @@ class InstallationViewModelRetryTest {
 			coVerify(exactly = 2) {
 				AssetsInstallationHelper.install(any(), any<AssetsInstallerProgressConsumer>())
 			}
+		}
+
+	@Test
+	fun `too little storage leaves its message in the state`() =
+		runTest(mainDispatcherRule.testDispatcher) {
+			val viewModel = spyk(InstallationViewModel(ioDispatcher = mainDispatcherRule.testDispatcher))
+			coEvery { viewModel.lowStorageMessage(any()) } returns "2 GB more needed"
+
+			mockkStatic(SystemClock::class)
+			every { SystemClock.elapsedRealtime() } returns 0L
+
+			viewModel.startIdeSetup(ctx)
+			advanceUntilIdle()
+
+			assertThat(viewModel.state.value).isEqualTo(InstallationState.InstallationError("2 GB more needed"))
 		}
 }

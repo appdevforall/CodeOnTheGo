@@ -238,6 +238,10 @@ class PermissionsFragment :
 			is InstallationState.InstallationError -> {
 				enableFinishButton()
 				finishButton?.text = getString(R.string.finish_installation)
+				if (!viewModel.isFailureShown) {
+					viewModel.isFailureShown = true
+					showError(state.errorMessage)
+				}
 			}
 		}
 	}
@@ -249,6 +253,11 @@ class PermissionsFragment :
 
 	override fun onDestroyView() {
 		super.onDestroyView()
+		// The bar goes away with the activity. If the user had not dismissed it, the next one shows it again.
+		if (errorBar?.let { it.isShown() || it.isShowing() } == true) {
+			viewModel.isFailureShown = false
+		}
+		errorBar = null
 		privacyDialog?.dismiss()
 		privacyDialog = null
 		consentResolutionJob = null
