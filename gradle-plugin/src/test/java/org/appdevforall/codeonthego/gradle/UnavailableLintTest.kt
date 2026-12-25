@@ -2,9 +2,11 @@ package org.appdevforall.codeonthego.gradle
 
 import com.android.build.gradle.internal.lint.AndroidLintAnalysisTask
 import com.android.build.gradle.internal.lint.AndroidLintTextOutputTask
+import com.android.build.gradle.tasks.ExtractAnnotations
 import com.google.common.truth.Truth.assertThat
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
+import org.gradle.api.internal.TaskInternal
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -31,6 +33,29 @@ class UnavailableLintTest {
 
 		assertThat(analyze.lintToolClasspath()).isSameInstanceAs(analyze.lintTool.classpath)
 		assertThat(report.lintToolClasspath()).isNull()
+	}
+
+	@Test
+	fun `a library's annotation extraction is recognised, and its lint classpath is read`() {
+		val extract = project.tasks.register("extractDebugAnnotations", ExtractAnnotations::class.java).get()
+
+		assertThat(extract.isAgpAnnotationExtraction()).isTrue()
+		assertThat(extract.isAgpLintTask()).isFalse()
+		assertThat(extract.lintToolClasspath()).isSameInstanceAs(extract.lintTool.classpath)
+	}
+
+	@Test
+	fun `skipped annotation extraction leaves an empty list for the next task`(
+		@TempDir dir: File,
+	) {
+		val typedefs = File(dir, "out/typedefs.txt")
+		val extract = project.tasks.register("extractDebugAnnotations", ExtractAnnotations::class.java).get()
+		extract.typedefFile.set(typedefs)
+
+		extract.skipAnnotationExtraction()
+
+		assertThat((extract as TaskInternal).onlyIf.isSatisfiedBy(extract)).isFalse()
+		assertThat(typedefs.readText()).isEmpty()
 	}
 
 	@Test
