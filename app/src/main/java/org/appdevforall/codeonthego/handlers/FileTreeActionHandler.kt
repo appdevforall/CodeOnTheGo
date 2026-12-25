@@ -22,8 +22,6 @@ import androidx.core.view.GravityCompat
 import androidx.lifecycle.lifecycleScope
 import com.unnamed.b.atv.model.TreeNode
 import kotlinx.coroutines.launch
-import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
-import org.adfa.constants.TEMPLATE_ARCHIVE_EXTENSION
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem.Location.EDITOR_FILE_TREE
 import org.appdevforall.codeonthego.actions.ActionMenu
@@ -41,6 +39,7 @@ import org.appdevforall.codeonthego.fragments.sheets.OptionsListFragment
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.models.SheetOption
 import org.appdevforall.codeonthego.plugins.extensions.FileTabMenuItem
+import org.appdevforall.codeonthego.ui.isTooLargeForEditor
 import org.appdevforall.codeonthego.utils.flashError
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
@@ -58,7 +57,6 @@ class FileTreeActionHandler : BaseEventHandler() {
 
 	companion object {
 		const val TAG_FILE_OPTIONS_FRAGMENT = "file_options_fragment"
-		const val MB_10: Long = 10 * 1024 * 1024
 	}
 
 	@Subscribe(threadMode = MAIN)
@@ -75,8 +73,7 @@ class FileTreeActionHandler : BaseEventHandler() {
 		val context = event[Context::class.java]!! as EditorHandlerActivity
 		context.binding.editorDrawerLayout.closeDrawer(GravityCompat.START)
 
-		val isArchive = event.file.extension.lowercase() in setOf("apk", PLUGIN_ARCHIVE_EXTENSION, TEMPLATE_ARCHIVE_EXTENSION, "zip")
-		if (!isArchive && MB_10 < event.file.length()) {
+		if (event.file.isTooLargeForEditor()) {
 			flashError("File is too big!")
 			log.warn("Cannot open {} as it is too big. File size: {} bytes", event.file, event.file.length())
 			return

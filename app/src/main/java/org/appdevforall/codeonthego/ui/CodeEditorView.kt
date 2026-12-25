@@ -54,8 +54,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.withContext
-import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
-import org.adfa.constants.TEMPLATE_ARCHIVE_EXTENSION
 import org.appdevforall.codeonthego.activities.editor.BaseEditorActivity
 import org.appdevforall.codeonthego.editor.api.IEditor
 import org.appdevforall.codeonthego.editor.databinding.LayoutCodeEditorBinding
@@ -97,9 +95,6 @@ import kotlin.math.abs
 private const val MIN_FONT_SIZE = EditorPreferences.FONT_SIZE_MIN
 private const val DEFAULT_FONT_SIZE = EditorPreferences.FONT_SIZE_DEFAULT
 private const val MAX_FONT_SIZE = EditorPreferences.FONT_SIZE_MAX
-
-/** File extensions [CodeEditorView.save] never writes -- these are opened read-only. */
-internal val ARCHIVE_EXTENSIONS = setOf("apk", PLUGIN_ARCHIVE_EXTENSION, TEMPLATE_ARCHIVE_EXTENSION, "zip")
 
 /**
  * A view that handles opened code editor.
@@ -407,7 +402,7 @@ class CodeEditorView(
 	suspend fun save(): Boolean {
 		val file = this.file ?: return false
 
-		if (file.extension.lowercase() in ARCHIVE_EXTENSIONS) return false
+		if (file.isArchive) return false
 
 		if (!isModified && file.exists()) {
 			log.info("File was not modified. Skipping save operation for file {}", file.name)
@@ -482,7 +477,7 @@ class CodeEditorView(
 		codeEditorScope.launch(Dispatchers.Main.immediate) {
 			updateReadWriteProgress(0)
 
-			if (file.extension.lowercase() in ARCHIVE_EXTENSIONS) {
+			if (file.isArchive) {
 				val listing =
 					withContext(readWriteContext) {
 						generateArchiveListing(file)

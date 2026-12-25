@@ -141,6 +141,7 @@ import org.appdevforall.codeonthego.tasks.executeAsync
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
 import org.appdevforall.codeonthego.ui.ARCHIVE_EXTENSIONS
 import org.appdevforall.codeonthego.ui.CodeEditorView
+import org.appdevforall.codeonthego.ui.isArchive
 import org.appdevforall.codeonthego.utils.DeepLinkProjectLookup
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
 import org.appdevforall.codeonthego.utils.DialogUtils.showConfirmationDialog
@@ -1806,7 +1807,7 @@ open class EditorHandlerActivity :
 		// close, under-reporting loses the buffer.
 		contentOrNull ?: return editorViewModel.areFilesModified
 		return files.any { file ->
-			getEditorForFile(file)?.isModified == true && file.extension.lowercase() !in ARCHIVE_EXTENSIONS
+			getEditorForFile(file)?.isModified == true && !file.isArchive
 		}
 	}
 
