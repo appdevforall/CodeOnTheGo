@@ -17,11 +17,11 @@
 		neither gesture is seen until it is closed. -->
 	<string name="idepref_security_dialogs_title">Close dialogs first</string>
 	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle do not work while a dialog or menu is open. Close
-		it first with Back, or with its Cancel button.</string>
+		the dialog or menu first with Back, or with the dialog\'s Cancel button.</string>
 	<!-- Below the switches, always shown: what neither feature removes (an app the user built and installed is a separate
 		app, and Code on the Go itself stays), and that open files close unsaved. Each line (after \n) shows as a bullet. -->
 	<string name="idepref_security_builtApps_title">Limits</string>
-	<string name="idepref_security_builtApps_summary">Apps you built and installed are not hidden or deleted. Uninstall them.
+	<string name="idepref_security_builtApps_summary">Apps you built and installed are not hidden or deleted. You must uninstall them.
 		\nCode on the Go stays on the phone, disguised as the puzzle game.
 		\nOpen files close, and unsaved changes are lost.</string>
 
@@ -61,8 +61,8 @@
 	<!-- Asked before a build is copied to the Download folder while Instant Hide is on. -->
 	<string name="instant_security_copy_out_title">Copy out of the app?</string>
 	<string name="instant_security_copy_anyway">Copy anyway</string>
-	<string name="instant_hide_copy_out">Instant Hide won\'t hide this copy. It stays in the Download folder under its own name, where
-		anyone who looks through the phone\'s files can see it.</string>
+	<string name="instant_hide_copy_out">Instant Hide won\'t hide this copy. The copy stays in the Download folder with the file name
+		unchanged, and anyone who looks through the phone\'s files can see the copy.</string>
 	<string name="instant_wipe_copy_out">Instant Wipe won\'t delete this copy. It stays in the Download folder under its own name, where
 		anyone who looks through the phone\'s files can see it.</string>
 	<string name="instant_security_copy_out_both">Instant Hide won\'t hide this copy, and Instant Wipe won\'t delete it. It stays in the
