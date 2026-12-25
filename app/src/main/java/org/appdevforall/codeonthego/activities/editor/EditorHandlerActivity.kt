@@ -1581,11 +1581,11 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
-				// By file, not by index: a tab that closes during a save shifts the indices after it.
+				// By file, not by index: a tab that closes during the loop shifts the indices after it.
 				val files = withContext(Dispatchers.Main.immediate) { editorViewModel.getOpenedFiles().toList() }
 				files.forEachIndexed { i, file ->
-					val index = withContext(Dispatchers.Main.immediate) { findIndexOfEditorByFile(file) }
-					if (saveResultInternal(index, result)) wrote = true
+					val editor = withContext(Dispatchers.Main.immediate) { getEditorForFile(file) }
+					if (editor != null && saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) wrote = true
 					progressConsumer?.invoke(i + 1, files.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].

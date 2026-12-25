@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.activities.editor
 
 import android.content.Context
 import android.content.DialogInterface
+import android.os.Handler
 import android.os.Looper
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
@@ -203,6 +204,37 @@ class EditorFileSizeLimitTest {
 	}
 
 	@Test
+	fun `save all writes the right file when a tab closes just after the lookup`() {
+		val big = tempFolder.newFile("big.txt")
+		// Posts the close from inside the lookup, so it runs before any later main-thread step.
+		var armed = false
+		val edited =
+			object : File(tempFolder.newFile("edited.txt").path) {
+				override fun equals(other: Any?): Boolean {
+					if (armed) {
+						armed = false
+						Handler(Looper.getMainLooper()).post { activity.closeFile(0) {} }
+					}
+					return super.equals(other)
+				}
+
+				override fun hashCode() = super.hashCode()
+			}
+		val bigView = addFileTab(big)
+		val editedView = addFileTab(edited, modified = true)
+		coEvery { bigView.save() } answers {
+			armed = true
+			false
+		}
+		coEvery { editedView.save() } returns true
+
+		waitForCoroutinesOf { activity.lifecycleScope.launch { activity.saveAllResult(null) } }
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(edited)
+		coVerify(exactly = 1) { editedView.save() }
+	}
+
+	@Test
 	fun `a file exactly at the limit still reloads`() {
 		val file = tempFolder.newFile("limit.txt")
 		val view = addFileTab(file)
@@ -299,6 +331,29 @@ class EditorFileSizeLimitTest {
 		assertThat(DockingManager.windows.value).isEmpty()
 		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(big)
 		assertThat(errors.single()).contains("big.txt")
+	}
+
+	@Test
+	fun `unsaved text over the limit is saved but stays docked`() {
+		ShadowSettings.setCanDrawOverlays(true)
+		val file = tempFolder.newFile("grown.txt")
+		var modified = true
+		val view = addFileTab(file)
+		every { view.isModified } answers { modified }
+		coEvery { view.save() } answers {
+			setSize(file, MAX_EDITOR_FILE_BYTES + 1)
+			modified = false
+			true
+		}
+		activity.editorViewModel.areFilesModified = true
+
+		waitForCoroutinesOf { IdeFloatingTabController(activity).undock(0) }
+
+		coVerify(exactly = 1) { view.save() }
+		assertThat(DockingManager.windows.value).isEmpty()
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(file)
+		assertThat(activity.editorViewModel.areFilesModified).isFalse()
+		assertThat(errors.single()).contains("grown.txt")
 	}
 
 	private fun setBindingView(

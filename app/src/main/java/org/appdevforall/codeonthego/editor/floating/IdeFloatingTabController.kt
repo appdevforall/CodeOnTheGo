@@ -53,11 +53,13 @@ class IdeFloatingTabController(
 		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
 			val wasModified = panel.isModified
-			val saved = panel.save()
+			val saved = activity.saveFileResult(file)
 			if (wasModified && !saved) {
 				Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
 				return@launch
 			}
+			// Again, now that unsaved text is on disk: it can be larger than the file it replaced.
+			if (activity.refuseIfTooLarge(file)) return@launch
 			panel.markAsSaved()
 			// Looked up again: another tab can have closed during the save.
 			activity.closeFile(activity.findIndexOfEditorByFile(file)) {}
