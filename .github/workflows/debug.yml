@@ -11,12 +11,13 @@ on:
   workflow_dispatch: { }
 
 # A newer run on a branch cancels that branch's older ones, so a queued run does not take a runner
-# for a commit that was already superseded (ADFA-7581). On stage only the queued run is replaced,
-# never one in progress: a cancel mid-deploy can upload to Firebase without setting the Jira fix
-# version. Both triggers run on a branch ref, so github.ref is the branch for either.
+# for a commit that was already superseded (ADFA-7581). Every stage run gets a group of its own, so
+# none is cancelled or replaced: each one sets the Jira fix version of the ticket it merged, and a
+# group keeps only its newest queued run. Both triggers run on a branch ref, so github.ref is the
+# branch for either.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/stage' }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/stage' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
