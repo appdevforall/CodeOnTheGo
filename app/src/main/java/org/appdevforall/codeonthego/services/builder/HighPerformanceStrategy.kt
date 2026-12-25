@@ -9,7 +9,11 @@ import kotlin.math.min
  */
 object HighPerformanceStrategy : GradleTuningStrategy {
 	const val GRADLE_MEM_TO_XMX_FACTOR = 0.4
-	const val GRADLE_METASPACE_MB = 384
+
+	// 384m died in OutOfMemoryError: Metaspace building a large multi-module project on a
+	// 12GB device. Metaspace is committed only as classes load, so the higher cap costs
+	// nothing on builds that do not need it.
+	const val GRADLE_METASPACE_MB = 1024
 	const val GRADLE_CODE_CACHE_MB = 256
 
 	// 6GB+ devices can afford a generous timeout: a warm daemon skips the
@@ -21,7 +25,8 @@ object HighPerformanceStrategy : GradleTuningStrategy {
 	const val GRADLE_MEM_PER_WORKER = 512
 	const val GRADLE_CONF_CACHE_MEM_REQUIRED_MB = 6 * 1024 // 6GB
 
-	const val KOTLIN_METASPACE_MB = 128
+	// See BalancedStrategy.KOTLIN_METASPACE_MB: 128m Metaspace-OOMs the Kotlin daemon.
+	const val KOTLIN_METASPACE_MB = GRADLE_METASPACE_MB
 	const val KOTLIN_CODE_CACHE_MB = 128
 
 	const val AAPT2_MIN_THREADS = 2
