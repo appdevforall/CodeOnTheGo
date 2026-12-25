@@ -117,7 +117,7 @@ class InstantWipeArmingTest {
 			assertThat(outside.ended.isCompleted).isFalse()
 			val notice = awaitDialog(before) { it.message().contains("secret.git") }
 			assertThat(notice.message()).contains(outside.dir.path)
-			assertThat(notice.message()).contains("is deleting what it wrote")
+			assertThat(notice.message()).contains("is deleting the files that the clone wrote")
 		} finally {
 			RunningClones.end(outside)
 			RunningClones.end(inside)
