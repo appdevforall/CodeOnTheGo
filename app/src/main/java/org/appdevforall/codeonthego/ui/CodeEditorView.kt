@@ -425,20 +425,21 @@ class CodeEditorView(
 					// be called on the same thread
 					text.writeTo(file, this@CodeEditorView::updateReadWriteProgress)
 				}
+				// Before typing is allowed again: text typed after the write is not saved.
+				_binding?.editor?.markUnmodified()
 			}
 
 			_binding?.rwProgress?.isVisible = false
 		}
 
 		try {
-			markUnmodified()
 			notifySaved()
 		} finally {
 			onSaved()
 			// Here, not from DocumentSaveEvent: the editor also posts that on every Enter, with nothing
-			// written. After markUnmodified(), so a listener asking whether the file is modified hears
-			// no; in finally, because that throws once the tab is closed mid-save, though the file is
-			// written. A failure here must not fail the save.
+			// written. The editor is unmodified by now, so a listener asking whether the file is modified
+			// hears no; in finally, because notifySaved() throws once the tab is closed mid-save, though
+			// the file is written. A failure here must not fail the save.
 			runCatching { PluginWorkspaceEvents.getInstance().fileSaved(file) }
 				.onFailure { log.error("Failed to report a save to plugins", it) }
 		}

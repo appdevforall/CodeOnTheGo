@@ -1782,10 +1782,10 @@ open class EditorHandlerActivity :
 					frag.save()
 				} catch (err: IllegalStateException) {
 					// The only IllegalStateException [CodeEditorView.save] can raise is its
-					// `binding` getter's "Binding has been destroyed", and the two calls that
-					// go through it - markUnmodified() and notifySaved() - both run *after* the
-					// write (the write section itself uses the nullable `_binding?`). So a tab
-					// closed mid-save loses its bookkeeping, not its bytes.
+					// `binding` getter's "Binding has been destroyed", and the one call that
+					// goes through it - notifySaved() - runs *after* the write (the write
+					// section itself uses the nullable `_binding?`). So a tab closed mid-save
+					// loses its bookkeeping, not its bytes.
 					log.warn("Editor for {} was disposed after its write completed", fileName, err)
 					return@withContext if (savedFile.exists()) {
 						FileSaveOutcome.WRITTEN

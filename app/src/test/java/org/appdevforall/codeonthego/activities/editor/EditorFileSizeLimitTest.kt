@@ -14,7 +14,10 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,6 +61,7 @@ import org.robolectric.shadows.ShadowSettings
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 /** ADFA-7479: a file over the size limit must not be loaded, however the editor gets to it. */
 @RunWith(RobolectricTestRunner::class)
@@ -373,6 +377,48 @@ class EditorFileSizeLimitTest {
 		assertThat(unsavedEdits).isEqualTo(0)
 		assertThat(DockingManager.windows.value).hasSize(1)
 		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+	}
+
+	@Test
+	fun `text typed as soon as a save allows typing again is still unsaved`() {
+		val file = tempFolder.newFile("notes.txt").apply { writeText("old") }
+		activity.setTheme(R.style.Theme_AndroidIDE)
+		val view = CodeEditorView(activity, file, Range.NONE) {}
+		val editor = view.editor!!
+		waitUntil { editor.text.toString() == "old" && editor.isEditable && !view.isModified }
+		editor.setText("edited")
+		editor.markModified()
+
+		// save() resumes here, off the main thread, right after it allows typing again.
+		var typed = false
+		val typesOnResume =
+			object : CoroutineDispatcher() {
+				override fun dispatch(
+					context: CoroutineContext,
+					block: Runnable,
+				) {
+					if (!typed && editor.isEditable && file.readText() == "edited") {
+						typed = true
+						editor.text.insert(0, 0, "more ")
+					}
+					Dispatchers.IO.dispatch(context, block)
+				}
+			}
+		val save = CoroutineScope(typesOnResume).async { view.save() }
+		waitUntil { save.isCompleted }
+
+		assertThat(typed).isTrue()
+		assertThat(view.isModified).isTrue()
+		assertThat(file.readText()).isEqualTo("edited")
+	}
+
+	private fun waitUntil(condition: () -> Boolean) {
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (!condition()) {
+			check(System.nanoTime() < deadline) { "Timed out" }
+			shadowOf(Looper.getMainLooper()).idle()
+			Thread.sleep(10)
+		}
 	}
 
 	private fun setBindingView(
