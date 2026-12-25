@@ -85,6 +85,24 @@ class ThreeFingerTapDetectorTest {
 	}
 
 	@Test
+	fun `the drift limit follows a display size change after the detector was made`() {
+		var detected = false
+		val detector = GestureDetectorHelper.ThreeFingerTapDetector(context) { detected = true }
+		val metrics = context.resources.displayMetrics
+		val density = metrics.density
+		try {
+			// Made at density 1, then the display size grows to density 2: a drift of one and a half times
+			// the old limit is within the new one.
+			metrics.density = 2f
+			val driftedX = 100f + GestureDetectorHelper.MAX_TAP_DRIFT_DP * 1.5f
+			feedThreeFingerTap(detector, downTime = 0, upTime = 300, moveToForFirstPointer = driftedX to 100f)
+		} finally {
+			metrics.density = density
+		}
+		assertThat(detected).isTrue()
+	}
+
+	@Test
 	fun `fewer than three pointers is rejected`() {
 		var detected = false
 		val detector = GestureDetectorHelper.ThreeFingerTapDetector(context) { detected = true }

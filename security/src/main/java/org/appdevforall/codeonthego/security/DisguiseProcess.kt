@@ -34,6 +34,9 @@ import kotlin.system.exitProcess
 object DisguiseProcess {
 	private const val SUFFIX = ":disguise"
 
+	/** The wiper's process ([WiperService]), which, like this one, runs nothing of the IDE. */
+	private const val WIPER = ":wiper"
+
 	/** This process's name. A test replaces it. */
 	internal var processName: () -> String? = { Application.getProcessName() }
 
@@ -46,18 +49,33 @@ object DisguiseProcess {
 		context: Context,
 	): Boolean = process == context.packageName + SUFFIX
 
+	/** Whether this is the disguise's process or the wiper's. The Application asks, to start nothing of the IDE in either. */
+	fun isApart(context: Context): Boolean = runsApart(processName(), context.packageName)
+
+	/**
+	 * Whether [process] is the disguise's or the wiper's: no kill ends them but their own, and nothing
+	 * switches their components off.
+	 */
+	internal fun runsApart(
+		process: String?,
+		packageName: String,
+	): Boolean = process == packageName + SUFFIX || process == packageName + WIPER
+
 	/**
 	 * Kills the IDE's processes and clears what they posted, stopping once `keepGoing` is false: the
 	 * disguise has ended meanwhile, and the exit gesture starts the IDE. A test replaces it.
 	 */
 	internal var killIde: (Context, keepGoing: () -> Boolean) -> Unit = { context, keepGoing ->
-		AppProcessKiller.killOthers(keepGoing)
+		AppProcessKiller.killOthers(context, keepGoing)
 		// What the IDE posted outlives it; a foreground service's notification goes with its service.
 		NotificationManagerCompat.from(context).cancelAll()
 	}
 
-	/** Whether the disguise is still up. A test replaces it. A flag that can't be read says it is. */
-	internal var hidden: () -> Boolean = { runCatching { InstantHide.state.hidden }.getOrDefault(true) }
+	/**
+	 * Whether the disguise is still up: hidden, or wiped for good, whose settings, the hidden flag among
+	 * them, the wipe deleted. A test replaces it. A check that fails says it is.
+	 */
+	internal var hidden: (Context) -> Boolean = { runCatching { InstantHide.isHidden(it) }.getOrDefault(true) }
 
 	/**
 	 * Ends the IDE, on a thread of its own: the kill waits for the processes to exit. Only in the
@@ -68,8 +86,8 @@ object DisguiseProcess {
 		if (!isCurrent(context)) return
 		val app = context.applicationContext
 		Thread({
-			runCatching { killIde(app) { hidden() } }
-			IdeComponents.switchOff(app, hidden)
+			runCatching { killIde(app) { hidden(app) } }
+			IdeComponents.switchOff(app) { hidden(app) }
 		}, "EndIde").start()
 	}
 
@@ -82,11 +100,11 @@ object DisguiseProcess {
 		context: Context,
 		saved: Boolean = true,
 	) {
-		if (isCurrent(context)) return
+		if (isApart(context)) return
 		val app = context.applicationContext
 		// A hidden flag that wasn't saved reads as no hide, so it can't tell this hide from one the user has
 		// left: the end then goes through whatever it reads.
-		val stillHidden: () -> Boolean = if (saved) ({ hidden() }) else ({ true })
+		val stillHidden: () -> Boolean = if (saved) ({ hidden(app) }) else ({ true })
 		Thread({
 			runCatching { killIde(app, stillHidden) }
 			runCatching { IdeComponents.switchOff(app, stillHidden) }
@@ -106,9 +124,9 @@ object DisguiseProcess {
 	internal var exit: () -> Unit = { exitProcess(0) }
 
 	/**
-	 * Ends the disguise's process once the exit gesture has started the IDE, so the next hide starts a
-	 * fresh one. This one read the settings before the IDE ran again: a stale copy would miss a feature
-	 * turned on since, and writing it back would undo the settings changed since.
+	 * Ends the disguise's process once the exit gesture has started the IDE, so the next hide shows the game
+	 * in a fresh one, which the IDE loads again ([DisguiseLink]) and which keeps nothing this one worked out
+	 * once for its whole life ([Neutralization]).
 	 */
 	fun endAfterExit(context: Context) {
 		if (isCurrent(context)) exit()

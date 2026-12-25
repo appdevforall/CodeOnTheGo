@@ -18,17 +18,31 @@
 package org.appdevforall.codeonthego.preferences
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BulletSpan
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
+import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.DisguiseLink
+import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.WipePracticeActivity
+import org.appdevforall.codeonthego.security.WiperLink
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_SECURITY
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.utils.flashError
+import org.appdevforall.codeonthego.viewmodel.RunningClones
 
 @Parcelize
 class SecurityPreferencesScreen(
@@ -54,11 +68,12 @@ class EmergencyHidingConfig(
 
 	init {
 		addPreference(InstantHide())
+		addPreference(InstantWipe())
 	}
 }
 
 /**
- * The warnings, under a heading that names the feature they apply to: right below the last switch, they
+ * The warnings, under a heading that names both features they apply to: right below the last switch, they
  * read as that switch's alone.
  */
 @Parcelize
@@ -74,8 +89,8 @@ class SecurityWarnings(
 }
 
 /**
- * Says to close a dialog or menu before the gesture: each is a window of its own and takes the touches, so
- * the watcher on the screen below never sees them. Bold and red, so it is not read past.
+ * Says to close a dialog or menu before either gesture: each is a window of its own and takes the touches,
+ * so the watcher on the screen below never sees them. Bold and red, so it is not read past.
  */
 @Parcelize
 class DialogsWarning(
@@ -99,7 +114,8 @@ class DialogsWarning(
 
 /**
  * Says that the apps the user built and installed stay in view, and to uninstall them: each is an app of
- * its own, and Android lets one app uninstall another only once the user confirms.
+ * its own, and Android lets one app uninstall another only once the user confirms. Also that the app
+ * stays, as the game. One bullet per line of the summary.
  */
 @Parcelize
 class BuiltAppsNotice(
@@ -107,7 +123,37 @@ class BuiltAppsNotice(
 	override val title: Int = R.string.idepref_security_builtApps_title,
 	override val summary: Int? = R.string.idepref_security_builtApps_summary,
 ) : SimplePreference() {
-	override fun onCreatePreference(context: Context): Preference = super.onCreatePreference(context).apply { isSelectable = false }
+	override fun onCreatePreference(context: Context): Preference =
+		object : Preference(context) {
+			override fun onBindViewHolder(holder: PreferenceViewHolder) {
+				super.onBindViewHolder(holder)
+				val text = holder.findViewById(android.R.id.summary) as? TextView ?: return
+				// The standard row cuts a summary at 10 lines, which this one passes at twice the font size.
+				text.maxLines = Int.MAX_VALUE
+				text.text = bulleted(text.text, text)
+			}
+		}.apply { isSelectable = false }
+}
+
+/** Each line of [lines] as a bullet in [view]'s text color; a line that wraps stays indented under its bullet. */
+internal fun bulleted(
+	lines: CharSequence,
+	view: TextView,
+): CharSequence {
+	val dp = view.resources.displayMetrics.density
+	val out = SpannableStringBuilder()
+	lines.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
+		if (out.isNotEmpty()) out.append('\n')
+		val start = out.length
+		out.append(line)
+		out.setSpan(
+			BulletSpan((8 * dp).toInt(), view.currentTextColor, (3 * dp).toInt()),
+			start,
+			out.length,
+			Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+		)
+	}
+	return out
 }
 
 /**
@@ -138,11 +184,74 @@ class InstantHide(
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		SecurityPreferences.instantHideEnabled =
 			newValue as Boolean? ?: SecurityPreferences.instantHideEnabled
+		DisguiseLink.update(preference.context)
 		if (newValue == true) TelemetryOff.apply()
 		// Every window with a controller now, not just this Settings one: on a large screen another IDE
 		// window can stay resumed beside it, and would otherwise get FLAG_SECURE and its triggers only on
 		// its next resume. Also clears both at once when the user turns it back off.
 		InstantHide.armedChanged()
+		if (newValue == true) {
+			// Offer a safe rehearsal of the eyes-free hide and exit gestures (nothing is hidden there).
+			preference.context.startActivity(Intent(preference.context, HidePracticeActivity::class.java))
+		}
 		return true
+	}
+}
+
+@Parcelize
+class InstantWipe(
+	override val key: String = SecurityPreferences.INSTANT_WIPE,
+	override val title: Int = R.string.idepref_security_instantWipe_title,
+	override val summary: Int? = R.string.idepref_security_instantWipe_summary,
+) : SwitchPreference() {
+
+	override fun onCreatePreference(context: Context): Preference {
+		val pref = wholeSummarySwitch(context)
+		pref.isChecked = SecurityPreferences.instantWipeEnabled
+		// An offer the screen lost before it was answered comes back.
+		OutsideProjectsOffer.showIfPending(context) { practice(context) }
+		return pref
+	}
+
+	// A safe rehearsal of the irreversible gesture (nothing is wiped there).
+	private fun practice(context: Context) = context.startActivity(Intent(context, WipePracticeActivity::class.java))
+
+	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
+		val switch = preference as? androidx.preference.SwitchPreference
+		if (newValue != true) {
+			// Disarming is immediate and needs no confirmation. What a delete outside the projects folder
+			// left is the user's again.
+			SecurityPreferences.instantWipeEnabled = false
+			OutsideDeletes.clear(preference.context)
+			WiperLink.unbind(preference.context)
+			DisguiseLink.update(preference.context)
+			return true
+		}
+		// A project open outside the projects folder would stay open, and a wipe would leave it.
+		OutsideProjectsOffer.openProjectOutside()?.let { open ->
+			flashError(preference.context.getString(R.string.instant_wipe_close_project_first, open.name, projectsRoot().name))
+			return false
+		}
+		// Arming is destructive and has no per-trigger confirmation, so gate it behind an explicit,
+		// non-dismissable warning. Reject the toggle now; only the dialog's positive button actually
+		// arms and re-checks the switch.
+		MaterialAlertDialogBuilder(preference.context)
+			.setTitle(R.string.instant_wipe_arm_title)
+			.setMessage(R.string.instant_wipe_arm_message)
+			.setCancelable(false)
+			.setNegativeButton(android.R.string.cancel) { _, _ -> switch?.isChecked = false }
+			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->
+				SecurityPreferences.instantWipeEnabled = true
+				switch?.isChecked = true
+				WiperLink.bind(preference.context)
+				DisguiseLink.update(preference.context)
+				// A clone outside the projects folder would outlive a wipe: it stops, and its work goes.
+				StoppedClonesNotice.show(preference.context, RunningClones.stopOutside(projectsRoot()))
+				TelemetryOff.apply()
+				CredentialProtectedApplicationLoader.eraseCrashLog()
+				OutsideProjectsOffer.show(preference.context) { practice(preference.context) }
+			}
+			.show()
+		return false
 	}
 }

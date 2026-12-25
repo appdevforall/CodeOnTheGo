@@ -32,6 +32,7 @@ import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.permission.OverlayPermission
 import org.appdevforall.codeonthego.floating.service.FloatingTabService
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.security.Neutralization
 import org.appdevforall.codeonthego.ui.CodeEditorView
 import org.junit.After
 import org.junit.Before
@@ -96,6 +97,23 @@ class UndockDuringInstantHideTest {
 		assertThat(DockingManager.windows.value).isEmpty()
 		verify(exactly = 0) { FloatingTabService.ensureRunning(any()) }
 		verify(exactly = 0) { activity.closeFile(any(), any()) }
+	}
+
+	@Test
+	fun `a file whose save finishes after Instant Wipe started is not floated`() {
+		coEvery { panel.save() } answers {
+			// The wipe starts while the save is in progress; its last step clears the hidden flag with the
+			// other settings.
+			Neutralization.markNeutralized(activity)
+			SecurityPreferences.isHiddenStateActive = false
+			true
+		}
+
+		IdeFloatingTabController(activity).undock(0)
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(DockingManager.windows.value).isEmpty()
+		verify(exactly = 0) { FloatingTabService.ensureRunning(any()) }
 	}
 
 	@Test

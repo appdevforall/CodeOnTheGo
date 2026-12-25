@@ -42,7 +42,8 @@ import org.appdevforall.codeonthego.resources.R as ResR
  *
  * @param gesturesEnabled false where the triggers must not fire, read at each trigger; FLAG_SECURE still
  *   applies.
- * @param onHide runs on every hide, before the disguise starts.
+ * @param onHide covers what outlives the activity (floating windows, notifications); runs on every
+ *   hide, before the disguise starts.
  */
 internal class SecurityController(
 	private val activity: Activity,
@@ -54,7 +55,9 @@ internal class SecurityController(
 		private const val TAG = "SecurityController"
 	}
 
-	private val enabled: Boolean get() = state.armed
+	// A read that fails counts as on, so every trigger still hides or wipes: an error hides or wipes.
+	private val enabled: Boolean get() = runCatching { state.armed }.getOrDefault(true)
+	private val wipeEnabled: Boolean get() = runCatching { state.wipeArmed }.getOrDefault(true)
 
 	private val triggersOn: Boolean get() = enabled && gesturesEnabled()
 
@@ -62,6 +65,10 @@ internal class SecurityController(
 
 	private var hideDetector: GestureDetectorHelper.ThreeFingerTapDetector? = null
 	private var screenOffReceiver: BroadcastReceiver? = null
+
+	// Created once (the circle detector is stateless between strokes); fed only while Instant Wipe is
+	// armed. Independent of Instant Hide -- the two features arm separately.
+	private val wipeDetector = GestureDetectorHelper.CircleGestureDetector(activity) { triggerInstantWipe() }
 
 	private val sensorManager = activity.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 	private val gravitySensor =
@@ -150,27 +157,30 @@ internal class SecurityController(
 	}
 
 	fun onTouchEvent(ev: MotionEvent) {
-		if (!triggersOn) return
-		hideDetector?.onTouchEvent(ev)
+		if (!gesturesEnabled()) return
+		if (enabled) hideDetector?.onTouchEvent(ev)
+		if (wipeEnabled) wipeDetector.onTouchEvent(ev)
 	}
 
 	private fun triggerInstantHide() {
 		// Every IDE activity keeps a screen-off receiver while paused, so one broadcast reaches them all;
 		// the first hides, and a second would restart the disguise and reset its puzzle.
 		// A hidden flag that can't be read or saved goes on to hide.
-		if (!enabled || runCatching { state.hidden }.getOrDefault(false) || activity.isFinishing) return
+		if (activity.isFinishing || !enabled || runCatching { state.hidden }.getOrDefault(false)) return
 		val saved = runCatching { state.hidden = true }.onFailure { e -> Log.w(TAG, "Failed to record the hidden state", e) }.isSuccess
 		LauncherAliasManager.setStealthMode(activity, true)
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
 		// Best effort: one failing clean-up must not keep the disguise from starting.
 		runCatching { onHide(activity.applicationContext) }
-			.onFailure { e -> Log.e(TAG, "Failed to close the app's floating windows on hide", e) }
-		runCatching { NeutralNotifications.mask(activity) }
-			.onFailure { e -> Log.e(TAG, "Failed to mask the notifications on hide", e) }
 		// Android refused the disguise, or the start threw: the IDE ends itself rather than run on behind the
 		// hide. The disguise shows the next time the app is opened. A flag that wasn't saved can't tell the
 		// disguise to end the IDE either, so the IDE ends itself then too, whatever the flag reads.
 		val shown = runCatching { InstantHide.showDisguise(activity, InstantHide.newDisguiseIntent(activity)) }.getOrDefault(false)
 		if (!shown || !saved) DisguiseProcess.endIdeHere(activity.applicationContext, saved)
+	}
+
+	private fun triggerInstantWipe() {
+		if (activity.isFinishing || !wipeEnabled) return
+		(activity.applicationContext as? WipeServiceProvider)?.wipeService?.trigger(activity)
 	}
 }

@@ -17,6 +17,7 @@
 
 package org.appdevforall.codeonthego.security
 
+import android.content.Context
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 
 /**
@@ -27,16 +28,38 @@ internal interface HideState {
 	/** The user has armed Instant Hide. */
 	val armed: Boolean
 
+	/** The user has armed Instant Wipe (ADFA-6510), which arms separately. */
+	val wipeArmed: Boolean
+
 	/** The disguise is engaged. */
 	var hidden: Boolean
+
+	/**
+	 * Instant Wipe (ADFA-6510) has neutralized this install, or its markers were stripped while the
+	 * stealth alias stayed (the tamper fingerprint): it is the disguise for good, whatever [hidden] says.
+	 * Answered from [Neutralization], which checks once per process.
+	 */
+	fun neutralized(context: Context): Boolean
+
+	/**
+	 * Reads the flags again if another process changed them since this one read them; reads in between
+	 * come from memory.
+	 */
+	fun reread() = Unit
 }
 
 internal object PreferencesHideState : HideState {
 	override val armed: Boolean get() = SecurityPreferences.instantHideEnabled
+
+	override val wipeArmed: Boolean get() = SecurityPreferences.instantWipeEnabled
 
 	override var hidden: Boolean
 		get() = SecurityPreferences.isHiddenStateActive
 		set(value) {
 			SecurityPreferences.isHiddenStateActive = value
 		}
+
+	override fun neutralized(context: Context): Boolean = Neutralization.isNeutralized(context)
+
+	override fun reread() = SecurityPreferences.reread()
 }

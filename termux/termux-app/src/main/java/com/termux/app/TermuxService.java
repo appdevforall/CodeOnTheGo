@@ -16,7 +16,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences;
+import org.appdevforall.codeonthego.security.InstantHide;
 import com.termux.R;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
@@ -800,8 +800,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE);
 
         // Instant Hide (ADFA-40): while disguised, name the disguise and nothing of the sessions. The
-        // content intent stays: opening the terminal then shows the disguise instead.
-        if (SecurityPreferences.INSTANCE.isHiddenStateActive()) {
+        // content intent stays: opening the terminal then shows the disguise instead. Disguised by a hide
+        // or by a wipe (ADFA-6510), whose hidden flag may not have been saved: InstantHide asks both.
+        if (InstantHide.INSTANCE.isHidden(this)) {
             return new Notification.Builder(this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(org.appdevforall.codeonthego.resources.R.drawable.ic_stealth_notification)
                 .setContentTitle(getString(org.appdevforall.codeonthego.resources.R.string.stealth_app_name))
@@ -884,7 +885,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             // Instant Hide (ADFA-40): the hide path sets the flag and then masks without taking this
             // lock, so a hide can start after buildNotification() read the flag and mask before the
             // notify above. Publish again; buildNotification() then returns the neutral one.
-            if (SecurityPreferences.INSTANCE.isHiddenStateActive()) {
+            if (InstantHide.INSTANCE.isHidden(this)) {
                 notificationManager.notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
             }
         }

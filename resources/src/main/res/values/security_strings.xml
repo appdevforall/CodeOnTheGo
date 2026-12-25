@@ -11,23 +11,77 @@
 	<string name="idepref_security_instantHide_summary">Disguise the app as a puzzle game on a three-finger tap, screen off, or face-down. A
 		slow double three-finger tap returns to the IDE. Instant Hide closes all open files, and changes you did not save
 		are lost.</string>
-	<!-- Heading of the warnings below the switch, naming the feature they apply to. -->
-	<string name="idepref_security_warnings_group">Warnings for Instant Hide</string>
-	<!-- Below the switch, always shown in bold red: a dialog or menu is a window of its own and takes the touches, so the
-		gesture is not seen until it is closed. -->
+	<string name="idepref_security_instantWipe_title">Instant Wipe</string>
+	<string name="idepref_security_instantWipe_summary">Permanently delete all projects and everything else the app keeps on a full-circle gesture.
+		Instant, with no confirmation and no undo.</string>
+	<!-- Heading of the warnings below the switches, naming both features they apply to. -->
+	<string name="idepref_security_warnings_group">Warnings for Instant Hide and Instant Wipe</string>
+	<!-- Below the switches, always shown in bold red: a dialog or menu is a window of its own and takes the touches, so
+		neither gesture is seen until it is closed. -->
 	<string name="idepref_security_dialogs_title">Close dialogs first</string>
-	<string name="idepref_security_dialogs_summary">The three-finger tap does not work while a dialog or menu is open. Close the dialog or
-		menu first with Back, or with the dialog\'s Cancel button.</string>
-	<!-- Below the switch, always shown: an app the user built and installed is a separate app, which no disguise reaches. -->
-	<string name="idepref_security_builtApps_title">Apps you built</string>
-	<string name="idepref_security_builtApps_summary">Instant Hide doesn\'t hide apps you built and installed: anyone who looks through the
-		phone can see them. You must uninstall them.</string>
+	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle do not work while a dialog or menu is open. Close
+		the dialog or menu first with Back, or with the dialog\'s Cancel button.</string>
+	<!-- Below the switches, always shown: what neither feature removes (an app the user built and installed is a separate
+		app, and Code on the Go itself stays). Each line (after \n) shows as a bullet. -->
+	<string name="idepref_security_builtApps_title">Limits</string>
+	<string name="idepref_security_builtApps_summary">Apps you built and installed are not hidden or deleted. You must uninstall them.
+		\nCode on the Go stays on the phone, disguised as the puzzle game.</string>
+
+	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation. It says "delete", not "securely
+		erase": nothing is overwritten. -->
+	<string name="instant_wipe_arm_title">Enable Instant Wipe?</string>
+	<string name="instant_wipe_arm_message">While Instant Wipe is on, drawing a full circle anywhere in the app at once deletes all your
+		projects and everything else the app keeps, including the terminal\'s files, SSH keys, and Git logins and
+		settings. There is no confirmation and no undo. The app then stays a puzzle game. To use the IDE again,
+		uninstall Code on the Go, then install Code on the Go again. The phone\'s app settings still show the name
+		Code on the Go, so a competent investigator can find the app.</string>
+	<string name="instant_wipe_arm_confirm">Enable</string>
+
+	<!-- Of the user's projects, Instant Wipe deletes only those in the projects folder (%1$s is its name), so while it is
+		on no project may live elsewhere. -->
+	<string name="instant_wipe_outside_blocked">Instant Wipe is on, so projects can only be opened, created or cloned in %1$s.</string>
+	<string name="instant_wipe_close_project_first">Close %1$s first. This project is outside %2$s, so Instant Wipe could not delete the
+		project.</string>
+	<string name="instant_wipe_outside_title">Projects outside %1$s</string>
+	<string name="instant_wipe_outside_message">Instant Wipe deletes projects only in %1$s. These are elsewhere, so a wipe would leave
+		them, and they can\'t be opened while Instant Wipe is on:\n\n%2$s\n\nDelete them now?</string>
+	<string name="instant_wipe_outside_delete">Delete</string>
+	<string name="instant_wipe_outside_keep">Keep</string>
+	<string name="instant_wipe_outside_confirm_title">Delete permanently?</string>
+	<string name="instant_wipe_outside_confirm_message">This deletes these folders and everything in them. There is no undo.\n\n%1$s</string>
+	<string name="instant_wipe_outside_confirm">Delete permanently</string>
+	<string name="instant_wipe_outside_deleted">Deleted the projects outside %1$s.</string>
+	<string name="instant_wipe_outside_failed">Could not delete:\n%1$s</string>
+	<string name="instant_wipe_clone_stopped_title">Clone stopped</string>
+	<!-- A clone running outside the projects folder as Instant Wipe is turned on: %1$s is the repository URL, %2$s the folder
+		it was cloning into, %3$s the projects folder's name. The clone screen says it once the delete has ended. -->
+	<string name="instant_wipe_clone_stopped">Instant Wipe stopped the clone of %1$s into %2$s and deleted the files that the clone
+		wrote. While Instant Wipe is on, projects can only be in %3$s.</string>
+	<!-- The same, said by Settings as Instant Wipe is turned on, while the delete runs: %1$s, %2$s and %3$s as above. -->
+	<string name="instant_wipe_clone_stopping">Instant Wipe stopped the clone of %1$s into %2$s and is deleting the files that the
+		clone wrote. While Instant Wipe is on, projects can only be in %3$s.</string>
 
 	<!-- Asked before a build is copied to the Download folder while Instant Hide is on. -->
 	<string name="instant_security_copy_out_title">Copy out of the app?</string>
 	<string name="instant_security_copy_anyway">Copy anyway</string>
 	<string name="instant_hide_copy_out">Instant Hide won\'t hide this copy. The copy stays in the Download folder with the file name
 		unchanged, and anyone who looks through the phone\'s files can see the copy.</string>
+	<string name="instant_wipe_copy_out">Instant Wipe won\'t delete this copy. The copy stays in the Download folder with the file name
+		unchanged, and anyone who looks through the phone\'s files can see the copy.</string>
+	<string name="instant_security_copy_out_both">Instant Hide won\'t hide this copy, and Instant Wipe won\'t delete the copy. The copy
+		stays in the Download folder with the file name unchanged, and anyone who looks through the phone\'s files can see the
+		copy.</string>
+
+	<!-- Safe gesture rehearsal shown when arming Instant Hide; nothing is actually hidden. -->
+	<string name="practice_hide_instructions">Practice Instant Hide: tap the screen with three fingers at once to disguise the app.</string>
+	<string name="practice_hide_exit_instructions">Now the exit gesture: two three-finger taps in a row (a slow double tap) returns to the
+		IDE.</string>
+
+	<!-- Safe gesture rehearsal shown right after arming Instant Wipe; nothing is deleted. -->
+	<string name="practice_wipe_instructions">Practice Instant Wipe: with one finger, draw a single continuous circle spanning at least %1$d%%
+		of the screen width. This is a safe rehearsal -- nothing is deleted.</string>
+	<string name="gesture_success">Gesture recognized!</string>
+	<string name="gesture_success_with_check">✔ %1$s</string>
 
 	<!-- Cryptogram disguise. stealth_app_name is also the launcher label for the activity-aliases declared in the app manifest. -->
 	<string name="stealth_app_name">Code Breaker</string>

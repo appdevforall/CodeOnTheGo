@@ -50,10 +50,10 @@ class IdeFloatingTabController(
 		activity.lifecycleScope.launch {
 			val wasModified = panel.isModified
 			val saved = panel.save()
-			// Instant Hide may have started while the file was saving. Its clean-up closed only the
-			// floating windows that existed then, so floating this one now would put the editor above
-			// the disguise. The file stays docked, in an activity the hide is finishing.
-			if (InstantHide.isHidden) return@launch
+			// Instant Hide or Instant Wipe may have started while the file was saving. Its clean-up closed
+			// only the floating windows that existed then, so floating this one now would put the editor
+			// above the disguise. The file stays docked, in an activity the hide or wipe is finishing.
+			if (InstantHide.isHidden(activity)) return@launch
 			if (wasModified && !saved) {
 				Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
 				return@launch

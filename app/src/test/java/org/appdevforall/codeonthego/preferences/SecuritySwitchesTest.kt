@@ -28,6 +28,9 @@ class SecuritySwitchesTest {
 	@Test
 	fun `the Instant Hide switch shows all of its summary`() = checkWholeSummary(InstantHide())
 
+	@Test
+	fun `the Instant Wipe switch shows all of its summary`() = checkWholeSummary(InstantWipe())
+
 	private fun checkWholeSummary(switch: IPreference) {
 		val view = LayoutInflater.from(context).inflate(androidx.preference.R.layout.preference_material, null)
 		val summary = view.findViewById<TextView>(android.R.id.summary)

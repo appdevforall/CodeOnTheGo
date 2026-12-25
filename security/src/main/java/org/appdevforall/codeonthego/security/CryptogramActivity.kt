@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.security
 
 import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Build
@@ -33,6 +34,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.R
 import org.appdevforall.codeonthego.security.databinding.ActivityCryptogramBinding
 import org.appdevforall.codeonthego.resources.R as ResR
@@ -56,6 +58,21 @@ class CryptogramActivity : AppCompatActivity() {
 		private const val STATE_PUZZLE_INDEX = "puzzle_index"
 		private const val STATE_CIPHER = "cipher"
 		private const val STATE_REPLACEMENTS = "replacements"
+
+		/**
+		 * Makes the stealth icon the only launcher icon, healing a partial swap (ADFA-6507), while the
+		 * disguise is engaged: hidden or neutralized. A stealth icon tapped on an install that is neither is
+		 * left over from a restore that failed halfway, beside the real icon. Disabling the real icon there
+		 * would leave the tamper fingerprint once both features are off, locking an install that was never
+		 * wiped in the disguise. A hidden flag that can't be read counts as [InstantHide.failClosed] says, and
+		 * a neutralized check that fails counts as neutralized, even at the cost of that lockout.
+		 */
+		internal fun healLauncherIcons(
+			context: Context,
+			state: HideState = InstantHide.state,
+		) {
+			if (InstantHide.isHidden(context, state)) LauncherAliasManager.reconcile(context, disguiseActive = true)
+		}
 	}
 
 	private lateinit var binding: ActivityCryptogramBinding
@@ -93,9 +110,14 @@ class CryptogramActivity : AppCompatActivity() {
 	private val userReplacements = mutableMapOf<Char, Char>() // cipher -> user-entered letter
 
 	private lateinit var exitGestureDetector: GestureDetectorHelper.SlowDoubleThreeFingerTapDetector
+	private lateinit var wipeDetector: GestureDetectorHelper.CircleGestureDetector
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+		// First, before anything here can fail: the wipe this disguise was started for, or the rest of one
+		// cut short.
+		Wiper.startIfAsked(this)
+		rereadSettings()
 		binding = ActivityCryptogramBinding.inflate(layoutInflater)
 		setContentView(binding.root)
 
@@ -118,6 +140,12 @@ class CryptogramActivity : AppCompatActivity() {
 
 		exitGestureDetector =
 			GestureDetectorHelper.SlowDoubleThreeFingerTapDetector(this) { exitDisguiseMode() }
+		wipeDetector = GestureDetectorHelper.CircleGestureDetector(this) { triggerInstantWipe() }
+
+		// ADFA-6507 (wipe-aware reconcile): while hidden, wiped or tampered, the stealth alias must be the
+		// only launcher icon. This heals a partial swap that left the real icon, or no icon, and cannot
+		// restore the real one, so it can't break the disguise or the tamper signal.
+		healLauncherIcons(this)
 
 		binding.btnCheckSolution.setOnClickListener { checkSolution() }
 		binding.btnNextPuzzle.setOnClickListener {
@@ -157,6 +185,7 @@ class CryptogramActivity : AppCompatActivity() {
 
 	override fun onResume() {
 		super.onResume()
+		rereadSettings()
 		// Whenever the disguise is in front, nothing of the IDE runs behind it: not after a hide, nor after a
 		// link or the stealth icon started the IDE's process again to reach the disguise.
 		DisguiseProcess.endIde(this)
@@ -409,8 +438,22 @@ class CryptogramActivity : AppCompatActivity() {
 		binding.editReplacementLetter.clearFocus()
 	}
 
+	// This process runs none of InstantHide's callbacks, which read the settings again for the IDE's
+	// screens, and may have read them before the IDE changed them: it was loaded early, or left from an
+	// earlier game. A failure is left to the reads that follow, which count a failed read as on.
+	private fun rereadSettings() {
+		runCatching { InstantHide.state.reread() }
+	}
+
 	/** Leaves the disguise and returns to the IDE via its launcher entry point. */
 	private fun exitDisguiseMode() {
+		// A neutralized install must not be exitable (ADFA-6510 review F01): a marker, the markerless
+		// tamper signature (app data cleared to strip the markers while the stealth alias survived) that
+		// LauncherActivity also routes here, or a wipe still running in this process. The exit gesture must
+		// not bring back the torn-down, data-less IDE. A normally hidden, still-armed user has non-blank
+		// prefs and no marker, so the exit gesture works for them as before.
+		if (Neutralization.isNeutralized(this)) return
+
 		InstantHide.state.hidden = false
 		IdeComponents.switchOn(this)
 		LauncherAliasManager.setStealthMode(this, false)
@@ -429,6 +472,20 @@ class CryptogramActivity : AppCompatActivity() {
 
 	override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
 		exitGestureDetector.onTouchEvent(ev)
+		if (wipeArmed) {
+			wipeDetector.onTouchEvent(ev)
+		}
 		return super.dispatchTouchEvent(ev)
+	}
+
+	// A read that fails counts as on, so the gesture still wipes: an error wipes.
+	private val wipeArmed: Boolean get() = runCatching { SecurityPreferences.instantWipeEnabled }.getOrDefault(true)
+
+	private fun triggerInstantWipe() {
+		// A wiped install has been wiped, or is being wiped, in this process. A second trigger would write
+		// the hidden flag, and with it every setting this process read before the wipe deleted them. Not
+		// isNeutralized: it answers yes when its check fails, and the gesture would then never wipe.
+		if (!wipeArmed || isFinishing || Neutralization.isKnownWiped(this)) return
+		(applicationContext as? WipeServiceProvider)?.wipeService?.trigger(this)
 	}
 }

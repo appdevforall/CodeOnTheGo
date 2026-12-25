@@ -6,6 +6,15 @@ Breaker"), swaps the launcher name/icon, and masks the app in Recents. The disgu
 restarts and reboots until the user performs the exit gesture. Instant Hide is **off by default**;
 the user arms it in Settings → Security.
 
+**An error hides.** A user who armed Instant Hide or Instant Wipe may be in danger. A neutralized check
+that fails counts as neutralized (`Neutralization`). A hidden flag that can't be read counts as hidden
+while either feature is on, or when that can't be read either (`InstantHide.failClosed`), so a user who
+armed neither is not locked out by it. An arm flag that can't be read counts as on, so a trigger still
+hides or wipes. Locking the user in the disguise, or wiping their work, is the safer failure; there is
+no retry or recovery. The neutralized check that fails locks out even a user who armed neither: the
+tamper half of it, a `PackageManager` call, can't be told from a tamper, whose fingerprint is that
+neither feature reads as armed. The failed answer lasts as long as the process that found it.
+
 ## Triggers (when armed)
 
 Owned by `SecurityController`. `InstantHide.register`, called from `IDEApplication`, mounts one on
@@ -33,12 +42,12 @@ other tasks, finish the IDE screen. The disguise has a task affinity of its own 
 default alias makes Android remove the task that alias started, about a second later, with everything
 in it.
 
-While the flag is set, or the stealth icon is on, the same lifecycle callbacks send every activity but
-the disguise to it as it is created or resumed, so no entry point can surface IDE UI. The icon counts
-because it outlasts a flag that couldn't be saved; a launcher that can't be read counts as showing it.
-Entry points whose `onCreate` does work — `LauncherActivity`, `DeepLinkActivity`,
-`ExternalFileInstallActivity`, `CrashHandlerActivity` — also call `InstantHide.redirectIfHidden` and
-return, so the work never starts. The redirect reuses a running
+While the flag is set, the install is neutralized by Instant Wipe (below), or the stealth icon is on, the
+same lifecycle callbacks send every activity but the disguise to it as it is created or resumed, so no
+entry point can surface IDE UI. The icon counts because it outlasts a flag that couldn't be saved; a
+launcher that can't be read counts as showing it. Entry points whose `onCreate` does work —
+`LauncherActivity`, `DeepLinkActivity`, `ExternalFileInstallActivity`, `CrashHandlerActivity` — also
+call `InstantHide.redirectIfHidden` and return, so the work never starts. The redirect reuses a running
 disguise (`CLEAR_TOP | SINGLE_TOP`), so a link or file opened while hidden does not reset the puzzle.
 The redirect removes the entry point's own task too, so Recents keeps one card, the disguise's. The
 exit gesture (slow double three-finger tap) clears the flag, restores the default alias, returns to
@@ -52,13 +61,25 @@ the Gradle tooling server and daemons, the Termux shells and what they started),
 app's notifications. Nothing the IDE was doing gets the chance to save, clean up or show anything over
 the disguise: a build, a Git job, the terminal sessions and unsaved edits all end, on every hide,
 whatever triggered it. An IDE screen the stealth icon or a link opens while hidden starts the IDE's
-process again to reach the disguise, which ends it once more. The `Application` starts nothing of the
-IDE in `:disguise`, telemetry included, and a crash there ends it without the system's crash dialog,
-which would name the IDE. The hidden flag is written to disk before the hide goes on, since the IDE's
-process may be killed before a queued write lands. The exit gesture writes it the same way, starts
-the IDE fresh, and ends `:disguise`, so the next hide starts a fresh one: this one read the settings
-before the IDE ran again, and a stale copy would miss a feature turned on since, or undo settings
-changed since when written back.
+process again to reach the disguise, which ends it once more. The wiper's process, `:wiper`, is spared:
+loaded but not asked, it ends with the IDE's binding. The `Application` starts nothing of the IDE in
+`:disguise` or `:wiper`, telemetry included, and a crash there ends it without the system's crash dialog,
+which would name the IDE. While the IDE runs with Instant Hide or Instant Wipe on, it keeps `:disguise`
+loaded (`DisguiseService`, bound by `DisguiseLink` as the IDE starts and as either feature is turned on
+or off), so a hide shows the game without waiting for a process to start. The binding
+(`BIND_NOT_PERCEPTIBLE`) ranks it below the IDE, in front or in the background with a project open, so a
+phone short of memory reclaims it before the IDE (from Android 11; Android 10 only while the IDE is in
+front, and Android 9 ranks the two alike once the IDE leaves the screen); Android starts it again after a
+delay, a second at first and longer while memory is short or it keeps being reclaimed, and a hide in
+between starts the game's process itself, about a second slower. A process keeps what it read of the
+settings file and writes all of it back with any change, so Instant Hide's and Instant Wipe's settings
+(`SecurityPreferences`) are read again from the file, if another process changed it, as each screen opens
+and resumes (`InstantHide`; the game, whose process runs none of its callbacks, in `CryptogramActivity`)
+and before each write: a `:disguise` loaded early, or left from an earlier game, acts on what the IDE
+wrote since, and the exit does not undo it. Reads in between, such as the triggers' on every touch event,
+come from memory. The hidden flag is written to disk before the hide goes on, since the IDE's process may
+be killed before a queued write lands. The exit gesture writes it the same way, starts the IDE fresh, and
+ends `:disguise`, which the IDE loads again fresh.
 
 A write of the flag that fails, as on a full disk, leaves a flag that reads as no hide, which can tell
 neither the disguise to end the IDE nor the IDE's own end that it is still hidden: the IDE then ends
@@ -71,32 +92,33 @@ show the disguise: `showDisguise` finds no task of the disguise's. The IDE then 
 (`DisguiseProcess.endIdeHere`): it kills its other processes and switches off its components, as the
 disguise would, then SIGKILLs its own process. The phone wakes to the home screen, and the stealth icon
 opens the disguise. A start that throws, or app tasks that can't be read, count as refused too: the
-IDE ends either way. Had the game in fact started, the kill ends its process too, and the phone shows
-the home screen. A kill stops at once if the disguise ends meanwhile: the exit gesture starts the
+IDE ends either way. Had the game in fact started, it stays on screen: the kill spares the game's
+process and the wiper's. A kill stops at once if the disguise ends meanwhile: the exit gesture starts the
 IDE while the disguise may still be killing the old one.
 
 Once the IDE is ended, nothing may start its process again while the disguise is up. The same thread
 switches off every component of the app's that runs in the IDE's process (`IdeComponents`), so no
-broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, and the system
-file picker no longer lists the IDE's documents provider: that root, the terminal's home folder, showed
-under the app's real name and icon, and anyone could browse it while the app was hidden. The disguise's
-own process keeps its components, the stealth icon's `StealthSplashActivity` among them; the launcher
-aliases are `LauncherAliasManager`'s, and `LauncherActivity`, which the real icon opens, is left on. The exit switches the components back to what the manifest declares before it
+broadcast starts it (a restart's `BOOT_COMPLETED`), no other app opens a file with it, no app or
+`adb shell am start` starts `LauncherActivity`, which the real icon opens and which is exported, and the
+system file picker no longer lists the IDE's documents provider: that root, the terminal's home folder,
+showed under the app's real name and icon, and anyone could browse it while the app was hidden. The
+disguise's process and the wiper's keep their components, the stealth icon's `StealthSplashActivity`
+among them, which runs in `:disguise`; the launcher aliases are `LauncherAliasManager`'s. The exit switches the components back to what the manifest declares before it
 starts the IDE. Only WorkManager sets one of them at run time, its job service, which it switches on
 again whenever it starts. Both run under one lock, and a switch-off that comes after the exit leaves the
 components on.
 
 ## Telemetry
 
-Turning Instant Hide on turns telemetry off (`TelemetryOff`): the consent is recorded as declined in
+Turning Instant Hide or Instant Wipe on turns telemetry off (`TelemetryOff`): the consent is recorded as declined in
 device-protected storage, which the IDE reads before the phone is unlocked, so Sentry (to GlitchTip)
 and Firebase Analytics never start again; Sentry is closed, Firebase's own saved collection setting
 is turned off, and the help pages go offline, as for any decline. The IDE does the same as it starts,
-for an install that turned the feature on before this existed, and telemetry does not start while the
-feature is on, whatever the recorded consent says, in case that record was never written. Nor does
-it start before the first unlock after a boot, when the setting can't be read: a process started then
-starts it once the phone is unlocked, if the feature is off and consent allows. Nothing turns
-telemetry back on: consent is asked only at setup. While the feature is on, a build does not upload
+for an install that turned the feature on before this existed, and telemetry does not start while
+either feature is on, whatever the recorded consent says, in case that record was never written. Nor
+does it start before the first unlock after a boot, when the settings can't be read: a process started
+then starts it once the phone is unlocked, if neither feature is on and consent allows. Nothing turns
+telemetry back on: consent is asked only at setup. While either feature is on, a build does not upload
 a Gradle build scan (`--scan` sends the build's details, project names included), whatever the build
 setting says.
 
@@ -115,11 +137,20 @@ After the exit gesture each shows its own again on its next update.
 The real launcher activity is `LauncherActivity`, with no launcher filter. The default alias is named
 `org.appdevforall.codeonthego.activities.SplashActivity`, the launcher component from before Instant
 Hide, so `adb shell am start -n` commands that name it keep working. The five stealth aliases target
-`StealthSplashActivity`, in `:disguise`, whose splash theme (`AppTheme.Splash.Stealth`) has no Code On
-the Go logo: the system paints the starting window from the activity's theme before any app code runs,
-and `LauncherActivity`'s shows the IDE's. It shows the disguise and starts nothing of the IDE. It is not
-exported, so no other app can start it and, through `showDisguise`, close the IDE. The disguise's
-Recents entry uses this device's stealth alias icon (`LauncherAliasManager.stealthIcon`).
+`StealthSplashActivity`. The disguise's Recents entry uses this device's stealth alias icon
+(`LauncherAliasManager.stealthIcon`).
+
+A swap disables the default alias first, so if a `PackageManager` call throws midway the launcher
+shows no icon rather than the real one beside the disguise (ADFA-6507).
+`LauncherAliasManager.reconcile` repairs a swap left half done: the disguise and `LauncherActivity`
+each check, as they start, that the launcher shows only their own icon, and redo the swap if it
+shows both icons or neither. The disguise does this only when it reads that it is hidden or
+neutralized, or can't tell (see above). A stealth icon tapped beside the real one on an
+install that is neither is left from a failed restore, and making it the only icon would look like the
+tamper fingerprint once both features are off. The exit gesture, or the next start of the IDE,
+restores the real icon alone. That stealth icon still opens the game, which removes the IDE's screens,
+unsaved edits included, but not its process: the app is not hidden, so the game ends nothing. The exit
+gesture brings the IDE back.
 
 ## Screenshot / Recents masking
 
@@ -128,6 +159,154 @@ screenshots and masks the Recents thumbnail (a single flag; the two can't be sep
 popup has a window of its own, which the flag does not cover. There is **no UI toggle**. The only override is
 a QA escape hatch: if `/sdcard/Download/CodeOnTheGo.mfs` exists (`SecurityOverride`), `FLAG_SECURE` is
 not applied and the app shows a one-time advisory, so QA can capture screenshots and bug reports.
+
+## Instant Wipe (ADFA-6510)
+
+A separately-armed escalation (its own Settings toggle, off by default, behind a blocking destructive
+warning). When armed, a single-finger **circular sweep** (`GestureDetectorHelper.CircleGestureDetector`:
+most of the screen wide, a near-full turn, and round in any direction, so a swipe out and back is not one)
+on any surface -- IDE, the disguise, or the terminal -- irreversibly destroys everything the app keeps
+and leaves it the disguise for good. Instant, no dialog, no undo. The Security page of Settings and the
+practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
+
+- **The wiper is loaded before it is needed** (`WiperService`, a process of its own, `:wiper`): the IDE
+  binds it as it starts with Instant Wipe on and as Instant Wipe is turned on (`WiperLink`), so a wipe
+  does not wait on a process starting, which can fail or lag on a phone short of memory. Only when no
+  wiper answers does it wait, up to two seconds, and then run in the disguise's process. The wiper reads
+  nothing and waits, at the IDE's own priority, unlike the game's process: a phone short of memory treats it as
+  it treats the IDE, since a wipe that waits matters more than a hide that does. The game's process is
+  loaded too (`DisguiseLink`, above), so the wipe starts the game in a process already running under
+  its own name. Turning Instant Wipe off unbinds it, and so does the IDE's process ending
+  (a hide, or Android reclaiming it): with no wipe started or asked for, its process ends. A binding
+  Android gave up, to the wiper or to the game's process, is replaced on the next bind.
+- **Trigger** (`AppWipeService.trigger`): writes the `.pip` (filesDir) and `.pip2` (noBackupFilesDir)
+  markers, sets the hidden flag, switches to the stealth icon, closes the floating windows and masks the
+  notifications as a hide does, starts the disguise with the wipe asked for (`Wiper.intent`), then sends
+  the wiper its message. It also schedules `WipeJob`, which runs in the wiper's process: it starts the
+  wipe there when the wiper was not loaded or the message was lost, and keeps the wipe running once the
+  game leaves the screen. A process with no screen in front is cached, and from Android 14 a cached
+  process is frozen within seconds; while the system runs a job, its process is not cached, and nothing
+  shows, where a foreground service would post a notification naming the app. The disguise, started for
+  the wipe or on a wiped install, binds the wiper for the wipe too: that starts it if the message did
+  not, keeps the wiper's process at the game's priority while the game is on screen, and has Android
+  start it again should it die. A wiper that does not answer within two seconds leaves the wipe to the
+  disguise's own process. Only if the disguise, the message and the job all fail does the wipe run in
+  the IDE's process, behind the IDE screen left up.
+- **Wipe** (`Wiper`, in `:wiper`, or in `:disguise` when the wiper does not answer): SIGKILLs every other
+  process of the app first (`AppProcessKiller`: the IDE's, the tooling server and Gradle daemons, the
+  Termux shells and what they started), and keeps killing any that starts again (a service Android
+  restarts, the stealth icon tapped) until the wipe ends; when that thread can't start, as when memory
+  runs out, the wipe still runs after the first kill, but a process that starts again during the wipe is
+  not killed. The game's process and the wiper's spare each other. A process just forked bears zygote's
+  name for some milliseconds before its own, so the killer waits for its name before it decides (for up
+  to 2 s from when it first sees it, then kills it). The game's process is loaded before the wipe, so
+  only a game whose process Android had ended is born during the kill. Nothing the IDE was running gets
+  to save, clean up or write behind it: a clone, pull, push, build or unsaved edit just ends. Then
+  `WipeManager`, in one pass: deletes every Keystore key
+  the app holds (what they encrypted, the saved Git login, can never be read), empties the settings
+  folders on both storages (the Git name and email, the last project and its open files, the plugins'
+  settings: the delete that follows can take minutes), then at once, each on a thread of its own, deletes
+  the projects folder, the crash log beside it (`idelog.txt`: stack traces name projects and files), the
+  Recents DB and what the IDE was deleting outside the projects folder as it ended (`OutsideDeletes`,
+  below), and empties all the app's own storage: its data folder (settings, the terminal's home and
+  prefix, the code indexes, the build output, the plugins and their data, the caches), its
+  device-protected storage, and its folders on shared storage (`Android/data`, `obb`, `media`). Only the
+  two markers are kept, and the `OutsideDeletes` list while the folders it names are deleted, so a wipe
+  cut short finds them again; after, it keeps only those that survived, for the next wipe. In the
+  projects the user's files go first, the `build` and `.gradle` folders Gradle makes last
+  (`SecureShredder`, `GradleCacheDirs`): from Android 11 each file on shared storage takes a round trip
+  through Android's storage layer (FUSE), about 70 a second, so a large workspace takes minutes.
+  MediaStore deletes what it indexes there several times faster, in one call, so the wipe asks it first
+  for the user's files, then deletes the rest of them file by file (such as `.git`, which it does not
+  index), then asks it for Gradle's output, then deletes the rest of that file by file, then asks it
+  once more for everything: the app's own deletes skip MediaStore's database, and would leave the paths
+  and names of the user's files in it (`MediaIndex`).
+  Nothing is overwritten: on flash an overwrite lands on other blocks. What a delete leaves on the flash
+  is still under Android's own storage encryption, but its keys are the phone's, not the app's: the wipe
+  cannot delete them, so that data is only as safe as the phone itself, its screen lock included. An
+  error on one step, an `Error` too, leaves the rest to run. No delete follows a symbolic link; each opens a folder its owner cannot list or change first
+  (Go's module cache is read-only; a folder that holds a marker is opened too), since the app owns it,
+  and changes no other: on shared storage each change is a round trip through FUSE. A real wipe logs
+  nothing.
+- **A wipe cut short is finished** (the game swiped away, the phone turned off): the disguise wipes again,
+  unasked, each time it starts on an install that has the markers. One real wipe runs per process: a
+  wipe that fails in a wiper process that stays alive, as when its plan can't be made, runs again only
+  once Android has ended that process, since until then the disguise hands each wipe to it, and it does
+  nothing.
+- **After the wipe** the app starts nothing of the IDE: `IDEApplication` and
+  `CredentialProtectedApplicationLoader` stop at the markers, so no folder is made again; the first screen
+  goes to the disguise. A crash there ends the app without a word
+  (`CredentialProtectedApplicationLoader.endIfWiped`), and behind the disguise Sentry sends nothing
+  (`DeviceProtectedApplicationLoader.dropBehindDisguise`). The game's own circle does nothing more: its
+  process read the settings before the wipe deleted them, and a second trigger would write them back.
+  A game started for a wipe, or on a wiped install, knows it at once, whichever process wipes
+  (`Wiper.startIfAsked`). Otherwise that check (`Neutralization.isKnownWiped`) answers no when it fails,
+  so an error there still wipes.
+- **Only the projects folder**: the wipe deletes projects only there, so while Instant Wipe is on no
+  project can be opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder
+  is checked, so its name cannot lead out), and the editor closes one left open, without saving: unsaved
+  edits there are lost. Turning it on stops a
+  clone running outside the projects folder (`RunningClones`): what it has written is deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
+  `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
+  ends, even once its screen is gone. Settings says at once which clone stopped and why
+  (`StoppedClonesNotice`), and the clone screen says it too once the delete has ended. It also offers to
+  delete, after two confirmations, the projects Recents lists elsewhere (`OutsideProjectsOffer`; one
+  offer is up at a time, and one the screen loses before it is answered shows again; a project that is a
+  symbolic link is shown and deleted as the folder it names, and the link goes too). What the terminal
+  writes elsewhere on shared storage is the user's to manage. Each delete outside the projects folder, a
+  stopped clone's or the offer's, is listed on disk while it runs (`OutsideDeletes`, separated by NUL,
+  since a folder's name may hold a line break): a hide or a wipe that ends the IDE midway leaves the
+  rest to the next wipe. Once it ends, MediaStore drops what it indexed under each folder, as for the
+  wipe (`MediaIndex`; a folder that is a symbolic link is left alone, as every delete leaves one), and a
+  folder still there stays listed, so the next wipe tries it again. A stopped clone into a folder that
+  was there already, empty, deletes what it wrote and leaves the folder, the user's, with its MediaStore
+  entry; the stop's delete leaves the folder listed while the clone may write on, and whichever of the
+  two deletes ends last, once the clone has, takes it off. A folder is listed once, and comes off only
+  when no other delete in the IDE still runs on it (a stopped clone's has two, the stop's and the
+  clone's own). Each write goes aside in a new file, renamed over the list. A list that cannot be read
+  is left as it is by a delete, which would otherwise drop what it names on one failed read, and is
+  deleted when Instant Wipe is turned off or a wipe ends, as the wipe cannot use it. So the list can
+  outlive a wipe, naming in the disguise's storage a folder that survived it, until a later wipe deletes
+  the folder. Turning Instant Wipe off clears the list.
+- **Turning it on** also turns telemetry off and stops build scans, as Instant Hide does (see Telemetry),
+  and erases the crash log; while it is on no crash is written there.
+- **Neutralize** (`NeutralizationMarker`): every activity, not only the launcher, goes to the disguise
+  whenever a marker is present (`HideState.neutralized`, read by `InstantHide.redirectIfHidden`), and the
+  exit gesture does nothing. **Tamper**: clearing app data strips the markers but the launcher stealth
+  alias survives, so blank prefs + a stealth icon in place of the real one (any stealth alias enabled,
+  the real icon disabled) + no marker is treated as tamper and also neutralizes. The real icon beside a
+  stealth one is not: only a restore that failed halfway leaves that, on an install that was never wiped.
+  It **does not re-wipe** -- the signature cannot tell a prior wipe from a plain Instant Hide whose data
+  was cleared, so re-wiping would risk destroying work never meant for it. The check runs once per
+  process, on a thread of its own started with the `Application`, and its answer is kept in memory
+  (`Neutralization`, ADFA-7585): a screen that asks before it finishes waits for it, and a wipe in the
+  running process marks the answer at once. An answer found before the user unlocked the phone after a
+  restart (Direct Boot), when neither the markers nor the prefs can be read, is checked again after
+  unlock. A check that fails is not run again in the process, and counts as neutralized. Until that
+  unlock the security features do nothing: `SecurityPreferences` reads every flag as false and drops
+  writes, and the tamper check answers no. After it they read the real settings, even in a process
+  started before the unlock, whose shared `prefManager` stays on the empty device-protected storage.
+- **Module boundary**: the engine (`Wiper`, `WipeManager`, `SecureShredder`, `CircleGestureDetector`) and
+  the markers live in `:security`; the `:app` side (`AppWipeService`, which knows the projects folder and
+  the Room DB) implements the `WipeService` interface and is reached from `:security` via
+  `WipeServiceProvider` on the `Application`.
+- **Splash**: the stealth aliases route through `StealthSplashActivity` with a logo-free splash
+  (`AppTheme.Splash.Stealth`) so launching the disguise never flashes the Code On The Go logo. It is
+  not exported, so no other app can start it and, through `showDisguise`, close the IDE.
+- **`CodeOnTheGo.nowipe`** (`SecurityOverride.isWipeDryRun`): a **debug-only** dev/QA override -- the wipe
+  enumerates and logs its targets but deletes nothing (honored only in `BuildConfig.DEBUG`). It still
+  kills the app's other processes, the IDE's included. The steps a real wipe shares with a hide (the icon
+  switch, closing the floating windows, masking the notifications, removing the other tasks) stay quiet
+  when they fail. The disguise it then shows still logs a failure to read or repair its launcher icon
+  (`LauncherAliasManager.stealthIcon`, `reconcile`), as it does after a hide; neither line mentions a wipe.
+- **Practice**: arming either feature opens a safe, full-screen gesture rehearsal
+  (`WipePracticeOverlayView` / `HidePracticeOverlayView`) that recognises the real gestures but never
+  hides or wipes.
+
+## Testing on a device
+
+`adb shell input` cannot make the hide, exit or wipe gestures. [`tools/inject-gestures`](tools/inject-gestures/README.md)
+injects them from a computer: a three-finger tap, the slow double tap and the circle.
 
 ## Known limits
 
@@ -141,43 +320,92 @@ it lists the app, so these still say "Code on the Go" while hidden:
   task's title when the two differ, so TalkBack says "Code on the Go Code Breaker" aloud.
 
 Renaming the app would rename it everywhere, hidden or not, and tie the disguise's name to the IDE.
+The warning shown as Instant Wipe is turned on says so: the game is still Code on the Go, its App info
+names it, and a competent investigator can find it.
 
-A build copied to the Download folder keeps its own name there, out of the disguise's reach, so
-Export asks first while Instant Hide is on: Copy anyway, or Cancel. Sharing a build sends it wherever
-the user picks, and asks nothing.
+A process SIGKILLed by the wipe can still finish the system call it is in; `AppProcessKiller` waits up
+to 2 s for each to exit, so one stuck longer, such as a write on stalled storage, is not waited for. A
+child process that made itself non-dumpable is hidden from the app by `/proc`'s hidepid mount, so it is
+not killed. A file whose name is not valid UTF-8 cannot be reached through Java and survives the wipe,
+with the folders holding it. In each of these cases the wipe deletes anyway and reports nothing:
+waiting longer leaves the work on a phone that may be taken, and a report could tell an observer that a
+wipe ran.
 
-Apps the user built and installed stay in view while hidden: each is an app of its own, and Android
-lets one app uninstall another only once the user confirms. Settings says so below the switch, under a
-heading that names the feature (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`). The
-switch's own summary says that open files close unsaved, and shows all of its lines at any font size:
-the standard row stops at ten.
+A clone over a transport other than HTTP(S), such as `git://`, has no read to fail, so it stops only
+at the end of an object; what it writes until then is deleted when it ends.
 
-The settings live in credential-protected storage, which can't be read before the first unlock after a
-boot. Until then Instant Hide reads as off and does nothing (`SecurityPreferences.readable`); after it,
-every process reads the real settings, even one started before the unlock, whose shared `prefManager`
-stays on the empty device-protected storage.
+After the wipe the components stay off: the wipe deletes the hidden flag with the settings, and a wiped
+install counts as hidden (`DisguiseProcess.hidden`). So nothing starts the IDE's process, and the
+libraries that start before `Application.onCreate` (Firebase, the profile installer) write nothing
+again. Android makes the empty `Android/data` and `Android/obb` folders named for the package whenever
+the app asks for them, as the wipe does.
 
-The three-finger tap is seen on an activity's own window only: a dialog or popup over it takes its own
-touches. The screen-off and face-down triggers still work there. The Security page says so in bold red,
-and to close it first with Back or its Cancel button (`DialogsWarning`). A short progress sheet
-(searching for a project, applying a quick fix) has neither, and closes by itself.
+Android stops a job after about ten minutes. A wipe still running then goes on while the game is in
+front; behind it, the process can freeze until the job runs again, which Android does after a pause.
+
+If the disguise, the wiper's message and `WipeJob` all fail, the wipe runs in the IDE's process: the
+IDE's own threads can write behind it, and a crash ends it, until the disguise next starts and wipes
+again. A wiper that answers the game late wipes beside the game's own wipe: both delete the same files,
+which is slower, not wrong.
+
+The CPU profiler, an experiment that is off unless `CodeOnTheGo.exp` is present, runs `simpleperf` as the
+shell user through Shizuku. A hide or a wipe cannot end it: a profile being recorded goes on, and its
+file in `/data/local/tmp` stays.
+
+A hide ends the IDE wherever it is. A Git operation cut short can leave a `.lock` file in the project's
+`.git` folder, and Git then refuses that repository until the file is deleted; a clone into the projects
+folder leaves the folder it was writing, which a new clone into it refuses as not empty.
+
+Apps the user built and installed stay in view while hidden, and installed after a wipe: each is an
+app of its own, and Android lets one app uninstall another only once the user confirms, in a dialog
+that would name the wipe. Settings says so below the switches, under a heading that names both
+features (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`); it also says that the app
+stays, as the game. Instant Hide's own summary says that open files close unsaved; a wipe deletes
+them anyway. Each switch shows all the lines of its summary at any font size: the standard row stops at
+ten.
+
+The tamper check needs a stealth icon in place of the real one. If the wipe's own switch to the
+disguise fails partway, leaving no stealth icon, or if someone with root enables the real icon
+again, clearing the app's data afterwards leaves no tamper signature: the markers, which a data clear
+removes, were the only record of the wipe.
+
+A build copied to the Download folder keeps its own name there, where neither the disguise nor a wipe
+reaches, so Export asks first while Instant Hide or Instant Wipe is on, saying which: Copy anyway, or
+Cancel (`BuildExport.copyOutWarning`). Sharing a build sends it wherever the user picks, and asks nothing.
+
+The three-finger tap and the wipe circle are seen on an activity's own window only: a dialog or popup over
+it takes its own touches. The screen-off and face-down triggers still hide there; nothing else wipes. The
+Security page says so in bold red, and to close it first with Back or its Cancel button
+(`DialogsWarning`). A short progress sheet (searching for a project, applying a quick fix) has neither,
+and closes by itself.
 
 ## Pieces
 
 | File | Role |
 |---|---|
-| `GestureDetectorHelper.kt` | Three-finger tap + slow-double-three-finger-tap detectors (unit-tested). |
+| `GestureDetectorHelper.kt` | Three-finger tap + slow-double-three-finger-tap (hide) and single-finger circle-sweep (wipe) detectors (unit-tested). |
 | `InstantHide.kt` | Mounts a controller on every activity and redirects to the disguise while hidden. |
 | `FaceDownDetector.kt` | When a gravity reading completes a flip to face down (unit-tested). |
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
-| `SecurityController.kt` | Owns the three triggers and the `FLAG_SECURE` policy. |
-| `SecurityOverride.kt` | The `CodeOnTheGo.mfs` magic-file check. |
+| `SecurityController.kt` | Owns the hide triggers, the `FLAG_SECURE` policy, and the wipe circle detector. |
+| `SecurityOverride.kt` | The `CodeOnTheGo.mfs` (FLAG_SECURE) and `CodeOnTheGo.nowipe` (debug-only wipe dry-run) magic-file checks. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |
 | `IdeComponents.kt` | Switches the IDE's components off while the disguise is up, and back on at the exit (unit-tested). |
+| `Wiper.kt` | Runs the wipe, killing the app's other processes before and during it but the game's and the wiper's (unit-tested). |
+| `DisguiseService.kt` + `DisguiseLink.kt` | The game's process, loaded while Instant Hide or Instant Wipe is on (unit-tested). |
+| `WiperService.kt` + `WiperLink.kt` | The wiper's process, loaded while Instant Wipe is on, and the IDE's and the game's side of it: bind, message, hand-off (unit-tested). |
+| `WipeJob.kt` | Keeps the wiper's process from being cached and frozen once the game leaves the screen, and starts the wipe if the message did not (unit-tested). |
+| `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: deletes the user's work, caches last, while the app's storage is emptied but the markers (unit-tested). |
+| `MediaIndex.kt` | Deletes through MediaStore what it indexes under the projects folder: the user's files before their file-by-file delete, Gradle's output before its own, and everything once more after (unit-tested). |
+| `GradleCacheDirs.kt` | Which folders in a project are Gradle's, deleted after the user's files (unit-tested). |
 | `AppProcessKiller.kt` | Kills the app's other processes and waits for them to exit (unit-tested). |
+| `WipeService.kt` | `WipeService` / `WipeServiceProvider` boundary interfaces (impl in `:app`). |
+| `NeutralizationMarker.kt` | `.pip`/`.pip2` tripwire + the tamper signature (`isWiped`/`isTampered`). |
+| `Neutralization.kt` | The marker check, once per process and off the main thread, kept in memory. |
+| `WipePracticeOverlayView.kt` / `HidePracticeOverlayView.kt` + their activities | Safe full-screen gesture rehearsals. |
 
 The on/off flag and hidden-state flag live in `:preferences`
 (`preferences/.../internal/SecurityPreferences.kt`, `PreferenceManager`-backed). The Settings UI and
@@ -192,3 +420,17 @@ as-is from the Security Mockup prototype, not core IDE UI, and a Compose rebuild
 scope for ADFA-40. It is rendered in Views (XML + `FlowLayout`) with the game logic in the Activity.
 It also, by design, omits the long-press help affordance (REVIEW.md §9) — surfacing IDE help on the
 "game" would blow the disguise. A future Compose rebuild would be a separate change.
+
+The Instant Wipe / Hide **practice overlays** (`WipePracticeOverlayView`, `HidePracticeOverlayView`)
+are also Views under this exception: they do custom `Canvas` finger-trail rendering and feed raw
+`MotionEvent`s to the **same** `GestureDetectorHelper` detectors as the real triggers, so the rehearsal
+exercises the production recognition exactly. Rebuilding them on Compose's higher-level gesture APIs
+would fork that recognition; it is a possible future change, not a goal here.
+
+## REVIEW.md exception (`android.util.Log`, not SLF4J)
+
+REVIEW.md §6 asks for SLF4J. This module and `AppWipeService` use `android.util.Log` on purpose: it
+reaches logcat only. In the IDE, an SLF4J line also goes into the IDE's own log buffer, which the IDE
+Logs tab shows, and with telemetry consent a line at INFO or above becomes a breadcrumb on the next
+crash report sent to GlitchTip. A failure that a hide, a dry-run wipe or the disguise logged through
+SLF4J would tell whoever reads that buffer or report that a hide or wipe ran.

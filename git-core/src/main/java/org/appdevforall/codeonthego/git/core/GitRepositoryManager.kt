@@ -51,6 +51,7 @@ object GitRepositoryManager {
 	 * @param url The URL of the repository to clone.
 	 * @param destDir The destination directory.
 	 * @param credentialsProvider Optional credentials provider for authentication.
+	 * @param stopped once true, an HTTP transfer fails at its next read, even inside a large object.
 	 * @return The cloned [GitRepository].
 	 */
 	suspend fun cloneRepository(
@@ -58,6 +59,7 @@ object GitRepositoryManager {
 		destDir: File,
 		credentialsProvider: CredentialsProvider? = null,
 		progressMonitor: ProgressMonitor? = null,
+		stopped: () -> Boolean = { false },
 	): GitRepository =
 		withContext(Dispatchers.IO) {
 			val cloneCommand =
@@ -66,6 +68,7 @@ object GitRepositoryManager {
 					.setURI(url)
 					.setDirectory(destDir)
 					.setCloneAllBranches(true)
+					.setTransportConfigCallback(StopOnRead(stopped))
 
 			if (progressMonitor != null) {
 				cloneCommand.setProgressMonitor(progressMonitor)

@@ -35,7 +35,7 @@ import org.appdevforall.codeonthego.security.InstantHide
 class StealthSplashActivity : Activity() {
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
-		// In the disguise's process (the manifest): tapped while the app is hidden, the stealth icon
+		// In the disguise's process (the manifest): tapped while the app is hidden or wiped, the stealth icon
 		// starts nothing of the IDE, whose process the disguise would only end again.
 		if (!isFinishing) InstantHide.showDisguise(this, InstantHide.disguiseIntent(this))
 	}

@@ -56,10 +56,10 @@ import org.appdevforall.codeonthego.managers.ToolsManager
 import org.appdevforall.codeonthego.plugins.manager.services.IdeBuildServiceImpl
 import org.appdevforall.codeonthego.preferences.internal.BuildPreferences
 import org.appdevforall.codeonthego.preferences.internal.DevOpsPreferences
-import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.NeutralNotifications
 import org.appdevforall.codeonthego.services.ToolingServerNotStartedException
 import org.appdevforall.codeonthego.services.builder.ToolingServerRunner.OnServerStartListener
@@ -408,8 +408,9 @@ class GradleBuildService :
 		message: String,
 		isProgress: Boolean,
 	): Notification {
-		// Instant Hide (ADFA-40): a build's progress must not reappear in the shade while disguised.
-		if (SecurityPreferences.isHiddenStateActive) {
+		// Instant Hide (ADFA-40): a build's progress must not reappear in the shade while disguised, by a
+		// hide or by a wipe, which clears the hidden flag.
+		if (InstantHide.isHidden(this)) {
 			return NeutralNotifications.build(this, BaseApplication.NOTIFICATION_GRADLE_BUILD_SERVICE)
 		}
 		val ticker = getString(R.string.title_gradle_service_notification_ticker)
