@@ -863,6 +863,10 @@
 		<item quantity="one">Closed %1$s. The file is now too large for the editor (limit: %2$s).</item>
 		<item quantity="other">Closed %1$s. The files are now too large for the editor (limit: %2$s).</item>
 	</plurals>
+	<plurals name="msg_files_too_large_kept">
+		<item quantity="one">Kept %1$s open because it has unsaved changes. The file on disk is now too large for the editor (limit: %2$s). Saving will replace it.</item>
+		<item quantity="other">Kept %1$s open because they have unsaved changes. The files on disk are now too large for the editor (limit: %2$s). Saving will replace them.</item>
+	</plurals>
 	<string name="msg_file_not_exist">File does not exist</string>
 	<string name="msg_path_must_be_file">Must be path to a file</string>
 	<string name="msg_classname_with_keywords">Class name contains keywords</string>

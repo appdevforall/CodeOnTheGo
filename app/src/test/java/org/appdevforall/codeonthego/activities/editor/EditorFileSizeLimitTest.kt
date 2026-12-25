@@ -1,15 +1,23 @@
 package org.appdevforall.codeonthego.activities.editor
 
 import android.content.Context
+import android.content.DialogInterface
 import android.os.Looper
+import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
@@ -44,6 +52,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSettings
 import java.io.File
 import java.io.RandomAccessFile
@@ -144,12 +153,53 @@ class EditorFileSizeLimitTest {
 		changeOnDisk(big, MAX_EDITOR_FILE_BYTES + 1)
 
 		checkForExternalChanges()
+		assertThat(errors.single()).contains("Kept big.txt open")
 		checkForExternalChanges(force = true)
 
 		assertNotReloaded(view)
 		verify(exactly = 0) { view.markAsSaved() }
 		verify(exactly = 0) { view.close() }
 		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(big)
+	}
+
+	@Test
+	fun `closing a tab from the unsaved changes dialog survives a reload that closes another`() {
+		val big = tempFolder.newFile("big.txt")
+		val edited = tempFolder.newFile("edited.txt")
+		val other = tempFolder.newFile("other.txt")
+		var modified = true
+		addFileTab(big)
+		val editedView = addFileTab(edited)
+		every { editedView.isModified } answers { modified }
+		every { editedView.markAsSaved() } answers { modified = false }
+		addFileTab(other)
+		activity.setTheme(R.style.Theme_AndroidIDE)
+
+		activity.closeFile(1) {}
+		val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+		setSize(big, MAX_EDITOR_FILE_BYTES + 1)
+		checkForExternalChanges(force = true)
+		dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(other)
+	}
+
+	@Test
+	fun `save all skips no file when a reload closes a tab during it`() {
+		val big = tempFolder.newFile("big.txt")
+		val edited = tempFolder.newFile("edited.txt")
+		val bigView = addFileTab(big)
+		val editedView = addFileTab(edited, modified = true)
+		coEvery { bigView.save() } coAnswers {
+			withContext(Dispatchers.Main) { activity.closeFile(0) {} }
+			false
+		}
+		coEvery { editedView.save() } returns true
+
+		waitForCoroutinesOf { activity.lifecycleScope.launch { activity.saveAllResult(null) } }
+
+		coVerify(exactly = 1) { editedView.save() }
 	}
 
 	@Test

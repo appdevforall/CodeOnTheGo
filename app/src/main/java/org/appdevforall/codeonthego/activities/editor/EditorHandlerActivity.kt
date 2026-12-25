@@ -705,6 +705,7 @@ open class EditorHandlerActivity :
 
 		lifecycleScope.launch(Dispatchers.IO) {
 			val closedFiles = mutableListOf<File>()
+			val keptFiles = mutableListOf<File>()
 			openFiles.forEach { file ->
 				// An archive's tab shows a listing; reloading would replace it with the raw bytes.
 				if (file.isArchive) return@forEach
@@ -714,7 +715,15 @@ open class EditorHandlerActivity :
 
 				if (currentTimestamp > lastKnownTimestamp || force) {
 					if (file.isTooLargeForEditor()) {
-						if (withContext(Dispatchers.Main) { closeUnmodifiedFile(file) }) closedFiles += file
+						withContext(Dispatchers.Main) {
+							val editorView = getEditorForFile(file) ?: return@withContext
+							if (editorView.isModified) {
+								keptFiles += file
+							} else {
+								closeFile(findIndexOfEditorByFile(file)) {}
+								closedFiles += file
+							}
+						}
 						return@forEach
 					}
 					val newContent = runCatching { file.readText() }.getOrNull() ?: return@forEach
@@ -735,21 +744,11 @@ open class EditorHandlerActivity :
 					}
 				}
 			}
-			if (closedFiles.isNotEmpty()) {
-				withContext(Dispatchers.Main) { flashTooLarge(R.plurals.msg_files_too_large_closed, closedFiles) }
+			withContext(Dispatchers.Main) {
+				if (closedFiles.isNotEmpty()) flashTooLarge(R.plurals.msg_files_too_large_closed, closedFiles)
+				if (keptFiles.isNotEmpty()) flashTooLarge(R.plurals.msg_files_too_large_kept, keptFiles)
 			}
 		}
-	}
-
-	/** Closes [file]'s tab and returns true, or returns false if it isn't loaded or has unsaved edits. */
-	private fun closeUnmodifiedFile(file: File): Boolean {
-		val editorView = getEditorForFile(file) ?: return false
-		if (editorView.isModified) {
-			log.warn("{} is now too large to reload. Keeping its tab, which has unsaved changes.", file)
-			return false
-		}
-		closeFile(findIndexOfEditorByFile(file)) {}
-		return true
 	}
 
 	/** Returns true, after telling the user why, if [file] is too large to load in the editor. */
@@ -1582,9 +1581,12 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
-				for (i in 0 until editorViewModel.getOpenedFileCount()) {
-					if (saveResultInternal(i, result)) wrote = true
-					progressConsumer?.invoke(i + 1, editorViewModel.getOpenedFileCount())
+				// By file, not by index: a tab that closes during a save shifts the indices after it.
+				val files = withContext(Dispatchers.Main.immediate) { editorViewModel.getOpenedFiles().toList() }
+				files.forEachIndexed { i, file ->
+					val index = withContext(Dispatchers.Main.immediate) { findIndexOfEditorByFile(file) }
+					if (saveResultInternal(index, result)) wrote = true
+					progressConsumer?.invoke(i + 1, files.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
@@ -1933,7 +1935,8 @@ open class EditorHandlerActivity :
 		if (editor?.isModified == true) {
 			log.info("File has been modified: {}", opened)
 			notifyFilesUnsaved(listOf(editor)) {
-				closeFile(index, runAfter)
+				// Looked up again: a reload can close another tab while the dialog is open.
+				closeFile(findIndexOfEditorByFile(opened), runAfter)
 			}
 			return
 		}
@@ -2358,8 +2361,9 @@ open class EditorHandlerActivity :
 	}
 
 	private fun updateTabs() {
+		// A copy, taken on the main thread: closing the next tab changes the live list.
+		val files = editorViewModel.getOpenedFiles().toList()
 		editorActivityScope.launch {
-			val files = editorViewModel.getOpenedFiles()
 			val dupliCount = mutableMapOf<String, Int>()
 			val names = MutableIntObjectMap<Pair<String, Int>>()
 			val nameBuilder = UniqueNameBuilder<File>("", File.separator)
