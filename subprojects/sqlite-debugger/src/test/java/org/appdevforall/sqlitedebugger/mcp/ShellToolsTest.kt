@@ -74,6 +74,10 @@ class ShellToolsTest {
 
 	private fun JSONArray.strings() = (0 until length()).map { getString(it) }
 
+	/** A WITHOUT ROWID key column in a dump's INSERT SELECT: TEXT as its bytes, then whether it was TEXT. */
+	private fun key(column: String) =
+		"CASE WHEN typeof(\"$column\") = 'text' THEN CAST(\"$column\" AS BLOB) ELSE \"$column\" END, typeof(\"$column\") = 'text'"
+
 	/** A column's value in a dump's INSERT (dumpWritesTextWithANulAsItsBytes). */
 	private fun value(column: String) =
 		"CASE WHEN typeof(\"$column\") = 'text' AND instr(\"$column\", char(0)) " +
@@ -293,8 +297,8 @@ class ShellToolsTest {
 					QueryResult(listOf("wr"), listOf(listOf(if (args[0] in withoutRowid) 1L else 0L)), 0, false)
 				}
 
-				sql.startsWith("SELECT x.name, x.coll FROM pragma_index_list") -> {
-					QueryResult(listOf("name", "coll"), primaryKeys[args[0]] ?: listOf(listOf("a", "BINARY")), 0, false)
+				sql.startsWith("SELECT x.name, x.coll, x.desc FROM pragma_index_list") -> {
+					QueryResult(listOf("name", "coll", "desc"), primaryKeys[args[0]] ?: listOf(listOf("a", "BINARY", 0L)), 0, false)
 				}
 
 				sql.startsWith("SELECT 'INSERT INTO ") -> {
@@ -312,7 +316,8 @@ class ShellToolsTest {
 	/**
 	 * The rows of a dump's INSERT SELECT: each statement, its NUL flag from a UTF-16 database ([nulCut] not null), then
 	 * one key value per ORDER BY term, the statement's position from 1, unless [offsetPaged]; with key arguments, only
-	 * the rows past the first of them, as `WHERE key > ?` reads.
+	 * the rows past the first of them, as `WHERE key > ?` reads. A WITHOUT ROWID key column (read as its bytes when TEXT)
+	 * takes two columns, the value and whether it was TEXT (here never).
 	 */
 	private fun insertRows(
 		sql: String,
@@ -322,14 +327,17 @@ class ShellToolsTest {
 		offsetPaged: Boolean = false,
 	): QueryResult {
 		val keys = if (offsetPaged || " ORDER BY " !in sql) 0 else sql.substringAfter(" ORDER BY ").split(", ").size
+		val anyType = sql.split(" AS BLOB) ELSE ").size - 1
+
+		fun key(position: Long) = List(anyType) { listOf(position, 0L) }.flatten() + List(keys - anyType) { position }
 		val past = (args.firstOrNull() as? Long) ?: 0L
 		val rows =
 			statements.mapIndexedNotNull { i, st ->
 				val position = i + 1L
 				if (position <= past) return@mapIndexedNotNull null
-				listOf(st) + (if (nulCut != null) listOf(if (st in nulCut) 1L else 0L) else emptyList()) + List(keys) { position }
+				listOf(st) + (if (nulCut != null) listOf(if (st in nulCut) 1L else 0L) else emptyList()) + key(position)
 			}
-		val columns = listOf("s") + (if (nulCut != null) listOf("nul") else emptyList()) + List(keys) { "k$it" }
+		val columns = listOf("s") + (if (nulCut != null) listOf("nul") else emptyList()) + List(keys + anyType) { "k$it" }
 		return QueryResult(columns, rows, 0, false)
 	}
 
@@ -382,9 +390,8 @@ class ShellToolsTest {
 		ok("dump")
 		val select = seen.first { it.first.startsWith("SELECT 'INSERT INTO ") }.first
 		assertEquals(
-			"SELECT 'INSERT INTO \"g\"(\"a\",\"c\") VALUES(' || ${value(
-				"a",
-			)} || ',' || ${value("c")} || ');', \"a\" FROM \"g\" ORDER BY \"a\" COLLATE \"BINARY\"",
+			"SELECT 'INSERT INTO \"g\"(\"a\",\"c\") VALUES(' || ${value("a")} || ',' || ${value("c")} || ');', ${key("a")} " +
+				"FROM \"g\" ORDER BY \"a\" COLLATE \"BINARY\"",
 			select,
 		)
 	}
@@ -551,82 +558,176 @@ class ShellToolsTest {
 		)
 	}
 
+	/** Answers dump's INSERT SELECT with [rows] (args: the bound key; empty on a table's first page), recording it in seen. */
+	private fun answerInserts(rows: (sql: String, args: List<Any?>) -> QueryResult) {
+		engine.answer.let { base ->
+			engine.answer = { path, writable, sql, args ->
+				if (sql.startsWith("SELECT 'INSERT INTO ")) {
+					seen += sql to args
+					rows(sql, args)
+				} else {
+					base(path, writable, sql, args)
+				}
+			}
+		}
+	}
+
+	private fun inserts() = seen.filter { it.first.startsWith("SELECT 'INSERT INTO ") }
+
 	@Test fun dumpPagesAWithoutRowidTableByItsPrimaryKeyWithItsCollationsAndTypes() {
 		dumpSchema(
 			tables = listOf(listOf("w", "CREATE TABLE w(a, b, c, PRIMARY KEY(a COLLATE NOCASE, b)) WITHOUT ROWID")),
 			xinfo = mapOf("w" to listOf(listOf("a", 0L), listOf("b", 0L), listOf("c", 0L))),
 			withoutRowid = setOf("w"),
-			primaryKeys = mapOf("w" to listOf(listOf("a", "NOCASE"), listOf("b", "BINARY"))),
+			primaryKeys = mapOf("w" to listOf(listOf("a", "NOCASE", 0L), listOf("b", "BINARY", 0L))),
 		)
 		val blob = byteArrayOf(0, 1, -1)
-		val keys = listOf<List<Any?>>(listOf("x\"y", blob), listOf(2.5, 7L))
-		engine.answer.let { base ->
-			engine.answer = { path, writable, sql, args ->
-				if (sql.startsWith("SELECT 'INSERT INTO ")) {
-					seen += sql to args
-					// one row a page: the 1000-statement limit is reached with the pages' first statements
-					val i = if (args.isEmpty()) 0 else keys.indexOfFirst { it[0] == args[0] } + 1
-					QueryResult(listOf("s", "a", "b"), keys.drop(i).map { listOf("INSERT $it;") + it }, 0, false)
-				} else {
-					base(path, writable, sql, args)
-				}
-			}
-		}
-		val key = "\"a\" COLLATE \"NOCASE\", \"b\" COLLATE \"BINARY\""
+		// each key column, then whether it was TEXT (read as its bytes)
+		val rows = listOf(listOf<Any?>("INSERT 1;", "x\"y".toByteArray(), 1L, blob, 0L), listOf<Any?>("INSERT 2;", 2.5, 0L, 7L, 0L))
+		answerInserts { _, args -> QueryResult(listOf("s", "a", "at", "b", "bt"), rows.drop(if (args.isEmpty()) 0 else 1), 0, false) }
+		val order = "\"a\" COLLATE \"NOCASE\", \"b\" COLLATE \"BINARY\""
 		ok("dump")
-		assertTrue(seen.last().first.endsWith(", \"a\", \"b\" FROM \"w\" ORDER BY $key"))
-		// a cursor after the first row binds its values with their types: TEXT and BLOB, then REAL and INTEGER
+		assertTrue(inserts().last().first.endsWith(", ${key("a")}, ${key("b")} FROM \"w\" ORDER BY $order"))
+		// a cursor after the first row binds its values with their types: TEXT as its bytes, cast back to TEXT, and a BLOB
 		val after =
 			JSONObject()
 				.put("v", 2)
 				.put("unit", 2)
-				.put("after", JSONArray().put("tx\"y").put("b0001ff"))
+				.put("after", JSONArray().put("t782279").put("b0001ff"))
 				.toString()
 		seen.clear()
 		val r = ok("dump", JSONObject().put("cursor", after))
-		val page = seen.single { it.first.startsWith("SELECT 'INSERT INTO ") }
+		val page = inserts().single()
 		assertTrue(
 			page.first,
 			page.first.endsWith(
-				"FROM \"w\" WHERE (\"a\", \"b\") > (? COLLATE \"NOCASE\", ? COLLATE \"BINARY\") ORDER BY $key",
+				"FROM \"w\" WHERE (\"a\", \"b\") > (CAST(? AS TEXT) COLLATE \"NOCASE\", ? COLLATE \"BINARY\") ORDER BY $order",
 			),
 		)
-		assertEquals("x\"y", page.second[0])
+		assertTrue((page.second[0] as ByteArray).contentEquals("x\"y".toByteArray()))
 		assertTrue((page.second[1] as ByteArray).contentEquals(blob))
-		assertEquals("INSERT [2.5, 7];", r.getJSONArray("sql").getString(0))
+		assertEquals("INSERT 2;", r.getJSONArray("sql").getString(0))
 		assertTrue(r.getBoolean("complete"))
 	}
 
 	@Test fun dumpOfACursorReadsBackEveryTypeOfKey() {
 		// The keys a page ends on come back from the cursor as the same values: what next_cursor wrote is bound as is.
+		// TEXT comes as its bytes, so invalid UTF-8 (0x80), which a String would turn into U+FFFD, is kept.
 		dumpSchema(
 			tables = listOf(listOf("w", "CREATE TABLE w(a, b, c, d, e, PRIMARY KEY(a, b, c, d, e)) WITHOUT ROWID")),
 			withoutRowid = setOf("w"),
-			primaryKeys = mapOf("w" to listOf("a", "b", "c", "d", "e").map { listOf(it, "BINARY") }),
+			primaryKeys = mapOf("w" to listOf("a", "b", "c", "d", "e").map { listOf(it, "BINARY", 0L) }),
 		)
-		val key = listOf<Any?>(Long.MIN_VALUE, 0.1, "\u00e9\"\\", byteArrayOf(-128, 127), null)
-		engine.answer.let { base ->
-			engine.answer = { path, writable, sql, args ->
-				if (sql.startsWith("SELECT 'INSERT INTO ")) {
-					seen += sql to args
-					// the row limit is reached after one row: the first page ends on it
-					val rows = if (args.isEmpty()) List(DatabaseTools.MAX_ROWS) { listOf<Any?>("INSERT;") + key } else emptyList()
-					QueryResult(listOf("s", "a", "b", "c", "d", "e"), rows, 0, false)
-				} else {
-					base(path, writable, sql, args)
-				}
-			}
+		val text = byteArrayOf(-128, 'a'.code.toByte())
+		val blob = byteArrayOf(-128, 127)
+		val key = listOf<Any?>(Long.MIN_VALUE, 0L, 0.1, 0L, text, 1L, blob, 0L, null, 0L)
+		// the row limit is reached: the first page ends on the last row
+		answerInserts { _, args ->
+			val rows = if (args.isEmpty()) List(DatabaseTools.MAX_ROWS) { listOf<Any?>("INSERT;") + key } else emptyList()
+			QueryResult(listOf("s") + List(10) { "k$it" }, rows, 0, false)
 		}
 		val first = ok("dump")
 		assertFalse(first.getBoolean("complete"))
 		seen.clear()
 		ok("dump", JSONObject().put("cursor", first.getString("next_cursor")))
-		val bound = seen.single { it.first.startsWith("SELECT 'INSERT INTO ") }.second
+		val (sql, bound) = inserts().single()
+		assertTrue(sql, sql.contains("> (? COLLATE \"BINARY\", ? COLLATE \"BINARY\", CAST(? AS TEXT) COLLATE \"BINARY\", ? COLLATE"))
 		assertEquals(Long.MIN_VALUE, bound[0])
 		assertEquals(0.1, bound[1])
-		assertEquals("\u00e9\"\\", bound[2])
-		assertTrue((bound[3] as ByteArray).contentEquals(byteArrayOf(-128, 127)))
+		assertTrue((bound[2] as ByteArray).contentEquals(text))
+		assertTrue((bound[3] as ByteArray).contentEquals(blob))
 		assertNull(bound[4])
+	}
+
+	@Test fun dumpReadsAKeyWholeAndNeedsItWholeOnlyToPage() {
+		// A BLOB key over MAX_BLOB_BYTES (1 KiB) was cut, and the cut refused the dump on every page.
+		dumpSchema(
+			tables = listOf(listOf("k", "CREATE TABLE k(h BLOB PRIMARY KEY, v) WITHOUT ROWID")),
+			xinfo = mapOf("k" to listOf(listOf("h", 0L), listOf("v", 0L))),
+			withoutRowid = setOf("k"),
+			primaryKeys = mapOf("k" to listOf(listOf("h", "BINARY", 0L))),
+		)
+		val row = listOf<Any?>("INSERT;", ByteArray(16), 0L)
+		// the key (cell 1) cut on the last row of the table: no page starts after it
+		answerInserts { _, _ -> QueryResult(listOf("s", "h", "ht"), listOf(row), 1, false, setOf(1L)) }
+		assertTrue(ok("dump").getBoolean("complete"))
+		val limits = engine.queries.last { it.first.startsWith("SELECT 'INSERT INTO ") }.second
+		assertEquals(DatabaseTools.DUMP_STATEMENT_BYTES, limits.maxBlobBytes)
+		// the key cut on a page's last row, with more rows to come: the next page could not start after it
+		answerInserts { _, _ ->
+			val lastKey = (DatabaseTools.MAX_ROWS - 4) * 3 + 1L
+			QueryResult(listOf("s", "h", "ht"), List(DatabaseTools.MAX_ROWS) { row }, 1, false, setOf(lastKey))
+		}
+		val message = error("dump", JSONObject())
+		assertTrue(message, message.contains("primary key value longer than 4 MiB"))
+	}
+
+	@Test fun dumpPagesAMixedDirectionKeyOneColumnAtATime() {
+		// PRIMARY KEY(a, b DESC): a row value in one order would not match the index, and SQLite would sort each run of
+		// equal a (on a big run, past the non-WAL cap on the first page)
+		dumpSchema(
+			tables = listOf(listOf("m", "CREATE TABLE m(a, b, PRIMARY KEY(a, b DESC)) WITHOUT ROWID")),
+			xinfo = mapOf("m" to listOf(listOf("a", 0L), listOf("b", 0L))),
+			withoutRowid = setOf("m"),
+			primaryKeys = mapOf("m" to listOf(listOf("a", "BINARY", 0L), listOf("b", "BINARY", 1L))),
+		)
+		val order = " ORDER BY \"a\" COLLATE \"BINARY\", \"b\" COLLATE \"BINARY\" DESC"
+		val run = mutableListOf<List<Any?>>(listOf("INSERT (1,3);", 1L, 0L, 3L, 0L))
+		answerInserts { sql, _ ->
+			val rows = if ("\"b\" < ?" in sql) run else listOf(listOf<Any?>("INSERT (2,9);", 2L, 0L, 9L, 0L))
+			QueryResult(listOf("s", "a", "at", "b", "bt"), rows, 0, false)
+		}
+		ok("dump")
+		assertTrue(inserts().single().first.endsWith(order))
+		seen.clear()
+		val after =
+			JSONObject()
+				.put("v", 2)
+				.put("unit", 2)
+				.put("after", JSONArray().put("i1").put("i5"))
+				.toString()
+		val r = ok("dump", JSONObject().put("cursor", after))
+		// the rest of the run of a = 1, then the rows past it, each a SEARCH of the index
+		val queries = inserts()
+		assertEquals(2, queries.size)
+		val run1 = " WHERE \"a\" = ? COLLATE \"BINARY\" AND \"b\" < ? COLLATE \"BINARY\"$order"
+		assertTrue(queries[0].first, queries[0].first.endsWith(run1))
+		assertEquals(listOf<Any?>(1L, 5L), queries[0].second)
+		assertTrue(queries[1].first, queries[1].first.endsWith(" WHERE \"a\" > ? COLLATE \"BINARY\"$order"))
+		assertEquals(listOf<Any?>(1L), queries[1].second)
+		assertEquals(listOf("INSERT (1,3);", "INSERT (2,9);", "COMMIT;"), r.getJSONArray("sql").strings())
+		// a run that fills the page ends it there, with the cursor after its last row
+		run.clear()
+		run.addAll(List(DatabaseTools.MAX_ROWS) { listOf<Any?>("INSERT (1,$it);", 1L, 0L, 4L - it, 0L) })
+		seen.clear()
+		val full = ok("dump", JSONObject().put("cursor", after))
+		assertEquals(1, inserts().size)
+		assertFalse(full.getBoolean("complete"))
+		val next = JSONObject(full.getString("next_cursor")).getJSONArray("after").strings()
+		assertEquals(listOf("i1", "i${4L - (DatabaseTools.MAX_ROWS - 1)}"), next)
+	}
+
+	@Test fun dumpPagesADescendingKeyBackwards() {
+		dumpSchema(
+			tables = listOf(listOf("d", "CREATE TABLE d(a, b, PRIMARY KEY(a DESC, b DESC)) WITHOUT ROWID")),
+			xinfo = mapOf("d" to listOf(listOf("a", 0L), listOf("b", 0L))),
+			withoutRowid = setOf("d"),
+			primaryKeys = mapOf("d" to listOf(listOf("a", "BINARY", 1L), listOf("b", "BINARY", 1L))),
+		)
+		answerInserts { _, _ -> QueryResult(listOf("s", "a", "at", "b", "bt"), emptyList(), 0, false) }
+		val after =
+			JSONObject()
+				.put("v", 2)
+				.put("unit", 2)
+				.put("after", JSONArray().put("i1").put("i5"))
+				.toString()
+		ok("dump", JSONObject().put("cursor", after))
+		assertTrue(
+			inserts().single().first.endsWith(
+				" WHERE (\"a\", \"b\") < (? COLLATE \"BINARY\", ? COLLATE \"BINARY\") " +
+					"ORDER BY \"a\" COLLATE \"BINARY\" DESC, \"b\" COLLATE \"BINARY\" DESC",
+			),
+		)
 	}
 
 	@Test fun dumpPagesByRowCountOnlyWhenColumnsTakeEveryRowidName() {

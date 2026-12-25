@@ -419,7 +419,7 @@ class DatabaseTools internal constructor(
 					"A statement longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB is cut and listed in " +
 					"truncated_statements (indexes into sql), and the dump is then not whole; so is an INSERT from a UTF-16 " +
 					"database whose TEXT holds a NUL, which quote() cuts there, as the shell does. " +
-					"Rows are read in rowid order, or a WITHOUT ROWID table's in primary key order, and a page starts after the " +
+					"Rows are read in rowid order, or a WITHOUT ROWID table's in its primary key's order, and a page starts after the " +
 					"last row's key, so a late page costs no more than the first. A table with user columns named _rowid_, rowid " +
 					"and oid is the exception: it is ordered by its _rowid_ column and paged by row count, so each page re-reads " +
 					"the rows before it and, on a big table, can reach the time limit. Paging re-reads the schema, so a dump of a " +
@@ -956,6 +956,14 @@ class DatabaseTools internal constructor(
 		) : DumpUnit()
 	}
 
+	/**
+	 * A TEXT key value as its bytes in the database's encoding (CAST AS BLOB), bound back as CAST(? AS TEXT): as a
+	 * String, invalid UTF-8 or a lone UTF-16 surrogate would come back as other bytes, and the page would start elsewhere.
+	 */
+	private class TextBytes(
+		val bytes: ByteArray,
+	)
+
 	/** Where a dump page starts: a step, and in it a statement or row count, or the key of the last row written. */
 	private class DumpCursor(
 		val unit: Int,
@@ -1005,7 +1013,7 @@ class DatabaseTools internal constructor(
 					// Double.toString reads back as the same double
 					is Double -> "r$v"
 
-					is String -> "t$v"
+					is TextBytes -> "t" + hex(v.bytes)
 
 					is ByteArray -> "b" + hex(v)
 
@@ -1019,7 +1027,7 @@ class DatabaseTools internal constructor(
 					'n' -> if (rest.isEmpty()) null else throw McpToolError(BAD)
 					'i' -> rest.toLongOrNull() ?: throw McpToolError(BAD)
 					'r' -> rest.toDoubleOrNull() ?: throw McpToolError(BAD)
-					't' -> rest
+					't' -> TextBytes(unhex(rest) ?: throw McpToolError(BAD))
 					'b' -> unhex(rest) ?: throw McpToolError(BAD)
 					else -> throw McpToolError(BAD)
 				}
@@ -1231,35 +1239,55 @@ class DatabaseTools internal constructor(
 					if (!fits) {
 						throw McpToolError(DUMP_SCHEMA_CHANGED)
 					}
-					val rows =
-						runChecked(
-							call,
-							path,
-							inserts.sql(after != null),
-							Bind(after ?: emptyList(), null),
-							offset,
-							QueryLimits(MAX_ROWS - out.length(), DUMP_STATEMENT_BYTES, MAX_BLOB_BYTES, (MAX_TOTAL_BYTES - bytes).toInt()),
-						)
-					rows.rows.forEachIndexed { r, row ->
-						if (rows.isTruncated(r, 0) || (!inserts.utf8 && row[1] == 1L)) cut.put(out.length())
-						val st = row[0] as? String ?: ""
-						out.put(st)
-						bytes += st.length
-					}
-					if (key == null) {
-						offset += rows.rows.size
-					} else if (rows.rows.isNotEmpty()) {
-						val last = rows.rows.lastIndex
-						val keyAt = inserts.keyColumn
-						if (key.indices.any { rows.isTruncated(last, keyAt + it) }) {
-							throw McpToolError(
-								"Table \"${u.table}\" has a primary key value longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB, " +
-									"which dump cannot page past.",
-							)
+					// the page's last row, whose key the next page starts after
+					var last: Pair<QueryResult, Int>? = null
+					var more = false
+					for ((sql, bind) in inserts.pages(after)) {
+						if (out.length() >= MAX_ROWS || bytes >= MAX_TOTAL_BYTES) {
+							more = true
+							break
 						}
-						after = rows.rows[last].subList(keyAt, keyAt + key.size)
+						val rows =
+							runChecked(
+								call,
+								path,
+								sql,
+								Bind(bind, null),
+								offset,
+								// a BLOB key, or a TEXT key read as its bytes, is read whole up to the statement limit
+								QueryLimits(
+									MAX_ROWS - out.length(),
+									DUMP_STATEMENT_BYTES,
+									DUMP_STATEMENT_BYTES,
+									(MAX_TOTAL_BYTES - bytes).toInt(),
+								),
+							)
+						rows.rows.forEachIndexed { r, row ->
+							if (rows.isTruncated(r, 0) || (!inserts.utf8 && row[1] == 1L)) cut.put(out.length())
+							val st = row[0] as? String ?: ""
+							out.put(st)
+							bytes += st.length
+						}
+						if (key == null) offset += rows.rows.size
+						if (rows.rows.isNotEmpty()) last = rows to rows.rows.lastIndex
+						if (rows.hasMore) {
+							more = true
+							break
+						}
 					}
-					if (rows.hasMore) break
+					if (more) {
+						val end = last
+						if (key != null && end != null) {
+							if (inserts.keyCut(end.first, end.second)) {
+								throw McpToolError(
+									"Table \"${u.table}\" has a primary key value longer than " +
+										"${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB, which dump cannot page past.",
+								)
+							}
+							after = inserts.keyOf(end.first.rows[end.second])
+						}
+						break
+					}
 				}
 			}
 			unit++
@@ -1277,32 +1305,94 @@ class DatabaseTools internal constructor(
 	private fun isVirtualTable(createSql: String) = createSql.regionMatches(0, "CREATE VIRTUAL TABLE", 0, 20, ignoreCase = true)
 
 	/**
+	 * A column of the key a table's rows are paged by: its SQL name, and the collation and direction of the index that
+	 * orders it. [anyType] (a WITHOUT ROWID key; the rowid is always an INTEGER) reads it in two columns: TEXT as its
+	 * bytes, other values as they are, then whether it was TEXT.
+	 */
+	private class KeyColumn(
+		val name: String,
+		val coll: String?,
+		val desc: Boolean,
+		val anyType: Boolean,
+	) {
+		val select get() =
+			if (anyType) "CASE WHEN typeof($name) = 'text' THEN CAST($name AS BLOB) ELSE $name END, typeof($name) = 'text'" else name
+		val order get() = (if (coll == null) name else "$name COLLATE ${quoteIdentifier(coll)}") + if (desc) " DESC" else ""
+	}
+
+	/**
 	 * A SELECT that writes each row of a table as an INSERT statement (column 0), then for a UTF-16 database whether
-	 * quote() cut its TEXT at a NUL (column 1), then the row's [key] columns from [keyColumn].
+	 * quote() cut its TEXT at a NUL (column 1), then the row's [key] columns ([KeyColumn.select]).
 	 */
 	private class Inserts(
 		private val select: String,
 		val utf8: Boolean,
-		/** Each key column and the collation it is ordered by; null when no name reaches the rowid. */
-		val key: List<Pair<String, String?>>?,
+		/** Null when no name reaches the rowid: rows are then paged by offset. */
+		val key: List<KeyColumn>?,
 		private val orderByOffset: String,
 	) {
-		val keyColumn = if (utf8) 1 else 2
+		private val keyColumn = if (utf8) 1 else 2
 
-		/** With [after], only the rows past the key bound to its parameters, so no row before them is read. */
-		fun sql(after: Boolean): String {
-			if (key == null) return select + orderByOffset
+		/** The key of [row], as [pages] takes it. */
+		fun keyOf(row: List<Any?>): List<Any?> {
+			var c = keyColumn
+			return key!!.map { k ->
+				val v = row[c]
+				if (k.anyType) {
+					c += 2
+					if (row[c - 1] == 1L) TextBytes(v as? ByteArray ?: ByteArray(0)) else v
+				} else {
+					c++
+					v
+				}
+			}
+		}
 
-			fun vector(items: List<String>) = if (items.size == 1) items[0] else items.joinToString(", ", "(", ")")
+		/** Whether a key value of row [r] was cut, so the next page could not start after it. */
+		fun keyCut(
+			result: QueryResult,
+			r: Int,
+		): Boolean {
+			var c = keyColumn
+			return key!!.any { k ->
+				val cutHere = result.isTruncated(r, c)
+				c += if (k.anyType) 2 else 1
+				cutHere
+			}
+		}
 
-			fun collated(
-				expr: String,
-				coll: String?,
-			) = if (coll == null) expr else "$expr COLLATE ${quoteIdentifier(coll)}"
-			// The COLLATE goes on the parameter: on the column it keeps SQLite from searching the primary key's index.
-			val where =
-				if (after) " WHERE " + vector(key.map { it.first }) + " > " + vector(key.map { collated("?", it.second) }) else ""
-			return select + where + " ORDER BY " + key.joinToString(", ") { collated(it.first, it.second) }
+		/**
+		 * The queries of a page, to run in order, with their parameters: the table from its start, or the rows after the
+		 * key [after], each a SEARCH of the key's index, so no row before them is read. With the index's directions all
+		 * the same that is one row value comparison; with mixed ones, as for PRIMARY KEY(a, b DESC), a row value would
+		 * not match the index (SQLite sorts each run of equal a), so it is one query a column, deepest first:
+		 * a = ?1 AND b < ?2, then a > ?1.
+		 */
+		fun pages(after: List<Any?>?): List<Pair<String, List<Any?>>> {
+			if (key == null) return listOf(select + orderByOffset to emptyList())
+			val orderBy = " ORDER BY " + key.joinToString(", ") { it.order }
+			if (after == null) return listOf(select + orderBy to emptyList())
+			val bind = after.map { if (it is TextBytes) it.bytes else it }
+
+			// The COLLATE goes on the parameter: on the column it keeps SQLite from searching the index.
+			fun param(i: Int) =
+				(if (after[i] is TextBytes) "CAST(? AS TEXT)" else "?") +
+					(key[i].coll?.let { " COLLATE ${quoteIdentifier(it)}" } ?: "")
+
+			fun op(i: Int) = if (key[i].desc) " < " else " > "
+			if (key.all { it.desc == key[0].desc }) {
+				val where =
+					if (key.size == 1) {
+						key[0].name + op(0) + param(0)
+					} else {
+						key.joinToString(", ", "(", ")") { it.name } + op(0) + key.indices.joinToString(", ", "(", ")") { param(it) }
+					}
+				return listOf("$select WHERE $where$orderBy" to bind)
+			}
+			return key.indices.reversed().map { i ->
+				val where = (0 until i).map { "${key[it].name} = ${param(it)}" } + (key[i].name + op(i) + param(i))
+				"$select WHERE ${where.joinToString(" AND ")}$orderBy" to bind.take(i + 1)
+			}
 		}
 	}
 
@@ -1371,26 +1461,26 @@ class DatabaseTools internal constructor(
 		val values = grouped(" || ',' || ") { if (utf8) dumpValue(it) else "quote($it)" }
 		// Not from UTF-8, quote() cuts TEXT at a NUL: a second column says so, and dump lists the statement as cut.
 		val nulCut = if (utf8) "" else ", " + grouped(" OR ") { "(typeof($it) = 'text' AND instr($it, char(0)) > 0)" }
-		val key: List<Pair<String, String?>>? =
+		val key: List<KeyColumn>? =
 			if (withoutRowid) {
 				runChecked(
 					call,
 					path,
-					"SELECT x.name, x.coll FROM pragma_index_list(?) AS l, pragma_index_xinfo(l.name) AS x " +
+					"SELECT x.name, x.coll, x.desc FROM pragma_index_list(?) AS l, pragma_index_xinfo(l.name) AS x " +
 						"WHERE l.origin = 'pk' AND x.key ORDER BY x.seqno",
 					Bind(listOf(table), null),
 					0,
 					limits.copy(maxRows = MAX_TABLE_COLUMNS),
 				).rows
-					.map { quoteIdentifier(it[0] as String) to it[1] as String }
+					.map { KeyColumn(quoteIdentifier(it[0] as String), it[1] as String, it[2] == 1L, anyType = true) }
 					.ifEmpty { null }
 			} else {
 				// A column of any of these names hides the rowid behind it; with all three taken, rows are paged by offset.
 				listOf("_rowid_", "rowid", "oid")
 					.firstOrNull { name -> all.none { (it[0] as String).equals(name, ignoreCase = true) } }
-					?.let { listOf(it to null) }
+					?.let { listOf(KeyColumn(it, null, desc = false, anyType = false)) }
 			}
-		val keyList = key?.joinToString("") { ", ${it.first}" } ?: ""
+		val keyList = key?.joinToString("") { ", ${it.select}" } ?: ""
 		val head = ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")
 		return Inserts(
 			"SELECT $head || $values || ');'$nulCut$keyList FROM ${quoteIdentifier(table)}",
