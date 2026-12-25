@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.DeadObjectException
 import android.os.RemoteException
+import android.widget.Toast
 import androidx.core.content.getSystemService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -28,6 +29,9 @@ object DebugLauncher {
 	@Volatile
 	var current: DebugSession? = null
 		private set
+
+	// Outlives each session: Try again builds a new one, which must wait for the last one's hung call.
+	private val abandonedCall = DebugSession.AbandonedCall()
 
 	/**
 	 * Launches [packageName] for debugging. On failure shows a message with Try again, which needs an
@@ -62,6 +66,7 @@ object DebugLauncher {
 					context.getSystemService<ActivityManager>()?.getMemoryInfo(info)
 					info.lowMemory
 				},
+				abandoned = abandonedCall,
 			)
 		current = session
 
@@ -97,8 +102,9 @@ object DebugLauncher {
 				}.setNegativeButton(android.R.string.cancel, null)
 				.show()
 		} catch (e: RuntimeException) {
-			// Not an activity, or one that is finishing.
+			// Not an activity (Restart from the overlay passes the service), or one that is finishing.
 			log.warn("Cannot show the debug launch failure", e)
+			Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
 		}
 	}
 

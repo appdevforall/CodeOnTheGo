@@ -787,7 +787,10 @@ abstract class BaseEditorActivity :
 	) {
 		val context = this
 		val performLaunch = {
-			activityScope.launch {
+			// A debug launch waits on the Debug app card while Settings is in front, and a theme or
+			// locale change there recreates this activity: the app scope outlives it.
+			val scope = if (debug) IDEApplication.instance.coroutineScope else activityScope
+			scope.launch(Dispatchers.Main.immediate) {
 				debuggerViewModel.debugeePackage = packageName
 				IntentUtils.launchApp(
 					context = context,

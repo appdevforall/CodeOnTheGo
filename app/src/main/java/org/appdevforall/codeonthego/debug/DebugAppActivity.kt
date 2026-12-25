@@ -46,6 +46,19 @@ class DebugAppActivity : IDEActivity() {
 		binding.cancel.setOnClickListener { answer(false) }
 	}
 
+	// singleTop: a second ask while the card shows (Restart, a second Debug) reuses it. The first ask
+	// was answered false, and this card now answers the second.
+	override fun onNewIntent(intent: Intent) {
+		super.onNewIntent(intent)
+		setIntent(intent)
+		val pkg = intent.getStringExtra(EXTRA_PACKAGE) ?: return
+		targetPackage = pkg
+		answered = false
+		binding.dontAsk.setOnCheckedChangeListener(null)
+		binding.dontAsk.isChecked = DebugAppCard.isDontAsk(this, pkg)
+		binding.dontAsk.setOnCheckedChangeListener { _, checked -> DebugAppCard.setDontAsk(this, pkg, checked) }
+	}
+
 	override fun onResume() {
 		super.onResume()
 		if (::targetPackage.isInitialized) render(DebugAppCard.state(this, targetPackage))

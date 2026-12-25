@@ -46,6 +46,8 @@ class DebuggerService : Service() {
 	private val serviceScope = CoroutineScope(Dispatchers.Default)
 
 	internal var targetPackage: String? = null
+
+	@Volatile
 	private var isAttached = false
 
 	internal val hasOverlayManager: Boolean
@@ -137,7 +139,12 @@ class DebuggerService : Service() {
 
 	fun onConnectionStateUpdated(newState: DebuggerConnectionState) {
 		isAttached = newState >= DebuggerConnectionState.ATTACHED
-		setOverlayVisibility(isAttached)
+		val cogoInFront =
+			ProcessLifecycleOwner
+				.get()
+				.lifecycle.currentState
+				.isAtLeast(Lifecycle.State.STARTED)
+		setOverlayVisibility(shouldShowOverlay(IDEApplication.instance.foregroundActivityState.value, cogoInFront, isAttached))
 		overlayManager?.refreshActions()
 	}
 

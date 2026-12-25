@@ -29,7 +29,14 @@ class DebugSession(
 	private val startActivity: suspend () -> Boolean,
 	private val isLowMemory: () -> Boolean = { false },
 	private val timeouts: Timeouts = Timeouts(),
+	private val abandoned: AbandonedCall = AbandonedCall(),
 ) {
+	/** The last call that was abandoned, completed when it returns. Shared by every session of one launcher. */
+	class AbandonedCall {
+		@Volatile
+		internal var done: CompletableDeferred<Unit>? = null
+	}
+
 	/** The app's runtime provider. */
 	interface Runtime {
 		/** An unstable client of the provider, starting the app if needed, or null if it did not publish. */
@@ -115,10 +122,6 @@ class DebugSession(
 	private var keepAlive: Client? = null
 	private var keepAliveWanted = false
 
-	/** The last call that was abandoned, completed when it returns. */
-	@Volatile
-	private var abandoned: CompletableDeferred<Unit>? = null
-
 	suspend fun launch(): Result {
 		val result = withContext(NonCancellable) { armAndStart() }
 		if (result != null) return finish(Result.Failed(result))
@@ -173,7 +176,7 @@ class DebugSession(
 	private suspend fun armAndStart(): Failure? {
 		if (isLowMemory()) return Failure.LOW_MEMORY
 
-		abandoned?.let { pending ->
+		abandoned.done?.let { pending ->
 			if (withTimeoutOrNull(timeouts.arm) { pending.await() } == null) return Failure.DID_NOT_STOP
 		}
 
@@ -348,7 +351,7 @@ class DebugSession(
 		val reply = withTimeoutOrNull(timeout) { result.await() }
 		if (reply != null) return reply
 		if (!claimed.compareAndSet(false, true)) return result.await()
-		if (track) abandoned = done
+		if (track) abandoned.done = done
 		return Call.TimedOut
 	}
 

@@ -65,6 +65,7 @@ class DebugSessionTest {
 		lowMemory: Boolean = false,
 		dispose: () -> Unit = {},
 		onStart: (DebugSession) -> Unit = { it.onVmAttached() },
+		abandoned: DebugSession.AbandonedCall = DebugSession.AbandonedCall(),
 	): DebugSession {
 		lateinit var session: DebugSession
 		session =
@@ -82,6 +83,7 @@ class DebugSessionTest {
 				},
 				isLowMemory = { lowMemory },
 				timeouts = fast,
+				abandoned = abandoned,
 			)
 		return session
 	}
@@ -224,19 +226,20 @@ class DebugSessionTest {
 					ArmReply.ARMED
 				})
 			})
-		val session = session(runtime)
+		// Each launch builds a new session, as DebugLauncher does; only the abandoned call is shared.
+		val abandoned = DebugSession.AbandonedCall()
 
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
+		assertThat(runBlocking { session(runtime, abandoned = abandoned).launch() }).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
 
 		// Still hanging: the next launch makes no call and gives up after the arm timeout.
 		val armsBefore = events.count { it.startsWith("arm") }
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
+		assertThat(runBlocking { session(runtime, abandoned = abandoned).launch() }).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
 		assertThat(events.count { it.startsWith("arm") }).isEqualTo(armsBefore)
 
 		// Once it returns, the next launch goes ahead.
 		val next =
 			runBlocking {
-				val launch = async { session.launch() }
+				val launch = async { session(runtime, abandoned = abandoned).launch() }
 				delay(50)
 				gate.countDown()
 				launch.await()
