@@ -848,7 +848,6 @@
 	<string name="loading_project">正在加载项目…</string>
 	<string name="project_directory_invalid">%s 不是有效的 Android 项目文件夹 请打开其他文件夹 </string>
 	<string name="open_from_folder">从文件夹打开</string>
-	<string name="msg_delete_selected_project">确定要删除所选项目吗？此操作无法撤消 </string>
 	<string name="feedback_email">feedback@appdevforall.org</string>
 	<string name="no_email_apps">未找到邮件应用</string>
 	<string name="msg_internet_access_required">需要互联网访问 </string>
