@@ -14,6 +14,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.adfa.constants.ANDROID_SDK_ZIP
 import org.adfa.constants.DOCUMENTATION_DB
@@ -66,9 +68,34 @@ object AssetsInstallationHelper {
 	private val ASSETS_INSTALLER = AssetsInstaller.CURRENT_INSTALLER
 	const val BOOTSTRAP_ENTRY_NAME = "bootstrap.zip"
 
+	/**
+	 * Cancelling a run does not stop an extraction halfway through an entry. The next run deletes and
+	 * rewrites the same folders, so it waits until the cancelled one has really ended.
+	 */
+	private val installLock = Mutex()
+
+	/** How many runs have succeeded in this process. */
+	@Volatile
+	private var successfulRuns = 0
+
 	suspend fun install(
 		context: Context,
 		onProgress: AssetsInstallerProgressConsumer = {},
+	): Result {
+		val runsBefore = successfulRuns
+		return installLock.withLock {
+			// The run this one waited for may have finished setup, for example from a second onboarding
+			// screen opened by a deep link. Installing again would delete tools already in use.
+			if (successfulRuns != runsBefore) {
+				return@withLock Result.Success
+			}
+			installLocked(context, onProgress).also { if (it is Result.Success) successfulRuns++ }
+		}
+	}
+
+	private suspend fun installLocked(
+		context: Context,
+		onProgress: AssetsInstallerProgressConsumer,
 	): Result =
 		withContext(Dispatchers.IO) {
 			checkStorageAccessibility(context)?.let { return@withContext it }
@@ -76,6 +103,7 @@ object AssetsInstallationHelper {
 			val result =
 				runCatching {
 					doInstall(context, onProgress)
+					SetupMarker.delete()
 				}
 
 			if (result.isFailure) {
@@ -161,6 +189,9 @@ object AssetsInstallationHelper {
 				}
 
 			val progress = InstallProgressTracker(entrySizes)
+
+			// Not earlier: a run that fails before it changes anything must not mark a good install.
+			SetupMarker.create()
 
 			val installerJobs =
 				expectedEntries.map { entry ->

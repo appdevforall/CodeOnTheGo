@@ -47,6 +47,7 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.R.string
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.fragments.onboarding.GreetingFragment
 import org.appdevforall.codeonthego.fragments.onboarding.OnboardingInfoFragment
 import org.appdevforall.codeonthego.fragments.onboarding.PermissionsFragment
@@ -249,7 +250,8 @@ class OnboardingActivity : AppIntro2() {
 
 	private fun checkToolsIsInstalled(): Boolean =
 		IJdkDistributionProvider.getInstance().installedDistributions.isNotEmpty() &&
-			Environment.ANDROID_HOME.exists()
+			Environment.ANDROID_HOME.exists() &&
+			!SetupMarker.exists()
 
 	// Deliberately the provider's loaded list, not isIdeSetupComplete()'s on-disk check: this screen
 	// can afford to wait for a validated JDK (it calls loadDistributions() itself when the list is

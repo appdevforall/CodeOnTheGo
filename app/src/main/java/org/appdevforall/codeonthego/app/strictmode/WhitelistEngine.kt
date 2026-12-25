@@ -214,9 +214,9 @@ object WhitelistEngine {
 				ofType<DiskReadViolation>()
 				allow(
 					"""
-					OnboardingActivity checks if ANDROID_HOME exists during onCreate to
-					determine if setup is completed. This File.exists() call is a lightweight
-					stat check required before navigating to the main screen.
+					OnboardingActivity checks if ANDROID_HOME and the unfinished-setup marker exist
+					during onCreate to determine if setup is completed. These File.exists() calls
+					are lightweight stat checks required before navigating to the main screen.
 					""".trimIndent(),
 				)
 
