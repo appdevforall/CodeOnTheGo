@@ -89,6 +89,12 @@ class DatabaseTools internal constructor(
 		 */
 		const val DUMP_COLUMN_GROUP = 100
 
+		/**
+		 * The longest next_cursor dump returns, as a JSON string: the agent sends it back in a request McpHttp refuses past
+		 * MAX_BODY_BYTES, and the rest of the request (the JSON-RPC envelope, database path, table name) needs room too.
+		 */
+		const val DUMP_MAX_CURSOR_CHARS = McpHttp.MAX_BODY_BYTES - 64 * 1024
+
 		private const val DUMP_SCHEMA_CHANGED = "The schema changed since this cursor was made; start the dump again without cursor."
 
 		/** SQLite's highest possible column limit (SQLITE_MAX_COLUMN can be raised to 32767, and no further). */
@@ -420,7 +426,9 @@ class DatabaseTools internal constructor(
 					"truncated_statements (indexes into sql), and the dump is then not whole; so is an INSERT from a UTF-16 " +
 					"database whose TEXT holds a NUL, which quote() cuts there, as the shell does. " +
 					"Rows are read in rowid order, or a WITHOUT ROWID table's in its primary key's order, and a page starts after the " +
-					"last row's key, so a late page costs no more than the first. A table with user columns named _rowid_, rowid " +
+					"last row's key, so a late page costs no more than the first. next_cursor carries that key, so one too long " +
+					"for a request (about ${DUMP_MAX_CURSOR_CHARS / 2 / 1024} KiB) stops the dump with an error. " +
+					"A table with user columns named _rowid_, rowid " +
 					"and oid is the exception: it is ordered by its _rowid_ column and paged by row count, so each page re-reads " +
 					"the rows before it and, on a big table, can reach the time limit. Paging re-reads the schema, so a dump of a " +
 					"database that changes between pages can miss or repeat rows. $NON_WAL_NOTE",
@@ -1266,7 +1274,8 @@ class DatabaseTools internal constructor(
 							if (rows.isTruncated(r, 0) || (!inserts.utf8 && row[1] == 1L)) cut.put(out.length())
 							val st = row[0] as? String ?: ""
 							out.put(st)
-							bytes += st.length
+							// and the key, which next_cursor may carry, so the page's cap holds the cursor too
+							bytes += st.length + inserts.keyChars(row)
 						}
 						if (key == null) offset += rows.rows.size
 						if (rows.rows.isNotEmpty()) last = rows to rows.rows.lastIndex
@@ -1295,10 +1304,19 @@ class DatabaseTools internal constructor(
 			after = null
 		}
 		val complete = unit >= units.size
+		val next = if (complete) null else DumpCursor(unit, offset, after).encode()
+		// as the agent sends it back: a JSON string in a request that McpHttp refuses past MAX_BODY_BYTES
+		if (next != null && JSONObject.quote(next).length > DUMP_MAX_CURSOR_CHARS) {
+			val table = (units[unit] as? DumpUnit.Rows)?.table
+			throw McpToolError(
+				"Table \"$table\" has a primary key value too long to page past: the next_cursor would be over " +
+					"${DUMP_MAX_CURSOR_CHARS / 1024} KiB, more than a request can carry (${McpHttp.MAX_BODY_BYTES / 1024} KiB).",
+			)
+		}
 		return JSONObject()
 			.put("sql", out)
 			.put("complete", complete)
-			.put("next_cursor", if (complete) JSONObject.NULL else DumpCursor(unit, offset, after).encode())
+			.put("next_cursor", next ?: JSONObject.NULL)
 			.put("truncated_statements", cut)
 	}
 
@@ -1326,12 +1344,47 @@ class DatabaseTools internal constructor(
 	 */
 	private class Inserts(
 		private val select: String,
-		val utf8: Boolean,
+		/** PRAGMA encoding: UTF-8, UTF-16le or UTF-16be. */
+		private val encoding: String,
 		/** Null when no name reaches the rowid: rows are then paged by offset. */
 		val key: List<KeyColumn>?,
 		private val orderByOffset: String,
 	) {
+		val utf8 = encoding == "UTF-8"
 		private val keyColumn = if (utf8) 1 else 2
+
+		/** About the characters [row]'s key takes in a next_cursor: hex for its bytes. */
+		fun keyChars(row: List<Any?>): Int =
+			if (key == null) {
+				0
+			} else {
+				keyOf(row).sumOf {
+					when (it) {
+						is TextBytes -> 2 * it.bytes.size + 4
+						is ByteArray -> 2 * it.size + 4
+						else -> 28
+					}
+				}
+			}
+
+		/**
+		 * How a TEXT key's bytes are bound. From UTF-8, as a BLOB under CAST(? AS TEXT); from UTF-16, whose bytes a bound
+		 * BLOB's CAST would read as UTF-8 (only a literal X'..' is read in the database's encoding), as a String of
+		 * their code units, unchecked so a lone surrogate stays, which the engine binds as UTF-16.
+		 */
+		private fun bound(v: Any?): Any? {
+			if (v !is TextBytes) return v
+			if (utf8) return v.bytes
+			val b = v.bytes
+			val be = encoding.equals("UTF-16be", ignoreCase = true)
+			return String(
+				CharArray(b.size / 2) {
+					val hi = b[2 * it + if (be) 0 else 1].toInt() and 0xff
+					val lo = b[2 * it + if (be) 1 else 0].toInt() and 0xff
+					((hi shl 8) or lo).toChar()
+				},
+			)
+		}
 
 		/** The key of [row], as [pages] takes it. */
 		fun keyOf(row: List<Any?>): List<Any?> {
@@ -1372,11 +1425,11 @@ class DatabaseTools internal constructor(
 			if (key == null) return listOf(select + orderByOffset to emptyList())
 			val orderBy = " ORDER BY " + key.joinToString(", ") { it.order }
 			if (after == null) return listOf(select + orderBy to emptyList())
-			val bind = after.map { if (it is TextBytes) it.bytes else it }
+			val bind = after.map { bound(it) }
 
 			// The COLLATE goes on the parameter: on the column it keeps SQLite from searching the index.
 			fun param(i: Int) =
-				(if (after[i] is TextBytes) "CAST(? AS TEXT)" else "?") +
+				(if (after[i] is TextBytes && utf8) "CAST(? AS TEXT)" else "?") +
 					(key[i].coll?.let { " COLLATE ${quoteIdentifier(it)}" } ?: "")
 
 			fun op(i: Int) = if (key[i].desc) " < " else " > "
@@ -1439,8 +1492,8 @@ class DatabaseTools internal constructor(
 				?.firstOrNull() == 1L
 		// hex() gives the bytes in the database's encoding, and the CAST reads them in the restoring database's, which is
 		// UTF-8 unless set otherwise: from a UTF-16 database a NUL is cut as by the shell rather than the text garbled
-		val utf8 =
-			runChecked(call, path, "PRAGMA encoding", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull() == "UTF-8"
+		val encoding = runChecked(call, path, "PRAGMA encoding", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull() as? String
+		val utf8 = encoding == "UTF-8"
 		val target =
 			quoteIdentifier(table) +
 				if (columns.size < all.size) {
@@ -1484,7 +1537,7 @@ class DatabaseTools internal constructor(
 		val head = ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")
 		return Inserts(
 			"SELECT $head || $values || ');'$nulCut$keyList FROM ${quoteIdentifier(table)}",
-			utf8,
+			encoding ?: "",
 			key,
 			// ponytail: offset paging re-reads every row before the page (O(n^2) for a dump); only a table whose columns
 			// take all three rowid names gets it, ordered by its _rowid_ column as before

@@ -118,6 +118,63 @@ public class JniQueryTest {
 		return seen;
 	}
 
+	/**
+	 * dump from a UTF-16 database (ADFA-7301): a TEXT key's bytes (CAST AS BLOB, in the database's encoding) are bound
+	 * back as a String of their code units. A bound BLOB under CAST(? AS TEXT), as from UTF-8, is read as UTF-8 whatever
+	 * the encoding, so it started the next page elsewhere: paging one row at a time looped, or repeated and skipped rows.
+	 */
+	static void utf16Keys(Path dir) throws Exception {
+		for (String encoding : new String[] {"UTF-16le", "UTF-16be"}) {
+			boolean be = encoding.endsWith("be");
+			String p = dir.resolve(encoding + ".db").toString();
+			long app = Helper.open(p);
+			eq(Helper.exec(app, "PRAGMA encoding = '" + encoding + "'"), 0, encoding);
+			eq(Helper.exec(app, "CREATE TABLE kt(k TEXT PRIMARY KEY) WITHOUT ROWID"), 0, encoding + ": a TEXT key");
+			// a lone surrogate is written as its bytes in the database's encoding
+			String lone = be ? "X'D800'" : "X'00D8'";
+			eq(Helper.exec(app, "INSERT INTO kt VALUES('a'), ('z'), ('\u00e9'), ('\u4e2d'), (CAST(" + (be ? "X'D83DDE00'" : "X'3DD800DE'") + " AS TEXT)), ('\uffef'), (CAST(" + lone
+					+ " AS TEXT)), (CAST(" + lone + " || X'" + (be ? "0061" : "6100") + "' AS TEXT))"), 0, encoding + ": keys");
+			long srv = NativeBridge.openServer(p.getBytes(StandardCharsets.UTF_8), false);
+			eq(q(srv, "PRAGMA encoding").rows.get(0)[0], encoding, encoding + ": as the server reads it");
+			List<String> all = new ArrayList<>();
+			for (Object[] row : q(srv, "SELECT hex(CAST(k AS BLOB)) FROM kt ORDER BY k").rows) all.add((String) row[0]);
+			eq(all.size(), 8, encoding + ": every key");
+			eq(pageUtf16(srv, be, true), all, encoding + ": paged by its code units, every row once");
+			check(!pageUtf16(srv, be, false).equals(all), encoding + ": as a BLOB under CAST(? AS TEXT), not");
+			NativeBridge.close(srv);
+			Helper.close(app);
+		}
+	}
+
+	/** kt's keys as hex, paged one row at a time; with codeUnits the TEXT key is bound as dump binds it from UTF-16. */
+	static List<String> pageUtf16(long h, boolean be, boolean codeUnits) throws DebugEngineException {
+		String select = "SELECT hex(CAST(k AS BLOB)), CAST(k AS BLOB) FROM kt";
+		String order = " ORDER BY k COLLATE \"BINARY\"";
+		List<String> seen = new ArrayList<>();
+		byte[] last = null;
+		for (int i = 0; i < 20; i++) {
+			Result page;
+			if (last == null) {
+				page = query(h, select + order, new Object[0], 0, 1, 4096, 4096, MAX, FAR);
+			} else if (codeUnits) {
+				char[] units = new char[last.length / 2];
+				for (int u = 0; u < units.length; u++) {
+					int hi = last[2 * u + (be ? 0 : 1)] & 0xff, lo = last[2 * u + (be ? 1 : 0)] & 0xff;
+					units[u] = (char) ((hi << 8) | lo);
+				}
+				page = query(h, select + " WHERE k > ? COLLATE \"BINARY\"" + order, new Object[] {new String(units)}, 0, 1, 4096, 4096, MAX,
+						FAR);
+			} else {
+				page = query(h, select + " WHERE k > CAST(? AS TEXT) COLLATE \"BINARY\"" + order, new Object[] {last}, 0, 1, 4096, 4096,
+						MAX, FAR);
+			}
+			if (page.rows.isEmpty()) break;
+			seen.add((String) page.rows.get(0)[0]);
+			last = (byte[]) page.rows.get(0)[1];
+		}
+		return seen;
+	}
+
 	static Result q(long h, String sql) throws DebugEngineException {
 		return query(h, sql, new Object[0], 0, 1000, 4096, 1024, MAX, FAR);
 	}
@@ -842,6 +899,7 @@ public class JniQueryTest {
 		NativeBridge.close(w);
 		Helper.exec(app, "DELETE FROM t WHERE id = 4245");
 
+		utf16Keys(dir);
 		nonWalCap(dir, path);
 
 		try {

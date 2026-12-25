@@ -730,6 +730,60 @@ class ShellToolsTest {
 		)
 	}
 
+	@Test fun dumpBindsATextKeyFromUtf16AsItsCodeUnits() {
+		// A bound BLOB's CAST(? AS TEXT) reads UTF-8 whatever the database's encoding, so from UTF-16 the key's bytes are
+		// bound as a String of their code units, a lone surrogate (D800) included.
+		for ((encoding, hex) in listOf("UTF-16le" to "00d86100", "UTF-16be" to "d8000061")) {
+			seen.clear()
+			dumpSchema(
+				tables = listOf(listOf("w", "CREATE TABLE w(a TEXT PRIMARY KEY) WITHOUT ROWID")),
+				withoutRowid = setOf("w"),
+				encoding = encoding,
+			)
+			answerInserts { _, _ -> QueryResult(listOf("s", "nul", "a", "at"), emptyList(), 0, false) }
+			val after =
+				JSONObject()
+					.put("v", 2)
+					.put("unit", 2)
+					.put("after", JSONArray().put("t$hex"))
+					.toString()
+			ok("dump", JSONObject().put("cursor", after))
+			val (sql, bound) = inserts().single()
+			assertTrue(sql, sql.contains(" WHERE \"a\" > ? COLLATE \"BINARY\" ORDER BY "))
+			assertEquals(encoding, "\uD800a", bound[0])
+		}
+	}
+
+	@Test fun dumpRefusesAKeyWhoseCursorARequestCouldNotCarry() {
+		// next_cursor holds the key as hex, and a request is refused past McpHttp.MAX_BODY_BYTES: a longer cursor could
+		// never be sent back, so the dump stops with the limit named instead.
+		dumpSchema(
+			tables = listOf(listOf("k", "CREATE TABLE k(h BLOB PRIMARY KEY, v) WITHOUT ROWID")),
+			xinfo = mapOf("k" to listOf(listOf("h", 0L), listOf("v", 0L))),
+			withoutRowid = setOf("k"),
+			primaryKeys = mapOf("k" to listOf(listOf("h", "BINARY", 0L))),
+		)
+
+		fun pageOf(keyBytes: Int): JSONObject {
+			val row = listOf<Any?>("INSERT;", ByteArray(keyBytes), 0L)
+			// more rows than a page holds: the page ends on a row, and next_cursor carries its key
+			answerInserts { _, args ->
+				QueryResult(listOf("s", "h", "ht"), if (args.isEmpty()) List(20) { row } else emptyList(), 0, false)
+			}
+			return call("dump", JSONObject().put("database", "/data/a.db"))
+		}
+		val limit = DatabaseTools.DUMP_MAX_CURSOR_CHARS
+		val under = pageOf(limit / 2 - 100)
+		assertFalse(under.toString().take(300), under.getBoolean("isError"))
+		val cursor = under.getJSONObject("structuredContent").getString("next_cursor")
+		assertTrue(JSONObject.quote(cursor).length <= limit)
+		assertTrue(ok("dump", JSONObject().put("cursor", cursor)).getBoolean("complete"))
+		val over = pageOf(limit / 2 + 1)
+		assertTrue(over.getBoolean("isError"))
+		val message = over.getJSONArray("content").getJSONObject(0).getString("text")
+		assertTrue(message, message.contains("too long to page past") && message.contains("${McpHttp.MAX_BODY_BYTES / 1024} KiB"))
+	}
+
 	@Test fun dumpPagesByRowCountOnlyWhenColumnsTakeEveryRowidName() {
 		val all = (1..1500).map { "INSERT INTO \"t\" VALUES($it);" }
 		dumpSchema(
