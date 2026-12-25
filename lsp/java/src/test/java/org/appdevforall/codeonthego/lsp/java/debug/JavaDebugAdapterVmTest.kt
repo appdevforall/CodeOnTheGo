@@ -146,6 +146,28 @@ class JavaDebugAdapterVmTest {
 	}
 
 	@Test
+	fun `a pause is remembered before the VM suspends, and forgotten if that fails`() {
+		val adapter = JavaDebugAdapter()
+		lateinit var attached: VmConnection
+		var stopDuringSuspend: DebugStop? = null
+		val vm =
+			JdiFake.of<VirtualMachine> { name, _ ->
+				if (name == "suspend") {
+					stopDuringSuspend = attached.stop
+					throw IllegalStateException("suspend failed")
+				}
+				null
+			}
+		attached = connection(adapter, vm.proxy, mockk(relaxed = true))
+		adapter.vms += attached
+
+		runBlocking { adapter.suspendClient(attached.client) }
+
+		assertThat(stopDuringSuspend).isEqualTo(DebugStop.ByUser)
+		assertThat(attached.stop).isNull()
+	}
+
+	@Test
 	fun `a resume that fails leaves the VM remembered as paused`() {
 		val adapter = JavaDebugAdapter()
 		val vm = JdiFake.of<VirtualMachine> { name, _ -> if (name == "resume") throw IllegalStateException("no") else null }

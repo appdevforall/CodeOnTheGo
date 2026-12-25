@@ -7,12 +7,19 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.IDebugAdapter
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
+import org.appdevforall.codeonthego.lsp.debug.model.Location
+import org.appdevforall.codeonthego.lsp.debug.model.Source
+import org.appdevforall.codeonthego.lsp.debug.model.ThreadDescriptor
+import org.appdevforall.codeonthego.lsp.debug.model.ThreadInfo
+import org.appdevforall.codeonthego.lsp.debug.model.ThreadListResponse
+import org.appdevforall.codeonthego.lsp.debug.model.ThreadState
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.repositories.BreakpointRepository
 import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
@@ -67,5 +74,22 @@ class IDEDebugClientTakeOverTest {
 		client.onTakeOver(app, null)
 
 		verify { viewModel.setConnectionState(DebuggerConnectionState.ATTACHED) }
+	}
+
+	@Test
+	fun givenAnAppPausedAtABreakpoint_whenTakenOver_thenTheThreadThatStoppedIsSelected() {
+		every { viewModel.connectionState } returns MutableStateFlow(DebuggerConnectionState.AWAITING_BREAKPOINT)
+		val threads = listOf(thread("1"), thread("7"))
+		coEvery { adapter.allThreads(any()) } returns ThreadListResponse(threads)
+
+		client.onTakeOver(app, DebugStop.At("7", Location(Source("Main.java", "/p/Main.java"), 3)))
+
+		verify { viewModel.setConnectionState(DebuggerConnectionState.AWAITING_BREAKPOINT) }
+		coVerify(timeout = 5_000) { viewModel.setThreads(threads, 1, any()) }
+	}
+
+	private fun thread(id: String): ThreadInfo {
+		val info = ThreadDescriptor(id, "thread-$id", "main", ThreadState.entries.first())
+		return mockk { coEvery { descriptor() } returns info }
 	}
 }

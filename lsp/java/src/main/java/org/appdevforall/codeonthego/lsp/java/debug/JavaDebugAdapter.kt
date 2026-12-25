@@ -72,8 +72,9 @@ internal class JavaDebugAdapter :
 	internal val vms = CopyOnWriteArraySet<VmConnection>()
 	private val adapterScope = CoroutineScope(Dispatchers.Default)
 
-	// Guards which client owns the VMs: an attach, stop or disconnect that arrives while a recreated
-	// editor takes over goes to exactly one side of it. Clients are not called back under this lock,
+	// Guards which client owns the VMs: a stop or disconnect that arrives while a recreated editor
+	// takes over goes to exactly one side of it. An attach may reach both: the new client shows the
+	// VM, and the old one still releases its start gate. Clients are not called back under this lock,
 	// except by takeOver.
 	private val ownerLock = Any()
 
@@ -353,11 +354,14 @@ internal class JavaDebugAdapter :
 
 	override suspend fun suspendClient(client: RemoteClient) =
 		doSuspensionIfEnabled(client) { vm ->
+			// Set first, so a client taking over during the call never shows a paused app as running.
+			val stop = vm.stop
+			vm.stop = DebugStop.ByUser
 			try {
 				vm.vm.suspend()
-				vm.stop = DebugStop.ByUser
 				true
 			} catch (e: Throwable) {
+				vm.stop = stop
 				logger.error("Failed to suspend VM '{}'", vm.client.name, e)
 				false
 			}
