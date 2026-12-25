@@ -20,6 +20,9 @@ package org.appdevforall.codeonthego.preferences
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BulletSpan
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.preference.Preference
@@ -97,7 +100,7 @@ class DialogsWarning(
 /**
  * Says that the apps the user built and installed stay in view, and to uninstall them: each is an app of
  * its own, and Android lets one app uninstall another only once the user confirms. Also that the app
- * stays, as the game, and that unsaved edits are lost.
+ * stays, as the game, and that unsaved edits are lost. One bullet per line of the summary.
  */
 @Parcelize
 class BuiltAppsNotice(
@@ -109,10 +112,33 @@ class BuiltAppsNotice(
 		object : Preference(context) {
 			override fun onBindViewHolder(holder: PreferenceViewHolder) {
 				super.onBindViewHolder(holder)
+				val text = holder.findViewById(android.R.id.summary) as? TextView ?: return
 				// The standard row cuts a summary at 10 lines, which this one passes at twice the font size.
-				(holder.findViewById(android.R.id.summary) as? TextView)?.maxLines = Int.MAX_VALUE
+				text.maxLines = Int.MAX_VALUE
+				text.text = bulleted(text.text, text)
 			}
 		}.apply { isSelectable = false }
+}
+
+/** Each line of [lines] as a bullet in [view]'s text color; a line that wraps stays indented under its bullet. */
+internal fun bulleted(
+	lines: CharSequence,
+	view: TextView,
+): CharSequence {
+	val dp = view.resources.displayMetrics.density
+	val out = SpannableStringBuilder()
+	lines.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
+		if (out.isNotEmpty()) out.append('\n')
+		val start = out.length
+		out.append(line)
+		out.setSpan(
+			BulletSpan((8 * dp).toInt(), view.currentTextColor, (3 * dp).toInt()),
+			start,
+			out.length,
+			Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+		)
+	}
+	return out
 }
 
 @Parcelize

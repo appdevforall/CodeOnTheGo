@@ -19,10 +19,11 @@
 	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle do not work while a dialog or menu is open. Close
 		it first with Back, or with its Cancel button.</string>
 	<!-- Below the switches, always shown: what neither feature removes (an app the user built and installed is a separate
-		app, and Code on the Go itself stays), and that open files close unsaved. -->
+		app, and Code on the Go itself stays), and that open files close unsaved. Each line (after \n) shows as a bullet. -->
 	<string name="idepref_security_builtApps_title">Limits</string>
-	<string name="idepref_security_builtApps_summary">Apps you built and installed are not hidden or deleted, so uninstall them. Code on
-		the Go stays too, disguised as the puzzle game. Open files close and unsaved changes are lost.</string>
+	<string name="idepref_security_builtApps_summary">Apps you built and installed are not hidden or deleted. Uninstall them.
+		\nCode on the Go stays on the phone, disguised as the puzzle game.
+		\nOpen files close, and unsaved changes are lost.</string>
 
 	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation. It says "delete", not "securely
 		erase": nothing is overwritten. -->
