@@ -230,7 +230,7 @@ androidx-core-ktx = { module = "androidx.core:core-ktx", version = "1.13.1" }
 androidx-fragment_ktx = { module = "androidx.fragment:fragment-ktx", version = "1.6.2" }
 androidx-libDesugaring = { module = "com.android.tools:desugar_jdk_libs", version = "2.0.4" }
 androidx-splashscreen = { module = "androidx.core:core-splashscreen", version = "1.0.1" }
-androidx-transition = { module = "androidx.transition:transition-ktx", version = "1.5.1" }
+androidx-transition = { module = "androidx.transition:transition-ktx", version = "1.7.2" }
 androidx-nav-fragment = { module = "androidx.navigation:navigation-fragment-ktx", version = "2.8.8" }
 androidx-nav-ui = { module = "androidx.navigation:navigation-ui-ktx", version = "2.8.8" }
 androidx-tracing = { module = "androidx.tracing:tracing", version = "1.2.0" }
