@@ -140,10 +140,9 @@ internal class LongPressAwareClick(
  * tab's archives in Download: `.cgp` on Plugins, `.cgt` on Templates (ADFA-6729). Its Browse other
  * folders button falls back to the system picker, which accepts either archive type from any
  * folder. Either way the picked file is routed by extension and the matching tab is brought
- * forward, so the result is visible where it landed. The discover-plugins action stays
- * Plugins-only: it opens a plugin catalog, which has no meaning on the Templates tab. It's also
- * hidden while offline or in Gradle offline mode (ADFA-5646), since it opens a URL with no
- * offline fallback.
+ * forward, so the result is visible where it landed. The discover-add-ons action is also on both
+ * tabs, since the site it opens lists plugins and templates alike (ADFA-7698). It's hidden while
+ * offline or in Gradle offline mode (ADFA-5646), since it opens a URL with no offline fallback.
  *
  * The system picker's launcher lives here rather than in [PluginManagerContent] because `HorizontalPager`
  * disposes the off-screen page: a launcher owned by the Plugins page would not exist while the
@@ -276,7 +275,7 @@ fun ManagerScreen(
 					// Hidden rather than disabled when offline or in offline mode (ADFA-5646): the action
 					// opens a URL with no offline fallback, and a hidden control makes that absence
 					// self-evident instead of inviting a tap that can only fail.
-					if (pagerState.currentPage == TAB_PLUGINS && pluginUiState.showDiscoverPlugins) {
+					if (pluginUiState.showDiscoverAddons) {
 						// Not an IconButton: it appends its own clickable() after this modifier, which
 						// would compete with combinedClickable's detector for the same pointer events -
 						// see rememberLongPressInteractionSource's doc. .size(48.dp) matches
@@ -291,7 +290,7 @@ fun ManagerScreen(
 										role = Role.Button,
 										onLongClickLabel = stringResource(R.string.cd_show_tooltip),
 										onClick = {
-											UrlManager.openUrl(activity.getString(R.string.url_discover_plugins), null, activity)
+											UrlManager.openUrl(activity.getString(R.string.url_discover_addons), null, activity)
 										},
 										onLongClick = { showTooltip() },
 									),
@@ -299,7 +298,7 @@ fun ManagerScreen(
 						) {
 							Icon(
 								painter = painterResource(R.drawable.ic_download),
-								contentDescription = stringResource(R.string.action_discover_plugins),
+								contentDescription = stringResource(R.string.action_discover_addons),
 							)
 						}
 					}

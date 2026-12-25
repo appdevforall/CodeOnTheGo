@@ -77,29 +77,29 @@ class PluginManagerViewModelTest {
 		}
 
 	@Test
-	fun showDiscoverPlugins_whenOnlineAndNotInOfflineMode() =
+	fun showDiscoverAddons_whenOnlineAndNotInOfflineMode() =
 		runTest {
 			val viewModel = viewModel(FakeConnectivityObserver(initialValue = true), offlineMode = false)
 			advanceUntilIdle()
 
-			assertThat(viewModel.uiState.value.showDiscoverPlugins).isTrue()
+			assertThat(viewModel.uiState.value.showDiscoverAddons).isTrue()
 		}
 
 	@Test
-	fun showDiscoverPlugins_hiddenInOfflineModeEvenWhenOnline() =
+	fun showDiscoverAddons_hiddenInOfflineModeEvenWhenOnline() =
 		runTest {
 			val viewModel = viewModel(FakeConnectivityObserver(initialValue = true), offlineMode = true)
 			advanceUntilIdle()
 
-			assertThat(viewModel.uiState.value.showDiscoverPlugins).isFalse()
+			assertThat(viewModel.uiState.value.showDiscoverAddons).isFalse()
 		}
 
 	@Test
-	fun showDiscoverPlugins_hiddenWhenOffline() =
+	fun showDiscoverAddons_hiddenWhenOffline() =
 		runTest {
 			val viewModel = viewModel(FakeConnectivityObserver(initialValue = false), offlineMode = false)
 			advanceUntilIdle()
 
-			assertThat(viewModel.uiState.value.showDiscoverPlugins).isFalse()
+			assertThat(viewModel.uiState.value.showDiscoverAddons).isFalse()
 		}
 }

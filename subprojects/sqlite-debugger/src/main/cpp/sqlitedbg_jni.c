@@ -15,12 +15,18 @@
 #include <time.h>
 
 #include "sqlite3ext.h"
+#include "expert/sqlite3expert.h"
 #include "sqlitedbg.h"
 
 SQLITE_EXTENSION_INIT3
 
 #define BRIDGE_CLASS "org/appdevforall/sqlitedebugger/engine/NativeBridge"
 #define EXCEPTION_CLASS "org/appdevforall/sqlitedebugger/engine/DebugEngineException"
+// The most bytes of a column's name or declared type a query returns. A quoted name can be any length,
+// SQLite keeps any run of identifiers, or one quoted identifier of any length, as the type, and neither
+// is counted in max_total, so a short query naming such a column many times would otherwise copy it
+// each time.
+#define SQLITEDBG_MAX_COLUMN_META_BYTES 256
 
 static jclass g_object, g_string, g_array_list, g_long, g_double, g_exception;
 static jmethodID g_string_from_bytes, g_list_init, g_list_add, g_long_value_of, g_double_value_of, g_exception_init;
@@ -167,6 +173,13 @@ static void bridge_set_client_connected(JNIEnv *env, jclass cls, jboolean connec
 	sqlitedbg_set_client_connected(connected ? 1 : 0);
 }
 
+static void bridge_set_row_capture(JNIEnv *env, jclass cls, jint max_rows, jint max_value_bytes, jint max_row_bytes) {
+	(void)env;
+	(void)cls;
+	sqlitedbg_set_row_capture(max_rows > 0 ? (uint32_t)max_rows : 0, max_value_bytes > 0 ? (uint32_t)max_value_bytes : 0,
+	                          max_row_bytes > 0 ? (uint32_t)max_row_bytes : 0);
+}
+
 // server connections
 
 static jlong bridge_open_server(JNIEnv *env, jclass cls, jbyteArray path, jboolean writable) {
@@ -233,6 +246,18 @@ static int is_wal_mode(sqlite3 *db) {
 	return wal;
 }
 
+// Brings d forward to SQLITEDBG_SERVER_NON_WAL_MS from now on a database that is not in WAL mode, and
+// marks it capped. Counted from after the mode check, which can wait on the app's lock.
+static void cap_non_wal(sqlite3 *db, deadline *d) {
+	if (now_ms() + SQLITEDBG_SERVER_NON_WAL_MS < d->at_ms && !is_wal_mode(db)) {
+		int64_t cap_at = now_ms() + SQLITEDBG_SERVER_NON_WAL_MS;
+		if (cap_at < d->at_ms) {
+			d->at_ms = cap_at;
+			d->capped = 1;
+		}
+	}
+}
+
 static int progress_cb(void *p) {
 	deadline *d = (deadline *)p;
 	start_cap_once_locked(d);
@@ -266,49 +291,79 @@ static int busy_cb(void *p, int count) {
 	return 1;
 }
 
-// Binds args[i] to parameter i + 1. Returns SQLITE_OK or a code with *message set.
-static int bind_args(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, jobjectArray args, const char **message) {
+// Binds v (null, Long, Double, String or byte[]) to parameter idx (from 1).
+static int bind_value(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, int idx, jobject v, const char **message) {
+	int rc;
+	if (!v) {
+		rc = sqlite3_bind_null(st, idx);
+	} else if ((*env)->IsInstanceOf(env, v, g_long)) {
+		jmethodID m = (*env)->GetMethodID(env, g_long, "longValue", "()J");
+		rc = sqlite3_bind_int64(st, idx, (sqlite3_int64)(*env)->CallLongMethod(env, v, m));
+	} else if ((*env)->IsInstanceOf(env, v, g_double)) {
+		jmethodID m = (*env)->GetMethodID(env, g_double, "doubleValue", "()D");
+		rc = sqlite3_bind_double(st, idx, (*env)->CallDoubleMethod(env, v, m));
+	} else if ((*env)->IsInstanceOf(env, v, g_string)) {
+		jsize len = (*env)->GetStringLength(env, (jstring)v);
+		const jchar *chars = (*env)->GetStringChars(env, (jstring)v, NULL);
+		if (!chars) return SQLITE_NOMEM;
+		rc = sqlite3_bind_text16(st, idx, chars, len * 2, SQLITE_TRANSIENT);
+		(*env)->ReleaseStringChars(env, (jstring)v, chars);
+	} else {
+		jclass bytes_class = (*env)->FindClass(env, "[B");
+		int is_bytes = bytes_class && (*env)->IsInstanceOf(env, v, bytes_class);
+		if (bytes_class) (*env)->DeleteLocalRef(env, bytes_class);
+		if (!is_bytes) {
+			*message = "unsupported argument type";
+			return SQLITE_MISUSE;
+		}
+		jsize len = (*env)->GetArrayLength(env, (jbyteArray)v);
+		void *copy = malloc(len ? (size_t)len : 1);
+		if (!copy) return SQLITE_NOMEM;
+		(*env)->GetByteArrayRegion(env, (jbyteArray)v, 0, len, (jbyte *)copy);
+		rc = sqlite3_bind_blob64(st, idx, copy, (sqlite3_uint64)len, SQLITE_TRANSIENT);
+		free(copy);
+	}
+	if (rc != SQLITE_OK) {
+		*message = sqlite3_errmsg(db);
+		return rc;
+	}
+	return (*env)->ExceptionCheck(env) ? SQLITE_ERROR : SQLITE_OK;
+}
+
+// Binds args by position, ? and ?NNN alike: args[i] to parameter i + 1. Their number must be the
+// statement's parameter count: a missing one would be bound as NULL and the query would run,
+// returning a plausible empty result.
+static int bind_positional(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, jobjectArray args, const char **message) {
+	int wanted = sqlite3_bind_parameter_count(st);
 	jsize count = (*env)->GetArrayLength(env, args);
+	if (count != wanted) {
+		char msg[96];
+		snprintf(msg, sizeof msg, "the statement has %d parameter(s) but %d argument(s) were given", wanted, (int)count);
+		throw_engine(env, SQLITE_RANGE, msg);
+		return SQLITE_RANGE;
+	}
 	for (jsize i = 0; i < count; i++) {
 		jobject v = (*env)->GetObjectArrayElement(env, args, i);
-		int rc;
-		if (!v) {
-			rc = sqlite3_bind_null(st, i + 1);
-		} else if ((*env)->IsInstanceOf(env, v, g_long)) {
-			jmethodID m = (*env)->GetMethodID(env, g_long, "longValue", "()J");
-			rc = sqlite3_bind_int64(st, i + 1, (sqlite3_int64)(*env)->CallLongMethod(env, v, m));
-		} else if ((*env)->IsInstanceOf(env, v, g_double)) {
-			jmethodID m = (*env)->GetMethodID(env, g_double, "doubleValue", "()D");
-			rc = sqlite3_bind_double(st, i + 1, (*env)->CallDoubleMethod(env, v, m));
-		} else if ((*env)->IsInstanceOf(env, v, g_string)) {
-			jsize len = (*env)->GetStringLength(env, (jstring)v);
-			const jchar *chars = (*env)->GetStringChars(env, (jstring)v, NULL);
-			if (!chars) return SQLITE_NOMEM;
-			rc = sqlite3_bind_text16(st, i + 1, chars, len * 2, SQLITE_TRANSIENT);
-			(*env)->ReleaseStringChars(env, (jstring)v, chars);
-		} else {
-			jclass bytes_class = (*env)->FindClass(env, "[B");
-			int is_bytes = bytes_class && (*env)->IsInstanceOf(env, v, bytes_class);
-			if (bytes_class) (*env)->DeleteLocalRef(env, bytes_class);
-			if (!is_bytes) {
-				*message = "unsupported argument type";
-				return SQLITE_MISUSE;
-			}
-			jsize len = (*env)->GetArrayLength(env, (jbyteArray)v);
-			void *copy = malloc(len ? (size_t)len : 1);
-			if (!copy) return SQLITE_NOMEM;
-			(*env)->GetByteArrayRegion(env, (jbyteArray)v, 0, len, (jbyte *)copy);
-			rc = sqlite3_bind_blob64(st, i + 1, copy, (sqlite3_uint64)len, SQLITE_TRANSIENT);
-			free(copy);
-		}
+		int rc = bind_value(env, db, st, i + 1, v, message);
 		if (v) (*env)->DeleteLocalRef(env, v);
-		if (rc != SQLITE_OK) {
-			*message = sqlite3_errmsg(db);
-			return rc;
-		}
-		if ((*env)->ExceptionCheck(env)) return SQLITE_ERROR;
+		if (rc != SQLITE_OK) return rc;
 	}
 	return SQLITE_OK;
+}
+
+typedef struct {
+	char *name;  // UTF-8, not terminated
+	size_t len;
+	int used;
+} bind_key;
+
+// Whether SQLite's parameter name (":id", "@id", "$id" or "?3") is key: written the same, or key
+// without the prefix (":", "@" or "$").
+static int key_matches(const char *param, const bind_key *key) {
+	size_t plen = strlen(param);
+	if (plen == key->len && memcmp(param, key->name, plen) == 0) return 1;
+	if (key->len == 0 || strchr(":@$?", key->name[0])) return 0;
+	return strchr(":@$", param[0]) && plen - 1 == key->len && memcmp(param + 1, key->name, key->len) == 0;
 }
 
 // A UTF-8 prefix of at most max bytes ending on a character boundary.
@@ -316,6 +371,96 @@ static int utf8_prefix(const unsigned char *s, int len, int max) {
 	if (len <= max) return len;
 	while (max > 0 && (s[max] & 0xC0) == 0x80) max--;
 	return max;
+}
+
+// Binds args by name: names[i] (UTF-8) names the parameter args[i] goes to. Every parameter must
+// get exactly one value and every name must be used, so a misspelt name fails instead of leaving a
+// NULL. The error names a name that matches no parameter even when a parameter also has no value,
+// since that name is most likely the parameter's, misspelt.
+static int bind_named(JNIEnv *env, sqlite3 *db, sqlite3_stmt *st, jobjectArray args, jobjectArray names,
+                      const char **message) {
+	jsize n = (*env)->GetArrayLength(env, names);
+	if ((*env)->GetArrayLength(env, args) != n) {
+		*message = "names and args differ in length";
+		return SQLITE_MISUSE;
+	}
+	bind_key *keys = calloc(n ? (size_t)n : 1, sizeof *keys);
+	if (!keys) return SQLITE_NOMEM;
+	int rc = SQLITE_OK;
+	char msg[320];
+	const char *missing = NULL;  // the first parameter with no value; SQLite owns the string
+	for (jsize i = 0; i < n && rc == SQLITE_OK; i++) {
+		jbyteArray b = (jbyteArray)(*env)->GetObjectArrayElement(env, names, i);
+		if (!b) {
+			*message = "a parameter name is null";
+			rc = SQLITE_MISUSE;
+			break;
+		}
+		jsize len = (*env)->GetArrayLength(env, b);
+		keys[i].name = malloc(len ? (size_t)len : 1);
+		if (!keys[i].name) rc = SQLITE_NOMEM;
+		else {
+			(*env)->GetByteArrayRegion(env, b, 0, len, (jbyte *)keys[i].name);
+			keys[i].len = (size_t)len;
+		}
+		(*env)->DeleteLocalRef(env, b);
+	}
+	int count = sqlite3_bind_parameter_count(st);
+	for (int p = 1; p <= count && rc == SQLITE_OK; p++) {
+		const char *param = sqlite3_bind_parameter_name(st, p);
+		if (!param) {
+			snprintf(msg, sizeof msg,
+			         "parameter %d has no name (a ? or a gap in the ?NNN numbers): pass args as an array instead", p);
+			throw_engine(env, SQLITE_RANGE, msg);
+			rc = SQLITE_RANGE;
+			break;
+		}
+		jsize found = -1;
+		for (jsize i = 0; i < n; i++) {
+			if (!key_matches(param, &keys[i])) continue;
+			if (found >= 0) {
+				snprintf(msg, sizeof msg, "parameter %.*s is given more than once",
+				         utf8_prefix((const unsigned char *)param, (int)strlen(param), 100), param);
+				throw_engine(env, SQLITE_RANGE, msg);
+				rc = SQLITE_RANGE;
+				break;
+			}
+			found = i;
+		}
+		if (rc != SQLITE_OK) break;
+		if (found < 0) {
+			if (!missing) missing = param;
+			continue;
+		}
+		keys[found].used = 1;
+		jobject v = (*env)->GetObjectArrayElement(env, args, found);
+		rc = bind_value(env, db, st, p, v, message);
+		if (v) (*env)->DeleteLocalRef(env, v);
+	}
+	jsize unused = -1;
+	for (jsize i = 0; i < n && unused < 0; i++) {
+		if (!keys[i].used) unused = i;
+	}
+	if (rc == SQLITE_OK && unused >= 0) {
+		int shown = utf8_prefix((const unsigned char *)keys[unused].name, (int)keys[unused].len, 100);
+		int shown_missing = missing ? utf8_prefix((const unsigned char *)missing, (int)strlen(missing), 100) : 0;
+		if (missing) {
+			snprintf(msg, sizeof msg, "the statement has no parameter named %.*s, and no value was given for parameter %.*s",
+			         shown, keys[unused].name, shown_missing, missing);
+		} else {
+			snprintf(msg, sizeof msg, "the statement has no parameter named %.*s", shown, keys[unused].name);
+		}
+		throw_engine(env, SQLITE_RANGE, msg);
+		rc = SQLITE_RANGE;
+	} else if (rc == SQLITE_OK && missing) {
+		snprintf(msg, sizeof msg, "no value was given for parameter %.*s",
+		         utf8_prefix((const unsigned char *)missing, (int)strlen(missing), 100), missing);
+		throw_engine(env, SQLITE_RANGE, msg);
+		rc = SQLITE_RANGE;
+	}
+	for (jsize i = 0; i < n; i++) free(keys[i].name);
+	free(keys);
+	return rc;
 }
 
 // Prepares sql, which must hold exactly one statement: SQLite compiles only the first statement of a
@@ -350,9 +495,10 @@ static int prepare_one(sqlite3 *db, const jchar *sql, jsize len, sqlite3_stmt **
 	return SQLITE_OK;
 }
 
-// Prepares sql (one statement, see prepare_one) and binds args to it. Returns 1 with *st set, or 0
-// with an exception pending and *st NULL.
-static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray args, sqlite3_stmt **st) {
+// Prepares sql (one statement, see prepare_one) and binds args to it, by name when names is not NULL
+// (bind_named), else by position. Returns 1 with *st set, or 0 with an exception pending and *st NULL.
+static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray args, jobjectArray names,
+                         sqlite3_stmt **st) {
 	*st = NULL;
 	const char *message = NULL;
 	jsize sql_len = (*env)->GetStringLength(env, sql);
@@ -364,17 +510,8 @@ static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray arg
 		throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
 		return 0;
 	}
-	// A missing argument would be bound as NULL and the statement would run, with a plausible result.
-	int wanted = sqlite3_bind_parameter_count(*st);
-	jsize given = (*env)->GetArrayLength(env, args);
-	if (given != wanted) {
-		char msg[96];
-		snprintf(msg, sizeof msg, "the statement has %d parameter(s) but %d argument(s) were given", wanted, (int)given);
-		throw_engine(env, SQLITE_RANGE, msg);
-	} else {
-		rc = bind_args(env, db, *st, args, &message);
-		if (rc != SQLITE_OK && !(*env)->ExceptionCheck(env)) throw_engine(env, rc, message ? message : "cannot bind");
-	}
+	rc = names ? bind_named(env, db, *st, args, names, &message) : bind_positional(env, db, *st, args, &message);
+	if (rc != SQLITE_OK && !(*env)->ExceptionCheck(env)) throw_engine(env, rc, message ? message : "cannot bind");
 	if ((*env)->ExceptionCheck(env)) {
 		sqlite3_finalize(*st);
 		*st = NULL;
@@ -439,7 +576,8 @@ static jobject cell_value(JNIEnv *env, sqlite3_stmt *st, int col, jint max_text,
 	}
 }
 
-static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args, jlong offset,
+static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
+                                 jobjectArray names, jlong offset,
                                  jint max_rows, jint max_text, jint max_blob, jint max_total, jlong deadline_ms) {
 	(void)cls;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
@@ -455,7 +593,7 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
 		goto done;
 	}
-	if (!prepare_bound(env, db, sql, args, &st)) goto done;
+	if (!prepare_bound(env, db, sql, args, names, &st)) goto done;
 
 	// Every server tool runs its statements here, so this is the one place that bounds a read on a database
 	// that is not in WAL mode: it holds a SHARED lock until the statement ends, and the app's commit gives
@@ -469,15 +607,28 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 	handler_set = 1;
 
 	int ncols = sqlite3_column_count(st);
-	jobjectArray names = (*env)->NewObjectArray(env, ncols, g_string, NULL);
-	jobject rows = names ? (*env)->NewObject(env, g_array_list, g_list_init) : NULL;
+	jobjectArray columns = (*env)->NewObjectArray(env, ncols, g_string, NULL);
+	// The declared type of each column, null for an expression (sqlite3_column_decltype), cut on a
+	// character boundary to SQLITEDBG_MAX_COLUMN_META_BYTES, as is each name
+	jobjectArray decltypes = columns ? (*env)->NewObjectArray(env, ncols, g_string, NULL) : NULL;
+	jobject rows = decltypes ? (*env)->NewObject(env, g_array_list, g_list_init) : NULL;
 	if (!rows) goto done;
 	for (int c = 0; c < ncols; c++) {
 		const char *name = sqlite3_column_name(st, c);
-		jstring s = utf8_string(env, name ? name : "", name ? (int)strlen(name) : 0);
+		int name_keep =
+		    name ? utf8_prefix((const unsigned char *)name, (int)strlen(name), SQLITEDBG_MAX_COLUMN_META_BYTES) : 0;
+		jstring s = utf8_string(env, name ? name : "", name_keep);
 		if (!s) goto done;
-		(*env)->SetObjectArrayElement(env, names, c, s);
+		(*env)->SetObjectArrayElement(env, columns, c, s);
 		(*env)->DeleteLocalRef(env, s);
+		const char *decl = sqlite3_column_decltype(st, c);
+		if (decl) {
+			int keep = utf8_prefix((const unsigned char *)decl, (int)strlen(decl), SQLITEDBG_MAX_COLUMN_META_BYTES);
+			jstring d = utf8_string(env, decl, keep);
+			if (!d) goto done;
+			(*env)->SetObjectArrayElement(env, decltypes, c, d);
+			(*env)->DeleteLocalRef(env, d);
+		}
 	}
 
 	int has_more = 0, row_count = 0;
@@ -547,14 +698,15 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 
 	// {cut cell count, hasMore, then the index of each cut cell}
 	jlongArray counts = (*env)->NewLongArray(env, (jsize)(2 + cut_n));
-	result = counts ? (*env)->NewObjectArray(env, 3, g_object, NULL) : NULL;
+	result = counts ? (*env)->NewObjectArray(env, 4, g_object, NULL) : NULL;
 	if (!result) goto done;
 	jlong head[2] = {(jlong)cut_n, has_more};
 	(*env)->SetLongArrayRegion(env, counts, 0, 2, head);
 	if (cut_n) (*env)->SetLongArrayRegion(env, counts, 2, (jsize)cut_n, cut_cells);
-	(*env)->SetObjectArrayElement(env, result, 0, names);
+	(*env)->SetObjectArrayElement(env, result, 0, columns);
 	(*env)->SetObjectArrayElement(env, result, 1, rows);
 	(*env)->SetObjectArrayElement(env, result, 2, counts);
+	(*env)->SetObjectArrayElement(env, result, 3, decltypes);
 
 done:
 	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
@@ -585,7 +737,7 @@ static jlongArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring 
 		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the statement started");
 		goto done;
 	}
-	if (!prepare_bound(env, db, sql, args, &st)) goto done;
+	if (!prepare_bound(env, db, sql, args, NULL, &st)) goto done;
 	// Preparing can wait on the app's lock to read the schema. A short write would then run to its
 	// commit before the progress handler's first callback, so check again before it starts.
 	if (now_ms() >= dl.at_ms) {
@@ -649,6 +801,72 @@ done:
 	return result;
 }
 
+// Index suggestions: [candidates, then sql, indexes and plan for each statement] (sqlite3_expert_report).
+static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle, jbyteArray sql_utf8, jint sample,
+                                           jlong deadline_ms) {
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
+	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
+	sqlite3expert *ex = NULL;
+	char *err = NULL;
+	jobjectArray result = NULL;
+
+	if (now_ms() >= dl.at_ms) {
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the analysis started");
+		return NULL;
+	}
+	jsize len = (*env)->GetArrayLength(env, sql_utf8);
+	char *text = malloc((size_t)len + 1);
+	if (!text) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		return NULL;
+	}
+	(*env)->GetByteArrayRegion(env, sql_utf8, 0, len, (jbyte *)text);
+	text[len] = 0;
+	if (memchr(text, 0, (size_t)len)) {
+		free(text);
+		throw_engine(env, SQLITE_ERROR, "the SQL holds a NUL character, and SQLite reads no further than it");
+		return NULL;
+	}
+	// Sampling reads the app's rows on db, holding its SHARED lock on a database not in WAL mode: the same cap as a query.
+	if (sample > 0) cap_non_wal(db, &dl);
+	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
+	int rc = sqlitedbg_expert_run(db, text, sample, progress_cb, &dl, &ex, &err);
+	sqlite3_progress_handler(db, 0, NULL, NULL);
+	free(text);
+	if (rc != SQLITE_OK) {
+		if (dl.hit && dl.capped) {
+			char msg[256];
+			snprintf(msg, sizeof msg,
+			         "sampling was stopped after %.1f s: this database is not in WAL mode, so a longer read would block "
+			         "the app's own writes. Use a lower sample, or 0; a database in WAL mode has no such limit",
+			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+			throw_engine(env, SQLITE_INTERRUPT, msg);
+		} else if (dl.hit) throw_engine(env, SQLITE_INTERRUPT, "the analysis ran past its time limit");
+		else throw_engine(env, rc, err ? err : sqlite3_errstr(rc));
+		sqlite3_free(err);
+		return NULL;
+	}
+	int n = sqlite3_expert_count(ex);
+	result = (*env)->NewObjectArray(env, 1 + 3 * n, g_string, NULL);
+	for (int i = -1; result && i < n; i++) {
+		static const int kinds[] = {EXPERT_REPORT_SQL, EXPERT_REPORT_INDEXES, EXPERT_REPORT_PLAN};
+		for (int k = 0; k < (i < 0 ? 1 : 3); k++) {
+			const char *r = sqlite3_expert_report(ex, i < 0 ? 0 : i, i < 0 ? EXPERT_REPORT_CANDIDATES : kinds[k]);
+			if (!r) continue;
+			jstring js = utf8_string(env, r, (int)strlen(r));
+			if (!js) {
+				result = NULL;
+				break;
+			}
+			(*env)->SetObjectArrayElement(env, result, i < 0 ? 0 : 1 + 3 * i + k, js);
+			(*env)->DeleteLocalRef(env, js);
+		}
+	}
+	sqlite3_expert_destroy(ex);
+	return result;
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	(void)reserved;
 	JNIEnv *env;
@@ -687,7 +905,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"readEvents", "(J[B[J)V", (void *)bridge_read_events},
 	    {"setClientConnected", "(Z)V", (void *)bridge_set_client_connected},
 	    {"openServer", "([BZ)J", (void *)bridge_open_server},
-	    {"query", "(JLjava/lang/String;[Ljava/lang/Object;JIIIIJ)[Ljava/lang/Object;", (void *)bridge_query},
+	    {"setRowCapture", "(III)V", (void *)bridge_set_row_capture},
+	    {"query", "(JLjava/lang/String;[Ljava/lang/Object;[[BJIIIIJ)[Ljava/lang/Object;", (void *)bridge_query},
+	    {"suggestIndexes", "(J[BIJ)[Ljava/lang/String;", (void *)bridge_suggest_indexes},
 	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;J)[J", (void *)bridge_execute},
 	    {"close", "(J)V", (void *)bridge_close},
 	};
