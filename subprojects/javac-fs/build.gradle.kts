@@ -32,6 +32,6 @@ dependencies {
 	implementation(projects.logger)
 
 	// Resident, shared across the resident app and the isolated javac carrier -- this module
-	// must never be duplicated into the carrier's own dex. See docs/adr/0012.
+	// must never be duplicated into the carrier's own dex. See docs/adr/0020.
 	api(libs.composite.javaCompiler)
 }

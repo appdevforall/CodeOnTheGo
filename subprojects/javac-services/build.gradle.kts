@@ -25,7 +25,7 @@ dependencies {
 	// (isolated carrier, per ADFA-5053).
 	api(libs.composite.jdkCompiler)
 
-	// Resident (see docs/adr/0012): must never be duplicated into the isolated carrier, so
+	// Resident (see docs/adr/0020): must never be duplicated into the isolated carrier, so
 	// these are compileOnly even though this module's own code (ReusableContext.kt, etc.)
 	// references their types directly.
 	compileOnly(libs.composite.javaCompiler)

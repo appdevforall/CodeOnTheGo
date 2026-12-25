@@ -29,8 +29,8 @@ import java.io.File
  * so the vendored javac fork (ADFA-5053) is never resident in the main app dex or
  * classloaded until a real `.java`-file interaction actually needs it. Mirrors
  * `plugin-manager`'s `PluginLoader` construction -- the same lazy-`DexClassLoader` pattern
- * ADFA-5010's `KotlinCompilerLoader`/ADR 0011 applies to the Kotlin Analysis API, a concurrent
- * sibling effort not yet merged into `stage` as of this change (see docs/adr/0012).
+ * ADFA-5010's `KotlinCompilerLoader` (its ADR is not on stage yet) applies to the Kotlin Analysis API, a concurrent
+ * sibling effort not yet merged into `stage` as of this change (see docs/adr/0020).
  */
 class JavaCompilerLoader(
 	private val context: Context,

@@ -498,7 +498,7 @@ tasks.register("downloadDocDb") {
 // bundles lsp:java-compiler-impl (the vendored javac fork + its LSP consumers) -- straight into
 // app's own assets, so it ships in the base APK and D8 never merges it into app's own
 // classes*.dex. JavaCompilerLoader (lsp:java) extracts and DexClassLoader-loads it lazily on
-// first real .java-file interaction (ADFA-5053, mirrors ADR 0011's Kotlin precedent). No PNG
+// first real .java-file interaction (ADFA-5053, mirrors ADFA-5010's Kotlin precedent). No PNG
 // optimization needed here (unlike the Kotlin carrier) -- this module has no resources at all.
 tasks.register("copyJavaCompilerCarrierToAssets") {
 	// The source directory below is AGP's own Provider<Directory> for the release variant's real
