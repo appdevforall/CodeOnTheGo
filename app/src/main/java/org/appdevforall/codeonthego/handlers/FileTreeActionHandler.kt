@@ -39,8 +39,6 @@ import org.appdevforall.codeonthego.fragments.sheets.OptionsListFragment
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.models.SheetOption
 import org.appdevforall.codeonthego.plugins.extensions.FileTabMenuItem
-import org.appdevforall.codeonthego.ui.isTooLargeForEditor
-import org.appdevforall.codeonthego.utils.flashError
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode.MAIN
@@ -73,9 +71,7 @@ class FileTreeActionHandler : BaseEventHandler() {
 		val context = event[Context::class.java]!! as EditorHandlerActivity
 		context.binding.editorDrawerLayout.closeDrawer(GravityCompat.START)
 
-		if (event.file.isTooLargeForEditor()) {
-			flashError("File is too big!")
-			log.warn("Cannot open {} as it is too big. File size: {} bytes", event.file, event.file.length())
+		if (context.refuseIfTooLarge(event.file)) {
 			return
 		}
 

@@ -1750,12 +1750,14 @@ open class IDEEditor
 					Position(start.line, start.column, start.index),
 					Position(end.line, end.column, end.index),
 				)
-			val changedText = event.changedText.toString()
+			val newText = text.toString()
+			// A replaced text is the whole file, so share one copy: two can exhaust the memory (ADFA-7479).
+			val changedText = if (type == ChangeType.NEW_TEXT) newText else event.changedText.toString()
 			val changeEvent =
 				DocumentChangeEvent(
 					file,
 					changedText,
-					text.toString(),
+					newText,
 					fileVersion.incrementAndGet(),
 					type,
 					changeDelta,

@@ -855,6 +855,14 @@
 	<string name="wizard_module_type">Module type</string>
 	<string name="msg_invalid_module_name">Invalid Gradle module name</string>
 	<string name="msg_value_empty">Value is empty</string>
+	<plurals name="msg_files_too_large_to_open">
+		<item quantity="one">Can\'t open %1$s. The file is too large for the editor (limit: %2$s).</item>
+		<item quantity="other">Can\'t open %1$s. The files are too large for the editor (limit: %2$s).</item>
+	</plurals>
+	<plurals name="msg_files_too_large_closed">
+		<item quantity="one">Closed %1$s. The file is now too large for the editor (limit: %2$s).</item>
+		<item quantity="other">Closed %1$s. The files are now too large for the editor (limit: %2$s).</item>
+	</plurals>
 	<string name="msg_file_not_exist">File does not exist</string>
 	<string name="msg_path_must_be_file">Must be path to a file</string>
 	<string name="msg_classname_with_keywords">Class name contains keywords</string>

@@ -24,6 +24,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.text.TextUtils
+import android.text.format.Formatter
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -31,6 +32,7 @@ import android.view.ViewGroup.LayoutParams
 import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.TextView
+import androidx.annotation.PluralsRes
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.collection.MutableIntObjectMap
@@ -141,7 +143,9 @@ import org.appdevforall.codeonthego.tasks.executeAsync
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
 import org.appdevforall.codeonthego.ui.ARCHIVE_EXTENSIONS
 import org.appdevforall.codeonthego.ui.CodeEditorView
+import org.appdevforall.codeonthego.ui.MAX_EDITOR_FILE_BYTES
 import org.appdevforall.codeonthego.ui.isArchive
+import org.appdevforall.codeonthego.ui.isTooLargeForEditor
 import org.appdevforall.codeonthego.utils.DeepLinkProjectLookup
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
 import org.appdevforall.codeonthego.utils.DialogUtils.showConfirmationDialog
@@ -688,18 +692,31 @@ open class EditorHandlerActivity :
 	 * false). A clean buffer may still have undo history after [IDEEditor.markUnmodified] / save; we
 	 * reload anyway so external edits are not ignored. Never replaces buffers with unsaved edits.
 	 *
+	 * A file that outgrew the editor's size limit is never read, because loading it can exhaust the
+	 * app's memory (ADFA-7479). Its tab is closed with a message, unless it has unsaved edits: those
+	 * stay, even with [force].
+	 *
 	 * @param force If true, reloads even if the buffer is modified or the timestamp hasn't changed.
 	 */
 	fun checkForExternalFileChanges(force: Boolean = false) {
-		val openFiles = editorViewModel.getOpenedFiles()
+		// A copy: getOpenedFiles() is a live view, and this loop can close tabs.
+		val openFiles = editorViewModel.getOpenedFiles().toList()
 		if (openFiles.isEmpty() || (fileTimestamps.isEmpty() && !force)) return
 
 		lifecycleScope.launch(Dispatchers.IO) {
+			val closedFiles = mutableListOf<File>()
 			openFiles.forEach { file ->
+				// An archive's tab shows a listing; reloading would replace it with the raw bytes.
+				if (file.isArchive) return@forEach
+
 				val lastKnownTimestamp = fileTimestamps[file.absolutePath] ?: 0L
 				val currentTimestamp = file.lastModified()
 
 				if (currentTimestamp > lastKnownTimestamp || force) {
+					if (file.isTooLargeForEditor()) {
+						if (withContext(Dispatchers.Main) { closeUnmodifiedFile(file) }) closedFiles += file
+						return@forEach
+					}
 					val newContent = runCatching { file.readText() }.getOrNull() ?: return@forEach
 					withContext(Dispatchers.Main) {
 						val editorView = getEditorForFile(file) ?: return@withContext
@@ -718,7 +735,37 @@ open class EditorHandlerActivity :
 					}
 				}
 			}
+			if (closedFiles.isNotEmpty()) {
+				withContext(Dispatchers.Main) { flashTooLarge(R.plurals.msg_files_too_large_closed, closedFiles) }
+			}
 		}
+	}
+
+	/** Closes [file]'s tab and returns true, or returns false if it isn't loaded or has unsaved edits. */
+	private fun closeUnmodifiedFile(file: File): Boolean {
+		val editorView = getEditorForFile(file) ?: return false
+		if (editorView.isModified) {
+			log.warn("{} is now too large to reload. Keeping its tab, which has unsaved changes.", file)
+			return false
+		}
+		closeFile(findIndexOfEditorByFile(file)) {}
+		return true
+	}
+
+	/** Returns true, after telling the user why, if [file] is too large to load in the editor. */
+	internal fun refuseIfTooLarge(file: File): Boolean {
+		if (!file.isTooLargeForEditor()) return false
+		log.warn("Cannot open {} as it is too large. File size: {} bytes", file, file.length())
+		flashTooLarge(R.plurals.msg_files_too_large_to_open, listOf(file))
+		return true
+	}
+
+	private fun flashTooLarge(
+		@PluralsRes message: Int,
+		files: List<File>,
+	) {
+		val limit = Formatter.formatShortFileSize(this, MAX_EDITOR_FILE_BYTES)
+		flashError(resources.getQuantityString(message, files.size, files.joinToString { it.name }, limit))
 	}
 
 	override fun saveOpenedFiles() {
@@ -837,19 +884,25 @@ open class EditorHandlerActivity :
 		}
 
 		lifecycleScope.launch(Dispatchers.IO) {
-			val existingFiles = cache.allFiles.filter { File(it.filePath).exists() }
-			val selectedFileExists = File(cache.selectedFile).exists()
-
-			if (existingFiles.isEmpty()) return@launch
+			val (tooLargeFiles, filesToOpen) =
+				cache.allFiles
+					.filter { File(it.filePath).exists() }
+					.partition { File(it.filePath).isTooLargeForEditor() }
+			val selectedFile = File(cache.selectedFile)
+			val canSelectFile = selectedFile.exists() && !selectedFile.isTooLargeForEditor()
 
 			withContext(Dispatchers.Main) {
 				if (contentOrNull == null) return@withContext
-				existingFiles.forEach { file ->
+				// One message for all of them, rather than one per tab from openFile.
+				if (tooLargeFiles.isNotEmpty()) {
+					flashTooLarge(R.plurals.msg_files_too_large_to_open, tooLargeFiles.map { File(it.filePath) })
+				}
+				filesToOpen.forEach { file ->
 					openFile(File(file.filePath), file.selection)
 				}
 
-				if (selectedFileExists) {
-					openFile(File(cache.selectedFile))
+				if (filesToOpen.isNotEmpty() && canSelectFile) {
+					openFile(selectedFile)
 				}
 			}
 		}
@@ -1319,7 +1372,7 @@ open class EditorHandlerActivity :
 			return openedFileIndex
 		}
 
-		if (!file.exists()) {
+		if (!file.exists() || refuseIfTooLarge(file)) {
 			return -1
 		}
 

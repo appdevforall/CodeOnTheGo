@@ -1,0 +1,302 @@
+package org.appdevforall.codeonthego.activities.editor
+
+import android.os.Looper
+import androidx.lifecycle.lifecycleScope
+import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import kotlinx.coroutines.job
+import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
+import org.appdevforall.codeonthego.databinding.ContentEditorBinding
+import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
+import org.appdevforall.codeonthego.editor.ui.IDEEditor
+import org.appdevforall.codeonthego.floating.model.DockingManager
+import org.appdevforall.codeonthego.lookup.Lookup
+import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
+import org.appdevforall.codeonthego.models.OpenedFile
+import org.appdevforall.codeonthego.models.OpenedFilesCache
+import org.appdevforall.codeonthego.models.Range
+import org.appdevforall.codeonthego.projects.ProjectManagerImpl
+import org.appdevforall.codeonthego.repositories.RecentProjectRepository
+import org.appdevforall.codeonthego.ui.CodeEditorView
+import org.appdevforall.codeonthego.ui.MAX_EDITOR_FILE_BYTES
+import org.appdevforall.codeonthego.utils.ImageUtils
+import org.appdevforall.codeonthego.utils.flashError
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+import org.koin.core.context.GlobalContext.startKoin
+import org.koin.core.context.GlobalContext.stopKoin
+import org.koin.dsl.module
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSettings
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
+
+/** ADFA-7479: a file over the size limit must not be loaded, however the editor gets to it. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = EditorFileSizeLimitTest.TestApp::class)
+class EditorFileSizeLimitTest {
+	open class TestApp : BaseApplication()
+
+	@get:Rule
+	val tempFolder = TemporaryFolder()
+
+	private lateinit var activity: EditorHandlerActivity
+	private lateinit var binding: ActivityEditorBinding
+	private val errors = mutableListOf<String?>()
+	private val binds = module { single<RecentProjectRepository> { mockk(relaxed = true) } }
+	private var startedKoin = false
+
+	@Before
+	fun setUp() {
+		startedKoin = GlobalContext.getOrNull() == null
+		if (startedKoin) startKoin { modules(binds) } else GlobalContext.get().loadModules(listOf(binds), allowOverride = true)
+		activity = Robolectric.buildActivity(EditorHandlerActivity::class.java).get()
+		binding = mockk(relaxed = true)
+		ActivityEditorBinding::class.java
+			.getDeclaredField("content")
+			.apply { isAccessible = true }
+			.set(binding, ContentEditorBinding.inflate(activity.layoutInflater))
+		activity._binding = binding
+		binding.content.tabs.addOnTabSelectedListener(activity)
+		Lookup.getDefault().update(IDEDebugClientImpl::class.java, mockk(relaxed = true))
+
+		// Robolectric's BitmapFactory decodes any file, so every file would open as an image.
+		mockkStatic(ImageUtils::class)
+		every { ImageUtils.isImage(any<File>()) } returns false
+		mockkStatic(FLASHBAR_UTILS)
+		every { activity.flashError(captureNullable(errors)) } returns Unit
+	}
+
+	@After
+	fun tearDown() {
+		DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
+		unmockkStatic(FLASHBAR_UTILS)
+		unmockkStatic(ImageUtils::class)
+		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
+		if (startedKoin) stopKoin()
+	}
+
+	@Test
+	fun `an open file that outgrew the limit is closed, not reloaded`() {
+		val small = tempFolder.newFile("small.txt")
+		val big = tempFolder.newFile("big.txt")
+		addFileTab(small)
+		val bigView = addFileTab(big)
+		recordTimestamps(small, big)
+		changeOnDisk(big, MAX_EDITOR_FILE_BYTES + 1)
+
+		checkForExternalChanges()
+
+		assertNotReloaded(bigView)
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(small)
+		assertThat(errors).hasSize(1)
+		assertThat(errors.single()).contains("big.txt")
+		assertThat(big.length()).isEqualTo(MAX_EDITOR_FILE_BYTES + 1)
+	}
+
+	@Test
+	fun `a forced reload also closes a file that outgrew the limit`() {
+		val big = tempFolder.newFile("big.txt")
+		val view = addFileTab(big)
+		setSize(big, MAX_EDITOR_FILE_BYTES + 1)
+
+		checkForExternalChanges(force = true)
+
+		assertNotReloaded(view)
+		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+		assertThat(errors).hasSize(1)
+	}
+
+	@Test
+	fun `files closed together share one message`() {
+		val files = listOf("one.txt", "two.txt").map(tempFolder::newFile)
+		files.forEach { addFileTab(it) }
+		files.forEach { setSize(it, MAX_EDITOR_FILE_BYTES + 1) }
+
+		checkForExternalChanges(force = true)
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+		assertThat(errors).hasSize(1)
+		assertThat(errors.single()).contains("one.txt, two.txt")
+	}
+
+	@Test
+	fun `unsaved changes survive when the file on disk outgrew the limit`() {
+		val big = tempFolder.newFile("big.txt")
+		val view = addFileTab(big, modified = true)
+		recordTimestamps(big)
+		changeOnDisk(big, MAX_EDITOR_FILE_BYTES + 1)
+
+		checkForExternalChanges()
+		checkForExternalChanges(force = true)
+
+		assertNotReloaded(view)
+		verify(exactly = 0) { view.markAsSaved() }
+		verify(exactly = 0) { view.close() }
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(big)
+	}
+
+	@Test
+	fun `a file exactly at the limit still reloads`() {
+		val file = tempFolder.newFile("limit.txt")
+		val view = addFileTab(file)
+		recordTimestamps(file)
+		changeOnDisk(file, MAX_EDITOR_FILE_BYTES)
+
+		checkForExternalChanges()
+
+		val editor = view.editor!!
+		verify(exactly = 1) { editor.setText(match<CharSequence> { it.length.toLong() == MAX_EDITOR_FILE_BYTES }) }
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(file)
+		assertThat(errors).isEmpty()
+	}
+
+	@Test
+	fun `a changed archive keeps its tab and its listing`() {
+		val archive = tempFolder.newFile("app.APK")
+		val view = addFileTab(archive)
+		recordTimestamps(archive)
+		changeOnDisk(archive, MAX_EDITOR_FILE_BYTES + 1)
+
+		checkForExternalChanges()
+
+		assertNotReloaded(view)
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(archive)
+		assertThat(errors).isEmpty()
+	}
+
+	@Test
+	fun `opening a file over the limit is refused with a message`() {
+		val big = tempFolder.newFile("big.txt")
+		setSize(big, MAX_EDITOR_FILE_BYTES + 1)
+
+		assertThat(activity.openFileAndGetIndex(big, null)).isEqualTo(-1)
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+		assertThat(errors.single()).contains("big.txt")
+	}
+
+	@Test
+	fun `restoring tabs skips files over the limit and names them once`() {
+		val small = tempFolder.newFile("small.txt")
+		// Already open, so the restore selects its tab instead of building a real editor view.
+		addFileTab(small)
+		val big = tempFolder.newFile("big.txt")
+		setSize(big, MAX_EDITOR_FILE_BYTES + 1)
+		val cache =
+			OpenedFilesCache(
+				projectPath = ProjectManagerImpl.getInstance().projectDirPath,
+				selectedFile = big.absolutePath,
+				allFiles = listOf(small, big).map { OpenedFile(it.absolutePath, Range(Range.NONE)) },
+			)
+
+		val restore =
+			EditorHandlerActivity::class.java
+				.getDeclaredMethod("onReadOpenedFilesCache", OpenedFilesCache::class.java)
+				.apply { isAccessible = true }
+		waitForCoroutinesOf { restore.invoke(activity, cache) }
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(small)
+		assertThat(errors).hasSize(1)
+		assertThat(errors.single()).contains("big.txt")
+	}
+
+	@Test
+	fun `a file that outgrew the limit stays docked, as the floating window would read it again`() {
+		ShadowSettings.setCanDrawOverlays(true)
+		val big = tempFolder.newFile("big.txt")
+		addFileTab(big)
+		setSize(big, MAX_EDITOR_FILE_BYTES + 1)
+
+		waitForCoroutinesOf { IdeFloatingTabController(activity).undock(0) }
+
+		assertThat(DockingManager.windows.value).isEmpty()
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(big)
+		assertThat(errors.single()).contains("big.txt")
+	}
+
+	private fun addFileTab(
+		file: File,
+		modified: Boolean = false,
+	): CodeEditorView {
+		val ideEditor = mockk<IDEEditor>(relaxed = true)
+		val view = mockk<CodeEditorView>(relaxed = true)
+		every { view.parent } returns null
+		every { view.file } returns file
+		every { view.editor } returns ideEditor
+		every { view.isModified } returns modified
+
+		activity.editorViewModel.addFile(file)
+		binding.content.editorContainer.addView(view)
+		binding.content.tabs.addTab(
+			binding.content.tabs
+				.newTab()
+				.apply { text = file.name },
+		)
+		return view
+	}
+
+	private fun assertNotReloaded(view: CodeEditorView) {
+		val editor = view.editor!!
+		verify(exactly = 0) { editor.setText(any<CharSequence>()) }
+	}
+
+	/** What onPause does: remembers the time each open file last changed. */
+	@Suppress("UNCHECKED_CAST")
+	private fun recordTimestamps(vararg files: File) {
+		val timestamps =
+			EditorHandlerActivity::class.java
+				.getDeclaredField("fileTimestamps")
+				.apply { isAccessible = true }
+				.get(activity) as MutableMap<String, Long>
+		files.forEach { timestamps[it.absolutePath] = it.lastModified() }
+	}
+
+	private fun changeOnDisk(
+		file: File,
+		size: Long,
+	) {
+		val before = file.lastModified()
+		setSize(file, size)
+		check(file.setLastModified(before + TimeUnit.MINUTES.toMillis(1)))
+	}
+
+	/** Sparse, so it takes almost no time or disk space. */
+	private fun setSize(
+		file: File,
+		size: Long,
+	) = RandomAccessFile(file, "rw").use { it.setLength(size) }
+
+	private fun checkForExternalChanges(force: Boolean = false) = waitForCoroutinesOf { activity.checkForExternalFileChanges(force) }
+
+	/** Waits only for what [action] starts: the activity's scope also runs collectors that never end. */
+	private fun waitForCoroutinesOf(action: () -> Unit) {
+		val job = activity.lifecycleScope.coroutineContext.job
+		val alreadyRunning = job.children.toSet()
+		action()
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+		while (job.children.any { it !in alreadyRunning }) {
+			check(System.nanoTime() < deadline) { "Timed out waiting for the activity's coroutines" }
+			shadowOf(Looper.getMainLooper()).idle()
+			Thread.sleep(10)
+		}
+	}
+
+	private companion object {
+		const val FLASHBAR_UTILS = "org.appdevforall.codeonthego.utils.FlashbarActivityUtilsKt"
+	}
+}
