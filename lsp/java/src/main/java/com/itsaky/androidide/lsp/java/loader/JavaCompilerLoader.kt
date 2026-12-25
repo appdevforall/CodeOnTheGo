@@ -30,7 +30,7 @@ import java.io.File
  * classloaded until a real `.java`-file interaction actually needs it. Mirrors
  * `plugin-manager`'s `PluginLoader` construction -- the same lazy-`DexClassLoader` pattern
  * ADFA-5010's `KotlinCompilerLoader` (its ADR is not on stage yet) applies to the Kotlin Analysis API, a concurrent
- * sibling effort not yet merged into `stage` as of this change (see docs/adr/0020).
+ * sibling effort not yet merged into `stage` as of this change (see docs/adr/0021).
  */
 class JavaCompilerLoader(
 	private val context: Context,

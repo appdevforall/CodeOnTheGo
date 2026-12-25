@@ -1,4 +1,4 @@
-# 0020. Lazy-load the embedded javac fork via a carrier APK + DexClassLoader
+# 0021. Lazy-load the embedded javac fork via a carrier APK + DexClassLoader
 
 - **Status:** Proposed
 - **Date:** 2026-08-06
@@ -44,7 +44,7 @@ Investigation found this coupling narrower than it first looked: none of `CacheF
 ## Consequences
 
 **Positive**
-- The javac fork is meant to be gone from `app`'s own `classes*.dex` entirely, living only in the carrier's dex. Evidence so far: a `dexdump` check of an `:app:assembleV8Release` build, recorded in the ticket's commit messages (the output was not kept), found no `openjdk.**` class descriptors in `app`'s dex beyond the small resident set (`CacheFSInfo`/`FSInfo`/`RelativePath`, kept by real reachability from `subprojects/projects`). The before/after `apkanalyzer dex packages` size comparison has **not** been run yet; the ~3.7MB figure comes from ADFA-4549's earlier analysis, not from this change.
+- The javac fork is meant to be gone from `app`'s own `classes*.dex` entirely, living only in the carrier's dex. Evidence so far, from the ticket's commit messages (no output was kept): a `dexdump` class listing of both dex files found the compiler classes it looked for only in the carrier, and a later `dexdump` check of an `:app:assembleV8Release` build found no `openjdk.**` class descriptors in `app`'s dex beyond the small resident set (`CacheFSInfo`/`FSInfo`/`RelativePath`, kept by real reachability from `subprojects/projects`). The before/after `apkanalyzer dex packages` size comparison has **not** been run yet; the ~3.7MB figure comes from ADFA-4549's earlier analysis, not from this change.
 - Projects that never open a `.java` file never pay the classload or `JavaCompilerService`/`SourceFileManager` construction cost — building on, not duplicating, ADFA-5052's existing lazy-trigger fix.
 - `app/proguard-rules.pro`'s `-keep class openjdk.** { *; }` is removed — nothing in `app`'s own classpath needs it anymore (the carrier doesn't run R8 at all, so it doesn't need it either). `jdkx.**`'s keep rule stays: unlike Kotlin's Analysis API, some `jdkx`/`java-compiler` classes remain genuinely resident (`javac-fs`, javapoet), so this rule isn't a pure no-op the way the removed one was.
 
