@@ -226,7 +226,13 @@ class JavaLanguageServer : ILanguageServer {
 					codeActionsRegistered = true
 				}
 				startOrRestartAnalyzeTimer()
-			} catch (e: Exception) {
+			} catch (e: Throwable) {
+				// Throwable, not Exception: failures at the DexClassLoader boundary are Errors
+				// (IllegalAccessError, NoClassDefFoundError, ExceptionInInitializerError), and
+				// leaving compilerLifecycle at RESETTING would wedge the server until the process
+				// restarts. Always rethrown below, so OutOfMemoryError and coroutine
+				// cancellation still propagate to the caller; only the state is restored here.
+				//
 				// Re-queue the workspace so the next real .java-file interaction retries the
 				// reset, instead of a half-destroyed/half-rebuilt state being silently claimed as
 				// INITIALIZED (pendingWorkspace is already null by this point).
