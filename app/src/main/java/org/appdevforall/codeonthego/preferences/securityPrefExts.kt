@@ -55,6 +55,7 @@ class SecurityPreferencesScreen(
 
 	init {
 		addPreference(EmergencyHidingConfig())
+		addPreference(SecurityWarnings())
 	}
 }
 
@@ -68,6 +69,20 @@ class EmergencyHidingConfig(
 	init {
 		addPreference(InstantHide())
 		addPreference(InstantWipe())
+	}
+}
+
+/**
+ * The warnings, under a heading that names the feature they apply to: right below the last switch, they
+ * read as that switch's alone.
+ */
+@Parcelize
+class SecurityWarnings(
+	override val key: String = "idepref_security_warnings",
+	override val title: Int = R.string.idepref_security_warnings_group,
+	override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+	init {
 		addPreference(DialogsWarning())
 		addPreference(BuiltAppsNotice())
 	}
