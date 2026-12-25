@@ -125,7 +125,7 @@ class EditorCloseProjectTest {
 		val file = tempFolder.newFile("notes.txt")
 		activity.openFileAndGetIndex(file, null)
 
-		saveEdit(activity.getEditorAtIndex(0)!!, file)
+		saveEdit(activity.getEditorAtIndex(0)!!)
 
 		waitUntil("the Modified date changes") { modifiedDate() != NOT_MODIFIED }
 	}
@@ -141,7 +141,7 @@ class EditorCloseProjectTest {
 				.single()
 				.content as EditorPanelDockableContent
 
-		saveEdit(window.onCreateView(activity, mockk(relaxed = true)) as CodeEditorView, tempFolder.newFile("notes.txt"))
+		saveEdit(window.onCreateView(activity, mockk(relaxed = true)) as CodeEditorView)
 
 		waitUntil("the Modified date changes") { modifiedDate() != NOT_MODIFIED }
 	}
@@ -164,19 +164,17 @@ class EditorCloseProjectTest {
 		waitUntil("the edited file is saved") { saved }
 	}
 
-	private fun saveEdit(
-		view: CodeEditorView,
-		file: File,
-	) {
+	private fun saveEdit(view: CodeEditorView) {
 		val editor = view.editor!!
-		editor.file = file
+		// The view sets the file once it has loaded; an edit made before that is overwritten.
+		waitUntil("the file loads") { editor.file != null }
 		editor.setText("edited")
 		editor.markModified()
 
 		val save = appScope.async { view.save() }
 		waitUntil("the file is saved") { save.isCompleted }
 
-		assertThat(file.readText()).isEqualTo("edited")
+		assertThat(editor.file!!.readText()).isEqualTo("edited")
 	}
 
 	private fun projectLocation() = tempFolder.root.canonicalProjectLocation()
@@ -202,7 +200,7 @@ class EditorCloseProjectTest {
 	private fun openFile(modified: Boolean) = openFile { modified }
 
 	private fun openFile(isModified: () -> Boolean): CodeEditorView {
-		val file = File("/tmp/test/A.kt")
+		val file = tempFolder.newFile("A.txt")
 		val editor = mockk<CodeEditorView>(relaxed = true)
 		every { editor.parent } returns null
 		every { editor.file } returns file
