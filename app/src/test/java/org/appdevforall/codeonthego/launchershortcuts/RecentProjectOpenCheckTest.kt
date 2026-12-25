@@ -49,6 +49,11 @@ class RecentProjectOpenCheckTest {
 
 		override suspend fun allLocations() = listed
 
+		override suspend fun updateLastModified(
+			location: String,
+			lastModified: String,
+		) = error("not used")
+
 		override fun observeNewest(limit: Int): Flow<List<RecentProject>> = error("not used")
 	}
 

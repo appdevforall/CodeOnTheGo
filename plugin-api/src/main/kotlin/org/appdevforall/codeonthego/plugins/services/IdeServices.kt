@@ -135,8 +135,9 @@ data class SelectionRange(
 )
 
 /**
- * Notified when the user switches between open files. The new active file is passed,
- * or null if all files are closed.
+ * Notified when the user switches between open files, or to a plugin tab. The file now shown is
+ * passed, or null when no file is shown: all files are closed, or a plugin tab is selected. So
+ * null does not mean that no files are open.
  */
 fun interface FileChangeListener {
 	fun onFileChanged(file: File?)

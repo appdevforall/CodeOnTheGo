@@ -81,6 +81,7 @@ class TemplateManagerViewModel(
 							TemplateManagerUiEffect.ShowError(
 								R.string.msg_template_load_failed,
 								listOf(exception.message ?: ""),
+								copyable = true,
 							),
 						)
 					}
@@ -130,6 +131,7 @@ class TemplateManagerViewModel(
 						TemplateManagerUiEffect.ShowError(
 							R.string.msg_template_install_failed,
 							listOf(exception.message ?: ""),
+							copyable = true,
 						),
 					)
 				}
@@ -159,6 +161,7 @@ class TemplateManagerViewModel(
 						TemplateManagerUiEffect.ShowError(
 							R.string.msg_template_uninstall_failed,
 							listOf(exception.message ?: ""),
+							copyable = true,
 						),
 					)
 				}
@@ -188,6 +191,7 @@ class TemplateManagerViewModel(
 						TemplateManagerUiEffect.ShowError(
 							R.string.msg_template_delete_failed,
 							listOf(exception.message ?: ""),
+							copyable = true,
 						),
 					)
 				}

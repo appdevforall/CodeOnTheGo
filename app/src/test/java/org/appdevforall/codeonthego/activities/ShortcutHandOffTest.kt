@@ -68,6 +68,11 @@ class ShortcutHandOffTest {
 
 		override suspend fun allLocations(): Set<String> = error("not used")
 
+		override suspend fun updateLastModified(
+			location: String,
+			lastModified: String,
+		) = error("not used")
+
 		override fun observeNewest(limit: Int): Flow<List<RecentProject>> = error("not used")
 	}
 

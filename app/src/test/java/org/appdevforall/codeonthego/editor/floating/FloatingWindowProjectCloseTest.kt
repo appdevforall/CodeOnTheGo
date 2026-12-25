@@ -70,7 +70,7 @@ class FloatingWindowProjectCloseTest {
 	fun `closing the project tears down every floating window`() =
 		runTest {
 			DockingManager.undock(PluginTabDockableContent("keygen.tab", "Keystore Generator"), BOUNDS)
-			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Main.kt")), BOUNDS)
+			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Main.kt")) {}, BOUNDS)
 			assertThat(DockingManager.windows.value).hasSize(2)
 
 			controller.closeAll(save = false)
@@ -90,7 +90,7 @@ class FloatingWindowProjectCloseTest {
 			backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
 				DockingManager.events.collect(events::add)
 			}
-			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Notes.md")), BOUNDS)
+			DockingManager.undock(EditorPanelDockableContent(File("/tmp/adfa4501/Notes.md")) {}, BOUNDS)
 
 			controller.closeAll(save = false)
 
@@ -156,6 +156,74 @@ class FloatingWindowProjectCloseTest {
 			verify { failing.release() }
 			verify { queued.release() }
 		}
+
+	/**
+	 * ADFA-7576: "Save and close" saves the floating panels before it commits the close. A panel
+	 * that fails to save must keep its window and its edits, so the close can be aborted instead
+	 * of discarding them with the project.
+	 */
+	@Test
+	fun `a panel that fails to save before the close keeps its window and its edits`() =
+		runTest {
+			val failing = floatingPanel("/tmp/adfa7576/Gone.kt", modified = true)
+			coEvery { failing.save() } returns false
+			DockingManager.undock(failing, BOUNDS)
+
+			val allSaved = controller.saveAll()
+
+			assertThat(allSaved).isFalse()
+			assertThat(DockingManager.windows.value.map { it.id }).containsExactly(failing.id)
+			verify(exactly = 0) { failing.release() }
+		}
+
+	/** One failure must not stop the panels after it from being saved, nor save an unmodified one. */
+	@Test
+	fun `saving before the close attempts every modified panel`() =
+		runTest {
+			val throwing = floatingPanel("/tmp/adfa7576/Throws.kt", modified = true)
+			coEvery { throwing.save() } throws RuntimeException("parent directory deleted")
+			val saved = floatingPanel("/tmp/adfa7576/Saved.kt", modified = true)
+			coEvery { saved.save() } returns true
+			val unmodified = floatingPanel("/tmp/adfa7576/Clean.kt", modified = false)
+			DockingManager.undock(throwing, BOUNDS)
+			DockingManager.undock(saved, BOUNDS)
+			DockingManager.undock(unmodified, BOUNDS)
+
+			val allSaved = controller.saveAll()
+
+			assertThat(allSaved).isFalse()
+			coVerify { saved.save() }
+			coVerify(exactly = 0) { unmodified.save() }
+			assertThat(DockingManager.windows.value).hasSize(3)
+		}
+
+	@Test
+	fun `saving before the close succeeds when every modified panel saves`() =
+		runTest {
+			val panel = floatingPanel("/tmp/adfa7576/Main.kt", modified = true)
+			coEvery { panel.save() } returns true
+			DockingManager.undock(panel, BOUNDS)
+			DockingManager.undock(PluginTabDockableContent("keygen.tab", "Keystore Generator"), BOUNDS)
+
+			assertThat(controller.saveAll()).isTrue()
+			assertThat(DockingManager.windows.value).hasSize(2)
+		}
+
+	@Test
+	fun `saved floating panels and plugin tabs leave nothing unsaved`() {
+		DockingManager.undock(PluginTabDockableContent("keygen.tab", "Keystore Generator"), BOUNDS)
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Saved.kt", modified = false), BOUNDS)
+
+		assertThat(controller.hasUnsavedChanges()).isFalse()
+	}
+
+	@Test
+	fun `a floating panel with edits is an unsaved change`() {
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Saved.kt", modified = false), BOUNDS)
+		DockingManager.undock(floatingPanel("/tmp/adfa2383/Draft.kt", modified = true), BOUNDS)
+
+		assertThat(controller.hasUnsavedChanges()).isTrue()
+	}
 
 	private fun floatingPanel(
 		path: String,

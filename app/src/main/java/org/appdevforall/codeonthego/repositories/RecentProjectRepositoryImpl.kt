@@ -41,4 +41,9 @@ class RecentProjectRepositoryImpl(
 			.toSet()
 
 	override fun observeNewest(limit: Int): Flow<List<RecentProject>> = recentProjectDao.observeNewest(limit)
+
+	override suspend fun updateLastModified(
+		location: String,
+		lastModified: String,
+	) = recentProjectDao.updateLastModified(location, lastModified)
 }
