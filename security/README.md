@@ -16,7 +16,14 @@ trigger), so arming the feature there does not hide it; every other Settings pag
 does. Arming or disarming starts or stops the triggers at once on every open window
 (`InstantHide.armedChanged`), one resumed beside Settings on a large screen included.
 
-- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
+- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window
+  and on its dialogs). A dialog is a window of its own: `InstantHide` learns of each one through
+  [Curtains](https://github.com/square/curtains), which LeakCanary also uses, and feeds its touches to
+  the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
+  completion list) has no `Window` to hook, so a tap on one does nothing; the Settings summary warns
+  that an open menu may block the hide. A dialog built on a context
+  that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
+  windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
   Once hidden, the window gets a cancel in place of each touch, so the rest of the tap that hid clicks
   nothing under the first finger (`InputWatcher`).
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
