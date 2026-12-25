@@ -77,6 +77,13 @@ public class JniQueryTest {
 		return out;
 	}
 
+	/** A column's value in dump's INSERT from a UTF-8 database, as DatabaseTools.dumpValue writes it. */
+	static String dumpValue(String column) {
+		String c = "\"" + column + "\"";
+		return "CASE WHEN typeof(" + c + ") = 'text' AND instr(" + c + ", char(0)) THEN 'CAST(X''' || hex(" + c + ") || ''' AS TEXT)' "
+				+ "ELSE quote(" + c + ") END";
+	}
+
 	static Result q(long h, String sql) throws DebugEngineException {
 		return query(h, sql, new Object[0], 0, 1000, 4096, 1024, MAX, FAR);
 	}
@@ -273,6 +280,33 @@ public class JniQueryTest {
 		String[] unsampled = NativeBridge.suggestIndexes(srv, tenIndexes, 0, System.currentTimeMillis() + 8000);
 		check(unsampled[2] != null && unsampled[2].contains("big("), "without sampling: a suggestion, no cap: " + unsampled[2]);
 		Helper.exec(app, "DELETE FROM t WHERE id = 5002");
+		// dump (ADFA-7301) pages a table by key: a page near the end of the 6,000,000 rows seeks to the last row's rowid.
+		// Skipping to it by offset, as dump did, builds the INSERT text of every row before it: 1.4 s for the 3 integers
+		// of quote() alone on the test-farm NUC, and with dump's CASE the 1.5 s non-WAL cap, so every page from there on
+		// failed at the same cursor. A faster machine may finish under the cap, so 500 ms passes too.
+		String inserts = "SELECT 'INSERT INTO \"big\" VALUES(' || " + dumpValue("a") + " || ',' || " + dumpValue("b") + " || ',' || "
+				+ dumpValue("c") + " || ');', _rowid_ FROM \"big\"";
+		Result plan = query(srv, "EXPLAIN QUERY PLAN " + inserts + " WHERE _rowid_ > ? ORDER BY _rowid_", new Object[] {5999000L}, 0,
+				100, 4096, 1024, MAX, FAR);
+		eq(plan.rows.get(0)[3], "SEARCH big USING INTEGER PRIMARY KEY (rowid>?)", "dump: a page seeks to its first rowid");
+		long pageStart = System.currentTimeMillis();
+		Result page = query(srv, inserts + " WHERE _rowid_ > ? ORDER BY _rowid_", new Object[] {5999000L}, 0, 1000, MAX, MAX, MAX,
+				System.currentTimeMillis() + 8000);
+		long pageMs = System.currentTimeMillis() - pageStart;
+		eq(page.rows.size(), 1000, "dump: the last page by key");
+		eq(page.rows.get(0)[1], 5999001L, "dump: starting after the key");
+		eq(page.rows.get(0)[0], "INSERT INTO \"big\" VALUES(1,221,478);", "dump: with its INSERT");
+		check(pageMs < 1000, "dump: the last page by key took " + pageMs + " ms");
+		int byOffset = 0;
+		long offsetStart = System.currentTimeMillis();
+		try {
+			query(srv, inserts + " ORDER BY _rowid_", new Object[0], 5999000, 1000, MAX, MAX, MAX, System.currentTimeMillis() + 8000);
+		} catch (DebugEngineException e) {
+			byOffset = e.sqliteCode;
+		}
+		long offsetMs = System.currentTimeMillis() - offsetStart;
+		check(byOffset == 9 || offsetMs >= 500, "dump: the same page by offset reads every row before it: " + offsetMs + " ms, code "
+				+ byOffset);
 		Helper.exec(app, "DROP TABLE big");
 		NativeBridge.close(srv);
 		Helper.close(app);
@@ -611,6 +645,24 @@ public class JniQueryTest {
 		check(System.currentTimeMillis() - probeStart < 2000, "export: the wrapper did not step the inner query");
 		r = query(srv, "SELECT wr FROM pragma_table_list WHERE schema = 'main' AND name = ?", new Object[] {"w"}, 0, 100, 4096, 1024, MAX, FAR);
 		eq(r.rows.get(0)[0], 1L, "dump: pragma_table_list knows WITHOUT ROWID");
+		// dump pages a WITHOUT ROWID table by its primary key, with the key's collations; the COLLATE goes on the
+		// parameters, as on the columns it keeps SQLite from searching the index
+		eq(Helper.exec(app, "CREATE TABLE wk(a TEXT, b INTEGER, c, PRIMARY KEY(a COLLATE NOCASE, b)) WITHOUT ROWID"), 0, "composite key");
+		eq(Helper.exec(app, "INSERT INTO wk VALUES('a', 1, 0), ('B', 1, 0), ('b', 2, 0), ('C', 0, 0)"), 0, "composite key rows");
+		r = query(srv, "SELECT x.name, x.coll FROM pragma_index_list(?) AS l, pragma_index_xinfo(l.name) AS x "
+				+ "WHERE l.origin = 'pk' AND x.key ORDER BY x.seqno", new Object[] {"wk"}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.size(), 2, "dump: the primary key's columns");
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList("a", "NOCASE"), "dump: the first, with its collation");
+		eq(Arrays.asList(r.rows.get(1)), Arrays.asList("b", "BINARY"), "dump: the second");
+		String wkPage = "SELECT \"a\", \"b\" FROM \"wk\" WHERE (\"a\", \"b\") > (? COLLATE \"NOCASE\", ? COLLATE \"BINARY\") "
+				+ "ORDER BY \"a\" COLLATE \"NOCASE\", \"b\" COLLATE \"BINARY\"";
+		r = query(srv, "EXPLAIN QUERY PLAN " + wkPage, new Object[] {"b", 1L}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.get(0)[3], "SEARCH wk USING PRIMARY KEY ((a,b)>(?,?))", "dump: a page seeks in the primary key");
+		r = query(srv, wkPage, new Object[] {"b", 1L}, 0, 100, 4096, 1024, MAX, FAR);
+		eq(r.rows.size(), 2, "dump: the rows after ('b', 1) without case");
+		eq(Arrays.asList(r.rows.get(0)), Arrays.asList("b", 2L), "dump: ('b', 2), equal in a but after in b");
+		eq(Arrays.asList(r.rows.get(1)), Arrays.asList("C", 0L), "dump: then 'C', after 'b' without case");
+		eq(Helper.exec(app, "DROP TABLE wk"), 0, "drop the composite key table");
 		r = q(srv, "SELECT 'INSERT INTO \"lines\" VALUES(' || quote(\"id\") || ',' || quote(\"pid\") || ',' || quote(\"x\") || ');' "
 				+ "FROM \"lines\" ORDER BY _rowid_");
 		eq(r.rows.get(0)[0], "INSERT INTO \"lines\" VALUES(1,NULL,0.1);", "dump: quote() keeps 0.1");

@@ -9,6 +9,7 @@ import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.ServerConnection
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.util.Timer
@@ -87,6 +88,8 @@ class DatabaseTools internal constructor(
 		 * SQLite's limit is 1000; 2000 columns, SQLite's most, make 20 groups.
 		 */
 		const val DUMP_COLUMN_GROUP = 100
+
+		private const val DUMP_SCHEMA_CHANGED = "The schema changed since this cursor was made; start the dump again without cursor."
 
 		/** SQLite's highest possible column limit (SQLITE_MAX_COLUMN can be raised to 32767, and no further). */
 		const val MAX_TABLE_COLUMNS = 32767
@@ -416,10 +419,11 @@ class DatabaseTools internal constructor(
 					"A statement longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB is cut and listed in " +
 					"truncated_statements (indexes into sql), and the dump is then not whole; so is an INSERT from a UTF-16 " +
 					"database whose TEXT holds a NUL, which quote() cuts there, as the shell does. " +
-					"Rows are read ORDER BY _rowid_, which a " +
-					"user column named _rowid_ takes over (the order is then by that column), and a WITHOUT ROWID table is read " +
-					"with no ORDER BY, in the order SQLite chooses (normally its primary key). Paging re-reads the schema and " +
-					"the rows, so a dump of a database that changes between pages can miss or repeat rows. $NON_WAL_NOTE",
+					"Rows are read in rowid order, or a WITHOUT ROWID table's in primary key order, and a page starts after the " +
+					"last row's key, so a late page costs no more than the first. A table with user columns named _rowid_, rowid " +
+					"and oid is the exception: it is ordered by its _rowid_ column and paged by row count, so each page re-reads " +
+					"the rows before it and, on a big table, can reach the time limit. Paging re-reads the schema, so a dump of a " +
+					"database that changes between pages can miss or repeat rows. $NON_WAL_NOTE",
 				databaseSchema(
 					"table" to prop("string", "Only this table, with its indexes and triggers. Default: the whole database."),
 					"cursor" to prop("string", "The next_cursor of the previous page. Default: the start."),
@@ -952,9 +956,93 @@ class DatabaseTools internal constructor(
 		) : DumpUnit()
 	}
 
+	/** Where a dump page starts: a step, and in it a statement or row count, or the key of the last row written. */
+	private class DumpCursor(
+		val unit: Int,
+		val offset: Long,
+		val after: List<Any?>?,
+	) {
+		/** Version 2, JSON: {"v":2,"unit":u} and "offset":n, or "after":[key values, each tagged with its type]. */
+		fun encode(): String {
+			val o = JSONObject().put("v", 2).put("unit", unit)
+			if (after != null) o.put("after", JSONArray(after.map { encodeValue(it) })) else o.put("offset", offset)
+			return o.toString()
+		}
+
+		companion object {
+			private const val BAD = "cursor must be a next_cursor from dump."
+
+			fun decode(text: String): DumpCursor {
+				// version 1 was "unit.offset", an offset into rows that are now paged by key
+				if (Regex("[0-9]+\\.[0-9]+").matches(text)) {
+					throw McpToolError("This cursor is from an older version of dump, which paged differently; start again without cursor.")
+				}
+				val o =
+					try {
+						JSONObject(text)
+					} catch (e: JSONException) {
+						throw McpToolError(BAD)
+					}
+
+				fun whole(key: String) = (o.opt(key) as? Number)?.takeIf { it is Int || it is Long }?.toLong()
+				val unit = whole("unit")
+				val offset = whole("offset")
+				val after = o.opt("after") as? JSONArray
+				if (whole("v") != 2L || unit == null || unit !in 0..Int.MAX_VALUE || (offset == null) == (after == null) ||
+					(offset != null && offset < 0)
+				) {
+					throw McpToolError(BAD)
+				}
+				return DumpCursor(unit.toInt(), offset ?: 0, after?.let { a -> (0 until a.length()).map { decodeValue(a.opt(it)) } })
+			}
+
+			private fun encodeValue(v: Any?): String =
+				when (v) {
+					null -> "n"
+
+					is Long -> "i$v"
+
+					// Double.toString reads back as the same double
+					is Double -> "r$v"
+
+					is String -> "t$v"
+
+					is ByteArray -> "b" + hex(v)
+
+					else -> error("not a SQLite value: $v")
+				}
+
+			private fun decodeValue(v: Any?): Any? {
+				val s = v as? String ?: throw McpToolError(BAD)
+				val rest = s.drop(1)
+				return when (s.firstOrNull()) {
+					'n' -> if (rest.isEmpty()) null else throw McpToolError(BAD)
+					'i' -> rest.toLongOrNull() ?: throw McpToolError(BAD)
+					'r' -> rest.toDoubleOrNull() ?: throw McpToolError(BAD)
+					't' -> rest
+					'b' -> unhex(rest) ?: throw McpToolError(BAD)
+					else -> throw McpToolError(BAD)
+				}
+			}
+
+			private fun unhex(s: String): ByteArray? {
+				if (s.length % 2 != 0) return null
+				val out = ByteArray(s.length / 2)
+				for (i in out.indices) {
+					val hi = Character.digit(s[2 * i], 16)
+					val lo = Character.digit(s[2 * i + 1], 16)
+					if (hi < 0 || lo < 0) return null
+					out[i] = ((hi shl 4) or lo).toByte()
+				}
+				return out
+			}
+		}
+	}
+
 	/**
-	 * sqlite3's .dump: the plan is rebuilt from the schema on every page, and the cursor is "unit.offset", the
-	 * statement or row to start from in that step.
+	 * sqlite3's .dump: the plan is rebuilt from the schema on every page, and the cursor ([DumpCursor]) names the step
+	 * and where in it to start: a statement index, or for a table's rows the key of the last row written, so a page
+	 * starts with `WHERE key > ?` and costs the same wherever it is in the table.
 	 */
 	private fun dump(
 		call: Call,
@@ -969,23 +1057,9 @@ class DatabaseTools internal constructor(
 			}
 		val cursor =
 			when (val v = args.opt("cursor")) {
-				null, JSONObject.NULL -> {
-					0 to 0L
-				}
-
-				is String -> {
-					val parts = v.split('.')
-					val unit = parts.getOrNull(0)?.toIntOrNull()
-					val offset = parts.getOrNull(1)?.toLongOrNull()
-					if (parts.size != 2 || unit == null || offset == null || unit < 0 || offset < 0) {
-						throw McpToolError("cursor must be a next_cursor from dump.")
-					}
-					unit to offset
-				}
-
-				else -> {
-					throw McpToolError("cursor must be a string.")
-				}
+				null, JSONObject.NULL -> DumpCursor(0, 0, null)
+				is String -> DumpCursor.decode(v)
+				else -> throw McpToolError("cursor must be a string.")
 			}
 		val limits = QueryLimits(MAX_ROWS, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
 		val schemaLimits = QueryLimits(MAX_ROWS, DUMP_STATEMENT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
@@ -1132,11 +1206,13 @@ class DatabaseTools internal constructor(
 		val out = JSONArray()
 		val cut = JSONArray()
 		var bytes = 0L
-		var unit = cursor.first
-		var offset = cursor.second
+		var unit = cursor.unit
+		var offset = cursor.offset
+		var after = cursor.after
 		while (unit < units.size && out.length() < MAX_ROWS && bytes < MAX_TOTAL_BYTES) {
 			when (val u = units[unit]) {
 				is DumpUnit.Fixed -> {
+					if (after != null) throw McpToolError(DUMP_SCHEMA_CHANGED)
 					while (offset < u.statements.size && out.length() < MAX_ROWS && bytes < MAX_TOTAL_BYTES) {
 						val st = u.statements[offset.toInt()]
 						if (offset.toInt() in u.cut) cut.put(out.length())
@@ -1148,49 +1224,100 @@ class DatabaseTools internal constructor(
 				}
 
 				is DumpUnit.Rows -> {
+					val inserts = insertsFor(call, path, u.table, limits)
+					val key = inserts.key
+					// a cursor made before the table's key changed
+					val fits = if (key == null) after == null else offset == 0L && (after == null || after.size == key.size)
+					if (!fits) {
+						throw McpToolError(DUMP_SCHEMA_CHANGED)
+					}
 					val rows =
 						runChecked(
 							call,
 							path,
-							insertsFor(call, path, u.table, limits),
-							Bind.NONE,
+							inserts.sql(after != null),
+							Bind(after ?: emptyList(), null),
 							offset,
 							QueryLimits(MAX_ROWS - out.length(), DUMP_STATEMENT_BYTES, MAX_BLOB_BYTES, (MAX_TOTAL_BYTES - bytes).toInt()),
 						)
 					rows.rows.forEachIndexed { r, row ->
-						if (rows.isTruncated(r, 0) || row.getOrNull(1) == 1L) cut.put(out.length())
+						if (rows.isTruncated(r, 0) || (!inserts.utf8 && row[1] == 1L)) cut.put(out.length())
 						val st = row[0] as? String ?: ""
 						out.put(st)
 						bytes += st.length
 					}
-					offset += rows.rows.size
+					if (key == null) {
+						offset += rows.rows.size
+					} else if (rows.rows.isNotEmpty()) {
+						val last = rows.rows.lastIndex
+						val keyAt = inserts.keyColumn
+						if (key.indices.any { rows.isTruncated(last, keyAt + it) }) {
+							throw McpToolError(
+								"Table \"${u.table}\" has a primary key value longer than ${DUMP_STATEMENT_BYTES / (1024 * 1024)} MiB, " +
+									"which dump cannot page past.",
+							)
+						}
+						after = rows.rows[last].subList(keyAt, keyAt + key.size)
+					}
 					if (rows.hasMore) break
 				}
 			}
 			unit++
 			offset = 0
+			after = null
 		}
 		val complete = unit >= units.size
 		return JSONObject()
 			.put("sql", out)
 			.put("complete", complete)
-			.put("next_cursor", if (complete) JSONObject.NULL else "$unit.$offset")
+			.put("next_cursor", if (complete) JSONObject.NULL else DumpCursor(unit, offset, after).encode())
 			.put("truncated_statements", cut)
 	}
 
 	private fun isVirtualTable(createSql: String) = createSql.regionMatches(0, "CREATE VIRTUAL TABLE", 0, 20, ignoreCase = true)
 
 	/**
-	 * The SELECT that writes each row of [table] as an INSERT statement, in rowid order for a rowid table
-	 * (so paging is stable). quote() writes literals that read back the same (a REAL that would not, with
-	 * %!.15g, gets more digits). Generated columns are left out, with a column list, as the shell does.
+	 * A SELECT that writes each row of a table as an INSERT statement (column 0), then for a UTF-16 database whether
+	 * quote() cut its TEXT at a NUL (column 1), then the row's [key] columns from [keyColumn].
+	 */
+	private class Inserts(
+		private val select: String,
+		val utf8: Boolean,
+		/** Each key column and the collation it is ordered by; null when no name reaches the rowid. */
+		val key: List<Pair<String, String?>>?,
+		private val orderByOffset: String,
+	) {
+		val keyColumn = if (utf8) 1 else 2
+
+		/** With [after], only the rows past the key bound to its parameters, so no row before them is read. */
+		fun sql(after: Boolean): String {
+			if (key == null) return select + orderByOffset
+
+			fun vector(items: List<String>) = if (items.size == 1) items[0] else items.joinToString(", ", "(", ")")
+
+			fun collated(
+				expr: String,
+				coll: String?,
+			) = if (coll == null) expr else "$expr COLLATE ${quoteIdentifier(coll)}"
+			// The COLLATE goes on the parameter: on the column it keeps SQLite from searching the primary key's index.
+			val where =
+				if (after) " WHERE " + vector(key.map { it.first }) + " > " + vector(key.map { collated("?", it.second) }) else ""
+			return select + where + " ORDER BY " + key.joinToString(", ") { collated(it.first, it.second) }
+		}
+	}
+
+	/**
+	 * The SELECT that writes each row of [table] as an INSERT statement, ordered by a key that pages resume after: the
+	 * rowid, or a WITHOUT ROWID table's primary key with its collations. quote() writes literals that read back the
+	 * same (a REAL that would not, with %!.15g, gets more digits). Generated columns are left out, with a column list,
+	 * as the shell does.
 	 */
 	private fun insertsFor(
 		call: Call,
 		path: String,
 		table: String,
 		limits: QueryLimits,
-	): String {
+	): Inserts {
 		// every column, not a page of them: a cut list would write INSERTs short of values
 		val xinfo =
 			runChecked(
@@ -1244,8 +1371,35 @@ class DatabaseTools internal constructor(
 		val values = grouped(" || ',' || ") { if (utf8) dumpValue(it) else "quote($it)" }
 		// Not from UTF-8, quote() cuts TEXT at a NUL: a second column says so, and dump lists the statement as cut.
 		val nulCut = if (utf8) "" else ", " + grouped(" OR ") { "(typeof($it) = 'text' AND instr($it, char(0)) > 0)" }
-		return "SELECT ${ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")} || $values || ');'$nulCut FROM ${quoteIdentifier(table)}" +
-			if (withoutRowid) "" else " ORDER BY _rowid_"
+		val key: List<Pair<String, String?>>? =
+			if (withoutRowid) {
+				runChecked(
+					call,
+					path,
+					"SELECT x.name, x.coll FROM pragma_index_list(?) AS l, pragma_index_xinfo(l.name) AS x " +
+						"WHERE l.origin = 'pk' AND x.key ORDER BY x.seqno",
+					Bind(listOf(table), null),
+					0,
+					limits.copy(maxRows = MAX_TABLE_COLUMNS),
+				).rows
+					.map { quoteIdentifier(it[0] as String) to it[1] as String }
+					.ifEmpty { null }
+			} else {
+				// A column of any of these names hides the rowid behind it; with all three taken, rows are paged by offset.
+				listOf("_rowid_", "rowid", "oid")
+					.firstOrNull { name -> all.none { (it[0] as String).equals(name, ignoreCase = true) } }
+					?.let { listOf(it to null) }
+			}
+		val keyList = key?.joinToString("") { ", ${it.first}" } ?: ""
+		val head = ShellFormat.sqlLiteral("INSERT INTO $target VALUES(")
+		return Inserts(
+			"SELECT $head || $values || ');'$nulCut$keyList FROM ${quoteIdentifier(table)}",
+			utf8,
+			key,
+			// ponytail: offset paging re-reads every row before the page (O(n^2) for a dump); only a table whose columns
+			// take all three rowid names gets it, ordered by its _rowid_ column as before
+			if (withoutRowid) "" else " ORDER BY _rowid_",
+		)
 	}
 
 	/**
