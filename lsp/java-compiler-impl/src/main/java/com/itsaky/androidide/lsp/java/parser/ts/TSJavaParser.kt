@@ -30,6 +30,14 @@ import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 
 /**
+ * Whether [TSJavaParser] has finished initializing. It is outside the object so that closing the
+ * session can ask without creating a parser just to close it.
+ */
+@Volatile
+internal var isTSJavaParserInUse = false
+	private set
+
+/**
  * [IJavaParser] which uses tree sitter to parse source files.
  *
  * @author Akash Yadav
@@ -37,17 +45,20 @@ import org.slf4j.LoggerFactory
 object TSJavaParser : IJavaParser<TSParseResult> {
 	private val cache = TSParseCache(15) // cache 15 results at max
 
+	@Volatile
 	private var isClosed = false
-	private val parser = TSParser.create().also { it.language = TSLanguageJava.getInstance() }
+	private val nativeParser = TSParser.create().also { it.language = TSLanguageJava.getInstance() }
+	private val parser: TSParser
 		get() {
 			check(!isClosed) { "${javaClass.simpleName} instance has been closed" }
-			return field
+			return nativeParser
 		}
 
 	private val log = LoggerFactory.getLogger(TSJavaParser::class.java)
 
 	init {
 		EventBus.getDefault().register(this)
+		isTSJavaParserInUse = true
 	}
 
 	@Subscribe(threadMode = ThreadMode.ASYNC)
@@ -117,12 +128,14 @@ object TSJavaParser : IJavaParser<TSParseResult> {
 	}
 
 	override fun close() {
-		// Idempotent: JavaCompilerSessionImpl.close() calls this, and unregister() would throw
-		// if called a second time.
 		if (isClosed) return
-		synchronized(this.cache) { this.cache.evictAll() }
-		parser.close()
-		EventBus.getDefault().unregister(this)
+		// First, so that no new parse can start on the native parser freed below.
 		isClosed = true
+		EventBus.getDefault().unregister(this)
+		synchronized(this.cache) { this.cache.evictAll() }
+		if (nativeParser.isParsing) {
+			nativeParser.requestCancellationAndWait()
+		}
+		nativeParser.close()
 	}
 }

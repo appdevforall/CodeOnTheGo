@@ -25,6 +25,7 @@ import com.itsaky.androidide.lsp.java.actions.JavaCodeActionsMenu
 import com.itsaky.androidide.lsp.java.api.IJavaCompilerSession
 import com.itsaky.androidide.lsp.java.models.JavaServerSettings
 import com.itsaky.androidide.lsp.java.parser.ts.TSJavaParser
+import com.itsaky.androidide.lsp.java.parser.ts.isTSJavaParserInUse
 import com.itsaky.androidide.lsp.java.providers.CodeFormatProvider
 import com.itsaky.androidide.lsp.java.providers.CompletionProvider
 import com.itsaky.androidide.lsp.java.providers.DefinitionProvider
@@ -102,16 +103,17 @@ class JavaCompilerSessionImpl : IJavaCompilerSession {
 		// Mirrors resetProject(): NO_MODULE_COMPILER accumulates state via onContentChange()'s
 		// unconditional onDocumentChange() calls too, and each session now owns its own
 		// discardable DexClassLoader -- nothing can reach back to release it once replaced.
-		JavaCompilerService.NO_MODULE_COMPILER.destroy()
-		JavaCompilerProvider.getInstance().destroy()
-		SourceFileManager.clearCache()
-
-		// TSJavaParser is an object living in this session's DexClassLoader and registers itself
-		// on the app-wide EventBus, which holds a strong reference to it. Without this, a closed
-		// session's loader (javac classes, native parser, LRU cache) stays reachable and every
-		// reopen leaks another copy. A later session gets a fresh DexClassLoader and therefore a
-		// fresh TSJavaParser, so closing this one is final.
-		TSJavaParser.close()
+		try {
+			JavaCompilerService.NO_MODULE_COMPILER.destroy()
+			JavaCompilerProvider.getInstance().destroy()
+			SourceFileManager.clearCache()
+		} finally {
+			// The app-wide EventBus holds this session's TSJavaParser, and through it the session's
+			// DexClassLoader, until it is closed. It comes last because destroy() above waits for a
+			// running compile, which may be parsing. A later session gets its own class loader, and so
+			// its own TSJavaParser.
+			if (isTSJavaParserInUse) TSJavaParser.close()
+		}
 	}
 
 	private fun getCompiler(file: Path?): JavaCompilerService {

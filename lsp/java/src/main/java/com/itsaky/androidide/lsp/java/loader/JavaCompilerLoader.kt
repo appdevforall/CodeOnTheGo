@@ -98,8 +98,11 @@ class JavaCompilerLoader(
 
 	fun close() {
 		synchronized(this) {
-			session?.close()
-			session = null
+			try {
+				session?.close()
+			} finally {
+				session = null
+			}
 		}
 	}
 
