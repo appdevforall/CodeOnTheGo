@@ -18,7 +18,11 @@
 package org.appdevforall.codeonthego.preferences
 
 import android.content.Context
+import android.graphics.Typeface
+import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.preference.Preference
+import androidx.preference.PreferenceViewHolder
 import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.InstantHide
@@ -37,6 +41,7 @@ class SecurityPreferencesScreen(
 
 	init {
 		addPreference(EmergencyHidingConfig())
+		addPreference(SecurityWarnings())
 	}
 }
 
@@ -49,8 +54,47 @@ class EmergencyHidingConfig(
 
 	init {
 		addPreference(InstantHide())
+	}
+}
+
+/**
+ * The warnings, under a heading that names the feature they apply to: right below the last switch, they
+ * read as that switch's alone.
+ */
+@Parcelize
+class SecurityWarnings(
+	override val key: String = "idepref_security_warnings",
+	override val title: Int = R.string.idepref_security_warnings_group,
+	override val children: List<IPreference> = mutableListOf(),
+) : IPreferenceGroup() {
+	init {
+		addPreference(DialogsWarning())
 		addPreference(BuiltAppsNotice())
 	}
+}
+
+/**
+ * Says to close a dialog or menu before the gesture: each is a window of its own and takes the touches, so
+ * the watcher on the screen below never sees them. Bold and red, so it is not read past.
+ */
+@Parcelize
+class DialogsWarning(
+	override val key: String = "idepref_security_dialogs",
+	override val title: Int = R.string.idepref_security_dialogs_title,
+	override val summary: Int? = R.string.idepref_security_dialogs_summary,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference =
+		object : Preference(context) {
+			override fun onBindViewHolder(holder: PreferenceViewHolder) {
+				super.onBindViewHolder(holder)
+				for (id in listOf(android.R.id.title, android.R.id.summary)) {
+					val text = holder.findViewById(id) as? TextView ?: continue
+					text.setTextColor(ContextCompat.getColor(text.context, R.color.security_warning))
+					text.setTypeface(text.typeface, Typeface.BOLD)
+					text.maxLines = Int.MAX_VALUE
+				}
+			}
+		}.apply { isSelectable = false }
 }
 
 /**

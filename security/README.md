@@ -24,6 +24,8 @@ does. Arming or disarming starts or stops the triggers at once on every open win
   that an open menu may block the hide. A dialog built on a context
   that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
   windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
+  Once hidden, the window gets a cancel in place of each touch, so the rest of the tap that hid clicks
+  nothing under the first finger (`InputWatcher`).
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
   pause races the broadcast).
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright
@@ -152,8 +154,9 @@ Export asks first while Instant Hide is on: Copy anyway, or Cancel. Sharing a bu
 the user picks, and asks nothing.
 
 Apps the user built and installed stay in view while hidden: each is an app of its own, and Android
-lets one app uninstall another only once the user confirms. Settings says so below the switch, and to
-uninstall them (`BuiltAppsNotice`).
+lets one app uninstall another only once the user confirms. Settings says so below the switch, under a
+heading that names the feature (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`). The
+switch's own summary says that open files close unsaved.
 
 The settings live in credential-protected storage, which can't be read before the first unlock after a
 boot. Until then Instant Hide reads as off and does nothing (`SecurityPreferences.readable`); after it,
@@ -161,7 +164,9 @@ every process reads the real settings, even one started before the unlock, whose
 stays on the empty device-protected storage.
 
 The three-finger tap is seen on an activity's own window only: a dialog or popup over it takes its own
-touches. The screen-off and face-down triggers still work there.
+touches. The screen-off and face-down triggers still work there. The Security page says so in bold red,
+and to close it first with Back or its Cancel button (`DialogsWarning`). A short progress sheet
+(searching for a project, applying a quick fix) has neither, and closes by itself.
 
 ## Pieces
 
