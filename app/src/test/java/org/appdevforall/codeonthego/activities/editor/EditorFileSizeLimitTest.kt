@@ -290,11 +290,12 @@ class EditorFileSizeLimitTest {
 	fun `a file that outgrew the limit stays docked, as the floating window would read it again`() {
 		ShadowSettings.setCanDrawOverlays(true)
 		val big = tempFolder.newFile("big.txt")
-		addFileTab(big)
+		val view = addFileTab(big, modified = true)
 		setSize(big, MAX_EDITOR_FILE_BYTES + 1)
 
 		waitForCoroutinesOf { IdeFloatingTabController(activity).undock(0) }
 
+		coVerify(exactly = 0) { view.save() }
 		assertThat(DockingManager.windows.value).isEmpty()
 		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(big)
 		assertThat(errors.single()).contains("big.txt")

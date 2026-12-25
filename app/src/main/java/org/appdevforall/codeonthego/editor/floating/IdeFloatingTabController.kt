@@ -46,6 +46,9 @@ class IdeFloatingTabController(
 
 		val panel = activity.getEditorAtIndex(fileIndex) ?: return
 		val file = panel.file ?: return
+		// The floating panel reads the file again, and it may have grown since this tab loaded it.
+		// Checked before the save, so a refusal leaves both the tab and the file on disk alone.
+		if (activity.refuseIfTooLarge(file)) return
 
 		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
@@ -56,8 +59,6 @@ class IdeFloatingTabController(
 				return@launch
 			}
 			panel.markAsSaved()
-			// The floating panel reads the file again, and it may have grown since this tab loaded it.
-			if (activity.refuseIfTooLarge(file)) return@launch
 			// Looked up again: another tab can have closed during the save.
 			activity.closeFile(activity.findIndexOfEditorByFile(file)) {}
 			DockingManager.undock(
