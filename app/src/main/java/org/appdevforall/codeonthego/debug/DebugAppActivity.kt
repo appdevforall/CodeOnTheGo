@@ -32,6 +32,9 @@ class DebugAppActivity : IDEActivity() {
 	private var answered = false
 	private var request = 0
 
+	// The package and its label, once loaded.
+	private var loadedLabel: Pair<String, String>? = null
+
 	override fun bindLayout(): View {
 		binding = ActivityDebugAppBinding.inflate(layoutInflater)
 		return binding.root
@@ -78,7 +81,20 @@ class DebugAppActivity : IDEActivity() {
 
 	override fun onResume() {
 		super.onResume()
-		if (::targetPackage.isInitialized) render(DebugAppCard.state(this, targetPackage))
+		if (!::targetPackage.isInitialized) return
+		render(DebugAppCard.state(this, targetPackage))
+		loadLabel(targetPackage)
+	}
+
+	// Reading the label can touch disk (ColorOS opens a theme file), so the card shows the package name until then.
+	private fun loadLabel(pkg: String) {
+		if (loadedLabel?.first == pkg) return
+		lifecycleScope.launch {
+			val label = withContext(Dispatchers.IO) { appLabel(pkg) }
+			if (pkg != targetPackage) return@launch
+			loadedLabel = pkg to label
+			render(DebugAppCard.state(this@DebugAppActivity, pkg))
+		}
 	}
 
 	override fun onDestroy() {
@@ -93,7 +109,7 @@ class DebugAppActivity : IDEActivity() {
 	}
 
 	private fun render(state: DebugAppState) {
-		val label = appLabel()
+		val label = loadedLabel?.takeIf { it.first == targetPackage }?.second ?: targetPackage
 		val b = binding
 		listOf(b.step1, b.step2, b.step3, b.step4, b.note, b.drawing1, b.drawing2, b.openSettings).forEach {
 			it.isVisible = true
@@ -150,12 +166,12 @@ class DebugAppActivity : IDEActivity() {
 		}
 	}
 
-	private fun appLabel(): String =
+	private fun appLabel(pkg: String): String =
 		try {
-			packageManager.getApplicationLabel(packageManager.getApplicationInfo(targetPackage, 0)).toString()
+			packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
 		} catch (e: PackageManager.NameNotFoundException) {
-			log.warn("No label for {}", targetPackage, e)
-			targetPackage
+			log.warn("No label for {}", pkg, e)
+			pkg
 		}
 
 	private fun TextView.html(

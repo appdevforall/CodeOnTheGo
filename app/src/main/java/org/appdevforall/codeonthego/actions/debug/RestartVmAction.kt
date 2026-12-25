@@ -1,6 +1,9 @@
 package org.appdevforall.codeonthego.actions.debug
 
 import android.content.Context
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.requireContext
@@ -21,7 +24,14 @@ class RestartVmAction(
 
 	override suspend fun execAction(data: ActionData) {
 		val context = data.requireContext()
-		val client = IDEDebugClientImpl.getInstance() ?: return
+		val client = IDEDebugClientImpl.getInstance()
+		if (client == null) {
+			// Android can destroy the editor, which owns the client, while the overlay stays up.
+			withContext(Dispatchers.Main) {
+				Toast.makeText(context.applicationContext, R.string.debug_err_editor_closed, Toast.LENGTH_LONG).show()
+			}
+			return
+		}
 		// The session disposes the VM, then arms and ends the app itself, so the restart is one start.
 		DebugLauncher.launch(context, client.debugeePackage)
 	}
