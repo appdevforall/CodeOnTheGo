@@ -13,6 +13,10 @@ import androidx.annotation.StringRes
 import androidx.core.os.bundleOf
 import androidx.core.text.HtmlCompat
 import androidx.core.view.isVisible
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.IDEActivity
 import org.appdevforall.codeonthego.databinding.ActivityDebugAppBinding
@@ -43,8 +47,7 @@ class DebugAppActivity : IDEActivity() {
 		targetPackage = pkg
 		request = intent.getIntExtra(EXTRA_REQUEST, 0)
 		binding.coloros.isVisible = isColorOs(Build.MANUFACTURER)
-		binding.dontAsk.isChecked = DebugAppCard.isDontAsk(this, pkg)
-		binding.dontAsk.setOnCheckedChangeListener { _, checked -> DebugAppCard.setDontAsk(this, pkg, checked) }
+		bindDontAsk(pkg)
 		binding.debugNow.setOnClickListener { answer(true) }
 		binding.cancel.setOnClickListener { answer(false) }
 	}
@@ -58,9 +61,19 @@ class DebugAppActivity : IDEActivity() {
 		targetPackage = pkg
 		request = intent.getIntExtra(EXTRA_REQUEST, 0)
 		answered = false
+		bindDontAsk(pkg)
+	}
+
+	// The first read of the card's preferences touches disk (REVIEW.md: not on the UI thread). The launcher
+	// does not read them first in every state, and a card restored after process death has no launcher.
+	private fun bindDontAsk(pkg: String) {
 		binding.dontAsk.setOnCheckedChangeListener(null)
-		binding.dontAsk.isChecked = DebugAppCard.isDontAsk(this, pkg)
-		binding.dontAsk.setOnCheckedChangeListener { _, checked -> DebugAppCard.setDontAsk(this, pkg, checked) }
+		lifecycleScope.launch {
+			val dontAsk = withContext(Dispatchers.IO) { DebugAppCard.isDontAsk(applicationContext, pkg) }
+			if (pkg != targetPackage) return@launch
+			binding.dontAsk.isChecked = dontAsk
+			binding.dontAsk.setOnCheckedChangeListener { _, checked -> DebugAppCard.setDontAsk(applicationContext, pkg, checked) }
+		}
 	}
 
 	override fun onResume() {
