@@ -13,18 +13,18 @@
 	<!-- Below the switch, always shown in bold red: a dialog or menu is a window of its own and takes the touches, so the
 		gesture is not seen until it is closed. -->
 	<string name="idepref_security_dialogs_title">Close dialogs first</string>
-	<string name="idepref_security_dialogs_summary">The three-finger tap does not work while a dialog or menu is open. Close it first with
-		Back, or with its Cancel button.</string>
+	<string name="idepref_security_dialogs_summary">The three-finger tap does not work while a dialog or menu is open. Close the dialog or
+		menu first with Back, or with the dialog\'s Cancel button.</string>
 	<!-- Below the switch, always shown: an app the user built and installed is a separate app, which no disguise reaches. -->
 	<string name="idepref_security_builtApps_title">Apps you built</string>
 	<string name="idepref_security_builtApps_summary">Instant Hide doesn\'t hide apps you built and installed: anyone who looks through the
-		phone can see them. Uninstall them.</string>
+		phone can see them. You must uninstall them.</string>
 
 	<!-- Asked before a build is copied to the Download folder while Instant Hide is on. -->
 	<string name="instant_security_copy_out_title">Copy out of the app?</string>
 	<string name="instant_security_copy_anyway">Copy anyway</string>
-	<string name="instant_hide_copy_out">Instant Hide won\'t hide this copy. It stays in the Download folder under its own name, where
-		anyone who looks through the phone\'s files can see it.</string>
+	<string name="instant_hide_copy_out">Instant Hide won\'t hide this copy. The copy stays in the Download folder with the file name
+		unchanged, and anyone who looks through the phone\'s files can see the copy.</string>
 
 	<!-- Cryptogram disguise. stealth_app_name is also the launcher label for the activity-aliases declared in the app manifest. -->
 	<string name="stealth_app_name">Code Breaker</string>
