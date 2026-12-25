@@ -23,7 +23,8 @@ extern "C" {
 #endif
 
 // The interface version. Raise it when anything below changes shape.
-#define SQLITEDBG_INTERFACE_VERSION 2
+// 4: the event record has execution_id (72 to 80 bytes).
+#define SQLITEDBG_INTERFACE_VERSION 4
 
 // sqlite3_auto_extension's type. On a device the JNI layer looks it up in libsqlite3x.so with
 // dlsym (requery exports every sqlite3_ function); host tests pass SQLite's own.
@@ -85,31 +86,85 @@ enum {
     SQLITEDBG_EVENT_PROFILE = 2,
     // The app asked SQLite to close the connection (SQLITE_TRACE_CLOSE); sql is empty.
     SQLITEDBG_EVENT_CLOSE = 3,
+    // A statement returned a row (SQLITE_TRACE_ROW). Recorded only while a client is connected and
+    // row recording is on (sqlitedbg_set_row_capture); the data is the row's values, in the row
+    // layout below, not SQL. rows is the row's number in its statement, from 1.
+    SQLITEDBG_EVENT_ROW = 4,
 };
 
 enum {
-    // sql was cut at max_sql_bytes.
+    // The data was cut: SQL at max_sql_bytes, or a row's values at the row limits.
     SQLITEDBG_EVENT_TRUNCATED = 1u << 0,
     // sql has its bound values written in (sqlite3_expanded_sql). Only while a client is
     // connected (sqlitedbg_set_client_connected): expanding a 1 MB value costs 2 MB on every run.
     SQLITEDBG_EVENT_EXPANDED = 1u << 1,
+    // SQLITEDBG_EVENT_PROFILE only: rows were left unrecorded while row recording was on, because the
+    // statement returned more than the per-statement limit, or because the producer could not record
+    // a row (the byte budget is below a row header, or an allocation failed).
+    SQLITEDBG_EVENT_ROWS_CUT = 1u << 2,
 };
 
-// One event as sqlitedbg_read_events copies it out: this header, then sql_bytes of UTF-8 (no
-// terminating NUL), then zero padding to a multiple of 8 bytes. Fields are in the CPU's byte order
+// One event as sqlitedbg_read_events copies it out: this header, then data_bytes of data, then zero
+// padding to a multiple of 8 bytes. The data is UTF-8 SQL (no terminating NUL) for every kind but
+// SQLITEDBG_EVENT_ROW, whose data is its values (below). Fields are in the CPU's byte order
 // (little-endian on every ABI we build). The JNI layer hands the bytes to Kotlin unchanged, so
 // EventDecoder.kt mirrors this layout; change both together.
 typedef struct sqlitedbg_event_record {
     uint32_t record_bytes;      // the whole record, padding included
-    uint32_t kind;              // SQLITEDBG_EVENT_STATEMENT, _PROFILE or _CLOSE
+    uint32_t kind;              // SQLITEDBG_EVENT_STATEMENT, _PROFILE, _CLOSE or _ROW
     uint64_t seq;               // 1, 2, 3...: every event made, dropped or not, gets the next one
     uint64_t connection_id;     // sqlitedbg_connection.id
     int64_t thread_id;          // gettid() of the thread running the statement
     int64_t time_ns;            // CLOCK_REALTIME when the event happened
     int64_t duration_ns;        // SQLITEDBG_EVENT_PROFILE only; -1 for the others
-    uint32_t flags;             // SQLITEDBG_EVENT_TRUNCATED, SQLITEDBG_EVENT_EXPANDED
-    uint32_t sql_bytes;
-} sqlitedbg_event_record;       // 56 bytes; the SQL text follows
+    uint32_t flags;             // SQLITEDBG_EVENT_TRUNCATED, _EXPANDED, _ROWS_CUT
+    uint32_t data_bytes;
+    // SQLITEDBG_EVENT_PROFILE: the rows the statement returned, whether or not they were recorded.
+    // SQLITEDBG_EVENT_ROW: this row's number, from 1. -1 otherwise, and -1 for a statement the
+    // extension did not see start (SQLite's own nested statements, or more than
+    // SQLITEDBG_STATEMENT_SLOTS statements stepped in turn on one connection).
+    int64_t rows;
+    // SQLITEDBG_EVENT_PROFILE of a statement that may write (sqlite3_stmt_readonly false): the rows
+    // it changed itself, as sqlite3_changes64 counts them (not those changed by triggers or foreign
+    // key actions); 0 when it changed none, as a CREATE TABLE. -1 (unknown) for a read-only
+    // statement, for the other kinds, when rows is -1, and when the statement had not finished when
+    // the event fired (reset or finalized part way, as an INSERT ... RETURNING stepped once, or a step
+    // that returned SQLITE_BUSY): its count is then partial or not yet set. Also -1 when the
+    // connection's total changed while the statement ran and it is not an INSERT, UPDATE, DELETE or
+    // REPLACE (a leading WITH counts), as a PRAGMA stepped across another statement's INSERT: the
+    // count sqlite3_changes64 holds is then that statement's.
+    int64_t changes;
+    // The run of a statement this event belongs to: the seq of its STATEMENT record, on that record
+    // and on the PROFILE and ROW records of the run. 0: none or unknown (a trigger's STATEMENT, a
+    // statement nested in a callback, an EXPLAIN, a CLOSE, or a statement the extension did not see
+    // start). A statement evicted from its slot keeps its id on its STATEMENT and on the ROW events
+    // recorded before the eviction; its later rows are not recorded, and its PROFILE has 0. Not contiguous,
+    // and restarting with the process like seq.
+    uint64_t execution_id;
+} sqlitedbg_event_record;       // 80 bytes; the data follows
+
+// How many statements per connection the extension follows at once, to number their rows and count
+// their changes. A connection that steps more statements in turn than this loses the oldest:
+// its rows are not recorded and its PROFILE event has rows and changes -1.
+#define SQLITEDBG_STATEMENT_SLOTS 16
+
+// The data of an SQLITEDBG_EVENT_ROW: this header, then `kept` values, each a sqlitedbg_row_value
+// followed by stored_bytes of value. Nothing is aligned: read each field with memcpy.
+typedef struct sqlitedbg_row_header {
+    uint32_t columns;           // sqlite3_column_count of the statement
+    uint32_t kept;              // values that follow; fewer than columns when the row limit was reached
+} sqlitedbg_row_header;         // 8 bytes
+
+typedef struct sqlitedbg_row_value {
+    uint8_t type;               // SQLITE_INTEGER, SQLITE_FLOAT, SQLITE_TEXT, SQLITE_BLOB or SQLITE_NULL
+    uint8_t cut;                // 1 if fewer than full_bytes were stored
+    uint16_t reserved;          // 0
+    uint32_t stored_bytes;      // bytes that follow: 8 for INTEGER (int64) and FLOAT (IEEE double),
+                                // 0 for NULL, UTF-8 for TEXT (cut at a character boundary), BLOB bytes
+    uint32_t full_bytes;        // the value's whole size (sqlite3_column_bytes for TEXT and BLOB)
+                                // A BLOB that does not fit the limits is not read, nor a TEXT over 1 MiB that does
+                                // not: stored_bytes 0, cut 1.
+} sqlitedbg_row_value;          // 12 bytes
 
 typedef struct sqlitedbg_read_result {
     // The seq of the last event copied out, or if none was, `after` moved past any dropped events
@@ -137,8 +192,26 @@ typedef struct sqlitedbg_read_result {
 void sqlitedbg_read_events(uint64_t after, void *out, size_t out_bytes, sqlitedbg_read_result *result);
 
 // Whether a client is connected. While it is, statements are recorded with their bound values
-// written in. Off at install.
+// written in, and rows if row recording is on. Off at install.
 void sqlitedbg_set_client_connected(int connected);
+
+// Turns row recording on (max_rows_per_statement > 0) or off (0, as at install). While it is on and
+// a client is connected, the first max_rows_per_statement rows of each statement become
+// SQLITEDBG_EVENT_ROW events. A TEXT value longer than max_value_bytes (0: 256) is cut, and a longer
+// BLOB keeps no bytes (see sqlitedbg_row_value); a row's data stops at max_row_bytes (0: 4 KiB; at
+// most SQLITEDBG_MAX_ROW_BYTES; never more than half the buffer less one header).
+// Each value is read with the accessor of its own type (sqlite3_column_type first), so the app sees
+// the same values and types afterwards: sqlite3_column_text converts a value in place, and on a BLOB
+// it makes the app's own sqlite3_column_type return SQLITE_TEXT (SQLite 3.49.1, sqlitedbg_test.c). Rows of statements the extension did
+// not see start are never recorded: that drops the rows of SQLite's own nested statements, such as
+// the schema read a CREATE TABLE runs. PROFILE events count rows whether or not this is on.
+void sqlitedbg_set_row_capture(uint32_t max_rows_per_statement, uint32_t max_value_bytes,
+                               uint32_t max_row_bytes);
+
+// The largest max_row_bytes that sqlitedbg_set_row_capture keeps; a larger one is lowered to it.
+// sqlitedbg_read_events stops at the first record that does not fit its buffer, so a row record must
+// stay well below the 256 KiB the server reads at a time (DatabaseTools.EVENT_BATCH_BYTES).
+#define SQLITEDBG_MAX_ROW_BYTES (64u * 1024u)
 
 // Server connections
 
