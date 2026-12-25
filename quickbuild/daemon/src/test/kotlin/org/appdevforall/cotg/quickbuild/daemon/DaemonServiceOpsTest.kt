@@ -42,6 +42,8 @@ class DaemonServiceOpsTest {
 		d8Jar: File = TestSdk.kotlinStdlib(),
 		androidJar: File = TestSdk.kotlinStdlib(),
 		compilerPlugins: List<String> = emptyList(),
+		classpath: List<File> = listOf(TestSdk.kotlinStdlib()),
+		minApi: Int = ConfigureRequest.DEFAULT_MIN_API,
 		service: DaemonService = this.service,
 	) {
 		val response =
@@ -49,12 +51,13 @@ class DaemonServiceOpsTest {
 				ConfigureRequest(
 					id = 1,
 					projectRoot = tempDir.absolutePath,
-					classpath = listOf(TestSdk.kotlinStdlib().absolutePath),
+					classpath = classpath.map { it.absolutePath },
 					outDir = File(tempDir, "out").absolutePath,
 					aapt2 = aapt2.absolutePath,
 					d8Jar = d8Jar.absolutePath,
 					androidJar = androidJar.absolutePath,
 					compilerPlugins = compilerPlugins,
+					minApi = minApi,
 				),
 			)
 		check(response.ok) { "fixture configure failed: ${response.diagnostics}" }
@@ -105,6 +108,32 @@ class DaemonServiceOpsTest {
 		val stats = DexStats.fromValues { key -> (response.values[key] as? Number)?.toLong() }!!
 		assertThat(stats.classFiles).isEqualTo(1)
 		assertThat(stats.classBytes).isGreaterThan(0)
+	}
+
+	/**
+	 * ADFA-5425. Below API 24 a payload class implementing a library interface's default method
+	 * needs a forwarding method to the desugared companion, which d8 writes only when the daemon
+	 * hands it the configured classpath.
+	 */
+	@Test
+	@EnabledIf("org.appdevforall.cotg.quickbuild.daemon.TestSdk#dexToolchainAvailable")
+	fun `a dex below API 24 forwards a library default method through the configured classpath`() {
+		val libJar = greeterLibJar(tempDir)
+		configure(
+			d8Jar = TestSdk.d8Jar()!!,
+			androidJar = TestSdk.androidJar()!!,
+			classpath = listOf(TestSdk.kotlinStdlib(), libJar),
+			minApi = 21,
+		)
+		val source = File(tempDir, "Hello.kt").apply { writeText("package demo\n\nclass Hello : lib.Greeter\n") }
+		val compile = service.compile(CompileRequest(2, listOf(source.absolutePath), listOf(source.absolutePath)))
+		check(compile.ok) { "fixture compile failed: ${compile.diagnostics}" }
+
+		val response = service.dex(DexRequest(3, listOf(compile.values["classesDir"] as String)))
+
+		check(response.ok) { "dex failed: ${response.diagnostics}" }
+		val dexFile = File(response.values["dexFile"] as String)
+		assertThat(String(dexFile.readBytes(), Charsets.ISO_8859_1)).contains("Llib/Greeter\$-CC;")
 	}
 
 	@Test

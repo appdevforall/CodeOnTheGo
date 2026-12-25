@@ -6,7 +6,7 @@ agree to abide the terms specified in the [CODE OF CONDUCT](./CODE_OF_CONDUCT.md
 ## Requirements
 
 - Android Studio.
-- JDK 17
+- JDK 21
 
 ## Git Pre-Commit Hook: Branch Name Enforcement
 

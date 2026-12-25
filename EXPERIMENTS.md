@@ -17,7 +17,7 @@ With experiments on, the homepage title reads "Code on the Go." with a trailing 
 
 ## The list: `Experiment`
 
-[`Experiment.kt`](common/src/main/java/com/itsaky/androidide/utils/Experiment.kt) holds one entry per experimental feature. That enum is the complete list.
+[`Experiment.kt`](common/src/main/java/org/appdevforall/codeonthego/utils/Experiment.kt) holds one entry per experimental feature. That enum is the complete list.
 
 | Field | Meaning |
 |---|---|

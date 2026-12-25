@@ -1,19 +1,20 @@
 {
   "lockfile-version": 1,
   "manifest": {
-    "version": 1,
+    "schema-version": "1.19.0",
     "install": {
       "android-studio-tools": {
         "pkg-path": "android-studio-tools"
       },
       "awscli2": {
-        "pkg-path": "awscli2"
+        "pkg-path": "awscli2",
+        "outputs": "all"
       },
       "gh": {
         "pkg-path": "gh"
       },
-      "jdk17": {
-        "pkg-path": "jdk17"
+      "jdk21": {
+        "pkg-path": "jdk21"
       }
     },
     "hook": {
@@ -47,10 +48,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:22:26.347933Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": true,
       "version": "13114758",
@@ -79,10 +80,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:39:56.392774Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": true,
       "version": "13114758",
@@ -111,10 +112,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:56:01.730844Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": true,
       "version": "13114758",
@@ -143,10 +144,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T05:14:30.519517Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": true,
       "version": "13114758",
@@ -175,10 +176,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:22:26.435939Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
       "version": "2.27.2",
@@ -208,10 +209,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:39:56.495925Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
       "version": "2.27.2",
@@ -241,10 +242,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:56:01.820295Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
       "version": "2.27.2",
@@ -274,10 +275,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T05:14:30.638052Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
       "version": "2.27.2",
@@ -307,10 +308,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:22:27.610678Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
       "version": "2.73.0",
@@ -339,10 +340,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:39:57.703306Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
       "version": "2.73.0",
@@ -371,10 +372,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T04:56:02.568585Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
       "version": "2.73.0",
@@ -403,10 +404,10 @@
       "rev_date": "2025-05-27T18:28:29Z",
       "scrape_date": "2025-05-29T05:14:31.970256Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
       "version": "2.73.0",
@@ -421,130 +422,130 @@
       "priority": 5
     },
     {
-      "attr_path": "jdk17",
+      "attr_path": "jdk21",
       "broken": false,
-      "derivation": "/nix/store/g9c6ymdb9zwxnyqhjggh3czhm4bx03dp-zulu-ca-jdk-17.0.12.drv",
+      "derivation": "/nix/store/768d30ibw85c94zk8530ckyady00km96-zulu-ca-jdk-21.0.4.drv",
       "description": "Certified builds of OpenJDK",
-      "install_id": "jdk17",
+      "install_id": "jdk21",
       "license": "GPL-2.0-only",
       "locked_url": "https://github.com/flox/nixpkgs?rev=4faa5f5321320e49a78ae7848582f684d64783e9",
-      "name": "zulu-ca-jdk-17.0.12",
-      "pname": "jdk17",
+      "name": "zulu-ca-jdk-21.0.4",
+      "pname": "jdk21",
       "rev": "4faa5f5321320e49a78ae7848582f684d64783e9",
       "rev_count": 806853,
       "rev_date": "2025-05-27T18:28:29Z",
-      "scrape_date": "2025-05-29T04:22:28.135281Z",
+      "scrape_date": "2025-05-29T04:22:28.135843Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
-      "version": "17.0.12",
+      "version": "21.0.4",
       "outputs_to_install": [
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/3clfkf49kf9j00xr75zsag78h72zcwxd-zulu-ca-jdk-17.0.12"
+        "out": "/nix/store/jmhshhi0720cwzilhl8amh7cqgc5x30n-zulu-ca-jdk-21.0.4"
       },
       "system": "aarch64-darwin",
       "group": "toplevel",
       "priority": 5
     },
     {
-      "attr_path": "jdk17",
+      "attr_path": "jdk21",
       "broken": false,
-      "derivation": "/nix/store/nf5p408gkmzzgzjcvkpspw96xyqx989v-openjdk-17.0.14+7.drv",
+      "derivation": "/nix/store/2g9jxfpqhjndy3pcg56kib16ix9ly4fb-openjdk-21.0.7+6.drv",
       "description": "Open-source Java Development Kit",
-      "install_id": "jdk17",
+      "install_id": "jdk21",
       "license": "GPL-2.0-only",
       "locked_url": "https://github.com/flox/nixpkgs?rev=4faa5f5321320e49a78ae7848582f684d64783e9",
-      "name": "openjdk-17.0.14+7",
-      "pname": "jdk17",
+      "name": "openjdk-21.0.7+6",
+      "pname": "jdk21",
       "rev": "4faa5f5321320e49a78ae7848582f684d64783e9",
       "rev_count": 806853,
       "rev_date": "2025-05-27T18:28:29Z",
-      "scrape_date": "2025-05-29T04:39:59.371893Z",
+      "scrape_date": "2025-05-29T04:39:59.372748Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
-      "version": "17.0.14+7",
+      "version": "21.0.7+6",
       "outputs_to_install": [
         "out"
       ],
       "outputs": {
-        "debug": "/nix/store/2fnirdq86nrvrlzcb6fxi2divj55pgq1-openjdk-17.0.14+7-debug",
-        "out": "/nix/store/zhys88jj19v027apz0m6hs0fhx80cwbs-openjdk-17.0.14+7"
+        "debug": "/nix/store/nh6k0hczb384iac0sc24m5a41ywkwkv4-openjdk-21.0.7+6-debug",
+        "out": "/nix/store/21ns0zdnvihkg77hjidyb0b748dqyh0d-openjdk-21.0.7+6"
       },
       "system": "aarch64-linux",
       "group": "toplevel",
       "priority": 5
     },
     {
-      "attr_path": "jdk17",
+      "attr_path": "jdk21",
       "broken": false,
-      "derivation": "/nix/store/7cdiv349gh4vmyj31a8x2qbqfzrmdg6n-zulu-ca-jdk-17.0.12.drv",
+      "derivation": "/nix/store/8vmq1569bh98zxlz5xdg68ns6y3q4q9n-zulu-ca-jdk-21.0.4.drv",
       "description": "Certified builds of OpenJDK",
-      "install_id": "jdk17",
+      "install_id": "jdk21",
       "license": "GPL-2.0-only",
       "locked_url": "https://github.com/flox/nixpkgs?rev=4faa5f5321320e49a78ae7848582f684d64783e9",
-      "name": "zulu-ca-jdk-17.0.12",
-      "pname": "jdk17",
+      "name": "zulu-ca-jdk-21.0.4",
+      "pname": "jdk21",
       "rev": "4faa5f5321320e49a78ae7848582f684d64783e9",
       "rev_count": 806853,
       "rev_date": "2025-05-27T18:28:29Z",
-      "scrape_date": "2025-05-29T04:56:03.138456Z",
+      "scrape_date": "2025-05-29T04:56:03.139031Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
-      "version": "17.0.12",
+      "version": "21.0.4",
       "outputs_to_install": [
         "out"
       ],
       "outputs": {
-        "out": "/nix/store/2f69k186mp68n01572qf1yhbjbhys6g0-zulu-ca-jdk-17.0.12"
+        "out": "/nix/store/z384a83i046507nr7slv2p1qvdssyn9m-zulu-ca-jdk-21.0.4"
       },
       "system": "x86_64-darwin",
       "group": "toplevel",
       "priority": 5
     },
     {
-      "attr_path": "jdk17",
+      "attr_path": "jdk21",
       "broken": false,
-      "derivation": "/nix/store/rzipknjacaacmshmckj51pilc7f7nsqq-openjdk-17.0.14+7.drv",
+      "derivation": "/nix/store/xn1cmr8d59k8dwi9lzm7wwbbprihrfpq-openjdk-21.0.7+6.drv",
       "description": "Open-source Java Development Kit",
-      "install_id": "jdk17",
+      "install_id": "jdk21",
       "license": "GPL-2.0-only",
       "locked_url": "https://github.com/flox/nixpkgs?rev=4faa5f5321320e49a78ae7848582f684d64783e9",
-      "name": "openjdk-17.0.14+7",
-      "pname": "jdk17",
+      "name": "openjdk-21.0.7+6",
+      "pname": "jdk21",
       "rev": "4faa5f5321320e49a78ae7848582f684d64783e9",
       "rev_count": 806853,
       "rev_date": "2025-05-27T18:28:29Z",
-      "scrape_date": "2025-05-29T05:14:33.795817Z",
+      "scrape_date": "2025-05-29T05:14:33.796715Z",
       "stabilities": [
-        "unstable",
-        "staging",
+        "lts",
         "stable",
-        "lts"
+        "staging",
+        "unstable"
       ],
       "unfree": false,
-      "version": "17.0.14+7",
+      "version": "21.0.7+6",
       "outputs_to_install": [
         "out"
       ],
       "outputs": {
-        "debug": "/nix/store/7zi5xnq5f98zfkwcc0qr872gsk94x2fj-openjdk-17.0.14+7-debug",
-        "out": "/nix/store/063dnz6gcvjwa0caiv637adqci11gap8-openjdk-17.0.14+7"
+        "debug": "/nix/store/qkprsqd8fb5q3h7jfr9gyj1q34ypvdji-openjdk-21.0.7+6-debug",
+        "out": "/nix/store/qagnl38l96xcbx17ll0v9zswhcl1nqw6-openjdk-21.0.7+6"
       },
       "system": "x86_64-linux",
       "group": "toplevel",

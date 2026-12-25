@@ -20,8 +20,8 @@ import org.robolectric.annotation.Config
 class EndpointBroadcastTest {
 	@Test
 	fun `the constants match the receiver in Code on the Go`() {
-		assertThat(EndpointBroadcast.ACTION).isEqualTo("com.itsaky.androidide.SQLITE_DEBUGGER_ENDPOINT")
-		assertThat(EndpointBroadcast.COGO_PACKAGE).isEqualTo("com.itsaky.androidide")
+		assertThat(EndpointBroadcast.ACTION).isEqualTo("org.appdevforall.codeonthego.SQLITE_DEBUGGER_ENDPOINT")
+		assertThat(EndpointBroadcast.COGO_PACKAGE).isEqualTo("org.appdevforall.codeonthego")
 		assertThat(EndpointBroadcast.EXTRA_TOKEN).isEqualTo("token")
 		assertThat(EndpointBroadcast.EXTRA_PORT).isEqualTo("port")
 		assertThat(EndpointBroadcast.EXTRA_SENDER).isEqualTo("sender")
@@ -35,8 +35,8 @@ class EndpointBroadcastTest {
 		EndpointBroadcast.send(app, "tok-en_1", 5555)
 
 		val intent = shadowOf(app).broadcastIntents.single()
-		assertThat(intent.action).isEqualTo("com.itsaky.androidide.SQLITE_DEBUGGER_ENDPOINT")
-		assertThat(intent.`package`).isEqualTo("com.itsaky.androidide")
+		assertThat(intent.action).isEqualTo("org.appdevforall.codeonthego.SQLITE_DEBUGGER_ENDPOINT")
+		assertThat(intent.`package`).isEqualTo("org.appdevforall.codeonthego")
 		assertThat(intent.getStringExtra("token")).isEqualTo("tok-en_1")
 		assertThat(intent.getIntExtra("port", 0)).isEqualTo(5555)
 		@Suppress("DEPRECATION")
@@ -59,11 +59,11 @@ class EndpointBroadcastTest {
 		val sent = endpointBroadcasts(app)
 		assertThat(sent).hasSize(2)
 		val again = sent.last()
-		assertThat(again.`package`).isEqualTo("com.itsaky.androidide")
+		assertThat(again.`package`).isEqualTo("org.appdevforall.codeonthego")
 		assertThat(again.getStringExtra("token")).isEqualTo("tok-en_1")
 		assertThat(again.getIntExtra("port", 0)).isEqualTo(5555)
 	}
 
 	private fun endpointBroadcasts(app: Application) =
-		shadowOf(app).broadcastIntents.filter { it.action == "com.itsaky.androidide.SQLITE_DEBUGGER_ENDPOINT" }
+		shadowOf(app).broadcastIntents.filter { it.action == "org.appdevforall.codeonthego.SQLITE_DEBUGGER_ENDPOINT" }
 }

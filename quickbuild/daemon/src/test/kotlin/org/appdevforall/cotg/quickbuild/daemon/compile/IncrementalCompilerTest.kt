@@ -2,6 +2,7 @@ package org.appdevforall.cotg.quickbuild.daemon.compile
 
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.cotg.quickbuild.daemon.TestSdk
+import org.appdevforall.cotg.quickbuild.daemon.writeJar
 import org.appdevforall.cotg.quickbuild.protocol.Diagnostic
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -9,8 +10,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIf
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.util.jar.JarEntry
-import java.util.jar.JarOutputStream
 
 /**
  * End-to-end on the host JVM: real BTA CompilationService, real kotlinc, real IC caches.
@@ -824,16 +823,7 @@ class IncrementalCompilerTest {
 		val libClasses = File(tempDir, "lib-classes-${System.nanoTime()}").apply { mkdirs() }
 		val compiled = JavaCompileStep.compile(listOf(libSource), emptyList(), libClasses)
 		check(compiled.success) { "fixture lib compile failed: ${compiled.diagnostics}" }
-		JarOutputStream(target.outputStream()).use { jar ->
-			libClasses
-				.walkTopDown()
-				.filter { it.isFile && it.extension == "class" }
-				.forEach { classFile ->
-					jar.putNextEntry(JarEntry(classFile.relativeTo(libClasses).invariantSeparatorsPath))
-					jar.write(classFile.readBytes())
-					jar.closeEntry()
-				}
-		}
+		writeJar(libClasses, target)
 	}
 
 	private fun libUserKt(): File =
