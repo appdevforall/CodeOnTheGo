@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.fragments.debug
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.view.GestureDetector
 import android.view.LayoutInflater
@@ -29,6 +30,7 @@ import moe.shizuku.manager.ShizukuState
 import moe.shizuku.manager.model.ServiceStatus
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.FragmentDebuggerBinding
+import org.appdevforall.codeonthego.debug.isColorOs
 import org.appdevforall.codeonthego.fragments.EmptyStateFragment
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DEBUG_NOT_CONNECTED
@@ -287,7 +289,7 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 			when (debuggerConnectionState) {
 				// not connected to a VM
 				DebuggerConnectionState.DETACHED -> {
-					getString(R.string.debugger_state_not_connected)
+					detachedMessage()
 				}
 
 				// connected, but not suspended
@@ -327,7 +329,13 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 			return newMessage
 		}
 
-		return getString(R.string.debugger_state_not_connected)
+		return detachedMessage()
+	}
+
+	private fun detachedMessage(): String {
+		val message = getString(R.string.debugger_state_detached)
+		if (!isColorOs(Build.MANUFACTURER)) return message
+		return message + "\n\n" + getString(R.string.debug_app_coloros)
 	}
 
 	fun showToolTipDialog(

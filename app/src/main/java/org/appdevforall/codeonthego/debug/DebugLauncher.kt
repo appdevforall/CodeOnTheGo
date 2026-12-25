@@ -42,6 +42,8 @@ object DebugLauncher {
 			showFailure(context, packageName, context.getString(R.string.msg_app_launch_failed))
 			return false
 		}
+		// After the install and before the memory check; Run never comes here.
+		if (DebugAppCard.shouldShow(context, packageName) && !DebugAppCard.ask(context, packageName)) return false
 
 		current?.end()
 		val session =

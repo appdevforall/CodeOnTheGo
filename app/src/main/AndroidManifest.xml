@@ -266,6 +266,9 @@
         </activity>
         <activity android:name="org.appdevforall.codeonthego.activities.AboutActivity" />
         <activity
+            android:name="org.appdevforall.codeonthego.debug.DebugAppActivity"
+            android:exported="false" />
+        <activity
             android:name="org.appdevforall.codeonthego.activities.editor.FAQActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity

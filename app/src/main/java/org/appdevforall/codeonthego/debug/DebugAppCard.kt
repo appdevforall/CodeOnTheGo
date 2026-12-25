@@ -1,0 +1,78 @@
+package org.appdevforall.codeonthego.debug
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.core.content.edit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * The Debug app card (ADFA-7162, D8): before a debug launch, guides the user to Developer options
+ * "Select debug app", the only way to stop Android's "not responding" timers for a paused app.
+ */
+object DebugAppCard {
+	private const val PREFS = "debug_app_card"
+
+	// Main thread only.
+	private var pending: CompletableDeferred<Boolean>? = null
+
+	fun state(
+		context: Context,
+		packageName: String,
+	): DebugAppState {
+		val resolver = context.contentResolver
+		return DebugAppState.of(
+			developmentSettingsEnabled = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0),
+			debugApp = Settings.Global.getString(resolver, Settings.Global.DEBUG_APP),
+			waitForDebugger = Settings.Global.getInt(resolver, Settings.Global.WAIT_FOR_DEBUGGER, 0),
+			packageName = packageName,
+		)
+	}
+
+	fun shouldShow(
+		context: Context,
+		packageName: String,
+	) = !isDontAsk(context, packageName) && state(context, packageName) != DebugAppState.SELECTED
+
+	fun isDontAsk(
+		context: Context,
+		packageName: String,
+	) = prefs(context).getBoolean(packageName, false)
+
+	fun setDontAsk(
+		context: Context,
+		packageName: String,
+		dontAsk: Boolean,
+	) = prefs(context).edit { putBoolean(packageName, dontAsk) }
+
+	/** Shows the card and waits for the user. Returns whether to go on with the debug launch. */
+	suspend fun ask(
+		context: Context,
+		packageName: String,
+	): Boolean {
+		val answer =
+			withContext(Dispatchers.Main.immediate) {
+				pending?.complete(false)
+				val deferred = CompletableDeferred<Boolean>()
+				pending = deferred
+				val intent =
+					Intent(context, DebugAppActivity::class.java)
+						.putExtra(DebugAppActivity.EXTRA_PACKAGE, packageName)
+				if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+				context.startActivity(intent)
+				deferred
+			}
+		return answer.await()
+	}
+
+	/** Called by the card. A no-op when nothing waits, as after CoGo was killed while Settings was in front. */
+	internal fun answer(debug: Boolean) {
+		pending?.complete(debug)
+		pending = null
+	}
+
+	private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
