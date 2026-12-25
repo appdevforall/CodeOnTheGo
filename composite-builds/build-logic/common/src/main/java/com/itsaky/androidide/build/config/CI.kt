@@ -18,8 +18,6 @@
 package com.itsaky.androidide.build.config
 
 import org.gradle.api.Project
-import java.io.File
-import kotlin.getOrDefault
 
 /**
  * Information about the CI build.
@@ -31,34 +29,27 @@ object CI {
 	private var branchName: String? = null
 	private var commitEpochSeconds: Long? = null
 
+	/**
+	 * Short hash of the commit being built, or "unknown" if git cannot be read. Safe to call
+	 * during configuration.
+	 */
 	fun commitHash(project: Project): String {
 		if (commitHash == null) {
 			val sha = System.getenv("GITHUB_SHA") ?: "HEAD"
-			commitHash =
-				project.cmdOutput(
-					workDir = project.rootProject.projectDir,
-					failOnError = false,
-					"git",
-					"rev-parse",
-					"--short",
-					sha,
-				)
+			commitHash = project.gitOutput("rev-parse", "--short", sha)
 		}
 
 		return commitHash ?: "unknown"
 	}
 
+	/**
+	 * Name of the branch being built, or "unknown" if git cannot be read. Safe to call during
+	 * configuration.
+	 */
 	fun branchName(project: Project): String {
 		if (branchName == null) {
 			branchName = System.getenv("GITHUB_REF_NAME")
-				?: project.cmdOutput(
-					workDir = project.rootProject.projectDir,
-					failOnError = false,
-					"git",
-					"rev-parse",
-					"--abbrev-ref",
-					"HEAD",
-				)
+				?: project.gitOutput("rev-parse", "--abbrev-ref", "HEAD")
 		}
 
 		return branchName ?: "unknown"
@@ -106,33 +97,21 @@ object CI {
 	/** Whether the current build is for tests. This is set ONLY in CI builds. */
 	val isTestEnv by lazy { "true" == System.getenv("ANDROIDIDE_TEST") }
 
-	private fun Project.cmdOutput(
-		workDir: File,
-		failOnError: Boolean = false,
-		vararg args: String,
-	): String? =
+	// Goes through ProviderFactory.exec for the same reason as commitEpochSeconds: the
+	// configuration cache rejects a raw ProcessBuilder started during configuration.
+	private fun Project.gitOutput(vararg args: String): String? =
 		runCatching {
-			val process =
-				ProcessBuilder(*args)
-					.directory(workDir)
-					.redirectErrorStream(true)
-					.start()
-
-			val exitCode = process.waitFor()
-			if (exitCode != 0) {
-				if (failOnError) {
-					throw RuntimeException("Command '$args' failed with exit code $exitCode")
+			val git =
+				providers.exec { spec ->
+					spec.workingDir(rootProject.projectDir)
+					spec.commandLine("git", *args)
+					spec.isIgnoreExitValue = true
 				}
-
-				return null
-			}
-
-			process
-				.inputStream
-				.bufferedReader()
-				.readText()
+			git.standardOutput.asText
+				.get()
 				.trim()
+				.takeIf { git.result.get().exitValue == 0 }
 		}.onFailure { err ->
-			logger.warn("Unable to run command: ${args.joinToString(" ")}", err)
-		}.getOrDefault(null)
+			logger.warn("Unable to run command: git ${args.joinToString(" ")}", err)
+		}.getOrNull()
 }
