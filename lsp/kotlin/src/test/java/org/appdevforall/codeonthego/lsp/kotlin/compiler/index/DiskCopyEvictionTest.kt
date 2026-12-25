@@ -18,6 +18,7 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.junit.Test
+import java.lang.ref.Reference
 import java.nio.file.Path
 import kotlin.concurrent.thread
 import kotlin.io.path.writeText
@@ -58,6 +59,28 @@ internal class DiskCopyEvictionTest : KtLspTest() {
 				.map { it.shortName }
 				.toList(),
 		).containsExactly("first", "second")
+	}
+
+	@Test
+	fun aCopyLoadedOutsideKtSymbolIndexIsReloadedOnceTheFileChanges() {
+		createSourceFile("Used.kt", "package p\n\nfun first(a: Int): Int = a\n")
+		val path = env.sourceRoots.first().resolve("Used.kt")
+		// As onFileChangedOnDisk does: drop the copy, then load a new one through PsiManager, not KtSymbolIndex.
+		env.ktSymbolIndex.evictDiskCopy(path)
+		val copy = env.ktFile(path)
+		// Loads the copy's tree from this text.
+		assertThat(env.project.read { copy.declarations.map { it.name } }).containsExactly("first")
+		path.writeText("package p\n\nfun first(a: Int): Int = a\nfun second(): Int = 2\n")
+
+		assertThat(indexReportingToSentry(path)).isEmpty()
+		assertThat(
+			env.ktSymbolIndex.sourceIndex
+				.findByPrefix("")
+				.map { it.shortName }
+				.toList(),
+		).containsExactly("first", "second")
+		// PsiManager holds a disk copy weakly. FIR holds the copies it was told about, as this does.
+		Reference.reachabilityFence(copy)
 	}
 
 	@Test(timeout = 60_000)
