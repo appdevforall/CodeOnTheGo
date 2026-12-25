@@ -420,7 +420,8 @@ abstract class BaseEditorActivity :
 			) {
 				debuggerService = (service as DebuggerService.Binder).getService()
 				debuggerService!!.targetPackage = debuggerViewModel.debugeePackageFlow.value
-				debuggerService!!.showOverlay()
+				// Also passes on a VM that attached before the bind (a recreated editor).
+				debuggerService!!.onConnectionStateUpdated(debuggerViewModel.connectionState.value)
 
 				isDebuggerStarting = false
 				activityScope.launch(Dispatchers.Main.immediate) {

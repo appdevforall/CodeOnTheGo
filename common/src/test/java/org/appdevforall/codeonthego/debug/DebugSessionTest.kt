@@ -190,6 +190,17 @@ class DebugSessionTest {
 	}
 
 	@Test
+	fun `a VM that connects after the launch failed is refused and not held`() {
+		val session = session(FakeRuntime({ armed() }), onStart = {})
+		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.NOT_CONNECTED))
+		val acquiresBefore = events.count { it == "acquire" }
+
+		assertThat(session.onVmAttached()).isFalse()
+		Thread.sleep(100)
+		assertThat(events.count { it == "acquire" }).isEqualTo(acquiresBefore)
+	}
+
+	@Test
 	fun `low memory stops before anything is called`() {
 		val session = session(FakeRuntime({ armed() }), lowMemory = true)
 

@@ -35,7 +35,14 @@ object DebugAppCard {
 	fun shouldShow(
 		context: Context,
 		packageName: String,
-	) = !isDontAsk(context, packageName) && state(context, packageName) != DebugAppState.SELECTED
+	) = when (state(context, packageName)) {
+		DebugAppState.SELECTED -> false
+
+		// Every debug launch fails while it is on, so the card shows even after Don't ask again.
+		DebugAppState.WAIT_FOR_DEBUGGER_ON -> true
+
+		else -> !isDontAsk(context, packageName)
+	}
 
 	fun isDontAsk(
 		context: Context,

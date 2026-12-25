@@ -150,6 +150,11 @@ class DebugSession(
 					attached?.complete(Unit)
 				}
 
+				// Too late: the launch already failed and said so, and no keep-alive would hold it.
+				State.ENDED -> {
+					return false
+				}
+
 				else -> {
 					return true
 				}

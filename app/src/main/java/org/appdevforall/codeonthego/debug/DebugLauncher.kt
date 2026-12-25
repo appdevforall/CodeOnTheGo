@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.debug
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.ContentProviderClient
 import android.content.Context
@@ -10,6 +11,7 @@ import android.widget.Toast
 import androidx.core.content.getSystemService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.app.IDEApplication
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
@@ -33,9 +35,11 @@ object DebugLauncher {
 	// Outlives each session: Try again builds a new one, which must wait for the last one's hung call.
 	private val abandonedCall = DebugSession.AbandonedCall()
 
+	private val launching = Mutex()
+
 	/**
-	 * Launches [packageName] for debugging. On failure shows a message with Try again, which needs an
-	 * activity [context]. Returns whether the VM attached.
+	 * Launches [packageName] for debugging. On failure shows a message with Try again on the CoGo
+	 * screen in front, or a toast without one. Returns whether the VM attached.
 	 */
 	suspend fun launch(
 		context: Context,
@@ -49,10 +53,28 @@ object DebugLauncher {
 		// After the install and before the memory check; Run never comes here.
 		if (DebugAppCard.shouldShow(context, packageName) && !DebugAppCard.ask(context, packageName)) return false
 
+		// One launch at a time: a second Restart or Debug tap would race this one on the same app.
+		if (!launching.tryLock()) {
+			log.info("A debug launch of {} is already running", packageName)
+			return false
+		}
+		try {
+			return launchSession(context.applicationContext, packageName, launchIntent)
+		} finally {
+			launching.unlock()
+		}
+	}
+
+	// [context] is the application context: the session can outlive the activity that asked for it.
+	private suspend fun launchSession(
+		context: Context,
+		packageName: String,
+		launchIntent: Intent,
+	): Boolean {
 		current?.end()
 		val session =
 			DebugSession(
-				runtime = ProviderRuntime(context.applicationContext, packageName),
+				runtime = ProviderRuntime(context, packageName),
 				listenPort = JdwpOptions::activeJdwpPort,
 				disposeVm = { IDEDebugClientImpl.getInstance()?.disposeVm() },
 				startActivity = {
@@ -94,15 +116,20 @@ object DebugLauncher {
 		message: String,
 	) = withContext(Dispatchers.Main.immediate) {
 		log.info("Debug launch of {} failed: {}", packageName, message)
+		// The screen in front, not the one that asked: that one may have been recreated meanwhile.
+		val activity =
+			(IDEApplication.instance.foregroundActivity ?: context as? Activity)
+				?.takeUnless { it.isFinishing || it.isDestroyed }
 		try {
-			newMaterialDialogBuilder(context)
+			checkNotNull(activity) { "No activity in front" }
+			newMaterialDialogBuilder(activity)
 				.setMessage(message)
 				.setPositiveButton(R.string.debug_try_again) { _, _ ->
-					IDEApplication.instance.coroutineScope.launch { launch(context, packageName) }
+					IDEApplication.instance.coroutineScope.launch { launch(activity, packageName) }
 				}.setNegativeButton(android.R.string.cancel, null)
 				.show()
 		} catch (e: RuntimeException) {
-			// Not an activity (Restart from the overlay passes the service), or one that is finishing.
+			// CoGo is not in front (Restart from the overlay), or the activity is going away.
 			log.warn("Cannot show the debug launch failure", e)
 			Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
 		}

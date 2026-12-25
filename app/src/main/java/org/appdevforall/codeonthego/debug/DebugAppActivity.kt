@@ -81,7 +81,7 @@ class DebugAppActivity : IDEActivity() {
 		listOf(b.step1, b.step2, b.step3, b.step4, b.note, b.drawing1, b.drawing2, b.openSettings).forEach {
 			it.isVisible = true
 		}
-		b.dontAsk.isVisible = state != DebugAppState.SELECTED
+		b.dontAsk.isVisible = state != DebugAppState.SELECTED && state != DebugAppState.WAIT_FOR_DEBUGGER_ON
 		when (state) {
 			DebugAppState.DEVELOPER_OPTIONS_OFF -> {
 				b.intro.html(R.string.debug_app_dev_off_intro)
