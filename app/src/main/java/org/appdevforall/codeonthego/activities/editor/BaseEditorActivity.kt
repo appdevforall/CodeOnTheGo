@@ -816,7 +816,7 @@ abstract class BaseEditorActivity :
 	private fun showInstallConflictDialog(packageName: String) {
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.msg_install_conflict_title)
-		builder.setMessage(getString(string.msg_install_conflict_message, packageName))
+		builder.setMessage(getString(string.msg_install_conflict_message, packageName, getString(string.app_name)))
 		builder.setPositiveButton(string.action_uninstall) { dialog, _ ->
 			dialog.dismiss()
 			startActivity(InstallationResultHandler.createUninstallIntent(packageName))

@@ -192,6 +192,7 @@ class AppNameInStringsTest {
 			mapOf(
 				"about_footer_alternate" to 2,
 				"msg_plugin_install_still_loaded" to 2,
+				"msg_install_conflict_message" to 2,
 				"package_name_change_message" to 1,
 				"about_footer" to 3,
 				"msg_need_help" to 1,
