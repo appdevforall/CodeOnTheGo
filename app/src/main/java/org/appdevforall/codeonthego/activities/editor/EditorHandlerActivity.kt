@@ -23,6 +23,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.text.TextUtils
 import android.util.Log
 import android.view.KeyEvent
@@ -1566,7 +1568,7 @@ open class EditorHandlerActivity :
 					withContext(Dispatchers.Main.immediate) {
 						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
 					}
-				editors.forEachIndexed { i, editor ->
+				for ((i, editor) in editors.withIndex()) {
 					try {
 						if (editor != null && saveResultInternal(editor, result)) wrote = true
 					} catch (e: CancellationException) {
@@ -1575,6 +1577,9 @@ open class EditorHandlerActivity :
 						// One file that cannot be written must not leave the rest unsaved.
 						log.error("Failed to save {}", editor?.file?.name, e)
 						failure = failure ?: e
+						// But a save empties the file before it writes, so on full storage each further
+						// try could damage another file on disk.
+						if (e.isStorageFull()) break
 					}
 					progressConsumer?.invoke(i + 1, editors.size)
 				}
@@ -3619,6 +3624,10 @@ open class EditorHandlerActivity :
 		return if (parsed == null || parsed <= 0) 0 to raw else (parsed - 1) to null
 	}
 }
+
+private fun Throwable.isStorageFull(): Boolean =
+	generateSequence(this) { it.cause }
+		.any { it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT) }
 
 private fun dismissible(
 	showing: () -> Boolean,

@@ -1,8 +1,11 @@
 package org.appdevforall.codeonthego.activities.editor
 
 import android.os.Looper
+import android.system.ErrnoException
+import android.system.OsConstants
 import androidx.lifecycle.lifecycleScope
 import com.google.common.truth.Truth.assertThat
+import io.github.rosemoe.sora.text.Content
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -18,6 +21,7 @@ import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.editor.floating.EditorPanelDockableContent
 import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
+import org.appdevforall.codeonthego.editor.utils.ContentReadWrite
 import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.window.WindowBounds
 import org.appdevforall.codeonthego.lookup.Lookup
@@ -108,6 +112,26 @@ class EditorSaveFailureTest {
 		assertThat(failure).hasMessageThat().contains("a.txt")
 		assertThat(listOf(writable, last).map { it.readText() }).containsExactly("edited", "edited")
 		assertThat(List(4) { activity.getEditorAtIndex(it)!!.isModified }).containsExactly(true, false, true, false).inOrder()
+		assertThat(activity.areFilesSaving()).isFalse()
+	}
+
+	@Test
+	fun `saving all files stops at the first failure when the storage is full`() {
+		val files = listOf("a.txt", "b.txt", "c.txt").map(::openEdited)
+		val full = ErrnoException("write", OsConstants.ENOSPC)
+		mockkStatic(ContentReadWrite::class)
+		try {
+			with(ContentReadWrite) {
+				every { any<Content>().writeTo(files[1], any()) } throws RuntimeException("not written", IOException("write failed", full))
+			}
+
+			assertThat(saveAll().isFailure).isTrue()
+		} finally {
+			unmockkStatic(ContentReadWrite::class)
+		}
+
+		assertThat(files.map { it.readText() }).containsExactly("edited", "text", "text").inOrder()
+		assertThat(List(3) { activity.getEditorAtIndex(it)!!.isModified }).containsExactly(false, true, true).inOrder()
 		assertThat(activity.areFilesSaving()).isFalse()
 	}
 
