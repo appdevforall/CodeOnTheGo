@@ -1177,6 +1177,15 @@ open class EditorHandlerActivity :
 		return if (child is CodeEditorView) child else null
 	}
 
+	/**
+	 * The index of the tab that shows [editor], or -1 if that tab is closed. Keep the editor, not its
+	 * index, across a suspension or a dialog: another tab may close meanwhile and shift the indexes.
+	 */
+	internal fun findIndexOfEditor(editor: CodeEditorView): Int {
+		val tabPosition = contentOrNull?.editorContainer?.indexOfChild(editor) ?: -1
+		return if (tabPosition < 0) -1 else getFileIndexForTabPosition(tabPosition)
+	}
+
 	override fun onMetricsCarouselUndockRequested() {
 		floatingTabController.floatMetricsCarousel(
 			controller = metricsCarousel,
@@ -1339,7 +1348,7 @@ open class EditorHandlerActivity :
 		// caller passes null today, which is the only reason it had not fired.
 		val editor =
 			CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE)) { recordProjectModified(recentProjectRepository) }
-		editor.onReadFailed = { closeUnreadableFile(file) }
+		editor.onReadFailed = { closeUnreadableFile(editor) }
 		editor.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
 		if (tabPosition >= totalTabs) {
@@ -1362,12 +1371,15 @@ open class EditorHandlerActivity :
 	}
 
 	/**
-	 * Closes the tab of a [file] that could not be read. Left open, it could not reload the file, and
-	 * [saveOpenedFiles] would forget every other tab while it is selected, as its editor has no file.
+	 * Closes the tab of an [editor] whose file could not be read. Left open, it could not reload the
+	 * file, and [saveOpenedFiles] would forget every other tab while it is selected, as its editor has
+	 * no file.
 	 */
-	private fun closeUnreadableFile(file: File) {
-		if (contentOrNull == null) return
-		closeFile(findIndexOfEditorByFile(file)) {}
+	private fun closeUnreadableFile(editor: CodeEditorView) {
+		val index = findIndexOfEditor(editor)
+		if (index < 0) return
+		val file = editorViewModel.getOpenedFile(index)
+		closeFile(index) {}
 		flashError(getString(string.label_value, file.name, getString(string.msg_invalid_incoming_file)))
 	}
 
@@ -1541,9 +1553,13 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
-				for (i in 0 until editorViewModel.getOpenedFileCount()) {
-					if (saveResultInternal(i, result)) wrote = true
-					progressConsumer?.invoke(i + 1, editorViewModel.getOpenedFileCount())
+				val editors =
+					withContext(Dispatchers.Main.immediate) {
+						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
+					}
+				editors.forEachIndexed { i, editor ->
+					if (editor != null && saveResultInternal(editor, result)) wrote = true
+					progressConsumer?.invoke(i + 1, editors.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
@@ -1556,12 +1572,14 @@ open class EditorHandlerActivity :
 		index: Int,
 		result: SaveResult,
 	) {
+		// First, while the caller's index is still right.
+		val editor = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return
 		// IO for the same reason as saveAllResult - and this one is reached from
 		// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
 		// dispatcher.
 		withContext(Dispatchers.IO) {
 			performFileSave {
-				if (saveResultInternal(index, result)) notifyQuickBuildOfSave()
+				if (saveResultInternal(editor, result)) notifyQuickBuildOfSave()
 			}
 		}
 	}
@@ -1690,18 +1708,15 @@ open class EditorHandlerActivity :
 	}
 
 	private suspend fun saveResultInternal(
-		index: Int,
+		editor: CodeEditorView,
 		result: SaveResult,
 	): Boolean {
-		if (index < 0 || index >= editorViewModel.getOpenedFileCount()) {
-			return false
-		}
-
-		// getEditorAtIndex walks the editor container, so it is resolved on Main; callers
-		// reach here from Dispatchers.IO (see saveAllAsync).
-		val frag = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return false
+		// The tab may have closed since the caller looked the editor up, for example because its file
+		// was deleted. Saving it then would write the file back. Checked on Main, as this walks the
+		// editor container; callers reach here from Dispatchers.IO (see saveAllAsync).
+		val isOpen = withContext(Dispatchers.Main.immediate) { findIndexOfEditor(editor) >= 0 }
 		// Only a write counts here, preserving what this returned before it reported outcomes.
-		return saveEditorInternal(frag, result) == FileSaveOutcome.WRITTEN
+		return isOpen && saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN
 	}
 
 	/**
@@ -1892,7 +1907,7 @@ open class EditorHandlerActivity :
 		if (editor?.isModified == true) {
 			log.info("File has been modified: {}", opened)
 			notifyFilesUnsaved(listOf(editor)) {
-				closeFile(index, runAfter)
+				closeFile(findIndexOfEditor(editor), runAfter)
 			}
 			return
 		}
@@ -2318,7 +2333,7 @@ open class EditorHandlerActivity :
 
 	private fun updateTabs() {
 		editorActivityScope.launch {
-			val files = editorViewModel.getOpenedFiles()
+			val files = withContext(Dispatchers.Main) { editorViewModel.getOpenedFiles() }
 			val dupliCount = mutableMapOf<String, Int>()
 			val names = MutableIntObjectMap<Pair<String, Int>>()
 			val nameBuilder = UniqueNameBuilder<File>("", File.separator)

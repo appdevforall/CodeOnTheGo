@@ -522,6 +522,11 @@ class CodeEditorView(
 	private fun showReadFailure() {
 		val ideEditor = _binding?.editor ?: return
 		ideEditor.isEditable = false
+		if (ideEditor.file != null) {
+			// The file was renamed during the read, which gave the editor the new one.
+			ideEditor.notifyClose()
+			ideEditor.file = null
+		}
 		ideEditor.postInLifecycle {
 			ideEditor.setText(context.getString(R.string.msg_invalid_incoming_file))
 			markUnmodified()

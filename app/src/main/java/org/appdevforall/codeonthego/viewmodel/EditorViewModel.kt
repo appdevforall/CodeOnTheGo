@@ -505,9 +505,10 @@ class EditorViewModel : ViewModel() {
 	/**
 	 * Get the list of currently opened files.
 	 *
-	 * @return The list of opened files.
+	 * @return A copy, so a tab that closes cannot change it while another thread loops over it. Call
+	 * this on the main thread, where the list changes.
 	 */
-	fun getOpenedFiles(): List<File> = Collections.unmodifiableList(files)
+	fun getOpenedFiles(): List<File> = files.toList()
 
 	/**
 	 * Add an observer to the list of opened files.

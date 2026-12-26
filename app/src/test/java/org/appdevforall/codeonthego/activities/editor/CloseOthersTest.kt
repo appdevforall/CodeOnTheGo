@@ -162,6 +162,7 @@ class CloseOthersTest {
 			mockk<ViewFlipper>(relaxed = true) {
 				every { childCount } answers { editors.size }
 				every { getChildAt(any()) } answers { editors.getOrNull(firstArg()) }
+				every { indexOfChild(any()) } answers { editors.indexOf(firstArg<CodeEditorView>()) }
 				every { removeViewAt(any()) } answers {
 					events?.add("removeViewAt:${firstArg<Int>()}")
 					editors.removeAt(firstArg<Int>())

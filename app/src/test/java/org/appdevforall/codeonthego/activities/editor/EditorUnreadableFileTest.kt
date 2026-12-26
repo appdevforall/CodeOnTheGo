@@ -1,18 +1,25 @@
 package org.appdevforall.codeonthego.activities.editor
 
+import android.content.DialogInterface
 import android.os.Looper
+import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
+import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
+import org.appdevforall.codeonthego.eventbus.events.file.FileRenameEvent
+import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.models.OpenedFile
@@ -37,6 +44,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowSettings
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -79,7 +88,11 @@ class EditorUnreadableFileTest {
 
 	@After
 	fun tearDown() {
-		while (activity.editorViewModel.getOpenedFileCount() > 0) activity.closeFile(0) {}
+		while (activity.editorViewModel.getOpenedFileCount() > 0) {
+			activity.getEditorAtIndex(0)?.markAsSaved()
+			activity.closeFile(0) {}
+		}
+		DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
 		unmockkStatic(FLASHBAR_UTILS)
 		unmockkStatic(ImageUtils::class)
 		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
@@ -119,13 +132,8 @@ class EditorUnreadableFileTest {
 		val file = tempFolder.newFile("notes.txt").apply { writeText("text") }
 		activity.openFileAndGetIndex(file, null)
 		waitUntil("the first file loads") { editorText(0) == "text" }
-		// Passes the check, then fails to read, like a file deleted in between.
-		val unreadable =
-			object : File(tempFolder.root, "gone.txt") {
-				override fun isFile() = true
-			}
 
-		assertThat(activity.openFileAndGetIndex(unreadable, null)).isEqualTo(1)
+		assertThat(activity.openFileAndGetIndex(unreadableFile(), null)).isEqualTo(1)
 		waitUntil("the message is shown") { errors.isNotEmpty() }
 
 		assertThat(errors.single()).contains("gone.txt")
@@ -133,6 +141,94 @@ class EditorUnreadableFileTest {
 		assertThat(binding.content.tabs.tabCount).isEqualTo(1)
 		assertThat(activity.getCurrentEditor()?.file).isEqualTo(file)
 		assertThat(savedTabs()).contains(file.absolutePath)
+	}
+
+	@Test
+	fun `a tab whose file is renamed before its read fails still closes`() {
+		val unreadable = unreadableFile()
+		val renamed = tempFolder.newFile("renamed.txt")
+		activity.openFileAndGetIndex(unreadable, null)
+
+		activity.onFileRenamed(FileRenameEvent(unreadable, renamed))
+		waitUntil("the message is shown") { errors.isNotEmpty() }
+
+		assertThat(errors.single()).contains("renamed.txt")
+		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+	}
+
+	@Test
+	fun `an editor given a new file before its read fails drops that file`() {
+		val renamed = tempFolder.newFile("renamed.txt")
+
+		assertShowsReadFailure(File(tempFolder.root, "gone.txt")) { it.updateFile(renamed) }
+
+		assertThat(renamed.readText()).isEmpty()
+	}
+
+	@Test
+	fun `a list of opened files does not change when a tab closes`() {
+		val file = openLoaded("a.txt")
+		val opened = activity.editorViewModel.getOpenedFiles()
+
+		activity.closeFile(0) {}
+
+		assertThat(opened).containsExactly(file)
+	}
+
+	@Test
+	fun `saving all files skips none when a tab closes meanwhile`() {
+		openLoaded("a.txt")
+		val edited = listOf(openLoaded("b.txt"), openLoaded("c.txt"))
+		edit(1)
+		edit(2)
+
+		saveAllAndAfterTheFirst { activity.closeFile(0) {} }
+
+		assertThat(edited.map { it.readText() }).containsExactly("edited", "edited")
+	}
+
+	@Test
+	fun `saving all files does not write back a file deleted meanwhile`() {
+		openLoaded("a.txt")
+		val deleted = openLoaded("b.txt")
+
+		saveAllAndAfterTheFirst {
+			activity.closeFile(1) {}
+			deleted.delete()
+		}
+
+		assertThat(deleted.exists()).isFalse()
+	}
+
+	@Test
+	fun `undocking a file closes its own tab when another tab closes meanwhile`() {
+		ShadowSettings.setCanDrawOverlays(true)
+		openLoaded("a.txt")
+		openLoaded("b.txt")
+		val other = openLoaded("c.txt")
+		edit(1)
+
+		IdeFloatingTabController(activity).undock(1)
+		activity.closeFile(0) {}
+		waitUntil("the file is undocked") { DockingManager.windows.value.isNotEmpty() }
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(other)
+	}
+
+	@Test
+	fun `closing an edited file closes its own tab when another tab closes meanwhile`() {
+		openLoaded("a.txt")
+		openLoaded("b.txt")
+		val other = openLoaded("c.txt")
+		edit(1)
+		activity.closeFile(1) {}
+		val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+
+		activity.closeFile(0) {}
+		dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+		waitUntil("the dialog closes a tab") { activity.editorViewModel.getOpenedFileCount() == 1 }
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(other)
 	}
 
 	@Test
@@ -155,10 +251,14 @@ class EditorUnreadableFileTest {
 		}
 	}
 
-	private fun assertShowsReadFailure(file: File) {
+	private fun assertShowsReadFailure(
+		file: File,
+		beforeTheReadEnds: (CodeEditorView) -> Unit = {},
+	) {
 		val existedBefore = file.exists()
 		val view = CodeEditorView(activity, file, Range(Range.NONE)) {}
 		try {
+			beforeTheReadEnds(view)
 			val message = activity.getString(R.string.msg_invalid_incoming_file)
 			waitUntil("the message is shown") { view.editor!!.text.toString() == message }
 
@@ -173,6 +273,38 @@ class EditorUnreadableFileTest {
 		} finally {
 			view.close()
 		}
+	}
+
+	/** Passes the check, then fails to read, like a file deleted in between. */
+	private fun unreadableFile() =
+		object : File(tempFolder.root, "gone.txt") {
+			override fun isFile() = true
+		}
+
+	/** Opens a new file in the last tab and waits for its text. */
+	private fun openLoaded(name: String): File {
+		val file = tempFolder.newFile(name).apply { writeText("text") }
+		val index = activity.openFileAndGetIndex(file, null)
+		waitUntil("$name loads") { editorText(index) == "text" && activity.getEditorAtIndex(index)?.file == file }
+		return file
+	}
+
+	private fun edit(index: Int) {
+		val editor = activity.getEditorAtIndex(index)!!.editor!!
+		editor.setText("edited")
+		editor.markModified()
+	}
+
+	/** Saves all files, and runs [action] on the main thread once the first one is done. */
+	private fun saveAllAndAfterTheFirst(action: () -> Unit) {
+		val save =
+			activity.lifecycleScope.async {
+				activity.saveAllResult { progress, _ ->
+					if (progress == 1) runBlocking(Dispatchers.Main) { action() }
+				}
+			}
+		waitUntil("the files are saved") { save.isCompleted }
+		runBlocking { save.await() }
 	}
 
 	private fun editorText(index: Int) =
