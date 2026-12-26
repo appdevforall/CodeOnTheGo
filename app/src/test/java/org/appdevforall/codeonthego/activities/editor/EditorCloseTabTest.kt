@@ -1,9 +1,11 @@
 package org.appdevforall.codeonthego.activities.editor
 
+import android.os.Looper
 import android.view.View
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.job
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
@@ -13,8 +15,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Verifies tab closing and current file synchronization (ADFA-7144).
@@ -24,7 +30,12 @@ import java.io.File
 class EditorCloseTabTest {
 	open class TestApp : BaseApplication()
 
-	private lateinit var activity: EditorHandlerActivity
+	class TestActivity : EditorHandlerActivity() {
+		// An exception in a tab update cancels this job.
+		val updates get() = editorActivityScope.coroutineContext.job
+	}
+
+	private lateinit var activity: TestActivity
 	private lateinit var binding: ActivityEditorBinding
 
 	private val fileA = File("/tmp/test/A.kt")
@@ -33,7 +44,7 @@ class EditorCloseTabTest {
 
 	@Before
 	fun setUp() {
-		activity = Robolectric.buildActivity(EditorHandlerActivity::class.java).get()
+		activity = Robolectric.buildActivity(TestActivity::class.java).get()
 		val activityBinding = mockk<ActivityEditorBinding>(relaxed = true)
 		val contentBinding = ContentEditorBinding.inflate(activity.layoutInflater)
 		ActivityEditorBinding::class.java
@@ -196,5 +207,67 @@ class EditorCloseTabTest {
 		assertThat(binding.content.editorContainer.displayedChild).isEqualTo(0)
 		assertThat(activity.editorViewModel.getCurrentFile()).isEqualTo(fileA)
 		assertThat(activity.editorViewModel.getCurrentFileIndex()).isEqualTo(0)
+	}
+
+	// Closing the last file starts a tab update, held here partway through the files until the other
+	// Same.kt is closed too. Only then does the first file's name stop needing its folder.
+	@Test
+	fun `closing a file during a tab update neither breaks it nor leaves an old name`() {
+		val reading = CountDownLatch(1)
+		val release = CountDownLatch(1)
+		val main = Thread.currentThread()
+		val held = AtomicBoolean()
+		val first =
+			object : File("/tmp/test/one/Same.kt") {
+				override fun getName(): String {
+					if (Thread.currentThread() != main && held.compareAndSet(false, true)) {
+						reading.countDown()
+						release.await(10, TimeUnit.SECONDS)
+					}
+					return super.getName()
+				}
+			}
+		addFileTab(first)
+		addFileTab(fileA)
+		addFileTab(File("/tmp/test/two/Same.kt"))
+		addFileTab(fileC)
+
+		activity.closeFile(3)
+		assertThat(reading.await(10, TimeUnit.SECONDS)).isTrue()
+		activity.closeFile(2)
+		waitForUpdates(stillRunning = 1)
+		release.countDown()
+		waitForUpdates(stillRunning = 0)
+
+		assertThat(activity.updates.isActive).isTrue()
+		assertThat(
+			binding.content.tabs
+				.getTabAt(0)!!
+				.text
+				.toString(),
+		).isEqualTo("Same.kt")
+	}
+
+	@Test
+	fun `a tab update that finishes after every tab is gone does nothing`() {
+		addFileTab(fileA)
+		addFileTab(fileB)
+
+		activity.closeFile(1)
+		// What closing the project does: no tab update follows it.
+		activity.editorViewModel.removeAllFiles()
+		binding.content.tabs.removeAllTabs()
+		waitForUpdates(stillRunning = 0)
+
+		assertThat(activity.updates.isActive).isTrue()
+	}
+
+	private fun waitForUpdates(stillRunning: Int) {
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (activity.updates.children.count() > stillRunning) {
+			check(System.nanoTime() < deadline) { "Timed out waiting for the tab updates" }
+			shadowOf(Looper.getMainLooper()).idle()
+			Thread.sleep(10)
+		}
 	}
 }
