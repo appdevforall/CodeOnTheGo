@@ -8,6 +8,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
+import org.gradle.api.attributes.Attribute
 import org.gradle.api.internal.TaskInternal
 import org.gradle.internal.exceptions.DefaultMultiCauseException
 import org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException
@@ -123,6 +124,14 @@ class UnavailableLintTest {
 		assertThat(forced.lintDownloadFailure()).isNotNull()
 		assertThat(constrained.lintDownloadFailure()).isNotNull()
 		assertThat(excluded.lintDownloadFailure()).isNull()
+	}
+
+	@Test
+	fun `the lint libraries are looked up with the attributes AGP sets`() {
+		val usage = Attribute.of("usage", String::class.java)
+		val lint = project.configurations.create("androidLintTool") { it.attributes.attribute(usage, "java-runtime") }
+
+		assertThat(project.detachedCopy(lint).attributes.getAttribute(usage)).isEqualTo("java-runtime")
 	}
 
 	@Test

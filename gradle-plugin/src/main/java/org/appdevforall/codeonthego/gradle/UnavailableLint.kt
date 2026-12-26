@@ -3,6 +3,8 @@ package org.appdevforall.codeonthego.gradle
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.artifacts.Configuration
+import org.gradle.api.attributes.Attribute
+import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.invocation.Gradle
@@ -89,18 +91,26 @@ internal fun Task.lintDownloadFailure(): Throwable? =
 	}
 
 /**
- * With the versions and exclusions a project sets on [original], often through `configurations.all`,
- * which a detached configuration does not get. Not `original.copyRecursive()`: it also copies AGP's
- * listener that rejects resolving this early.
+ * With the attributes AGP sets on [original], and the versions and exclusions a project sets on it,
+ * often through `configurations.all`. A detached configuration gets none of them. Not
+ * `original.copyRecursive()`: it also copies AGP's listener that rejects resolving this early.
  */
-private fun Project.detachedCopy(original: Configuration): Configuration =
+internal fun Project.detachedCopy(original: Configuration): Configuration =
 	configurations.detachedConfiguration(*original.allDependencies.toTypedArray()).apply {
+		original.attributes.keySet().forEach { attributes.copy(it, original.attributes) }
 		dependencyConstraints.addAll(original.allDependencyConstraints)
 		resolutionStrategy.setForcedModules(original.resolutionStrategy.forcedModules)
 		original.excludeRules.forEach { rule ->
 			exclude(listOf("group" to rule.group, "module" to rule.module).filter { it.second != null }.toMap())
 		}
 	}
+
+private fun <T : Any> AttributeContainer.copy(
+	key: Attribute<T>,
+	from: AttributeContainer,
+) {
+	from.getAttribute(key)?.let { attribute(key, it) }
+}
 
 /**
  * Empty for a task that only handles lint's reports. AGP's `getLintTool().getClasspath()` is
