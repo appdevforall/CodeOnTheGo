@@ -152,7 +152,10 @@ internal sealed interface ReparseOutcome {
 		val replacedHadClassOrObject: Boolean,
 	) : ReparseOutcome
 
-	/** The file element itself was reparsed, though the [KtFile] instance is kept. */
+	/**
+	 * The change must be reported for the whole file: the file element itself was reparsed, or the
+	 * replaced node cannot be reported (detached, or not a [KtElement]). The [KtFile] instance is kept.
+	 */
 	data object WholeFile : ReparseOutcome
 
 	/** The edit could not be applied in place; the caller falls back to a full parse. */
