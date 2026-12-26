@@ -105,6 +105,8 @@ class EditorCloseProjectTest {
 		DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
 		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
 		ProjectManagerImpl.getInstance().projectPath = previousProjectPath
+		// A write cut off by close() can stay suspended, and the next test then never sees this scope idle.
+		waitUntil("the background writes finish") { isIdle(ProcessLifecycleOwner.get().lifecycleScope) }
 		room.close()
 		if (startedKoin) stopKoin()
 	}
@@ -122,7 +124,7 @@ class EditorCloseProjectTest {
 
 	@Test
 	fun `saving a file in a tab updates the Modified date`() {
-		val file = tempFolder.newFile("notes.txt")
+		val file = newFile("notes.txt")
 		activity.openFileAndGetIndex(file, null)
 
 		saveEdit(activity.getEditorAtIndex(0)!!, file)
@@ -141,7 +143,7 @@ class EditorCloseProjectTest {
 				.single()
 				.content as EditorPanelDockableContent
 
-		saveEdit(window.onCreateView(activity, mockk(relaxed = true)) as CodeEditorView, tempFolder.newFile("notes.txt"))
+		saveEdit(window.onCreateView(activity, mockk(relaxed = true)) as CodeEditorView, newFile("notes.txt"))
 
 		waitUntil("the Modified date changes") { modifiedDate() != NOT_MODIFIED }
 	}
@@ -169,6 +171,8 @@ class EditorCloseProjectTest {
 		file: File,
 	) {
 		val editor = view.editor!!
+		// Loading finishes later, and would replace the edit.
+		waitUntil("the file is loaded") { editor.text.toString() == ON_DISK && editor.isEditable && !view.isModified }
 		editor.file = file
 		editor.setText("edited")
 		editor.markModified()
@@ -178,6 +182,8 @@ class EditorCloseProjectTest {
 
 		assertThat(file.readText()).isEqualTo("edited")
 	}
+
+	private fun newFile(name: String) = tempFolder.newFile(name).apply { writeText(ON_DISK) }
 
 	private fun projectLocation() = tempFolder.root.canonicalProjectLocation()
 
@@ -202,7 +208,7 @@ class EditorCloseProjectTest {
 	private fun openFile(modified: Boolean) = openFile { modified }
 
 	private fun openFile(isModified: () -> Boolean): CodeEditorView {
-		val file = tempFolder.newFile("A.kt")
+		val file = newFile("A.kt")
 		val editor = mockk<CodeEditorView>(relaxed = true)
 		every { editor.parent } returns null
 		every { editor.file } returns file
@@ -220,5 +226,6 @@ class EditorCloseProjectTest {
 
 	private companion object {
 		const val NOT_MODIFIED = "1"
+		const val ON_DISK = "old"
 	}
 }
