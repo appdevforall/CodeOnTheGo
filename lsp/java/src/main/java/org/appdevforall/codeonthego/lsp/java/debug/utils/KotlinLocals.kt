@@ -1,17 +1,8 @@
 package org.appdevforall.codeonthego.lsp.java.debug.utils
 
-import org.jetbrains.kotlin.codegen.AsmUtil.INLINE_DECLARATION_SITE_THIS
-import org.jetbrains.kotlin.codegen.AsmUtil.THIS_IN_DEFAULT_IMPLS
-import org.jetbrains.kotlin.codegen.coroutines.CONTINUATION_VARIABLE_NAME
-import org.jetbrains.kotlin.codegen.coroutines.SUSPEND_CALL_RESULT_NAME
-import org.jetbrains.kotlin.codegen.coroutines.SUSPEND_FUNCTION_COMPLETION_PARAMETER_NAME
-import org.jetbrains.kotlin.codegen.inline.INLINE_FUN_VAR_SUFFIX
-import org.jetbrains.kotlin.codegen.inline.INLINE_SCOPE_NUMBER_SEPARATOR
-import org.jetbrains.kotlin.load.java.JvmAbi.LOCAL_VARIABLE_NAME_PREFIX_INLINE_ARGUMENT
-
 /**
  * The inline marker prefix. The compiler writes this literal itself and exports no constant for it,
- * unlike the other names here.
+ * unlike the names in KotlinCompilerNames.kt.
  */
 private const val INLINE_MARKER_PREFIX = "\$i\$"
 
