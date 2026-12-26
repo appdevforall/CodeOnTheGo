@@ -17,9 +17,14 @@ internal const val LINT_UNAVAILABLE_MESSAGE =
 		"and could not be downloaded. To run lint, connect to the internet and build again with " +
 		"offline mode turned off."
 
+internal const val LINT_REFUSED_MESSAGE =
+	"Code On The Go: Android lint was skipped. Its libraries are not included in Code On The Go " +
+		"and a server refused to send them. A network filter or a login page can cause this. "
+
 private const val AGP_LINT_PACKAGE = "com.android.build.gradle.internal.lint."
 private const val AGP_EXTRACT_ANNOTATIONS = "com.android.build.gradle.tasks.ExtractAnnotations"
 private const val GRADLE_HTTP_ERROR = "org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException"
+private const val HTTP_UNAUTHORIZED = 401
 
 /**
  * Skips AGP's lint tasks, with a message, when lint's own libraries cannot be downloaded. The IDE
@@ -43,7 +48,7 @@ internal fun Gradle.skipLintWhenUnavailable(logger: Logger) {
 		val failure = tasks.firstNotNullOfOrNull { it.lintDownloadFailure() } ?: return@whenReady
 
 		logger.info("Android lint is not available", failure)
-		if (lintTasks.isNotEmpty()) logger.warn(LINT_UNAVAILABLE_MESSAGE)
+		if (lintTasks.isNotEmpty()) logger.warn(failure.lintSkippedMessage())
 		lintTasks.forEach { it.enabled = false }
 		annotationTasks.forEach { it.skipAnnotationExtraction() }
 		tasks.forEach { it.notCompatibleWithConfigurationCache("Android lint is not available") }
@@ -125,13 +130,22 @@ internal fun Task.lintToolConfigurations(): List<Configuration> =
 
 /**
  * Offline, Gradle reports every library it does not have the same way, whatever the reason. Online,
- * no connection counts, and so does an HTTP error, such as a filter or a login page sends. Gradle
- * reports a library that does not exist (404) as neither.
+ * no connection counts, and so does an HTTP error, such as a network filter sends. Gradle reports a
+ * library that does not exist (404) as neither. A 401 does not count: a repository of the project
+ * wants other credentials, or answers so for a version it does not have, and the user can fix both.
  */
 internal fun Throwable.isDownloadFailure(offline: Boolean): Boolean =
-	offline || hasCause { it is IOException || it.javaClass.name == GRADLE_HTTP_ERROR }
+	offline || findCause { it is IOException || it.isRefusedDownload() } != null
 
-private fun Throwable.hasCause(matches: (Throwable) -> Boolean): Boolean {
+/** Names the server's answer, if there is one: the user may be online already. */
+internal fun Throwable.lintSkippedMessage(): String =
+	findCause { it.isRefusedDownload() }?.let { LINT_REFUSED_MESSAGE + it.message } ?: LINT_UNAVAILABLE_MESSAGE
+
+private fun Throwable.isRefusedDownload(): Boolean =
+	javaClass.name == GRADLE_HTTP_ERROR && javaClass.getMethod("getStatusCode").invoke(this) != HTTP_UNAUTHORIZED
+
+private fun Throwable.findCause(matches: (Throwable) -> Boolean): Throwable? {
+	if (matches(this)) return this
 	val causes = (this as? MultiCauseException)?.causes ?: listOfNotNull(cause)
-	return matches(this) || causes.any { it.hasCause(matches) }
+	return causes.firstNotNullOfOrNull { it.findCause(matches) }
 }
