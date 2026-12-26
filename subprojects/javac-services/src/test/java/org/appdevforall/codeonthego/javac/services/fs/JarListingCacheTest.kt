@@ -216,6 +216,31 @@ class JarListingCacheTest {
 	}
 
 	@Test
+	fun `clear reports a release, and a changed, invalidated or deleted jar an invalidation`() {
+		val jar = jar("a/B.class")
+		val invalidated = AtomicInteger()
+		val released = AtomicInteger()
+		cache.addListener({ invalidated.incrementAndGet() }, { released.incrementAndGet() })
+
+		cache.get(jar)
+		cache.clear()
+		assertThat(listOf(invalidated.get(), released.get())).containsExactly(0, 1).inOrder()
+
+		cache.get(jar)
+		Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 5_000))
+		cache.get(jar)
+		assertThat(listOf(invalidated.get(), released.get())).containsExactly(1, 1).inOrder()
+
+		cache.invalidate(jar)
+		assertThat(listOf(invalidated.get(), released.get())).containsExactly(2, 1).inOrder()
+
+		cache.get(jar)
+		Files.delete(jar)
+		assertThrows(NoSuchFileException::class.java) { cache.get(jar) }
+		assertThat(listOf(invalidated.get(), released.get())).containsExactly(3, 1).inOrder()
+	}
+
+	@Test
 	fun `a throwing listener does not stop clear from dropping the other jars`() {
 		val one = jar("a/B.class", name = "one.jar")
 		val two = jar("a/C.class", name = "two.jar")

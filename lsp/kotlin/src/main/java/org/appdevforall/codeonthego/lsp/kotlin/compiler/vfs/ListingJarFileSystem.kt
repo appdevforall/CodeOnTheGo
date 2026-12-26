@@ -4,6 +4,7 @@ import com.itsaky.androidide.zipfs2.listing.JarListingCache
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.DeprecatedVirtualFileSystem
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.StandardFileSystems
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
+import org.jetbrains.kotlin.com.intellij.util.containers.ContainerUtil
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.NoSuchFileException
@@ -20,14 +21,26 @@ private const val JAR_SEPARATOR = "!/"
  *
  * Every lookup checks the JAR on disk through [cache], so a JAR replaced in place gets a fresh
  * handler, and the files of the old one report [VirtualFile.isValid] as false.
+ *
+ * [JarListingCache.clear] only frees memory: the language servers call it when a project closes,
+ * while an analysis may still be reading library files, so files in use stay valid across it.
  */
 class ListingJarFileSystem(
 	private val cache: JarListingCache,
 ) : DeprecatedVirtualFileSystem() {
 	private val handlers = ConcurrentHashMap<String, ListingJarHandler>()
 
+	/**
+	 * Handlers whose listing the cache released, kept only while something references their files.
+	 *
+	 * The next lookup of an unchanged JAR reuses its handler, so an entry never has two valid files,
+	 * and a later change on disk still invalidates the files held. Written only inside an atomic
+	 * operation of [handlers] on the same key.
+	 */
+	private val released = ContainerUtil.createConcurrentWeakValueMap<String, ListingJarHandler>()
+
 	init {
-		cache.addListener { jar -> handlers.remove(jar.toString())?.drop() }
+		cache.addListener({ jar -> invalidate(jar.toString()) }, { jar -> release(jar.toString()) })
 	}
 
 	override fun getProtocol(): String = StandardFileSystems.JAR_PROTOCOL
@@ -78,7 +91,7 @@ class ListingJarFileSystem(
 		try {
 			cache.snapshot(jar)
 		} catch (e: IOException) {
-			if (e is NoSuchFileException) handlers.remove(jar.toString())?.drop()
+			if (e is NoSuchFileException) invalidate(jar.toString())
 			logger.warn("Cannot list JAR {}", jar, e)
 			null
 		}
@@ -87,11 +100,12 @@ class ListingJarFileSystem(
 		key: String,
 		snapshot: JarListingCache.Snapshot,
 	): ListingJarHandler =
-		handlers.compute(key) { _, old ->
-			if (old != null && old.snapshot.generation() >= snapshot.generation()) {
-				old
+		handlers.compute(key) { _, active ->
+			val existing = active ?: released.remove(key)
+			if (existing != null && existing.reuseFor(snapshot)) {
+				existing.also { it.reactivate() }
 			} else {
-				old?.drop()
+				existing?.drop()
 				ListingJarHandler(this, key, snapshot)
 			}
 		}!!
@@ -99,13 +113,41 @@ class ListingJarFileSystem(
 	/** Reads only the cache's map: no stat and no path lock, so it is safe after any lookup. */
 	private fun isCurrent(handler: ListingJarHandler): Boolean {
 		val current = cache.peek(Path.of(handler.jarPath)) ?: return false
-		return current.generation() <= handler.snapshot.generation()
+		return handler.reuseFor(current)
 	}
 
 	private fun retire(
 		key: String,
 		handler: ListingJarHandler,
 	) {
-		if (handlers.remove(key, handler)) handler.drop()
+		handlers.computeIfPresent(key) { _, active ->
+			if (active !== handler) return@computeIfPresent active
+			// With no listing cached, the cache was cleared during the lookup; the JAR has not changed.
+			if (cache.peek(Path.of(key)) == null) park(key, handler) else handler.drop()
+			null
+		}
+	}
+
+	private fun invalidate(key: String) {
+		handlers.compute(key) { _, active ->
+			active?.drop()
+			released.remove(key)?.drop()
+			null
+		}
+	}
+
+	private fun release(key: String) {
+		handlers.computeIfPresent(key) { _, active ->
+			park(key, active)
+			null
+		}
+	}
+
+	private fun park(
+		key: String,
+		handler: ListingJarHandler,
+	) {
+		handler.release()
+		released[key] = handler
 	}
 }

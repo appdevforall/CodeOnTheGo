@@ -105,16 +105,59 @@ class ListingJarFileSystemTest : KtLspTest() {
 	}
 
 	@Test
-	fun `clearing the cache invalidates every file and serves fresh ones`() {
-		val one = find(writeJar("one.jar", "p/A.class" to "a"), "p/A.class")!!
-		val two = writeJar("two.jar", "q/B.class" to "b")
-		val held = find(two, "q/B.class")!!
+	fun `clearing the cache keeps the files of unchanged jars valid and readable`() {
+		val jar = writeJar("a.jar", "p/A.class" to "a", "p/B.class" to "b")
+		val read = find(jar, "p/A.class")!!
+		read.contentsToByteArray()
+		val unread = find(jar, "p/B.class")!!
 
 		cache.clear()
 
-		assertThat(one.isValid).isFalse()
-		assertThat(held.isValid).isFalse()
-		assertThat(find(two, "q/B.class")!!.isValid).isTrue()
+		assertThat(read.isValid).isTrue()
+		assertThat(unread.isValid).isTrue()
+		assertThat(read.contentsToByteArray().decodeToString()).isEqualTo("a")
+		assertThat(unread.contentsToByteArray().decodeToString()).isEqualTo("b")
+	}
+
+	@Test
+	fun `a lookup after the cache is cleared returns the file still referenced`() {
+		val jar = writeJar("a.jar", "p/A.class" to "a", "p/B.class" to "b")
+		val held = find(jar, "p/A.class")!!
+
+		repeat(2) {
+			cache.clear()
+
+			assertThat(find(jar, "p/A.class")).isSameInstanceAs(held)
+			assertThat(find(jar, "p/B.class")!!.parent).isSameInstanceAs(held.parent)
+			assertThat(held.isValid).isTrue()
+		}
+	}
+
+	@Test
+	fun `a jar replaced after the cache is cleared still invalidates its old files`() {
+		val jar = writeJar("a.jar", "p/A.class" to "old")
+		val old = find(jar, "p/A.class")!!
+
+		cache.clear()
+		writeJar("a.jar", "p/A.class" to "new content")
+		Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 10_000))
+		val replaced = find(jar, "p/A.class")!!
+
+		assertThat(old.isValid).isFalse()
+		assertThat(replaced).isNotSameInstanceAs(old)
+		assertThat(replaced.contentsToByteArray().decodeToString()).isEqualTo("new content")
+	}
+
+	@Test
+	fun `a jar deleted after the cache is cleared still invalidates its files`() {
+		val jar = writeJar("a.jar", "p/A.class" to "a")
+		val file = find(jar, "p/A.class")!!
+
+		cache.clear()
+		Files.delete(jar)
+
+		assertThat(find(jar, "p/A.class")).isNull()
+		assertThat(file.isValid).isFalse()
 	}
 
 	@Test

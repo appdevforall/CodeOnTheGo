@@ -90,6 +90,16 @@ public final class JarListingCache {
 		}
 	}
 
+	private static final class Listener {
+		private final Consumer<Path> onInvalidated;
+		private final Consumer<Path> onReleased;
+
+		Listener(Consumer<Path> onInvalidated, Consumer<Path> onReleased) {
+			this.onInvalidated = onInvalidated;
+			this.onReleased = onReleased;
+		}
+	}
+
 	private final Reader reader;
 	private final AtomicLong generations = new AtomicLong();
 	/*
@@ -98,7 +108,7 @@ public final class JarListingCache {
 	 */
 	private final ConcurrentMap<String, Snapshot> entries = new ConcurrentHashMap<>();
 	private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
-	private final List<Consumer<Path>> listeners = new CopyOnWriteArrayList<>();
+	private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 
 	/** Creates a cache that builds listings with the given reader. */
 	public JarListingCache(Reader reader) {
@@ -152,7 +162,7 @@ public final class JarListingCache {
 		try {
 			Snapshot current = entries.get(id);
 			if (current != null && !isCurrent(current, size, mtime)) {
-				dropAndNotify(id, key);
+				dropAndNotify(id, key, false);
 				current = entries.get(id);
 			}
 			if (isCurrent(current, size, mtime)) {
@@ -174,21 +184,28 @@ public final class JarListingCache {
 		return entries.get(normalize(jar).toString());
 	}
 
-	/** Drops the JAR's listing, if cached, and notifies listeners. */
+	/** Drops the JAR's listing, if cached, and notifies listeners that it is no longer valid. */
 	public void invalidate(Path jar) {
+		drop(jar, false);
+	}
+
+	private void drop(Path jar, boolean released) {
 		final Path key = normalize(jar);
 		final String id = key.toString();
 		final ReentrantLock lock = lockFor(id);
 		lock.lock();
 		try {
-			dropAndNotify(id, key);
+			dropAndNotify(id, key, released);
 		} finally {
 			lock.unlock();
 		}
 	}
 
 	/**
-	 * Drops every cached listing and notifies listeners once per JAR.
+	 * Drops every cached listing to free its memory and notifies listeners once per JAR.
+	 *
+	 * <p>The JARs have not changed, so a listener that tells the two apart is told each listing was
+	 * released, not invalidated.
 	 *
 	 * <p>Every JAR is dropped even if a listener throws; the first failure is then rethrown with the
 	 * others suppressed. A listing built concurrently with the clear may stay cached.
@@ -197,7 +214,7 @@ public final class JarListingCache {
 		RuntimeException failure = null;
 		for (String id : entries.keySet()) {
 			try {
-				invalidate(Paths.get(id));
+				drop(Paths.get(id), true);
 			} catch (RuntimeException e) {
 				if (failure == null) {
 					failure = e;
@@ -217,18 +234,27 @@ public final class JarListingCache {
 	 * <p>The listener runs on the thread that dropped the listing, after the old listing is no
 	 * longer returned and before its replacement is built.
 	 */
-	public void addListener(Consumer<Path> onInvalidated) {
-		listeners.add(onInvalidated);
+	public void addListener(Consumer<Path> onDropped) {
+		addListener(onDropped, onDropped);
 	}
 
-	private void dropAndNotify(String id, Path key) {
+	/**
+	 * Registers a listener as {@link #addListener(Consumer)} does, but calls {@code onReleased} for a
+	 * listing dropped by {@link #clear}, and {@code onInvalidated} for one dropped because its JAR
+	 * changed, was deleted, or was passed to {@link #invalidate}.
+	 */
+	public void addListener(Consumer<Path> onInvalidated, Consumer<Path> onReleased) {
+		listeners.add(new Listener(onInvalidated, onReleased));
+	}
+
+	private void dropAndNotify(String id, Path key, boolean released) {
 		if (entries.remove(id) == null) {
 			return;
 		}
 		RuntimeException failure = null;
-		for (Consumer<Path> listener : listeners) {
+		for (Listener listener : listeners) {
 			try {
-				listener.accept(key);
+				(released ? listener.onReleased : listener.onInvalidated).accept(key);
 			} catch (RuntimeException e) {
 				if (failure == null) {
 					failure = e;
