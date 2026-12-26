@@ -1,5 +1,9 @@
 package org.appdevforall.sqlitedebugger.engine
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicInteger
+
 /**
  * A [DebugEngine] for JVM tests of the server (ADFA-7136): connections and events are set by the
  * test, and each query is answered by [answer]. It keeps the real engine's rules that the server
@@ -31,17 +35,25 @@ class FakeDebugEngine(
 		runId = newRunId
 		buffered.clear()
 		lastSeq = 0
+		renumbered.clear()
 	}
 
 	/** Events still in the buffer, oldest first; [lastSeq] counts every event made. */
 	private val buffered = ArrayDeque<Event>()
 	private var lastSeq = 0L
 
+	/** The new seq of each STATEMENT [addEvent] renumbered, by its old seq. */
+	private val renumbered = HashMap<Long, Long>()
+
 	var clientConnected = false
 		private set
 
 	/** Each setRowCapture call, in order: rows per statement, value bytes, row bytes. */
 	val rowCaptureCalls = mutableListOf<Triple<Int, Int, Int>>()
+
+	/** The limits of the last execute. */
+	var lastExecuteLimits: QueryLimits? = null
+		private set
 
 	/** The SQL and limits of each query, in order. */
 	val queries = mutableListOf<Pair<String, QueryLimits>>()
@@ -55,6 +67,21 @@ class FakeDebugEngine(
 	/** How many times the server asked to open one, counted before any refusal: [openedServerConnections] holds only successes. */
 	var openAttempts = 0
 		private set
+
+	/**
+	 * When set, each query waits on it before answering. [ServerConnection.interrupt] opens it for the
+	 * query waiting on it, which then fails with SQLITE_INTERRUPT, as the native one does.
+	 */
+	@Volatile var queryGate: CountDownLatch? = null
+
+	/** Released by each query that starts waiting on [queryGate]. */
+	val queriesWaiting = Semaphore(0)
+
+	/** Interrupts that reached a running query. */
+	val interrupts = AtomicInteger()
+
+	/** Runs at the start of each query, before it takes a pending interrupt: a test seam for a cancel that comes just then. */
+	@Volatile var beforeQuery: (() -> Unit)? = null
 
 	/** How many server connections were closed. */
 	var closedServerConnections = 0
@@ -82,16 +109,24 @@ class FakeDebugEngine(
 	/** Adds [event] as the next one, numbered after the events before it whatever its own [Event.seq]. */
 	fun addEvent(event: Event) {
 		lastSeq++
-		// A native STATEMENT's execution id is its own seq: keep it so when the seq changes. Null ids, and the
-		// parent ids of ROW and PROFILE events, stay as given.
+		// A native STATEMENT's execution id is its own seq: keep it so when the seq changes, and move the ROW and
+		// PROFILE events added after it that name its old seq along with it. A ROW or PROFILE whose STATEMENT was
+		// not added this way gets null, as its old id could equal a new seq and link it to the wrong run. Other
+		// ids, null or a STATEMENT's that is not its own seq, stay as given.
 		val own = event.kind == EventKind.STATEMENT && event.executionId == event.seq
-		buffered.addLast(event.copy(seq = lastSeq, executionId = if (own) lastSeq else event.executionId))
+		if (own) renumbered[event.seq] = lastSeq
+		val child = event.kind == EventKind.ROW || event.kind == EventKind.PROFILE
+		val id = if (child) event.executionId?.let { renumbered[it] } else event.executionId
+		buffered.addLast(event.copy(seq = lastSeq, executionId = if (own) lastSeq else id))
 	}
 
 	/** Drops the [count] oldest buffered events, as a full native buffer would. */
 	fun dropOldest(count: Int) = repeat(count) { buffered.removeFirstOrNull() }
 
-	/** A record's data as [EventDecoder] reads it: the SQL, or a ROW event's values, each with its header. */
+	/**
+	 * A record's data as [EventDecoder] reads it: the SQL, or a ROW event's values, each with its header.
+	 * TEXT is measured by re-encoding it, which matches the native size only for valid UTF-8.
+	 */
 	private fun dataBytes(event: Event): Int {
 		val row = event.row ?: return event.sql.toByteArray().size
 		return EventDecoder.ROW_HEADER_BYTES + row.values.sumOf { EventDecoder.ROW_VALUE_BYTES + cellBytes(it).toInt() }
@@ -155,6 +190,30 @@ class FakeDebugEngine(
 		return object : ServerConnection {
 			private var closed = false
 
+			// As the native connection: an interrupt while no query runs is kept for the next query.
+			private val state = Any()
+			private var querying = false
+			private var pendingInterrupt = false
+			private var waitingOn: CountDownLatch? = null
+
+			@Volatile private var interrupted = false
+
+			override fun interrupt() {
+				synchronized(state) {
+					if (!querying) {
+						pendingInterrupt = true
+						return
+					}
+					interrupted = true
+					interrupts.incrementAndGet()
+					waitingOn?.countDown()
+				}
+			}
+
+			override fun clearInterrupt() {
+				synchronized(state) { pendingInterrupt = false }
+			}
+
 			override fun query(
 				sql: String,
 				args: List<Any?>,
@@ -168,6 +227,37 @@ class FakeDebugEngine(
 				limits.requireValid()
 				lastArgNames = argNames
 				queries += sql to limits
+				beforeQuery?.invoke()
+				synchronized(state) {
+					if (pendingInterrupt) {
+						pendingInterrupt = false
+						throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+					}
+					querying = true
+					interrupted = false
+				}
+				try {
+					return answerQuery(sql, args, offset, limits)
+				} finally {
+					synchronized(state) {
+						querying = false
+						waitingOn = null
+					}
+				}
+			}
+
+			private fun answerQuery(
+				sql: String,
+				args: List<Any?>,
+				offset: Long,
+				limits: QueryLimits,
+			): QueryResult {
+				queryGate?.let { gate ->
+					synchronized(state) { waitingOn = gate }
+					queriesWaiting.release()
+					if (!interrupted) gate.await()
+					if (interrupted) throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+				}
 				// A page exactly as given, for an answer the paging rule below cannot produce (an empty page with hasMore).
 				rawPage(path, sql)?.let { return it }
 				val all = answer(path, writable, sql, args)
@@ -200,9 +290,13 @@ class FakeDebugEngine(
 			override fun execute(
 				sql: String,
 				args: List<Any?>,
+				argNames: List<String>?,
+				limits: QueryLimits,
 				deadlineMillis: Long,
 			): ExecuteResult {
 				check(!closed) { "closed" }
+				lastArgNames = argNames
+				lastExecuteLimits = limits
 				if (!writable) throw DebugEngineException(DebugEngineException.SQLITE_AUTH, "not authorized")
 				return executeAnswer(path, sql, args)
 			}

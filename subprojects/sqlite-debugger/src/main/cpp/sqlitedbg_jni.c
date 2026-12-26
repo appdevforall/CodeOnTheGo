@@ -8,6 +8,7 @@
 
 #include <dlfcn.h>
 #include <jni.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -208,6 +209,8 @@ static void bridge_close(JNIEnv *env, jclass cls, jlong handle) {
 	sqlite3_close_v2((sqlite3 *)(intptr_t)handle);
 }
 
+#define CANCELLED_MESSAGE "the query was cancelled"
+
 typedef struct deadline {
 	sqlite3 *db;
 	int64_t at_ms;   // when the statement is stopped: the call's deadline, or the cap once that has started
@@ -217,7 +220,58 @@ typedef struct deadline {
 	int capped;    // at_ms is the cap, earlier than the call's own deadline
 	int hit;       // stopped at at_ms
 	int busy_hit;  // stopped at at_ms by busy_cb, while waiting for a lock
+	int cancelled;  // set by bridge_interrupt from another thread; read and written with __atomic
 } deadline;
+
+// The calls running in bridge_query and bridge_suggest_indexes, so bridge_interrupt reaches a handle only
+// while a call is inside it: sqlite3_interrupt must not be called on a connection that is closed or closing.
+// Each node lives on its call's stack, linked in and out under g_active_mu.
+typedef struct active_call {
+	sqlite3 *db;
+	deadline *dl;
+	struct active_call *next;
+} active_call;
+static pthread_mutex_t g_active_mu = PTHREAD_MUTEX_INITIALIZER;
+static active_call *g_active;
+
+static void active_add(active_call *a) {
+	pthread_mutex_lock(&g_active_mu);
+	a->next = g_active;
+	g_active = a;
+	pthread_mutex_unlock(&g_active_mu);
+}
+
+static void active_remove(active_call *a) {
+	pthread_mutex_lock(&g_active_mu);
+	for (active_call **p = &g_active; *p; p = &(*p)->next) {
+		if (*p == a) {
+			*p = a->next;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&g_active_mu);
+}
+
+// The flag is what stops the statement: SQLite clears sqlite3_interrupt's own flag when a statement or a
+// prepare starts with no other statement active, so an interrupt that lands between two statements of
+// this call (the journal-mode check, then the query) would be lost. progress_cb sees the flag at its next
+// check; sqlite3_interrupt also stops a step that is between checks.
+static jboolean bridge_interrupt(JNIEnv *env, jclass cls, jlong handle) {
+	(void)env;
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
+	jboolean hit = JNI_FALSE;
+	pthread_mutex_lock(&g_active_mu);
+	for (active_call *a = g_active; a; a = a->next) {
+		if (a->db == db) {
+			__atomic_store_n(&a->dl->cancelled, 1, __ATOMIC_RELAXED);
+			sqlite3_interrupt(db);
+			hit = JNI_TRUE;
+		}
+	}
+	pthread_mutex_unlock(&g_active_mu);
+	return hit;
+}
 
 // The cap bounds how long a statement holds a lock on the database, which is when the app's own writes
 // wait for it, so it starts once the statement holds one: a wait for the app's lock is not counted.
@@ -260,6 +314,7 @@ static void cap_non_wal(sqlite3 *db, deadline *d) {
 
 static int progress_cb(void *p) {
 	deadline *d = (deadline *)p;
+	if (__atomic_load_n(&d->cancelled, __ATOMIC_RELAXED)) return 1;
 	start_cap_once_locked(d);
 	if (now_ms() < d->at_ms) return 0;
 	d->hit = 1;
@@ -510,6 +565,8 @@ static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray arg
 		throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
 		return 0;
 	}
+	// Both check that every parameter gets a value: a missing one would be bound as NULL and the statement
+	// would run, with a plausible result.
 	rc = names ? bind_named(env, db, *st, args, names, &message) : bind_positional(env, db, *st, args, &message);
 	if (rc != SQLITE_OK && !(*env)->ExceptionCheck(env)) throw_engine(env, rc, message ? message : "cannot bind");
 	if ((*env)->ExceptionCheck(env)) {
@@ -576,35 +633,46 @@ static jobject cell_value(JNIEnv *env, sqlite3_stmt *st, int col, jint max_text,
 	}
 }
 
-static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
-                                 jobjectArray names, jlong offset,
-                                 jint max_rows, jint max_text, jint max_blob, jint max_total, jlong deadline_ms) {
-	(void)cls;
-	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
-	sqlite3_stmt *st = NULL;
+// Steps st, skipping offset rows, and collects at most max_rows rows within max_total bytes of cells (the
+// first row always goes in, so a page makes progress), each TEXT and BLOB cut at max_text and max_blob.
+// Returns [columns, rows, counts, decltypes] as NativeBridge.query describes, with *rc the last
+// sqlite3_step result and *has_more set when rows were left unread. When *has_more is 0 and *rc is not
+// SQLITE_DONE the statement failed: the caller reports it and drops the result. NULL with an exception
+// pending when a JNI allocation failed.
+#ifdef SQLITEDBG_TEST
+enum { TEST_FAIL_NONE, TEST_FAIL_NAMES, TEST_FAIL_ROW, TEST_FAIL_RESULT };
+// Host tests: a column named sqlitedbg_test_oom_names, _row or _result makes read_rows fail as a JNI
+// allocation would: before the first step, at the first row it keeps, or after the last step.
+static int test_fail_point(sqlite3_stmt *st) {
+	static const char *const names[] = {"sqlitedbg_test_oom_names", "sqlitedbg_test_oom_row",
+	                                    "sqlitedbg_test_oom_result"};
+	for (int c = 0; c < sqlite3_column_count(st); c++) {
+		const char *name = sqlite3_column_name(st, c);
+		for (int i = 0; name && i < 3; i++)
+			if (strcmp(name, names[i]) == 0) return i + 1;
+	}
+	return TEST_FAIL_NONE;
+}
+#define TEST_FAILS_AT(point) (fail_at == (point))
+#else
+#define TEST_FAILS_AT(point) 0
+#endif
+
+// cancelled, when not NULL, is checked at each row (see bridge_query); execute passes NULL.
+static jobjectArray read_rows(JNIEnv *env, sqlite3_stmt *st, jlong offset, jint max_rows, jint max_text, jint max_blob,
+                              jint max_total, const int *cancelled, int *rc, int *has_more) {
 	jobjectArray result = NULL;
 	jlong *cut_cells = NULL;  // row * columns + column of each cut cell
 	size_t cut_n = 0, cut_cap = 0;
-	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
-	int handler_set = 0;
-	int rc;
-
-	if (now_ms() >= dl.at_ms) {
-		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
-		goto done;
+	*rc = SQLITE_OK;
+	*has_more = 0;
+#ifdef SQLITEDBG_TEST
+	int fail_at = test_fail_point(st);
+	if (TEST_FAILS_AT(TEST_FAIL_NAMES)) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		return NULL;
 	}
-	if (!prepare_bound(env, db, sql, args, names, &st)) goto done;
-
-	// Every server tool runs its statements here, so this is the one place that bounds a read on a database
-	// that is not in WAL mode: it holds a SHARED lock until the statement ends, and the app's commit gives
-	// up after requery's 2500 ms busy timeout (see SQLITEDBG_SERVER_NON_WAL_MS). The mode is read per call.
-	// The cap starts once the read holds its lock (start_cap_once_locked).
-	if (now_ms() + SQLITEDBG_SERVER_NON_WAL_MS < dl.at_ms && !is_wal_mode(db)) dl.cap_ms = SQLITEDBG_SERVER_NON_WAL_MS;
-
-	// SQLite checks the handler every 1000 virtual machine steps and stops the statement when it
-	// returns non-zero; it is cleared before this returns, so it never outlives `dl`.
-	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
-	handler_set = 1;
+#endif
 
 	int ncols = sqlite3_column_count(st);
 	jobjectArray columns = (*env)->NewObjectArray(env, ncols, g_string, NULL);
@@ -631,17 +699,29 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 		}
 	}
 
-	int has_more = 0, row_count = 0;
+	int row_count = 0;
 	int64_t total = 0;
 	jlong skipped = 0;
-	while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+	while ((*rc = sqlite3_step(st)) == SQLITE_ROW) {
+		if (cancelled && __atomic_load_n(cancelled, __ATOMIC_RELAXED)) {
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+			goto done;
+		}
+		// A statement with no result columns, such as PRAGMA incremental_vacuum (one empty row per page it
+		// frees), does its work row by row: it runs to SQLITE_DONE, uncounted and uncapped, as a reset would
+		// stop it part way. The progress handler still bounds it.
+		if (ncols == 0) continue;
 		if (skipped < offset) {
 			skipped++;
 			continue;
 		}
 		if (row_count >= max_rows) {
-			has_more = 1;
+			*has_more = 1;
 			break;
+		}
+		if (TEST_FAILS_AT(TEST_FAIL_ROW)) {
+			throw_engine(env, SQLITE_NOMEM, "out of memory");
+			goto done;
 		}
 		jobjectArray row = (*env)->NewObjectArray(env, ncols, g_object, NULL);
 		if (!row) goto done;
@@ -669,12 +749,11 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 				(*env)->DeleteLocalRef(env, cell);
 			}
 		}
-		// The total bounds the host app's heap. The first row always goes in, so a page makes
-		// progress; one row is bounded by the per-cell limits.
+		// The total bounds the host app's heap. One row is bounded by the per-cell limits.
 		if (row_count > 0 && total + row_bytes > max_total) {
 			(*env)->DeleteLocalRef(env, row);
 			cut_n = cut_before;
-			has_more = 1;
+			*has_more = 1;
 			break;
 		}
 		total += row_bytes;
@@ -683,24 +762,16 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 		if ((*env)->ExceptionCheck(env)) goto done;
 		row_count++;
 	}
-	if (!has_more && rc != SQLITE_DONE) {
-		if (dl.hit && rc == SQLITE_INTERRUPT && dl.capped) {
-			char msg[256];
-			snprintf(msg, sizeof msg,
-			         "the statement was stopped after %.1f s: this database is not in WAL mode, so a longer read would "
-			         "block the app's own writes. Use a narrower query or a LIMIT; a database in WAL mode has no such limit",
-			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
-			throw_engine(env, SQLITE_INTERRUPT, msg);
-		} else if (dl.hit && rc == SQLITE_INTERRUPT) throw_engine(env, SQLITE_INTERRUPT, "the query ran past its time limit");
-		else throw_engine(env, rc, sqlite3_errmsg(db));
+
+	if (TEST_FAILS_AT(TEST_FAIL_RESULT)) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
 		goto done;
 	}
-
 	// {cut cell count, hasMore, then the index of each cut cell}
 	jlongArray counts = (*env)->NewLongArray(env, (jsize)(2 + cut_n));
 	result = counts ? (*env)->NewObjectArray(env, 4, g_object, NULL) : NULL;
 	if (!result) goto done;
-	jlong head[2] = {(jlong)cut_n, has_more};
+	jlong head[2] = {(jlong)cut_n, *has_more};
 	(*env)->SetLongArrayRegion(env, counts, 0, 2, head);
 	if (cut_n) (*env)->SetLongArrayRegion(env, counts, 2, (jsize)cut_n, cut_cells);
 	(*env)->SetObjectArrayElement(env, result, 0, columns);
@@ -709,39 +780,197 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 	(*env)->SetObjectArrayElement(env, result, 3, decltypes);
 
 done:
+	free(cut_cells);
+	return result;
+}
+
+static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
+                                 jobjectArray names, jlong offset,
+                                 jint max_rows, jint max_text, jint max_blob, jint max_total, jlong deadline_ms) {
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
+	sqlite3_stmt *st = NULL;
+	jobjectArray result = NULL;
+	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
+	active_call active = {db, &dl, NULL};
+	int handler_set = 0;
+	int rc, has_more;
+
+	// From here until done, bridge_interrupt can reach this call; it is removed there.
+	active_add(&active);
+	if (now_ms() >= dl.at_ms) {
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
+		goto done;
+	}
+	if (!prepare_bound(env, db, sql, args, names, &st)) {
+		if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED) && sqlite3_errcode(db) == SQLITE_INTERRUPT) {
+			(*env)->ExceptionClear(env);
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		}
+		goto done;
+	}
+	// Preparing can wait on the app's lock to read the schema. A short read would then return its rows
+	// before the progress handler's first callback, so check again before it starts, as execute does.
+	if (now_ms() >= dl.at_ms) {
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed while the query waited to start");
+		goto done;
+	}
+
+	// Every server tool runs its statements here, so this is the one place that bounds a read on a database
+	// that is not in WAL mode: it holds a SHARED lock until the statement ends, and the app's commit gives
+	// up after requery's 2500 ms busy timeout (see SQLITEDBG_SERVER_NON_WAL_MS). The mode is read per call.
+	// The cap starts once the read holds its lock (start_cap_once_locked).
+	if (now_ms() + SQLITEDBG_SERVER_NON_WAL_MS < dl.at_ms && !is_wal_mode(db)) dl.cap_ms = SQLITEDBG_SERVER_NON_WAL_MS;
+
+	// SQLite checks the handler every 1000 virtual machine steps and stops the statement when it
+	// returns non-zero; it is cleared before this returns, so it never outlives `dl`.
+	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
+	handler_set = 1;
+
+	// A statement that ends within 1,000 VM steps never reaches progress_cb, and its first step clears
+	// sqlite3_interrupt's flag: a cancel that came before it would otherwise be ignored. This check stops
+	// one that came before here; read_rows' check of each row stops one that came between here and the
+	// first step. A statement that ends with no row after such a late cancel has finished and keeps its
+	// result.
+	if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+		throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		goto done;
+	}
+#ifdef SQLITEDBG_JNI_TEST
+	// Host JNI test only (test.sh defines it; the CMake build never does): a cancel that lands between the
+	// check above and the first step, which a race reaches only by chance.
+	if (strncmp(sqlite3_sql(st), "/*cancel-before-first-step*/", 28) == 0) bridge_interrupt(env, cls, handle);
+#endif
+	result = read_rows(env, st, offset, max_rows, max_text, max_blob, max_total, &dl.cancelled, &rc, &has_more);
+	if (result && !has_more && rc != SQLITE_DONE) {
+		result = NULL;
+		// Cancelled only when the statement was stopped: one that finished first keeps its result.
+		if (rc == SQLITE_INTERRUPT && __atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		} else if (dl.hit && rc == SQLITE_INTERRUPT && dl.capped) {
+			char msg[256];
+			snprintf(msg, sizeof msg,
+			         "the statement was stopped after %.1f s: this database is not in WAL mode, so a longer read would "
+			         "block the app's own writes. Use a narrower query or a LIMIT; a database in WAL mode has no such limit",
+			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+			throw_engine(env, SQLITE_INTERRUPT, msg);
+		} else if (dl.hit && rc == SQLITE_INTERRUPT) throw_engine(env, SQLITE_INTERRUPT, "the query ran past its time limit");
+		else throw_engine(env, rc, sqlite3_errmsg(db));
+	}
+
+done:
 	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
 	sqlite3_finalize(st);
-	free(cut_cells);
+	// Before the rollback below: an interrupt that reached it could make it fail. A late sqlite3_interrupt
+	// left set is cleared by SQLite when the next statement or prepare starts.
+	active_remove(&active);
 	if (!end_transaction_backstop(env, db)) result = NULL;
 	return result;
 }
 
-// Runs one statement that writes, to its end, on a writable server connection (ADFA-7298). Rows it
-// returns (RETURNING) are read and dropped. Returns {changes, last_insert_rowid}: changes is the rows the
-// statement itself inserted, updated or deleted (sqlite3_changes64), or 0 when it changed none, such as
-// CREATE TABLE, which leaves sqlite3_changes64 at the previous write's count (ADFA-7131 comment 41489).
-// last_insert_rowid is the rowid of the last row the statement inserted into a rowid table, and INT64_MIN
-// when it inserted none: SQLite never assigns that rowid itself, so only a row inserted explicitly with
-// it reads as none (accepted), while 0 and other negative rowids are reported as they are. Inserts made
-// by a trigger do not count: SQLite restores the value when the trigger ends.
-static jlongArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args, jlong deadline_ms) {
+// Reports a statement that the time limit or the cap stopped, as execute's error, and returns 1; returns 0
+// when rc is not that, for the caller to report. Used for a failed step and for a failed commit at reset.
+static int throw_if_stopped(JNIEnv *env, const deadline *dl, int rc) {
+	// busy_cb giving up makes the step or the commit fail with SQLITE_BUSY; SQLite then rolls back
+	if (dl->busy_hit && rc == SQLITE_BUSY && dl->capped) {
+		char msg[320];
+		snprintf(msg, sizeof msg,
+		         "the statement was stopped after %.1f s and rolled back: it was waiting for another connection to finish "
+		         "reading the database, and a write holds the database's write lock, so waiting longer would make the "
+		         "app's own writes fail. Try it again",
+		         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+		throw_engine(env, SQLITE_INTERRUPT, msg);
+	} else if (dl->hit && rc == SQLITE_INTERRUPT && dl->capped) {
+		char msg[256];
+		snprintf(msg, sizeof msg,
+		         "the statement was stopped after %.1f s and rolled back: a write holds the database's write lock, so a "
+		         "longer one would make the app's own writes fail. Change fewer rows per call",
+		         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+		throw_engine(env, SQLITE_INTERRUPT, msg);
+	} else if (dl->hit && (rc == SQLITE_INTERRUPT || rc == SQLITE_BUSY)) {
+		throw_engine(env, SQLITE_INTERRUPT, "the statement ran past its time limit");
+	} else return 0;
+	return 1;
+}
+
+// Whether SQLite rolled back a writing statement whose commit failed with rc: it does for a lock, a
+// constraint, a full disk or an interrupt; after an I/O error or corruption it cannot say what reached the file.
+static int commit_failure_rolled_back(int rc) {
+	int primary = rc & 0xff;
+	return primary == SQLITE_BUSY || primary == SQLITE_LOCKED || primary == SQLITE_CONSTRAINT || primary == SQLITE_FULL ||
+	       primary == SQLITE_INTERRUPT;
+}
+
+// Replaces the exception pending from a failed allocation while execute built its result, for one that also
+// says what became of the write, so a caller can tell whether a retry repeats it. The statement had run, and
+// finalize (finalize_rc) commits what an unfinished one changed: execute runs only in autocommit, so a
+// finalize that succeeds has committed it. The code stays SQLITE_NOMEM, so no caller takes finalize_rc (an
+// interrupt, say) for the cause. If the replacement cannot be built either, the OutOfMemoryError from building
+// it is pending instead, and does not say what became of the write: accepted, as that takes a second
+// allocation failure right after the first, and reserving the replacement would mean building it before every
+// write. The pending exception is put back only if building the replacement fails without an exception.
+static void report_unfinished_write(JNIEnv *env, int finalize_rc) {
+	char msg[256];
+	if (finalize_rc == SQLITE_OK)
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; the write was committed, so do not repeat it");
+	else if (commit_failure_rolled_back(finalize_rc))
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; committing the write failed (%.100s), "
+		         "and nothing it changed was kept",
+		         sqlite3_errstr(finalize_rc));
+	else
+		snprintf(msg, sizeof msg,
+		         "out of memory while reading the rows the statement returned; finishing the write failed (%.100s), "
+		         "so it may not have been committed",
+		         sqlite3_errstr(finalize_rc));
+	jthrowable pending = (*env)->ExceptionOccurred(env);
+	(*env)->ExceptionClear(env);
+	throw_engine(env, SQLITE_NOMEM, msg);
+	if (pending && !(*env)->ExceptionCheck(env)) (*env)->Throw(env, pending);
+}
+
+// Runs one statement that writes on a writable server connection (ADFA-7298), and returns the rows it
+// returns (RETURNING) as read_rows does, within the same limits (ADFA-7304): [columns, rows, counts,
+// decltypes, {changes, last_insert_rowid}]. changes is the rows the statement itself inserted, updated or
+// deleted (sqlite3_changes64), or 0 when it changed none, such as CREATE TABLE, which leaves
+// sqlite3_changes64 at the previous write's count (ADFA-7131 comment 41489). last_insert_rowid is the rowid
+// of the last row the statement inserted into a rowid table, and INT64_MIN when it inserted none: SQLite
+// never assigns that rowid itself, so only a row inserted explicitly with it reads as none (accepted), while
+// 0 and other negative rowids are reported as they are. Inserts made by a trigger do not count: SQLite
+// restores the value when the trigger ends.
+// With RETURNING, SQLite makes every change, and buffers every returned row, in the first sqlite3_step
+// (ADFA-7304 comment 41621). So a statement stopped at the row limit is reset, which commits all its changes
+// and leaves changes counting every row written, even when the cap's time ran out after the last progress
+// callback: the reset's commit calls none. A statement with no result columns that steps once per change,
+// such as PRAGMA incremental_vacuum, is not capped: read_rows runs it to SQLITE_DONE. A statement that fails at any
+// step, even after rows came back, returns only the error. SQLite rolls it back whole, except that FAIL conflict
+// resolution keeps the rows changed before the failing one, which the error then counts, and may keep rows triggers
+// or foreign key actions wrote, which it cannot.
+static jobjectArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
+                                   jobjectArray names, jint max_rows, jint max_text, jint max_blob, jint max_total,
+                                   jlong deadline_ms) {
 	(void)cls;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	sqlite3_stmt *st = NULL;
-	jlongArray result = NULL;
+	jobjectArray result = NULL;
 	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
 	int handler_set = 0;
-	int rc;
+	int report_write_outcome = 0;  // building the result failed with an exception pending: say what became of the write
+	int rc, has_more;
 
 	if (now_ms() >= dl.at_ms) {
 		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the statement started");
 		goto done;
 	}
-	if (!prepare_bound(env, db, sql, args, NULL, &st)) goto done;
+	// A transaction left open (a way past the authorizer, then a refused rollback) would hold this write
+	// uncommitted until the backstop below rolled it back, after the call reported it as written.
+	if (!end_transaction_backstop(env, db)) goto done;
+	if (!prepare_bound(env, db, sql, args, names, &st)) goto done;
 	// Preparing can wait on the app's lock to read the schema. A short write would then run to its
 	// commit before the progress handler's first callback, so check again before it starts.
 	if (now_ms() >= dl.at_ms) {
-		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the statement started");
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed while the statement waited to start");
 		goto done;
 	}
 	// query is the tool for a read; a statement that changes nothing here would only cost an approval.
@@ -762,41 +991,82 @@ static jlongArray bridge_execute(JNIEnv *env, jclass cls, jlong handle, jstring 
 	// the connection is cached and keeps its value across statements: without this an UPDATE would
 	// report the rowid of an earlier execute's INSERT. Not 0, SQLite's own "none": 0 is a valid rowid.
 	sqlite3_set_last_insert_rowid(db, INT64_MIN);
-	while ((rc = sqlite3_step(st)) == SQLITE_ROW) {}
-	if (rc != SQLITE_DONE) {
-		// busy_cb giving up makes the step fail with SQLITE_BUSY; at the commit SQLite then rolls back
-		if (dl.busy_hit && rc == SQLITE_BUSY && dl.capped) {
-			char msg[320];
-			snprintf(msg, sizeof msg,
-			         "the statement was stopped after %.1f s and rolled back: it was waiting for another connection to finish "
-			         "reading the database, and a write holds the database's write lock, so waiting longer would make the "
-			         "app's own writes fail. Try it again",
-			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
-			throw_engine(env, SQLITE_INTERRUPT, msg);
-		} else if (dl.hit && rc == SQLITE_INTERRUPT && dl.capped) {
+	jobjectArray rows = read_rows(env, st, 0, max_rows, max_text, max_blob, max_total, NULL, &rc, &has_more);
+	if (!rows) {
+		if (rc == SQLITE_OK || rc == SQLITE_ROW || rc == SQLITE_DONE) {
+			report_write_outcome = 1;
+			goto done;
+		}
+		// The statement failed before its result was built: that failure, and what SQLite kept of the
+		// write, are the outcome, not the allocation.
+		(*env)->ExceptionClear(env);
+	}
+	if (rows && has_more) {
+		// Commits every change, not only those of the rows read; the commit itself can fail.
+		rc = sqlite3_reset(st);
+		if (rc != SQLITE_OK) {
+			if (throw_if_stopped(env, &dl, rc)) goto done;
+			int rolled_back = commit_failure_rolled_back(rc);
 			char msg[256];
-			snprintf(msg, sizeof msg,
-			         "the statement was stopped after %.1f s and rolled back: a write holds the database's write lock, so a "
-			         "longer one would make the app's own writes fail. Change fewer rows per call",
-			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
-			throw_engine(env, SQLITE_INTERRUPT, msg);
-		} else if (dl.hit && (rc == SQLITE_INTERRUPT || rc == SQLITE_BUSY)) {
-			throw_engine(env, SQLITE_INTERRUPT, "the statement ran past its time limit");
+			snprintf(msg, sizeof msg, "the statement could not be committed, and %s: %s",
+			         rolled_back ? "nothing it changed was kept" : "what it changed may not have been kept",
+			         sqlite3_errmsg(db));
+			throw_engine(env, rc, msg);
+			goto done;
+		}
+	} else if (rc != SQLITE_DONE) {
+		if (throw_if_stopped(env, &dl, rc)) {
+			// reported
+		} else if (sqlite3_total_changes64(db) != total_before) {
+			// FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps, and in autocommit
+			// commits, the rows changed before the failing one, and sqlite3_changes64 counts them; ABORT and
+			// ROLLBACK keep none, and set it to 0. The total cannot tell them apart: it also counts the rows
+			// triggers wrote, and moves even when ABORT rolls them back. A trigger's own RAISE(FAIL) keeps what
+			// the trigger wrote before it, with sqlite3_changes64 at 0, so 0 does not prove nothing was kept.
+			sqlite3_int64 kept = sqlite3_changes64(db);
+			char msg[512];
+			// The total also counts what triggers and foreign key actions wrote: only a total past the statement's
+			// own count means they wrote rows that may have been kept with it.
+			int others = sqlite3_total_changes64(db) - total_before > kept;
+			if (kept > 0)
+				snprintf(msg, sizeof msg, "%.300s. The %lld %s it changed before the failure %s kept: FAIL conflict resolution keeps them%s",
+				         sqlite3_errmsg(db), (long long)kept, kept == 1 ? "row" : "rows", kept == 1 ? "was" : "were",
+				         others ? ", and rows written by triggers or foreign key actions may also have been kept" : "");
+			else
+				snprintf(msg, sizeof msg,
+				         "%.300s. Rows written by triggers or foreign key actions may have been kept: check the data before retrying",
+				         sqlite3_errmsg(db));
+			throw_engine(env, rc, msg);
 		} else throw_engine(env, rc, sqlite3_errmsg(db));
 		goto done;
 	}
 	jlong out[2];
 	out[0] = sqlite3_total_changes64(db) == total_before ? 0 : (jlong)sqlite3_changes64(db);
 	out[1] = (jlong)sqlite3_last_insert_rowid(db);
-	result = (*env)->NewLongArray(env, 2);
-	if (result) (*env)->SetLongArrayRegion(env, result, 0, 2, out);
+	jlongArray counts = (*env)->NewLongArray(env, 2);
+	result = counts ? (*env)->NewObjectArray(env, 5, g_object, NULL) : NULL;
+	if (!result) {
+		report_write_outcome = 1;
+		goto done;
+	}
+	(*env)->SetLongArrayRegion(env, counts, 0, 2, out);
+	for (int i = 0; i < 4; i++) {
+		jobject part = (*env)->GetObjectArrayElement(env, rows, i);
+		(*env)->SetObjectArrayElement(env, result, i, part);
+		(*env)->DeleteLocalRef(env, part);
+	}
+	(*env)->SetObjectArrayElement(env, result, 4, counts);
 
 done:
-	if (handler_set) {
-		sqlite3_progress_handler(db, 0, NULL, NULL);
-		sqlite3_busy_timeout(db, SQLITEDBG_SERVER_BUSY_MS);  // as sqlitedbg_open_server set it; dl is gone
-	}
-	sqlite3_finalize(st);
+	// The progress handler goes first, as it can no longer matter. Finalizing commits a statement that is
+	// unfinished (a JNI or SQLite allocation failed while rows were read), and busy_cb, still set, bounds
+	// that commit's wait; only then is the connection's busy timeout restored, as sqlitedbg_open_server set it.
+	if (handler_set) sqlite3_progress_handler(db, 0, NULL, NULL);
+	// A statement that ran and was left unfinished is committed by finalize, whose result says whether it was.
+	int ran = st && sqlite3_stmt_status(st, SQLITE_STMTSTATUS_RUN, 0) > 0;
+	int finalize_rc = sqlite3_finalize(st);
+	if (handler_set) sqlite3_busy_timeout(db, SQLITEDBG_SERVER_BUSY_MS);
+	if (report_write_outcome && ran) report_unfinished_write(env, finalize_rc);
 	if (!end_transaction_backstop(env, db)) result = NULL;
 	return result;
 }
@@ -807,6 +1077,7 @@ static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle
 	(void)cls;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
+	active_call active = {db, &dl, NULL};
 	sqlite3expert *ex = NULL;
 	char *err = NULL;
 	jobjectArray result = NULL;
@@ -828,14 +1099,22 @@ static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle
 		throw_engine(env, SQLITE_ERROR, "the SQL holds a NUL character, and SQLite reads no further than it");
 		return NULL;
 	}
+	// As in bridge_query: bridge_interrupt reaches this call from here until it is removed below. progress_cb
+	// sees the flag on expert's own connections too, and sqlitedbg_expert_run checks it between its steps.
+	active_add(&active);
 	// Sampling reads the app's rows on db, holding its SHARED lock on a database not in WAL mode: the same cap as a query.
 	if (sample > 0) cap_non_wal(db, &dl);
 	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
 	int rc = sqlitedbg_expert_run(db, text, sample, progress_cb, &dl, &ex, &err);
 	sqlite3_progress_handler(db, 0, NULL, NULL);
+	active_remove(&active);
 	free(text);
 	if (rc != SQLITE_OK) {
-		if (dl.hit && dl.capped) {
+		// An interrupt can surface as another code (expert reading the schema fails with SQLITE_ERROR): once the
+		// call is cancelled any failure is the cancel.
+		if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		} else if (dl.hit && dl.capped) {
 			char msg[256];
 			snprintf(msg, sizeof msg,
 			         "sampling was stopped after %.1f s: this database is not in WAL mode, so a longer read would block "
@@ -908,7 +1187,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"setRowCapture", "(III)V", (void *)bridge_set_row_capture},
 	    {"query", "(JLjava/lang/String;[Ljava/lang/Object;[[BJIIIIJ)[Ljava/lang/Object;", (void *)bridge_query},
 	    {"suggestIndexes", "(J[BIJ)[Ljava/lang/String;", (void *)bridge_suggest_indexes},
-	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;J)[J", (void *)bridge_execute},
+	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;[[BIIIIJ)[Ljava/lang/Object;", (void *)bridge_execute},
+	    {"interrupt", "(J)Z", (void *)bridge_interrupt},
 	    {"close", "(J)V", (void *)bridge_close},
 	};
 	jclass bridge = (*env)->FindClass(env, BRIDGE_CLASS);

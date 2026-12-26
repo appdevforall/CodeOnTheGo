@@ -14,6 +14,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * The debugger's MCP tools. All but execute are read-only: they open server connections through
@@ -27,14 +29,18 @@ import java.util.TimerTask
  * refused before the engine is called (opening a file Android's SQLite has open, with the
  * extension's SQLite, can corrupt it).
  *
- * One lock guards the cached server connections and every query, so tool calls run one at a time:
+ * One lock guards the cached server connections and every query, so statements run one at a time:
  * a slow query (up to [DEADLINE_MS]) makes the others wait. That is accepted: the debugger serves
- * one agent, and a connection per call would open the app's file many times over. The time limit
- * belongs to the POST ([McpProtocol] passes it in): it starts when the POST is handled and is shared
- * by every call of a batch, so waits for the lock count and the server gives up before the client
- * does; a call that waited at least half the limit says so in its error. A call that starts after
- * the limit fails at once, as the engine refuses to start a query past its deadline; the tools that
- * run no SQL (list_databases, list_connections, get_events) still answer, as they are quick.
+ * one agent, and a connection per call would open the app's file many times over. The tools that run
+ * no SQL (list_databases, list_connections, get_events) don't take it, so they answer while a query
+ * runs. The time limit belongs to the POST ([McpProtocol] passes it in): it starts when the POST is
+ * handled and is shared by every call of a batch, so waits for the lock count and the server gives up
+ * before the client does; a call that waited at least half the limit says so in its error. A call
+ * that starts after the limit fails at once, as the engine refuses to start a query past its deadline.
+ * When the client stops waiting (the call's [McpCancel] fires), a call waiting for the lock gives up and
+ * a running statement or index analysis is interrupted, so the next call need not wait for a result
+ * nobody will read; execute's write, once started, runs to its end. A tool that keeps one part's failure
+ * as text (get_stats, get_template_variables) still ends on a cancel.
  */
 class DatabaseTools internal constructor(
 	private val engine: DebugEngine,
@@ -47,13 +53,16 @@ class DatabaseTools internal constructor(
 	 * Called outside the lock, so it must be quick and thread-safe.
 	 */
 	private val environment: () -> JSONObject? = { null },
+	/** One line per tool call: its name, timings and outcome. Never given SQL, arguments or results. */
+	private val log: (String) -> Unit = {},
 ) {
 	constructor(
 		engine: DebugEngine,
 		databaseDir: File? = null,
 		clock: () -> Long = System::currentTimeMillis,
 		environment: () -> JSONObject? = { null },
-	) : this(engine, databaseDir, clock, TimerIdleScheduler(), environment)
+		log: (String) -> Unit = {},
+	) : this(engine, databaseDir, clock, TimerIdleScheduler(), environment, log)
 
 	companion object {
 		const val DEFAULT_MAX_ROWS = 100
@@ -99,6 +108,9 @@ class DatabaseTools internal constructor(
 
 		/** Bound values stop being recorded this long after the last get_events call. */
 		const val EVENTS_IDLE_MS = 60_000L
+
+		/** How often a call waiting for the lock checks whether it was cancelled or ran out of time. */
+		private const val LOCK_POLL_MS = 50L
 
 		/**
 		 * export's limit on one TEXT or BLOB value: higher than query's, as a cut value is wrong data in an export. A
@@ -168,6 +180,15 @@ class DatabaseTools internal constructor(
 			"A statement is stopped and rolled back after 1.5 s of holding the database's write lock, waiting to commit " +
 				"included (best effort; a wait of up to 3 s for the app's lock before that is not counted), in every journal " +
 				"mode, so a long write does not make the app's own writes fail; change fewer rows per call."
+
+		/**
+		 * Said by execute: the rollbacks above are SQLite's and the limits are best effort, so an error is not always a
+		 * proof that nothing changed.
+		 */
+		const val COMMIT_UNCERTAIN_NOTE =
+			"Limits are best effort: a write cut at the row or size limit is committed in full, and an out-of-memory " +
+				"failure while building the result after the write finished can leave it committed, in which case the error " +
+				"says whether it was; if an error does not say the write was rolled back, check the data before repeating it."
 
 		/** Said by execute's description: the first write to a Room database is refused until acknowledged (ADFA-7299). */
 		const val ROOM_DESCRIPTION =
@@ -266,7 +287,8 @@ class DatabaseTools internal constructor(
 		fun quoteIdentifier(name: String) = "\"" + name.replace("\"", "\"\"") + "\""
 	}
 
-	private val lock = Any()
+	/** Guards [serverConnections] and every statement: see the class comment. */
+	private val lock = ReentrantLock()
 	private val serverConnections = HashMap<String, CachedConnection>()
 
 	/** execute's connections, apart from the read-only ones, so a read never runs where writes are allowed. */
@@ -277,6 +299,21 @@ class DatabaseTools internal constructor(
 	 * `acknowledge_room` in this server process. Guarded by [lock].
 	 */
 	private val roomAcknowledged = HashSet<String>()
+
+	/** The connection whose statement is running, for [onServerStopped] to interrupt. */
+	@Volatile private var runningConnection: ServerConnection? = null
+
+	/**
+	 * Set while [onServerStopped] runs: a statement about to start fails instead, as one already running is
+	 * interrupted. Set before [runningConnection] is read, and read after it is set, so one of the two sees the other.
+	 */
+	@Volatile private var stopping = false
+
+	/**
+	 * Guards the idle-client state below, apart from [lock] so get_events and the idle timer never wait for a
+	 * query. The engine's setClientConnected and setRowCapture are atomic stores, safe while a statement runs.
+	 */
+	private val stateLock = Any()
 	private var clientConnected = false
 	private var rowCapture = false
 	private var lastEventsCallMs = 0L
@@ -289,29 +326,103 @@ class DatabaseTools internal constructor(
 		val appConnectionIds: Set<Long>,
 	)
 
-	/** One tool call: its deadline, the POST's (or its own when none was set), and the time it has spent waiting for [lock]. */
+	/**
+	 * One tool call: its deadline, the POST's (or its own when none was set), the time it has spent waiting
+	 * for [lock], and its [cancel].
+	 */
 	private inner class Call(
 		postDeadline: Long?,
+		val cancel: McpCancel,
 	) {
 		val deadline = postDeadline ?: (clock() + DEADLINE_MS)
 		var waitedMs = 0L
 
+		/**
+		 * [ReentrantLock.tryLock] for one poll; a thread interrupt is a cancel, with the flag kept for the caller.
+		 * [before] is when the wait began, so the wait is counted on that exit too.
+		 */
+		private fun tryLockOrCancel(before: Long): Boolean =
+			try {
+				lock.tryLock(LOCK_POLL_MS, TimeUnit.MILLISECONDS)
+			} catch (e: InterruptedException) {
+				Thread.currentThread().interrupt()
+				waitedMs += clock() - before
+				throw cancelledError()
+			}
+
+		/** Runs [block] holding [lock]. Gives up waiting for it when the call is cancelled or its time is up. */
 		fun <T> locked(block: () -> T): T {
 			val before = clock()
-			return synchronized(lock) {
+			if (cancel.cancelled) throw cancelledError()
+			while (!tryLockOrCancel(before)) {
+				if (cancel.cancelled) {
+					waitedMs += clock() - before
+					throw cancelledError()
+				}
+				if (clock() >= deadline) {
+					// The same error as the engine's for a query that starts past its deadline.
+					waitedMs += clock() - before
+					val message = "the time limit passed before the query started"
+					val details = sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT)
+					throw if (waitedMs * 2 >= DEADLINE_MS) waitedTooLong(message, waitedMs, details) else McpToolError(message, details)
+				}
+			}
+			try {
 				waitedMs += clock() - before
-				block()
+				return block()
+			} finally {
+				lock.unlock()
 			}
 		}
 	}
 
+	/**
+	 * A cancel or a server stop: it ends the whole call, where a tool that reads several things keeps one
+	 * failure as that part's text and goes on.
+	 */
+	private fun endsCall(e: McpToolError) = e.details?.optBoolean("cancelled") == true || e.details?.optBoolean("server_stopping") == true
+
+	private fun stoppingError() =
+		McpToolError(
+			"The call was stopped: the server is stopping.",
+			sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT).put("server_stopping", true),
+		)
+
+	private fun cancelledError() =
+		McpToolError(
+			"The call was cancelled: the client stopped waiting for it.",
+			sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT).put("cancelled", true),
+		)
+
+	private fun sqliteCodeDetails(code: Int) = JSONObject().put("sqlite_code", code)
+
+	/** The time-limit error of a call that spent at least half its limit waiting for [lock], for the agent to retry. */
+	private fun waitedTooLong(
+		message: String,
+		waited: Long,
+		details: JSONObject?,
+	) = McpToolError(
+		"$message (this call waited ${waited / 1000.0} s of its ${DEADLINE_MS / 1000} s for another tool " +
+			"call to finish; tool calls run one at a time, so retry it)",
+		details,
+	)
+
 	/** Closes the server connections and tells the engine no client is watching. Call when the server stops. */
 	fun onServerStopped() {
-		synchronized(lock) {
+		// Stops a running statement first, so this doesn't wait for it.
+		stopping = true
+		runningConnection?.interrupt()
+		lock.lock()
+		try {
 			for (cache in listOf(serverConnections, writableConnections)) {
 				cache.values.forEach { runCatching { it.connection.close() } }
 				cache.clear()
 			}
+		} finally {
+			stopping = false
+			lock.unlock()
+		}
+		synchronized(stateLock) {
 			cancelPendingIdleCheck()
 			if (clientConnected) {
 				clientConnected = false
@@ -321,7 +432,7 @@ class DatabaseTools internal constructor(
 		}
 	}
 
-	/** Row recording costs the app time on every row it reads, so it is on only while a get_events client asks for rows. [lock] held. */
+	/** Row recording costs the app time on every row it reads, so it is on only while a get_events client asks for rows. [stateLock] held. */
 	private fun setRowCaptureLocked(on: Boolean) {
 		if (on == rowCapture) return
 		rowCapture = on
@@ -333,7 +444,7 @@ class DatabaseTools internal constructor(
 	 * expanding every statement costs memory, and nobody is reading. Checked on every tool call and
 	 * by a timer, so it also happens when no call comes.
 	 */
-	fun expireIdleClient() = synchronized(lock) { expireIdleClientLocked() }
+	fun expireIdleClient() = synchronized(stateLock) { expireIdleClientLocked() }
 
 	private fun expireIdleClientLocked() {
 		if (clientConnected && clock() - lastEventsCallMs >= EVENTS_IDLE_MS) {
@@ -343,21 +454,21 @@ class DatabaseTools internal constructor(
 		}
 	}
 
-	/** Cancels the pending check, and a check already running no longer reschedules. [lock] held. */
+	/** Cancels the pending check, and a check already running no longer reschedules. [stateLock] held. */
 	private fun cancelPendingIdleCheck() {
 		idleCheckGeneration++
 		cancelIdleCheck?.invoke()
 		cancelIdleCheck = null
 	}
 
-	/** At most one check is pending: each one cancels the one before it. [lock] held. */
+	/** At most one check is pending: each one cancels the one before it. [stateLock] held. */
 	private fun scheduleIdleCheck() {
 		cancelPendingIdleCheck()
 		val generation = idleCheckGeneration
 		cancelIdleCheck =
 			idleScheduler.schedule(EVENTS_IDLE_MS / 4) {
 				expireIdleClient()
-				synchronized(lock) {
+				synchronized(stateLock) {
 					if (clientConnected && idleCheckGeneration == generation) scheduleIdleCheck()
 				}
 			}
@@ -420,7 +531,20 @@ class DatabaseTools internal constructor(
 					"the rowid of the last row it inserted into a rowid table, or null when it inserted none (an UPDATE, " +
 					"a WITHOUT ROWID table, an ignored row; rows inserted by triggers do not count). One statement per call; " +
 					"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused, so several statements cannot be made atomic. " +
-					"A statement that does not write is refused: use query. Rows from RETURNING are not returned. " +
+					"A statement that does not write is refused: use query. Rows the statement returns (from RETURNING, or an " +
+					"EXPLAIN of a write) come back as query returns them (columns, column_types, rows, storage_classes, " +
+					"has_more, truncated_cells, truncated_cell_indexes), at " +
+					"most max_rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS) and about " +
+					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cells; $CUT_CELLS_NOTE Every change is committed whatever is returned: " +
+					"has_more true means the statement returned more rows than came back, and the omitted rows cannot be " +
+					"recovered from this result or paged (that would write again); a follow-up query returns them only if the " +
+					"data still exists, which it does not after a DELETE. With RETURNING, SQLite makes every change before the " +
+					"first row comes back, so the time limit covers the whole write. A statement that fails returns no rows, " +
+					"and SQLite rolls back " +
+					"its changes, except that FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows " +
+					"changed before the failing one; the error then says how many were kept. Rows written by triggers or " +
+					"foreign key actions may also be kept, even when the error counts none, so check the data before " +
+					"retrying a failed write. $COMMIT_UNCERTAIN_NOTE " +
 					"Foreign keys are enforced here whatever the app's own connections do: ON DELETE and ON UPDATE actions " +
 					"run, and a write the app could make with foreign keys off may be refused. " +
 					"Also refused: ATTACH, every PRAGMA that takes a value except user_version (no setting can be " +
@@ -430,7 +554,9 @@ class DatabaseTools internal constructor(
 					"stale until it reads it again. $ROOM_DESCRIPTION $APP_FUNCTIONS_NOTE.",
 				databaseSchema(
 					"sql" to prop("string", "The SQL statement."),
-					"args" to JSONObject().put("type", "array").put("description", "Values for ? parameters: null, numbers or strings."),
+					"args" to argsSchema(),
+					"max_rows" to
+						prop("integer", "Rows to return, from RETURNING or EXPLAIN. Default $DEFAULT_MAX_ROWS, at most $MAX_ROWS."),
 					"acknowledge_room" to
 						prop(
 							"boolean",
@@ -620,13 +746,16 @@ class DatabaseTools internal constructor(
 					"end. " +
 					"With include_rows true (the default), the app's statements " +
 					"after the call also record their first $EVENT_ROWS_PER_STATEMENT rows as row events: row_number (from 1), " +
-					"column_count, values, storage_classes, cut_values (indexes of values over the $EVENT_VALUE_BYTES-byte " +
-					"limit: a TEXT keeps at most its first $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so " +
-					"its hex is empty and its bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of " +
-					"cut_values); a row's data stops at ${EVENT_ROW_BYTES / 1024} KiB, and then values holds fewer " +
-					"than column_count and truncated is true. A profile's rows_cut says rows went unrecorded past the limit. " +
+					"column_count, values, storage_classes, cut_values (indexes of values cut, by the $EVENT_VALUE_BYTES-byte " +
+					"limit or by the room left in the row's ${EVENT_ROW_BYTES / 1024} KiB: a TEXT keeps the first bytes that " +
+					"fit, at most $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so its hex is empty and its " +
+					"bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of cut_values); a row's data " +
+					"stops at ${EVENT_ROW_BYTES / 1024} KiB, so the value that reaches it can be cut and the columns after it " +
+					"left out (values then holds fewer than column_count); truncated is true either way. A profile's rows_cut " +
+					"says rows went unrecorded past the limit. " +
 					"$VALUES_NOTE Recording rows costs the app a few microseconds a row, so pass include_rows false when you need " +
-					"only the SQL; it then stops, and row events are left out.",
+					"only the SQL; it then stops, and row events are left out. Recording is one switch shared by every client: the " +
+					"latest get_events call, from any client, sets it for all of them.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)
@@ -649,10 +778,26 @@ class DatabaseTools internal constructor(
 		inputSchema: JSONObject = JSONObject().put("type", "object").put("properties", JSONObject()).put("additionalProperties", false),
 		readOnly: Boolean = true,
 		run: (Call, JSONObject) -> JSONObject,
-	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = !readOnly, run = { args, deadline ->
-		val call = Call(deadline)
-		call.locked { expireIdleClientLocked() }
-		run(call, args)
+	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = !readOnly, run = { args, deadline, cancel ->
+		val call = Call(deadline, cancel)
+		val start = clock()
+		synchronized(stateLock) { expireIdleClientLocked() }
+		var outcome = "error"
+		try {
+			run(call, args).also { outcome = "ok" }
+		} catch (e: McpToolError) {
+			outcome =
+				when {
+					e.details?.optBoolean("cancelled") == true -> "cancelled"
+					e.details?.optBoolean("server_stopping") == true -> "server stopping"
+					e.details?.optInt("sqlite_code") == DebugEngineException.SQLITE_INTERRUPT -> "time limit"
+					else -> "error"
+				}
+			throw e
+		} finally {
+			val total = clock() - start
+			log("$name: waited ${call.waitedMs} ms for the lock, ran ${total - call.waitedMs} ms, $outcome")
+		}
 	})
 
 	private fun prop(
@@ -773,7 +918,7 @@ class DatabaseTools internal constructor(
 	): JSONObject {
 		val sql = stringArg(args, "sql")
 		val bind = bindArgs(args)
-		if (bind.names != null) throw McpToolError("args must be an array.")
+		val maxRows = intArg(args, "max_rows", DEFAULT_MAX_ROWS.toLong(), 1, MAX_ROWS.toLong()).toInt()
 		val acknowledge =
 			when (val v = args.opt("acknowledge_room")) {
 				null, JSONObject.NULL -> false
@@ -787,8 +932,19 @@ class DatabaseTools internal constructor(
 			}
 			call.locked { roomAcknowledged += path }
 		}
-		val result = withConnection(call, path, writable = true) { it.execute(sql, bind.values, call.deadline) }
-		return JSONObject()
+		val limits = QueryLimits(maxRows, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+		val result = withConnection(call, path, writable = true) { it.execute(sql, bind.values, bind.names, limits, call.deadline) }
+		// Rows only for a statement with result columns (RETURNING, EXPLAIN); there is no offset to page with.
+		val out =
+			if (result.rows.columns.isEmpty()) {
+				JSONObject()
+			} else {
+				encodeResult(result.rows, 0).also {
+					it.remove("offset")
+					it.remove("next_offset")
+				}
+			}
+		return out
 			.put("changes", encodeLong(result.changes))
 			.put("last_insert_rowid", result.lastInsertRowid?.let { encodeLong(it) } ?: JSONObject.NULL)
 	}
@@ -866,6 +1022,8 @@ class DatabaseTools internal constructor(
 							limits,
 						).rows.firstOrNull()?.firstOrNull()
 					} catch (e: McpToolError) {
+						// One table's failure is its count's text; a cancel or a server stop ends the call.
+						if (endsCall(e)) throw e
 						e.message
 					}
 				counts.put(t, encodeValue(n))
@@ -921,6 +1079,7 @@ class DatabaseTools internal constructor(
 			}
 			out.put("schema_objects", objects).put("schema_size", schemaSize)
 		} catch (e: McpToolError) {
+			if (endsCall(e)) throw e
 			out.put(
 				"dbinfo_unavailable",
 				"Some .dbinfo fields could not be read (${e.message}), so they and the header fields are left out.",
@@ -934,6 +1093,7 @@ class DatabaseTools internal constructor(
 					.firstOrNull()
 					?.firstOrNull()
 			} catch (e: McpToolError) {
+				if (endsCall(e)) throw e
 				// not only a missing sqlite_dbpage: the time limit or a lock fails the read too
 				out.put("header_unavailable", "Page 1 could not be read (${e.message}), so the header fields are left out.")
 				return
@@ -1116,6 +1276,7 @@ class DatabaseTools internal constructor(
 				databases.put(db.read())
 				truncated = truncated || db.truncated
 			} catch (e: McpToolError) {
+				if (endsCall(e)) throw e
 				errors.put(JSONObject().put("database", path).put("error", e.message))
 				if (clock() >= call.deadline) {
 					// Past the time limit every later database fails the same way: stop, as the call is over, but say which were left.
@@ -2251,7 +2412,7 @@ class DatabaseTools internal constructor(
 				else -> throw McpToolError("include_rows must be true or false.")
 			}
 		val otherRun = run != null && run != engine.runId
-		synchronized(lock) {
+		synchronized(stateLock) {
 			lastEventsCallMs = clock()
 			setRowCaptureLocked(includeRows)
 			if (!clientConnected) {
@@ -2425,18 +2586,32 @@ class DatabaseTools internal constructor(
 							if (ids.isEmpty()) throw unknownDatabase(path, knownPaths(live))
 							CachedConnection(engine.openServerConnection(path, writable), ids)
 						}.connection
-				block(conn)
+				runningConnection = conn
+				try {
+					if (stopping) throw stoppingError()
+					// A cancel from here on reaches the statement: the engine keeps one that comes before it starts.
+					// Once this block is closed no cancel action runs, so clearInterrupt drops any it left behind.
+					try {
+						call.cancel.onCancel { conn.interrupt() }.use {
+							if (call.cancel.cancelled) throw cancelledError()
+							block(conn)
+						}
+					} finally {
+						conn.clearInterrupt()
+					}
+				} finally {
+					runningConnection = null
+				}
 			} catch (e: DebugEngineException) {
 				val error = engineError(e)
+				// Only an interrupted statement counts as cancelled: one that finished first keeps its own result or error.
+				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && call.cancel.cancelled) throw cancelledError()
+				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && stopping) throw stoppingError()
 				// The time limit counts the call's waits for the lock, so a quick query can run out of time
 				// behind a slow call: say so, for the agent to retry, not simplify it.
 				val waited = call.waitedMs
 				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && waited * 2 >= DEADLINE_MS) {
-					throw McpToolError(
-						"${error.message} (this call waited ${waited / 1000.0} s of its ${DEADLINE_MS / 1000} s for another tool " +
-							"call to finish; tool calls run one at a time, so retry it)",
-						error.details,
-					)
+					throw waitedTooLong(error.message ?: "", waited, error.details)
 				}
 				throw error
 			}
@@ -2463,7 +2638,7 @@ class DatabaseTools internal constructor(
 	}
 
 	private fun engineError(e: DebugEngineException) =
-		McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", JSONObject().put("sqlite_code", e.sqliteCode))
+		McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", sqliteCodeDetails(e.sqliteCode))
 
 	private fun stringArg(
 		args: JSONObject,
