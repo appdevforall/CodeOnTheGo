@@ -95,9 +95,7 @@ class NativeDebugEngine : DebugEngine {
 			check(handle != 0L) { "the connection is closed" }
 			require(offset >= 0) { "offset $offset is negative" }
 			require(argNames == null || argNames.size == args.size) { "${argNames?.size} names for ${args.size} args" }
-			require(limits.maxRows > 0 && limits.maxTextBytes >= 0 && limits.maxBlobBytes >= 0 && limits.maxTotalBytes > 0) {
-				"bad limits $limits"
-			}
+			limits.requireValid()
 			val result =
 				NativeBridge.query(
 					handle,
@@ -113,6 +111,40 @@ class NativeDebugEngine : DebugEngine {
 				)
 
 			return rowsOf(result)
+		}
+
+		/** The first four elements of what [NativeBridge.query] and [NativeBridge.execute] return. */
+		private fun rowsOf(result: Array<Any?>): QueryResult {
+			@Suppress("UNCHECKED_CAST")
+			val columns = (result[0] as Array<String>).asList()
+
+			@Suppress("UNCHECKED_CAST")
+			val rows = (result[1] as List<Array<Any?>>).map { it.asList() }
+			val counts = result[2] as LongArray
+			val cut = HashSet<Long>()
+			for (i in 2 until counts.size) cut += counts[i]
+			@Suppress("UNCHECKED_CAST")
+			val declaredTypes = (result[3] as Array<String?>).asList()
+			return QueryResult(
+				columns,
+				rows,
+				truncatedCells = counts[0].toInt(),
+				hasMore = counts[1] != 0L,
+				truncatedCellIndexes = cut,
+				declaredTypes = declaredTypes,
+			)
+		}
+
+		override fun suggestIndexes(
+			sql: String,
+			sample: Int,
+			deadlineMillis: Long,
+		): IndexSuggestions {
+			check(handle != 0L) { "the connection is closed" }
+			require(sample in 0..100) { "sample $sample outside 0..100" }
+			val r = NativeBridge.suggestIndexes(handle, sql.toByteArray(Charsets.UTF_8), sample, deadlineMillis)
+			val statements = (0 until (r.size - 1) / 3).map { i -> StatementSuggestion(r[1 + 3 * i] ?: "", r[2 + 3 * i], r[3 + 3 * i]) }
+			return IndexSuggestions(r[0], statements)
 		}
 
 		override fun execute(
@@ -144,28 +176,6 @@ class NativeDebugEngine : DebugEngine {
 				changes = counts[0],
 				lastInsertRowid = counts[1].takeIf { it != Long.MIN_VALUE },
 				rows = rowsOf(result),
-			)
-		}
-
-		/** The first four elements of what [NativeBridge.query] and [NativeBridge.execute] return. */
-		private fun rowsOf(result: Array<Any?>): QueryResult {
-			@Suppress("UNCHECKED_CAST")
-			val columns = (result[0] as Array<String>).asList()
-
-			@Suppress("UNCHECKED_CAST")
-			val rows = (result[1] as List<Array<Any?>>).map { it.asList() }
-			val counts = result[2] as LongArray
-			val cut = HashSet<Long>()
-			for (i in 2 until counts.size) cut += counts[i]
-			@Suppress("UNCHECKED_CAST")
-			val declaredTypes = (result[3] as Array<String?>).asList()
-			return QueryResult(
-				columns,
-				rows,
-				truncatedCells = counts[0].toInt(),
-				hasMore = counts[1] != 0L,
-				truncatedCellIndexes = cut,
-				declaredTypes = declaredTypes,
 			)
 		}
 

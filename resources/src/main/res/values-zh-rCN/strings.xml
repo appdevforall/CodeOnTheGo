@@ -849,7 +849,6 @@
 	<string name="loading_project">正在加载项目…</string>
 	<string name="project_directory_invalid">%s 不是有效的 Android 项目文件夹 请打开其他文件夹 </string>
 	<string name="open_from_folder">从文件夹打开</string>
-	<string name="msg_delete_selected_project">确定要删除所选项目吗？此操作无法撤消 </string>
 	<string name="feedback_email">feedback@appdevforall.org</string>
 	<string name="no_email_apps">未找到邮件应用</string>
 	<string name="msg_internet_access_required">需要互联网访问 </string>
@@ -1055,8 +1054,7 @@
 	<string name="msg_no_file_manager">未找到文件管理器</string>
 	<string name="msg_plugin_manager_init_failed">初始化插件管理器失败：%1$s</string>
 	<string name="checkbox_delete_source_after_install">安装后删除安装文件</string>
-	<string name="action_discover_plugins">发现插件</string>
-	<string name="url_discover_plugins" translatable="false">https://www.appdevforall.org/contribute/</string>
+	<string name="action_discover_addons">发现插件和模板</string>
 	<string name="init_failed_with_reason">%1$s：%2$s</string>
 
 	<string name="msg_template_warnings">\n\n项目创建已完成，但有警告/错误 请打开 IDE 日志查看详情 </string>

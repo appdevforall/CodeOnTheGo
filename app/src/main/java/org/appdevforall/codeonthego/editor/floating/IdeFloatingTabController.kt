@@ -15,6 +15,7 @@ import org.appdevforall.codeonthego.floating.service.FloatingTabService
 import org.appdevforall.codeonthego.floating.window.InitialBounds
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
+import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.slf4j.LoggerFactory
 
 /**
@@ -46,6 +47,7 @@ class IdeFloatingTabController(
 		val panel = activity.getEditorAtIndex(fileIndex) ?: return
 		val file = panel.file ?: return
 
+		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
 			val wasModified = panel.isModified
 			val saved = panel.save()
@@ -56,7 +58,7 @@ class IdeFloatingTabController(
 			panel.markAsSaved()
 			activity.closeFile(fileIndex) {}
 			DockingManager.undock(
-				EditorPanelDockableContent(file),
+				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
 				InitialBounds.cascaded(activity, undockCounter++),
 			)
 			FloatingTabService.ensureRunning(activity.applicationContext)
@@ -109,6 +111,9 @@ class IdeFloatingTabController(
 		)
 		FloatingTabService.ensureRunning(activity.applicationContext)
 	}
+
+	/** True when a floating file window holds edits that are not written to disk yet. */
+	fun hasUnsavedChanges(): Boolean = DockingManager.windows.value.any { (it.content as? EditorPanelDockableContent)?.isModified == true }
 
 	/**
 	 * Saves every modified floating file panel and leaves its window open.

@@ -15,6 +15,7 @@
 #include <time.h>
 
 #include "sqlite3ext.h"
+#include "expert/sqlite3expert.h"
 #include "sqlitedbg.h"
 
 SQLITE_EXTENSION_INIT3
@@ -243,6 +244,18 @@ static int is_wal_mode(sqlite3 *db) {
 	}
 	sqlite3_finalize(st);
 	return wal;
+}
+
+// Brings d forward to SQLITEDBG_SERVER_NON_WAL_MS from now on a database that is not in WAL mode, and
+// marks it capped. Counted from after the mode check, which can wait on the app's lock.
+static void cap_non_wal(sqlite3 *db, deadline *d) {
+	if (now_ms() + SQLITEDBG_SERVER_NON_WAL_MS < d->at_ms && !is_wal_mode(db)) {
+		int64_t cap_at = now_ms() + SQLITEDBG_SERVER_NON_WAL_MS;
+		if (cap_at < d->at_ms) {
+			d->at_ms = cap_at;
+			d->capped = 1;
+		}
+	}
 }
 
 static int progress_cb(void *p) {
@@ -482,8 +495,8 @@ static int prepare_one(sqlite3 *db, const jchar *sql, jsize len, sqlite3_stmt **
 	return SQLITE_OK;
 }
 
-// Prepares sql (one statement, see prepare_one) and binds args to it. Returns 1 with *st set, or 0
-// with an exception pending and *st NULL.
+// Prepares sql (one statement, see prepare_one) and binds args to it, by name when names is not NULL
+// (bind_named), else by position. Returns 1 with *st set, or 0 with an exception pending and *st NULL.
 static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray args, jobjectArray names,
                          sqlite3_stmt **st) {
 	*st = NULL;
@@ -969,6 +982,72 @@ done:
 	return result;
 }
 
+// Index suggestions: [candidates, then sql, indexes and plan for each statement] (sqlite3_expert_report).
+static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle, jbyteArray sql_utf8, jint sample,
+                                           jlong deadline_ms) {
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
+	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
+	sqlite3expert *ex = NULL;
+	char *err = NULL;
+	jobjectArray result = NULL;
+
+	if (now_ms() >= dl.at_ms) {
+		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the analysis started");
+		return NULL;
+	}
+	jsize len = (*env)->GetArrayLength(env, sql_utf8);
+	char *text = malloc((size_t)len + 1);
+	if (!text) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		return NULL;
+	}
+	(*env)->GetByteArrayRegion(env, sql_utf8, 0, len, (jbyte *)text);
+	text[len] = 0;
+	if (memchr(text, 0, (size_t)len)) {
+		free(text);
+		throw_engine(env, SQLITE_ERROR, "the SQL holds a NUL character, and SQLite reads no further than it");
+		return NULL;
+	}
+	// Sampling reads the app's rows on db, holding its SHARED lock on a database not in WAL mode: the same cap as a query.
+	if (sample > 0) cap_non_wal(db, &dl);
+	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
+	int rc = sqlitedbg_expert_run(db, text, sample, progress_cb, &dl, &ex, &err);
+	sqlite3_progress_handler(db, 0, NULL, NULL);
+	free(text);
+	if (rc != SQLITE_OK) {
+		if (dl.hit && dl.capped) {
+			char msg[256];
+			snprintf(msg, sizeof msg,
+			         "sampling was stopped after %.1f s: this database is not in WAL mode, so a longer read would block "
+			         "the app's own writes. Use a lower sample, or 0; a database in WAL mode has no such limit",
+			         SQLITEDBG_SERVER_NON_WAL_MS / 1000.0);
+			throw_engine(env, SQLITE_INTERRUPT, msg);
+		} else if (dl.hit) throw_engine(env, SQLITE_INTERRUPT, "the analysis ran past its time limit");
+		else throw_engine(env, rc, err ? err : sqlite3_errstr(rc));
+		sqlite3_free(err);
+		return NULL;
+	}
+	int n = sqlite3_expert_count(ex);
+	result = (*env)->NewObjectArray(env, 1 + 3 * n, g_string, NULL);
+	for (int i = -1; result && i < n; i++) {
+		static const int kinds[] = {EXPERT_REPORT_SQL, EXPERT_REPORT_INDEXES, EXPERT_REPORT_PLAN};
+		for (int k = 0; k < (i < 0 ? 1 : 3); k++) {
+			const char *r = sqlite3_expert_report(ex, i < 0 ? 0 : i, i < 0 ? EXPERT_REPORT_CANDIDATES : kinds[k]);
+			if (!r) continue;
+			jstring js = utf8_string(env, r, (int)strlen(r));
+			if (!js) {
+				result = NULL;
+				break;
+			}
+			(*env)->SetObjectArrayElement(env, result, i < 0 ? 0 : 1 + 3 * i + k, js);
+			(*env)->DeleteLocalRef(env, js);
+		}
+	}
+	sqlite3_expert_destroy(ex);
+	return result;
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	(void)reserved;
 	JNIEnv *env;
@@ -1009,6 +1088,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"openServer", "([BZ)J", (void *)bridge_open_server},
 	    {"setRowCapture", "(III)V", (void *)bridge_set_row_capture},
 	    {"query", "(JLjava/lang/String;[Ljava/lang/Object;[[BJIIIIJ)[Ljava/lang/Object;", (void *)bridge_query},
+	    {"suggestIndexes", "(J[BIJ)[Ljava/lang/String;", (void *)bridge_suggest_indexes},
 	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;[[BIIIIJ)[Ljava/lang/Object;", (void *)bridge_execute},
 	    {"close", "(J)V", (void *)bridge_close},
 	};

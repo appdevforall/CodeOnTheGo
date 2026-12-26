@@ -14,6 +14,13 @@ class FakeDebugEngine(
 ) : DebugEngine {
 	val appConnections = mutableListOf<AppConnection>()
 
+	/** Answers suggestIndexes: the path and the SQL. */
+	var suggestAnswer: (path: String, sql: String) -> IndexSuggestions = { _, _ -> IndexSuggestions(null, emptyList()) }
+
+	/** The sample of the last suggestIndexes. */
+	var lastSample: Int? = null
+		private set
+
 	override var runId = "run-1"
 		private set
 
@@ -41,6 +48,9 @@ class FakeDebugEngine(
 	/** The limits of the last execute. */
 	var lastExecuteLimits: QueryLimits? = null
 		private set
+
+	/** The SQL and limits of each query, in order. */
+	val queries = mutableListOf<Pair<String, QueryLimits>>()
 
 	/** The argNames of the last query: null when its args were bound by position. */
 	var lastArgNames: List<String>? = null
@@ -168,7 +178,10 @@ class FakeDebugEngine(
 				deadlineMillis: Long,
 			): QueryResult {
 				check(!closed) { "closed" }
+				// the native engine's check, so a limit it refuses fails here too
+				limits.requireValid()
 				lastArgNames = argNames
+				queries += sql to limits
 				val all = answer(path, writable, sql, args)
 				val skip = offset.toInt().coerceAtMost(all.rows.size)
 				val rest = all.rows.drop(skip)
@@ -208,6 +221,16 @@ class FakeDebugEngine(
 				lastExecuteLimits = limits
 				if (!writable) throw DebugEngineException(DebugEngineException.SQLITE_AUTH, "not authorized")
 				return executeAnswer(path, sql, args)
+			}
+
+			override fun suggestIndexes(
+				sql: String,
+				sample: Int,
+				deadlineMillis: Long,
+			): IndexSuggestions {
+				check(!closed) { "closed" }
+				lastSample = sample
+				return suggestAnswer(path, sql)
 			}
 
 			override fun close() {
