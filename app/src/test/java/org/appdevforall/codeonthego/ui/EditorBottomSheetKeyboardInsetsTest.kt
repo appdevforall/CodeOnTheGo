@@ -10,11 +10,14 @@ import androidx.core.view.WindowInsetsCompat
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 /**
@@ -24,14 +27,40 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = BaseApplication::class)
 class EditorBottomSheetKeyboardInsetsTest {
-	private val activity =
-		Robolectric
-			.buildActivity(AppCompatActivity::class.java)
-			.also { it.get().setTheme(R.style.Theme_AndroidIDE) }
-			.setup()
-			.get()
+	private lateinit var controller: ActivityController<AppCompatActivity>
+	private lateinit var sheet: EditorBottomSheet
 
-	private val sheet = EditorBottomSheet(activity)
+	@Before
+	fun setUp() {
+		controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+		val activity = controller.get()
+		activity.setTheme(R.style.Theme_AndroidIDE)
+		controller.create()
+		// The sheet's collectors start with the activity and look up its BottomSheetBehavior. Without
+		// a CoordinatorLayout parent by then they throw, and the next runTest in this JVM fails.
+		sheet = EditorBottomSheet(activity)
+		activity.setContentView(
+			CoordinatorLayout(activity).apply {
+				addView(
+					sheet,
+					CoordinatorLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).also {
+						it.behavior = EditorBottomSheetBehavior<EditorBottomSheet>(activity, null)
+					},
+				)
+			},
+		)
+		controller
+			.start()
+			.postCreate(null)
+			.resume()
+			.visible()
+		idle()
+	}
+
+	@After
+	fun tearDown() {
+		if (::controller.isInitialized) controller.pause().stop().destroy()
+	}
 
 	private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -51,17 +80,6 @@ class EditorBottomSheetKeyboardInsetsTest {
 
 	@Test
 	fun `closing the keyboard leaves the header at its height without the keyboard`() {
-		val parent =
-			CoordinatorLayout(activity).apply {
-				addView(
-					sheet,
-					CoordinatorLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).also {
-						it.behavior = EditorBottomSheetBehavior<EditorBottomSheet>(activity, null)
-					},
-				)
-			}
-		activity.setContentView(parent)
-		idle()
 		sheetInsets(0)
 		sheet.showChild(EditorBottomSheet.CHILD_HEADER)
 		val withoutKeyboard = headerHeight
