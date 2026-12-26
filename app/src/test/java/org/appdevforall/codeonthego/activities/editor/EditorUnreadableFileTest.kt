@@ -205,42 +205,51 @@ class EditorUnreadableFileTest {
 	}
 
 	@Test
-	fun `a plugin saves the current file after another tab closed behind a plugin tab`() {
-		openLoaded("a.txt")
-		val current = openLoaded("b.txt")
-		val other = openLoaded("c.txt")
+	fun `a plugin saves the file that was current when it asked`() {
+		val files = listOf("a.txt", "b.txt").map(::openLoaded)
+		edit(0)
 		edit(1)
-		edit(2)
 		val tabs = binding.content.tabs
 		tabs.selectTab(tabs.getTabAt(1))
-		showPluginTab()
 		val provider = EditorProviderImpl(activity)
 		try {
-			activity.closeFile(0) {}
+			val plugin = thread { provider.saveCurrentFile() }
+			plugin.join(500)
+			// The user switches tabs before the main thread gets to the save.
+			tabs.selectTab(tabs.getTabAt(0))
+			assertThat(activity.editorViewModel.getCurrentFile()).isEqualTo(files[0])
 
-			assertThat(provider.saveCurrentFile()).isTrue()
-
-			waitUntil("the file is saved") { current.readText() == "edited" }
-			assertThat(other.readText()).isEqualTo("text")
+			waitUntil("a file is saved") { !plugin.isAlive && files.any { it.readText() == "edited" } }
+			assertThat(files.map { it.readText() }).containsExactly("text", "edited").inOrder()
 		} finally {
 			provider.dispose()
 		}
 	}
 
 	@Test
-	fun `a save that a plugin was told failed does not run later`() {
-		val file = openLoaded("a.txt")
-		edit(0)
+	fun `the open tabs stay saved when a file closes behind a plugin tab`() {
+		openLoaded("a.txt")
+		val current = openLoaded("b.txt")
+		showPluginTab()
+
+		activity.closeFile(0) {}
+
+		assertThat(savedTabs()).contains(current.absolutePath)
+	}
+
+	@Test
+	fun `an edit that a plugin was told failed does not run later`() {
+		openLoaded("a.txt")
 		val provider = EditorProviderImpl(activity)
 		try {
 			val answer = AtomicReference<Boolean>()
 			// Nothing runs the main thread meanwhile, so the request times out.
-			thread { answer.set(provider.saveCurrentFile()) }.join()
+			thread { answer.set(provider.insertTextAtCursor("late")) }.join()
 			assertThat(answer.get()).isFalse()
 
-			launchAndWait("what the main thread still had to do ends") { shadowOf(Looper.getMainLooper()).idle() }
+			shadowOf(Looper.getMainLooper()).idle()
 
-			assertThat(file.readText()).isEqualTo("text")
+			assertThat(editorText(0)).isEqualTo("text")
 		} finally {
 			provider.dispose()
 		}
