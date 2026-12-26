@@ -2,6 +2,15 @@
 
 import com.aayushatharva.brotli4j.Brotli4jLoader
 import com.aayushatharva.brotli4j.decoder.BrotliInputStream
+import com.android.build.api.artifact.ScopedArtifact
+import com.android.build.api.variant.ScopedArtifacts
+import com.android.tools.r8.Diagnostic
+import com.android.tools.r8.DiagnosticsHandler
+import com.android.tools.r8.DiagnosticsLevel
+import com.android.tools.r8.diagnostic.MissingDefinitionsDiagnostic
+import com.android.tools.r8.tracereferences.TraceReferences
+import com.android.tools.r8.tracereferences.TraceReferencesCommand
+import com.android.tools.r8.tracereferences.TraceReferencesKeepRules
 import com.itsaky.androidide.build.config.BuildConfig
 import com.itsaky.androidide.desugaring.utils.JavaIOReplacements.applyJavaIOReplacements
 import com.itsaky.androidide.plugins.AndroidIDEAssetsPlugin
@@ -994,12 +1003,119 @@ val pluginApiKeepRules =
 		keepRules.set(layout.buildDirectory.file("generated/proguard/plugin-api-keep.pro"))
 	}
 
+// The Java compiler loads from its own APK through a DexClassLoader that asks the app first, so R8
+// never sees what it uses here: methods, fields and strings. Without these rules a release build
+// loses them, and Java support fails when it runs (ADFA-5053).
+abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
+	@get:Classpath
+	abstract val compilerClasses: ConfigurableFileCollection
+
+	@get:Classpath
+	abstract val appJars: ListProperty<RegularFile>
+
+	@get:Classpath
+	abstract val appDirs: ListProperty<Directory>
+
+	@get:Classpath
+	abstract val bootClasspath: ConfigurableFileCollection
+
+	@get:OutputFile
+	abstract val keepRules: RegularFileProperty
+
+	@TaskAction
+	fun generate() {
+		// JavaCompilerLoader takes this package from the compiler's APK. Every other class that both
+		// have comes from the app, so the compiler's copy never runs and must not be traced.
+		val fromCompiler = "com/google/googlejavaformat/"
+		val appJar = temporaryDir.resolve("app.jar")
+		val inApp = pack((appJars.get() + appDirs.get()).map { it.asFile }, appJar) { !it.startsWith(fromCompiler) }
+		val compilerJar = temporaryDir.resolve("compiler.jar")
+		val traced = pack(compilerClasses.files, compilerJar) { it !in inApp }
+		check("org/appdevforall/codeonthego/lsp/java/compiler/JavaCompilerSessionFactoryImpl.class" in traced) {
+			"The Java compiler's classes are missing, so what they use in the app would ship unprotected."
+		}
+
+		val output = keepRules.get().asFile
+		output.parentFile.mkdirs()
+		TraceReferences.run(
+			TraceReferencesCommand
+				.builder(IgnoreMissingDefinitions)
+				.addLibraryFiles(bootClasspath.files.map { it.toPath() })
+				.addTargetFiles(appJar.toPath())
+				.addSourceFiles(compilerJar.toPath())
+				.setConsumer(TraceReferencesKeepRules.builder().setOutputPath(output.toPath()).build())
+				.build(),
+		)
+		logger.lifecycle("Traced ${traced.size} classes of the Java compiler to ${output.absolutePath}")
+	}
+
+	/** Copies the classes that [include] accepts into [jar], the first of each name, and returns their names. */
+	private fun pack(
+		classpath: Collection<File>,
+		jar: File,
+		include: (String) -> Boolean,
+	): Set<String> {
+		val names = mutableSetOf<String>()
+		ZipOutputStream(jar.outputStream().buffered()).use { out ->
+			out.setLevel(Deflater.NO_COMPRESSION)
+
+			fun add(
+				name: String,
+				bytes: () -> ByteArray,
+			) {
+				if (!name.endsWith(".class") || name.startsWith("META-INF/") || name.endsWith("module-info.class")) return
+				if (!include(name) || !names.add(name)) return
+				out.putNextEntry(ZipEntry(name))
+				out.write(bytes())
+			}
+			classpath.forEach { file ->
+				if (file.isDirectory) {
+					file.walk().filter { it.isFile }.forEach { add(it.relativeTo(file).invariantSeparatorsPath, it::readBytes) }
+				} else if (file.isFile) {
+					ZipFile(file).use { zip ->
+						zip.entries().asSequence().forEach { entry -> add(entry.name) { zip.getInputStream(entry).readBytes() } }
+					}
+				}
+			}
+		}
+		return names
+	}
+
+	/** The compiler's libraries name optional classes that neither APK has. */
+	private object IgnoreMissingDefinitions : DiagnosticsHandler {
+		override fun modifyDiagnosticsLevel(
+			level: DiagnosticsLevel,
+			diagnostic: Diagnostic,
+		) = if (diagnostic is MissingDefinitionsDiagnostic) DiagnosticsLevel.NONE else level
+	}
+}
+
 // proguardFiles (not dependsOn) so Gradle infers the dependency for every
 // consumer: R8 and lint both read this list, and wiring only R8 fails validation
 // in a real release build. Unminified variants skip the rules.
 androidComponents.onVariants { variant ->
 	if (variant.isMinifyEnabled) {
 		variant.proguardFiles.add(pluginApiKeepRules.flatMap { it.keepRules })
+
+		val javaCompilerKeepRules =
+			tasks.register<GenerateJavaCompilerKeepRules>(
+				"generate${variant.name.replaceFirstChar { it.uppercase() }}JavaCompilerKeepRules",
+			) {
+				compilerClasses.from(
+					project(":subprojects:java-compiler-carrier").extensions.extraProperties["releaseClasses"],
+				)
+				bootClasspath.from(androidComponents.sdkComponents.bootClasspath)
+				keepRules.set(layout.buildDirectory.file("generated/proguard/java-compiler-keep-${variant.name}.pro"))
+			}
+		variant.artifacts
+			.forScope(ScopedArtifacts.Scope.ALL)
+			.use(javaCompilerKeepRules)
+			.toGet(
+				ScopedArtifact.CLASSES,
+				GenerateJavaCompilerKeepRules::appJars,
+				GenerateJavaCompilerKeepRules::appDirs,
+			)
+		variant.proguardFiles.add(javaCompilerKeepRules.flatMap { it.keepRules })
 	}
 }
 

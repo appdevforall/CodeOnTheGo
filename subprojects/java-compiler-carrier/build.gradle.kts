@@ -54,5 +54,10 @@ dependencies {
 androidComponents {
 	onVariants(selector().withBuildType("release")) { variant ->
 		extensions.extraProperties["releaseApkOutputDir"] = variant.artifacts.get(SingleArtifact.APK)
+		// For app's keep rules: what these classes use in the app must survive its R8 run.
+		extensions.extraProperties["releaseClasses"] =
+			variant.runtimeConfiguration.incoming
+				.artifactView { attributes { attribute(Attribute.of("artifactType", String::class.java), "android-classes-jar") } }
+				.files
 	}
 }
