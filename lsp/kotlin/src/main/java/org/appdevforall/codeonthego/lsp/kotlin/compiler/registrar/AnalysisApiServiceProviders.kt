@@ -4,6 +4,7 @@ import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.AnalysisPermiss
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.AnnotationsResolverFactory
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.DeclarationProviderFactory
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.DeclarationProviderMerger
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.LspPluginProblemReporter
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.ModificationTrackerFactory
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.ModuleDependentsProvider
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.NoOpAsyncExecutionService
@@ -26,6 +27,7 @@ import org.jetbrains.kotlin.analysis.api.platform.packages.KotlinPackageProvider
 import org.jetbrains.kotlin.analysis.api.platform.permissions.KotlinAnalysisPermissionOptions
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinModuleDependentsProvider
 import org.jetbrains.kotlin.analysis.api.platform.projectStructure.KotlinProjectStructureProvider
+import org.jetbrains.kotlin.com.intellij.diagnostic.PluginProblemReporter
 import org.jetbrains.kotlin.com.intellij.openapi.application.AsyncExecutionService
 import org.jetbrains.kotlin.com.intellij.psi.SmartTypePointerManager
 import org.jetbrains.kotlin.com.intellij.psi.impl.smartPointers.SmartTypePointerManagerImpl
@@ -43,6 +45,7 @@ internal object AnalysisApiServiceProviders {
 
 				appService(KotlinAnalysisPermissionOptions::class, AnalysisPermissionOptions::class)
 				appService(AsyncExecutionService::class, NoOpAsyncExecutionService::class)
+				appService(PluginProblemReporter::class, LspPluginProblemReporter::class)
 
 				projectService(
 					KotlinLifetimeTokenFactory::class,
