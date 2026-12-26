@@ -94,8 +94,8 @@ internal object NativeBridge {
 	): Array<String?>
 
 	/**
-	 * Interrupts the query running on [handle] from another thread. Returns false, doing nothing, when no
-	 * query is running on it (also before [query] has registered its call).
+	 * Interrupts the [query] or [suggestIndexes] running on [handle] from another thread. Returns false, doing
+	 * nothing, when neither is running on it (also before it has registered its call). [execute] is not reached.
 	 */
 	@JvmStatic
 	external fun interrupt(handle: Long): Boolean

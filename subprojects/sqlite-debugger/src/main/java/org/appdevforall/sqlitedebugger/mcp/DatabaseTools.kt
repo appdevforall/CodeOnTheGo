@@ -38,7 +38,9 @@ import java.util.concurrent.locks.ReentrantLock
  * before the client does; a call that waited at least half the limit says so in its error. A call
  * that starts after the limit fails at once, as the engine refuses to start a query past its deadline.
  * When the client stops waiting (the call's [McpCancel] fires), a call waiting for the lock gives up and
- * a running statement is interrupted, so the next call need not wait for a result nobody will read.
+ * a running statement or index analysis is interrupted, so the next call need not wait for a result
+ * nobody will read; execute's write, once started, runs to its end. A tool that keeps one part's failure
+ * as text (get_stats, get_template_variables) still ends on a cancel.
  */
 class DatabaseTools internal constructor(
 	private val engine: DebugEngine,
@@ -373,6 +375,12 @@ class DatabaseTools internal constructor(
 			}
 		}
 	}
+
+	/**
+	 * A cancel or a server stop: it ends the whole call, where a tool that reads several things keeps one
+	 * failure as that part's text and goes on.
+	 */
+	private fun endsCall(e: McpToolError) = e.details?.optBoolean("cancelled") == true || e.details?.optBoolean("server_stopping") == true
 
 	private fun stoppingError() =
 		McpToolError(
@@ -1015,7 +1023,7 @@ class DatabaseTools internal constructor(
 						).rows.firstOrNull()?.firstOrNull()
 					} catch (e: McpToolError) {
 						// One table's failure is its count's text; a cancel or a server stop ends the call.
-						if (e.details?.optBoolean("cancelled") == true || e.details?.optBoolean("server_stopping") == true) throw e
+						if (endsCall(e)) throw e
 						e.message
 					}
 				counts.put(t, encodeValue(n))
@@ -1071,6 +1079,7 @@ class DatabaseTools internal constructor(
 			}
 			out.put("schema_objects", objects).put("schema_size", schemaSize)
 		} catch (e: McpToolError) {
+			if (endsCall(e)) throw e
 			out.put(
 				"dbinfo_unavailable",
 				"Some .dbinfo fields could not be read (${e.message}), so they and the header fields are left out.",
@@ -1084,6 +1093,7 @@ class DatabaseTools internal constructor(
 					.firstOrNull()
 					?.firstOrNull()
 			} catch (e: McpToolError) {
+				if (endsCall(e)) throw e
 				// not only a missing sqlite_dbpage: the time limit or a lock fails the read too
 				out.put("header_unavailable", "Page 1 could not be read (${e.message}), so the header fields are left out.")
 				return
@@ -1266,6 +1276,7 @@ class DatabaseTools internal constructor(
 				databases.put(db.read())
 				truncated = truncated || db.truncated
 			} catch (e: McpToolError) {
+				if (endsCall(e)) throw e
 				errors.put(JSONObject().put("database", path).put("error", e.message))
 				if (clock() >= call.deadline) {
 					// Past the time limit every later database fails the same way: stop, as the call is over, but say which were left.

@@ -63,6 +63,17 @@ class NativeServerConnectionTest {
 			return arrayOf<Any?>(arrayOf("c"), rows, longArrayOf(0L, 0L), arrayOf<String?>(null))
 		}
 
+		/** As [query]: an index analysis, interruptible once registered. */
+		override fun suggestIndexes(
+			handle: Long,
+			sqlUtf8: ByteArray,
+			sample: Int,
+			deadlineMillis: Long,
+		): Array<String?> {
+			query(handle, "", emptyArray(), null, 0, QueryLimits(1, 0, 0, 1), deadlineMillis)
+			return arrayOf("candidates")
+		}
+
 		override fun interrupt(handle: Long): Boolean {
 			interruptCalls.incrementAndGet()
 			if (!registered) {
@@ -169,6 +180,23 @@ class NativeServerConnectionTest {
 			assertInterrupted(e)
 		}
 		assertEquals(1, query().rows.size)
+	}
+
+	/** ADFA-7558 on suggest_indexes: reverting its `interruptible` wrap leaves the cancel pending and the analysis running. */
+	@Test(timeout = 20_000)
+	fun anInterruptStopsARunningIndexAnalysis() {
+		calls.blockUntilInterrupted = true
+		val s = Running { conn.suggestIndexes("select 1", 0, 0) }
+		assertTrue("the analysis never started", calls.entered.await(5, TimeUnit.SECONDS))
+		conn.interrupt()
+		assertTrue("the analysis was not interrupted", s.finishesWithin(5_000))
+		assertInterrupted(s.result)
+	}
+
+	@Test fun aCancelBeforeTheIndexAnalysisStartsIsKeptAndItNeverReachesNative() {
+		conn.interrupt()
+		assertInterrupted(runCatching { conn.suggestIndexes("select 1", 0, 0) }.exceptionOrNull())
+		assertEquals(0, calls.queryCalls.get())
 	}
 
 	private companion object {

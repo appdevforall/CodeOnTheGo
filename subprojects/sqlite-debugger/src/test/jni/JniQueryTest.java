@@ -1256,6 +1256,32 @@ public class JniQueryTest {
 		check(sampled.ms < 2500, "sampling stopped after " + sampled.ms + " ms");
 		String[] unsampled = NativeBridge.suggestIndexes(srv, tenIndexes, 0, System.currentTimeMillis() + 8000);
 		check(unsampled[2] != null && unsampled[2].contains("big("), "without sampling: a suggestion, no cap: " + unsampled[2]);
+		// ADFA-7558: interrupt reaches suggest_indexes too, and stops its sampling at once, not at the cap
+		Ran stopped = new Ran();
+		Thread analysis = new Thread(() -> {
+			try {
+				NativeBridge.suggestIndexes(srv, tenIndexes, 100, System.currentTimeMillis() + 8000);
+			} catch (DebugEngineException e) {
+				stopped.code = e.sqliteCode;
+				stopped.message = e.getMessage();
+			}
+		});
+		analysis.start();
+		long tryUntil = System.currentTimeMillis() + 5_000;
+		boolean reached = NativeBridge.interrupt(srv);
+		while (!reached && analysis.isAlive() && System.currentTimeMillis() < tryUntil) {
+			Thread.sleep(1);
+			reached = NativeBridge.interrupt(srv);
+		}
+		long reachedAt = System.currentTimeMillis();
+		analysis.join();
+		long stopMs = System.currentTimeMillis() - reachedAt;
+		eq(reached, true, "interrupt reaches a running suggest_indexes");
+		eq(stopped.code, 9, "a cancelled analysis: SQLITE_INTERRUPT");
+		check(stopped.message != null && stopped.message.contains("cancelled") && !stopped.message.contains("WAL"),
+				"the message says cancelled, not the cap: " + stopped.message);
+		check(stopMs < 1000, "the analysis stopped " + stopMs + " ms after the interrupt");
+		eq(NativeBridge.interrupt(srv), false, "interrupt after the analysis returned reaches nothing");
 		Helper.exec(app, "DELETE FROM t WHERE id = 5002");
 		// dump (ADFA-7301) pages a table by key: a page near the end of the 6,000,000 rows seeks to the last row's rowid.
 		// Skipping to it by offset, as dump did, builds the INSERT text of every row before it: 1.4 s for the 3 integers

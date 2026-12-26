@@ -93,6 +93,13 @@ class NativeDebugEngine : DebugEngine {
 			deadlineMillis: Long,
 		): Array<Any?>
 
+		fun suggestIndexes(
+			handle: Long,
+			sqlUtf8: ByteArray,
+			sample: Int,
+			deadlineMillis: Long,
+		): Array<String?>
+
 		fun interrupt(handle: Long): Boolean
 
 		fun close(handle: Long)
@@ -121,6 +128,13 @@ class NativeDebugEngine : DebugEngine {
 				deadlineMillis,
 			)
 
+		override fun suggestIndexes(
+			handle: Long,
+			sqlUtf8: ByteArray,
+			sample: Int,
+			deadlineMillis: Long,
+		): Array<String?> = NativeBridge.suggestIndexes(handle, sqlUtf8, sample, deadlineMillis)
+
 		override fun interrupt(handle: Long): Boolean = NativeBridge.interrupt(handle)
 
 		override fun close(handle: Long) = NativeBridge.close(handle)
@@ -133,11 +147,27 @@ class NativeDebugEngine : DebugEngine {
 		/** Guards [handle] against [close] while [interrupt] uses it from another thread. */
 		private val state = Any()
 
-		/** From before [NativeBridge.query] is called until it returns; set under [state]. */
+		/** From before [NativeBridge.query] or [NativeBridge.suggestIndexes] is called until it returns; set under [state]. */
 		@Volatile private var querying = false
 
-		/** An [interrupt] that came while no query was running, for the next [query]. Under [state]. */
+		/** An [interrupt] that came while no query was running, for the next [query] or [suggestIndexes]. Under [state]. */
 		private var pendingInterrupt = false
+
+		/** Runs [block], a native call [interrupt] can reach, after taking a pending interrupt. */
+		private fun <T> interruptible(block: () -> T): T {
+			synchronized(state) {
+				if (pendingInterrupt) {
+					pendingInterrupt = false
+					throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+				}
+				querying = true
+			}
+			try {
+				return block()
+			} finally {
+				querying = false
+			}
+		}
 
 		override fun query(
 			sql: String,
@@ -153,19 +183,7 @@ class NativeDebugEngine : DebugEngine {
 			limits.requireValid()
 			val bound = Array(args.size) { bindable(args[it]) }
 			val names = argNames?.map { it.toByteArray(Charsets.UTF_8) }?.toTypedArray()
-			synchronized(state) {
-				if (pendingInterrupt) {
-					pendingInterrupt = false
-					throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
-				}
-				querying = true
-			}
-			val result =
-				try {
-					calls.query(handle, sql, bound, names, offset, limits, deadlineMillis)
-				} finally {
-					querying = false
-				}
+			val result = interruptible { calls.query(handle, sql, bound, names, offset, limits, deadlineMillis) }
 
 			return rowsOf(result)
 		}
@@ -199,7 +217,8 @@ class NativeDebugEngine : DebugEngine {
 		): IndexSuggestions {
 			check(handle != 0L) { "the connection is closed" }
 			require(sample in 0..100) { "sample $sample outside 0..100" }
-			val r = NativeBridge.suggestIndexes(handle, sql.toByteArray(Charsets.UTF_8), sample, deadlineMillis)
+			val utf8 = sql.toByteArray(Charsets.UTF_8)
+			val r = interruptible { calls.suggestIndexes(handle, utf8, sample, deadlineMillis) }
 			val statements = (0 until (r.size - 1) / 3).map { i -> StatementSuggestion(r[1 + 3 * i] ?: "", r[2 + 3 * i], r[3 + 3 * i]) }
 			return IndexSuggestions(r[0], statements)
 		}
@@ -244,7 +263,7 @@ class NativeDebugEngine : DebugEngine {
 					return
 				}
 			}
-			// The native side only reaches a query once NativeBridge.query has registered it, a few
+			// The native side only reaches a call once NativeBridge.query or suggestIndexes has registered it, a few
 			// microseconds after querying is set: retry across that gap. It ends when the query returns.
 			while (true) {
 				synchronized(state) {

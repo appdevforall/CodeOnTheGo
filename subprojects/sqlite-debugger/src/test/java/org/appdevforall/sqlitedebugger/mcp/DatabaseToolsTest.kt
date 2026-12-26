@@ -1956,6 +1956,46 @@ class DatabaseToolsTest {
 		}
 	}
 
+	/** Runs [name] with a cancel that fires as the engine starts the first query whose SQL is [at] (any query when null). */
+	private fun cancelledAt(
+		name: String,
+		args: JSONObject,
+		at: String?,
+	): Any? {
+		val cancel = McpCancel()
+		engine.beforeQuery = { if (at == null || engine.queries.last().first == at) cancel.cancel("the client closed the connection") }
+		try {
+			return runCatching { toolNamed(tools, name).run(args, null, cancel) }.let { it.getOrNull() ?: it.exceptionOrNull() }
+		} finally {
+			engine.beforeQuery = null
+		}
+	}
+
+	/** Reverting endsCall in get_stats' dbinfo part: the cancel became dbinfo_unavailable and the call went on as ok. */
+	@Test fun aCancelDuringGetStatsDbinfoEndsTheCall() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val e = cancelledAt("get_stats", db(), "PRAGMA schema_version")
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+	}
+
+	/** Reverting endsCall at get_stats' page-1 read: the cancel became header_unavailable and the call went on as ok. */
+	@Test fun aCancelDuringGetStatsPageOneReadEndsTheCall() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val e = cancelledAt("get_stats", db(), "SELECT data FROM sqlite_dbpage WHERE pgno = 1")
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+	}
+
+	/** Reverting endsCall in get_template_variables: each database's cancel became an entry of errors, and the call ok. */
+	@Test fun aCancelDuringGetTemplateVariablesEndsTheCall() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.appConnections += conn(2, "/data/b.db")
+		val e = cancelledAt("get_template_variables", JSONObject(), null)
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+	}
+
 	@Test(timeout = 20_000)
 	fun aCancelThatComesAsTheQueryStartsIsKeptByTheEngineAndNotLeftForTheNextQuery() {
 		engine.appConnections += conn(1, "/data/a.db")

@@ -223,9 +223,9 @@ typedef struct deadline {
 	int cancelled;  // set by bridge_interrupt from another thread; read and written with __atomic
 } deadline;
 
-// The calls running in bridge_query, so bridge_interrupt reaches a handle only while a call is inside it:
-// sqlite3_interrupt must not be called on a connection that is closed or closing. Each node lives on its
-// call's stack, linked in and out under g_active_mu.
+// The calls running in bridge_query and bridge_suggest_indexes, so bridge_interrupt reaches a handle only
+// while a call is inside it: sqlite3_interrupt must not be called on a connection that is closed or closing.
+// Each node lives on its call's stack, linked in and out under g_active_mu.
 typedef struct active_call {
 	sqlite3 *db;
 	deadline *dl;
@@ -1077,6 +1077,7 @@ static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle
 	(void)cls;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	deadline dl = {.db = db, .at_ms = (int64_t)deadline_ms};
+	active_call active = {db, &dl, NULL};
 	sqlite3expert *ex = NULL;
 	char *err = NULL;
 	jobjectArray result = NULL;
@@ -1098,14 +1099,22 @@ static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle
 		throw_engine(env, SQLITE_ERROR, "the SQL holds a NUL character, and SQLite reads no further than it");
 		return NULL;
 	}
+	// As in bridge_query: bridge_interrupt reaches this call from here until it is removed below. progress_cb
+	// sees the flag on expert's own connections too, and sqlitedbg_expert_run checks it between its steps.
+	active_add(&active);
 	// Sampling reads the app's rows on db, holding its SHARED lock on a database not in WAL mode: the same cap as a query.
 	if (sample > 0) cap_non_wal(db, &dl);
 	sqlite3_progress_handler(db, 1000, progress_cb, &dl);
 	int rc = sqlitedbg_expert_run(db, text, sample, progress_cb, &dl, &ex, &err);
 	sqlite3_progress_handler(db, 0, NULL, NULL);
+	active_remove(&active);
 	free(text);
 	if (rc != SQLITE_OK) {
-		if (dl.hit && dl.capped) {
+		// An interrupt can surface as another code (expert reading the schema fails with SQLITE_ERROR): once the
+		// call is cancelled any failure is the cancel.
+		if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED)) {
+			throw_engine(env, SQLITE_INTERRUPT, CANCELLED_MESSAGE);
+		} else if (dl.hit && dl.capped) {
 			char msg[256];
 			snprintf(msg, sizeof msg,
 			         "sampling was stopped after %.1f s: this database is not in WAL mode, so a longer read would block "

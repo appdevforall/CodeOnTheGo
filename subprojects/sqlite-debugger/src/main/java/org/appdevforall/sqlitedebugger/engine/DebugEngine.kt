@@ -137,10 +137,11 @@ interface ServerConnection : Closeable {
 	): IndexSuggestions
 
 	/**
-	 * Stops the statement [query] is running, which then throws [DebugEngineException] with
-	 * [DebugEngineException.SQLITE_INTERRUPT] (best effort, like the deadline). Safe from any thread.
-	 * When no query is running it is kept, and the next [query] throws at once without running, so a
-	 * cancel that comes just before its query starts is not lost; [clearInterrupt] drops it.
+	 * Stops the statement [query] is running, or the analysis of [suggestIndexes], which then throws
+	 * [DebugEngineException] with [DebugEngineException.SQLITE_INTERRUPT] (best effort, like the deadline).
+	 * Safe from any thread. When neither is running it is kept, and the next one throws at once without
+	 * running, so a cancel that comes just before it starts is not lost; [clearInterrupt] drops it.
+	 * [execute] is never stopped: a cancelled write runs to its end.
 	 */
 	fun interrupt()
 
