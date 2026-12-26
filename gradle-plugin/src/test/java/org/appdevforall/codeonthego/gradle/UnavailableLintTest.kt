@@ -147,11 +147,11 @@ class UnavailableLintTest {
 
 	@Test
 	fun `the message names the server's answer, and asks for a connection only without one`() {
-		val httpError = HttpErrorStatusCodeException("GET", "https://repo/lint.pom?token=secret", 403, "Forbidden")
+		val httpError = HttpErrorStatusCodeException("GET", "https://repo/lint.pom?name='a'&token=secret", 403, "Forbidden")
 		val refused = DefaultMultiCauseException("", GradleException("Could not find lint-gradle"), httpError)
 		val noConnection = GradleException("Could not GET", ConnectException("Connection refused"))
 
-		assertThat(refused.lintSkippedMessage()).contains("'https://repo/lint.pom'")
+		assertThat(refused.lintSkippedMessage()).contains("'https://repo/lint.pom'. ")
 		assertThat(refused.lintSkippedMessage()).contains("403")
 		assertThat(refused.lintSkippedMessage()).doesNotContain("secret")
 		assertThat(refused.lintSkippedMessage()).doesNotContain("connect to the internet")
