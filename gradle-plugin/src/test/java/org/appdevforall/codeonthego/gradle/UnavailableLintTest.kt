@@ -137,7 +137,7 @@ class UnavailableLintTest {
 	@Test
 	fun `online, no connection or an HTTP error is a download failure, a missing library is not`() {
 		val noConnection = GradleException("Could not GET", ConnectException("Connection refused"))
-		val filtered = httpError(403)
+		val filtered = GradleException("Could not GET", HttpErrorStatusCodeException("GET", "https://repo", 403, "Forbidden"))
 		val notFound = GradleException("Could not find lint-gradle")
 
 		assertThat(DefaultMultiCauseException("", notFound, noConnection).isDownloadFailure(offline = false)).isTrue()
@@ -146,15 +146,9 @@ class UnavailableLintTest {
 	}
 
 	@Test
-	fun `online, a repository that wants other credentials is not a download failure`() {
-		val notFound = GradleException("Could not find lint-gradle")
-
-		assertThat(DefaultMultiCauseException("", notFound, httpError(401)).isDownloadFailure(offline = false)).isFalse()
-	}
-
-	@Test
 	fun `the message names the server's answer, and asks for a connection only without one`() {
-		val refused = DefaultMultiCauseException("", GradleException("Could not find lint-gradle"), httpError(403))
+		val httpError = HttpErrorStatusCodeException("GET", "https://repo", 403, "Forbidden")
+		val refused = DefaultMultiCauseException("", GradleException("Could not find lint-gradle"), httpError)
 		val noConnection = GradleException("Could not GET", ConnectException("Connection refused"))
 
 		assertThat(refused.lintSkippedMessage()).contains("https://repo")
@@ -162,7 +156,4 @@ class UnavailableLintTest {
 		assertThat(refused.lintSkippedMessage()).doesNotContain("connect to the internet")
 		assertThat(noConnection.lintSkippedMessage()).isEqualTo(LINT_UNAVAILABLE_MESSAGE)
 	}
-
-	private fun httpError(status: Int) =
-		GradleException("Could not GET", HttpErrorStatusCodeException("GET", "https://repo", status, "Refused"))
 }

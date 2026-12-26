@@ -19,12 +19,12 @@ internal const val LINT_UNAVAILABLE_MESSAGE =
 
 internal const val LINT_REFUSED_MESSAGE =
 	"Code On The Go: Android lint was skipped. Its libraries are not included in Code On The Go " +
-		"and a server refused to send them. A network filter or a login page can cause this. "
+		"and a server refused to send them. A network filter, or wrong credentials for a " +
+		"repository, can cause this. "
 
 private const val AGP_LINT_PACKAGE = "com.android.build.gradle.internal.lint."
 private const val AGP_EXTRACT_ANNOTATIONS = "com.android.build.gradle.tasks.ExtractAnnotations"
 private const val GRADLE_HTTP_ERROR = "org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException"
-private const val HTTP_UNAUTHORIZED = 401
 
 /**
  * Skips AGP's lint tasks, with a message, when lint's own libraries cannot be downloaded. The IDE
@@ -131,8 +131,8 @@ internal fun Task.lintToolConfigurations(): List<Configuration> =
 /**
  * Offline, Gradle reports every library it does not have the same way, whatever the reason. Online,
  * no connection counts, and so does an HTTP error, such as a network filter sends. Gradle reports a
- * library that does not exist (404) as neither. A 401 does not count: a repository of the project
- * wants other credentials, or answers so for a version it does not have, and the user can fix both.
+ * library that does not exist (404) as neither. A 401 counts too: with lint shipped, a project whose
+ * credentials had expired still built.
  */
 internal fun Throwable.isDownloadFailure(offline: Boolean): Boolean =
 	offline || findCause { it is IOException || it.isRefusedDownload() } != null
@@ -141,8 +141,7 @@ internal fun Throwable.isDownloadFailure(offline: Boolean): Boolean =
 internal fun Throwable.lintSkippedMessage(): String =
 	findCause { it.isRefusedDownload() }?.let { LINT_REFUSED_MESSAGE + it.message } ?: LINT_UNAVAILABLE_MESSAGE
 
-private fun Throwable.isRefusedDownload(): Boolean =
-	javaClass.name == GRADLE_HTTP_ERROR && javaClass.getMethod("getStatusCode").invoke(this) != HTTP_UNAUTHORIZED
+private fun Throwable.isRefusedDownload(): Boolean = javaClass.name == GRADLE_HTTP_ERROR
 
 private fun Throwable.findCause(matches: (Throwable) -> Boolean): Throwable? {
 	if (matches(this)) return this
