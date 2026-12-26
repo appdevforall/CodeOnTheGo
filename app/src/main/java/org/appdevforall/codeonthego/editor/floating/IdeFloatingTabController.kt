@@ -55,8 +55,14 @@ class IdeFloatingTabController(
 		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
 			// Repeated because the user can type between the write and this coroutine resuming, and
-			// closing the tab would lose that text.
+			// closing the tab would lose that text. Limited because a plugin can edit the text after
+			// every save.
+			var attempts = 0
 			do {
+				if (attempts++ == MAX_UNDOCK_SAVES) {
+					Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
+					return@launch
+				}
 				val outcome = AtomicReference(FileSaveOutcome.FAILED)
 				if (!activity.saveFileResult(file, outcome)) {
 					// Nothing to say if the user closed the tab meanwhile.
@@ -238,5 +244,6 @@ class IdeFloatingTabController(
 
 	private companion object {
 		private val log = LoggerFactory.getLogger(IdeFloatingTabController::class.java)
+		private const val MAX_UNDOCK_SAVES = 3
 	}
 }

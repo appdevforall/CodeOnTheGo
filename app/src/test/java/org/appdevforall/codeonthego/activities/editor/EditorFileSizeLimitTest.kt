@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.app.EditorProviderImpl
 import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
@@ -243,6 +244,29 @@ class EditorFileSizeLimitTest {
 	}
 
 	@Test
+	fun `a plugin saves the current file even when a tab before it closes`() {
+		val bigView = addFileTab(tempFolder.newFile("big.txt"))
+		val edited = tempFolder.newFile("edited.txt")
+		val editedView = addFileTab(edited, modified = true)
+		val otherView = addFileTab(tempFolder.newFile("other.txt"), modified = true)
+		listOf(bigView, editedView, otherView).forEach { coEvery { it.save() } returns true }
+		activity.editorViewModel.setCurrentFile(1, edited)
+		val provider = EditorProviderImpl(activity)
+
+		try {
+			waitForCoroutinesOf {
+				assertThat(provider.saveCurrentFile()).isTrue()
+				activity.closeFile(0) {}
+			}
+		} finally {
+			provider.dispose()
+		}
+
+		coVerify(exactly = 1) { editedView.save() }
+		coVerify(exactly = 0) { otherView.save() }
+	}
+
+	@Test
 	fun `save all skips no file when one is renamed during it`() {
 		val first = tempFolder.newFile("first.txt")
 		var edited = tempFolder.newFile("edited.txt")
@@ -416,6 +440,25 @@ class EditorFileSizeLimitTest {
 		assertThat(unsavedEdits).isEqualTo(0)
 		assertThat(DockingManager.windows.value).hasSize(1)
 		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+	}
+
+	@Test
+	fun `undock gives up when every save is followed by another edit`() {
+		ShadowSettings.setCanDrawOverlays(true)
+		val file = tempFolder.newFile("reformatted.txt")
+		var saves = 0
+		val view = addFileTab(file, modified = true)
+		coEvery { view.save() } answers {
+			// Ends the loop if nothing limits it, so that a failure is not a hang.
+			if (++saves == 50) throw RuntimeException("Saved without limit")
+			true
+		}
+
+		waitForCoroutinesOf { IdeFloatingTabController(activity).undock(0) }
+
+		assertThat(saves).isEqualTo(3)
+		assertThat(DockingManager.windows.value).isEmpty()
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(file)
 	}
 
 	@Test

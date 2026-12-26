@@ -737,7 +737,7 @@ open class EditorHandlerActivity :
 						fileTimestamps[file.absolutePath] = currentTimestamp
 						updateTabs()
 						// Without this, areFilesModified() (a cached flag, only ever recomputed as a side
-						// effect of a successful per-file write - see saveResultInternal) can stay
+						// effect of a successful per-file write - see saveEditorInternal) can stay
 						// stale-true after this reload+markAsSaved: nothing else here reflects that the
 						// buffer this loop just cleaned is no longer modified.
 						editorViewModel.areFilesModified = hasUnsavedFiles()
@@ -1600,12 +1600,15 @@ open class EditorHandlerActivity :
 		index: Int,
 		result: SaveResult,
 	) {
+		// The view, looked up before anything else suspends: a tab that closes meanwhile shifts
+		// the indices after it.
+		val editor = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return
 		// IO for the same reason as saveAllResult - and this one is reached from
 		// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
 		// dispatcher.
 		withContext(Dispatchers.IO) {
 			performFileSave {
-				if (saveResultInternal(index, result)) notifyQuickBuildOfSave()
+				if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) notifyQuickBuildOfSave()
 			}
 		}
 	}
@@ -1731,21 +1734,6 @@ open class EditorHandlerActivity :
 				cursor?.let { c -> ensurePositionVisible(c.leftLine, c.leftColumn, true) }
 			}
 		}
-	}
-
-	private suspend fun saveResultInternal(
-		index: Int,
-		result: SaveResult,
-	): Boolean {
-		if (index < 0 || index >= editorViewModel.getOpenedFileCount()) {
-			return false
-		}
-
-		// getEditorAtIndex walks the editor container, so it is resolved on Main; callers
-		// reach here from Dispatchers.IO (see saveAllAsync).
-		val frag = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return false
-		// Only a write counts here, preserving what this returned before it reported outcomes.
-		return saveEditorInternal(frag, result) == FileSaveOutcome.WRITTEN
 	}
 
 	/**
