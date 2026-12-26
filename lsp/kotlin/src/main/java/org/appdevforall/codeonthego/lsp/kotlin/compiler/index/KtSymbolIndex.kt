@@ -558,11 +558,11 @@ internal class KtSymbolIndex(
 	}
 
 	/**
-	 * Non-blocking: the current cached instance for [path] if a refresh has already completed,
+	 * Non-blocking: the current cached instance for [path] if a refresh has already succeeded,
 	 * else `null`. Safe to call while holding `project.read` (unlike [getCurrentKtFile], which may
 	 * trigger a blocking refresh that needs `project.write`).
 	 */
-	private fun getCurrentKtFileIfPresent(path: Path): KtFile? = currentFiles[path]?.getNow(null)?.ktFile
+	private fun getCurrentKtFileIfPresent(path: Path): KtFile? = currentFiles[path]?.valueNowOrNull()?.ktFile
 
 	/**
 	 * Runs [block] with the file at [path] pinned, or returns `null` if the path has no Kotlin PSI.
@@ -749,8 +749,8 @@ internal class KtSymbolIndex(
 
 	/**
 	 * Applies the edit a released pin owed [path]. No caller waits for it and [scope] has no exception
-	 * handler, so a failure is reported here rather than closing the app; the next request for [path]
-	 * relaunches a failed refresh.
+	 * handler, so a failure is reported here rather than closing the app; the next refresh or pin of
+	 * [path] relaunches a failed refresh.
 	 */
 	private suspend fun refreshOwedEdit(path: Path) {
 		try {

@@ -238,6 +238,26 @@ internal class LiveKtFilePinTest : KtLspTest() {
 		assertThat(text).isEqualTo("$content\n// edited")
 	}
 
+	@OptIn(UnpinnedKtFileAccess::class, ResolutionSideKtFileAccess::class)
+	@Test
+	fun `after a failed refresh the non-blocking doors miss instead of throwing`() {
+		val path = openDocument()
+		runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
+		bumpVersion(path, 2, "$content\n// edited")
+		env.ktSymbolIndex.incrementalDocument(path)!!.reparseOverride =
+			{ ReparseOutcome.Failed("forced by test", null) }
+		env.ktSymbolIndex.beforeParsedDocumentPublished = { error("forced by test") }
+		try {
+			val refresh = runCatching { runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) } }
+			assertThat(refresh.isFailure).isTrue()
+
+			assertThat(env.ktSymbolIndex.peekLiveKtFile(path)).isNull()
+			assertThat(env.project.read { env.ktSymbolIndex.getKtFile(path)?.text }).isEqualTo(content)
+		} finally {
+			env.ktSymbolIndex.beforeParsedDocumentPublished = null
+		}
+	}
+
 	@Test
 	fun `the pinned file must not escape its scope`() {
 		val path = openDocument()

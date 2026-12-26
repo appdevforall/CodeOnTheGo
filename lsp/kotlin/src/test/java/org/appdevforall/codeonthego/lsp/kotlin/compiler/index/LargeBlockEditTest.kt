@@ -105,8 +105,7 @@ internal class LargeBlockEditTest : KtLspTest() {
 			runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
 		}
 
-		// Peeked, because acquiring a pin would relaunch a failed refresh and hide the failure. Peeking at
-		// a failed refresh throws.
+		// Peeked, because acquiring a pin would relaunch a failed refresh and hide the failure.
 		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
 		var text: String? = null
 		while (text != edited && System.nanoTime() < deadline) {
