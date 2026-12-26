@@ -1379,6 +1379,8 @@ open class EditorHandlerActivity :
 		val index = findIndexOfEditor(editor)
 		if (index < 0) return
 		val file = editorViewModel.getOpenedFile(index)
+		// It may have been edited while it loaded. Without a file those edits cannot be saved, so do not ask.
+		editor.markAsSaved()
 		closeFile(index) {}
 		flashError(getString(string.label_value, file.name, getString(string.msg_invalid_incoming_file)))
 	}
@@ -2329,9 +2331,27 @@ open class EditorHandlerActivity :
 		}
 	}
 
+	private data class FileTab(
+		val position: Int,
+		val file: File,
+		val isModified: Boolean,
+	)
+
 	private fun updateTabs() {
 		editorActivityScope.launch {
-			val files = withContext(Dispatchers.Main) { editorViewModel.getOpenedFiles() }
+			// Read on the main thread: a recreate can clear the content while this runs.
+			val (files, fileTabs) =
+				withContext(Dispatchers.Main) {
+					val content = contentOrNull ?: return@withContext null
+					val files = editorViewModel.getOpenedFiles()
+					files to
+						(0 until content.tabs.tabCount).mapNotNull { position ->
+							// -1 for a plugin tab
+							val fileIndex = getFileIndexForTabPosition(position)
+							val file = files.getOrNull(fileIndex) ?: return@mapNotNull null
+							FileTab(position, file, getEditorAtIndex(fileIndex)?.isModified ?: false)
+						}
+				} ?: return@launch
 			val dupliCount = mutableMapOf<String, Int>()
 			val names = MutableIntObjectMap<Pair<String, Int>>()
 			val nameBuilder = UniqueNameBuilder<File>("", File.separator)
@@ -2342,14 +2362,9 @@ open class EditorHandlerActivity :
 				nameBuilder.addPath(it, it.path)
 			}
 
-			for (tabPos in 0 until content.tabs.tabCount) {
-				if (isPluginTab(tabPos)) continue
-				val fileIndex = getFileIndexForTabPosition(tabPos)
-				if (fileIndex < 0) continue
-				val file = files.getOrNull(fileIndex) ?: continue
+			for ((tabPos, file, isModified) in fileTabs) {
 				val count = dupliCount[file.name] ?: 0
 
-				val isModified = getEditorAtIndex(fileIndex)?.isModified ?: false
 				var name = if (count > 1) nameBuilder.getShortPath(file) else file.name
 				if (isModified) {
 					name = "*$name"

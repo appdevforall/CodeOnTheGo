@@ -508,7 +508,9 @@ class CodeEditorView(
 				} catch (err: IOException) {
 					log.error("Failed to read file: {}", file, err)
 					showReadFailure()
-					onReadFailed()
+					// Posted, never inline: a read that fails at once can resume inside the constructor,
+					// before the caller has set the callback or added the tab.
+					withContext(Dispatchers.Main) { onReadFailed() }
 				}
 				_binding?.rwProgress?.isVisible = false
 			}

@@ -249,10 +249,10 @@ class EditorProviderImpl(
 
 	override fun saveCurrentFile(): Boolean {
 		val activity = activity() ?: return false
-		val index = activity.editorViewModel.getCurrentFileIndex()
-		if (index < 0) return false
+		if (activity.editorViewModel.getCurrentFileIndex() < 0) return false
 		activity.lifecycleScope.launch {
-			activity.saveResult(index, SaveResult())
+			// Read here, on the main thread, as a tab may close before this runs.
+			activity.saveResult(activity.editorViewModel.getCurrentFileIndex(), SaveResult())
 		}
 		return true
 	}

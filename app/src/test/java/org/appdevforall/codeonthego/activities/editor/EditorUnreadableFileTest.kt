@@ -5,13 +5,20 @@ import android.os.Looper
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.google.common.truth.Truth.assertThat
+import com.google.common.util.concurrent.MoreExecutors
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.mockkStatic
+import io.mockk.slot
+import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.job
+import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
@@ -25,9 +32,11 @@ import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.models.OpenedFile
 import org.appdevforall.codeonthego.models.OpenedFilesCache
 import org.appdevforall.codeonthego.models.Range
+import org.appdevforall.codeonthego.plugins.extensions.FileTabMenuItem
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.ui.CodeEditorView
+import org.appdevforall.codeonthego.utils.ActionMenuUtils
 import org.appdevforall.codeonthego.utils.ImageUtils
 import org.appdevforall.codeonthego.utils.flashError
 import org.junit.After
@@ -48,6 +57,7 @@ import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSettings
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** ADFA-7836: a folder, or any file that cannot be read, must not crash the editor. */
 @RunWith(RobolectricTestRunner::class)
@@ -157,6 +167,50 @@ class EditorUnreadableFileTest {
 	}
 
 	@Test
+	fun `a tab whose read fails before it is added still closes`() {
+		// Reads on the calling thread, so the read ends inside the editor's constructor.
+		mockkStatic(THREAD_POOL_DISPATCHER)
+		every { newSingleThreadContext(any()) } answers { MoreExecutors.newDirectExecutorService().asCoroutineDispatcher() }
+		try {
+			activity.openFileAndGetIndex(unreadableFile(), null)
+		} finally {
+			unmockkStatic(THREAD_POOL_DISPATCHER)
+		}
+		waitUntil("the message is shown") { errors.isNotEmpty() }
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+	}
+
+	@Test
+	fun `a tab edited before its read fails closes without asking`() {
+		activity.openFileAndGetIndex(unreadableFile(), null)
+		edit(0)
+		waitUntil("the message is shown") { errors.isNotEmpty() }
+
+		assertThat(ShadowDialog.getLatestDialog()).isNull()
+		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+	}
+
+	@Test
+	fun `recreating the editor just after a tab opens does not crash`() {
+		val crash = AtomicReference<Throwable>()
+		val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+		Thread.setDefaultUncaughtExceptionHandler { _, error -> crash.set(error) }
+		try {
+			activity.openFileAndGetIndex(tempFolder.newFile("a.txt"), null)
+			// As a recreate does: the content goes, and the scope the tab titles are worked out in stays.
+			activity._binding = null
+			val titles = activity.editorScope().coroutineContext.job
+			waitUntil("the titles are done") { titles.children.none() }
+		} finally {
+			activity._binding = binding
+			Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+		}
+
+		assertThat(crash.get()).isNull()
+	}
+
+	@Test
 	fun `an editor given a new file before its read fails drops that file`() {
 		val renamed = tempFolder.newFile("renamed.txt")
 
@@ -210,6 +264,28 @@ class EditorUnreadableFileTest {
 
 		IdeFloatingTabController(activity).undock(1)
 		activity.closeFile(0) {}
+		waitUntil("the file is undocked") { DockingManager.windows.value.isNotEmpty() }
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(other)
+	}
+
+	@Test
+	fun `the undock menu item undocks its own file when another tab closes meanwhile`() {
+		ShadowSettings.setCanDrawOverlays(true)
+		openLoaded("a.txt")
+		openLoaded("b.txt")
+		val other = openLoaded("c.txt")
+		val items = slot<List<FileTabMenuItem>>()
+		mockkObject(ActionMenuUtils)
+		try {
+			every { ActionMenuUtils.showPopupWindow(any(), any(), capture(items)) } returns Unit
+			activity.onTabReselected(binding.content.tabs.getTabAt(1)!!)
+		} finally {
+			unmockkObject(ActionMenuUtils)
+		}
+
+		activity.closeFile(0) {}
+		items.captured.first().action()
 		waitUntil("the file is undocked") { DockingManager.windows.value.isNotEmpty() }
 
 		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(other)
@@ -319,6 +395,12 @@ class EditorUnreadableFileTest {
 		return file
 	}
 
+	private fun EditorHandlerActivity.editorScope() =
+		BaseEditorActivity::class.java
+			.getDeclaredField("editorActivityScope")
+			.apply { isAccessible = true }
+			.get(this) as CoroutineScope
+
 	private fun edit(index: Int) {
 		val editor = activity.getEditorAtIndex(index)!!.editor!!
 		editor.setText("edited")
@@ -382,6 +464,7 @@ class EditorUnreadableFileTest {
 	}
 
 	private companion object {
+		const val THREAD_POOL_DISPATCHER = "kotlinx.coroutines.ThreadPoolDispatcherKt"
 		const val FLASHBAR_UTILS = "org.appdevforall.codeonthego.utils.FlashbarActivityUtilsKt"
 	}
 }
