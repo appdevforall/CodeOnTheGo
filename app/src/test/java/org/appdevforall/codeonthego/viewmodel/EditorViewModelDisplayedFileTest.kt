@@ -100,6 +100,34 @@ class EditorViewModelDisplayedFileTest {
 	}
 
 	@Test
+	fun closingAnotherFileBehindAPluginTabKeepsTheCurrentFile() {
+		open(a)
+		open(b)
+		viewModel.displayedFileIndex = -1
+		heard.clear()
+
+		viewModel.removeFile(0)
+
+		assertThat(viewModel.getCurrentFile()).isEqualTo(b)
+		assertThat(viewModel.getCurrentFileIndex()).isEqualTo(0)
+		assertThat(heard).isEmpty()
+	}
+
+	@Test
+	fun closingTheCurrentFileBehindAPluginTabMakesItsNeighborCurrent() {
+		open(a)
+		open(b)
+		viewModel.displayedFileIndex = -1
+		heard.clear()
+
+		viewModel.removeFile(1)
+
+		assertThat(viewModel.getCurrentFile()).isEqualTo(a)
+		assertThat(viewModel.getCurrentFileIndex()).isEqualTo(0)
+		assertThat(heard).isEmpty()
+	}
+
+	@Test
 	fun closingTheLastFileReportsNoFile() {
 		open(a)
 		heard.clear()

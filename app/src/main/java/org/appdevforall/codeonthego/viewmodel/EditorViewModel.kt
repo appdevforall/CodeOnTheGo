@@ -461,6 +461,18 @@ class EditorViewModel : ViewModel() {
 				// As removeAllFiles does: no tab is left to select, so nothing else would tell the
 				// displayed-file observers that no file is shown.
 				setCurrentFile(-1, null)
+				return@updateFiles
+			}
+
+			// Behind a plugin tab, no file tab is selected afterwards to correct the current file.
+			// The displayed index stays as it is: closing a tab there shows no other file.
+			val current = getCurrentFileIndex()
+			if (index < current) {
+				mCurrentFile.value = current - 1 to getCurrentFile()
+			} else if (index == current) {
+				// The tab that the tab bar selects too, when the closed one was in front.
+				val next = (index - 1).coerceAtLeast(0)
+				mCurrentFile.value = next to files[next]
 			}
 		}
 
