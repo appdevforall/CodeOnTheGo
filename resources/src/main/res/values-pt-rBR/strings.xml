@@ -514,7 +514,7 @@
   <string name="xml_formatting_options">Opções de formatação XML</string>
   <string name="xml_formatting_options_summary">Defina as preferências de formatação para arquivos XML.</string>
   <string name="idepref_customFont_title">Usar fonte personalizada</string>
-  <string name="idepref_customFont_summary">Se ativado, o arquivo em \"/data/data/com.itsaky.androidide/files/home/.cg/ui/font.ttf\" será usado como fonte do Editor.</string>
+  <string name="idepref_customFont_summary">Se ativado, o arquivo em \"/data/data/org.appdevforall.codeonthego/files/home/.cg/ui/font.ttf\" será usado como fonte do Editor.</string>
   <string name="msg_installing_apk">Instalando APK…</string>
   <string name="msg_action_open_application">Seu aplicativo foi instalado. Deseja iniciá-lo?</string>
   <string name="msg_action_open_title_application">Aplicativo instalado</string>
@@ -917,7 +917,6 @@
   <string name="loading_project">Carregando projeto…</string>
   <string name="project_directory_invalid">%s não é uma pasta de projeto Android válida. Abra outra pasta.</string>
   <string name="open_from_folder">Abrir de uma pasta</string>
-  <string name="msg_delete_selected_project">Tem certeza de que deseja excluir o(s) projeto(s) selecionado(s)? Esta ação não pode ser desfeita.</string>
   <string name="feedback_email">feedback@appdevforall.org</string>
   <string name="no_email_apps">Nenhum aplicativo de e-mail encontrado</string>
   <string name="msg_internet_access_required">É necessário acesso à internet.</string>
@@ -1179,7 +1178,7 @@
   <string name="msg_no_file_manager">Nenhum gerenciador de arquivos encontrado</string>
   <string name="msg_plugin_manager_init_failed">Falha ao inicializar o Gerenciador de plugins: %1$s</string>
   <string name="checkbox_delete_source_after_install">Excluir o arquivo de instalação após instalar</string>
-  <string name="action_discover_plugins">Descobrir plugins</string>
+  <string name="action_discover_addons">Descobrir complementos</string>
   <string name="title_uninstall_plugin">Desinstalar plugin</string>
   <string name="msg_uninstall_plugin_confirm">Tem certeza de que deseja desinstalar \'%1$s\'?</string>
   <string name="label_plugin_name">Nome</string>
@@ -1659,3 +1658,4 @@
   <string name="initialize_git_repository">Inicializar repositório Git</string>
   <string name="git_init_failed">Falha ao inicializar o repositório Git</string>
 </resources>
+
