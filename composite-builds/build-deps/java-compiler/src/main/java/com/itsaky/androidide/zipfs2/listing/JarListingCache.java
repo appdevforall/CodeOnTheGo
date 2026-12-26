@@ -89,6 +89,17 @@ public final class JarListingCache {
 		public long modifiedNanos() {
 			return modifiedNanos;
 		}
+
+		/**
+		 * Returns whether the file at the given path has the size and modification time this snapshot
+		 * was built from.
+		 *
+		 * @throws IOException if the file's attributes cannot be read
+		 */
+		public boolean describes(Path jar) throws IOException {
+			final BasicFileAttributes attrs = Files.readAttributes(jar, BasicFileAttributes.class);
+			return isCurrent(this, attrs.size(), JarListingCache.modifiedNanos(attrs));
+		}
 	}
 
 	private static final class Listener {
@@ -110,8 +121,9 @@ public final class JarListingCache {
 	private final ConcurrentMap<String, Snapshot> entries = new ConcurrentHashMap<>();
 	/*
 	 * Snapshots dropped by clear(), for as long as a consumer holds them, so an unchanged JAR gets the
-	 * same one back and a changed one is still reported. Accessed only under the JAR's lock, except
-	 * for the containsKey check in snapshot().
+	 * same one back and a changed one is still reported. Changed only under the JAR's lock. A
+	 * snapshot moving between the two maps is put before it is removed, so the unlocked check for a
+	 * deleted JAR in snapshot() finds it in at least one.
 	 */
 	private final ConcurrentMap<String, WeakReference<Snapshot>> releasedEntries = new ConcurrentHashMap<>();
 	private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
@@ -175,11 +187,12 @@ public final class JarListingCache {
 				dropAndNotify(id, key, false);
 				current = cachedOrReleased(id);
 			}
-			releasedEntries.remove(id);
 			if (isCurrent(current, size, mtime)) {
 				entries.put(id, current);
+				releasedEntries.remove(id);
 				return current;
 			}
+			releasedEntries.remove(id);
 			final Snapshot built = new Snapshot(reader.read(key), generations.incrementAndGet(), size, mtime);
 			entries.put(id, built);
 			return built;
@@ -242,10 +255,11 @@ public final class JarListingCache {
 	}
 
 	/**
-	 * Registers a listener called with the JAR's path once for every listing that is dropped.
+	 * Registers a listener called with the JAR's path each time its listing is dropped.
 	 *
 	 * <p>The listener runs on the thread that dropped the listing, after the old listing is no
-	 * longer returned and before its replacement is built.
+	 * longer cached and before its replacement is built. After {@link #clear}, the same listing may
+	 * be cached again; see {@link #get}.
 	 */
 	public void addListener(Consumer<Path> onDropped) {
 		addListener(onDropped, onDropped);
@@ -261,7 +275,7 @@ public final class JarListingCache {
 	}
 
 	private void dropAndNotify(String id, Path key, boolean released) {
-		final Snapshot cached = entries.remove(id);
+		final Snapshot cached = entries.get(id);
 		final Snapshot dropped = cached != null ? cached : cachedOrReleased(id);
 		if (dropped == null || (released && cached == null)) {
 			return;
@@ -271,6 +285,7 @@ public final class JarListingCache {
 		} else {
 			releasedEntries.remove(id);
 		}
+		entries.remove(id);
 		RuntimeException failure = null;
 		for (Listener listener : listeners) {
 			if (cached == null && listener.onInvalidated == listener.onReleased) {

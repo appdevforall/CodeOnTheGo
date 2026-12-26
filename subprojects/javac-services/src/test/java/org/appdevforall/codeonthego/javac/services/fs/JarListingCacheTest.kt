@@ -25,6 +25,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -251,6 +252,21 @@ class JarListingCacheTest {
 		assertThat(cache.snapshot(jar)).isSameInstanceAs(held)
 		assertThat(cache.peek(jar)).isSameInstanceAs(held)
 		assertThat(builds.get()).isEqualTo(1)
+	}
+
+	@Test
+	fun `a cleared listing nothing holds is freed`() {
+		val jar = jar("a/B.class")
+		val listing = WeakReference(cache.get(jar))
+
+		cache.clear()
+		val deadline = System.nanoTime() + 10_000_000_000L
+		while (listing.get() != null && System.nanoTime() < deadline) {
+			System.gc()
+			Thread.sleep(20)
+		}
+
+		assertThat(listing.get()).isNull()
 	}
 
 	@Test

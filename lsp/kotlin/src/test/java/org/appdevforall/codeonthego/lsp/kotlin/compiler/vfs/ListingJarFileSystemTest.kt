@@ -148,6 +148,21 @@ class ListingJarFileSystemTest : KtLspTest() {
 	}
 
 	@Test
+	fun `a read after a clear fails if the jar was rewritten with the same size and entries`() {
+		val jar = writeJar("a.jar", "p/A.class" to "old")
+		val held = find(jar, "p/A.class")!!
+		val size = Files.size(jar)
+		val modified = Files.getLastModifiedTime(jar).toMillis()
+
+		cache.clear()
+		writeJar("a.jar", "p/A.class" to "new")
+		Files.setLastModifiedTime(jar, FileTime.fromMillis(modified + 10_000))
+
+		assertThat(Files.size(jar)).isEqualTo(size)
+		assertThat(runCatching { held.contentsToByteArray() }.exceptionOrNull()).isInstanceOf(IOException::class.java)
+	}
+
+	@Test
 	fun `a cleared cache refilled by another consumer keeps the files valid`() {
 		val jar = writeJar("a.jar", "p/A.class" to "a")
 		val held = find(jar, "p/A.class") as ListingJarVirtualFile

@@ -125,7 +125,7 @@ class ListingJarFileSystem(
 			if (active !== handler) return@computeIfPresent active
 			val current = cache.peek(Path.of(key))
 			when {
-				// The cache was cleared during the lookup; the JAR has not changed.
+				// Usually cleared during the lookup. If the JAR did change, the next lookup drops the handler.
 				current == null -> park(key, handler)
 
 				// Cleared, then filled again with the listing this handler holds.

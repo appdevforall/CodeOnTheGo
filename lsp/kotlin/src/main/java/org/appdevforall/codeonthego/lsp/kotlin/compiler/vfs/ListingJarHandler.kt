@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.file.Path
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 import java.util.zip.ZipException
@@ -210,7 +211,12 @@ internal class ListingJarHandler(
 		jar?.let { return it }
 		val opened = RandomAccessFile(jarPath, "r")
 		try {
-			if (opened.length() != snapshot.size()) throw IOException("$jarPath changed on disk since it was listed")
+			// Both checks: a rename can put another file at the path once this one is open.
+			if (opened.length() != snapshot.size() ||
+				!snapshot.describes(Path.of(jarPath))
+			) {
+				throw IOException("$jarPath changed on disk since it was listed")
+			}
 		} catch (e: IOException) {
 			opened.close()
 			throw e
