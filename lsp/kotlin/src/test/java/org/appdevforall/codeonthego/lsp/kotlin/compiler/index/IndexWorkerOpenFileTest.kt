@@ -36,14 +36,25 @@ internal class IndexWorkerOpenFileTest : KtLspTest() {
 	}
 
 	@Test
-	fun `a full pass skips the disk copy of an open file`(): Unit =
+	fun `a full pass skips the disk copy of an open file`() = assertDiskCopySkipped { env.ktSymbolIndex.refreshCurrentKtFile(it) }
+
+	@Test
+	fun `a full pass skips the disk copy of an open file whose refresh failed`() =
+		assertDiskCopySkipped { path ->
+			env.ktSymbolIndex.beforeParsedDocumentPublished = { error("forced by test") }
+			val refresh = runCatching { env.ktSymbolIndex.refreshCurrentKtFile(path) }
+			env.ktSymbolIndex.beforeParsedDocumentPublished = null
+			assertThat(refresh.isFailure).isTrue()
+		}
+
+	private fun assertDiskCopySkipped(refresh: suspend (Path) -> Unit): Unit =
 		runBlocking {
 			val onDisk = "package p\n\nfun onDisk() = 0\n"
 			val vf = createSourceFile("Main.kt", onDisk).virtualFile
 			val path = env.sourceRoots.first().resolve("Main.kt")
 			FileManager.onDocumentOpen(DocumentOpenEvent(path, "$onDisk\nfun onlyInBuffer() = 1\n", 1))
 			openedPath = path
-			env.ktSymbolIndex.refreshCurrentKtFile(path)
+			refresh(path)
 
 			val backing = InMemoryIndex(JvmSymbolDescriptor)
 			val sourceIndex =

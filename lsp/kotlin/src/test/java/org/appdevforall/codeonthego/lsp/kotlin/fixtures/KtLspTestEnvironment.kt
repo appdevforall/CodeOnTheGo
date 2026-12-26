@@ -1,5 +1,8 @@
 package org.appdevforall.codeonthego.lsp.kotlin.fixtures
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.indexing.InMemoryIndex
 import org.appdevforall.codeonthego.indexing.api.IndexQuery
@@ -98,6 +101,9 @@ internal class KtLspTestEnvironment(
 	 */
 	@Volatile
 	var onSymbolIndexQuery: ((IndexQuery) -> Unit)? = null
+
+	/** Parent of every job the symbol index launches, so a test can wait for one. Declared before `init`, as above. */
+	val indexJob = SupervisorJob()
 
 	private val rootByModule: Map<String, Path> =
 		moduleSpecs.map { it.name }.zip(sourceRoots).toMap()
@@ -258,6 +264,7 @@ internal class KtLspTestEnvironment(
 			fileIndex = inMemoryFileMetaIndex,
 			sourceIndex = inMemoryJvmSymbolIndex,
 			libraryIndex = inMemoryJvmSymbolIndex,
+			scope = CoroutineScope(Dispatchers.Default + indexJob),
 		)
 	}
 
