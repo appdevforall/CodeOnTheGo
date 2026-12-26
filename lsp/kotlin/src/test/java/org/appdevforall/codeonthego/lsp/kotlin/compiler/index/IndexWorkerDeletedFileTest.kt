@@ -18,10 +18,13 @@ import org.appdevforall.codeonthego.indexing.jvm.JvmSymbolIndex
 import org.appdevforall.codeonthego.indexing.jvm.KtFileMetadataDescriptor
 import org.appdevforall.codeonthego.indexing.jvm.KtFileMetadataIndex
 import org.appdevforall.codeonthego.indexing.util.BackgroundIndexer
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.backingFilePath
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.read
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.progress.ICancelChecker
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.IOException
@@ -68,6 +71,17 @@ internal class IndexWorkerDeletedFileTest : KtLspTest() {
 			indexSourceFile(env.project, ktFile, fileIndex, sourceIndex, ICancelChecker.Default(), env.ktSymbolIndex::resolvesTo)
 		}
 
+	private fun assertIndexesNothingUnreported(ktFile: KtFile) {
+		mockkStatic(Sentry::class)
+		try {
+			assertThat(index(ktFile)).isFalse()
+			assertThat(sourceIndex.findByPrefix("").toList()).isEmpty()
+			verify(exactly = 0) { Sentry.captureException(any()) }
+		} finally {
+			unmockkStatic(Sentry::class)
+		}
+	}
+
 	private fun withFailingMetadata(
 		failure: Throwable,
 		block: () -> Unit,
@@ -99,14 +113,26 @@ internal class IndexWorkerDeletedFileTest : KtLspTest() {
 		assertThat(sourceIndex.findByPrefix("").map { it.shortName }.toList()).containsExactly("kept")
 	}
 
-	// The call the edit path makes, without its debounce.
 	@Test
-	fun `indexing a deleted file writes nothing`() {
+	fun `indexing a deleted file writes nothing and reports nothing`() {
 		val gone = createSource("Gone.kt", "gone")
 		delete("Gone.kt")
 
-		assertThat(index(gone)).isFalse()
-		assertThat(sourceIndex.findByPrefix("").toList()).isEmpty()
+		assertIndexesNothingUnreported(gone)
+	}
+
+	// An edit indexes an in-memory copy, so the read that fails is the timestamp of the file backing it.
+	@Test
+	fun `indexing an edit of a deleted file writes nothing and reports nothing`() {
+		createSource("Gone.kt", "gone")
+		val edited =
+			env.project.read {
+				KtPsiFactory(env.project).createFile("Gone.kt", "package p\n\nfun edited() = 0\n")
+			}
+		edited.backingFilePath = env.sourceRoots.first().resolve("Gone.kt")
+		delete("Gone.kt")
+
+		assertIndexesNothingUnreported(edited)
 	}
 
 	@Test
