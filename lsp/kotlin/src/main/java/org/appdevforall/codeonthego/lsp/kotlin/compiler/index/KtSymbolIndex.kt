@@ -40,6 +40,7 @@ import org.jetbrains.kotlin.analysis.low.level.api.fir.file.structure.LLFirDecla
 import org.jetbrains.kotlin.analysis.low.level.api.fir.util.originalKtFile
 import org.jetbrains.kotlin.com.intellij.openapi.application.ApplicationManager
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
+import org.jetbrains.kotlin.com.intellij.openapi.util.Key
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.PsiManager
@@ -54,8 +55,12 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.slf4j.LoggerFactory
+import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -78,6 +83,26 @@ private data class RefreshTarget(
 	/** Whether [owner] is still the open document for [path]. */
 	fun isOpen(): Boolean = FileManager.getActiveDocument(path) === owner
 }
+
+/**
+ * The disk state a disk copy's text was read from, compared the way a VFS refresh compares it.
+ *
+ * ponytail: a rewrite that keeps both the size and the modification time reads as unchanged;
+ * compare a content hash if that ever matters.
+ */
+private data class DiskStamp(
+	val lastModified: FileTime,
+	val size: Long,
+)
+
+private val DISK_STAMP = Key.create<DiskStamp>("KT_LSP_DISK_STAMP")
+
+private fun Path.diskStamp(): DiskStamp? =
+	try {
+		Files.readAttributes(this, BasicFileAttributes::class.java).let { DiskStamp(it.lastModifiedTime(), it.size()) }
+	} catch (_: IOException) {
+		null
+	}
 
 /**
  * An index of symbols from Kotlin source files and JARs.
@@ -121,6 +146,7 @@ internal class KtSymbolIndex(
 			sourceIndex = sourceIndex,
 			scope = scope,
 			resolvesTo = ::resolvesTo,
+			diskCopy = ::diskCopyForIndexing,
 		)
 
 	private val scanningWorker =
@@ -538,14 +564,26 @@ internal class KtSymbolIndex(
 	internal fun isDiskCopyCached(path: Path): Boolean = ktFileCache.getIfPresent(path) != null
 
 	fun evictDiskCopy(path: Path) {
-		ktFileCache.invalidate(path)
-		if (project.isDisposed) return
-		val vf = path.toVirtualFileOrNull() ?: return
-		project.writeUnlessDisposed {
-			ApplicationManager.getApplication().runWriteAction {
-				(PsiManagerEx.getInstanceEx(project).fileManager as FileManagerImpl).setViewProvider(vf, null)
-			}
+		val vf = if (project.isDisposed) null else path.toVirtualFileOrNull()
+		if (vf == null) {
+			ktFileCache.invalidate(path)
+			return
 		}
+		project.writeUnlessDisposed {
+			ApplicationManager.getApplication().runWriteAction { dropDiskCopy(path, vf) }
+		}
+	}
+
+	/**
+	 * Drops PsiManager's copy of [vf] and the cached one. Caller holds [write] inside runWriteAction:
+	 * [getKtFile] finds and caches a copy in one [read], so no reader can cache the old copy again.
+	 */
+	private fun dropDiskCopy(
+		path: Path,
+		vf: VirtualFile,
+	) {
+		(PsiManagerEx.getInstanceEx(project).fileManager as FileManagerImpl).setViewProvider(vf, null)
+		ktFileCache.invalidate(path)
 	}
 
 	/** Drops the cached current file for [path] (e.g. on close). */
@@ -870,17 +908,53 @@ internal class KtSymbolIndex(
 			return null
 		}
 
-		val ktFile = loadKtFile(file)
-		ktFileCache.put(path, ktFile)
-		return ktFile
+		// One read section, so an eviction cannot fall between the find and the put and leave the old copy cached.
+		return project.read { diskCopy(file, path.diskStamp())?.also { ktFileCache.put(path, it) } }
 	}
 
-	private fun loadKtFile(vf: VirtualFile): KtFile =
+	/**
+	 * PsiManager's copy of [vf], stamped with [stamp] if this call created it. Read the stamp before
+	 * calling, so a write racing the load reads as a change later, never as a match. A copy that already
+	 * existed stays as it is: one created elsewhere (onFileChangedOnDisk, the Analysis API) may have read
+	 * its text before [stamp].
+	 */
+	private fun diskCopy(
+		vf: VirtualFile,
+		stamp: DiskStamp?,
+	): KtFile? =
 		project.read {
-			PsiManager
-				.getInstance(project)
-				.findFile(vf) as KtFile
+			val created = PsiManagerEx.getInstanceEx(project).fileManager.findCachedViewProvider(vf) == null
+			(PsiManager.getInstance(project).findFile(vf) as? KtFile)?.also { ktFile ->
+				if (created && stamp != null) ktFile.putUserDataIfAbsent(DISK_STAMP, stamp)
+			}
 		}
+
+	/**
+	 * The disk copy of [vf] for the indexer, reloaded first if the file changed on disk since its text
+	 * was read, or if the copy has no stamp, so when its text was read is unknown. A stale copy keeps
+	 * its old stubs and FIR but can load its tree from the new text, so FIR has no declaration for what
+	 * the indexer walks ("No fir element was found", ADFA-7561). IntelliJ reloads such a file on a VFS
+	 * refresh. This file system has none, and a build or a save writes the file with no event that
+	 * reaches here. Must not be called under [read].
+	 */
+	internal fun diskCopyForIndexing(vf: VirtualFile): KtFile? {
+		val path = vf.toNioPathOrNull()
+		val stamp = path?.diskStamp()
+		val ktFile = diskCopy(vf, stamp) ?: return null
+		if (path == null || stamp == null || ktFile.getUserData(DISK_STAMP) == stamp) return ktFile
+
+		// One write section, so no analysis sees the fresh copy while FIR still holds what it built from the old one.
+		return project.writeUnlessDisposed {
+			ApplicationManager.getApplication().runWriteAction<KtFile?> {
+				dropDiskCopy(path, vf)
+				diskCopy(vf, stamp)?.also { fresh ->
+					KaSourceModificationService
+						.getInstance(project)
+						.handleElementModification(fresh, KaElementModificationType.Unknown)
+				}
+			}
+		}
+	}
 
 	suspend fun close() {
 		packageFilesRegistration.close()

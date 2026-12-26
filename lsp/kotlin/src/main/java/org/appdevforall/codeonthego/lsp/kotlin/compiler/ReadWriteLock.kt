@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler
 
+import androidx.annotation.VisibleForTesting
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
 import org.jetbrains.kotlin.com.intellij.openapi.util.Key
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -22,6 +23,10 @@ fun <T> Project.write(fn: () -> T): T {
 	val lock = getUserData(key)!!
 	return lock.write(fn)
 }
+
+/** Whether [thread] waits for this lock, so a test can act while a writer waits behind its reader. */
+@VisibleForTesting
+internal fun Project.isQueuedOnLock(thread: Thread): Boolean = getUserData(key)!!.hasQueuedThread(thread)
 
 /**
  * Runs [fn] under the read lock and returns its result, or returns null without running it if the project is disposed.
