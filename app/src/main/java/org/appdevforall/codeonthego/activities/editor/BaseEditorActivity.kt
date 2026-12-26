@@ -1904,7 +1904,7 @@ abstract class BaseEditorActivity :
 			)
 		}
 
-		if (state == DebuggerConnectionState.AWAITING_BREAKPOINT && !debuggerViewModel.debugClient.isStopTakenOver) {
+		if (state == DebuggerConnectionState.AWAITING_BREAKPOINT && debuggerViewModel.debugClient.consumeNewStop()) {
 			// breakpoint hit, ensure IDE is in foreground
 			debuggerViewModel.switchToIde(context = this)
 		}

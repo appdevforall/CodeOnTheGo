@@ -92,18 +92,18 @@ class IDEDebugClientTakeOverTest {
 	}
 
 	@Test
-	fun givenAStopTakenOver_whenTheAppStopsAgain_thenOnlyTheNewStopBringsTheEditorToTheFront() {
+	fun givenAStop_whenTheEditorIsRecreated_thenOnlyANewStopBringsItToTheFront() {
 		val location = Location(Source("Main.java", "/p/Main.java"), 3)
 
 		client.onTakeOver(app, DebugStop.At("7", location))
-		assertThat(client.isStopTakenOver).isTrue()
+		assertThat(client.consumeNewStop()).isFalse()
 
 		client.onBreakpointHit(BreakpointHitEvent(app, "7", location))
-		assertThat(client.isStopTakenOver).isFalse()
+		assertThat(client.consumeNewStop()).isTrue()
+		assertThat(client.consumeNewStop()).isFalse()
 
-		client.onTakeOver(app, DebugStop.At("7", location))
 		client.onStep(StepEvent(app, "7", location))
-		assertThat(client.isStopTakenOver).isFalse()
+		assertThat(client.consumeNewStop()).isTrue()
 	}
 
 	private fun thread(id: String): ThreadInfo {

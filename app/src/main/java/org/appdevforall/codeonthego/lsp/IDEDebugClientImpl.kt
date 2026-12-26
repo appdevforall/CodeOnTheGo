@@ -40,6 +40,7 @@ import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -80,14 +81,14 @@ class IDEDebugClientImpl(
 			viewModel.setConnectionState(value)
 		}
 
+	private val newStop = AtomicBoolean(false)
+
 	/**
-	 * True while the current breakpoint stop was taken over from an earlier editor. The user has just
-	 * opened this editor, so it is not brought to the front again: that second resume lands while the
-	 * project opens and leaves the editor showing a build that never ends (ADFA-7758).
+	 * True once for each breakpoint hit or step. A recreated editor sees the same stop again but gets
+	 * false, so it is not brought to the front: that second resume lands while the project opens and
+	 * can leave the editor showing a build that never ends (ADFA-7758).
 	 */
-	@Volatile
-	var isStopTakenOver = false
-		private set
+	fun consumeNewStop() = newStop.getAndSet(false)
 
 	val debugeePackage: String
 		get() = viewModel.debugeePackage
@@ -290,7 +291,8 @@ class IDEDebugClientImpl(
 	override fun onBreakpointHit(event: BreakpointHitEvent) {
 		logger.debug("onBreakpointHit: {}", event)
 
-		isStopTakenOver = false
+		// Before the state: the editor reads this when the state changes.
+		newStop.set(true)
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -298,7 +300,8 @@ class IDEDebugClientImpl(
 	override fun onStep(event: StepEvent) {
 		logger.debug("onStep: {}", event)
 
-		isStopTakenOver = false
+		// Before the state: the editor reads this when the state changes.
+		newStop.set(true)
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -352,8 +355,6 @@ class IDEDebugClientImpl(
 			}
 
 			is DebugStop.At -> {
-				// Before the state: the editor reads this when the state changes.
-				isStopTakenOver = true
 				connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 				launchUpdateThreadInfo(client, stop.threadId) { openLocation(stop.location) }
 			}
