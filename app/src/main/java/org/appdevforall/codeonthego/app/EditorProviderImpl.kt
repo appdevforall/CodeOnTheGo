@@ -17,6 +17,8 @@ import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.plugins.manager.services.IdeEditorServiceImpl
 import org.appdevforall.codeonthego.plugins.services.CursorPosition
 import org.appdevforall.codeonthego.plugins.services.SelectionRange
+import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.flashError
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
@@ -252,7 +254,12 @@ class EditorProviderImpl(
 		// The file at the time of the call, which is the one the plugin's access was checked for:
 		// another tab may close or be selected before the save runs.
 		val file = getCurrentFile() ?: return false
-		activity.lifecycleScope.launch { activity.saveFileResult(file) }
+		activity.lifecycleScope.launch {
+			val outcome = AtomicReference(FileSaveOutcome.FAILED)
+			activity.saveFileResult(file, outcome)
+			// Not the return value, which is also false for a tab closed meanwhile.
+			if (outcome.get() == FileSaveOutcome.FAILED) activity.flashError(R.string.save_failed)
+		}
 		return true
 	}
 

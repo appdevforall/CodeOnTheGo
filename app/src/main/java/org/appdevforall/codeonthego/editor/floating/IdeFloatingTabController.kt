@@ -1,6 +1,7 @@
 
 package org.appdevforall.codeonthego.editor.floating
 
+import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.lifecycle.Lifecycle
@@ -17,6 +18,8 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
 import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.slf4j.LoggerFactory
+
+private val log = LoggerFactory.getLogger(IdeFloatingTabController::class.java)
 
 /**
  * Bridges the editor activity to the floating-window system: turns an editor file tab into a
@@ -49,16 +52,15 @@ class IdeFloatingTabController(
 
 		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
-			val wasModified = panel.isModified
-			val saved = panel.save()
-			if (wasModified && !saved) {
+			val saved = trySave(file.name, panel.isModified, panel::save)
+			// Not fileIndex: another tab, or this one, may have closed during the save.
+			val index = activity.findIndexOfEditor(panel)
+			if (index < 0) return@launch
+			if (!saved) {
 				Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
 				return@launch
 			}
 			panel.markAsSaved()
-			// Not fileIndex: another tab, or this one, may have closed during the save.
-			val index = activity.findIndexOfEditor(panel)
-			if (index < 0) return@launch
 			activity.closeFile(index) {}
 			DockingManager.undock(
 				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
@@ -173,21 +175,16 @@ class IdeFloatingTabController(
 		}
 	}
 
-	private suspend fun savePanel(panel: EditorPanelDockableContent): Boolean =
-		try {
-			panel.save()
-		} catch (e: CancellationException) {
-			throw e
-		} catch (e: Exception) {
-			log.error("Failed to save floating panel '{}' for the project close", panel.title, e)
-			false
-		}
+	private suspend fun savePanel(panel: EditorPanelDockableContent): Boolean = trySave(panel.title, panel.isModified, panel::save)
 
 	private fun onEvent(event: DockingEvent) {
 		when (val content = event.content) {
 			is EditorPanelDockableContent -> {
 				activity.lifecycleScope.launch {
-					content.save()
+					if (!savePanel(content)) {
+						// The window is already gone, so its edits go with it.
+						showSaveFailed(activity, content.title)
+					}
 					content.release()
 					if (event is DockingEvent.Redock) {
 						bringIdeToFront()
@@ -224,8 +221,31 @@ class IdeFloatingTabController(
 				.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
 		)
 	}
+}
 
-	private companion object {
-		private val log = LoggerFactory.getLogger(IdeFloatingTabController::class.java)
+/**
+ * Runs [save], which throws when the write fails and returns `false` when it wrote nothing.
+ *
+ * @return `false` if something had to be written and was not. An unmodified file counts as saved.
+ */
+internal suspend fun trySave(
+	name: String,
+	isModified: Boolean,
+	save: suspend () -> Boolean,
+): Boolean =
+	try {
+		save() || !isModified
+	} catch (e: CancellationException) {
+		throw e
+	} catch (e: Exception) {
+		log.error("Failed to save '{}'", name, e)
+		false
 	}
+
+internal fun showSaveFailed(
+	context: Context,
+	name: String,
+) {
+	val message = context.getString(R.string.label_value, name, context.getString(R.string.save_failed))
+	Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
 }

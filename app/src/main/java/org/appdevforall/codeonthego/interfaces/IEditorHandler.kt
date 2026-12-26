@@ -99,7 +99,8 @@ interface IEditorHandler {
 	)
 
 	/**
-	 * Save all files and get the [SaveResult].
+	 * Save all files and get the [SaveResult]. Tries every file, then throws the first failure, so a
+	 * caller that needs every file on disk (a build) stops.
 	 *
 	 * @param progressConsumer A function which consumes the progress of the save operation. The first
 	 * parameter of the function is the current save progress (saved file count) and the second parameter
