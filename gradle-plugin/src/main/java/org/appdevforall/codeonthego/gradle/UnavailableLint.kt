@@ -1,10 +1,13 @@
 package org.appdevforall.codeonthego.gradle
 
 import org.gradle.api.Task
-import org.gradle.api.file.FileCollection
+import org.gradle.api.artifacts.Configuration
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.invocation.Gradle
 import org.gradle.api.logging.Logger
+import org.gradle.internal.exceptions.MultiCauseException
+import java.io.IOException
 
 internal const val LINT_UNAVAILABLE_MESSAGE =
 	"Code On The Go: Android lint was skipped. Its libraries are not included in Code On The Go " +
@@ -15,7 +18,7 @@ private const val AGP_LINT_PACKAGE = "com.android.build.gradle.internal.lint."
 private const val AGP_EXTRACT_ANNOTATIONS = "com.android.build.gradle.tasks.ExtractAnnotations"
 
 /**
- * Skips AGP's lint tasks, with a message, when lint's own libraries cannot be resolved. The IDE
+ * Skips AGP's lint tasks, with a message, when lint's own libraries cannot be downloaded. The IDE
  * does not ship them (ADFA-7805), and `build`, `check` and release builds run lint too, so an
  * offline build would otherwise fail in all of them. Whoever can download lint keeps it.
  *
@@ -33,8 +36,9 @@ internal fun Gradle.skipLintWhenUnavailable(logger: Logger) {
 		val lintTasks = graph.allTasks.filter { it.isAgpLintTask() }
 		val annotationTasks = graph.allTasks.filter { it.isAgpAnnotationExtraction() }
 		val tasks = lintTasks + annotationTasks
-		if (tasks.mapNotNull { it.lintToolClasspath() }.all { it.isResolvable() }) return@whenReady
+		val failure = tasks.firstNotNullOfOrNull { it.lintDownloadFailure() } ?: return@whenReady
 
+		logger.info("Android lint is not available", failure)
 		if (lintTasks.isNotEmpty()) logger.warn(LINT_UNAVAILABLE_MESSAGE)
 		lintTasks.forEach { it.enabled = false }
 		annotationTasks.forEach { it.skipAnnotationExtraction() }
@@ -69,13 +73,34 @@ internal fun Task.skipAnnotationExtraction() {
 }
 
 /**
- * The libraries this task loads lint from, or null for a task that only handles its reports. AGP's
- * `getLintTool().getClasspath()` is internal, so an AGP without it leaves the task as it is.
+ * Why the libraries this task loads lint from cannot be downloaded, or null. Null also for any other
+ * failure, such as a lint version that does not exist: the task then runs, and fails with Gradle's
+ * own message. Resolves copies, since AGP warns about resolving its configuration this early, and
+ * fails if `android.dependencyResolutionAtConfigurationTime.disallow` is set.
  */
-internal fun Task.lintToolClasspath(): FileCollection? =
+internal fun Task.lintDownloadFailure(): Throwable? =
+	lintToolConfigurations().firstNotNullOfOrNull { configuration ->
+		val copy = project.configurations.detachedConfiguration(*configuration.allDependencies.toTypedArray())
+		runCatching { copy.files }
+			.exceptionOrNull()
+			?.takeIf { it.isDownloadFailure(project.gradle.startParameter.isOffline) }
+	}
+
+/**
+ * Empty for a task that only handles lint's reports. AGP's `getLintTool().getClasspath()` is
+ * internal, so an AGP without it leaves the task as it is.
+ */
+internal fun Task.lintToolConfigurations(): List<Configuration> =
 	runCatching {
 		val lintTool = javaClass.getMethod("getLintTool").invoke(this)
-		lintTool.javaClass.getMethod("getClasspath").invoke(lintTool) as FileCollection
-	}.getOrNull()
+		val classpath = lintTool.javaClass.getMethod("getClasspath").invoke(lintTool) as ConfigurableFileCollection
+		classpath.from.filterIsInstance<Configuration>()
+	}.getOrDefault(emptyList())
 
-internal fun FileCollection.isResolvable(): Boolean = runCatching { files }.isSuccess
+/** Offline, Gradle reports every library it does not have the same way, whatever the reason. */
+internal fun Throwable.isDownloadFailure(offline: Boolean): Boolean = offline || hasCause { it is IOException }
+
+private fun Throwable.hasCause(matches: (Throwable) -> Boolean): Boolean {
+	val causes = (this as? MultiCauseException)?.causes ?: listOfNotNull(cause)
+	return matches(this) || causes.any { it.hasCause(matches) }
+}

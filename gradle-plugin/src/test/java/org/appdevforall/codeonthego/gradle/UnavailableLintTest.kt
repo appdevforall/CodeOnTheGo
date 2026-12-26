@@ -5,12 +5,15 @@ import com.android.build.gradle.internal.lint.AndroidLintTextOutputTask
 import com.android.build.gradle.tasks.ExtractAnnotations
 import com.google.common.truth.Truth.assertThat
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.internal.TaskInternal
+import org.gradle.internal.exceptions.DefaultMultiCauseException
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.net.ConnectException
 
 class UnavailableLintTest {
 	private val project: Project = ProjectBuilder.builder().build()
@@ -27,21 +30,25 @@ class UnavailableLintTest {
 	}
 
 	@Test
-	fun `the lint classpath is read from the tasks that load lint`() {
+	fun `the lint libraries are read from the tasks that load lint`() {
+		val lint = project.configurations.create("androidLintTool")
 		val analyze = project.tasks.register("lintAnalyzeDebug", AndroidLintAnalysisTask::class.java).get()
 		val report = project.tasks.register("lintDebug", AndroidLintTextOutputTask::class.java).get()
+		analyze.lintTool.classpath.from(lint)
 
-		assertThat(analyze.lintToolClasspath()).isSameInstanceAs(analyze.lintTool.classpath)
-		assertThat(report.lintToolClasspath()).isNull()
+		assertThat(analyze.lintToolConfigurations()).containsExactly(lint)
+		assertThat(report.lintToolConfigurations()).isEmpty()
 	}
 
 	@Test
-	fun `a library's annotation extraction is recognised, and its lint classpath is read`() {
+	fun `a library's annotation extraction is recognised, and its lint libraries are read`() {
+		val lint = project.configurations.create("androidLintTool")
 		val extract = project.tasks.register("extractDebugAnnotations", ExtractAnnotations::class.java).get()
+		extract.lintTool.classpath.from(lint)
 
 		assertThat(extract.isAgpAnnotationExtraction()).isTrue()
 		assertThat(extract.isAgpLintTask()).isFalse()
-		assertThat(extract.lintToolClasspath()).isSameInstanceAs(extract.lintTool.classpath)
+		assertThat(extract.lintToolConfigurations()).containsExactly(lint)
 	}
 
 	@Test
@@ -62,16 +69,28 @@ class UnavailableLintTest {
 	}
 
 	@Test
-	fun `a classpath is resolvable only when every library is found`(
+	fun `a missing lint library is a download failure offline, a wrong version online is not`(
 		@TempDir repo: File,
 	) {
 		project.repositories.maven { it.url = repo.toURI() }
-		val missing =
-			project.configurations.detachedConfiguration(
-				project.dependencies.create("com.android.tools.lint:lint-gradle:32.3.1"),
-			)
+		val lint = project.configurations.create("androidLintTool")
+		val analyze = project.tasks.register("lintAnalyzeDebug", AndroidLintAnalysisTask::class.java).get()
+		analyze.lintTool.classpath.from(lint)
+		assertThat(analyze.lintDownloadFailure()).isNull()
 
-		assertThat(missing.isResolvable()).isFalse()
-		assertThat(project.files(repo).isResolvable()).isTrue()
+		project.dependencies.add(lint.name, "com.android.tools.lint:lint-gradle:99.9.9")
+		assertThat(analyze.lintDownloadFailure()).isNull()
+
+		project.gradle.startParameter.isOffline = true
+		assertThat(analyze.lintDownloadFailure()).isNotNull()
+	}
+
+	@Test
+	fun `online, only a failure caused by the connection is a download failure`() {
+		val noConnection = GradleException("Could not GET", ConnectException("Connection refused"))
+		val notFound = GradleException("Could not find lint-gradle")
+
+		assertThat(DefaultMultiCauseException("", notFound, noConnection).isDownloadFailure(offline = false)).isTrue()
+		assertThat(DefaultMultiCauseException("", notFound).isDownloadFailure(offline = false)).isFalse()
 	}
 }
