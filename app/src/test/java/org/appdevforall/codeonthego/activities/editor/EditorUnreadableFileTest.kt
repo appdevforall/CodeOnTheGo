@@ -179,13 +179,14 @@ class EditorUnreadableFileTest {
 		openLoaded("a.txt")
 		val asked = openLoaded("b.txt")
 		edit(1)
+		val tabs = binding.content.tabs
+		tabs.selectTab(tabs.getTabAt(1))
 		val provider = EditorProviderImpl(activity)
 		try {
 			// Off the main thread, so the save starts only after the next line.
 			thread { provider.saveCurrentFile() }.join()
-			binding.content.tabs
-				.getTabAt(0)!!
-				.select()
+			tabs.selectTab(tabs.getTabAt(0))
+			assertThat(activity.editorViewModel.getCurrentFileIndex()).isEqualTo(0)
 
 			waitUntil("the file is saved") { asked.readText() == "edited" }
 		} finally {
