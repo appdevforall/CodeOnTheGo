@@ -46,6 +46,7 @@ import io.github.rosemoe.sora.widget.DirectAccessProps
 import io.github.rosemoe.sora.widget.REGION_LINE_NUMBER
 import io.github.rosemoe.sora.widget.component.Magnifier
 import io.github.rosemoe.sora.widget.resolveTouchRegion
+import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -507,6 +508,7 @@ class CodeEditorView(
 					}
 				} catch (err: IOException) {
 					log.error("Failed to read file: {}", file, err)
+					Sentry.captureException(err)
 					showReadFailure()
 					// Posted, never inline: a read that fails at once can resume inside the constructor,
 					// before the caller has set the callback or added the tab.

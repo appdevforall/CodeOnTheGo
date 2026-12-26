@@ -22,6 +22,7 @@ import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.app.EditorProviderImpl
 import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
@@ -40,6 +41,7 @@ import org.appdevforall.codeonthego.utils.ActionMenuUtils
 import org.appdevforall.codeonthego.utils.ImageUtils
 import org.appdevforall.codeonthego.utils.flashError
 import org.junit.After
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -58,6 +60,7 @@ import org.robolectric.shadows.ShadowSettings
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /** ADFA-7836: a folder, or any file that cannot be read, must not crash the editor. */
 @RunWith(RobolectricTestRunner::class)
@@ -135,6 +138,59 @@ class EditorUnreadableFileTest {
 		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(file)
 		waitUntil("the other file loads") { editorText(0) == "text" }
 		assertThat(errors).isEmpty()
+	}
+
+	@Test
+	fun `restoring tabs reports a selected file that cannot be read only once`() {
+		val unreadable = tempFolder.newFile("denied.txt").apply { setReadable(false) }
+		assumeFalse("root can read any file", unreadable.canRead())
+		val others = List(3) { tempFolder.newFile("$it.txt") }
+		val cache =
+			OpenedFilesCache(
+				projectPath = ProjectManagerImpl.getInstance().projectDirPath,
+				selectedFile = unreadable.absolutePath,
+				allFiles = (listOf(unreadable) + others).map { OpenedFile(it.absolutePath, Range(Range.NONE)) },
+			)
+
+		restoreTabs(cache)
+
+		assertThat(errors.single()).contains("denied.txt")
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactlyElementsIn(others)
+	}
+
+	@Test
+	fun `restoring tabs selects the tab that was selected`() {
+		val files = List(3) { tempFolder.newFile("$it.txt") }
+		val cache =
+			OpenedFilesCache(
+				projectPath = ProjectManagerImpl.getInstance().projectDirPath,
+				selectedFile = files[1].absolutePath,
+				allFiles = files.map { OpenedFile(it.absolutePath, Range(Range.NONE)) },
+			)
+
+		restoreTabs(cache)
+
+		assertThat(binding.content.tabs.selectedTabPosition).isEqualTo(1)
+		assertThat(activity.editorViewModel.getCurrentFile()).isEqualTo(files[1])
+	}
+
+	@Test
+	fun `a plugin saves the file that was current when it asked`() {
+		openLoaded("a.txt")
+		val asked = openLoaded("b.txt")
+		edit(1)
+		val provider = EditorProviderImpl(activity)
+		try {
+			// Off the main thread, so the save starts only after the next line.
+			thread { provider.saveCurrentFile() }.join()
+			binding.content.tabs
+				.getTabAt(0)!!
+				.select()
+
+			waitUntil("the file is saved") { asked.readText() == "edited" }
+		} finally {
+			provider.dispose()
+		}
 	}
 
 	@Test

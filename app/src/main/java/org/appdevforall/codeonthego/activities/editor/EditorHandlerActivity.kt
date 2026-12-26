@@ -838,8 +838,6 @@ open class EditorHandlerActivity :
 		lifecycleScope.launch(Dispatchers.IO) {
 			// isFile, not exists: a tab's file can have been replaced by a folder since.
 			val existingFiles = cache.allFiles.filter { File(it.filePath).isFile }
-			val selectedFileExists = File(cache.selectedFile).isFile
-
 			if (existingFiles.isEmpty()) return@launch
 
 			withContext(Dispatchers.Main) {
@@ -848,9 +846,11 @@ open class EditorHandlerActivity :
 					openFile(File(file.filePath), file.selection)
 				}
 
-				if (selectedFileExists) {
-					openFile(File(cache.selectedFile))
-				}
+				// Not openFile: its tab may have closed by now because the file could not be read, and
+				// opening it again would fail, and say so, a second time.
+				val selectedFile = File(cache.selectedFile)
+				val selectedIndex = findIndexOfEditorByFile(selectedFile)
+				if (selectedIndex >= 0) selectFileTab(selectedIndex, selectedFile)
 			}
 		}
 	}
@@ -1290,14 +1290,7 @@ open class EditorHandlerActivity :
 			val fileIndex = openFileAndGetIndex(file, range)
 			if (fileIndex < 0) return@withContext null
 
-			editorViewModel.startDrawerOpened = false
-			editorViewModel.setCurrentFile(fileIndex, file)
-
-			val tabPosition = getTabPositionForFileIndex(fileIndex)
-			val tab = content.tabs.getTabAt(tabPosition)
-			if (tab != null && !tab.isSelected) {
-				tab.select()
-			}
+			selectFileTab(fileIndex, file)
 
 			return@withContext try {
 				getEditorAtIndex(fileIndex)
@@ -1306,6 +1299,19 @@ open class EditorHandlerActivity :
 				null
 			}
 		}
+
+	private fun selectFileTab(
+		fileIndex: Int,
+		file: File,
+	) {
+		editorViewModel.startDrawerOpened = false
+		editorViewModel.setCurrentFile(fileIndex, file)
+
+		val tab = contentOrNull?.tabs?.getTabAt(getTabPositionForFileIndex(fileIndex))
+		if (tab != null && !tab.isSelected) {
+			tab.select()
+		}
+	}
 
 	fun openFileAsync(
 		file: File,
@@ -1570,22 +1576,6 @@ open class EditorHandlerActivity :
 			}
 		}
 
-	override suspend fun saveResult(
-		index: Int,
-		result: SaveResult,
-	) {
-		// First, while the caller's index is still right.
-		val editor = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return
-		// IO for the same reason as saveAllResult - and this one is reached from
-		// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
-		// dispatcher.
-		withContext(Dispatchers.IO) {
-			performFileSave {
-				if (saveResultInternal(editor, result)) notifyQuickBuildOfSave()
-			}
-		}
-	}
-
 	/**
 	 * Tells the Quick Build session a save wrote something, which clears a failed-start error
 	 * tone on the bolt. A no-op in every other session state, and it never starts a build - a
@@ -1827,7 +1817,7 @@ open class EditorHandlerActivity :
 		//
 		// areFilesModified is the fallback rather than a bare `true` because it is retained across
 		// activity recreation and is only ever recomputed while the binding is alive (see
-		// saveResult's contentOrNull-guarded block), so it holds the last state actually observed
+		// saveEditorInternal's contentOrNull-guarded block), so it holds the last state actually observed
 		// rather than a stale-by-construction guess. It is coarser -- one flag for all open files,
 		// not per-file -- which can over-report for a narrowed [files] set; over-reporting blocks a
 		// close, under-reporting loses the buffer.

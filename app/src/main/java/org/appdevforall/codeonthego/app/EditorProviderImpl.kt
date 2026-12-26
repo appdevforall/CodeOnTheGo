@@ -14,7 +14,6 @@ import org.appdevforall.codeonthego.editor.ui.IDEEditor
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.models.Range
-import org.appdevforall.codeonthego.models.SaveResult
 import org.appdevforall.codeonthego.plugins.manager.services.IdeEditorServiceImpl
 import org.appdevforall.codeonthego.plugins.services.CursorPosition
 import org.appdevforall.codeonthego.plugins.services.SelectionRange
@@ -249,10 +248,10 @@ class EditorProviderImpl(
 
 	override fun saveCurrentFile(): Boolean {
 		val activity = activity() ?: return false
-		if (activity.editorViewModel.getCurrentFileIndex() < 0) return false
+		// The editor, not its tab number: another tab may close or be selected before the save runs.
+		val editor = activity.getEditorAtIndex(activity.editorViewModel.getCurrentFileIndex()) ?: return false
 		activity.lifecycleScope.launch {
-			// Read here, on the main thread, as a tab may close before this runs.
-			activity.saveResult(activity.editorViewModel.getCurrentFileIndex(), SaveResult())
+			editor.file?.let { activity.saveFileResult(it) }
 		}
 		return true
 	}
