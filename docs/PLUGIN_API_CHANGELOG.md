@@ -821,8 +821,25 @@ Map any commit to the release that first shipped it:
 git tag --list --contains <sha> | grep -E '^[0-9]{2}\.[0-9]{2}$' | sort -V | head -1
 ```
 
-When a release is tagged, replace its bucket's `unreleased` with the tag date and move
-any entry the tag does not contain up to the next bucket. The release tags are
-lightweight, so the tag date is the tagged commit's date (`git log -1 --format=%cs <tag>`).
-Do this at every release tag: nothing automates or checks it, and when it was skipped
-from 26.41 to 26.48, entries sat up to four releases too early (ADFA-7211).
+When a release is tagged, replace its bucket's `YY.WW — unreleased` heading with
+`<tag> — <date>`, move any entry the tag does not contain up to a new
+`### YY.WW — unreleased` bucket above it, and set those entries' floors to the release
+that ships them. The release tags are lightweight, so the tag date is the tagged
+commit's date (`git log -1 --format=%cs <tag>`). When this was skipped from 26.41 to
+26.48, entries sat up to four releases too early (ADFA-7211).
+
+## Keeping this doc current
+
+CI enforces two rules (`scripts/check-plugin-api-changelog.sh`, in the "Run checks"
+job, which the required "Build Universal APK" check waits on). For any change under
+`plugin-api/src/main/` or `plugin-api/api/`:
+
+- it must add a line inside the top bucket, which must be `### YY.WW — unreleased`;
+- no entry in that bucket may already ship in a release tag. The first plugin API
+  change after a release renames the bucket as above.
+
+A change plugin authors cannot see (a comment, a reformat) opts out with a commit
+trailer that gives a reason: `Plugin-API-Changelog: none - <reason>`. The gate cannot
+see changes outside `plugin-api/` that plugins notice (manifest keys, permission
+strings, plugin-manager loading rules, service behaviour in `app/`): add those entries
+yourself. `scripts/test-check-plugin-api-changelog.sh` is the gate's self-test.
