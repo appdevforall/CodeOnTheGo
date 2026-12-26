@@ -24,6 +24,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.text.TextUtils
+import android.text.format.Formatter
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -31,6 +32,7 @@ import android.view.ViewGroup.LayoutParams
 import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.TextView
+import androidx.annotation.PluralsRes
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.AlertDialog
 import androidx.collection.MutableIntObjectMap
@@ -141,6 +143,9 @@ import org.appdevforall.codeonthego.tasks.executeAsync
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
 import org.appdevforall.codeonthego.ui.ARCHIVE_EXTENSIONS
 import org.appdevforall.codeonthego.ui.CodeEditorView
+import org.appdevforall.codeonthego.ui.MAX_EDITOR_FILE_BYTES
+import org.appdevforall.codeonthego.ui.isArchive
+import org.appdevforall.codeonthego.ui.isTooLargeForEditor
 import org.appdevforall.codeonthego.utils.DeepLinkProjectLookup
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
 import org.appdevforall.codeonthego.utils.DialogUtils.showConfirmationDialog
@@ -515,7 +520,7 @@ open class EditorHandlerActivity :
 	override fun onPause() {
 		super.onPause()
 		// Record timestamps for all currently open files before saving the cache
-		val openFiles = editorViewModel.getOpenedFiles()
+		val openFiles = editorViewModel.getOpenedFiles().toList()
 		lifecycleScope.launch(Dispatchers.IO) {
 			openFiles.forEach { file ->
 				// Note: Using the file's absolutePath as the key
@@ -687,18 +692,40 @@ open class EditorHandlerActivity :
 	 * false). A clean buffer may still have undo history after [IDEEditor.markUnmodified] / save; we
 	 * reload anyway so external edits are not ignored. Never replaces buffers with unsaved edits.
 	 *
+	 * A file that outgrew the editor's size limit is never read, because loading it can exhaust the
+	 * app's memory (ADFA-7479). Its tab is closed with a message, unless it has unsaved edits: those
+	 * stay, even with [force].
+	 *
 	 * @param force If true, reloads even if the buffer is modified or the timestamp hasn't changed.
 	 */
 	fun checkForExternalFileChanges(force: Boolean = false) {
-		val openFiles = editorViewModel.getOpenedFiles()
+		// A copy: getOpenedFiles() is a live view, and this loop can close tabs.
+		val openFiles = editorViewModel.getOpenedFiles().toList()
 		if (openFiles.isEmpty() || (fileTimestamps.isEmpty() && !force)) return
 
 		lifecycleScope.launch(Dispatchers.IO) {
+			val closedFiles = mutableListOf<File>()
+			val keptFiles = mutableListOf<File>()
 			openFiles.forEach { file ->
+				// An archive's tab shows a listing; reloading would replace it with the raw bytes.
+				if (file.isArchive) return@forEach
+
 				val lastKnownTimestamp = fileTimestamps[file.absolutePath] ?: 0L
 				val currentTimestamp = file.lastModified()
 
 				if (currentTimestamp > lastKnownTimestamp || force) {
+					if (file.isTooLargeForEditor()) {
+						withContext(Dispatchers.Main) {
+							val editorView = getEditorForFile(file) ?: return@withContext
+							if (editorView.isModified) {
+								keptFiles += file
+							} else {
+								closeFile(findIndexOfEditorByFile(file)) {}
+								closedFiles += file
+							}
+						}
+						return@forEach
+					}
 					val newContent = runCatching { file.readText() }.getOrNull() ?: return@forEach
 					withContext(Dispatchers.Main) {
 						val editorView = getEditorForFile(file) ?: return@withContext
@@ -710,14 +737,34 @@ open class EditorHandlerActivity :
 						fileTimestamps[file.absolutePath] = currentTimestamp
 						updateTabs()
 						// Without this, areFilesModified() (a cached flag, only ever recomputed as a side
-						// effect of a successful per-file write - see saveResultInternal) can stay
+						// effect of a successful per-file write - see saveEditorInternal) can stay
 						// stale-true after this reload+markAsSaved: nothing else here reflects that the
 						// buffer this loop just cleaned is no longer modified.
 						editorViewModel.areFilesModified = hasUnsavedFiles()
 					}
 				}
 			}
+			withContext(Dispatchers.Main) {
+				if (closedFiles.isNotEmpty()) flashTooLarge(R.plurals.msg_files_too_large_closed, closedFiles)
+				if (keptFiles.isNotEmpty()) flashTooLarge(R.plurals.msg_files_too_large_kept, keptFiles)
+			}
 		}
+	}
+
+	/** Returns true, after telling the user why, if [file] is too large to load in the editor. */
+	internal fun refuseIfTooLarge(file: File): Boolean {
+		if (!file.isTooLargeForEditor()) return false
+		log.warn("Cannot open {} as it is too large. File size: {} bytes", file, file.length())
+		flashTooLarge(R.plurals.msg_files_too_large_to_open, listOf(file))
+		return true
+	}
+
+	private fun flashTooLarge(
+		@PluralsRes message: Int,
+		files: List<File>,
+	) {
+		val limit = Formatter.formatShortFileSize(this, MAX_EDITOR_FILE_BYTES)
+		flashError(resources.getQuantityString(message, files.size, files.joinToString { it.name }, limit))
 	}
 
 	override fun saveOpenedFiles() {
@@ -836,19 +883,25 @@ open class EditorHandlerActivity :
 		}
 
 		lifecycleScope.launch(Dispatchers.IO) {
-			val existingFiles = cache.allFiles.filter { File(it.filePath).exists() }
-			val selectedFileExists = File(cache.selectedFile).exists()
-
-			if (existingFiles.isEmpty()) return@launch
+			val (tooLargeFiles, filesToOpen) =
+				cache.allFiles
+					.filter { File(it.filePath).exists() }
+					.partition { File(it.filePath).isTooLargeForEditor() }
+			val selectedFile = File(cache.selectedFile)
+			val canSelectFile = selectedFile.exists() && !selectedFile.isTooLargeForEditor()
 
 			withContext(Dispatchers.Main) {
 				if (contentOrNull == null) return@withContext
-				existingFiles.forEach { file ->
+				// One message for all of them, rather than one per tab from openFile.
+				if (tooLargeFiles.isNotEmpty()) {
+					flashTooLarge(R.plurals.msg_files_too_large_to_open, tooLargeFiles.map { File(it.filePath) })
+				}
+				filesToOpen.forEach { file ->
 					openFile(File(file.filePath), file.selection)
 				}
 
-				if (selectedFileExists) {
-					openFile(File(cache.selectedFile))
+				if (filesToOpen.isNotEmpty() && canSelectFile) {
+					openFile(selectedFile)
 				}
 			}
 		}
@@ -1318,7 +1371,7 @@ open class EditorHandlerActivity :
 			return openedFileIndex
 		}
 
-		if (!file.exists()) {
+		if (!file.exists() || refuseIfTooLarge(file)) {
 			return -1
 		}
 
@@ -1528,9 +1581,13 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
-				for (i in 0 until editorViewModel.getOpenedFileCount()) {
-					if (saveResultInternal(i, result)) wrote = true
-					progressConsumer?.invoke(i + 1, editorViewModel.getOpenedFileCount())
+				// The views, not their indices or files: during the loop a tab can close, which shifts
+				// the indices after it, or its file can be renamed.
+				val editors =
+					withContext(Dispatchers.Main.immediate) { editorViewModel.getOpenedFiles().mapNotNull(::getEditorForFile) }
+				editors.forEachIndexed { i, editor ->
+					if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) wrote = true
+					progressConsumer?.invoke(i + 1, editors.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
@@ -1543,12 +1600,25 @@ open class EditorHandlerActivity :
 		index: Int,
 		result: SaveResult,
 	) {
-		// IO for the same reason as saveAllResult - and this one is reached from
-		// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
-		// dispatcher.
-		withContext(Dispatchers.IO) {
-			performFileSave {
-				if (saveResultInternal(index, result)) notifyQuickBuildOfSave()
+		// NonCancellable: a cancellation between raising the save count and the finally below would
+		// leave the count up.
+		withContext(NonCancellable) {
+			// The view, not the index: a tab that closes meanwhile shifts the indices after it. The
+			// save count goes up in the same main-thread section, so a recreate cannot release the
+			// view in between (see saveFileResult).
+			val editor =
+				withContext(Dispatchers.Main.immediate) {
+					getEditorAtIndex(index)?.also { editorViewModel.beginFileSave() }
+				} ?: return@withContext
+			// IO for the same reason as saveAllResult - and this one is reached from
+			// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
+			// dispatcher.
+			withContext(Dispatchers.IO) {
+				try {
+					if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) notifyQuickBuildOfSave()
+				} finally {
+					endFileSave()
+				}
 			}
 		}
 	}
@@ -1676,21 +1746,6 @@ open class EditorHandlerActivity :
 		}
 	}
 
-	private suspend fun saveResultInternal(
-		index: Int,
-		result: SaveResult,
-	): Boolean {
-		if (index < 0 || index >= editorViewModel.getOpenedFileCount()) {
-			return false
-		}
-
-		// getEditorAtIndex walks the editor container, so it is resolved on Main; callers
-		// reach here from Dispatchers.IO (see saveAllAsync).
-		val frag = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return false
-		// Only a write counts here, preserving what this returned before it reported outcomes.
-		return saveEditorInternal(frag, result) == FileSaveOutcome.WRITTEN
-	}
-
 	/**
 	 * Saves [frag]'s buffer and records what kind of file it was in [result].
 	 *
@@ -1703,7 +1758,7 @@ open class EditorHandlerActivity :
 	 * which marshals its own UI work. Editor state is read back on Main.
 	 *
 	 * The write and the bookkeeping that follows it are `NonCancellable`: [CodeEditorView.save]
-	 * is not cancellation-atomic, so cut between `writeTo` and its `markUnmodified()` - or
+	 * is not cancellation-atomic, so cut between `writeTo` and its `markSaved()` - or
 	 * before the tab below loses its asterisk - it would leave the bytes on disk with the
 	 * buffer still flagged dirty. Scoped per file, so a multi-file save can still stop between
 	 * files.
@@ -1726,10 +1781,9 @@ open class EditorHandlerActivity :
 					frag.save()
 				} catch (err: IllegalStateException) {
 					// The only IllegalStateException [CodeEditorView.save] can raise is its
-					// `binding` getter's "Binding has been destroyed", and the two calls that
-					// go through it - markUnmodified() and notifySaved() - both run *after* the
-					// write (the write section itself uses the nullable `_binding?`). So a tab
-					// closed mid-save loses its bookkeeping, not its bytes.
+					// `binding` getter's "Binding has been destroyed". notifySaved() goes through
+					// it *after* the write, so a tab closed mid-save loses its bookkeeping, not
+					// its bytes.
 					log.warn("Editor for {} was disposed after its write completed", fileName, err)
 					return@withContext if (savedFile.exists()) {
 						FileSaveOutcome.WRITTEN
@@ -1761,7 +1815,8 @@ open class EditorHandlerActivity :
 				// meanwhile - leaving Save greyed out over a dirty buffer.
 				editorViewModel.areFilesModified = hasUnsavedFiles()
 
-				// set tab as unmodified
+				// set tab as unmodified, unless it was edited again since the write
+				if (frag.isModified) return@withContext
 				val tabPosition = getTabPositionForFileIndex(findIndexOfEditorByFile(savedFile))
 				if (tabPosition < 0) return@withContext
 				val tab = content.tabs.getTabAt(tabPosition) ?: return@withContext
@@ -1806,7 +1861,7 @@ open class EditorHandlerActivity :
 		// close, under-reporting loses the buffer.
 		contentOrNull ?: return editorViewModel.areFilesModified
 		return files.any { file ->
-			getEditorForFile(file)?.isModified == true && file.extension.lowercase() !in ARCHIVE_EXTENSIONS
+			getEditorForFile(file)?.isModified == true && !file.isArchive
 		}
 	}
 
@@ -1879,7 +1934,8 @@ open class EditorHandlerActivity :
 		if (editor?.isModified == true) {
 			log.info("File has been modified: {}", opened)
 			notifyFilesUnsaved(listOf(editor)) {
-				closeFile(index, runAfter)
+				// Looked up again: a reload can close another tab while the dialog is open.
+				closeFile(findIndexOfEditorByFile(opened), runAfter)
 			}
 			return
 		}
@@ -2304,8 +2360,9 @@ open class EditorHandlerActivity :
 	}
 
 	private fun updateTabs() {
+		// A copy, taken on the main thread: closing the next tab changes the live list.
+		val files = editorViewModel.getOpenedFiles().toList()
 		editorActivityScope.launch {
-			val files = editorViewModel.getOpenedFiles()
 			val dupliCount = mutableMapOf<String, Int>()
 			val names = MutableIntObjectMap<Pair<String, Int>>()
 			val nameBuilder = UniqueNameBuilder<File>("", File.separator)
@@ -2334,6 +2391,8 @@ open class EditorHandlerActivity :
 
 			withContext(Dispatchers.Main) {
 				val content = contentOrNull ?: return@withContext
+				// The files changed meanwhile, so a newer update sets the names.
+				if (editorViewModel.getOpenedFiles() != files) return@withContext
 				names.forEach { index, (name, iconId) ->
 					val tab = content.tabs.getTabAt(index) ?: return@forEach
 					tab.icon = ResourcesCompat.getDrawable(resources, iconId, theme)

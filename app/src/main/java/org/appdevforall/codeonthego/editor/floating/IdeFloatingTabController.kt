@@ -8,6 +8,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
+import org.appdevforall.codeonthego.activities.editor.FileSaveOutcome
 import org.appdevforall.codeonthego.floating.model.DockingEvent
 import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.permission.OverlayPermission
@@ -17,6 +18,7 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
 import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Bridges the editor activity to the floating-window system: turns an editor file tab into a
@@ -46,17 +48,35 @@ class IdeFloatingTabController(
 
 		val panel = activity.getEditorAtIndex(fileIndex) ?: return
 		val file = panel.file ?: return
+		// The floating panel reads the file again, and it may have grown since this tab loaded it.
+		// Checked before the save, so a refusal leaves both the tab and the file on disk alone.
+		if (activity.refuseIfTooLarge(file)) return
 
 		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
-			val wasModified = panel.isModified
-			val saved = panel.save()
-			if (wasModified && !saved) {
-				Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
-				return@launch
-			}
+			// Repeated because the user can type between the write and this coroutine resuming, and
+			// closing the tab would lose that text. Limited because a plugin can edit the text after
+			// every save.
+			var attempts = 0
+			do {
+				if (attempts++ == MAX_UNDOCK_SAVES) {
+					Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
+					return@launch
+				}
+				val outcome = AtomicReference(FileSaveOutcome.FAILED)
+				if (!activity.saveFileResult(file, outcome)) {
+					// Nothing to say if the user closed the tab meanwhile.
+					if (outcome.get() != FileSaveOutcome.NOT_OPEN) {
+						Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
+					}
+					return@launch
+				}
+			} while (panel.isModified)
+			// Again, now that unsaved text is on disk: it can be larger than the file it replaced.
+			if (activity.refuseIfTooLarge(file)) return@launch
 			panel.markAsSaved()
-			activity.closeFile(fileIndex) {}
+			// Looked up again: another tab can have closed during the save.
+			activity.closeFile(activity.findIndexOfEditorByFile(file)) {}
 			DockingManager.undock(
 				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
 				InitialBounds.cascaded(activity, undockCounter++),
@@ -224,5 +244,6 @@ class IdeFloatingTabController(
 
 	private companion object {
 		private val log = LoggerFactory.getLogger(IdeFloatingTabController::class.java)
+		private const val MAX_UNDOCK_SAVES = 3
 	}
 }

@@ -39,6 +39,7 @@ import io.github.rosemoe.sora.event.InterceptTarget
 import io.github.rosemoe.sora.event.TextSizeChangeEvent
 import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.text.Content
+import io.github.rosemoe.sora.text.ContentLockAccessor
 import io.github.rosemoe.sora.text.LineSeparator
 import io.github.rosemoe.sora.util.IntPair
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -54,8 +55,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.withContext
-import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
-import org.adfa.constants.TEMPLATE_ARCHIVE_EXTENSION
 import org.appdevforall.codeonthego.activities.editor.BaseEditorActivity
 import org.appdevforall.codeonthego.editor.api.IEditor
 import org.appdevforall.codeonthego.editor.databinding.LayoutCodeEditorBinding
@@ -67,6 +66,8 @@ import org.appdevforall.codeonthego.editor.ui.IDEEditor
 import org.appdevforall.codeonthego.editor.ui.IDEEditor.Companion.createInputTypeFlags
 import org.appdevforall.codeonthego.editor.utils.ContentReadWrite.readContent
 import org.appdevforall.codeonthego.editor.utils.ContentReadWrite.writeTo
+import org.appdevforall.codeonthego.editor.utils.ContentSnapshot
+import org.appdevforall.codeonthego.editor.utils.snapshot
 import org.appdevforall.codeonthego.eventbus.events.preferences.PreferenceChangeEvent
 import org.appdevforall.codeonthego.lsp.BreakpointHandler
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
@@ -97,9 +98,6 @@ import kotlin.math.abs
 private const val MIN_FONT_SIZE = EditorPreferences.FONT_SIZE_MIN
 private const val DEFAULT_FONT_SIZE = EditorPreferences.FONT_SIZE_DEFAULT
 private const val MAX_FONT_SIZE = EditorPreferences.FONT_SIZE_MAX
-
-/** File extensions [CodeEditorView.save] never writes -- these are opened read-only. */
-internal val ARCHIVE_EXTENSIONS = setOf("apk", PLUGIN_ARCHIVE_EXTENSION, TEMPLATE_ARCHIVE_EXTENSION, "zip")
 
 /**
  * A view that handles opened code editor.
@@ -407,7 +405,7 @@ class CodeEditorView(
 	suspend fun save(): Boolean {
 		val file = this.file ?: return false
 
-		if (file.extension.lowercase() in ARCHIVE_EXTENSIONS) return false
+		if (file.isArchive) return false
 
 		if (!isModified && file.exists()) {
 			log.info("File was not modified. Skipping save operation for file {}", file.name)
@@ -422,28 +420,37 @@ class CodeEditorView(
 
 		withContext(Dispatchers.Main.immediate) {
 			withEditingDisabled {
+				lateinit var saved: ContentSnapshot
 				withContext(readWriteContext) {
 					// Do not call suspend functions in this scope
 					// the writeTo function acquires lock to the Content object before writing and releases
 					// the lock after writing
 					// if there are any suspend function calls in between, the lock and unlock calls might not
 					// be called on the same thread
-					text.writeTo(file, this@CodeEditorView::updateReadWriteProgress)
+					// One lock over both, so the snapshot is exactly what the file gets: a plugin can
+					// still edit the text. It reads the whole text, so not on the main thread.
+					ContentLockAccessor.lock(text, false)
+					try {
+						saved = text.snapshot()
+						text.writeTo(file, this@CodeEditorView::updateReadWriteProgress)
+					} finally {
+						ContentLockAccessor.unlock(text, false)
+					}
 				}
+				_binding?.editor?.markSaved(text, saved)
 			}
 
 			_binding?.rwProgress?.isVisible = false
 		}
 
 		try {
-			markUnmodified()
 			notifySaved()
 		} finally {
 			onSaved()
 			// Here, not from DocumentSaveEvent: the editor also posts that on every Enter, with nothing
-			// written. After markUnmodified(), so a listener asking whether the file is modified hears
-			// no; in finally, because that throws once the tab is closed mid-save, though the file is
-			// written. A failure here must not fail the save.
+			// written. The editor is unmodified by now, so a listener asking whether the file is modified
+			// hears no; in finally, because notifySaved() throws once the tab is closed mid-save, though
+			// the file is written. A failure here must not fail the save.
 			runCatching { PluginWorkspaceEvents.getInstance().fileSaved(file) }
 				.onFailure { log.error("Failed to report a save to plugins", it) }
 		}
@@ -482,7 +489,7 @@ class CodeEditorView(
 		codeEditorScope.launch(Dispatchers.Main.immediate) {
 			updateReadWriteProgress(0)
 
-			if (file.extension.lowercase() in ARCHIVE_EXTENSIONS) {
+			if (file.isArchive) {
 				val listing =
 					withContext(readWriteContext) {
 						generateArchiveListing(file)
