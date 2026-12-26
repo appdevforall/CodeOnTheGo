@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.activities.editor
 
 import android.content.DialogInterface
 import android.os.Looper
+import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.google.common.truth.Truth.assertThat
@@ -153,9 +154,10 @@ class EditorUnreadableFileTest {
 			)
 
 		restoreTabs(cache)
+		// The read ends on its own, maybe after the restore. Its tab closes as its message is shown.
+		waitUntil("the unreadable tab closes") { activity.editorViewModel.getOpenedFiles() == others }
 
 		assertThat(errors.single()).contains("denied.txt")
-		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactlyElementsIn(others)
 	}
 
 	@Test
@@ -197,6 +199,48 @@ class EditorUnreadableFileTest {
 
 			waitUntil("the file is saved") { current.readText() == "edited" }
 			assertThat(other.readText()).isEqualTo("text")
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
+	fun `a plugin saves the current file after another tab closed behind a plugin tab`() {
+		openLoaded("a.txt")
+		val current = openLoaded("b.txt")
+		val other = openLoaded("c.txt")
+		edit(1)
+		edit(2)
+		val tabs = binding.content.tabs
+		tabs.selectTab(tabs.getTabAt(1))
+		showPluginTab()
+		val provider = EditorProviderImpl(activity)
+		try {
+			activity.closeFile(0) {}
+
+			assertThat(provider.saveCurrentFile()).isTrue()
+
+			waitUntil("the file is saved") { current.readText() == "edited" }
+			assertThat(other.readText()).isEqualTo("text")
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
+	fun `a save that a plugin was told failed does not run later`() {
+		val file = openLoaded("a.txt")
+		edit(0)
+		val provider = EditorProviderImpl(activity)
+		try {
+			val answer = AtomicReference<Boolean>()
+			// Nothing runs the main thread meanwhile, so the request times out.
+			thread { answer.set(provider.saveCurrentFile()) }.join()
+			assertThat(answer.get()).isFalse()
+
+			launchAndWait("what the main thread still had to do ends") { shadowOf(Looper.getMainLooper()).idle() }
+
+			assertThat(file.readText()).isEqualTo("text")
 		} finally {
 			provider.dispose()
 		}
@@ -458,6 +502,23 @@ class EditorUnreadableFileTest {
 		val index = activity.openFileAndGetIndex(file, null)
 		waitUntil("$name loads") { editorText(index) == "text" && activity.getEditorAtIndex(index)?.file == file }
 		return file
+	}
+
+	/** Adds a plugin's tab after the files' tabs and selects it. */
+	private fun showPluginTab() {
+		val content = binding.content
+		val position = content.tabs.tabCount
+
+		@Suppress("UNCHECKED_CAST")
+		fun map(name: String) =
+			EditorHandlerActivity::class.java
+				.getDeclaredField(name)
+				.apply { isAccessible = true }
+				.get(activity) as MutableMap<Any, Any>
+		map("tabIndexToPluginId")[position] = "some.plugin.tab"
+		map("pluginTabIndices")["some.plugin.tab"] = position
+		content.editorContainer.addView(View(activity))
+		content.tabs.addTab(content.tabs.newTab(), true)
 	}
 
 	private fun EditorHandlerActivity.editorScope() =
