@@ -424,9 +424,12 @@ abstract class BaseEditorActivity :
 				debuggerService!!.onConnectionStateUpdated(debuggerViewModel.connectionState.value)
 
 				isDebuggerStarting = false
+				// Taken once: a later rebind (the app attached after the idle unbind) must not launch again.
+				val action = debuggerPostConnectionAction
+				debuggerPostConnectionAction = null
 				activityScope.launch(Dispatchers.Main.immediate) {
 					doSetStatus(getString(string.debugger_started))
-					debuggerPostConnectionAction?.invoke()
+					action?.invoke()
 				}
 			}
 
