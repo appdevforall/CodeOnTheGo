@@ -18,11 +18,12 @@ import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.helper.FakeInstalledPackages
 import org.appdevforall.codeonthego.helper.ensureOnHomeScreenBeforeCreateProject
-import org.appdevforall.codeonthego.helper.isExperimentsFlagSet
+import org.appdevforall.codeonthego.helper.readExperimentsFile
 import org.appdevforall.codeonthego.helper.selectProjectTemplate
 import org.appdevforall.codeonthego.helper.setAccessibilityEditText
-import org.appdevforall.codeonthego.helper.setExperimentForTest
+import org.appdevforall.codeonthego.helper.setExperimentsForTest
 import org.appdevforall.codeonthego.helper.waitForMainHomeOrEditorUi
+import org.appdevforall.codeonthego.helper.writeExperimentsFile
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.quickbuild.AndroidInstalledPackages
 import org.appdevforall.codeonthego.screens.ErrorBannerScreen.assertErrorBannerShown
@@ -104,7 +105,7 @@ class QuickBuildSmokeTest : TestCase() {
 	private val targetContext
 		get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-	private var hadExperimentsFlag = false
+	private var originalExperimentsFile: String? = null
 
 	private val fakePackages = FakeInstalledPackages()
 	private var clobberCheckOverridden = false
@@ -115,15 +116,16 @@ class QuickBuildSmokeTest : TestCase() {
 			// The toolbar action only registers when experiments are enabled. Snapshot
 			// the pre-test flag state so the after-block restores it - a dev device may
 			// legitimately have experiments enabled outside this test.
-			hadExperimentsFlag = isExperimentsFlagSet()
-			setExperimentForTest(Experiment.QUICK_BUILD, true)
+			originalExperimentsFile = readExperimentsFile()
+			// The error banner step taps and swipes the bar, which is its own experiment.
+			setExperimentsForTest(Experiment.QUICK_BUILD, Experiment.ERROR_BAR_TOUCH_DISMISS)
 			// On an already-provisioned device, OnboardingActivity skips its async
 			// JDK-distribution reload in test mode (onResume), so isSetupCompleted()
 			// would stay false and the app would park on the welcome slide forever.
 			// Load synchronously up front; harmless when run after EndToEndTest.
 			IJdkDistributionProvider.getInstance().loadDistributions()
 		}.after {
-			setExperimentForTest(Experiment.QUICK_BUILD, hadExperimentsFlag)
+			writeExperimentsFile(originalExperimentsFile)
 			// Leave no live session behind: harmless no-op from Idle.
 			runCatching { GlobalContext.get().get<QuickBuildSessionManager>().restartSession() }
 			if (clobberCheckOverridden) {

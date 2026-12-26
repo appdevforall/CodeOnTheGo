@@ -836,7 +836,7 @@
 	<string name="msg_export_apk_quick_build">APK terbaru adalah aplikasi muat ulang langsung milik Quick Build. Jalankan aplikasi sekali untuk mem-build APK biasa, lalu ekspor.</string>
 	<string name="msg_export_build_running">Build sedang berjalan. Ekspor setelah selesai.</string>
 	<string name="title_experiment_flavor">Percobaan</string>
-	<string name="title_experiments_on">Eksperimen aktif</string>
+	<string name="title_experiments">Eksperimen</string>
 	<string name="msg_experimental_flavor">Anda menggunakan varian %1$s dari Code on the Go pada perangkat %2$s. Konfigurasi ini mungkin berfungsi, tetapi akan mengurangi kinerja dan berpotensi menimbulkan risiko keamanan. Sebaiknya hindari menggunakan konfigurasi ini jika memungkinkan.</string>
 	<string name="idepref_editor_pinLineNumbers_title">Sematkan nomor baris</string>
 	<string name="idepref_editor_pinLineNumbers_summary">Kunci nomor baris agar tetap terlihat saat menggulir secara horizontal.</string>

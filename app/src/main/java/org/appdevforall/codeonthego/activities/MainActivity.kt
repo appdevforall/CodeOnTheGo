@@ -88,6 +88,7 @@ import org.appdevforall.codeonthego.utils.applyBottomWindowInsetsPadding
 import org.appdevforall.codeonthego.utils.findValidProjects
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfo
+import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.hasVisibleDialog
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
 import org.appdevforall.codeonthego.utils.resolveDeepLinkProject
@@ -308,13 +309,43 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		return true
 	}
 
+	/** True from the title tap until the dialog closes, so a fast second tap cannot open another. */
+	private var experimentsDialogPending = false
+
 	private fun showExperiments() {
-		DialogUtils
-			.newMaterialDialogBuilder(this)
-			.setTitle(string.title_experiments_on)
-			.setItems(Experiment.entries.map { "${it.label} (${it.jiraKey.removePrefix("ADFA-")})" }.toTypedArray(), null)
-			.setPositiveButton(android.R.string.ok, null)
-			.show()
+		if (experimentsDialogPending) return
+		experimentsDialogPending = true
+		lifecycleScope.launch {
+			val saved = Experiments.saved()
+			if (isFinishing || isDestroyed) return@launch
+			val experiments = Experiment.entries
+			val checked = BooleanArray(experiments.size) { experiments[it] in saved }
+			DialogUtils
+				.newMaterialDialogBuilder(this@MainActivity)
+				.setTitle(string.title_experiments)
+				.setMultiChoiceItems(
+					experiments.map { "${it.label} (${it.jiraKey.removePrefix("ADFA-")})" }.toTypedArray(),
+					checked,
+				) { _, index, isChecked -> checked[index] = isChecked }
+				.setNegativeButton(android.R.string.cancel, null)
+				.setPositiveButton(android.R.string.ok) { _, _ ->
+					val on = experiments.filterIndexedTo(mutableSetOf()) { index, _ -> checked[index] }
+					if (on != saved) {
+						saveExperiments(on)
+					}
+				}.setOnDismissListener { experimentsDialogPending = false }
+				.show()
+		}
+	}
+
+	private fun saveExperiments(on: Set<Experiment>) {
+		lifecycleScope.launch {
+			if (Experiments.save(on)) {
+				flashInfoLong(getString(string.msg_experiments_saved))
+			} else {
+				flashError(string.msg_experiments_save_failed)
+			}
+		}
 	}
 
 	private fun showWarningDialog() {
