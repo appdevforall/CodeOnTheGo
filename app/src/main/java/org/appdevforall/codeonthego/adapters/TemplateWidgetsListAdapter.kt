@@ -61,14 +61,15 @@ class TemplateWidgetsListAdapter(
 	) {
 		holder.binding.apply {
 			val widget = widgets[position]
-			val view = viewProvider.createView(root.context, widget)
-			viewProvider.applyCallTooltip { tooltipTag ->
-				TooltipManager.showIdeCategoryTooltip(
-					context = root.context,
-					anchorView = root,
-					tag = tooltipTag,
-				)
-			}
+			// Only the created view keeps this callback: the provider is shared by the whole process.
+			val view =
+				viewProvider.createView(root.context, widget) { tooltipTag ->
+					TooltipManager.showIdeCategoryTooltip(
+						context = root.context,
+						anchorView = root,
+						tag = tooltipTag,
+					)
+				}
 			root.removeAllViews()
 			root.addView(
 				view,
