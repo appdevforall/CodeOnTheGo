@@ -1,16 +1,22 @@
 package org.appdevforall.codeonthego.services.debug
 
+import android.annotation.SuppressLint
 import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.widget.TooltipCompat
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.color.MaterialColors
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionsRegistry
 import org.appdevforall.codeonthego.actions.internal.DefaultActionsRegistry
 import org.appdevforall.codeonthego.editor.databinding.LayoutPopupMenuItemBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
-import org.appdevforall.codeonthego.utils.disabledAlpha
 
 /**
  * @author Akash Yadav
@@ -29,7 +35,13 @@ class DebuggerActionsOverlayAdapter(
 
 	class VH(
 		val binding: LayoutPopupMenuItemBinding,
-	) : RecyclerView.ViewHolder(binding.root)
+	) : RecyclerView.ViewHolder(binding.root) {
+		var shownLabel: String? = null
+		var shownEnabled = true
+
+		/** What the button showed when the current press began. */
+		var pressedLabel: String? = null
+	}
 
 	override fun onCreateViewHolder(
 		parent: ViewGroup,
@@ -37,13 +49,28 @@ class DebuggerActionsOverlayAdapter(
 	): VH {
 		val inflater = LayoutInflater.from(parent.context)
 		val binding = LayoutPopupMenuItemBinding.inflate(inflater, parent, false)
-		return VH(binding)
+		val holder = VH(binding)
+		ViewCompat.setAccessibilityDelegate(
+			binding.root,
+			object : AccessibilityDelegateCompat() {
+				override fun onInitializeAccessibilityNodeInfo(
+					host: View,
+					info: AccessibilityNodeInfoCompat,
+				) {
+					super.onInitializeAccessibilityNodeInfo(host, info)
+					// Not View.isEnabled: a disabled view drops a tap that comes just before the redraw.
+					info.isEnabled = holder.shownEnabled
+				}
+			},
+		)
+		return holder
 	}
 
 	override fun getItemCount() = actions.size
 
 	override fun getItemId(position: Int) = actions[position].itemId.toLong()
 
+	@SuppressLint("ClickableViewAccessibility") // The touch listener only looks; the click does the work.
 	override fun onBindViewHolder(
 		holder: VH,
 		position: Int,
@@ -55,14 +82,24 @@ class DebuggerActionsOverlayAdapter(
 		action.prepare(data)
 
 		binding.root.icon = action.icon
-		binding.root.alpha = if (action.enabled) 1f else binding.root.context.disabledAlpha
+		binding.root.alpha = if (action.enabled) 1f else MaterialColors.ALPHA_DISABLED
+		binding.root.contentDescription = action.label
 		TooltipCompat.setTooltipText(binding.root, action.label)
+		holder.shownLabel = action.label
+		holder.shownEnabled = action.enabled
 
 		binding.root.apply {
+			setOnTouchListener { _, event ->
+				if (event.actionMasked == MotionEvent.ACTION_DOWN) holder.pressedLabel = holder.shownLabel
+				false
+			}
 			setOnClickListener {
+				val pressed = holder.pressedLabel ?: holder.shownLabel
+				holder.pressedLabel = null
 				// The debugger's state now, not when the button was last drawn: a stop or a step can come first.
 				action.prepare(data)
-				if (action.enabled) {
+				// Pause becomes Resume at a stop, and a press that began on Pause must not resume the app.
+				if (action.enabled && action.label == pressed) {
 					actionsRegister.executeAction(action, data)
 				}
 			}

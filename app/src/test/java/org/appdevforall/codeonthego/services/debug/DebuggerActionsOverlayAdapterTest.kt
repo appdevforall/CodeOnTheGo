@@ -8,12 +8,19 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.color.MaterialColors
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem
+import org.appdevforall.codeonthego.actions.debug.SuspendResumeVmAction
 import org.appdevforall.codeonthego.app.BaseApplication
-import org.appdevforall.codeonthego.utils.disabledAlpha
+import org.appdevforall.codeonthego.lookup.Lookup
+import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +36,7 @@ class DebuggerActionsOverlayAdapterTest {
 	open class TestApp : BaseApplication()
 
 	private val step = FakeAction()
+	private val debugger = mockk<IDEDebugClientImpl>(relaxed = true) { every { isVmConnected() } returns true }
 	private lateinit var buttons: RecyclerView
 
 	@Before
@@ -44,6 +52,11 @@ class DebuggerActionsOverlayAdapterTest {
 				adapter = DebuggerActionsOverlayAdapter(listOf(step))
 			}
 		activity.setContentView(buttons)
+	}
+
+	@After
+	fun tearDown() {
+		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
 	}
 
 	@Test
@@ -80,10 +93,53 @@ class DebuggerActionsOverlayAdapterTest {
 	@Test
 	fun `a button is grayed out until its action is possible again`() {
 		show(possible = false)
-		assertThat(button().alpha).isEqualTo(buttons.context.disabledAlpha)
+		assertThat(button().alpha).isEqualTo(MaterialColors.ALPHA_DISABLED)
 
 		show(possible = true)
 		assertThat(button().alpha).isEqualTo(1f)
+	}
+
+	@Test
+	fun `a press on Pause does not resume the app when a stop comes first`() {
+		showPauseButton()
+
+		touch(MotionEvent.ACTION_DOWN)
+		every { debugger.isVmSuspended() } returns true
+		redraw()
+		touch(MotionEvent.ACTION_UP)
+		// The action runs on another thread.
+		Thread.sleep(500)
+		verify(exactly = 0) { debugger.resumeVm() }
+
+		tap()
+		verify(timeout = 5000, exactly = 1) { debugger.resumeVm() }
+	}
+
+	@Test
+	fun `a tap on Pause does not resume the app before the button is redrawn`() {
+		showPauseButton()
+		every { debugger.isVmSuspended() } returns true
+
+		tap()
+
+		Thread.sleep(500)
+		verify(exactly = 0) { debugger.resumeVm() }
+	}
+
+	@Test
+	fun `a screen reader hears the name of a button and whether it can act`() {
+		show(possible = false)
+		assertThat(button().contentDescription).isEqualTo("Step")
+		assertThat(button().createAccessibilityNodeInfo().isEnabled).isFalse()
+
+		show(possible = true)
+		assertThat(button().createAccessibilityNodeInfo().isEnabled).isTrue()
+	}
+
+	private fun showPauseButton() {
+		Lookup.getDefault().update(IDEDebugClientImpl::class.java, debugger)
+		buttons.adapter = DebuggerActionsOverlayAdapter(listOf(SuspendResumeVmAction(buttons.context)))
+		redraw()
 	}
 
 	private fun show(possible: Boolean) {

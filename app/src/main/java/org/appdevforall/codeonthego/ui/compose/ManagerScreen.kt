@@ -47,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,7 +64,6 @@ import org.appdevforall.codeonthego.ui.models.AddonFileKind
 import org.appdevforall.codeonthego.ui.models.DownloadPickerUiState
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiEvent
 import org.appdevforall.codeonthego.utils.UrlManager
-import org.appdevforall.codeonthego.utils.disabledAlpha
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.getFileName
 import org.appdevforall.codeonthego.viewmodels.DownloadPickerViewModel
@@ -316,7 +316,7 @@ fun ManagerScreen(
 						if (pagerState.currentPage == TAB_TEMPLATES) AddonFileKind.TEMPLATE else AddonFileKind.PLUGIN,
 					)
 				},
-				modifier = Modifier.alpha(if (pluginUiState.isInstalling) activity.disabledAlpha else 1f),
+				modifier = Modifier.alpha(if (pluginUiState.isInstalling) MaterialColors.ALPHA_DISABLED else 1f),
 				interactionSource = longPressAwareClick.interactionSource,
 			) {
 				Icon(

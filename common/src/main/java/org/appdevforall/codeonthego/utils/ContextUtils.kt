@@ -35,19 +35,13 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import android.util.TypedValue
-import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import org.appdevforall.codeonthego.resources.R
 import org.slf4j.LoggerFactory
 import kotlin.system.exitProcess
 
 @PublishedApi
 internal val logger = LoggerFactory.getLogger("ContextUtils")
-
-/** The opacity of a disabled item. XML uses the same value, as `@dimen/disabled_alpha`. */
-val Context.disabledAlpha: Float
-	get() = ResourcesCompat.getFloat(resources, R.dimen.disabled_alpha)
 
 /**
  * Check if the given accessibility service is enabled.

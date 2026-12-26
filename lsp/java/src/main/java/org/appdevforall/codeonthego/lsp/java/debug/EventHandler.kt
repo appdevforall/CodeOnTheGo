@@ -76,6 +76,12 @@ internal class EventHandler(
 						// composite can pair a silently handled event with one the client is told
 						// about, and resuming then runs the app while the IDE shows it paused.
 						var stopForSet = false
+						// Before the client hears of the stop: it may ask for a step at once, which needs
+						// the thread.
+						val threadSet =
+							events.suspendPolicy() == EventRequest.SUSPEND_ALL &&
+								events.any { it is BreakpointEvent || it is StepEvent }
+						if (threadSet) setCurrentThread(events)
 						for (event in events.eventIterator()) {
 							logger.info("startListening: received event: {}", event)
 							val stopForEvent = handleEvent(event)
@@ -91,11 +97,12 @@ internal class EventHandler(
 
 						if (!stopForSet) {
 							logger.debug("resuming VM")
+							if (threadSet) threadState.invalidateAll()
 							events.resume()
 						} else if (events.suspendPolicy() == EventRequest.SUSPEND_ALL) {
 							// notify consumer that the VM has interrupted
 							logger.info("startListening: VM interrupted")
-							setCurrentThread(events)
+							if (!threadSet) setCurrentThread(events)
 							consumer.vmInterrupted()
 						}
 					} catch (interrupt: InterruptedException) {
