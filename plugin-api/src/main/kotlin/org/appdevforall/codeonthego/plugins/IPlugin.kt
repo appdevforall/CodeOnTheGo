@@ -57,7 +57,8 @@ enum class PluginPermission(
 	DEBUGGER_ENDPOINTS(
 		"debugger.endpoints",
 		"Read the port and token of the open project's SQLite debugger servers. The token lets the plugin query and " +
-			"change the databases of the project's apps. Plugins run in " +
+			"change the databases of the project's apps. Also render the project's SQL templates and read the Room " +
+			"schemas it exports (SqlTemplateService). Plugins run in " +
 			"Code on the Go's process, so this declares intent and cannot stop reflection",
 	),
 }
