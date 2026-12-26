@@ -116,7 +116,8 @@ class FloatingTabService : Service() {
 				val display =
 					(getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
 						.getDisplay(Display.DEFAULT_DISPLAY)
-				createWindowContext(display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+				// Not createWindowContext(display, ...): Android 11 does not have it.
+				createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
 			} else {
 				this
 			}
