@@ -220,6 +220,8 @@ internal object DeviceProtectedApplicationLoader :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		if (logCrashInUnitTest(thread, exception)) return
+
 		// we can't write logs to files, nor we can show the crash handler
 		// activity to the user. Just report to GlitchTip and exit.
 
