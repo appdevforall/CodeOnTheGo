@@ -67,12 +67,13 @@ private val logger =
 	)
 
 /**
- * True when this throwable (or any cause) is a missing-dependency-file failure: FIR resolution tried
- * to read a jar that no longer exists on disk - typically a Gradle transform-cache entry evicted or
- * rebuilt while indexing was in flight (ADFA-4755). Expected and transient, so we skip error
- * reporting for it; a later index pass, once the build settles, succeeds. The FIR layer wraps the
+ * True when this throwable (or any cause) is a missing-file failure. Usually a dependency: FIR
+ * resolution tried to read a jar that no longer exists on disk - typically a Gradle transform-cache
+ * entry evicted or rebuilt while indexing was in flight (ADFA-4755). Expected and transient, so we skip
+ * error reporting for it; a later index pass, once the build settles, succeeds. The FIR layer wraps the
  * original [NoSuchFileException] in KotlinIllegalArgumentExceptionWithAttachments / RuntimeException,
  * so we scan the whole cause chain. Bounded to guard against a self-referential cause.
+ * [toMetadataOrNull] uses it for a source file that is gone.
  */
 internal fun Throwable.isMissingClasspathFile(): Boolean =
 	generateSequence(this) { it.cause }
@@ -117,6 +118,28 @@ internal fun KtFile.toMetadata(
 	}
 
 /**
+ * This file's metadata, or null when it cannot be read, e.g. a build or the user deleted the file after
+ * it was queued (ADFA-7179). Callers run on a scope with no exception handler, so a throw would close the app.
+ */
+internal fun KtFile.toMetadataOrNull(
+	project: Project,
+	isIndexed: Boolean,
+): KtFileMetadata? =
+	try {
+		toMetadata(project, isIndexed)
+	} catch (e: CancellationException) {
+		throw e
+	} catch (e: Throwable) {
+		if (e.isMissingClasspathFile()) {
+			logger.debug("Skipping {}: the file is gone", name, e)
+		} else {
+			logger.error("Failed to read metadata of {}", name, e)
+			Sentry.captureException(e)
+		}
+		null
+	}
+
+/**
  * Indexes [ktFile]'s declarations into [symbolsIndex] and records it in [fileIndex].
  *
  * Returns true only when it wrote the file's symbols; false when the file was unchanged, could not
@@ -148,7 +171,7 @@ internal suspend fun indexSourceFile(
 	val newFile =
 		project.read {
 			if (project.isDisposed) return@read null
-			val metadata = ktFile.toMetadata(project, isIndexed = true)
+			val metadata = ktFile.toMetadataOrNull(project, isIndexed = true) ?: return@read null
 			/*
 			 * FIR resolves an open path to its newest parse, so analysing any other instance (the disk copy
 			 * on a full pass, or an edit's superseded parse) finds no FIR for its declarations (ADFA-5763).
