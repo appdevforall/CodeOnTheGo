@@ -14,7 +14,7 @@ android {
 
 kotlin {
 	compilerOptions {
-		optIn.add("com.itsaky.androidide.plugins.base.InternalPluginApi")
+		optIn.add("org.appdevforall.codeonthego.plugins.base.InternalPluginApi")
 	}
 }
 
@@ -29,6 +29,7 @@ dependencies {
 	implementation(projects.resources)
 	implementation(projects.idetooltips)
 	implementation(projects.shared)
+	implementation(projects.subprojects.pebble)
 	implementation(projects.subprojects.projects)
 
 	implementation(libs.androidx.appcompat)

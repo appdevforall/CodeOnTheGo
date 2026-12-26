@@ -1682,6 +1682,28 @@ class QuickBuildSessionManagerTest {
 			assertThat(userMessages).contains(QuickBuildMessage.Literal("manifest does not build"))
 		}
 
+	@Test
+	fun `a rebuild refused for the SQLite debugger ends in the refused state with no retry`() =
+		runTest {
+			proxyAppRebuildOutcome = { ProxyAppRebuildOutcome.Failure(QuickBuildMessage.DisabledBySqliteDebugger) }
+			val manager = createManager()
+			manager.onQuickBuildTapped()
+			advanceUntilIdle()
+
+			manager.save(gradleFile)
+			advanceUntilIdle()
+
+			// Same state as a refused start, not a parked failed rebuild.
+			assertThat(manager.state.value)
+				.isEqualTo(QuickBuildSessionState.Idle(lastStartFailed = true, startRefused = true))
+			assertThat(userMessages).contains(QuickBuildMessage.DisabledBySqliteDebugger)
+			assertThat(proxyAppRebuildCount).isEqualTo(1)
+
+			manager.save(gradleFile)
+			advanceUntilIdle()
+			assertThat(proxyAppRebuildCount).isEqualTo(1)
+		}
+
 	// Review gap (2026-07-26 #69): pin the failed proxy app rebuild's DAEMON state and the
 	// recovery - the session must stay recoverable, not linger wedged and daemon-less.
 	@Test
@@ -2449,7 +2471,7 @@ class QuickBuildSessionManagerTest {
 	private fun connectedAt(generation: Long): ConnectedTarget =
 		ConnectedTarget(
 			target =
-				object : com.itsaky.androidide.quickbuild.IQuickBuildTarget {
+				object : org.appdevforall.codeonthego.quickbuild.IQuickBuildTarget {
 					override fun onBuildStatus(statusJson: String?) = Unit
 
 					override fun onPayload(
@@ -4258,9 +4280,9 @@ class QuickBuildSessionManagerTest {
 	private val syncService = ComponentInfo(ComponentKind.SERVICE, "com.example.SyncService")
 
 	private val logSenderService =
-		ComponentInfo(ComponentKind.SERVICE, "com.itsaky.androidide.logsender.LogSenderService")
+		ComponentInfo(ComponentKind.SERVICE, "org.appdevforall.codeonthego.logsender.LogSenderService")
 	private val logSenderInstaller =
-		ComponentInfo(ComponentKind.PROVIDER, "com.itsaky.androidide.logsender.utils.LogSenderInstaller")
+		ComponentInfo(ComponentKind.PROVIDER, "org.appdevforall.codeonthego.logsender.utils.LogSenderInstaller")
 
 	@Test
 	fun `a hot swap warns nothing when the only components are the ones CoGo injected`() =

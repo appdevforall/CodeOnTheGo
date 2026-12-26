@@ -42,6 +42,7 @@ class NativeServerConnectionTest {
 			handle: Long,
 			sql: String,
 			args: Array<Any?>,
+			names: Array<ByteArray>?,
 			offset: Long,
 			limits: QueryLimits,
 			deadlineMillis: Long,
@@ -58,7 +59,8 @@ class NativeServerConnectionTest {
 			} finally {
 				registered = false
 			}
-			return arrayOf<Any?>(arrayOf("c"), ArrayList<Array<Any?>>(listOf(arrayOf<Any?>(1L))), longArrayOf(0L, 0L))
+			val rows = ArrayList<Array<Any?>>(listOf(arrayOf<Any?>(1L)))
+			return arrayOf<Any?>(arrayOf("c"), rows, longArrayOf(0L, 0L), arrayOf<String?>(null))
 		}
 
 		override fun interrupt(handle: Long): Boolean {
@@ -78,7 +80,7 @@ class NativeServerConnectionTest {
 	private val conn = NativeServerConnection(7L, calls)
 	private val limits = QueryLimits(10, 100, 100, 1000)
 
-	private fun query() = conn.query("select 1", emptyList(), 0, limits, 0)
+	private fun query() = conn.query("select 1", emptyList(), null, 0, limits, 0)
 
 	private class Running(
 		block: () -> Any?,

@@ -35,7 +35,97 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
+### YY.WW — unreleased (the release that ships ADFA-174)
+- **breaking — The plugin API moves to `org.appdevforall.codeonthego.plugins`** _(ADFA-174)_ **[verified]**
+  Every type in `com.itsaky.androidide.plugins` and its subpackages (`ai`, `ai.prompt`,
+  `ai.ui`, `api`, `base`, `extensions`, `net`, `security`, `services`, `templates`) moves to
+  the same name under `org.appdevforall.codeonthego.plugins`, for example
+  `com.itsaky.androidide.plugins.IPlugin` becomes `org.appdevforall.codeonthego.plugins.IPlugin`.
+  Type names, members and signatures do not change: the ABI dump is identical apart from the
+  package. The build tooling moves with it:
+  - Gradle plugin id: `com.itsaky.androidide.plugins.build` becomes
+    `org.appdevforall.codeonthego.plugins.build`.
+  - Library coordinate: `com.itsaky.androidide:plugin-api` becomes
+    `org.appdevforall.codeonthego:plugin-api`.
+  - `IdeUIService.ACTION_OPEN_PLUGIN_SCREEN` is now
+    `"org.appdevforall.codeonthego.plugins.OPEN_PLUGIN_SCREEN"`. Code that uses the constant
+    only needs a recompile; code that spells out the old string must change it.
+
+  **What breaks:** a plugin built for an earlier IDE refers to classes that no longer exist and
+  fails to load on this IDE, and a plugin built for this IDE fails to load on an earlier one.
+  There is no compatibility shim, so every plugin needs a rebuild.
+
+  **What to do:**
+  1. In imports, ProGuard rules and the `plugins { id(...) }` block, replace the
+     `com.itsaky.androidide.plugins` prefix with `org.appdevforall.codeonthego.plugins`.
+     Your plugin's own package does not have to change, even if it sits under
+     `com.itsaky.androidide.plugins`. In that case, keep the old `-keep ... com.itsaky.androidide.plugins.**`
+     rule and add an `org.appdevforall.codeonthego.plugins.**` rule next to it, because
+     the old rule is what keeps your own classes.
+  2. Rebuild against the new `plugin-api.jar` and `gradle-plugin.jar`.
+  3. Set `plugin.min_ide_version` to this release, and increment the plugin's MAJOR version.
+
+  Unchanged: the manifest `plugin.*` meta-data keys, permission keys, the `.cgp` format, and
+  `ServiceRegistry` lookups (they go by class, so a recompile fixes them). The IDE's own
+  modules that some plugins compile against outside the API (`common`, `eventbus-events`,
+  `idetooltips`) are renamed in the same change. For example,
+  `com.itsaky.androidide.eventbus.events` becomes `org.appdevforall.codeonthego.eventbus.events`,
+  so a plugin that imports them must be updated and rebuilt the same way.
+
+### 26.49 — unreleased
+- **breaking — A `ShellCommand` stops at its timeout or `cancel()`, with every process it started** _(ADFA-7178)_
+  A timeout used to wait for the command to exit, and a stop killed only the command's own
+  process, never its children. Each command now runs in a process group of its own, and a
+  timeout, `cancel()` or `cancelAllCommands()` stops the whole group, and any group in its session
+  that a child moved to, as GNU `timeout` does: SIGTERM, then SIGKILL 250 ms later.
+  `await()` returns within a second of the timeout. A stopped command frees its slot, and
+  `await()` returns, once the group has stopped, so after a `cancel()` too it can take up to
+  about 750 ms.
+  On Android 11, whose `setsid` always forks, the IDE uses the Terminal's `setsid` instead, if that
+  one runs commands in place. The IDE checks which `setsid` to use on a thread of its own, starting
+  with the first shell command, so a command never waits for the check and the check never counts
+  against its timeout. Until the check has an answer, commands get no group of their own: a stop
+  leaves their children running, as before. The Terminal's `setsid` is checked once it is
+  installed, and a check that timed out or failed to run, as on a busy device, is tried again, up to
+  three times.
+  A command that exits on its own is never reported as timed out. If a background child still
+  holds its output 500 ms after the command exits, the child is stopped, and `await()` returns
+  within about 1.5 s of the exit. A command that exits before the IDE starts reading its output
+  is the exception: Java drains and closes the output as it exits, so such a child is not seen.
+  A child whose output goes elsewhere (`server >log 2>&1 &`) is left running, as is a process
+  that calls `setsid` itself.
+
 ### 26.48 — unreleased
+- **added — Render the project's SQL templates for the SQLite debugger** _(ADFA-7302)_ **[verified]**
+  `SqlTemplateService.render(templatePath, variables, functions, timeoutMillis)` renders a Pebble template of the open
+  project (a path relative to its root, ending in `.peb`, inside it once links are resolved) and returns the SQL, at
+  most 4 Mi characters. It uses the engine and settings of Code on the Go's project templates: the `${{ }}`, `${% %}`
+  and `${# #}` delimiters, strict variables and Pebble's newline trimming. One difference: autoescaping is off. Two
+  filters quote what a template splices in: `sql_ident` (`"..."`) and `sql_literal` (`'...'`, a number as is but a
+  negative one in parentheses, an integer in bare digits past 64 bits refused (a `BigDecimal` with a fraction or
+  exponent, like a `Double`, is written as a REAL and can round as 0.1 does), a boolean as 1 or 0, null as `NULL`). Every render gets `project` (`name`, `path`) and
+  `render_time` (ISO 8601, UTC); a caller may not pass those names. A variable may be a `java.util.function.Supplier`,
+  read the first time the template uses it and never when it does not, and a `SqlTemplateFunction` runs each time the
+  template calls it, with its arguments in order (a named argument fails the render). A function may not be named
+  after Pebble's literals (`true`, `TRUE`, `false`, `FALSE`, `null`, `NULL`, `none`, `NONE`) or word operators (`and`,
+  `or`, `not`, `is`, `contains`, `equals`), which a template cannot call, or after a filter this engine adds (`sql_ident`, `sql_literal`, `replace`, `join`, `split`). The render runs on a thread of its
+  own under one time limit (at most `MAX_TIMEOUT_MILLIS`, 120 s); when it passes, the thread is interrupted (a function
+  that ignores that keeps running). The limit starts once the service has read the template file and built the engine,
+  so it bounds the render, not the whole call. A function that fails, or a template error, throws the checked
+  `SqlTemplateException` with a message to show as it is. Pebble's `range` is limited to 100,000 values here (more fails
+  the render), so is a string a template builds past 4 MiB (4,194,304 characters) or a list or map past 1,000,000
+  entries (the render fails, naming the operation and the limit). A template reads a value's properties
+  (`schema.entities`, `entry.key`, `list.size`) but calls no other method, and none with arguments: `l.addAll(l)` fails
+  the render. That does not make a render safe: chaining filters in one
+  expression (such as `base64encode` or `urlencode` repeated many times on a long string) or nesting a list in itself
+  and printing or joining it can still run the app out of memory, so render only templates you trust. A `for` loop, a macro and an include end when the render is stopped. `listTemplates()` lists the
+  project's `*.sql.peb` files, and `getRoomSchemas()` the schemas Room exported (`RoomSchema`: class name from the
+  folder, version, identity hash, path, entities and views with Room's JSON keys, `indices`, `foreignKeys` and `views`
+  present even where Room left them out). Both skip build output, `node_modules` and hidden folders, and folders more than 12 levels below the project root. Every call needs
+  `debugger.endpoints` and throws `SecurityException` without it, and `IllegalStateException` on the main thread. Both
+  lists stop at 2,000 entries (the first in their order; for the schemas, the host logs a warning when it stops there,
+  or when it has read 4,000 candidate files or kept 32 Mi characters of schema files; past 50,000 candidate files the set is cut in walk order,
+  then sorted, so the cut is not in that order). Floor `plugin.min_ide_version` at `26.48`.
 - **added — Show the IDE's own documentation from a plugin** _(ADFA-7134)_
   `IdeTooltipService.showTooltip(anchorView, category, tag)` now reads the IDE's documentation
   when `category` is `ide`, `java`, `kotlin` or `xml`, for example

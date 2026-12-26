@@ -70,6 +70,12 @@ class NativeDebugEngine : DebugEngine {
 
 	override fun setClientConnected(connected: Boolean) = NativeBridge.setClientConnected(connected)
 
+	override fun setRowCapture(
+		maxRowsPerStatement: Int,
+		maxValueBytes: Int,
+		maxRowBytes: Int,
+	) = NativeBridge.setRowCapture(maxRowsPerStatement, maxValueBytes, maxRowBytes)
+
 	override fun openServerConnection(
 		path: String,
 		writable: Boolean,
@@ -81,6 +87,7 @@ class NativeDebugEngine : DebugEngine {
 			handle: Long,
 			sql: String,
 			args: Array<Any?>,
+			names: Array<ByteArray>?,
 			offset: Long,
 			limits: QueryLimits,
 			deadlineMillis: Long,
@@ -96,6 +103,7 @@ class NativeDebugEngine : DebugEngine {
 			handle: Long,
 			sql: String,
 			args: Array<Any?>,
+			names: Array<ByteArray>?,
 			offset: Long,
 			limits: QueryLimits,
 			deadlineMillis: Long,
@@ -104,6 +112,7 @@ class NativeDebugEngine : DebugEngine {
 				handle,
 				sql,
 				args,
+				names,
 				offset,
 				limits.maxRows,
 				limits.maxTextBytes,
@@ -133,16 +142,17 @@ class NativeDebugEngine : DebugEngine {
 		override fun query(
 			sql: String,
 			args: List<Any?>,
+			argNames: List<String>?,
 			offset: Long,
 			limits: QueryLimits,
 			deadlineMillis: Long,
 		): QueryResult {
 			check(handle != 0L) { "the connection is closed" }
 			require(offset >= 0) { "offset $offset is negative" }
-			require(limits.maxRows > 0 && limits.maxTextBytes >= 0 && limits.maxBlobBytes >= 0 && limits.maxTotalBytes > 0) {
-				"bad limits $limits"
-			}
+			require(argNames == null || argNames.size == args.size) { "${argNames?.size} names for ${args.size} args" }
+			limits.requireValid()
 			val bound = Array(args.size) { bindable(args[it]) }
+			val names = argNames?.map { it.toByteArray(Charsets.UTF_8) }?.toTypedArray()
 			synchronized(state) {
 				if (pendingInterrupt) {
 					pendingInterrupt = false
@@ -152,11 +162,16 @@ class NativeDebugEngine : DebugEngine {
 			}
 			val result =
 				try {
-					calls.query(handle, sql, bound, offset, limits, deadlineMillis)
+					calls.query(handle, sql, bound, names, offset, limits, deadlineMillis)
 				} finally {
 					querying = false
 				}
 
+			return rowsOf(result)
+		}
+
+		/** The first four elements of what [NativeBridge.query] and [NativeBridge.execute] return. */
+		private fun rowsOf(result: Array<Any?>): QueryResult {
 			@Suppress("UNCHECKED_CAST")
 			val columns = (result[0] as Array<String>).asList()
 
@@ -165,7 +180,60 @@ class NativeDebugEngine : DebugEngine {
 			val counts = result[2] as LongArray
 			val cut = HashSet<Long>()
 			for (i in 2 until counts.size) cut += counts[i]
-			return QueryResult(columns, rows, truncatedCells = counts[0].toInt(), hasMore = counts[1] != 0L, truncatedCellIndexes = cut)
+			@Suppress("UNCHECKED_CAST")
+			val declaredTypes = (result[3] as Array<String?>).asList()
+			return QueryResult(
+				columns,
+				rows,
+				truncatedCells = counts[0].toInt(),
+				hasMore = counts[1] != 0L,
+				truncatedCellIndexes = cut,
+				declaredTypes = declaredTypes,
+			)
+		}
+
+		override fun suggestIndexes(
+			sql: String,
+			sample: Int,
+			deadlineMillis: Long,
+		): IndexSuggestions {
+			check(handle != 0L) { "the connection is closed" }
+			require(sample in 0..100) { "sample $sample outside 0..100" }
+			val r = NativeBridge.suggestIndexes(handle, sql.toByteArray(Charsets.UTF_8), sample, deadlineMillis)
+			val statements = (0 until (r.size - 1) / 3).map { i -> StatementSuggestion(r[1 + 3 * i] ?: "", r[2 + 3 * i], r[3 + 3 * i]) }
+			return IndexSuggestions(r[0], statements)
+		}
+
+		override fun execute(
+			sql: String,
+			args: List<Any?>,
+			argNames: List<String>?,
+			limits: QueryLimits,
+			deadlineMillis: Long,
+		): ExecuteResult {
+			check(handle != 0L) { "the connection is closed" }
+			require(argNames == null || argNames.size == args.size) { "${argNames?.size} names for ${args.size} args" }
+			require(limits.maxRows > 0 && limits.maxTextBytes >= 0 && limits.maxBlobBytes >= 0 && limits.maxTotalBytes > 0) {
+				"bad limits $limits"
+			}
+			val result =
+				NativeBridge.execute(
+					handle,
+					sql,
+					Array(args.size) { bindable(args[it]) },
+					argNames?.map { it.toByteArray(Charsets.UTF_8) }?.toTypedArray(),
+					limits.maxRows,
+					limits.maxTextBytes,
+					limits.maxBlobBytes,
+					limits.maxTotalBytes,
+					deadlineMillis,
+				)
+			val counts = result[4] as LongArray
+			return ExecuteResult(
+				changes = counts[0],
+				lastInsertRowid = counts[1].takeIf { it != Long.MIN_VALUE },
+				rows = rowsOf(result),
+			)
 		}
 
 		override fun interrupt() {
