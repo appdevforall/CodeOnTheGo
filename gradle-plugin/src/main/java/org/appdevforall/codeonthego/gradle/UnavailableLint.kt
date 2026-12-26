@@ -51,11 +51,15 @@ private fun Task.isInstanceOfClass(matches: (String) -> Boolean): Boolean =
 
 /**
  * Skips this task, but leaves the empty list of annotation classes to strip that AGP's next task
- * requires. A condition rather than an action: Gradle checks it before it resolves the task's inputs.
+ * requires. Also deletes an `annotations.zip` from an earlier build with lint: Gradle keeps a skipped
+ * task's outputs, so the AAR would describe old sources. A condition rather than an action: Gradle
+ * checks it before it resolves the task's inputs.
  */
 internal fun Task.skipAnnotationExtraction() {
 	val typedefFile = javaClass.getMethod("getTypedefFile").invoke(this) as RegularFileProperty
+	val annotationsZip = javaClass.getMethod("getOutput").invoke(this) as RegularFileProperty
 	setOnlyIf("Android lint is available") {
+		annotationsZip.get().asFile.delete()
 		typedefFile.get().asFile.run {
 			parentFile.mkdirs()
 			writeText("")

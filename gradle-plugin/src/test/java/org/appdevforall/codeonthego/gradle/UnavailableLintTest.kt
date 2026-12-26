@@ -45,17 +45,20 @@ class UnavailableLintTest {
 	}
 
 	@Test
-	fun `skipped annotation extraction leaves an empty list for the next task`(
+	fun `skipped annotation extraction leaves an empty list for the next task and no old annotations`(
 		@TempDir dir: File,
 	) {
 		val typedefs = File(dir, "out/typedefs.txt")
+		val oldAnnotations = File(dir, "annotations.zip").apply { writeText("from an earlier build") }
 		val extract = project.tasks.register("extractDebugAnnotations", ExtractAnnotations::class.java).get()
 		extract.typedefFile.set(typedefs)
+		extract.output.set(oldAnnotations)
 
 		extract.skipAnnotationExtraction()
 
 		assertThat((extract as TaskInternal).onlyIf.isSatisfiedBy(extract)).isFalse()
 		assertThat(typedefs.readText()).isEmpty()
+		assertThat(oldAnnotations.exists()).isFalse()
 	}
 
 	@Test
