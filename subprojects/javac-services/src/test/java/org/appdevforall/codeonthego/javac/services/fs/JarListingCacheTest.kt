@@ -268,8 +268,7 @@ class JarListingCacheTest {
 			JarListingCache { path ->
 				if (isFirst.getAndSet(false)) {
 					waiter = thread { waiting.set(cache.snapshot(jar)) }
-					val deadline = System.nanoTime() + 10_000_000_000L
-					while (waiter.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(1)
+					awaitWaiting(waiter)
 					Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 5_000))
 				}
 				JarListing.read(path)
@@ -279,6 +278,38 @@ class JarListingCacheTest {
 		waiter.join(10_000)
 
 		assertThat(waiting.get().describes(jar)).isTrue()
+	}
+
+	@Test
+	fun `a lookup that missed the jar while it was replaced keeps the new listing`() {
+		val jar = jar("a/B.class")
+		val moved = jar.resolveSibling("moved.jar")
+		val waiting = AtomicReference<Result<JarListingCache.Snapshot>>()
+		val dropped = AtomicInteger()
+		lateinit var waiter: Thread
+		lateinit var cache: JarListingCache
+		cache =
+			JarListingCache { path ->
+				Files.move(jar, moved)
+				waiter = thread { waiting.set(runCatching { cache.snapshot(jar) }) }
+				awaitWaiting(waiter)
+				Files.move(moved, jar)
+				JarListing.read(path)
+			}
+		cache.addListener { dropped.incrementAndGet() }
+
+		val listed = cache.snapshot(jar)
+		waiter.join(10_000)
+
+		assertThat(waiting.get().getOrThrow()).isSameInstanceAs(listed)
+		assertThat(cache.peek(jar)).isSameInstanceAs(listed)
+		assertThat(dropped.get()).isEqualTo(0)
+	}
+
+	private fun awaitWaiting(thread: Thread) {
+		val deadline = System.nanoTime() + 10_000_000_000L
+		while (thread.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(1)
+		assertThat(thread.state).isEqualTo(Thread.State.WAITING)
 	}
 
 	@Test

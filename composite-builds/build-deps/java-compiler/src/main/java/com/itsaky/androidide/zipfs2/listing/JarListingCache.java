@@ -159,17 +159,30 @@ public final class JarListingCache {
 	public Snapshot snapshot(Path jar) throws IOException {
 		final Path key = normalize(jar);
 		final String id = key.toString();
-		BasicFileAttributes attrs = readAttributes(key, id);
-		final Snapshot cached = entries.get(id);
-		if (isCurrent(cached, attrs.size(), modifiedNanos(attrs))) {
-			return cached;
+		try {
+			final BasicFileAttributes attrs = Files.readAttributes(key, BasicFileAttributes.class);
+			final Snapshot cached = entries.get(id);
+			if (isCurrent(cached, attrs.size(), modifiedNanos(attrs))) {
+				return cached;
+			}
+		} catch (NoSuchFileException e) {
+			// A listed JAR has a lock. The check keeps lookups of JARs that never existed from adding one
+			if (!locks.containsKey(id)) {
+				throw e;
+			}
 		}
 
 		final ReentrantLock lock = lockFor(id);
 		lock.lock();
 		try {
 			// Read again: the JAR may have been rewritten and listed while this thread waited
-			attrs = readAttributes(key, id);
+			final BasicFileAttributes attrs;
+			try {
+				attrs = Files.readAttributes(key, BasicFileAttributes.class);
+			} catch (NoSuchFileException e) {
+				dropAndNotify(id, key, false);
+				throw e;
+			}
 			final long size = attrs.size();
 			final long mtime = modifiedNanos(attrs);
 			Snapshot current = cachedOrReleased(id);
@@ -293,18 +306,6 @@ public final class JarListingCache {
 		}
 		if (failure != null) {
 			throw failure;
-		}
-	}
-
-	private BasicFileAttributes readAttributes(Path key, String id) throws IOException {
-		try {
-			return Files.readAttributes(key, BasicFileAttributes.class);
-		} catch (NoSuchFileException e) {
-			// A listed JAR has a lock. The check keeps lookups of JARs that never existed from adding one
-			if (locks.containsKey(id)) {
-				invalidate(key);
-			}
-			throw e;
 		}
 	}
 
