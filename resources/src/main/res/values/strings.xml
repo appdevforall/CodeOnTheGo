@@ -403,6 +403,13 @@
 	<string name="idepref_build_clearCache_summary">Clear Gradle caches directory. This will delete all dependencies downloaded by Gradle. Required files will be downloaded again in next build.</string>
 	<string name="idepref_build_customgradlecommands_title">Additional Gradle flags</string>
 	<string name="idepref_build_customgradlecommands_summary">Choose additional Gradle flags to execute with every task.</string>
+	<string name="idepref_build_cpuCores_title">CPU cores for builds</string>
+	<string name="idepref_build_cpuCores_summary">Use fewer if your phone overheats or restarts during builds. Applies from the next build.</string>
+	<string name="build_cpu_cores_all">All %1$d cores</string>
+	<plurals name="build_cpu_cores_count">
+		<item quantity="one">%1$d core</item>
+		<item quantity="other">%1$d cores</item>
+	</plurals>
 	<string name="idepref_editor_fontsize_title">Font size</string>
 	<string name="idepref_editor_fontsize_summary">Set the default font size (measured in sp).</string>
 	<string name="idepref_editor_paintingflags_title">Show non-printing characters</string>
@@ -1904,6 +1911,7 @@
 	<string name="metrics_sampling_rate_entry">Every %1$s</string>
 	<string name="metrics_sampling_rate_unavailable">%1$s (needs a 64-bit device)</string>
 	<string name="metrics_title_power">Temperature and power</string>
+	<string name="metrics_build_cores">Build cores: %1$d of %2$d</string>
 	<!-- Markers drawn on the metrics charts when a build starts, finishes or fails (ADFA-5509). -->
 	<string name="metrics_annotation_build_started">Build started</string>
 	<string name="metrics_annotation_build_finished">Build finished</string>

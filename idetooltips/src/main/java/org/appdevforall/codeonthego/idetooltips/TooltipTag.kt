@@ -98,6 +98,7 @@ object TooltipTag {
 
 	// Preferences - Build & Run screen
 	const val PREFS_BUILDRUN_AUTOLAUNCH = "prefs.buildrun.autolaunch"
+	const val PREFS_BUILDRUN_CPU_CORES = "prefs.buildrun.cpucores"
 	const val PREFS_BUILDRUN_FLAGS = "prefs.buildrun.flags"
 	const val PREFS_BUILDRUN_FLAGS_STACKTRACE = "prefs.buildrun.flags.stacktrace"
 	const val PREFS_BUILDRUN_FLAGS_INFO = "prefs.buildrun.flags.info"
@@ -351,6 +352,7 @@ object TooltipTag {
 	const val CAROUSEL_CHART_NETWORK = "carousel.chart.network"
 	const val CAROUSEL_CHART_POWER = "carousel.chart.power"
 	const val CAROUSEL_BATTERY = "carousel.battery"
+	const val CAROUSEL_BUILD_CORES = "carousel.buildcores"
 	const val CAROUSEL_AXIS_TIME = "carousel.axis.time"
 	const val CAROUSEL_RATE = "carousel.rate"
 	const val CAROUSEL_UNDOCKED = "carousel.undocked"

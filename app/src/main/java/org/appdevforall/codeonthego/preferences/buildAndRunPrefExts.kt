@@ -17,8 +17,10 @@
 
 package org.appdevforall.codeonthego.preferences
 
+import androidx.preference.Preference
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILDRUN_AUTOLAUNCH
+import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILDRUN_CPU_CORES
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILDRUN_FLAGS
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILDRUN_FLAGS_BUILDCACHE
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILDRUN_FLAGS_DEBUG
@@ -28,7 +30,9 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILDRUN_FLAGS_
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILDRUN_FLAGS_STACKTRACE
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILDRUN_FLAGS_WARNINGMODEALL
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_BUILD_RUN
+import org.appdevforall.codeonthego.preferences.internal.BuildPreferences.BUILD_CPU_CORES
 import org.appdevforall.codeonthego.preferences.internal.BuildPreferences.GRADLE_COMMANDS
+import org.appdevforall.codeonthego.preferences.internal.BuildPreferences.buildCpuCores
 import org.appdevforall.codeonthego.preferences.internal.BuildPreferences.LAUNCH_APP_AFTER_INSTALL
 import org.appdevforall.codeonthego.preferences.internal.BuildPreferences.isBuildCacheEnabled
 import org.appdevforall.codeonthego.preferences.internal.BuildPreferences.isDebugEnabled
@@ -40,6 +44,7 @@ import org.appdevforall.codeonthego.preferences.internal.BuildPreferences.isWarn
 import org.appdevforall.codeonthego.preferences.internal.BuildPreferences.launchAppAfterInstall
 import org.appdevforall.codeonthego.resources.R.drawable
 import org.appdevforall.codeonthego.resources.R.string
+import org.appdevforall.codeonthego.services.builder.BuildCpuCores
 import kotlinx.parcelize.Parcelize
 
 @Parcelize
@@ -66,6 +71,32 @@ private class GradleOptions(
 
 	init {
 		addPreference(GradleCommands())
+		addPreference(CpuCores())
+	}
+}
+
+@Parcelize
+private class CpuCores(
+	override val key: String = BUILD_CPU_CORES,
+	override val title: Int = string.idepref_build_cpuCores_title,
+	override val summary: Int? = string.idepref_build_cpuCores_summary,
+	override val icon: Int? = drawable.ic_tune,
+	override val tooltipTag: String = PREFS_BUILDRUN_CPU_CORES,
+) : SingleChoicePreference() {
+	override fun getEntries(preference: Preference): Array<PreferenceChoices.Entry> {
+		val current = BuildCpuCores.limit() ?: BuildCpuCores.ALL
+		return BuildCpuCores
+			.choices()
+			.map { PreferenceChoices.Entry(BuildCpuCores.label(preference.context, it), it == current, it) }
+			.toTypedArray()
+	}
+
+	override fun onChoiceConfirmed(
+		preference: Preference,
+		entry: PreferenceChoices.Entry?,
+		position: Int,
+	) {
+		buildCpuCores = entry?.data as Int? ?: return
 	}
 }
 
