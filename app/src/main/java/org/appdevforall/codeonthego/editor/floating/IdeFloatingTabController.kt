@@ -8,6 +8,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
+import org.appdevforall.codeonthego.activities.editor.FileSaveOutcome
 import org.appdevforall.codeonthego.floating.model.DockingEvent
 import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.permission.OverlayPermission
@@ -17,6 +18,7 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
 import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Bridges the editor activity to the floating-window system: turns an editor file tab into a
@@ -55,10 +57,12 @@ class IdeFloatingTabController(
 			// Repeated because the user can type between the write and this coroutine resuming, and
 			// closing the tab would lose that text.
 			do {
-				val wasModified = panel.isModified
-				val saved = activity.saveFileResult(file)
-				if (wasModified && !saved) {
-					Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
+				val outcome = AtomicReference(FileSaveOutcome.FAILED)
+				if (!activity.saveFileResult(file, outcome)) {
+					// Nothing to say if the user closed the tab meanwhile.
+					if (outcome.get() != FileSaveOutcome.NOT_OPEN) {
+						Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
+					}
 					return@launch
 				}
 			} while (panel.isModified)

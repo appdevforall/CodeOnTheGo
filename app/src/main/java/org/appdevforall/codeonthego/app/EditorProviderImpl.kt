@@ -263,7 +263,7 @@ class EditorProviderImpl(
 	 * Bounded by [SAVE_TIMEOUT_MS] for the same reason [onMain] is bounded: a wedged editor
 	 * must not park a plugin's coroutine for the rest of the session. Once bytes start moving
 	 * the save runs to completion under `NonCancellable`, because `CodeEditorView.save` is not
-	 * cancellation-atomic: interrupted between the write and its `markUnmodified()` it would
+	 * cancellation-atomic: interrupted between the write and its `markSaved()` it would
 	 * leave the file written but the buffer flagged dirty.
 	 *
 	 * The bound therefore cannot abort a write in progress, only outlast it - so the answer

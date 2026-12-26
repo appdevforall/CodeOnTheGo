@@ -30,6 +30,7 @@ import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
 import org.appdevforall.codeonthego.editor.ui.IDEEditor
+import org.appdevforall.codeonthego.eventbus.events.file.FileRenameEvent
 import org.appdevforall.codeonthego.eventbus.events.filetree.FileClickEvent
 import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.handlers.FileTreeActionHandler
@@ -242,6 +243,41 @@ class EditorFileSizeLimitTest {
 	}
 
 	@Test
+	fun `save all skips no file when one is renamed during it`() {
+		val first = tempFolder.newFile("first.txt")
+		var edited = tempFolder.newFile("edited.txt")
+		val oldName = edited
+		val newName = tempFolder.newFile("renamed.txt")
+		val firstView = addFileTab(first)
+		val editedView = addFileTab(edited, modified = true)
+		every { editedView.file } answers { edited }
+		every { editedView.updateFile(any()) } answers { edited = firstArg() }
+		coEvery { firstView.save() } coAnswers {
+			withContext(Dispatchers.Main) { activity.onFileRenamed(FileRenameEvent(oldName, newName)) }
+			false
+		}
+		coEvery { editedView.save() } returns true
+
+		waitForCoroutinesOf { activity.lifecycleScope.launch { activity.saveAllResult(null) } }
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(first, newName)
+		coVerify(exactly = 1) { editedView.save() }
+	}
+
+	@Test
+	fun `a tab edited again during its save keeps its unsaved mark`() {
+		val file = tempFolder.newFile("edited.txt")
+		val view = addFileTab(file, modified = true)
+		coEvery { view.save() } returns true
+		val tab = binding.content.tabs.getTabAt(0)!!
+		tab.text = "*edited.txt"
+
+		waitForCoroutinesOf { activity.lifecycleScope.launch { activity.saveAllResult(null) } }
+
+		assertThat(tab.text.toString()).isEqualTo("*edited.txt")
+	}
+
+	@Test
 	fun `a file exactly at the limit still reloads`() {
 		val file = tempFolder.newFile("limit.txt")
 		val view = addFileTab(file)
@@ -380,6 +416,49 @@ class EditorFileSizeLimitTest {
 		assertThat(unsavedEdits).isEqualTo(0)
 		assertThat(DockingManager.windows.value).hasSize(1)
 		assertThat(activity.editorViewModel.getOpenedFiles()).isEmpty()
+	}
+
+	@Test
+	fun `a tab stays docked when writing its deleted file back fails`() {
+		ShadowSettings.setCanDrawOverlays(true)
+		val file = tempFolder.newFile("deleted.txt")
+		val view = addFileTab(file)
+		coEvery { view.save() } throws RuntimeException("disk full")
+		check(file.delete())
+
+		waitForCoroutinesOf { IdeFloatingTabController(activity).undock(0) }
+
+		assertThat(DockingManager.windows.value).isEmpty()
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(file)
+	}
+
+	@Test
+	fun `an edit made between the write and the end of a save is still unsaved`() {
+		val file = tempFolder.newFile("notes.txt").apply { writeText("old") }
+		activity.setTheme(R.style.Theme_AndroidIDE)
+		val view = CodeEditorView(activity, file, Range.NONE) {}
+		val scope = CoroutineScope(SupervisorJob())
+		try {
+			val editor = view.editor!!
+			waitUntil { editor.text.toString() == "old" && editor.isEditable && !view.isModified }
+			editor.setText("edited")
+			editor.markModified()
+
+			// The write is done, but the main thread has not run since: a plugin's edit goes first.
+			val save = scope.async(Dispatchers.Main.immediate) { view.save() }
+			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+			while (file.readText() != "edited") check(System.nanoTime() < deadline) { "Timed out" }
+			assertThat(editor.isEditable).isFalse()
+			editor.text.insert(0, 0, "more ")
+			waitUntil { save.isCompleted }
+
+			assertThat(runBlocking { save.await() }).isTrue()
+			assertThat(view.isModified).isTrue()
+			assertThat(file.readText()).isEqualTo("edited")
+		} finally {
+			scope.cancel()
+			view.close()
+		}
 	}
 
 	@Test

@@ -65,6 +65,8 @@ import org.appdevforall.codeonthego.editor.ui.IDEEditor
 import org.appdevforall.codeonthego.editor.ui.IDEEditor.Companion.createInputTypeFlags
 import org.appdevforall.codeonthego.editor.utils.ContentReadWrite.readContent
 import org.appdevforall.codeonthego.editor.utils.ContentReadWrite.writeTo
+import org.appdevforall.codeonthego.editor.utils.ContentSnapshot
+import org.appdevforall.codeonthego.editor.utils.snapshot
 import org.appdevforall.codeonthego.eventbus.events.preferences.PreferenceChangeEvent
 import org.appdevforall.codeonthego.lsp.BreakpointHandler
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
@@ -417,16 +419,19 @@ class CodeEditorView(
 
 		withContext(Dispatchers.Main.immediate) {
 			withEditingDisabled {
+				lateinit var saved: ContentSnapshot
 				withContext(readWriteContext) {
 					// Do not call suspend functions in this scope
 					// the writeTo function acquires lock to the Content object before writing and releases
 					// the lock after writing
 					// if there are any suspend function calls in between, the lock and unlock calls might not
 					// be called on the same thread
+					// The snapshot comes first: a plugin can still edit the text, and an edit made after
+					// it may not be in the file. It reads the whole text, so not on the main thread.
+					saved = text.snapshot()
 					text.writeTo(file, this@CodeEditorView::updateReadWriteProgress)
 				}
-				// Before typing is allowed again: text typed after the write is not saved.
-				_binding?.editor?.markUnmodified()
+				_binding?.editor?.markSaved(text, saved)
 			}
 
 			_binding?.rwProgress?.isVisible = false

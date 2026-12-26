@@ -1419,7 +1419,7 @@ abstract class BaseEditorActivity :
 							id = "ide.floating.undock",
 							title = getString(R.string.undock),
 							tooltipTag = TooltipTag.WINDOW_UNDOCK,
-						) { self.undockFileTab(fileIndex) },
+						) { self.undockFileTab(self.findIndexOfEditorByFile(file)) },
 					) + pluginItems
 				} else {
 					emptyList()

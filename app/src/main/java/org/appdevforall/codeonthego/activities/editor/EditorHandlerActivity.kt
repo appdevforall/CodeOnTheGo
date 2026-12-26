@@ -1581,12 +1581,13 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
-				// By file, not by index: a tab that closes during the loop shifts the indices after it.
-				val files = withContext(Dispatchers.Main.immediate) { editorViewModel.getOpenedFiles().toList() }
-				files.forEachIndexed { i, file ->
-					val editor = withContext(Dispatchers.Main.immediate) { getEditorForFile(file) }
-					if (editor != null && saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) wrote = true
-					progressConsumer?.invoke(i + 1, files.size)
+				// The views, not their indices or files: during the loop a tab can close, which shifts
+				// the indices after it, or its file can be renamed.
+				val editors =
+					withContext(Dispatchers.Main.immediate) { editorViewModel.getOpenedFiles().mapNotNull(::getEditorForFile) }
+				editors.forEachIndexed { i, editor ->
+					if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) wrote = true
+					progressConsumer?.invoke(i + 1, editors.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
@@ -1759,7 +1760,7 @@ open class EditorHandlerActivity :
 	 * which marshals its own UI work. Editor state is read back on Main.
 	 *
 	 * The write and the bookkeeping that follows it are `NonCancellable`: [CodeEditorView.save]
-	 * is not cancellation-atomic, so cut between `writeTo` and its `markUnmodified()` - or
+	 * is not cancellation-atomic, so cut between `writeTo` and its `markSaved()` - or
 	 * before the tab below loses its asterisk - it would leave the bytes on disk with the
 	 * buffer still flagged dirty. Scoped per file, so a multi-file save can still stop between
 	 * files.
@@ -1782,10 +1783,9 @@ open class EditorHandlerActivity :
 					frag.save()
 				} catch (err: IllegalStateException) {
 					// The only IllegalStateException [CodeEditorView.save] can raise is its
-					// `binding` getter's "Binding has been destroyed", and the one call that
-					// goes through it - notifySaved() - runs *after* the write (the write
-					// section itself uses the nullable `_binding?`). So a tab closed mid-save
-					// loses its bookkeeping, not its bytes.
+					// `binding` getter's "Binding has been destroyed". notifySaved() goes through
+					// it *after* the write, so a tab closed mid-save loses its bookkeeping, not
+					// its bytes.
 					log.warn("Editor for {} was disposed after its write completed", fileName, err)
 					return@withContext if (savedFile.exists()) {
 						FileSaveOutcome.WRITTEN
@@ -1817,7 +1817,8 @@ open class EditorHandlerActivity :
 				// meanwhile - leaving Save greyed out over a dirty buffer.
 				editorViewModel.areFilesModified = hasUnsavedFiles()
 
-				// set tab as unmodified
+				// set tab as unmodified, unless it was edited again since the write
+				if (frag.isModified) return@withContext
 				val tabPosition = getTabPositionForFileIndex(findIndexOfEditorByFile(savedFile))
 				if (tabPosition < 0) return@withContext
 				val tab = content.tabs.getTabAt(tabPosition) ?: return@withContext

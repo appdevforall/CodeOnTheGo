@@ -202,7 +202,7 @@ class EditorCloseProjectTest {
 	private fun openFile(modified: Boolean) = openFile { modified }
 
 	private fun openFile(isModified: () -> Boolean): CodeEditorView {
-		val file = File("/tmp/test/A.kt")
+		val file = tempFolder.newFile("A.kt")
 		val editor = mockk<CodeEditorView>(relaxed = true)
 		every { editor.parent } returns null
 		every { editor.file } returns file
