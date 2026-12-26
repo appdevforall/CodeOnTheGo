@@ -1711,12 +1711,9 @@ open class EditorHandlerActivity :
 		editor: CodeEditorView,
 		result: SaveResult,
 	): Boolean {
-		// The tab may have closed since the caller looked the editor up, for example because its file
-		// was deleted. Saving it then would write the file back. Checked on Main, as this walks the
-		// editor container; callers reach here from Dispatchers.IO (see saveAllAsync).
-		val isOpen = withContext(Dispatchers.Main.immediate) { findIndexOfEditor(editor) >= 0 }
-		// Only a write counts here, preserving what this returned before it reported outcomes.
-		return isOpen && saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN
+		// Only a write counts here, preserving what this returned before it reported outcomes. An
+		// editor whose tab closed since the caller looked it up has no file, so nothing is written.
+		return saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN
 	}
 
 	/**
@@ -1907,7 +1904,8 @@ open class EditorHandlerActivity :
 		if (editor?.isModified == true) {
 			log.info("File has been modified: {}", opened)
 			notifyFilesUnsaved(listOf(editor)) {
-				closeFile(findIndexOfEditor(editor), runAfter)
+				val currentIndex = findIndexOfEditor(editor)
+				if (currentIndex >= 0) closeFile(currentIndex, runAfter) else runAfter()
 			}
 			return
 		}
@@ -2362,6 +2360,9 @@ open class EditorHandlerActivity :
 
 			withContext(Dispatchers.Main) {
 				val content = contentOrNull ?: return@withContext
+				// The files changed meanwhile, so these names may be for other tabs. That change has
+				// started its own update.
+				if (files != editorViewModel.getOpenedFiles()) return@withContext
 				names.forEach { index, (name, iconId) ->
 					val tab = content.tabs.getTabAt(index) ?: return@forEach
 					tab.icon = ResourcesCompat.getDrawable(resources, iconId, theme)

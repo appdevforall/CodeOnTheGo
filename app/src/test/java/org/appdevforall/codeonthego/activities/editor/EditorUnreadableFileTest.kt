@@ -216,6 +216,36 @@ class EditorUnreadableFileTest {
 	}
 
 	@Test
+	fun `undocking a file whose own tab closes meanwhile opens no window`() {
+		ShadowSettings.setCanDrawOverlays(true)
+		openLoaded("a.txt")
+		edit(0)
+
+		launchAndWait("the undock ends") {
+			IdeFloatingTabController(activity).undock(0)
+			activity.getEditorAtIndex(0)!!.markAsSaved()
+			activity.closeFile(0) {}
+		}
+
+		assertThat(DockingManager.windows.value).isEmpty()
+	}
+
+	@Test
+	fun `answering the dialog of a tab that is already closed still runs what waits for it`() {
+		openLoaded("a.txt")
+		edit(0)
+		var ran = false
+		activity.closeFile(0) { ran = true }
+		val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+		activity.getEditorAtIndex(0)!!.markAsSaved()
+		activity.closeFile(0) {}
+
+		dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+
+		waitUntil("the waiting action runs") { ran }
+	}
+
+	@Test
 	fun `closing an edited file closes its own tab when another tab closes meanwhile`() {
 		openLoaded("a.txt")
 		openLoaded("b.txt")
@@ -314,15 +344,23 @@ class EditorUnreadableFileTest {
 			?.text
 			?.toString()
 
-	/** Waits only for what the restore starts: the activity's scope also runs collectors that never end. */
-	private fun restoreTabs(cache: OpenedFilesCache) {
+	private fun restoreTabs(cache: OpenedFilesCache) =
+		launchAndWait("the tabs are restored") {
+			EditorHandlerActivity::class.java
+				.getDeclaredMethod("onReadOpenedFilesCache", OpenedFilesCache::class.java)
+				.apply { isAccessible = true }
+				.invoke(activity, cache)
+		}
+
+	/** Waits only for what [action] starts: the activity's scope also runs collectors that never end. */
+	private fun launchAndWait(
+		what: String,
+		action: () -> Unit,
+	) {
 		val job = activity.lifecycleScope.coroutineContext.job
 		val alreadyRunning = job.children.toSet()
-		EditorHandlerActivity::class.java
-			.getDeclaredMethod("onReadOpenedFilesCache", OpenedFilesCache::class.java)
-			.apply { isAccessible = true }
-			.invoke(activity, cache)
-		waitUntil("the tabs are restored") { job.children.none { it !in alreadyRunning } }
+		action()
+		waitUntil(what) { job.children.none { it !in alreadyRunning } }
 	}
 
 	/** What onPause saves, to restore the tabs from on the next start. */
