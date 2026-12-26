@@ -836,8 +836,9 @@ open class EditorHandlerActivity :
 		}
 
 		lifecycleScope.launch(Dispatchers.IO) {
-			val existingFiles = cache.allFiles.filter { File(it.filePath).exists() }
-			val selectedFileExists = File(cache.selectedFile).exists()
+			// isFile, not exists: a tab's file can have been replaced by a folder since.
+			val existingFiles = cache.allFiles.filter { File(it.filePath).isFile }
+			val selectedFileExists = File(cache.selectedFile).isFile
 
 			if (existingFiles.isEmpty()) return@launch
 
@@ -1318,7 +1319,8 @@ open class EditorHandlerActivity :
 			return openedFileIndex
 		}
 
-		if (!file.exists()) {
+		if (!file.isFile) {
+			log.warn("Not opening {}: it is a folder or does not exist", file)
 			return -1
 		}
 
