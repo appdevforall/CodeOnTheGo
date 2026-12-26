@@ -23,6 +23,7 @@ import org.appdevforall.codeonthego.floating.window.WindowBounds
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
+import org.appdevforall.codeonthego.ui.CodeEditorView
 import org.appdevforall.codeonthego.utils.ImageUtils
 import org.appdevforall.codeonthego.utils.flashError
 import org.junit.After
@@ -152,6 +153,28 @@ class EditorSaveFailureTest {
 
 		assertThat(ShadowToast.getTextOfLatestToast()).contains("a.txt")
 		verify { panel.release() }
+	}
+
+	@Test
+	fun `the Save button of a floating window says that its file cannot be saved`() {
+		val file = tempFolder.newFile("a.txt").apply { writeText("text") }
+		val panel = EditorPanelDockableContent(file) {}
+		val view = panel.onCreateView(activity, mockk(relaxed = true)) as CodeEditorView
+		try {
+			waitUntil("the text is shown") { view.editor!!.text.toString() == "text" && view.file == file }
+			view.editor!!.setText("edited")
+			view.markModified()
+			file.turnIntoFolder()
+
+			val confirm = activity.lifecycleScope.async { runCatching { panel.actions.first { it.id == "ide.floating.save" }.onInvoke() } }
+			waitUntil("the save ends") { confirm.isCompleted }
+
+			assertThat(runBlocking { confirm.await() }.getOrNull()).isFalse()
+			assertThat(ShadowToast.getTextOfLatestToast()).contains("a.txt")
+			assertThat(panel.isModified).isTrue()
+		} finally {
+			panel.release()
+		}
 	}
 
 	@Test

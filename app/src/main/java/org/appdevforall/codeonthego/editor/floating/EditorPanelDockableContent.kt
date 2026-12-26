@@ -69,8 +69,9 @@ class EditorPanelDockableContent(
 						TooltipManager.showTooltip(context, anchor, TooltipCategory.CATEGORY_IDE, TooltipTag.EDITOR_TOOLBAR_QUICK_SAVE)
 					},
 				) {
-					view.save()
-					true
+					trySave(title, view.isModified, view::save).also { saved ->
+						if (!saved) showSaveFailed(context, title)
+					}
 				},
 				DockAction(
 					id = "ide.floating.run",

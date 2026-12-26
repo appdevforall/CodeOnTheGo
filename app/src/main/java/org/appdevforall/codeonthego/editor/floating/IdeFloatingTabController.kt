@@ -1,6 +1,7 @@
 
 package org.appdevforall.codeonthego.editor.floating
 
+import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.lifecycle.Lifecycle
@@ -17,6 +18,8 @@ import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
 import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.slf4j.LoggerFactory
+
+private val log = LoggerFactory.getLogger(IdeFloatingTabController::class.java)
 
 /**
  * Bridges the editor activity to the floating-window system: turns an editor file tab into a
@@ -174,33 +177,13 @@ class IdeFloatingTabController(
 
 	private suspend fun savePanel(panel: EditorPanelDockableContent): Boolean = trySave(panel.title, panel.isModified, panel::save)
 
-	/**
-	 * Runs [save], which throws when the write fails and returns `false` when it wrote nothing.
-	 *
-	 * @return `false` if something had to be written and was not. An unmodified file counts as saved.
-	 */
-	private suspend fun trySave(
-		name: String,
-		isModified: Boolean,
-		save: suspend () -> Boolean,
-	): Boolean =
-		try {
-			save() || !isModified
-		} catch (e: CancellationException) {
-			throw e
-		} catch (e: Exception) {
-			log.error("Failed to save '{}'", name, e)
-			false
-		}
-
 	private fun onEvent(event: DockingEvent) {
 		when (val content = event.content) {
 			is EditorPanelDockableContent -> {
 				activity.lifecycleScope.launch {
 					if (!savePanel(content)) {
 						// The window is already gone, so its edits go with it.
-						val message = activity.getString(R.string.label_value, content.title, activity.getString(R.string.save_failed))
-						Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+						showSaveFailed(activity, content.title)
 					}
 					content.release()
 					if (event is DockingEvent.Redock) {
@@ -238,8 +221,31 @@ class IdeFloatingTabController(
 				.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
 		)
 	}
+}
 
-	private companion object {
-		private val log = LoggerFactory.getLogger(IdeFloatingTabController::class.java)
+/**
+ * Runs [save], which throws when the write fails and returns `false` when it wrote nothing.
+ *
+ * @return `false` if something had to be written and was not. An unmodified file counts as saved.
+ */
+internal suspend fun trySave(
+	name: String,
+	isModified: Boolean,
+	save: suspend () -> Boolean,
+): Boolean =
+	try {
+		save() || !isModified
+	} catch (e: CancellationException) {
+		throw e
+	} catch (e: Exception) {
+		log.error("Failed to save '{}'", name, e)
+		false
 	}
+
+internal fun showSaveFailed(
+	context: Context,
+	name: String,
+) {
+	val message = context.getString(R.string.label_value, name, context.getString(R.string.save_failed))
+	Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
 }
