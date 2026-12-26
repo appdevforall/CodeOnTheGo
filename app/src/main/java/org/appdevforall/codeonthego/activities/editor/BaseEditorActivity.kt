@@ -133,6 +133,7 @@ import org.appdevforall.codeonthego.utils.ActionMenuUtils.showPopupWindow
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
 import org.appdevforall.codeonthego.utils.FileUtils
 import org.appdevforall.codeonthego.utils.FlashType
+import org.appdevforall.codeonthego.utils.InstallationOutcome
 import org.appdevforall.codeonthego.utils.InstallationResultHandler
 import org.appdevforall.codeonthego.utils.InstallationResultHandler.onResult
 import org.appdevforall.codeonthego.utils.IntentUtils
@@ -757,13 +758,31 @@ abstract class BaseEditorActivity :
 			return
 		}
 
-		val packageName = onResult(this, intent)
-		if (packageName == null) {
-			InstallationResultHandler.conflictPackage(intent)?.let { conflictingPackage ->
-				showInstallConflictDialog(conflictingPackage)
+		val packageName =
+			when (val outcome = onResult(this, intent)) {
+				is InstallationOutcome.Success -> {
+					outcome.packageName
+				}
+
+				InstallationOutcome.NoAction -> {
+					return
+				}
+
+				is InstallationOutcome.Failure.Conflict -> {
+					val conflictingPackage = outcome.packageName
+					if (conflictingPackage != null) {
+						showInstallConflictDialog(conflictingPackage)
+					} else {
+						flashError(outcome.messageRes)
+					}
+					return
+				}
+
+				is InstallationOutcome.Failure -> {
+					flashError(outcome.messageRes)
+					return
+				}
 			}
-			return
-		}
 		val isDebugging = event.intent.getBooleanExtra(DebugAction.ID, false)
 		if (!isDebugging) {
 			doLaunchApp(packageName)

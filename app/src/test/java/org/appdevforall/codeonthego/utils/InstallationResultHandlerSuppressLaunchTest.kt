@@ -38,7 +38,7 @@ import org.robolectric.annotation.Config
  * switch to the proxy app then duplicated seconds later.
  *
  * [InstallationResultHandler.onResult]'s return value IS the launch decision (callers
- * launch whatever package it returns), so these tests pin the guard at that seam.
+ * launch only an [InstallationOutcome.Success]), so these tests pin the guard at that seam.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -56,7 +56,7 @@ class InstallationResultHandlerSuppressLaunchTest {
 
 		val toLaunch = InstallationResultHandler.onResult(activity, successIntent(suppress = false))
 
-		assertThat(toLaunch).isEqualTo("com.example.quickbuild")
+		assertThat(toLaunch).isEqualTo(InstallationOutcome.Success("com.example.quickbuild"))
 	}
 
 	@Test
@@ -65,7 +65,7 @@ class InstallationResultHandlerSuppressLaunchTest {
 
 		val toLaunch = InstallationResultHandler.onResult(activity, successIntent(suppress = true))
 
-		assertThat(toLaunch).isNull()
+		assertThat(toLaunch).isEqualTo(InstallationOutcome.NoAction)
 	}
 
 	@Test
@@ -84,7 +84,7 @@ class InstallationResultHandlerSuppressLaunchTest {
 
 		val toLaunch = InstallationResultHandler.onResult(activity, pending)
 
-		assertThat(toLaunch).isNull()
+		assertThat(toLaunch).isEqualTo(InstallationOutcome.NoAction)
 		val started = Shadows.shadowOf(activity).nextStartedActivity
 		assertThat(started).isNotNull()
 		assertThat(started.action).isEqualTo("com.android.packageinstaller.CONFIRM")

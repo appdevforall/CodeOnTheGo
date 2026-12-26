@@ -590,6 +590,14 @@
 	<string name="msg_action_open_title_application">App installed</string>
 	<string name="msg_install_conflict_title">App signature conflict</string>
 	<string name="msg_install_conflict_message">An existing version of %1$s is installed with a different signing key (for example, built by an earlier version of Code on the Go). Uninstall the existing app to continue — this will clear its app data — then run the project again.</string>
+	<string name="msg_install_failed_aborted">Installation was cancelled before it finished.</string>
+	<string name="msg_install_failed_blocked">Installation was blocked by the system, for example by a device policy.</string>
+	<string name="msg_install_failed_conflict">The app conflicts with an app already installed on this device. Uninstall the existing app, then run the project again.</string>
+	<string name="msg_install_failed_incompatible">The app is not compatible with this device, for example because its minSdk is higher than this device supports or it requires a hardware feature this device lacks.</string>
+	<string name="msg_install_failed_invalid">The APK is invalid, for example corrupt or unsigned. Clean and rebuild the project, then run it again.</string>
+	<string name="msg_install_failed_storage">Not enough storage to install the app. Free up space, then run the project again.</string>
+	<string name="msg_install_failed_timeout">Installation timed out. Run the project again.</string>
+	<string name="msg_install_failed_unknown">Installation failed. See the IDE logs for details.</string>
 	<string name="action_uninstall">Uninstall</string>
 
 	<string name="title_gradle_service_notification_channel">Code on the Go Gradle build service</string>
@@ -1954,4 +1962,3 @@
 	<string name="package_name_change_message">Code on the Go’s package name will soon change. With this change, Android will treat the new version as a separate app, so this version won’t be updated. After the change, all your projects will still be in the CodeOnTheGoProjects folder.</string>
 	<string name="package_name_change_learn_more_url" translatable="false">https://appdevforall.org/cogos-package-name-will-change-in-december/</string>
 </resources>
-
