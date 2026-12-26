@@ -163,6 +163,9 @@ class CodeEditorView(
 	val isModified: Boolean
 		get() = editor?.isModified ?: false
 
+	/** Called on the main thread if the file could not be read. The editor then has no [file]. */
+	var onReadFailed: () -> Unit = {}
+
 	companion object {
 		private val log = LoggerFactory.getLogger(CodeEditorView::class.java)
 	}
@@ -505,6 +508,7 @@ class CodeEditorView(
 				} catch (err: IOException) {
 					log.error("Failed to read file: {}", file, err)
 					showReadFailure()
+					onReadFailed()
 				}
 				_binding?.rwProgress?.isVisible = false
 			}

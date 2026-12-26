@@ -1339,6 +1339,7 @@ open class EditorHandlerActivity :
 		// caller passes null today, which is the only reason it had not fired.
 		val editor =
 			CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE)) { recordProjectModified(recentProjectRepository) }
+		editor.onReadFailed = { closeUnreadableFile(file) }
 		editor.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
 		if (tabPosition >= totalTabs) {
@@ -1358,6 +1359,16 @@ open class EditorHandlerActivity :
 		IDEApplication.getPluginManager()?.notifyFileOpened(file)
 
 		return fileIndex
+	}
+
+	/**
+	 * Closes the tab of a [file] that could not be read. Left open, it could not reload the file, and
+	 * [saveOpenedFiles] would forget every other tab while it is selected, as its editor has no file.
+	 */
+	private fun closeUnreadableFile(file: File) {
+		if (contentOrNull == null) return
+		closeFile(findIndexOfEditorByFile(file)) {}
+		flashError(getString(string.label_value, file.name, getString(string.msg_invalid_incoming_file)))
 	}
 
 	private fun getNextFileTabPosition(): Int {

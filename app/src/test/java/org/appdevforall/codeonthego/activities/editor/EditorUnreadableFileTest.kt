@@ -22,6 +22,7 @@ import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.ui.CodeEditorView
 import org.appdevforall.codeonthego.utils.ImageUtils
+import org.appdevforall.codeonthego.utils.flashError
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -50,6 +51,7 @@ class EditorUnreadableFileTest {
 
 	private lateinit var activity: EditorHandlerActivity
 	private lateinit var binding: ActivityEditorBinding
+	private val errors = mutableListOf<String?>()
 	private val binds = module { single<RecentProjectRepository> { mockk(relaxed = true) } }
 	private var startedKoin = false
 
@@ -66,14 +68,19 @@ class EditorUnreadableFileTest {
 			.apply { isAccessible = true }
 			.set(binding, ContentEditorBinding.inflate(activity.layoutInflater))
 		activity._binding = binding
+		binding.content.tabs.addOnTabSelectedListener(activity)
 
 		// Robolectric's BitmapFactory decodes any file, so every file would open as an image.
 		mockkStatic(ImageUtils::class)
 		every { ImageUtils.isImage(any<File>()) } returns false
+		mockkStatic(FLASHBAR_UTILS)
+		every { activity.flashError(captureNullable(errors)) } returns Unit
 	}
 
 	@After
 	fun tearDown() {
+		while (activity.editorViewModel.getOpenedFileCount() > 0) activity.closeFile(0) {}
+		unmockkStatic(FLASHBAR_UTILS)
 		unmockkStatic(ImageUtils::class)
 		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
 		if (startedKoin) stopKoin()
@@ -91,9 +98,7 @@ class EditorUnreadableFileTest {
 
 	@Test
 	fun `restoring tabs skips a file that became a folder and keeps the others`() {
-		val file = tempFolder.newFile("notes.txt")
-		// Already open, so the restore selects its tab instead of building a real editor view.
-		addFileTab(file)
+		val file = tempFolder.newFile("notes.txt").apply { writeText("text") }
 		val folder = tempFolder.newFolder("assets")
 		val cache =
 			OpenedFilesCache(
@@ -105,6 +110,29 @@ class EditorUnreadableFileTest {
 		restoreTabs(cache)
 
 		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(file)
+		waitUntil("the other file loads") { editorText(0) == "text" }
+		assertThat(errors).isEmpty()
+	}
+
+	@Test
+	fun `a tab whose file cannot be read closes with a message and the other tabs stay saved`() {
+		val file = tempFolder.newFile("notes.txt").apply { writeText("text") }
+		activity.openFileAndGetIndex(file, null)
+		waitUntil("the first file loads") { editorText(0) == "text" }
+		// Passes the check, then fails to read, like a file deleted in between.
+		val unreadable =
+			object : File(tempFolder.root, "gone.txt") {
+				override fun isFile() = true
+			}
+
+		assertThat(activity.openFileAndGetIndex(unreadable, null)).isEqualTo(1)
+		waitUntil("the message is shown") { errors.isNotEmpty() }
+
+		assertThat(errors.single()).contains("gone.txt")
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(file)
+		assertThat(binding.content.tabs.tabCount).isEqualTo(1)
+		assertThat(activity.getCurrentEditor()?.file).isEqualTo(file)
+		assertThat(savedTabs()).contains(file.absolutePath)
 	}
 
 	@Test
@@ -147,15 +175,12 @@ class EditorUnreadableFileTest {
 		}
 	}
 
-	private fun addFileTab(file: File) {
-		val view = mockk<CodeEditorView>(relaxed = true)
-		every { view.parent } returns null
-		every { view.file } returns file
-		every { view.isModified } returns false
-		activity.editorViewModel.addFile(file)
-		binding.content.editorContainer.addView(view)
-		binding.content.tabs.addTab(binding.content.tabs.newTab())
-	}
+	private fun editorText(index: Int) =
+		activity
+			.getEditorAtIndex(index)
+			?.editor
+			?.text
+			?.toString()
 
 	/** Waits only for what the restore starts: the activity's scope also runs collectors that never end. */
 	private fun restoreTabs(cache: OpenedFilesCache) {
@@ -168,6 +193,12 @@ class EditorUnreadableFileTest {
 		waitUntil("the tabs are restored") { job.children.none { it !in alreadyRunning } }
 	}
 
+	/** What onPause saves, to restore the tabs from on the next start. */
+	private fun savedTabs(): String? {
+		activity.saveOpenedFiles()
+		return (activity.application as BaseApplication).prefManager.getString(EditorHandlerActivity.PREF_KEY_OPEN_FILES_CACHE, null)
+	}
+
 	private fun waitUntil(
 		what: String,
 		condition: () -> Boolean,
@@ -178,5 +209,9 @@ class EditorUnreadableFileTest {
 			shadowOf(Looper.getMainLooper()).idle()
 			Thread.sleep(10)
 		}
+	}
+
+	private companion object {
+		const val FLASHBAR_UTILS = "org.appdevforall.codeonthego.utils.FlashbarActivityUtilsKt"
 	}
 }
