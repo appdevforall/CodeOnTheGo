@@ -476,8 +476,9 @@ internal class JavaDebugAdapter :
 
 			req.enable()
 			vm.evalContext.cancelPendingForThread(suspendedThread.thread)
-			suspendedThread.thread.resume()
+			// Before the resume: the step can end, and EventHandler record its thread, at once.
 			vm.threadState.invalidateAll()
+			suspendedThread.thread.resume()
 
 			return@withContext StepResponse(StepResult.Success)
 		}

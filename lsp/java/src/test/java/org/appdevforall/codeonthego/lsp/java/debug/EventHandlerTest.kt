@@ -11,6 +11,14 @@ import com.sun.jdi.event.EventQueue
 import com.sun.jdi.event.EventSet
 import com.sun.jdi.event.StepEvent
 import com.sun.jdi.request.EventRequest
+import com.sun.jdi.request.EventRequestManager
+import com.sun.jdi.request.StepRequest
+import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.lsp.debug.RemoteClient
+import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
+import org.appdevforall.codeonthego.lsp.debug.model.StepRequestParams
+import org.appdevforall.codeonthego.lsp.debug.model.StepResult
+import org.appdevforall.codeonthego.lsp.debug.model.StepType
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -26,7 +34,14 @@ class EventHandlerTest {
 
 	private val main = fake<ThreadReference>("uniqueID" to { 1L }, "threadGroup" to { fake<ThreadGroupReference>() })
 	private val queue = fake<EventQueue>("remove" to { nextEvents() })
-	private val vm = fake<VirtualMachine>("allThreads" to { listOf(main) }, "eventQueue" to { queue })
+	private val requests =
+		fake<EventRequestManager>("stepRequests" to { emptyList<StepRequest>() }, "createStepRequest" to { fake<StepRequest>() })
+	private val vm =
+		fake<VirtualMachine>(
+			"allThreads" to { listOf(main) },
+			"eventQueue" to { queue },
+			"eventRequestManager" to { requests },
+		)
 	private val threadState = ThreadState(vm).apply { initThreads() }
 
 	private var threadAtReport: ThreadReference? = null
@@ -51,6 +66,38 @@ class EventHandlerTest {
 		handle(fake<StepEvent>("thread" to { main }), stopAtStep = false)
 
 		assertThat(threadState.current).isNull()
+	}
+
+	@Test
+	fun `a step that ends at once keeps the thread that it stopped`() {
+		// The step's event comes before the call that resumes the thread is over.
+		val stepped =
+			fake<ThreadReference>(
+				"uniqueID" to { 2L },
+				"threadGroup" to { fake<ThreadGroupReference>() },
+				"name" to { "main" },
+				"suspendCount" to { 1 },
+				"resume" to { threadState.setCurrentThread(main) },
+			)
+		threadState.addThread(stepped)
+		threadState.setCurrentThread(stepped)
+		val adapter = JavaDebugAdapter()
+		val capabilities = RemoteClientCapabilities(true, true, true, true, true, true)
+		val client = RemoteClient("app", "1", capabilities, adapter)
+		val connection = VmConnection(client, vm, threadState, EventHandler(vm, threadState, false, adapter))
+
+		@Suppress("UNCHECKED_CAST")
+		val connections =
+			JavaDebugAdapter::class.java
+				.getDeclaredField("vms")
+				.apply { isAccessible = true }
+				.get(adapter) as MutableCollection<VmConnection>
+		connections += connection
+
+		val response = runBlocking { adapter.step(StepRequestParams(client, StepType.Over)) }
+
+		assertThat(response.result).isEqualTo(StepResult.Success)
+		assertThat(threadState.current?.thread === main).isTrue()
 	}
 
 	/** Runs the handler until it has dealt with [event] and asks for the next one. */

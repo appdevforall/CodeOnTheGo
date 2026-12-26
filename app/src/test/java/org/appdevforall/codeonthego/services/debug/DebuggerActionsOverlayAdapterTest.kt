@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
@@ -124,6 +125,19 @@ class DebuggerActionsOverlayAdapterTest {
 
 		Thread.sleep(500)
 		verify(exactly = 0) { debugger.resumeVm() }
+	}
+
+	@Test
+	fun `a screen reader's click counts after a press that ended without a click`() {
+		showPauseButton()
+		touch(MotionEvent.ACTION_DOWN)
+		touch(MotionEvent.ACTION_CANCEL)
+		every { debugger.isVmSuspended() } returns true
+		redraw()
+
+		button().performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)
+
+		verify(timeout = 5000, exactly = 1) { debugger.resumeVm() }
 	}
 
 	@Test

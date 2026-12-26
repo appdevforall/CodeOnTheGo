@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.services.debug
 
 import android.annotation.SuppressLint
+import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -60,6 +61,16 @@ class DebuggerActionsOverlayAdapter(
 					super.onInitializeAccessibilityNodeInfo(host, info)
 					// Not View.isEnabled: a disabled view drops a tap that comes just before the redraw.
 					info.isEnabled = holder.shownEnabled
+				}
+
+				override fun performAccessibilityAction(
+					host: View,
+					action: Int,
+					args: Bundle?,
+				): Boolean {
+					// Such a click has no press before it. One that ended without a click may have left its label.
+					holder.pressedLabel = null
+					return super.performAccessibilityAction(host, action, args)
 				}
 			},
 		)
