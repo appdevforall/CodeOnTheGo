@@ -1,0 +1,75 @@
+/*
+ *  This file is part of AndroidIDE.
+ *
+ *  AndroidIDE is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  AndroidIDE is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *   along with AndroidIDE.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.appdevforall.codeonthego.lsp.util;
+
+import org.appdevforall.codeonthego.actions.ActionItem;
+import org.appdevforall.codeonthego.actions.ActionMenu;
+import org.appdevforall.codeonthego.actions.ActionsRegistry;
+import org.appdevforall.codeonthego.actions.locations.CodeActionsMenu;
+import org.appdevforall.codeonthego.lsp.actions.IActionsMenuProvider;
+import org.appdevforall.codeonthego.utils.ILogger;
+
+/**
+ * @author Akash Yadav
+ */
+public class LSPEditorActions {
+
+	public static void ensureActionsMenuRegistered(IActionsMenuProvider provider) {
+		final var registry = ActionsRegistry.getInstance();
+		final var action = registry.findAction(ActionItem.Location.EDITOR_TEXT_ACTIONS, CodeActionsMenu.ID);
+
+		if (action == null) {
+			ILogger.ROOT.error("[LSPEditorActions] Cannot find registered editor actions menu");
+			return;
+		}
+
+		final var editorActions = (ActionMenu) action;
+		for (final var item : provider.getActions()) {
+			// Replace rather than skip: a stale entry with the same ID may belong to a previous
+			// language server session (e.g. a prior project's DexClassLoader-loaded compiler
+			// module), whose action objects are bound to a now-dead classloader. Keeping it around
+			// would let it later execute against data produced by the new session, causing a
+			// ClassCastException between two same-named-but-differently-loaded classes.
+			final var existing = editorActions.findAction(item.getId());
+			if (existing != null) {
+				editorActions.removeAction(existing);
+			}
+			editorActions.addAction(item);
+		}
+	}
+
+	/**
+	 * Removes every action in {@code provider}'s menu from the shared editor actions menu, matched by ID. Call this when a language server session (and the classloader its action objects are bound to, e.g. a {@code DexClassLoader}-loaded module) is being shut down, so a dead session's actions cannot outlive it in the shared, app-wide {@link ActionsRegistry}.
+	 */
+	public static void ensureActionsMenuUnregistered(IActionsMenuProvider provider) {
+		final var registry = ActionsRegistry.getInstance();
+		final var action = registry.findAction(ActionItem.Location.EDITOR_TEXT_ACTIONS, CodeActionsMenu.ID);
+
+		if (action == null) {
+			return;
+		}
+
+		final var editorActions = (ActionMenu) action;
+		for (final var item : provider.getActions()) {
+			final var existing = editorActions.findAction(item.getId());
+			if (existing != null) {
+				editorActions.removeAction(existing);
+			}
+		}
+	}
+}

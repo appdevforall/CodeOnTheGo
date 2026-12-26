@@ -18,9 +18,8 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
-	id("kotlin-kapt")
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.android.legacy.kapt)
 }
 
 android {
@@ -53,6 +52,9 @@ dependencies {
 	implementation(projects.resources)
 	implementation(projects.lsp.api)
 	implementation(projects.lsp.javaApi)
+	// Used only by lsp:java-compiler-impl, which finds them in the app at run time.
+	implementation(projects.lsp.refactorCore)
+	implementation(projects.lsp.ui)
 	implementation(projects.lsp.jvmSymbolIndex)
 	implementation(projects.subprojects.libjdwp)
 	implementation(projects.subprojects.javacFs)

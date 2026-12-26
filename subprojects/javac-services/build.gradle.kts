@@ -1,8 +1,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
+	alias(libs.plugins.android.library)
 }
 
 android {
@@ -31,6 +30,9 @@ dependencies {
 	compileOnly(libs.composite.javaCompiler)
 	compileOnly(projects.subprojects.javacFs)
 
+	// compileOnly (above) does not reach the test runtime classpath.
+	testImplementation(libs.composite.javaCompiler)
+	testImplementation(projects.subprojects.javacFs)
 	testImplementation(libs.tests.junit)
 	testImplementation(libs.tests.google.truth)
 	testImplementation(libs.tests.robolectric)

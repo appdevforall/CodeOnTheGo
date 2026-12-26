@@ -18,8 +18,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
+	alias(libs.plugins.android.library)
 }
 
 android {
@@ -34,4 +33,8 @@ dependencies {
 	// Resident, shared across the resident app and the isolated javac carrier -- this module
 	// must never be duplicated into the carrier's own dex. See docs/adr/0021.
 	api(libs.composite.javaCompiler)
+
+	testImplementation(libs.tests.junit)
+	testImplementation(libs.tests.google.truth)
+	testImplementation(libs.tests.robolectric)
 }

@@ -1,8 +1,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
+	alias(libs.plugins.android.library)
 }
 
 android {
@@ -15,7 +14,7 @@ android {
 
 kotlin {
 	compilerOptions {
-		optIn.add("com.itsaky.androidide.plugins.base.InternalPluginApi")
+		optIn.add("org.appdevforall.codeonthego.plugins.base.InternalPluginApi")
 	}
 }
 
@@ -34,10 +33,10 @@ dependencies {
 
 	implementation(libs.androidx.appcompat)
 	implementation(libs.gson.v2101)
-	implementation(libs.brotli4j)
 	implementation(libs.commons.compress)
 	implementation(libs.tukaani.xz)
 
 	testImplementation(libs.tests.junit)
 	testImplementation(libs.tests.google.truth)
+	testImplementation(libs.tests.robolectric)
 }

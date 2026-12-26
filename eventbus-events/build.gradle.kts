@@ -18,8 +18,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
+	alias(libs.plugins.android.library)
 }
 
 android {
@@ -29,7 +28,7 @@ android {
 kotlin {
 	compilerOptions {
 		// This module's classes ship in the plugin-api coordinate that on-device plugins
-		// compile against, so emit metadata the on-device Kotlin (1.9.22) can read (<= 2.0.0).
+		// compile against, so emit metadata every supported on-device Kotlin can read (<= 2.0.0).
 		apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
 		languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
 	}

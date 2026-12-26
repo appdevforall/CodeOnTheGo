@@ -26,9 +26,9 @@
   <string name="get_started">Loslegen</string>
   <string name="msg_cannot_perform_fix">Schnellkorrektur kann nicht durchgef&#xFC;hrt werden</string>
   <string name="msg_performing_actions">Korrekturen durchf&#xFC;hren&#x2026;</string>
-  <string name="msg_api_info_since">Seit API %d</string>
-  <string name="msg_api_info_removed">In API %d entfernt</string>
-  <string name="msg_api_info_deprecated">Veraltet in API %d</string>
+  <string name="msg_api_info_since">Seit API %s</string>
+  <string name="msg_api_info_removed">In API %s entfernt</string>
+  <string name="msg_api_info_deprecated">Veraltet in API %s</string>
   <string name="msg_finding_references">Referenzen finden&#x2026;</string>
   <string name="msg_finding_definition">Definition finden&#x2026;</string>
   <string name="msg_no_definition">Definition nicht gefunden</string>
@@ -278,7 +278,7 @@
   <string name="xml_formatting_options">XML-Formatierungsoptionen</string>
   <string name="xml_formatting_options_summary">XML-Formatierer konfigurieren</string>
   <string name="idepref_customFont_title">Eigene Schriftart verwenden</string>
-  <string name="idepref_customFont_summary">Wenn aktiviert, wird die Datei unter \"/data/data/com.itsaky.androidide/files/home/.cg/ui/font.ttf\" als Editor Schriftart verwendet.</string>
+  <string name="idepref_customFont_summary">Wenn aktiviert, wird die Datei unter \"/data/data/org.appdevforall.codeonthego/files/home/.cg/ui/font.ttf\" als Editor Schriftart verwendet.</string>
   <string name="msg_installing_apk">Installiere APK...</string>
   <string name="msg_action_open_application">Möchtest du die Applikation öffnen?</string>
   <string name="title_gradle_service_notification_channel">Code on the Go Gradle-Build-Service</string>
@@ -464,3 +464,4 @@
   <string name="idepref_jdkVersion_title">JDK version</string>
   <string name="idepref_jdkVersion_summary">Currently selected: %1$s (requires restart if changed)</string>
 </resources>
+

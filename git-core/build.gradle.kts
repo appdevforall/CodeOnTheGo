@@ -1,10 +1,9 @@
 plugins {
 	alias(libs.plugins.android.library)
-	alias(libs.plugins.kotlin.android)
 }
 
 android {
-	namespace = "com.itsaky.androidide.git.core"
+	namespace = "org.appdevforall.codeonthego.git.core"
 }
 
 dependencies {
@@ -18,7 +17,9 @@ dependencies {
 	implementation(libs.androidx.lifecycle.viewmodel.ktx)
 	implementation(libs.androidx.security.crypto)
 
-    testImplementation(libs.tests.junit)
-    androidTestImplementation(libs.tests.androidx.junit)
-    androidTestImplementation(libs.tests.androidx.espresso.core)
+	testImplementation(libs.tests.junit)
+	testImplementation(libs.tests.kotlinx.coroutines)
+	testImplementation(libs.tests.mockk)
+	androidTestImplementation(libs.tests.androidx.junit)
+	androidTestImplementation(libs.tests.androidx.espresso.core)
 }

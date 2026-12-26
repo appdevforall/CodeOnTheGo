@@ -17,9 +17,13 @@
 
 package org.adfa.constants
 
-const val ANDROID_GRADLE_PLUGIN_VERSION = "8.11.0"
-const val GRADLE_DISTRIBUTION_VERSION = "8.14.3"
-const val KOTLIN_VERSION = "1.9.22"
+const val ANDROID_GRADLE_PLUGIN_VERSION = "9.3.1"
+const val GRADLE_DISTRIBUTION_VERSION = "9.6.1"
+const val KOTLIN_VERSION = "2.3.21"
+
+// The Kotlin the bundled Gradle distribution carries in lib/. Quick Build links those jars, so this
+// follows GRADLE_DISTRIBUTION_VERSION; KOTLIN_VERSION is what new projects are generated with.
+const val GRADLE_DISTRIBUTION_KOTLIN_VERSION = "2.3.21"
 
 val TARGET_SDK_VERSION = Sdk.Baklava
 val COMPILE_SDK_VERSION = Sdk.Baklava
@@ -39,7 +43,7 @@ const val GRADLE_DISTRIBUTION_ARCHIVE_NAME = "$GRADLE_DISTRIBUTION_NAME-bin.zip"
 const val IDE_DATA_DIR_NAME = ".cg"
 
 @Suppress("SdCardPath")
-const val ANDROIDIDE_HOME = "/data/data/com.itsaky.androidide/files/home/$IDE_DATA_DIR_NAME"
+const val ANDROIDIDE_HOME = "/data/data/org.appdevforall.codeonthego/files/home/$IDE_DATA_DIR_NAME"
 
 // Code On the Go gradle plugin
 const val COGO_GRADLE_PLUGIN_NAME = "cogo-plugin"
@@ -61,7 +65,7 @@ const val LOCAL_MAVEN_CACHES_DEST = "$HOME_PATH/maven"
 const val LOCAL_MAVEN_REPO_FOLDER_DEST = "localMvnRepository"
 
 @Suppress("SdCardPath")
-const val MAVEN_LOCAL_REPOSITORY = "/data/data/com.itsaky.androidide/files/$LOCAL_MAVEN_CACHES_DEST/$LOCAL_MAVEN_REPO_FOLDER_DEST"
+const val MAVEN_LOCAL_REPOSITORY = "/data/data/org.appdevforall.codeonthego/files/$LOCAL_MAVEN_CACHES_DEST/$LOCAL_MAVEN_REPO_FOLDER_DEST"
 
 // Plugin maven-repo overlay (plugin-api + plugin-builder coordinates + marker)
 const val PLUGIN_MAVEN_REPO_ZIP_NAME = "plugin-maven-repo.zip"
@@ -78,6 +82,13 @@ const val TOML_FILE_NAME = "libs.versions.toml"
 const val DOCUMENTATION_DB = "documentation.db"
 
 const val LOGSENDER_AAR_NAME = "logsender.aar"
+
+// The SQLite debugger AAR (ADFA-7131), injected into debug builds of apps built with CoGo
+const val SQLITE_DEBUGGER_AAR_NAME = "sqlite-debugger.aar"
+
+// The helpers the build-time android.database.sqlite -> requery rewrite redirects to (ADFA-7138),
+// injected into every variant of apps built with CoGo that opted in
+const val SQLITE_REWRITE_RUNTIME_AAR_NAME = "sqlite-rewrite-runtime.aar"
 
 // Generated Gradle Api Jar
 const val GRADLE_API_NAME_JAR = "gradle-api-$GRADLE_DISTRIBUTION_VERSION.jar"

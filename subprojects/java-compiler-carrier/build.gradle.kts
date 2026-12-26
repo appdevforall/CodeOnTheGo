@@ -19,8 +19,7 @@ import com.android.build.api.artifact.SingleArtifact
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.application")
-	id("kotlin-android")
+	alias(libs.plugins.android.application)
 }
 
 android {

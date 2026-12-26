@@ -18,9 +18,8 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
-	id("kotlin-kapt")
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.android.legacy.kapt)
 }
 
 android {
@@ -101,6 +100,8 @@ dependencies {
 	compileOnly(projects.lsp.java)
 	compileOnly(projects.lsp.javaApi)
 	compileOnly(projects.lsp.jvmSymbolIndex)
+	compileOnly(projects.lsp.refactorCore)
+	compileOnly(projects.lsp.ui)
 	compileOnly(projects.subprojects.javacFs)
 	compileOnly(projects.subprojects.projects)
 
@@ -109,6 +110,11 @@ dependencies {
 	// java-compiler types (jdkx.tools.Diagnostic, etc.) directly too; compileOnly (main
 	// sourceset) doesn't extend to the test compile classpath, so these need their own entries.
 	testImplementation(projects.lsp.java)
+	testImplementation(projects.lsp.javaApi)
+	testImplementation(projects.lsp.jvmSymbolIndex)
+	testImplementation(projects.lsp.refactorCore)
+	testImplementation(projects.lsp.ui)
+	testImplementation(projects.subprojects.javacFs)
 	testImplementation(libs.composite.javaCompiler)
 	// JavaSelectionProviderTest references sora-editor's Content directly; same compileOnly
 	// test-classpath gap as above.
