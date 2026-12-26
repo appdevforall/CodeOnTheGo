@@ -10,6 +10,7 @@ import org.appdevforall.codeonthego.actions.ActionsRegistry
 import org.appdevforall.codeonthego.actions.internal.DefaultActionsRegistry
 import org.appdevforall.codeonthego.editor.databinding.LayoutPopupMenuItemBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
+import org.appdevforall.codeonthego.utils.disabledAlpha
 
 /**
  * @author Akash Yadav
@@ -19,6 +20,12 @@ class DebuggerActionsOverlayAdapter(
 ) : RecyclerView.Adapter<DebuggerActionsOverlayAdapter.VH>() {
 	private val actions = actions.sortedBy { action -> action.order }
 	private val actionsRegister = ActionsRegistry.getInstance() as DefaultActionsRegistry
+
+	init {
+		// A refresh then redraws each button in place. Without stable IDs it removes the button, which
+		// cancels a tap in progress (ADFA-7849).
+		setHasStableIds(true)
+	}
 
 	class VH(
 		val binding: LayoutPopupMenuItemBinding,
@@ -35,6 +42,8 @@ class DebuggerActionsOverlayAdapter(
 
 	override fun getItemCount() = actions.size
 
+	override fun getItemId(position: Int) = actions[position].itemId.toLong()
+
 	override fun onBindViewHolder(
 		holder: VH,
 		position: Int,
@@ -46,11 +55,13 @@ class DebuggerActionsOverlayAdapter(
 		action.prepare(data)
 
 		binding.root.icon = action.icon
-		binding.root.alpha = if (action.enabled) 1f else 0.5f
+		binding.root.alpha = if (action.enabled) 1f else binding.root.context.disabledAlpha
 		TooltipCompat.setTooltipText(binding.root, action.label)
 
 		binding.root.apply {
 			setOnClickListener {
+				// The debugger's state now, not when the button was last drawn: a stop or a step can come first.
+				action.prepare(data)
 				if (action.enabled) {
 					actionsRegister.executeAction(action, data)
 				}

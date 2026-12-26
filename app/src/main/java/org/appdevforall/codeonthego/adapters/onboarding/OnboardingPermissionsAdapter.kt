@@ -28,6 +28,7 @@ import com.google.android.material.color.MaterialColors
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.LayoutOnboardingPermissionItemBinding
 import org.appdevforall.codeonthego.models.OnboardingPermissionItem
+import org.appdevforall.codeonthego.utils.disabledAlpha
 import org.appdevforall.codeonthego.utils.dpToPx
 
 /**
@@ -42,8 +43,9 @@ class OnboardingPermissionsAdapter(
 	) : RecyclerView.ViewHolder(binding.root) {
 		val titleColor: Int = MaterialColors.getColor(binding.root, R.attr.colorOnSurface)
 		val descriptionColor: Int = MaterialColors.getColor(binding.root, R.attr.colorOnSurfaceVariant)
-		val disabledTitleColor: Int = ColorUtils.setAlphaComponent(titleColor, (255 * 0.38f).toInt())
-		val disabledDescriptionColor: Int = ColorUtils.setAlphaComponent(descriptionColor, (255 * 0.38f).toInt())
+		private val disabledAlpha = (255 * binding.root.context.disabledAlpha).toInt()
+		val disabledTitleColor: Int = ColorUtils.setAlphaComponent(titleColor, disabledAlpha)
+		val disabledDescriptionColor: Int = ColorUtils.setAlphaComponent(descriptionColor, disabledAlpha)
 	}
 
 	override fun onCreateViewHolder(

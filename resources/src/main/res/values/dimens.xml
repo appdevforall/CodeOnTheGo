@@ -15,4 +15,7 @@
     <dimen name="feedback_fab_size">32dp</dimen>
     <dimen name="feedback_fab_icon_size">26dp</dimen>
     <dimen name="feedback_fab_margin">16dp</dimen>
+
+    <!-- Material's opacity for a disabled item. In Kotlin: Context.disabledAlpha. -->
+    <item name="disabled_alpha" format="float" type="dimen">0.38</item>
 </resources>

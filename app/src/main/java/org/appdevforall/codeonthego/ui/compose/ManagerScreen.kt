@@ -63,6 +63,7 @@ import org.appdevforall.codeonthego.ui.models.AddonFileKind
 import org.appdevforall.codeonthego.ui.models.DownloadPickerUiState
 import org.appdevforall.codeonthego.ui.models.PluginManagerUiEvent
 import org.appdevforall.codeonthego.utils.UrlManager
+import org.appdevforall.codeonthego.utils.disabledAlpha
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.getFileName
 import org.appdevforall.codeonthego.viewmodels.DownloadPickerViewModel
@@ -72,9 +73,6 @@ import org.appdevforall.codeonthego.viewmodels.TemplateManagerViewModel
 import org.slf4j.LoggerFactory
 
 private val log = LoggerFactory.getLogger("ManagerScreen")
-
-/** Matches Material's conventional disabled-content alpha; M3 has no ContentAlpha equivalent. */
-private const val DISABLED_ALPHA = 0.38f
 
 private const val TAB_PLUGINS = 0
 private const val TAB_TEMPLATES = 1
@@ -318,7 +316,7 @@ fun ManagerScreen(
 						if (pagerState.currentPage == TAB_TEMPLATES) AddonFileKind.TEMPLATE else AddonFileKind.PLUGIN,
 					)
 				},
-				modifier = Modifier.alpha(if (pluginUiState.isInstalling) DISABLED_ALPHA else 1f),
+				modifier = Modifier.alpha(if (pluginUiState.isInstalling) activity.disabledAlpha else 1f),
 				interactionSource = longPressAwareClick.interactionSource,
 			) {
 				Icon(
