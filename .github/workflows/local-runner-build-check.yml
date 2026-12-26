@@ -1,0 +1,45 @@
+name: Local runner build check
+
+# Proves a Java build on the local self-hosted runner, adfa-MacPro (ADFA-7781). It builds the
+# plugin-api jar with the same command as release-plugin-api.yml and stops there: nothing is
+# uploaded, released or pushed.
+#
+# Keep this workflow unable to change anything outside the runner: a read-only token, no secrets,
+# no publish steps. The build does write to the runner's own disk (SDK packages, Gradle caches).
+#
+# Manual runs only. No pull request event may start this job: the runner keeps its files between
+# jobs, so a pull request's own code must not run there.
+#
+# No workflow that publishes, releases, deploys, pushes or receives secrets may ever use the
+# adfa-macpro label.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-runner-build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  build-plugin-api:
+    name: Build plugin-api jar (no publish)
+    runs-on: adfa-macpro
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build plugin-api jar
+        run: |
+          flox activate -d flox/base -- \
+              ./gradlew --console=plain --no-daemon :plugin-api:createPluginApiJar
+
+      - name: Show what was built
+        run: |
+          ls -la plugin-api/build/libs/
+          sha256sum plugin-api/build/libs/plugin-api-*.jar
