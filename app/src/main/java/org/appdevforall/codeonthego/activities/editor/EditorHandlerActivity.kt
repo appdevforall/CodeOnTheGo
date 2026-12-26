@@ -1561,20 +1561,49 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
+				var failure: Exception? = null
 				val editors =
 					withContext(Dispatchers.Main.immediate) {
 						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
 					}
 				editors.forEachIndexed { i, editor ->
-					if (editor != null && saveResultInternal(editor, result)) wrote = true
+					try {
+						if (editor != null && saveResultInternal(editor, result)) wrote = true
+					} catch (e: CancellationException) {
+						throw e
+					} catch (e: Exception) {
+						// One file that cannot be written must not leave the rest unsaved.
+						log.error("Failed to save {}", editor?.file?.name, e)
+						failure = failure ?: e
+					}
 					progressConsumer?.invoke(i + 1, editors.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
 
+				failure?.let {
+					requestSaveFollowUps(result)
+					throw it
+				}
 				return@performFileSave result
 			}
 		}
+
+	/**
+	 * Asks for what the files in [result] need after a save: a sync for a Gradle script, new R fields
+	 * for a resource. For a save whose caller never gets [result] to do so itself. Those files are
+	 * clean now, so no later save would ask again.
+	 */
+	private suspend fun requestSaveFollowUps(result: SaveResult) {
+		if (result.gradleSaved) {
+			withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
+		}
+		// Through the deferral, so a live Quick Build session coalesces it instead of racing the
+		// build (see GenerateSourcesDeferral).
+		if (result.resourceXmlSaved) {
+			GenerateSourcesDeferral.notifyResourceSaved()
+		}
+	}
 
 	/**
 	 * Tells the Quick Build session a save wrote something, which clears a failed-start error
@@ -1662,15 +1691,7 @@ open class EditorHandlerActivity :
 				// SaveFileAction.postExec). Without them a plugin that edits a Gradle script
 				// gets no sync prompt, and one that edits a layout gets no R fields for the
 				// resources it just added, so the next build fails on unresolved references.
-				if (result.gradleSaved) {
-					withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
-				}
-				// Same gate as the UI save paths: only a resource save can change R, and it goes
-				// through the deferral so a live Quick Build session coalesces it instead of
-				// racing the build (see GenerateSourcesDeferral).
-				if (result.resourceXmlSaved) {
-					GenerateSourcesDeferral.notifyResourceSaved()
-				}
+				requestSaveFollowUps(result)
 			}
 			return outcome.get().reachedDisk
 		} catch (err: CancellationException) {

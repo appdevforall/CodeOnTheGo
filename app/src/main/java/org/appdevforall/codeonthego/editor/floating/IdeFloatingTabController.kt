@@ -49,16 +49,15 @@ class IdeFloatingTabController(
 
 		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
-			val wasModified = panel.isModified
-			val saved = panel.save()
-			if (wasModified && !saved) {
+			val saved = trySave(file.name, panel.isModified, panel::save)
+			// Not fileIndex: another tab, or this one, may have closed during the save.
+			val index = activity.findIndexOfEditor(panel)
+			if (index < 0) return@launch
+			if (!saved) {
 				Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
 				return@launch
 			}
 			panel.markAsSaved()
-			// Not fileIndex: another tab, or this one, may have closed during the save.
-			val index = activity.findIndexOfEditor(panel)
-			if (index < 0) return@launch
 			activity.closeFile(index) {}
 			DockingManager.undock(
 				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
@@ -173,13 +172,24 @@ class IdeFloatingTabController(
 		}
 	}
 
-	private suspend fun savePanel(panel: EditorPanelDockableContent): Boolean =
+	private suspend fun savePanel(panel: EditorPanelDockableContent): Boolean = trySave(panel.title, panel.isModified, panel::save)
+
+	/**
+	 * Runs [save], which throws when the write fails and returns `false` when it wrote nothing.
+	 *
+	 * @return `false` if something had to be written and was not. An unmodified file counts as saved.
+	 */
+	private suspend fun trySave(
+		name: String,
+		isModified: Boolean,
+		save: suspend () -> Boolean,
+	): Boolean =
 		try {
-			panel.save()
+			save() || !isModified
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
-			log.error("Failed to save floating panel '{}' for the project close", panel.title, e)
+			log.error("Failed to save '{}'", name, e)
 			false
 		}
 
@@ -187,7 +197,11 @@ class IdeFloatingTabController(
 		when (val content = event.content) {
 			is EditorPanelDockableContent -> {
 				activity.lifecycleScope.launch {
-					content.save()
+					if (!savePanel(content)) {
+						// The window is already gone, so its edits go with it.
+						val message = activity.getString(R.string.label_value, content.title, activity.getString(R.string.save_failed))
+						Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+					}
 					content.release()
 					if (event is DockingEvent.Redock) {
 						bringIdeToFront()

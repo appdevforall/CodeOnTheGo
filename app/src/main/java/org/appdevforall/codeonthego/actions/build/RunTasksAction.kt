@@ -47,7 +47,7 @@ class RunTasksAction(
 
 	override suspend fun execAction(data: ActionData): Any {
 		if (refuseWhileSlotBusy(data)) return false
-		data.requireActivity().saveAll(requestSync = false)
+		if (!saveAllOrExplain(data.requireActivity())) return false
 		dialog?.dismiss()
 		dialog = null
 		dialog = RunTasksDialogFragment()
