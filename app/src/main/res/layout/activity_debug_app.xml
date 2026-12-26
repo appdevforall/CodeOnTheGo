@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:fillViewport="true">
+
+	<LinearLayout
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:orientation="vertical"
+		android:padding="24dp">
+
+		<TextView
+			android:id="@+id/title"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:text="@string/debug_app_title"
+			android:textAppearance="?attr/textAppearanceHeadlineSmall" />
+
+		<TextView
+			android:id="@+id/intro"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="?attr/textAppearanceBodyLarge"
+			android:layout_marginTop="16dp" />
+
+		<TextView
+			android:id="@+id/step1"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="?attr/textAppearanceBodyLarge"
+			android:layout_marginTop="8dp" />
+
+		<TextView
+			android:id="@+id/step2"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="?attr/textAppearanceBodyLarge"
+			android:layout_marginTop="8dp" />
+
+		<ImageView
+			android:id="@+id/drawing1"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:layout_gravity="center_horizontal"
+			android:layout_marginTop="8dp" />
+
+		<TextView
+			android:id="@+id/step3"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="?attr/textAppearanceBodyLarge"
+			android:layout_marginTop="8dp" />
+
+		<ImageView
+			android:id="@+id/drawing2"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:layout_gravity="center_horizontal"
+			android:layout_marginTop="8dp"
+			android:contentDescription="@string/debug_app_drawing_picker"
+			android:src="@drawable/debug_app_picker" />
+
+		<TextView
+			android:id="@+id/step4"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="?attr/textAppearanceBodyLarge"
+			android:layout_marginTop="8dp" />
+
+		<TextView
+			android:id="@+id/note"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="?attr/textAppearanceBodyLarge"
+			android:layout_marginTop="16dp" />
+
+		<TextView
+			android:id="@+id/earliest"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="?attr/textAppearanceBodyLarge"
+			android:layout_marginTop="16dp"
+			android:text="@string/debug_app_earliest_breakpoint" />
+
+		<TextView
+			android:id="@+id/coloros"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:textAppearance="?attr/textAppearanceBodyLarge"
+			android:layout_marginTop="16dp"
+			android:text="@string/debug_app_coloros" />
+
+		<com.google.android.material.checkbox.MaterialCheckBox
+			android:id="@+id/dontAsk"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:layout_marginTop="16dp"
+			android:text="@string/debug_app_dont_ask" />
+
+		<com.google.android.material.button.MaterialButton
+			android:id="@+id/openSettings"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:layout_marginTop="16dp" />
+
+		<com.google.android.material.button.MaterialButton
+			android:id="@+id/debugNow"
+			style="@style/Widget.Material3.Button.OutlinedButton"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:layout_marginTop="8dp"
+			android:text="@string/debug_app_debug_now" />
+
+		<com.google.android.material.button.MaterialButton
+			android:id="@+id/cancel"
+			style="@style/Widget.Material3.Button.TextButton"
+			android:layout_width="match_parent"
+			android:layout_height="wrap_content"
+			android:text="@android:string/cancel" />
+	</LinearLayout>
+</ScrollView>

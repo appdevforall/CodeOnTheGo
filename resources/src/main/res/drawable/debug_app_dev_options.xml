@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ADFA-7162 Debug app card. Generic shapes, no words: the labels are real text beside it. -->
+<vector
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:width="240dp"
+	android:height="160dp"
+	android:viewportWidth="240"
+	android:viewportHeight="160">
+	<path
+		android:fillColor="?attr/colorSurfaceVariant"
+		android:pathData="M50,4h140a10,10 0,0 1,10,10v132a10,10 0,0 1,-10,10h-140a10,10 0,0 1,-10,-10v-132a10,10 0,0 1,10,-10z" />
+	<path
+		android:fillColor="?attr/colorOnSurfaceVariant"
+		android:pathData="M59,21h84a3,3 0,0 1,3,3v0a3,3 0,0 1,-3,3h-84a3,3 0,0 1,-3,-3v-0a3,3 0,0 1,3,-3z" />
+	<path
+		android:fillColor="?attr/colorOnSurfaceVariant"
+		android:pathData="M59,49h104a3,3 0,0 1,3,3v0a3,3 0,0 1,-3,3h-104a3,3 0,0 1,-3,-3v-0a3,3 0,0 1,3,-3z" />
+	<path
+		android:fillColor="?attr/colorPrimaryContainer"
+		android:pathData="M52,68h136a6,6 0,0 1,6,6v12a6,6 0,0 1,-6,6h-136a6,6 0,0 1,-6,-6v-12a6,6 0,0 1,6,-6z" />
+	<path
+		android:fillColor="?attr/colorOnSurfaceVariant"
+		android:pathData="M59,77h84a3,3 0,0 1,3,3v0a3,3 0,0 1,-3,3h-84a3,3 0,0 1,-3,-3v-0a3,3 0,0 1,3,-3z" />
+	<path
+		android:fillColor="?attr/colorOnSurfaceVariant"
+		android:pathData="M59,105h104a3,3 0,0 1,3,3v0a3,3 0,0 1,-3,3h-104a3,3 0,0 1,-3,-3v-0a3,3 0,0 1,3,-3z" />
+	<path
+		android:fillColor="?attr/colorOnSurfaceVariant"
+		android:pathData="M59,133h84a3,3 0,0 1,3,3v0a3,3 0,0 1,-3,3h-84a3,3 0,0 1,-3,-3v-0a3,3 0,0 1,3,-3z" />
+	<path
+		android:fillColor="?attr/colorOutline"
+		android:pathData="M150,82h0a9,9 0,0 1,9,9v26a9,9 0,0 1,-9,9h-0a9,9 0,0 1,-9,-9v-26a9,9 0,0 1,9,-9z" />
+	<path
+		android:fillColor="?attr/colorPrimary"
+		android:pathData="M146,82a4,4 0,1 0,8,0a4,4 0,1 0,-8,0z" />
+</vector>

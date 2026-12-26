@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.fragments.debug
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.view.GestureDetector
 import android.view.LayoutInflater
@@ -29,6 +30,7 @@ import moe.shizuku.manager.ShizukuState
 import moe.shizuku.manager.model.ServiceStatus
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.FragmentDebuggerBinding
+import org.appdevforall.codeonthego.debug.isColorOs
 import org.appdevforall.codeonthego.fragments.EmptyStateFragment
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.DEBUG_NOT_CONNECTED
@@ -43,7 +45,6 @@ import org.appdevforall.codeonthego.viewmodel.DebuggerConnectionState
 import org.appdevforall.codeonthego.viewmodel.DebuggerViewModel
 import org.appdevforall.codeonthego.viewmodel.WADBConnectionViewModel
 import org.slf4j.LoggerFactory
-import rikka.shizuku.Shizuku
 
 /**
  * @author Akash Yadav
@@ -113,6 +114,14 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 
 						withContext(Dispatchers.IO) {
 							onShizukuServiceStatusChange(currentStatus)
+						}
+					}
+				}
+				launch {
+					// A VM that attaches while the pairing view shows takes the tab back.
+					viewModel.connectionState.collectLatest { state ->
+						if (state >= DebuggerConnectionState.ATTACHED && viewModel.currentView == VIEW_WADB_PAIRING) {
+							viewModel.currentView = VIEW_DEBUGGER
 						}
 					}
 				}
@@ -253,17 +262,9 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 	private fun shouldShowEmptyState(
 		currentView: Int = viewModel.currentView,
 		debuggerConnectionState: DebuggerConnectionState = viewModel.connectionState.value,
-		isShizukuServiceRunning: Boolean = Shizuku.pingBinder(),
 		hasThreadData: Boolean = viewModel.allThreads.value.isNotEmpty(),
 	): Boolean {
 		val logMsg = "Showing empty state because: {}"
-		if (!isShizukuServiceRunning) {
-			// Shizuku server is not running. User can never use the debugger
-			// in this case.
-			logger.debug(logMsg, "Shizuku server is not running")
-			return true
-		}
-
 		if (debuggerConnectionState < DebuggerConnectionState.ATTACHED) {
 			// we're not debugging anything
 			logger.debug(logMsg, "No VM is attached.")
@@ -291,17 +292,12 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 	private fun getEmptyStateMessage(
 		newMessage: String? = null,
 		debuggerConnectionState: DebuggerConnectionState = viewModel.connectionState.value,
-		isShizukuServiceRunning: Boolean = Shizuku.pingBinder(),
 	): String {
-		if (!isShizukuServiceRunning) {
-			return getString(R.string.debugger_state_not_paired)
-		}
-
 		val message =
 			when (debuggerConnectionState) {
 				// not connected to a VM
 				DebuggerConnectionState.DETACHED -> {
-					getString(R.string.debugger_state_not_connected)
+					detachedMessage()
 				}
 
 				// connected, but not suspended
@@ -341,7 +337,13 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 			return newMessage
 		}
 
-		return getString(R.string.debugger_state_not_connected)
+		return detachedMessage()
+	}
+
+	private fun detachedMessage(): String {
+		val message = getString(R.string.debugger_state_detached)
+		if (!isColorOs(Build.MANUFACTURER)) return message
+		return message + "\n\n" + getString(R.string.debug_app_coloros)
 	}
 
 	fun showToolTipDialog(
@@ -357,7 +359,9 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 		logger.debug("Shizuku service status changed: {}", status)
 		var newView = VIEW_DEBUGGER
 
+		// Debugging no longer needs Shizuku: never hide an attached session behind the profiler's pairing.
 		if (isAtLeastR() &&
+			viewModel.connectionState.value < DebuggerConnectionState.ATTACHED &&
 			status?.isRunning != true &&
 			wadbConnection.status.value is WADBConnectionViewModel.ConnectionStatus.Connecting
 		) {

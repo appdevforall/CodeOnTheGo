@@ -22,10 +22,11 @@ import android.content.Intent
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.core.app.ShareCompat
+import kotlinx.coroutines.CancellationException
 import org.appdevforall.codeonthego.R
+import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.utils.ImageUtils.ImageType.TYPE_UNKNOWN
 import org.slf4j.LoggerFactory
-import rikka.shizuku.Shizuku
 import java.io.File
 
 /**
@@ -147,19 +148,10 @@ object IntentUtils {
 				return true
 			}
 
-			if (!Shizuku.pingBinder()) {
-				logger.debug("Shizuku service is not running. Cannot debug app.")
-				return false
-			}
-
-			val component = launchIntent.component!!
-			return PrivilegedActions.launchApp(
-				component = component,
-				action = launchIntent.action ?: Intent.ACTION_MAIN,
-				categories = launchIntent.categories ?: setOf(Intent.CATEGORY_LAUNCHER),
-				forceStop = true,
-				debugMode = true,
-			)
+			return DebugLauncher.launch(context, packageName)
+		} catch (e: CancellationException) {
+			// The caller's scope ended (the editor closed): not a failed launch, and nothing to show.
+			throw e
 		} catch (e: Throwable) {
 			flashError(R.string.msg_app_launch_failed)
 			return false

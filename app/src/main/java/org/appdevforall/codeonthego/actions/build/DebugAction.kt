@@ -4,11 +4,9 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.actions.ActionData
-import org.appdevforall.codeonthego.actions.canShowPairingNotification
 import org.appdevforall.codeonthego.actions.handleMissingOverlayPermission
 import org.appdevforall.codeonthego.actions.showDebuggerNotReadyMessage
-import org.appdevforall.codeonthego.actions.showNotificationPermissionDialog
-import org.appdevforall.codeonthego.actions.showPairingDialog
+import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
@@ -18,8 +16,6 @@ import org.appdevforall.codeonthego.projects.isPluginProject
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.appdevforall.codeonthego.utils.flashError
-import org.appdevforall.codeonthego.utils.isAtLeastR
-import rikka.shizuku.Shizuku
 
 /**
  * Run the application to
@@ -50,19 +46,15 @@ class DebugAction(
 			return
 		}
 
-		val buildIsInProgress = data.getActivity().isBuildInProgress()
-
-		// should be enabled if Shizuku is not running
-		// the user should not be required to wait for the build to complete
-		// in order to start the ADB pairing process
-		@Suppress("SimplifyBooleanWithConstants", "KotlinConstantConditions")
-		enabled = !(Shizuku.pingBinder()) || (JdwpOptions.JDWP_ENABLED && !buildIsInProgress)
+		enabled = JdwpOptions.JDWP_ENABLED && !data.getActivity().isBuildInProgress()
 	}
 
 	override suspend fun preExec(data: ActionData): Boolean {
 		val activity = data.requireActivity()
-		if (!isAtLeastR()) {
-			activity.flashError(R.string.err_debugger_requires_a11)
+
+		// Building now would reinstall over the app that launch is starting.
+		if (DebugLauncher.isLaunching) {
+			withContext(Dispatchers.Main.immediate) { activity.flashError(R.string.debug_err_launch_running) }
 			return false
 		}
 
@@ -72,15 +64,6 @@ class DebugAction(
 		if (javaLsp?.debugAdapter?.isReady != true) {
 			withContext(Dispatchers.Main.immediate) {
 				showDebuggerNotReadyMessage(activity)
-			}
-			return false
-		}
-
-		if (!canShowPairingNotification(activity)) {
-			withContext(Dispatchers.Main.immediate) {
-				showNotificationPermissionDialog(activity, onError = {
-					log.error("Failed to open notification settings", it)
-				})
 			}
 			return false
 		}
@@ -97,16 +80,6 @@ class DebugAction(
 			return false
 		}
 
-		if (!Shizuku.pingBinder()) {
-			log.error("Shizuku service is not running")
-			withContext(Dispatchers.Main.immediate) {
-				showPairingDialog(activity, log = log, onError = {
-					log.error("Failed to open developer options", it)
-				})
-			}
-			return false
-		}
-
-		return Shizuku.pingBinder()
+		return true
 	}
 }

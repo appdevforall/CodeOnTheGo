@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.lsp.java.debug
 
 import android.system.ErrnoException
 import android.system.OsConstants
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.sun.jdi.Bootstrap
 import com.sun.jdi.Location
@@ -66,7 +67,8 @@ internal class JavaDebugAdapter :
 	AutoCloseable {
 	private val vmm by lazy { Bootstrap.virtualMachineManager() }
 
-	private val vms = CopyOnWriteArraySet<VmConnection>()
+	@VisibleForTesting
+	internal val vms = CopyOnWriteArraySet<VmConnection>()
 	private val adapterScope = CoroutineScope(Dispatchers.Default)
 
 	private var listenerThread: JDWPListenerThread? = null
@@ -139,6 +141,15 @@ internal class JavaDebugAdapter :
 	fun evalContext() = connVm().evalContext
 
 	override suspend fun connectDebugClient(client: IDebugClient): DebugClientConnectionResult {
+		// A recreated editor connects a new client. A new listener would get a new port, and an app
+		// already armed with the old one could not connect, so hand the open listener over instead.
+		val open = _listenerState
+		if (open != null && isReady) {
+			logger.debug("Reusing the JDWP listener at {} for a new client", open.listenAddress)
+			open.client = client
+			return DebugClientConnectionResult.Success
+		}
+
 		val listeningConnectors = vmm.listeningConnectors()
 		listeningConnectors.forEach { conn ->
 			logger.info("Listening connector: {}", conn.javaClass.canonicalName)
@@ -154,6 +165,12 @@ internal class JavaDebugAdapter :
 		val args = connector.defaultArguments()
 		args[JdwpOptions.CONNECTOR_PORT]!!.setValue(JdwpOptions.DEFAULT_JDWP_PORT.toString())
 		args[JdwpOptions.CONNECTOR_TIMEOUT]!!.setValue(JdwpOptions.DEFAULT_JDWP_TIMEOUT.inWholeMilliseconds.toString())
+		try {
+			JdwpOptions.listenOnLoopback(args)
+		} catch (e: IllegalStateException) {
+			logger.error("Refusing to listen for JDWP connections off loopback", e)
+			return DebugClientConnectionResult.Failure(cause = e)
+		}
 
 		logger.debug(
 			"Starting JDWP listener. Arguments: {}",
@@ -199,10 +216,19 @@ internal class JavaDebugAdapter :
 
 	@WorkerThread
 	@Synchronized
-	private fun onConnectedToVm(vm: VirtualMachine) {
+	@VisibleForTesting
+	internal fun onConnectedToVm(vm: VirtualMachine) {
 		if (vms.isNotEmpty()) {
-			// TODO: Maybe add support for debugging multiple VMs?
-			throw UnsupportedOperationException("Debugging multiple VMs is not supported yet")
+			// Only one VM is debugged at a time. Released first, so the app does not sit out the
+			// start gate's cap.
+			logger.warn("Rejecting VM '{}': another VM is already attached", vm)
+			try {
+				StartGateRelease.release(vm)
+				vm.dispose()
+			} catch (e: VMDisconnectedException) {
+				logger.debug("Rejected VM already disconnected", e)
+			}
+			return
 		}
 
 		val client =
@@ -246,15 +272,49 @@ internal class JavaDebugAdapter :
 				eventHandler = eventHandler,
 			)
 
-		// Start listening for events
-		vmConnection.startEventHandler()
+		// Only the client's onAttach releases the app's start gate, so a failure on the way there
+		// releases it here, or the app waits out the gate's cap.
+		var attached = false
+		try {
+			// Start listening for events
+			vmConnection.startEventHandler()
 
-		// get initial threads AFTER we start listening for events so that we always have references
-		// to all available threads
-		threadState.initThreads()
+			// get initial threads AFTER we start listening for events so that we always have references
+			// to all available threads
+			threadState.initThreads()
 
-		this.vms.add(vmConnection)
-		this._listenerState!!.client.onAttach(client)
+			this.vms.add(vmConnection)
+			this._listenerState!!.client.onAttach(client)
+			attached = true
+		} finally {
+			if (!attached) {
+				// Left listed, the VM would make every later one be refused as a second VM.
+				vms.remove(vmConnection)
+				StartGateRelease.release(vm)
+				try {
+					// Also stops its event handler, and the dispose resumes whatever is still suspended.
+					vmConnection.close()
+				} catch (err: Throwable) {
+					if (err !is VMDisconnectedException) {
+						logger.error("Failed to dispose of VM '{}' after a failed attach", client.name, err)
+					}
+				}
+			}
+		}
+	}
+
+	// RemoteClient is a data class: two sessions of one app compare equal, so match the instance.
+	override fun releaseStart(client: RemoteClient) {
+		vms.firstOrNull { it.client === client }?.let { StartGateRelease.release(it.vm) }
+	}
+
+	override fun disposeClient(client: RemoteClient) {
+		val vm = vms.firstOrNull { it.client === client } ?: return
+		try {
+			vm.vm.dispose()
+		} catch (e: VMDisconnectedException) {
+			logger.debug("VM '{}' already disconnected", client.name, e)
+		}
 	}
 
 	override suspend fun connectedRemoteClients(): Set<RemoteClient> = vms.map(VmConnection::client).toSet()
@@ -476,7 +536,10 @@ internal class JavaDebugAdapter :
 
 			req.enable()
 			vm.evalContext.cancelPendingForThread(suspendedThread.thread)
-			suspendedThread.thread.resume()
+			// The stop and the step event both suspend every thread (SUSPEND_ALL). Resuming only
+			// this thread left the others one count up per step, so the user's Resume never freed
+			// them and the app hung (ADFA-7162 F13). Resume the VM, as jdb does.
+			vm.vm.resume()
 			vm.threadState.invalidateAll()
 
 			return@withContext StepResponse(StepResult.Success)
@@ -682,6 +745,10 @@ internal class JavaDebugAdapter :
 		e.virtualMachine().checkIsCurrentVm()
 		val vm = connVm()
 
+		// Unlisted before the client hears of it: a Restart waits for the client to be detached and
+		// starts the next VM at once, and that one is refused while this one is still listed.
+		vms.remove(vm)
+
 		try {
 			// notify client that the VM has disconnected
 			_listenerState?.client?.onDisconnect(vm.client)
@@ -695,8 +762,6 @@ internal class JavaDebugAdapter :
 			if (err !is VMDisconnectedException) {
 				logger.error("Failed to disconnect from VM '{}'", vm.client.name, err)
 			}
-		} finally {
-			vms.remove(vm)
 		}
 	}
 

@@ -420,12 +420,16 @@ abstract class BaseEditorActivity :
 			) {
 				debuggerService = (service as DebuggerService.Binder).getService()
 				debuggerService!!.targetPackage = debuggerViewModel.debugeePackageFlow.value
-				debuggerService!!.showOverlay()
+				// Also passes on a VM that attached before the bind (a recreated editor).
+				debuggerService!!.onConnectionStateUpdated(debuggerViewModel.connectionState.value)
 
 				isDebuggerStarting = false
+				// Taken once: a later rebind (the app attached after the idle unbind) must not launch again.
+				val action = debuggerPostConnectionAction
+				debuggerPostConnectionAction = null
 				activityScope.launch(Dispatchers.Main.immediate) {
 					doSetStatus(getString(string.debugger_started))
-					debuggerPostConnectionAction?.invoke()
+					action?.invoke()
 				}
 			}
 
@@ -787,7 +791,10 @@ abstract class BaseEditorActivity :
 	) {
 		val context = this
 		val performLaunch = {
-			activityScope.launch {
+			// A debug launch waits on the Debug app card while Settings is in front, and a theme or
+			// locale change there recreates this activity: the app scope outlives it.
+			val scope = if (debug) IDEApplication.instance.coroutineScope else activityScope
+			scope.launch(Dispatchers.Main.immediate) {
 				debuggerViewModel.debugeePackage = packageName
 				IntentUtils.launchApp(
 					context = context,

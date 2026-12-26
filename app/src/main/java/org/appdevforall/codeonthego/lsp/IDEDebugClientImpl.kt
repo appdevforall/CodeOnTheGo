@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newFixedThreadPoolContext
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.eventbus.events.EventReceiver
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.lookup.Lookup
@@ -21,6 +22,7 @@ import org.appdevforall.codeonthego.lsp.debug.IDebugEventHandler
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.events.BreakpointHitEvent
 import org.appdevforall.codeonthego.lsp.debug.events.StepEvent
+import org.appdevforall.codeonthego.lsp.debug.launchStartBreakpoints
 import org.appdevforall.codeonthego.lsp.debug.model.BreakpointRequest
 import org.appdevforall.codeonthego.lsp.debug.model.LocatableEvent
 import org.appdevforall.codeonthego.lsp.debug.model.Location
@@ -160,6 +162,12 @@ class IDEDebugClientImpl(
 			}
 		}
 
+	/** Detaches from the VM and lets the app run on. Blocks on JDWP: call it off the main thread. */
+	fun disposeVm() {
+		val client = clientOrNull ?: return
+		client.adapter.disposeClient(client)
+	}
+
 	fun killVm() =
 		withClient("kill vm") { client ->
 			if (!client.capabilities.killSupport) {
@@ -283,11 +291,22 @@ class IDEDebugClientImpl(
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
 
-	override fun onAttach(client: RemoteClient) {
+	// Attach and disconnect come on different threads; a disconnect while a VM is being accepted
+	// must still end its session.
+	private val attachLock = Any()
+
+	override fun onAttach(client: RemoteClient) = synchronized(attachLock) { attach(client) }
+
+	private fun attach(client: RemoteClient) {
 		logger.debug("onAttach: client={}", client)
 
-		check(client !in clients) {
-			"Already attached to client"
+		if (client in clients || DebugLauncher.current?.onVmAttached() == false) {
+			// A second VM, or a throwaway start reading an old marker while CoGo arms the app
+			// (ADFA-7162): let it go on and detach. Never leave an app waiting at the start gate.
+			logger.info("Not debugging VM '{}'", client.name)
+			client.adapter.releaseStart(client)
+			clientScope.launch(Dispatchers.IO) { client.adapter.disposeClient(client) }
+			return
 		}
 
 		clients += client
@@ -295,19 +314,16 @@ class IDEDebugClientImpl(
 		breakpoints.unhighlightHighlightedLocation()
 		launchUpdateThreadInfo(client)
 
-		clientScope.launch {
-			val breakpoints = breakpoints.allBreakpoints
-			client.adapter.setBreakpoints(
-				BreakpointRequest(
-					remoteClient = client,
-					breakpoints = breakpoints,
-				),
-			)
-		}
+		// The app waits at the target runtime's start gate until this releases it.
+		clientScope.launchStartBreakpoints(client) { breakpoints.allBreakpoints }
 	}
 
-	override fun onDisconnect(client: RemoteClient) {
+	override fun onDisconnect(client: RemoteClient) = synchronized(attachLock) { disconnect(client) }
+
+	private fun disconnect(client: RemoteClient) {
 		logger.debug("onDisconnect: client={}", client)
+		if (client !in clients) return
+		DebugLauncher.current?.onVmDisconnected()
 		breakpoints.unhighlightHighlightedLocation()
 		clients -= client
 		connectionState = DebuggerConnectionState.DETACHED
