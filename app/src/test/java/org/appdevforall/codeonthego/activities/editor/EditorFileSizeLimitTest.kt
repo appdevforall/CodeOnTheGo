@@ -442,6 +442,7 @@ class EditorFileSizeLimitTest {
 			val editor = view.editor!!
 			waitUntil { editor.text.toString() == "old" && editor.isEditable && !view.isModified }
 			editor.setText("edited")
+			waitUntil { editor.hasMeasuredLines() }
 			editor.markModified()
 
 			// The write is done, but the main thread has not run since: a plugin's edit goes first.
@@ -471,6 +472,7 @@ class EditorFileSizeLimitTest {
 			val editor = view.editor!!
 			waitUntil { editor.text.toString() == "old" && editor.isEditable && !view.isModified }
 			editor.setText("edited")
+			waitUntil { editor.hasMeasuredLines() }
 			editor.markModified()
 
 			// save() resumes here, off the main thread, right after it allows typing again.
@@ -500,6 +502,9 @@ class EditorFileSizeLimitTest {
 			view.close()
 		}
 	}
+
+	/** The editor measures new text on another thread, and an insert before that ends throws. */
+	private fun IDEEditor.hasMeasuredLines() = layout.layoutWidth != Int.MAX_VALUE / 10
 
 	private fun waitUntil(condition: () -> Boolean) {
 		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)

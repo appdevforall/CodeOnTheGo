@@ -69,6 +69,7 @@ class ReplacedTextChangeEventTest {
 		val editor = editorWithFile()
 		editor.setText("ac")
 		nextEvent()
+		awaitLineWidths(editor)
 
 		editor.text.insert(0, 1, "b")
 
@@ -82,6 +83,16 @@ class ReplacedTextChangeEventTest {
 		IDEEditor(Robolectric.buildActivity(Activity::class.java).setup().get()).apply {
 			file = this@ReplacedTextChangeEventTest.file
 		}
+
+	/** The editor measures new text on another thread, and an insert before that ends throws. */
+	private fun awaitLineWidths(editor: IDEEditor) {
+		val notMeasured = Int.MAX_VALUE / 10
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (editor.layout.layoutWidth == notMeasured) {
+			check(System.nanoTime() < deadline) { "The line widths were not measured" }
+			Thread.sleep(10)
+		}
+	}
 
 	/** The event's full text: FileManager moves it here, off the event. */
 	private fun documentContent() = FileManager.getActiveDocument(file.toPath())!!.content

@@ -39,6 +39,7 @@ import io.github.rosemoe.sora.event.InterceptTarget
 import io.github.rosemoe.sora.event.TextSizeChangeEvent
 import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.text.Content
+import io.github.rosemoe.sora.text.ContentLockAccessor
 import io.github.rosemoe.sora.text.LineSeparator
 import io.github.rosemoe.sora.util.IntPair
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -426,10 +427,15 @@ class CodeEditorView(
 					// the lock after writing
 					// if there are any suspend function calls in between, the lock and unlock calls might not
 					// be called on the same thread
-					// The snapshot comes first: a plugin can still edit the text, and an edit made after
-					// it may not be in the file. It reads the whole text, so not on the main thread.
-					saved = text.snapshot()
-					text.writeTo(file, this@CodeEditorView::updateReadWriteProgress)
+					// One lock over both, so the snapshot is exactly what the file gets: a plugin can
+					// still edit the text. It reads the whole text, so not on the main thread.
+					ContentLockAccessor.lock(text, false)
+					try {
+						saved = text.snapshot()
+						text.writeTo(file, this@CodeEditorView::updateReadWriteProgress)
+					} finally {
+						ContentLockAccessor.unlock(text, false)
+					}
 				}
 				_binding?.editor?.markSaved(text, saved)
 			}
