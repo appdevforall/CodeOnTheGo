@@ -42,8 +42,9 @@ class OnboardingPermissionsAdapter(
 	) : RecyclerView.ViewHolder(binding.root) {
 		val titleColor: Int = MaterialColors.getColor(binding.root, R.attr.colorOnSurface)
 		val descriptionColor: Int = MaterialColors.getColor(binding.root, R.attr.colorOnSurfaceVariant)
-		val disabledTitleColor: Int = ColorUtils.setAlphaComponent(titleColor, (255 * 0.38f).toInt())
-		val disabledDescriptionColor: Int = ColorUtils.setAlphaComponent(descriptionColor, (255 * 0.38f).toInt())
+		private val disabledAlpha = (255 * MaterialColors.ALPHA_DISABLED).toInt()
+		val disabledTitleColor: Int = ColorUtils.setAlphaComponent(titleColor, disabledAlpha)
+		val disabledDescriptionColor: Int = ColorUtils.setAlphaComponent(descriptionColor, disabledAlpha)
 	}
 
 	override fun onCreateViewHolder(

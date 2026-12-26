@@ -47,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -72,9 +73,6 @@ import org.appdevforall.codeonthego.viewmodels.TemplateManagerViewModel
 import org.slf4j.LoggerFactory
 
 private val log = LoggerFactory.getLogger("ManagerScreen")
-
-/** Matches Material's conventional disabled-content alpha; M3 has no ContentAlpha equivalent. */
-private const val DISABLED_ALPHA = 0.38f
 
 private const val TAB_PLUGINS = 0
 private const val TAB_TEMPLATES = 1
@@ -318,7 +316,7 @@ fun ManagerScreen(
 						if (pagerState.currentPage == TAB_TEMPLATES) AddonFileKind.TEMPLATE else AddonFileKind.PLUGIN,
 					)
 				},
-				modifier = Modifier.alpha(if (pluginUiState.isInstalling) DISABLED_ALPHA else 1f),
+				modifier = Modifier.alpha(if (pluginUiState.isInstalling) MaterialColors.ALPHA_DISABLED else 1f),
 				interactionSource = longPressAwareClick.interactionSource,
 			) {
 				Icon(
