@@ -21,6 +21,7 @@ import static org.appdevforall.codeonthego.logsender.LogSender.PACKAGE_ANDROIDID
 
 import android.app.Application;
 import android.app.BackgroundServiceStartNotAllowedException;
+import android.app.ForegroundServiceStartNotAllowedException;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -75,12 +76,14 @@ public class LogSenderInstaller extends ContentProvider {
 			}
 		} catch (Exception e) {
 
-			// starting a background service is not allowed on Android 12+
-			// ignore the BackgroundServiceStartNotAllowedException in such cases
+			// Android 12+ refuses a service start from the background, such as a process that a
+			// content provider call started (ADFA-7162 arms the debugger that way). No logs then.
 			if (VERSION.SDK_INT < VERSION_CODES.S
-					|| !(e instanceof BackgroundServiceStartNotAllowedException)) {
+					|| !(e instanceof BackgroundServiceStartNotAllowedException
+							|| e instanceof ForegroundServiceStartNotAllowedException)) {
 				throw new RuntimeException(e);
 			}
+			Logger.warn("LogSenderService not started; App Logs are unavailable for this process", e);
 		}
 		return true;
 	}

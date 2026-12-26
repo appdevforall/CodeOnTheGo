@@ -77,6 +77,8 @@ tasks.named<Test>("test") {
 	useJUnitPlatform()
 	stageMavenLocalRepos()
 	passGradleUserHome()
+	// TargetRuntimePluginTest merges the runtime's real manifest
+	inputs.file(rootProject.file("subprojects/target-runtime/src/main/AndroidManifest.xml")).withPropertyName("targetRuntimeManifest")
 	// Run by sqliteReleaseApkTest below, which builds the AARs it needs
 	filter { excludeTestsMatching(sqliteReleaseApkTestClass) }
 }

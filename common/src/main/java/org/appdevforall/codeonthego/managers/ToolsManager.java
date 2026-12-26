@@ -131,6 +131,7 @@ public class ToolsManager {
 			extractLogSender(app);
 			extractSqliteDebugger();
 			extractSqliteRewriteRuntime();
+			extractTargetRuntime();
 
 			writeNoMediaFile();
 			extractCogoPlugin();
@@ -303,6 +304,12 @@ public class ToolsManager {
 	private static void extractSqliteRewriteRuntime() {
 		// Java only, so one AAR for both ABIs
 		extractSqliteAar(getCommonAsset("sqlite-rewrite-runtime-release.aar"), Environment.SQLITE_REWRITE_RUNTIME_AAR);
+	}
+
+	@WorkerThread
+	private static void extractTargetRuntime() {
+		// Java only, so one AAR for both ABIs. extractSqliteAar is the atomic AAR copy.
+		extractSqliteAar(getCommonAsset("target-runtime-release.aar"), Environment.TARGET_RUNTIME_AAR);
 	}
 
 	private static void generateKeystore() {

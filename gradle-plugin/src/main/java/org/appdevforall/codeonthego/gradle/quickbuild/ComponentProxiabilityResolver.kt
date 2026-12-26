@@ -124,6 +124,9 @@ class ComponentProxiabilityResolver(
 				"org.appdevforall.sqlitedebugger.DebuggerStartup" to
 					"CoGo's injected SQLite debugger provider (ADFA-7131); it runs once from the base APK dex, " +
 					"and skipping keeps it out of the component list and the deploy policy's restart rule",
+				"org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller" to
+					"CoGo's injected debugger runtime (ADFA-7162), on the runtime classpath only, so the proxy " +
+					"compile cannot see it; skipping keeps it out of the component list and the deploy policy",
 				"com.google.firebase.components.ComponentDiscoveryService" to
 					"Firebase plumbing whose class never travels in the payload; skipping keeps it out " +
 					"of the component list and the deploy policy's restart rule",

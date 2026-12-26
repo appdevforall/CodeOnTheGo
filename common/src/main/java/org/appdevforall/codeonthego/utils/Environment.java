@@ -20,6 +20,7 @@ import static org.adfa.constants.ConstantsKt.GRADLE_DISTRIBUTION_VERSION;
 import static org.adfa.constants.ConstantsKt.LOGSENDER_AAR_NAME;
 import static org.adfa.constants.ConstantsKt.SQLITE_DEBUGGER_AAR_NAME;
 import static org.adfa.constants.ConstantsKt.SQLITE_REWRITE_RUNTIME_AAR_NAME;
+import static org.adfa.constants.ConstantsKt.TARGET_RUNTIME_AAR_NAME;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -72,6 +73,8 @@ public final class Environment {
 	public static File SQLITE_DEBUGGER_AAR;
 	public static File SQLITE_REWRITE_RUNTIME_DIR;
 	public static File SQLITE_REWRITE_RUNTIME_AAR;
+	public static File TARGET_RUNTIME_DIR;
+	public static File TARGET_RUNTIME_AAR;
 	public static File PROJECTS_DIR;
 
 	// split assets vars
@@ -164,6 +167,8 @@ public final class Environment {
 		SQLITE_DEBUGGER_AAR = new File(SQLITE_DEBUGGER_DIR, SQLITE_DEBUGGER_AAR_NAME);
 		SQLITE_REWRITE_RUNTIME_DIR = mkdirIfNotExists(new File(ANDROIDIDE_HOME, "sqlite-rewrite-runtime"));
 		SQLITE_REWRITE_RUNTIME_AAR = new File(SQLITE_REWRITE_RUNTIME_DIR, SQLITE_REWRITE_RUNTIME_AAR_NAME);
+		TARGET_RUNTIME_DIR = mkdirIfNotExists(new File(ANDROIDIDE_HOME, "target-runtime"));
+		TARGET_RUNTIME_AAR = new File(TARGET_RUNTIME_DIR, TARGET_RUNTIME_AAR_NAME);
 		PROJECTS_DIR = mkdirIfNotExists(new File(FileUtil.getExternalStorageDir(), PROJECTS_FOLDER));
 		// NOTE: change location of android.jar from ANDROIDIDE_HOME to inside android-sdk
 		// and don't create the dir if it doesn't exist
