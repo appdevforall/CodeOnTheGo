@@ -37,6 +37,10 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.handlers.transform.TransformCountRepository
+import org.appdevforall.codeonthego.handlers.transform.TransformCountStore
+import org.appdevforall.codeonthego.handlers.transform.TransformProgress
+import org.appdevforall.codeonthego.handlers.transform.TransformRunKind
 import org.appdevforall.codeonthego.indexing.service.IndexingState
 import org.appdevforall.codeonthego.models.OpenedFilesCache
 import org.appdevforall.codeonthego.models.SearchResult
@@ -64,6 +68,11 @@ class EditorViewModel : ViewModel() {
 	 * one has never seen a failure, so the recovery flash that only fires after one is lost.
 	 */
 	val quickBuildFlashes = QuickBuildFlashes()
+
+	/** The running sync's or build's transform progress (ADFA-7442), here for the reason above. */
+	val transformProgress = TransformProgress()
+
+	private val transformCounts = TransformCountRepository()
 
 	data class SearchResultSection(
 		val title: String?,
@@ -329,9 +338,9 @@ class EditorViewModel : ViewModel() {
 	 */
 	fun updateIndexingStatus(
 		isSlotOwnedElsewhere: Boolean,
-		formatProgress: (done: Int, total: Int) -> CharSequence,
+		formatProgress: (IndexingState.Indexing) -> CharSequence,
 	) {
-		val indexingStatus = (indexingState as? IndexingState.Indexing)?.let { formatProgress(it.done, it.total) }
+		val indexingStatus = (indexingState as? IndexingState.Indexing)?.let(formatProgress)
 		val current = statusText
 		val next =
 			resolveIndexingStatus(isSlotOwnedElsewhere, indexingStatus, current, shownIndexingStatus, replacedStatus)
@@ -449,7 +458,9 @@ class EditorViewModel : ViewModel() {
 			files.removeAt(index)
 
 			if (files.isEmpty()) {
-				mCurrentFile.value = null
+				// As removeAllFiles does: no tab is left to select, so nothing else would tell the
+				// displayed-file observers that no file is shown.
+				setCurrentFile(-1, null)
 			}
 		}
 
@@ -463,8 +474,10 @@ class EditorViewModel : ViewModel() {
 		index: Int,
 		file: File?,
 	) {
-		displayedFileIndex = index
+		// The current file first: observers of the displayed index run as it is set, and the plugins
+		// they notify may ask for the current file.
 		mCurrentFile.value = index to file
+		displayedFileIndex = index
 	}
 
 	fun updateFile(
@@ -512,6 +525,24 @@ class EditorViewModel : ViewModel() {
 	fun getCurrentFileIndex(): Int = mCurrentFile.value?.first ?: -1
 
 	fun getCurrentFile(): File? = mCurrentFile.value?.second
+
+	/**
+	 * The file at [displayedFileIndex], or null when there is none there: -1 (a plugin tab just
+	 * added, or no file open), or briefly an index past the end while a tab is added or closed.
+	 * Observers of the displayed index read this rather than [getCurrentFile], which a new plugin
+	 * tab leaves at the last file.
+	 */
+	fun displayedFile(): File? = files.getOrNull(displayedFileIndex)
+
+	/**
+	 * Shows the opened file at [index], as a selected tab does. [editorFile] is the tab's editor's
+	 * own file, null until a new editor has loaded its text; the opened file stands in until then,
+	 * so the current file is never null while a file is shown.
+	 */
+	fun selectFile(
+		index: Int,
+		editorFile: File? = null,
+	) = setCurrentFile(index, editorFile ?: files.getOrNull(index))
 
 	/**
 	 * Get the [OpenedFilesCache] if it is already loaded, otherwise read the cache from the file system
@@ -612,6 +643,28 @@ class EditorViewModel : ViewModel() {
 			return ""
 		}
 		return manager.projectDir.name
+	}
+
+	/** Starts a run and loads the project's stored total and duration under [key] off the main thread. */
+	fun startTransformRun(
+		projectDir: File?,
+		kind: TransformRunKind,
+		key: String,
+	) {
+		val generation = transformProgress.start(kind, key)
+		if (projectDir == null) return
+		viewModelScope.launch {
+			transformProgress.setExpected(generation, transformCounts.expected(projectDir, key))
+		}
+	}
+
+	/** After a successful run only. */
+	fun saveTransformCount(projectDir: File?) {
+		val key = transformProgress.key ?: return
+		val count = transformProgress.lastCount
+		if (projectDir == null || count < TransformCountStore.MIN_STORED_COUNT) return
+		val durationMs = transformProgress.durationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+		viewModelScope.launch { transformCounts.record(projectDir, key, count, durationMs) }
 	}
 }
 

@@ -12,15 +12,19 @@ public final class NativeBridge {
 
 	public static native int install();
 
+	public static native void setRowCapture(int maxRowsPerStatement, int maxValueBytes, int maxRowBytes);
+
 	public static native long openServer(byte[] path, boolean writable) throws DebugEngineException;
 
-	public static native Object[] query(long handle, String sql, Object[] args, long offset, int maxRows, int maxTextBytes,
+	public static native Object[] query(long handle, String sql, Object[] args, byte[][] names, long offset, int maxRows, int maxTextBytes,
 			int maxBlobBytes, int maxTotalBytes, long deadlineMillis)
 			throws DebugEngineException;
 
 	public static native void readEvents(long after, byte[] buf, long[] out);
 
 	public static native void setClientConnected(boolean connected);
+
+	public static native String[] suggestIndexes(long handle, byte[] sqlUtf8, int sample, long deadlineMillis) throws DebugEngineException;
 
 	private NativeBridge() {}
 }
