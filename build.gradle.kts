@@ -156,6 +156,7 @@ spotless {
 	// These mainly contain module that are external and huge, but are built from source
 	val commonTargetExcludes =
 		arrayOf(
+			"composite-builds/build-deps/google-java-format/src/**/*",
 			"composite-builds/build-deps/java-compiler/**/*",
 			"composite-builds/build-deps/jaxp/**/*",
 			"composite-builds/build-deps/jdk-compiler/**/*",

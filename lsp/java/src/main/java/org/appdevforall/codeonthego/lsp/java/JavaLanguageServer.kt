@@ -84,13 +84,9 @@ import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 import kotlin.coroutines.cancellation.CancellationException
 
-class JavaLanguageServer
-	@VisibleForTesting
-	constructor(
-		private val loader: JavaCompilerLoader,
-	) : ILanguageServer {
-	constructor() : this(JavaCompilerLoader(BaseApplication.baseInstance))
-
+class JavaLanguageServer(
+	private val loader: JavaCompilerLoader = JavaCompilerLoader(BaseApplication.baseInstance),
+) : ILanguageServer {
 	override var client: ILanguageClient? = null
 		private set
 
@@ -483,15 +479,15 @@ class JavaLanguageServer
 		val session =
 			try {
 				ensureProjectReset() ?: return DiagnosticResult.NO_UPDATE
-		} catch (e: CancellationException) {
-			throw e
-		} catch (e: Throwable) {
-			// analyzeSelected() launches this with no exception handler, so a rethrow would reach the
-			// app's crash handler. ensureProjectReset() logged it and re-queued the workspace; the next
-			// .java interaction (an edit, a file open or a sync re-arms analysis) retries it.
-			log.warn("Project reset failed; skipping this analysis")
-			return DiagnosticResult.NO_UPDATE
-		}
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Throwable) {
+				// analyzeSelected() launches this with no exception handler, so a rethrow would reach the
+				// app's crash handler. ensureProjectReset() logged it and re-queued the workspace; the next
+				// .java interaction (an edit, a file open or a sync re-arms analysis) retries it.
+				log.warn("Project reset failed; skipping this analysis")
+				return DiagnosticResult.NO_UPDATE
+			}
 
 		return if (!settings.codeAnalysisEnabled()) {
 			DiagnosticResult.NO_UPDATE

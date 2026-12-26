@@ -17,7 +17,6 @@
 package org.appdevforall.codeonthego.lsp.java.loader
 
 import android.content.Context
-import androidx.annotation.VisibleForTesting
 import dalvik.system.DexClassLoader
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSession
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSessionFactory
@@ -33,15 +32,13 @@ import java.util.concurrent.CompletableFuture
  * `plugin-manager`'s `PluginLoader` construction -- the same lazy-`DexClassLoader` pattern
  * ADFA-5010's `KotlinCompilerLoader` (its ADR is not on stage yet) applies to the Kotlin Analysis API, a concurrent
  * sibling effort not yet merged into `stage` as of this change (see docs/adr/0021).
+ *
+ * @param testFactory Used by unit tests instead of the carrier's, which needs a device to load.
  */
-class JavaCompilerLoader
-	@VisibleForTesting
-	constructor(
-		private val context: Context,
-		private val testFactory: IJavaCompilerSessionFactory?,
-	) {
-	constructor(context: Context) : this(context, null)
-
+class JavaCompilerLoader(
+	private val context: Context,
+	private val testFactory: IJavaCompilerSessionFactory? = null,
+) {
 	@Volatile
 	private var session: IJavaCompilerSession? = null
 
