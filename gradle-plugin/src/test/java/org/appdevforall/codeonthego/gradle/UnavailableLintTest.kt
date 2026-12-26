@@ -9,6 +9,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.internal.TaskInternal
 import org.gradle.internal.exceptions.DefaultMultiCauseException
+import org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -86,11 +87,13 @@ class UnavailableLintTest {
 	}
 
 	@Test
-	fun `online, only a failure caused by the connection is a download failure`() {
+	fun `online, no connection or an HTTP error is a download failure, a missing library is not`() {
 		val noConnection = GradleException("Could not GET", ConnectException("Connection refused"))
+		val filtered = GradleException("Could not GET", HttpErrorStatusCodeException("GET", "https://repo", 403, "Forbidden"))
 		val notFound = GradleException("Could not find lint-gradle")
 
 		assertThat(DefaultMultiCauseException("", notFound, noConnection).isDownloadFailure(offline = false)).isTrue()
+		assertThat(DefaultMultiCauseException("", notFound, filtered).isDownloadFailure(offline = false)).isTrue()
 		assertThat(DefaultMultiCauseException("", notFound).isDownloadFailure(offline = false)).isFalse()
 	}
 }

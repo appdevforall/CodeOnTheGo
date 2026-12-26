@@ -16,6 +16,7 @@ internal const val LINT_UNAVAILABLE_MESSAGE =
 
 private const val AGP_LINT_PACKAGE = "com.android.build.gradle.internal.lint."
 private const val AGP_EXTRACT_ANNOTATIONS = "com.android.build.gradle.tasks.ExtractAnnotations"
+private const val GRADLE_HTTP_ERROR = "org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException"
 
 /**
  * Skips AGP's lint tasks, with a message, when lint's own libraries cannot be downloaded. The IDE
@@ -62,7 +63,8 @@ private fun Task.isInstanceOfClass(matches: (String) -> Boolean): Boolean =
 internal fun Task.skipAnnotationExtraction() {
 	val typedefFile = javaClass.getMethod("getTypedefFile").invoke(this) as RegularFileProperty
 	val annotationsZip = javaClass.getMethod("getOutput").invoke(this) as RegularFileProperty
-	setOnlyIf("Android lint is available") {
+	// Not setOnlyIf(String, Spec): Gradle 7.4, which AGP 7.3 can run on, does not have it.
+	setOnlyIf {
 		annotationsZip.get().asFile.delete()
 		typedefFile.get().asFile.run {
 			parentFile.mkdirs()
@@ -97,8 +99,13 @@ internal fun Task.lintToolConfigurations(): List<Configuration> =
 		classpath.from.filterIsInstance<Configuration>()
 	}.getOrDefault(emptyList())
 
-/** Offline, Gradle reports every library it does not have the same way, whatever the reason. */
-internal fun Throwable.isDownloadFailure(offline: Boolean): Boolean = offline || hasCause { it is IOException }
+/**
+ * Offline, Gradle reports every library it does not have the same way, whatever the reason. Online,
+ * no connection counts, and so does an HTTP error, such as a filter or a login page sends. Gradle
+ * reports a library that does not exist (404) as neither.
+ */
+internal fun Throwable.isDownloadFailure(offline: Boolean): Boolean =
+	offline || hasCause { it is IOException || it.javaClass.name == GRADLE_HTTP_ERROR }
 
 private fun Throwable.hasCause(matches: (Throwable) -> Boolean): Boolean {
 	val causes = (this as? MultiCauseException)?.causes ?: listOfNotNull(cause)
