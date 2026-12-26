@@ -14,6 +14,18 @@ interface IDebugClient : IDebugEventHandler {
 	fun onAttach(client: RemoteClient)
 
 	/**
+	 * Called when this debug client takes over an application that another one attached to, as a
+	 * recreated editor does (ADFA-7758). Its breakpoints are already set.
+	 *
+	 * @param client The client being debugged.
+	 * @param stop Where the application is paused, or `null` if it is running.
+	 */
+	fun onTakeOver(
+		client: RemoteClient,
+		stop: DebugStop?,
+	)
+
+	/**
 	 * Called when the application being debugged has been disconnected.
 	 *
 	 * @param client The client that disconnected.

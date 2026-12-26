@@ -17,6 +17,7 @@ import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.eventbus.events.EventReceiver
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.lookup.Lookup
+import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.debug.IDebugEventHandler
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
@@ -39,6 +40,7 @@ import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -78,6 +80,15 @@ class IDEDebugClientImpl(
 			logger.debug("move to connection state: {}", value)
 			viewModel.setConnectionState(value)
 		}
+
+	private val newStop = AtomicBoolean(false)
+
+	/**
+	 * True once for each breakpoint hit or step. A recreated editor sees the same stop again but gets
+	 * false, so it is not brought to the front: that second resume lands while the project opens and
+	 * can leave the editor showing a build that never ends (ADFA-7758).
+	 */
+	fun consumeNewStop() = newStop.getAndSet(false)
 
 	val debugeePackage: String
 		get() = viewModel.debugeePackage
@@ -280,6 +291,8 @@ class IDEDebugClientImpl(
 	override fun onBreakpointHit(event: BreakpointHitEvent) {
 		logger.debug("onBreakpointHit: {}", event)
 
+		// Before the state: the editor reads this when the state changes.
+		newStop.set(true)
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -287,6 +300,8 @@ class IDEDebugClientImpl(
 	override fun onStep(event: StepEvent) {
 		logger.debug("onStep: {}", event)
 
+		// Before the state: the editor reads this when the state changes.
+		newStop.set(true)
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -310,12 +325,47 @@ class IDEDebugClientImpl(
 		}
 
 		clients += client
+		restoreDebugeePackage()
 		connectionState = DebuggerConnectionState.ATTACHED
 		breakpoints.unhighlightHighlightedLocation()
 		launchUpdateThreadInfo(client)
 
 		// The app waits at the target runtime's start gate until this releases it.
 		clientScope.launchStartBreakpoints(client) { breakpoints.allBreakpoints }
+	}
+
+	override fun onTakeOver(
+		client: RemoteClient,
+		stop: DebugStop?,
+	) = synchronized(attachLock) {
+		logger.debug("onTakeOver: client={}, stop={}", client, stop)
+
+		// No breakpoints are sent: the VM has them, and this client's own may not be loaded yet.
+		clients += client
+		restoreDebugeePackage()
+		when (stop) {
+			null -> {
+				connectionState = DebuggerConnectionState.ATTACHED
+				launchUpdateThreadInfo(client)
+			}
+
+			DebugStop.ByUser -> {
+				connectionState = DebuggerConnectionState.SUSPENDED
+				launchUpdateThreadInfo(client)
+			}
+
+			is DebugStop.At -> {
+				connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
+				launchUpdateThreadInfo(client, stop.threadId) { openLocation(stop.location) }
+			}
+		}
+	}
+
+	// The view model of a recreated editor starts without the package that Restart launches.
+	private fun restoreDebugeePackage() {
+		if (viewModel.debugeePackage.isEmpty()) {
+			DebugLauncher.currentPackage?.let { viewModel.debugeePackage = it }
+		}
 	}
 
 	override fun onDisconnect(client: RemoteClient) = synchronized(attachLock) { disconnect(client) }
@@ -422,6 +472,8 @@ class IDEDebugClientImpl(
 		breakpoints.highlightLocation(file, position.line)
 
 		withContext(Dispatchers.Main.immediate) {
+			// A recreated editor reopens its saved tabs, and would select one of them over this file.
+			activity.awaitTabRestore()
 			activity.openFileAndSelect(
 				file = targetFile,
 				selection =

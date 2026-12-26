@@ -20,6 +20,7 @@ import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
+import org.appdevforall.codeonthego.utils.getTextWithIcon
 import org.slf4j.LoggerFactory
 
 /**
@@ -32,6 +33,11 @@ object DebugLauncher {
 	/** The session of the last launch, read by the debug client when a VM connects or goes. */
 	@Volatile
 	var current: DebugSession? = null
+		private set
+
+	/** The app of [current]. Outlives the editor that launched it. */
+	@Volatile
+	var currentPackage: String? = null
 		private set
 
 	// Outlives each session: Try again builds a new one, which must wait for the last one's hung call.
@@ -106,31 +112,49 @@ object DebugLauncher {
 				},
 				abandoned = abandonedCall,
 			)
+		currentPackage = packageName
 		current = session
 
 		val result = withContext(Dispatchers.IO) { session.launch() }
 		if (result is DebugSession.Result.Failed) {
 			// Try again would run the same APK, which crashes the same way: the fix needs a rebuild.
 			val retry = result.failure != DebugSession.Failure.STOPPED_WHILE_STARTING
-			showFailure(context, packageName, context.getString(messageOf(result.failure)), retry)
+			showFailure(context, packageName, messageOf(context, result.failure), retry)
 			return false
 		}
 		return true
 	}
 
-	private fun messageOf(failure: DebugSession.Failure) =
+	private fun messageOf(
+		context: Context,
+		failure: DebugSession.Failure,
+	): CharSequence =
 		when (failure) {
-			DebugSession.Failure.COULD_NOT_REACH -> R.string.debug_err_could_not_reach
-			DebugSession.Failure.DID_NOT_STOP -> R.string.debug_err_did_not_stop
-			DebugSession.Failure.STOPPED_WHILE_STARTING -> R.string.debug_err_stopped_while_starting
-			DebugSession.Failure.START_FAILED -> R.string.msg_app_launch_failed
-			DebugSession.Failure.NOT_CONNECTED -> R.string.debug_err_not_connected
+			DebugSession.Failure.COULD_NOT_REACH -> {
+				context.getString(R.string.debug_err_could_not_reach)
+			}
+
+			DebugSession.Failure.DID_NOT_STOP -> {
+				context.getString(R.string.debug_err_did_not_stop)
+			}
+
+			DebugSession.Failure.STOPPED_WHILE_STARTING -> {
+				context.getTextWithIcon(R.string.debug_err_stopped_while_starting, R.drawable.ic_db_startdebugger)
+			}
+
+			DebugSession.Failure.START_FAILED -> {
+				context.getString(R.string.msg_app_launch_failed)
+			}
+
+			DebugSession.Failure.NOT_CONNECTED -> {
+				context.getString(R.string.debug_err_not_connected)
+			}
 		}
 
 	private suspend fun showFailure(
 		context: Context,
 		packageName: String,
-		message: String,
+		message: CharSequence,
 		retry: Boolean = true,
 	) = withContext(Dispatchers.Main.immediate) {
 		log.info("Debug launch of {} failed: {}", packageName, message)

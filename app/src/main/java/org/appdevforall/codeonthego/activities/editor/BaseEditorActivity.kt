@@ -659,9 +659,12 @@ abstract class BaseEditorActivity :
 			// which watcher is holding a dead controller.
 			powerUsageWatcher.listener = null
 			editorActivityScope.cancelIfActive("Activity is being destroyed")
-
-			unbindDebuggerService()
 		}
+
+		// On every destroy, not only a finish: Android does not release a binding of an AppCompat
+		// activity, so the overlay would stay up with buttons that reach no editor (ADFA-7758). A
+		// recreated editor binds again when it learns that an app is attached.
+		unbindDebuggerService()
 	}
 
 	protected open fun postDestroy() {
@@ -1887,7 +1890,8 @@ abstract class BaseEditorActivity :
 
 	protected open fun onDebuggerConnectionStateChanged(state: DebuggerConnectionState) {
 		log.debug("onDebuggerConnectionStateChanged: {}", state)
-		if (state == DebuggerConnectionState.ATTACHED) {
+		// Not only ATTACHED: a recreated editor can take over an app that is paused.
+		if (state >= DebuggerConnectionState.ATTACHED) {
 			ensureDebuggerServiceBound()
 		}
 
@@ -1900,7 +1904,7 @@ abstract class BaseEditorActivity :
 			)
 		}
 
-		if (state == DebuggerConnectionState.AWAITING_BREAKPOINT) {
+		if (state == DebuggerConnectionState.AWAITING_BREAKPOINT && debuggerViewModel.debugClient.consumeNewStop()) {
 			// breakpoint hit, ensure IDE is in foreground
 			debuggerViewModel.switchToIde(context = this)
 		}
