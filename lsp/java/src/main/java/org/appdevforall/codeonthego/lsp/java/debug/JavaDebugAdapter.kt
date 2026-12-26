@@ -580,8 +580,14 @@ internal class JavaDebugAdapter :
 			// The stop and the step event both suspend every thread (SUSPEND_ALL). Resuming only
 			// this thread left the others one count up per step, so the user's Resume never freed
 			// them and the app hung (ADFA-7162 F13). Resume the VM, as jdb does.
+			val stop = vm.stop
 			vm.stop = null
-			vm.vm.resume()
+			try {
+				vm.vm.resume()
+			} catch (e: Throwable) {
+				vm.stop = stop
+				throw e
+			}
 			vm.threadState.invalidateAll()
 
 			return@withContext StepResponse(StepResult.Success)

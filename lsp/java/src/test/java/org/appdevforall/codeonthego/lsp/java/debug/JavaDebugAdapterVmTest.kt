@@ -317,6 +317,39 @@ class JavaDebugAdapterVmTest {
 	}
 
 	@Test
+	fun `a step that fails to resume leaves the VM remembered as paused`() {
+		val adapter = JavaDebugAdapter()
+		val requests =
+			JdiFake.of<EventRequestManager> { name, _ ->
+				when (name) {
+					"stepRequests" -> emptyList<StepRequest>()
+					"createStepRequest" -> JdiFake.of<StepRequest>().proxy
+					else -> null
+				}
+			}
+		val vm =
+			JdiFake.of<VirtualMachine> { name, _ ->
+				when (name) {
+					"eventRequestManager" -> requests.proxy
+					"resume" -> throw IllegalStateException("no")
+					else -> null
+				}
+			}
+		val thread = JdiFake.of<ThreadReference> { name, _ -> if (name == "suspendCount") 1 else null }
+		val threadState = mockk<ThreadState>(relaxed = true)
+		every { threadState.current } returns ThreadInfo(thread.proxy, null)
+		val attached = connection(adapter, vm.proxy, mockk(relaxed = true), threadState)
+		adapter.vms += attached
+		attached.stop = DebugStop.ByUser
+
+		val result = runCatching { runBlocking { adapter.step(StepRequestParams(attached.client, StepType.Over)) } }
+
+		assertThat(result.isFailure).isTrue()
+		assertThat(vm.count("resume")).isEqualTo(1)
+		assertThat(attached.stop).isEqualTo(DebugStop.ByUser)
+	}
+
+	@Test
 	fun `the listener binds loopback`() {
 		// The arguments of the bundled jdi-support SocketListeningConnector. It cannot be built
 		// here: on a host JVM the JDK's own copy of the class shadows it.
