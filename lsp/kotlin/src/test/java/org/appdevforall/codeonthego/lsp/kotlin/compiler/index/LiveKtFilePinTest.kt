@@ -1,7 +1,9 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler.index
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.appdevforall.codeonthego.eventbus.events.editor.ChangeType
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
@@ -15,7 +17,7 @@ import org.junit.After
 import org.junit.Test
 import org.slf4j.event.Level
 import java.nio.file.Path
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 
 /**
@@ -207,15 +209,17 @@ internal class LiveKtFilePinTest : KtLspTest() {
 	fun `a refresh that fails when the pin is released is logged, not thrown, and the next request recovers`() {
 		val path = openDocument()
 		runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
-		val outcomes = LinkedBlockingQueue<String>()
+		val logged = ConcurrentLinkedQueue<String>()
+		val uncaught = ConcurrentLinkedQueue<Throwable>()
 		val sink =
 			IdeLogRouter.ExternalSink { level, _, message, _ ->
-				if (level == Level.ERROR && "Failed to refresh" in message) outcomes += "logged"
+				if (level == Level.ERROR && "Failed to refresh" in message) logged += message
 			}
 		val previous = Thread.getDefaultUncaughtExceptionHandler()
-		Thread.setDefaultUncaughtExceptionHandler { _, e -> outcomes += "uncaught: $e" }
+		Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught += e }
 		IdeLogRouter.addSink(sink)
 		try {
+			val jobsBefore = env.indexJob.children.toSet()
 			env.ktSymbolIndex.withLiveKtFile(path) {
 				bumpVersion(path, 2, "$content\n// edited")
 				runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
@@ -227,7 +231,14 @@ internal class LiveKtFilePinTest : KtLspTest() {
 				}
 			}
 
-			assertThat(outcomes.poll(REFRESH_TIMEOUT_SECONDS, TimeUnit.SECONDS)).isEqualTo("logged")
+			// A job reports an uncaught exception before it completes, so both outcomes are final here.
+			val refresh =
+				env.indexJob.children
+					.filter { it !in jobsBefore }
+					.toList()
+			runBlocking { withTimeout(TimeUnit.SECONDS.toMillis(REFRESH_TIMEOUT_SECONDS)) { refresh.joinAll() } }
+			assertThat(uncaught).isEmpty()
+			assertThat(logged).hasSize(1)
 		} finally {
 			IdeLogRouter.removeSink(sink)
 			Thread.setDefaultUncaughtExceptionHandler(previous)
