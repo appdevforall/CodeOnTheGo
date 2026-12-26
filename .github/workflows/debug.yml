@@ -208,7 +208,7 @@ jobs:
       # fails, so a single run reports all of them; the log is then searched for each failing task
       # to say which check it was. The heap in CHECKS_JVMARGS is unchanged. Gradle runs tasks in
       # parallel here (org.gradle.parallel=true in gradle.properties), up to --max-workers=2, and
-      # the two unit-test tasks fork test JVMs of 1g each (maxHeapSize in build.gradle.kts). The
+      # the unit-test tasks fork test JVMs of 1g each (maxHeapSize in build.gradle.kts). The
       # worst case is therefore Gradle 3g + Kotlin 2g + two 1g test workers = 7g, against 6g for
       # the four separate calls; the checks are mostly light, so the peak should stay well below it.
       #   :plugin-api:apiCheck                      binary compatibility of the plugin API
@@ -220,6 +220,12 @@ jobs:
       #     (EventDecoder, McpProtocol, McpHttp, DatabaseTools). Its own workflow,
       #     test-sqlite-debugger.yml, runs only test.sh (the C and JNI tests) on ubuntu-latest. Like
       #     :plugin-api it has no product flavors.
+      #   :lsp:java:testV8DebugUnitTest            the Java refactoring tests (Extract Method, Extract
+      #     Variable) and the code-action tooltip test. 56 of them failed on stage unseen from
+      #     2026-12-11 (ADFA-7727), since no PR check ran them and the nightly analysis ignores test
+      #     failures. The --tests filters are required: the rest of the suite includes the
+      #     Robolectric JavaLSPTest harness, which starts Gradle in a separate process and exceeds the
+      #     task's 10-minute timeout (docs/features/java-extract-method.md, Tests).
       #   :common:compileV8DebugKotlin spotlessCheck   combined on purpose: spotlessCheck alone never
       #     pulls a source-tree-writing task into the graph, so the implicit-dependency failure
       #     ADFA-5244 fixed cannot reproduce in a standalone run. Without the compile task a
@@ -233,6 +239,9 @@ jobs:
             :plugin-api:apiCheck \
             :plugin-api:testDebugUnitTest \
             :subprojects:sqlite-debugger:testDebugUnitTest \
+            :lsp:java:testV8DebugUnitTest \
+              --tests "org.appdevforall.codeonthego.lsp.java.refactor.*" \
+              --tests "org.appdevforall.codeonthego.lsp.java.actions.JavaCodeActionTooltipTagTest" \
             :common:compileV8DebugKotlin spotlessCheck \
             --continue --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS" 2>&1 | tee "$log"
           status=${PIPESTATUS[0]}
@@ -260,6 +269,10 @@ jobs:
               echo "::error::Task :subprojects:sqlite-debugger:testDebugUnitTest failed: see the failing tests in the Gradle output above."
               found=true
             fi
+            if failed ':lsp:java:testV8DebugUnitTest'; then
+              echo "::error::Task :lsp:java:testV8DebugUnitTest failed: see the failing tests in the Gradle output above."
+              found=true
+            fi
             if failed ':common:compileV8DebugKotlin'; then
               echo "::error::Task :common:compileV8DebugKotlin failed: a compile error, which spotlessApply will not fix. The Gradle output above shows it."
               found=true
@@ -277,7 +290,7 @@ jobs:
             if [ -n "$others" ]; then
               while IFS= read -r task; do
                 case "$task" in
-                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
+                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :lsp:java:testV8DebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
                   *)
                     echo "::error::Task '$task' failed. The Gradle output above says why."
                     found=true

@@ -317,6 +317,10 @@ The `--tests` filter is not optional on `:lsp:java`: its unqualified suite inclu
 
 Every plan test asserts the extracted file **actually compiles** via `compiles(...)`, not merely that the emitted text matches a string. That is the assertion that matters for `throws`, `static` and captured types, where a plausible-looking signature is exactly the failure mode.
 
+`JavacFixture` compiles against the SDK's `android.jar` with Java modules off, as `CompileBatch` does for an Android module; the test task passes the jar's path in the `cogo.test.androidJar` system property. The bundled javac reads class files only up to Java 17, so on the Java 21 test JVM it cannot read the JVM's own platform classes, and before ADFA-7727 every attributed case failed with "Unable to find package java.lang".
+
+The PR checks job in `.github/workflows/debug.yml` runs `:lsp:java:testV8DebugUnitTest` filtered to the `refactor` package and `JavaCodeActionTooltipTagTest`: not the whole `actions` package, because `AddImportTest` needs the tooling API.
+
 The sheet, `prepare()`/`ActionData`, the two-step undo and the new tooltip row are not unit-testable; they are covered by on-device QA from the acceptance criteria above, recorded in ADFA-5048's "Steps to QA" field, at font scale 1.0 and 2.0.
 
 ## Related

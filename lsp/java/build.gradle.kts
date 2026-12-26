@@ -16,6 +16,7 @@
  */
 
 import com.itsaky.androidide.build.config.BuildConfig
+import com.itsaky.androidide.plugins.util.SdkUtils.getAndroidJar
 
 plugins {
 	alias(libs.plugins.android.library)
@@ -30,6 +31,23 @@ kapt {
 	arguments {
 		arg("eventBusIndex", "${BuildConfig.PACKAGE_NAME}.events.LspJavaEventsIndex")
 	}
+}
+
+// The bundled javac reads class files only up to Java 17, so it cannot read the Java 21 test JVM's
+// own platform classes. The refactor tests' JavacFixture compiles against android.jar instead, as
+// CompileBatch does for an Android module (ADFA-7727).
+tasks.withType<Test>().configureEach {
+	jvmArgumentProviders.add(AndroidJarArgument(androidComponents.getAndroidJar()))
+}
+
+// The jar is an input by content: its absolute path differs between machines and would otherwise
+// enter the test task's build cache key as a system property value.
+class AndroidJarArgument(
+	@get:InputFile
+	@get:PathSensitive(PathSensitivity.NONE)
+	val jar: File,
+) : CommandLineArgumentProvider {
+	override fun asArguments() = listOf("-Dcogo.test.androidJar=${jar.absolutePath}")
 }
 
 dependencies {
