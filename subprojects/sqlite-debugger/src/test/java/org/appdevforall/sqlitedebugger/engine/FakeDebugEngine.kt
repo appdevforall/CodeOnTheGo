@@ -12,6 +12,8 @@ class FakeDebugEngine(
 	/** Answers [ServerConnection.execute] on a writable connection; a read-only one refuses, as the authorizer does. */
 	var executeAnswer: (path: String, sql: String, args: List<Any?>) -> ExecuteResult = { _, _, _ -> ExecuteResult(0, null) },
 ) : DebugEngine {
+	var rawPage: (path: String, sql: String) -> QueryResult? = { _, _ -> null }
+
 	val appConnections = mutableListOf<AppConnection>()
 
 	/** Answers suggestIndexes: the path and the SQL. */
@@ -166,6 +168,8 @@ class FakeDebugEngine(
 				limits.requireValid()
 				lastArgNames = argNames
 				queries += sql to limits
+				// A page exactly as given, for an answer the paging rule below cannot produce (an empty page with hasMore).
+				rawPage(path, sql)?.let { return it }
 				val all = answer(path, writable, sql, args)
 				val skip = offset.toInt().coerceAtMost(all.rows.size)
 				val rest = all.rows.drop(skip)
