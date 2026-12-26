@@ -175,20 +175,28 @@ class EditorUnreadableFileTest {
 	}
 
 	@Test
-	fun `a plugin saves the file that was current when it asked`() {
+	fun `a plugin saves the current file while another tab closes`() {
 		openLoaded("a.txt")
-		val asked = openLoaded("b.txt")
+		val current = openLoaded("b.txt")
+		val other = openLoaded("c.txt")
 		edit(1)
+		edit(2)
 		val tabs = binding.content.tabs
 		tabs.selectTab(tabs.getTabAt(1))
+		val editors = binding.content.editorContainer
 		val provider = EditorProviderImpl(activity)
 		try {
-			// Off the main thread, so the save starts only after the next line.
-			thread { provider.saveCurrentFile() }.join()
+			// As in the middle of a close: the view is gone, and the current index is not updated yet.
+			val closing = editors.getChildAt(0)
+			editors.removeViewAt(0)
+			val plugin = thread { provider.saveCurrentFile() }
+			plugin.join(500)
+			editors.addView(closing, 0)
+			waitUntil("the plugin gets its answer") { !plugin.isAlive }
 			tabs.selectTab(tabs.getTabAt(0))
-			assertThat(activity.editorViewModel.getCurrentFileIndex()).isEqualTo(0)
 
-			waitUntil("the file is saved") { asked.readText() == "edited" }
+			waitUntil("the file is saved") { current.readText() == "edited" }
+			assertThat(other.readText()).isEqualTo("text")
 		} finally {
 			provider.dispose()
 		}

@@ -248,19 +248,21 @@ class EditorProviderImpl(
 		return true
 	}
 
-	override fun saveCurrentFile(): Boolean {
-		val activity = activity() ?: return false
-		// The editor, not its tab number: another tab may close or be selected before the save runs.
-		val editor = activity.getEditorAtIndex(activity.editorViewModel.getCurrentFileIndex()) ?: return false
-		activity.lifecycleScope.launch {
-			val file = editor.file ?: return@launch
-			val outcome = AtomicReference(FileSaveOutcome.FAILED)
-			activity.saveFileResult(file, outcome)
-			// Not the return value, which is also false for a tab closed meanwhile.
-			if (outcome.get() == FileSaveOutcome.FAILED) activity.flashError(R.string.save_failed)
+	override fun saveCurrentFile(): Boolean =
+		// On the main thread, so that no tab can close between reading the index and finding its editor.
+		onMain {
+			val activity = activity() ?: return@onMain false
+			val editor = activity.getEditorAtIndex(activity.editorViewModel.getCurrentFileIndex()) ?: return@onMain false
+			// The editor, not its tab number: another tab may close or be selected before the save runs.
+			activity.lifecycleScope.launch {
+				val file = editor.file ?: return@launch
+				val outcome = AtomicReference(FileSaveOutcome.FAILED)
+				activity.saveFileResult(file, outcome)
+				// Not the return value, which is also false for a tab closed meanwhile.
+				if (outcome.get() == FileSaveOutcome.FAILED) activity.flashError(R.string.save_failed)
+			}
+			true
 		}
-		return true
-	}
 
 	/**
 	 * Saves [file]'s buffer whatever tab has focus, suspending until the bytes are on disk.
