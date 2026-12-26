@@ -45,12 +45,12 @@ internal class IndexWorkerDeletedFileTest : KtLspTest() {
 
 	private fun delete(name: String) = Files.delete(env.sourceRoots.first().resolve(name))
 
-	/** Queues a file that is deleted before the worker reaches it, then one that is not. */
-	private fun run(command: (VirtualFile) -> IndexCommand): Unit =
+	/** Runs a worker over [files] in order, until its queue is drained. */
+	private fun work(
+		vararg files: VirtualFile,
+		command: (VirtualFile) -> IndexCommand,
+	): Unit =
 		runBlocking {
-			val gone = createSource("Gone.kt", "gone").virtualFile
-			val kept = createSource("Kept.kt", "kept").virtualFile
-			delete("Gone.kt")
 			val worker =
 				IndexWorker(
 					project = env.project,
@@ -60,11 +60,20 @@ internal class IndexWorkerDeletedFileTest : KtLspTest() {
 					scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
 					resolvesTo = env.ktSymbolIndex::resolvesTo,
 				)
-			worker.submitCommand(command(gone))
-			worker.submitCommand(command(kept))
+			files.forEach { worker.submitCommand(command(it)) }
 			worker.submitCommand(IndexCommand.Stop)
 			withTimeout(20_000) { worker.start() }
 		}
+
+	/** Queues a file that is deleted before the worker reaches it, then one that is not. */
+	private fun run(command: (VirtualFile) -> IndexCommand) {
+		val gone = createSource("Gone.kt", "gone").virtualFile
+		val kept = createSource("Kept.kt", "kept").virtualFile
+		delete("Gone.kt")
+		work(gone, kept, command = command)
+	}
+
+	private fun scannedFileNames() = fileIndex.getFilePathsForPackage("p").map { it.substringAfterLast('/') }.toList()
 
 	private fun index(ktFile: KtFile): Boolean =
 		runBlocking {
@@ -82,15 +91,11 @@ internal class IndexWorkerDeletedFileTest : KtLspTest() {
 		}
 	}
 
-	private fun withFailingMetadata(
-		failure: Throwable,
-		block: () -> Unit,
-	) {
+	private fun withMockedMetadata(block: () -> Unit) {
 		val facade = "org.appdevforall.codeonthego.lsp.kotlin.compiler.index.SourceFileIndexerKt"
 		mockkStatic(facade)
 		mockkStatic(Sentry::class)
 		try {
-			every { any<KtFile>().toMetadata(any(), any()) } throws failure
 			block()
 		} finally {
 			unmockkStatic(Sentry::class)
@@ -98,12 +103,38 @@ internal class IndexWorkerDeletedFileTest : KtLspTest() {
 		}
 	}
 
+	private fun withFailingMetadata(
+		failure: Throwable,
+		block: () -> Unit,
+	) = withMockedMetadata {
+		every { any<KtFile>().toMetadata(any(), any()) } throws failure
+		block()
+	}
+
 	@Test
 	fun `scan skips a deleted file and goes on`() {
 		run { IndexCommand.ScanSourceFile(it) }
 
-		assertThat(fileIndex.getFilePathsForPackage("p").map { it.substringAfterLast('/') }.toList())
-			.containsExactly("Kept.kt")
+		assertThat(scannedFileNames()).containsExactly("Kept.kt")
+	}
+
+	// A deleted file may be dropped before its metadata is read, so this fails the read itself.
+	@Test
+	fun `scan reports a file it cannot read and goes on`() {
+		val broken = createSource("Broken.kt", "broken").virtualFile
+		val kept = createSource("Kept.kt", "kept").virtualFile
+		val failure = IOException("EIO")
+
+		withMockedMetadata {
+			every { any<KtFile>().toMetadata(any(), any()) } answers {
+				if (firstArg<KtFile>().name == "Broken.kt") throw failure else callOriginal()
+			}
+
+			work(broken, kept) { IndexCommand.ScanSourceFile(it) }
+
+			assertThat(scannedFileNames()).containsExactly("Kept.kt")
+			verify(exactly = 1) { Sentry.captureException(failure) }
+		}
 	}
 
 	@Test
