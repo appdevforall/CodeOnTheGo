@@ -58,7 +58,7 @@ interface DebugEngine {
 	): ServerConnection
 }
 
-/** A connection the server opened with [DebugEngine.openServerConnection]. Use from one thread at a time. */
+/** A connection the server opened with [DebugEngine.openServerConnection]. Use from one thread at a time, except [interrupt]. */
 interface ServerConnection : Closeable {
 	/**
 	 * Runs [sql], which must hold exactly one statement (trailing semicolons and comments are fine),
@@ -135,6 +135,18 @@ interface ServerConnection : Closeable {
 		sample: Int,
 		deadlineMillis: Long,
 	): IndexSuggestions
+
+	/**
+	 * Stops the statement [query] is running, or the analysis of [suggestIndexes], which then throws
+	 * [DebugEngineException] with [DebugEngineException.SQLITE_INTERRUPT] (best effort, like the deadline).
+	 * Safe from any thread. When neither is running it is kept, and the next one throws at once without
+	 * running, so a cancel that comes just before it starts is not lost; [clearInterrupt] drops it.
+	 * [execute] is never stopped: a cancelled write runs to its end.
+	 */
+	fun interrupt()
+
+	/** Drops an [interrupt] that no query has taken, so it cannot stop a later, unrelated query. */
+	fun clearInterrupt()
 }
 
 data class ExecuteResult(

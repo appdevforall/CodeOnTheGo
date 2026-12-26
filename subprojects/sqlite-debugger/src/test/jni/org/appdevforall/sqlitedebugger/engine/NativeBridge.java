@@ -13,6 +13,8 @@ public final class NativeBridge {
 
 	public static native int install();
 
+	public static native boolean interrupt(long handle);
+
 	public static native void setRowCapture(int maxRowsPerStatement, int maxValueBytes, int maxRowBytes);
 
 	public static native long openServer(byte[] path, boolean writable) throws DebugEngineException;
