@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.sun.jdi.InternalException
 import com.sun.jdi.ThreadGroupReference
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VirtualMachine
@@ -17,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
 import org.appdevforall.codeonthego.lsp.debug.model.StepRequestParams
+import org.appdevforall.codeonthego.lsp.debug.model.StepResponse
 import org.appdevforall.codeonthego.lsp.debug.model.StepResult
 import org.appdevforall.codeonthego.lsp.debug.model.StepType
 import org.junit.Test
@@ -26,7 +28,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** ADFA-7849: the client may ask for a step as soon as it hears of a stop. */
+/** ADFA-7849: the client may ask for a step as soon as it hears of a stop, and a step can end at once. */
 @RunWith(JUnit4::class)
 class EventHandlerTest {
 	private val events = ArrayDeque<EventSet>()
@@ -45,6 +47,7 @@ class EventHandlerTest {
 	private val threadState = ThreadState(vm).apply { initThreads() }
 
 	private var threadAtReport: ThreadReference? = null
+	private var reports = 0
 
 	@Test
 	fun `the stopped thread is known when the client hears of a breakpoint`() {
@@ -69,22 +72,52 @@ class EventHandlerTest {
 	}
 
 	@Test
+	fun `a step that ends on a breakpoint is reported once`() {
+		handle(fake<StepEvent>("thread" to { main }), fake<BreakpointEvent>("thread" to { main }))
+
+		assertThat(reports).isEqualTo(1)
+	}
+
+	@Test
+	fun `a breakpoint is reported when the step to it goes on by itself`() {
+		handle(fake<StepEvent>("thread" to { main }), fake<BreakpointEvent>("thread" to { main }), stopAtStep = false)
+
+		assertThat(reports).isEqualTo(1)
+		assertThat(threadState.current?.thread === main).isTrue()
+	}
+
+	@Test
 	fun `a step that ends at once keeps the thread that it stopped`() {
 		// The step's event comes before the call that resumes the thread is over.
+		val result = runCatching { step { threadState.setCurrentThread(main) } }
+
+		assertThat(result.getOrThrow().result).isEqualTo(StepResult.Success)
+		assertThat(threadState.current?.thread === main).isTrue()
+	}
+
+	@Test
+	fun `a step that cannot resume the app keeps the stopped thread`() {
+		val result = runCatching { step { throw InternalException() } }
+
+		assertThat(result.exceptionOrNull()).isInstanceOf(InternalException::class.java)
+		assertThat(threadState.current?.thread?.name()).isEqualTo("stepped")
+	}
+
+	/** Asks for a step in a thread that is stopped, and runs [resume] when the thread is to go on. */
+	private fun step(resume: () -> Unit): StepResponse {
 		val stepped =
 			fake<ThreadReference>(
 				"uniqueID" to { 2L },
 				"threadGroup" to { fake<ThreadGroupReference>() },
-				"name" to { "main" },
+				"name" to { "stepped" },
 				"suspendCount" to { 1 },
-				"resume" to { threadState.setCurrentThread(main) },
+				"resume" to resume,
 			)
 		threadState.addThread(stepped)
 		threadState.setCurrentThread(stepped)
 		val adapter = JavaDebugAdapter()
 		val capabilities = RemoteClientCapabilities(true, true, true, true, true, true)
 		val client = RemoteClient("app", "1", capabilities, adapter)
-		val connection = VmConnection(client, vm, threadState, EventHandler(vm, threadState, false, adapter))
 
 		@Suppress("UNCHECKED_CAST")
 		val connections =
@@ -92,34 +125,30 @@ class EventHandlerTest {
 				.getDeclaredField("vms")
 				.apply { isAccessible = true }
 				.get(adapter) as MutableCollection<VmConnection>
-		connections += connection
-
-		val response = runBlocking { adapter.step(StepRequestParams(client, StepType.Over)) }
-
-		assertThat(response.result).isEqualTo(StepResult.Success)
-		assertThat(threadState.current?.thread === main).isTrue()
+		connections += VmConnection(client, vm, threadState, EventHandler(vm, threadState, false, adapter))
+		return runBlocking { adapter.step(StepRequestParams(client, StepType.Over)) }
 	}
 
-	/** Runs the handler until it has dealt with [event] and asks for the next one. */
+	/** Runs the handler until it has dealt with [set] and asks for the next one. */
 	private fun handle(
-		event: Event,
+		vararg set: Event,
 		stopAtStep: Boolean = true,
 	) {
 		events +=
 			fake<EventSet>(
 				"suspendPolicy" to { EventRequest.SUSPEND_ALL },
-				"size" to { 1 },
-				"iterator" to { mutableListOf(event).iterator() },
-				"eventIterator" to { SingleEvent(event) },
+				"size" to { set.size },
+				"iterator" to { set.toMutableList().iterator() },
+				"eventIterator" to { Events(set.toMutableList()) },
 			)
 		val client =
 			object : EventConsumer {
 				override fun breakpointEvent(e: BreakpointEvent) {
-					threadAtReport = threadState.current?.thread
+					report()
 				}
 
 				override fun stepEvent(e: StepEvent): Boolean {
-					threadAtReport = threadState.current?.thread
+					if (stopAtStep) report()
 					return stopAtStep
 				}
 			}
@@ -129,6 +158,11 @@ class EventHandlerTest {
 		}
 	}
 
+	private fun report() {
+		reports++
+		threadAtReport = threadState.current?.thread
+	}
+
 	private fun nextEvents(): EventSet =
 		events.removeFirstOrNull() ?: run {
 			allHandled.countDown()
@@ -136,10 +170,10 @@ class EventHandlerTest {
 			error("unreachable")
 		}
 
-	private class SingleEvent(
-		event: Event,
+	private class Events(
+		set: MutableList<Event>,
 	) : EventIterator,
-		MutableIterator<Event> by mutableListOf(event).iterator() {
+		MutableIterator<Event> by set.iterator() {
 		override fun nextEvent(): Event = next()
 	}
 

@@ -82,9 +82,14 @@ internal class EventHandler(
 							events.suspendPolicy() == EventRequest.SUSPEND_ALL &&
 								events.any { it is BreakpointEvent || it is StepEvent }
 						if (threadSet) setCurrentThread(events)
+						var stopReported = false
 						for (event in events.eventIterator()) {
 							logger.info("startListening: received event: {}", event)
-							val stopForEvent = handleEvent(event)
+							val reportsStop = event is BreakpointEvent || event is StepEvent
+							// A step can end on a breakpoint. The client hears of that stop once: after the
+							// first report it may have stepped on, and a second one would look like a new stop.
+							val stopForEvent = (reportsStop && stopReported) || handleEvent(event)
+							stopReported = stopReported || (reportsStop && stopForEvent)
 							logger.info(
 								"startListening: handled event: {}, stopForSet={}, stopForEvent={}",
 								event,
