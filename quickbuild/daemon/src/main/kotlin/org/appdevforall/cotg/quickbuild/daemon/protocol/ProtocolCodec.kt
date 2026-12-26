@@ -62,6 +62,7 @@ object ProtocolCodec {
 							androidJar = root.stringOrNull(RequestKeys.ANDROID_JAR),
 							minApi = root.longOrNull(RequestKeys.MIN_API)?.toInt() ?: ConfigureRequest.DEFAULT_MIN_API,
 							compilerPlugins = root.optionalStringList(RequestKeys.COMPILER_PLUGINS),
+							sameBaseline = root.booleanOrNull(RequestKeys.SAME_BASELINE) ?: false,
 						),
 					)
 				}
@@ -91,6 +92,7 @@ object ProtocolCodec {
 							manifest = root.requireString(RequestKeys.MANIFEST),
 							stableIds = root.stringOrNull(RequestKeys.STABLE_IDS),
 							libraryResources = root.optionalStringList(RequestKeys.LIBRARY_RESOURCES),
+							namespace = root.stringOrNull(RequestKeys.NAMESPACE),
 						),
 					)
 				}
@@ -181,6 +183,12 @@ object ProtocolCodec {
 		val primitive = element as? JsonPrimitive ?: return null
 		if (!primitive.isString) return null
 		return primitive.asString
+	}
+
+	private fun JsonObject.booleanOrNull(name: String): Boolean? {
+		val primitive = get(name) as? JsonPrimitive ?: return null
+		if (!primitive.isBoolean) return null
+		return primitive.asBoolean
 	}
 
 	private fun JsonObject.requireString(name: String): String =

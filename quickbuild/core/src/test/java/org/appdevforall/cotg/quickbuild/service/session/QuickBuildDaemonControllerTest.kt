@@ -343,4 +343,18 @@ class QuickBuildDaemonControllerTest {
 
 			assertThat(daemon.startConfigs.single().minApi).isEqualTo(26)
 		}
+
+	@Test
+	fun `only a respawn tells the daemon its baseline is unchanged`() =
+		runTest {
+			// A respawn restarts the daemon against the baseline the dead one ran on, so the
+			// session's generated R and resource ids stay valid. A start follows a proxy app
+			// build, whose ids may differ, so the daemon must drop them.
+			val controller = controller()
+
+			controller.start(layout(), proxyApp())
+			controller.respawn(layout(), proxyApp(), controller.epochSnapshot())
+
+			assertThat(daemon.startConfigs.map { it.sameBaseline }).containsExactly(false, true).inOrder()
+		}
 }

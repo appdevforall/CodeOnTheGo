@@ -209,7 +209,7 @@ class Aapt2LinkEdgeTest {
 		// "0 means unmeasured, never -1 and never a string" is a wire contract, so assert it on
 		// the wire: the same keys DaemonService.relink writes, through the real encoder, read
 		// back the way DaemonProcessClient reads them (JSON-number guard, else null).
-		val success = Aapt2Link.Result.Success(File("/work/linked-res.apk"))
+		val success = Aapt2Link.Result.Success(File("/work/linked-res.apk"), File("/work/R.txt"))
 
 		val encoded =
 			ProtocolCodec.encode(

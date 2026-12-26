@@ -21,7 +21,7 @@ class ProtocolCodecTest {
 		val line =
 			"""{"id": 1, "op": "configure", "projectRoot": "/p", "classpath": ["/a.jar", "/b.jar"],
 			"outDir": "/out", "aapt2": "/aapt2", "d8Jar": "/r8.jar", "androidJar": "/android.jar",
-			"minApi": 26, "compilerPlugins": ["/compose-compiler-plugin.jar"]}""".replace("\n", "")
+			"minApi": 26, "compilerPlugins": ["/compose-compiler-plugin.jar"], "sameBaseline": true}""".replace("\n", "")
 
 		val parsed = ProtocolCodec.parse(line)
 
@@ -36,6 +36,7 @@ class ProtocolCodecTest {
 		assertThat(request.androidJar).isEqualTo("/android.jar")
 		assertThat(request.minApi).isEqualTo(26)
 		assertThat(request.compilerPlugins).containsExactly("/compose-compiler-plugin.jar")
+		assertThat(request.sameBaseline).isTrue()
 	}
 
 	@Test
@@ -48,6 +49,7 @@ class ProtocolCodecTest {
 
 		assertThat(request.minApi).isEqualTo(30)
 		assertThat(request.compilerPlugins).isEmpty()
+		assertThat(request.sameBaseline).isFalse()
 	}
 
 	@Test
@@ -134,6 +136,18 @@ class ProtocolCodecTest {
 			)
 		assertThat((withoutLibraryResources as ParseResult.Parsed).request)
 			.isEqualTo(RelinkRequest(11, listOf("/res"), "/M.xml"))
+	}
+
+	@Test
+	fun `relink request carries the namespace R is generated for when present, null otherwise`() {
+		val withNamespace =
+			ProtocolCodec.parse("""{"id": 12, "op": "relink", "resDirs": ["/res"], "manifest": "/M.xml", "namespace": "demo.app"}""")
+		val withoutNamespace = ProtocolCodec.parse("""{"id": 13, "op": "relink", "resDirs": ["/res"], "manifest": "/M.xml"}""")
+
+		assertThat((withNamespace as ParseResult.Parsed).request)
+			.isEqualTo(RelinkRequest(12, listOf("/res"), "/M.xml", namespace = "demo.app"))
+		assertThat((withoutNamespace as ParseResult.Parsed).request)
+			.isEqualTo(RelinkRequest(13, listOf("/res"), "/M.xml"))
 	}
 
 	@Test

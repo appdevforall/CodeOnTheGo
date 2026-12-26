@@ -51,6 +51,22 @@ class ProxyAppInfoTest {
 	}
 
 	@Test
+	fun `namespace parses through so relinks can generate R in the package code imports it from`() {
+		val info = ProxyAppInfo.parse(json(""","namespace": "com.example.app""""), baseDir)
+
+		assertThat(info).isNotNull()
+		assertThat(info!!.namespace).isEqualTo("com.example.app")
+	}
+
+	@Test
+	fun `namespace is null on a setup json that predates the field`() {
+		val info = ProxyAppInfo.parse(json(), baseDir)
+
+		assertThat(info).isNotNull()
+		assertThat(info!!.namespace).isNull()
+	}
+
+	@Test
 	fun `minApi falls back to the protocol floor on a setup json that predates the field`() {
 		val info = ProxyAppInfo.parse(json(), baseDir)
 
