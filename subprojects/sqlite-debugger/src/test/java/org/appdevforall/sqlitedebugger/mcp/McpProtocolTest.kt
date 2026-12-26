@@ -79,7 +79,10 @@ class McpProtocolTest {
 		assertEquals(McpProtocol.SERVER_NAME, result.getJSONObject("serverInfo").getString("name"))
 		assertTrue(result.getJSONObject("capabilities").has("tools"))
 		// no read-write mode exists, so the agent must not be told one may be on
-		assertFalse(result.getString("instructions").contains("read-write", ignoreCase = true))
+		val instructions = result.getString("instructions")
+		assertFalse(instructions.contains("read-write", ignoreCase = true))
+		// but execute writes, so the agent must not be told that every tool is read-only
+		assertTrue(instructions.contains("except execute"))
 		assertEquals(1, p.sessionCount())
 	}
 

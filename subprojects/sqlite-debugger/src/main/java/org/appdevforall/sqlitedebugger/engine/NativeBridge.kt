@@ -63,6 +63,19 @@ internal object NativeBridge {
 	): Array<Any?>
 
 	/**
+	 * `{changes, last_insert_rowid}` of one statement that writes (see [ServerConnection.execute]); the
+	 * rowid is [Long.MIN_VALUE] when the statement inserted no row into a rowid table. Throws
+	 * [DebugEngineException].
+	 */
+	@JvmStatic
+	external fun execute(
+		handle: Long,
+		sql: String,
+		args: Array<Any?>,
+		deadlineMillis: Long,
+	): LongArray
+
+	/**
 	 * Index suggestions from SQLite's ext/expert for [sqlUtf8] (one or more statements, UTF-8), which is
 	 * prepared but never run, reading [sample] percent of the rows for its estimates:
 	 * `[candidates, then sql, indexes and plan for each statement]`. Throws [DebugEngineException].
