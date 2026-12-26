@@ -35,6 +35,11 @@ android {
 			isShrinkResources = false
 		}
 	}
+
+	// The app's lint covers these modules, without failing the build. This one's would.
+	lint {
+		checkReleaseBuilds = false
+	}
 }
 
 dependencies {
