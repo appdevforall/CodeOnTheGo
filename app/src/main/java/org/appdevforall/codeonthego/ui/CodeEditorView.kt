@@ -46,6 +46,7 @@ import io.github.rosemoe.sora.widget.DirectAccessProps
 import io.github.rosemoe.sora.widget.REGION_LINE_NUMBER
 import io.github.rosemoe.sora.widget.component.Magnifier
 import io.github.rosemoe.sora.widget.resolveTouchRegion
+import io.sentry.Sentry
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -56,6 +57,7 @@ import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.withContext
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
 import org.adfa.constants.TEMPLATE_ARCHIVE_EXTENSION
+import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.editor.BaseEditorActivity
 import org.appdevforall.codeonthego.editor.api.IEditor
 import org.appdevforall.codeonthego.editor.databinding.LayoutCodeEditorBinding
@@ -91,6 +93,7 @@ import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import kotlin.math.abs
 
@@ -160,6 +163,9 @@ class CodeEditorView(
 	 */
 	val isModified: Boolean
 		get() = editor?.isModified ?: false
+
+	/** Called on the main thread if the file could not be read. The editor then has no [file]. */
+	var onReadFailed: () -> Unit = {}
 
 	companion object {
 		private val log = LoggerFactory.getLogger(CodeEditorView::class.java)
@@ -490,17 +496,45 @@ class CodeEditorView(
 				initializeArchiveContent(listing, file)
 				_binding?.rwProgress?.isVisible = false
 			} else {
-				withEditingDisabled {
-					val content =
-						withContext(readWriteContext) {
-							selection.validate()
-							file.readContent(this@CodeEditorView::updateReadWriteProgress)
-						}
+				try {
+					withEditingDisabled {
+						val content =
+							withContext(readWriteContext) {
+								selection.validate()
+								file.readContent(this@CodeEditorView::updateReadWriteProgress)
+							}
 
-					initializeContent(content, file, selection)
-					_binding?.rwProgress?.isVisible = false
+						initializeContent(content, file, selection)
+					}
+				} catch (err: IOException) {
+					log.error("Failed to read file: {}", file, err)
+					Sentry.captureException(err)
+					showReadFailure()
+					// Posted, never inline: a read that fails at once can resume inside the constructor,
+					// before the caller has set the callback or added the tab.
+					withContext(Dispatchers.Main) { onReadFailed() }
 				}
+				_binding?.rwProgress?.isVisible = false
 			}
+		}
+	}
+
+	/**
+	 * Shows, in place of the text, that the file could not be read. The editor stays read-only and
+	 * keeps no [file], so [save] can never write this message over the real file.
+	 */
+	private fun showReadFailure() {
+		val ideEditor = _binding?.editor ?: return
+		ideEditor.isEditable = false
+		if (ideEditor.file != null) {
+			// The file was renamed during the read, which gave the editor the new one.
+			ideEditor.notifyClose()
+			ideEditor.file = null
+		}
+		ideEditor.postInLifecycle {
+			ideEditor.setText(context.getString(R.string.msg_invalid_incoming_file))
+			markUnmodified()
+			configureEditorIfNeeded()
 		}
 	}
 

@@ -17,8 +17,10 @@
 
 package org.appdevforall.codeonthego.utils
 
+import android.app.Activity
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -26,7 +28,9 @@ import org.appdevforall.codeonthego.databinding.FileActionPopupWindowBinding
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 /**
  * The contract of `file_action_popup_window.xml`, which has two independent consumers:
@@ -82,5 +86,21 @@ class FileActionPopupLayoutTest {
 		assertThrows(IllegalStateException::class.java) {
 			binding.root.addView(View(context))
 		}
+	}
+
+	@Test
+	fun `a tab's menu closes when the tab goes away`() {
+		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+		val tab = View(activity)
+		val tabs = FrameLayout(activity).apply { addView(tab) }
+		activity.setContentView(tabs)
+
+		ActionMenuUtils.showPopupWindow(activity, tab)
+		val menu = shadowOf(activity.application).latestPopupWindow
+		assertThat(menu.isShowing).isTrue()
+
+		tabs.removeView(tab)
+
+		assertThat(menu.isShowing).isFalse()
 	}
 }

@@ -836,9 +836,8 @@ open class EditorHandlerActivity :
 		}
 
 		lifecycleScope.launch(Dispatchers.IO) {
-			val existingFiles = cache.allFiles.filter { File(it.filePath).exists() }
-			val selectedFileExists = File(cache.selectedFile).exists()
-
+			// isFile, not exists: a tab's file can have been replaced by a folder since.
+			val existingFiles = cache.allFiles.filter { File(it.filePath).isFile }
 			if (existingFiles.isEmpty()) return@launch
 
 			withContext(Dispatchers.Main) {
@@ -847,9 +846,11 @@ open class EditorHandlerActivity :
 					openFile(File(file.filePath), file.selection)
 				}
 
-				if (selectedFileExists) {
-					openFile(File(cache.selectedFile))
-				}
+				// Not openFile: its tab may have closed by now because the file could not be read, and
+				// opening it again would fail, and say so, a second time.
+				val selectedFile = File(cache.selectedFile)
+				val selectedIndex = findIndexOfEditorByFile(selectedFile)
+				if (selectedIndex >= 0) selectFileTab(selectedIndex, selectedFile)
 			}
 		}
 	}
@@ -1176,6 +1177,15 @@ open class EditorHandlerActivity :
 		return if (child is CodeEditorView) child else null
 	}
 
+	/**
+	 * The index of the tab that shows [editor], or -1 if that tab is closed. Keep the editor, not its
+	 * index, across a suspension or a dialog: another tab may close meanwhile and shift the indexes.
+	 */
+	internal fun findIndexOfEditor(editor: CodeEditorView): Int {
+		val tabPosition = contentOrNull?.editorContainer?.indexOfChild(editor) ?: -1
+		return if (tabPosition < 0) -1 else getFileIndexForTabPosition(tabPosition)
+	}
+
 	override fun onMetricsCarouselUndockRequested() {
 		floatingTabController.floatMetricsCarousel(
 			controller = metricsCarousel,
@@ -1280,14 +1290,7 @@ open class EditorHandlerActivity :
 			val fileIndex = openFileAndGetIndex(file, range)
 			if (fileIndex < 0) return@withContext null
 
-			editorViewModel.startDrawerOpened = false
-			editorViewModel.setCurrentFile(fileIndex, file)
-
-			val tabPosition = getTabPositionForFileIndex(fileIndex)
-			val tab = content.tabs.getTabAt(tabPosition)
-			if (tab != null && !tab.isSelected) {
-				tab.select()
-			}
+			selectFileTab(fileIndex, file)
 
 			return@withContext try {
 				getEditorAtIndex(fileIndex)
@@ -1296,6 +1299,19 @@ open class EditorHandlerActivity :
 				null
 			}
 		}
+
+	private fun selectFileTab(
+		fileIndex: Int,
+		file: File,
+	) {
+		editorViewModel.startDrawerOpened = false
+		editorViewModel.setCurrentFile(fileIndex, file)
+
+		val tab = contentOrNull?.tabs?.getTabAt(getTabPositionForFileIndex(fileIndex))
+		if (tab != null && !tab.isSelected) {
+			tab.select()
+		}
+	}
 
 	fun openFileAsync(
 		file: File,
@@ -1318,7 +1334,8 @@ open class EditorHandlerActivity :
 			return openedFileIndex
 		}
 
-		if (!file.exists()) {
+		if (!file.isFile) {
+			log.warn("Not opening {}: it is a folder or does not exist", file)
 			return -1
 		}
 
@@ -1337,6 +1354,7 @@ open class EditorHandlerActivity :
 		// caller passes null today, which is the only reason it had not fired.
 		val editor =
 			CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE)) { recordProjectModified(recentProjectRepository) }
+		editor.onReadFailed = { closeUnreadableFile(editor) }
 		editor.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
 		if (tabPosition >= totalTabs) {
@@ -1356,6 +1374,21 @@ open class EditorHandlerActivity :
 		IDEApplication.getPluginManager()?.notifyFileOpened(file)
 
 		return fileIndex
+	}
+
+	/**
+	 * Closes the tab of an [editor] whose file could not be read. Left open, it could not reload the
+	 * file, and [saveOpenedFiles] would forget every other tab while it is selected, as its editor has
+	 * no file.
+	 */
+	private fun closeUnreadableFile(editor: CodeEditorView) {
+		val index = findIndexOfEditor(editor)
+		if (index < 0) return
+		val file = editorViewModel.getOpenedFile(index)
+		// It may have been edited while it loaded. Without a file those edits cannot be saved, so do not ask.
+		editor.markAsSaved()
+		closeFile(index) {}
+		flashError(getString(string.label_value, file.name, getString(string.msg_invalid_incoming_file)))
 	}
 
 	private fun getNextFileTabPosition(): Int {
@@ -1528,9 +1561,13 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
-				for (i in 0 until editorViewModel.getOpenedFileCount()) {
-					if (saveResultInternal(i, result)) wrote = true
-					progressConsumer?.invoke(i + 1, editorViewModel.getOpenedFileCount())
+				val editors =
+					withContext(Dispatchers.Main.immediate) {
+						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
+					}
+				editors.forEachIndexed { i, editor ->
+					if (editor != null && saveResultInternal(editor, result)) wrote = true
+					progressConsumer?.invoke(i + 1, editors.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
@@ -1538,20 +1575,6 @@ open class EditorHandlerActivity :
 				return@performFileSave result
 			}
 		}
-
-	override suspend fun saveResult(
-		index: Int,
-		result: SaveResult,
-	) {
-		// IO for the same reason as saveAllResult - and this one is reached from
-		// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
-		// dispatcher.
-		withContext(Dispatchers.IO) {
-			performFileSave {
-				if (saveResultInternal(index, result)) notifyQuickBuildOfSave()
-			}
-		}
-	}
 
 	/**
 	 * Tells the Quick Build session a save wrote something, which clears a failed-start error
@@ -1677,18 +1700,12 @@ open class EditorHandlerActivity :
 	}
 
 	private suspend fun saveResultInternal(
-		index: Int,
+		editor: CodeEditorView,
 		result: SaveResult,
 	): Boolean {
-		if (index < 0 || index >= editorViewModel.getOpenedFileCount()) {
-			return false
-		}
-
-		// getEditorAtIndex walks the editor container, so it is resolved on Main; callers
-		// reach here from Dispatchers.IO (see saveAllAsync).
-		val frag = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return false
-		// Only a write counts here, preserving what this returned before it reported outcomes.
-		return saveEditorInternal(frag, result) == FileSaveOutcome.WRITTEN
+		// Only a write counts here, preserving what this returned before it reported outcomes. An
+		// editor whose tab closed since the caller looked it up has no file, so nothing is written.
+		return saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN
 	}
 
 	/**
@@ -1800,7 +1817,7 @@ open class EditorHandlerActivity :
 		//
 		// areFilesModified is the fallback rather than a bare `true` because it is retained across
 		// activity recreation and is only ever recomputed while the binding is alive (see
-		// saveResult's contentOrNull-guarded block), so it holds the last state actually observed
+		// saveEditorInternal's contentOrNull-guarded block), so it holds the last state actually observed
 		// rather than a stale-by-construction guess. It is coarser -- one flag for all open files,
 		// not per-file -- which can over-report for a narrowed [files] set; over-reporting blocks a
 		// close, under-reporting loses the buffer.
@@ -1879,7 +1896,8 @@ open class EditorHandlerActivity :
 		if (editor?.isModified == true) {
 			log.info("File has been modified: {}", opened)
 			notifyFilesUnsaved(listOf(editor)) {
-				closeFile(index, runAfter)
+				val currentIndex = findIndexOfEditor(editor)
+				if (currentIndex >= 0) closeFile(currentIndex, runAfter) else runAfter()
 			}
 			return
 		}
@@ -2303,9 +2321,27 @@ open class EditorHandlerActivity :
 		}
 	}
 
+	private data class FileTab(
+		val position: Int,
+		val file: File,
+		val isModified: Boolean,
+	)
+
 	private fun updateTabs() {
 		editorActivityScope.launch {
-			val files = editorViewModel.getOpenedFiles()
+			// Read on the main thread: a recreate can clear the content while this runs.
+			val (files, fileTabs) =
+				withContext(Dispatchers.Main) {
+					val content = contentOrNull ?: return@withContext null
+					val files = editorViewModel.getOpenedFiles()
+					files to
+						(0 until content.tabs.tabCount).mapNotNull { position ->
+							// -1 for a plugin tab
+							val fileIndex = getFileIndexForTabPosition(position)
+							val file = files.getOrNull(fileIndex) ?: return@mapNotNull null
+							FileTab(position, file, getEditorAtIndex(fileIndex)?.isModified ?: false)
+						}
+				} ?: return@launch
 			val dupliCount = mutableMapOf<String, Int>()
 			val names = MutableIntObjectMap<Pair<String, Int>>()
 			val nameBuilder = UniqueNameBuilder<File>("", File.separator)
@@ -2316,14 +2352,9 @@ open class EditorHandlerActivity :
 				nameBuilder.addPath(it, it.path)
 			}
 
-			for (tabPos in 0 until content.tabs.tabCount) {
-				if (isPluginTab(tabPos)) continue
-				val fileIndex = getFileIndexForTabPosition(tabPos)
-				if (fileIndex < 0) continue
-				val file = files.getOrNull(fileIndex) ?: continue
+			for ((tabPos, file, isModified) in fileTabs) {
 				val count = dupliCount[file.name] ?: 0
 
-				val isModified = getEditorAtIndex(fileIndex)?.isModified ?: false
 				var name = if (count > 1) nameBuilder.getShortPath(file) else file.name
 				if (isModified) {
 					name = "*$name"
@@ -2334,6 +2365,9 @@ open class EditorHandlerActivity :
 
 			withContext(Dispatchers.Main) {
 				val content = contentOrNull ?: return@withContext
+				// The files changed meanwhile, so these names may be for other tabs. That change has
+				// started its own update.
+				if (files != editorViewModel.getOpenedFiles()) return@withContext
 				names.forEach { index, (name, iconId) ->
 					val tab = content.tabs.getTabAt(index) ?: return@forEach
 					tab.icon = ResourcesCompat.getDrawable(resources, iconId, theme)

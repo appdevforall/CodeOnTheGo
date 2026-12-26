@@ -14,7 +14,6 @@ import org.appdevforall.codeonthego.editor.ui.IDEEditor
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.models.Position
 import org.appdevforall.codeonthego.models.Range
-import org.appdevforall.codeonthego.models.SaveResult
 import org.appdevforall.codeonthego.plugins.manager.services.IdeEditorServiceImpl
 import org.appdevforall.codeonthego.plugins.services.CursorPosition
 import org.appdevforall.codeonthego.plugins.services.SelectionRange
@@ -26,6 +25,7 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -249,11 +249,10 @@ class EditorProviderImpl(
 
 	override fun saveCurrentFile(): Boolean {
 		val activity = activity() ?: return false
-		val index = activity.editorViewModel.getCurrentFileIndex()
-		if (index < 0) return false
-		activity.lifecycleScope.launch {
-			activity.saveResult(index, SaveResult())
-		}
+		// The file at the time of the call, which is the one the plugin's access was checked for:
+		// another tab may close or be selected before the save runs.
+		val file = getCurrentFile() ?: return false
+		activity.lifecycleScope.launch { activity.saveFileResult(file) }
 		return true
 	}
 
@@ -475,14 +474,18 @@ class EditorProviderImpl(
 	 * thread doesn't process the edit within [MAIN_EDIT_TIMEOUT_SECONDS] the call logs a
 	 * warning and returns `false` rather than hanging the plugin's thread or throwing
 	 * through to an uncaught-exception handler - a deadlocked UI should not be able to take
-	 * the IDE down with it.
+	 * the IDE down with it. A [block] that has not started by then never runs, so `false` does
+	 * not turn into an edit later.
 	 */
 	private inline fun onMain(crossinline block: () -> Boolean): Boolean {
 		if (Looper.myLooper() === mainHandler.looper) return block()
 		val latch = CountDownLatch(1)
 		val resultRef = AtomicReference(false)
 		val errorRef = AtomicReference<Throwable?>(null)
+		// Set by whichever comes first: the main thread starting the block, or the caller giving up.
+		val claimed = AtomicBoolean(false)
 		mainHandler.post {
+			if (!claimed.compareAndSet(false, true)) return@post
 			try {
 				resultRef.set(block())
 			} catch (t: Throwable) {
@@ -491,7 +494,12 @@ class EditorProviderImpl(
 				latch.countDown()
 			}
 		}
-		if (!latch.await(MAIN_EDIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+		var finished = latch.await(MAIN_EDIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+		if (!finished && !claimed.compareAndSet(false, true)) {
+			// It started just in time, so wait for its real result.
+			finished = latch.await(MAIN_EDIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+		}
+		if (!finished) {
 			log.warn(
 				"Main thread did not process plugin edit within {}s; aborting",
 				MAIN_EDIT_TIMEOUT_SECONDS,

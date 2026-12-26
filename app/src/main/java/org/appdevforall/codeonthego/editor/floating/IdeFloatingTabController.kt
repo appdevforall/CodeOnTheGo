@@ -56,7 +56,10 @@ class IdeFloatingTabController(
 				return@launch
 			}
 			panel.markAsSaved()
-			activity.closeFile(fileIndex) {}
+			// Not fileIndex: another tab, or this one, may have closed during the save.
+			val index = activity.findIndexOfEditor(panel)
+			if (index < 0) return@launch
+			activity.closeFile(index) {}
 			DockingManager.undock(
 				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
 				InitialBounds.cascaded(activity, undockCounter++),
