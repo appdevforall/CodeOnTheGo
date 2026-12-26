@@ -113,6 +113,9 @@ internal class IncrementalKtDocument(
 		}
 
 		if (oldRoot is FileElement) return ReparseOutcome.WholeFile
+		// IntelliJ's DiffTree replaces a node, rather than updating it, when its direct child count changes by
+		// more than 20. oldRoot is then detached and cannot be reported to FIR.
+		if (oldRoot.treeParent == null) return ReparseOutcome.WholeFile
 		// A reparseable node outside the Kotlin PSI (KDoc) has no KtElement to report; the whole file is
 		// the conservative answer.
 		return (oldRoot.psi as? KtElement)?.let { ReparseOutcome.InBlock(it, replacedHadClassOrObject) } ?: ReparseOutcome.WholeFile
