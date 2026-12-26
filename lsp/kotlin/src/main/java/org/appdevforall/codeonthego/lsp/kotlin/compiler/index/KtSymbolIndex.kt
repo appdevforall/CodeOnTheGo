@@ -836,12 +836,19 @@ internal class KtSymbolIndex(
 	/**
 	 * Whether FIR resolves [path] to [ktFile]. Non-blocking and never refreshes, so the indexer can ask
 	 * under `project.read` without queueing more indexing.
+	 *
+	 * Throws if the last refresh of an open [path] failed: [getKtFile] then answers with the disk copy,
+	 * and indexing that would replace the symbols of the unsaved text.
 	 */
 	@OptIn(ResolutionSideKtFileAccess::class)
 	internal fun resolvesTo(
 		path: Path,
 		ktFile: KtFile,
-	): Boolean = getKtFile(path) === ktFile
+	): Boolean {
+		val refreshFailed = pins[path] == null && FileManager.isActive(path) && currentFiles[path]?.isCompletedExceptionally == true
+		check(!refreshFailed) { "The last refresh of $path failed" }
+		return getKtFile(path) === ktFile
+	}
 
 	/** [getKtFile] for [vf], keyed by the path it maps to. */
 	@ResolutionSideKtFileAccess
