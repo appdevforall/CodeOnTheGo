@@ -7,6 +7,7 @@ import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentOpenEvent
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.AnalysisPriority
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.read
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.projects.FileManager
@@ -16,7 +17,6 @@ import org.jetbrains.kotlin.psi.KtProperty
 import org.junit.After
 import org.junit.Test
 import java.nio.file.Path
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
@@ -93,23 +93,27 @@ internal class LargeBlockEditTest : KtLspTest() {
 	@Test
 	fun `adding the fewest statements that make the tree diff replace the block is seen by analysis`() = editAndCheck("AddEleven.kt", 0, 11)
 
+	@OptIn(UnpinnedKtFileAccess::class)
 	@Test
-	fun `adding many statements while the file is being analysed raises no uncaught exception`() {
-		val uncaught = LinkedBlockingQueue<Throwable>()
-		val previous = Thread.getDefaultUncaughtExceptionHandler()
-		Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught.add(e) }
-		try {
-			val path = open("Pinned.kt", source("1", 0))
-			assertThat(typeOfX(path)).isEqualTo("kotlin/Int")
-			env.ktSymbolIndex.withLiveKtFile(path) {
-				change(path, source("\"s\"", 15))
-				runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
-			}
-			// The pin's release refreshes on KtSymbolIndex.scope, which has no exception handler.
-			assertThat(uncaught.poll(3, TimeUnit.SECONDS)).isNull()
-			assertThat(typeOfX(path)).isEqualTo("kotlin/String")
-		} finally {
-			Thread.setDefaultUncaughtExceptionHandler(previous)
+	fun `adding many statements while the file is being analysed is applied when the analysis ends`() {
+		val path = open("Pinned.kt", source("1", 0))
+		assertThat(typeOfX(path)).isEqualTo("kotlin/Int")
+		val edited = source("\"s\"", 15)
+
+		env.ktSymbolIndex.withLiveKtFile(path) {
+			change(path, edited)
+			runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
 		}
+
+		// Peeked, because acquiring a pin would relaunch a failed refresh and hide the failure. Peeking at
+		// a failed refresh throws.
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		var text: String? = null
+		while (text != edited && System.nanoTime() < deadline) {
+			Thread.sleep(20)
+			text = env.project.read { env.ktSymbolIndex.peekLiveKtFile(path)?.text }
+		}
+		assertThat(text).isEqualTo(edited)
+		assertThat(typeOfX(path)).isEqualTo("kotlin/String")
 	}
 }

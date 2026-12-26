@@ -6,13 +6,16 @@ import org.appdevforall.codeonthego.eventbus.events.editor.ChangeType
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentOpenEvent
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.read
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.projects.FileManager
 import org.junit.After
 import org.junit.Test
+import org.slf4j.event.Level
 import java.nio.file.Path
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
@@ -198,6 +201,41 @@ internal class LiveKtFilePinTest : KtLspTest() {
 			Thread.sleep(POLL_INTERVAL_MILLIS)
 		}
 		return false
+	}
+
+	@Test
+	fun `a refresh that fails when the pin is released is logged, not thrown, and the next request recovers`() {
+		val path = openDocument()
+		runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
+		val outcomes = LinkedBlockingQueue<String>()
+		val sink =
+			IdeLogRouter.ExternalSink { level, _, message, _ ->
+				if (level == Level.ERROR && "Failed to refresh" in message) outcomes += "logged"
+			}
+		val previous = Thread.getDefaultUncaughtExceptionHandler()
+		Thread.setDefaultUncaughtExceptionHandler { _, e -> outcomes += "uncaught: $e" }
+		IdeLogRouter.addSink(sink)
+		try {
+			env.ktSymbolIndex.withLiveKtFile(path) {
+				bumpVersion(path, 2, "$content\n// edited")
+				runBlocking { env.ktSymbolIndex.refreshCurrentKtFile(path) }
+				env.ktSymbolIndex.incrementalDocument(path)!!.reparseOverride =
+					{ ReparseOutcome.Failed("forced by test", null) }
+				env.ktSymbolIndex.beforeParsedDocumentPublished = {
+					env.ktSymbolIndex.beforeParsedDocumentPublished = null
+					error("forced by test")
+				}
+			}
+
+			assertThat(outcomes.poll(REFRESH_TIMEOUT_SECONDS, TimeUnit.SECONDS)).isEqualTo("logged")
+		} finally {
+			IdeLogRouter.removeSink(sink)
+			Thread.setDefaultUncaughtExceptionHandler(previous)
+			env.ktSymbolIndex.beforeParsedDocumentPublished = null
+		}
+
+		val text = env.ktSymbolIndex.withLiveKtFile(path) { live -> live.read { it.text } }
+		assertThat(text).isEqualTo("$content\n// edited")
 	}
 
 	@Test

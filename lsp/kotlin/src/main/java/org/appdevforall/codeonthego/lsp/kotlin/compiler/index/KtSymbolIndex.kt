@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.lsp.kotlin.compiler.index
 import androidx.annotation.VisibleForTesting
 import com.github.benmanes.caffeine.cache.Caffeine
 import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -742,7 +743,23 @@ internal class KtSymbolIndex(
 		 */
 		val owed = pin.refreshOwed || (pin.editLock != null && isDocumentBehind(path))
 		if (owed && FileManager.isActive(path)) {
-			scope.launch { refreshCurrentKtFile(path) }
+			scope.launch { refreshOwedEdit(path) }
+		}
+	}
+
+	/**
+	 * Applies the edit a released pin owed [path]. No caller waits for it and [scope] has no exception
+	 * handler, so a failure is reported here rather than closing the app; the next request for [path]
+	 * relaunches a failed refresh.
+	 */
+	private suspend fun refreshOwedEdit(path: Path) {
+		try {
+			refreshCurrentKtFile(path)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Throwable) {
+			logger.error("Failed to refresh {} after its analysis ended", path, e)
+			Sentry.captureException(e)
 		}
 	}
 
