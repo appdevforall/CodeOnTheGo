@@ -40,6 +40,7 @@ import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.models.OpenedFile
 import org.appdevforall.codeonthego.models.OpenedFilesCache
 import org.appdevforall.codeonthego.models.Range
+import org.appdevforall.codeonthego.models.SaveResult
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.ui.CodeEditorView
@@ -264,6 +265,60 @@ class EditorFileSizeLimitTest {
 
 		coVerify(exactly = 1) { editedView.save() }
 		coVerify(exactly = 0) { otherView.save() }
+	}
+
+	@Test
+	fun `a plugin saves the current file after a rename`() =
+		checkPluginSaveAcrossRename { rename, save ->
+			rename()
+			save()
+		}
+
+	@Test
+	fun `a plugin saves the current file when a rename runs before its save starts`() =
+		checkPluginSaveAcrossRename { rename, save ->
+			// Off the main thread, so the save only starts once the main thread is free.
+			Thread { save() }.apply { start() }.join()
+			rename()
+		}
+
+	private fun checkPluginSaveAcrossRename(act: (rename: () -> Unit, save: () -> Unit) -> Unit) {
+		var edited = tempFolder.newFile("edited.txt")
+		val oldName = edited
+		val newName = tempFolder.newFile("renamed.txt")
+		val editedView = addFileTab(edited, modified = true)
+		every { editedView.file } answers { edited }
+		every { editedView.updateFile(any()) } answers { edited = firstArg() }
+		coEvery { editedView.save() } returns true
+		activity.editorViewModel.setCurrentFile(0, oldName)
+		val provider = EditorProviderImpl(activity)
+		var accepted = false
+
+		try {
+			waitForCoroutinesOf {
+				act({ activity.onFileRenamed(FileRenameEvent(oldName, newName)) }, { accepted = provider.saveCurrentFile() })
+			}
+		} finally {
+			provider.dispose()
+		}
+
+		assertThat(accepted).isTrue()
+		coVerify(exactly = 1) { editedView.save() }
+	}
+
+	@Test
+	fun `a save counts as running as soon as it has its editor`() {
+		val view = addFileTab(tempFolder.newFile("edited.txt"), modified = true)
+		coEvery { view.save() } returns true
+
+		waitForCoroutinesOf {
+			activity.lifecycleScope.launch { activity.saveResult(0, SaveResult()) }
+			// Otherwise a recreate right now releases the editor, and the save writes nothing.
+			assertThat(activity.areFilesSaving()).isTrue()
+		}
+
+		assertThat(activity.areFilesSaving()).isFalse()
+		coVerify(exactly = 1) { view.save() }
 	}
 
 	@Test

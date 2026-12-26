@@ -1600,15 +1600,25 @@ open class EditorHandlerActivity :
 		index: Int,
 		result: SaveResult,
 	) {
-		// The view, looked up before anything else suspends: a tab that closes meanwhile shifts
-		// the indices after it.
-		val editor = withContext(Dispatchers.Main.immediate) { getEditorAtIndex(index) } ?: return
-		// IO for the same reason as saveAllResult - and this one is reached from
-		// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
-		// dispatcher.
-		withContext(Dispatchers.IO) {
-			performFileSave {
-				if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) notifyQuickBuildOfSave()
+		// NonCancellable: a cancellation between raising the save count and the finally below would
+		// leave the count up.
+		withContext(NonCancellable) {
+			// The view, not the index: a tab that closes meanwhile shifts the indices after it. The
+			// save count goes up in the same main-thread section, so a recreate cannot release the
+			// view in between (see saveFileResult).
+			val editor =
+				withContext(Dispatchers.Main.immediate) {
+					getEditorAtIndex(index)?.also { editorViewModel.beginFileSave() }
+				} ?: return@withContext
+			// IO for the same reason as saveAllResult - and this one is reached from
+			// EditorProviderImpl.saveCurrentFile, which launches on lifecycleScope's main
+			// dispatcher.
+			withContext(Dispatchers.IO) {
+				try {
+					if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) notifyQuickBuildOfSave()
+				} finally {
+					endFileSave()
+				}
 			}
 		}
 	}

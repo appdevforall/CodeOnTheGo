@@ -249,11 +249,12 @@ class EditorProviderImpl(
 
 	override fun saveCurrentFile(): Boolean {
 		val activity = activity() ?: return false
-		// The file, not its index: a plugin can call this off the main thread, and a tab that
-		// closes before the launch runs shifts the indices after it.
-		val file = activity.editorViewModel.getCurrentFile() ?: return false
+		if (activity.editorViewModel.getCurrentFileIndex() < 0) return false
 		activity.lifecycleScope.launch {
-			activity.saveResult(activity.findIndexOfEditorByFile(file), SaveResult())
+			// Read here, on the main thread, where saveResult looks up its editor in the same step: a
+			// plugin can call this off the main thread, and a tab can close or be renamed before this
+			// runs.
+			activity.saveResult(activity.editorViewModel.getCurrentFileIndex(), SaveResult())
 		}
 		return true
 	}
