@@ -209,10 +209,10 @@ class JarListingCacheTest {
 		cache.get(two)
 
 		cache.clear()
-		cache.get(one)
 
+		assertThat(cache.peek(one)).isNull()
+		assertThat(cache.peek(two)).isNull()
 		assertThat(dropped.toList()).containsExactly(one.toAbsolutePath().normalize(), two.toAbsolutePath().normalize())
-		assertThat(builds.get()).isEqualTo(3)
 	}
 
 	@Test
@@ -241,6 +241,46 @@ class JarListingCacheTest {
 	}
 
 	@Test
+	fun `a cleared listing still held is returned again without a rebuild`() {
+		val jar = jar("a/B.class")
+		val held = cache.snapshot(jar)
+
+		cache.clear()
+		assertThat(cache.peek(jar)).isNull()
+
+		assertThat(cache.snapshot(jar)).isSameInstanceAs(held)
+		assertThat(cache.peek(jar)).isSameInstanceAs(held)
+		assertThat(builds.get()).isEqualTo(1)
+	}
+
+	@Test
+	fun `a jar changed, invalidated or deleted after a clear is reported while its listing is held`() {
+		val jar = jar("a/B.class")
+		val invalidated = AtomicInteger()
+		val dropped = AtomicInteger()
+		cache.addListener({ invalidated.incrementAndGet() }, {})
+		cache.addListener { dropped.incrementAndGet() }
+
+		val first = cache.snapshot(jar)
+		cache.clear()
+		Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 5_000))
+		val second = cache.snapshot(jar)
+		assertThat(second.generation()).isGreaterThan(first.generation())
+		assertThat(listOf(invalidated.get(), dropped.get())).containsExactly(1, 1).inOrder()
+
+		cache.clear()
+		cache.invalidate(jar)
+		assertThat(listOf(invalidated.get(), dropped.get())).containsExactly(2, 2).inOrder()
+
+		val third = cache.snapshot(jar)
+		cache.clear()
+		Files.delete(jar)
+		assertThrows(NoSuchFileException::class.java) { cache.snapshot(jar) }
+		assertThat(third.generation()).isGreaterThan(second.generation())
+		assertThat(listOf(invalidated.get(), dropped.get())).containsExactly(3, 3).inOrder()
+	}
+
+	@Test
 	fun `a throwing listener does not stop clear from dropping the other jars`() {
 		val one = jar("a/B.class", name = "one.jar")
 		val two = jar("a/C.class", name = "two.jar")
@@ -249,11 +289,10 @@ class JarListingCacheTest {
 		cache.get(two)
 
 		val failure = runCatching { cache.clear() }.exceptionOrNull()
-		cache.get(one)
-		cache.get(two)
 
 		assertThat(failure?.message).isEqualTo("listener")
-		assertThat(builds.get()).isEqualTo(4)
+		assertThat(cache.peek(one)).isNull()
+		assertThat(cache.peek(two)).isNull()
 	}
 
 	@Test

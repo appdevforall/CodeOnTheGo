@@ -33,8 +33,9 @@ class ListingJarFileSystem(
 	/**
 	 * Handlers whose listing the cache released, kept only while something references their files.
 	 *
-	 * The next lookup of an unchanged JAR reuses its handler, so an entry never has two valid files,
-	 * and a later change on disk still invalidates the files held. Written only inside an atomic
+	 * A handler holds its snapshot, so the cache returns that same snapshot for an unchanged JAR and
+	 * reports a changed one. The next lookup therefore reuses the handler, an entry never has two
+	 * valid files, and a change that any consumer of the cache finds invalidates the files. Written only inside an atomic
 	 * operation of [handlers] on the same key.
 	 */
 	private val released = ContainerUtil.createConcurrentWeakValueMap<String, ListingJarHandler>()
@@ -102,7 +103,7 @@ class ListingJarFileSystem(
 	): ListingJarHandler =
 		handlers.compute(key) { _, active ->
 			val existing = active ?: released.remove(key)
-			if (existing != null && existing.reuseFor(snapshot)) {
+			if (existing != null && existing.snapshot.generation() >= snapshot.generation()) {
 				existing.also { it.reactivate() }
 			} else {
 				existing?.drop()
@@ -113,7 +114,7 @@ class ListingJarFileSystem(
 	/** Reads only the cache's map: no stat and no path lock, so it is safe after any lookup. */
 	private fun isCurrent(handler: ListingJarHandler): Boolean {
 		val current = cache.peek(Path.of(handler.jarPath)) ?: return false
-		return handler.reuseFor(current)
+		return current.generation() <= handler.snapshot.generation()
 	}
 
 	private fun retire(
@@ -122,8 +123,16 @@ class ListingJarFileSystem(
 	) {
 		handlers.computeIfPresent(key) { _, active ->
 			if (active !== handler) return@computeIfPresent active
-			// With no listing cached, the cache was cleared during the lookup; the JAR has not changed.
-			if (cache.peek(Path.of(key)) == null) park(key, handler) else handler.drop()
+			val current = cache.peek(Path.of(key))
+			when {
+				// The cache was cleared during the lookup; the JAR has not changed.
+				current == null -> park(key, handler)
+
+				// Cleared, then filled again with the listing this handler holds.
+				current.generation() <= handler.snapshot.generation() -> return@computeIfPresent handler
+
+				else -> handler.drop()
+			}
 			null
 		}
 	}

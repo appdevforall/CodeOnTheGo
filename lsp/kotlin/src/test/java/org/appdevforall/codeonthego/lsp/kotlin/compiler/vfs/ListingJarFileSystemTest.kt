@@ -134,6 +134,46 @@ class ListingJarFileSystemTest : KtLspTest() {
 	}
 
 	@Test
+	fun `clearing the cache closes the jar, and later reads do not keep it open`() {
+		val jar = writeJar("a.jar", "p/A.class" to "old")
+		val held = find(jar, "p/A.class")!!
+
+		held.contentsToByteArray()
+		cache.clear()
+		held.contentsToByteArray()
+		renameOver(jar, "p/A.class" to "new and longer", "p/B.class" to "b")
+
+		// A handle left open would still read the old content.
+		assertThat(runCatching { held.contentsToByteArray() }.exceptionOrNull()).isInstanceOf(IOException::class.java)
+	}
+
+	@Test
+	fun `a cleared cache refilled by another consumer keeps the files valid`() {
+		val jar = writeJar("a.jar", "p/A.class" to "a")
+		val held = find(jar, "p/A.class") as ListingJarVirtualFile
+
+		cache.clear()
+		cache.snapshot(jar)
+
+		assertThat(held.isValid).isTrue()
+		assertThat(cache.peek(jar)).isSameInstanceAs(held.handler.snapshot)
+		assertThat(find(jar, "p/A.class")).isSameInstanceAs(held)
+	}
+
+	@Test
+	fun `a change that another consumer finds after a clear invalidates the files`() {
+		val jar = writeJar("a.jar", "p/A.class" to "old")
+		val held = find(jar, "p/A.class")!!
+
+		cache.clear()
+		writeJar("a.jar", "p/A.class" to "new content")
+		Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 10_000))
+		cache.snapshot(jar)
+
+		assertThat(held.isValid).isFalse()
+	}
+
+	@Test
 	fun `a jar replaced after the cache is cleared still invalidates its old files`() {
 		val jar = writeJar("a.jar", "p/A.class" to "old")
 		val old = find(jar, "p/A.class")!!

@@ -18,6 +18,7 @@
 package com.itsaky.androidide.zipfs2.listing;
 
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -107,6 +108,12 @@ public final class JarListingCache {
 	 * the covariant KeySetView signature, which Android 9 lacks (NoSuchMethodError, ADFA-7482).
 	 */
 	private final ConcurrentMap<String, Snapshot> entries = new ConcurrentHashMap<>();
+	/*
+	 * Snapshots dropped by clear(), for as long as a consumer holds them, so an unchanged JAR gets the
+	 * same one back and a changed one is still reported. Accessed only under the JAR's lock, except
+	 * for the containsKey check in snapshot().
+	 */
+	private final ConcurrentMap<String, WeakReference<Snapshot>> releasedEntries = new ConcurrentHashMap<>();
 	private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
 	private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 
@@ -118,6 +125,9 @@ public final class JarListingCache {
 	/**
 	 * Returns the listing for the JAR, building it on first use and rebuilding it when the JAR's
 	 * size or modification time differs from when it was built.
+	 *
+	 * <p>A listing dropped by {@link #clear} that a consumer still holds through its {@link Snapshot}
+	 * is returned again, not rebuilt, if the JAR is unchanged.
 	 *
 	 * <p>Listeners are notified of a dropped listing before its replacement is built. Every
 	 * listener is called even if one throws; the first failure is then rethrown with the others
@@ -144,7 +154,7 @@ public final class JarListingCache {
 			attrs = Files.readAttributes(key, BasicFileAttributes.class);
 		} catch (NoSuchFileException e) {
 			// The check keeps lookups of JARs that never existed from adding a lock entry
-			if (entries.containsKey(id)) {
+			if (entries.containsKey(id) || releasedEntries.containsKey(id)) {
 				invalidate(key);
 			}
 			throw e;
@@ -160,12 +170,14 @@ public final class JarListingCache {
 		final ReentrantLock lock = lockFor(id);
 		lock.lock();
 		try {
-			Snapshot current = entries.get(id);
+			Snapshot current = cachedOrReleased(id);
 			if (current != null && !isCurrent(current, size, mtime)) {
 				dropAndNotify(id, key, false);
-				current = entries.get(id);
+				current = cachedOrReleased(id);
 			}
+			releasedEntries.remove(id);
 			if (isCurrent(current, size, mtime)) {
+				entries.put(id, current);
 				return current;
 			}
 			final Snapshot built = new Snapshot(reader.read(key), generations.incrementAndGet(), size, mtime);
@@ -205,7 +217,8 @@ public final class JarListingCache {
 	 * Drops every cached listing to free its memory and notifies listeners once per JAR.
 	 *
 	 * <p>The JARs have not changed, so a listener that tells the two apart is told each listing was
-	 * released, not invalidated.
+	 * released, not invalidated. If the JAR is later found changed or deleted while a consumer still
+	 * holds the {@link Snapshot}, that listener is then told it was invalidated.
 	 *
 	 * <p>Every JAR is dropped even if a listener throws; the first failure is then rethrown with the
 	 * others suppressed. A listing built concurrently with the clear may stay cached.
@@ -248,11 +261,21 @@ public final class JarListingCache {
 	}
 
 	private void dropAndNotify(String id, Path key, boolean released) {
-		if (entries.remove(id) == null) {
+		final Snapshot cached = entries.remove(id);
+		final Snapshot dropped = cached != null ? cached : cachedOrReleased(id);
+		if (dropped == null || (released && cached == null)) {
 			return;
+		}
+		if (released) {
+			releasedEntries.put(id, new WeakReference<>(dropped));
+		} else {
+			releasedEntries.remove(id);
 		}
 		RuntimeException failure = null;
 		for (Listener listener : listeners) {
+			if (cached == null && listener.onInvalidated == listener.onReleased) {
+				continue; // Does not tell the two apart, and was called for the release
+			}
 			try {
 				(released ? listener.onReleased : listener.onInvalidated).accept(key);
 			} catch (RuntimeException e) {
@@ -266,6 +289,15 @@ public final class JarListingCache {
 		if (failure != null) {
 			throw failure;
 		}
+	}
+
+	private Snapshot cachedOrReleased(String id) {
+		final Snapshot cached = entries.get(id);
+		if (cached != null) {
+			return cached;
+		}
+		final WeakReference<Snapshot> released = releasedEntries.get(id);
+		return released == null ? null : released.get();
 	}
 
 	private ReentrantLock lockFor(String id) {
