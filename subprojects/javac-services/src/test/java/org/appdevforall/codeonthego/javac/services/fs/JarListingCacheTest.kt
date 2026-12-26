@@ -25,6 +25,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -33,9 +34,12 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 
 /** [JarListingCache] must share one listing per JAR and rebuild it when the JAR changes. */
 class JarListingCacheTest {
@@ -209,10 +213,145 @@ class JarListingCacheTest {
 		cache.get(two)
 
 		cache.clear()
-		cache.get(one)
 
+		assertThat(cache.peek(one)).isNull()
+		assertThat(cache.peek(two)).isNull()
 		assertThat(dropped.toList()).containsExactly(one.toAbsolutePath().normalize(), two.toAbsolutePath().normalize())
-		assertThat(builds.get()).isEqualTo(3)
+	}
+
+	@Test
+	fun `clear reports a release, and a changed, invalidated or deleted jar an invalidation`() {
+		val jar = jar("a/B.class")
+		val invalidated = AtomicInteger()
+		val released = AtomicInteger()
+		cache.addListener({ invalidated.incrementAndGet() }, { released.incrementAndGet() })
+
+		cache.get(jar)
+		cache.clear()
+		assertThat(listOf(invalidated.get(), released.get())).containsExactly(0, 1).inOrder()
+
+		cache.get(jar)
+		Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 5_000))
+		cache.get(jar)
+		assertThat(listOf(invalidated.get(), released.get())).containsExactly(1, 1).inOrder()
+
+		cache.invalidate(jar)
+		assertThat(listOf(invalidated.get(), released.get())).containsExactly(2, 1).inOrder()
+
+		cache.get(jar)
+		Files.delete(jar)
+		assertThrows(NoSuchFileException::class.java) { cache.get(jar) }
+		assertThat(listOf(invalidated.get(), released.get())).containsExactly(3, 1).inOrder()
+	}
+
+	@Test
+	fun `a cleared listing still held is returned again without a rebuild`() {
+		val jar = jar("a/B.class")
+		val held = cache.snapshot(jar)
+
+		cache.clear()
+		assertThat(cache.peek(jar)).isNull()
+
+		assertThat(cache.snapshot(jar)).isSameInstanceAs(held)
+		assertThat(cache.peek(jar)).isSameInstanceAs(held)
+		assertThat(builds.get()).isEqualTo(1)
+	}
+
+	@Test
+	fun `a lookup that waited while the jar was rewritten returns the new jar's snapshot`() {
+		val jar = jar("a/B.class")
+		val waiting = AtomicReference<JarListingCache.Snapshot>()
+		lateinit var waiter: Thread
+		lateinit var cache: JarListingCache
+		val isFirst = AtomicBoolean(true)
+		cache =
+			JarListingCache { path ->
+				if (isFirst.getAndSet(false)) {
+					waiter = thread { waiting.set(cache.snapshot(jar)) }
+					awaitWaiting(waiter)
+					Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 5_000))
+				}
+				JarListing.read(path)
+			}
+
+		cache.snapshot(jar)
+		waiter.join(10_000)
+
+		assertThat(waiting.get().describes(jar)).isTrue()
+	}
+
+	@Test
+	fun `a lookup that missed the jar while it was replaced keeps the new listing`() {
+		val jar = jar("a/B.class")
+		val moved = jar.resolveSibling("moved.jar")
+		val waiting = AtomicReference<Result<JarListingCache.Snapshot>>()
+		val dropped = AtomicInteger()
+		lateinit var waiter: Thread
+		lateinit var cache: JarListingCache
+		cache =
+			JarListingCache { path ->
+				Files.move(jar, moved)
+				waiter = thread { waiting.set(runCatching { cache.snapshot(jar) }) }
+				awaitWaiting(waiter)
+				Files.move(moved, jar)
+				JarListing.read(path)
+			}
+		cache.addListener { dropped.incrementAndGet() }
+
+		val listed = cache.snapshot(jar)
+		waiter.join(10_000)
+
+		assertThat(waiting.get().getOrThrow()).isSameInstanceAs(listed)
+		assertThat(cache.peek(jar)).isSameInstanceAs(listed)
+		assertThat(dropped.get()).isEqualTo(0)
+	}
+
+	private fun awaitWaiting(thread: Thread) {
+		val deadline = System.nanoTime() + 10_000_000_000L
+		while (thread.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(1)
+		assertThat(thread.state).isEqualTo(Thread.State.WAITING)
+	}
+
+	@Test
+	fun `a cleared listing nothing holds is freed`() {
+		val jar = jar("a/B.class")
+		val listing = WeakReference(cache.get(jar))
+
+		cache.clear()
+		val deadline = System.nanoTime() + 10_000_000_000L
+		while (listing.get() != null && System.nanoTime() < deadline) {
+			System.gc()
+			Thread.sleep(20)
+		}
+
+		assertThat(listing.get()).isNull()
+	}
+
+	@Test
+	fun `a jar changed, invalidated or deleted after a clear is reported while its listing is held`() {
+		val jar = jar("a/B.class")
+		val invalidated = AtomicInteger()
+		val dropped = AtomicInteger()
+		cache.addListener({ invalidated.incrementAndGet() }, {})
+		cache.addListener { dropped.incrementAndGet() }
+
+		val first = cache.snapshot(jar)
+		cache.clear()
+		Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 5_000))
+		val second = cache.snapshot(jar)
+		assertThat(second.generation()).isGreaterThan(first.generation())
+		assertThat(listOf(invalidated.get(), dropped.get())).containsExactly(1, 1).inOrder()
+
+		cache.clear()
+		cache.invalidate(jar)
+		assertThat(listOf(invalidated.get(), dropped.get())).containsExactly(2, 2).inOrder()
+
+		val third = cache.snapshot(jar)
+		cache.clear()
+		Files.delete(jar)
+		assertThrows(NoSuchFileException::class.java) { cache.snapshot(jar) }
+		assertThat(third.generation()).isGreaterThan(second.generation())
+		assertThat(listOf(invalidated.get(), dropped.get())).containsExactly(3, 3).inOrder()
 	}
 
 	@Test
@@ -224,11 +363,10 @@ class JarListingCacheTest {
 		cache.get(two)
 
 		val failure = runCatching { cache.clear() }.exceptionOrNull()
-		cache.get(one)
-		cache.get(two)
 
 		assertThat(failure?.message).isEqualTo("listener")
-		assertThat(builds.get()).isEqualTo(4)
+		assertThat(cache.peek(one)).isNull()
+		assertThat(cache.peek(two)).isNull()
 	}
 
 	@Test

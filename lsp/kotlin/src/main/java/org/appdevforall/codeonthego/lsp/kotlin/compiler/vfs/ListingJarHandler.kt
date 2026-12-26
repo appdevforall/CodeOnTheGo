@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.file.Path
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 import java.util.zip.ZipException
@@ -18,8 +19,8 @@ private val logger = LoggerFactory.getLogger(ListingJarHandler::class.java)
  * [ListingJarVirtualFile]s it has created for as long as something references them.
  *
  * Entry contents are read through one file handle per handler, opened on the first read and
- * closed by [drop]. The open handle keeps reading the file the listing was built from even if the
- * JAR is replaced by a rename.
+ * closed by [drop] and [release]. An open handle keeps reading the file the listing was built from
+ * even if the JAR is replaced by a rename; after [release] each read opens the JAR by path again.
  */
 internal class ListingJarHandler(
 	val fileSystem: ListingJarFileSystem,
@@ -37,6 +38,9 @@ internal class ListingJarHandler(
 
 	/** Guarded by [jarLock]; a `RandomAccessFile`, unlike a `FileChannel`, is not closed by a thread interrupt. */
 	private var jar: RandomAccessFile? = null
+
+	/** Guarded by [jarLock]; while set, nothing will close the file handle later, so each read closes its own. */
+	private var isReleased = false
 
 	@Volatile
 	var isValid = true
@@ -115,13 +119,33 @@ internal class ListingJarHandler(
 	fun drop() {
 		synchronized(jarLock) {
 			isValid = false
-			try {
-				jar?.close()
-			} catch (e: IOException) {
-				logger.warn("Cannot close JAR {}", jarPath, e)
-			}
-			jar = null
+			closeLocked()
 		}
+	}
+
+	private fun closeLocked() {
+		try {
+			jar?.close()
+		} catch (e: IOException) {
+			logger.warn("Cannot close JAR {}", jarPath, e)
+		}
+		jar = null
+	}
+
+	/**
+	 * Closes the file handle but keeps every file valid; called once the cache frees the JAR's
+	 * listing although the JAR has not changed.
+	 */
+	fun release() {
+		synchronized(jarLock) {
+			isReleased = true
+			closeLocked()
+		}
+	}
+
+	/** Undoes [release], so the file handle again stays open between reads. */
+	fun reactivate() {
+		synchronized(jarLock) { isReleased = false }
 	}
 
 	/** Returns how many created files are still referenced. */
@@ -146,16 +170,22 @@ internal class ListingJarHandler(
 		val data = ByteArray(compressedSize.toInt() + extra)
 		val header = ByteArray(LOC_HEADER_SIZE)
 		synchronized(jarLock) {
-			val file = openLocked()
-			val offset = listing.localHeaderOffset(index)
-			file.seek(offset)
-			file.readFully(header)
-			if (u32(header, 0) != LOC_SIGNATURE) throw ZipException("$jarPath!${listing.name(index)}: bad local header")
-			val name = ByteArray(u16(header, LOC_NAME_LENGTH))
-			file.readFully(name)
-			if (!namesMatch(name, index)) throw IOException("$jarPath changed on disk: ${listing.name(index)} is not at its listed offset")
-			file.seek(offset + LOC_HEADER_SIZE + name.size + u16(header, LOC_EXTRA_LENGTH))
-			file.readFully(data, 0, compressedSize.toInt())
+			try {
+				val file = openLocked()
+				val offset = listing.localHeaderOffset(index)
+				file.seek(offset)
+				file.readFully(header)
+				if (u32(header, 0) != LOC_SIGNATURE) throw ZipException("$jarPath!${listing.name(index)}: bad local header")
+				val name = ByteArray(u16(header, LOC_NAME_LENGTH))
+				file.readFully(name)
+				if (!namesMatch(name, index)) {
+					throw IOException("$jarPath changed on disk: ${listing.name(index)} is not at its listed offset")
+				}
+				file.seek(offset + LOC_HEADER_SIZE + name.size + u16(header, LOC_EXTRA_LENGTH))
+				file.readFully(data, 0, compressedSize.toInt())
+			} finally {
+				if (isReleased) closeLocked()
+			}
 		}
 		return data
 	}
@@ -181,7 +211,12 @@ internal class ListingJarHandler(
 		jar?.let { return it }
 		val opened = RandomAccessFile(jarPath, "r")
 		try {
-			if (opened.length() != snapshot.size()) throw IOException("$jarPath changed on disk since it was listed")
+			// Both checks: a rename can put another file at the path once this one is open.
+			if (opened.length() != snapshot.size() ||
+				!snapshot.describes(Path.of(jarPath))
+			) {
+				throw IOException("$jarPath changed on disk since it was listed")
+			}
 		} catch (e: IOException) {
 			opened.close()
 			throw e

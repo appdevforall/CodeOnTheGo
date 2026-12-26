@@ -64,7 +64,7 @@ object CachingJarFileSystemProvider : JarFileSystemProvider() {
 	}
 
 	/*
-	 * A cached file system is stale exactly when the listing cache no longer returns its listing.
+	 * A cached file system is stale once the listing cache drops its listing.
 	 * The map is read before that lookup, so a mismatch proves the cached one was superseded, never
 	 * that a racing caller published a newer one. A caller that loses the publish race closes its
 	 * own unseen file system and re-checks the winner on the next round.
@@ -78,7 +78,8 @@ object CachingJarFileSystemProvider : JarFileSystemProvider() {
 			val cached = cachedFs[key]
 			val listing = currentListing(path)
 			if (cached != null) {
-				if (cached.listing === listing) {
+				// The map is checked again because a cleared cache can return the same listing afterwards.
+				if (cached.listing === listing && cachedFs[key] === cached) {
 					return cached
 				}
 				if (cachedFs.remove(key, cached)) {
