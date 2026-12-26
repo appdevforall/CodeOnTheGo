@@ -7,6 +7,7 @@ import com.google.common.truth.Truth.assertThat
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.api.artifacts.Configuration
 import org.gradle.api.internal.TaskInternal
 import org.gradle.internal.exceptions.DefaultMultiCauseException
 import org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException
@@ -84,6 +85,44 @@ class UnavailableLintTest {
 
 		project.gradle.startParameter.isOffline = true
 		assertThat(analyze.lintDownloadFailure()).isNotNull()
+	}
+
+	@Test
+	fun `the lint libraries are looked up with the versions and exclusions the project sets`(
+		@TempDir repo: File,
+	) {
+		val lintGradle = "com.android.tools.lint:lint-gradle"
+		File(repo, "com/android/tools/lint/lint-gradle/1.0").mkdirs()
+		File(repo, "com/android/tools/lint/lint-gradle/1.0/lint-gradle-1.0.jar").writeText("")
+		project.gradle.startParameter.isOffline = true
+		project.repositories.maven {
+			it.url = repo.toURI()
+			it.metadataSources { sources -> sources.artifact() }
+		}
+
+		fun lintTask(
+			name: String,
+			configure: Configuration.() -> Unit,
+		) = project.tasks.register("lint$name", AndroidLintAnalysisTask::class.java).get().also {
+			val lint = project.configurations.create("lintTool$name")
+			project.dependencies.add(lint.name, "$lintGradle:1.0")
+			lint.configure()
+			it.lintTool.classpath.from(lint)
+		}
+
+		val plain = lintTask("Plain") {}
+		val forced = lintTask("Forced") { resolutionStrategy.force("$lintGradle:2.0") }
+		val constrained = lintTask("Constrained") { project.dependencies.constraints.add(name, "$lintGradle:2.0") }
+		val excluded =
+			lintTask("Excluded") {
+				project.dependencies.add(name, "com.example:missing:1.0")
+				exclude(mapOf("group" to "com.example"))
+			}
+
+		assertThat(plain.lintDownloadFailure()).isNull()
+		assertThat(forced.lintDownloadFailure()).isNotNull()
+		assertThat(constrained.lintDownloadFailure()).isNotNull()
+		assertThat(excluded.lintDownloadFailure()).isNull()
 	}
 
 	@Test

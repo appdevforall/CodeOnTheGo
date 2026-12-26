@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.gradle
 
+import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.file.ConfigurableFileCollection
@@ -82,10 +83,23 @@ internal fun Task.skipAnnotationExtraction() {
  */
 internal fun Task.lintDownloadFailure(): Throwable? =
 	lintToolConfigurations().firstNotNullOfOrNull { configuration ->
-		val copy = project.configurations.detachedConfiguration(*configuration.allDependencies.toTypedArray())
-		runCatching { copy.files }
+		runCatching { project.detachedCopy(configuration).files }
 			.exceptionOrNull()
 			?.takeIf { it.isDownloadFailure(project.gradle.startParameter.isOffline) }
+	}
+
+/**
+ * With the versions and exclusions a project sets on [original], often through `configurations.all`,
+ * which a detached configuration does not get. Not `original.copyRecursive()`: it also copies AGP's
+ * listener that rejects resolving this early.
+ */
+private fun Project.detachedCopy(original: Configuration): Configuration =
+	configurations.detachedConfiguration(*original.allDependencies.toTypedArray()).apply {
+		dependencyConstraints.addAll(original.allDependencyConstraints)
+		resolutionStrategy.setForcedModules(original.resolutionStrategy.forcedModules)
+		original.excludeRules.forEach { rule ->
+			exclude(listOf("group" to rule.group, "module" to rule.module).filter { it.second != null }.toMap())
+		}
 	}
 
 /**
