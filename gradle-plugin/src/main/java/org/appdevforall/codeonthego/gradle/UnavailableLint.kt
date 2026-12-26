@@ -25,6 +25,7 @@ internal const val LINT_REFUSED_MESSAGE =
 private const val AGP_LINT_PACKAGE = "com.android.build.gradle.internal.lint."
 private const val AGP_EXTRACT_ANNOTATIONS = "com.android.build.gradle.tasks.ExtractAnnotations"
 private const val GRADLE_HTTP_ERROR = "org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException"
+private val URL_QUERY = Regex("""\?[^'\s]*""")
 
 /**
  * Skips AGP's lint tasks, with a message, when lint's own libraries cannot be downloaded. The IDE
@@ -137,9 +138,14 @@ internal fun Task.lintToolConfigurations(): List<Configuration> =
 internal fun Throwable.isDownloadFailure(offline: Boolean): Boolean =
 	offline || findCause { it is IOException || it.isRefusedDownload() } != null
 
-/** Names the server's answer, if there is one: the user may be online already. */
-internal fun Throwable.lintSkippedMessage(): String =
-	findCause { it.isRefusedDownload() }?.let { LINT_REFUSED_MESSAGE + it.message } ?: LINT_UNAVAILABLE_MESSAGE
+/**
+ * Names the server's answer, if there is one: the user may be online already. Without the address's
+ * query, which can hold a token; Gradle itself leaves out a user name and password.
+ */
+internal fun Throwable.lintSkippedMessage(): String {
+	val refused = findCause { it.isRefusedDownload() } ?: return LINT_UNAVAILABLE_MESSAGE
+	return LINT_REFUSED_MESSAGE + refused.message?.replace(URL_QUERY, "")
+}
 
 private fun Throwable.isRefusedDownload(): Boolean = javaClass.name == GRADLE_HTTP_ERROR
 
