@@ -291,6 +291,52 @@ class EventDecoderTest {
 		}
 	}
 
+	// One ROW record holding one TEXT value of 0 stored bytes of 1, flagged cut with cutByte, with reserved set.
+	private fun cutTextRow(
+		cutByte: Int,
+		reserved: Int,
+	): ByteArray {
+		val data = EventDecoder.ROW_HEADER_BYTES + EventDecoder.ROW_VALUE_BYTES
+		val record = ByteBuffer.allocate((EventDecoder.HEADER_BYTES + data + 7) and 7.inv()).order(ByteOrder.LITTLE_ENDIAN)
+		record.putInt(0, record.capacity())
+		record.putInt(4, EventKind.ROW.nativeValue)
+		record.putLong(8, 1)
+		record.putInt(52, data)
+		record.putLong(56, 1)
+		record.putLong(64, -1)
+		val row = EventDecoder.HEADER_BYTES
+		record.putInt(row, 1)
+		record.putInt(row + 4, 1)
+		val value = row + EventDecoder.ROW_HEADER_BYTES
+		record.put(value, 3)
+		record.put(value + 1, cutByte.toByte())
+		record.putShort(value + 2, reserved.toShort())
+		record.putInt(value + 4, 0)
+		record.putInt(value + 8, 1)
+		return record.array()
+	}
+
+	@Test
+	fun `a cut flag other than 0 or 1 is refused`() {
+		val valid = cutTextRow(1, 0)
+		val row = EventDecoder.decode(valid, valid.size).single().row!!
+		assertThat(row.values).containsExactly("")
+		for (cutByte in listOf(2, 0xff)) {
+			val broken = cutTextRow(cutByte, 0)
+			val e = assertThrows(IllegalArgumentException::class.java) { EventDecoder.decode(broken, broken.size) }
+			assertThat(e.message).contains("cut=$cutByte")
+		}
+	}
+
+	@Test
+	fun `a value with a non-zero reserved field is refused`() {
+		for (reserved in listOf(1, 0x100)) {
+			val broken = cutTextRow(1, reserved)
+			val e = assertThrows(IllegalArgumentException::class.java) { EventDecoder.decode(broken, broken.size) }
+			assertThat(e.message).contains("reserved=$reserved")
+		}
+	}
+
 	@Test
 	fun `a row with more values than its bytes hold is refused before they are read`() {
 		val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

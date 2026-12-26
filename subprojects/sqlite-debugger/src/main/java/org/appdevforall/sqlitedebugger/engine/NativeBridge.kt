@@ -63,17 +63,22 @@ internal object NativeBridge {
 	): Array<Any?>
 
 	/**
-	 * `{changes, last_insert_rowid}` of one statement that writes (see [ServerConnection.execute]); the
-	 * rowid is [Long.MIN_VALUE] when the statement inserted no row into a rowid table. Throws
-	 * [DebugEngineException].
+	 * One statement that writes (see [ServerConnection.execute]): its RETURNING rows as [query] returns
+	 * them, then `{changes, last_insert_rowid}`; the rowid is [Long.MIN_VALUE] when the statement inserted
+	 * no row into a rowid table. [names] binds [args] as in [query]. Throws [DebugEngineException].
 	 */
 	@JvmStatic
 	external fun execute(
 		handle: Long,
 		sql: String,
 		args: Array<Any?>,
+		names: Array<ByteArray>?,
+		maxRows: Int,
+		maxTextBytes: Int,
+		maxBlobBytes: Int,
+		maxTotalBytes: Int,
 		deadlineMillis: Long,
-	): LongArray
+	): Array<Any?>
 
 	/**
 	 * Index suggestions from SQLite's ext/expert for [sqlUtf8] (one or more statements, UTF-8), which is

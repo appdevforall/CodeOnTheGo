@@ -116,10 +116,14 @@ internal object EventDecoder {
 		repeat(kept) { i ->
 			require(end - pos >= ROW_VALUE_BYTES) { "row at $start: value $i is cut off" }
 			val type = buffer.get(pos).toInt() and 0xff
-			val isCut = buffer.get(pos + 1).toInt() != 0
+			val cutByte = buffer.get(pos + 1).toInt() and 0xff
+			val reserved = buffer.getShort(pos + 2).toInt()
 			val stored = buffer.getInt(pos + 4)
 			val full = buffer.getInt(pos + 8)
 			pos += ROW_VALUE_BYTES
+			// As the C test's parser: the cut flag is exactly 0 or 1 and the reserved field 0.
+			require(cutByte in 0..1 && reserved == 0) { "row at $start: value $i has cut=$cutByte reserved=$reserved" }
+			val isCut = cutByte == 1
 			require(stored in 0..(end - pos) && full >= stored && isCut == (stored < full)) {
 				"row at $start: value $i has stored_bytes=$stored full_bytes=$full cut=$isCut"
 			}

@@ -73,7 +73,11 @@ interface ServerConnection : Closeable {
 	 * any of `:`, `@` and `$`). Every parameter must get exactly one value and every name must be used.
 	 *
 	 * @throws DebugEngineException for SQLite errors, SQL with no statement or more than one, a
-	 *   refused write, the deadline, or arguments that do not match the parameters (SQLITE_RANGE).
+	 *   refused write, the deadline, or arguments that do not match the SQL's parameters (SQLITE_RANGE).
+	 * @throws IllegalArgumentException for invalid arguments, before any native code runs, such as [argNames] not null
+	 *   and of a different size from [args], a negative [offset], a [limits] row cap or byte budget not above 0 (or a
+	 *   negative cell cap), or a value in [args] of a type it cannot bind (other than null, Long, Int, Short,
+	 *   Byte, Double, Float, String and ByteArray).
 	 */
 	fun query(
 		sql: String,
@@ -85,18 +89,35 @@ interface ServerConnection : Closeable {
 	): QueryResult
 
 	/**
-	 * Runs [sql], one statement that writes, to its end in autocommit, with [args] bound as in [query]; rows it
-	 * returns (RETURNING) are dropped. Needs a connection opened with `writable = true`. The statement is
-	 * stopped and rolled back once [deadlineMillis] has passed, or once it has held the write lock for
-	 * SQLITEDBG_SERVER_NON_WAL_MS (1.5 s), waiting to commit included, whichever is first: the app's own writes
-	 * wait for that lock. A deadline that passes while the statement is prepared stops it before it starts.
+	 * Runs [sql], one statement that writes, in autocommit, with [args] bound as in [query] (by name when
+	 * [argNames] is not null), and returns the rows it returns within [limits] as [query] does, from the first
+	 * row, with no offset: paging would run the write again. Any statement accepted here may return rows, such
+	 * as RETURNING or an EXPLAIN of a write, and a statement with no result columns (PRAGMA incremental_vacuum)
+	 * runs to its end. Every change is committed however many rows are returned ([ExecuteResult.rows] has
+	 * hasMore). Needs a connection opened with
+	 * `writable = true`. The statement is stopped, and SQLite rolls it back, once [deadlineMillis] has passed,
+	 * or once it has held the write lock for SQLITEDBG_SERVER_NON_WAL_MS (1.5 s), waiting to commit included,
+	 * whichever is first: the app's own writes wait for that lock. The limits are best effort, though: a write
+	 * cut at the row or size limit is committed in full. A deadline that passes while the statement is prepared
+	 * stops it before it starts. A statement that fails, even after rows came back, returns no rows and SQLite
+	 * rolls it back, except that FAIL conflict resolution keeps the rows changed before the failing one, which the
+	 * error counts, and rows written by triggers or foreign key actions may be kept too, which the error warns of.
+	 * A failure building the result after the write finished (an allocation failure) can leave the write
+	 * committed, so a failed call is not always safe to retry. Only a [DebugEngineException] built inside JNI says whether the write was
+	 * committed or may not have been; an [OutOfMemoryError], such as one while the Kotlin result is built after
+	 * JNI returned, does not, so never retry after one without checking the data. A transaction left open on the
+	 * connection is rolled back before the statement runs.
 	 *
 	 * @throws DebugEngineException as [query] does, and for a statement that does not write
-	 *   (`sqlite3_stmt_readonly`), a transaction statement, or a refused PRAGMA.
+	 *   (`sqlite3_stmt_readonly`), a transaction statement, a refused PRAGMA, or a failed commit.
+	 * @throws IllegalArgumentException as [query] does, for invalid arguments, such as [argNames] and [args] of
+	 *   different sizes, bad [limits], or a value in [args] of a type it cannot bind.
 	 */
 	fun execute(
 		sql: String,
 		args: List<Any?>,
+		argNames: List<String>?,
+		limits: QueryLimits,
 		deadlineMillis: Long,
 	): ExecuteResult
 
@@ -129,6 +150,12 @@ data class ExecuteResult(
 	 * assigns itself, reads as null; 0 and other negative rowids are reported.
 	 */
 	val lastInsertRowid: Long?,
+	/**
+	 * The rows the statement returned, as [ServerConnection.query] returns rows: those of RETURNING, or of any
+	 * other statement accepted that returns rows (an EXPLAIN of a write, say), within the row limit; no columns
+	 * when it returns none.
+	 */
+	val rows: QueryResult = QueryResult(emptyList(), emptyList(), 0, false),
 )
 
 data class IndexSuggestions(

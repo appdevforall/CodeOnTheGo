@@ -8,7 +8,8 @@ public final class NativeBridge {
 
 	public static native Object[] connections();
 
-	public static native long[] execute(long handle, String sql, Object[] args, long deadlineMillis) throws DebugEngineException;
+	public static native Object[] execute(long handle, String sql, Object[] args, byte[][] names, int maxRows, int maxTextBytes,
+			int maxBlobBytes, int maxTotalBytes, long deadlineMillis) throws DebugEngineException;
 
 	public static native int install();
 

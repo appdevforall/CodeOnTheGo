@@ -1307,7 +1307,9 @@ class DatabaseToolsTest {
 			"first ${DatabaseTools.EVENT_ROWS_PER_STATEMENT} rows",
 			"${DatabaseTools.EVENT_VALUE_BYTES} bytes",
 			"${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
+			"room left in the row's ${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
 			"include_rows false",
+			"the latest get_events call, from any client, sets it for all of them",
 			"changes",
 		)) {
 			assertTrue(text, description.contains(text))
@@ -1320,14 +1322,30 @@ class DatabaseToolsTest {
 		assertTrue("the fixture has row events", decoded.any { it.kind == EventKind.ROW })
 		assertTrue("and execution ids", decoded.any { it.kind == EventKind.ROW && it.executionId != null })
 		assertTrue("and a change count", decoded.any { it.changes != null })
-		decoded.forEach { e -> engine.addEvent { e.copy(seq = it) } }
+		// renumbered as the native buffer would number them, with each run's events keeping its STATEMENT's seq
+		decoded.forEach { engine.addEvent(it) }
+		val buffered = engine.readEvents(0, Int.MAX_VALUE).events
 		val events = ok("get_events").getJSONArray("events")
 		assertEquals(decoded.size, events.length())
+		// a native STATEMENT's execution_id is its own seq: the new seq of each, by its seq in the fixture, and its connection
+		val statementSeqs = HashMap<Long, Pair<Long, Long>>()
+		var linked = 0
 		decoded.forEachIndexed { i, e ->
 			val json = events.getJSONObject(i)
 			assertEquals(e.kind.name.lowercase(), json.getString("kind"))
 			assertTrue("execution_id is always present", json.has("execution_id"))
-			assertEquals(e.executionId, if (json.isNull("execution_id")) null else json.getLong("execution_id"))
+			val executionId = if (json.isNull("execution_id")) null else json.getLong("execution_id")
+			assertEquals(buffered[i].executionId, executionId)
+			if (e.kind == EventKind.STATEMENT && e.executionId == e.seq) statementSeqs[e.seq] = json.getLong("seq") to e.connectionId
+			if (e.kind == EventKind.ROW || e.kind == EventKind.PROFILE) {
+				// the run's own STATEMENT, the one the fixture's id named, renumbered; null when it is not among the earlier events
+				val named = e.executionId?.let { statementSeqs[it] }
+				assertEquals("execution_id of $json, fixture id ${e.executionId}", named?.first, executionId)
+				if (named != null) {
+					assertEquals("and that statement ran on the same connection: $json", e.connectionId, named.second)
+					linked++
+				}
+			}
 			when (e.kind) {
 				EventKind.ROW -> {
 					val row = e.row!!
@@ -1362,6 +1380,7 @@ class DatabaseToolsTest {
 				}
 			}
 		}
+		assertTrue("row and profile events link to their statements", linked > 0)
 	}
 
 	@Test fun hexIsLowercaseAndCoversEveryByte() {
@@ -1457,6 +1476,74 @@ class DatabaseToolsTest {
 		assertEquals(listOf("/data/a.db" to false, "/data/a.db" to true), engine.openedServerConnections)
 	}
 
+	@Test fun executeBindsAnObjectByName() {
+		engine.appConnections += conn(1, "/data/a.db")
+		var got: List<Any?> = emptyList()
+		engine.executeAnswer = { _, _, args ->
+			got = args
+			ExecuteResult(changes = 1, lastInsertRowid = null)
+		}
+		ok("execute", db().put("sql", "update t set a = :a where b = @b").put("args", JSONObject().put("a", "x").put("@b", 2)))
+		assertEquals(mapOf("a" to "x", "@b" to 2L), engine.lastArgNames!!.zip(got).toMap())
+		ok("execute", db().put("sql", "update t set a = ?").put("args", JSONArray().put(1)))
+		assertEquals("an array binds by position", null, engine.lastArgNames)
+		val schema =
+			tools
+				.tools()
+				.single { it.name == "execute" }
+				.inputSchema
+				.getJSONObject("properties")
+				.getJSONObject("args")
+		assertEquals(listOf("array", "object"), schema.getJSONArray("type").let { a -> (0 until a.length()).map { a.getString(it) } })
+	}
+
+	@Test fun executeReturnsReturningRowsAsQueryDoes() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.executeAnswer = { _, _, _ ->
+			ExecuteResult(
+				changes = 50,
+				lastInsertRowid = null,
+				rows =
+					QueryResult(
+						listOf("id", "b"),
+						listOf(listOf(1L, byteArrayOf(1)), listOf(2L, null)),
+						1,
+						true,
+						setOf(1L),
+						listOf("INTEGER", "BLOB"),
+					),
+			)
+		}
+		val r = ok("execute", db().put("sql", "update t set v = 1 returning id, b").put("max_rows", 2))
+		assertEquals(50, r.getInt("changes"))
+		assertEquals(listOf("id", "b"), r.getJSONArray("columns").let { a -> (0 until a.length()).map { a.getString(it) } })
+		assertEquals("INTEGER", r.getJSONArray("column_types").getString(0))
+		assertEquals(2, r.getInt("row_count"))
+		assertEquals(
+			"01",
+			r
+				.getJSONArray("rows")
+				.getJSONArray(0)
+				.getJSONObject(1)
+				.getString("hex"),
+		)
+		assertEquals("ib", r.getJSONArray("storage_classes").getString(0))
+		assertTrue(r.getBoolean("has_more"))
+		assertEquals(1, r.getInt("truncated_cells"))
+		assertEquals(0, r.getJSONArray("truncated_cell_indexes").getJSONArray(0).getInt(0))
+		assertEquals(1, r.getJSONArray("truncated_cell_indexes").getJSONArray(0).getInt(1))
+		assertFalse("no paging: running the write again would write again", r.has("offset") || r.has("next_offset"))
+		assertEquals(2, engine.lastExecuteLimits!!.maxRows)
+		assertEquals(DatabaseTools.MAX_TOTAL_BYTES, engine.lastExecuteLimits!!.maxTotalBytes)
+
+		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1, lastInsertRowid = 9) }
+		val plain = ok("execute", db().put("sql", "insert into t values (1)"))
+		assertFalse("no RETURNING: no rows", plain.has("rows") || plain.has("columns"))
+		assertEquals(DatabaseTools.DEFAULT_MAX_ROWS, engine.lastExecuteLimits!!.maxRows)
+		assertTrue(runTool(tools, "execute", db().put("sql", "x").put("max_rows", 0)).getBoolean("isError"))
+		assertTrue(runTool(tools, "execute", db().put("sql", "x").put("max_rows", DatabaseTools.MAX_ROWS + 1)).getBoolean("isError"))
+	}
+
 	@Test fun executeReportsChangesPastTwoToTheFiftyThirdAsAString() {
 		engine.appConnections += conn(1, "/data/a.db")
 		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1L shl 60, lastInsertRowid = null) }
@@ -1512,14 +1599,25 @@ class DatabaseToolsTest {
 			"committed at once and cannot be undone",
 			"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused",
 			"does not write is refused: use query",
-			"RETURNING are not returned",
+			"Rows the statement returns (from RETURNING, or an EXPLAIN of a write) come back as query returns them",
+			"truncated_cell_indexes lists each as [row, column]",
+			"or paged (that would write again)",
+			"A statement that fails returns no rows",
+			"FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows",
+			"Rows written by triggers or foreign key actions may also be kept",
+			"check the data before retrying a failed write",
 			"stopped and rolled back after 1.5 s",
+			"the omitted rows cannot be recovered from this result",
+			"which it does not after a DELETE",
+			"Limits are best effort: a write cut at the row or size limit is committed in full",
+			"can leave it committed",
 			"in every journal mode",
 			"may stay stale",
 			"Functions the app adds to its own connections",
 		)) {
 			assertTrue("$text: $d", d.contains(text))
 		}
+		assertFalse("omitted rows are not recoverable with query: $d", d.contains("read them with query"))
 		assertTrue(
 			tools
 				.tools()

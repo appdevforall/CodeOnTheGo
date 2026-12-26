@@ -169,6 +169,15 @@ class DatabaseTools internal constructor(
 				"included (best effort; a wait of up to 3 s for the app's lock before that is not counted), in every journal " +
 				"mode, so a long write does not make the app's own writes fail; change fewer rows per call."
 
+		/**
+		 * Said by execute: the rollbacks above are SQLite's and the limits are best effort, so an error is not always a
+		 * proof that nothing changed.
+		 */
+		const val COMMIT_UNCERTAIN_NOTE =
+			"Limits are best effort: a write cut at the row or size limit is committed in full, and an out-of-memory " +
+				"failure while building the result after the write finished can leave it committed, in which case the error " +
+				"says whether it was; if an error does not say the write was rolled back, check the data before repeating it."
+
 		/** Said by execute's description: the first write to a Room database is refused until acknowledged (ADFA-7299). */
 		const val ROOM_DESCRIPTION =
 			"The first write to a Room database (one with room_master_table) is refused with a warning until it is sent again " +
@@ -420,7 +429,20 @@ class DatabaseTools internal constructor(
 					"the rowid of the last row it inserted into a rowid table, or null when it inserted none (an UPDATE, " +
 					"a WITHOUT ROWID table, an ignored row; rows inserted by triggers do not count). One statement per call; " +
 					"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused, so several statements cannot be made atomic. " +
-					"A statement that does not write is refused: use query. Rows from RETURNING are not returned. " +
+					"A statement that does not write is refused: use query. Rows the statement returns (from RETURNING, or an " +
+					"EXPLAIN of a write) come back as query returns them (columns, column_types, rows, storage_classes, " +
+					"has_more, truncated_cells, truncated_cell_indexes), at " +
+					"most max_rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS) and about " +
+					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cells; $CUT_CELLS_NOTE Every change is committed whatever is returned: " +
+					"has_more true means the statement returned more rows than came back, and the omitted rows cannot be " +
+					"recovered from this result or paged (that would write again); a follow-up query returns them only if the " +
+					"data still exists, which it does not after a DELETE. With RETURNING, SQLite makes every change before the " +
+					"first row comes back, so the time limit covers the whole write. A statement that fails returns no rows, " +
+					"and SQLite rolls back " +
+					"its changes, except that FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows " +
+					"changed before the failing one; the error then says how many were kept. Rows written by triggers or " +
+					"foreign key actions may also be kept, even when the error counts none, so check the data before " +
+					"retrying a failed write. $COMMIT_UNCERTAIN_NOTE " +
 					"Foreign keys are enforced here whatever the app's own connections do: ON DELETE and ON UPDATE actions " +
 					"run, and a write the app could make with foreign keys off may be refused. " +
 					"Also refused: ATTACH, every PRAGMA that takes a value except user_version (no setting can be " +
@@ -430,7 +452,9 @@ class DatabaseTools internal constructor(
 					"stale until it reads it again. $ROOM_DESCRIPTION $APP_FUNCTIONS_NOTE.",
 				databaseSchema(
 					"sql" to prop("string", "The SQL statement."),
-					"args" to JSONObject().put("type", "array").put("description", "Values for ? parameters: null, numbers or strings."),
+					"args" to argsSchema(),
+					"max_rows" to
+						prop("integer", "Rows to return, from RETURNING or EXPLAIN. Default $DEFAULT_MAX_ROWS, at most $MAX_ROWS."),
 					"acknowledge_room" to
 						prop(
 							"boolean",
@@ -620,13 +644,16 @@ class DatabaseTools internal constructor(
 					"end. " +
 					"With include_rows true (the default), the app's statements " +
 					"after the call also record their first $EVENT_ROWS_PER_STATEMENT rows as row events: row_number (from 1), " +
-					"column_count, values, storage_classes, cut_values (indexes of values over the $EVENT_VALUE_BYTES-byte " +
-					"limit: a TEXT keeps at most its first $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so " +
-					"its hex is empty and its bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of " +
-					"cut_values); a row's data stops at ${EVENT_ROW_BYTES / 1024} KiB, and then values holds fewer " +
-					"than column_count and truncated is true. A profile's rows_cut says rows went unrecorded past the limit. " +
+					"column_count, values, storage_classes, cut_values (indexes of values cut, by the $EVENT_VALUE_BYTES-byte " +
+					"limit or by the room left in the row's ${EVENT_ROW_BYTES / 1024} KiB: a TEXT keeps the first bytes that " +
+					"fit, at most $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so its hex is empty and its " +
+					"bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of cut_values); a row's data " +
+					"stops at ${EVENT_ROW_BYTES / 1024} KiB, so the value that reaches it can be cut and the columns after it " +
+					"left out (values then holds fewer than column_count); truncated is true either way. A profile's rows_cut " +
+					"says rows went unrecorded past the limit. " +
 					"$VALUES_NOTE Recording rows costs the app a few microseconds a row, so pass include_rows false when you need " +
-					"only the SQL; it then stops, and row events are left out.",
+					"only the SQL; it then stops, and row events are left out. Recording is one switch shared by every client: the " +
+					"latest get_events call, from any client, sets it for all of them.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)
@@ -773,7 +800,7 @@ class DatabaseTools internal constructor(
 	): JSONObject {
 		val sql = stringArg(args, "sql")
 		val bind = bindArgs(args)
-		if (bind.names != null) throw McpToolError("args must be an array.")
+		val maxRows = intArg(args, "max_rows", DEFAULT_MAX_ROWS.toLong(), 1, MAX_ROWS.toLong()).toInt()
 		val acknowledge =
 			when (val v = args.opt("acknowledge_room")) {
 				null, JSONObject.NULL -> false
@@ -787,8 +814,19 @@ class DatabaseTools internal constructor(
 			}
 			call.locked { roomAcknowledged += path }
 		}
-		val result = withConnection(call, path, writable = true) { it.execute(sql, bind.values, call.deadline) }
-		return JSONObject()
+		val limits = QueryLimits(maxRows, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+		val result = withConnection(call, path, writable = true) { it.execute(sql, bind.values, bind.names, limits, call.deadline) }
+		// Rows only for a statement with result columns (RETURNING, EXPLAIN); there is no offset to page with.
+		val out =
+			if (result.rows.columns.isEmpty()) {
+				JSONObject()
+			} else {
+				encodeResult(result.rows, 0).also {
+					it.remove("offset")
+					it.remove("next_offset")
+				}
+			}
+		return out
 			.put("changes", encodeLong(result.changes))
 			.put("last_insert_rowid", result.lastInsertRowid?.let { encodeLong(it) } ?: JSONObject.NULL)
 	}
