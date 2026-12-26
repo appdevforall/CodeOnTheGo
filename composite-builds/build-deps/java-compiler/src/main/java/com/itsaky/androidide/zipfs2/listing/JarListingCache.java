@@ -121,9 +121,7 @@ public final class JarListingCache {
 	private final ConcurrentMap<String, Snapshot> entries = new ConcurrentHashMap<>();
 	/*
 	 * Snapshots dropped by clear(), for as long as a consumer holds them, so an unchanged JAR gets the
-	 * same one back and a changed one is still reported. Changed only under the JAR's lock. A
-	 * snapshot moving between the two maps is put before it is removed, so the unlocked check for a
-	 * deleted JAR in snapshot() finds it in at least one.
+	 * same one back and a changed one is still reported. Accessed only under the JAR's lock.
 	 */
 	private final ConcurrentMap<String, WeakReference<Snapshot>> releasedEntries = new ConcurrentHashMap<>();
 	private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
@@ -161,27 +159,19 @@ public final class JarListingCache {
 	public Snapshot snapshot(Path jar) throws IOException {
 		final Path key = normalize(jar);
 		final String id = key.toString();
-		final BasicFileAttributes attrs;
-		try {
-			attrs = Files.readAttributes(key, BasicFileAttributes.class);
-		} catch (NoSuchFileException e) {
-			// The check keeps lookups of JARs that never existed from adding a lock entry
-			if (entries.containsKey(id) || releasedEntries.containsKey(id)) {
-				invalidate(key);
-			}
-			throw e;
-		}
-		final long size = attrs.size();
-		final long mtime = modifiedNanos(attrs);
-
+		BasicFileAttributes attrs = readAttributes(key, id);
 		final Snapshot cached = entries.get(id);
-		if (isCurrent(cached, size, mtime)) {
+		if (isCurrent(cached, attrs.size(), modifiedNanos(attrs))) {
 			return cached;
 		}
 
 		final ReentrantLock lock = lockFor(id);
 		lock.lock();
 		try {
+			// Read again: the JAR may have been rewritten and listed while this thread waited
+			attrs = readAttributes(key, id);
+			final long size = attrs.size();
+			final long mtime = modifiedNanos(attrs);
 			Snapshot current = cachedOrReleased(id);
 			if (current != null && !isCurrent(current, size, mtime)) {
 				dropAndNotify(id, key, false);
@@ -303,6 +293,18 @@ public final class JarListingCache {
 		}
 		if (failure != null) {
 			throw failure;
+		}
+	}
+
+	private BasicFileAttributes readAttributes(Path key, String id) throws IOException {
+		try {
+			return Files.readAttributes(key, BasicFileAttributes.class);
+		} catch (NoSuchFileException e) {
+			// A listed JAR has a lock. The check keeps lookups of JARs that never existed from adding one
+			if (locks.containsKey(id)) {
+				invalidate(key);
+			}
+			throw e;
 		}
 	}
 

@@ -34,9 +34,12 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 
 /** [JarListingCache] must share one listing per JAR and rebuild it when the JAR changes. */
 class JarListingCacheTest {
@@ -252,6 +255,30 @@ class JarListingCacheTest {
 		assertThat(cache.snapshot(jar)).isSameInstanceAs(held)
 		assertThat(cache.peek(jar)).isSameInstanceAs(held)
 		assertThat(builds.get()).isEqualTo(1)
+	}
+
+	@Test
+	fun `a lookup that waited while the jar was rewritten returns the new jar's snapshot`() {
+		val jar = jar("a/B.class")
+		val waiting = AtomicReference<JarListingCache.Snapshot>()
+		lateinit var waiter: Thread
+		lateinit var cache: JarListingCache
+		val isFirst = AtomicBoolean(true)
+		cache =
+			JarListingCache { path ->
+				if (isFirst.getAndSet(false)) {
+					waiter = thread { waiting.set(cache.snapshot(jar)) }
+					val deadline = System.nanoTime() + 10_000_000_000L
+					while (waiter.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(1)
+					Files.setLastModifiedTime(jar, FileTime.fromMillis(Files.getLastModifiedTime(jar).toMillis() + 5_000))
+				}
+				JarListing.read(path)
+			}
+
+		cache.snapshot(jar)
+		waiter.join(10_000)
+
+		assertThat(waiting.get().describes(jar)).isTrue()
 	}
 
 	@Test
