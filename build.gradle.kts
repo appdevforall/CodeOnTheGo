@@ -567,6 +567,10 @@ val androidSQLiteAllowedFiles =
 		"plugin-manager/src/main/kotlin/org/appdevforall/codeonthego/plugins/manager/documentation/ExtensionToContentTypeResolver.kt",
 		"plugin-manager/src/main/kotlin/org/appdevforall/codeonthego/plugins/manager/documentation/PluginDocumentationManager.kt",
 		"plugin-manager/src/main/kotlin/org/appdevforall/codeonthego/plugins/manager/documentation/PluginTooltipTables.kt",
+		// Not CoGo's databases (ADFA-7138): the runtime is injected into apps built with CoGo, which
+		// have no :cogo-sqlite, and the rewriter only matches openOrCreateDatabase calls in their bytecode.
+		"subprojects/sqlite-rewrite-runtime/src/main/java/org/appdevforall/sqliterewrite/SqliteRewriteRuntime.java",
+		"gradle-plugin/src/main/java/org/appdevforall/codeonthego/gradle/sqlite/SqliteRewriter.kt",
 	)
 
 val checkAndroidSQLiteUses by tasks.registering {

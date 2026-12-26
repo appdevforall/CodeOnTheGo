@@ -7,8 +7,6 @@ import dalvik.system.DexClassLoader
 import io.pebbletemplates.pebble.PebbleEngine
 import io.pebbletemplates.pebble.error.PebbleException
 import io.pebbletemplates.pebble.extension.Extension
-import io.pebbletemplates.pebble.lexer.Syntax
-import io.pebbletemplates.pebble.loader.StringLoader
 import org.adfa.constants.ANDROID_GRADLE_PLUGIN_VERSION
 import org.adfa.constants.KOTLIN_VERSION
 import org.adfa.constants.Sdk
@@ -16,6 +14,7 @@ import org.appdevforall.codeonthego.templates.Language
 import org.appdevforall.codeonthego.templates.ModuleTemplateData
 import org.appdevforall.codeonthego.templates.Parameter
 import org.appdevforall.codeonthego.templates.ProjectTemplateData
+import org.appdevforall.codeonthego.templates.ProjectTemplatePebble
 import org.appdevforall.codeonthego.templates.ProjectTemplateRecipeResult
 import org.appdevforall.codeonthego.templates.RecipeExecutor
 import org.appdevforall.codeonthego.templates.TemplateRecipe
@@ -103,18 +102,7 @@ class ZipRecipeExecutor(
 
 		zipProvider().use { zip ->
 
-			val customSyntax =
-				Syntax
-					.Builder()
-					.setPrintOpenDelimiter(DELIM_PRINT_OPEN)
-					.setPrintCloseDelimiter(DELIM_PRINT_CLOSE)
-					.setExecuteOpenDelimiter(DELIM_EXECUTE_OPEN)
-					.setExecuteCloseDelimiter(DELIM_EXECUTE_CLOSE)
-					.setCommentOpenDelimiter(DELIM_COMMENT_OPEN)
-					.setCommentCloseDelimiter(DELIM_COMMENT_CLOSE)
-					.build()
-
-			val builder = PebbleEngine.Builder()
+			val builder = ProjectTemplatePebble.engineBuilder()
 
 			val extensionsEntry = zip.getEntry(META_EXTENSION_JAR)
 			if (extensionsEntry != null) {
@@ -125,11 +113,7 @@ class ZipRecipeExecutor(
 			}
 
 			val pebbleEngine =
-				builder
-					.loader(StringLoader())
-					.strictVariables(true)
-					.syntax(customSyntax)
-					.build()
+				builder.build()
 
 			val className = data.name.replace(CLASS_NAME_PATTERN, "")
 			val (baseIdentifiers, warnings) =
