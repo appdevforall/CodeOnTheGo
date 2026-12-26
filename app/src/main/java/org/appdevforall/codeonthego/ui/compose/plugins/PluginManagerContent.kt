@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.R
+import org.appdevforall.codeonthego.activities.editor.HelpActivity
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.plugins.PluginMetadata
@@ -89,6 +90,8 @@ private sealed interface PluginManagerDialogState : Parcelable {
 	@Parcelize
 	data class Details(
 		val pluginId: String,
+		val hasReadme: Boolean,
+		val hasDocumentation: Boolean,
 	) : PluginManagerDialogState
 }
 
@@ -141,7 +144,16 @@ fun PluginManagerContent(
 					}
 
 					is PluginManagerUiEffect.ShowPluginDetails -> {
-						dialogState = PluginManagerDialogState.Details(effect.plugin.metadata.id)
+						dialogState =
+							PluginManagerDialogState.Details(
+								effect.plugin.metadata.id,
+								hasReadme = effect.offlineDocs.hasReadme,
+								hasDocumentation = effect.offlineDocs.hasDocumentation,
+							)
+					}
+
+					is PluginManagerUiEffect.OpenHelpPage -> {
+						HelpActivity.launch(activity, Uri.fromFile(effect.page).toString(), effect.title)
 					}
 
 					is PluginManagerUiEffect.ShowInstallConfirmation -> {
@@ -250,6 +262,10 @@ fun PluginManagerContent(
 			if (plugin != null) {
 				PluginDetailsDialog(
 					plugin = plugin,
+					hasReadme = dialog.hasReadme,
+					hasDocumentation = dialog.hasDocumentation,
+					onOpenReadme = { viewModel.onEvent(PluginManagerUiEvent.OpenPluginReadme(plugin)) },
+					onOpenDocumentation = { viewModel.onEvent(PluginManagerUiEvent.OpenPluginDocumentation(plugin)) },
 					onDismiss = { dialogState = PluginManagerDialogState.None },
 				)
 			}

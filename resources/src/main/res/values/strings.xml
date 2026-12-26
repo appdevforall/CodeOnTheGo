@@ -1419,6 +1419,9 @@
 	<string name="label_plugin_min_ide_version">Min IDE Version</string>
 	<string name="label_plugin_built_from">Built From</string>
 	<string name="label_plugin_built_at">Built At</string>
+	<string name="plugin_open_readme">Open readme</string>
+	<string name="plugin_open_documentation">Open documentation</string>
+	<string name="msg_plugin_docs_failed">Couldn\'t open the plugin\'s docs: %1$s</string>
 	<string name="label_value">%1$s: %2$s</string>
 	<string name="template_optional_tag">"- %1$s"</string>
 	<string name="label_separator">" - "</string>

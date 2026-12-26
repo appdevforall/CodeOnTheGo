@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.plugins.PluginInfo
 import org.appdevforall.codeonthego.plugins.PluginMetadata
+import org.appdevforall.codeonthego.plugins.manager.documentation.PluginOfflineDocs
 import java.io.File
 
 data class PluginManagerUiState(
@@ -99,6 +100,14 @@ sealed class PluginManagerUiEvent {
 	data class ShowPluginDetails(
 		val plugin: PluginInfo,
 	) : PluginManagerUiEvent()
+
+	data class OpenPluginReadme(
+		val plugin: PluginInfo,
+	) : PluginManagerUiEvent()
+
+	data class OpenPluginDocumentation(
+		val plugin: PluginInfo,
+	) : PluginManagerUiEvent()
 }
 
 sealed class PluginManagerUiEffect {
@@ -114,6 +123,13 @@ sealed class PluginManagerUiEffect {
 
 	data class ShowPluginDetails(
 		val plugin: PluginInfo,
+		val offlineDocs: PluginOfflineDocs,
+	) : PluginManagerUiEffect()
+
+	/** Opens the local HTML [page] in the help viewer, titled [title]. */
+	data class OpenHelpPage(
+		val page: File,
+		val title: String,
 	) : PluginManagerUiEffect()
 
 	/**

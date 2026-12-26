@@ -75,12 +75,17 @@ class PluginBuilder : Plugin<Project> {
 			val assets = variant.sources.assets
 			if (assets != null) {
 				assets.addGeneratedSourceDirectory(generateProvenance) { it.outputDir }
+				val bundleReadme =
+					target.tasks.register("bundle${capitalizedVariant}PluginReadme", BundlePluginReadme::class.java) {
+						readme.from(target.layout.projectDirectory.file(BundlePluginReadme.SOURCE_NAME))
+					}
+				assets.addGeneratedSourceDirectory(bundleReadme) { it.outputDir }
 			} else {
 				// The record is documented as always present, so its absence has to be audible
 				// rather than a silently missing file in a shipped artifact.
 				target.logger.warn(
 					"PluginBuilder: no asset sources on variant '${variant.name}', " +
-						"${CgpBuildProperties.FILE_NAME} will not be packaged",
+						"${CgpBuildProperties.FILE_NAME} and ${BundlePluginReadme.ASSET_NAME} will not be packaged",
 				)
 			}
 

@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
 import org.appdevforall.codeonthego.plugins.PluginInfo
+import org.appdevforall.codeonthego.plugins.manager.documentation.PluginOfflineDocs
 import org.appdevforall.codeonthego.repositories.PluginRepository
 import org.appdevforall.codeonthego.repositories.PluginStillLoadedException
 import org.appdevforall.codeonthego.resources.R
@@ -182,6 +183,14 @@ class PluginManagerViewModel(
 
 			is PluginManagerUiEvent.ShowPluginDetails -> {
 				showPluginDetails(event.plugin)
+			}
+
+			is PluginManagerUiEvent.OpenPluginReadme -> {
+				openOfflineDocsPage(event.plugin, pluginRepository::prepareReadmePage)
+			}
+
+			is PluginManagerUiEvent.OpenPluginDocumentation -> {
+				openOfflineDocsPage(event.plugin, pluginRepository::prepareDocumentationPage)
 			}
 		}
 	}
@@ -600,8 +609,34 @@ class PluginManagerViewModel(
 	 */
 	private fun showPluginDetails(plugin: PluginInfo) {
 		viewModelScope.launch {
-			_uiEffect.send(PluginManagerUiEffect.ShowPluginDetails(plugin))
+			val offlineDocs =
+				pluginRepository.getOfflineDocs(plugin.metadata.id).getOrElse { exception ->
+					showOfflineDocsError(exception)
+					PluginOfflineDocs(hasReadme = false, hasDocumentation = false)
+				}
+			_uiEffect.send(PluginManagerUiEffect.ShowPluginDetails(plugin, offlineDocs))
 		}
+	}
+
+	private fun openOfflineDocsPage(
+		plugin: PluginInfo,
+		preparePage: suspend (pluginId: String) -> Result<File>,
+	) {
+		viewModelScope.launch {
+			preparePage(plugin.metadata.id)
+				.onSuccess { page -> _uiEffect.send(PluginManagerUiEffect.OpenHelpPage(page, plugin.metadata.name)) }
+				.onFailure { exception -> showOfflineDocsError(exception) }
+		}
+	}
+
+	private suspend fun showOfflineDocsError(exception: Throwable) {
+		_uiEffect.send(
+			PluginManagerUiEffect.ShowError(
+				R.string.msg_plugin_docs_failed,
+				listOf(exception.message ?: exception.toString()),
+				copyable = true,
+			),
+		)
 	}
 
 	/**

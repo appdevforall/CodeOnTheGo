@@ -46,6 +46,7 @@ import org.appdevforall.codeonthego.plugins.manager.context.ResourceManagerImpl
 import org.appdevforall.codeonthego.plugins.manager.context.ServiceRegistryImpl
 import org.appdevforall.codeonthego.plugins.manager.context.SharedServiceRegistry
 import org.appdevforall.codeonthego.plugins.manager.documentation.PluginDocumentationManager
+import org.appdevforall.codeonthego.plugins.manager.documentation.PluginOfflineDocs
 import org.appdevforall.codeonthego.plugins.manager.fragment.PluginFragmentFactory
 import org.appdevforall.codeonthego.plugins.manager.language.PluginLanguageContribution
 import org.appdevforall.codeonthego.plugins.manager.loaders.PluginLoader
@@ -1059,6 +1060,17 @@ class PluginManager private constructor(
 				isLoaded = true,
 			)
 		}
+
+	/** The offline docs the loaded plugin [pluginId] carries, or null when no such plugin is loaded. */
+	fun getOfflineDocs(pluginId: String): PluginOfflineDocs? = loadedPlugins[pluginId]?.let { PluginOfflineDocs.read(File(it.apkPath)) }
+
+	/** Extracts the loaded plugin [pluginId]'s offline docs into a cache directory and returns it, or null when no such plugin is loaded. */
+	fun extractOfflineDocs(pluginId: String): File? {
+		val plugin = loadedPlugins[pluginId] ?: return null
+		val dir = File(File(context.cacheDir, "plugin_docs"), pluginId)
+		PluginOfflineDocs.extract(File(plugin.apkPath), dir)
+		return dir
+	}
 
 	/**
 	 * Get all enabled plugin instances for UI integration
