@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.lsp
 
+import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -14,6 +15,8 @@ import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.IDebugAdapter
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
+import org.appdevforall.codeonthego.lsp.debug.events.BreakpointHitEvent
+import org.appdevforall.codeonthego.lsp.debug.events.StepEvent
 import org.appdevforall.codeonthego.lsp.debug.model.Location
 import org.appdevforall.codeonthego.lsp.debug.model.Source
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadDescriptor
@@ -86,6 +89,21 @@ class IDEDebugClientTakeOverTest {
 
 		verify { viewModel.setConnectionState(DebuggerConnectionState.AWAITING_BREAKPOINT) }
 		coVerify(timeout = 5_000) { viewModel.setThreads(threads, 1, any()) }
+	}
+
+	@Test
+	fun givenAStopTakenOver_whenTheAppStopsAgain_thenOnlyTheNewStopBringsTheEditorToTheFront() {
+		val location = Location(Source("Main.java", "/p/Main.java"), 3)
+
+		client.onTakeOver(app, DebugStop.At("7", location))
+		assertThat(client.isStopTakenOver).isTrue()
+
+		client.onBreakpointHit(BreakpointHitEvent(app, "7", location))
+		assertThat(client.isStopTakenOver).isFalse()
+
+		client.onTakeOver(app, DebugStop.At("7", location))
+		client.onStep(StepEvent(app, "7", location))
+		assertThat(client.isStopTakenOver).isFalse()
 	}
 
 	private fun thread(id: String): ThreadInfo {

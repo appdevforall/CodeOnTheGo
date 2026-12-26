@@ -80,6 +80,15 @@ class IDEDebugClientImpl(
 			viewModel.setConnectionState(value)
 		}
 
+	/**
+	 * True while the current breakpoint stop was taken over from an earlier editor. The user has just
+	 * opened this editor, so it is not brought to the front again: that second resume lands while the
+	 * project opens and leaves the editor showing a build that never ends (ADFA-7758).
+	 */
+	@Volatile
+	var isStopTakenOver = false
+		private set
+
 	val debugeePackage: String
 		get() = viewModel.debugeePackage
 
@@ -281,6 +290,7 @@ class IDEDebugClientImpl(
 	override fun onBreakpointHit(event: BreakpointHitEvent) {
 		logger.debug("onBreakpointHit: {}", event)
 
+		isStopTakenOver = false
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -288,6 +298,7 @@ class IDEDebugClientImpl(
 	override fun onStep(event: StepEvent) {
 		logger.debug("onStep: {}", event)
 
+		isStopTakenOver = false
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -341,6 +352,8 @@ class IDEDebugClientImpl(
 			}
 
 			is DebugStop.At -> {
+				// Before the state: the editor reads this when the state changes.
+				isStopTakenOver = true
 				connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 				launchUpdateThreadInfo(client, stop.threadId) { openLocation(stop.location) }
 			}
