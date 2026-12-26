@@ -849,7 +849,6 @@
   <string name="summary_open_source_licenses">Ver licenças de código aberto.</string>
   <string name="idepref_jdkVersion_title">Versão do JDK</string>
   <string name="idepref_jdkVersion_summary">Selecionada atualmente: %1$s (requer reinicialização se for alterada)</string>
-  <string name="ide_setup_in_progress">A configuração está em andamento</string>
   <string name="ide_setup_complete">Configuração do Code on the Go concluída.</string>
   <string name="msg_complete_ide_setup">Conclua a configuração da IDE para continuar.</string>
   <string name="debugger_title">Depurador</string>

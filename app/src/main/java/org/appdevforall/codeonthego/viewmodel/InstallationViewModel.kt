@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.viewmodel
 
 import android.content.Context
 import android.os.StatFs
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.sentry.Sentry
@@ -18,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
+import org.appdevforall.codeonthego.assets.SetupProgress
 import org.appdevforall.codeonthego.events.InstallationEvent
 import org.appdevforall.codeonthego.models.StorageInfo
 import org.appdevforall.codeonthego.resources.R
@@ -43,8 +45,20 @@ class InstallationViewModel(
 	private val _state = MutableStateFlow<InstallationState>(InstallationPending)
 	val state: StateFlow<InstallationState> = _state.asStateFlow()
 
-	private val _installationProgress = MutableStateFlow("")
-	val installationProgress: StateFlow<String> = _installationProgress.asStateFlow()
+	private val _installationProgress = MutableStateFlow<SetupProgress?>(null)
+	val installationProgress: StateFlow<SetupProgress?> = _installationProgress.asStateFlow()
+
+	/** When the running setup started, on the [SystemClock.elapsedRealtime] clock. */
+	var setupStartedAt = 0L
+		private set
+
+	/**
+	 * True while setup runs and after it failed. The JDK and the SDK are in place minutes before setup
+	 * ends, and a failure can delete the JDK while the provider still lists it, so finding both proves
+	 * nothing in these states.
+	 */
+	val isSetupUnfinished: Boolean
+		get() = _state.value is Installing || _state.value is InstallationError
 
 	private val _events = MutableSharedFlow<InstallationEvent>()
 	val events = _events.asSharedFlow()
@@ -63,9 +77,12 @@ class InstallationViewModel(
 			return
 		}
 
-		// Set before launching: callers wait for the next Complete/Error with state.first {}, and
-		// on a retry a stale InstallationError from the previous attempt would end that wait
-		// before this run even starts, leaving no progress and no navigation on success.
+		val isRetry = isSetupUnfinished
+
+		// Set before launching, so that a retry shows its progress at once instead of the previous
+		// attempt's error, and OnboardingActivity knows not to leave while setup runs.
+		_installationProgress.value = null
+		setupStartedAt = SystemClock.elapsedRealtime()
 		_state.update { Installing() }
 
 		viewModelScope.launch {
@@ -73,7 +90,7 @@ class InstallationViewModel(
 				_state.update { InstallationError(context.getString(R.string.title_installation_failed)) }
 				return@launch
 			}
-			if (withContext(ioDispatcher) { checkToolsIsInstalled() }) {
+			if (!isRetry && withContext(ioDispatcher) { checkToolsIsInstalled() }) {
 				// Tools already installed
 				_state.update { InstallationComplete }
 				return@launch
@@ -83,8 +100,7 @@ class InstallationViewModel(
 					val result =
 						withStopWatch("Assets installation") {
 							AssetsInstallationHelper.install(context) { progress ->
-								log.debug("Assets installation progress: {}", progress.message)
-								_installationProgress.value = progress.message
+								_installationProgress.value = progress
 							}
 						}
 
@@ -128,9 +144,9 @@ class InstallationViewModel(
 		}
 	}
 
-	fun isSetupComplete(): Boolean = checkToolsIsInstalled()
+	fun isSetupComplete(): Boolean = !isSetupUnfinished && checkToolsIsInstalled()
 
-	suspend fun isSetupCompleteAsync(): Boolean = withContext(ioDispatcher) { checkToolsIsInstalled() }
+	suspend fun isSetupCompleteAsync(): Boolean = !isSetupUnfinished && withContext(ioDispatcher) { checkToolsIsInstalled() }
 
 	private fun checkToolsIsInstalled(): Boolean =
 		IJdkDistributionProvider.getInstance().installedDistributions.isNotEmpty() &&

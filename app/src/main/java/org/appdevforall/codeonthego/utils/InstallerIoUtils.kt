@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.utils
 
 import android.content.Context
 import com.aayushatharva.brotli4j.decoder.BrotliInputStream
+import java.io.InputStream
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -28,8 +29,9 @@ internal fun writeBrotliAssetToPath(
 	context: Context,
 	assetPath: String,
 	destPath: Path,
+	wrap: (InputStream) -> InputStream = { it },
 ) {
-	context.assets.open(assetPath).use { assetStream ->
+	wrap(context.assets.open(assetPath)).use { assetStream ->
 		BrotliInputStream(assetStream).use { brotli ->
 			Files.newOutputStream(destPath).use { output ->
 				brotli.copyTo(output)

@@ -1,15 +1,20 @@
 package org.appdevforall.codeonthego.viewmodel
 
 import android.content.Context
+import android.os.SystemClock
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
 import org.appdevforall.codeonthego.assets.AssetsInstallerProgressConsumer
 import org.junit.After
@@ -44,6 +49,9 @@ class InstallationViewModelRetryTest {
 			coEvery { viewModel.checkStorageAndNotify(any()) } returns true
 			every { viewModel["checkToolsIsInstalled"]() } returns false
 
+			mockkStatic(SystemClock::class)
+			every { SystemClock.elapsedRealtime() } returns 0L
+
 			mockkObject(AssetsInstallationHelper)
 			coEvery {
 				AssetsInstallationHelper.install(any(), any<AssetsInstallerProgressConsumer>())
@@ -58,5 +66,35 @@ class InstallationViewModelRetryTest {
 			viewModel.startIdeSetup(ctx)
 
 			assertThat(viewModel.state.value).isInstanceOf(InstallationState.Installing::class.java)
+		}
+
+	@Test
+	fun `retry after a failed install runs setup again although the tools look installed`() =
+		runTest(mainDispatcherRule.testDispatcher) {
+			val viewModel = spyk(InstallationViewModel(ioDispatcher = mainDispatcherRule.testDispatcher))
+			coEvery { viewModel.checkStorageAndNotify(any()) } returns true
+			// The provider's list goes stale when the failure deletes the JDK it had found.
+			every { viewModel["checkToolsIsInstalled"]() } returns false andThen true
+
+			mockkStatic(SystemClock::class)
+			every { SystemClock.elapsedRealtime() } returns 0L
+
+			mockkObject(AssetsInstallationHelper)
+			coEvery {
+				AssetsInstallationHelper.install(any(), any<AssetsInstallerProgressConsumer>())
+			} returns AssetsInstallationHelper.Result.Failure(null, "failed", shouldReportToGlitchTip = false)
+
+			viewModel.startIdeSetup(ctx)
+			advanceUntilIdle()
+
+			assertThat(viewModel.isSetupUnfinished).isTrue()
+			assertThat(viewModel.isSetupCompleteAsync()).isFalse()
+
+			viewModel.startIdeSetup(ctx)
+			advanceUntilIdle()
+
+			coVerify(exactly = 2) {
+				AssetsInstallationHelper.install(any(), any<AssetsInstallerProgressConsumer>())
+			}
 		}
 }

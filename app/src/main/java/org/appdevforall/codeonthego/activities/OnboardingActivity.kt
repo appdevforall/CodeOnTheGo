@@ -24,6 +24,7 @@ import android.view.ViewTreeObserver
 import android.view.animation.Animation
 import android.view.animation.AnimationUtils
 import android.widget.ImageButton
+import androidx.activity.viewModels
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -59,9 +60,11 @@ import org.appdevforall.codeonthego.utils.isAtLeastV
 import org.appdevforall.codeonthego.utils.isSystemInDarkMode
 import org.appdevforall.codeonthego.utils.isTestMode
 import org.appdevforall.codeonthego.utils.resolveAttr
+import org.appdevforall.codeonthego.viewmodel.InstallationViewModel
 import org.slf4j.LoggerFactory
 
 class OnboardingActivity : AppIntro2() {
+	private val installationViewModel: InstallationViewModel by viewModels()
 	private var listJdkInstallationsJob: Job? = null
 	private lateinit var feedbackButton: FloatingActionButton
 	private var feedbackButtonManager: FeedbackButtonManager? = null
@@ -155,7 +158,7 @@ class OnboardingActivity : AppIntro2() {
 			return
 		}
 
-		if (!PermissionsHelper.areAllPermissionsGranted(this) || !checkToolsIsInstalled()) {
+		if (installationViewModel.isSetupUnfinished || !PermissionsHelper.areAllPermissionsGranted(this) || !checkToolsIsInstalled()) {
 			addSlide(PermissionsFragment.newInstance(this))
 		}
 	}
@@ -254,10 +257,13 @@ class OnboardingActivity : AppIntro2() {
 	// The deep-link gate asks the weaker on-disk question because it runs on a cold-start main
 	// thread and cannot wait -- see SetupState.kt.
 	private fun isSetupCompleted(): Boolean =
-		checkToolsIsInstalled() &&
+		!installationViewModel.isSetupUnfinished &&
+			checkToolsIsInstalled() &&
 			PermissionsHelper.areAllPermissionsGranted(this)
 
 	internal fun navigateToMain() {
+		// Both onResume and PermissionsFragment come here when setup has ended.
+		if (isFinishing) return
 		startActivity(Intent(this, MainActivity::class.java))
 		finish()
 	}
