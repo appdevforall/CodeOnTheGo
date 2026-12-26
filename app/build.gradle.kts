@@ -10,6 +10,7 @@ import com.android.tools.r8.DiagnosticsLevel
 import com.android.tools.r8.diagnostic.MissingDefinitionsDiagnostic
 import com.android.tools.r8.tracereferences.TraceReferences
 import com.android.tools.r8.tracereferences.TraceReferencesCommand
+import com.android.tools.r8.tracereferences.TraceReferencesConsumer
 import com.android.tools.r8.tracereferences.TraceReferencesKeepRules
 import com.itsaky.androidide.build.config.BuildConfig
 import com.itsaky.androidide.desugaring.utils.JavaIOReplacements.applyJavaIOReplacements
@@ -1040,19 +1041,19 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 
 		val output = keepRules.get().asFile
 		output.parentFile.mkdirs()
-		val missing = MissingDefinitions(inApp)
+		val consumer = MissingMembers(TraceReferencesKeepRules.builder().setOutputPath(output.toPath()).build(), inApp)
 		TraceReferences.run(
 			TraceReferencesCommand
-				.builder(missing)
+				.builder(IgnoreMissingDefinitions)
 				.addLibraryFiles(bootClasspath.files.map { it.toPath() })
 				.addTargetFiles(appJar.toPath())
 				.addSourceFiles(compilerJar.toPath())
-				.setConsumer(TraceReferencesKeepRules.builder().setOutputPath(output.toPath()).build())
+				.setConsumer(consumer)
 				.build(),
 		)
-		check(missing.inAppClasses.isEmpty()) {
+		check(consumer.missing.isEmpty()) {
 			"The Java compiler uses these, but the app's version of the class does not have them:\n" +
-				missing.inAppClasses.joinToString("\n")
+				consumer.missing.joinToString("\n")
 		}
 		logger.lifecycle("Traced ${traced.size} classes of the Java compiler to ${output.absolutePath}")
 	}
@@ -1089,27 +1090,47 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 		return names
 	}
 
-	/**
-	 * Lets the trace go on when a class is missing: the compiler's libraries name optional classes that
-	 * neither APK has. Collects the members that are missing from a class that the app does have.
-	 */
-	private class MissingDefinitions(
-		private val inApp: Set<String>,
-	) : DiagnosticsHandler {
-		val inAppClasses = mutableListOf<String>()
-
+	/** The compiler's libraries name optional classes that neither APK has. */
+	private object IgnoreMissingDefinitions : DiagnosticsHandler {
 		override fun modifyDiagnosticsLevel(
 			level: DiagnosticsLevel,
 			diagnostic: Diagnostic,
-		): DiagnosticsLevel {
-			if (diagnostic !is MissingDefinitionsDiagnostic) return level
-			diagnostic.missingDefinitions.forEach { missing ->
-				val holder =
-					missing.asMissingMethod()?.methodReference?.holderClass
-						?: missing.asMissingField()?.fieldReference?.holderClass
-				if (holder != null && "${holder.binaryName}.class" in inApp) inAppClasses += missing.diagnosticMessage
-			}
-			return DiagnosticsLevel.NONE
+		) = if (diagnostic is MissingDefinitionsDiagnostic) DiagnosticsLevel.NONE else level
+	}
+
+	/**
+	 * Passes all references on to [rules] and collects the members that our own classes, or the
+	 * compiler's, do not have in the app. Libraries are left out: the compiler's APK has parts of older
+	 * androidx versions, which never run.
+	 */
+	private class MissingMembers(
+		rules: TraceReferencesConsumer,
+		private val inApp: Set<String>,
+	) : TraceReferencesConsumer.ForwardingConsumer(rules) {
+		val missing = sortedSetOf<String>()
+
+		override fun acceptField(
+			field: TraceReferencesConsumer.TracedField,
+			handler: DiagnosticsHandler,
+		) {
+			if (field.isMissingDefinition) collect(field.reference.holderClass.binaryName, field.reference)
+			super.acceptField(field, handler)
+		}
+
+		override fun acceptMethod(
+			method: TraceReferencesConsumer.TracedMethod,
+			handler: DiagnosticsHandler,
+		) {
+			if (method.isMissingDefinition) collect(method.reference.holderClass.binaryName, method.reference)
+			super.acceptMethod(method, handler)
+		}
+
+		private fun collect(
+			holder: String,
+			member: Any,
+		) {
+			val ours = listOf("org/appdevforall/", "openjdk/", "jdkx/").any(holder::startsWith)
+			if (ours && "$holder.class" in inApp) missing += member.toString()
 		}
 	}
 }
