@@ -472,6 +472,8 @@ class IDEDebugClientImpl(
 		breakpoints.highlightLocation(file, position.line)
 
 		withContext(Dispatchers.Main.immediate) {
+			// A recreated editor reopens its saved tabs, and would select one of them over this file.
+			activity.awaitTabRestore()
 			activity.openFileAndSelect(
 				file = targetFile,
 				selection =

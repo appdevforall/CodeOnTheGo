@@ -50,7 +50,9 @@ import com.google.gson.JsonSyntaxException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.adfa.constants.CONTENT_KEY
@@ -189,6 +191,9 @@ open class EditorHandlerActivity :
 	}
 
 	protected val isOpenedFilesSaved = AtomicBoolean(false)
+
+	// Main thread only.
+	private var tabRestore: Job? = null
 
 	private val fileTimestamps = ConcurrentHashMap<String, Long>()
 
@@ -757,6 +762,7 @@ open class EditorHandlerActivity :
 		reloadChangedPluginLanguages()
 
 		lifecycleScope.launch {
+			tabRestore = coroutineContext.job
 			try {
 				val prefs = (application as BaseApplication).prefManager
 				val jsonCache =
@@ -775,10 +781,10 @@ open class EditorHandlerActivity :
 					withContext(Dispatchers.Default) {
 						Gson().fromJson(jsonCache, OpenedFilesCache::class.java)
 					}
-				onReadOpenedFilesCache(cache)
 
-				// Clear the preference so it's only loaded once per cold restore
+				// Cleared before the tabs open, so this can't erase what an onPause meanwhile saves.
 				withContext(Dispatchers.IO) { prefs.putString(PREF_KEY_OPEN_FILES_CACHE, null) }
+				onReadOpenedFilesCache(cache)
 			} catch (err: CancellationException) {
 				throw err
 			} catch (err: JsonSyntaxException) {
@@ -826,7 +832,12 @@ open class EditorHandlerActivity :
 		}
 	}
 
-	private fun onReadOpenedFilesCache(cache: OpenedFilesCache?) {
+	/** Waits until the saved tabs are open again, so a file opened next stays selected. */
+	suspend fun awaitTabRestore() {
+		tabRestore?.join()
+	}
+
+	private suspend fun onReadOpenedFilesCache(cache: OpenedFilesCache?) {
 		cache ?: return
 
 		val currentProjectPath = ProjectManagerImpl.getInstance().projectDirPath
@@ -835,11 +846,11 @@ open class EditorHandlerActivity :
 			return
 		}
 
-		lifecycleScope.launch(Dispatchers.IO) {
+		withContext(Dispatchers.IO) {
 			val existingFiles = cache.allFiles.filter { File(it.filePath).exists() }
 			val selectedFileExists = File(cache.selectedFile).exists()
 
-			if (existingFiles.isEmpty()) return@launch
+			if (existingFiles.isEmpty()) return@withContext
 
 			withContext(Dispatchers.Main) {
 				if (contentOrNull == null) return@withContext
