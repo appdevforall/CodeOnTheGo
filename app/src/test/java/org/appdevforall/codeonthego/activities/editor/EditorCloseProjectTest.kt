@@ -106,9 +106,12 @@ class EditorCloseProjectTest {
 		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
 		ProjectManagerImpl.getInstance().projectPath = previousProjectPath
 		// A write cut off by close() can stay suspended, and the next test then never sees this scope idle.
-		waitUntil("the background writes finish") { isIdle(ProcessLifecycleOwner.get().lifecycleScope) }
-		room.close()
-		if (startedKoin) stopKoin()
+		try {
+			waitUntil("the background writes finish") { isIdle(ProcessLifecycleOwner.get().lifecycleScope) }
+		} finally {
+			room.close()
+			if (startedKoin) stopKoin()
+		}
 	}
 
 	@Test

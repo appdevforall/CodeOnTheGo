@@ -484,7 +484,9 @@ class EditorViewModel : ViewModel() {
 		index: Int,
 		newFile: File,
 	) = updateFiles { files ->
+		val oldFile = files[index]
 		files[index] = newFile
+		if (getCurrentFile() == oldFile) mCurrentFile.value = index to newFile
 	}
 
 	/**

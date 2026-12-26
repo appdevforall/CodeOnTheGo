@@ -65,6 +65,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowSettings
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
@@ -304,6 +305,53 @@ class EditorFileSizeLimitTest {
 
 		assertThat(accepted).isTrue()
 		coVerify(exactly = 1) { editedView.save() }
+	}
+
+	@Test
+	fun `a plugin saves the current file when a tab before it closes behind a plugin tab`() {
+		addFileTab(tempFolder.newFile("big.txt"))
+		val edited = tempFolder.newFile("edited.txt")
+		val editedView = addFileTab(edited, modified = true)
+		val otherView = addFileTab(tempFolder.newFile("other.txt"), modified = true)
+		listOf(editedView, otherView).forEach { coEvery { it.save() } returns true }
+		activity.editorViewModel.setCurrentFile(1, edited)
+		selectNewPluginTab()
+		val provider = EditorProviderImpl(activity)
+
+		try {
+			waitForCoroutinesOf {
+				activity.closeFile(0) {}
+				assertThat(provider.saveCurrentFile()).isTrue()
+			}
+		} finally {
+			provider.dispose()
+		}
+
+		coVerify(exactly = 1) { editedView.save() }
+		coVerify(exactly = 0) { otherView.save() }
+	}
+
+	@Test
+	fun `a plugin's failed save does not crash the app`() {
+		val edited = tempFolder.newFile("edited.txt")
+		val view = addFileTab(edited, modified = true)
+		coEvery { view.save() } throws IOException("disk full")
+		activity.editorViewModel.setCurrentFile(0, edited)
+		val provider = EditorProviderImpl(activity)
+		val uncaught = mutableListOf<Throwable>()
+		val mainHandler = Thread.currentThread().uncaughtExceptionHandler
+		Thread.currentThread().setUncaughtExceptionHandler { _, e -> uncaught += e }
+
+		try {
+			waitForCoroutinesOf { assertThat(provider.saveCurrentFile()).isTrue() }
+		} finally {
+			Thread.currentThread().uncaughtExceptionHandler = mainHandler
+			provider.dispose()
+		}
+
+		coVerify(exactly = 1) { view.save() }
+		assertThat(uncaught).isEmpty()
+		assertThat(activity.areFilesSaving()).isFalse()
 	}
 
 	@Test
@@ -641,6 +689,24 @@ class EditorFileSizeLimitTest {
 		)
 		return view
 	}
+
+	/** Adds a plugin tab after the file tabs and selects it, as opening one does. */
+	private fun selectNewPluginTab() {
+		val tabs = binding.content.tabs
+		val position = tabs.tabCount
+		activityField<MutableMap<String, Int>>("pluginTabIndices")["plugin"] = position
+		activityField<MutableMap<Int, String>>("tabIndexToPluginId")[position] = "plugin"
+		val tab = tabs.newTab()
+		tabs.addTab(tab)
+		tabs.selectTab(tab)
+	}
+
+	@Suppress("UNCHECKED_CAST")
+	private fun <T> activityField(name: String): T =
+		EditorHandlerActivity::class.java
+			.getDeclaredField(name)
+			.apply { isAccessible = true }
+			.get(activity) as T
 
 	private fun assertNotReloaded(view: CodeEditorView) {
 		val editor = view.editor!!

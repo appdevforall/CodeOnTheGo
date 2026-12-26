@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.lifecycle.lifecycleScope
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.widget.CodeEditor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
@@ -249,12 +250,21 @@ class EditorProviderImpl(
 
 	override fun saveCurrentFile(): Boolean {
 		val activity = activity() ?: return false
-		if (activity.editorViewModel.getCurrentFileIndex() < 0) return false
+		if (activity.editorViewModel.getCurrentFile() == null) return false
 		activity.lifecycleScope.launch {
 			// Read here, on the main thread, where saveResult looks up its editor in the same step: a
 			// plugin can call this off the main thread, and a tab can close or be renamed before this
-			// runs.
-			activity.saveResult(activity.editorViewModel.getCurrentFileIndex(), SaveResult())
+			// runs. By file, because the current index is not updated when an earlier tab closes
+			// while a plugin tab is selected.
+			val file = activity.editorViewModel.getCurrentFile() ?: return@launch
+			try {
+				activity.saveResult(activity.findIndexOfEditorByFile(file), SaveResult())
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Exception) {
+				// A failed write is thrown, and uncaught it would crash the app and lose the text.
+				log.error("Failed to save {}", file.name, e)
+			}
 		}
 		return true
 	}
