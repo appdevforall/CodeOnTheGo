@@ -351,8 +351,8 @@ internal fun KtLspTestEnvironment.closeInWriteAction() {
  * Locates the kotlin-android embeddable JAR that serves as the IntelliJ plugin
  * root for the Analysis API.
  *
- * The JAR is cached by the `externalAssets` Gradle plugin under the name
- * `kt-android.jar` (derived from `jarDependency("kt-android")`).  We find it
+ * The JAR is `kt-android-stripped.jar`, which `:subprojects:kotlin-analysis-api`'s
+ * `stripKtAndroidJar` task builds from the downloaded `kt-android.jar`.  We find it
  * on the test classpath by name, which works reliably under both plain-JVM and
  * Robolectric classloaders.  A reflection-based fallback handles any environment
  * where the JAR name differs.
@@ -364,8 +364,8 @@ private fun findIntellijPluginRoot(): Path {
 		.split(java.io.File.pathSeparator)
 		.map { Path.of(it) }
 		.firstOrNull {
-			// named 'kt-android.jar' when added by external assets plugins
-			it.name == "kt-android.jar" ||
+			// built by stripKtAndroidJar in :subprojects:kotlin-analysis-api
+			it.name == "kt-android-stripped.jar" ||
 
 				// for local builds, named 'analysis-api-standalone-embeddable-for-ide-X.X.X-SNAPSHOT.jar'
 				it.name.matches("analysis-api-standalone-embeddable-for-ide.*\\.jar".toRegex())
@@ -384,7 +384,7 @@ private fun findIntellijPluginRoot(): Path {
 		path
 	} catch (e: Exception) {
 		error(
-			"Cannot locate kt-android.jar on the test classpath. " +
+			"Cannot locate kt-android-stripped.jar on the test classpath. " +
 				"Ensure the subprojects.kotlinAnalysisApi dependency is included in testImplementation. " +
 				"Also verify that the JAR file name matches expected names. " +
 				"(reflection fallback also failed: ${e.message})",

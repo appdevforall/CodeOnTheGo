@@ -10,9 +10,9 @@
 # jar's own descriptors rather than guessing at attribute names, so it
 # survives IntelliJ bean types that don't use "implementationClass":
 #
-#   1. Build the module once so the jar is cached, then extract its
-#      descriptors (path/URL come from this module's build.gradle.kts):
-#        JAR=build/externalAssetsCache/kt-android.jar
+#   1. Run this module's stripKtAndroidJar task, then extract the
+#      descriptors of the jar that ships (see build.gradle.kts):
+#        JAR=build/ktAndroidStripped/kt-android-stripped.jar
 #        unzip -o "$JAR" 'META-INF/services/*' 'META-INF/Core.xml' \
 #          'META-INF/CoreImpl.xml' 'META-INF/JavaPsiPlugin.xml' \
 #          'META-INF/analysis-api/*.xml' 'META-INF/extensions/*.xml' \
