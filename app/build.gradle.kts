@@ -1004,7 +1004,7 @@ val pluginApiKeepRules =
 	}
 
 // The Java compiler loads from its own APK through a DexClassLoader that asks the app first, so R8
-// never sees what it uses here: methods, fields and strings. Without these rules a release build
+// never sees what it uses here: methods, fields and string IDs. Without these rules a release build
 // loses them, and Java support fails when it runs (ADFA-5053).
 abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 	@get:Classpath
@@ -1034,18 +1034,26 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 		check("org/appdevforall/codeonthego/lsp/java/compiler/JavaCompilerSessionFactoryImpl.class" in traced) {
 			"The Java compiler's classes are missing, so what they use in the app would ship unprotected."
 		}
+		check("org/appdevforall/codeonthego/lsp/java/loader/JavaCompilerLoader.class" in inApp) {
+			"The app's classes are missing, so nothing would protect what the Java compiler uses in them."
+		}
 
 		val output = keepRules.get().asFile
 		output.parentFile.mkdirs()
+		val missing = MissingDefinitions(inApp)
 		TraceReferences.run(
 			TraceReferencesCommand
-				.builder(IgnoreMissingDefinitions)
+				.builder(missing)
 				.addLibraryFiles(bootClasspath.files.map { it.toPath() })
 				.addTargetFiles(appJar.toPath())
 				.addSourceFiles(compilerJar.toPath())
 				.setConsumer(TraceReferencesKeepRules.builder().setOutputPath(output.toPath()).build())
 				.build(),
 		)
+		check(missing.inAppClasses.isEmpty()) {
+			"The Java compiler uses these, but the app's version of the class does not have them:\n" +
+				missing.inAppClasses.joinToString("\n")
+		}
 		logger.lifecycle("Traced ${traced.size} classes of the Java compiler to ${output.absolutePath}")
 	}
 
@@ -1081,12 +1089,28 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 		return names
 	}
 
-	/** The compiler's libraries name optional classes that neither APK has. */
-	private object IgnoreMissingDefinitions : DiagnosticsHandler {
+	/**
+	 * Lets the trace go on when a class is missing: the compiler's libraries name optional classes that
+	 * neither APK has. Collects the members that are missing from a class that the app does have.
+	 */
+	private class MissingDefinitions(
+		private val inApp: Set<String>,
+	) : DiagnosticsHandler {
+		val inAppClasses = mutableListOf<String>()
+
 		override fun modifyDiagnosticsLevel(
 			level: DiagnosticsLevel,
 			diagnostic: Diagnostic,
-		) = if (diagnostic is MissingDefinitionsDiagnostic) DiagnosticsLevel.NONE else level
+		): DiagnosticsLevel {
+			if (diagnostic !is MissingDefinitionsDiagnostic) return level
+			diagnostic.missingDefinitions.forEach { missing ->
+				val holder =
+					missing.asMissingMethod()?.methodReference?.holderClass
+						?: missing.asMissingField()?.fieldReference?.holderClass
+				if (holder != null && "${holder.binaryName}.class" in inApp) inAppClasses += missing.diagnosticMessage
+			}
+			return DiagnosticsLevel.NONE
+		}
 	}
 }
 
