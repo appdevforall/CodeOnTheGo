@@ -174,7 +174,12 @@ class AutoFixImportsAction : BaseJavaCodeAction() {
 		result: Result,
 	) {
 		val path = data.requirePath()
-		val compiler = data.requireCompiler()
+		// On the main thread (postExec or the class chooser).
+		val compiler =
+			data.compilerIfReady() ?: run {
+				onPerformCodeActionFailed(data)
+				return
+			}
 		val client =
 			data.getLanguageClient()
 				?: run {

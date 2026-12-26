@@ -40,6 +40,7 @@ import org.appdevforall.codeonthego.lsp.java.JavaCompilerProvider
 import org.appdevforall.codeonthego.lsp.java.actions.BaseJavaCodeAction
 import org.appdevforall.codeonthego.lsp.java.compiler.CompileTask
 import org.appdevforall.codeonthego.lsp.java.compiler.CompilerProvider
+import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService
 import org.appdevforall.codeonthego.lsp.java.parser.ParseTask
 import org.appdevforall.codeonthego.lsp.java.rewrite.AddImport
 import org.appdevforall.codeonthego.lsp.java.utils.EditHelper
@@ -300,6 +301,7 @@ class OverrideSuperclassMethodsAction : BaseJavaCodeAction() {
 			runOnUiThread {
 				performEdits(
 					data,
+					compiler,
 					sb,
 					imports,
 					EditHelper.insertAtEndOfClass(task.task, task.root(file), classTree),
@@ -310,12 +312,12 @@ class OverrideSuperclassMethodsAction : BaseJavaCodeAction() {
 
 	private fun performEdits(
 		data: ActionData,
+		compiler: JavaCompilerService,
 		sb: StringBuilder,
 		imports: MutableSet<String>,
 		position: Position,
 	) {
-		val compiler =
-			JavaCompilerProvider.forFile(data.requireFile()) ?: return
+		// On the main thread: reuses overrideMethods()'s compiler rather than wait on the lifecycle lock.
 		val editor = data[CodeEditor::class.java]!!
 		val file = data.requirePath()
 		val text = editor.text
