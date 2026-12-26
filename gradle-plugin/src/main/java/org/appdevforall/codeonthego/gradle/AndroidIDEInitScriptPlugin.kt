@@ -69,6 +69,7 @@ class AndroidIDEInitScriptPlugin : Plugin<Gradle> {
 	override fun apply(target: Gradle) {
 		removeDaemonLogs(target)
 		redirectBuildOutput(target)
+		target.skipLintWhenUnavailable(logger)
 
 		target.beforeSettings { settings ->
 			settings.addLocalMavenRepoToBuildscript(logger)
