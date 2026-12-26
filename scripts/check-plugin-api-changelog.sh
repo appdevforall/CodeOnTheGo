@@ -9,7 +9,8 @@
 #   - that bucket must not hold an entry a release tag already ships. When a release is tagged, the
 #     next plugin API change renames the bucket to "### <tag> — <date>" and opens a new unreleased one.
 # A change with nothing for plugin authors (a comment, a reformat) opts out with a commit trailer
-# that gives a reason:  Plugin-API-Changelog: none - <reason>
+# that gives a reason, on every commit that touches the plugin API:
+#   Plugin-API-Changelog: none - <reason>
 # Exit 2 on bad usage or when git cannot read the refs.
 #
 # Gaps: behaviour that plugins see but that lives outside plugin-api/ (plugin-manager, termux, app
@@ -40,9 +41,14 @@ fi
 echo "Plugin API files changed:"
 echo "$api_files" | sed 's/^/  /'
 
-optout=$(git log --format=%B "$base..$head_ref" | grep -iE '^Plugin-API-Changelog:[[:space:]]*none[[:space:]]*-[[:space:]]*[^[:space:]]' | head -1)
-if [ -n "$optout" ]; then
-	echo "Opted out: $optout"
+# The opt-out holds only if every commit that touches the plugin API carries the trailer, so a
+# trailer on a comment fix does not cover a later API change on the same branch.
+optout=1
+for c in $(git log --no-merges --format=%H "$base..$head_ref" -- plugin-api/src/main plugin-api/api); do
+	git log -1 --format=%B "$c" | grep -qiE '^Plugin-API-Changelog:[[:space:]]*none[[:space:]]*-[[:space:]]*[^[:space:]]' || optout=0
+done
+if [ "$optout" = 1 ]; then
+	echo "Opted out: every commit that touches the plugin API carries Plugin-API-Changelog: none - <reason>."
 	exit 0
 fi
 
@@ -70,14 +76,15 @@ done
 Add one there (see the Legend in $changelog), or, if plugin authors see no change, add the commit trailer
 Plugin-API-Changelog: none - <reason>"
 
-# Stale bucket: an entry already in a release tag means the bucket shipped and was never renamed.
-for key in $(echo "$file" | sed -n "$((top_start + 1)),${top_end}p" | grep -oE '^- \*\*.*_\(ADFA-[0-9]+' | grep -oE 'ADFA-[0-9]+$' | sort -u); do
-	sha=$(git log --reverse --format=%H -S"_($key" "$head_ref" -- "$changelog" | head -1)
-	[ -n "$sha" ] || continue
-	tag=$(git tag --list --contains "$sha" | grep -E '^[0-9]{2}\.[0-9]{2}$' | sort -V | head -1)
-	[ -z "$tag" ] || fail "the $key entry under '$top_heading' already shipped in $tag ($(git log -1 --format=%cs "$tag")).
+# Stale bucket: an entry line the newest release tag already holds shipped in that tag, so the
+# bucket was never renamed.
+tag=$(git tag --list | grep -E '^[0-9]{2}\.[0-9]{2}$' | sort -V | tail -1)
+if [ -n "$tag" ] && tagged=$(git show "$tag:$changelog" 2>/dev/null); then
+	shipped=$(echo "$file" | sed -n "$((top_start + 1)),${top_end}p" | grep -E '^- \*\*' | grep -xF -f <(echo "$tagged") | head -1)
+	[ -z "$shipped" ] || fail "an entry under '$top_heading' already shipped in $tag ($(git log -1 --format=%cs "$tag")):
+$shipped
 Rename that bucket to '### $tag — <date>', move any entry $tag does not contain to a new
 '### YY.WW — unreleased' bucket above it, and put this change's entry there (see 'Regenerating this doc')."
-done
+fi
 
 echo "Changelog entry found under: $top_heading"

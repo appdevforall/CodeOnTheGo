@@ -54,7 +54,7 @@ These look source-compatible but break already-built `.cgp` plugins:
 
 - [ ] Is the change to `:plugin-api` (or a manifest key / permission string / format) actually necessary? Prefer additive over breaking.
 - [ ] If it breaks compatibility, is that called out explicitly in the PR — what breaks, who's affected, why it's worth it?
-- [ ] Recorded in [PLUGIN_API_CHANGELOG.md](PLUGIN_API_CHANGELOG.md) under its top `### YY.WW — unreleased` bucket. CI enforces this for any change under `plugin-api/src/main/` or `plugin-api/api/` (`scripts/check-plugin-api-changelog.sh`); a change plugin authors cannot see opts out with the commit trailer `Plugin-API-Changelog: none - <reason>`. A change outside `plugin-api/` that plugins see (manifest keys, permission strings, loading rules, service behaviour) is not detected: add its entry yourself.
+- [ ] Recorded in [PLUGIN_API_CHANGELOG.md](PLUGIN_API_CHANGELOG.md) under its top `### YY.WW — unreleased` bucket. CI enforces this for any change under `plugin-api/src/main/` or `plugin-api/api/` (`scripts/check-plugin-api-changelog.sh`); a change plugin authors cannot see opts out with the commit trailer `Plugin-API-Changelog: none - <reason>` on each commit that touches those paths. A change outside `plugin-api/` that plugins see (manifest keys, permission strings, loading rules, service behaviour) is not detected: add its entry yourself.
 - [ ] Impact-checked against the example plugins under `plugins/` in the external `addons` repo — `APK-Analyzer`, `Markdown-Previewer`, `Keystore-Generator`, and, for significant changes, the rest (e.g. `AI-Core`): do they still compile and load?
 - [ ] Version gating (`plugin.min_ide_version` / `plugin.max_ide_version`) considered if runtime behavior changes.
 

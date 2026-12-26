@@ -839,7 +839,8 @@ job, which the required "Build Universal APK" check waits on). For any change un
   change after a release renames the bucket as above.
 
 A change plugin authors cannot see (a comment, a reformat) opts out with a commit
-trailer that gives a reason: `Plugin-API-Changelog: none - <reason>`. The gate cannot
+trailer that gives a reason, `Plugin-API-Changelog: none - <reason>`, on every commit
+that touches those paths. The gate cannot
 see changes outside `plugin-api/` that plugins notice (manifest keys, permission
 strings, plugin-manager loading rules, service behaviour in `app/`): add those entries
 yourself. `scripts/test-check-plugin-api-changelog.sh` is the gate's self-test.

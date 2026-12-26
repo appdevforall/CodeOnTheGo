@@ -104,6 +104,19 @@ echo two >plugin-api/src/main/A.kt
 add_entry ADFA-3 '### 26.02 — 2026-01-08'
 expect "an entry when the top bucket is not unreleased fails" 1
 
+setup follow-up-of-shipped-key
+echo two >plugin-api/src/main/A.kt
+add_entry ADFA-1
+expect "a new entry for a ticket that already shipped another entry passes" 0
+
+setup opt-out-then-api-change
+echo '// comment' >>plugin-api/src/main/A.kt
+git commit -qam "comment
+
+Plugin-API-Changelog: none - comment only"
+echo two >plugin-api/src/main/A.kt
+expect "a trailer on one commit does not cover another commit's API change" 1
+
 if [ "$failures" -gt 0 ]; then
 	echo "$failures case(s) failed"
 	exit 1
