@@ -6,6 +6,7 @@ import io.mockk.unmockkStatic
 import io.mockk.verify
 import io.sentry.Sentry
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.IOException
 import java.nio.file.Files
@@ -20,6 +21,8 @@ class SourceModuleWalkTest : KtLspTest() {
 
 	@Test
 	fun `a folder that cannot be read is skipped and reported, and the rest is listed`() {
+		// The setup needs Linux's path limit of 4096 bytes; macOS rejects each half at 1024.
+		assumeTrue(System.getProperty("os.name") == "Linux")
 		createSourceFile("Kept.kt", "class Kept")
 		val module = env.modules.first { it.isSourceModule }
 
