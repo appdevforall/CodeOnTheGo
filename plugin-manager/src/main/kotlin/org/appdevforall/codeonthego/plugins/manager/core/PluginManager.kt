@@ -1012,7 +1012,14 @@ class PluginManager private constructor(
 		return incomingSig.contentEquals(existingSig)
 	}
 
-	fun uninstallPlugin(pluginId: String): Boolean {
+	/**
+	 * Removes every installed file of [pluginId] and its state. [keepData] keeps the plugin's own data folder
+	 * (PluginContext.getPluginFilesDir), for a caller that installs another build of the same plugin next.
+	 */
+	fun uninstallPlugin(
+		pluginId: String,
+		keepData: Boolean = false,
+	): Boolean {
 		logger.info("=== Starting uninstall for plugin: $pluginId ===")
 
 		// Release sidebar slots reserved by this plugin
@@ -1035,7 +1042,7 @@ class PluginManager private constructor(
 		if (deleted) {
 			removePluginState(pluginId)
 			crashTracker.removeCrashCount(pluginId)
-			cleanupPluginCacheFiles(pluginId)
+			cleanupPluginCacheFiles(pluginId, keepData)
 			lifecycleDispatcher.notifyUninstalled(pluginId)
 			logger.info("Plugin uninstall completed successfully: $pluginId")
 		} else {
@@ -1838,16 +1845,21 @@ class PluginManager private constructor(
 	}
 
 	/**
-	 * Clean up ALL plugin files and cache directories
+	 * Clean up ALL plugin files and cache directories; with [keepData], all but the plugin's data folder
 	 */
-	private fun cleanupPluginCacheFiles(pluginId: String) {
+	private fun cleanupPluginCacheFiles(
+		pluginId: String,
+		keepData: Boolean,
+	) {
 		executeWithErrorHandling("cleanup plugin cache files", pluginId) {
 			logger.debug("Cleaning up ALL files and cache for plugin: $pluginId")
 
-			val pluginDir = File(pluginsDir, pluginId)
-			// No exists() guard: it follows links, so a dangling link would survive.
-			val deleted = pluginDir.deleteWithoutFollowingLinks()
-			logger.debug("Deleted plugin directory: ${pluginDir.absolutePath} (success: $deleted)")
+			if (!keepData) {
+				val pluginDir = File(pluginsDir, pluginId)
+				// No exists() guard: it follows links, so a dangling link would survive.
+				val deleted = pluginDir.deleteWithoutFollowingLinks()
+				logger.debug("Deleted plugin directory: ${pluginDir.absolutePath} (success: $deleted)")
+			}
 
 			File(context.getDir("plugin_icons", Context.MODE_PRIVATE), pluginId).let { dir ->
 				dir.deleteWithoutFollowingLinks()

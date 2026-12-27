@@ -94,6 +94,19 @@ class PluginUninstallTest {
 	}
 
 	@Test
+	fun keepDataKeepsThePluginsDataButNotItsBuildOrCompiledCode() {
+		val build = fakePlugin(File(pluginsDir, "a-0123456789012345.cgp"), "a")
+		val data = file(pluginsDir, "a/run-configurations.json")
+		val compiled = file(oatDir, "arm64/a-0123456789012345.odex")
+
+		assertThat(pluginManager().uninstallPlugin("a", keepData = true)).isTrue()
+
+		assertWithMessage("replacing a build of \"a\" deleted its saved data").that(data.exists()).isTrue()
+		assertThat(build.exists()).isFalse()
+		assertThat(compiled.exists()).isFalse()
+	}
+
+	@Test
 	fun theProfilesOfAPluginInstalledWithAnUpperCaseExtensionAreDeleted() {
 		fakePlugin(File(pluginsDir, "a-0123456789012345.CGP"), "a")
 		val own = listOf(file(oatDir, "a-0123456789012345.CGP.prof"), file(oatDir, "a-0123456789012345.CGP.cur.prof"))
