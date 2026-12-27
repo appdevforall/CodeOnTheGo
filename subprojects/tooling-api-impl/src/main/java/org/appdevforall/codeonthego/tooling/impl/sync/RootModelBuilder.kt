@@ -204,7 +204,7 @@ object RootModelBuilder :
 				return@action projectCacheFile
 			}
 
-		executor.configureFrom(param.clientConfig, initializeParams.buildParams)
+		val progressListener = executor.configureFrom(param.clientConfig, initializeParams.buildParams)
 		applyAndroidModelBuilderProps(executor)
 
 		if (cancellationToken != null) {
@@ -216,7 +216,13 @@ object RootModelBuilder :
 
 		Main.client?.logOutput("Starting build...")
 
-		val cacheFile = executor.run()
+		val cacheFile =
+			try {
+				executor.run()
+			} finally {
+				// The final transform count goes before the result (ADFA-7442).
+				progressListener.flush()
+			}
 		logger.debug("Build action executed")
 
 		return cacheFile

@@ -156,6 +156,7 @@ import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.appdevforall.codeonthego.utils.flashSuccess
 import org.appdevforall.codeonthego.utils.hasVisibleDialog
 import org.appdevforall.codeonthego.utils.isDeepLinkTargetOfOpenProject
+import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
 import org.appdevforall.codeonthego.utils.resolveDeepLinkProject
 import org.appdevforall.codeonthego.utils.resolveWithinDirectory
@@ -212,7 +213,7 @@ open class EditorHandlerActivity :
 	private val keyShortcutDispatcher by lazy { keyShortcutDispatcherFor(keymapStore) }
 
 	private val analyticsManager: IAnalyticsManager by inject()
-	private val recentProjectRepository: RecentProjectRepository by inject()
+	internal val recentProjectRepository: RecentProjectRepository by inject()
 	private val pendingDeepLinkOpen: PendingDeepLinkOpen by inject()
 
 	// The process-wide scope from AppModule, used by saveAllAsync and by "Save and close" after it --
@@ -435,7 +436,7 @@ open class EditorHandlerActivity :
 			if (tabPosition >= 0) {
 				this.content.editorContainer.displayedChild = tabPosition
 			}
-			EditorEvents.notifyFileChanged(editorViewModel.getCurrentFile())
+			EditorEvents.notifyFileChanged(editorViewModel.displayedFile())
 		}
 
 		pluginEditorProvider =
@@ -895,13 +896,7 @@ open class EditorHandlerActivity :
 				// path's tint and disabled dim here.
 				icon = toolbarIcon(action.icon, action.createColorFilter(data), action.enabled),
 				hint = getToolbarContentDescription(action, data),
-				onClick = {
-					if (action.enabled) {
-						registry.executeAction(action, data)
-					} else if (action.id == QuickBuildAction.ID) {
-						QuickBuildAction.disabledReason(this)?.let(::flashInfoLong)
-					}
-				},
+				onClick = { tapToolbarAction(registry, action, data) },
 				onLongClick = {
 					// Quick Build is a split button: long-press opens the
 					// Quick Build / Restart session / Help dropdown instead of the
@@ -977,9 +972,7 @@ open class EditorHandlerActivity :
 		popup.setOnMenuItemClickListener { item ->
 			when (item.itemId) {
 				R.id.action_quick_build -> {
-					// Through the registry, same as Standard Run below, so the menu entry
-					// and the toolbar tap share one code path (incl. the analytics event).
-					if (quickBuild != null && quickBuild.enabled) registry.executeAction(quickBuild, data)
+					runQuickBuildAction(data)
 					true
 				}
 
@@ -1003,6 +996,37 @@ open class EditorHandlerActivity :
 			}
 		}
 		popup.show()
+	}
+
+	/**
+	 * A tap on a toolbar button: runs its action through the registry, or, while the Quick Build
+	 * button is greyed out, flashes why (ADFA-6574).
+	 */
+	private fun tapToolbarAction(
+		registry: DefaultActionsRegistry,
+		action: ActionItem,
+		data: ActionData,
+	) {
+		if (action.enabled) {
+			registry.executeAction(action, data)
+		} else if (action.id == QuickBuildAction.ID) {
+			QuickBuildAction.disabledReason(this)?.let(::flashInfoLong)
+		}
+	}
+
+	/**
+	 * Taps the toolbar's Quick Build button, through the button's own tap, so the dropdown row and a
+	 * status line that asks for a tap do what the button does (including the analytics event): run
+	 * Quick Build, or, while the button is greyed out, flash the reason the button gives.
+	 */
+	private fun runQuickBuildAction(data: ActionData) {
+		val registry = getInstance() as DefaultActionsRegistry
+		val quickBuild = registry.findAction(EDITOR_TOOLBAR, QuickBuildAction.ID) ?: return
+		tapToolbarAction(registry, quickBuild, data)
+	}
+
+	override fun onQuickBuildStatusLineTapped() {
+		runQuickBuildAction(createToolbarActionData())
 	}
 
 	private fun createToolbarActionData(): ActionData {
@@ -1257,7 +1281,7 @@ open class EditorHandlerActivity :
 			if (fileIndex < 0) return@withContext null
 
 			editorViewModel.startDrawerOpened = false
-			editorViewModel.displayedFileIndex = fileIndex
+			editorViewModel.setCurrentFile(fileIndex, file)
 
 			val tabPosition = getTabPositionForFileIndex(fileIndex)
 			val tab = content.tabs.getTabAt(tabPosition)
@@ -1311,7 +1335,8 @@ open class EditorHandlerActivity :
 		// use it directly. The interface also declares `selection: Range?`, so `!!` turned a documented
 		// null into a KotlinNullPointerException for any caller honouring that nullability; no in-app
 		// caller passes null today, which is the only reason it had not fired.
-		val editor = CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE))
+		val editor =
+			CodeEditorView(this, file, selection?.let { Range(it) } ?: Range(Range.NONE)) { recordProjectModified(recentProjectRepository) }
 		editor.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
 		if (tabPosition >= totalTabs) {
@@ -1901,21 +1926,25 @@ open class EditorHandlerActivity :
 
 		val file = editorViewModel.getCurrentFile()
 		var index = 0
+		// Set when a close waits for the unsaved-changes dialog; that close carries on once answered.
+		var waiting = false
 
 		// keep closing the file at index 0
 		// if openedFiles[0] == file, then keep closing files at index 1
 		while (editorViewModel.getOpenedFileCount() != 1) {
-			val editor = getEditorAtIndex(index)
-
-			if (editor == null) {
-				log.error("Unable to save file at index {}", index)
-				continue
-			}
-
 			// Index of files changes as we keep close files
-			// So we compare the files instead of index
-			if (file != editor.file) {
-				closeFile(index)
+			// So we compare the files instead of index. The opened file, not the editor's: an
+			// editor's file is null until its text has loaded, or for good if the read failed,
+			// while the current file is set from the opened file as soon as its tab is shown.
+			if (file != editorViewModel.getOpenedFile(index)) {
+				val openedBefore = editorViewModel.getOpenedFileCount()
+				closeFile(index) { if (waiting) closeOthers() }
+				// closeFile can return without closing, as when it asks about unsaved changes; trying
+				// again would spin on the main thread.
+				if (editorViewModel.getOpenedFileCount() == openedBefore) {
+					waiting = true
+					break
+				}
 			} else {
 				index = 1
 			}
@@ -2828,7 +2857,12 @@ open class EditorHandlerActivity :
 
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.title_confirm_project_close)
-		builder.setMessage(string.msg_confirm_project_close)
+
+		fun hasUnsavedChanges() = hasUnsavedFiles() || floatingTabController.hasUnsavedChanges()
+		val offerToSave = hasUnsavedChanges()
+		builder.setMessage(
+			if (offerToSave) string.msg_confirm_project_close else string.msg_confirm_project_close_no_changes,
+		)
 
 		// If a later, superseding request (e.g. a second deep link arriving while this dialog was
 		// already showing) overwrote pendingCloseCallback, cancelling *this* dialog must not
@@ -2864,9 +2898,7 @@ open class EditorHandlerActivity :
 			cancelOrDecline()
 		}
 
-		// OPTION 1: Close without saving
-		builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
-			dialog.dismiss()
+		fun closeWithoutSaving() {
 			closeDialogAnswered = true
 			// Committed in the same breath: there is no write to wait on, and closeProject() runs
 			// below unconditionally. Only "Save and close" has a window between answered and
@@ -2887,9 +2919,21 @@ open class EditorHandlerActivity :
 			closeProject(saveFloatingFiles = false, onClosed = onClosedNow)
 		}
 
+		// OPTION 1: Close without saving
+		if (offerToSave) {
+			builder.setNeutralButton(string.close_without_saving) { dialog, _ ->
+				dialog.dismiss()
+				closeWithoutSaving()
+			}
+		}
+
 		// OPTION 2: Save and close
-		builder.setPositiveButton(string.save_and_close) { dialog, _ ->
+		builder.setPositiveButton(if (offerToSave) string.save_and_close else string.close) { dialog, _ ->
 			dialog.dismiss()
+			if (!hasUnsavedChanges()) {
+				closeWithoutSaving()
+				return@setPositiveButton
+			}
 			closeDialogAnswered = true
 
 			saveAllAsync(notify = false) { saveSucceeded ->
@@ -3000,10 +3044,7 @@ open class EditorHandlerActivity :
 						if (isDestroyed) drainPendingDeepLinkOpen()
 						return@launch
 					}
-					recentProjectsViewModel.updateProjectModifiedDate(
-						ProjectManagerImpl.getInstance().projectDirPath,
-					)
-					// Captured then nulled before use, mirroring the neutral-button handler above --
+					// Captured then nulled before use, mirroring closeWithoutSaving above --
 					// otherwise onDestroy()'s own unconditional pendingCloseCallback?.invoke() would fire
 					// this same callback a second time.
 					val onClosedNow = pendingCloseCallback

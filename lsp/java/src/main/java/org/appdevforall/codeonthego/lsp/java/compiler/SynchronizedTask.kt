@@ -16,72 +16,102 @@
  */
 package org.appdevforall.codeonthego.lsp.java.compiler
 
+import openjdk.tools.javac.util.Abort
 import org.appdevforall.codeonthego.lsp.java.CompilationCancellationException
 import org.appdevforall.codeonthego.lsp.java.utils.CancelChecker.Companion.isCancelled
 import org.slf4j.LoggerFactory
-import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
 
-class SynchronizedTask {
+/**
+ * Runs a compiler's work under [lock]. Compilers that share a file manager share its lock (ADFA-7537), so their
+ * compiles take turns; a task built without one gets a lock of its own.
+ */
+class SynchronizedTask(
+	@PublishedApi internal val lock: ReentrantLock = ReentrantLock(),
+) {
 	@Volatile
 	@PublishedApi
 	internal var isCompiling = false
 
+	// How many of this task's callers hold [lock]. [isBusy] reads this rather than the lock, which another compiler
+	// sharing it may hold.
 	@PublishedApi
-	internal val semaphore = Semaphore(1)
+	internal val holds = AtomicInteger()
 
 	@PublishedApi
 	internal var task: CompileTask? = null
 		private set
+
+	/**
+	 * Called, still under [lock], when javac aborts (a cancel, say) inside [run] or [get]. Their task may then be
+	 * half-attributed, so its owner must not hand it out again.
+	 */
+	@Volatile
+	var onJavacAbort: Runnable? = null
 
 	companion object {
 		@PublishedApi
 		internal val log = LoggerFactory.getLogger(SynchronizedTask::class.java)
 	}
 
-	inline fun run(crossinline taskConsumer: (CompileTask) -> Unit) {
+	@PublishedApi
+	internal fun acquire() {
 		try {
-			semaphore.acquire()
+			lock.lockInterruptibly()
 		} catch (e: InterruptedException) {
 			throw CompilationCancellationException(e)
 		}
+		holds.incrementAndGet()
+	}
+
+	@PublishedApi
+	internal fun release() {
+		holds.decrementAndGet()
+		lock.unlock()
+	}
+
+	inline fun run(crossinline taskConsumer: (CompileTask) -> Unit) {
+		acquire()
 		try {
 			taskConsumer(task!!)
 		} catch (err: Throwable) {
 			if (!isCancelled(err)) {
 				log.error("An error occurred while working with compilation task", err)
 			}
+			onFailure(err)
 			throw err
 		} finally {
-			semaphore.release()
+			release()
 		}
 	}
 
 	inline fun <T : Any?> get(crossinline action: (CompileTask) -> T): T {
-		try {
-			semaphore.acquire()
-		} catch (e: InterruptedException) {
-			throw CompilationCancellationException(e)
-		}
+		acquire()
 		return try {
 			action(task!!)
 		} catch (err: Throwable) {
 			if (!isCancelled(err)) {
 				log.error("An error occurred while working with compilation task", err)
 			}
+			onFailure(err)
 			throw err
 		} finally {
-			semaphore.release()
+			release()
+		}
+	}
+
+	@PublishedApi
+	internal fun onFailure(err: Throwable) {
+		if (generateSequence(err) { it.cause }.any { it is Abort }) {
+			onJavacAbort?.run()
 		}
 	}
 
 	fun post(action: Runnable) = post { action.run() }
 
 	inline fun post(action: () -> Unit) {
-		try {
-			semaphore.acquire()
-		} catch (e: InterruptedException) {
-			throw CompilationCancellationException(e)
-		}
+		acquire()
 		isCompiling = true
 		try {
 			if (task != null) {
@@ -94,7 +124,7 @@ class SynchronizedTask {
 			}
 			throw err
 		} finally {
-			semaphore.release()
+			release()
 			isCompiling = false
 		}
 	}
@@ -103,18 +133,21 @@ class SynchronizedTask {
 		this.task = task
 	}
 
+	/** Whether this task is compiling or in use. Says nothing of other compilers sharing [lock]. */
 	@get:Synchronized
 	val isBusy: Boolean
-		get() = isCompiling || semaphore.availablePermits() == 0
+		get() = isCompiling || holds.get() > 0
 
 	/**
 	 * **FOR INTERNAL USE ONLY!**
 	 */
 	fun logStats() {
 		log.warn(
-			"[SynchronizedTask] isCompiling={} queuedLength={}",
+			"[SynchronizedTask] isCompiling={} holds={} lockHeld={} queuedLength={}",
 			isCompiling,
-			semaphore.queueLength,
+			holds.get(),
+			lock.isLocked,
+			lock.queueLength,
 		)
 	}
 }
