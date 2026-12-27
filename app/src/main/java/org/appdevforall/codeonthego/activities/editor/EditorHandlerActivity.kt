@@ -1527,16 +1527,17 @@ open class EditorHandlerActivity :
 		progressConsumer: ((Int, Int) -> Unit)?,
 	): Boolean {
 		val result = saveAllResult(progressConsumer)
+		val askForSync = requestSync && (editorViewModel.owesSync.getAndSet(false) || result.gradleSaved)
 
 		// don't bother to switch the context if we don't need to
-		if (notify || (result.gradleSaved && requestSync)) {
+		if (notify || askForSync) {
 			withContext(Dispatchers.Main) {
 				if (contentOrNull == null) return@withContext
 				if (notify) {
 					flashSuccess(string.all_saved)
 				}
 
-				if (result.gradleSaved && requestSync) {
+				if (askForSync) {
 					editorViewModel.isSyncNeeded = true
 				}
 			}
@@ -1549,7 +1550,7 @@ open class EditorHandlerActivity :
 		// non-resource saves is a save-latency win for every user.
 		// Routed through the deferral: immediate with no Quick Build session, parked and
 		// coalesced until the session pipeline settles with one (see GenerateSourcesDeferral).
-		if (processResources && result.resourceXmlSaved) {
+		if (processResources && (editorViewModel.owesResources.getAndSet(false) || result.resourceXmlSaved)) {
 			GenerateSourcesDeferral.notifyResourceSaved()
 		}
 
@@ -1592,10 +1593,10 @@ open class EditorHandlerActivity :
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
 
-				editorViewModel.unfinishedSave.getAndSet(null)?.let(result::add)
 				failure?.let {
 					// No sync or build now: a failed save can leave a file cut off on disk.
-					editorViewModel.unfinishedSave.getAndSet(result)?.let(result::add)
+					if (result.gradleSaved) editorViewModel.owesSync.set(true)
+					if (result.resourceXmlSaved) editorViewModel.owesResources.set(true)
 					throw it
 				}
 				return@performFileSave result

@@ -101,11 +101,11 @@ class SaveFileAction(
 			// Build session, parked and coalesced until the session pipeline settles with one
 			// (see GenerateSourcesDeferral).
 			val followUp = saveFollowUpFor(result.result)
-			if (followUp.regenerateSources) {
+			if (context.editorViewModel.owesResources.getAndSet(false) || followUp.regenerateSources) {
 				GenerateSourcesDeferral.notifyResourceSaved()
 			}
 
-			if (followUp.markSyncNeeded) {
+			if (context.editorViewModel.owesSync.getAndSet(false) || followUp.markSyncNeeded) {
 				context.editorViewModel.isSyncNeeded = true
 			}
 
