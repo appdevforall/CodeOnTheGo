@@ -34,4 +34,11 @@ internal fun accumulateSaveFlags(
 	}
 }
 
+/** Adds what the files of an [earlier] save still need. */
+internal fun SaveResult.add(earlier: SaveResult) {
+	gradleSaved = gradleSaved || earlier.gradleSaved
+	xmlSaved = xmlSaved || earlier.xmlSaved
+	resourceXmlSaved = resourceXmlSaved || earlier.resourceXmlSaved
+}
+
 private const val MANIFEST_FILE_NAME = "AndroidManifest.xml"

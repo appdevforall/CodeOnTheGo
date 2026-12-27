@@ -43,6 +43,7 @@ import org.appdevforall.codeonthego.handlers.transform.TransformProgress
 import org.appdevforall.codeonthego.handlers.transform.TransformRunKind
 import org.appdevforall.codeonthego.indexing.service.IndexingState
 import org.appdevforall.codeonthego.models.OpenedFilesCache
+import org.appdevforall.codeonthego.models.SaveResult
 import org.appdevforall.codeonthego.models.SearchResult
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
@@ -57,6 +58,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** ViewModel for data used in [org.appdevforall.codeonthego.activities.editor.EditorActivityKt] */
 @Suppress("PropertyName")
@@ -93,6 +95,12 @@ class EditorViewModel : ViewModel() {
 	internal val _displayedFile = MutableLiveData(-1)
 	internal val _startDrawerOpened = MutableLiveData(false)
 	internal val _isSyncNeeded = MutableLiveData(false)
+
+	/**
+	 * What the files that a failed save-all did write still need: a sync, or new R fields. Those files
+	 * are clean now, so no later save would ask for it. The next save-all that succeeds does.
+	 */
+	internal val unfinishedSave = AtomicReference<SaveResult?>(null)
 
 	internal val _filesModified = MutableLiveData(false)
 	internal val _filesSaving = MutableLiveData(false)

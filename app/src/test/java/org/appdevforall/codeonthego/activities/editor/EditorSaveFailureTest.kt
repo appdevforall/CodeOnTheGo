@@ -12,17 +12,13 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.EditorProviderImpl
 import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
-import org.appdevforall.codeonthego.di.APPLICATION_SCOPE
 import org.appdevforall.codeonthego.editor.floating.EditorPanelDockableContent
 import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
 import org.appdevforall.codeonthego.editor.utils.ContentReadWrite
@@ -30,6 +26,7 @@ import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.window.WindowBounds
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
+import org.appdevforall.codeonthego.models.SaveResult
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.ui.CodeEditorView
 import org.appdevforall.codeonthego.utils.ImageUtils
@@ -43,7 +40,6 @@ import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.GlobalContext.startKoin
 import org.koin.core.context.GlobalContext.stopKoin
-import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -66,12 +62,7 @@ class EditorSaveFailureTest {
 
 	private lateinit var activity: EditorHandlerActivity
 	private val errors = mutableListOf<String?>()
-	private val appScope = CoroutineScope(SupervisorJob())
-	private val binds =
-		module {
-			single<RecentProjectRepository> { mockk(relaxed = true) }
-			single<CoroutineScope>(named(APPLICATION_SCOPE)) { appScope }
-		}
+	private val binds = module { single<RecentProjectRepository> { mockk(relaxed = true) } }
 	private var startedKoin = false
 
 	@Before
@@ -98,7 +89,6 @@ class EditorSaveFailureTest {
 
 	@After
 	fun tearDown() {
-		appScope.cancel()
 		while (activity.editorViewModel.getOpenedFileCount() > 0) {
 			activity.getEditorAtIndex(0)?.markAsSaved()
 			activity.closeFile(0) {}
@@ -182,24 +172,16 @@ class EditorSaveFailureTest {
 	}
 
 	@Test
-	fun `the sync banner does not sync when a file cannot be saved`() {
-		openEdited("a.txt").turnIntoFolder()
-
-		activity.saveAllThenSync()
-		waitUntil("the message is shown") { errors.isNotEmpty() }
-
-		assertThat(errors).containsExactly(activity.getString(R.string.save_failed))
-		assertThat(activity.editorViewModel.isSyncNeeded).isTrue()
-	}
-
-	@Test
-	fun `a Gradle file saved next to a file that fails still asks for a sync`() {
-		openEdited("a.txt").turnIntoFolder()
+	fun `the sync for a saved Gradle file waits until every file is saved`() {
+		val broken = openEdited("a.txt").apply { turnIntoFolder() }
 		openEdited("build.gradle")
 
 		assertThat(saveAll().isFailure).isTrue()
+		assertThat(activity.editorViewModel.isSyncNeeded).isFalse()
 
-		assertThat(activity.editorViewModel.isSyncNeeded).isTrue()
+		check(broken.delete())
+		assertThat(saveAll().getOrThrow().gradleSaved).isTrue()
+		assertThat(saveAll().getOrThrow().gradleSaved).isFalse()
 	}
 
 	@Test
@@ -291,7 +273,7 @@ class EditorSaveFailureTest {
 		check(delete() && mkdir())
 	}
 
-	private fun saveAll(): Result<Any> {
+	private fun saveAll(): Result<SaveResult> {
 		val save = activity.lifecycleScope.async { runCatching { activity.saveAllResult() } }
 		waitUntil("the save ends") { save.isCompleted }
 		return runBlocking { save.await() }
