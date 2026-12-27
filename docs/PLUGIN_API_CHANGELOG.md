@@ -42,7 +42,13 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
-### YY.WW — unreleased (the release that ships ADFA-7178 and ADFA-7302)
+### YY.WW — unreleased (the release that ships ADFA-7178, ADFA-7302 and ADFA-7814)
+- **added — Write to the offline Maven repository** _(ADFA-7814)_
+  With `ide.environment.write`, `IdeFileService` and `IdeArchiveService` can also write to and delete from
+  `$HOME/maven/localMvnRepository` (`File(context.getAppFilesDir(), "home/maven/localMvnRepository")`), the libraries
+  that builds use without a connection. Installing an app update can unpack that folder again, which removes what a
+  plugin added: check for your files, and offer to install them again. An older IDE refuses the write
+  (`SecurityException`, as `ExtractResult.Failure` from `extract`). Floor `plugin.min_ide_version` at `YY.WW`.
 - **added — Render the project's SQL templates for the SQLite debugger** _(ADFA-7302)_ **[verified]**
   `SqlTemplateService.render(templatePath, variables, functions, timeoutMillis)` renders a Pebble template of the open
   project (a path relative to its root, ending in `.peb`, inside it once links are resolved) and returns the SQL, at
