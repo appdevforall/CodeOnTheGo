@@ -97,8 +97,14 @@ jobs:
             echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Three dots: only what this branch changed since it left stage
-          CHANGED=$(git diff --name-only origin/stage...HEAD | grep -E '^(gradle-plugin|gradle-plugin-config|build-info|logger|logsender|shared|resources|subprojects/(sqlite-debugger|sqlite-rewrite-runtime|sqlite-js|framework-stubs)|composite-builds|gradle|flox)/|^scripts/check-release-apk-no-sqlite-debugger\.sh$|^(build|settings)\.gradle\.kts$|^gradle\.properties$|^\.github/workflows/debug\.yml$' || true)
+          # Three dots: only what this branch changed since it left stage. quotePath off, or Git quotes a
+          # non-ASCII path and the anchored patterns miss it. A failed diff runs the check, not skips it.
+          if ! FILES=$(git -c core.quotePath=false diff --name-only origin/stage...HEAD); then
+            echo "::warning::Could not diff against origin/stage; running the SQLite release-APK check"
+            echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(printf '%s\n' "$FILES" | grep -E '^(gradle-plugin|gradle-plugin-config|build-info|logger|logsender|shared|resources|subprojects/(sqlite-debugger|sqlite-rewrite-runtime|sqlite-js|framework-stubs)|composite-builds|gradle|flox)/|^scripts/check-release-apk-no-sqlite-debugger\.sh$|^(build|settings)\.gradle\.kts$|^gradle\.properties$|^\.github/workflows/debug\.yml$' || true)
           if [[ -n "$CHANGED" ]]; then
             echo "SQLite release-APK check inputs changed:"
             echo "$CHANGED"
