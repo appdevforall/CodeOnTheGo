@@ -1,12 +1,12 @@
 package org.appdevforall.codeonthego.services.debug
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
@@ -14,6 +14,7 @@ import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem
@@ -29,6 +30,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.Locale
 
 /** ADFA-7849: a tap on a debugger button counts exactly when the debugger can act on it. */
 @RunWith(RobolectricTestRunner::class)
@@ -128,14 +130,71 @@ class DebuggerActionsOverlayAdapterTest {
 	}
 
 	@Test
-	fun `a screen reader's click counts after a press that ended without a click`() {
+	fun `a press on a gray button does nothing when a stop comes first`() {
+		show(possible = false)
+
+		touch(MotionEvent.ACTION_DOWN)
+		step.possible = true
+		redraw()
+		touch(MotionEvent.ACTION_UP)
+		assertThat(step.runs).isEqualTo(0)
+
+		tap()
+		assertThat(step.runs).isEqualTo(1)
+	}
+
+	@Test
+	fun `a stop after a tap on Pause does not turn it into Resume`() {
+		showPauseButton()
+		val pause = SuspendResumeVmAction(buttons.context)
+		val tap = ActionData.create(buttons.context)
+		pause.prepare(tap)
+		every { debugger.isVmSuspended() } returns true
+
+		runBlocking { pause.execAction(tap) }
+
+		verify(exactly = 0) { debugger.resumeVm() }
+	}
+
+	@Test
+	fun `Pause works after the language changed`() {
+		showPauseButton()
+		val config = Configuration(buttons.resources.configuration).apply { setLocale(Locale("pt", "BR")) }
+		@Suppress("DEPRECATION")
+		buttons.resources.updateConfiguration(config, buttons.resources.displayMetrics)
+		assertThat(buttons.context.getString(R.string.debugger_suspend)).isNotEqualTo(button().contentDescription)
+
+		tap()
+
+		verify(timeout = 5000, exactly = 1) { debugger.suspendVm() }
+	}
+
+	@Test
+	fun `a click without a press counts after a press that was cancelled`() {
 		showPauseButton()
 		touch(MotionEvent.ACTION_DOWN)
 		touch(MotionEvent.ACTION_CANCEL)
+
+		assertResumesOnClickWithoutPress()
+	}
+
+	@Test
+	fun `a click without a press counts after a press that slid off the button`() {
+		showPauseButton()
+		touch(MotionEvent.ACTION_DOWN)
+		touch(MotionEvent.ACTION_MOVE, x = 499f, y = 499f)
+		touch(MotionEvent.ACTION_UP, x = 499f, y = 499f)
+
+		assertResumesOnClickWithoutPress()
+		verify(exactly = 0) { debugger.suspendVm() }
+	}
+
+	/** Stops the app, then clicks as a keyboard or a screen reader does. */
+	private fun assertResumesOnClickWithoutPress() {
 		every { debugger.isVmSuspended() } returns true
 		redraw()
 
-		button().performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)
+		button().performClick()
 
 		verify(timeout = 5000, exactly = 1) { debugger.resumeVm() }
 	}
@@ -181,9 +240,13 @@ class DebuggerActionsOverlayAdapterTest {
 		touch(MotionEvent.ACTION_UP)
 	}
 
-	private fun touch(action: Int) {
+	private fun touch(
+		action: Int,
+		x: Float = button().width / 2f,
+		y: Float = button().height / 2f,
+	) {
 		val now = SystemClock.uptimeMillis()
-		val event = MotionEvent.obtain(now, now, action, button().width / 2f, button().height / 2f, 0)
+		val event = MotionEvent.obtain(now, now, action, x, y, 0)
 		buttons.dispatchTouchEvent(event)
 		event.recycle()
 		shadowOf(Looper.getMainLooper()).idle()

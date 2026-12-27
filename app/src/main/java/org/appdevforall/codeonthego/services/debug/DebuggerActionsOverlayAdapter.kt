@@ -1,7 +1,6 @@
 package org.appdevforall.codeonthego.services.debug
 
 import android.annotation.SuppressLint
-import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -15,6 +14,7 @@ import com.google.android.material.color.MaterialColors
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionsRegistry
+import org.appdevforall.codeonthego.actions.debug.SuspendResumeVmAction
 import org.appdevforall.codeonthego.actions.internal.DefaultActionsRegistry
 import org.appdevforall.codeonthego.editor.databinding.LayoutPopupMenuItemBinding
 import org.appdevforall.codeonthego.idetooltips.TooltipManager
@@ -37,12 +37,20 @@ class DebuggerActionsOverlayAdapter(
 	class VH(
 		val binding: LayoutPopupMenuItemBinding,
 	) : RecyclerView.ViewHolder(binding.root) {
-		var shownLabel: String? = null
 		var shownEnabled = true
 
-		/** What the button showed when the current press began. */
-		var pressedLabel: String? = null
+		/** What the Pause button shows that it does; null for the other buttons. */
+		var shownEffect: SuspendResumeVmAction.Effect? = null
+
+		/** The press that is going on, if a finger made it. */
+		var press: Press? = null
 	}
+
+	/** What a button showed, and whether it could act, when a finger came down on it. */
+	class Press(
+		val effect: SuspendResumeVmAction.Effect?,
+		val couldAct: Boolean,
+	)
 
 	override fun onCreateViewHolder(
 		parent: ViewGroup,
@@ -61,16 +69,6 @@ class DebuggerActionsOverlayAdapter(
 					super.onInitializeAccessibilityNodeInfo(host, info)
 					// Not View.isEnabled: a disabled view drops a tap that comes just before the redraw.
 					info.isEnabled = holder.shownEnabled
-				}
-
-				override fun performAccessibilityAction(
-					host: View,
-					action: Int,
-					args: Bundle?,
-				): Boolean {
-					// Such a click has no press before it. One that ended without a click may have left its label.
-					holder.pressedLabel = null
-					return super.performAccessibilityAction(host, action, args)
 				}
 			},
 		)
@@ -96,22 +94,38 @@ class DebuggerActionsOverlayAdapter(
 		binding.root.alpha = if (action.enabled) 1f else MaterialColors.ALPHA_DISABLED
 		binding.root.contentDescription = action.label
 		TooltipCompat.setTooltipText(binding.root, action.label)
-		holder.shownLabel = action.label
+		holder.shownEffect = data.get(SuspendResumeVmAction.Effect::class.java)
 		holder.shownEnabled = action.enabled
 
 		binding.root.apply {
-			setOnTouchListener { _, event ->
-				if (event.actionMasked == MotionEvent.ACTION_DOWN) holder.pressedLabel = holder.shownLabel
+			setOnTouchListener { view, event ->
+				when (event.actionMasked) {
+					MotionEvent.ACTION_DOWN -> {
+						action.prepare(ActionData.create(context))
+						holder.press = Press(holder.shownEffect, action.enabled)
+					}
+
+					// The view posts the click after this, if there is one. The press ends after the click.
+					MotionEvent.ACTION_UP -> {
+						val press = holder.press
+						view.post { view.post { if (holder.press === press) holder.press = null } }
+					}
+
+					MotionEvent.ACTION_CANCEL -> {
+						holder.press = null
+					}
+				}
 				false
 			}
 			setOnClickListener {
-				val pressed = holder.pressedLabel ?: holder.shownLabel
-				holder.pressedLabel = null
 				// The debugger's state now, not when the button was last drawn: a stop or a step can come first.
-				action.prepare(data)
-				// Pause becomes Resume at a stop, and a press that began on Pause must not resume the app.
-				if (action.enabled && action.label == pressed) {
-					actionsRegister.executeAction(action, data)
+				val tap = ActionData.create(context)
+				action.prepare(tap)
+				// A stop during the press must not turn Pause into Resume, or step on at once from a button
+				// that was gray. A keyboard or a screen reader clicks without a press.
+				val press = holder.press ?: Press(holder.shownEffect, couldAct = true)
+				if (action.enabled && press.couldAct && press.effect == tap.get(SuspendResumeVmAction.Effect::class.java)) {
+					actionsRegister.executeAction(action, tap)
 				}
 			}
 			setOnLongClickListener {
