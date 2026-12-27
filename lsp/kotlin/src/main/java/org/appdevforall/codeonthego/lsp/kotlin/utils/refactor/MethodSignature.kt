@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.lsp.kotlin.utils.refactor
 
+import org.appdevforall.codeonthego.lsp.kotlin.utils.refactor.ExtractionRefusal.ReassignsOuterVar.Cause
 import org.appdevforall.codeonthego.lsp.refactor.TextSpan
 import org.appdevforall.codeonthego.lsp.refactor.leadingIndentAt
 import org.appdevforall.codeonthego.lsp.refactor.uniqueName
@@ -31,17 +32,23 @@ import org.jetbrains.kotlin.builtins.StandardNames
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.idea.references.mainReference
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtContinueExpression
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtDeclarationWithBody
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtExpressionWithLabel
+import org.jetbrains.kotlin.psi.KtFinallySection
+import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
+import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -50,17 +57,27 @@ import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
+import org.jetbrains.kotlin.psi.KtPsiUtil
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
+import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentList
+import org.jetbrains.kotlin.psi.KtWhenEntry
+import org.jetbrains.kotlin.psi.KtWhenExpression
+import org.jetbrains.kotlin.psi.KtWhileExpression
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
+import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
+import org.jetbrains.kotlin.psi.psiUtil.visibilityModifierTypeOrDefault
 
 /** The name of the statement-range suggestion; there is no expression to read a name from (R12). */
 private const val STATEMENT_RANGE_NAME = "extracted"
@@ -116,12 +133,16 @@ internal fun KaSession.buildCandidate(
 	if (anonymousExtensionFunctionBetween(first, enclosing)) {
 		return refuse(ExtractionRefusal.AnonymousExtensionFunction)
 	}
+	if (isPublicApiInline(enclosing)) return refuse(ExtractionRefusal.PublicInlineFunction)
 
 	val typeParameterNames = typeParameterNamesOf(enclosing)
 	typeParameterIn(typeParameterNames, elements)?.let { return refuse(ExtractionRefusal.UsesTypeParameter(it)) }
 	if (usesBackingField(enclosing, elements)) return refuse(ExtractionRefusal.UsesBackingField)
 	innerImplicitReceiver(enclosing, elements, span)?.let { return refuse(ExtractionRefusal.InnerImplicitReceiver(it)) }
-	reassignedOuterVar(enclosing, elements, span)?.let { return refuse(ExtractionRefusal.ReassignsOuterVar(it)) }
+	val reassigned = reassignedOuterVars(enclosing, elements, span)
+	if (isExpression) {
+		reassigned.firstOrNull()?.let { return refuse(ExtractionRefusal.ReassignsOuterVar(it.name.orEmpty(), Cause.VALUE_USED)) }
+	}
 
 	val tailReturn = !isExpression && isTailReturn(elements, span, enclosing)
 	if (!tailReturn && hasExit(elements, span)) return refuse(ExtractionRefusal.ExitsRegion)
@@ -131,21 +152,41 @@ internal fun KaSession.buildCandidate(
 	// declares and the following code still needs is refused rather than silently dropped (R7), split
 	// by which situation it is: two values genuinely cannot fit in one return, while a lone
 	// destructuring entry, local `fun` or reassigned local is one value the call site cannot receive.
-	if (outputs.declarations.size > 1) {
-		return refuse(ExtractionRefusal.MultipleOutputs(outputs.declarations.mapNotNull { it.name }))
-	}
+	// A reassigned outer `var` comes back through the return value too, so it counts as an output.
+	val outputNames = (reassigned + outputs.declarations).mapNotNull { it.name }
+	if (outputNames.size > 1) return refuse(ExtractionRefusal.MultipleOutputs(outputNames))
 	val declared = outputs.declarations.singleOrNull()
 	if (declared != null && (declared !is KtProperty || outputs.writtenAfter.isNotEmpty())) {
 		return refuse(ExtractionRefusal.OutputNotReturnable(declared.name.orEmpty()))
 	}
-	val output: KtProperty? = declared
+	val handBack =
+		reassigned.singleOrNull()?.let {
+			when (val result = handBackOf(it, elements, span)) {
+				is HandBack -> result
+				is HandBackDeclined -> return refuse(ExtractionRefusal.ReassignsOuterVar(it.name.orEmpty(), result.cause))
+			}
+		}
+	val returned: KtProperty? = declared ?: handBack?.variable
 	// The tail-return exception holds only when nothing else flows out (R8).
-	if (tailReturn && output != null) return refuse(ExtractionRefusal.ExitsRegion)
+	if (tailReturn && returned != null) return refuse(ExtractionRefusal.ExitsRegion)
 
+	val captured =
+		when (val result = capturedParameters(enclosing, elements, span)) {
+			is CaptureResult.Captured -> result.parameters
+			is CaptureResult.Refused -> return refuse(result.refusal)
+		}
+	smartCastLostAfter(enclosing, elements, span)?.let { return refuse(ExtractionRefusal.SmartCastLost(it)) }
+	val returnedName = returned?.name.orEmpty()
+	val returnedTypeText =
+		returned?.let { renderedDeclarationType(it) ?: return refuse(ExtractionRefusal.UnrenderableType) }
+	if (handBack != null && captured.none { it.name == returnedName }) return refuse(ExtractionRefusal.CouldNotAnalyse)
+	val handedInName =
+		handBack?.takeIf { it.handsIn }?.let { handedInParameterName(returnedName, elements, captured) }
 	val parameters =
-		when (val captured = capturedParameters(enclosing, elements, span)) {
-			is CaptureResult.Captured -> captured.parameters
-			is CaptureResult.Refused -> return refuse(captured.refusal)
+		when {
+			handBack == null -> captured
+			handedInName == null -> captured.filterNot { it.name == returnedName }
+			else -> captured.map { if (it.name == returnedName) it.copy(name = handedInName, argument = returnedName) else it }
 		}
 
 	val returnTypeText =
@@ -165,12 +206,8 @@ internal fun KaSession.buildCandidate(
 				}
 			}
 
-			output != null -> {
-				renderedDeclarationType(output) ?: return refuse(ExtractionRefusal.UnrenderableType)
-			}
-
 			else -> {
-				null
+				returnedTypeText
 			}
 		}.takeUnless { it == UNIT_TYPE_TEXT }
 
@@ -186,16 +223,43 @@ internal fun KaSession.buildCandidate(
 
 	val body =
 		when {
-			isExpression -> ExtractedBody.ExpressionBody(needsReturn = returnTypeText != null)
-			output != null -> ExtractedBody.StatementBody(trailingReturn = "return ${output.name.orEmpty()}")
-			else -> ExtractedBody.StatementBody(trailingReturn = null)
+			isExpression -> {
+				ExtractedBody.ExpressionBody(needsReturn = returnTypeText != null)
+			}
+
+			returned == null -> {
+				ExtractedBody.StatementBody(trailingReturn = null)
+			}
+
+			else -> {
+				ExtractedBody.StatementBody(
+					trailingReturn = "return $returnedName",
+					rebinding =
+						when {
+							handBack == null -> {
+								null
+							}
+
+							handedInName != null -> {
+								"var $returnedName = $handedInName"
+							}
+
+							else -> {
+								// Written once, a `var` draws a can-be-`val` warning.
+								val keyword = if (handBack.writeCount == 1) "val" else "var"
+								"$keyword $returnedName: $returnedTypeText"
+							}
+						},
+				)
+			}
 		}
 
 	val callSite =
 		when {
 			tailReturn -> CallSiteForm.Return
-			output != null -> CallSiteForm.AssignOutput(output.name.orEmpty())
-			else -> CallSiteForm.Call
+			returned == null -> CallSiteForm.Call
+			handBack != null -> CallSiteForm.ReassignOutput(returnedName)
+			else -> CallSiteForm.AssignOutput(returnedName)
 		}
 
 	// A getter is not a place a function can follow -- inserting there lands between the accessors of
@@ -404,6 +468,9 @@ private fun KaSession.capturedParameters(
 		if (symbol !is KaVariableSymbol) {
 			return CaptureResult.Refused(ExtractionRefusal.CapturedLocalDeclaration(name))
 		}
+		if (isInlinedLambdaParameter(symbol, declarationPsi)) {
+			return CaptureResult.Refused(ExtractionRefusal.InlinedLambdaParameter(name))
+		}
 
 		// The value survives the move but its type may not: a local class declared inside the enclosing
 		// declaration is out of scope at the insertion point, so the parameter could not be written.
@@ -454,12 +521,11 @@ private sealed interface UsedType {
 	) : UsedType
 }
 
-private fun KaSession.usedTypeOf(expression: KtExpression): UsedType {
-	val type = runCatching { expression.expressionType }.getOrNull() ?: return UsedType.Absent
-	return runCatching { typeTextOrNull(type) }.fold(
-		onSuccess = { rendered -> rendered?.let { UsedType.Rendered(it) } ?: UsedType.Unrenderable },
-		onFailure = { UsedType.Absent },
-	)
+private fun KaSession.usedTypeOf(expression: KtExpression): UsedType = usedType(expression.expressionType)
+
+private fun KaSession.usedType(type: KaType?): UsedType {
+	if (type == null) return UsedType.Absent
+	return typeTextOrNull(type)?.let { UsedType.Rendered(it) } ?: UsedType.Unrenderable
 }
 
 /** Either the derived parameter list or the reason there cannot be one. */
@@ -471,6 +537,38 @@ private sealed interface CaptureResult {
 	data class Refused(
 		val refusal: ExtractionRefusal,
 	) : CaptureResult
+}
+
+private fun isPublicApiInline(enclosing: KtDeclaration): Boolean {
+	val property = (enclosing as? KtPropertyAccessor)?.property
+	val inline = enclosing.hasModifier(KtTokens.INLINE_KEYWORD) || property?.hasModifier(KtTokens.INLINE_KEYWORD) == true
+	if (!inline) return false
+	val owners = generateSequence<KtDeclaration>(property ?: enclosing) { it.containingClassOrObject }
+	return (sequenceOf(enclosing) + owners).all { isPublicApi(it) }
+}
+
+private fun isPublicApi(declaration: KtDeclaration): Boolean {
+	if (declaration is KtClassOrObject && declaration.isLocal) return false
+	return when (declaration.visibilityModifierTypeOrDefault()) {
+		KtTokens.PUBLIC_KEYWORD, KtTokens.PROTECTED_KEYWORD -> true
+		KtTokens.INTERNAL_KEYWORD -> declaration.annotationEntries.any { it.shortName?.asString() == "PublishedApi" }
+		else -> false
+	}
+}
+
+/** Whether [symbol] is a lambda parameter its inline function inlines, so it can be called but not passed on. */
+private fun KaSession.isInlinedLambdaParameter(
+	symbol: KaVariableSymbol,
+	declaration: PsiElement?,
+): Boolean {
+	val parameter = declaration as? KtParameter ?: return false
+	val function = parameter.ownerFunction as? KtNamedFunction ?: return false
+	val type = symbol.returnType
+	return function.hasModifier(KtTokens.INLINE_KEYWORD) &&
+		!parameter.hasModifier(KtTokens.NOINLINE_KEYWORD) &&
+		!parameter.isVarArg &&
+		type is KaFunctionType &&
+		!type.isMarkedNullable
 }
 
 private fun KaSession.renderedSymbolType(symbol: KaCallableSymbol): String? =
@@ -535,35 +633,369 @@ private fun KaSession.outputsOf(
 	)
 }
 
-private fun KaSession.resolvedPsi(reference: KtSimpleNameExpression): PsiElement? =
-	runCatching {
-		reference.mainReference
-			.resolveToSymbols()
-			.firstOrNull()
-			?.psi
-	}.getOrNull()
-
 /**
- * A `var` declared inside the enclosing declaration but outside the region, assigned inside it.
- * Kotlin has no `out` parameters, so the faithful emission would shadow a name (R7, ADR 0014).
+ * The name of a value the code after the region reads through a smart cast the region makes, or null.
+ * The first read after the region decides: a cast already there at the value's first mention inside the
+ * region predates it and stays with the caller, and one the later code makes itself starts after that
+ * first read.
  */
-private fun KaSession.reassignedOuterVar(
+private fun KaSession.smartCastLostAfter(
 	enclosing: KtDeclaration,
 	elements: List<KtExpression>,
 	span: TextSpan,
 ): String? {
-	for (reference in simpleNamesIn(elements)) {
-		if (!reference.isWriteTarget()) continue
-		val symbol =
-			runCatching {
-				(reference.mainReference.resolveToSymbols().firstOrNull() as? KaVariableSymbol)?.takeIf { !it.isVal }
-			}.getOrNull() ?: continue
-		val declarationPsi = runCatching { symbol.psi }.getOrNull() ?: continue
-		if (!PsiTreeUtil.isAncestor(enclosing, declarationPsi, true)) continue
-		if (inRegion(declarationPsi, span)) continue
-		return reference.getReferencedName()
+	val firstInRegion = LinkedHashMap<PsiElement, KtSimpleNameExpression>()
+	for (reference in simpleNamesIn(elements).sortedBy { it.textRange.startOffset }) {
+		resolvedPsi(reference)?.let { firstInRegion.putIfAbsent(it, reference) }
+	}
+	val names = firstInRegion.values.mapTo(HashSet()) { it.getReferencedName() }
+	val firstAfter = LinkedHashMap<PsiElement, KtSimpleNameExpression>()
+	PsiTreeUtil
+		.collectElementsOfType(enclosing, KtSimpleNameExpression::class.java)
+		.filter { it.textRange.startOffset >= span.end && it.getReferencedName() in names }
+		.sortedBy { it.textRange.startOffset }
+		.forEach { reference ->
+			resolvedPsi(reference)?.takeIf { it in firstInRegion }?.let { firstAfter.putIfAbsent(it, reference) }
+		}
+	for ((target, after) in firstAfter) {
+		if (after.isWriteTarget()) continue
+		val cast = after.smartCastInfo?.takeIf { it.isStable }?.smartCastType ?: continue
+		val before =
+			firstInRegion
+				.getValue(target)
+				.smartCastInfo
+				?.takeIf { it.isStable }
+				?.smartCastType
+		if (before == null || !before.semanticallyEquals(cast)) return after.getReferencedName()
 	}
 	return null
+}
+
+private fun KaSession.resolvedPsi(reference: KtSimpleNameExpression): PsiElement? =
+	reference.mainReference
+		.resolveToSymbols()
+		.firstOrNull()
+		?.psi
+
+/**
+ * The `var`s declared inside the enclosing declaration but outside the region that the region assigns,
+ * in first-write order. Each one has to come back out of the new function (R7).
+ */
+private fun KaSession.reassignedOuterVars(
+	enclosing: KtDeclaration,
+	elements: List<KtExpression>,
+	span: TextSpan,
+): List<KtNamedDeclaration> {
+	val found = linkedSetOf<KtNamedDeclaration>()
+	for (reference in simpleNamesIn(elements).sortedBy { it.textRange.startOffset }) {
+		if (!reference.isWriteTarget()) continue
+		val symbol =
+			(reference.mainReference.resolveToSymbols().firstOrNull() as? KaVariableSymbol)?.takeIf { !it.isVal } ?: continue
+		val declaration = symbol.psi as? KtNamedDeclaration ?: continue
+		if (!PsiTreeUtil.isAncestor(enclosing, declaration, true)) continue
+		if (inRegion(declaration, span)) continue
+		found += declaration
+	}
+	return found.toList()
+}
+
+private sealed interface HandBackResult
+
+private class HandBack(
+	val variable: KtProperty,
+	val handsIn: Boolean,
+	val writeCount: Int,
+) : HandBackResult
+
+private class HandBackDeclined(
+	val cause: Cause,
+) : HandBackResult
+
+/**
+ * How the outer `var` [declaration] is handed in as a parameter and back as the return value (R7), or
+ * null when it cannot be. Kotlin has no `out` parameters, so the new function works on a copy and the
+ * call site writes the copy back.
+ *
+ * The copy needs a value to start from, so the `var` must be initialised where it is declared. And no
+ * closure may see the original while the copy is live: one outside the region keeps reading the
+ * original during the call, and one inside it that is not inlined can run after the copy has been
+ * handed back. A closure that contains the region must be inlined too: one that is not can be called
+ * inside a `try` the region cannot see, or call itself before the write-back.
+ *
+ * Also declined: a name that needs backticks, a region that declares a namesake (the body would declare
+ * it twice), a region whose last statement is a value the surrounding code uses (the write-back call
+ * site is an assignment, so that value would become `Unit`), a region inside a `try` or in a lambda an
+ * inline function may catch from (a catch would see writes the copy never hands back), and a read that may lean on a smart cast made across an edge of
+ * the region: one inside it on a cast made before it (the copy starts at the declared type), or one
+ * after it on a cast the region made (the returned value has the declared type). Each decline carries
+ * the [Cause] its message names.
+ */
+private fun KaSession.handBackOf(
+	declaration: KtNamedDeclaration,
+	elements: List<KtExpression>,
+	span: TextSpan,
+): HandBackResult {
+	val other = HandBackDeclined(Cause.OTHER)
+	if (declaration !is KtProperty || !declaration.hasInitializer()) return other
+	if (declaration.nameIdentifier?.text != declaration.name) return other
+	if (descendantsOf(elements, KtNamedDeclaration::class.java).any { it.name == declaration.name }) return other
+	if (producesUsedValue(elements.last())) return HandBackDeclined(Cause.VALUE_USED)
+	val scope = declaration.parent ?: return other
+	if (generateSequence(elements.first().parent) { it.parent }.takeWhile { it !== scope }.any { it is KtTryExpression }) {
+		return HandBackDeclined(Cause.INSIDE_TRY)
+	}
+	val references =
+		PsiTreeUtil
+			.collectElementsOfType(scope, KtSimpleNameExpression::class.java)
+			.filter { it.getReferencedName() == declaration.name && resolvedPsi(it) == declaration }
+	if (references.any { escapesTheCall(it, scope) }) return HandBackDeclined(Cause.SHARED_WITH_CLOSURE)
+	if (inlineCalleesAround(elements.first(), scope).any { mayCatch(it) }) return HandBackDeclined(Cause.INSIDE_CATCHING_CALL)
+	val declaredType = renderedDeclarationType(declaration) ?: return other
+	val inRegion = references.filter { inRegion(it, span) }
+	val after = references.filter { it.textRange.startOffset >= span.end }
+	val usedTypes = HashMap<KtSimpleNameExpression, UsedType>()
+	val typeOf = { reference: KtSimpleNameExpression -> usedTypes.getOrPut(reference) { readTypeOf(reference) } }
+	if (inRegion.any { isNarrowedAcross(it, span.start, inRegion, declaredType, typeOf) }) return HandBackDeclined(Cause.SMART_CAST)
+	if (after.any { isNarrowedAcross(it, span.end, after, declaredType, typeOf) }) return HandBackDeclined(Cause.SMART_CAST)
+	return HandBack(
+		variable = declaration,
+		handsIn = !isWrittenBeforeRead(elements, inRegion),
+		writeCount = inRegion.count { it.isWriteTarget() },
+	)
+}
+
+/**
+ * Whether [statement] is a value the surrounding code uses, such as a lambda's result. The write-back
+ * call site is an assignment, so that value would become `Unit`. A `Unit` value loses nothing.
+ */
+private fun KaSession.producesUsedValue(statement: KtExpression): Boolean =
+	statement.isUsedAsExpression && statement.expressionType?.isUnitType != true
+
+private fun isNarrowedAcross(
+	read: KtSimpleNameExpression,
+	boundary: Int,
+	mentions: List<KtSimpleNameExpression>,
+	declaredType: String,
+	typeOf: (KtSimpleNameExpression) -> UsedType,
+): Boolean {
+	if (read.isPlainAssignmentTarget()) return false
+	// A read whose type analysis could not produce may lean on a cast; declining is the safe answer.
+	val narrowed =
+		when (val used = typeOf(read)) {
+			UsedType.Absent -> true
+			UsedType.Unrenderable -> true
+			is UsedType.Rendered -> used.text != declaredType
+		}
+	if (!narrowed) return false
+	return mentions.none { mention ->
+		mention.textRange.startOffset >= boundary &&
+			(mention.isPlainAssignmentTarget() || typeOf(mention) == UsedType.Rendered(declaredType)) &&
+			runsOnEveryPathTo(mention, read)
+	}
+}
+
+private fun KtSimpleNameExpression.isPlainAssignmentTarget(): Boolean {
+	val target = withEnclosingParentheses()
+	val assignment = target.parent as? KtBinaryExpression ?: return false
+	return assignment.left === target && assignment.operationToken == KtTokens.EQ
+}
+
+private fun KaSession.readTypeOf(reference: KtSimpleNameExpression): UsedType {
+	val target = reference.withEnclosingParentheses()
+	val assignment = target.parent as? KtBinaryExpression
+	if (assignment == null || assignment.left !== target || assignment.operationToken !in KtTokens.AUGMENTED_ASSIGNMENTS) {
+		return usedTypeOf(reference)
+	}
+	val call = assignment.resolveToCall()
+	val operator = call?.successfulCallOrNull<KaCompoundVariableAccessCall>()?.operationCall ?: call?.successfulFunctionCallOrNull()
+	val receiver = operator?.let { it.extensionReceiver ?: it.dispatchReceiver } ?: return UsedType.Absent
+	return usedType(receiver.type)
+}
+
+private fun runsOnEveryPathTo(
+	earlier: PsiElement,
+	later: PsiElement,
+): Boolean {
+	var child = later
+	while (true) {
+		val parent = child.parent ?: return false
+		if (parent is KtNamedFunction || parent is KtClassOrObject) return false
+		val guard = guardHolding(earlier, parent, child)
+		if (guard != null) return isUnconditionalWithin(earlier, guard)
+		child = parent
+	}
+}
+
+private fun guardHolding(
+	earlier: PsiElement,
+	parent: PsiElement,
+	child: PsiElement,
+): PsiElement? =
+	when (parent) {
+		is KtBlockExpression -> {
+			earlier.parentsWithSelf.firstOrNull { it.parent === parent }?.takeIf { it.textRange.startOffset < child.textRange.startOffset }
+		}
+
+		is KtBinaryExpression -> {
+			parent.left?.takeIf {
+				child === parent.right &&
+					parent.operationToken !in KtTokens.ALL_ASSIGNMENTS &&
+					PsiTreeUtil.isAncestor(it, earlier, false)
+			}
+		}
+
+		else -> {
+			conditionOf(parent)?.takeIf { !PsiTreeUtil.isAncestor(child, it, false) && PsiTreeUtil.isAncestor(it, earlier, false) }
+		}
+	}
+
+private fun conditionOf(parent: PsiElement): KtExpression? =
+	when (parent) {
+		is KtIfExpression -> parent.condition
+		is KtWhileExpression -> parent.condition
+		is KtWhenExpression -> parent.subjectExpression
+		else -> null
+	}
+
+private fun isUnconditionalWithin(
+	element: PsiElement,
+	root: PsiElement,
+): Boolean {
+	var child = element
+	while (child !== root) {
+		val parent = child.parent ?: return false
+		val alwaysRuns =
+			when (parent) {
+				is KtIfExpression, is KtWhileExpression, is KtWhenExpression -> isConditionOf(parent, child)
+
+				is KtForExpression -> parent.loopRange?.let { PsiTreeUtil.isAncestor(child, it, false) } == true
+
+				is KtBinaryExpression -> child !== parent.right || parent.operationToken !in SHORT_CIRCUIT_OPERATORS
+
+				is KtSafeQualifiedExpression -> child === parent.receiverExpression
+
+				is KtLoopExpression, is KtWhenEntry, is KtTryExpression, is KtCatchClause, is KtFinallySection,
+				is KtDeclarationWithBody, is KtClassOrObject,
+				-> false
+
+				else -> true
+			}
+		if (!alwaysRuns) return false
+		child = parent
+	}
+	return true
+}
+
+private fun isConditionOf(
+	parent: PsiElement,
+	child: PsiElement,
+): Boolean = conditionOf(parent)?.let { PsiTreeUtil.isAncestor(child, it, false) } == true
+
+private val SHORT_CIRCUIT_OPERATORS = setOf(KtTokens.ANDAND, KtTokens.OROR, KtTokens.ELVIS)
+
+/** Whether [reference] sits in a closure below [scope] that may not run inline. */
+private fun KaSession.escapesTheCall(
+	reference: KtSimpleNameExpression,
+	scope: PsiElement,
+): Boolean {
+	var current: PsiElement? = reference.parent
+	while (current != null && current !== scope) {
+		when (current) {
+			is KtFunctionLiteral -> if (!isInlined(current)) return true
+			is KtNamedFunction, is KtClassOrObject -> return true
+		}
+		current = current.parent
+	}
+	return false
+}
+
+private fun KaSession.isInlined(lambda: KtFunctionLiteral): Boolean = inlineCalleeOf(lambda) != null
+
+/**
+ * The inline function [lambda] is passed straight to as an ordinary (not `noinline` or `crossinline`)
+ * parameter of a non-nullable function type, or null when it is not inlined. Only those are inlined: a
+ * lambda bound to a `vararg` or a type parameter, as in `arrayOf({ ... })`, is an ordinary object the
+ * callee can store.
+ */
+private fun KaSession.inlineCalleeOf(lambda: KtFunctionLiteral): KaNamedFunctionSymbol? {
+	val expression = lambda.parent as? KtLambdaExpression ?: return null
+	val call = callOwning(expression) ?: return null
+	val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return null
+	val parameter =
+		resolved.argumentMapping.entries
+			.firstOrNull { (argument, _) -> KtPsiUtil.safeDeparenthesize(argument) === expression }
+			?.value
+			?.symbol ?: return null
+	val function = resolved.symbol as? KaNamedFunctionSymbol ?: return null
+	val type = parameter.returnType
+	val inlined =
+		function.isInline &&
+			!parameter.isNoinline &&
+			!parameter.isCrossinline &&
+			!parameter.isVararg &&
+			type is KaFunctionType &&
+			!type.isMarkedNullable
+	return function.takeIf { inlined }
+}
+
+private fun KaSession.inlineCalleesAround(
+	region: PsiElement,
+	scope: PsiElement,
+): List<KaNamedFunctionSymbol> =
+	generateSequence(region.parent) { it.parent }
+		.takeWhile { it !== scope }
+		.filterIsInstance<KtFunctionLiteral>()
+		.mapNotNull { inlineCalleeOf(it) }
+		.toList()
+
+/**
+ * Whether the inline [function] may run its lambda inside a `catch` that does not rethrow. Only the
+ * standard library is known not to, apart from `runCatching` and its kin; `kotlin.test` is left out
+ * because its `assertFails` catches.
+ */
+private fun mayCatch(function: KaNamedFunctionSymbol): Boolean {
+	val id = function.callableId ?: return true
+	val packageName = id.packageName.asString()
+	val standard =
+		(packageName == "kotlin" || packageName.startsWith("kotlin.")) &&
+			packageName != "kotlin.test" &&
+			!packageName.startsWith("kotlin.test.")
+	return !standard || id.asSingleFqName().asString() in CATCHING_STANDARD_FUNCTIONS
+}
+
+private val CATCHING_STANDARD_FUNCTIONS = setOf("kotlin.runCatching", "kotlin.mapCatching", "kotlin.recoverCatching")
+
+/**
+ * Whether the region overwrites the variable [mentions] refer to before it can read it: the first
+ * statement mentioning it is a plain `variable = value` whose value does not. Handing the dead incoming
+ * value in would make the body's initializer redundant, a compiler warning in generated code (ADR 0014).
+ */
+private fun isWrittenBeforeRead(
+	elements: List<KtExpression>,
+	mentions: List<KtSimpleNameExpression>,
+): Boolean {
+	fun mentionsIn(element: PsiElement) = mentions.any { PsiTreeUtil.isAncestor(element, it, false) }
+
+	val first = elements.firstOrNull { mentionsIn(it) } as? KtBinaryExpression ?: return false
+	val value = first.right ?: return false
+	return first.operationToken == KtTokens.EQ && KtPsiUtil.safeDeparenthesize(first.left ?: return false) in mentions && !mentionsIn(value)
+}
+
+/**
+ * The parameter a reassigned outer `var` [name] is handed in through: `initialTotal` for `total`. The
+ * body declares `total` itself, so reusing the name would shadow the parameter -- a compiler warning
+ * in generated code (ADR 0014). It must not match anything the body refers to or declares either.
+ */
+private fun handedInParameterName(
+	name: String,
+	elements: List<KtExpression>,
+	parameters: List<MethodParameter>,
+): String {
+	val taken =
+		simpleNamesIn(elements).map { it.getReferencedName() }.toSet() +
+			descendantsOf(elements, KtNamedDeclaration::class.java).mapNotNull { it.name } +
+			parameters.map { it.name }
+	return uniqueName("initial" + name.replaceFirstChar { it.uppercaseChar() }, taken)
 }
 
 /**
@@ -662,13 +1094,16 @@ private fun lambdaLabel(lambda: KtFunctionLiteral): String? {
 	return callOwning(lambdaExpression)?.calleeName()
 }
 
-/** The call [lambdaExpression] is an argument of, trailing or parenthesised. */
+/** The call [lambdaExpression] is an argument of, trailing or parenthesised, labelled or not. */
 private fun callOwning(lambdaExpression: KtLambdaExpression): KtCallExpression? =
-	when (val argument = lambdaExpression.parent) {
+	when (val argument = argumentOf(lambdaExpression).parent) {
 		is KtLambdaArgument -> argument.parent as? KtCallExpression
 		is KtValueArgument -> (argument.parent as? KtValueArgumentList)?.parent as? KtCallExpression
 		else -> null
 	}
+
+private fun argumentOf(lambdaExpression: KtLambdaExpression): KtExpression =
+	generateSequence<KtExpression>(lambdaExpression) { it.parent as? KtParenthesizedExpression ?: it.parent as? KtLabeledExpression }.last()
 
 private fun KtCallExpression.calleeName(): String? = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
 

@@ -13,9 +13,15 @@ sealed interface IndexingState {
 	/**
 	 * [done] of the [total] sources submitted since the state last left [Idle] have finished,
 	 * whether they were indexed, failed or were cancelled.
+	 *
+	 * [percent] is the share of the work (class files) finished, 0 to 99 and never decreasing within
+	 * a pass, or null if no source reported a work total. [secondsLeft] estimates the time left, or
+	 * is null until enough progress has been measured.
 	 */
 	data class Indexing(
 		val done: Int,
 		val total: Int,
+		val percent: Int? = null,
+		val secondsLeft: Long? = null,
 	) : IndexingState
 }

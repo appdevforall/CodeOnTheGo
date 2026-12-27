@@ -17,6 +17,7 @@
 
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import com.itsaky.androidide.build.config.BuildConfig
+import javax.inject.Inject
 
 @Suppress("JavaPluginLanguageLevel")
 plugins {
@@ -30,17 +31,25 @@ tasks.withType<Jar> {
 	manifest { attributes("Main-Class" to "org.appdevforall.codeonthego.tooling.impl.Main") }
 }
 
-tasks.register("deleteExistingJarFiles") {
-	delete {
-		delete(project.layout.buildDirectory.dir("libs"))
-	}
+// A Delete task, not the script's delete {}: that one runs while configuring, so a build
+// that reuses the configuration cache would leave the previous tooling-api-all.jar behind.
+tasks.register<Delete>("deleteExistingJarFiles") {
+	delete(project.layout.buildDirectory.dir("libs"))
+}
+
+interface InjectedFileSystemOperations {
+	@get:Inject
+	val fs: FileSystemOperations
 }
 
 tasks.register("copyJar") {
 	// Task.project is deprecated at execution time, so resolve the directory while configuring.
 	val libsDir = project.layout.buildDirectory.dir("libs")
+	// The script's copy {} would make the action capture the script, which the
+	// configuration cache cannot serialize.
+	val fs = project.objects.newInstance<InjectedFileSystemOperations>().fs
 	doLast {
-		copy {
+		fs.copy {
 			from(libsDir)
 			into(libsDir)
 			include("*-all.jar")

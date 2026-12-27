@@ -29,4 +29,9 @@ class RecentProjectRepositoryImpl(
 		location: String,
 		language: String,
 	) = recentProjectDao.updateLanguage(location, language)
+
+	override suspend fun updateLastModified(
+		location: String,
+		lastModified: String,
+	) = recentProjectDao.updateLastModified(location, lastModified)
 }

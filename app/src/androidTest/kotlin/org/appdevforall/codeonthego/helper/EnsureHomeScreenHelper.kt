@@ -167,6 +167,7 @@ private fun closeProjectViaDrawerThenCloseWithoutSaving(
 	val closeDrawer = context.getString(R.string.cd_drawer_close)
 	val closeProjectLabel = context.getString(R.string.title_close_project)
 	val closeWithoutSaving = context.getString(R.string.close_without_saving)
+	val closeButtonLabels = "${Regex.escape(closeWithoutSaving)}|${Regex.escape(context.getString(R.string.close))}"
 
 	testLog("Looking for drawer nav: desc='$openDrawer' or '$closeDrawer'")
 	val navToClick =
@@ -211,7 +212,7 @@ private fun closeProjectViaDrawerThenCloseWithoutSaving(
 	testLog("Looking for '$closeWithoutSaving'")
 	val withoutSaving =
 		listOf(
-			UiSelector().text(closeWithoutSaving),
+			UiSelector().textMatches(closeButtonLabels),
 			UiSelector().textContains("without saving"),
 		).firstNotNullOfOrNull { sel ->
 			val o = d.findObject(sel)

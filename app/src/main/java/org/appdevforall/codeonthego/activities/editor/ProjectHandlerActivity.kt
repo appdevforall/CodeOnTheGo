@@ -571,6 +571,10 @@ abstract class ProjectHandlerActivity :
 					// setStatus resets ownership (any caller takes the bar over); reclaim it.
 					setStatus(getString(update.text, *update.args.toTypedArray()))
 					ownsQuickBuildStatus = true
+					// After setStatus, which drops any tap the line had.
+					update.tapLabel?.let { label ->
+						contentOrNull?.bottomSheet?.setStatusTap(getString(label), ::onQuickBuildStatusLineTapped)
+					}
 				}
 			}
 
@@ -747,9 +751,13 @@ abstract class ProjectHandlerActivity :
 	 * output names it, so no amount of variant switching during the build can move it. Null when
 	 * the archive cannot be parsed, which the caller treats as an unknown occupant and asks about.
 	 *
+	 * It parses with the application's package manager, as [pendingInstallNote] does: it runs on an IO
+	 * thread, and the activity's package manager holds the activity's context, which the platform parser
+	 * may keep on that thread (ADFA-7564).
+	 *
 	 * @param apk the built APK; parsed with the package manager, so it must exist on disk.
 	 */
-	private fun apkApplicationId(apk: File): String? = apkApplicationId(packageManager, apk)
+	private fun apkApplicationId(apk: File): String? = apkApplicationId(applicationContext.packageManager, apk)
 
 	/**
 	 * Notes the install of [apk] as the open project's for the SQLite debugger pairing (ADFA-7137), or null when no
@@ -1497,8 +1505,17 @@ abstract class ProjectHandlerActivity :
 		gravity: Int,
 	) {
 		ownsQuickBuildStatus = false
+		// A tap belongs to the line that asked for it; the next writer's line is plain text.
+		contentOrNull?.bottomSheet?.setStatusTap(null, null)
 		super.doSetStatus(text, gravity)
 	}
+
+	/**
+	 * A tap on a Quick Build status line that asks for one: it does what a tap on the Quick Build
+	 * button does, through the same action - runs Quick Build, or, while the button is greyed out,
+	 * shows why - so the line cannot promise what the button would not.
+	 */
+	internal abstract fun onQuickBuildStatusLineTapped()
 
 	fun appendBuildOutput(str: String) {
 		if (_binding == null || isDestroyed || isFinishing) return
