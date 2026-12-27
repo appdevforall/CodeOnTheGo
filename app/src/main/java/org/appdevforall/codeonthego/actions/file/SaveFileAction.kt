@@ -101,12 +101,13 @@ class SaveFileAction(
 			// Build session, parked and coalesced until the session pipeline settles with one
 			// (see GenerateSourcesDeferral).
 			val followUp = saveFollowUpFor(result.result)
-			if (context.editorViewModel.owesResources.getAndSet(false) || followUp.regenerateSources) {
-				GenerateSourcesDeferral.notifyResourceSaved()
-			}
-
+			// First, because the resource build below takes the Gradle slot, and then no sync prompt shows.
 			if (context.editorViewModel.owesSync.getAndSet(false) || followUp.markSyncNeeded) {
 				context.editorViewModel.isSyncNeeded = true
+			}
+
+			if (context.editorViewModel.owesResources.getAndSet(false) || followUp.regenerateSources) {
+				GenerateSourcesDeferral.notifyResourceSaved()
 			}
 
 			context.invalidateOptionsMenu()

@@ -1570,23 +1570,28 @@ open class EditorHandlerActivity :
 					withContext(Dispatchers.Main.immediate) {
 						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
 					}
+				// Full disks, by their size. A save empties the file before it writes, so another try
+				// there could damage another file.
+				val fullDisks = mutableSetOf<Long>()
 				for ((i, editor) in editors.withIndex()) {
+					// Read before the save: a tab that closes while it runs has no file any more.
+					val file = withContext(Dispatchers.Main.immediate) { editor?.file }
 					try {
-						if (editor != null && saveResultInternal(editor, result)) wrote = true
+						val diskFull = fullDisks.isNotEmpty() && file?.nearestExisting()?.totalSpace in fullDisks
+						if (editor != null && !diskFull && saveResultInternal(editor, result)) wrote = true
 					} catch (e: CancellationException) {
 						throw e
 					} catch (e: Exception) {
 						// One file that cannot be written must not leave the rest unsaved.
-						log.error("Failed to save {}", editor?.file?.name, e)
-						val storageFull = isStorageFull(e, editor?.file)
-						// A tab without edits has nothing to save: its file is gone, and so is its folder.
-						if (storageFull || editor?.isModified == true) {
+						log.error("Failed to save {}", file?.name, e)
+						val storageFull = isStorageFull(e, file)
+						if (storageFull) file?.nearestExisting()?.let { fullDisks += it.totalSpace }
+						// A tab without edits has nothing to save when its file is gone with its folder.
+						val nothingToSave = editor?.isModified != true && file?.parentFile?.isDirectory == false
+						if (storageFull || !nothingToSave) {
 							Sentry.captureException(e)
 							failure = failure ?: e
 						}
-						// But a save empties the file before it writes, so on full storage each further
-						// try could damage another file on disk.
-						if (storageFull) break
 					}
 					progressConsumer?.invoke(i + 1, editors.size)
 				}
@@ -3631,14 +3636,17 @@ open class EditorHandlerActivity :
 	}
 }
 
-/** Whether [error] came from full storage. A folder that could not be made does not say why, so look at [file]'s disk too. */
+/** Whether [error] came from full storage. A folder that could not be made does not say why, so then look at [file]'s disk. */
 private fun isStorageFull(
 	error: Throwable,
 	file: File?,
 ): Boolean =
 	generateSequence(error) { it.cause }
 		.any { it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT) } ||
-		generateSequence(file) { it.parentFile }.firstOrNull { it.exists() }?.let { it.usableSpace < ONE_DISK_BLOCK } == true
+		(file?.parentFile?.exists() == false && file.nearestExisting()?.let { it.usableSpace < ONE_DISK_BLOCK } == true)
+
+/** This file, or the closest folder above it that exists. */
+private fun File.nearestExisting(): File? = generateSequence(this) { it.parentFile }.firstOrNull { it.exists() }
 
 private const val ONE_DISK_BLOCK = 4096L
 

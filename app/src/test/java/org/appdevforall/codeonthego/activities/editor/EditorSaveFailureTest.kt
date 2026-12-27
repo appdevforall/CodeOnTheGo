@@ -103,6 +103,7 @@ class EditorSaveFailureTest {
 			activity.closeFile(0) {}
 		}
 		DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
+		unmockkStatic(ContentReadWrite::class)
 		unmockkStatic(FLASHBAR_UTILS)
 		unmockkStatic(ImageUtils::class)
 		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
@@ -129,16 +130,9 @@ class EditorSaveFailureTest {
 	fun `saving all files stops at the first failure when the storage is full`() {
 		val files = listOf("a.txt", "b.txt", "c.txt").map(::openEdited)
 		val full = ErrnoException("write", OsConstants.ENOSPC)
-		mockkStatic(ContentReadWrite::class)
-		try {
-			with(ContentReadWrite) {
-				every { any<Content>().writeTo(files[1], any()) } throws RuntimeException("not written", IOException("write failed", full))
-			}
+		failWrites(files[1], RuntimeException("not written", IOException("write failed", full)))
 
-			assertThat(saveAll().isFailure).isTrue()
-		} finally {
-			unmockkStatic(ContentReadWrite::class)
-		}
+		assertThat(saveAll().isFailure).isTrue()
 
 		assertThat(files.map { it.readText() }).containsExactly("edited", "text", "text").inOrder()
 		assertThat(List(3) { activity.getEditorAtIndex(it)!!.isModified }).containsExactly(false, true, true).inOrder()
@@ -146,25 +140,47 @@ class EditorSaveFailureTest {
 	}
 
 	@Test
-	fun `saving all files stops when a folder cannot be made on full storage`() {
-		val onFullDisk =
-			object : File(tempFolder.newFile("a.txt").path) {
-				override fun getUsableSpace() = 0L
-			}
-		openEdited(onFullDisk)
-		val next = openEdited("b.txt")
-		mockkStatic(ContentReadWrite::class)
-		try {
-			with(ContentReadWrite) {
-				every { any<Content>().writeTo(onFullDisk, any()) } throws IOException("The parent directory could not be created")
-			}
+	fun `a full disk stops only the save of its own files`() {
+		val folder = tempFolder.newFolder("card")
+		val onFullDisk = openEdited(OnSmallDisk(File(folder, "a.txt"), free = 0))
+		val nextToIt = openEdited(OnSmallDisk(File(tempFolder.root, "b.txt"), free = 0))
+		val elsewhere = openEdited("c.txt")
+		check(folder.deleteRecursively())
+		failWrites(onFullDisk, IOException("The parent directory could not be created"))
 
-			assertThat(saveAll().isFailure).isTrue()
-		} finally {
-			unmockkStatic(ContentReadWrite::class)
-		}
+		assertThat(saveAll().isFailure).isTrue()
 
-		assertThat(next.readText()).isEqualTo("text")
+		assertThat(listOf(nextToIt, elsewhere).map { it.readText() }).containsExactly("text", "edited").inOrder()
+	}
+
+	@Test
+	fun `a file that cannot be written on a disk without space for apps does not stop the others`() {
+		val readOnly = openEdited(OnSmallDisk(File(tempFolder.root, "a.txt"), free = 0))
+		val nextToIt = openEdited(OnSmallDisk(File(tempFolder.root, "b.txt"), free = 0))
+		failWrites(readOnly, IOException("Read-only file system"))
+
+		assertThat(saveAll().isFailure).isTrue()
+
+		assertThat(nextToIt.readText()).isEqualTo("edited")
+	}
+
+	@Test
+	fun `a save fails when its tab is discarded before the write fails`() {
+		val file = openEdited("a.txt")
+		val view = activity.getEditorAtIndex(0)!!
+		failWrites(file, IOException("I/O error"), before = view::markAsSaved)
+
+		assertThat(saveAll().isFailure).isTrue()
+	}
+
+	@Test
+	fun `a save fails when the lost file of a tab without edits cannot be written again`() {
+		val file = openEdited("a.txt")
+		activity.getEditorAtIndex(0)!!.markAsSaved()
+		check(file.delete())
+		failWrites(file, IOException("Read-only file system"))
+
+		assertThat(saveAll().isFailure).isTrue()
 	}
 
 	@Test
@@ -211,7 +227,9 @@ class EditorSaveFailureTest {
 		every { activity.flashSuccess(any<Int>()) } returns Unit
 		mockkObject(GenerateSourcesDeferral.Companion)
 		try {
-			every { GenerateSourcesDeferral.notifyResourceSaved() } returns Unit
+			var askedForSyncFirst = false
+			// The resource build takes the Gradle slot, and then no sync prompt shows.
+			every { GenerateSourcesDeferral.notifyResourceSaved() } answers { askedForSyncFirst = activity.editorViewModel.isSyncNeeded }
 
 			tapSave()
 			assertThat(activity.editorViewModel.isSyncNeeded).isFalse()
@@ -219,7 +237,7 @@ class EditorSaveFailureTest {
 
 			check(broken.delete())
 			tapSave()
-			assertThat(activity.editorViewModel.isSyncNeeded).isTrue()
+			assertThat(askedForSyncFirst).isTrue()
 			verify(exactly = 1) { GenerateSourcesDeferral.notifyResourceSaved() }
 
 			activity.editorViewModel.isSyncNeeded = false
@@ -338,6 +356,33 @@ class EditorSaveFailureTest {
 		editor.setText("edited")
 		editor.markModified()
 		return file
+	}
+
+	/** Makes each write to [file] fail with [error], after [before]. */
+	private fun failWrites(
+		file: File,
+		error: Exception,
+		before: () -> Unit = {},
+	) {
+		mockkStatic(ContentReadWrite::class)
+		with(ContentReadWrite) {
+			every { any<Content>().writeTo(file, any()) } answers {
+				before()
+				throw error
+			}
+		}
+	}
+
+	/** A file on a disk of its own size, with [free] bytes left. */
+	private class OnSmallDisk(
+		file: File,
+		private val free: Long,
+	) : File(file.path) {
+		override fun getParentFile() = super.getParentFile()?.let { OnSmallDisk(it, free) }
+
+		override fun getTotalSpace() = 1L
+
+		override fun getUsableSpace() = free
 	}
 
 	/** Makes the next write to this path fail. */
