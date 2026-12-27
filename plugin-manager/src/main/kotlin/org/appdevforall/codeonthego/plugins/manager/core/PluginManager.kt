@@ -78,6 +78,7 @@ import org.appdevforall.codeonthego.plugins.manager.services.IdeUIServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.KeymapSource
 import org.appdevforall.codeonthego.plugins.manager.services.PluginBuildService
 import org.appdevforall.codeonthego.plugins.manager.services.PluginWorkspaceEvents
+import org.appdevforall.codeonthego.plugins.manager.services.SqlTemplateServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.snippets.PluginSnippetManager
 import org.appdevforall.codeonthego.plugins.manager.ui.PluginEditorTabManager
 import org.appdevforall.codeonthego.plugins.services.DebuggerEndpointService
@@ -100,6 +101,7 @@ import org.appdevforall.codeonthego.plugins.services.IdeTerminalService
 import org.appdevforall.codeonthego.plugins.services.IdeThemeService
 import org.appdevforall.codeonthego.plugins.services.IdeTooltipService
 import org.appdevforall.codeonthego.plugins.services.IdeUIService
+import org.appdevforall.codeonthego.plugins.services.SqlTemplateService
 import org.appdevforall.codeonthego.projects.IProjectManager
 import java.io.File
 import java.nio.file.Files
@@ -845,6 +847,7 @@ class PluginManager private constructor(
 			Result.failure(RuntimeException("Error loading plugin: $prefix${e.message}", e))
 		} finally {
 			notLoadedContext?.debuggerEndpointService()?.close()
+			notLoadedContext?.sqlTemplateService()?.close()
 		}
 	}
 
@@ -923,6 +926,7 @@ class PluginManager private constructor(
 		try {
 			// First: a later step can throw and end the unload.
 			loadedPlugin.context.debuggerEndpointService()?.close()
+			loadedPlugin.context.sqlTemplateService()?.close()
 
 			// Remove documentation if plugin implements DocumentationExtension
 			if (loadedPlugin.plugin is DocumentationExtension) {
@@ -1015,13 +1019,17 @@ class PluginManager private constructor(
 			logger.warn("No installed file found for $existingPluginId; treating as mismatch")
 			return false
 		}
-		val incomingSig = PluginLoader(context, incomingFile).getSignatureHash()
-		val existingSig = PluginLoader(context, existingFile).getSignatureHash()
-		if (incomingSig == null || existingSig == null) {
-			logger.warn("Could not extract signatures for $existingPluginId; treating as mismatch")
-			return false
+		val incomingSig = readSignature(PluginLoader(context, incomingFile).getSignatureHash(), incomingFile)
+		val existingSig = readSignature(PluginLoader(context, existingFile).getSignatureHash(), existingFile)
+		val comparison = compareSignatures(incomingSig, existingSig)
+		when (comparison) {
+			SignatureComparison.SAME -> Unit
+			SignatureComparison.BOTH_UNSIGNED -> logger.info("Both files of $existingPluginId are unsigned; allowing the replacement")
+			SignatureComparison.ONE_UNSIGNED -> logger.warn("Only one file of $existingPluginId is signed; treating as mismatch")
+			SignatureComparison.DIFFERENT -> logger.warn("Signatures of $existingPluginId differ; treating as mismatch")
+			SignatureComparison.UNREADABLE -> logger.warn("A signature of $existingPluginId could not be read; treating as mismatch")
 		}
-		return incomingSig.contentEquals(existingSig)
+		return comparison.allowsReplace
 	}
 
 	fun uninstallPlugin(pluginId: String): Boolean {
@@ -1253,10 +1261,12 @@ class PluginManager private constructor(
 		// The services outlive a disable, which closed the terminal and SQLite debugger endpoint services.
 		(loadedPlugin.context.services.get(IdeTerminalService::class.java) as? IdeTerminalServiceImpl)?.reopen()
 		loadedPlugin.context.debuggerEndpointService()?.reopen()
+		loadedPlugin.context.sqlTemplateService()?.reopen()
 		// An unload that ran since the lookup above already closed these services; close them again.
 		// Enable, disable and unload are still not serialized with each other (out of scope here).
 		if (loadedPlugins[pluginId] !== loadedPlugin) {
 			loadedPlugin.context.debuggerEndpointService()?.close()
+			loadedPlugin.context.sqlTemplateService()?.close()
 			(loadedPlugin.context.services.get(IdeTerminalService::class.java) as? IdeTerminalServiceImpl)?.cancelAll()
 			logger.warn("Plugin $pluginId was unloaded while it was being enabled; not activating it")
 			return false
@@ -1350,12 +1360,17 @@ class PluginManager private constructor(
 	 */
 	private fun markDisabled(loadedPlugin: LoadedPlugin) {
 		loadedPlugin.context.debuggerEndpointService()?.close()
+		loadedPlugin.context.sqlTemplateService()?.close()
 		loadedPlugin.isEnabled = false
 	}
 
 	/** The plugin's [DebuggerEndpointServiceImpl]. Its services outlive a disable, so it is closed instead. */
 	private fun PluginContext.debuggerEndpointService(): DebuggerEndpointServiceImpl? =
 		services.get(DebuggerEndpointService::class.java) as? DebuggerEndpointServiceImpl
+
+	/** The plugin's [SqlTemplateServiceImpl], closed and reopened with the debugger endpoint service. */
+	private fun PluginContext.sqlTemplateService(): SqlTemplateServiceImpl? =
+		services.get(SqlTemplateService::class.java) as? SqlTemplateServiceImpl
 
 	sealed class CrashResult {
 		abstract val pluginId: String
