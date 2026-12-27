@@ -243,6 +243,22 @@ class EditorUnreadableFileTest {
 	}
 
 	@Test
+	fun `a plugin saves the current file when it is renamed before the save runs`() {
+		val file = openLoaded("a.txt")
+		edit(0)
+		val provider = EditorProviderImpl(activity)
+		try {
+			assertThat(provider.saveCurrentFile()).isTrue()
+			val renamed = rename(file, "b.txt")
+
+			waitUntil("the renamed file is saved") { renamed.readText() == "edited" }
+			assertThat(file.exists()).isFalse()
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
 	fun `closing the other tabs keeps the current file after it was renamed`() {
 		val file = openLoaded("a.txt")
 		openLoaded("b.txt")
