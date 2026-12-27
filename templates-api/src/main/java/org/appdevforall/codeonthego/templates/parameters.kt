@@ -497,7 +497,7 @@ inline fun minSdkParameter(
 ) =
 	enumParameter<Sdk> {
 		name = string.minimum_sdk
-		default = Sdk.Lollipop
+		default = Sdk.Nougat
 		displayName = Sdk::displayName
 		startIcon = { R.drawable.ic_min_sdk }
 		this.tooltipTag = TooltipTag.MIN_SDK_PARAM
