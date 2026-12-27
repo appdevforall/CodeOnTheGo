@@ -110,13 +110,17 @@ Two layers of trust:
 | Field | Rule |
 |---|---|
 | `formatVersion` | Integer. The app refuses a bundle whose version it does not know and asks the user to update. |
-| `id` | Reverse-DNS, the same style as `addon_id` in `cgt-build.properties`. Identifies the bundle for upgrade and uninstall. |
+| `id` | Reverse-DNS, the same style as `addon_id` in `cgt-build.properties`, in the id format below. Identifies the bundle for upgrade and uninstall. |
 | `version` | Semver. |
 | `minAppVersion` | Optional. The same name and format as addons' `addon.json`: a `YY.ww` Code on the Go release with an optional `.patch`, e.g. `26.40`. Compared numerically, part by part, with a missing patch counting as 0. A build with no release version (`next_release_version` empty, as in local debug builds) skips the check. |
 | `members[].type` | `plugin` or `templates`. An unknown type fails the whole bundle, as for `formatVersion`: skipping a member could install a plugin without the templates it expects. |
 | `members[].path` | Relative to the archive root, under `addons/`. No `..`, no absolute paths, no nested `.cgb`. The extension must match `type`: `.cgp` for `plugin`, `.cgt` for `templates`. Unique across members, compared case-insensitively. |
-| `members[].id` / `version` | Non-empty, and equal to the member's own values, read raw from the member, not as a loader resolves them: the `plugin.id` / `plugin.version` meta-data in a `.cgp`'s manifest, and `addon_id` / `version` in a `.cgt`'s `cgt-build.properties`. A missing or empty value fails the bundle; `PluginLoader`'s fallback to the package name and `1.0.0` does not apply. So a `.cgt` made by `CgtTemplateBuilder`, which writes no `cgt-build.properties`, cannot be a member until it is built with addons' `build-cgt.sh` and a non-empty id. Ids are unique across members. |
+| `members[].id` / `version` | Non-empty, and equal to the member's own values, read raw from the member, not as a loader resolves them: the `plugin.id` / `plugin.version` meta-data in a `.cgp`'s manifest, and `addon_id` / `version` in a `.cgt`'s `cgt-build.properties`. A missing or empty value fails the bundle; `PluginLoader`'s fallback to the package name and `1.0.0` does not apply. So a `.cgt` made by `CgtTemplateBuilder`, which writes no `cgt-build.properties`, cannot be a member until it is built with addons' `build-cgt.sh` and a non-empty id. Ids are unique across members. Both must match the formats below. |
 | `members[].sha256` | Hex digest of the member file. Checked before install. |
+
+**Id format.** `[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*`, at most 128 characters. Ids become file and directory names (`<addon_id>.cgt`, the plugin's directory), so this shuts out separators and `..`: `../../outside` would otherwise pass the identity check whenever the member declares the same id.
+
+**Member version format.** Dot-separated integers, `[0-9]+(\.[0-9]+)*`, optionally followed by a suffix that starts with `-` or `+`. The numeric part is the shape addons' tools already enforce; the suffix is allowed because `plugin-builder` appends one by default (`2.0.0-release.<timestamp>`). Member versions compare by the numeric part only: integer by integer, a missing part counting as 0, so `1.9` < `1.10` and `1.0` = `1.0.0`. The suffix is ignored, so two builds of one version compare as equal and a release must raise the number to upgrade anyone.
 
 ### Archive rules
 
@@ -130,13 +134,18 @@ The installer reads the archive only through its central directory (`ZipFile`), 
 
 1. **Receive.** `.cgb` joins `.cgp` and `.cgt` in the `ExternalFileInstallActivity` intent filters, in both cases (`.cgb`, `.CGB`). The add-ons manager's Download picker is per tab (`ManagerScreen.kt`); both the Plugins and Templates tabs list `.cgb`, since a bundle can carry either type.
 2. **Validate everything first:** the archive rules, the `bundle.json` schema, `minAppVersion`, every digest, every member's id and version, each member's own validity (a `.cgp` that `PluginLoader` would reject fails the bundle), and, for a plugin member whose id is already installed, that its signer matches the installed one. Nothing is written to the add-on directories until all of this passes.
-3. **Confirm once.** One dialog lists the bundle's name, author and version, then each member with its type and what will happen to it: install, upgrade, or keep the installed version (see Versions). There is no per-member conflict dialog.
-4. **Snapshot.** Before installing anything, copy every installed member that this bundle will replace.
+3. **Confirm once.** One dialog lists the bundle's name, author and version, then each member with its type and what will happen to it: install, upgrade, keep the installed version (see Versions), or, on a bundle upgrade, remove. There is no per-member conflict dialog.
+4. **Snapshot.** Before changing anything, copy every installed member that this bundle will replace or remove. For a plugin that means its file, its saved enabled state and its directory under `pluginsDir`, because `PluginManager.uninstallPlugin` deletes all three.
 5. **Install members** in install order, through these operations:
-   - **Templates:** a `.cgt` member is stored as `<addon_id>.cgt`. To find an installed one, the installer reads `addon_id` back from that file's `cgt-build.properties`; nothing in CoGo reads that file today, so this reader is new. If a template file with that name exists but has a different or missing `addon_id`, the bundle fails rather than overwriting it. The current paths key on the file name: `TemplateRepositoryImpl.installTemplate` refuses a name that exists, and `installCollection` overwrites it.
+   - **Templates:** a `.cgt` member is stored as `<addon_id>.cgt`. As a second guard after the id format, the installer checks that the destination's canonical path is directly inside the templates directory. To find an installed one, the installer reads `addon_id` back from that file's `cgt-build.properties`; nothing in CoGo reads that file today, so this reader is new. If a template file with that name exists but has a different or missing `addon_id`, the bundle fails rather than overwriting it. The current paths key on the file name: `TemplateRepositoryImpl.installTemplate` refuses a name that exists, and `installCollection` overwrites it.
    - **Plugins:** a new suspend operation in `plugin-manager` that returns a result, with no UI, used by both the bundle installer and `PluginManagerViewModel`. It holds the install-conflict and same-signer checks that live only in the view model's `resolveInstallConflict` today. `PluginRepositoryImpl.installPluginFromFile` uninstalls any plugin with the same id and copies the new file without comparing signers, so calling it directly would let a bundle replace a plugin that a standalone install refuses. A different signer on a matching id fails the bundle.
-6. **Roll back on failure.** If any member fails, delete the members this run newly installed, and restore every snapshot from step 4, including the one for the member that failed. Snapshots are deleted once the whole bundle succeeds. The user sees which member failed.
-7. **Record the bundle** (see Bundle record).
+6. **Remove dropped members.** On an upgrade, remove the members the new version no longer lists, under the rule in Upgrade and uninstall.
+7. **Record the bundle** (see Bundle record). This is the commit point: the snapshots are deleted only after the record is written.
+8. **Roll back on failure.** If step 5, 6 or 7 fails, delete the members this run newly installed and restore every snapshot from step 4, including the one for the member that failed. The previous bundle record, if any, stays as it was. The user sees which member or step failed.
+
+**One install at a time.** Steps 4 to 8 hold a single app-wide install lock, and every standalone install and uninstall of a plugin or template takes the same lock. Otherwise a standalone upgrade that finishes mid-bundle could be overwritten by a rollback to the older snapshot. Decisions made before the lock can be stale, so the installer repeats step 2's signer check and step 3's choice for each member once it holds the lock, and stops before changing anything if either differs from what the user confirmed.
+
+This lock is new. `PluginManager.whileNotLoading` cannot serve: it covers plugins only, goes on without its lock after 30 s, and `installPluginFromFile` takes it twice, so a caller holding it would wait on itself. The install lock is taken first and the load lock inside it.
 
 If a plugin member needs the IDE restarted, the bundle asks once, after every member is in place.
 
@@ -145,8 +154,9 @@ If a plugin member needs the IDE restarted, the bundle asks once, after every me
 | Check | Result when it fails |
 |---|---|
 | Archive rules, `bundle.json` schema, `formatVersion`, `minAppVersion` | Reject the bundle |
-| A digest, id or version mismatch; a missing or empty member id or version | Reject the bundle |
+| A digest, id or version mismatch; an id or version that is missing, empty or not in the required format | Reject the bundle |
 | A different signer on an installed plugin id; a template file-name clash | Reject the bundle |
+| Installing or removing a member, or writing the bundle record | Roll back (Install step 8) |
 | The bundle signature, or a member's signature, does not verify against the ADFA key | The unverified-install consent screen (ADR 0020) |
 
 Integrity and identity failures always reject. Only a signature failure is something the user can choose to accept.
@@ -154,8 +164,8 @@ Integrity and identity failures always reject. Only a signature failure is somet
 ## Versions
 
 - **Bundle version.** A higher `version` than the installed bundle with the same `id` is an upgrade. The same version is offered as a reinstall, which restores members that were removed individually. A lower version is refused: "A newer version of this bundle is installed."
-- **Member version.** A member that is not installed is installed. One installed at a lower version is upgraded. One installed at the same or a higher version is kept, and the confirm dialog says so; a bundle never downgrades a member, even inside a higher bundle version.
-- **Shared members.** Two bundles may list the same member at different versions. The installed copy is the highest any install brought. A bundle counts as complete when each of its members is installed at or above the version it lists.
+- **Member version.** A member that is not installed is installed. One installed at a lower version is upgraded. One installed at the same or a higher version is kept, and the confirm dialog says so; a bundle never downgrades a member, even inside a higher bundle version. Versions compare as defined under Member version format. An installed copy whose version is not in that format counts as lower than any that is, and the confirm dialog shows both versions.
+- **Shared members.** Two bundles may list the same member at different versions. The installed copy is the highest any install brought. A bundle counts as complete when each of its members is installed at or above the version it lists, by the same comparison.
 
 ## Bundle record
 
@@ -187,5 +197,5 @@ Once ADR 0020 lands:
 
 ## Open questions
 
-1. **All-or-nothing install.** Snapshot and rollback (Install steps 4 and 6) are the main implementation cost. The alternative is to keep whatever installed and report the failure, which is simpler but can leave a plugin without its templates.
+1. **All-or-nothing install.** Snapshot and rollback (Install steps 4 and 8) are the main implementation cost. The alternative is to keep whatever installed and report the failure, which is simpler but can leave a plugin without its templates.
 2. **Hal's requirements.** The ticket comment notes that Hal has strong views on this format; they are not recorded yet and should be reconciled with this draft before implementation.
