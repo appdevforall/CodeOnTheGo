@@ -10,8 +10,10 @@ import com.termux.shared.termux.shell.TermuxShellManager
 import com.termux.shared.termux.shell.am.TermuxAmSocketServer
 import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
 import com.termux.shared.termux.theme.TermuxThemeUtils
+import io.sentry.Sentry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.assets.GradleJarLinks
 import org.appdevforall.codeonthego.git.core.GitSystemConfig
 import org.appdevforall.codeonthego.utils.Environment
 import org.eclipse.jgit.errors.ConfigInvalidException
@@ -69,7 +71,21 @@ object TermuxApplicationLoader : ApplicationLoader {
 			if (isTermuxFilesDirectoryAccessible) {
 				TermuxShellEnvironment.writeEnvironmentToFile(app)
 				trustProjectRepositoriesIfPrefixExists()
+				repairGradleJarLinks()
 			}
+		}
+	}
+
+	/**
+	 * Finishes the Gradle jar links of a setup that was killed before it made them: setup counts as
+	 * complete without them, so nothing else would. Never throws, as the app must still start.
+	 */
+	internal fun repairGradleJarLinks() {
+		try {
+			GradleJarLinks.ensure()
+		} catch (e: Exception) {
+			logger.error("Could not link the Gradle jars", e)
+			Sentry.captureException(e)
 		}
 	}
 

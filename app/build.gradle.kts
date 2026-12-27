@@ -1,7 +1,5 @@
 @file:Suppress("UnstableApiUsage")
 
-import com.aayushatharva.brotli4j.Brotli4jLoader
-import com.aayushatharva.brotli4j.decoder.BrotliInputStream
 import com.itsaky.androidide.build.config.BuildConfig
 import com.itsaky.androidide.desugaring.utils.JavaIOReplacements.applyJavaIOReplacements
 import com.itsaky.androidide.plugins.AndroidIDEAssetsPlugin
@@ -9,11 +7,13 @@ import com.itsaky.androidide.plugins.conf.hasBundledAssets
 import com.itsaky.androidide.plugins.tasks.AddFileToAssetsTask
 import com.itsaky.androidide.plugins.tasks.Asset
 import com.itsaky.androidide.plugins.tasks.DevAssetsDownloadTask
+import com.itsaky.androidide.plugins.util.checkGradleDistribution
 import org.adfa.constants.GRADLE_API_NAME_JAR_BR
 import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
 import org.adfa.constants.GRADLE_DISTRIBUTION_KOTLIN_VERSION
 import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
+import org.adfa.constants.LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
 import org.json.JSONObject
 import java.io.BufferedOutputStream
@@ -32,7 +32,6 @@ import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 plugins {
@@ -556,7 +555,8 @@ val quickBuildDistLinkedJars =
 
 // A broken link surfaces on device as a NoClassDefFoundError partway into the user's first
 // compile, far from the change that caused it, so check both ends at build time: the daemon must
-// resolve each name, and the distribution this build packages must carry each one.
+// resolve each name, and the distribution this build packages must carry each one or link it to a jar
+// in localMvnRepository (ADFA-7861).
 val quickBuildReleaseDistribution =
 	rootProject.file("assets/release/common/data/common/$GRADLE_DISTRIBUTION_ARCHIVE_NAME.br")
 
@@ -569,6 +569,8 @@ val quickBuildDistJarCheck =
 		val archiveName = GRADLE_DISTRIBUTION_ARCHIVE_NAME
 		val debugArchive = rootProject.file("assets/$archiveName")
 		val releaseArchive = quickBuildReleaseDistribution
+		val debugLibrary = rootProject.file("assets/$LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME")
+		val releaseLibrary = releaseArchive.resolveSibling("$LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME.br")
 		val classpath =
 			files(
 				rootProject
@@ -585,6 +587,10 @@ val quickBuildDistJarCheck =
 			.files(releaseArchive)
 			.withPropertyName("releaseDistribution")
 			.optional(true)
+		inputs
+			.files(debugLibrary, releaseLibrary)
+			.withPropertyName("libraries")
+			.optional(true)
 		doLast {
 			val resolved = classpath.files.associateBy { it.name }
 			expected.sorted().forEach { name ->
@@ -599,47 +605,15 @@ val quickBuildDistJarCheck =
 				}
 			}
 
-			/** Fails unless every linked jar sits in the distribution's lib/ inside [archive]. */
-			fun requireLinkedJars(
-				entries: Set<String>,
-				archive: File,
-			) {
-				expected.forEach { name ->
-					val entryName = "$distName/lib/$name"
-					if (entryName !in entries) {
-						throw GradleException(
-							"$entryName is missing from ${archive.name}. quickBuildDaemonZip " +
-								"excludes $name on the promise that the distribution supplies it, so " +
-								"the daemon would start with no copy at all. Either drop it from " +
-								"quickBuildDistLinkedJars and let the zip carry it, or correct the name.",
-						)
-					}
+			listOf(debugArchive to debugLibrary, releaseArchive to releaseLibrary)
+				.filter { (distribution, _) -> distribution.isFile }
+				.forEach { (distribution, library) ->
+					val linked = checkGradleDistribution(distribution, library, distName, expected)
+					logger.lifecycle(
+						"quickBuildDistJarCheck: found ${expected.size} of ${expected.size} linked jars in " +
+							"${distribution.name}, which leaves ${linked.size} jars to ${library.name}",
+					)
 				}
-				logger.lifecycle(
-					"quickBuildDistJarCheck: found ${expected.size} of ${expected.size} linked jars " +
-						"in $distName/lib of ${archive.name}",
-				)
-			}
-
-			if (debugArchive.isFile) {
-				val entries =
-					ZipFile(debugArchive).use { zip ->
-						zip
-							.entries()
-							.asSequence()
-							.map { it.name }
-							.toSet()
-					}
-				requireLinkedJars(entries, debugArchive)
-			}
-			if (releaseArchive.isFile) {
-				Brotli4jLoader.ensureAvailability()
-				val entries = mutableSetOf<String>()
-				ZipInputStream(BrotliInputStream(releaseArchive.inputStream().buffered())).use { zip ->
-					generateSequence { zip.nextEntry }.forEach { entries += it.name }
-				}
-				requireLinkedJars(entries, releaseArchive)
-			}
 			if (!debugArchive.isFile && !releaseArchive.isFile) {
 				logger.lifecycle(
 					"quickBuildDistJarCheck: NOT PACKAGED - 0 of ${expected.size} linked jars looked " +
@@ -1053,6 +1027,7 @@ fun createAssetsZip(arch: String) {
 }
 
 tasks.register("assembleV8Assets") {
+	dependsOn(quickBuildDistJarCheck)
 	dependsOn("createPluginArtifactsZip")
 	dependsOn("createPluginMavenRepoZip")
 	if (!isCiCd) {
@@ -1064,6 +1039,7 @@ tasks.register("assembleV8Assets") {
 }
 
 tasks.register("assembleV7Assets") {
+	dependsOn(quickBuildDistJarCheck)
 	dependsOn("createPluginArtifactsZip")
 	dependsOn("createPluginMavenRepoZip")
 	if (!isCiCd) {

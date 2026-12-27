@@ -83,6 +83,25 @@ class QuickBuildArtifactStagerDistLinkTest {
 	}
 
 	@Test
+	fun `a distribution jar that is itself a link into the library is readable from the daemon dir`() {
+		val daemonDir = daemonDirListing()
+		val dists = gradleDistsWith()
+		val library = temp.newFolder("localMvnRepository")
+		jarNames.forEach { name ->
+			val jar = File(dists, "$GRADLE_DISTRIBUTION_NAME/lib/$name")
+			val moved = File(library, name)
+			Files.move(jar.toPath(), moved.toPath())
+			Files.createSymbolicLink(jar.toPath(), jar.parentFile!!.toPath().relativize(moved.toPath()))
+		}
+
+		QuickBuildArtifactStager.linkDistJars(daemonDir, dists)
+
+		jarNames.forEach { name ->
+			assertThat(File(daemonDir, name).readText()).isEqualTo("$name-bytes")
+		}
+	}
+
+	@Test
 	fun `a jar that cannot be linked is copied instead, so the daemon still has the bytes`() {
 		val daemonDir = daemonDirListing()
 		val refused = jarNames.first()

@@ -13,6 +13,7 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.app.configuration.CpuArch
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
@@ -36,6 +37,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -166,6 +168,38 @@ class AssetsInstallationHelperTest {
 				"Expected staging directory to be deleted even though preInstall failed",
 				Files.exists(stagingDirSlot.captured),
 			)
+		}
+
+	@Test
+	fun `install links the Gradle jars after every entry, and fails when it cannot`() =
+		runBlocking {
+			mockkObject(IDEBuildConfigProvider.Companion)
+			mockkStatic(Brotli4jLoader::class)
+			mockkObject(SplitAssetsInstaller)
+			mockkObject(PrebuiltLibraries.Companion)
+			mockkObject(GradleJarLinks)
+			val buildConfigProvider = mockk<IDEBuildConfigProvider>(relaxed = true)
+			every { buildConfigProvider.cpuArch } returns CpuArch.AARCH64
+			every { IDEBuildConfigProvider.getInstance() } returns buildConfigProvider
+			every { Brotli4jLoader.ensureAvailability() } just Runs
+			every { PrebuiltLibraries.fromAssets(any()) } returns null
+			coEvery { SplitAssetsInstaller.preInstall(any(), any()) } just Runs
+			coEvery { SplitAssetsInstaller.postInstall(any(), any()) } just Runs
+			val installed = AtomicInteger()
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers {
+				delay(20)
+				installed.incrementAndGet()
+			}
+			var installedBeforeLinking = 0
+			every { GradleJarLinks.ensure(any(), any(), any()) } answers {
+				installedBeforeLinking = installed.get()
+				throw FileNotFoundException("library jar")
+			}
+
+			assertMissingAssetFailure(helper.install(ctx))
+
+			coVerify(exactly = 8) { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) }
+			assertEquals(8, installedBeforeLinking)
 		}
 
 	@Test
