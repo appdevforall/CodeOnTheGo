@@ -251,12 +251,14 @@ class EditorProviderImpl(
 
 	override fun saveCurrentFile(): Boolean {
 		val activity = activity() ?: return false
-		// The file at the time of the call, which is the one the plugin's access was checked for:
-		// another tab may close or be selected before the save runs.
+		// The file and its editor at the time of the call. Before the save runs, another tab may close or
+		// be selected, and a rename gives the editor another file. The plugin's access was checked just
+		// before this, which leaves a small gap (ADFA-7856).
 		val file = getCurrentFile() ?: return false
+		val editor = activity.getEditorForFile(file)
 		activity.lifecycleScope.launch {
 			val outcome = AtomicReference(FileSaveOutcome.FAILED)
-			activity.saveFileResult(file, outcome)
+			activity.saveFileResult(file, outcome, editor)
 			// Not the return value, which is also false for a tab closed meanwhile.
 			if (outcome.get() == FileSaveOutcome.FAILED) activity.flashError(R.string.save_failed)
 		}

@@ -468,7 +468,7 @@ class EditorViewModel : ViewModel() {
 			// The displayed index stays as it is: closing a tab there shows no other file.
 			val current = getCurrentFileIndex()
 			if (index < current) {
-				mCurrentFile.value = current - 1 to getCurrentFile()
+				mCurrentFile.value = current - 1 to files[current - 1]
 			} else if (index == current) {
 				// The tab that the tab bar selects too, when the closed one was in front.
 				val next = (index - 1).coerceAtLeast(0)
@@ -497,6 +497,8 @@ class EditorViewModel : ViewModel() {
 		newFile: File,
 	) = updateFiles { files ->
 		files[index] = newFile
+		// Else the current file keeps the old path until a tab is selected.
+		if (index == getCurrentFileIndex()) mCurrentFile.value = index to newFile
 	}
 
 	/**

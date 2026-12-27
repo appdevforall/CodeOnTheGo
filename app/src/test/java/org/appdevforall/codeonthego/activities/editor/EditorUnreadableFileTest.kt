@@ -227,6 +227,53 @@ class EditorUnreadableFileTest {
 	}
 
 	@Test
+	fun `a plugin saves the current file after it was renamed`() {
+		val file = openLoaded("a.txt")
+		edit(0)
+		val renamed = rename(file, "b.txt")
+		val provider = EditorProviderImpl(activity)
+		try {
+			assertThat(provider.saveCurrentFile()).isTrue()
+
+			waitUntil("the renamed file is saved") { renamed.readText() == "edited" }
+			assertThat(file.exists()).isFalse()
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
+	fun `a plugin saves the current file when it is renamed before the save runs`() {
+		val file = openLoaded("a.txt")
+		edit(0)
+		val provider = EditorProviderImpl(activity)
+		try {
+			assertThat(provider.saveCurrentFile()).isTrue()
+			val renamed = rename(file, "b.txt")
+
+			waitUntil("the renamed file is saved") { renamed.readText() == "edited" }
+			assertThat(file.exists()).isFalse()
+		} finally {
+			provider.dispose()
+		}
+	}
+
+	@Test
+	fun `closing the other tabs keeps the current file after it was renamed`() {
+		val file = openLoaded("a.txt")
+		openLoaded("b.txt")
+		openLoaded("c.txt")
+		val tabs = binding.content.tabs
+		tabs.selectTab(tabs.getTabAt(1))
+		tabs.selectTab(tabs.getTabAt(0))
+		val renamed = rename(file, "renamed.txt")
+
+		activity.closeOthers()
+
+		assertThat(activity.editorViewModel.getOpenedFiles()).containsExactly(renamed)
+	}
+
+	@Test
 	fun `the open tabs stay saved when a file closes behind a plugin tab`() {
 		openLoaded("a.txt")
 		val current = openLoaded("b.txt")
@@ -511,6 +558,17 @@ class EditorUnreadableFileTest {
 		val index = activity.openFileAndGetIndex(file, null)
 		waitUntil("$name loads") { editorText(index) == "text" && activity.getEditorAtIndex(index)?.file == file }
 		return file
+	}
+
+	/** As the file tree does. */
+	private fun rename(
+		file: File,
+		name: String,
+	): File {
+		val renamed = File(file.parentFile, name)
+		check(file.renameTo(renamed))
+		activity.onFileRenamed(FileRenameEvent(file, renamed))
+		return renamed
 	}
 
 	/** Adds a plugin's tab after the files' tabs and selects it. */

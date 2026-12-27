@@ -1635,10 +1635,14 @@ open class EditorHandlerActivity :
 	 * survives a caller whose timeout elapses mid-write: the return value cannot report that
 	 * (the resume throws [CancellationException] first), but [outcome] still says what reached
 	 * disk. Read it instead of the return value when the await may be cut short.
+	 *
+	 * [editor] is the editor that had [file] when the save was asked for, if the caller knows it. While
+	 * it is open it is the one that is saved, also when a rename has given it another file since.
 	 */
 	internal suspend fun saveFileResult(
 		file: File,
 		outcome: AtomicReference<FileSaveOutcome> = AtomicReference(FileSaveOutcome.FAILED),
+		editor: CodeEditorView? = null,
 	): Boolean {
 		try {
 			// Off-main: debug builds install StrictMode's detectDiskReads on the main thread.
@@ -1650,10 +1654,10 @@ open class EditorHandlerActivity :
 			// matching endFileSave below.
 			val (view, alreadyClean) =
 				withContext(Dispatchers.Main.immediate + NonCancellable) {
-					val editor = getEditorForFile(file)
-					val clean = editor != null && !editor.isModified && existedBefore
-					if (editor != null && !clean) editorViewModel.beginFileSave()
-					editor to clean
+					val open = editor?.takeIf { findIndexOfEditor(it) >= 0 } ?: getEditorForFile(file)
+					val clean = open != null && !open.isModified && existedBefore
+					if (open != null && !clean) editorViewModel.beginFileSave()
+					open to clean
 				}
 			if (view == null) {
 				outcome.set(FileSaveOutcome.NOT_OPEN)
@@ -1687,7 +1691,7 @@ open class EditorHandlerActivity :
 				// corners where CodeEditorView.save returns false without writing and without
 				// the buffer being clean either - an archive extension, a null text.
 				outcome.set(
-					if (saved.reachedDisk && !file.exists()) FileSaveOutcome.FAILED else saved,
+					if (saved.reachedDisk && !(view.file ?: file).exists()) FileSaveOutcome.FAILED else saved,
 				)
 				if (outcome.get() != FileSaveOutcome.WRITTEN) return@withContext
 				notifyQuickBuildOfSave()

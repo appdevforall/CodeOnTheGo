@@ -100,6 +100,28 @@ class EditorViewModelDisplayedFileTest {
 	}
 
 	@Test
+	fun renamingTheCurrentFileChangesTheCurrentFile() {
+		open(a)
+		open(b)
+		val renamed = File(b.parentFile, "renamed.txt")
+
+		viewModel.updateFile(1, renamed)
+
+		assertThat(viewModel.getCurrentFile()).isEqualTo(renamed)
+		assertThat(viewModel.getCurrentFileIndex()).isEqualTo(1)
+	}
+
+	@Test
+	fun renamingAnotherFileKeepsTheCurrentFile() {
+		open(a)
+		open(b)
+
+		viewModel.updateFile(0, File(a.parentFile, "renamed.txt"))
+
+		assertThat(viewModel.getCurrentFile()).isEqualTo(b)
+	}
+
+	@Test
 	fun closingAnotherFileBehindAPluginTabKeepsTheCurrentFile() {
 		open(a)
 		open(b)
