@@ -25,9 +25,7 @@ import android.widget.ImageButton
 import androidx.appcompat.app.ActionBar
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.common.truth.Truth.assertThat
-import io.mockk.Runs
 import io.mockk.every
-import io.mockk.just
 import io.mockk.mockkObject
 import io.mockk.unmockkAll
 import org.adfa.constants.CONTENT_KEY
@@ -78,7 +76,7 @@ class HelpActivityMenuTest {
 
 		// Robolectric does not shadow ServiceWorkerController.getInstance(), called inside keepOnDevice.
 		mockkObject(OffDeviceRequests)
-		every { OffDeviceRequests.keepOnDevice(any()) } just Runs
+		every { OffDeviceRequests.keepOnDevice(any(), any()) } answers { secondArg<() -> Unit>().invoke() }
 	}
 
 	@After

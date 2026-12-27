@@ -36,6 +36,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import jdkx.tools.Diagnostic;
@@ -47,27 +48,51 @@ import openjdk.source.util.SourcePositions;
 import openjdk.source.util.TreePath;
 import openjdk.source.util.Trees;
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent;
+import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent;
+import org.appdevforall.codeonthego.javac.services.compiler.ReusableCompiler;
 import org.appdevforall.codeonthego.javac.services.compiler.ReusableCompiler;
 import org.appdevforall.codeonthego.javac.services.partial.CompilationInfo;
+import org.appdevforall.codeonthego.javac.services.partial.CompilationInfo;
+import org.appdevforall.codeonthego.javac.services.partial.PartialReparser;
 import org.appdevforall.codeonthego.javac.services.partial.PartialReparser;
 import org.appdevforall.codeonthego.javac.services.partial.PartialReparserImpl;
+import org.appdevforall.codeonthego.javac.services.partial.PartialReparserImpl;
+import org.appdevforall.codeonthego.lsp.java.CompilationCancellationException;
+import org.appdevforall.codeonthego.lsp.java.models.CompilationRequest;
 import org.appdevforall.codeonthego.lsp.java.models.CompilationRequest;
 import org.appdevforall.codeonthego.lsp.java.models.PartialReparseRequest;
+import org.appdevforall.codeonthego.lsp.java.models.PartialReparseRequest;
+import org.appdevforall.codeonthego.lsp.java.parser.ParseTask;
 import org.appdevforall.codeonthego.lsp.java.parser.ParseTask;
 import org.appdevforall.codeonthego.lsp.java.parser.Parser;
+import org.appdevforall.codeonthego.lsp.java.parser.Parser;
+import org.appdevforall.codeonthego.lsp.java.utils.Extractors;
 import org.appdevforall.codeonthego.lsp.java.utils.Extractors;
 import org.appdevforall.codeonthego.lsp.java.visitors.FindTypeDeclarations;
+import org.appdevforall.codeonthego.lsp.java.visitors.FindTypeDeclarations;
+import org.appdevforall.codeonthego.models.Position;
 import org.appdevforall.codeonthego.models.Position;
 import org.appdevforall.codeonthego.models.Range;
+import org.appdevforall.codeonthego.models.Range;
+import org.appdevforall.codeonthego.projects.FileManager;
 import org.appdevforall.codeonthego.projects.FileManager;
 import org.appdevforall.codeonthego.projects.api.AndroidModule;
+import org.appdevforall.codeonthego.projects.api.AndroidModule;
+import org.appdevforall.codeonthego.projects.api.ModuleProject;
 import org.appdevforall.codeonthego.projects.api.ModuleProject;
 import org.appdevforall.codeonthego.projects.models.ArtifactScope;
+import org.appdevforall.codeonthego.projects.models.ArtifactScope;
+import org.appdevforall.codeonthego.projects.util.BootClasspathProvider;
 import org.appdevforall.codeonthego.projects.util.BootClasspathProvider;
 import org.appdevforall.codeonthego.projects.util.StringSearch;
+import org.appdevforall.codeonthego.projects.util.StringSearch;
+import org.appdevforall.codeonthego.utils.Cache;
 import org.appdevforall.codeonthego.utils.Cache;
 import org.appdevforall.codeonthego.utils.Environment;
+import org.appdevforall.codeonthego.utils.Environment;
 import org.appdevforall.codeonthego.utils.SourceClassTrie;
+import org.appdevforall.codeonthego.utils.SourceClassTrie;
+import org.appdevforall.codeonthego.utils.StopWatch;
 import org.appdevforall.codeonthego.utils.StopWatch;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -81,7 +106,8 @@ public class JavaCompilerService implements CompilerProvider {
 	protected final List<Diagnostic<? extends JavaFileObject>> diagnostics = new ArrayList<>();
 	protected final Map<JavaFileObject, Long> cachedModified = new HashMap<>();
 	protected final Cache<Void, List<String>> cacheFileImports = new Cache<>();
-	protected final SynchronizedTask synchronizedTask = new SynchronizedTask();
+	// Holds the file manager's lock, shared with every compiler for this module and scope (ADFA-7537).
+	protected final SynchronizedTask synchronizedTask;
 	protected final SourceFileManager fileManager;
 	protected final ModuleProject module;
 	@NonNull
@@ -113,6 +139,8 @@ public class JavaCompilerService implements CompilerProvider {
 			this.fileManager = SourceFileManager.forModule(module, scope);
 			this.bootClasspathClasses = Collections.unmodifiableSet(getBootclasspathClasses());
 		}
+		this.synchronizedTask = new SynchronizedTask(this.fileManager.compileLock());
+		this.synchronizedTask.setOnJavacAbort(this::discardAbortedCompile);
 		this.types = ClasspathTypeLookup.forModule(module, scope, () -> this.bootClasspathClasses);
 	}
 
@@ -134,6 +162,8 @@ public class JavaCompilerService implements CompilerProvider {
 		this.module = module;
 		this.scope = scope;
 		this.fileManager = fileManager;
+		this.synchronizedTask = new SynchronizedTask(fileManager.compileLock());
+		this.synchronizedTask.setOnJavacAbort(this::discardAbortedCompile);
 		this.bootClasspathClasses = bootClasspathClasses;
 		this.types = types;
 	}
@@ -174,14 +204,23 @@ public class JavaCompilerService implements CompilerProvider {
 		return compiler;
 	}
 
+	/**
+	 * Releases this compiler's cached compile. Never waits for another compiler's compile: shutdown calls this and must not block (ILanguageServer.shutdown), so while another compiler on the shared file manager holds the lock, the teardown runs on a thread of its own once the lock is free.
+	 */
 	public void destroy() {
-		synchronizedTask.post(
-				() -> {
-					close();
-					cachedCompile = null;
-					cachedModified.clear();
-					compiler = new ReusableCompiler();
-				});
+		final ReentrantLock lock = fileManager.compileLock();
+		if (lock.tryLock()) {
+			try {
+				synchronizedTask.post(this::tearDown);
+			} finally {
+				lock.unlock();
+			}
+			return;
+		}
+
+		final Thread deferred = new Thread(this::tearDownWhenFree, "JavaCompilerTeardown");
+		deferred.setDaemon(true);
+		deferred.start();
 	}
 
 	@Override
@@ -391,13 +430,29 @@ public class JavaCompilerService implements CompilerProvider {
 		return cacheContainsWord.get(file, word);
 	}
 
+	/**
+	 * Runs under the compile lock when javac aborts (a cancel, say) inside {@link SynchronizedTask#get} or {@link SynchronizedTask#run}: the cached compile may be half-attributed, and its context half-updated, so neither may be reused.
+	 */
+	private void discardAbortedCompile() {
+		stale = true;
+		compiler = new JCReusableCompiler();
+	}
+
 	private Path findPublicTypeDeclaration(String className) {
 		JavaFileObject source;
+		// A miss in the module's sources falls through to the shared JavacFileManager, so take its lock.
+		try {
+			fileManager.compileLock().lockInterruptibly();
+		} catch (InterruptedException e) {
+			throw new CompilationCancellationException(e);
+		}
 		try {
 			source = fileManager.getJavaFileForInput(
 					StandardLocation.SOURCE_PATH, className, JavaFileObject.Kind.SOURCE);
 		} catch (IOException e) {
 			throw new RuntimeException(e);
+		} finally {
+			fileManager.compileLock().unlock();
 		}
 		if (source == null) {
 			return NOT_FOUND;
@@ -520,8 +575,23 @@ public class JavaCompilerService implements CompilerProvider {
 	}
 
 	private synchronized void recompile(CompilationRequest request) {
-		close();
-		this.cachedCompile = performCompilation(request);
+		try {
+			try {
+				close();
+			} finally {
+				// Forget the closed batch first: if closing it or this compile throws (it is cancelled, say), the
+				// next request for the same unchanged files must recompile, not be handed the closed batch.
+				this.cachedCompile = null;
+				cachedModified.clear();
+			}
+			this.cachedCompile = performCompilation(request);
+		} catch (Throwable e) {
+			// The failed compile may still hold the compiler's borrow, and an abort (a cancel) can leave javac's
+			// context half-updated, as can closing a batch an abort interrupted: start the next compile on a
+			// fresh compiler.
+			compiler = new JCReusableCompiler();
+			throw e;
+		}
 		this.changeDelta = 0;
 		updateModificationCache(request);
 	}
@@ -534,6 +604,21 @@ public class JavaCompilerService implements CompilerProvider {
 		// LOG.debug("Trying to perform a reparse...");
 		// tryReparse(request);
 		// }
+	}
+
+	private void tearDown() {
+		close();
+		cachedCompile = null;
+		cachedModified.clear();
+		compiler = new ReusableCompiler();
+	}
+
+	private void tearDownWhenFree() {
+		try {
+			synchronizedTask.post(this::tearDown);
+		} catch (Throwable ignored) {
+			// SynchronizedTask.post has logged it. Uncaught, it would end the process.
+		}
 	}
 
 	private void tryReparse(@NonNull final CompilationRequest request) {

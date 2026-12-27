@@ -25,6 +25,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtUnaryExpression
@@ -215,11 +216,16 @@ internal fun KaSession.writeOffsetsFor(
 
 /** Whether this reference is being written to rather than read. */
 internal fun KtSimpleNameExpression.isWriteTarget(): Boolean {
-	val parent = parent
-	if (parent is KtBinaryExpression && parent.left === this && parent.operationToken in ASSIGNMENT_TOKENS) return true
+	val target = withEnclosingParentheses()
+	val parent = target.parent
+	if (parent is KtBinaryExpression && parent.left === target && parent.operationToken in ASSIGNMENT_TOKENS) return true
 	if (parent is KtUnaryExpression && parent.operationToken in INCREMENT_TOKENS) return true
 	return false
 }
+
+/** This expression together with any parentheses written around it: `(x)` for the `x` in `(x) = 1`. */
+internal fun KtExpression.withEnclosingParentheses(): KtExpression =
+	generateSequence(this) { it.parent as? KtParenthesizedExpression }.last()
 
 private val ASSIGNMENT_TOKENS =
 	setOf(KtTokens.EQ, KtTokens.PLUSEQ, KtTokens.MINUSEQ, KtTokens.MULTEQ, KtTokens.DIVEQ, KtTokens.PERCEQ)

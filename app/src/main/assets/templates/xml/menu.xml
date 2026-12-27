@@ -3,6 +3,6 @@
 
     <item
         android:id="@+id/menu_item1"
-        android:name="Menu Item" />
+        android:title="Menu Item" />
 
 </menu>

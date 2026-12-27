@@ -2,10 +2,15 @@ package org.appdevforall.codeonthego.lsp.kotlin.utils.refactor
 
 import org.appdevforall.codeonthego.lsp.refactor.TextSpan
 
-/** One derived parameter of the new function. Names are the originals, unchanged (R5). */
+/**
+ * One derived parameter of the new function. Names are the originals, unchanged (R5), except a
+ * reassigned outer `var`'s: its parameter takes a fresh [name] so the body can declare the original as
+ * a local without shadowing it (R7). [argument] is what the call site passes.
+ */
 data class MethodParameter(
 	val name: String,
 	val typeText: String,
+	val argument: String = name,
 )
 
 /** What goes inside the new function's braces. */
@@ -21,10 +26,12 @@ sealed interface ExtractedBody {
 	/**
 	 * The statements verbatim. [trailingReturn] is the `return <output>` line appended for the
 	 * single-output case, and null otherwise -- including the tail-return case, where the region
-	 * already ends in a `return`.
+	 * already ends in a `return`. [rebinding] is the `var x = initialX` line put in front for a
+	 * reassigned outer `var` (R7).
 	 */
 	data class StatementBody(
 		val trailingReturn: String?,
+		val rebinding: String? = null,
 	) : ExtractedBody
 }
 
@@ -35,6 +42,11 @@ sealed interface CallSiteForm {
 
 	/** `val x = extracted(args)` for the single output [name]. */
 	data class AssignOutput(
+		val name: String,
+	) : CallSiteForm
+
+	/** `x = extracted(args)` for a reassigned outer `var` [name] (R7). */
+	data class ReassignOutput(
 		val name: String,
 	) : CallSiteForm
 
@@ -106,10 +118,35 @@ sealed interface ExtractionRefusal {
 		val name: String,
 	) : ExtractionRefusal
 
-	/** A `var` declared outside the region is assigned inside it. ADFA-5082 lifts this (R7). */
+	/**
+	 * A `var` declared outside the region is assigned inside it, and the new function cannot hand it
+	 * back (R7). [cause] says what is in the way, since an accumulator is otherwise extracted fine.
+	 */
 	data class ReassignsOuterVar(
 		val name: String,
-	) : ExtractionRefusal
+		val cause: Cause,
+	) : ExtractionRefusal {
+		/** What keeps the region's copy of the variable from being handed back faithfully. */
+		enum class Cause {
+			/** The region's own value is used, and one return cannot carry both it and the variable. */
+			VALUE_USED,
+
+			/** A lambda, local function or object that may run at another time also sees the variable. */
+			SHARED_WITH_CLOSURE,
+
+			/** A `try` around the region would see writes the copy has not handed back yet. */
+			INSIDE_TRY,
+
+			/** The region is in a lambda an inline function may run inside its own `catch`. */
+			INSIDE_CATCHING_CALL,
+
+			/** A read on one side of the region leans on a smart cast made on the other. */
+			SMART_CAST,
+
+			/** No initializer, a name that needs backticks, a namesake in the region, or an unrenderable type. */
+			OTHER,
+		}
+	}
 
 	/** A `return`, `break` or `continue` whose target is outside the region (R8). */
 	data object ExitsRegion : ExtractionRefusal
@@ -120,6 +157,12 @@ sealed interface ExtractionRefusal {
 	 * receiver at all -- rather than on the one the region's body actually reads.
 	 */
 	data object AnonymousExtensionFunction : ExtractionRefusal
+
+	/**
+	 * The region sits in an inline function or accessor that is public API (R4). Kotlin forbids such a
+	 * function from calling a private one, and the new function is private.
+	 */
+	data object PublicInlineFunction : ExtractionRefusal
 
 	/** Members of a `with`/`apply`/`run` receiver introduced inside the enclosing declaration (R9). */
 	data class InnerImplicitReceiver(
@@ -154,6 +197,22 @@ sealed interface ExtractionRefusal {
 	 * once the region moves, and only values can be handed over as parameters.
 	 */
 	data class CapturedLocalDeclaration(
+		val name: String,
+	) : ExtractionRefusal
+
+	/**
+	 * A lambda parameter the enclosing inline function inlines (R5). Kotlin lets it only be called or
+	 * passed to another inline function, so it cannot become a parameter of the new one.
+	 */
+	data class InlinedLambdaParameter(
+		val name: String,
+	) : ExtractionRefusal
+
+	/**
+	 * Code after the region reads [name] through a smart cast the region makes (R5), as after
+	 * `check(name != null)`. A call to the new function carries no such cast back to the caller.
+	 */
+	data class SmartCastLost(
 		val name: String,
 	) : ExtractionRefusal
 }
