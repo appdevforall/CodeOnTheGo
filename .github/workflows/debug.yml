@@ -10,6 +10,12 @@ on:
   push:
     branches-ignore:
       - main
+      # The merge queue's temporary branches run through merge_group below
+      - gh-readonly-queue/**
+
+  # ADFA-7850: the merge queue runs "Build Universal APK" on each group before merging it into
+  # stage. Those runs build and check only; the steps that publish skip merge_group events.
+  merge_group:
 
   workflow_dispatch: { }
 
@@ -80,13 +86,14 @@ jobs:
 
       # ADFA-7850: the SQLite release-APK check adds about 5 minutes to build_apk, so a branch runs
       # it only when it changes one of the check's inputs: the modules :gradle-plugin:sqliteReleaseApkTest
-      # builds or stages, the check script, and the build setup. stage and manual runs always run it,
+      # builds or stages, the check script, and the build setup. A merge-queue run checks the group's
+      # changes the same way, against the stage it is based on. stage and manual runs always run it,
       # so an input this list misses (an AGP or R8 bump, say) is still caught at the next merge.
       # Keep the list in step with sqliteReleaseApkTest in gradle-plugin/build.gradle.kts.
       - name: Check whether the SQLite release-APK check's inputs changed
         id: sqlite_inputs
         run: |
-          if [[ "$GITHUB_REF_NAME" == stage || "$GITHUB_EVENT_NAME" != push ]]; then
+          if [[ "$GITHUB_REF_NAME" == stage || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -645,6 +652,7 @@ jobs:
           done
 
       - name: Authenticate to Google Cloud via Workload Identity
+        if: github.event_name != 'merge_group'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
@@ -659,6 +667,7 @@ jobs:
           ls -la "${{ steps.find_apk.outputs.APK_PATH }}"
 
       - name: Deploy to Firebase App Distribution
+        if: github.event_name != 'merge_group'
         id: firebase_upload
         env:
           APK_PATH: ${{ steps.find_apk.outputs.APK_PATH }}
@@ -833,6 +842,7 @@ jobs:
           echo "APK output cleanup completed"
 
       - name: Send Rich Slack Notification
+        if: github.event_name != 'merge_group'
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
           JIRA_URL: ${{ steps.extract_jira.outputs.JIRA_URL }}
