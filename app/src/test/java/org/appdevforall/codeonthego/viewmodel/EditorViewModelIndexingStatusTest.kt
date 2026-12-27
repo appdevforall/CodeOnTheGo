@@ -229,10 +229,7 @@ class EditorViewModelIndexingStatusTest {
 		viewModel.updateIndexingStatus(isSlotOwnedElsewhere, ::format)
 	}
 
-	private fun format(
-		done: Int,
-		total: Int,
-	): CharSequence = "Indexing classes ($done/$total)"
+	private fun format(state: IndexingState.Indexing): CharSequence = "Indexing classes (${state.done}/${state.total})"
 
 	private companion object {
 		const val INDEXING = "Indexing classes (1/2)"

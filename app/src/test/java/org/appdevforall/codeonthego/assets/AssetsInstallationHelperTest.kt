@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.app.configuration.CpuArch
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper.Result.Failure
+import org.appdevforall.codeonthego.indexing.jvm.PrebuiltLibraries
 import org.appdevforall.codeonthego.resources.R
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -165,6 +166,18 @@ class AssetsInstallationHelperTest {
 				"Expected staging directory to be deleted even though preInstall failed",
 				Files.exists(stagingDirSlot.captured),
 			)
+		}
+
+	@Test
+	fun `running out of memory building the symbol index does not fail the installation`() =
+		runBlocking {
+			mockkObject(PrebuiltLibraries.Companion)
+			every { PrebuiltLibraries.fromAssets(any()) } throws OutOfMemoryError("test")
+			val status = mutableMapOf<String, String>()
+
+			helper.buildPrebuiltSymbolIndex(ctx, status)
+
+			assertEquals("FINISHED", status[PrebuiltLibraries.ASSET_DIR])
 		}
 
 	@Test

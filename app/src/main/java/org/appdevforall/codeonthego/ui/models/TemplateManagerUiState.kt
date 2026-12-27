@@ -39,6 +39,7 @@ sealed class TemplateManagerUiEffect {
 	data class ShowError(
 		@param:StringRes @get:StringRes val messageResId: Int,
 		val formatArgs: List<Any> = emptyList(),
+		val copyable: Boolean = false,
 	) : TemplateManagerUiEffect()
 
 	data class ShowSuccess(

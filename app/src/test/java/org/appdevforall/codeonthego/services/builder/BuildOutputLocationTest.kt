@@ -31,34 +31,21 @@ class BuildOutputLocationTest {
 	}
 
 	@Test
-	fun `args relocate build dirs, the project cache and kotlin state into the tree`() {
+	fun `args relocate build dirs and kotlin state into the tree`() {
 		val tree = File(tmp.root, "tree")
 
 		assertThat(BuildOutputLocation.gradleArgs(tree))
 			.containsExactly(
 				"-P$PROPERTY_BUILD_OUTPUT_DIR=${tree.absolutePath}",
-				"--project-cache-dir",
-				File(tree, "project-cache").absolutePath,
 				"-Pkotlin.project.persistent.dir=${File(tree, "kotlin").absolutePath}",
-				"--no-watch-fs",
 			).inOrder()
 	}
 
 	@Test
-	fun `watch-fs is dropped wherever it sits once the project cache is relocated`() {
-		val relocation = BuildOutputLocation.gradleArgs(File(tmp.root, "tree"))
+	fun `args leave every build its own project cache, so included builds keep separate task history`() {
+		val args = BuildOutputLocation.gradleArgs(File(tmp.root, "tree"))
 
-		for (args in listOf(listOf("--parallel", "--watch-fs") + relocation, relocation + "--watch-fs")) {
-			assertThat(BuildOutputLocation.withoutWatchConflict(args)).doesNotContain("--watch-fs")
-			assertThat(BuildOutputLocation.withoutWatchConflict(args)).containsAtLeastElementsIn(relocation)
-		}
-	}
-
-	@Test
-	fun `watch-fs is kept when nothing is relocated`() {
-		val args = listOf("--parallel", "--watch-fs")
-
-		assertThat(BuildOutputLocation.withoutWatchConflict(args)).isEqualTo(args)
+		assertThat(args).doesNotContain("--project-cache-dir")
 	}
 
 	@Test
