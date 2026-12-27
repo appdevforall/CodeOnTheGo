@@ -20,12 +20,15 @@ import java.io.IOException
  * A bundled plugin whose build is already the only one installed for its ID is copied over in
  * place and keeps its state (enabled or not, crash count); only a real change of build goes
  * through [uninstallPlugin], which clears that state, as an install from the Add-ons Manager does.
+ * Either way the plugin's data folder stays: it holds what the user saved, such as JVM-Tools' run
+ * configurations. A plugin the new bundle drops is removed with its data.
  *
  * The record is written last, so a sync cut short runs again at the next start.
  *
  * @param readPluginId the plugin ID in a plugin file's manifest, or null.
  * @param signatureOf the signing certificate hash of a plugin file, or null if it can't be read.
- * @param uninstallPlugin removes every installed file of a plugin ID, with its state.
+ * @param uninstallPlugin removes every installed file of a plugin ID, with its state, and with its data
+ *   folder unless keepData.
  */
 class BundleSync(
 	private val record: BundledAddonsRecord,
@@ -33,16 +36,16 @@ class BundleSync(
 	private val templatesDir: File,
 	private val readPluginId: (File) -> String?,
 	private val signatureOf: (File) -> ByteArray?,
-	private val uninstallPlugin: (pluginId: String) -> Unit,
+	private val uninstallPlugin: (pluginId: String, keepData: Boolean) -> Unit,
 ) {
 	/**
 	 * The installer removes another build of a bundled ID when the old bundle installed that ID, or when the
-	 * signature rule allows it; uninstalling clears that plugin's state too. An unchanged build lands in place
-	 * and is not uninstalled.
+	 * signature rule allows it; uninstalling clears that plugin's state too, but keeps its data folder. An
+	 * unchanged build lands in place and is not uninstalled.
 	 */
 	private fun installer(bundledBefore: Set<String>) =
 		BundledAddonInstaller(pluginsDir, templatesDir, readPluginId, signatureOf, bundledBefore) { pluginId, _ ->
-			uninstallPlugin(pluginId)
+			uninstallPlugin(pluginId, true)
 		}
 
 	/** True when [entries] are not the recorded bundle, or no bundle is recorded. */
@@ -107,7 +110,7 @@ class BundleSync(
 
 	/** Uninstalls a plugin the new bundle drops. Throws if a build stays, so the sync runs again. */
 	private fun removePlugin(pluginId: String) {
-		uninstallPlugin(pluginId)
+		uninstallPlugin(pluginId, false)
 		// listFiles() is null both for a missing folder, which holds no build, and for an I/O error.
 		val files =
 			pluginsDir.listFiles()

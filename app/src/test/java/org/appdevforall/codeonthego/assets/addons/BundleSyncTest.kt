@@ -38,12 +38,23 @@ class BundleSyncTest {
 
 	private fun idOf(file: File): String? = file.readText().substringBefore('|').takeIf { it.isNotEmpty() && '|' in file.readText() }
 
-	/** Deletes every plugin file of [pluginId], as PluginManager.uninstallPlugin does. */
-	private fun uninstall(pluginId: String) {
+	/** Deletes every plugin file of [pluginId], and its data folder unless [keepData], as PluginManager.uninstallPlugin does. */
+	private fun uninstall(
+		pluginId: String,
+		keepData: Boolean,
+	) {
 		uninstalled += pluginId
 		if (pluginId in undeletable) return
 		pluginsDir.listFiles { f -> f.name.endsWith(".cgp") && idOf(f) == pluginId }?.forEach { it.delete() }
+		if (!keepData) File(pluginsDir, pluginId).deleteRecursively()
 	}
+
+	/** A file the plugin [pluginId] saved in its data folder, as JVM-Tools saves its run configurations. */
+	private fun savedData(pluginId: String) =
+		File(pluginsDir, "$pluginId/run-configurations.json").apply {
+			parentFile!!.mkdirs()
+			writeText("[]")
+		}
 
 	private fun sync(): BundleSync =
 		BundleSync(
@@ -221,7 +232,7 @@ class BundleSyncTest {
 	@Test
 	fun `a bundled add-on the user removed comes back with a new bundle`() {
 		run(bundleA)
-		uninstall("com.p2")
+		uninstall("com.p2", keepData = false)
 		File(templatesDir, "t1.cgt").delete()
 		val bundleA2 = FakeSource(plugins = bundleA.plugins + ("p4.cgp" to plugin("com.p4")), templates = bundleA.templates)
 
@@ -274,6 +285,18 @@ class BundleSyncTest {
 
 		// com.p2 changed build; com.p1 left the bundle.
 		assertThat(uninstalled).containsExactly("com.p2", "com.p1")
+	}
+
+	@Test
+	fun `a changed build keeps the plugin's saved data, and a dropped plugin loses it`() {
+		run(bundleA)
+		val kept = savedData("com.p2")
+		val dropped = savedData("com.p1")
+
+		run(bundleB)
+
+		assertThat(kept.exists()).isTrue()
+		assertThat(dropped.exists()).isFalse()
 	}
 
 	@Test

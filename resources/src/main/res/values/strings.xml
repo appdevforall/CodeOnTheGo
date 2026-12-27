@@ -117,6 +117,11 @@
 	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: a class of the plugin's own, or of a library, could not be found. %1$s is the class name. -->
 	<string name="msg_addon_class_missing">Its code could not be loaded: class %1$s is missing.</string>
 	<string name="msg_updating_bundled_addons">Updating the plugins and templates that came with the app…</string>
+	<!-- The last line of the list in msg_bundled_plugins_failed when more failed than it lists. %d is how many more. -->
+	<plurals name="msg_addons_failed_more">
+		<item quantity="one">and %d more</item>
+		<item quantity="other">and %d more</item>
+	</plurals>
 	<string name="msg_picked_isnt_dir">The picked file is not a directory.</string>
 	<string name="please_wait">Please wait for a moment.</string>
 	<string name="not_enough_storage">Not enough storage available for installation. An additional %1$.1fGB is required on the internal storage partition. You currently have %2$.1fGB available.</string>

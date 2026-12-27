@@ -86,7 +86,7 @@ object BundleSyncAtStart {
 				templatesDir = Environment.TEMPLATES_DIR,
 				readPluginId = { PluginLoader(context, it).getPluginMetadata()?.id },
 				signatureOf = { PluginLoader(context, it).getSignatureHash() },
-				uninstallPlugin = { manager.uninstallPlugin(it) },
+				uninstallPlugin = { id, keepData -> manager.uninstallPlugin(id, keepData) },
 			)
 		val entries = BundledAddons.list(source)
 		if (!sync.isNeeded(entries)) return false
