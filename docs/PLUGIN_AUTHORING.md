@@ -133,7 +133,9 @@ won't fail, but the plugin will be hard to identify in the UI.
 
 To choose `plugin.min_ide_version`, see the
 [Plugin API Changelog](PLUGIN_API_CHANGELOG.md) — it maps each plugin
-capability to the `YY.WW` release that first shipped it.
+capability to the `YY.WW` release that first shipped it. The IDE records and
+shows the value but does not enforce it at install, and does not enforce
+`plugin.max_ide_version` either.
 
 Example (adapted from `apk-viewer-plugin/src/main/AndroidManifest.xml`):
 

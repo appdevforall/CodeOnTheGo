@@ -168,6 +168,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
 
+      # ADFA-7211: a plugin API change must add its PLUGIN_API_CHANGELOG entry to the unreleased
+      # bucket, and that bucket must be renamed once a release tag ships it. Git only, so it runs
+      # first. The self-test keeps the gate itself honest.
+      - name: Check the plugin API changelog
+        run: |
+          scripts/test-check-plugin-api-changelog.sh
+          scripts/check-plugin-api-changelog.sh origin/stage HEAD
+
       - name: Check if Nix is installed
         run: |
           if command -v nix >/dev/null 2>&1; then
