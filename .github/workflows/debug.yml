@@ -3,15 +3,27 @@ name: Build and deploy to firebase app distribution
 permissions:
   id-token: write
   contents: read
-  actions: write
+  actions: read
   pull-requests: read
 
 on:
   push:
     branches-ignore:
       - main
+      # The merge queue's temporary branches run through merge_group below
+      - gh-readonly-queue/**
+
+  # ADFA-7850: the merge queue runs "Build Universal APK" on each group before merging it into
+  # stage. Those runs build and check only; the steps that publish skip merge_group events.
+  merge_group:
 
   workflow_dispatch: { }
+
+# A new push cancels the branch's older run at once, checks job included (ADFA-7850). The
+# cancel-workflow-action step this replaces ran only when build_apk started.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -36,6 +48,7 @@ jobs:
     runs-on: self-hosted
     outputs:
       must_build: ${{ steps.check.outputs.must_build }}
+      sqlite_check: ${{ steps.sqlite_inputs.outputs.sqlite_check }}
     steps:
       - name: Checkout PR branch
         uses: actions/checkout@v4
@@ -69,6 +82,36 @@ jobs:
           else
             echo "Stage branch detected, proceeding with build"
             echo "must_build=true" >> $GITHUB_OUTPUT
+          fi
+
+      # ADFA-7850: the SQLite release-APK check adds about 5 minutes to build_apk, so a branch runs
+      # it only when it changes one of the check's inputs: the modules :gradle-plugin:sqliteReleaseApkTest
+      # builds or stages, the check script, and the build setup. A merge-queue run checks the group's
+      # changes the same way, against the stage it is based on. stage and manual runs always run it,
+      # so an input this list misses (an AGP or R8 bump, say) is still caught at the next merge.
+      # Keep the list in step with sqliteReleaseApkTest in gradle-plugin/build.gradle.kts.
+      - name: Check whether the SQLite release-APK check's inputs changed
+        id: sqlite_inputs
+        run: |
+          if [[ "$GITHUB_REF_NAME" == stage || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Three dots: only what this branch changed since it left stage. quotePath off, or Git quotes a
+          # non-ASCII path and the anchored patterns miss it. A failed diff runs the check, not skips it.
+          if ! FILES=$(git -c core.quotePath=false diff --name-only origin/stage...HEAD); then
+            echo "::warning::Could not diff against origin/stage; running the SQLite release-APK check"
+            echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(printf '%s\n' "$FILES" | grep -E '^(gradle-plugin|gradle-plugin-config|build-info|logger|logsender|shared|resources|subprojects/(sqlite-debugger|sqlite-rewrite-runtime|sqlite-js|framework-stubs)|composite-builds|gradle|flox)/|^scripts/check-release-apk-no-sqlite-debugger\.sh$|^(build|settings)\.gradle\.kts$|^gradle\.properties$|^\.github/workflows/debug\.yml$' || true)
+          if [[ -n "$CHANGED" ]]; then
+            echo "SQLite release-APK check inputs changed:"
+            echo "$CHANGED"
+            echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No SQLite release-APK check input changed; skipping the check"
+            echo "sqlite_check=false" >> "$GITHUB_OUTPUT"
           fi
 
   validate_branch:
@@ -167,6 +210,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
+
+      # ADFA-7211: a plugin API change must add its PLUGIN_API_CHANGELOG entry to the unreleased
+      # bucket, and that bucket must be renamed once a release tag ships it. Git only, so it runs
+      # first. The self-test keeps the gate itself honest.
+      - name: Check the plugin API changelog
+        run: |
+          scripts/test-check-plugin-api-changelog.sh
+          scripts/check-plugin-api-changelog.sh origin/stage HEAD
 
       - name: Check if Nix is installed
         run: |
@@ -331,11 +382,6 @@ jobs:
       - name: Record the job start time
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Cancel previous runs
-        uses: styfle/cancel-workflow-action@0.12.1
-        with:
-          access_token: ${{ github.token }}
-
       - name: Checkout PR branch
         uses: actions/checkout@v4
         with:
@@ -384,8 +430,10 @@ jobs:
       # SQLite debugger, with the real debugger, rewrite runtime and requery AARs, and runs
       # scripts/check-release-apk-no-sqlite-debugger.sh on both. The release must pass; the debug APK must
       # fail, which shows the check still sees the debugger. The AARs it builds are the ones the assemble
-      # below bundles, so they are not built twice.
+      # below bundles, so they are not built twice. Skipped when check_changes finds none of its inputs
+      # changed.
       - name: Check that an opted-in app's release APK carries no SQLite debugger
+        if: needs.check_changes.outputs.sqlite_check == 'true'
         run: |
           command -v unzip || { sudo apt-get update && sudo apt-get install -y unzip; }
           # The test stages :logger, :logsender and :build-info into build-local Maven repositories, which
@@ -610,6 +658,7 @@ jobs:
           done
 
       - name: Authenticate to Google Cloud via Workload Identity
+        if: github.event_name != 'merge_group'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
@@ -624,6 +673,7 @@ jobs:
           ls -la "${{ steps.find_apk.outputs.APK_PATH }}"
 
       - name: Deploy to Firebase App Distribution
+        if: github.event_name != 'merge_group'
         id: firebase_upload
         env:
           APK_PATH: ${{ steps.find_apk.outputs.APK_PATH }}
@@ -798,6 +848,7 @@ jobs:
           echo "APK output cleanup completed"
 
       - name: Send Rich Slack Notification
+        if: github.event_name != 'merge_group'
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
           JIRA_URL: ${{ steps.extract_jira.outputs.JIRA_URL }}

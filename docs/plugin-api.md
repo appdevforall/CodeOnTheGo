@@ -32,7 +32,7 @@ The surface a plugin binds to is broader than one module. All of the following a
 
 That is **not** license to break plugins casually. The rule for now:
 
-> Every change to the surface above must be **deliberate, documented, and justified.** Know when you're changing the contract, say so in the PR (what breaks, who's affected, why it's worth it), and record it here or in a changelog. Prefer **additive** changes; gate behavior with `plugin.min_ide_version` / `plugin.max_ide_version` where it helps.
+> Every change to the surface above must be **deliberate, documented, and justified.** Know when you're changing the contract, say so in the PR (what breaks, who's affected, why it's worth it), and record it here or in a changelog. Prefer **additive** changes, and record the IDE versions a plugin needs in `plugin.min_ide_version` / `plugin.max_ide_version`. Neither is enforced at install today (see [PLUGIN_API_CHANGELOG.md](PLUGIN_API_CHANGELOG.md#how-to-use-this)), and `plugin-api` offers no IDE version to check at runtime, so these values gate nothing: a plugin that must run on an older IDE has to guard its calls to newer API itself (for example by catching `LinkageError`).
 
 When the API is later frozen, this doc gains a formal compatibility guarantee and (ideally) automated enforcement — see Follow-ups.
 
@@ -54,7 +54,7 @@ These look source-compatible but break already-built `.cgp` plugins:
 
 - [ ] Is the change to `:plugin-api` (or a manifest key / permission string / format) actually necessary? Prefer additive over breaking.
 - [ ] If it breaks compatibility, is that called out explicitly in the PR — what breaks, who's affected, why it's worth it?
-- [ ] Recorded here or in a changelog so plugin authors can find it.
+- [ ] Recorded in [PLUGIN_API_CHANGELOG.md](PLUGIN_API_CHANGELOG.md) under its top `### YY.WW — unreleased` bucket. CI enforces this for any change under `plugin-api/src/main/` or `plugin-api/api/` (`scripts/check-plugin-api-changelog.sh`); a change plugin authors cannot see opts out with the commit trailer `Plugin-API-Changelog: none - <reason>` on each commit that touches those paths. A change outside `plugin-api/` that plugins see (manifest keys, permission strings, loading rules, service behaviour) is not detected: add its entry yourself.
 - [ ] Impact-checked against the example plugins under `plugins/` in the external `addons` repo — `APK-Analyzer`, `Markdown-Previewer`, `Keystore-Generator`, and, for significant changes, the rest (e.g. `AI-Core`): do they still compile and load?
 - [ ] Version gating (`plugin.min_ide_version` / `plugin.max_ide_version`) considered if runtime behavior changes.
 
