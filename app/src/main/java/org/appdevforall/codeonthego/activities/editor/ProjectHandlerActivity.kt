@@ -318,6 +318,12 @@ abstract class ProjectHandlerActivity :
 
 	abstract fun saveOpenedFiles()
 
+	/**
+	 * Saves all files and then syncs, as the toolbar's Sync button does. Does not sync if a file could
+	 * not be saved: a failed save can leave a file cut off on disk, and Gradle would read it.
+	 */
+	internal abstract fun saveAllThenSync()
+
 	override fun doDismissSearchProgress() {
 		if (mSearchingProgress?.isShowing == true) {
 			mSearchingProgress!!.dismiss()
@@ -1528,7 +1534,7 @@ abstract class ProjectHandlerActivity :
 			if (isGradleSlotBusy()) {
 				flashInfo(getString(string.msg_sync_after_build))
 			} else {
-				initializeProject(forceSync = true)
+				saveAllThenSync()
 			}
 		}
 	}

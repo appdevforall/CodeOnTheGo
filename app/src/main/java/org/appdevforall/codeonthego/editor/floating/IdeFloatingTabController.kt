@@ -6,6 +6,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
@@ -239,6 +240,7 @@ internal suspend fun trySave(
 		throw e
 	} catch (e: Exception) {
 		log.error("Failed to save '{}'", name, e)
+		if (isModified) Sentry.captureException(e)
 		false
 	}
 

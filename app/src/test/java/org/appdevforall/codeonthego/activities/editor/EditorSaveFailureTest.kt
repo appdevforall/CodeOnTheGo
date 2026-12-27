@@ -12,13 +12,17 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.EditorProviderImpl
 import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
+import org.appdevforall.codeonthego.di.APPLICATION_SCOPE
 import org.appdevforall.codeonthego.editor.floating.EditorPanelDockableContent
 import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
 import org.appdevforall.codeonthego.editor.utils.ContentReadWrite
@@ -39,6 +43,7 @@ import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.GlobalContext.startKoin
 import org.koin.core.context.GlobalContext.stopKoin
+import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -61,7 +66,12 @@ class EditorSaveFailureTest {
 
 	private lateinit var activity: EditorHandlerActivity
 	private val errors = mutableListOf<String?>()
-	private val binds = module { single<RecentProjectRepository> { mockk(relaxed = true) } }
+	private val appScope = CoroutineScope(SupervisorJob())
+	private val binds =
+		module {
+			single<RecentProjectRepository> { mockk(relaxed = true) }
+			single<CoroutineScope>(named(APPLICATION_SCOPE)) { appScope }
+		}
 	private var startedKoin = false
 
 	@Before
@@ -88,6 +98,7 @@ class EditorSaveFailureTest {
 
 	@After
 	fun tearDown() {
+		appScope.cancel()
 		while (activity.editorViewModel.getOpenedFileCount() > 0) {
 			activity.getEditorAtIndex(0)?.markAsSaved()
 			activity.closeFile(0) {}
@@ -133,6 +144,52 @@ class EditorSaveFailureTest {
 		assertThat(files.map { it.readText() }).containsExactly("edited", "text", "text").inOrder()
 		assertThat(List(3) { activity.getEditorAtIndex(it)!!.isModified }).containsExactly(false, true, true).inOrder()
 		assertThat(activity.areFilesSaving()).isFalse()
+	}
+
+	@Test
+	fun `saving all files stops when a folder cannot be made on full storage`() {
+		val onFullDisk =
+			object : File(tempFolder.newFile("a.txt").path) {
+				override fun getUsableSpace() = 0L
+			}
+		openEdited(onFullDisk)
+		val next = openEdited("b.txt")
+		mockkStatic(ContentReadWrite::class)
+		try {
+			with(ContentReadWrite) {
+				every { any<Content>().writeTo(onFullDisk, any()) } throws IOException("The parent directory could not be created")
+			}
+
+			assertThat(saveAll().isFailure).isTrue()
+		} finally {
+			unmockkStatic(ContentReadWrite::class)
+		}
+
+		assertThat(next.readText()).isEqualTo("text")
+	}
+
+	@Test
+	fun `a tab without edits whose folder is gone does not fail the save of the others`() {
+		val folder = tempFolder.newFolder("src")
+		openEdited(File(folder, "a.txt"))
+		activity.getEditorAtIndex(0)!!.markAsSaved()
+		check(folder.deleteRecursively() && folder.createNewFile())
+		val edited = openEdited("b.txt")
+
+		assertThat(saveAll().isSuccess).isTrue()
+
+		assertThat(edited.readText()).isEqualTo("edited")
+	}
+
+	@Test
+	fun `the sync banner does not sync when a file cannot be saved`() {
+		openEdited("a.txt").turnIntoFolder()
+
+		activity.saveAllThenSync()
+		waitUntil("the message is shown") { errors.isNotEmpty() }
+
+		assertThat(errors).containsExactly(activity.getString(R.string.save_failed))
+		assertThat(activity.editorViewModel.isSyncNeeded).isTrue()
 	}
 
 	@Test
@@ -217,10 +274,12 @@ class EditorSaveFailureTest {
 	}
 
 	/** Opens a new file in the last tab, waits for its text and edits it. */
-	private fun openEdited(name: String): File {
-		val file = tempFolder.newFile(name).apply { writeText("text") }
+	private fun openEdited(name: String) = openEdited(File(tempFolder.root, name))
+
+	private fun openEdited(file: File): File {
+		file.writeText("text")
 		val index = activity.openFileAndGetIndex(file, null)
-		waitUntil("$name loads") { editorText(index) == "text" && activity.getEditorAtIndex(index)?.file == file }
+		waitUntil("${file.name} loads") { editorText(index) == "text" && activity.getEditorAtIndex(index)?.file == file }
 		val editor = activity.getEditorAtIndex(index)!!.editor!!
 		editor.setText("edited")
 		editor.markModified()

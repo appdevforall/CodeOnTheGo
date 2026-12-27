@@ -49,6 +49,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayout
 import com.google.gson.Gson
 import com.google.gson.JsonSyntaxException
+import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1555,6 +1556,18 @@ open class EditorHandlerActivity :
 		return result.gradleSaved
 	}
 
+	override fun saveAllThenSync() =
+		saveAllAsync(notify = false, requestSync = false) { saved ->
+			if (isDestroyed) return@saveAllAsync
+			if (saved) {
+				initializeProject(forceSync = true)
+			} else {
+				flashError(string.save_failed)
+				// The banner went away with the tap, and the sync is still needed.
+				editorViewModel.isSyncNeeded = true
+			}
+		}
+
 	override suspend fun saveAllResult(progressConsumer: ((Int, Int) -> Unit)?): SaveResult =
 		// IO: saveEditorInternal stats the file, and callers reach here on their own
 		// dispatchers (SaveFileAction runs off-main, AbstractModuleAssemblerAction does not
@@ -1576,10 +1589,15 @@ open class EditorHandlerActivity :
 					} catch (e: Exception) {
 						// One file that cannot be written must not leave the rest unsaved.
 						log.error("Failed to save {}", editor?.file?.name, e)
-						failure = failure ?: e
+						val storageFull = isStorageFull(e, editor?.file)
+						// A tab without edits has nothing to save: its file is gone, and so is its folder.
+						if (storageFull || editor?.isModified == true) {
+							Sentry.captureException(e)
+							failure = failure ?: e
+						}
 						// But a save empties the file before it writes, so on full storage each further
 						// try could damage another file on disk.
-						if (e.isStorageFull()) break
+						if (storageFull) break
 					}
 					progressConsumer?.invoke(i + 1, editors.size)
 				}
@@ -3629,9 +3647,16 @@ open class EditorHandlerActivity :
 	}
 }
 
-private fun Throwable.isStorageFull(): Boolean =
-	generateSequence(this) { it.cause }
-		.any { it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT) }
+/** Whether [error] came from full storage. A folder that could not be made does not say why, so look at [file]'s disk too. */
+private fun isStorageFull(
+	error: Throwable,
+	file: File?,
+): Boolean =
+	generateSequence(error) { it.cause }
+		.any { it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT) } ||
+		generateSequence(file) { it.parentFile }.firstOrNull { it.exists() }?.let { it.usableSpace < ONE_DISK_BLOCK } == true
+
+private const val ONE_DISK_BLOCK = 4096L
 
 private fun dismissible(
 	showing: () -> Boolean,
