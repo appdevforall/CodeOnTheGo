@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.flashbar.Flashbar
 import org.appdevforall.codeonthego.plugins.manager.core.addonFailureText
+import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.utils.flashErrorTracked
 import org.appdevforall.codeonthego.utils.flashProgress
@@ -46,7 +47,9 @@ fun <T> T.reportAddonFailuresWhileInFront() where T : Activity, T : LifecycleOwn
 				flashErrorTracked(
 					getString(
 						string.msg_addons_failed,
-						failures.joinToString("\n") { "${it.pluginId}: ${addonFailureText(it.message)}" },
+						boundedFailureList(failures.map { "${it.pluginId}: ${addonFailureText(it.message)}" }) {
+							resources.getQuantityString(R.plurals.msg_addons_failed_more, it, it)
+						},
 					),
 				)
 			}
