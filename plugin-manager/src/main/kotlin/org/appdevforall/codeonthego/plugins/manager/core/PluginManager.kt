@@ -1771,6 +1771,21 @@ class PluginManager private constructor(
 
 		registerServiceWithErrorHandling(
 			pluginServiceRegistry,
+			SqlTemplateService::class.java,
+			pluginId,
+			"sql_template",
+		) {
+			SqlTemplateServiceImpl(
+				pluginId = pluginId,
+				permissions = permissions,
+				projectRootProvider = ::openProjectRoot,
+				// As the debugger endpoint service above: closed through initialize() for a plugin saved as disabled.
+				startOpen = getPluginState(pluginId),
+			)
+		}
+
+		registerServiceWithErrorHandling(
+			pluginServiceRegistry,
 			IdeTemplateService::class.java,
 			pluginId,
 			"template",
