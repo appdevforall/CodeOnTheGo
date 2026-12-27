@@ -86,7 +86,7 @@ jobs:
       - name: Check whether the SQLite release-APK check's inputs changed
         id: sqlite_inputs
         run: |
-          if [[ "${{ github.ref_name }}" == stage || "${{ github.event_name }}" != push ]]; then
+          if [[ "$GITHUB_REF_NAME" == stage || "$GITHUB_EVENT_NAME" != push ]]; then
             echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
