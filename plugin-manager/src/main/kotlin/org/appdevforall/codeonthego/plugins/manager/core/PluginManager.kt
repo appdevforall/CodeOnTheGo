@@ -1066,6 +1066,7 @@ class PluginManager private constructor(
 
 		// Remove plugin state and cleanup contributions
 		if (deleted) {
+			if (!unloaded) cleanupContributionsOfUnloadedPlugin(pluginId)
 			removePluginState(pluginId)
 			crashTracker.removeCrashCount(pluginId)
 			cleanupPluginCacheFiles(pluginId, keepData)
@@ -1076,6 +1077,27 @@ class PluginManager private constructor(
 		}
 		logger.info("Uninstall process ended for plugin: $pluginId (success: $deleted) ===")
 		return deleted
+	}
+
+	/**
+	 * Removes what a plugin that is not loaded left on disk: its templates and its documentation.
+	 * [unloadPlugin] does this for a loaded plugin; the bundle sync uninstalls dropped plugins at
+	 * start-up, before any plugin loads. Snippets and build actions live in memory only.
+	 */
+	private fun cleanupContributionsOfUnloadedPlugin(pluginId: String) {
+		// Nothing may be loaded yet, so every installed plugin's ID guards the template name prefix.
+		runCatching {
+			PluginProjectManager.getInstance().cleanupPluginTemplates(
+				pluginId,
+				buildFiles.installedIds() + loadedPlugins.keys - pluginId,
+			)
+		}.onFailure { logger.error("Failed to clean project templates for: $pluginId", it) }
+		CoroutineScope(Dispatchers.IO).launch {
+			runCatching { documentationManager.removePluginDocumentation(pluginId) }
+				.onFailure { logger.error("Error removing documentation for plugin: $pluginId", it) }
+			runCatching { documentationManager.removePluginTier3Documentation(pluginId) }
+				.onFailure { logger.error("Error removing Tier 3 docs for plugin: $pluginId", it) }
+		}
 	}
 
 	fun getPlugin(pluginId: String): IPlugin? = loadedPlugins[pluginId]?.plugin
