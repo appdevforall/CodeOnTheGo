@@ -46,10 +46,9 @@ class DebuggerActionsOverlayAdapter(
 		var press: Press? = null
 	}
 
-	/** What a button showed, and whether it could act, when a finger came down on it. */
+	/** What a button showed that it does when a finger came down on it. */
 	class Press(
 		val effect: SuspendResumeVmAction.Effect?,
-		val couldAct: Boolean,
 	)
 
 	override fun onCreateViewHolder(
@@ -101,8 +100,7 @@ class DebuggerActionsOverlayAdapter(
 			setOnTouchListener { view, event ->
 				when (event.actionMasked) {
 					MotionEvent.ACTION_DOWN -> {
-						action.prepare(ActionData.create(context))
-						holder.press = Press(holder.shownEffect, action.enabled)
+						holder.press = Press(holder.shownEffect)
 					}
 
 					// The view posts the click after this, if there is one. The press ends after the click.
@@ -121,10 +119,11 @@ class DebuggerActionsOverlayAdapter(
 				// The debugger's state now, not when the button was last drawn: a stop or a step can come first.
 				val tap = ActionData.create(context)
 				action.prepare(tap)
-				// A stop during the press must not turn Pause into Resume, or step on at once from a button
-				// that was gray. A keyboard or a screen reader clicks without a press.
-				val press = holder.press ?: Press(holder.shownEffect, couldAct = true)
-				if (action.enabled && press.couldAct && press.effect == tap.get(SuspendResumeVmAction.Effect::class.java)) {
+				// A stop during the press must not turn Pause into Resume. A press on a gray Step that ends after
+				// the stop does step on, so that a quick tap counts. A keyboard or a screen reader clicks without
+				// a press.
+				val press = holder.press ?: Press(holder.shownEffect)
+				if (action.enabled && press.effect == tap.get(SuspendResumeVmAction.Effect::class.java)) {
 					actionsRegister.executeAction(action, tap)
 				}
 			}

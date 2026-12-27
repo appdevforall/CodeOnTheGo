@@ -130,16 +130,14 @@ class DebuggerActionsOverlayAdapterTest {
 	}
 
 	@Test
-	fun `a press on a gray button does nothing when a stop comes first`() {
+	fun `a press on a gray button counts when a stop comes before it ends`() {
 		show(possible = false)
 
 		touch(MotionEvent.ACTION_DOWN)
 		step.possible = true
 		redraw()
 		touch(MotionEvent.ACTION_UP)
-		assertThat(step.runs).isEqualTo(0)
 
-		tap()
 		assertThat(step.runs).isEqualTo(1)
 	}
 
