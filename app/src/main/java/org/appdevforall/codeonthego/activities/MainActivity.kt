@@ -56,6 +56,7 @@ import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
 import org.appdevforall.codeonthego.assets.addons.BundleSyncAtStart
 import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.awaitBundleSync
+import org.appdevforall.codeonthego.assets.addons.boundedFailureList
 import org.appdevforall.codeonthego.assets.addons.reportFailures
 import org.appdevforall.codeonthego.commands.CommandContext
 import org.appdevforall.codeonthego.databinding.ActivityMainBinding
@@ -394,7 +395,9 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 					flashErrorTracked(
 						getString(
 							string.msg_bundled_plugins_failed,
-							failures.joinToString("\n") { "${it.pluginId}: ${it.message}" },
+							boundedFailureList(failures.map { "${it.pluginId}: ${it.message}" }) {
+								resources.getQuantityString(R.plurals.msg_addons_failed_more, it, it)
+							},
 						),
 					)
 				}
