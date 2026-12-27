@@ -15,18 +15,25 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
+import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
+import org.adfa.constants.GRADLE_LINKED_JARS_FILE
+import org.adfa.constants.LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME
 import org.appdevforall.codeonthego.app.configuration.CpuArch
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper.Result.Failure
 import org.appdevforall.codeonthego.indexing.jvm.PrebuiltLibraries
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -37,11 +44,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class AssetsInstallationHelperTest {
+	@get:Rule
+	val temp = TemporaryFolder()
+
 	private val ctx: Context = mockk(relaxed = true)
 	private val helper = AssetsInstallationHelper
 
@@ -170,37 +179,61 @@ class AssetsInstallationHelperTest {
 			)
 		}
 
-	@Test
-	fun `install links the Gradle jars after every entry, and fails when it cannot`() =
-		runBlocking {
-			mockkObject(IDEBuildConfigProvider.Companion)
-			mockkStatic(Brotli4jLoader::class)
-			mockkObject(SplitAssetsInstaller)
-			mockkObject(PrebuiltLibraries.Companion)
-			mockkObject(GradleJarLinks)
-			val buildConfigProvider = mockk<IDEBuildConfigProvider>(relaxed = true)
-			every { buildConfigProvider.cpuArch } returns CpuArch.AARCH64
-			every { IDEBuildConfigProvider.getInstance() } returns buildConfigProvider
-			every { Brotli4jLoader.ensureAvailability() } just Runs
-			every { PrebuiltLibraries.fromAssets(any()) } returns null
-			coEvery { SplitAssetsInstaller.preInstall(any(), any()) } just Runs
-			coEvery { SplitAssetsInstaller.postInstall(any(), any()) } just Runs
-			val installed = AtomicInteger()
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers {
-				delay(20)
-				installed.incrementAndGet()
-			}
-			var installedBeforeLinking = 0
-			every { GradleJarLinks.ensure(any(), any(), any()) } answers {
-				installedBeforeLinking = installed.get()
-				throw FileNotFoundException("library jar")
-			}
-
-			assertMissingAssetFailure(helper.install(ctx))
-
-			coVerify(exactly = 8) { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) }
-			assertEquals(8, installedBeforeLinking)
+	/**
+	 * Runs the real doInstall() on a Gradle that leaves out one jar. The library arrives last, so a link
+	 * step that does not wait for it fails.
+	 */
+	private fun installLinkedGradle(
+		root: File,
+		libraryHasJar: Boolean,
+	): AssetsInstallationHelper.Result {
+		mockkObject(IDEBuildConfigProvider.Companion)
+		mockkStatic(Brotli4jLoader::class)
+		mockkObject(SplitAssetsInstaller)
+		mockkObject(PrebuiltLibraries.Companion)
+		val buildConfigProvider = mockk<IDEBuildConfigProvider>(relaxed = true)
+		every { buildConfigProvider.cpuArch } returns CpuArch.AARCH64
+		every { IDEBuildConfigProvider.getInstance() } returns buildConfigProvider
+		every { Brotli4jLoader.ensureAvailability() } just Runs
+		every { PrebuiltLibraries.fromAssets(any()) } returns null
+		coEvery { SplitAssetsInstaller.preInstall(any(), any()) } just Runs
+		coEvery { SplitAssetsInstaller.postInstall(any(), any()) } just Runs
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } just Runs
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), GRADLE_DISTRIBUTION_ARCHIVE_NAME) } answers {
+			File(root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME").mkdirs()
+			File(root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME/$GRADLE_LINKED_JARS_FILE")
+				.writeText("lib/asm.jar asm.jar ${"0".repeat(64)}")
 		}
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME) } coAnswers {
+			delay(100)
+			File(root, "localMvnRepository").mkdirs()
+			if (libraryHasJar) File(root, "localMvnRepository/asm.jar").writeText("asm")
+		}
+
+		val originalGradleDists: File? = Environment.GRADLE_DISTS
+		val originalLocalMavenDir: File? = Environment.LOCAL_MAVEN_DIR
+		Environment.GRADLE_DISTS = File(root, "gradle-dists")
+		Environment.LOCAL_MAVEN_DIR = File(root, "localMvnRepository")
+		try {
+			return runBlocking { helper.install(ctx) }
+		} finally {
+			Environment.GRADLE_DISTS = originalGradleDists
+			Environment.LOCAL_MAVEN_DIR = originalLocalMavenDir
+		}
+	}
+
+	@Test
+	fun `install links the Gradle jars once the library is there`() {
+		val result = installLinkedGradle(temp.root, libraryHasJar = true)
+
+		assertEquals(AssetsInstallationHelper.Result.Success, result)
+		assertEquals("asm", File(temp.root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME/lib/asm.jar").readText())
+	}
+
+	@Test
+	fun `install fails when the library lacks a Gradle jar`() {
+		assertMissingAssetFailure(installLinkedGradle(temp.root, libraryHasJar = false))
+	}
 
 	@Test
 	fun `running out of memory building the symbol index does not fail the installation`() =

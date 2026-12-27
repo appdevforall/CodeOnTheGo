@@ -44,5 +44,4 @@ fun parseGradleLinkedJars(text: String): List<GradleLinkedJar> =
 	}
 
 /** No empty segment also means not absolute. */
-private fun isPlainRelativePath(path: String): Boolean =
-	'\\' !in path && path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+private fun isPlainRelativePath(path: String): Boolean = '\\' !in path && path.split('/').none { it.isEmpty() || it == "." || it == ".." }
