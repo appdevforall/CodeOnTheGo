@@ -328,18 +328,21 @@ public class JniQueryTest {
 		eq(Helper.exec(app, "CREATE TABLE docs_extra(a)"), 0, "a plain table that starts with the virtual table's name");
 		r = q(srv, "SELECT name, type, wr FROM pragma_table_list WHERE schema = 'main' AND type <> 'view' ORDER BY name");
 		List<Object> listed = new ArrayList<>();
-		for (Object[] tl : r.rows) listed.add(tl[0] + ":" + tl[1] + ":" + tl[2]);
+		for (Object[] tl : r.rows)
+			listed.add(tl[0] + ":" + tl[1] + ":" + tl[2]);
 		check(listed.contains("w:table:1") && listed.contains("parent:table:0"), "template: table list with WITHOUT ROWID " + listed);
 		r = q(srv, "SELECT t.name, c.name, c.type, c.\"notnull\", c.dflt_value, c.pk, c.hidden FROM pragma_table_list AS t, "
 				+ "pragma_table_xinfo(t.name, t.schema) AS c WHERE t.schema = 'main' AND t.type <> 'view' ORDER BY t.name, c.cid");
 		boolean sawGenerated = false;
-		for (Object[] col : r.rows) sawGenerated |= "g".equals(col[0]) && "b".equals(col[1]) && Long.valueOf(2).equals(col[6]);
+		for (Object[] col : r.rows)
+			sawGenerated |= "g".equals(col[0]) && "b".equals(col[1]) && Long.valueOf(2).equals(col[6]);
 		check(sawGenerated, "template: columns, a generated one hidden 2");
 		r = q(srv, "SELECT t.name, il.name, il.\"unique\", il.origin, il.partial, ii.name FROM pragma_table_list AS t, "
 				+ "pragma_index_list(t.name, t.schema) AS il, pragma_index_xinfo(il.name, t.schema) AS ii "
 				+ "WHERE t.schema = 'main' AND t.type IN ('table', 'shadow') AND ii.key = 1 ORDER BY t.name, il.name, ii.seqno");
 		List<Object> indexed = new ArrayList<>();
-		for (Object[] ix : r.rows) indexed.add(ix[0] + "." + ix[1] + "." + ix[3] + "." + ix[5]);
+		for (Object[] ix : r.rows)
+			indexed.add(ix[0] + "." + ix[1] + "." + ix[3] + "." + ix[5]);
 		check(indexed.contains("notes.notes_pcode.c.pcode") && indexed.contains("parent.sqlite_autoindex_parent_1.u.code"),
 				"template: index columns " + indexed);
 		check(indexed.contains("docs_idx.sqlite_autoindex_docs_idx_1.pk.segid"), "template: a shadow table's index " + indexed);
@@ -348,13 +351,14 @@ public class JniQueryTest {
 				+ "ORDER BY t.name, f.id, f.seq");
 		eq(r.rows.size(), 2, "template: foreign keys");
 		eq(r.rows.get(0)[6], "NO ACTION", "template: on_delete");
-		for (String pragma : new String[] {"user_version", "journal_mode", "page_size", "page_count"}) {
+		for (String pragma : new String[]{"user_version", "journal_mode", "page_size", "page_count"}) {
 			check(q(srv, "PRAGMA " + pragma).rows.size() == 1, "template: PRAGMA " + pragma + " reads");
 		}
 		r = q(srv, "SELECT type, name, tbl_name, CASE WHEN type = 'table' THEN sql END FROM sqlite_master "
 				+ "WHERE type IN ('view', 'trigger') OR (type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%') ORDER BY type, name");
 		List<Object> objects = new ArrayList<>();
-		for (Object[] o : r.rows) objects.add(Arrays.asList(o));
+		for (Object[] o : r.rows)
+			objects.add(Arrays.asList(o));
 		eq(objects, Arrays.asList(
 				Arrays.asList("table", "docs", "docs", "CREATE VIRTUAL TABLE docs USING fts5(body)"),
 				Arrays.asList("table", "dq", "dq", "CREATE VIRTUAL TABLE dq USING \"fts5\"(body)"),
@@ -1675,6 +1679,20 @@ public class JniQueryTest {
 		eq(Helper.exec(app, "DROP TABLE big"), 0, "the app drops big");
 	}
 
+	/** The row events (kind 4) in the buffer, read from the start; the records' layout is in sqlitedbg.h. */
+	static long rowEvents() {
+		byte[] buf = new byte[1 << 20];
+		long[] out = new long[4];
+		NativeBridge.readEvents(0, buf, out);
+		java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		long rows = 0;
+		for (int at = 0; at < out[2]; at += b.getInt(at)) {
+			if (b.getInt(at + 4) == 4)
+				rows++;
+		}
+		return rows;
+	}
+
 	/** The rowid execute reports, or null (Long.MIN_VALUE on the wire) when the statement inserted no row. */
 	static Long rowid(long h, String sql, Object... args) throws DebugEngineException {
 		long r = counts(run(h, sql, null, 1000, 4096, 1024, MAX, FAR, args))[1];
@@ -1714,20 +1732,6 @@ public class JniQueryTest {
 		Object[] r = NativeBridge.execute(h, sql, args, names, maxRows, maxText, maxBlob, maxTotal, deadline);
 		eq(r.length, 5, "execute returns the rows, then {changes, last_insert_rowid}");
 		return r;
-	}
-
-	/** The row events (kind 4) in the buffer, read from the start; the records' layout is in sqlitedbg.h. */
-	static long rowEvents() {
-		byte[] buf = new byte[1 << 20];
-		long[] out = new long[4];
-		NativeBridge.readEvents(0, buf, out);
-		java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-		long rows = 0;
-		for (int at = 0; at < out[2]; at += b.getInt(at)) {
-			if (b.getInt(at + 4) == 4)
-				rows++;
-		}
-		return rows;
 	}
 
 	static Set<Long> set(Long... v) {
