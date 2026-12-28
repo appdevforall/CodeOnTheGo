@@ -8,7 +8,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.floating.model.DockingEvent
 import org.appdevforall.codeonthego.floating.model.DockingManager
@@ -240,7 +243,8 @@ internal suspend fun trySave(
 		throw e
 	} catch (e: Exception) {
 		log.error("Failed to save '{}'", name, e)
-		if (isModified) Sentry.captureException(e)
+		// Off-main: the report writes a file.
+		if (isModified) withContext(Dispatchers.IO + NonCancellable) { Sentry.captureException(e) }
 		false
 	}
 

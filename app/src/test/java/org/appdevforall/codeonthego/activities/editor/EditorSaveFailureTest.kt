@@ -204,26 +204,25 @@ class EditorSaveFailureTest {
 	}
 
 	@Test
-	fun `a failed save asks for what the files that it wrote need`() {
+	fun `a failed save asks for the sync of a Gradle file that it wrote, but starts no build`() {
 		openEdited("a.txt").turnIntoFolder()
 		openEdited("build.gradle")
 		openEdited("AndroidManifest.xml")
 
 		assertThat(saveAll().isFailure).isTrue()
 
-		assertThat(followUps).containsExactly("sync", "resources").inOrder()
+		assertThat(followUps).containsExactly("sync")
 	}
 
 	@Test
 	fun `a failed save of a file that Gradle reads does not lose the sync of the others`() {
 		// A later save of this file alone would ask for nothing.
 		openEdited("libs.versions.toml").turnIntoFolder()
-		openEdited("AndroidManifest.xml")
 		openEdited("build.gradle")
 
 		assertThat(saveAll().isFailure).isTrue()
 
-		assertThat(followUps).containsExactly("sync", "resources").inOrder()
+		assertThat(followUps).containsExactly("sync")
 	}
 
 	@Test

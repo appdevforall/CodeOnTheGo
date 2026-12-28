@@ -1606,18 +1606,18 @@ open class EditorHandlerActivity :
 		}
 
 	/**
-	 * Asks for what the files that a failed save-all did write still need: a sync, or new R fields.
-	 * They are clean now, so no later save asks. If Gradle then reads the file that failed, it reports
-	 * an error, as for any broken file. To wait for that file would lose the request: a later save of
-	 * a properties or TOML file asks for nothing, and the user can also discard its edits.
+	 * Asks for the sync that the Gradle files need which a failed save-all did write. They are clean
+	 * now, so no later save asks. If Gradle then reads the file that failed, it reports an error, as
+	 * for any broken file. To wait for that file would lose the request: a later save of a properties
+	 * or TOML file asks for nothing, and the user can also discard its edits.
+	 *
+	 * Saved resources start no build here. The failed save has stopped a Run or a build, and the
+	 * success of the resource build would look like its result; the disk can also be full. Their R
+	 * fields come with the next build or resource save.
 	 */
 	private suspend fun followUpFailedSave(saved: SaveResult) {
-		// The sync first, because the resource build takes the Gradle slot, and then no sync prompt shows.
 		if (saved.gradleSaved) {
 			withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
-		}
-		if (saved.resourceXmlSaved) {
-			GenerateSourcesDeferral.notifyResourceSaved()
 		}
 	}
 
@@ -1728,7 +1728,8 @@ open class EditorHandlerActivity :
 			// ContentReadWrite.writeTo reports a failed write by throwing; that must not escape
 			// into the plugin coroutine awaiting this call.
 			log.error("Failed to save {}", file.name, err)
-			Sentry.captureException(err)
+			// Off-main: the report writes a file.
+			withContext(Dispatchers.IO + NonCancellable) { Sentry.captureException(err) }
 			outcome.set(FileSaveOutcome.FAILED)
 			return false
 		}
