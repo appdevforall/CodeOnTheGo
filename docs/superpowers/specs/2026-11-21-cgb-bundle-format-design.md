@@ -128,7 +128,7 @@ The installer reads the archive only through its central directory (`ZipFile`), 
 
 - **Allowed entries, exactly:** `bundle.json`; `LICENSE`; the listed members; `META-INF/MANIFEST.MF` with one signer's `.SF` and `.RSA` or `.EC`; and directory entries that are prefixes of those paths. Anything else fails the bundle, so nothing travels unseen inside it.
 - **Duplicate entry names**, compared case-insensitively, fail the bundle.
-- **Limits:** at most 256 entries, 32 members, 64 KiB for `bundle.json`, and 1 GiB uncompressed in total. Three plugins make up about two-thirds of a ~530 MB full addons build (addon distribution PRD, P01 and P03), roughly 120 MB each, so 1 GiB fits several. Each member's own contents are then limited by its installer.
+- **Limits:** at most 256 entries, 64 members, 64 KiB for `bundle.json`, and 1 GiB uncompressed in total. Three plugins make up about two-thirds of a ~530 MB full addons build (addon distribution PRD, P01 and P03), roughly 120 MB each, so 1 GiB fits several. 64 members leaves room for the whole addons catalog, 40 add-ons in December 2026. Each member's own contents are then limited by its installer.
 
 ## Install
 
@@ -189,9 +189,20 @@ Once ADR 0020 lands:
 - **Each member keeps its own signature,** verified as when it is installed alone.
 - **Verified means every signature verifies,** the bundle's and each plugin member's. If any signature check fails, the whole bundle goes through the unverified-install consent screen. It is never marked as partly verified.
 
+## Adding a member type
+
+Version 1 defines `plugin` and `templates`. Adding another, such as snippets, needs all of these in this spec first:
+
+1. **A `type` name and its file extension**, for the `members[].type` and `members[].path` rules.
+2. **An identity source:** where the member file itself declares the `id` and `version` that must match `bundle.json`, in the formats above.
+3. **A place in the install order.** Default: before plugins, as templates are, so a plugin finds it at load.
+4. **Install, remove, snapshot and restore operations** that hold the install lock, with a rule for what counts as already installed.
+
+An app that predates the type rejects the whole bundle, so a bundle that uses it must set `minAppVersion` to the first release that supports it. The installer checks `minAppVersion` before member types, so the user is told to update rather than that a type is unknown. `formatVersion` changes only when the meaning of `bundle.json` or the archive rules changes, not for a new type.
+
 ## Out of scope
 
-- Other member types (snippets, code actions, documentation packs). `formatVersion` and `type` leave room for them.
+- Other member types (snippets, code actions, documentation packs). See Adding a member type.
 - Dependencies between bundles, and downloading members that the bundle does not contain.
 - Converting the existing installer plugins. Once bundles ship, `pebble-custom-function-template-installer` and `FandGPlugin` can become `.cgb` files in the addons repository, as separate tickets.
 
