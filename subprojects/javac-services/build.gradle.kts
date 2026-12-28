@@ -15,10 +15,11 @@ android {
 }
 
 dependencies {
-	implementation(libs.common.kotlin)
-	implementation(libs.google.guava)
-	implementation(projects.common)
-	implementation(projects.logger)
+	// Resident, so not in the carrier: `common` alone would bring about 100 of the app's libraries.
+	compileOnly(libs.common.kotlin)
+	compileOnly(libs.google.guava)
+	compileOnly(projects.common)
+	compileOnly(projects.logger)
 
 	// The actual javac fork this module wraps -- bundled with this module wherever it ends up
 	// (isolated carrier, per ADFA-5053).
@@ -31,6 +32,9 @@ dependencies {
 	compileOnly(projects.subprojects.javacFs)
 
 	// compileOnly (above) does not reach the test runtime classpath.
+	testImplementation(libs.google.guava)
+	testImplementation(projects.common)
+	testImplementation(projects.logger)
 	testImplementation(libs.composite.javaCompiler)
 	testImplementation(projects.subprojects.javacFs)
 	testImplementation(libs.tests.junit)

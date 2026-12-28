@@ -46,6 +46,26 @@ dependencies {
 	implementation(projects.lsp.javaCompilerImpl)
 }
 
+// Libraries of the compiler that the app has too. The class loader asks the app first, so a copy here
+// would never run and only make the app bigger. A release build of the app fails if a copy comes back
+// (see GenerateJavaCompilerKeepRules in app/build.gradle.kts).
+configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
+	listOf(
+		"androidx.annotation",
+		"androidx.databinding",
+		"com.google.auto.service",
+		"com.google.auto.value",
+		"com.google.code.findbugs",
+		"com.google.errorprone",
+		"com.google.guava",
+		"com.google.j2objc",
+		"org.checkerframework",
+		"org.jetbrains",
+		"org.jetbrains.kotlin",
+		"org.jspecify",
+	).forEach { exclude(group = it) }
+}
+
 // Exposes the release variant's real APK output directory as a Provider, for app's
 // copyJavaCompilerCarrierToAssets task -- consuming this via AGP's variant artifacts API (rather
 // than a hardcoded path guessing the output filename) ties Gradle's dependency tracking to the

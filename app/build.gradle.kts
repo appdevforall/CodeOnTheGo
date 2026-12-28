@@ -1025,13 +1025,20 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 
 	@TaskAction
 	fun generate() {
-		// JavaCompilerLoader takes this package from the compiler's APK. Every other class that both
-		// have comes from the app, so the compiler's copy never runs and must not be traced.
+		// JavaCompilerLoader takes this package from the compiler's APK, and every other one from the app.
 		val fromCompiler = "com/google/googlejavaformat/"
 		val appJar = temporaryDir.resolve("app.jar")
 		val inApp = pack((appJars.get() + appDirs.get()).map { it.asFile }, appJar) { !it.startsWith(fromCompiler) }
 		val compilerJar = temporaryDir.resolve("compiler.jar")
-		val traced = pack(compilerClasses.files, compilerJar) { it !in inApp }
+		val copies = sortedSetOf<String>()
+		val traced = pack(compilerClasses.files, compilerJar) { name -> (name !in inApp).also { if (!it) copies += name } }
+		// google-java-format has a few helpers of its own in this package of Guava.
+		copies.removeAll { it.startsWith("com/google/common/collect/") }
+		check(copies.isEmpty()) {
+			"The Java compiler's APK has ${copies.size} classes that the app has too. They never run and make the app " +
+				"bigger. Exclude their library in subprojects/java-compiler-carrier/build.gradle.kts:\n" +
+				copies.take(20).joinToString("\n")
+		}
 		check("org/appdevforall/codeonthego/lsp/java/compiler/JavaCompilerSessionFactoryImpl.class" in traced) {
 			"The Java compiler's classes are missing, so what they use in the app would ship unprotected."
 		}
@@ -1099,9 +1106,8 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 	}
 
 	/**
-	 * Passes all references on to [rules] and collects the members that our own classes, or the
-	 * compiler's, do not have in the app. Libraries are left out: the compiler's APK has parts of older
-	 * androidx versions, which never run.
+	 * Passes all references on to [rules] and collects the members that the compiler uses and the app's
+	 * version of the class does not have.
 	 */
 	private class MissingMembers(
 		rules: TraceReferencesConsumer,
@@ -1129,8 +1135,7 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 			holder: String,
 			member: Any,
 		) {
-			val ours = listOf("org/appdevforall/", "openjdk/", "jdkx/").any(holder::startsWith)
-			if (ours && "$holder.class" in inApp) missing += member.toString()
+			if ("$holder.class" in inApp) missing += member.toString()
 		}
 	}
 }
