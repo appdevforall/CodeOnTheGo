@@ -28,7 +28,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** ADFA-7849: the client may ask for a step as soon as it hears of a stop, and a step can end at once. */
+/** ADFA-7855: the client may ask for a step as soon as it hears of a stop, and a step can end at once. */
 @RunWith(JUnit4::class)
 class EventHandlerTest {
 	private val events = ArrayDeque<EventSet>()
@@ -69,6 +69,17 @@ class EventHandlerTest {
 		handle(fake<StepEvent>("thread" to { main }), stopAtStep = false)
 
 		assertThat(threadState.current).isNull()
+	}
+
+	@Test
+	fun `a step that goes on by itself keeps the stop of another thread`() {
+		val other = fake<ThreadReference>("uniqueID" to { 3L }, "threadGroup" to { fake<ThreadGroupReference>() })
+		threadState.addThread(other)
+		threadState.setCurrentThread(other)
+
+		handle(fake<StepEvent>("thread" to { main }), stopAtStep = false)
+
+		assertThat(threadState.current?.thread === other).isTrue()
 	}
 
 	@Test
@@ -125,8 +136,10 @@ class EventHandlerTest {
 				.getDeclaredField("vms")
 				.apply { isAccessible = true }
 				.get(adapter) as MutableCollection<VmConnection>
-		connections += VmConnection(client, vm, threadState, EventHandler(vm, threadState, false, adapter))
-		return runBlocking { adapter.step(StepRequestParams(client, StepType.Over)) }
+		return VmConnection(client, vm, threadState, EventHandler(vm, threadState, false, adapter)).use {
+			connections += it
+			runBlocking { adapter.step(StepRequestParams(client, StepType.Over)) }
+		}
 	}
 
 	/** Runs the handler until it has dealt with [set] and asks for the next one. */

@@ -56,6 +56,10 @@ class IDEDebugClientImpl(
 	val breakpoints = BreakpointHandler()
 	private val threadInfoJob = AtomicReference<Job?>(null)
 
+	/** The last stop that the debugger reported: its thread and its location. */
+	@Volatile
+	private var lastStop: Pair<String, Location>? = null
+
 	companion object {
 		@JvmStatic
 		fun getInstance() = Lookup.getDefault().lookup(IDEDebugClientImpl::class.java)
@@ -153,10 +157,7 @@ class IDEDebugClientImpl(
 						logger.error("Failed to resume client", e)
 						false
 					}
-				if (!resumed && connectionState == DebuggerConnectionState.ATTACHED) {
-					connectionState = previousState
-					launchUpdateThreadInfo(client)
-				}
+				if (!resumed) showStillStopped(client, previousState)
 			}
 		}
 
@@ -218,13 +219,21 @@ class IDEDebugClientImpl(
 				}
 			if (result != StepResult.Success) {
 				logger.error("Failed to perform step action, result={}", result)
-				// VM did not move: undo the optimistic ATTACHED unless a stop event already replaced it.
-				if (connectionState == DebuggerConnectionState.ATTACHED) {
-					connectionState = previousState
-					launchUpdateThreadInfo(client)
-				}
+				showStillStopped(client, previousState)
 			}
 		}
+	}
+
+	/** The app did not go on: undoes the optimistic ATTACHED, unless a stop event already replaced it. */
+	private fun showStillStopped(
+		client: RemoteClient,
+		previousState: DebuggerConnectionState,
+	) {
+		if (connectionState != DebuggerConnectionState.ATTACHED) return
+		connectionState = previousState
+		// A pause by the user has no line to show.
+		val stop = lastStop.takeIf { previousState == DebuggerConnectionState.AWAITING_BREAKPOINT }
+		launchUpdateThreadInfo(client, stop?.first) { stop?.let { openLocation(it.second) } }
 	}
 
 	init {
@@ -272,6 +281,7 @@ class IDEDebugClientImpl(
 	override fun onBreakpointHit(event: BreakpointHitEvent) {
 		logger.debug("onBreakpointHit: {}", event)
 
+		lastStop = event.threadId to event.location
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -279,6 +289,7 @@ class IDEDebugClientImpl(
 	override fun onStep(event: StepEvent) {
 		logger.debug("onStep: {}", event)
 
+		lastStop = event.threadId to event.location
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}

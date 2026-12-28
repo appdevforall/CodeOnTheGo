@@ -25,6 +25,7 @@ import com.sun.jdi.VMDisconnectedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -35,6 +36,8 @@ import org.junit.Test
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 
 class EvaluationContextTest {
 	private lateinit var context: EvaluationContext
@@ -149,7 +152,7 @@ class EvaluationContextTest {
 		}
 
 	@Test
-	fun `cancelPendingForThread drops queued requests with null`() =
+	fun `a resume of a thread drops its queued requests with null`() =
 		runBlocking {
 			val thread = fakeThread(isSuspended = true, name = "cancel-thread")
 
@@ -160,13 +163,13 @@ class EvaluationContextTest {
 					}
 				}
 
-			context.cancelPendingForThread(thread)
+			context.resumeAfterEvaluation(thread) {}
 
 			assertThat(deferred.await()).isNull()
 		}
 
 	@Test
-	fun `cancelAllPending drops queued requests across threads with null`() =
+	fun `a resume of the app drops the queued requests of all threads with null`() =
 		runBlocking {
 			val thread1 = fakeThread(isSuspended = true, name = "thread-1")
 			val thread2 = fakeThread(isSuspended = true, name = "thread-2")
@@ -184,14 +187,14 @@ class EvaluationContextTest {
 					}
 				}
 
-			context.cancelAllPending()
+			context.resumeAfterEvaluation(null) {}
 
 			assertThat(first.await()).isNull()
 			assertThat(second.await()).isNull()
 		}
 
 	@Test
-	fun `cancelPendingForThread does not strand batches of other threads`() =
+	fun `a resume of a thread does not strand batches of other threads`() =
 		runBlocking {
 			val other = fakeThread(isSuspended = true, name = "other-thread")
 			val stepped = fakeThread(isSuspended = true, name = "stepped-thread")
@@ -202,11 +205,105 @@ class EvaluationContextTest {
 				}
 
 			// Lands in the channel during the batching delay for `other`.
-			context.cancelPendingForThread(stepped)
+			context.resumeAfterEvaluation(stepped) {}
 
 			val result = withTimeout(2_000) { pending.await() }
 			assertThat(result).isEqualTo("other-val")
 		}
+
+	@Test
+	fun `a resume waits for the evaluation that runs, and the ones behind it do not run`() =
+		runBlocking {
+			val thread = StoppedThread()
+			val first = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			thread.methodRuns.await()
+			val second = async(Dispatchers.Unconfined) { context.evaluate(thread.ref) { "second" } }
+
+			val resume = async(Dispatchers.IO) { context.resumeAfterEvaluation(thread.ref) { thread.goOn() } }
+			delay(100)
+			assertThat(thread.log).isEmpty()
+			thread.methodCanEnd.countDown()
+
+			withTimeout(5_000) { resume.await() }
+			assertThat(first.await()).isEqualTo("method")
+			assertThat(second.await()).isNull()
+			assertThat(thread.log).containsExactly("method ends", "goes on").inOrder()
+			assertThat(thread.suspended).isFalse()
+		}
+
+	@Test
+	fun `a resume does not wait forever, and the thread goes on when its evaluation ends`() =
+		runBlocking {
+			val thread = StoppedThread()
+			context.close()
+			context = EvaluationContext(maxWaitMs = 50)
+			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			thread.methodRuns.await()
+
+			withTimeout(5_000) { context.resumeAfterEvaluation(null) { thread.goOn() } }
+			thread.methodCanEnd.countDown()
+
+			withTimeout(5_000) { evaluation.await() }
+			// The next evaluation runs only after the first one is over in every respect.
+			context.resumeAfterEvaluation(null) {}
+			assertThat(thread.log).containsExactly("goes on", "method ends", "goes on").inOrder()
+			assertThat(thread.suspended).isFalse()
+		}
+
+	@Test
+	fun `a thread stays stopped when another one goes on during its evaluation`() =
+		runBlocking {
+			val thread = StoppedThread()
+			context.close()
+			context = EvaluationContext(maxWaitMs = 50)
+			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			thread.methodRuns.await()
+
+			withTimeout(5_000) { context.resumeAfterEvaluation(fakeThread(isSuspended = true)) {} }
+			thread.methodCanEnd.countDown()
+
+			withTimeout(5_000) { evaluation.await() }
+			context.resumeAfterEvaluation(null) {}
+			assertThat(thread.suspended).isTrue()
+		}
+
+	/** A stopped thread that the VM stops again when a method that it was made to run ends. */
+	private class StoppedThread {
+		@Volatile
+		var suspended = true
+		val log = CopyOnWriteArrayList<String>()
+		val methodRuns = CountDownLatch(1)
+		val methodCanEnd = CountDownLatch(1)
+
+		val ref =
+			Proxy.newProxyInstance(
+				ThreadReference::class.java.classLoader,
+				arrayOf(ThreadReference::class.java),
+			) { self, method, args ->
+				when (method.name) {
+					"isSuspended" -> suspended
+					"resume" -> goOn()
+					"name" -> "stopped-thread"
+					"equals" -> args[0] === self
+					"hashCode" -> System.identityHashCode(self)
+					"toString" -> "stopped-thread"
+					else -> null
+				}
+			} as ThreadReference
+
+		fun goOn() {
+			suspended = false
+			log += "goes on"
+		}
+
+		fun runMethod(): String {
+			methodRuns.countDown()
+			methodCanEnd.await()
+			suspended = true
+			log += "method ends"
+			return "method"
+		}
+	}
 
 	@Test
 	fun `subsequent evaluations in a batch return null when thread resumes during batch`() =

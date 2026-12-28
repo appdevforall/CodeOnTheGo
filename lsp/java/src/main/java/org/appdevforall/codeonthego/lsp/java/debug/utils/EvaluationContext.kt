@@ -14,6 +14,9 @@ import kotlinx.coroutines.ObsoleteCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.actor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicLong
 
@@ -38,22 +41,60 @@ private sealed interface EvaluationMessage {
 	data object Shutdown : EvaluationMessage
 }
 
-class EvaluationContext : AutoCloseable {
+class EvaluationContext(
+	private val maxWaitMs: Long = MAX_WAIT_MS,
+) : AutoCloseable {
 	companion object {
 		private val logger = LoggerFactory.getLogger(EvaluationContext::class.java)
+
+		private const val MAX_WAIT_MS = 2_000L
 	}
+
+	/** Held while an evaluator runs, and while the app is told to go on. */
+	private val running = Mutex()
+
+	/** The thread whose evaluator runs now. */
+	@Volatile
+	private var evaluating: ThreadReference? = null
+
+	/** Whether [evaluating] was told to go on before its evaluator ended. */
+	@Volatile
+	private var goOnAfterEvaluation = false
 
 	override fun close() {
 		evaluationActor.trySend(EvaluationMessage.Shutdown)
 		evaluationActor.close()
 	}
 
-	fun cancelPendingForThread(thread: ThreadReference) {
+	/**
+	 * Runs [resume], which lets [thread] go on, or the whole app if it is null. Drops the pending
+	 * requests first, and waits for the evaluator that runs now.
+	 *
+	 * An evaluator can call a method of the app in the stopped thread. The VM stops the thread again
+	 * when that method ends, so a resume before that is lost and the thread hangs (ADFA-7857).
+	 *
+	 * Such a method can also wait for another stopped thread and never end. So after [maxWaitMs] this
+	 * runs [resume] anyway, and the thread is told to go on again when its evaluator ends.
+	 */
+	suspend fun <R> resumeAfterEvaluation(
+		thread: ThreadReference?,
+		resume: () -> R,
+	): R {
 		evaluationActor.trySend(EvaluationMessage.CancelPending(thread))
-	}
-
-	fun cancelAllPending() {
-		evaluationActor.trySend(EvaluationMessage.CancelPending(null))
+		var locked = false
+		try {
+			withTimeoutOrNull(maxWaitMs) {
+				running.lock()
+				locked = true
+			}
+			if (!locked) {
+				logger.warn("An evaluation still runs after {} ms; resuming anyway", maxWaitMs)
+				if (thread == null || thread == evaluating) goOnAfterEvaluation = true
+			}
+			return resume()
+		} finally {
+			if (locked) running.unlock()
+		}
 	}
 
 	private val sequentialDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -148,36 +189,50 @@ class EvaluationContext : AutoCloseable {
 		}
 
 		// Process each request sequentially
-		requests.forEach { request ->
-			if (!runCatching { thread.isSuspended }.getOrDefault(false)) {
-				logger.warn("Thread {} resumed during batch, skipping remaining request", threadName)
-				request.deferred.complete(null)
-				return@forEach
-			}
+		requests.forEach { request -> running.withLock { process(thread, threadName, request) } }
+	}
 
-			try {
-				@Suppress("UNCHECKED_CAST")
-				val typedRequest = request as EvaluationMessage.EvaluateRequest<Any?>
-				val result = typedRequest.evaluator()
-				typedRequest.deferred.complete(result)
-			} catch (e: CancellationException) {
-				request.deferred.cancel(e)
-				throw e
-			} catch (e: Exception) {
-				when (e) {
-					is InvalidStackFrameException,
-					is IncompatibleThreadStateException,
-					is ObjectCollectedException,
-					is VMDisconnectedException,
-					-> {
-						logger.warn("Skipping stale evaluation for thread {}: {}", threadName, e.message)
-					}
+	private suspend fun process(
+		thread: ThreadReference,
+		threadName: String,
+		request: EvaluationMessage.EvaluateRequest<*>,
+	) {
+		if (!runCatching { thread.isSuspended }.getOrDefault(false)) {
+			logger.warn("Thread {} resumed during batch, skipping remaining request", threadName)
+			request.deferred.complete(null)
+			return
+		}
 
-					else -> {
-						logger.error("Failed to execute evaluation for thread {}", threadName, e)
-					}
+		goOnAfterEvaluation = false
+		evaluating = thread
+		try {
+			@Suppress("UNCHECKED_CAST")
+			val typedRequest = request as EvaluationMessage.EvaluateRequest<Any?>
+			val result = typedRequest.evaluator()
+			typedRequest.deferred.complete(result)
+		} catch (e: CancellationException) {
+			request.deferred.cancel(e)
+			throw e
+		} catch (e: Exception) {
+			when (e) {
+				is InvalidStackFrameException,
+				is IncompatibleThreadStateException,
+				is ObjectCollectedException,
+				is VMDisconnectedException,
+				-> {
+					logger.warn("Skipping stale evaluation for thread {}: {}", threadName, e.message)
 				}
-				request.deferred.complete(null)
+
+				else -> {
+					logger.error("Failed to execute evaluation for thread {}", threadName, e)
+				}
+			}
+			request.deferred.complete(null)
+		} finally {
+			evaluating = null
+			if (goOnAfterEvaluation) {
+				runCatching { thread.resume() }
+					.onFailure { logger.warn("Thread {} could not go on after an evaluation", threadName, it) }
 			}
 		}
 	}

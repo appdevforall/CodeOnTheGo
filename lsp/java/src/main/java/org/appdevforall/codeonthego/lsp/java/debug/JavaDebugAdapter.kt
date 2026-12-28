@@ -274,18 +274,19 @@ internal class JavaDebugAdapter :
 		doSuspensionIfEnabled(client) { vm ->
 			try {
 				logger.debug("resuming client: {}", client.name)
-				vm.evalContext.cancelAllPending()
-				vm.vm.resume()
+				vm.evalContext.resumeAfterEvaluation(null) { vm.vm.resume() }
 				true
+			} catch (e: CancellationException) {
+				throw e
 			} catch (e: Throwable) {
-				logger.error("Failed to suspend VM '{}'", vm.client.name, e)
+				logger.error("Failed to resume VM '{}'", vm.client.name, e)
 				false
 			}
 		} ?: false
 
 	private suspend inline fun <T> doSuspensionIfEnabled(
 		client: RemoteClient,
-		crossinline action: (VmConnection) -> T,
+		crossinline action: suspend (VmConnection) -> T,
 	): T? =
 		withContext(Dispatchers.IO) {
 			val vm = connVm()
@@ -474,16 +475,17 @@ internal class JavaDebugAdapter :
 					countFilter = request.countFilter,
 				)
 
-			req.enable()
-			vm.evalContext.cancelPendingForThread(suspendedThread.thread)
-			// Before the resume: the step can end, and EventHandler record its thread, at once.
-			vm.threadState.invalidateAll()
-			try {
-				suspendedThread.thread.resume()
-			} catch (e: Throwable) {
-				// It is still stopped, so the next step needs it.
-				vm.threadState.setCurrentThreadInfo(suspendedThread)
-				throw e
+			vm.evalContext.resumeAfterEvaluation(suspendedThread.thread) {
+				req.enable()
+				// Before the resume: the step can end, and EventHandler record its thread, at once.
+				vm.threadState.invalidateAll()
+				try {
+					suspendedThread.thread.resume()
+				} catch (e: Throwable) {
+					// It is still stopped, so the next step needs it.
+					vm.threadState.setCurrentThreadInfo(suspendedThread)
+					throw e
+				}
 			}
 
 			return@withContext StepResponse(StepResult.Success)
