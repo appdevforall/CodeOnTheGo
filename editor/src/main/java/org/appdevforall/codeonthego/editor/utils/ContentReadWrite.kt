@@ -17,6 +17,8 @@
 
 package org.appdevforall.codeonthego.editor.utils
 
+import android.system.ErrnoException
+import android.system.OsConstants
 import io.github.rosemoe.sora.text.CharArrayWrapper
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.text.ContentLockAccessor
@@ -39,6 +41,9 @@ object ContentReadWrite {
 	 * method sees the target path itself change, never a sibling temp file (that pattern
 	 * is specific to EXTERNAL tools like `sed -i` or `git checkout`).
 	 *
+	 * Opening the file empties it. So this first checks that the text fits on the disk, and throws an
+	 * [IOException] with ENOSPC as its cause if not. The file then keeps its old text.
+	 *
 	 * @param progressConsumer A function which is invoked to notify about the write progress.
 	 */
 	@JvmStatic
@@ -49,6 +54,7 @@ object ContentReadWrite {
 		val consumer = discreteProgressConsumer(progressConsumer = progressConsumer)
 
 		checkForParentDir(file)
+		checkForSpace(file)
 
 		file.writer().buffered(DEFAULT_BUFFER_SIZE * 2).use { writer ->
 			val lastLine = lineCount - 1
@@ -170,4 +176,34 @@ object ContentReadWrite {
 			throw IOException("The parent directory could not be created for: ${file.absolutePath}")
 		}
 	}
+
+	private fun Content.checkForSpace(file: File) {
+		val parent = file.parentFile ?: return
+		// The write can use the blocks of the old text again.
+		val available = parent.usableSpace + inBlocks(file.length())
+		// Counted only when the longest form of the text might not fit.
+		if (inBlocks(length * 3L) <= available || inBlocks(utf8Length()) <= available) return
+		throw IOException("Not enough storage space to save ${file.name}", ErrnoException("write", OsConstants.ENOSPC))
+	}
+
+	private fun Content.utf8Length(): Long {
+		var bytes = 0L
+		for (index in 0 until length) {
+			val char = this[index]
+			bytes +=
+				when {
+					char.code < 0x80 -> 1
+
+					// Two of these make one character of four bytes.
+					char.code < 0x800 || char.isSurrogate() -> 2
+
+					else -> 3
+				}
+		}
+		return bytes
+	}
+
+	private fun inBlocks(bytes: Long) = (bytes + BLOCK_SIZE - 1) / BLOCK_SIZE * BLOCK_SIZE
+
+	private const val BLOCK_SIZE = 4096L
 }

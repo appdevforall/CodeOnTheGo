@@ -19,7 +19,8 @@ internal fun accumulateSaveFlags(
 	isAndroidResource: () -> Boolean,
 ) {
 	if (!result.gradleSaved) {
-		result.gradleSaved = modified && isGradleScript(fileName)
+		result.gradleSaved =
+			modified && (fileName.endsWith(".gradle") || fileName.endsWith(".gradle.kts"))
 	}
 
 	val isXml = fileName.endsWith(".xml")
@@ -32,8 +33,5 @@ internal fun accumulateSaveFlags(
 			modified && isXml && (fileName == MANIFEST_FILE_NAME || isAndroidResource())
 	}
 }
-
-/** Whether saving a file with this name asks for a sync. */
-internal fun isGradleScript(fileName: String) = fileName.endsWith(".gradle") || fileName.endsWith(".gradle.kts")
 
 private const val MANIFEST_FILE_NAME = "AndroidManifest.xml"

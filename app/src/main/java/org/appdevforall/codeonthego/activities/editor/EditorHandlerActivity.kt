@@ -1566,31 +1566,22 @@ open class EditorHandlerActivity :
 				var wrote = false
 				var failure: Exception? = null
 				var storageWasFull = false
-				var gradleScriptCutOff = false
 				val editors =
 					withContext(Dispatchers.Main.immediate) {
 						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
 					}
-				// Full disks, by their size. A save empties the file before it writes, so another try
-				// there could damage another file.
-				val fullDisks = mutableSetOf<Long>()
 				for ((i, editor) in editors.withIndex()) {
 					// Read before the save: a tab that closes while it runs has no file any more.
 					val file = withContext(Dispatchers.Main.immediate) { editor?.file }
 					try {
-						val diskFull = fullDisks.isNotEmpty() && file?.nearestExisting()?.totalSpace in fullDisks
-						if (editor != null && !diskFull && saveResultInternal(editor, result)) wrote = true
+						if (editor != null && saveResultInternal(editor, result)) wrote = true
 					} catch (e: CancellationException) {
 						throw e
 					} catch (e: Exception) {
 						// One file that cannot be written must not leave the rest unsaved.
 						log.error("Failed to save {}", file?.name, e)
 						val storageFull = isStorageFull(e, file)
-						if (storageFull) {
-							storageWasFull = true
-							file?.nearestExisting()?.let { fullDisks += it.totalSpace }
-							if (file != null && isGradleScript(file.name)) gradleScriptCutOff = true
-						}
+						if (storageFull) storageWasFull = true
 						// A tab without edits has nothing to save when its file is gone with its folder.
 						val nothingToSave = editor?.isModified != true && file?.parentFile?.isDirectory == false
 						if (storageFull || !nothingToSave) {
@@ -1605,10 +1596,8 @@ open class EditorHandlerActivity :
 
 				failure?.let {
 					// The Gradle files that were saved are clean now, so no later save asks for their sync.
-					// If Gradle then reads the file that failed, it reports an error, as for any broken file.
-					// Only an empty script can pass without one: a full disk leaves that. The script still has
-					// its edits, so its next save asks.
-					if (result.gradleSaved && !gradleScriptCutOff) {
+					// If Gradle then reads the file that failed, it finds its old text, or reports an error.
+					if (result.gradleSaved) {
 						withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
 					}
 					throw SaveAllFailedException(result, storageWasFull, it)

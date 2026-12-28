@@ -134,41 +134,28 @@ class EditorSaveFailureTest {
 	}
 
 	@Test
-	fun `saving all files stops at the first failure when the storage is full`() {
-		val files = listOf("a.txt", "b.txt", "c.txt").map(::openEdited)
-		val full = ErrnoException("write", OsConstants.ENOSPC)
-		failWrites(files[1], RuntimeException("not written", IOException("write failed", full)))
+	fun `a file that does not fit on the disk keeps its old text, and the others are saved`() {
+		val tooBig = openEdited(OnSmallDisk(File(tempFolder.root, "a.txt"), free = 0), "x".repeat(5000))
+		val fits = openEdited(OnSmallDisk(File(tempFolder.root, "b.txt"), free = 0))
 
-		assertThat(saveAll().isFailure).isTrue()
+		val failure = saveAll().exceptionOrNull() as SaveAllFailedException
 
-		assertThat(files.map { it.readText() }).containsExactly("edited", "text", "text").inOrder()
-		assertThat(List(3) { activity.getEditorAtIndex(it)!!.isModified }).containsExactly(false, true, true).inOrder()
+		assertThat(failure.storageFull).isTrue()
+		assertThat(listOf(tooBig, fits).map { it.readText() }).containsExactly("text", "edited").inOrder()
+		assertThat(List(2) { activity.getEditorAtIndex(it)!!.isModified }).containsExactly(true, false).inOrder()
 		assertThat(activity.areFilesSaving()).isFalse()
 	}
 
 	@Test
-	fun `a full disk stops only the save of its own files`() {
-		val folder = tempFolder.newFolder("card")
-		val onFullDisk = openEdited(OnSmallDisk(File(folder, "a.txt"), free = 0))
-		val nextToIt = openEdited(OnSmallDisk(File(tempFolder.root, "b.txt"), free = 0))
-		val elsewhere = openEdited("c.txt")
-		check(folder.deleteRecursively())
-		failWrites(onFullDisk, IOException("The parent directory could not be created"))
+	fun `a text is measured in the bytes that it takes on the disk`() {
+		// 3,000 characters: 3,000 bytes, or two blocks when each takes two bytes.
+		val oneBlock = openEdited(OnSmallDisk(File(tempFolder.root, "a.txt"), free = 0), "e".repeat(3000))
+		val twoBlocks = openEdited(OnSmallDisk(File(tempFolder.root, "b.txt"), free = 0), "\u00e9".repeat(3000))
 
 		assertThat(saveAll().isFailure).isTrue()
 
-		assertThat(listOf(nextToIt, elsewhere).map { it.readText() }).containsExactly("text", "edited").inOrder()
-	}
-
-	@Test
-	fun `a file that cannot be written on a disk without space for apps does not stop the others`() {
-		val readOnly = openEdited(OnSmallDisk(File(tempFolder.root, "a.txt"), free = 0))
-		val nextToIt = openEdited(OnSmallDisk(File(tempFolder.root, "b.txt"), free = 0))
-		failWrites(readOnly, IOException("Read-only file system"))
-
-		assertThat(saveAll().isFailure).isTrue()
-
-		assertThat(nextToIt.readText()).isEqualTo("edited")
+		assertThat(oneBlock.readText()).isEqualTo("e".repeat(3000))
+		assertThat(twoBlocks.readText()).isEqualTo("text")
 	}
 
 	@Test
@@ -223,19 +210,6 @@ class EditorSaveFailureTest {
 		assertThat(saveAll().isFailure).isTrue()
 
 		assertThat(followUps).containsExactly("sync")
-	}
-
-	@Test
-	fun `a full disk that cut off a Gradle script brings no sync until its next save`() {
-		// Gradle takes an empty settings.gradle without an error, and the project loses its modules.
-		openEdited("build.gradle")
-		failWrites(openEdited("settings.gradle"), DISK_FULL)
-
-		assertThat(saveAll().isFailure).isTrue()
-		assertThat(followUps).isEmpty()
-
-		unmockkStatic(ContentReadWrite::class)
-		assertThat(saveAll().isSuccess).isTrue()
 	}
 
 	@Test
@@ -343,11 +317,14 @@ class EditorSaveFailureTest {
 	/** Opens a new file in the last tab, waits for its text and edits it. */
 	private fun openEdited(name: String) = openEdited(File(tempFolder.root, name))
 
-	private fun openEdited(file: File): File {
+	private fun openEdited(
+		file: File,
+		newText: String = "edited",
+	): File {
 		file.writeText("text")
 		val index = activity.openFileAndGetIndex(file, null)
 		waitUntil("${file.name} loads") { editorText(index) == "text" && activity.getEditorAtIndex(index)?.file == file }
-		activity.getEditorAtIndex(index)!!.editor!!.edit("edited")
+		activity.getEditorAtIndex(index)!!.editor!!.edit(newText)
 		return file
 	}
 
