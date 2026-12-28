@@ -21,9 +21,10 @@ A plugin ships `assets/code_actions.json` in its `.cgp`. Each entry becomes an i
   "code_actions": [
     {
       "name": "Format Imports",
-      "description": "Runs the project's import formatter",
+      "description": "Formats the imports in the open file",
       "file_extensions": ["kt", "java"],
-      "gradle_task": "formatImports"
+      "gradle_task": "formatImports",
+      "arguments": ["-PtargetFile=${file}"]
     }
   ]
 }
@@ -42,7 +43,7 @@ A plugin ships `assets/code_actions.json` in its `.cgp`. Each entry becomes an i
 | `icon` | string | none | Path inside the `.cgp`, as for `plugin.icon_day`, e.g. `assets/format_icon.png` |
 | `command` | string | | Executable to run. Exactly one of `command` and `gradle_task` is required |
 | `gradle_task` | string | | Gradle task to run |
-| `arguments` | array of string | `[]` | Passed to the command or task |
+| `arguments` | array of string | `[]` | Passed to the command or task. May contain `${file}`, below |
 | `working_directory` | string | project root | `command` only. Relative to the project root, and can't escape it |
 | `environment` | object of strings | `{}` | `command` only |
 | `timeout_ms` | int | `600000` | Must be positive |
@@ -51,12 +52,16 @@ The entry keys match `build_actions` (`ManifestBuildAction`), except that there 
 
 **Id.** `plugin.codeAction.<pluginId>.<slug>`, where the slug is `name` in lowercase (locale-independent) with each run of characters other than letters and digits replaced by one `-`, and none at either end. The example gives `plugin.codeAction.<pluginId>.format-imports`. Renaming an action therefore changes its id.
 
+**`${file}`.** In `arguments`, `${file}` becomes the absolute path of the file open in the editor. It can be a whole argument or part of one, and is not replaced in any other key. An action that uses it is hidden when the editor has no file.
+
+Each argument reaches the process as is, with no shell in between, so spaces and quotes in a path are safe. That stops being true if the plugin runs a shell itself: use `"command": "sh", "arguments": ["-c", "fmt \"$1\"", "sh", "${file}"]`, never `${file}` inside the script text.
+
 ## Errors
 
 A bad file never stops the plugin from loading.
 
 - **Whole file ignored:** invalid JSON, a missing or unsupported `format`, or more than 64 KB uncompressed. The size is enforced while reading, not taken from the ZIP header.
-- **Entry skipped, others kept:** no `name` or an empty slug, neither or both of `command` and `gradle_task`, a non-positive timeout, or a slug already used earlier in the file.
+- **Entry skipped, others kept:** no `name` or an empty slug, neither or both of `command` and `gradle_task`, a non-positive timeout, any `${...}` in `arguments` other than `${file}` (so a later version can add more), or a slug already used earlier in the file.
 - **Unknown keys** are ignored, so a later version can add optional ones.
 
 Each case logs a warning naming the plugin and the entry. Gson ignores Kotlin nullability and defaults, so the parser must handle nulls itself, as `PluginManifest.normalize()` does.
@@ -70,17 +75,19 @@ Actions run through the plugin's `IdeCommandService`, which requires `system.com
 1. **Read.** `PluginLoader` reads the file from the `.cgp`, and a new `CodeActionsParser` parses and validates it. Not through `PluginManifest`, so both manifest paths behave alike.
 2. **Register.** A new `PluginCodeActionManager`, modelled on `PluginBuildActionManager`, holds each plugin's actions. `PluginManager.activateLoadedPlugin` fills it, so disabled plugins contribute nothing.
 3. **Show.** Items are added as children of `CodeActionsMenu`, as `LSPEditorActions` does for the language servers. Registering them with `ActionsRegistry` is not enough: the menu shows only its children. `prepare()` hides an item when `file_extensions` excludes the current file.
-4. **Run.** Same as `PluginBuildActionItem`: output goes to the Build Output pane, and the item cancels the action while it runs. Extract the shared code instead of copying it.
-5. **Remove.** Both cleanup paths, `PluginManager`'s unload and `cleanupPluginContributions` (disable), must clear the manager **and** remove the items from `CodeActionsMenu`. That menu is a singleton that `EditorActivityActions.clear()` never touches, so anything left stays until the app restarts.
+4. **Save.** Before running, save every open file with `saveAllResult()`, since a Gradle task may read any of them. If `hasUnsavedFiles()` is still true, a write failed: don't run, and say so.
+5. **Run.** Same as `PluginBuildActionItem`: output goes to the Build Output pane, and the item cancels the action while it runs. Extract the shared code instead of copying it.
+6. **Reload.** When the command ends, whether it succeeded, failed or was cancelled, call `checkForExternalFileChanges()` without `force`. It reloads changed files and leaves alone any the user edited meanwhile. It does nothing while `fileTimestamps` is empty, which it can be if nothing has been saved or paused yet, so record the open files' timestamps just before step 5.
+7. **Remove.** Both cleanup paths, `PluginManager`'s unload and `cleanupPluginContributions` (disable), must clear the manager **and** remove the items from `CodeActionsMenu`. That menu is a singleton that `EditorActivityActions.clear()` never touches, so anything left stays until the app restarts.
 
-**Tests:** the parser (each error above), slugs and duplicates, extension matching, a missing permission, and that disabling, unloading and re-enabling a plugin leaves no stale or duplicate items.
+**Tests:** the parser (each error above), slugs and duplicates, extension matching, `${file}` (whole, embedded, with spaces, unknown placeholder, no file), a missing permission, a failed save blocking the run, a reload that keeps newer edits, and that disabling, unloading and re-enabling a plugin leaves no stale or duplicate items.
 
 **Docs:** add the format to `docs/PLUGIN_AUTHORING.md` when the code ships, not before, so authors don't rely on something that isn't there.
 
-## Open questions
+## Limitations
 
-1. **The current file.** Nothing here tells the command which file is open, so an action can only work on the whole project. A placeholder such as `${file}` in `arguments` would fix that. It needs a decision before `format` 1 is final.
-2. **Unsaved changes.** Commands read the file on disk. Should the editor save first, and reload the file afterwards?
+- **Undo.** A reload replaces the editor's text with `setText`, as it does today for files changed outside the app. Whether undo can cross it is untested.
+- **Edits made while a command runs** win over the command's changes to that file: the file is not reloaded, and the next save overwrites them.
 
 ## Not covered
 
