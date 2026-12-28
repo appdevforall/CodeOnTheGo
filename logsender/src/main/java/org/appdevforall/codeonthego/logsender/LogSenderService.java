@@ -121,7 +121,7 @@ public class LogSenderService extends Service {
 			result = logSender.bind(getApplicationContext());
 			Logger.debug("Bind to " + IdeName.of(this) + ":", result);
 		} catch (Exception err) {
-			Logger.error(getString(R.string.msg_bind_service_failed), err);
+			Logger.error("Failed to bind to " + IdeName.of(this), err);
 		}
 
 		if (!result) {
