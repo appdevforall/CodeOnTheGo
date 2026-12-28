@@ -66,12 +66,15 @@ interface PreferenceChoices {
 	 * @property data The data object for the value.
 	 * @property tooltipTag Tag used to look up this entry's own tooltip, if it has one distinct
 	 *   from the dialog's tooltip. Empty when the entry has no tooltip of its own.
+	 * @property warning What a [SingleChoicePreference] dialog says while this entry is selected, or
+	 *   `null` to say nothing. It never stops the user from confirming the entry.
 	 */
 	data class Entry(
 		val label: CharSequence,
 		@Suppress("PropertyName") internal var _isChecked: Boolean,
 		val data: Any,
 		val tooltipTag: String = "",
+		val warning: CharSequence? = null,
 	) {
 		val isChecked: Boolean
 			get() = _isChecked

@@ -410,6 +410,10 @@
 		<item quantity="one">%1$d core</item>
 		<item quantity="other">%1$d cores</item>
 	</plurals>
+	<plurals name="build_cpu_cores_low_warning">
+		<item quantity="one">Builds may be much slower on %1$d core. Use this only if your phone still overheats or restarts on %2$d.</item>
+		<item quantity="other">Builds may be much slower on %1$d cores. Use this only if your phone still overheats or restarts on %2$d.</item>
+	</plurals>
 	<string name="idepref_editor_fontsize_title">Font size</string>
 	<string name="idepref_editor_fontsize_summary">Set the default font size (measured in sp).</string>
 	<string name="idepref_editor_paintingflags_title">Show non-printing characters</string>

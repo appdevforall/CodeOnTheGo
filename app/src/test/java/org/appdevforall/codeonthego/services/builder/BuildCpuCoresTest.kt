@@ -36,6 +36,19 @@ class BuildCpuCoresTest {
 	}
 
 	@Test
+	fun `one and two cores are low, three and every core are not`() {
+		assertThat(BuildCpuCores.choices(available = 8).filter { BuildCpuCores.isLow(it, available = 8) })
+			.containsExactly(2, 1)
+			.inOrder()
+	}
+
+	@Test
+	fun `no choice is low on a device that cannot offer three cores as the alternative`() {
+		assertThat(BuildCpuCores.choices(available = 3).filter { BuildCpuCores.isLow(it, available = 3) }).isEmpty()
+		assertThat(BuildCpuCores.isLow(2, available = 4)).isTrue()
+	}
+
+	@Test
 	fun `a build that is not auto-tuned gets the limit as one max-workers flag`() {
 		assertThat(BuildCpuCores.untunedArgs(2)).containsExactly("--max-workers=2")
 		assertThat(BuildCpuCores.untunedArgs(null)).isEmpty()

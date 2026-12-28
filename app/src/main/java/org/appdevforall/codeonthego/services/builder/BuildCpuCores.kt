@@ -10,6 +10,9 @@ object BuildCpuCores {
 	/** The stored value that sets no limit. */
 	const val ALL = 0
 
+	/** The smallest limit that is offered without a warning. */
+	const val MIN_UNWARNED = 3
+
 	/** How many cores this device has, counted the way Gradle and the build tuner count them. */
 	val available: Int
 		get() = Runtime.getRuntime().availableProcessors()
@@ -33,6 +36,24 @@ object BuildCpuCores {
 			context.getString(R.string.build_cpu_cores_all, available)
 		} else {
 			context.resources.getQuantityString(R.plurals.build_cpu_cores_count, choice, choice)
+		}
+
+	/** Whether [choice] slows builds enough to warn about, on a device that could use more cores. */
+	fun isLow(
+		choice: Int,
+		available: Int = this.available,
+	): Boolean = choice in 1 until MIN_UNWARNED && available > MIN_UNWARNED
+
+	/** What to warn the user of when they pick [choice], or `null` when it needs no warning. */
+	fun warning(
+		context: Context,
+		choice: Int,
+		available: Int = this.available,
+	): String? =
+		if (isLow(choice, available)) {
+			context.resources.getQuantityString(R.plurals.build_cpu_cores_low_warning, choice, choice, MIN_UNWARNED)
+		} else {
+			null
 		}
 
 	/** The arguments that hold a build the tuner did not configure to [cores]. */

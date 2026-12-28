@@ -87,8 +87,14 @@ private class CpuCores(
 		val current = BuildCpuCores.limit() ?: BuildCpuCores.ALL
 		return BuildCpuCores
 			.choices()
-			.map { PreferenceChoices.Entry(BuildCpuCores.label(preference.context, it), it == current, it) }
-			.toTypedArray()
+			.map {
+				PreferenceChoices.Entry(
+					label = BuildCpuCores.label(preference.context, it),
+					_isChecked = it == current,
+					data = it,
+					warning = BuildCpuCores.warning(preference.context, it),
+				)
+			}.toTypedArray()
 	}
 
 	override fun onChoiceConfirmed(
