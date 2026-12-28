@@ -1565,7 +1565,6 @@ open class EditorHandlerActivity :
 				val result = SaveResult()
 				var wrote = false
 				var failure: Exception? = null
-				val failedFiles = mutableListOf<File>()
 				val editors =
 					withContext(Dispatchers.Main.immediate) {
 						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
@@ -1591,7 +1590,6 @@ open class EditorHandlerActivity :
 						if (storageFull || !nothingToSave) {
 							Sentry.captureException(e)
 							failure = failure ?: e
-							file?.let { failedFiles += it }
 						}
 					}
 					progressConsumer?.invoke(i + 1, editors.size)
@@ -1600,7 +1598,7 @@ open class EditorHandlerActivity :
 				if (wrote) notifyQuickBuildOfSave()
 
 				failure?.let {
-					followUpFailedSave(result, failedFiles)
+					followUpFailedSave(result)
 					throw it
 				}
 				return@performFileSave result
@@ -1609,19 +1607,16 @@ open class EditorHandlerActivity :
 
 	/**
 	 * Asks for what the files that a failed save-all did write still need: a sync, or new R fields.
-	 * They are clean now, so no later save asks. Not when Gradle would read one of the [failed] files,
-	 * which may be cut off on disk: that file still has its edits, so its next save asks.
+	 * They are clean now, so no later save asks. If Gradle then reads the file that failed, it reports
+	 * an error, as for any broken file. To wait for that file would lose the request: a later save of
+	 * a properties or TOML file asks for nothing, and the user can also discard its edits.
 	 */
-	private suspend fun followUpFailedSave(
-		saved: SaveResult,
-		failed: List<File>,
-	) {
-		if (failed.any { it.extension in GRADLE_CONFIG_EXTENSIONS }) return
+	private suspend fun followUpFailedSave(saved: SaveResult) {
 		// The sync first, because the resource build takes the Gradle slot, and then no sync prompt shows.
 		if (saved.gradleSaved) {
 			withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
 		}
-		if (saved.resourceXmlSaved && failed.none { it.extension == "xml" }) {
+		if (saved.resourceXmlSaved) {
 			GenerateSourcesDeferral.notifyResourceSaved()
 		}
 	}
@@ -3667,9 +3662,6 @@ private fun isStorageFull(
 private fun File.nearestExisting(): File? = generateSequence(this) { it.parentFile }.firstOrNull { it.exists() }
 
 private const val ONE_DISK_BLOCK = 4096L
-
-/** The kinds of files that Gradle reads before it runs any task. */
-private val GRADLE_CONFIG_EXTENSIONS = setOf("gradle", "kts", "properties", "toml")
 
 private fun dismissible(
 	showing: () -> Boolean,
