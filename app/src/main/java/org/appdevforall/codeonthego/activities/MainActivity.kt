@@ -39,7 +39,6 @@ import androidx.transition.TransitionManager
 import androidx.transition.doOnEnd
 import com.google.android.material.transition.MaterialSharedAxis
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.BuildConfig
@@ -53,15 +52,10 @@ import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.analytics.depth
 import org.appdevforall.codeonthego.analytics.selector
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
-import org.appdevforall.codeonthego.assets.addons.BundleSyncAtStart
-import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
-import org.appdevforall.codeonthego.assets.addons.awaitBundleSync
-import org.appdevforall.codeonthego.assets.addons.boundedFailureList
-import org.appdevforall.codeonthego.assets.addons.reportFailures
+import org.appdevforall.codeonthego.assets.addons.reportAddonFailuresWhileInFront
 import org.appdevforall.codeonthego.commands.CommandContext
 import org.appdevforall.codeonthego.databinding.ActivityMainBinding
 import org.appdevforall.codeonthego.deeplink.ConsumedRequests
-import org.appdevforall.codeonthego.flashbar.Flashbar
 import org.appdevforall.codeonthego.fragments.MainFragment
 import org.appdevforall.codeonthego.fragments.PackageNameChangeDialogFragment
 import org.appdevforall.codeonthego.fragments.RecentProjectsFragment
@@ -94,9 +88,7 @@ import org.appdevforall.codeonthego.utils.UrlManager
 import org.appdevforall.codeonthego.utils.applyBottomWindowInsetsPadding
 import org.appdevforall.codeonthego.utils.findValidProjects
 import org.appdevforall.codeonthego.utils.flashError
-import org.appdevforall.codeonthego.utils.flashErrorTracked
 import org.appdevforall.codeonthego.utils.flashInfo
-import org.appdevforall.codeonthego.utils.flashProgress
 import org.appdevforall.codeonthego.utils.hasVisibleDialog
 import org.appdevforall.codeonthego.utils.recordProjectOpenedBookkeeping
 import org.appdevforall.codeonthego.utils.resolveDeepLinkProject
@@ -124,7 +116,6 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	private val analyticsManager: IAnalyticsManager by inject()
 	private val recentProjectRepository: RecentProjectRepository by inject()
 	private var feedbackButtonManager: FeedbackButtonManager? = null
-	private var reportingBundledFailures = false
 
 	// Where the current touch on the toolbar began; null outside a touch (e.g. a TalkBack
 	// long-press), which counts as the app name.
@@ -209,6 +200,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 
 		MainScreenActions.register(this)
 		reloadKeymap(keymapStore)
+		reportAddonFailuresWhileInFront()
 
 		// Start WebServer after installation is complete
 		startWebServer()
@@ -370,54 +362,6 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 		feedbackButtonManager?.loadFabPosition()
 		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
 		reloadKeymap(keymapStore)
-		reportBundledPluginFailures()
-	}
-
-	/**
-	 * Tells the user once which plugins bundled with the build did not start. The failures are
-	 * marked reported only when the user taps the bar's Dismiss button ([reportFailures]); a screen that goes
-	 * away first, as a font scale change recreates it, shows them again next time. The report runs
-	 * until the dismissal, and [reportingBundledFailures] keeps a resume during the report from
-	 * starting a second one.
-	 *
-	 * Waits for the start-up bundle check first, showing a progress bar while it installs a new
-	 * bundle (ADFA-7239), so the failures of that bundle are recorded before they are read.
-	 */
-	private fun reportBundledPluginFailures() {
-		if (reportingBundledFailures) return
-		reportingBundledFailures = true
-		lifecycleScope.launch {
-			try {
-				awaitBundleSync()
-				// inFilesDir resolves a canonical path, a disk read that stays off the main thread.
-				val record = withContext(Dispatchers.IO) { BundledAddonsRecord.inFilesDir(filesDir) }
-				record.reportFailures { failures ->
-					flashErrorTracked(
-						getString(
-							string.msg_bundled_plugins_failed,
-							boundedFailureList(failures.map { "${it.pluginId}: ${it.message}" }) {
-								resources.getQuantityString(R.plurals.msg_addons_failed_more, it, it)
-							},
-						),
-					)
-				}
-			} finally {
-				reportingBundledFailures = false
-			}
-		}
-	}
-
-	private suspend fun awaitBundleSync() {
-		// The screen can resume before the plugin system starts. If it never does (a failed
-		// start-up that is retried later), stop waiting and report what is recorded.
-		var bar: Flashbar? = null
-		awaitBundleSync(
-			state = BundleSyncAtStart.state,
-			startTimeoutMs = BUNDLE_SYNC_START_TIMEOUT_MS,
-			loadTimeoutMs = BUNDLE_LOAD_TIMEOUT_MS,
-			showProgress = { bar = this@MainActivity.flashProgress { message(getString(string.msg_updating_bundled_addons)) } },
-			hideProgress = { withContext(NonCancellable + Dispatchers.Main) { bar?.dismiss() } },
-		)
 	}
 
 	override fun onPause() {
@@ -892,12 +836,5 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	companion object {
 		private const val KEY_CONSUMED_DEEP_LINK_REQUESTS = "consumedDeepLinkRequests"
 		private const val KEY_UNRESOLVED_DEEP_LINK_REQUESTS = "unresolvedDeepLinkRequests"
-
-		/** How long the main screen waits for the plugin system to begin its bundle check. */
-		private const val BUNDLE_SYNC_START_TIMEOUT_MS = 30_000L
-
-		// Loading plugins after a sync can hang in a plugin's own start-up; the failures recorded by
-		// then are reported anyway.
-		private const val BUNDLE_LOAD_TIMEOUT_MS = 60_000L
 	}
 }
