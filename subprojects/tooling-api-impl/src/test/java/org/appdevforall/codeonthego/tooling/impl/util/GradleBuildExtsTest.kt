@@ -69,6 +69,42 @@ class GradleBuildExtsTest {
 	}
 
 	@Test
+	fun givenALimitAndACallersMaxWorkers_whenConfiguring_thenTheSmallerIsPassedOnce() {
+		assertThat(
+			argumentsWithLimit(2, "--max-workers=6", "--info"),
+		).containsExactly("--offline", "--max-workers=2", "build", "--info").inOrder()
+		assertThat(argumentsWithLimit(2, "--max-workers", "6", "--info"))
+			.containsExactly("--offline", "--max-workers=2", "build", "--info")
+			.inOrder()
+		assertThat(argumentsWithLimit(4, "--max-workers=1")).containsExactly("--offline", "--max-workers=1", "build").inOrder()
+	}
+
+	@Test
+	fun givenALimitOrACallersMaxWorkersAlone_whenConfiguring_thenItIsPassedAsGiven() {
+		assertThat(argumentsWithLimit(2, "--info")).containsExactly("--max-workers=2", "--offline", "build", "--info").inOrder()
+		assertThat(argumentsWithLimit(null, "--max-workers", "6")).containsExactly("--offline", "build", "--max-workers", "6").inOrder()
+	}
+
+	@Test
+	fun givenACallersMaxWorkersThatIsNoNumber_whenConfiguring_thenOnlyItReachesGradle() {
+		assertThat(argumentsWithLimit(2, "--max-workers=all")).containsExactly("--offline", "build", "--max-workers=all").inOrder()
+	}
+
+	private fun argumentsWithLimit(
+		limit: Int?,
+		vararg callerArgs: String,
+	): List<String> {
+		arguments.clear()
+		val clientArgs = listOfNotNull(limit?.let { "--max-workers=$it" }, "--offline")
+		launcher.configureFrom(
+			clientConfig = ClientGradleBuildConfig(GradleBuildParams(gradleArgs = clientArgs)),
+			buildParams = GradleBuildParams(gradleArgs = callerArgs.toList()),
+			tasks = listOf("build"),
+		)
+		return arguments.toList()
+	}
+
+	@Test
 	fun givenAnyConfig_whenConfiguring_thenItReturnsTheListenerItAdded() {
 		val listener = slot<ProgressListener>()
 		val types = slot<Set<OperationType>>()
