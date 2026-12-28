@@ -44,6 +44,15 @@ The redirect removes the entry point's own task too, so Recents keeps one card, 
 exit gesture (slow double three-finger tap) clears the flag, restores the default alias, returns to
 the IDE, and removes the disguise's task.
 
+The exit gesture is the only way out, and the game shows none, since that would give the disguise away. So
+the switch does not turn on where the touchscreen can't report the gesture: `canReportThreeFingers`
+wants the platform's five-point feature, the only one above two points, or three fingers seen at once on
+any IDE screen since the app started, for a screen that tracks three or four points or under-declares.
+With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
+reader handles touches itself, so the app may not see the taps that hide and exit. One turned on after
+arming gets no such question; Settings always says to turn it off before using the taps
+(`ScreenReaderWarning`), which also gets a user stuck in the game out.
+
 ## The IDE ends behind the disguise
 
 `CryptogramActivity` runs in a process of its own, `:disguise` (`DisguiseProcess`). Each time it comes

@@ -194,6 +194,7 @@ object InstantHide {
 		private val controller: SecurityController,
 	) : Window.Callback by delegate {
 		override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+			if (event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT) GestureDetectorHelper.threeFingersSeen = true
 			controller.onTouchEvent(event)
 			if (!isHidden) return delegate.dispatchTouchEvent(event)
 			// The rest of the tap that hid would click whatever the first finger is on, as Run or Delete,

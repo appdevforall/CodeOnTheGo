@@ -104,6 +104,7 @@ class InstantHideTest {
 	@After
 	fun unmount() {
 		InstantHide.state = PreferencesHideState
+		GestureDetectorHelper.threeFingersSeen = false
 		DisguiseProcess.killIde = originalKillIde
 		DisguiseProcess.killThis = originalKillThis
 	}
@@ -227,6 +228,23 @@ class InstantHideTest {
 		window.dispatchTouchEvent(touch(MotionEvent.ACTION_UP))
 
 		assertThat(activity.actions).containsExactly(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL).inOrder()
+	}
+
+	@Test
+	fun `three fingers seen on a screen prove a touchscreen that declares no multi-touch`() {
+		shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, false)
+		val window = focusedActivity().get().window.callback
+
+		window.dispatchTouchEvent(fingers(2))
+		assertThat(GestureDetectorHelper.canReportThreeFingers(context)).isFalse()
+
+		window.dispatchTouchEvent(fingers(3))
+		assertThat(GestureDetectorHelper.canReportThreeFingers(context)).isTrue()
+	}
+
+	private fun fingers(count: Int): MotionEvent {
+		val coords = List(count) { 100f * it to 100f }
+		return event(MotionEvent.ACTION_MOVE, downTime = 0, eventTime = 5, coords = coords)
 	}
 
 	private fun touch(action: Int) = MotionEvent.obtain(0L, 0L, action, 100f, 100f, 0)

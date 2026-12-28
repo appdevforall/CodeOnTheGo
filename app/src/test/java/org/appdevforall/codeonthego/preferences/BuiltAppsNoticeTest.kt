@@ -24,7 +24,7 @@ class BuiltAppsNoticeTest {
 		assertThat(EmergencyHidingConfig().children.map { it.javaClass }).containsExactly(InstantHide::class.java)
 		val warnings = SecurityWarnings()
 		assertThat(warnings.children.map { it.javaClass })
-			.containsExactly(DialogsWarning::class.java, BuiltAppsNotice::class.java)
+			.containsExactly(DialogsWarning::class.java, ScreenReaderWarning::class.java, BuiltAppsNotice::class.java)
 			.inOrder()
 		assertThat(context.getString(warnings.title)).contains("Instant Hide")
 	}

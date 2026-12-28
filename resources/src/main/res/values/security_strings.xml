@@ -18,10 +18,24 @@
 	<string name="idepref_security_dialogs_title">Close dialogs first</string>
 	<string name="idepref_security_dialogs_summary">The three-finger tap does not work while a dialog or menu is open. Close the dialog or
 		menu first with Back, or with the dialog\'s Cancel button.</string>
+	<!-- Below the switch, always shown, and the message of the warning when the switch is turned on with a screen reader
+		on. -->
+	<string name="idepref_security_screenReader_title">Turn off screen readers first</string>
+	<string name="idepref_security_screenReader_summary">While TalkBack or another screen reader is on, the three-finger taps may not work,
+		and you may be unable to return from the puzzle game to the IDE. Turn off the screen reader before you use the taps.</string>
 	<!-- Below the switch, always shown: an app the user built and installed is a separate app, which no disguise reaches. -->
 	<string name="idepref_security_builtApps_title">Apps you built</string>
 	<string name="idepref_security_builtApps_summary">Instant Hide doesn\'t hide apps you built and installed: anyone who looks through the
 		phone can see them. You must uninstall them.</string>
+
+	<!-- Shown in place of turning the switch on, when the touchscreen does not say it can follow enough fingers. -->
+	<string name="instant_hide_no_three_fingers_title">Instant Hide stays off</string>
+	<string name="instant_hide_no_three_fingers_message">Only a tap with three fingers returns from the puzzle game to the IDE, and this phone
+		doesn\'t say that its touchscreen can follow three fingers. To check, close this message and touch the page with
+		three fingers at once. Then turn on Instant Hide again. If this message comes back, the touchscreen can\'t do it.</string>
+	<!-- Asked when the switch is turned on while a screen reader is on. -->
+	<string name="instant_hide_screen_reader_title">A screen reader is on</string>
+	<string name="instant_hide_turn_on_anyway">Turn on anyway</string>
 
 	<!-- Asked before a build is copied to the Download folder while Instant Hide is on. -->
 	<string name="instant_security_copy_out_title">Copy out of the app?</string>
