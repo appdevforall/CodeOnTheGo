@@ -119,14 +119,18 @@ class DebuggerActionsOverlayAdapterTest {
 	}
 
 	@Test
-	fun `a tap on Pause does not resume the app before the button is redrawn`() {
+	fun `a tap on a Pause button that missed a stop redraws it, and the next tap resumes`() {
 		showPauseButton()
 		every { debugger.isVmSuspended() } returns true
 
 		tap()
-
 		Thread.sleep(500)
 		verify(exactly = 0) { debugger.resumeVm() }
+
+		layout()
+		assertThat(button().contentDescription).isEqualTo(buttons.context.getString(R.string.debugger_resume))
+		tap()
+		verify(timeout = 5000, exactly = 1) { debugger.resumeVm() }
 	}
 
 	@Test

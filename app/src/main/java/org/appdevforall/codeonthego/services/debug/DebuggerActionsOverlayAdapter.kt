@@ -123,8 +123,13 @@ class DebuggerActionsOverlayAdapter(
 				// the stop does step on, so that a quick tap counts. A keyboard or a screen reader clicks without
 				// a press.
 				val press = holder.press ?: Press(holder.shownEffect)
-				if (action.enabled && press.effect == tap.get(SuspendResumeVmAction.Effect::class.java)) {
+				val effect = tap.get(SuspendResumeVmAction.Effect::class.java)
+				if (action.enabled && press.effect == effect) {
 					actionsRegister.executeAction(action, tap)
+				}
+				// The toolbar can miss a change of state. Without this, Pause would then ignore every tap.
+				if (effect != holder.shownEffect || action.enabled != holder.shownEnabled) {
+					notifyItemChanged(holder.bindingAdapterPosition, Unit)
 				}
 			}
 			setOnLongClickListener {
