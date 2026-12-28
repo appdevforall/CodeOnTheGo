@@ -6,9 +6,11 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -25,6 +27,7 @@ import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.AnalysisPreempte
 import org.appdevforall.codeonthego.memprof.Memprof
 import org.appdevforall.codeonthego.memprof.MemprofSink
 import org.appdevforall.codeonthego.memprof.MemprofSpan
+import org.appdevforall.codeonthego.progress.ICancelChecker
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
 import org.jetbrains.kotlin.com.intellij.openapi.util.Key
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
@@ -42,7 +45,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
  * begun-and-immediately-ended for a boundary that never really opened, a scan cancelled mid-way
  * must not leave a stale span for the next scan to fold into, and a clean run must report both
  * phases as ended, not abandoned. A command from a superseded scan pass, or from no pass at all,
- * must not open or close the current pass's phases.
+ * must not open or close the current pass's phases. Cancelling the worker must also cancel the
+ * file it is indexing.
  *
  * The tests that send file commands mock [PsiManager] and, for indexing, `indexSourceFile`.
  */
@@ -310,6 +314,34 @@ class IndexWorkerPhaseLifecycleTest {
 			withTimeout(5_000) { worker.start() }
 
 			assertThat(sink.values["source_scan_complete.files"]).isEqualTo(0L)
+		}
+
+	@Test
+	fun `cancelling the worker cancels the file being indexed`(): Unit =
+		runBlocking {
+			mockPsiManager(ktFile = mockk())
+			mockkStatic("org.appdevforall.codeonthego.lsp.kotlin.compiler.index.SourceFileIndexerKt")
+			val started = CompletableDeferred<Unit>()
+			val sawCancel = CompletableDeferred<Boolean>()
+			coEvery { indexSourceFile(any(), any(), any(), any(), any(), any()) } answers {
+				val checker = arg<ICancelChecker>(4)
+				started.complete(Unit)
+				// Blocks without suspending, as an analysis does, so only the checker can carry the signal.
+				val deadline = System.nanoTime() + 2_000_000_000
+				while (!checker.isCancelled() && System.nanoTime() < deadline) Thread.sleep(5)
+				sawCancel.complete(checker.isCancelled())
+				false
+			}
+			val worker = worker()
+			worker.submitCommand(IndexCommand.IndexSourceFile(sourceFile()))
+
+			val running = launch(Dispatchers.Default) { worker.start() }
+			withTimeout(5_000) {
+				started.await()
+				running.cancelAndJoin()
+			}
+
+			assertThat(sawCancel.await()).isTrue()
 		}
 
 	private fun mockPsiManager(ktFile: KtFile?) {

@@ -959,25 +959,26 @@ internal class KtSymbolIndex(
 	suspend fun close() {
 		packageFilesRegistration.close()
 
-		/*
-		 * Cancel the worker rather than queueing a stop: a stop waits behind every queued file, and
-		 * a large pass outlasts the caller's bounded wait, so disposal would proceed under a live worker.
-		 */
-		scanningJob?.cancelAndJoin()
-		indexingJob?.cancelAndJoin()
-
-		/*
-		 * Cancel AND JOIN the index's own scope. Beyond the main worker loop drained above, the
-		 * debounced modifiedFileIndexer and queueOnFileChangedAsync coroutines also run
-		 * project.read { PsiManager ... }. Joining guarantees none survive into the caller's
-		 * Disposer.dispose(...), which would otherwise crash with "Project is already disposed" once
-		 * one of them touches the project after it is gone. This index owns `scope`.
-		 */
-		scope.coroutineContext[Job]?.cancelAndJoin()
+		try {
+			/*
+			 * Cancel AND JOIN the index's own scope: the scanner, the index worker, and the debounced
+			 * modifiedFileIndexer and queueOnFileChangedAsync coroutines, which all touch the project.
+			 * Joining keeps them out of the caller's Disposer.dispose(...), which would otherwise crash
+			 * with "Project is already disposed". This index owns `scope`.
+			 *
+			 * One cancel reaches them all before the first wait. The caller bounds that wait, so with a
+			 * cancel per worker a slow scanner used it up and the index worker was never told to stop
+			 * (ADFA-5658). Nor is a stop queued: it would wait behind every queued file.
+			 */
+			scope.coroutineContext[Job]?.cancelAndJoin()
+		} finally {
+			// Runs even when the caller's wait ended above. After the join, because a scope coroutine
+			// whose refresh the pool rejects would throw with no handler to catch it.
+			refreshExecutor.shutdownNow()
+		}
 
 		// Drain the refresh pool before disposal: refreshToCurrent runs project.read/write on it (same
 		// rationale as the scope join above). Bounded so a slow parse can't stall shutdown.
-		refreshExecutor.shutdownNow()
 		refreshExecutor.awaitTermination(CLOSE_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 	}
 }
