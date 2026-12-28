@@ -5,10 +5,11 @@ when its XML refers to compiled color resources? Not part of the CoGo build; del
 
 ## Run
 
-Needs JDK 17+, Gradle 8.13+ and an Android SDK with platform 36.
+Needs JDK 17+ and an Android SDK with platform 36. Uses the repo root's Gradle wrapper.
 
 ```sh
-gradle :app:installDebug
+# from the repository root
+./gradlew -p prototypes/runtime-theme :app:installDebug
 ```
 
 Pick a method (the app restarts), then apply Ocean, Night and Built-in in turn. The report under
