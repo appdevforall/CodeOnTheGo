@@ -6,6 +6,7 @@ import org.appdevforall.codeonthego.project.AndroidModels
 import org.appdevforall.codeonthego.project.Common
 import org.appdevforall.codeonthego.project.GradleModels
 import org.appdevforall.codeonthego.project.JavaModels
+import org.appdevforall.codeonthego.tooling.api.sync.ProjectSyncHelper.SyncReason
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -44,8 +45,19 @@ class MissingLibraryJarSyncTest {
 	}
 
 	@Test
+	fun `only missing library JARs are reported as a sync the saved model can stand in for`() {
+		val projectDir = seedProject()
+		seedSyncFiles(projectDir, androidModel(javaLib(missing(TRANSFORMS + "a/a.jar"))))
+		assertThat(syncReason(projectDir)).isEqualTo(SyncReason.MISSING_LIBRARY_JARS)
+
+		projectDir.resolve("build.gradle").appendText("\n// changed")
+
+		assertThat(syncReason(projectDir)).isEqualTo(SyncReason.SAVED_MODEL_UNUSABLE)
+	}
+
+	@Test
 	fun `pruned transforms of an AAR whose download is gone too do not force a sync`() {
-		// Rebuilding them would need the network; offline the sync fails and loads no model.
+		// Rebuilding them would need the network; offline the sync fails.
 		val projectDir = seedProject()
 		val jar = missing(TRANSFORMS + "a/jars/classes.jar")
 		seedSyncFiles(projectDir, androidModel(aar(jar = jar, artifact = missing(MODULES + "a.aar"))))
@@ -291,7 +303,9 @@ class MissingLibraryJarSyncTest {
 		assertThat(checkSyncNeeded(projectDir)).isFalse()
 	}
 
-	private fun checkSyncNeeded(projectDir: File) = runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }
+	private fun checkSyncNeeded(projectDir: File) = syncReason(projectDir) != null
+
+	private fun syncReason(projectDir: File) = runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }
 
 	private fun existing(path: String): File = File(gradleHome, path).apply { parentFile.mkdirs() }.also { it.writeText("x") }
 

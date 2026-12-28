@@ -46,6 +46,15 @@ import kotlin.io.path.pathString
  * @author Akash Yadav
  */
 object ProjectSyncHelper {
+	/** Why [checkSyncNeeded] asks for a sync. */
+	enum class SyncReason {
+		/** The saved model is missing, or no longer describes the project. */
+		SAVED_MODEL_UNUSABLE,
+
+		/** The saved model still describes the project, but names library JARs that are gone. */
+		MISSING_LIBRARY_JARS,
+	}
+
 	/**
 	 * Version of the on-disk project sync files.
 	 *
@@ -485,11 +494,11 @@ object ProjectSyncHelper {
 	 * practice it is the one-time window after a schema bump.
 	 *
 	 * @param projectDir The project directory.
-	 * @return `true` if a sync is needed, `false` otherwise.
+	 * @return why a sync is needed, or `null` if it is not.
 	 */
-	suspend fun checkSyncNeeded(projectDir: File): Boolean {
-		// @devs: add a log statement whenever this function returns `true`
-		// describing why it returns `true`
+	suspend fun checkSyncNeeded(projectDir: File): SyncReason? {
+		// @devs: add a log statement whenever this function returns a reason
+		// describing why
 
 		val syncMetaFile = syncMetaFileForProject(projectDir)
 		val projectCacheFile = cacheFileForProject(projectDir)
@@ -502,7 +511,7 @@ object ProjectSyncHelper {
 				syncMetaFile,
 				projectCacheFile,
 			)
-			return true
+			return SyncReason.SAVED_MODEL_UNUSABLE
 		}
 
 		val stored =
@@ -512,13 +521,13 @@ object ProjectSyncHelper {
 				// sync meta is not available, require sync
 				logger.debug("NEED_SYNC: sync meta file not found")
 				discardSyncFiles(projectDir)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			} catch (err: CancellationException) {
 				throw err
 			} catch (err: Throwable) {
 				logger.warn("NEED_SYNC: failed to read sync metadata file", err)
 				discardSyncFiles(projectDir)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			}
 
 		if (stored.metaVersion != SYNC_META_VERSION) {
@@ -534,7 +543,7 @@ object ProjectSyncHelper {
 				stored.metaVersion,
 			)
 			discardSyncFiles(projectDir)
-			return true
+			return SyncReason.SAVED_MODEL_UNUSABLE
 		}
 
 		// Built only once the cheap version gate has passed: it walks every watched file.
@@ -545,7 +554,7 @@ object ProjectSyncHelper {
 		if (draftFilePaths != storedFilePaths) {
 			// watched files changed, sync required
 			logger.debug("NEED_SYNC: watched files list changed")
-			return true
+			return SyncReason.SAVED_MODEL_UNUSABLE
 		}
 
 		val storedMap = stored.watchedFilesList.associateBy { it.relativePath }
@@ -565,7 +574,7 @@ object ProjectSyncHelper {
 					stored.canonicalPath,
 					draft.canonicalPath,
 				)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			}
 
 			if (draft.size == stored.size && draft.mtime == stored.mtime) {
@@ -588,7 +597,7 @@ object ProjectSyncHelper {
 					"NEED_SYNC: watched file '{}' doesn't have stored checksum",
 					stored.canonicalPath,
 				)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			}
 
 			if (!computedSha.equals(other = stored.sha256, ignoreCase = true)) {
@@ -600,7 +609,7 @@ object ProjectSyncHelper {
 					stored.sha256,
 					computedSha,
 				)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			}
 		}
 
@@ -609,10 +618,10 @@ object ProjectSyncHelper {
 		val missingJar = findMissingLibraryJar(projectCacheFile)
 		if (missingJar != null) {
 			logger.debug("NEED_SYNC: library JAR named by the saved project model is missing: {}", missingJar)
-			return true
+			return SyncReason.MISSING_LIBRARY_JARS
 		}
 
-		return false
+		return null
 	}
 
 	/**
@@ -621,10 +630,9 @@ object ProjectSyncHelper {
 	 * leaves those libraries out of the symbol index with nothing to say why, so the caller syncs
 	 * instead.
 	 *
-	 * Only a sync that can succeed is worth starting: when an init sync fails, the open loads no
-	 * model at all, which is worse than reusing one with libraries missing. So only Gradle's
-	 * transform outputs count (see [rebuildableLibraryJarsOf]), which a sync rebuilds from files
-	 * still on the device.
+	 * Only a sync that can succeed is worth starting: a failed one delays the open, which then
+	 * falls back to this same model. So only Gradle's transform outputs count (see
+	 * [rebuildableLibraryJarsOf]), which a sync rebuilds from files still on the device.
 	 *
 	 * An unreadable cache yields `null`: [checkSyncNeeded] already ends in a sync or a cache read
 	 * error for it, and a second policy here would only hide which one applies.
@@ -781,7 +789,7 @@ object ProjectSyncHelper {
 				/*
 				 * Creating or opening the lock file fails on a read-only volume, and the re-read
 				 * under the lock can fail on a corrupt file. Callers treat checkSyncNeeded as a
-				 * boolean query and rethrow anything else, so letting either escape would crash
+				 * query and rethrow anything else, so letting either escape would crash
 				 * the project open instead of resyncing it.
 				 */
 				logger.warn("Failed to discard the stale sync files", err)

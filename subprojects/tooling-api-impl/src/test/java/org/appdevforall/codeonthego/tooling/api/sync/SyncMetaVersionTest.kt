@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.tooling.api.sync
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.tooling.api.sync.ProjectSyncHelper.SyncReason
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,7 +43,7 @@ class SyncMetaVersionTest {
 		val projectDir = seedProject()
 		seedSyncFiles(projectDir, ProjectSyncHelper.SYNC_META_VERSION)
 
-		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isFalse()
+		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isNull()
 		assertSyncFilesExist(projectDir)
 	}
 
@@ -51,7 +52,7 @@ class SyncMetaVersionTest {
 		val projectDir = seedProject()
 		seedSyncFiles(projectDir, metaVersion = "0")
 
-		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isTrue()
+		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isEqualTo(SyncReason.SAVED_MODEL_UNUSABLE)
 		assertSyncFilesDiscarded(projectDir)
 	}
 
@@ -62,7 +63,7 @@ class SyncMetaVersionTest {
 		// models point into the old app's data dir.
 		seedSyncFiles(projectDir, metaVersion = "3")
 
-		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isTrue()
+		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isEqualTo(SyncReason.SAVED_MODEL_UNUSABLE)
 		assertSyncFilesDiscarded(projectDir)
 	}
 
@@ -74,7 +75,7 @@ class SyncMetaVersionTest {
 		// field number 0 is not a valid protobuf tag
 		ProjectSyncHelper.syncMetaFileForProject(projectDir).writeBytes(byteArrayOf(0, 1, 2, 3))
 
-		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isTrue()
+		assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isEqualTo(SyncReason.SAVED_MODEL_UNUSABLE)
 		assertSyncFilesDiscarded(projectDir)
 	}
 
@@ -95,7 +96,7 @@ class SyncMetaVersionTest {
 			 */
 			assumeTrue(runCatching { File(syncDir, "probe").createNewFile() }.getOrDefault(false).not())
 
-			assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isTrue()
+			assertThat(runBlocking { ProjectSyncHelper.checkSyncNeeded(projectDir) }).isEqualTo(SyncReason.SAVED_MODEL_UNUSABLE)
 			assertSyncFilesExist(projectDir)
 		} finally {
 			syncDir.setWritable(true)
