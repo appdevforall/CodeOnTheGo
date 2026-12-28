@@ -112,6 +112,7 @@
 	<string name="err_missing_split_assets_zip">Assets file \'%1$s\' not found. Copy it to %2$s, then restart %3$s.</string>
 	<!-- %1$s is a list with one line per plugin that came with the app and did not start: its ID, a colon and the reason. -->
 	<string name="msg_bundled_plugins_failed">Some plugins or templates that came with the app could not be installed or started:\n%1$s</string>
+	<string name="msg_updating_bundled_addons">Updating the plugins and templates that came with the app…</string>
 	<!-- The last line of the list in msg_bundled_plugins_failed when more failed than it lists. %d is how many more. -->
 	<plurals name="msg_addons_failed_more">
 		<item quantity="one">and %d more</item>

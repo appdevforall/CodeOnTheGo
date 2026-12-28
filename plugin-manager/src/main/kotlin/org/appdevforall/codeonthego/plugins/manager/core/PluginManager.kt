@@ -1039,7 +1039,14 @@ class PluginManager private constructor(
 		return comparison.allowsReplace
 	}
 
-	fun uninstallPlugin(pluginId: String): Boolean {
+	/**
+	 * Removes every installed file of [pluginId] and its state. [keepData] keeps the plugin's own data folder
+	 * (PluginContext.getPluginFilesDir), for a caller that installs another build of the same plugin next.
+	 */
+	fun uninstallPlugin(
+		pluginId: String,
+		keepData: Boolean = false,
+	): Boolean {
 		logger.info("=== Starting uninstall for plugin: $pluginId ===")
 
 		// Release sidebar slots reserved by this plugin
@@ -1060,9 +1067,10 @@ class PluginManager private constructor(
 
 		// Remove plugin state and cleanup contributions
 		if (deleted) {
+			if (!unloaded) cleanupContributionsOfUnloadedPlugin(pluginId)
 			removePluginState(pluginId)
 			crashTracker.removeCrashCount(pluginId)
-			cleanupPluginCacheFiles(pluginId)
+			cleanupPluginCacheFiles(pluginId, keepData)
 			lifecycleDispatcher.notifyUninstalled(pluginId)
 			logger.info("Plugin uninstall completed successfully: $pluginId")
 		} else {
@@ -1070,6 +1078,27 @@ class PluginManager private constructor(
 		}
 		logger.info("Uninstall process ended for plugin: $pluginId (success: $deleted) ===")
 		return deleted
+	}
+
+	/**
+	 * Removes what a plugin that is not loaded left on disk: its templates and its documentation.
+	 * [unloadPlugin] does this for a loaded plugin; the bundle sync uninstalls dropped plugins at
+	 * start-up, before any plugin loads. Snippets and build actions live in memory only.
+	 */
+	private fun cleanupContributionsOfUnloadedPlugin(pluginId: String) {
+		// Nothing may be loaded yet, so every installed plugin's ID guards the template name prefix.
+		runCatching {
+			PluginProjectManager.getInstance().cleanupPluginTemplates(
+				pluginId,
+				buildFiles.installedIds() + loadedPlugins.keys - pluginId,
+			)
+		}.onFailure { logger.error("Failed to clean project templates for: $pluginId", it) }
+		CoroutineScope(Dispatchers.IO).launch {
+			runCatching { documentationManager.removePluginDocumentation(pluginId) }
+				.onFailure { logger.error("Error removing documentation for plugin: $pluginId", it) }
+			runCatching { documentationManager.removePluginTier3Documentation(pluginId) }
+				.onFailure { logger.error("Error removing Tier 3 docs for plugin: $pluginId", it) }
+		}
 	}
 
 	fun getPlugin(pluginId: String): IPlugin? = loadedPlugins[pluginId]?.plugin
@@ -1900,16 +1929,21 @@ class PluginManager private constructor(
 	}
 
 	/**
-	 * Clean up ALL plugin files and cache directories
+	 * Clean up ALL plugin files and cache directories; with [keepData], all but the plugin's data folder
 	 */
-	private fun cleanupPluginCacheFiles(pluginId: String) {
+	private fun cleanupPluginCacheFiles(
+		pluginId: String,
+		keepData: Boolean,
+	) {
 		executeWithErrorHandling("cleanup plugin cache files", pluginId) {
 			logger.debug("Cleaning up ALL files and cache for plugin: $pluginId")
 
-			val pluginDir = File(pluginsDir, pluginId)
-			// No exists() guard: it follows links, so a dangling link would survive.
-			val deleted = pluginDir.deleteWithoutFollowingLinks()
-			logger.debug("Deleted plugin directory: ${pluginDir.absolutePath} (success: $deleted)")
+			if (!keepData) {
+				val pluginDir = File(pluginsDir, pluginId)
+				// No exists() guard: it follows links, so a dangling link would survive.
+				val deleted = pluginDir.deleteWithoutFollowingLinks()
+				logger.debug("Deleted plugin directory: ${pluginDir.absolutePath} (success: $deleted)")
+			}
 
 			File(context.getDir("plugin_icons", Context.MODE_PRIVATE), pluginId).let { dir ->
 				dir.deleteWithoutFollowingLinks()

@@ -72,9 +72,16 @@ class InstallationViewModel(
 		// before this run even starts, leaving no progress and no navigation on success.
 		_state.update { Installing() }
 
+		// The setup outlives the screen that starts it, and installing the bundled add-ons reads
+		// their APKs on an IO thread, where the platform package parser keeps the caller's
+		// PackageManager in a ThreadLocal: an activity context there leaks the activity. The
+		// caller's configuration keeps its messages in the in-app language, which below Android
+		// 13 AppCompat applies to activities only.
+		val appContext = context.applicationContext.createConfigurationContext(context.resources.configuration)
+
 		viewModelScope.launch {
-			if (!checkStorageAndNotify(context)) {
-				_state.update { InstallationError(context.getString(R.string.title_installation_failed)) }
+			if (!checkStorageAndNotify(appContext)) {
+				_state.update { InstallationError(appContext.getString(R.string.title_installation_failed)) }
 				return@launch
 			}
 			if (withContext(ioDispatcher) { checkToolsIsInstalled() }) {
@@ -86,7 +93,7 @@ class InstallationViewModel(
 				withContext(ioDispatcher) {
 					val result =
 						withStopWatch("Assets installation") {
-							AssetsInstallationHelper.install(context) { progress ->
+							AssetsInstallationHelper.install(appContext) { progress ->
 								log.debug("Assets installation progress: {}", progress.message)
 								_installationProgress.value = progress.message
 							}
@@ -101,7 +108,7 @@ class InstallationViewModel(
 
 							// Plugins from the build's bundle; the setup completes whatever they do.
 							try {
-								startBundledPlugins(context)
+								startBundledPlugins(appContext)
 							} catch (e: CancellationException) {
 								throw e
 							} catch (e: Exception) {
@@ -117,7 +124,7 @@ class InstallationViewModel(
 							}
 							val errorMsg =
 								result.errorMessage
-									?: context.getString(R.string.title_installation_failed)
+									?: appContext.getString(R.string.title_installation_failed)
 							_events.emit(InstallationEvent.ShowError(errorMsg))
 							_state.update {
 								InstallationError(errorMsg)
@@ -132,7 +139,7 @@ class InstallationViewModel(
 				}
 				Sentry.captureException(e)
 				log.error("IDE setup installation failed", e)
-				val errorMsg = e.message ?: context.getString(R.string.unknown_error)
+				val errorMsg = e.message ?: appContext.getString(R.string.unknown_error)
 				_events.emit(InstallationEvent.ShowError(errorMsg))
 				_state.update {
 					InstallationError(errorMsg)
