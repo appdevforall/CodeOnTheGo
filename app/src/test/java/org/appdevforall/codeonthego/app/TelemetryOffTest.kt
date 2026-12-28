@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.app
 
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.os.Looper
 import android.os.UserManager
 import androidx.lifecycle.LifecycleRegistry
@@ -51,6 +52,9 @@ class TelemetryOffTest {
 	fun setUp() {
 		System.setProperty("androidide.test.mode", "true")
 		StatPreferences.telemetryConsent = TelemetryConsent.GRANTED
+		// Instant Hide turns on only where the touchscreen can report its three-finger taps.
+		shadowOf(RuntimeEnvironment.getApplication().packageManager)
+			.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
 	}
 
 	@After

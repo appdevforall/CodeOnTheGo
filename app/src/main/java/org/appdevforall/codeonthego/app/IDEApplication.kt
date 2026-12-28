@@ -47,8 +47,7 @@ import org.appdevforall.codeonthego.di.coreModule
 import org.appdevforall.codeonthego.di.pluginModule
 import org.appdevforall.codeonthego.di.quickBuildModule
 import org.appdevforall.codeonthego.di.templateModule
-import org.appdevforall.codeonthego.editor.floating.EditorPanelDockableContent
-import org.appdevforall.codeonthego.floating.model.DockingManager
+import org.appdevforall.codeonthego.editor.floating.registerInstantHide
 import org.appdevforall.codeonthego.handlers.GlitchTipDiagnosticsContext
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.security.DisguiseProcess
@@ -226,23 +225,8 @@ class IDEApplication :
 		// holds the Application (ADFA-7464).
 		SamsungClipboardLeakFix.apply(this)
 		registerActivityLifecycleCallbacks(this)
-		// Instant Hide (ADFA-40) on every activity. A hide removes the floating windows, which draw over
-		// other apps and would otherwise stay on top of the disguise. It uses remove, not close: close
-		// emits DockingEvent.Close, which the editor answers by saving the panel, and a hide is not a
-		// save point. Unsaved edits are dropped, as they are when the activity is finished.
-		InstantHide.register(this) { _, quiet ->
-			for (tab in DockingManager.windows.value) {
-				DockingManager.remove(tab.id)
-				val panel = tab.content as? EditorPanelDockableContent
-				panel?.release()
-				// Removing the tab makes the service dismiss its window, which releases the content; this
-				// covers a window that was never created. onDestroyView is idempotent.
-				if (panel == null) {
-					runCatching { tab.content.onDestroyView() }
-						.onFailure { if (!quiet) logger.error("Failed to release floating content {}", tab.id, it) }
-				}
-			}
-		}
+		// Instant Hide (ADFA-40) on every activity and floating window.
+		registerInstantHide(this, coroutineScope)
 
 		// @devs: looking to initialize a component at application startup?
 		// first, decide whether the component you want to initialize can be

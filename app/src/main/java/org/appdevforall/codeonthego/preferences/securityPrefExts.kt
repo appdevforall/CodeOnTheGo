@@ -33,6 +33,7 @@ import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.app.TelemetryOff
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.DisguiseLink
+import org.appdevforall.codeonthego.security.GestureDetectorHelper
 import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.WipePracticeActivity
@@ -84,6 +85,8 @@ class SecurityWarnings(
 ) : IPreferenceGroup() {
 	init {
 		addPreference(DialogsWarning())
+		addPreference(ScreenReaderWarning())
+		addPreference(StoppedAppNotice())
 		addPreference(BuiltAppsNotice())
 	}
 }
@@ -110,6 +113,35 @@ class DialogsWarning(
 				}
 			}
 		}.apply { isSelectable = false }
+}
+
+/** A row of text that shows all of its summary, for the reason [wholeSummarySwitch] does, and is not a button. */
+private fun wholeSummaryNotice(context: Context): Preference =
+	object : Preference(context) {
+		override fun onBindViewHolder(holder: PreferenceViewHolder) {
+			super.onBindViewHolder(holder)
+			(holder.findViewById(android.R.id.summary) as? TextView)?.maxLines = Int.MAX_VALUE
+		}
+	}.apply { isSelectable = false }
+
+/** Says that a screen reader can take the gestures: one turned on after arming gets no warning of its own. */
+@Parcelize
+class ScreenReaderWarning(
+	override val key: String = "idepref_security_screenReader",
+	override val title: Int = R.string.idepref_security_screenReader_title,
+	override val summary: Int? = R.string.idepref_security_screenReader_summary,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference = wholeSummaryNotice(context)
+}
+
+/** Says that the screen-off trigger needs the app running, which Android decides once the user has left it. */
+@Parcelize
+class StoppedAppNotice(
+	override val key: String = "idepref_security_stoppedApp",
+	override val title: Int = R.string.idepref_security_stoppedApp_title,
+	override val summary: Int? = R.string.idepref_security_stoppedApp_summary,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference = wholeSummaryNotice(context)
 }
 
 /**
@@ -182,19 +214,48 @@ class InstantHide(
 	}
 
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
-		SecurityPreferences.instantHideEnabled =
-			newValue as Boolean? ?: SecurityPreferences.instantHideEnabled
-		DisguiseLink.update(preference.context)
-		if (newValue == true) TelemetryOff.apply()
+		val context = preference.context
+		if (newValue == true) {
+			// The three-finger exit is the game's only one: arming without it could lock the user out.
+			if (!GestureDetectorHelper.canReportThreeFingers(context)) {
+				MaterialAlertDialogBuilder(context)
+					.setTitle(R.string.instant_hide_no_three_fingers_title)
+					.setMessage(R.string.instant_hide_no_three_fingers_message)
+					.setPositiveButton(android.R.string.ok, null)
+					.show()
+				return false
+			}
+			if (GestureDetectorHelper.isTouchExplorationOn(context)) {
+				MaterialAlertDialogBuilder(context)
+					.setTitle(R.string.instant_hide_screen_reader_title)
+					.setMessage(R.string.idepref_security_screenReader_summary)
+					.setNegativeButton(android.R.string.cancel, null)
+					.setPositiveButton(R.string.instant_hide_turn_on_anyway) { _, _ ->
+						(preference as? androidx.preference.SwitchPreference)?.isChecked = true
+						setArmed(context, true)
+					}.show()
+				return false
+			}
+		}
+		setArmed(context, newValue as Boolean? ?: SecurityPreferences.instantHideEnabled)
+		return true
+	}
+
+	private fun setArmed(
+		context: Context,
+		on: Boolean,
+	) {
+		SecurityPreferences.instantHideEnabled = on
+		DisguiseLink.update(context)
+		if (on) TelemetryOff.apply()
 		// Every window with a controller now, not just this Settings one: on a large screen another IDE
 		// window can stay resumed beside it, and would otherwise get FLAG_SECURE and its triggers only on
 		// its next resume. Also clears both at once when the user turns it back off.
 		InstantHide.armedChanged()
-		if (newValue == true) {
+		if (on) {
 			// Offer a safe rehearsal of the eyes-free hide and exit gestures (nothing is hidden there).
-			preference.context.startActivity(Intent(preference.context, HidePracticeActivity::class.java))
+			context.startActivity(Intent(context, HidePracticeActivity::class.java))
 		}
-		return true
 	}
 }
 

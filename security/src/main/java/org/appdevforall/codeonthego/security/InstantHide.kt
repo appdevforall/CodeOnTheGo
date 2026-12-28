@@ -20,8 +20,14 @@ package org.appdevforall.codeonthego.security
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyboardShortcutGroup
@@ -67,6 +73,46 @@ object InstantHide {
 		runCatching { state.hidden }.getOrElse { failClosed(state) } ||
 			runCatching { state.neutralized(context) }.getOrDefault(true)
 
+	// A read that fails counts as on, so every trigger still hides: an error hides.
+	private val armed: Boolean get() = runCatching { state.armed }.getOrDefault(true)
+
+	internal val controllers = WeakHashMap<Activity, SecurityController>()
+	private var onHide: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
+
+	/** Null until [register]. */
+	private var application: Application? = null
+
+	// The Application's, not an activity's: the process can outlive its last activity, as a build or the
+	// terminal does a swiped-away task, and one broadcast must hide once.
+	private val screenOffReceiver =
+		object : BroadcastReceiver() {
+			override fun onReceive(
+				context: Context?,
+				intent: Intent?,
+			) {
+				if (intent?.action == Intent.ACTION_SCREEN_OFF) hideFrom(controllers.values)
+			}
+		}
+	private var screenOffRegistered = false
+
+	// Not an activity's either: a floating window shows code over another app with every activity paused.
+	private val faceDown = FaceDownDetector()
+	private val faceDownListener =
+		object : SensorEventListener {
+			override fun onSensorChanged(event: SensorEvent) {
+				if (faceDown.onGravityZ(event.values[2])) hideFrom(resumedScreens())
+			}
+
+			override fun onAccuracyChanged(
+				sensor: Sensor?,
+				accuracy: Int,
+			) = Unit
+		}
+	private var faceDownRegistered = false
+	private var floatingShown = false
+
+	private var onSecure: (Boolean) -> Unit = {}
+
 	/**
 	 * What a hidden flag that can't be read counts as: hidden while Instant Hide or Instant Wipe is on, or
 	 * when that can't be read either. A user who armed either may be in danger, so an error hides; a user
@@ -75,22 +121,103 @@ object InstantHide {
 	 */
 	internal fun failClosed(state: HideState): Boolean = runCatching { state.armed || state.wipeArmed }.getOrDefault(true)
 
-	private val controllers = WeakHashMap<Activity, SecurityController>()
-	private var onHide: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
-
 	/**
 	 * Also starts the check for a wiped install ([Neutralization]), so the first screen rarely waits.
 	 *
+	 * @param onSecure told whether what the app shows outside its activities must stay out of screenshots, as
+	 *   FLAG_SECURE keeps the activities; at once, and again whenever it may have changed.
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
 	 *   every hide, before the disguise starts. When `quiet` is true (a real wipe) it must not log.
 	 */
 	fun register(
 		application: Application,
+		onSecure: (Boolean) -> Unit = {},
 		onHide: (context: Context, quiet: Boolean) -> Unit,
 	) {
 		Neutralization.prefetch(application)
+		this.onSecure = onSecure
 		this.onHide = onHide
+		this.application = application
 		application.registerActivityLifecycleCallbacks(Callbacks)
+		refresh()
+	}
+
+	/** Brings what needs no activity in line with whether the feature is armed. */
+	private fun refresh() {
+		watchScreenOff()
+		watchFaceDown()
+		onSecure(armed && !SecurityOverride.isScreenshotBlockingDisabled())
+	}
+
+	/** Keeps the face-down trigger running while a floating [shown] window has the IDE on show without a screen. */
+	fun floatingWindowsShown(shown: Boolean) {
+		floatingShown = shown
+		watchFaceDown()
+	}
+
+	/**
+	 * Makes the filter for one floating window's touches, so a three-finger tap on it hides as one on a screen
+	 * does ([HideTouchFilter]). The filter takes a touch and what passes one on to the window's content.
+	 */
+	fun floatingTouchFilter(windowContext: Context): (MotionEvent, (MotionEvent) -> Boolean) -> Boolean {
+		val detector = GestureDetectorHelper.ThreeFingerTapDetector(windowContext) { hideFrom(resumedScreens()) }
+		val triggersOn = { armed && resumedScreens().let { screens -> screens.isEmpty() || screens.any { it.triggersOn } } }
+		val filter = HideTouchFilter(windowContext, triggersOn) { if (triggersOn()) detector.onTouchEvent(it) }
+		return { event, dispatch -> filter.pass(event, withheld = true, dispatch) }
+	}
+
+	private fun resumedScreens() = controllers.values.filter { it.resumed }
+
+	// The sensor only while armed, and only while the IDE is on show: it drains the battery.
+	private fun watchFaceDown() {
+		val sensors = application?.getSystemService(SensorManager::class.java) ?: return
+		val on = armed && (floatingShown || resumedScreens().isNotEmpty())
+		if (on == faceDownRegistered) return
+		faceDownRegistered = on
+		if (!on) return sensors.unregisterListener(faceDownListener)
+		faceDown.reset()
+		val sensor = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+		sensors.registerListener(faceDownListener, sensor, SensorManager.SENSOR_DELAY_UI)
+	}
+
+	/** Listens for the screen going off only while armed: a user who never arms runs nothing here. */
+	private fun watchScreenOff() {
+		val app = application ?: return
+		val armed = armed
+		if (armed == screenOffRegistered) return
+		if (armed) {
+			app.registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+		} else {
+			runCatching { app.unregisterReceiver(screenOffReceiver) }
+				.onFailure { e -> Log.w(TAG, "Failed to unregister the screen-off receiver", e) }
+		}
+		screenOffRegistered = armed
+	}
+
+	/**
+	 * Hides from the first of [screens] that is not exempt, or from the Application when there is none, as
+	 * after the user swiped the app's task away.
+	 */
+	private fun hideFrom(screens: Collection<SecurityController>) {
+		val open = screens.filterNot { it.finishing }
+		if (open.isEmpty()) application?.let(::hide) else open.firstOrNull { it.triggersOn }?.triggerInstantHide()
+	}
+
+	/** Engages the disguise from [context], an activity or, with none open, the Application. Does nothing once hidden. */
+	internal fun hide(context: Context) {
+		// A second hide would restart the disguise and reset its puzzle; one on a wiped install would write
+		// back the settings the wipe deleted. A hidden flag that can't be read or saved goes on to hide.
+		if (!armed || runCatching { state.hidden || state.neutralized(context) }.getOrDefault(false)) return
+		val saved = runCatching { state.hidden = true }.onFailure { e -> Log.w(TAG, "Failed to record the hidden state", e) }.isSuccess
+		LauncherAliasManager.setStealthMode(context, true)
+		// Floating windows and notifications outlive the activity; they must not show the IDE.
+		// Best effort: one failing clean-up must not keep the disguise from starting.
+		hideOutsideActivities(context.applicationContext)
+		// Android refused the disguise, or the start threw: the IDE ends itself rather than run on behind the
+		// hide. The disguise shows the next time the app is opened. A flag that wasn't saved can't tell the
+		// disguise to end the IDE either, so the IDE ends itself then too, whatever the flag reads.
+		val shown = runCatching { showDisguise(context, newDisguiseIntent(context)) }.getOrDefault(false)
+		if (!shown || !saved) DisguiseProcess.endIdeHere(context.applicationContext, saved)
 	}
 
 	/**
@@ -147,24 +274,25 @@ object InstantHide {
 		)
 
 	/**
-	 * Starts [disguise], removes the app's other tasks, and finishes [activity]. The disguise has a task of
-	 * its own, so the IDE's task stays behind it in Recents unless removed here; [activity] is finished
-	 * as well in case it runs in another app's task, which is not the app's to remove. [quiet] drops the
-	 * failure logs, for a real wipe. Throws only if [disguise] cannot start; nothing else has been done by then.
+	 * Starts [disguise], removes the app's other tasks, and finishes [context] if it is an activity. The
+	 * disguise has a task of its own, so the IDE's task stays behind it in Recents unless removed here; the
+	 * activity is finished as well in case it runs in another app's task, which is not the app's to remove.
+	 * [quiet] drops the failure logs, for a real wipe. Throws only if [disguise] cannot start; nothing else
+	 * has been done by then.
 	 *
 	 * @return whether the disguise's task is there. Android starts no activity for an app with none on
 	 *   screen, as when a hide comes as the screen goes off, and says so to no one but logcat. Tasks that
 	 *   can't be listed count as no disguise.
 	 */
 	fun showDisguise(
-		activity: Activity,
+		context: Context,
 		disguise: Intent,
 		quiet: Boolean = false,
 	): Boolean {
-		activity.startActivity(disguise)
-		// The disguise is up from here, so a failure to list the tasks must not keep [activity] open.
+		context.startActivity(disguise)
+		// The disguise is up from here, so a failure to list the tasks must not keep [context] open.
 		val tasks =
-			runCatching { activity.getSystemService(ActivityManager::class.java)?.appTasks }
+			runCatching { context.getSystemService(ActivityManager::class.java)?.appTasks }
 				.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to list the app's tasks while showing the disguise", e) }
 				.getOrNull()
 		var shown = false
@@ -176,16 +304,17 @@ object InstantHide {
 				if (base?.className == CryptogramActivity::class.java.name) shown = true else task.finishAndRemoveTask()
 			}
 		}
-		activity.finish()
+		(context as? Activity)?.finish()
 		return shown
 	}
 
 	/**
-	 * Re-applies FLAG_SECURE and starts or stops the triggers on every activity that has a controller, at
-	 * once, for a caller that has just armed or disarmed: another window can stay resumed beside the
-	 * caller's, and would otherwise wait for its next resume. Call on the main thread.
+	 * Re-applies FLAG_SECURE and starts or stops the triggers, on every activity that has a controller and
+	 * outside them, at once, for a caller that has just armed or disarmed: another window can stay resumed
+	 * beside the caller's, and would otherwise wait for its next resume. Call on the main thread.
 	 */
 	fun armedChanged() {
+		refresh()
 		controllers.values.toList().forEach {
 			it.applyScreenSecurity()
 			it.refreshTriggers()
@@ -203,7 +332,6 @@ object InstantHide {
 				SecurityController(
 					activity,
 					gesturesEnabled = { (activity as? GesturesExempt)?.gesturesExempt != true },
-					onHide = ::hideOutsideActivities,
 					state = state,
 				)
 			controllers[activity] = controller
@@ -218,6 +346,10 @@ object InstantHide {
 				applyScreenSecurity()
 				onResume()
 			}
+			// A phone already face down as a screen opens must not hide it.
+			faceDown.reset()
+			// The Application may have started before the first unlock, when the setting can't be read.
+			refresh()
 		}
 
 		// Another process may have changed the settings since this one read them: the exit gesture clears
@@ -231,10 +363,11 @@ object InstantHide {
 
 		override fun onActivityPaused(activity: Activity) {
 			controllers[activity]?.onPause()
+			watchFaceDown()
 		}
 
 		override fun onActivityDestroyed(activity: Activity) {
-			controllers.remove(activity)?.onDestroy()
+			controllers.remove(activity)
 		}
 
 		override fun onActivityStarted(activity: Activity) = Unit
@@ -247,26 +380,17 @@ object InstantHide {
 		) = Unit
 	}
 
-	/**
-	 * Passes every touch the window receives to [controller], for the gestures, on its way to the activity.
-	 * Once hidden, the activity gets a cancel instead.
-	 */
+	/** Passes every touch the window receives to [controller], for the gestures, on its way to the activity ([HideTouchFilter]). */
 	private class InputWatcher(
 		private val delegate: Window.Callback,
 		private val controller: SecurityController,
 		private val activity: Activity,
 	) : Window.Callback by delegate {
+		private val filter = HideTouchFilter(activity, { controller.triggersOn }, controller::onTouchEvent)
+
 		override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-			controller.onTouchEvent(event)
-			if (!isHidden(activity)) return delegate.dispatchTouchEvent(event)
-			// The rest of the tap that hid would click whatever the first finger is on, as Run or Delete,
-			// and that could start work or a screen over the disguise.
-			val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
-			return try {
-				delegate.dispatchTouchEvent(cancel)
-			} finally {
-				cancel.recycle()
-			}
+			if (event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT) GestureDetectorHelper.threeFingersSeen = true
+			return filter.pass(event, withheld = true, delegate::dispatchTouchEvent)
 		}
 
 		// Java default methods: forwarded by hand so the activity's own still run.

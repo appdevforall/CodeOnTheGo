@@ -22,7 +22,7 @@ import android.view.MotionEvent
 /**
  * Builds a (possibly multi-pointer) [MotionEvent] with explicit [downTime]/[eventTime], so gesture
  * timing is fully controlled by the test. [actionIndex] encodes which pointer a POINTER_DOWN /
- * POINTER_UP action refers to.
+ * POINTER_UP action refers to; [ids] are the pointers' own ids, once some have lifted.
  */
 fun event(
 	action: Int,
@@ -30,11 +30,12 @@ fun event(
 	eventTime: Long,
 	coords: List<Pair<Float, Float>>,
 	actionIndex: Int = 0,
+	ids: List<Int> = coords.indices.toList(),
 ): MotionEvent {
 	val properties =
 		Array(coords.size) { i ->
 			MotionEvent.PointerProperties().apply {
-				id = i
+				id = ids[i]
 				toolType = MotionEvent.TOOL_TYPE_FINGER
 			}
 		}

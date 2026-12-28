@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.preferences
 
 import android.app.Dialog
 import android.content.DialogInterface
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Looper
 import android.widget.TextView
@@ -149,6 +150,9 @@ class InstantWipeArmingTest {
 
 	@Test
 	fun `the game's process stays loaded while either feature is on`() {
+		// Without it Instant Hide won't turn on.
+		shadowOf(ApplicationProvider.getApplicationContext<android.content.Context>().packageManager)
+			.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
 		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
 		InstantHide().onCreateView(screen).callChangeListener(true)
 		assertThat(DisguiseLink.bound).isTrue()
