@@ -19,6 +19,7 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlertDialog
 import android.app.Dialog
 import android.app.Notification
 import android.app.NotificationChannel
@@ -825,5 +826,36 @@ class InstantHideTest {
 		dialog.window!!.callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, outside))
 
 		assertThat(dialog.isShowing).isFalse()
+	}
+
+	@Test
+	fun `a three-finger tap on a dialog hides and clicks nothing, though the finger on a button lifts first`() {
+		state.armed = true
+		var clicks = 0
+		val dialog =
+			AlertDialog
+				.Builder(focusedActivity().get())
+				.setMessage("Delete the file?")
+				.setPositiveButton("Delete") { _, _ -> clicks++ }
+				.create()
+		watchShown(dialog)
+		val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+		val at = IntArray(2).also { button.getLocationInWindow(it) }
+		val p1 = at[0] + button.width / 2f to at[1] + button.height / 2f
+		val p2 = 20f to 20f
+		val p3 = 60f to 20f
+		val callback = dialog.window!!.callback
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(p1)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 10, listOf(p1, p2), actionIndex = 1))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 20, listOf(p1, p2, p3), actionIndex = 2))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_UP, 0, 100, listOf(p1, p2, p3), actionIndex = 0))
+		// The click runs from the looper, in time before the next finger lifts.
+		shadowOf(Looper.getMainLooper()).idle()
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_UP, 0, 110, listOf(p2, p3), actionIndex = 0, ids = listOf(1, 2)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 0, 120, listOf(p3), ids = listOf(2)))
+
+		assertThat(clicks).isEqualTo(0)
+		assertThat(state.hidden).isTrue()
 	}
 }
