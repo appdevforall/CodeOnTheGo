@@ -765,11 +765,14 @@ class SQLiteIndex<T : Indexable>(
 	 * Throws [IllegalArgumentException] for a file whose `meta` does not match, and nothing is written
 	 * then. A pass that fails or is cancelled part-way leaves no fingerprint, so the source is indexed
 	 * again by the next pass, as with [insertSource]. Returns the number of rows imported.
+	 *
+	 * [onRows], if given, is called after each batch commits, outside the lock, with the rows imported so far.
 	 */
 	suspend fun importSource(
 		sourceId: String,
 		fingerprint: String,
 		file: File,
+		onRows: ((Int) -> Unit)? = null,
 	): Int =
 		withContext(Dispatchers.IO) {
 			openFile(file).use { helper ->
@@ -800,6 +803,7 @@ class SQLiteIndex<T : Indexable>(
 									last
 								}
 							}
+						onRows?.invoke(rows)
 					}
 				}
 				rows
