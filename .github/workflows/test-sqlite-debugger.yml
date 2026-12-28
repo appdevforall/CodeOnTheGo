@@ -9,6 +9,7 @@ on:
     paths:
       - 'subprojects/sqlite-debugger/**'
       - 'subprojects/sqlite-js/upstream/libs/**'
+      - 'subprojects/sqlite-android/upstream/sqlite/**'
       - '.github/workflows/test-sqlite-debugger.yml'
 
 permissions:

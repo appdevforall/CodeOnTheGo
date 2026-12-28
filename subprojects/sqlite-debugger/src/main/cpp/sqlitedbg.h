@@ -266,6 +266,11 @@ void sqlitedbg_set_row_capture(uint32_t max_rows_per_statement, uint32_t max_val
 // does a failed open: *db is non-NULL only with SQLITE_OK.
 int sqlitedbg_open_server(const char *path, int writable, sqlite3 **db);
 
+// Sets which statements db, a server connection, lets SQLite prepare: with writable, those of a writable
+// connection. The JNI layer's parse_tree turns it on for a read-only connection while it prepares a
+// statement that it never runs, and turns it off after.
+int sqlitedbg_authorize(sqlite3 *db, int writable);
+
 // Ends a transaction left open on a server connection with ROLLBACK, which the authorizer lets past
 // for this call only: a client's BEGIN, COMMIT and ROLLBACK stay refused. The JNI layer calls it after
 // every query and execute as a backstop; nothing a client can send opens one. Returns SQLITE_OK when none was open or it was rolled back, else what ROLLBACK

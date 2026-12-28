@@ -255,6 +255,14 @@ class NativeDebugEngine : DebugEngine {
 			)
 		}
 
+		override fun parseTree(
+			sql: String,
+			maxBytes: Int,
+		): String? {
+			check(handle != 0L) { "the connection is closed" }
+			return NativeBridge.parseTree(handle, sql, maxBytes)
+		}
+
 		override fun interrupt() {
 			synchronized(state) {
 				if (handle == 0L) return

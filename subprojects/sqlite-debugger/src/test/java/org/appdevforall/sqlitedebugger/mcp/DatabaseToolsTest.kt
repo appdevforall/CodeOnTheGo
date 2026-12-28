@@ -921,6 +921,21 @@ class DatabaseToolsTest {
 		assertEquals("EXPLAIN QUERY PLAN select * from t", seenSql.single())
 	}
 
+	@Test fun explainQueryPlanWithTreeReturnsTheTreeInstead() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.treeAnswer = { path, sql -> "tree of $sql in $path" }
+		val r = ok("explain_query_plan", db().put("sql", "delete from t").put("tree", true))
+		assertEquals("tree of delete from t in /data/a.db", r.getString("tree"))
+		assertFalse("no plan with it", r.has("plan"))
+		assertTrue("no statement was run", seenSql.isEmpty())
+
+		engine.treeAnswer = { _, _ -> null }
+		val none = runTool(tools, "explain_query_plan", db().put("sql", "pragma user_version").put("tree", true))
+		assertTrue(none.toString(), none.toString().contains("only for SELECT, INSERT, UPDATE, DELETE"))
+		val bad = runTool(tools, "explain_query_plan", db().put("sql", "select 1").put("tree", "yes"))
+		assertTrue(bad.toString(), bad.toString().contains("tree must be true or false."))
+	}
+
 	@Test fun getStatsCountsRowsUnderTenTables() {
 		engine.appConnections += conn(1, "/data/a.db")
 

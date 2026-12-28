@@ -23,6 +23,9 @@ class FakeDebugEngine(
 	/** Answers suggestIndexes: the path and the SQL. */
 	var suggestAnswer: (path: String, sql: String) -> IndexSuggestions = { _, _ -> IndexSuggestions(null, emptyList()) }
 
+	/** Answers parseTree: the path and the SQL. */
+	var treeAnswer: (path: String, sql: String) -> String? = { _, _ -> null }
+
 	/** The sample of the last suggestIndexes. */
 	var lastSample: Int? = null
 		private set
@@ -309,6 +312,15 @@ class FakeDebugEngine(
 				check(!closed) { "closed" }
 				lastSample = sample
 				return suggestAnswer(path, sql)
+			}
+
+			override fun parseTree(
+				sql: String,
+				maxBytes: Int,
+			): String? {
+				check(!closed) { "closed" }
+				check(!writable) { "parseTree needs a read-only connection" }
+				return treeAnswer(path, sql)
 			}
 
 			override fun close() {

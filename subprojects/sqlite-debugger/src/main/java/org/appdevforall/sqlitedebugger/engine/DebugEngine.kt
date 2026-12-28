@@ -137,6 +137,19 @@ interface ServerConnection : Closeable {
 	): IndexSuggestions
 
 	/**
+	 * SQLite's own parse tree of [sql], one statement, as text for a person or a model to read: how SQLite took the
+	 * statement, before it looks names up. The statement, which can be a write, is prepared but never run. Null
+	 * for a statement that has none: only SELECT, INSERT, UPDATE, DELETE and CREATE TABLE ... AS do. Needs a
+	 * connection opened with `writable = false`.
+	 *
+	 * @throws DebugEngineException for SQLite errors, a tree over [maxBytes], or an app whose SQLite can't print one.
+	 */
+	fun parseTree(
+		sql: String,
+		maxBytes: Int,
+	): String?
+
+	/**
 	 * Stops the statement [query] is running, or the analysis of [suggestIndexes], which then throws
 	 * [DebugEngineException] with [DebugEngineException.SQLITE_INTERRUPT] (best effort, like the deadline).
 	 * Safe from any thread. When neither is running it is kept, and the next one throws at once without

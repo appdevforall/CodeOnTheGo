@@ -33,6 +33,11 @@ static jclass g_object, g_string, g_array_list, g_long, g_double, g_exception;
 static jmethodID g_string_from_bytes, g_list_init, g_list_add, g_long_value_of, g_double_value_of, g_exception_init;
 static jstring g_utf8_name;
 
+// SQLite's parse tree of a statement as text (../sqlite-android/README.md, Parse tree). NULL when the app's
+// libsqlite3x.so is a build without it, such as requery's own.
+typedef char *(*parse_tree_fn)(sqlite3 *db, const char *sql, int max_bytes, int *rc);
+static parse_tree_fn g_parse_tree;
+
 static jclass global_class(JNIEnv *env, const char *name) {
 	jclass local = (*env)->FindClass(env, name);
 	if (!local) return NULL;
@@ -76,6 +81,7 @@ static jint bridge_install(JNIEnv *env, jclass cls) {
 	void *lib = dlopen("libsqlite3x.so", RTLD_NOW | RTLD_NOLOAD);
 	if (!lib) return -1;
 	sqlitedbg_auto_extension_fn auto_extension = (sqlitedbg_auto_extension_fn)dlsym(lib, "sqlite3_auto_extension");
+	g_parse_tree = (parse_tree_fn)dlsym(lib, "cogo_sqlite3_parse_tree");
 	int rc = auto_extension ? sqlitedbg_install(auto_extension, NULL) : -1;
 	dlclose(lib);
 	return rc;
@@ -1188,6 +1194,37 @@ static jobjectArray bridge_suggest_indexes(JNIEnv *env, jclass cls, jlong handle
 	return result;
 }
 
+// SQLite's parse tree of sql, one statement, which is prepared but never run; NULL for a statement that has none.
+static jstring bridge_parse_tree(JNIEnv *env, jclass cls, jlong handle, jstring sql, jint max_bytes) {
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
+	if (!g_parse_tree) {
+		throw_engine(env, SQLITE_ERROR, "the app's SQLite library has no parse tree printer");
+		return NULL;
+	}
+	jsize len = (*env)->GetStringLength(env, sql);
+	const jchar *chars = (*env)->GetStringChars(env, sql, NULL);
+	if (!chars) return NULL;
+	sqlite3_stmt *st = NULL;
+	const char *message = NULL;
+	char *tree = NULL;
+	// A write is prepared as execute would: preparing changes nothing, and st is never stepped.
+	int rc = sqlitedbg_authorize(db, 1);
+	if (rc == SQLITE_OK) rc = prepare_one(db, chars, len, &st, &message);
+	(*env)->ReleaseStringChars(env, sql, chars);
+	if (rc == SQLITE_OK) {
+		tree = g_parse_tree(db, sqlite3_sql(st), max_bytes, &rc);
+		if (rc == SQLITE_TOOBIG) message = "the parse tree is over the size limit";
+	}
+	if (rc != SQLITE_OK) throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
+	sqlite3_finalize(st);
+	int restored = sqlitedbg_authorize(db, 0);
+	if (restored != SQLITE_OK) throw_engine(env, restored, "cannot make the connection read-only again");
+	jstring result = tree && !(*env)->ExceptionCheck(env) ? utf8_string(env, tree, (int)strlen(tree)) : NULL;
+	sqlite3_free(tree);
+	return result;
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	(void)reserved;
 	JNIEnv *env;
@@ -1230,6 +1267,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"query", "(JLjava/lang/String;[Ljava/lang/Object;[[BJIIIIJ)[Ljava/lang/Object;", (void *)bridge_query},
 	    {"suggestIndexes", "(J[BIJ)[Ljava/lang/String;", (void *)bridge_suggest_indexes},
 	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;[[BIIIIJ)[Ljava/lang/Object;", (void *)bridge_execute},
+	    {"parseTree", "(JLjava/lang/String;I)Ljava/lang/String;", (void *)bridge_parse_tree},
 	    {"interrupt", "(J)Z", (void *)bridge_interrupt},
 	    {"close", "(J)V", (void *)bridge_close},
 	};

@@ -94,6 +94,17 @@ internal object NativeBridge {
 	): Array<String?>
 
 	/**
+	 * SQLite's parse tree of [sql], one statement, which is prepared but never run; null for a statement that has
+	 * none. [handle] must be a read-only connection. Throws [DebugEngineException], also for a tree over [maxBytes].
+	 */
+	@JvmStatic
+	external fun parseTree(
+		handle: Long,
+		sql: String,
+		maxBytes: Int,
+	): String?
+
+	/**
 	 * Interrupts the [query] or [suggestIndexes] running on [handle] from another thread. Returns false, doing
 	 * nothing, when neither is running on it (also before it has registered its call). [execute] is not reached.
 	 */

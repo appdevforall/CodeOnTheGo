@@ -74,6 +74,9 @@ class DatabaseTools internal constructor(
 		/** get_schema's limit on a CREATE statement, well above [MAX_TEXT_BYTES]. */
 		const val MAX_SCHEMA_SQL_BYTES = 65536
 
+		/** explain_query_plan's limit on a parse tree; a statement of a few lines has 1 to 5 KiB. */
+		const val MAX_TREE_BYTES = 65536
+
 		/**
 		 * The most cell bytes one tool result holds (the engine's `maxTotalBytes`); the rest is paged. The first
 		 * row always comes back whole, so one wider row passes it: in query, up to 2000 columns (SQLite's default
@@ -572,11 +575,18 @@ class DatabaseTools internal constructor(
 			tool(
 				"explain_query_plan",
 				"Explain a query plan",
-				"Runs EXPLAIN QUERY PLAN on a SQL statement and returns SQLite's plan. The statement is not run. " +
+				"Runs EXPLAIN QUERY PLAN on a SQL statement and returns SQLite's plan, or, with tree true, how SQLite parsed it. " +
+					"The statement is not run. The plan is for read statements only; the tree is also for INSERT, UPDATE and DELETE. " +
 					"A cell cut at $MAX_TEXT_BYTES bytes is listed as in query: $CUT_CELLS_NOTE $APP_FUNCTIONS_NOTE. $NON_WAL_NOTE",
 				databaseSchema(
 					"sql" to prop("string", "The SQL statement."),
 					"args" to argsSchema(),
+					"tree" to
+						prop(
+							"boolean",
+							"Return tree, SQLite's parse tree as text, instead of plan. It shows how AND, OR and NOT group and what " +
+								"each clause holds, before names are looked up. args is not used. Default false.",
+						),
 					required = listOf("sql"),
 				),
 			) { call, args -> explain(call, args) },
@@ -976,6 +986,7 @@ class DatabaseTools internal constructor(
 		call: Call,
 		args: JSONObject,
 	): JSONObject {
+		if (booleanArg(args, "tree")) return parseTree(call, args)
 		val result =
 			run(
 				call,
@@ -989,6 +1000,18 @@ class DatabaseTools internal constructor(
 			.put("plan", rowsAsObjects(result))
 			.put("truncated_cells", result.truncatedCells)
 			.put("truncated_cell_indexes", truncatedCellIndexes(result))
+	}
+
+	private fun parseTree(
+		call: Call,
+		args: JSONObject,
+	): JSONObject {
+		val sql = stringArg(args, "sql")
+		val path = checkedPath(call, args)
+		val tree =
+			withConnection(call, path, writable = false) { it.parseTree(sql, MAX_TREE_BYTES) }
+				?: throw McpToolError("SQLite has a parse tree only for SELECT, INSERT, UPDATE, DELETE and CREATE TABLE ... AS.")
+		return JSONObject().put("tree", tree)
 	}
 
 	private fun getStats(
@@ -1115,16 +1138,21 @@ class DatabaseTools internal constructor(
 		out.put("header", JSONObject().also { h -> fields.forEach { (k, v) -> h.put(k, v) } })
 	}
 
+	private fun booleanArg(
+		args: JSONObject,
+		name: String,
+	): Boolean =
+		when (val v = args.opt(name)) {
+			null, JSONObject.NULL -> false
+			is Boolean -> v
+			else -> throw McpToolError("$name must be true or false.")
+		}
+
 	private fun integrityCheck(
 		call: Call,
 		args: JSONObject,
 	): JSONObject {
-		val full =
-			when (val v = args.opt("full")) {
-				null, JSONObject.NULL -> false
-				is Boolean -> v
-				else -> throw McpToolError("full must be true or false.")
-			}
+		val full = booleanArg(args, "full")
 		val pragma = if (full) "PRAGMA integrity_check" else "PRAGMA quick_check"
 		val result = run(call, args, pragma, Bind.NONE, 0, QueryLimits(MAX_ROWS, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES))
 		val messages = result.rows.map { it.firstOrNull()?.toString() ?: "" }
