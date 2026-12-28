@@ -103,6 +103,10 @@ class InstantHideTest {
 
 	@After
 	fun unmount() {
+		// InstantHide lives as long as the JVM: leave the next test none of this one's screens or receivers.
+		InstantHide.state = FakeState()
+		InstantHide.controllers.clear()
+		InstantHide.armedChanged()
 		InstantHide.state = PreferencesHideState
 		GestureDetectorHelper.threeFingersSeen = false
 		DisguiseProcess.killIde = originalKillIde
@@ -265,8 +269,8 @@ class InstantHideTest {
 	@Test
 	fun `one screen-off broadcast hides once, however many IDE screens are open`() {
 		state.armed = true
-		// Each keeps its screen-off receiver while paused, as MainActivity under the editor: the screen
-		// going off can pause them before the broadcast arrives.
+		// Both paused, as MainActivity under the editor: the screen going off can pause them before the
+		// broadcast arrives.
 		Robolectric.buildActivity(Activity::class.java).setup().pause()
 		Robolectric.buildActivity(Activity::class.java).setup().pause()
 
@@ -274,6 +278,47 @@ class InstantHideTest {
 
 		assertThat(state.hidden).isTrue()
 		assertThat(hides).isEqualTo(1)
+	}
+
+	@Test
+	fun `the screen going off hides an armed app whose last screen is gone`() {
+		// As after the task is swiped away while a build or the terminal keeps the process running.
+		state.armed = true
+		focusedActivity().pause().stop().destroy()
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(hides).isEqualTo(1)
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `an app that starts armed listens for the screen going off before any screen opens`() {
+		state.armed = true
+		InstantHide.register(RuntimeEnvironment.getApplication()) { hides++ }
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `only an armed app listens for the screen going off`() {
+		fun listening() =
+			shadowOf(RuntimeEnvironment.getApplication()).registeredReceivers.count {
+				it.intentFilter.hasAction(Intent.ACTION_SCREEN_OFF)
+			}
+		focusedActivity()
+		assertThat(listening()).isEqualTo(0)
+
+		state.armed = true
+		InstantHide.armedChanged()
+		assertThat(listening()).isEqualTo(1)
+
+		state.armed = false
+		InstantHide.armedChanged()
+		assertThat(listening()).isEqualTo(0)
 	}
 
 	@Test

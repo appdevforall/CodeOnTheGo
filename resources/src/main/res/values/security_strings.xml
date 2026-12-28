@@ -23,6 +23,12 @@
 	<string name="idepref_security_screenReader_title">Turn off screen readers first</string>
 	<string name="idepref_security_screenReader_summary">While TalkBack or another screen reader is on, the three-finger taps may not work,
 		and you may be unable to return from the puzzle game to the IDE. Turn off the screen reader before you use the taps.</string>
+	<!-- Below the switch, always shown: once the user leaves the app, Android may pause or stop its process, and the screen-off
+		trigger with it. -->
+	<string name="idepref_security_stoppedApp_title">Hide before you leave the app</string>
+	<string name="idepref_security_stoppedApp_summary">Screen off hides the app only while the app is running. After you leave the app,
+		Android can pause or stop the app at any time. Then screen off does nothing, and the app\'s real name and icon stay on
+		the phone.</string>
 	<!-- Below the switch, always shown: an app the user built and installed is a separate app, which no disguise reaches. -->
 	<string name="idepref_security_builtApps_title">Apps you built</string>
 	<string name="idepref_security_builtApps_summary">Instant Hide doesn\'t hide apps you built and installed: anyone who looks through the

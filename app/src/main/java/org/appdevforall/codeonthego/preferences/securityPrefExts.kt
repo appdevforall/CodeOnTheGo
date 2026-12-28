@@ -72,6 +72,7 @@ class SecurityWarnings(
 	init {
 		addPreference(DialogsWarning())
 		addPreference(ScreenReaderWarning())
+		addPreference(StoppedAppNotice())
 		addPreference(BuiltAppsNotice())
 	}
 }
@@ -115,6 +116,16 @@ class ScreenReaderWarning(
 	override val key: String = "idepref_security_screenReader",
 	override val title: Int = R.string.idepref_security_screenReader_title,
 	override val summary: Int? = R.string.idepref_security_screenReader_summary,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference = wholeSummaryNotice(context)
+}
+
+/** Says that the screen-off trigger needs the app running, which Android decides once the user has left it. */
+@Parcelize
+class StoppedAppNotice(
+	override val key: String = "idepref_security_stoppedApp",
+	override val title: Int = R.string.idepref_security_stoppedApp_title,
+	override val summary: Int? = R.string.idepref_security_stoppedApp_summary,
 ) : SimplePreference() {
 	override fun onCreatePreference(context: Context): Preference = wholeSummaryNotice(context)
 }

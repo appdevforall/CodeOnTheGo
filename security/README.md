@@ -8,8 +8,8 @@ the user arms it in Settings → Security.
 
 ## Triggers (when armed)
 
-Owned by `SecurityController`. `InstantHide.register`, called from `IDEApplication`, mounts one on
-every activity through `ActivityLifecycleCallbacks` and wraps its window callback to see its input, so
+Owned by `InstantHide` and one `SecurityController` per activity. `InstantHide.register`, called from
+`IDEApplication`, mounts one on every activity through `ActivityLifecycleCallbacks` and wraps its window callback to see its input, so
 the triggers are live on every screen whatever its base class, the terminal included. Settings is
 `InstantHide.GesturesExempt` only while the page with the Instant Hide switch is on show (read at each
 trigger), so arming the feature there does not hide it; every other Settings page hides as any screen
@@ -19,13 +19,15 @@ does. Arming or disarming starts or stops the triggers at once on every open win
 - **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
   Once hidden, the window gets a cancel in place of each touch, so the rest of the tap that hid clicks
   nothing under the first finger (`InputWatcher`).
-- **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
-  pause races the broadcast).
+- **Screen off** (`ACTION_SCREEN_OFF` broadcast). `InstantHide` registers one receiver on the Application,
+  only while armed and only in the IDE's process, so it works with every screen paused, and with none open
+  while a build or the terminal keeps the process alive after its task was swiped away. It does not hide
+  when every open screen is exempt. See Known limits for a process that is not running.
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright
   reading, so a phone already face down when a screen opens (held overhead, lying on your back) does
   not fire.
 
-Any trigger calls `triggerInstantHide()`: set the hidden-state flag (one that can't be saved does not
+Any trigger calls `InstantHide.hide`: set the hidden-state flag (one that can't be saved does not
 stop the hide), swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
 then `InstantHide.showDisguise`: launch `CryptogramActivity` (`NEW_TASK | CLEAR_TASK`), remove the app's
@@ -166,6 +168,13 @@ boot. Until then Instant Hide reads as off and does nothing (`SecurityPreference
 every process reads the real settings, even one started before the unlock, whose shared `prefManager`
 stays on the empty device-protected storage.
 
+Screen off needs the IDE's process. Android can end it once the user leaves the app, and nothing then
+listens. Since Android 14 it also holds the broadcast back from a cached process, one with no screen on
+show and no foreground service, until the process next runs, if it ever does. Until then the launcher keeps
+the IDE's name and icon. An app armed when the phone restarts listens once its process starts after the
+unlock, or else once a screen of its opens. Settings says to hide before leaving the app
+(`StoppedAppNotice`).
+
 The three-finger tap is seen on an activity's own window only: a dialog or popup over it takes its own
 touches. The screen-off and face-down triggers still work there. The Security page says so in bold red,
 and to close it first with Back or its Cancel button (`DialogsWarning`). A short progress sheet
@@ -176,12 +185,12 @@ and to close it first with Back or its Cancel button (`DialogsWarning`). A short
 | File | Role |
 |---|---|
 | `GestureDetectorHelper.kt` | Three-finger tap + slow-double-three-finger-tap detectors (unit-tested). |
-| `InstantHide.kt` | Mounts a controller on every activity and redirects to the disguise while hidden. |
+| `InstantHide.kt` | Mounts a controller on every activity, listens for the screen going off, hides, and redirects to the disguise while hidden. |
 | `FaceDownDetector.kt` | When a gravity reading completes a flip to face down (unit-tested). |
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
-| `SecurityController.kt` | Owns the three triggers and the `FLAG_SECURE` policy. |
+| `SecurityController.kt` | One activity's three-finger tap, face-down sensor and `FLAG_SECURE`. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` magic-file check. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |

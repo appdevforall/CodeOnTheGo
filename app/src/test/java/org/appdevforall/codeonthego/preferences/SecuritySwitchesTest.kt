@@ -98,6 +98,9 @@ class SecuritySwitchesTest {
 	@Test
 	fun `the screen reader warning shows all of its summary`() = checkWholeSummary(ScreenReaderWarning())
 
+	@Test
+	fun `the stopped app notice shows all of its summary`() = checkWholeSummary(StoppedAppNotice())
+
 	// At font scale 2.0 the summary uses 9 of the standard row's 10 lines on a 412 dp phone, and a
 	// narrower phone needs more; the last sentence, on unsaved changes, is the one that would go.
 	@Test
