@@ -68,6 +68,25 @@ class InstallProgressTrackerTest {
 		assertThat(tracker.snapshot().percent).isEqualTo(99)
 	}
 
+	@Test
+	fun `templates and plugins are done only when the bundled add-ons are too`() {
+		val addon = "plugins/a.cgp"
+		val tracker = InstallProgressTracker(sizes + (addon to 10L))
+		val status = {
+			tracker
+				.snapshot()
+				.steps
+				.single { it.step == SetupStep.TEMPLATES_AND_PLUGINS }
+				.status
+		}
+
+		SetupStep.TEMPLATES_AND_PLUGINS.entries.forEach(tracker::finish)
+		assertThat(status()).isEqualTo(SetupStepStatus.RUNNING)
+
+		tracker.finish(addon)
+		assertThat(status()).isEqualTo(SetupStepStatus.DONE)
+	}
+
 	private fun unzipping(bytes: Long) = ProgressType.Unzipping(filesDone = 5, fileCount = 10, bytesDone = bytes, byteCount = 100)
 
 	private fun step(step: SetupStep) = tracker.snapshot().steps.single { it.step == step }

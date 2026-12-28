@@ -185,6 +185,10 @@ class AssetsInstallationHelperTest {
 		every { Brotli4jLoader.ensureAvailability() } just Runs
 		every { PrebuiltLibraries.fromAssets(any()) } returns null
 
+		every { ctx.filesDir } returns tempFolder.root
+		every { SplitAssetsInstaller.listBundledAddons(any()) } returns emptyList()
+		every { SplitAssetsInstaller.installedAddons() } returns emptyList()
+
 		coEvery { SplitAssetsInstaller.preInstall(any(), any()) } just Runs
 		// The real one needs Environment.init().
 		coEvery { SplitAssetsInstaller.postInstall(any(), any()) } just Runs
