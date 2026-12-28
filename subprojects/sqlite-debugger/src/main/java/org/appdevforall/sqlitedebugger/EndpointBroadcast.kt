@@ -67,7 +67,7 @@ internal object EndpointBroadcast {
 				context.registerReceiver(receiver, filter)
 			}
 		} catch (e: Exception) {
-			Log.w(TAG, "could not listen for Code on the Go's requests to send the endpoint again", e)
+			Log.w(TAG, "could not listen for requests from ${ideName(context)} to send the endpoint again", e)
 		}
 	}
 
@@ -97,7 +97,19 @@ internal object EndpointBroadcast {
 					.putExtra(EXTRA_SENDER, sender)
 			context.sendBroadcast(intent)
 		} catch (e: Exception) {
-			Log.w(TAG, "could not send the endpoint to Code on the Go", e)
+			Log.w(TAG, "could not send the endpoint to ${ideName(context)}", e)
 		}
 	}
+
+	/**
+	 * The IDE's name for log lines, read from the installed IDE: a custom copy keeps the package name but has its
+	 * own label (ADFA-7886). Never throws: "the IDE" when it is not installed.
+	 */
+	fun ideName(context: Context): String =
+		try {
+			val pm = context.packageManager
+			pm.getApplicationLabel(pm.getApplicationInfo(COGO_PACKAGE, 0)).toString()
+		} catch (e: Exception) {
+			"the IDE"
+		}
 }

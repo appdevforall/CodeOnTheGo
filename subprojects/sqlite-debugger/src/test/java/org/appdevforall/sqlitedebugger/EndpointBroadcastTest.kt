@@ -3,6 +3,8 @@ package org.appdevforall.sqlitedebugger
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -62,6 +64,28 @@ class EndpointBroadcastTest {
 		assertThat(again.`package`).isEqualTo("org.appdevforall.codeonthego")
 		assertThat(again.getStringExtra("token")).isEqualTo("tok-en_1")
 		assertThat(again.getIntExtra("port", 0)).isEqualTo(5555)
+	}
+
+	@Test
+	fun `the IDE's name is the label of the installed app, special characters included`() {
+		val app = ApplicationProvider.getApplicationContext<Application>()
+		val ide =
+			PackageInfo().apply {
+				packageName = EndpointBroadcast.COGO_PACKAGE
+				applicationInfo =
+					ApplicationInfo().apply {
+						packageName = EndpointBroadcast.COGO_PACKAGE
+						nonLocalizedLabel = "Tom & Ana's \"50%\" IDE"
+					}
+			}
+		shadowOf(app.packageManager).installPackage(ide)
+
+		assertThat(EndpointBroadcast.ideName(app)).isEqualTo("Tom & Ana's \"50%\" IDE")
+	}
+
+	@Test
+	fun `without the IDE installed its name is the IDE`() {
+		assertThat(EndpointBroadcast.ideName(ApplicationProvider.getApplicationContext())).isEqualTo("the IDE")
 	}
 
 	private fun endpointBroadcasts(app: Application) =

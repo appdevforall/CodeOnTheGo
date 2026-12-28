@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import moe.shizuku.manager.ShizukuSettings.LaunchMethod
 import moe.shizuku.manager.model.ServiceStatus
+import org.appdevforall.codeonthego.app.BaseApplication.Companion.baseInstance
+import org.appdevforall.codeonthego.resources.R
 import org.slf4j.LoggerFactory
 import rikka.shizuku.Shizuku
 import kotlin.coroutines.cancellation.CancellationException
@@ -95,7 +97,7 @@ object ShizukuState {
 				logger.error(
 					"Failed to check GRANT_RUNTIME_PERMISSIONS permission." +
 						" Is the cotg_server process running?" +
-						" Is the process running from an earlier installation of Code On the Go?" +
+						" Is the process running from an earlier installation of ${baseInstance.getString(R.string.app_name)}?" +
 						" uid=" + uid +
 						" apiVersion=" + apiVersion +
 						" patchVersion=" + patchVersion +
