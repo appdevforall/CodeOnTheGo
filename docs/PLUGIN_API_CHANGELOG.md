@@ -47,9 +47,9 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   With `ide.environment.write`, `IdeFileService` and `IdeArchiveService` can also write to and delete from
   `$HOME/maven/localMvnRepository`, the libraries that builds use without a connection. Get it with
   `environmentService.getAndroidHomeDirectory().resolveSibling("maven/localMvnRepository")`, not from
-  `getAppFilesDir()`: that path starts with `/data/user/0`, and the IDE refuses it. Installing an app update can unpack that folder again, which removes what a
-  plugin added: check for your files, and offer to install them again. An older IDE refuses the write
-  (`SecurityException`, as `ExtractResult.Failure` from `extract`). Floor `plugin.min_ide_version` at `YY.WW`.
+  `getAppFilesDir()`: that path starts with `/data/user/0`, and the IDE refuses it. If the IDE's setup runs again,
+  it replaces that folder, which removes what a plugin added: check for your files, and offer to install them again.
+  An older IDE refuses the write (`SecurityException`, as `ExtractResult.Failure` from `extract`). Floor `plugin.min_ide_version` at `YY.WW`.
 - **added — Render the project's SQL templates for the SQLite debugger** _(ADFA-7302)_ **[verified]**
   `SqlTemplateService.render(templatePath, variables, functions, timeoutMillis)` renders a Pebble template of the open
   project (a path relative to its root, ending in `.peb`, inside it once links are resolved) and returns the SQL, at
