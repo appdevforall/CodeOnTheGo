@@ -21,12 +21,38 @@ class SelfSignedCertTest {
 		assertThat(actual.time / 1000).isEqualTo(expected.time / 1000)
 	}
 
+	private fun <T> withDefaultLocale(
+		locale: Locale,
+		block: () -> T,
+	): T {
+		val original = Locale.getDefault()
+		Locale.setDefault(locale)
+		return try {
+			block()
+		} finally {
+			Locale.setDefault(original)
+		}
+	}
+
+	// Conscrypt, which Robolectric installs for the whole JVM, computes the dates with the default
+	// locale's calendar while parsing. Re-parse the encoded bytes in a Gregorian locale so the
+	// tests check what we encoded, not how the installed provider reads it.
+	private fun reparse(cert: X509Certificate): X509Certificate =
+		withDefaultLocale(Locale.ROOT) {
+			CertificateFactory
+				.getInstance("X.509")
+				.generateCertificate(cert.encoded.inputStream()) as X509Certificate
+		}
+
 	@Test
 	fun `generated certificate round-trips through CertificateFactory and verifies`() {
 		val keyPair = rsaKeyPair()
 		val notBefore = Date(0)
 		val notAfter = Date(4102444800000) // 2100-01-01, exercises the GeneralizedTime branch
-		val cert = generateSelfSignedCert(keyPair, "C=US, O=Test Org, CN=test", BigInteger.ONE, notBefore, notAfter)
+		val cert =
+			reparse(
+				generateSelfSignedCert(keyPair, "C=US, O=Test Org, CN=test", BigInteger.ONE, notBefore, notAfter),
+			)
 
 		cert.verify(keyPair.public)
 		assertThat(cert.subjectX500Principal.name).contains("CN=test")
@@ -41,30 +67,20 @@ class SelfSignedCertTest {
 		val keyPair = rsaKeyPair()
 		val notBefore = Date(0)
 		val notAfter = Date(2461449600L * 1000)
-		val original = Locale.getDefault()
-		val generated =
-			try {
-				// Thai triggers a Buddhist (non-Gregorian) Calendar from Calendar.getInstance()
-				// unless Locale.ROOT is passed explicitly - see derTime in SelfSignedCert.kt.
-				Locale.setDefault(
-					Locale
-						.Builder()
-						.setLanguage("th")
-						.setRegion("TH")
-						.build(),
-				)
-				generateSelfSignedCert(keyPair, "CN=00", BigInteger.ONE, notBefore, notAfter)
-			} finally {
-				Locale.setDefault(original)
-			}
-
-		// Conscrypt, which Robolectric installs for the whole JVM, computes the dates with the
-		// default locale's calendar while parsing. Re-parse the encoded bytes in the original
-		// locale so this checks what we encoded, not how the installed provider reads it.
+		// Thai triggers a Buddhist (non-Gregorian) Calendar from Calendar.getInstance()
+		// unless Locale.ROOT is passed explicitly - see derTime in SelfSignedCert.kt.
+		val thai =
+			Locale
+				.Builder()
+				.setLanguage("th")
+				.setRegion("TH")
+				.build()
 		val cert =
-			CertificateFactory
-				.getInstance("X.509")
-				.generateCertificate(generated.encoded.inputStream()) as X509Certificate
+			reparse(
+				withDefaultLocale(thai) {
+					generateSelfSignedCert(keyPair, "CN=00", BigInteger.ONE, notBefore, notAfter)
+				},
+			)
 
 		cert.verify(keyPair.public)
 		assertSameInstant(cert.notBefore, notBefore)
@@ -76,7 +92,7 @@ class SelfSignedCertTest {
 		val keyPair = rsaKeyPair()
 		val notBefore = Date(-946771200000) // 1940-01-01
 		val notAfter = Date(0)
-		val cert = generateSelfSignedCert(keyPair, "CN=test", BigInteger.ONE, notBefore, notAfter)
+		val cert = reparse(generateSelfSignedCert(keyPair, "CN=test", BigInteger.ONE, notBefore, notAfter))
 
 		cert.verify(keyPair.public)
 		assertSameInstant(cert.notBefore, notBefore)
