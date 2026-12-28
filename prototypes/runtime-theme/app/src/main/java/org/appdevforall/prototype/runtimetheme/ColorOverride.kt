@@ -3,6 +3,8 @@ package org.appdevforall.prototype.runtimetheme
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.AssetManager
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.content.res.loader.ResourcesLoader
 import android.content.res.loader.ResourcesProvider
 import android.os.Build
@@ -49,8 +51,19 @@ object ColorOverride {
 			val apk = writeApk(context, table)
 			if (method == Method.REPLACE) replace(assets, apk) else append(assets, apk)
 		}
-		@Suppress("DEPRECATION")
-		context.resources.updateConfiguration(context.resources.configuration, context.resources.displayMetrics)
+		flushCaches(context.resources)
+	}
+
+	/**
+	 * A color or drawable cached before the swap keeps its old value. Android 9 does not notice
+	 * that the assets changed, so report a font-scale change, which empties every cache.
+	 */
+	@Suppress("DEPRECATION")
+	private fun flushCaches(resources: Resources) {
+		val real = Configuration(resources.configuration)
+		val other = Configuration(real).apply { fontScale = real.fontScale + 0.01f }
+		resources.updateConfiguration(other, resources.displayMetrics)
+		resources.updateConfiguration(real, resources.displayMetrics)
 	}
 
 	private fun writeApk(
@@ -112,6 +125,7 @@ object ColorOverride {
 		context.resources.addLoaders(current)
 		if (palette == Palette.BUILT_IN) {
 			current.clearProviders()
+			flushCaches(context.resources)
 			return
 		}
 		val file = File(context.cacheDir, "theme.arsc")
@@ -120,5 +134,6 @@ object ColorOverride {
 		ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
 			current.providers = listOf(ResourcesProvider.loadFromTable(fd, null))
 		}
+		flushCaches(context.resources)
 	}
 }

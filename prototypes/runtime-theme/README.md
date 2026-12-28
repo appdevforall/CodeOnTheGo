@@ -26,15 +26,22 @@ Each builds a resource table holding only the new colors (`ColorTable.kt`).
 | 3. Replace our package, `-v28` config | 28+ | Repeated changes and reset work |
 | 4. `ResourcesLoader` | 30+ | Works; the supported API |
 
-**Device results: none yet.** The expectations come from reading AOSP `AssetManager2::FindEntry`
-and `ResTable_config::isBetterThan` (android-9.0.0_r61, android-10.0.0_r47).
+The expectations came from reading AOSP `AssetManager2::FindEntry` and
+`ResTable_config::isBetterThan` (android-9.0.0_r61, android-10.0.0_r47).
 
-## Checked so far
+## Device results
 
-- Builds; `aapt2 dump resources` reads the generated table.
-- Robolectric (API 28): methods 1-3 run, and method 3 survives repeated changes. This is not
-  evidence about real Android: it passes method 1, which the Android 9 source says should fail.
-- Method 4 has not run: Robolectric stops on an internal assertion.
+Round 1 (d3b2018; no hidden-API bypass, no cache flush). API 28, 30 and 37; no API 29 phone.
+
+- 1: no effect.
+- 2: partly applies once; fully applies after an app restart.
+- 3: blocked everywhere (`NoSuchMethodException` for `loadFromPath` and `setApkAssets`). Apps
+  targeting API 28+ cannot reach these without a bypass.
+- 4: all reads pass on API 30 and 37. On API 37 some buttons kept their old color.
+
+Round 2 (bypass as in `IDEApplication`, plus a cache flush): not run yet.
+
+Robolectric passed methods 1-3, so it is no evidence here.
 
 ## Findings
 
@@ -46,7 +53,7 @@ and `ResTable_config::isBetterThan` (android-9.0.0_r61, android-10.0.0_r47).
 
 ## Cost if method 3 holds
 
-- Hidden API on 28-29 (`ApkAssets`, `setApkAssets`); reachable because targetSdk is 28.
+- Hidden API on 28-29 (`ApkAssets`, `setApkAssets`); needs HiddenApiBypass, which CoGo already uses.
 - Every activity applies the table before inflating, then is recreated on a change.
 - Colors only. Fonts, images and sounds need their own route.
 - Colors written as literals in XML or code are not reached.

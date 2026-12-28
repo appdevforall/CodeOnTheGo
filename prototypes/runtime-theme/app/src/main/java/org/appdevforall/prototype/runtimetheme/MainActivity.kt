@@ -28,6 +28,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 class MainActivity : AppCompatActivity() {
 	private val prefs by lazy { getSharedPreferences("proto", MODE_PRIVATE) }
@@ -174,5 +175,10 @@ class MainActivity : AppCompatActivity() {
 
 	private companion object {
 		const val TAG = "ThemeProto"
+
+		init {
+			// As IDEApplication does; without it Android 9 hides what method 3 calls.
+			HiddenApiBypass.setHiddenApiExemptions("")
+		}
 	}
 }

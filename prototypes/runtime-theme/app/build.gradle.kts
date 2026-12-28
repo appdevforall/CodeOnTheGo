@@ -29,4 +29,5 @@ dependencies {
 	implementation(platform("androidx.compose:compose-bom:2024.02.00"))
 	implementation("androidx.compose.material3:material3")
 	implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
+	implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
 }
