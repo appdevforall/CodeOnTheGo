@@ -71,6 +71,21 @@ public class JniQueryTest {
 		long srv = NativeBridge.openServer(bytes, false);
 		check(srv != 0, "server handle");
 
+		// the statements query's description names for a slow or damaged database (ADFA-7867)
+		check(q(srv, "EXPLAIN QUERY PLAN SELECT s FROM t WHERE id = 2").rows.get(0)[3].toString().startsWith("SCAN t"), "a full scan in the plan");
+		eq(q(srv, "PRAGMA integrity_check").rows.get(0)[0], "ok", "integrity_check");
+		eq(q(srv, "PRAGMA foreign_key_check").rows.size(), 0, "no foreign key broken yet");
+		// created after srv read the schema: these PRAGMAs do not notice that themselves
+		eq(Helper.exec(app, "CREATE TABLE orphan(id INTEGER PRIMARY KEY, t_id INTEGER REFERENCES orphan(id))"), 0, "create orphan");
+		eq(Helper.exec(app, "INSERT INTO orphan VALUES(4, 4), (5, 99)"), 0, "the app does not enforce foreign keys");
+		List<Object[]> broken = q(srv, "PRAGMA foreign_key_check").rows;
+		eq(broken.size(), 1, "one broken row");
+		eq(Arrays.asList(broken.get(0)), Arrays.<Object> asList("orphan", 5L, "orphan", 0L), "its table, rowid, parent and key");
+		eq(Helper.exec(app, "CREATE TABLE late(a UNIQUE REFERENCES orphan(id))"), 0, "create late");
+		eq(q(srv, "/* c */ pragma index_list(late)").rows.size(), 1, "index_list of a new table");
+		eq(Helper.exec(app, "DROP TABLE late"), 0, "drop late");
+		eq(Helper.exec(app, "DROP TABLE orphan"), 0, "drop orphan");
+
 		// value types
 		Result r = q(srv, "SELECT id, r, s, b FROM t WHERE id < 10 ORDER BY id");
 		eq(Arrays.asList(r.columns), Arrays.asList("id", "r", "s", "b"), "columns");
@@ -1185,7 +1200,7 @@ public class JniQueryTest {
 			int kind = b.getInt(at + 4);
 			if (kind == 1) {
 				lastSeq = b.getLong(at + 8);
-				lastSql = new String(buf, at + 80, b.getInt(at + 52), StandardCharsets.UTF_8);
+				lastSql = new String(buf, at + 96, b.getInt(at + 52), StandardCharsets.UTF_8);
 			}
 			if (kind == 4) {
 				rowExec = b.getLong(at + 72);

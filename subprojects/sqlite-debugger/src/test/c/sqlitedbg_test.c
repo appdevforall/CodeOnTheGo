@@ -22,7 +22,8 @@
 #include "sqlitedbg.h"
 
 _Static_assert(offsetof(sqlitedbg_event_record, execution_id) == 72, "execution_id offset");
-_Static_assert(sizeof(sqlitedbg_event_record) == 80, "event record size");
+_Static_assert(offsetof(sqlitedbg_event_record, full_scan_steps) == 80, "counters offset");
+_Static_assert(sizeof(sqlitedbg_event_record) == 96, "event record size");
 
 static int g_failures;
 static int g_checks;
@@ -80,6 +81,7 @@ typedef struct ev {
 	uint64_t seq, conn;
 	int64_t tid, time_ns, duration_ns, rows, changes;
 	uint64_t exec_id;
+	uint32_t scans, sorts, auto_rows, vm;
 	char sql[MAX_ROW_DATA + 8];  // SQL text, or a row's data for SQLITEDBG_EVENT_ROW
 	uint32_t data_bytes;
 } ev;
@@ -117,6 +119,12 @@ static void read_all(uint64_t after, batch *b) {
 		// rows and changes are -1 where they do not apply
 		if (rec->kind != SQLITEDBG_EVENT_PROFILE && rec->kind != SQLITEDBG_EVENT_ROW) CHECK_EQ(rec->rows, -1);
 		if (rec->kind != SQLITEDBG_EVENT_PROFILE) CHECK_EQ(rec->changes, -1);
+		if (rec->kind != SQLITEDBG_EVENT_PROFILE || rec->rows == -1) {
+			CHECK_EQ(rec->full_scan_steps, SQLITEDBG_COUNTER_UNKNOWN);
+			CHECK_EQ(rec->sorts, SQLITEDBG_COUNTER_UNKNOWN);
+			CHECK_EQ(rec->auto_index_rows, SQLITEDBG_COUNTER_UNKNOWN);
+			CHECK_EQ(rec->vm_steps, SQLITEDBG_COUNTER_UNKNOWN);
+		}
 		prev = rec->seq;
 		ev *e = &b->events[i];
 		e->kind = rec->kind;
@@ -129,6 +137,10 @@ static void read_all(uint64_t after, batch *b) {
 		e->rows = rec->rows;
 		e->changes = rec->changes;
 		e->exec_id = rec->execution_id;
+		e->scans = rec->full_scan_steps;
+		e->sorts = rec->sorts;
+		e->auto_rows = rec->auto_index_rows;
+		e->vm = rec->vm_steps;
 		e->data_bytes = rec->data_bytes;
 		memcpy(e->sql, (const char *)buf + off + sizeof *rec, rec->data_bytes);
 		e->sql[rec->data_bytes] = 0;
@@ -204,6 +216,11 @@ extern uint32_t sqlitedbg_test_max_row_bytes(void);  // likewise
 
 static sqlitedbg_config g_config = {BUFFER_BYTES, MAX_SQL};
 static sqlite3 *g_main;
+
+static void step_to_done(sqlite3_stmt *st) {
+	while (sqlite3_step(st) == SQLITE_ROW) {
+	}
+}
 
 static void test_install(void) {
 	sqlite3 *srv = NULL;
@@ -684,6 +701,73 @@ static void test_changes(void) {
 		CHECK_EQ(e->rows, want[i].rows);
 	}
 	batch_free(&b);
+}
+
+// The PROFILE counters (ADFA-7867) are one run's, not the sum SQLite keeps over a statement's runs.
+static void test_counters(void) {
+	exec_ok(g_main, "CREATE TABLE k1(a, b); CREATE TABLE k2(a, b)");
+	exec_ok(g_main, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50) "
+	                "INSERT INTO k1 SELECT i, i FROM n");
+	exec_ok(g_main, "INSERT INTO k2 SELECT * FROM k1");
+	uint64_t cur = cursor_now();
+	batch b;
+	exec_ok(g_main, "SELECT b FROM k1 WHERE a = 7");
+	exec_ok(g_main, "SELECT b FROM k1 ORDER BY b DESC LIMIT 1");
+	exec_ok(g_main, "SELECT k1.b FROM k1, k2 WHERE k1.a = k2.a");
+	exec_ok(g_main, "SELECT count(*) FROM k1");
+	exec_ok(g_main, "CREATE INDEX k1a ON k1(a)");
+	exec_ok(g_main, "SELECT b FROM k1 WHERE a = 7 /* indexed */");
+	read_all(cur, &b);
+	const ev *scan = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT b FROM k1 WHERE a = 7");
+	const ev *sort = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT b FROM k1 ORDER BY b DESC LIMIT 1");
+	const ev *join = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT k1.b FROM k1, k2 WHERE k1.a = k2.a");
+	const ev *indexed = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT b FROM k1 WHERE a = 7 /* indexed */");
+	const ev *count = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT count(*) FROM k1");
+	CHECK(scan && sort && join && indexed && count);
+	if (count) CHECK_EQ(count->scans, 0);  // one instruction counts the table: said in get_events' description
+	if (scan && sort && join && indexed) {
+		CHECK_EQ(scan->scans, 49);
+		CHECK_EQ(scan->sorts, 0);
+		CHECK_EQ(scan->auto_rows, 0);
+		CHECK_EQ(sort->sorts, 1);
+		CHECK_EQ(join->auto_rows, 49);  // of 50: SQLite counts the steps between rows, as in a scan
+		CHECK_EQ(indexed->scans, 0);
+		CHECK(indexed->vm > 0 && indexed->vm < scan->vm);
+	}
+	batch_free(&b);
+
+	// one prepared statement run three times, the last run abandoned after its first row
+	const char *sql = "SELECT b FROM k2 WHERE b > 0";
+	sqlite3_stmt *st;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &st, NULL), SQLITE_OK);
+	cur = cursor_now();
+	step_to_done(st);
+	sqlite3_reset(st);
+	step_to_done(st);
+	sqlite3_reset(st);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	sqlite3_reset(st);
+	// the app zeroes the counts in the middle of a run: unknown, not a huge number
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	sqlite3_stmt_status(st, SQLITE_STMTSTATUS_FULLSCAN_STEP, 1);
+	sqlite3_stmt_status(st, SQLITE_STMTSTATUS_VM_STEP, 1);
+	sqlite3_reset(st);
+	sqlite3_finalize(st);
+	read_all(cur, &b);
+	const ev *run[4];
+	for (size_t i = 0; i < 4; i++) CHECK((run[i] = nth_event(&b, SQLITEDBG_EVENT_PROFILE, sql, i)) != NULL);
+	if (run[0] && run[1] && run[2] && run[3]) {
+		CHECK_EQ(run[0]->scans, 49);
+		CHECK_EQ(run[1]->scans, 49);
+		CHECK_EQ(run[1]->vm, run[0]->vm);
+		CHECK_EQ(run[2]->scans, 0);
+		CHECK(run[2]->vm > 0 && run[2]->vm < run[0]->vm);
+		CHECK_EQ(run[3]->scans, SQLITEDBG_COUNTER_UNKNOWN);
+		CHECK_EQ(run[3]->vm, SQLITEDBG_COUNTER_UNKNOWN);
+		CHECK_EQ(run[3]->sorts, 0);
+	}
+	batch_free(&b);
+	exec_ok(g_main, "DROP TABLE k1; DROP TABLE k2");
 }
 
 // The first value of a ROW event, as an int (INTEGER) or its first byte (TEXT).
@@ -1348,11 +1432,6 @@ static void test_execution_id(void) {
 
 	sqlitedbg_set_client_connected(0);
 	sqlitedbg_set_row_capture(0, 0, 0);
-}
-
-static void step_to_done(sqlite3_stmt *st) {
-	while (sqlite3_step(st) == SQLITE_ROW) {
-	}
 }
 
 // The events of one statement text, after the run: how many STATEMENTs, PROFILEs and ROWs there are,
@@ -2608,12 +2687,13 @@ static int write_row_data(FILE *f, const unsigned char *d, size_t n) {
 	return off == n;
 }
 
-// seq, kind, connection, thread, time, duration, flags, rows, changes, execution id, then the SQL or the row data.
+// seq, kind, connection, thread, time, duration, flags, rows, changes, execution id, the four counters, then the
+// SQL or the row data.
 static int write_tsv_row(FILE *f, const sqlitedbg_event_record *r, const char *data) {
-	fprintf(f, "%llu\t%u\t%llu\t%lld\t%lld\t%lld\t%u\t%lld\t%lld\t%llu\t", (unsigned long long)r->seq, r->kind,
+	fprintf(f, "%llu\t%u\t%llu\t%lld\t%lld\t%lld\t%u\t%lld\t%lld\t%llu\t%u\t%u\t%u\t%u\t", (unsigned long long)r->seq, r->kind,
 	        (unsigned long long)r->connection_id, (long long)r->thread_id, (long long)r->time_ns,
 	        (long long)r->duration_ns, r->flags, (long long)r->rows, (long long)r->changes,
-	        (unsigned long long)r->execution_id);
+	        (unsigned long long)r->execution_id, r->full_scan_steps, r->sorts, r->auto_index_rows, r->vm_steps);
 	int ok = 1;
 	if (r->kind == SQLITEDBG_EVENT_ROW) ok = write_row_data(f, (const unsigned char *)data, r->data_bytes);
 	else fprintf(f, "%.*s", (int)r->data_bytes, data);
@@ -2762,6 +2842,7 @@ int main(int argc, char **argv) {
 		test_rows();
 		test_internal_rows();
 		test_changes();
+		test_counters();
 		test_interleaved_rows();
 		test_row_limits();
 		test_review_fixes();

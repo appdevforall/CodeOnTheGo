@@ -8,6 +8,7 @@ import org.appdevforall.sqlitedebugger.engine.EventKind
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.ServerConnection
+import org.appdevforall.sqlitedebugger.engine.StatementCounters
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -504,7 +505,9 @@ class DatabaseTools internal constructor(
 			tool(
 				"query",
 				"Run a query",
-				"Runs one read-only SQL statement. Returns at most max_rows rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS), " +
+				"Runs one read-only SQL statement, also EXPLAIN QUERY PLAN (why it is slow), PRAGMA integrity_check and " +
+					"PRAGMA foreign_key_check (damaged data). Returns at most max_rows rows (default $DEFAULT_MAX_ROWS, at most " +
+					"$MAX_ROWS), " +
 					"with each column's declared_type in column_types (null for an expression; cut to at most 256 bytes, " +
 					"as are column names). $VALUES_NOTE " +
 					"TEXT cells are cut at $MAX_TEXT_BYTES bytes and BLOBs at $MAX_BLOB_BYTES: $CUT_CELLS_NOTE " +
@@ -728,7 +731,8 @@ class DatabaseTools internal constructor(
 			tool(
 				"get_events",
 				"Get SQL events",
-				"Returns the SQL the app ran, oldest first, after the cursor. Pass the returned next as after and the returned run " +
+				"Returns the SQL the app ran, with each statement's time and cost (full_scan_steps, sorts), oldest first, " +
+					"after the cursor. Pass the returned next as after and the returned run " +
 					"as run to continue; dropped counts events that left the buffer unread. reset true means the app restarted " +
 					"(run differs, or after is past the newest event), and events are read from the start. " +
 					"The first call starts recording bound values into the SQL; " +
@@ -736,7 +740,12 @@ class DatabaseTools internal constructor(
 					"watching. " +
 					"kind is statement (one starts; a trigger's SQL starts with --), profile (one finished: duration_nanos; rows, the " +
 					"rows it returned; changes, the rows it changed itself, not through triggers, null for a read; null when the " +
-					"statement's start was not seen), close, or row. execution_id names one run of a statement: a statement event's " +
+					"statement's start was not seen; and counters, null then too), close, or row. counters says what the run cost, its " +
+					"triggers included: full_scan_steps, steps through tables or indexes with no index to narrow the search " +
+					"(count(*) with no WHERE is not counted); sorts, sorts no index could spare; auto_index_rows, rows put in an " +
+					"index SQLite built for that run only, because a join had none; vm_steps, the instructions SQLite ran. High " +
+					"counts for few rows suggest a missing index: check with explain_query_plan or EXPLAIN QUERY PLAN. " +
+					"execution_id names one run of a statement: a statement event's " +
 					"own seq, and on that run's profile and row events the same number, so rows of statements stepped in turn " +
 					"are told apart by it. It is null for close, a trigger's statements, a statement an app function runs inside a " +
 					"callback (its SQL also starts with --), an EXPLAIN's profile, and a statement whose start was not seen; a " +
@@ -2459,6 +2468,7 @@ class DatabaseTools internal constructor(
 					.put("rows", e.rows?.let { encodeLong(it) } ?: JSONObject.NULL)
 					.put("changes", e.changes?.let { encodeLong(it) } ?: JSONObject.NULL)
 					.put("rows_cut", e.rowsCut)
+					.put("counters", e.counters?.let { encodeCounters(it) } ?: JSONObject.NULL)
 			}
 
 			EventKind.ROW -> {
@@ -2478,6 +2488,13 @@ class DatabaseTools internal constructor(
 		}
 		return out
 	}
+
+	private fun encodeCounters(c: StatementCounters): JSONObject =
+		JSONObject()
+			.put("full_scan_steps", c.fullScanSteps ?: JSONObject.NULL)
+			.put("sorts", c.sorts ?: JSONObject.NULL)
+			.put("auto_index_rows", c.autoIndexRows ?: JSONObject.NULL)
+			.put("vm_steps", c.vmSteps ?: JSONObject.NULL)
 
 	private fun encodeResult(
 		result: QueryResult,
