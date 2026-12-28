@@ -22,12 +22,14 @@ object GradleJarLinks {
 	 * Makes every jar named in [GRADLE_LINKED_JARS_FILE] readable in [gradleHome]. Jars that already are
 	 * stay as they are, so this can run at any time. Does nothing when the distribution has no list.
 	 *
-	 * Handles every jar before it throws, so one that is missing does not cost the others theirs.
+	 * Handles every jar before it throws, so one that is missing or cannot be placed does not cost the
+	 * others theirs. The first failure is thrown; the rest are its suppressed exceptions.
 	 *
 	 * @param gradleHome exists so tests can point at a fake distribution, as does [repository].
 	 * @param createLink exists so tests can force the copy fallback.
 	 * @return the number of jars linked or copied by this call.
 	 * @throws FileNotFoundException if the library lacks a jar.
+	 * @throws IOException if a jar can be neither linked nor copied.
 	 * @throws IllegalArgumentException if the list is malformed.
 	 */
 	@Synchronized
@@ -44,12 +46,23 @@ object GradleJarLinks {
 			parseGradleLinkedJars(String(Files.readAllBytes(list), Charsets.UTF_8))
 				.filterNot { Files.isRegularFile(gradleHome.resolve(it.link)) }
 		val (present, missing) = unresolved.partition { Files.isRegularFile(repository.resolve(it.target)) }
-		present.forEach { place(gradleHome.resolve(it.link), repository.resolve(it.target), createLink) }
-
+		val failures = mutableListOf<IOException>()
 		if (missing.isNotEmpty()) {
-			throw FileNotFoundException(
-				"Gradle cannot start: $repository lacks ${missing.joinToString { it.target }}",
-			)
+			failures +=
+				FileNotFoundException(
+					"Gradle cannot start: $repository lacks ${missing.joinToString { it.target }}",
+				)
+		}
+		present.forEach {
+			try {
+				place(gradleHome.resolve(it.link), repository.resolve(it.target), createLink)
+			} catch (e: IOException) {
+				failures += IOException("Gradle cannot start: could not link or copy ${it.link}", e)
+			}
+		}
+		failures.firstOrNull()?.let { first ->
+			failures.drop(1).forEach(first::addSuppressed)
+			throw first
 		}
 		if (present.isNotEmpty()) {
 			log.info("Linked {} Gradle jars to {}", present.size, repository)

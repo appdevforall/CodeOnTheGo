@@ -112,6 +112,35 @@ class GradleJarLinksTest {
 	}
 
 	@Test
+	fun `jars that cannot be placed are all named, and the others are still linked`() {
+		val inBlocked = listOf("grpc", "guava").map { "lib/plugins/$it.jar" to "x/$it.jar" }
+		list(*inBlocked.toTypedArray(), asm)
+		inLibrary(*inBlocked.toTypedArray(), asm)
+		// A file where lib/plugins should be, so nothing can go in it.
+		File(gradleHome, "lib").mkdirs()
+		File(gradleHome, "lib/plugins").writeText("x")
+
+		val thrown = assertThrows(IOException::class.java) { ensure() }
+
+		assertThat(link(asm).isFile).isTrue()
+		assertThat(thrown).hasMessageThat().contains(inBlocked[0].first)
+		assertThat(thrown.suppressed.single()).hasMessageThat().contains(inBlocked[1].first)
+	}
+
+	@Test
+	fun `a missing jar and one that cannot be placed are both reported`() {
+		list(grpc, asm)
+		inLibrary(grpc)
+		File(gradleHome, "lib").mkdirs()
+		File(gradleHome, "lib/plugins").writeText("x")
+
+		val thrown = assertThrows(FileNotFoundException::class.java) { ensure() }
+
+		assertThat(thrown).hasMessageThat().contains(asm.second)
+		assertThat(thrown.suppressed.single()).hasMessageThat().contains(grpc.first)
+	}
+
+	@Test
 	fun `a jar that cannot be linked is copied`() {
 		list(asm, grpc)
 		inLibrary(asm, grpc)
