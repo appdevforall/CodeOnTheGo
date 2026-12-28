@@ -80,6 +80,17 @@ class AutomaticSyncTest {
 	}
 
 	@Test
+	fun `an automatic sync on a cold open keeps the saved build variant`() {
+		val activity = editorFor(projectMissingLibraryJar())
+
+		activity.initializeProject()
+
+		val sync = nextRequest()!!
+		assertThat(sync.needsGradleSync).isTrue()
+		assertThat(sync.androidParams.variantSelections).containsExactly(":app", "release")
+	}
+
+	@Test
 	fun `a failed or stopped sync for missing library JARs opens the saved model`() {
 		assertThat(shouldOpenSavedModel(SyncReason.MISSING_LIBRARY_JARS, stopped, isClosing = false)).isTrue()
 		assertThat(shouldOpenSavedModel(SyncReason.MISSING_LIBRARY_JARS, failed, isClosing = false)).isTrue()
@@ -141,6 +152,7 @@ class AutomaticSyncTest {
 		val android =
 			AndroidModels.AndroidProject
 				.newBuilder()
+				.setConfiguredVariantName("release")
 				.setVariantDependencies(AndroidModels.VariantDependencies.newBuilder().putLibraries("a", library))
 		val build =
 			GradleModels.GradleBuild

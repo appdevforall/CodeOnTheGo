@@ -19,6 +19,8 @@ package org.appdevforall.codeonthego.tooling.api.sync
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.project.AndroidModels
+import org.appdevforall.codeonthego.project.GradleModels
 import org.appdevforall.codeonthego.tooling.api.sync.ProjectSyncHelper.SyncReason
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -151,6 +153,31 @@ class SyncMetaVersionTest {
 		ProjectSyncHelper.writeSyncMetaSync(meta, metaFile)
 
 		assertThat(metaFile.readBytes()).isEqualTo(meta.toByteArray())
+	}
+
+	@Test
+	fun `saved variant selections are read only from a cache of the current schema`() {
+		val projectDir = seedProject()
+		val android = AndroidModels.AndroidProject.newBuilder().setConfiguredVariantName("release")
+		val app =
+			GradleModels.GradleProject
+				.newBuilder()
+				.setPath(":app")
+				.setAndroidProject(android)
+		val model =
+			GradleModels.GradleBuild
+				.newBuilder()
+				.setRootProject(GradleModels.GradleProject.newBuilder().setPath(":"))
+				.addSubProject(app)
+				.build()
+
+		seedSyncFiles(projectDir, ProjectSyncHelper.SYNC_META_VERSION)
+		ProjectSyncHelper.writeGradleBuildSync(model, ProjectSyncHelper.cacheFileForProject(projectDir))
+		assertThat(runBlocking { ProjectSyncHelper.savedVariantSelections(projectDir) }).containsExactly(":app", "release")
+
+		seedSyncFiles(projectDir, metaVersion = "0")
+		ProjectSyncHelper.writeGradleBuildSync(model, ProjectSyncHelper.cacheFileForProject(projectDir))
+		assertThat(runBlocking { ProjectSyncHelper.savedVariantSelections(projectDir) }).isEmpty()
 	}
 
 	private fun seedProject(): File {

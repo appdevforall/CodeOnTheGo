@@ -319,6 +319,27 @@ object ProjectSyncHelper {
 		}
 
 	/**
+	 * The build variant each Android module was last synced with, by project path, so a sync can keep
+	 * them. Empty when there is no saved model this schema version can read. A variant the build no
+	 * longer has is safe to pass on: the sync falls back to the module's first variant.
+	 *
+	 * @param projectDir The project directory.
+	 */
+	suspend fun savedVariantSelections(projectDir: File): Map<String, String> =
+		withContext(Dispatchers.IO) {
+			if (!areSyncFilesReadable(projectDir) || !isSyncMetaVersionCurrent(syncMetaFileForProject(projectDir))) {
+				return@withContext emptyMap()
+			}
+
+			readGradleBuild(cacheFileForProject(projectDir))
+				.getOrNull()
+				?.subProjectList
+				.orEmpty()
+				.filter { it.hasAndroidProject() && it.androidProject.hasConfiguredVariantName() }
+				.associate { it.path to it.androidProject.configuredVariantName }
+		}
+
+	/**
 	 * Write the Gradle build model. The model files will be written to the root project's
 	 * directory of the provided [org.appdevforall.codeonthego.project.GradleModels.GradleBuild].
 	 *

@@ -1593,12 +1593,9 @@ abstract class ProjectHandlerActivity :
 		val currentVariants = buildVariantsViewModel._buildVariants.value
 
 		// no information about the build variants is available
-		// use the default variant selections
+		// a sync uses the saved model's selections, or else the default ones
 		if (currentVariants == null) {
-			log.debug(
-				"No variant selection information available. " +
-					"Default build variants will be selected.",
-			)
+			log.debug("No variant selection information available.")
 			initializeProject(buildVariants = emptyMap(), forceSync = forceSync)
 			return
 		}
@@ -1650,7 +1647,7 @@ abstract class ProjectHandlerActivity :
 	 * Initialize (sync) the project.
 	 *
 	 * @param buildVariants A map of project paths to the selected build
-	 *    variants.
+	 *    variants. When empty, a sync keeps the variants of the saved model.
 	 */
 	fun initializeProject(
 		buildVariants: Map<String, String>,
@@ -1719,7 +1716,11 @@ abstract class ProjectHandlerActivity :
 			return@launch
 		}
 
-		sendInitRequest(buildService, projectDir, buildVariants, needsSync, syncReason)
+		// A cold open has no selections yet, and a sync without any would save the first variant over
+		// the user's. Read after the sync check, which discards a model of another schema version.
+		val selectedVariants =
+			if (needsSync) buildVariants.ifEmpty { ProjectSyncHelper.savedVariantSelections(projectDir) } else buildVariants
+		sendInitRequest(buildService, projectDir, selectedVariants, needsSync, syncReason)
 	}
 
 	/**
