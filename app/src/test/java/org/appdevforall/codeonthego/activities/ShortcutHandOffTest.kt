@@ -133,6 +133,25 @@ class ShortcutHandOffTest {
 		assertThat(pending.drainArmedBy(closingEditor)?.projectRoot).isEqualTo("/projects/B")
 	}
 
+	// Android 9 and 10 drop REORDER_TO_FRONT when MainActivity roots the task and the new Intent
+	// filterEquals the root's, so the request was lost under Preferences. Each hand-off must differ.
+	@Test
+	fun `each MainActivity hand-off differs from the last, so Android 9 and 10 cannot drop it`() {
+		every { ActionContextProvider.hasEditorInstance() } returns false
+
+		val first = fire()
+		val second = fire()
+
+		assertThat(first.filterEquals(second)).isFalse()
+	}
+
+	@Test
+	fun `an editor hand-off carries no data`() {
+		every { ActionContextProvider.hasEditorInstance() } returns true
+
+		assertThat(fire().data).isNull()
+	}
+
 	private fun tapRecent(location: String) =
 		Robolectric
 			.buildActivity(
