@@ -2,7 +2,10 @@ package org.appdevforall.codeonthego.lsp.kotlin.compiler.index
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
@@ -177,6 +180,44 @@ class KtSymbolIndexCloseTest : KtLspTest() {
 			FileManager.onDocumentClose(DocumentCloseEvent(path))
 		}
 	}
+
+	@OptIn(UnpinnedKtFileAccess::class)
+	@Test
+	fun `a refresh whose waiter was cancelled reads as no cached file`(): Unit =
+		runBlocking {
+			val symbols = jvmIndex()
+			val index =
+				KtSymbolIndex(
+					kind = env.ktSymbolIndex.kind,
+					project = env.project,
+					modules = emptyList(),
+					fileIndex = slowFileIndex(),
+					sourceIndex = symbols,
+					libraryIndex = symbols,
+				)
+			val parsing = CountDownLatch(1)
+			val release = CountDownLatch(1)
+			index.parser = env.ktSymbolIndex.parser
+			index.beforeParsedDocumentPublished = {
+				parsing.countDown()
+				release.await()
+			}
+			val path = openDocument("A.kt")
+			try {
+				// Cancelling a coroutine in await() cancels the shared future itself.
+				val waiter = launch(Dispatchers.Default) { index.refreshCurrentKtFile(path) }
+				assertThat(parsing.await(5, TimeUnit.SECONDS)).isTrue()
+				// The parse can start before the waiter suspends in await().
+				delay(READ_DELAY_MILLIS * 5)
+				waiter.cancelAndJoin()
+
+				assertThat(index.peekLiveKtFile(path)).isNull()
+			} finally {
+				release.countDown()
+				FileManager.onDocumentClose(DocumentCloseEvent(path))
+				index.close()
+			}
+		}
 
 	@OptIn(UnpinnedKtFileAccess::class)
 	@Test

@@ -1038,10 +1038,13 @@ private fun <T> CompletableFuture<T>.getOrCancelled(): T =
 		throw e.cause as? CancellationException ?: e
 	}
 
-/** [CompletableFuture.getNow], with a cancellation inside the future read as no value. A real failure is still thrown. */
+/** [CompletableFuture.getNow], with a cancelled future read as no value. A real failure is still thrown. */
 private fun <T> CompletableFuture<T>.getNowUnlessCancelled(): T? =
 	try {
 		getNow(null)
+	} catch (_: CancellationException) {
+		// A coroutine cancelled in await() cancels the future it waits for.
+		null
 	} catch (e: CompletionException) {
 		if (e.cause is CancellationException) null else throw e
 	}
