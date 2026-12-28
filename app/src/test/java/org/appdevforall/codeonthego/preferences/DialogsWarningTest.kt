@@ -18,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import com.google.android.material.R as MaterialR
 
-/** The security page's warning to close a dialog or menu before the gesture. */
+/** The security page's warning to close a popup menu before the gesture. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class DialogsWarningTest {
@@ -26,7 +26,7 @@ class DialogsWarningTest {
 		ContextThemeWrapper(ApplicationProvider.getApplicationContext(), MaterialR.style.Theme_Material3_DayNight)
 
 	@Test
-	fun `the warning says to close a dialog first, and is not a button`() {
+	fun `the warning says to close a menu first, and is not a button`() {
 		val row = DialogsWarning().onCreateView(context)
 
 		assertThat(row.title.toString()).isEqualTo(context.getString(R.string.idepref_security_dialogs_title))

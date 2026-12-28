@@ -20,8 +20,8 @@ does. Arming or disarming starts or stops the triggers at once on every open win
   and on its dialogs). A dialog is a window of its own: `InstantHide` learns of each one through
   [Curtains](https://github.com/square/curtains), which LeakCanary also uses, and feeds its touches to
   the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
-  completion list) has no `Window` to hook, so a tap on one does nothing; the Settings summary warns
-  that an open menu may block the hide. A dialog built on a context
+  completion list) has no `Window` to hook, so a tap on one does nothing; the Security page warns
+  in bold red that an open menu may block the hide (`DialogsWarning`). A dialog built on a context
   that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
   windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
   Once hidden, the window gets a cancel in place of each touch, so the rest of the tap that hid clicks
@@ -163,10 +163,10 @@ boot. Until then Instant Hide reads as off and does nothing (`SecurityPreference
 every process reads the real settings, even one started before the unlock, whose shared `prefManager`
 stays on the empty device-protected storage.
 
-The three-finger tap is seen on an activity's own window only: a dialog or popup over it takes its own
-touches. The screen-off and face-down triggers still work there. The Security page says so in bold red,
-and to close it first with Back or its Cancel button (`DialogsWarning`). A short progress sheet
-(searching for a project, applying a quick fix) has neither, and closes by itself.
+The three-finger tap is not seen on a popup menu, dropdown or completion list (see Three-finger tap
+above); a dialog, a bottom sheet included, no longer blocks it. The screen-off and face-down triggers
+still work over a popup. The Security page says so in bold red, and to close it first with Back or turn
+the phone face down (`DialogsWarning`).
 
 ## Pieces
 
