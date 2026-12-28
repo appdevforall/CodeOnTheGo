@@ -176,7 +176,8 @@ class InstallProgressTracker(
 		const val COPY_SHARE = 0.1
 		const val EXTRACT_SHARE = 0.5
 
-		// The JDK list is still loaded after the last entry, so 100% would come too early.
+		// The JDK list is still loaded and the bundled plugins started after the last entry, so
+		// 100% would come too early.
 		const val MAX_PERCENT = 99
 	}
 }

@@ -182,7 +182,7 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 					if (!BundledAddons.isAddonEntry(entryName)) {
 						throw IllegalStateException("Unknown entry: $entryName")
 					}
-					assets.open(entryName).use { installBundledAddon(context, entryName, it) }
+					track(assets.open(entryName)).use { installBundledAddon(context, entryName, it) }
 				}
 			}
 		}
