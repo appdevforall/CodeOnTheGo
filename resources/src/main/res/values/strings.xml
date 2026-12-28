@@ -593,7 +593,12 @@
 	<string name="msg_install_failed_aborted">Installation was cancelled before it finished.</string>
 	<string name="msg_install_failed_blocked">Installation was blocked by the system, for example by a device policy.</string>
 	<string name="msg_install_failed_conflict">The app conflicts with an app already installed on this device. Uninstall the existing app, then run the project again.</string>
-	<string name="msg_install_failed_incompatible">The app is not compatible with this device, for example because its minSdk is higher than this device supports or it requires a hardware feature this device lacks.</string>
+	<string name="msg_install_failed_incompatible">The app is not compatible with this device. See the IDE logs for the exact reason.</string>
+	<string name="msg_install_failed_downgrade">A newer version of the app is already installed. Raise versionCode in the app\'s build.gradle, or uninstall the installed app, then run the project again.</string>
+	<string name="msg_install_failed_missing_shared_library">The app requires a shared library that this device does not have. Remove the uses-library entry from AndroidManifest.xml, or mark it android:required=\"false\", then run the project again.</string>
+	<string name="msg_install_failed_older_sdk">The app\'s minSdk is higher than this device\'s Android version. Lower minSdk in the app\'s build.gradle, then run the project again.</string>
+	<string name="msg_install_failed_no_matching_abis">The app\'s native libraries do not include this device\'s CPU architecture. Build them for this device\'s ABI, then run the project again.</string>
+	<string name="msg_install_failed_missing_feature">The app requires a hardware feature that this device does not have. Remove the uses-feature entry from AndroidManifest.xml, or mark it android:required=\"false\", then run the project again.</string>
 	<string name="msg_install_failed_invalid">The APK is invalid, for example corrupt or unsigned. Clean and rebuild the project, then run it again.</string>
 	<string name="msg_install_failed_storage">Not enough storage to install the app. Free up space, then run the project again.</string>
 	<string name="msg_install_failed_timeout">Installation timed out. Run the project again.</string>

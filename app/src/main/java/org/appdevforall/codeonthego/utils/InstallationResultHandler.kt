@@ -22,6 +22,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.os.Bundle
 import androidx.core.os.BundleCompat
 import org.appdevforall.codeonthego.services.InstallationResultReceiver
 import org.slf4j.LoggerFactory
@@ -36,6 +37,8 @@ object InstallationResultHandler {
 
 	/** EXTRA_STATUS default; 0 would read a missing status as STATUS_SUCCESS. */
 	private const val STATUS_MISSING = Int.MIN_VALUE
+
+	private const val REASON_PREFIX = "INSTALL_FAILED_"
 
 	@JvmStatic
 	fun onResult(
@@ -66,7 +69,7 @@ object InstallationResultHandler {
 				val confirm = BundleCompat.getParcelable(extras, Intent.EXTRA_INTENT, Intent::class.java)
 				if (confirm == null) {
 					log.error("PENDING_USER_ACTION without a confirmation intent: extras={}", extras)
-					failure(PackageInstaller.STATUS_FAILURE, packageName, quickBuild)
+					failure(PackageInstaller.STATUS_FAILURE, extras)
 				} else {
 					// Never suppressed for Quick Build: only CoGo can raise the confirm screen.
 					confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -82,7 +85,7 @@ object InstallationResultHandler {
 
 			else -> {
 				log.error("Package installation failed with status code {} and message {}", status, message)
-				failure(status, packageName, quickBuild)
+				failure(status, extras)
 			}
 		}
 	}
@@ -107,15 +110,36 @@ object InstallationResultHandler {
 
 	private fun failure(
 		status: Int,
-		packageName: String?,
-		quickBuild: Boolean,
+		extras: Bundle,
 	): InstallationOutcome {
-		if (quickBuild) {
+		if (extras.getBoolean(ApkInstaller.EXTRA_SUPPRESS_POST_INSTALL_LAUNCH, false)) {
 			// InstallationEventFlow receives this same broadcast and reports the failure itself.
 			log.info("Install failure (status {}) left to Quick Build", status)
 			return InstallationOutcome.NoAction
 		}
-		return failureFor(status, packageName)
+		return failureForReason(extras.getString(PackageInstaller.EXTRA_STATUS_MESSAGE))
+			?: failureFor(status, extras.getString(PackageInstaller.EXTRA_PACKAGE_NAME))
+	}
+
+	/**
+	 * The failure named by the INSTALL_FAILED_* code that opens PackageInstaller's status message,
+	 * when it is one the public status cannot tell apart: a downgrade arrives as
+	 * STATUS_FAILURE_INVALID on some devices, and every incompatibility as one status. The message
+	 * format is not public API, so anything unrecognised falls back to the status.
+	 *
+	 * @param message the broadcast's EXTRA_STATUS_MESSAGE, if any.
+	 * @return the matching failure, or null to fall back to the status.
+	 */
+	private fun failureForReason(message: String?): InstallationOutcome.Failure? {
+		val reason = message?.takeIf { it.startsWith(REASON_PREFIX) }?.substringBefore(':')?.trim()
+		return when (reason) {
+			"INSTALL_FAILED_VERSION_DOWNGRADE" -> InstallationOutcome.Failure.Downgrade
+			"INSTALL_FAILED_MISSING_SHARED_LIBRARY" -> InstallationOutcome.Failure.MissingSharedLibrary
+			"INSTALL_FAILED_OLDER_SDK" -> InstallationOutcome.Failure.DeviceSdkTooOld
+			"INSTALL_FAILED_NO_MATCHING_ABIS" -> InstallationOutcome.Failure.NoMatchingAbi
+			"INSTALL_FAILED_MISSING_FEATURE" -> InstallationOutcome.Failure.MissingFeature
+			else -> null
+		}
 	}
 
 	// STATUS_FAILURE_TIMEOUT is a compile-time constant; platforms that predate it never send it.

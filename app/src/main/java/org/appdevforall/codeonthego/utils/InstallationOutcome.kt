@@ -47,6 +47,21 @@ sealed interface InstallationOutcome {
 
 		object Incompatible : Failure(R.string.msg_install_failed_incompatible)
 
+		/** A higher versionCode of the app is already installed. */
+		object Downgrade : Failure(R.string.msg_install_failed_downgrade)
+
+		/** The manifest requires a `uses-library` this device does not have. */
+		object MissingSharedLibrary : Failure(R.string.msg_install_failed_missing_shared_library)
+
+		/** The app's minSdk is higher than this device's API level. */
+		object DeviceSdkTooOld : Failure(R.string.msg_install_failed_older_sdk)
+
+		/** The APK has native code for none of this device's ABIs. */
+		object NoMatchingAbi : Failure(R.string.msg_install_failed_no_matching_abis)
+
+		/** The manifest requires a `uses-feature` this device does not have. */
+		object MissingFeature : Failure(R.string.msg_install_failed_missing_feature)
+
 		object Invalid : Failure(R.string.msg_install_failed_invalid)
 
 		object Storage : Failure(R.string.msg_install_failed_storage)
