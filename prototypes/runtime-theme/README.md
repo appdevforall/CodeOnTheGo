@@ -45,7 +45,10 @@ Round 2 (ff43b94; bypass as in `IDEApplication`, plus a cache flush). Same phone
 - 4: all reads pass on API 30 and 37.
 - 2: the first apply is now complete on API 28.
 - **Open, API 37 only:** `MaterialButton`s often show an earlier theme under methods 3 and 4. The
-  seven reads do not catch it. Cause unknown.
+  seven reads do not catch it. Likely cause: AndroidX's `ResourcesCompat` caches color lists by
+  theme, and from Android 13 a recreated theme equals the old one. A JVM test (Robolectric, SDK 34)
+  showed the stale color and that emptying that cache fixes it. Not yet run on a phone.
+- CoGo's cost: emptying it takes reflection on a private AndroidX field.
 
 Robolectric passed methods 1-3, so it is no evidence here.
 

@@ -10,6 +10,7 @@ import android.content.res.loader.ResourcesProvider
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.annotation.RequiresApi
+import androidx.core.content.res.ResourcesCompat
 import java.io.File
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -64,6 +65,21 @@ object ColorOverride {
 		val other = Configuration(real).apply { fontScale = real.fontScale + 0.01f }
 		resources.updateConfiguration(other, resources.displayMetrics)
 		resources.updateConfiguration(real, resources.displayMetrics)
+		flushLibraryCache()
+	}
+
+	/**
+	 * AndroidX caches color state lists by theme. From Android 13 a recreated screen's theme
+	 * equals the old one, so it gets the old colors. Its clearCachesForTheme takes one theme,
+	 * and Material wraps views in themes of their own, so empty the whole cache.
+	 */
+	private fun flushLibraryCache() {
+		val field = ResourcesCompat::class.java.getDeclaredField("sColorStateCaches")
+		field.isAccessible = true
+		val cache = field.get(null) as MutableMap<*, *>
+		val lock = ResourcesCompat::class.java.getDeclaredField("sColorStateCacheLock")
+		lock.isAccessible = true
+		synchronized(lock.get(null)!!) { cache.clear() }
 	}
 
 	private fun writeApk(
