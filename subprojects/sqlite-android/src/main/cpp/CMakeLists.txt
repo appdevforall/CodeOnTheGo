@@ -83,7 +83,9 @@ target_compile_definitions(sqlite3x PRIVATE
 	SQLITE_DEFAULT_LEGACY_ALTER_TABLE
 	# Defined, not =2, which would make a view's rowid NULL. It is on without a
 	# sqlite3_config(SQLITE_CONFIG_ROWID_IN_VIEW) call.
-	SQLITE_ALLOW_ROWID_IN_VIEW)
+	SQLITE_ALLOW_ROWID_IN_VIEW
+	# Ours: cogo_sqlite3_parse_tree(), from patches/sqlite/0001-parse-tree.patch (ADFA-7867)
+	COGO_PARSE_TREE)
 
 if(ANDROID_ABI STREQUAL "armeabi-v7a")
 	target_compile_definitions(sqlite3x PRIVATE "PACKED=__attribute__ ((packed))")
