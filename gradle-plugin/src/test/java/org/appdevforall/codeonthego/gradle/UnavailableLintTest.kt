@@ -151,7 +151,7 @@ class UnavailableLintTest {
 		val refused = DefaultMultiCauseException("", GradleException("Could not find lint-gradle"), httpError)
 		val noConnection = GradleException("Could not GET", ConnectException("Connection refused"))
 
-		assertThat(refused.lintSkippedMessage()).contains("'https://repo/lint.pom'. ")
+		assertThat(refused.lintSkippedMessage()).contains("'https://repo'. ")
 		assertThat(refused.lintSkippedMessage()).contains("403")
 		assertThat(refused.lintSkippedMessage()).doesNotContain("secret")
 		assertThat(refused.lintSkippedMessage()).doesNotContain("connect to the internet")
@@ -159,16 +159,34 @@ class UnavailableLintTest {
 	}
 
 	@Test
-	fun `the logged stack trace names every failed address without its private parts`() {
-		val refused = HttpErrorStatusCodeException("GET", "https://repo/a.pom?name='a'&token=secret", 403, "Forbidden")
-		val noConnection = ConnectException("Searched in:\n  - https://user:secret@repo/b.pom?token=secret\n  - https://repo/c.pom")
+	fun `the logged stack trace names every cause and server, without the private parts of addresses`() {
+		val refused = HttpErrorStatusCodeException("GET", "https://one/a.pom?name='a'&token=secret", 403, "Forbidden")
+		val noConnection = ConnectException("Searched in:\n  - https://user:secret@two/b.pom\n  - file:/maven/c.pom")
 
 		val log = DefaultMultiCauseException("", refused, noConnection).stackTraceToString().withoutUrlSecrets()
 
-		assertThat(log).contains("'https://repo/a.pom'. ")
-		assertThat(log).contains("- https://repo/b.pom\n  - https://repo/c.pom")
+		assertThat(log).contains("'https://one'. ")
 		assertThat(log).contains("403")
+		assertThat(log).contains("- https://two\n  - file:/maven/c.pom")
 		assertThat(log).contains("UnavailableLintTest")
 		assertThat(log).doesNotContain("secret")
+	}
+
+	@Test
+	fun `an address keeps its server only`() {
+		val cleaned =
+			mapOf(
+				"GET 'https://repo:8443/secret/a.pom'. Received" to "GET 'https://repo:8443'. Received",
+				"GET 'https://repo?token=secret'. Received" to "GET 'https://repo'. Received",
+				"host name: https://user:s%40cret@repo/a.pom" to "host name: https://repo",
+				"host name: https://user:sec/ret@repo/a.pom" to "host name: https://...",
+				"host name: https://user:sec?ret@repo/a.pom" to "host name: https://...",
+				"host name: https://user:se@c/ret@repo/a.pom" to "host name: https://...",
+				"GET 'https://repo?user=me@corp&token=secret'. Received" to "GET 'https://...'. Received",
+				"file:///maven/a.pom" to "file:///maven/a.pom",
+				"Is it there? No." to "Is it there? No.",
+			)
+
+		cleaned.forEach { (text, expected) -> assertThat(text.withoutUrlSecrets()).isEqualTo(expected) }
 	}
 }

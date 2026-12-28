@@ -25,8 +25,8 @@ internal const val LINT_REFUSED_MESSAGE =
 private const val AGP_LINT_PACKAGE = "com.android.build.gradle.internal.lint."
 private const val AGP_EXTRACT_ANNOTATIONS = "com.android.build.gradle.tasks.ExtractAnnotations"
 private const val GRADLE_HTTP_ERROR = "org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException"
-private val URL_USER_INFO = Regex("""(?<=://)[^/\s]*@""")
-private val URL_QUERY = Regex("""\?\S*?('\.?)?(?=\s|$)""")
+private val REMOTE_URL = Regex("""(?<!\bfile)://(\S*?)('?\.?)(?=\s|$)""")
+private val URL_WITH_CLEAR_HOST = Regex("""(?:[^/?#@]*@)?([^/?#@]+)(?:[/?#][^@]*)?""")
 
 /**
  * Skips AGP's lint tasks, with a message, when lint's own libraries cannot be downloaded. The IDE
@@ -49,7 +49,9 @@ internal fun Gradle.skipLintWhenUnavailable(logger: Logger) {
 		val tasks = lintTasks + annotationTasks
 		val failure = tasks.firstNotNullOfOrNull { it.lintDownloadFailure() } ?: return@whenReady
 
-		logger.info("Android lint is not available: " + failure.stackTraceToString().withoutUrlSecrets())
+		if (logger.isInfoEnabled) {
+			logger.info("Android lint is not available: {}", failure.stackTraceToString().withoutUrlSecrets())
+		}
 		if (lintTasks.isNotEmpty()) logger.warn(failure.lintSkippedMessage())
 		lintTasks.forEach { it.enabled = false }
 		annotationTasks.forEach { it.skipAnnotationExtraction() }
@@ -149,11 +151,16 @@ internal fun Throwable.lintSkippedMessage(): String {
 }
 
 /**
- * Without the user name, password and query of each address: all can hold a secret. Gradle writes an
- * address as `'<address>'.`, and a query can hold a quote too, so all up to the next space goes,
- * except that closing quote.
+ * Names only the server of each remote address: a user name, password, path or query can hold a
+ * secret. If an `@` makes it unclear where the server's name starts, such as in a password with a
+ * `/`, names nothing. Gradle writes an address as `'<address>'.`, and that ending stays.
  */
-internal fun String.withoutUrlSecrets(): String = replace(URL_USER_INFO, "").replace(URL_QUERY, "$1")
+internal fun String.withoutUrlSecrets(): String =
+	replace(REMOTE_URL) { url ->
+		val (address, ending) = url.destructured
+		val host = URL_WITH_CLEAR_HOST.matchEntire(address)?.groupValues?.get(1) ?: "..."
+		"://$host$ending"
+	}
 
 private fun Throwable.isRefusedDownload(): Boolean = javaClass.name == GRADLE_HTTP_ERROR
 
