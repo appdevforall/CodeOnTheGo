@@ -18,19 +18,14 @@
 package org.appdevforall.codeonthego.security
 
 import android.app.Activity
-import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.Toast
 import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
- * Drives the Instant Hide (ADFA-40) triggers of one IDE activity: the three-finger tap and the face-down
- * sensor. Either engages the disguise, as the screen going off does ([InstantHide]). It also applies
+ * Drives the Instant Hide (ADFA-40) trigger of one IDE activity, the three-finger tap; [InstantHide] has
+ * the two that need no activity, the screen going off and the phone turned face down. It also applies
  * FLAG_SECURE while Instant Hide is armed (masking the IDE in Recents and blocking screenshots), unless
  * the testing override file is present, in which case it leaves screenshots working and warns once.
  *
@@ -51,31 +46,12 @@ internal class SecurityController(
 
 	val finishing: Boolean get() = activity.isFinishing
 
-	private var resumed = false
+	var resumed = false
+		private set
 
 	private var hideDetector: GestureDetectorHelper.ThreeFingerTapDetector? = null
 
-	private val sensorManager = activity.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-	private val gravitySensor =
-		sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
-			?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-	private val faceDown = FaceDownDetector()
-
 	private var advisoryShown = false
-
-	private val sensorListener =
-		object : SensorEventListener {
-			override fun onSensorChanged(event: SensorEvent?) {
-				if (event == null || !triggersOn) return
-				if (event.sensor.type != Sensor.TYPE_GRAVITY && event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
-				if (faceDown.onGravityZ(event.values[2])) triggerInstantHide()
-			}
-
-			override fun onAccuracyChanged(
-				sensor: Sensor?,
-				accuracy: Int,
-			) {}
-		}
 
 	/** Applies the FLAG_SECURE policy. Safe to call on any activity; call on every resume. */
 	fun applyScreenSecurity() {
@@ -96,30 +72,17 @@ internal class SecurityController(
 		startOrStopTriggers()
 	}
 
-	/** Starts or stops the tap detector and the sensor after an arm or disarm, if this activity is resumed. */
+	/** Starts or stops the tap detector after an arm or disarm, if this activity is resumed. */
 	fun refreshTriggers() {
 		if (resumed) startOrStopTriggers()
 	}
 
-	// The sensor only while armed: it would drain the battery of every user who never arms.
 	private fun startOrStopTriggers() {
-		if (enabled) {
-			hideDetector = GestureDetectorHelper.ThreeFingerTapDetector(activity) { triggerInstantHide() }
-			faceDown.reset()
-			gravitySensor?.let { sensorManager?.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI) }
-		} else {
-			hideDetector = null
-			sensorManager?.unregisterListener(sensorListener)
-		}
+		hideDetector = if (enabled) GestureDetectorHelper.ThreeFingerTapDetector(activity) { triggerInstantHide() } else null
 	}
 
 	fun onPause() {
 		resumed = false
-		sensorManager?.unregisterListener(sensorListener)
-	}
-
-	fun onDestroy() {
-		sensorManager?.unregisterListener(sensorListener)
 	}
 
 	fun onTouchEvent(ev: MotionEvent) {

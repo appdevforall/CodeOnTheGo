@@ -24,6 +24,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyboardShortcutGroup
@@ -79,18 +83,78 @@ object InstantHide {
 		}
 	private var screenOffRegistered = false
 
+	// Not an activity's either: a floating window shows code over another app with every activity paused.
+	private val faceDown = FaceDownDetector()
+	private val faceDownListener =
+		object : SensorEventListener {
+			override fun onSensorChanged(event: SensorEvent) {
+				if (faceDown.onGravityZ(event.values[2])) hideFrom(resumedScreens())
+			}
+
+			override fun onAccuracyChanged(
+				sensor: Sensor?,
+				accuracy: Int,
+			) = Unit
+		}
+	private var faceDownRegistered = false
+	private var floatingShown = false
+
+	private var onSecure: (Boolean) -> Unit = {}
+
 	/**
+	 * @param onSecure told whether what the app shows outside its activities must stay out of screenshots, as
+	 *   FLAG_SECURE keeps the activities; at once, and again whenever it may have changed.
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
 	 *   every hide, before the disguise starts.
 	 */
 	fun register(
 		application: Application,
+		onSecure: (Boolean) -> Unit = {},
 		onHide: (Context) -> Unit,
 	) {
+		this.onSecure = onSecure
 		this.onHide = onHide
 		this.application = application
 		application.registerActivityLifecycleCallbacks(Callbacks)
+		refresh()
+	}
+
+	/** Brings what needs no activity in line with whether the feature is armed. */
+	private fun refresh() {
 		watchScreenOff()
+		watchFaceDown()
+		onSecure(state.armed && !SecurityOverride.isScreenshotBlockingDisabled())
+	}
+
+	/** Keeps the face-down trigger running while a floating [shown] window has the IDE on show without a screen. */
+	fun floatingWindowsShown(shown: Boolean) {
+		floatingShown = shown
+		watchFaceDown()
+	}
+
+	/**
+	 * Makes the filter for one floating window's touches, so a three-finger tap on it hides as one on a screen
+	 * does ([HideTouchFilter]). The filter takes a touch and what passes one on to the window's content.
+	 */
+	fun floatingTouchFilter(windowContext: Context): (MotionEvent, (MotionEvent) -> Boolean) -> Boolean {
+		val detector = GestureDetectorHelper.ThreeFingerTapDetector(windowContext) { hideFrom(resumedScreens()) }
+		val triggersOn = { state.armed && resumedScreens().let { screens -> screens.isEmpty() || screens.any { it.triggersOn } } }
+		val filter = HideTouchFilter(triggersOn) { if (triggersOn()) detector.onTouchEvent(it) }
+		return { event, dispatch -> filter.pass(event, withheld = true, dispatch) }
+	}
+
+	private fun resumedScreens() = controllers.values.filter { it.resumed }
+
+	// The sensor only while armed, and only while the IDE is on show: it drains the battery.
+	private fun watchFaceDown() {
+		val sensors = application?.getSystemService(SensorManager::class.java) ?: return
+		val on = state.armed && (floatingShown || resumedScreens().isNotEmpty())
+		if (on == faceDownRegistered) return
+		faceDownRegistered = on
+		if (!on) return sensors.unregisterListener(faceDownListener)
+		faceDown.reset()
+		val sensor = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+		sensors.registerListener(faceDownListener, sensor, SensorManager.SENSOR_DELAY_UI)
 	}
 
 	/** Listens for the screen going off only while armed: a user who never arms runs nothing here. */
@@ -196,13 +260,12 @@ object InstantHide {
 	}
 
 	/**
-	 * Starts or stops listening for the screen going off, re-applies FLAG_SECURE and starts or stops the
-	 * triggers on every activity that has a controller, at once, for a caller that has just armed or
-	 * disarmed: another window can stay resumed beside the caller's, and would otherwise wait for its next
-	 * resume. Call on the main thread.
+	 * Re-applies FLAG_SECURE and starts or stops the triggers, on every activity that has a controller and
+	 * outside them, at once, for a caller that has just armed or disarmed: another window can stay resumed
+	 * beside the caller's, and would otherwise wait for its next resume. Call on the main thread.
 	 */
 	fun armedChanged() {
-		watchScreenOff()
+		refresh()
 		controllers.values.toList().forEach {
 			it.applyScreenSecurity()
 			it.refreshTriggers()
@@ -228,20 +291,23 @@ object InstantHide {
 		override fun onActivityResumed(activity: Activity) {
 			// An IDE screen left in another app's task when the disguise engaged.
 			if (redirectIfHidden(activity)) return
-			// The Application may have started before the first unlock, when the setting can't be read.
-			watchScreenOff()
 			controllers[activity]?.apply {
 				applyScreenSecurity()
 				onResume()
 			}
+			// A phone already face down as a screen opens must not hide it.
+			faceDown.reset()
+			// The Application may have started before the first unlock, when the setting can't be read.
+			refresh()
 		}
 
 		override fun onActivityPaused(activity: Activity) {
 			controllers[activity]?.onPause()
+			watchFaceDown()
 		}
 
 		override fun onActivityDestroyed(activity: Activity) {
-			controllers.remove(activity)?.onDestroy()
+			controllers.remove(activity)
 		}
 
 		override fun onActivityStarted(activity: Activity) = Unit

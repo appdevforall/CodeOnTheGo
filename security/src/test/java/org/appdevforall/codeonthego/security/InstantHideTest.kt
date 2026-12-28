@@ -47,6 +47,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
 import org.robolectric.shadows.ShadowSensor
+import org.robolectric.shadows.ShadowSensorManager
 import java.time.Duration
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -147,6 +148,7 @@ class InstantHideTest {
 		// InstantHide lives as long as the JVM: leave the next test none of this one's screens or receivers.
 		InstantHide.state = FakeState()
 		InstantHide.controllers.clear()
+		InstantHide.floatingWindowsShown(false)
 		InstantHide.armedChanged()
 		InstantHide.state = PreferencesHideState
 		GestureDetectorHelper.threeFingersSeen = false
@@ -582,6 +584,54 @@ class InstantHideTest {
 		state.armed = false
 		InstantHide.armedChanged()
 		assertThat(sensors.listeners).isEmpty()
+	}
+
+	private fun gravity(z: Float) {
+		val sensors = shadowOf(context.getSystemService(SensorManager::class.java))
+		sensors.sendSensorEventToListeners(ShadowSensorManager.createSensorEvent(3, Sensor.TYPE_GRAVITY).apply { values[2] = z })
+	}
+
+	@Test
+	fun `turning the phone face down hides a floating window that shows with every screen paused`() {
+		val sensors = shadowOf(context.getSystemService(SensorManager::class.java))
+		sensors.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+		state.armed = true
+		focusedActivity().pause()
+		assertThat(sensors.listeners).isEmpty()
+
+		InstantHide.floatingWindowsShown(true)
+		gravity(9.8f)
+		gravity(-9.8f)
+
+		assertThat(state.hidden).isTrue()
+		assertThat(hides).isEqualTo(1)
+	}
+
+	@Test
+	fun `an app that is not armed reads no sensor for a floating window`() {
+		val sensors = shadowOf(context.getSystemService(SensorManager::class.java))
+		sensors.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+
+		InstantHide.floatingWindowsShown(true)
+
+		assertThat(sensors.listeners).isEmpty()
+	}
+
+	@Test
+	fun `turning the phone face down on an exempt screen does not hide, floating window or not`() {
+		shadowOf(context.getSystemService(SensorManager::class.java)).addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+		state.armed = true
+		val activity = Robolectric.buildActivity(PartlyExemptActivity::class.java).setup().get()
+		InstantHide.floatingWindowsShown(true)
+
+		gravity(9.8f)
+		gravity(-9.8f)
+		assertThat(state.hidden).isFalse()
+
+		activity.exempt = false
+		gravity(9.8f)
+		gravity(-9.8f)
+		assertThat(state.hidden).isTrue()
 	}
 
 	@Test
