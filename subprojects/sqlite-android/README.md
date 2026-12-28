@@ -97,7 +97,9 @@ So code that calls only these works here as it does on the phone's SQLite. The r
 The text comes from SQLite's own printer, which it otherwise compiles only with `SQLITE_DEBUG`, a build that was 1.8 to 2.9 times slower in a host test. The patch compiles the printer alone, under `COGO_PARSE_TREE`, and sends its text to the caller instead of standard output. Without `COGO_PARSE_TREE`, SQLite compiles as before.
 
 - It prints a SELECT, INSERT, UPDATE or DELETE as written, before SQLite looks names up, expands `*` or rewrites anything. The SELECT of a CREATE TABLE ... AS is printed after its names are looked up. Other statements have no tree.
-- A RETURNING clause shows only as `RETURNING`, under a trigger that SQLite makes for it, without its columns.
+- A RETURNING clause and the triggers a statement fires are not in it.
+- A PRAGMA is not even compiled, because SQLite carries out some of them while it compiles them.
+- A tree over 200 levels fails with `SQLITE_TOOBIG`: the printer calls itself for each level, and this build has no limit on the depth of an expression, so a chain of thousands of ORs would use up a thread's stack.
 - The text is for people and models to read. Its format can change with any SQLite version, and it holds memory addresses, so do not parse it or compare two of them.
 - One tree is printed at a time in a process, under SQLite's main mutex. An app that never asks for one pays a NULL check for each statement compiled: no difference showed in a host test of 20,000 prepares. It adds 32 KB to `libsqlite3x.so` on arm64-v8a and 36 KB on armeabi-v7a, or 15 and 17 KB compressed.
 

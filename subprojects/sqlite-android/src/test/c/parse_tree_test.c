@@ -56,7 +56,7 @@ static const struct {
     {"INSERT INTO log VALUES(?,?),(?,3),(5,6)", SQLITE_OK, "INSERT|VARIABLE(?,1)|VARIABLE(?,2)|VARIABLE(?,3)|6"},
     {"INSERT INTO foo VALUES(1,2,3) ON CONFLICT(id) DO UPDATE SET bar = ?", SQLITE_OK, "INSERT|UPSERT|VARIABLE(?,1)"},
     {"UPDATE foo SET bar = ? WHERE id = ?", SQLITE_OK, "UPDATE|SET|bar|VARIABLE(?,1)|WHERE|VARIABLE(?,2)"},
-    {"DELETE FROM foo WHERE id IN (?, ?)", SQLITE_OK, "DELETE|IN|VARIABLE(?,2)|TRIGGER tr"},
+    {"DELETE FROM foo WHERE id IN (?, ?)", SQLITE_OK, "DELETE|IN|VARIABLE(?,2)"},
     {"CREATE TABLE copy AS SELECT bar FROM foo", SQLITE_OK, "SELECT|SPAN(\"bar\")"},
     // fts4 prepares SQL of its own when it is opened: only the outer statement is printed
     {"SELECT * FROM ft WHERE x MATCH 'a'", SQLITE_OK, "SELECT|ID \"x\"|'a'"},
@@ -95,6 +95,36 @@ static void test_cases(sqlite3 *db) {
 	sqlite3_prepare_v2(db, "SELECT count(*) FROM sqlite_master WHERE name IN ('copy', 'plain')", -1, &st, NULL);
 	CHECK(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 0, "no statement was run");
 	sqlite3_finalize(st);
+}
+
+// What SQLite adds to a statement, or does while it compiles one, stays out of the tree and of the connection
+static void test_as_written(sqlite3 *db) {
+	int rc = -1;
+	char *tree = cogo_sqlite3_parse_tree(db, "DELETE FROM foo WHERE id = 1 RETURNING bar", 1000000, &rc);
+	CHECK(rc == SQLITE_OK && tree && !strstr(tree, "TRIGGER"), "the table's triggers are not in the tree");
+	sqlite3_free(tree);
+
+	sqlite3_exec(db, "PRAGMA foreign_keys = OFF", NULL, NULL, NULL);
+	CHECK(cogo_sqlite3_parse_tree(db, "PRAGMA foreign_keys = ON", 1000000, &rc) == NULL, "a PRAGMA has no tree");
+	CHECK(rc == SQLITE_OK, "a PRAGMA is no error");
+	int on = -1;
+	sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, -1, &on);
+	CHECK(on == 0, "a PRAGMA is not carried out");
+}
+
+// SQLite here has no limit on the depth of an expression, so the printer needs its own
+static void test_depth(sqlite3 *db) {
+	static char sql[80000];
+	static const int terms[] = {150, 3000};
+	for (int t = 0; t < 2; t++) {
+		int n = snprintf(sql, sizeof sql, "SELECT * FROM foo WHERE id = 0");
+		for (int i = 1; i < terms[t]; i++) n += snprintf(sql + n, sizeof sql - (size_t)n, " OR id = %d", i);
+		int rc = -1;
+		char *tree = cogo_sqlite3_parse_tree(db, sql, 100000000, &rc);
+		if (t == 0) CHECK(rc == SQLITE_OK && tree && strstr(tree, "149"), "a chain of 150 ORs is whole");
+		else CHECK(rc == SQLITE_TOOBIG && !tree, "a chain of 3,000 ORs is too deep, and does not use up the stack");
+		sqlite3_free(tree);
+	}
 }
 
 static void test_limits(sqlite3 *db) {
@@ -154,6 +184,8 @@ int main(int argc, char **argv) {
 	sqlite3 *db = open_db(":memory:");
 	CHECK(sqlite3_exec(db, SCHEMA, NULL, NULL, NULL) == SQLITE_OK, "schema");
 	test_cases(db);
+	test_as_written(db);
+	test_depth(db);
 	test_limits(db);
 	sqlite3_close(db);
 	if (argc > 1) test_schema_change(argv[1]);
