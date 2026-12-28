@@ -14,9 +14,9 @@ class IdeArchiveServiceImplTest {
 
 	@Test
 	fun `unpacking a tar xz deletes stale temporary archives, but no other archive beside the destination`() {
-		val stale = File.createTempFile("archive", ".tar.xz", folder.root)
+		val stale = File.createTempFile("cogo-extract-", ".tar.xz", folder.root)
 		folder.newFile("archive-backup.tar.xz")
-		folder.newFile("archive.tar.xz")
+		folder.newFile("archive2024.tar.xz")
 		val destination = File(folder.root, "destination")
 		val service =
 			IdeArchiveServiceImpl(
@@ -34,6 +34,6 @@ class IdeArchiveServiceImplTest {
 		service.extract("".byteInputStream(), ArchiveFormat.TAR_XZ, destination)
 
 		assertEquals(false, stale.exists())
-		assertEquals(setOf("archive-backup.tar.xz", "archive.tar.xz", "destination"), folder.root.list()!!.toSet())
+		assertEquals(setOf("archive-backup.tar.xz", "archive2024.tar.xz", "destination"), folder.root.list()!!.toSet())
 	}
 }
