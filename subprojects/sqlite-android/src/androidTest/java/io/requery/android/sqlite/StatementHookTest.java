@@ -1,0 +1,179 @@
+package io.requery.android.sqlite;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import android.content.Context;
+import android.database.Cursor;
+import androidx.test.core.app.ApplicationProvider;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import io.requery.android.database.sqlite.SQLiteDatabase;
+import io.requery.android.database.sqlite.SQLiteStatement;
+import io.requery.android.database.sqlite.SQLiteStatementHook;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/**
+ * The hook a debugger pauses statements with (ADFA-7872). It needs libsqlite3x.so, so it runs only as an instrumented test.
+ */
+@RunWith(AndroidJUnit4.class)
+public class StatementHookTest {
+	private final Context context = ApplicationProvider.getApplicationContext();
+	private final File file = context.getDatabasePath("statement-hook.db");
+	private final List<String> seen = Collections.synchronizedList(new ArrayList<>());
+	private SQLiteDatabase db;
+
+	@Test
+	public void aCursorThatReadsSeveralWindowsIsSeenOnce() {
+		db.execSQL("WITH RECURSIVE s(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM s WHERE n < 3999)"
+				+ " INSERT INTO t SELECT n, zeroblob(1024) FROM s");
+		record();
+		int rows = 0;
+		try (Cursor c = db.rawQuery("SELECT n, b FROM t", null)) {
+			while (c.moveToNext()) {
+				rows++;
+			}
+		}
+		assertEquals(4000, rows);
+		assertEquals(Collections.singletonList("SELECT n, b FROM t"), seen);
+	}
+
+	@Test
+	public void anExceptionReachesTheAppInPlaceOfTheStatementAndTheConnectionIsFreed() throws Exception {
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public void beforeStatement(String databasePath, String sql, Object[] bindArgs) {
+				throw new IllegalStateException("refused");
+			}
+		});
+		assertThrows(IllegalStateException.class, () -> db.execSQL("INSERT INTO t (n) VALUES (1)"));
+		SQLiteStatementHook.install(null);
+		// Another thread: this one would reuse a connection it had failed to give back
+		AtomicLong rows = new AtomicLong(-1);
+		Thread other = new Thread(() -> {
+			try (SQLiteStatement s = db.compileStatement("SELECT count(*) FROM t")) {
+				rows.set(s.simpleQueryForLong());
+			}
+		});
+		other.start();
+		other.join(10000);
+		assertEquals(0, rows.get());
+	}
+
+	@Test
+	public void anotherWriterWaitsForAPausedStatementAndThenSucceeds() throws Exception {
+		CountDownLatch paused = new CountDownLatch(1);
+		CountDownLatch resume = new CountDownLatch(1);
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public void beforeStatement(String databasePath, String sql, Object[] bindArgs) {
+				if (sql.contains("VALUES (1)")) {
+					paused.countDown();
+					try {
+						resume.await();
+					} catch (InterruptedException e) {
+						throw new AssertionError(e);
+					}
+				}
+			}
+		});
+		Thread first = new Thread(() -> db.execSQL("INSERT INTO t (n) VALUES (1)"));
+		Thread second = new Thread(() -> db.execSQL("INSERT INTO t (n) VALUES (2)"));
+		first.start();
+		assertTrue(paused.await(10, TimeUnit.SECONDS));
+		second.start();
+		// Longer than requery's busy timeout of 2.5 s: the wait is for the connection, not in SQLite
+		second.join(4000);
+		assertTrue(second.isAlive());
+		resume.countDown();
+		first.join(10000);
+		second.join(10000);
+		try (Cursor c = db.rawQuery("SELECT n FROM t ORDER BY rowid", null)) {
+			assertEquals(2, c.getCount());
+			c.moveToFirst();
+			assertEquals(1, c.getInt(0));
+		}
+	}
+
+	@After
+	public void close() {
+		SQLiteStatementHook.install(null);
+		db.close();
+		SQLiteDatabase.deleteDatabase(file);
+	}
+
+	@Test
+	public void everyKindOfStatementIsSeenBeforeItRuns() {
+		record();
+		db.execSQL("INSERT INTO t (n) VALUES (?)", new Object[]{1});
+		try (SQLiteStatement s = db.compileStatement("INSERT INTO t (n) VALUES (2)")) {
+			s.executeInsert();
+		}
+		try (SQLiteStatement s = db.compileStatement("UPDATE t SET n = n + 1")) {
+			s.executeUpdateDelete();
+		}
+		try (SQLiteStatement s = db.compileStatement("DELETE FROM t WHERE n < 0")) {
+			s.execute();
+		}
+		try (SQLiteStatement s = db.compileStatement("SELECT count(*) FROM t")) {
+			assertEquals(2, s.simpleQueryForLong());
+		}
+		try (SQLiteStatement s = db.compileStatement("SELECT 'x'")) {
+			assertEquals("x", s.simpleQueryForString());
+		}
+		try (Cursor c = db.rawQuery("SELECT n FROM t WHERE n > ?", new String[]{"0"})) {
+			assertEquals(2, c.getCount());
+		}
+		assertEquals(Arrays.asList("INSERT INTO t (n) VALUES (?) [1]", "INSERT INTO t (n) VALUES (2)",
+				"UPDATE t SET n = n + 1", "DELETE FROM t WHERE n < 0", "SELECT count(*) FROM t", "SELECT 'x'",
+				"SELECT n FROM t WHERE n > ? [0]"), seen);
+	}
+
+	@Before
+	public void open() {
+		file.getParentFile().mkdirs();
+		SQLiteDatabase.deleteDatabase(file);
+		db = SQLiteDatabase.openOrCreateDatabase(file, null);
+		db.execSQL("CREATE TABLE t (n INTEGER, b BLOB)");
+	}
+
+	@Test
+	public void openingAConnectionIsNotSeen() {
+		db.close();
+		record();
+		db = SQLiteDatabase.openOrCreateDatabase(file, null);
+		assertEquals(Collections.emptyList(), seen);
+	}
+
+	@Test
+	public void theTransactionMethodsAreSeen() {
+		record();
+		db.beginTransaction();
+		db.setTransactionSuccessful();
+		db.endTransaction();
+		db.beginTransactionNonExclusive();
+		db.endTransaction();
+		assertEquals(Arrays.asList("BEGIN EXCLUSIVE;", "COMMIT;", "BEGIN IMMEDIATE;", "ROLLBACK;"), seen);
+	}
+
+	private void record() {
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public void beforeStatement(String databasePath, String sql, Object[] bindArgs) {
+				assertEquals(file.getPath(), databasePath);
+				seen.add(sql + (bindArgs == null || bindArgs.length == 0 ? "" : " " + Arrays.toString(bindArgs)));
+			}
+		});
+	}
+}

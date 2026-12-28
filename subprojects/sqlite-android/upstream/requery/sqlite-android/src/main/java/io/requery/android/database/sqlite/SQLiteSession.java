@@ -326,15 +326,13 @@ public final class SQLiteSession {
                 // Execute SQL might throw a runtime exception.
                 switch (transactionMode) {
                     case TRANSACTION_MODE_IMMEDIATE:
-                        mConnection.execute("BEGIN IMMEDIATE;", null,
-                                cancellationSignal); // might throw
+                        executeTransactionStatement("BEGIN IMMEDIATE;", cancellationSignal); // might throw
                         break;
                     case TRANSACTION_MODE_EXCLUSIVE:
-                        mConnection.execute("BEGIN EXCLUSIVE;", null,
-                                cancellationSignal); // might throw
+                        executeTransactionStatement("BEGIN EXCLUSIVE;", cancellationSignal); // might throw
                         break;
                     default:
-                        mConnection.execute("BEGIN;", null, cancellationSignal); // might throw
+                        executeTransactionStatement("BEGIN;", cancellationSignal); // might throw
                         break;
                 }
             }
@@ -345,7 +343,7 @@ public final class SQLiteSession {
                     transactionListener.onBegin(); // might throw
                 } catch (RuntimeException ex) {
                     if (mTransactionStack == null) {
-                        mConnection.execute("ROLLBACK;", null, cancellationSignal); // might throw
+                        executeTransactionStatement("ROLLBACK;", cancellationSignal); // might throw
                     }
                     throw ex;
                 }
@@ -444,9 +442,9 @@ public final class SQLiteSession {
         } else {
             try {
                 if (successful) {
-                    mConnection.execute("COMMIT;", null, cancellationSignal); // might throw
+                    executeTransactionStatement("COMMIT;", cancellationSignal); // might throw
                 } else {
-                    mConnection.execute("ROLLBACK;", null, cancellationSignal); // might throw
+                    executeTransactionStatement("ROLLBACK;", cancellationSignal); // might throw
                 }
             } finally {
                 releaseConnection(); // might throw
@@ -626,6 +624,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
             mConnection.execute(sql, bindArgs, cancellationSignal); // might throw
         } finally {
             releaseConnection(); // might throw
@@ -659,6 +658,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
             return mConnection.executeForLong(sql, bindArgs, cancellationSignal); // might throw
         } finally {
             releaseConnection(); // might throw
@@ -692,6 +692,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
             return mConnection.executeForString(sql, bindArgs, cancellationSignal); // might throw
         } finally {
             releaseConnection(); // might throw
@@ -727,6 +728,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
             return mConnection.executeForBlobFileDescriptor(sql, bindArgs,
                     cancellationSignal); // might throw
         } finally {
@@ -761,6 +763,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
             return mConnection.executeForChangedRowCount(sql, bindArgs,
                     cancellationSignal); // might throw
         } finally {
@@ -795,6 +798,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
             return mConnection.executeForLastInsertedRowId(sql, bindArgs,
                     cancellationSignal); // might throw
         } finally {
@@ -845,6 +849,9 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
+            if (startPos == 0) {
+                SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
+            }
             return mConnection.executeForCursorWindow(sql, bindArgs,
                     window, startPos, requiredPos, countAllRows,
                     cancellationSignal); // might throw
@@ -897,6 +904,11 @@ public final class SQLiteSession {
                 return true;
         }
         return false;
+    }
+
+    private void executeTransactionStatement(String sql, CancellationSignal cancellationSignal) {
+        SQLiteStatementHook.before(mConnectionPool, sql, null);
+        mConnection.execute(sql, null, cancellationSignal); // might throw
     }
 
     private void acquireConnection(String sql, int connectionFlags,

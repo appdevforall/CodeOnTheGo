@@ -1064,6 +1064,10 @@ public final class SQLiteConnectionPool implements Closeable {
         }
     }
 
+    String getDatabasePath() {
+        return mConfiguration.path;
+    }
+
     @Override
     public String toString() {
         return "SQLiteConnectionPool: " + mConfiguration.path;
