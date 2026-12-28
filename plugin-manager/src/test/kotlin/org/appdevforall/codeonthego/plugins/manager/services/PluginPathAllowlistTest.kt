@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.plugins.PluginPermission
 import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -44,6 +45,17 @@ class PluginPathAllowlistTest {
 
 		assertThat(isAllowed(library, PluginPermission.IDE_ENVIRONMENT_WRITE)).isTrue()
 		assertThat(isAllowed(library, PluginPermission.FILESYSTEM_WRITE)).isFalse()
+	}
+
+	@Test
+	fun `a plugin can delete its library, but not the whole offline Maven repository`() {
+		val library = File(repo, "com/example").apply { mkdirs() }
+		val service = IdeFileServiceImpl("test.plugin", setOf(PluginPermission.IDE_ENVIRONMENT_WRITE))
+
+		assertThat(service.delete(library)).isTrue()
+		assertThrows(SecurityException::class.java) { service.delete(repo) }
+		assertThrows(SecurityException::class.java) { service.delete(File(repo, "com/..")) }
+		assertThat(repo.isDirectory).isTrue()
 	}
 
 	@Test

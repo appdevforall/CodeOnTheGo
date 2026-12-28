@@ -49,6 +49,7 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   `environmentService.getAndroidHomeDirectory().resolveSibling("maven/localMvnRepository")`, not from
   `getAppFilesDir()`: that path starts with `/data/user/0`, and the IDE refuses it. If the IDE's setup runs again,
   it replaces that folder, which removes what a plugin added: check for your files, and offer to install them again.
+  Delete only what you added: the IDE refuses to delete the whole folder, but not the libraries it shipped there.
   An older IDE refuses the write (`SecurityException`, as `ExtractResult.Failure` from `extract`). Floor `plugin.min_ide_version` at `YY.WW`.
 - **added — Render the project's SQL templates for the SQLite debugger** _(ADFA-7302)_ **[verified]**
   `SqlTemplateService.render(templatePath, variables, functions, timeoutMillis)` renders a Pebble template of the open
