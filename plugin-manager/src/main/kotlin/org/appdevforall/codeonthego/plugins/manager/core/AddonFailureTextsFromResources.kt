@@ -10,8 +10,7 @@ import org.appdevforall.codeonthego.resources.R
 /** [AddonFailureTexts] from the app's string resources, in this context's language. */
 fun Context.addonFailureTexts(): AddonFailureTexts =
 	object : AddonFailureTexts {
-		override fun missingAppClass(name: String) =
-			getString(R.string.msg_addon_may_need_newer_app, name, getString(R.string.app_name))
+		override fun missingAppClass(name: String) = getString(R.string.msg_addon_may_need_newer_app, name, getString(R.string.app_name))
 
 		override fun missingClass(name: String) = getString(R.string.msg_addon_class_missing, name)
 	}
