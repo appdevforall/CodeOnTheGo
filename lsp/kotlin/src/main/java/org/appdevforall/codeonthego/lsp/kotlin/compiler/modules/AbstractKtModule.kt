@@ -29,9 +29,8 @@ internal abstract class AbstractKtModule(
 		}
 
 	/**
-	 * Cached apart from the base scope: the refinement can throw after the base scope is cached, and the
-	 * next call must then retry it. The two can't be assigned together, because the provider reads
-	 * [baseContentScope] of this module, which has to find the base scope already cached.
+	 * Cached apart from the base scope: the provider reads [baseContentScope] of this module, which caches
+	 * the base scope before the refinement can throw. A later call must then still retry the refinement.
 	 */
 	private fun contentScopeLocked(): GlobalSearchScope =
 		_contentScope ?: KaContentScopeProvider.getInstance(project).getRefinedContentScope(this).also {
