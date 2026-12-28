@@ -12,6 +12,7 @@ requery's latest release, 3.49.0, ships SQLite 3.49.0, and requery has released 
 - `upstream/aosp/`: three files from AOSP's `external/sqlite` (Apache-2.0) at commit `38878b88`, the one `AOSP_COMMIT` names: Android's phone-number comparison (`PhoneNumberUtils.cpp`, `PhoneNumberUtils.h`, `OldPhoneNumberUtils.cpp`). Its `NOTICE` goes to `META-INF`. See Android's SQL functions.
 - `upstream/sqlite/`: `sqlite3.c`, `sqlite3.h` and `sqlite3ext.h` from the SQLite 3.54.1 amalgamation. SQLite is in the public domain.
 - `patches/`: our changes to requery's files, which `vendor.sh` applies in order. `0001-default-page-size-4096.patch` makes new databases use 4096-byte pages instead of 1024; see Page size. `0002-register-android-functions.patch` turns on, in requery's `nativeOpen`, the call that registers Android's own SQL functions on each connection, which requery left disabled, and points it at ours. `0003-load-extension-c-api-only.patch` makes loading an extension from Java (`customExtensions`) turn on only SQLite's C function for it, not also the SQL function `load_extension()`, which in requery stayed on afterwards and let any SQL run on that database load native code.
+- `patches/sqlite/`: our changes to SQLite's own files, applied the same way. `0001-parse-tree.patch` adds `cogo_sqlite3_parse_tree`; see Parse tree.
 - `src/main/cpp/cogo_android.cpp`: Android's own SQL functions, ported from AOSP's `sqlite3_android.cpp`. See Android's SQL functions.
 - `src/main/cpp/CMakeLists.txt`: the build of `libsqlite3x.so`, with requery's compile options (from its `jni/sqlite/Android.mk`), eight sets of SQLite functions no Android SQLite has, four of Android's own options, and what building with CMake instead of ndk-build needs. See Compile options.
 - `src/main/resources/META-INF/`: requery's license (it has no NOTICE file), AOSP's `external/sqlite` NOTICE and SQLite's public-domain notice, which `vendor.sh` writes and which go into every app that uses the AAR.
@@ -76,7 +77,33 @@ So code that calls only these works here as it does on the phone's SQLite. The r
 - `_DELETE_FILE(path)`, which Android's MediaProvider called from triggers, is left out on purpose: SQL stored in a database file from elsewhere, in a view, a trigger or a column's default, could delete the user's files with it.
 - `_TOKENIZE`, which Android compiled out from Android 10, and `_LOG`, compiled out on every version.
 
+## Parse tree
+
+`cogo_sqlite3_parse_tree(db, sql, max_bytes, &rc)` (ADFA-7867) compiles one statement, does not run it, and returns SQLite's parse tree of it as text, to free with `sqlite3_free`. It is for the SQLite debugger. Nothing in the library calls it, and there is no Java method for it. `SELECT bar FROM foo WHERE baz > ?` gives:
+
+```
+'-- SELECT (1/7A2C40) selFlags=0x0 nSelectRow=0
+    |-- result-set
+    |   '-- SPAN("bar") 
+    |       '-- ID "bar"
+    |-- FROM
+    |   '-- {-1:*} foo
+    '-- WHERE
+        '-- GT
+            |-- ID "baz"
+            '-- VARIABLE(?,1)
+```
+
+The text comes from SQLite's own printer, which it otherwise compiles only with `SQLITE_DEBUG`, a build that was 1.8 to 2.9 times slower in a host test. The patch compiles the printer alone, under `COGO_PARSE_TREE`, and sends its text to the caller instead of standard output. Without `COGO_PARSE_TREE`, SQLite compiles as before.
+
+- It prints a SELECT, INSERT, UPDATE or DELETE as written, before SQLite looks names up, expands `*` or rewrites anything. The SELECT of a CREATE TABLE ... AS is printed after its names are looked up. Other statements have no tree.
+- A RETURNING clause shows only as `RETURNING`, under a trigger that SQLite makes for it, without its columns.
+- The text is for people and models to read. Its format can change with any SQLite version, and it holds memory addresses, so do not parse it or compare two of them.
+- One tree is printed at a time in a process, under SQLite's main mutex. An app that never asks for one pays a NULL check for each statement compiled: no difference showed in a host test of 20,000 prepares. It adds 32 KB to `libsqlite3x.so` on arm64-v8a and 36 KB on armeabi-v7a, or 15 and 17 KB compressed.
+
 ## Testing
+
+`test.sh` tests the parse tree on a host (gcc), with SQLite built with the options in `CMakeLists.txt`, under AddressSanitizer, UBSan and ThreadSanitizer. `test-sqlite-android.yml` runs it. The rest needs a phone.
 
 The Android build compiles the library but can't run it: unit tests run on the desktop JVM, which can't load an Android `.so`. `test-sqlite-android.yml` runs `vendor.sh --check` on every pull request that changes this module. What the library does is checked on a phone: `BuildTest` in `src/androidTest` checks the SQLite version, each of the compile options above that adds or turns on something, requery's FTS, R*Tree, JSON and auto-vacuum options, a cursor that reads more rows than one window holds, that `sqlite_dbpage` is absent, and the 4096-byte pages of a new database. `AndroidFunctionsTest` runs AOSP's own phone-number test cases on this library and, on Android 9 and later, on the phone's SQLite (older Android has an older comparator), and checks that `_DELETE_FILE` is absent and that SQL's `load_extension()` stays off. ADFA-7451's Steps to QA check that every database CoGo owns reports `sqlite_version()` 3.54.1 and the index databases `page_size` 4096.
 
@@ -92,4 +119,4 @@ adb uninstall io.requery.android.sqlite.test
 
 ## Updating
 
-`vendor.sh` rebuilds `upstream/` and requery's license notice from requery's release archive (`REQUERY_VERSION`) and the SQLite amalgamation zip (`SQLITE_VERSION`), each checked against its SHA-256, and any `patches/`. `vendor.sh --check` tells whether they match. To move to a new SQLite, change `SQLITE_VERSION`, `SQLITE_URL` and `SQLITE_SHA256` (sqlite.org's download page lists each zip's SHA3-256; check that too), run `vendor.sh`, and update the version in this README, in the module's description, in `BuildTest` and in the NOTICES of the templates that ship the AAR. To move to a new requery release, change `REQUERY_VERSION` and `REQUERY_SHA256`, and compare its `jni/sqlite/Android.mk` with `CMakeLists.txt`. To move to a newer AOSP, change `AOSP_COMMIT` and the SHA-256s in `AOSP_FILES`, run `vendor.sh`, and compare AOSP's `android/sqlite3_android.cpp` at the new commit with `cogo_android.cpp`. A template that ships the AAR lists AOSP's `external/sqlite` NOTICE (Apache-2.0) in its NOTICES alongside SQLite's and requery's.
+`vendor.sh` rebuilds `upstream/` and requery's license notice from requery's release archive (`REQUERY_VERSION`) and the SQLite amalgamation zip (`SQLITE_VERSION`), each checked against its SHA-256, and any `patches/`. `vendor.sh --check` tells whether they match. To move to a new SQLite, change `SQLITE_VERSION`, `SQLITE_URL` and `SQLITE_SHA256` (sqlite.org's download page lists each zip's SHA3-256; check that too), run `vendor.sh` (when `patches/sqlite/` no longer applies, redo the patch by hand on the new `sqlite3.c`) and `test.sh`, and update the version in this README, in the module's description, in `BuildTest` and in the NOTICES of the templates that ship the AAR. To move to a new requery release, change `REQUERY_VERSION` and `REQUERY_SHA256`, and compare its `jni/sqlite/Android.mk` with `CMakeLists.txt`. To move to a newer AOSP, change `AOSP_COMMIT` and the SHA-256s in `AOSP_FILES`, run `vendor.sh`, and compare AOSP's `android/sqlite3_android.cpp` at the new commit with `cogo_android.cpp`. A template that ships the AAR lists AOSP's `external/sqlite` NOTICE (Apache-2.0) in its NOTICES alongside SQLite's and requery's.
