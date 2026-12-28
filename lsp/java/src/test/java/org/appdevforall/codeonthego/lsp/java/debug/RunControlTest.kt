@@ -14,7 +14,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.random.Random
 
 /** ADFA-7857: a stop, a step, a resume and a method that reads a variable, in every order. */
@@ -41,8 +43,7 @@ class RunControlTest {
 		val stop = stopIn(a)
 		val method = runMethod(a)
 
-		val step = pool.submit<Boolean> { step(stop) }
-		Thread.sleep(50)
+		val step = startUntilItWaits { step(stop) }
 		assertThat(step.isDone).isFalse()
 		methodCanEnd.countDown()
 
@@ -68,8 +69,7 @@ class RunControlTest {
 	fun `a step does not start from a later stop of the same thread`() {
 		val stop = stopIn(a)
 		runMethod(a)
-		val step = pool.submit<Boolean> { step(stop) }
-		Thread.sleep(50)
+		val step = startUntilItWaits { step(stop) }
 
 		stopIn(a)
 
@@ -81,8 +81,7 @@ class RunControlTest {
 	fun `a step does not start after a resume`() {
 		val stop = stopIn(a)
 		runMethod(a)
-		val step = pool.submit<Boolean> { step(stop) }
-		Thread.sleep(50)
+		val step = startUntilItWaits { step(stop) }
 
 		control.resume()
 
@@ -225,8 +224,7 @@ class RunControlTest {
 		ended.await()
 		app.afterResume = { app.hit(a) }
 
-		val resume = pool.submit { control.resume() }
-		Thread.sleep(50)
+		val resume = startUntilItWaits { control.resume() }
 		resultArrives.countDown()
 
 		resume.result()
@@ -238,10 +236,8 @@ class RunControlTest {
 	fun `a method does not start in an app that went on while it waited`() {
 		val stop = stopIn(a)
 		val first = runMethod(a)
-		val step = pool.submit<Boolean> { step(stop) }
-		Thread.sleep(50)
-		val second = pool.submit { control.invoke(a.ref) { error("ran") } }
-		Thread.sleep(50)
+		val step = startUntilItWaits { step(stop) }
+		val second = startUntilItWaits { control.invoke(a.ref) { error("ran") } }
 
 		methodCanEnd.countDown()
 
@@ -277,8 +273,7 @@ class RunControlTest {
 			}
 		asked.await()
 
-		val resume = pool.submit { control.resume() }
-		Thread.sleep(50)
+		val resume = startUntilItWaits { control.resume() }
 		val stop = stopIn(a)
 
 		resume.result()
@@ -428,6 +423,18 @@ class RunControlTest {
 					end()
 				}
 			}.also { methodRuns.await() }
+
+	/** Runs [call] in a thread of its own, and returns once that thread waits for something. */
+	private fun <R> startUntilItWaits(call: () -> R): Future<R> {
+		val task = FutureTask(call)
+		val thread = thread(isDaemon = true) { task.run() }
+		val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (thread.state != Thread.State.WAITING && thread.state != Thread.State.TIMED_WAITING) {
+			check(!task.isDone && System.nanoTime() < end) { "It did not wait" }
+			Thread.sleep(1)
+		}
+		return task
+	}
 
 	private fun assertAppRuns() = assertThat(app.suspends()).containsExactly(0, 0, 0, 0)
 

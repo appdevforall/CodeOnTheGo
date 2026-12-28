@@ -102,6 +102,27 @@ class IDEDebugClientStepTest {
 	}
 
 	@Test
+	fun `a step that starts and then fails shows the app as stopped again`() {
+		stopAtLine3()
+		val states = CopyOnWriteArrayList<DebuggerConnectionState>()
+		every { viewModel.setConnectionState(any()) } answers {
+			states += firstArg<DebuggerConnectionState>()
+			state.value = firstArg()
+		}
+		coEvery { adapter.step(any(), any()) } answers {
+			secondArg<() -> Unit>().invoke()
+			throw IllegalStateException("The app cannot go on")
+		}
+
+		client.stepOver()
+
+		waitUntil { states.size == 2 }
+		assertThat(states)
+			.containsExactly(DebuggerConnectionState.ATTACHED, DebuggerConnectionState.AWAITING_BREAKPOINT)
+			.inOrder()
+	}
+
+	@Test
 	fun `a step that does not start leaves a resume alone that came before it failed`() {
 		stopAtLine3()
 		val failNow = CountDownLatch(1)
