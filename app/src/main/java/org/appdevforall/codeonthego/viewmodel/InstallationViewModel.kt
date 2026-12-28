@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
 import org.appdevforall.codeonthego.assets.SetupMarker
@@ -41,6 +42,10 @@ import org.appdevforall.codeonthego.viewmodel.InstallationState.InstallationPend
 import org.appdevforall.codeonthego.viewmodel.InstallationState.Installing
 import org.slf4j.LoggerFactory
 import kotlin.coroutines.cancellation.CancellationException
+
+// Loading plugins can hang in a plugin's own start-up. The same limit as BUNDLE_LOAD_TIMEOUT_MS,
+// which covers the later starts.
+private const val PLUGIN_START_TIMEOUT_MS = 60_000L
 
 // All-default constructor, so the default ViewModel factory still finds a no-arg one.
 class InstallationViewModel(
@@ -125,14 +130,7 @@ class InstallationViewModel(
 							val distributionProvider = IJdkDistributionProvider.getInstance()
 							distributionProvider.loadDistributions()
 
-							// Plugins from the build's bundle; the setup completes whatever they do.
-							try {
-								startBundledPlugins(appContext)
-							} catch (e: CancellationException) {
-								throw e
-							} catch (e: Exception) {
-								log.warn("Could not start the bundled plugins", e)
-							}
+							startBundledPluginsInTime(appContext)
 
 							_state.update { InstallationComplete }
 						}
@@ -164,6 +162,28 @@ class InstallationViewModel(
 					InstallationError(errorMsg)
 				}
 			}
+		}
+	}
+
+	/**
+	 * Starts the plugins from the build's bundle; the setup completes whatever they do. The user
+	 * cannot leave the setup screen until it completes, so a plugin that hangs is not waited for
+	 * after [PLUGIN_START_TIMEOUT_MS]. The start is a job of its own because a plugin that blocks its
+	 * thread ignores cancellation, and a timeout around the call itself would never return.
+	 */
+	private suspend fun startBundledPluginsInTime(context: Context) {
+		val start =
+			viewModelScope.launch(ioDispatcher) {
+				try {
+					startBundledPlugins(context)
+				} catch (e: CancellationException) {
+					throw e
+				} catch (e: Exception) {
+					log.warn("Could not start the bundled plugins", e)
+				}
+			}
+		if (withTimeoutOrNull(PLUGIN_START_TIMEOUT_MS) { start.join() } == null) {
+			log.warn("The bundled plugins are still starting; completing the setup without them")
 		}
 	}
 
