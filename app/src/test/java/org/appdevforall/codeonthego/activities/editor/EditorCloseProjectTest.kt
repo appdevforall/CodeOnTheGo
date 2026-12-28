@@ -102,13 +102,16 @@ class EditorCloseProjectTest {
 	@After
 	fun tearDown() {
 		// A Recents write still running when the database closes never ends, and the next test waits for it.
-		waitUntil("the Recents writes finish") { isIdle(ProcessLifecycleOwner.get().lifecycleScope) }
-		appScope.cancel()
-		DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
-		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
-		ProjectManagerImpl.getInstance().projectPath = previousProjectPath
-		room.close()
-		if (startedKoin) stopKoin()
+		try {
+			waitUntil("the Recents writes finish") { isIdle(ProcessLifecycleOwner.get().lifecycleScope) }
+		} finally {
+			appScope.cancel()
+			DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
+			Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
+			ProjectManagerImpl.getInstance().projectPath = previousProjectPath
+			room.close()
+			if (startedKoin) stopKoin()
+		}
 	}
 
 	@Test
