@@ -34526,6 +34526,19 @@ SQLITE_PRIVATE void cogoTreeEnd(void){
   cogoTreeOut = 0;
   sqlite3_mutex_leave(sqlite3MutexAlloc(SQLITE_MUTEX_STATIC_MAIN));
 }
+
+/*
+** True when the routine that asks must print nothing: the output is full, or pView is so deep that its
+** calls of itself could overflow the thread's stack. SQLite is built here with no limit on the depth of
+** an expression, and each AND of a chain is one level. The tree then fails with SQLITE_TOOBIG.
+*/
+#define COGO_TREE_DEPTH 200
+static int cogoTreeStop(TreeView *pView){
+  if( cogoTreeOut==0 || cogoTreeOut->accError ) return 1;
+  if( pView==0 || pView->iLevel<COGO_TREE_DEPTH ) return 0;
+  sqlite3StrAccumSetError(cogoTreeOut, SQLITE_TOOBIG);
+  return 1;
+}
 #endif /* COGO_PARSE_TREE */
 
 /*
@@ -34798,6 +34811,9 @@ SQLITE_PRIVATE void sqlite3TreeViewSrcList(TreeView *pView, const SrcList *pSrc)
 SQLITE_PRIVATE void sqlite3TreeViewSelect(TreeView *pView, const Select *p, u8 moreToFollow){
   int n = 0;
   int cnt = 0;
+#ifdef COGO_PARSE_TREE
+  if( cogoTreeStop(pView) ) return;
+#endif
   if( p==0 ){
     sqlite3TreeViewLine(pView, "nil-SELECT");
     return;
@@ -35032,6 +35048,9 @@ SQLITE_PRIVATE void sqlite3TreeViewExpr(TreeView *pView, const Expr *pExpr, u8 m
   const char *zBinOp = 0;   /* Binary operator */
   const char *zUniOp = 0;   /* Unary operator */
   char zFlgs[200];
+#ifdef COGO_PARSE_TREE
+  if( cogoTreeStop(pView) ) return;
+#endif
   sqlite3TreeViewPush(&pView, moreToFollow);
   if( pExpr==0 ){
     sqlite3TreeViewLine(pView, "nil");
@@ -133656,8 +133675,7 @@ SQLITE_PRIVATE void sqlite3DeleteFrom(
 
 #ifdef COGO_PARSE_TREE
   if( cogoTreeBegin(pParse) ){
-    sqlite3TreeViewDelete(pParse->pWith, pTabList, pWhere,
-                          pOrderBy, pLimit, pTrigger);
+    sqlite3TreeViewDelete(pParse->pWith, pTabList, pWhere, pOrderBy, pLimit, 0);
     cogoTreeEnd();
   }
 #endif
@@ -140396,7 +140414,7 @@ SQLITE_PRIVATE void sqlite3Insert(
 #ifdef COGO_PARSE_TREE
   if( cogoTreeBegin(pParse) ){
     sqlite3TreeViewInsert(pParse->pWith, pTabList, pColumn, pSelect, pList,
-                          onError, pUpsert, pTrigger);
+                          onError, pUpsert, 0);
     cogoTreeEnd();
   }
 #endif
@@ -145842,6 +145860,10 @@ SQLITE_PRIVATE void sqlite3Pragma(
   Vdbe *v = sqlite3GetVdbe(pParse);  /* Prepared statement */
   const PragmaName *pPragma;   /* The pragma */
 
+#ifdef COGO_PARSE_TREE
+  /* It has no tree, and compiling one can change the connection */
+  if( db->pCogoTree && pParse->pOuterParse==0 ) return;
+#endif
   if( v==0 ) return;
   sqlite3VdbeRunOnlyOnce(v);
   pParse->nMem = 2;
@@ -149493,7 +149515,8 @@ SQLITE_API int sqlite3_prepare_v2(
 ** Code on the Go: compile the first statement of zSql, without running it, and return its parse tree
 ** as SQLite's TreeView routines print it: before names are looked up and before any rewrite. Free it
 ** with sqlite3_free(). *pRc is what sqlite3_prepare_v2() returned, or SQLITE_TOOBIG for a tree over
-** nMax bytes. NULL means no tree: a statement with none (PRAGMA, most DDL), one that failed before its
+** nMax bytes or COGO_TREE_DEPTH levels. A PRAGMA is not compiled: SQLite carries out some of them then.
+** NULL means no tree: a statement with none (PRAGMA, most DDL), one that failed before its
 ** tree was complete, one that the authorizer refused, or no memory.
 */
 SQLITE_API char *cogo_sqlite3_parse_tree(sqlite3 *db, const char *zSql, int nMax, int *pRc){
@@ -160971,7 +160994,7 @@ SQLITE_PRIVATE void sqlite3Update(
 #ifdef COGO_PARSE_TREE
   if( cogoTreeBegin(pParse) ){
     sqlite3TreeViewUpdate(pParse->pWith, pTabList, pChanges, pWhere,
-                          onError, pOrderBy, pLimit, pUpsert, pTrigger);
+                          onError, pOrderBy, pLimit, pUpsert, 0);
     cogoTreeEnd();
   }
 #endif

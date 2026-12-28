@@ -59,7 +59,7 @@
  
  SQLITE_PRIVATE void sqlite3SetString(char **, sqlite3*, const char*);
  SQLITE_PRIVATE void sqlite3ProgressCheck(Parse*);
-@@ -34485,7 +34496,37 @@
+@@ -34485,7 +34496,50 @@
  ** with SQLITE_DEBUG.
  */
  /* #include "sqliteInt.h" */
@@ -94,11 +94,24 @@
 +  cogoTreeOut = 0;
 +  sqlite3_mutex_leave(sqlite3MutexAlloc(SQLITE_MUTEX_STATIC_MAIN));
 +}
++
++/*
++** True when the routine that asks must print nothing: the output is full, or pView is so deep that its
++** calls of itself could overflow the thread's stack. SQLite is built here with no limit on the depth of
++** an expression, and each AND of a chain is one level. The tree then fails with SQLITE_TOOBIG.
++*/
++#define COGO_TREE_DEPTH 200
++static int cogoTreeStop(TreeView *pView){
++  if( cogoTreeOut==0 || cogoTreeOut->accError ) return 1;
++  if( pView==0 || pView->iLevel<COGO_TREE_DEPTH ) return 0;
++  sqlite3StrAccumSetError(cogoTreeOut, SQLITE_TOOBIG);
++  return 1;
++}
 +#endif /* COGO_PARSE_TREE */
  
  /*
  ** Add a new subitem to the tree.  The moreToFollow flag indicates that this
-@@ -34524,9 +34565,14 @@
+@@ -34524,9 +34578,14 @@
  SQLITE_PRIVATE void sqlite3TreeViewLine(TreeView *p, const char *zFormat, ...){
    va_list ap;
    int i;
@@ -113,7 +126,7 @@
    if( p ){
      for(i=0; i<p->iLevel && i<(int)sizeof(p->bLine)-1; i++){
        sqlite3_str_append(&acc, p->bLine[i] ? "|   " : "    ", 4);
-@@ -34540,11 +34586,28 @@
+@@ -34540,10 +34599,27 @@
      assert( acc.nChar>0 || acc.accError );
      sqlite3_str_append(&acc, "\n", 1);
    }
@@ -124,8 +137,8 @@
    fprintf(stdout,"%s", zBuf);
    fflush(stdout);
 +#endif
- }
- 
++}
++
 +#ifdef COGO_PARSE_TREE
 +/* Code on the Go: a label on a line that sqlite3TreeViewLine() began */
 +static void treeViewPrintf(const char *zFormat, ...){
@@ -134,15 +147,14 @@
 +  va_start(ap, zFormat);
 +  sqlite3_str_vappendf(cogoTreeOut, zFormat, ap);
 +  va_end(ap);
-+}
+ }
 +#else
 +# define treeViewPrintf(...) fprintf(stdout, __VA_ARGS__)
 +#endif
-+
+ 
  /*
  ** Shorthand for starting a new tree item that consists of a single label
- */
-@@ -34570,30 +34633,30 @@
+@@ -34570,30 +34646,30 @@
      int colMoreToFollow = i<(nCol - 1);
      sqlite3TreeViewPush(&pView, colMoreToFollow);
      sqlite3TreeViewLine(pView, 0);
@@ -186,7 +198,26 @@
      fflush(stdout);
      sqlite3TreeViewPop(&pView);
    }
-@@ -34975,7 +35038,11 @@
+@@ -34735,6 +34811,9 @@
+ SQLITE_PRIVATE void sqlite3TreeViewSelect(TreeView *pView, const Select *p, u8 moreToFollow){
+   int n = 0;
+   int cnt = 0;
++#ifdef COGO_PARSE_TREE
++  if( cogoTreeStop(pView) ) return;
++#endif
+   if( p==0 ){
+     sqlite3TreeViewLine(pView, "nil-SELECT");
+     return;
+@@ -34969,13 +35048,20 @@
+   const char *zBinOp = 0;   /* Binary operator */
+   const char *zUniOp = 0;   /* Unary operator */
+   char zFlgs[200];
++#ifdef COGO_PARSE_TREE
++  if( cogoTreeStop(pView) ) return;
++#endif
+   sqlite3TreeViewPush(&pView, moreToFollow);
+   if( pExpr==0 ){
+     sqlite3TreeViewLine(pView, "nil");
      sqlite3TreeViewPop(&pView);
      return;
    }
@@ -198,7 +229,7 @@
      StrAccum x;
      sqlite3StrAccumInit(&x, 0, zFlgs, sizeof(zFlgs), 0);
      sqlite3_str_appendf(&x, " fg.af=%x.%c",
-@@ -35391,28 +35458,28 @@
+@@ -35391,28 +35477,28 @@
          if( zName ){
            switch( pList->a[i].fg.eEName ){
              default:
@@ -237,7 +268,7 @@
          fflush(stdout);
        }
        sqlite3TreeViewExpr(pView, pList->a[i].pExpr, moreToFollow);
-@@ -35453,7 +35520,7 @@
+@@ -35453,7 +35539,7 @@
        if( zName==0 ) zName = "(null)";
        sqlite3TreeViewPush(&pView, moreToFollow);
        sqlite3TreeViewLine(pView, 0);
@@ -246,7 +277,7 @@
        sqlite3TreeViewPop(&pView);
      }
    }
-@@ -35498,7 +35565,7 @@
+@@ -35498,7 +35584,7 @@
    sqlite3TreeViewPop(&pView);
  }
  
@@ -255,7 +286,7 @@
  /*
  ** Generate a human-readable diagram of the data structure that go
  ** into generating an DELETE statement.
-@@ -35554,7 +35621,7 @@
+@@ -35554,7 +35640,7 @@
  }
  #endif /* TREETRACE_ENABLED */
  
@@ -264,7 +295,7 @@
  /*
  ** Generate a human-readable diagram of the data structure that go
  ** into generating an INSERT statement.
-@@ -35624,7 +35691,7 @@
+@@ -35624,7 +35710,7 @@
  }
  #endif /* TREETRACE_ENABLED */
  
@@ -273,21 +304,20 @@
  /*
  ** Generate a human-readable diagram of the data structure that go
  ** into generating an UPDATE statement.
-@@ -133587,6 +133654,13 @@
+@@ -133587,6 +133673,12 @@
  # define isView 0
  #endif
  
 +#ifdef COGO_PARSE_TREE
 +  if( cogoTreeBegin(pParse) ){
-+    sqlite3TreeViewDelete(pParse->pWith, pTabList, pWhere,
-+                          pOrderBy, pLimit, pTrigger);
++    sqlite3TreeViewDelete(pParse->pWith, pTabList, pWhere, pOrderBy, pLimit, 0);
 +    cogoTreeEnd();
 +  }
 +#endif
  #if TREETRACE_ENABLED
    if( sqlite3TreeTrace & 0x10000 ){
      sqlite3TreeViewLine(0, "In sqlite3Delete() at %s:%d", __FILE__, __LINE__);
-@@ -140004,7 +140078,11 @@
+@@ -140004,7 +140096,11 @@
  */
  SQLITE_PRIVATE Select *sqlite3MultiValues(Parse *pParse, Select *pLeft, ExprList *pRow){
  
@@ -299,21 +329,32 @@
     || pParse->db->init.busy              /* condition (b) above */
     || sqlite3ExprListIsConstant(pParse, pRow, 1)==0   /* condition (c) above */
     || (pLeft->pSrc->nSrc==0 &&
-@@ -140315,6 +140393,13 @@
+@@ -140315,6 +140411,13 @@
  #endif
    assert( (pTrigger && tmask) || (pTrigger==0 && tmask==0) );
  
 +#ifdef COGO_PARSE_TREE
 +  if( cogoTreeBegin(pParse) ){
 +    sqlite3TreeViewInsert(pParse->pWith, pTabList, pColumn, pSelect, pList,
-+                          onError, pUpsert, pTrigger);
++                          onError, pUpsert, 0);
 +    cogoTreeEnd();
 +  }
 +#endif
  #if TREETRACE_ENABLED
    if( sqlite3TreeTrace & 0x10000 ){
      sqlite3TreeViewLine(0, "In sqlite3Insert() at %s:%d", __FILE__, __LINE__);
-@@ -149403,6 +149488,30 @@
+@@ -145757,6 +145860,10 @@
+   Vdbe *v = sqlite3GetVdbe(pParse);  /* Prepared statement */
+   const PragmaName *pPragma;   /* The pragma */
+ 
++#ifdef COGO_PARSE_TREE
++  /* It has no tree, and compiling one can change the connection */
++  if( db->pCogoTree && pParse->pOuterParse==0 ) return;
++#endif
+   if( v==0 ) return;
+   sqlite3VdbeRunOnlyOnce(v);
+   pParse->nMem = 2;
+@@ -149403,6 +149510,31 @@
    assert( rc==SQLITE_OK || ppStmt==0 || *ppStmt==0 );
    return rc;
  }
@@ -322,7 +363,8 @@
 +** Code on the Go: compile the first statement of zSql, without running it, and return its parse tree
 +** as SQLite's TreeView routines print it: before names are looked up and before any rewrite. Free it
 +** with sqlite3_free(). *pRc is what sqlite3_prepare_v2() returned, or SQLITE_TOOBIG for a tree over
-+** nMax bytes. NULL means no tree: a statement with none (PRAGMA, most DDL), one that failed before its
++** nMax bytes or COGO_TREE_DEPTH levels. A PRAGMA is not compiled: SQLite carries out some of them then.
++** NULL means no tree: a statement with none (PRAGMA, most DDL), one that failed before its
 +** tree was complete, one that the authorizer refused, or no memory.
 +*/
 +SQLITE_API char *cogo_sqlite3_parse_tree(sqlite3 *db, const char *zSql, int nMax, int *pRc){
@@ -344,7 +386,7 @@
  SQLITE_API int sqlite3_prepare_v3(
    sqlite3 *db,              /* Database handle. */
    const char *zSql,         /* UTF-8 encoded SQL statement. */
-@@ -157316,6 +157425,12 @@
+@@ -157316,6 +157448,12 @@
    }
    assert( db->mallocFailed==0 );
    if( sqlite3AuthCheck(pParse, SQLITE_SELECT, 0, 0, 0) ) return 1;
@@ -357,14 +399,14 @@
  #if TREETRACE_ENABLED
    TREETRACE(0x1,pParse,p, ("begin processing:\n", pParse->addrExplain));
    if( sqlite3TreeTrace & 0x10000 ){
-@@ -160853,6 +160968,13 @@
+@@ -160853,6 +160991,13 @@
  # define isView 0
  #endif
  
 +#ifdef COGO_PARSE_TREE
 +  if( cogoTreeBegin(pParse) ){
 +    sqlite3TreeViewUpdate(pParse->pWith, pTabList, pChanges, pWhere,
-+                          onError, pOrderBy, pLimit, pUpsert, pTrigger);
++                          onError, pOrderBy, pLimit, pUpsert, 0);
 +    cogoTreeEnd();
 +  }
 +#endif
