@@ -1214,7 +1214,7 @@ static jstring bridge_parse_tree(JNIEnv *env, jclass cls, jlong handle, jstring 
 	(*env)->ReleaseStringChars(env, sql, chars);
 	if (rc == SQLITE_OK) {
 		tree = g_parse_tree(db, sqlite3_sql(st), max_bytes, &rc);
-		if (rc == SQLITE_TOOBIG) message = "the parse tree is over the size limit";
+		if (rc == SQLITE_TOOBIG) message = "the parse tree is too long or too deep to print";
 	}
 	if (rc != SQLITE_OK) throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
 	sqlite3_finalize(st);

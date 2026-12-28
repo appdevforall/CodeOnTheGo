@@ -101,7 +101,7 @@ run_jni () {
 	LD_LIBRARY_PATH="$out/lib" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/lib" -cp "$out/classes" ParseTreeTest none
 	mkdir "$out/tree"
 	cp "$out/lib/libsqlitedbg.so" "$out/lib/libhosthelper.so" "$out/tree/"
-	build gcc -O1 -w -shared -fPIC -DCOGO_PARSE_TREE -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 \
+	build gcc -O1 -w -shared -fPIC -DCOGO_PARSE_TREE -DSQLITE_MAX_EXPR_DEPTH=0 -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 \
 		"$HERE/../sqlite-android/upstream/sqlite/sqlite3.c" -o "$out/tree/libsqlite3x.so" -lpthread -ldl -lm
 	LD_LIBRARY_PATH="$out/tree" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/tree" -cp "$out/classes" ParseTreeTest
 }

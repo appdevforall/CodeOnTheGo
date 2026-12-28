@@ -50,8 +50,14 @@ public class ParseTreeTest {
 			check(e.contains("more than one statement"), "two statements: " + e);
 			e = error(srv, "BEGIN", 65536);
 			check(e.startsWith("23 "), "BEGIN is refused: " + e);
+			// on this thread, whose stack a printer without a depth limit would use up
+			String[] ids = new String[3000];
+			for (int i = 0; i < ids.length; i++)
+				ids[i] = "id = " + i;
+			e = error(srv, "SELECT s FROM t WHERE " + String.join(" OR ", ids), 65536);
+			check(e.startsWith("18 "), "a chain of 3,000 ORs: " + e);
 			e = error(srv, "SELECT s, id FROM t", 50);
-			check(e.equals("18 the parse tree is over the size limit"), "a tree over the limit: " + e);
+			check(e.equals("18 the parse tree is too long or too deep to print"), "a tree over the limit: " + e);
 		}
 		NativeBridge.close(srv);
 		Helper.close(app);
