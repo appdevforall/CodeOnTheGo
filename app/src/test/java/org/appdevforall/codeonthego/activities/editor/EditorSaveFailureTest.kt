@@ -226,16 +226,47 @@ class EditorSaveFailureTest {
 	}
 
 	@Test
+	fun `a full disk that cut off a Gradle script brings no sync until its next save`() {
+		// Gradle takes an empty settings.gradle without an error, and the project loses its modules.
+		openEdited("build.gradle")
+		failWrites(openEdited("settings.gradle"), DISK_FULL)
+
+		assertThat(saveAll().isFailure).isTrue()
+		assertThat(followUps).isEmpty()
+
+		unmockkStatic(ContentReadWrite::class)
+		assertThat(saveAll().isSuccess).isTrue()
+	}
+
+	@Test
 	fun `the Save button asks for the sync before the resource build takes the Gradle slot`() {
 		openEdited("AndroidManifest.xml")
 		openEdited("build.gradle")
 		every { activity.flashSuccess(any<Int>()) } returns Unit
-		val action = SaveFileAction(activity, 0)
-		val data = ActionData.create(activity)
 
-		action.postExec(data, finish { action.execAction(data) }.getOrThrow())
+		tapSave()
 
 		assertThat(followUps).containsExactly("sync", "resources").inOrder()
+	}
+
+	@Test
+	fun `the Save button starts the resource build for what a failed save wrote`() {
+		openEdited("a.txt").turnIntoFolder()
+		openEdited("AndroidManifest.xml")
+
+		tapSave()
+
+		assertThat(followUps).containsExactly("resources")
+	}
+
+	@Test
+	fun `the Save button starts no build on a full disk`() {
+		openEdited("AndroidManifest.xml")
+		failWrites(openEdited("a.txt"), DISK_FULL)
+
+		tapSave()
+
+		assertThat(followUps).isEmpty()
 	}
 
 	@Test
@@ -359,6 +390,12 @@ class EditorSaveFailureTest {
 
 	private fun saveAll() = finish { activity.saveAllResult() }
 
+	private fun tapSave() {
+		val action = SaveFileAction(activity, 0)
+		val data = ActionData.create(activity)
+		action.postExec(data, finish { action.execAction(data) }.getOrThrow())
+	}
+
 	private fun <T> finish(save: suspend () -> T): Result<T> {
 		val result = activity.lifecycleScope.async { runCatching { save() } }
 		waitUntil("the save ends") { result.isCompleted }
@@ -386,5 +423,7 @@ class EditorSaveFailureTest {
 
 	private companion object {
 		const val FLASHBAR_UTILS = "org.appdevforall.codeonthego.utils.FlashbarActivityUtilsKt"
+		val DISK_FULL =
+			RuntimeException("not written", IOException("write failed", ErrnoException("write", OsConstants.ENOSPC)))
 	}
 }

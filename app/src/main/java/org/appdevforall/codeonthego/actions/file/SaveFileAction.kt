@@ -21,6 +21,7 @@ import android.content.Context
 import androidx.core.content.ContextCompat
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.EditorRelatedAction
+import org.appdevforall.codeonthego.activities.editor.SaveAllFailedException
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.models.SaveResult
 import org.appdevforall.codeonthego.quickbuild.GenerateSourcesDeferral
@@ -76,7 +77,7 @@ class SaveFileAction(
 			ResultWrapper(result = context.saveAllResult())
 		} catch (error: Throwable) {
 			log.error("Failed to save file", error)
-			ResultWrapper()
+			ResultWrapper(failure = error as? SaveAllFailedException)
 		}
 	}
 
@@ -114,11 +115,20 @@ class SaveFileAction(
 		} else {
 			log.error("Failed to save file")
 			flashError(R.string.save_failed)
+
+			// The resource files that were saved are clean now, so no later save asks for their R fields.
+			// Only the Save button does it: before a Run, the success of this build would look like the
+			// result of the Run that was stopped. A full disk has no room for a build.
+			val failure = (result as? ResultWrapper)?.failure
+			if (failure != null && !failure.storageFull && failure.saved.resourceXmlSaved) {
+				GenerateSourcesDeferral.notifyResourceSaved()
+			}
 		}
 	}
 
 	inner class ResultWrapper(
 		val isAlreadySaving: Boolean = false,
 		val result: SaveResult? = null,
+		val failure: SaveAllFailedException? = null,
 	)
 }

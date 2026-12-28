@@ -1565,6 +1565,8 @@ open class EditorHandlerActivity :
 				val result = SaveResult()
 				var wrote = false
 				var failure: Exception? = null
+				var storageWasFull = false
+				var gradleScriptCutOff = false
 				val editors =
 					withContext(Dispatchers.Main.immediate) {
 						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
@@ -1584,7 +1586,11 @@ open class EditorHandlerActivity :
 						// One file that cannot be written must not leave the rest unsaved.
 						log.error("Failed to save {}", file?.name, e)
 						val storageFull = isStorageFull(e, file)
-						if (storageFull) file?.nearestExisting()?.let { fullDisks += it.totalSpace }
+						if (storageFull) {
+							storageWasFull = true
+							file?.nearestExisting()?.let { fullDisks += it.totalSpace }
+							if (file != null && isGradleScript(file.name)) gradleScriptCutOff = true
+						}
 						// A tab without edits has nothing to save when its file is gone with its folder.
 						val nothingToSave = editor?.isModified != true && file?.parentFile?.isDirectory == false
 						if (storageFull || !nothingToSave) {
@@ -1598,28 +1604,18 @@ open class EditorHandlerActivity :
 				if (wrote) notifyQuickBuildOfSave()
 
 				failure?.let {
-					followUpFailedSave(result)
-					throw it
+					// The Gradle files that were saved are clean now, so no later save asks for their sync.
+					// If Gradle then reads the file that failed, it reports an error, as for any broken file.
+					// Only an empty script can pass without one: a full disk leaves that. The script still has
+					// its edits, so its next save asks.
+					if (result.gradleSaved && !gradleScriptCutOff) {
+						withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
+					}
+					throw SaveAllFailedException(result, storageWasFull, it)
 				}
 				return@performFileSave result
 			}
 		}
-
-	/**
-	 * Asks for the sync that the Gradle files need which a failed save-all did write. They are clean
-	 * now, so no later save asks. If Gradle then reads the file that failed, it reports an error, as
-	 * for any broken file. To wait for that file would lose the request: a later save of a properties
-	 * or TOML file asks for nothing, and the user can also discard its edits.
-	 *
-	 * Saved resources start no build here. The failed save has stopped a Run or a build, and the
-	 * success of the resource build would look like its result; the disk can also be full. Their R
-	 * fields come with the next build or resource save.
-	 */
-	private suspend fun followUpFailedSave(saved: SaveResult) {
-		if (saved.gradleSaved) {
-			withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
-		}
-	}
 
 	/**
 	 * Tells the Quick Build session a save wrote something, which clears a failed-start error
