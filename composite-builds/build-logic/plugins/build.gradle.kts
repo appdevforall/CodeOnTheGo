@@ -33,12 +33,8 @@ dependencies {
 	implementation(projects.buildLogic.desugaring)
 	implementation(projects.buildLogic.propertiesParser)
 
-	implementation("com.android.tools.build:gradle:${libs.versions.agp.asProvider().get()}")
-	implementation(
-		"org.jetbrains.kotlin:kotlin-gradle-plugin:${
-			libs.versions.kotlin.asProvider().get()
-		}",
-	)
+	implementation(libs.android.gradle.plugin)
+	implementation(libs.kotlin.gradle.plugin)
 	implementation(libs.maven.publish)
 
 	implementation(libs.common.jkotlin)
@@ -46,35 +42,48 @@ dependencies {
 	implementation(libs.google.gson)
 	implementation(libs.google.java.format)
 	implementation(libs.google.protobuf.gradle)
+	implementation(libs.binary.compatibility.validator)
+	implementation(libs.kotlinx.metadata)
 
 	val arch = DefaultNativePlatform.getCurrentArchitecture()
 	val brotli4jNatives =
 		DefaultNativePlatform.getCurrentOperatingSystem().let { os ->
 			when {
-				os.isMacOsX ->
+				os.isMacOsX -> {
 					when {
 						arch.isArm64 -> libs.brotli4j.osx.aarch64
 						arch.isAmd64 -> libs.brotli4j.osx.x64
 						else -> throw IllegalStateException("Unsupported OSX architecture: $arch")
 					}
-				os.isWindows ->
+				}
+
+				os.isWindows -> {
 					when {
 						arch.isArm64 -> libs.brotli4j.windows.aarch64
 						arch.isAmd64 -> libs.brotli4j.windows.x64
 						else -> throw IllegalStateException("Unsupported Windows architecture: $arch")
 					}
-				os.isLinux ->
+				}
+
+				os.isLinux -> {
 					when {
 						arch.isArm64 -> libs.brotli4j.linux.aarch64
 						arch.isAmd64 -> libs.brotli4j.linux.x64
 						else -> throw IllegalStateException("Unsupported Linux architecture: $arch")
 					}
-				else -> throw IllegalStateException("Unsupported OS: $os")
+				}
+
+				else -> {
+					throw IllegalStateException("Unsupported OS: $os")
+				}
 			}
 		}
 
 	implementation(libs.brotli4j)
 	runtimeOnly(brotli4jNatives)
+
+	testImplementation(libs.tests.junit)
+	testImplementation(libs.tests.google.truth)
 }
 
 gradlePlugin {

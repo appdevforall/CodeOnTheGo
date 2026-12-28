@@ -18,9 +18,8 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
-	id("kotlin-kapt")
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.android.legacy.kapt)
 }
 
 android {
@@ -44,6 +43,7 @@ dependencies {
 
 	implementation(projects.actions)
 	implementation(projects.lsp.api)
+	implementation(projects.lsp.jvmSymbolIndex)
 	implementation(projects.lexers)
 	implementation(projects.subprojects.xmlDom)
 	implementation(projects.subprojects.xmlUtils)
@@ -59,4 +59,7 @@ dependencies {
 
 	compileOnly(projects.common)
 	compileOnly(libs.common.antlr4)
+	// URIResolverExtensionManager's supertypes live here. xml-dom already ships it at runtime but keeps
+	// it off our compile classpath.
+	compileOnly(libs.composite.jaxp)
 }

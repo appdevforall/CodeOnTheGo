@@ -1,8 +1,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-    id("com.android.library")
-    id("kotlin-android")
+    alias(libs.plugins.android.library)
 }
 
 android {
@@ -38,3 +37,4 @@ dependencies {
     implementation(libs.androidx.annotation)
     testImplementation(projects.testing.unit)
 }
+
