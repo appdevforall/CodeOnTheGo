@@ -29,13 +29,12 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 
 /**
- * As Instant Wipe is turned on, offers to delete the projects Recents lists outside the projects
- * folder. A wipe deletes only that folder, and while Instant Wipe is on those projects can't be
- * opened. Deleting them takes two confirmations. An offer stays pending until it is answered: a screen
- * recreated while it is up (a dark-mode or font-size change, or the app killed in the background) loses
- * the dialog, and Settings shows it again. One offer is up at a time: another Settings screen takes it
- * over, since the screen that holds it may be out of sight in another task. An offer with no screen to
- * show on is settled without asking.
+ * As Instant Wipe is turned on, offers to delete the projects Recents lists where a wipe would leave them
+ * ([WipeProjectScope]). While Instant Wipe is on those projects can't be opened. Deleting them takes two
+ * confirmations. An offer stays pending until it is answered: a screen recreated while it is up (a
+ * dark-mode or font-size change, or the app killed in the background) loses the dialog, and Settings shows
+ * it again. One offer is up at a time: another Settings screen takes it over, since the screen that holds
+ * it may be out of sight in another task. An offer with no screen to show on is settled without asking.
  */
 internal object OutsideProjectsOffer {
 	@VisibleForTesting
@@ -52,14 +51,14 @@ internal object OutsideProjectsOffer {
 	@VisibleForTesting
 	internal var editorUp: () -> Boolean = { ActionContextProvider.getLiveActivity() != null }
 
-	/** The open project, if it lies outside the projects folder: Instant Wipe can't be turned on under it. */
+	/** The open project, if a wipe would leave it: Instant Wipe can't be turned on under it. */
 	fun openProjectOutside(): File? {
 		val manager = runCatching { IProjectManager.getInstance() }.getOrNull() ?: return null
 		// destroy() clears the workspace when a project closes, and keeps the path. The workspace is also
 		// null for the whole of a project's first sync, with its editor up: the editor tells them apart.
 		if (manager.workspace == null && !editorUp()) return null
 		val open = manager.projectDirPath.takeIf { it.isNotBlank() }?.let(::File) ?: return null
-		return open.takeUnless { WipeProjectScope.isInside(it, projectsRoot()) }
+		return open.takeUnless { WipeProjectScope.isCovered(it) }
 	}
 
 	/**
@@ -173,7 +172,7 @@ internal object OutsideProjectsOffer {
 					kept.map { real.getValue(it) }
 				}
 			if (left.isEmpty()) {
-				flashSuccess(activity.getString(R.string.instant_wipe_outside_deleted, projectsRoot().name))
+				flashSuccess(activity.getString(R.string.instant_wipe_outside_deleted))
 			} else {
 				flashError(activity.getString(R.string.instant_wipe_outside_failed, left.joinToString("\n") { it.path }))
 			}

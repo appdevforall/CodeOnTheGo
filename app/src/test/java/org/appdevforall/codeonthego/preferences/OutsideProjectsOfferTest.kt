@@ -254,6 +254,11 @@ class OutsideProjectsOfferTest {
 			OutsideProjectsOffer.editorUp = { true }
 			assertThat(OutsideProjectsOffer.openProjectOutside()).isEqualTo(File("/sdcard/Work/App"))
 
+			// The terminal's home is the wipe's to empty.
+			every { manager.projectDirPath } returns File(ApplicationProvider.getApplicationContext<Context>().filesDir, "home/App").path
+			assertThat(OutsideProjectsOffer.openProjectOutside()).isNull()
+			every { manager.projectDirPath } returns "/sdcard/Work/App"
+
 			OutsideProjectsOffer.editorUp = { false }
 			assertThat(OutsideProjectsOffer.openProjectOutside()).isNull()
 		} finally {

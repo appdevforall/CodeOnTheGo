@@ -35,6 +35,7 @@ import org.appdevforall.codeonthego.security.WipeJob
 import org.appdevforall.codeonthego.security.WipeManager
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.FileUtil
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -103,6 +104,16 @@ class AppWipeServiceTest {
 			sharedFolder(),
 		)
 		assertThat(plan.keep).containsExactly(NeutralizationMarker.pipFile(context), NeutralizationMarker.pip2File(context))
+	}
+
+	@Test
+	fun `every folder the wipe empties may hold a project while Instant Wipe is on, however its path is written`() {
+		val home = File(Environment.DEFAULT_HOME, "MyApp")
+
+		val projects = plan().emptied.map { File(it, "MyApp") } + home
+
+		assertThat(projects.filterNot { WipeProjectScope.allows(it, wipeArmed = true) }).isEmpty()
+		assertThat(WipeProjectScope.allows(File("/sdcard/Work/MyApp"), wipeArmed = true)).isFalse()
 	}
 
 	@Test

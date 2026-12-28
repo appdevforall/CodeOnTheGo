@@ -251,11 +251,13 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   A game started for a wipe, or on a wiped install, knows it at once, whichever process wipes
   (`Wiper.startIfAsked`). Otherwise that check (`Neutralization.isKnownWiped`) answers no when it fails,
   so an error there still wipes.
-- **Only the projects folder**: the wipe deletes projects only there, so while Instant Wipe is on no
+- **Only where the wipe deletes**: that is the projects folder and the app's own folders, the terminal's
+  home among them, which the wipe empties (`AppWipeService.ownFolders`). While Instant Wipe is on no
   project can be opened, created or cloned anywhere else (`WipeProjectScope`; a new project's own folder
-  is checked, so its name cannot lead out), and the editor closes one left open, without saving: unsaved
-  edits there are lost. Turning it on stops a
-  clone running outside the projects folder (`RunningClones`): what it has written is deleted at once, its HTTP transfer fails at its next read, even inside a large object (git-core's
+  is checked, so its name cannot lead out, and so is the folder a link names), and the editor closes one
+  left open, without saving: unsaved edits there are lost. Turning it on stops a clone running anywhere
+  else (`RunningClones`): what it has written is deleted at once, its HTTP transfer fails at its next
+  read, even inside a large object (git-core's
   `StopOnRead`; JGit's own cancel waits for the end of an object), whatever it wrote since goes when it
   ends, even once its screen is gone. Settings says at once which clone stopped and why
   (`StoppedClonesNotice`), and the clone screen says it too once the delete has ended. It also offers to

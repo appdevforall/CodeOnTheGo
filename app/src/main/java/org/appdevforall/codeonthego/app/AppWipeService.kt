@@ -107,15 +107,6 @@ class AppWipeService(
 
 	override fun plan(): WipePlan {
 		val db = app.getDatabasePath(RECENTS_DB)
-		val deviceProtected = runCatching { app.createDeviceProtectedStorageContext().dataDir }.getOrNull()
-
-		// Android/data, Android/obb and Android/media hold the app's files on shared storage. The last has no
-		// replacement for an app's own folder.
-		@Suppress("DEPRECATION")
-		val shared =
-			runCatching {
-				(app.getExternalFilesDirs(null).map { it?.ownFolder() } + app.obbDirs + app.externalMediaDirs)
-			}.getOrNull().orEmpty()
 		return WipePlan(
 			// The user's work: the projects folder, the crash log beside it (its stack traces name projects
 			// and files) and the Recents DB, which names the projects. The build and .gradle folders Gradle
@@ -128,7 +119,7 @@ class AppWipeService(
 			bulkDelete = { target, caches -> MediaIndex.delete(app.contentResolver, target, caches) },
 			// Then everything else the app keeps: the settings, the saved Git login, the terminal's home and
 			// prefix, the code indexes, the build output, the plugins and their data, the caches.
-			emptied = (listOf(app.dataDir) + listOfNotNull(deviceProtected) + shared).filterNotNull().distinct(),
+			emptied = ownFolders(app),
 			keep = setOf(NeutralizationMarker.pipFile(app), NeutralizationMarker.pip2File(app)),
 			// Until the folders it names are gone: a wipe cut short finds them there again.
 			last = listOf(OutsideDeletes.file(app)),
@@ -136,12 +127,9 @@ class AppWipeService(
 			forgetKeys = ::forgetKeys,
 			// The settings first: the Git name and email, the last project and its open files, the plugins'
 			// settings.
-			first = (listOf(app.dataDir) + listOfNotNull(deviceProtected)).distinct().map { File(it, "shared_prefs") },
+			first = privateFolders(app).map { File(it, "shared_prefs") },
 		)
 	}
-
-	// Android/data/<package>, which holds files/ and cache/: the app's own folder, when it is named for it.
-	private fun File.ownFolder(): File = parentFile?.takeIf { it.name == app.packageName } ?: this
 
 	/** Deletes every Keystore key the app holds, so what they encrypted, the saved Git login, can never be read. */
 	private fun forgetKeys() {
@@ -152,5 +140,22 @@ class AppWipeService(
 	companion object {
 		private const val TAG = "AppWipeService"
 		private const val RECENTS_DB = "RecentProject_database"
+
+		private fun privateFolders(app: Context): List<File> =
+			listOfNotNull(app.dataDir, runCatching { app.createDeviceProtectedStorageContext().dataDir }.getOrNull()).distinct()
+
+		/** The app's own folders, each of which a wipe empties whole, whatever is in it. */
+		fun ownFolders(app: Context): List<File> {
+			// Android/data, Android/obb and Android/media hold the app's files on shared storage. The last has no
+			// replacement for an app's own folder.
+			@Suppress("DEPRECATION")
+			val shared =
+				runCatching {
+					// Android/data/<package>, which holds files/ and cache/: the app's own folder, when it is named for it.
+					val data = app.getExternalFilesDirs(null).map { dir -> dir?.parentFile?.takeIf { it.name == app.packageName } ?: dir }
+					data + app.obbDirs + app.externalMediaDirs
+				}.getOrNull().orEmpty()
+			return (privateFolders(app) + shared).filterNotNull().distinct()
+		}
 	}
 }

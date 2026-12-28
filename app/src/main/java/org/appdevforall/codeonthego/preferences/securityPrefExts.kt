@@ -227,7 +227,7 @@ class InstantWipe(
 			DisguiseLink.update(preference.context)
 			return true
 		}
-		// A project open outside the projects folder would stay open, and a wipe would leave it.
+		// A project open where a wipe would leave it would stay open.
 		OutsideProjectsOffer.openProjectOutside()?.let { open ->
 			flashError(preference.context.getString(R.string.instant_wipe_close_project_first, open.name, projectsRoot().name))
 			return false
@@ -245,7 +245,7 @@ class InstantWipe(
 				switch?.isChecked = true
 				WiperLink.bind(preference.context)
 				DisguiseLink.update(preference.context)
-				// A clone outside the projects folder would outlive a wipe: it stops, and its work goes.
+				// A clone where a wipe would leave it stops, and its work goes.
 				StoppedClonesNotice.show(preference.context, RunningClones.stopOutside(projectsRoot()))
 				TelemetryOff.apply()
 				CredentialProtectedApplicationLoader.eraseCrashLog()

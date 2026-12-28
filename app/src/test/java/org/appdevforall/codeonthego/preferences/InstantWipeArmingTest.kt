@@ -125,6 +125,19 @@ class InstantWipeArmingTest {
 	}
 
 	@Test
+	fun `turning Instant Wipe on leaves a clone into the terminal's home, which the wipe empties, running`() {
+		val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+		val clone = RunningClones.start("https://example.com/app.git", File(app.filesDir, "home/App"), allowed = { true })
+		try {
+			arm()
+
+			assertThat(clone.stopped).isFalse()
+		} finally {
+			RunningClones.end(clone)
+		}
+	}
+
+	@Test
 	fun `turning Instant Wipe on loads the wiper, and turning it off lets it go`() {
 		val screen = arm()
 		assertThat(WiperLink.bound).isTrue()

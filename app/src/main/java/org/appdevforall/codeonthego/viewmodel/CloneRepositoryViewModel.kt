@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class CloneRepositoryViewModel(
 	application: Application,
 	private val credentialsManager: GitCredentialsManager,
-	// Whether a clone may run into a folder: not outside the projects folder while Instant Wipe is on. A
+	// Whether a clone may run into a folder: not where a wipe would leave it while Instant Wipe is on. A
 	// check that fails stops the clone.
 	private val cloneAllowed: (File) -> Boolean = { runCatching { WipeProjectScope.allows(it) }.getOrDefault(false) },
 ) : AndroidViewModel(application) {
@@ -176,7 +176,7 @@ class CloneRepositoryViewModel(
 
 						override fun endTask() {}
 
-						// Turning Instant Wipe on stops a clone outside the projects folder (RunningClones).
+						// Turning Instant Wipe on stops a clone that a wipe would leave (RunningClones).
 						override fun isCancelled(): Boolean = isCloneCancelled || clone.stopped
 
 						override fun showDuration(enabled: Boolean) {}

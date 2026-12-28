@@ -674,8 +674,8 @@ open class EditorHandlerActivity :
 		// onResume() at all, so this can't re-expose a partially-constructed instance the way doing this
 		// unconditionally in onCreate() would.
 		ActionContextProvider.setActivity(this)
-		// While Instant Wipe is on, no project stays open outside the projects folder, the one place a
-		// wipe deletes: one opened before it was turned on, or restored here after the process died.
+		// While Instant Wipe is on, no project stays open where a wipe would leave it
+		// (WipeProjectScope): one opened before it was turned on, or restored here after the process died.
 		// A check that fails closes it. Skipped when the disguise has just taken over this screen.
 		// It closes without saving, floating windows included: unsaved edits there are lost.
 		val open = IProjectManager.getInstance().projectDirPath

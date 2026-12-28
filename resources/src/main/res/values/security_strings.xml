@@ -37,29 +37,30 @@
 		Code on the Go, so a competent investigator can find the app.</string>
 	<string name="instant_wipe_arm_confirm">Enable</string>
 
-	<!-- Of the user's projects, Instant Wipe deletes only those in the projects folder (%1$s is its name), so while it is
-		on no project may live elsewhere. -->
-	<string name="instant_wipe_outside_blocked">Instant Wipe is on, so projects can only be opened, created or cloned in %1$s.</string>
+	<!-- Of the user's projects, Instant Wipe deletes only those in the projects folder (%1$s is its name) and in the app's
+		own storage, such as the terminal's home folder, so while it is on no project may live elsewhere. -->
+	<string name="instant_wipe_outside_blocked">Instant Wipe is on, so projects can only be opened, created or cloned in %1$s or
+		the app\'s own storage.</string>
 	<string name="instant_wipe_close_project_first">Close %1$s first. This project is outside %2$s, so Instant Wipe could not delete the
 		project.</string>
 	<string name="instant_wipe_outside_title">Projects outside %1$s</string>
-	<string name="instant_wipe_outside_message">Instant Wipe deletes projects only in %1$s. These are elsewhere, so a wipe would leave
-		them, and they can\'t be opened while Instant Wipe is on:\n\n%2$s\n\nDelete them now?</string>
+	<string name="instant_wipe_outside_message">Instant Wipe deletes projects only in %1$s and the app\'s own storage. These are
+		elsewhere, so a wipe would leave them, and they can\'t be opened while Instant Wipe is on:\n\n%2$s\n\nDelete them now?</string>
 	<string name="instant_wipe_outside_delete">Delete</string>
 	<string name="instant_wipe_outside_keep">Keep</string>
 	<string name="instant_wipe_outside_confirm_title">Delete permanently?</string>
 	<string name="instant_wipe_outside_confirm_message">This deletes these folders and everything in them. There is no undo.\n\n%1$s</string>
 	<string name="instant_wipe_outside_confirm">Delete permanently</string>
-	<string name="instant_wipe_outside_deleted">Deleted the projects outside %1$s.</string>
+	<string name="instant_wipe_outside_deleted">Deleted the listed projects.</string>
 	<string name="instant_wipe_outside_failed">Could not delete:\n%1$s</string>
 	<string name="instant_wipe_clone_stopped_title">Clone stopped</string>
 	<!-- A clone running outside the projects folder as Instant Wipe is turned on: %1$s is the repository URL, %2$s the folder
 		it was cloning into, %3$s the projects folder's name. The clone screen says it once the delete has ended. -->
 	<string name="instant_wipe_clone_stopped">Instant Wipe stopped the clone of %1$s into %2$s and deleted the files that the clone
-		wrote. While Instant Wipe is on, projects can only be in %3$s.</string>
+		wrote. While Instant Wipe is on, projects can only be in %3$s or the app\'s own storage.</string>
 	<!-- The same, said by Settings as Instant Wipe is turned on, while the delete runs: %1$s, %2$s and %3$s as above. -->
 	<string name="instant_wipe_clone_stopping">Instant Wipe stopped the clone of %1$s into %2$s and is deleting the files that the
-		clone wrote. While Instant Wipe is on, projects can only be in %3$s.</string>
+		clone wrote. While Instant Wipe is on, projects can only be in %3$s or the app\'s own storage.</string>
 
 	<!-- Asked before a build is copied to the Download folder while Instant Hide is on. -->
 	<string name="instant_security_copy_out_title">Copy out of the app?</string>

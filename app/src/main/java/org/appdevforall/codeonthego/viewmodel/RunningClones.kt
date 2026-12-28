@@ -5,8 +5,8 @@ import org.appdevforall.codeonthego.utils.WipeProjectScope
 import java.io.File
 
 /**
- * The clones running in this process (ADFA-6510). Turning Instant Wipe on stops those outside the
- * projects folder, which a wipe never reaches: each then deletes what it had written.
+ * The clones running in this process (ADFA-6510). Turning Instant Wipe on stops those that a wipe
+ * would leave ([WipeProjectScope]): each then deletes what it had written.
  */
 internal object RunningClones {
 	class Clone(
@@ -35,7 +35,7 @@ internal object RunningClones {
 
 	/**
 	 * Lists a clone as it starts. One [allowed] refuses starts stopped: the clone screen refuses a folder
-	 * outside the projects folder while Instant Wipe is on, but Instant Wipe may have been turned on since.
+	 * a wipe would leave while Instant Wipe is on, but Instant Wipe may have been turned on since.
 	 * [onStop] deletes what the clone has written so far.
 	 */
 	fun start(
@@ -61,9 +61,9 @@ internal object RunningClones {
 			clone.stopped
 		}
 
-	/** Stops every clone running outside [root], and returns them. */
+	/** Stops every clone running where a wipe would leave it, [root] being the projects folder, and returns them. */
 	fun stopOutside(root: File): List<Clone> =
 		synchronized(this) {
-			running.filter { !WipeProjectScope.isInside(it.dir, root) }.onEach { it.stop() }
+			running.filter { !WipeProjectScope.isCovered(it.dir, root) }.onEach { it.stop() }
 		}
 }
