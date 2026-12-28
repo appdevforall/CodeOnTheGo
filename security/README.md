@@ -25,6 +25,9 @@ large screen included.
   in bold red that an open menu may block the hide (`DialogsWarning`). A dialog built on a context
   that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
   windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
+  Android 9 closes a dialog as the first finger lands outside it, before the others land, so there,
+  while armed, a touch that starts outside a dialog reaches it only as the last finger lifts, which is
+  when later versions close one, and not at all once a third finger lands.
   Android gives each finger's touches to the view under it, so a finger on a button that lifts first would
   click it before the tap is complete. Once a third finger lands, the window therefore gets a cancel and
   nothing more of that gesture, whether it turns out to hide or not (`HideTouchFilter`): while armed, no

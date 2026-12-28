@@ -29,6 +29,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.view.MotionEvent
@@ -48,6 +49,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
 import org.robolectric.shadows.ShadowSensor
@@ -778,5 +780,50 @@ class InstantHideTest {
 		shadowOf(Looper.getMainLooper()).idle()
 
 		assertThat(clicked).isTrue()
+	}
+
+	private val outside = listOf(-500f to -500f)
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.P])
+	fun `on Android 9 a three-finger tap whose first finger is outside the dialog hides`() {
+		state.armed = true
+		val dialog = shownDialog(focusedActivity().get())
+		val callback = dialog.window!!.callback
+		val two = outside + (100f to 100f)
+		val three = two + (200f to 100f)
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, outside))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_005, two, actionIndex = 1))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_010, three, actionIndex = 2))
+		// A closed dialog gets no more touches on a device, so the tap could not complete.
+		assertThat(dialog.isShowing).isTrue()
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_300, outside))
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.P])
+	fun `on Android 9 a tap outside a dialog still closes it while armed`() {
+		state.armed = true
+		val dialog = shownDialog(focusedActivity().get())
+		val callback = dialog.window!!.callback
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, outside))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_050, outside))
+
+		assertThat(dialog.isShowing).isFalse()
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.P])
+	fun `on Android 9 a touch outside a dialog closes it at once while Instant Hide is off`() {
+		val dialog = shownDialog(focusedActivity().get())
+
+		dialog.window!!.callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, outside))
+
+		assertThat(dialog.isShowing).isFalse()
 	}
 }

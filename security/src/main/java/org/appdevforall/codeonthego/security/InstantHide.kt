@@ -29,6 +29,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyboardShortcutGroup
@@ -155,9 +156,34 @@ object InstantHide {
 				noteFingers(it)
 				controllers[activity]?.onTouchEvent(it)
 			}
+		var heldDown: MotionEvent? = null
 		window.touchEventInterceptors +=
-			TouchEventInterceptor { event, dispatch -> filter.pass(event, withheld = DispatchState.Consumed, dispatch) }
+			TouchEventInterceptor { event, dispatch ->
+				filter.pass<DispatchState>(event, withheld = DispatchState.Consumed) { passed ->
+					if (passed.actionMasked == MotionEvent.ACTION_DOWN) {
+						heldDown = if (closesTooSoon(rootView, passed)) MotionEvent.obtain(passed) else null
+					}
+					val down = heldDown ?: return@pass dispatch(passed)
+					// The filter's cancel ends here too: the dialog never got the touch it would cancel.
+					if (passed.actionMasked != MotionEvent.ACTION_UP) return@pass DispatchState.Consumed
+					heldDown = null
+					dispatch(down)
+					dispatch(passed)
+				}
+			}
 	}
+
+	/**
+	 * Android 9 closes a dialog as the first finger lands outside it, before a three-finger tap's other
+	 * fingers do. While armed, that touch waits for the last finger to lift, when Android 10+ closes one.
+	 */
+	private fun closesTooSoon(
+		dialogView: View,
+		down: MotionEvent,
+	): Boolean =
+		Build.VERSION.SDK_INT == Build.VERSION_CODES.P &&
+			state.armed &&
+			!(down.x >= 0 && down.x < dialogView.width && down.y >= 0 && down.y < dialogView.height)
 
 	private fun noteFingers(event: MotionEvent) {
 		if (event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT) GestureDetectorHelper.threeFingersSeen = true
