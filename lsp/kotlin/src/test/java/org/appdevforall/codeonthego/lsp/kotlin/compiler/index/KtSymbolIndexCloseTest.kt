@@ -101,6 +101,7 @@ class KtSymbolIndexCloseTest : KtLspTest() {
 			}
 		}
 
+	@OptIn(UnpinnedKtFileAccess::class)
 	@Test
 	fun `a request waiting for a queued refresh ends when close times out`() {
 		val scannerStuck = CountDownLatch(1)
@@ -143,6 +144,7 @@ class KtSymbolIndexCloseTest : KtLspTest() {
 			release.countDown()
 
 			assertThat(queued.get(5, TimeUnit.SECONDS)).isInstanceOf(CancellationException::class.java)
+			assertThat(index.peekLiveKtFile(paths.last())).isNull()
 			running.forEach { it.get(5, TimeUnit.SECONDS) }
 		} finally {
 			release.countDown()
