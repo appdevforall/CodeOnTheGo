@@ -35,6 +35,9 @@ on:
   # Dispatch is only offered for workflows on the default branch, so run on push
   # of this file to let it work from a feature branch before it reaches stage.
   push:
+    # Not the merge queue's temporary branches (ADFA-7850): a queued PR is not merged yet
+    branches-ignore:
+      - gh-readonly-queue/**
     paths:
       - '.github/workflows/signing-fingerprint.yml'
 
