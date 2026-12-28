@@ -99,8 +99,8 @@ object FeedbackManager {
 			}.setPositiveButton(R.string.send_email) { dialog, _ ->
 				val intent =
 					Intent(Intent.ACTION_SENDTO).apply {
-						data =
-							"mailto:$recipient?subject=${context.getString(R.string.feedback_email_subject)}".toUri()
+						val subject = context.getString(R.string.feedback_email_subject, context.getString(R.string.app_name))
+						data = "mailto:$recipient?subject=${Uri.encode(subject)}".toUri()
 					}
 				context.startActivity(intent)
 				dialog.dismiss()
