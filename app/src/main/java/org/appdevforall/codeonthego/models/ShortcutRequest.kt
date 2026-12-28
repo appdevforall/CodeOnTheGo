@@ -17,7 +17,9 @@
 
 package org.appdevforall.codeonthego.models
 
+import android.content.Intent
 import android.os.Parcelable
+import androidx.core.content.IntentCompat
 import kotlinx.parcelize.Parcelize
 
 /**
@@ -49,6 +51,16 @@ sealed interface ShortcutRequest : Parcelable {
 		const val ACTION_OPEN_PROJECT = "org.appdevforall.codeonthego.shortcut.OPEN_PROJECT"
 		const val ACTION_OPEN_RECENT = "org.appdevforall.codeonthego.shortcut.OPEN_RECENT"
 		const val EXTRA_LOCATION = "org.appdevforall.codeonthego.shortcut.LOCATION"
+
+		/**
+		 * The request [ShortcutActivity] put on [intent], or null. Null too when Android relaunches the task
+		 * from Recents: it replays the hand-off as the task's base intent, long after rule 3 checked the
+		 * project, which may since have been closed or deleted.
+		 */
+		fun from(intent: Intent?): ShortcutRequest? =
+			intent
+				?.takeIf { it.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 }
+				?.let { IntentCompat.getParcelableExtra(it, EXTRA_KEY, ShortcutRequest::class.java) }
 
 		/**
 		 * The request for an intent action, or null for any action this app did not define, or for

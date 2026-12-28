@@ -3109,8 +3109,8 @@ open class EditorHandlerActivity :
 		// MainActivity does nothing then: it is the root of this task, so Android only brings the task
 		// forward. Returned before the project-switch bookkeeping below, and setIntent() is deliberately
 		// not called, so a No leaves this activity's own intent exactly as it was.
-		IntentCompat
-			.getParcelableExtra(intent, ShortcutRequest.EXTRA_KEY, ShortcutRequest::class.java)
+		ShortcutRequest
+			.from(intent)
 			?.let { request ->
 				// The newest request wins: a deep link still resolving must not replace this one's close
 				// callback when its lookup finishes (see the identity checks in the deep-link path).

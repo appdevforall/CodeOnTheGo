@@ -17,9 +17,13 @@
 
 package org.appdevforall.codeonthego.models
 
+import android.content.Intent
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
+@RunWith(RobolectricTestRunner::class)
 class ShortcutRequestTest {
 	@Test
 	fun `create project action`() {
@@ -58,5 +62,14 @@ class ShortcutRequestTest {
 		assertThat(ShortcutRequest.parse("android.intent.action.VIEW", "/sdcard/App")).isNull()
 		assertThat(ShortcutRequest.parse(ShortcutRequest.ACTION_CREATE_PROJECT, "/sdcard/App"))
 			.isEqualTo(ShortcutRequest.CreateProject)
+	}
+
+	@Test
+	fun `a hand-off replayed from Recents is ignored`() {
+		val handOff = Intent().putExtra(ShortcutRequest.EXTRA_KEY, ShortcutRequest.OpenRecent("/sdcard/App"))
+		assertThat(ShortcutRequest.from(handOff)).isEqualTo(ShortcutRequest.OpenRecent("/sdcard/App"))
+
+		handOff.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+		assertThat(ShortcutRequest.from(handOff)).isNull()
 	}
 }
