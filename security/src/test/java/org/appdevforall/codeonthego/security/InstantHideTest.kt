@@ -188,14 +188,17 @@ class InstantHideTest {
 		return dialog
 	}
 
-	private fun threeFingerTap(callback: Window.Callback) {
+	private fun threeFingerTap(
+		callback: Window.Callback,
+		upTime: Long = 1_300,
+	) {
 		val p1 = 100f to 100f
 		val p2 = 200f to 100f
 		val p3 = 300f to 100f
 		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, listOf(p1)))
 		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_005, listOf(p1, p2), actionIndex = 1))
 		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_010, listOf(p1, p2, p3), actionIndex = 2))
-		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_300, listOf(p1)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, upTime, listOf(p1)))
 		shadowOf(Looper.getMainLooper()).idle()
 	}
 
@@ -729,6 +732,35 @@ class InstantHideTest {
 
 		assertThat(state.hidden).isTrue()
 		assertThat(clicked).isFalse()
+	}
+
+	@Test
+	fun `a three-finger gesture on a dialog button, too slow to hide, does not click it`() {
+		state.armed = true
+		val activity = focusedActivity().get()
+		var clicked = false
+		val dialog = Dialog(activity)
+		dialog.setContentView(
+			Button(activity).apply { setOnClickListener { clicked = true } },
+			ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+		)
+		watchShown(dialog)
+
+		threeFingerTap(dialog.window!!.callback, upTime = 5_000)
+
+		assertThat(state.hidden).isFalse()
+		assertThat(clicked).isFalse()
+	}
+
+	@Test
+	fun `three fingers seen on a dialog prove a touchscreen that declares no multi-touch`() {
+		shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, false)
+		val dialog = shownDialog(focusedActivity().get())
+		assertThat(GestureDetectorHelper.canReportThreeFingers(context)).isFalse()
+
+		threeFingerTap(dialog.window!!.callback)
+
+		assertThat(GestureDetectorHelper.canReportThreeFingers(context)).isTrue()
 	}
 
 	@Test
