@@ -42,8 +42,10 @@ internal object PluginPathAllowlist {
 	}
 
 	/** The folder that setup fills with every bundled library, and does not fill again. */
-	fun isOfflineRepository(path: File): Boolean =
-		Environment.LOCAL_MAVEN_DIR?.let { canonicalOrSelf(it) == canonicalOrSelf(path) } ?: false
+	fun isOfflineRepository(path: File): Boolean {
+		val repository = Environment.LOCAL_MAVEN_DIR ?: return false
+		return canonicalOrSelf(repository) == canonicalOrSelf(path)
+	}
 
 	private fun containsPath(
 		canonical: String,
