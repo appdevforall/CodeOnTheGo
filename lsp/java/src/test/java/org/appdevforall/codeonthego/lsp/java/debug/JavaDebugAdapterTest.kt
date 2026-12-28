@@ -29,7 +29,6 @@ class JavaDebugAdapterTest {
 	private val log = CopyOnWriteArrayList<String>()
 
 	private var suspendCount = 1
-	private var onThreadResume: () -> Unit = {}
 	private var onVmResume: () -> Unit = {}
 
 	private val stopped =
@@ -38,10 +37,6 @@ class JavaDebugAdapterTest {
 			"name" to { "stopped" },
 			"suspendCount" to { suspendCount },
 			"isSuspended" to { suspendCount > 0 },
-			"resume" to {
-				log += "thread goes on"
-				onThreadResume()
-			},
 		)
 	private val other = thread(2)
 	private val request = fake<StepRequest>("enable" to { log += "step enabled" })
@@ -98,11 +93,11 @@ class JavaDebugAdapterTest {
 	}
 
 	@Test
-	fun `a step tells the client that it starts right before the thread goes on`() =
+	fun `a step tells the client that it starts right before the app goes on`() =
 		runBlocking {
 			assertThat(step()).isEqualTo(StepResult.Success)
 
-			assertThat(log).containsExactly("step enabled", "step starts", "thread goes on").inOrder()
+			assertThat(log).containsExactly("step enabled", "step starts", "app goes on").inOrder()
 			assertThat(threadState.current).isNull()
 		}
 
@@ -121,7 +116,7 @@ class JavaDebugAdapterTest {
 	fun `a step that ends at once keeps the thread that it stopped`() =
 		runBlocking {
 			// The step's event comes before the call that resumes the thread is over.
-			onThreadResume = { threadState.setCurrentThread(stopped) }
+			onVmResume = { threadState.setCurrentThread(stopped) }
 
 			assertThat(step()).isEqualTo(StepResult.Success)
 
@@ -131,12 +126,12 @@ class JavaDebugAdapterTest {
 	@Test
 	fun `a step that cannot resume the app leaves no request behind and keeps the stopped thread`() =
 		runBlocking {
-			onThreadResume = { throw InternalException() }
+			onVmResume = { throw InternalException() }
 
 			val result = runCatching { step() }
 
 			assertThat(result.exceptionOrNull()).isInstanceOf(InternalException::class.java)
-			assertThat(log).containsExactly("step enabled", "step starts", "thread goes on", "step deleted").inOrder()
+			assertThat(log).containsExactly("step enabled", "step starts", "app goes on", "step deleted").inOrder()
 			assertThat(threadState.current?.thread === stopped).isTrue()
 		}
 

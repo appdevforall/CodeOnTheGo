@@ -1,49 +1,30 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.sun.jdi.IncompatibleThreadStateException
 import com.sun.jdi.InternalException
 import com.sun.jdi.InvocationException
-import com.sun.jdi.ThreadGroupReference
 import com.sun.jdi.ThreadReference
-import com.sun.jdi.VirtualMachine
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
-/**
- * ADFA-7857. The debugged app is a model that counts suspends as the VM does: each stop suspends every
- * thread once, and a method that the debugger runs lets its thread go on and suspends it at the end.
- */
+/** ADFA-7857: a stop, a step, a resume and a method that reads a variable, in every order. */
 @RunWith(JUnit4::class)
 class RunControlTest {
-	private inner class AppThread(
-		id: Long,
-	) {
-		val suspends = AtomicInteger()
-		val ref =
-			fake<ThreadReference>(
-				"uniqueID" to { id },
-				"threadGroup" to { fake<ThreadGroupReference>() },
-				"isSuspended" to { suspends.get() > 0 },
-				"resume" to { goOn() },
-			)
-
-		fun goOn() {
-			suspends.updateAndGet { maxOf(0, it - 1) }
-		}
-	}
-
-	private val a = AppThread(1)
-	private val b = AppThread(2)
-	private val threadState = ThreadState(fake<VirtualMachine>("allThreads" to { listOf(a.ref, b.ref) })).apply { initThreads() }
-	private val control = RunControl(threadState, maxWaitMs = 300)
+	private val app = FakeApp()
+	private val a = app.threads[0]
+	private val b = app.threads[1]
+	private val threadState = ThreadState(app.vm).apply { initThreads() }
+	private val control = RunControl(app.vm, threadState, maxWaitMs = 300)
 	private val pool = Executors.newCachedThreadPool()
 
 	private val methodRuns = CountDownLatch(1)
@@ -67,7 +48,7 @@ class RunControlTest {
 
 		assertThat(step.result()).isTrue()
 		method.result()
-		assertThat(a.suspends.get()).isEqualTo(0)
+		assertAppRuns()
 	}
 
 	@Test
@@ -79,21 +60,8 @@ class RunControlTest {
 
 		methodCanEnd.countDown()
 		method.result()
-		assertThat(a.suspends.get()).isEqualTo(1)
+		assertThat(app.suspends()).containsExactly(1, 1, 1, 1)
 		assertThat(step(stop)).isTrue()
-	}
-
-	@Test
-	fun `a step does not start when another thread stops during the wait`() {
-		val stop = stopIn(a)
-		runMethod(a)
-		val step = pool.submit<Boolean> { step(stop) }
-		Thread.sleep(50)
-
-		stopIn(b)
-
-		assertThat(step.result()).isFalse()
-		assertThat(threadState.current?.thread === b.ref).isTrue()
 	}
 
 	@Test
@@ -106,7 +74,7 @@ class RunControlTest {
 		stopIn(a)
 
 		assertThat(step.result()).isFalse()
-		assertThat(a.suspends.get()).isEqualTo(1)
+		assertThat(threadState.current?.thread === a.ref).isTrue()
 	}
 
 	@Test
@@ -116,7 +84,7 @@ class RunControlTest {
 		val step = pool.submit<Boolean> { step(stop) }
 		Thread.sleep(50)
 
-		resume()
+		control.resume()
 
 		assertThat(step.result()).isFalse()
 	}
@@ -135,14 +103,26 @@ class RunControlTest {
 	fun `a step in one thread does not wait for a method in another`() {
 		stopIn(a)
 		val method = runMethod(a)
-		resume()
-
+		control.resume()
 		// It stops thread A in the middle of its method.
 		val stop = stopIn(b)
+
 		assertThat(step(stop)).isTrue()
 
-		assertThat(b.suspends.get()).isEqualTo(0)
 		assertThat(method.isDone).isFalse()
+		methodCanEnd.countDown()
+		method.result()
+		assertAppRuns()
+	}
+
+	@Test
+	fun `the app runs after a step and a resume`() {
+		assertThat(step(stopIn(a))).isTrue()
+		stopIn(a)
+
+		control.resume()
+
+		assertAppRuns()
 	}
 
 	@Test
@@ -150,11 +130,11 @@ class RunControlTest {
 		stopIn(a)
 		val method = runMethod(a)
 
-		assertThat(resume()).isTrue()
+		control.resume()
 		methodCanEnd.countDown()
 
 		method.result()
-		assertThat(listOf(a, b).map { it.suspends.get() }).containsExactly(0, 0)
+		assertAppRuns()
 	}
 
 	@Test
@@ -162,11 +142,11 @@ class RunControlTest {
 		stopIn(a)
 		val method = runMethod(a) { throw InvocationException(null) }
 
-		resume()
+		control.resume()
 		methodCanEnd.countDown()
 
 		assertThat(runCatching { method.result() }.isFailure).isTrue()
-		assertThat(a.suspends.get()).isEqualTo(0)
+		assertAppRuns()
 	}
 
 	@Test
@@ -174,31 +154,50 @@ class RunControlTest {
 		stopIn(a)
 		val method = runMethod(a)
 
-		resume()
-		suspendAll()
-		resume()
+		control.resume()
+		app.vm.suspend()
+		control.resume()
 		methodCanEnd.countDown()
 
 		method.result()
-		assertThat(listOf(a, b).map { it.suspends.get() }).containsExactly(0, 0)
+		assertAppRuns()
 	}
 
 	@Test
-	fun `the app runs after a resume at a stop in a method`() {
+	fun `the app runs after a stop in a method, a resume, a pause and a resume`() {
 		stopIn(a)
 		val method = runMethod(a)
 
-		// It suspends every other thread for the second time.
 		stopIn(a)
-		resume()
+		control.resume()
+		app.vm.suspend()
+		control.resume()
 		methodCanEnd.countDown()
 
 		method.result()
-		assertThat(listOf(a, b).map { it.suspends.get() }).containsExactly(0, 0)
+		assertAppRuns()
 	}
 
 	@Test
-	fun `a step at a stop in a method does not wait, and the thread goes on after the method`() {
+	fun `a stop in another thread stands after a stop in a method that a resume came before`() {
+		stopIn(a)
+		val method = runMethod(a)
+		control.resume()
+		stopIn(a)
+		control.resume()
+
+		stopIn(b)
+		methodCanEnd.countDown()
+
+		Thread.sleep(50)
+		assertThat(app.suspends()).containsExactly(1, 1, 1, 1)
+		control.resume()
+		method.result()
+		assertAppRuns()
+	}
+
+	@Test
+	fun `a step at a stop in a method does not wait, and the app goes on after the method`() {
 		stopIn(a)
 		val method = runMethod(a)
 
@@ -206,33 +205,7 @@ class RunControlTest {
 		methodCanEnd.countDown()
 
 		method.result()
-		assertThat(a.suspends.get()).isEqualTo(0)
-	}
-
-	@Test
-	fun `the app runs after a resume that comes before the method has begun`() {
-		stopIn(a)
-		val asked = CountDownLatch(1)
-		val begin = CountDownLatch(1)
-		val method =
-			pool.submit {
-				control.invoke(a.ref) {
-					asked.countDown()
-					begin.await()
-					a.goOn()
-					Thread.sleep(50)
-					a.suspends.incrementAndGet()
-				}
-			}
-		asked.await()
-
-		val resume = pool.submit<Boolean> { resume() }
-		Thread.sleep(50)
-		begin.countDown()
-
-		assertThat(resume.result()).isTrue()
-		method.result()
-		assertThat(listOf(a, b).map { it.suspends.get() }).containsExactly(0, 0)
+		assertAppRuns()
 	}
 
 	@Test
@@ -243,38 +216,52 @@ class RunControlTest {
 		val method =
 			pool.submit {
 				control.invoke(a.ref) {
+					app.begin(a)
+					check(app.tryEnd(a))
 					ended.countDown()
 					resultArrives.await()
 				}
 			}
 		ended.await()
+		app.afterResume = { app.hit(a) }
 
-		val resume =
-			pool.submit<Boolean> {
-				control.resume {
-					listOf(a, b).forEach { it.goOn() }
-					// The app runs into its next breakpoint at once. The debugger hears of it later.
-					suspendAll()
-				}
-			}
+		val resume = pool.submit { control.resume() }
 		Thread.sleep(50)
 		resultArrives.countDown()
 
-		assertThat(resume.result()).isTrue()
+		resume.result()
 		method.result()
-		assertThat(listOf(a, b).map { it.suspends.get() }).containsExactly(1, 1)
+		assertThat(app.suspends()).containsExactly(1, 1, 1, 1)
 	}
 
 	@Test
-	fun `a method that could not run does not let the thread go on again`() {
-		stopIn(a)
-		val method = runMethod(a) { throw IncompatibleThreadStateException() }
+	fun `a method does not start in an app that went on while it waited`() {
+		val stop = stopIn(a)
+		val first = runMethod(a)
+		val step = pool.submit<Boolean> { step(stop) }
+		Thread.sleep(50)
+		val second = pool.submit { control.invoke(a.ref) { error("ran") } }
+		Thread.sleep(50)
 
-		resume()
 		methodCanEnd.countDown()
 
-		runCatching { method.result() }
-		assertThat(a.suspends.get()).isEqualTo(1)
+		first.result()
+		assertThat(step.result()).isTrue()
+		val failure = runCatching { second.result() }.exceptionOrNull()
+		assertThat(failure).hasCauseThat().isInstanceOf(IncompatibleThreadStateException::class.java)
+	}
+
+	@Test
+	fun `a method left over from the last stop does not hide the next one`() {
+		stopIn(a)
+		control.resume()
+		app.hit(a)
+
+		val failure = runCatching { control.invoke(a.ref) { app.begin(a) } }.exceptionOrNull()
+
+		assertThat(failure).isInstanceOf(IncompatibleThreadStateException::class.java)
+		assertThat(control.stopped(a.ref)).isTrue()
+		assertThat(app.suspends()).containsExactly(1, 1, 1, 1)
 	}
 
 	@Test
@@ -290,58 +277,159 @@ class RunControlTest {
 			}
 		asked.await()
 
-		val resume = pool.submit<Boolean> { resume() }
+		val resume = pool.submit { control.resume() }
 		Thread.sleep(50)
-		stopIn(b)
+		val stop = stopIn(a)
 
-		assertThat(resume.result()).isFalse()
-		assertThat(threadState.current?.thread === b.ref).isTrue()
+		resume.result()
+		assertThat(control.currentStop?.number).isEqualTo(stop.number)
 		methodCanEnd.countDown()
 		method.result()
 	}
 
 	@Test
+	fun `a stop that a resume has undone already is not reported`() {
+		stopIn(a)
+		app.hit(b)
+
+		control.resume()
+
+		assertThat(control.stopped(b.ref)).isFalse()
+		assertThat(threadState.current).isNull()
+		assertAppRuns()
+	}
+
+	@Test
 	fun `the stop is known again when the app cannot go on`() {
 		val stop = stopIn(a)
+		app.afterResume = { throw InternalException() }
 
-		assertThat(runCatching { control.resume { throw InternalException() } }.isFailure).isTrue()
+		assertThat(runCatching { control.resume() }.isFailure).isTrue()
 
 		assertThat(threadState.current === stop.thread).isTrue()
 	}
 
-	private fun stopIn(thread: AppThread): RunControl.Stop {
-		suspendAll()
-		control.stopped(thread.ref)
+	/**
+	 * Lets the user act, variables be read, and breakpoints be hit, all at once and with random delays. When
+	 * all is quiet, the app must be stopped in every thread if a stop is shown, and in none if not.
+	 */
+	@Test
+	fun `the app does what the user sees, whatever comes first`() {
+		repeat(300) { seed -> race(Random(seed), "seed $seed") }
+	}
+
+	private fun race(
+		random: Random,
+		name: String,
+	) {
+		val app = FakeApp()
+		val state = ThreadState(app.vm).apply { initThreads() }
+		val control = RunControl(app.vm, state, maxWaitMs = 20)
+		val events = Executors.newSingleThreadExecutor()
+		// Not always over at the end of a turn: a stop in another thread holds the method.
+		var reads: Future<*> = CompletableFuture.completedFuture(null)
+		val turns = 5
+		repeat(turns) { turn ->
+			if (state.current == null) {
+				val thread = app.threads.random(random)
+				check(app.hit(thread))
+				events.submit { control.stopped(thread.ref) }.result()
+			}
+			val shown = control.currentStop!!
+			val delays = List(8) { random.nextLong(400_000) }
+			val last = turn == turns - 1
+			val action = if (last) 0 else random.nextInt(4)
+			val next = app.threads.random(random).takeIf { !last && random.nextBoolean() }
+
+			if (reads.isDone) {
+				reads = pool.submit { repeat(3) { read(app, control, shown, delays[it], delays[3 + it]) } }
+			}
+			val user =
+				pool.submit {
+					spin(delays[6])
+					when (action) {
+						0 -> control.resume()
+						1 -> control.step(shown) { goOn -> true.also { goOn() } }
+						2 -> repeat(2) { control.step(shown) { goOn -> true.also { goOn() } } }
+						else -> repeat(2) { control.resume() }
+					}
+				}
+			val breakpoint =
+				pool.submit {
+					val end = System.nanoTime() + 25_000_000
+					while (next != null && System.nanoTime() < end) {
+						if (app.hit(next)) {
+							spin(delays[7])
+							events.submit { control.stopped(next.ref) }
+							break
+						}
+					}
+				}
+			user.result()
+			breakpoint.result()
+			events.submit { }.result()
+			val end = System.nanoTime() + 5_000_000_000
+			while (!reads.isDone && !app.holdsMethod() && System.nanoTime() < end) Thread.yield()
+
+			val stopped = state.current != null
+			val message = "$name, turn $turn, action $action, next $next, stopped $stopped, suspends ${app.suspends()}"
+			assertWithMessage(message).that(app.suspends().all { if (stopped) it > 0 else it == 0 }).isTrue()
+			assertWithMessage(message).that(stopped || reads.isDone).isTrue()
+			if (next == null && action == 0) assertWithMessage(message).that(stopped).isFalse()
+		}
+		events.shutdown()
+	}
+
+	private fun read(
+		app: FakeApp,
+		control: RunControl,
+		stop: RunControl.Stop,
+		delay: Long,
+		duration: Long,
+	) {
+		spin(delay)
+		val thread = app.threads.first { it.ref === stop.thread.thread }
+		try {
+			control.invoke(thread.ref) {
+				app.begin(thread)
+				spin(duration)
+				while (!app.tryEnd(thread)) Thread.sleep(0, 20_000)
+			}
+		} catch (_: IncompatibleThreadStateException) {
+			// The app went on first.
+		}
+	}
+
+	private fun spin(nanos: Long) {
+		val end = System.nanoTime() + nanos
+		while (System.nanoTime() < end) Thread.onSpinWait()
+	}
+
+	private fun stopIn(thread: FakeApp.AppThread): RunControl.Stop {
+		app.vm.suspend()
+		check(control.stopped(thread.ref))
 		return control.currentStop!!
 	}
 
-	private fun suspendAll() = listOf(a, b).forEach { it.suspends.incrementAndGet() }
+	private fun step(stop: RunControl.Stop) = control.step(stop) { goOn -> true.also { goOn() } }
 
-	private fun resume() = control.resume { listOf(a, b).forEach { it.goOn() } }
-
-	private fun step(stop: RunControl.Stop) =
-		control.step(stop) {
-			threadState.invalidateAll()
-			stop.thread.thread.resume()
-			true
-		}
-
-	/** Runs a method in [thread] until [methodCanEnd]. It ends only when the thread is not suspended. */
+	/** Runs a method in [thread] until [methodCanEnd]. It ends only when nothing holds the thread. */
 	private fun runMethod(
-		thread: AppThread,
+		thread: FakeApp.AppThread,
 		end: () -> Unit = {},
 	): Future<*> =
 		pool
 			.submit {
 				control.invoke(thread.ref) {
-					thread.goOn()
+					app.begin(thread)
 					methodRuns.countDown()
 					methodCanEnd.await()
-					while (thread.suspends.get() > 0) Thread.sleep(5)
-					thread.suspends.incrementAndGet()
+					while (!app.tryEnd(thread)) Thread.sleep(2)
 					end()
 				}
 			}.also { methodRuns.await() }
+
+	private fun assertAppRuns() = assertThat(app.suspends()).containsExactly(0, 0, 0, 0)
 
 	private fun <R> Future<R>.result(): R = get(10, TimeUnit.SECONDS)
 }

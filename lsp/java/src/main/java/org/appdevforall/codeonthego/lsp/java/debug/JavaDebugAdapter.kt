@@ -277,7 +277,8 @@ internal class JavaDebugAdapter :
 			try {
 				logger.debug("resuming client: {}", client.name)
 				vm.evalContext.cancelAllPending()
-				vm.runControl.resume { vm.vm.resume() }
+				vm.runControl.resume()
+				true
 			} catch (e: Throwable) {
 				logger.error("Failed to resume VM '{}'", vm.client.name, e)
 				false
@@ -459,7 +460,7 @@ internal class JavaDebugAdapter :
 				vm.runControl.currentStop
 					?: return@withContext StepResponse(StepResult.Failure("No thread is currently suspended"))
 
-			val started = vm.runControl.step(stop) { startStep(vm, stop.thread, request, onStart) }
+			val started = vm.runControl.step(stop) { goOn -> startStep(vm, stop.thread, request, onStart, goOn) }
 			StepResponse(
 				if (started) {
 					StepResult.Success
@@ -475,6 +476,7 @@ internal class JavaDebugAdapter :
 		stopped: ThreadInfo,
 		request: StepRequestParams,
 		onStart: () -> Unit,
+		goOn: () -> Unit,
 	): Boolean {
 		val thread = stopped.thread
 		val suspendCount = thread.suspendCount()
@@ -497,13 +499,13 @@ internal class JavaDebugAdapter :
 
 		try {
 			req.enable()
-			vm.threadState.invalidateAll()
-			// Before the resume: the client can hear of the next stop at once.
+			// First: the client can hear of the next stop at once.
 			onStart()
-			thread.resume()
+			// The whole app, as jdb does: the stop has suspended every thread. If only this one went on, the
+			// user's Resume would not free the others, and the app would hang.
+			goOn()
 		} catch (e: Throwable) {
-			// The thread is still stopped: the next step needs it, and this one must not end later.
-			vm.threadState.setCurrentThreadInfo(stopped)
+			// The app is still stopped, and this step must not end later.
 			runCatching { vm.vm.eventRequestManager().deleteEventRequest(req) }
 				.onFailure { logger.warn("Failed to delete the step request", it) }
 			throw e
@@ -607,7 +609,7 @@ internal class JavaDebugAdapter :
 			thread.suspendCount(),
 		)
 
-		vm.runControl.stopped(thread)
+		if (!vm.runControl.stopped(thread)) return
 		listenerState.client.onBreakpointHit(
 			event =
 				BreakpointHitEvent(
@@ -630,7 +632,7 @@ internal class JavaDebugAdapter :
 			return false
 		}
 
-		vm.runControl.stopped(thread)
+		if (!vm.runControl.stopped(thread)) return true
 		listenerState.client.onStep(
 			event =
 				LspStepEvent(

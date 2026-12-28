@@ -20,7 +20,7 @@ internal data class VmConnection(
 	val threadState: ThreadState = ThreadState(vm),
 	val eventHandler: EventHandler? = null,
 	val evalContext: EvaluationContext = EvaluationContext(),
-	val runControl: RunControl = RunControl(threadState),
+	val runControl: RunControl = RunControl(vm, threadState),
 ) : AutoCloseable {
 	val isHandlingEvents: Boolean
 		get() = eventHandler != null
