@@ -65,6 +65,7 @@ import org.appdevforall.codeonthego.actions.text.UndoAction
 import org.appdevforall.codeonthego.plugins.extensions.UIExtension
 import org.appdevforall.codeonthego.plugins.manager.build.PluginBuildActionManager
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
+import org.appdevforall.codeonthego.shortcuts.SeenActions
 
 /**
  * Takes care of registering actions to the actions registry for the editor activity.
@@ -145,6 +146,9 @@ class EditorActivityActions {
 			if (Experiments.isOn(Experiment.PROFILER)) {
 				registry.registerAction(ProfilerAction(context, ORDER_PROFILER))
 			}
+
+			// The editor drops these actions whenever it pauses; keep them listed for the keymap.
+			SeenActions.remember(registry)
 		}
 
 		@JvmStatic

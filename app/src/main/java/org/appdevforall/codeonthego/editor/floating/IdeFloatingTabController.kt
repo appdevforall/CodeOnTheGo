@@ -15,6 +15,7 @@ import org.appdevforall.codeonthego.floating.service.FloatingTabService
 import org.appdevforall.codeonthego.floating.window.InitialBounds
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
+import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.slf4j.LoggerFactory
 
 /**
@@ -46,6 +47,7 @@ class IdeFloatingTabController(
 		val panel = activity.getEditorAtIndex(fileIndex) ?: return
 		val file = panel.file ?: return
 
+		val recentProjects = activity.recentProjectRepository
 		activity.lifecycleScope.launch {
 			val wasModified = panel.isModified
 			val saved = panel.save()
@@ -56,7 +58,7 @@ class IdeFloatingTabController(
 			panel.markAsSaved()
 			activity.closeFile(fileIndex) {}
 			DockingManager.undock(
-				EditorPanelDockableContent(file),
+				EditorPanelDockableContent(file) { recordProjectModified(recentProjects) },
 				InitialBounds.cascaded(activity, undockCounter++),
 			)
 			FloatingTabService.ensureRunning(activity.applicationContext)
@@ -110,6 +112,29 @@ class IdeFloatingTabController(
 		FloatingTabService.ensureRunning(activity.applicationContext)
 	}
 
+	/** True when a floating file window holds edits that are not written to disk yet. */
+	fun hasUnsavedChanges(): Boolean = DockingManager.windows.value.any { (it.content as? EditorPanelDockableContent)?.isModified == true }
+
+	/**
+	 * Saves every modified floating file panel and leaves its window open.
+	 *
+	 * "Save and close" calls this before it commits the close, so a panel that fails to save aborts
+	 * the close and keeps its edits. [closeAll] runs too late for that: by then the project is
+	 * already closing, so all it can do with a failed save is discard the changes.
+	 *
+	 * @return `false` if any modified panel failed to save. Every panel is still attempted.
+	 */
+	suspend fun saveAll(): Boolean {
+		var allSaved = true
+		for (tab in DockingManager.windows.value) {
+			val panel = tab.content as? EditorPanelDockableContent ?: continue
+			if (panel.isModified && !savePanel(panel)) {
+				allSaved = false
+			}
+		}
+		return allSaved
+	}
+
 	/**
 	 * Tears down every floating window because the project is closing: a docked plugin tab or file
 	 * panel is closed with the project, and an undocked one is the same tab in another window.
@@ -151,7 +176,7 @@ class IdeFloatingTabController(
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
-			log.error("Failed to save floating panel '{}' while closing the project", panel.title, e)
+			log.error("Failed to save floating panel '{}' for the project close", panel.title, e)
 			false
 		}
 
