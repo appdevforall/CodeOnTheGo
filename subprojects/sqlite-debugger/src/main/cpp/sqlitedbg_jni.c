@@ -589,11 +589,13 @@ static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray arg
                          sqlite3_stmt **st) {
 	*st = NULL;
 	const char *message = NULL;
-	// Only a busy lock ends the call here: a PRAGMA would wait for it a second time, and an EXPLAIN would
-	// give a plan that may be old. The statement itself meets, and reports, any other error.
-	if (answers_from_old_schema(env, sql) && refresh_schema(db) == SQLITE_BUSY) {
-		throw_engine(env, SQLITE_BUSY, sqlite3_errmsg(db));
-		return 0;
+	// A refresh that fails (a busy lock, an I/O error) ends the call: the answer could come from the old schema.
+	if (answers_from_old_schema(env, sql)) {
+		int rc = refresh_schema(db);
+		if (rc != SQLITE_DONE) {
+			throw_engine(env, rc, sqlite3_errmsg(db));
+			return 0;
+		}
 	}
 	if ((*env)->ExceptionCheck(env)) return 0;
 	jsize sql_len = (*env)->GetStringLength(env, sql);
