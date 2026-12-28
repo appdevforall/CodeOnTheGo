@@ -45,7 +45,8 @@ A floating window (`:floating-window`) draws over other apps from a service, wit
 `:floating-window` does not know this module, so `registerInstantHide`, in `:app`, connects them:
 `FLAG_SECURE` through `DockingManager.secure`, on windows already open too, and its touches through
 `DockingManager.touchFilter`, one `HideTouchFilter` per window. While the only screen resumed is exempt,
-neither the tap on a floating window nor turning the phone face down hides.
+neither the tap on a floating window nor turning the phone face down hides, and the wipe circle on one
+does not wipe.
 
 Any trigger calls `InstantHide.hide`: set the hidden-state flag (one that can't be saved does not
 stop the hide), swap to the stealth launcher
@@ -189,8 +190,8 @@ A separately-armed escalation (its own Settings toggle, off by default, behind a
 warning). When armed, a single-finger **circular sweep** (`GestureDetectorHelper.CircleGestureDetector`:
 most of the screen wide, a near-full turn or more, and round in any direction, so a swipe out and back is not
 one; nor is a stroke that crosses its own middle, or one made of legs at right angles, below)
-on any surface -- IDE, the disguise, or the terminal -- irreversibly destroys everything the app keeps
-and leaves it the disguise for good. Instant, no dialog, no undo. The Security page of Settings and the
+on any surface -- IDE, a floating window, the disguise, or the terminal -- irreversibly destroys everything
+the app keeps and leaves it the disguise for good. Instant, no dialog, no undo. The Security page of Settings and the
 practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
 - **What counts as a circle**: under stress a user overshoots, stops short, shakes, or goes round again, since
@@ -427,9 +428,13 @@ beside it to whatever is behind. A small or minimized one may have no room; turn
 instead. The debugger's floating toolbar shows only its buttons, no code, so it has neither the tap nor
 `FLAG_SECURE`.
 
-The three-finger tap is seen on an activity's own window, or a floating one, and the wipe circle on an
-activity's: a dialog or popup over it takes its own touches. The screen-off and face-down triggers still
-hide there; nothing else wipes. The Security page says so in bold red, and to close it first with Back or
+A wipe circle on a floating window has only to start on its content: Android sends that finger's whole
+stroke to the window, past its edges too. Started on the title bar of a window that is not maximized, it
+moves the window instead.
+
+The three-finger tap and the wipe circle are seen on an activity's own window, or a floating one, only: a
+dialog or popup over it takes its own touches. The screen-off and face-down triggers still hide there;
+nothing else wipes. The Security page says so in bold red, and to close it first with Back or
 its Cancel button (`DialogsWarning`). A short progress sheet (searching for a project, applying a quick
 fix) has neither, and closes by itself.
 

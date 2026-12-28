@@ -17,7 +17,6 @@
 
 package org.appdevforall.codeonthego.app
 
-import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.annotation.VisibleForTesting
@@ -50,7 +49,7 @@ import java.security.KeyStore
 class AppWipeService(
 	private val app: Context,
 ) : WipeService {
-	override fun trigger(activity: Activity) {
+	override fun trigger(context: Context) {
 		// The /sdcard/Download/CodeOnTheGo.nowipe override is honoured only in debug builds, so a
 		// dropped file can never silently no-op a real wipe in a release build (F02).
 		val dryRun = BuildConfig.DEBUG && SecurityOverride.isWipeDryRun()
@@ -64,11 +63,11 @@ class AppWipeService(
 		}
 		runCatching { SecurityPreferences.isHiddenStateActive = true }
 			.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to record the hidden state", e) }
-		runCatching { LauncherAliasManager.setStealthMode(activity, true, quiet) }
+		runCatching { LauncherAliasManager.setStealthMode(context, true, quiet) }
 		// As a hide does: the floating windows draw over other apps and would show the IDE over the
 		// disguise until its process ends this one.
 		InstantHide.hideOutsideActivities(app, quiet)
-		showDisguise(activity, dryRun)
+		showDisguise(context, dryRun)
 	}
 
 	/** Starts the wipe in this process. A test replaces it. */
@@ -91,12 +90,12 @@ class AppWipeService(
 	 */
 	@VisibleForTesting
 	internal fun showDisguise(
-		activity: Activity,
+		context: Context,
 		dryRun: Boolean,
 	) {
 		// Android can refuse the game without throwing, as when the screen is off: that is no game either.
 		val shown =
-			runCatching { InstantHide.showDisguise(activity, Wiper.intent(activity, dryRun), quiet = !dryRun) }
+			runCatching { InstantHide.showDisguise(context, Wiper.intent(context, dryRun), quiet = !dryRun) }
 				.onFailure { e -> if (dryRun) Log.w(TAG, "Failed to show the disguise", e) }
 				.getOrDefault(false)
 		// After the game is asked for: the wiper ends this process at once.

@@ -17,7 +17,6 @@
 
 package org.appdevforall.codeonthego.security
 
-import android.app.Activity
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.Context
@@ -210,7 +209,7 @@ class WiperTest {
 		WipeServiceProvider {
 		override val wipeService =
 			object : WipeService {
-				override fun trigger(activity: Activity) = Unit
+				override fun trigger(context: Context) = Unit
 
 				override fun plan() = plan.invoke()
 			}

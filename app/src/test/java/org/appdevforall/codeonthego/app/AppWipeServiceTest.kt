@@ -41,6 +41,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
@@ -200,6 +201,16 @@ class AppWipeServiceTest {
 		// And the job that wipes in the disguise's process too, and keeps it running.
 		val jobs = context.getSystemService(JobScheduler::class.java).allPendingJobs
 		assertThat(jobs.map { it.service }).containsExactly(ComponentName(context, WipeJob::class.java))
+	}
+
+	@Test
+	fun `a real trigger from the Application, as from a floating window with no screen up, starts the disguise too`() {
+		AppWipeService(context).trigger(context)
+
+		assertThat(NeutralizationMarker.isWiped(context)).isTrue()
+		val started = shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+		assertThat(started.component).isEqualTo(ComponentName(context, CryptogramActivity::class.java))
+		assertThat(started.extras!!.keySet()).contains("org.appdevforall.codeonthego.security.extra.WIPE")
 	}
 
 	@Test

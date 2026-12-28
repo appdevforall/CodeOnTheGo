@@ -17,7 +17,7 @@
 
 package org.appdevforall.codeonthego.security
 
-import android.app.Activity
+import android.content.Context
 
 /**
  * The entry point to Instant Wipe (ADFA-6510). Implemented in `:app`, which knows the projects folder
@@ -26,12 +26,12 @@ import android.app.Activity
  */
 interface WipeService {
 	/**
-	 * Engages Instant Wipe from [activity]: marks the install wiped and starts the disguise, whose own
-	 * process ends the IDE and destroys the user's work behind it ([Wiper]) -- or, when the dry-run
+	 * Engages Instant Wipe from [context], an activity or, with none on screen, the Application: marks the
+	 * install wiped and starts the disguise, whose own process ends the IDE and destroys the user's work behind it ([Wiper]) -- or, when the dry-run
 	 * override is present ([SecurityOverride.isWipeDryRun]), enumerates and logs the targets without
 	 * deleting anything.
 	 */
-	fun trigger(activity: Activity)
+	fun trigger(context: Context)
 
 	/** What the wipe destroys, with the real paths. Never throws: a path it cannot resolve is left out. */
 	fun plan(): WipePlan

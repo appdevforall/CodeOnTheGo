@@ -75,6 +75,7 @@ object InstantHide {
 
 	// A read that fails counts as on, so every trigger still hides: an error hides.
 	private val armed: Boolean get() = runCatching { state.armed }.getOrDefault(true)
+	private val wipeArmed: Boolean get() = runCatching { state.wipeArmed }.getOrDefault(true)
 
 	internal val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
@@ -157,12 +158,19 @@ object InstantHide {
 
 	/**
 	 * Makes the filter for one floating window's touches, so a three-finger tap on it hides as one on a screen
-	 * does ([HideTouchFilter]). The filter takes a touch and what passes one on to the window's content.
+	 * does ([HideTouchFilter]), and a circle wipes (ADFA-6510). The filter takes a touch and what passes one on
+	 * to the window's content.
 	 */
 	fun floatingTouchFilter(windowContext: Context): (MotionEvent, (MotionEvent) -> Boolean) -> Boolean {
 		val detector = GestureDetectorHelper.ThreeFingerTapDetector(windowContext) { hideFrom(resumedScreens()) }
 		val triggersOn = { armed && resumedScreens().let { screens -> screens.isEmpty() || screens.any { it.triggersOn } } }
-		val filter = HideTouchFilter(windowContext, triggersOn) { if (triggersOn()) detector.onTouchEvent(it) }
+		val circle = GestureDetectorHelper.CircleGestureDetector(windowContext) { wipeFrom(resumedScreens()) }
+		val wipeOn = { wipeArmed && resumedScreens().let { screens -> screens.isEmpty() || screens.any { it.wipeOn } } }
+		val filter =
+			HideTouchFilter(windowContext, triggersOn) {
+				if (triggersOn()) detector.onTouchEvent(it)
+				if (wipeOn()) circle.onTouchEvent(it)
+			}
 		return { event, dispatch -> filter.pass(event, withheld = true, dispatch) }
 	}
 
@@ -201,6 +209,17 @@ object InstantHide {
 	private fun hideFrom(screens: Collection<SecurityController>) {
 		val open = screens.filterNot { it.finishing }
 		if (open.isEmpty()) application?.let(::hide) else open.firstOrNull { it.triggersOn }?.triggerInstantHide()
+	}
+
+	/** As [hideFrom], for the wipe circle on a floating window. */
+	private fun wipeFrom(screens: Collection<SecurityController>) {
+		val open = screens.filterNot { it.finishing }
+		if (open.isEmpty()) application?.let(::wipe) else open.firstOrNull { it.wipeOn }?.triggerInstantWipe()
+	}
+
+	/** Engages Instant Wipe from [context], an activity or, with none on screen, the Application. */
+	internal fun wipe(context: Context) {
+		if (wipeArmed) (context.applicationContext as? WipeServiceProvider)?.wipeService?.trigger(context)
 	}
 
 	/** Engages the disguise from [context], an activity or, with none open, the Application. Does nothing once hidden. */

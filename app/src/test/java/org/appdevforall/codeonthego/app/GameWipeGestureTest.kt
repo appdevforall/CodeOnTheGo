@@ -1,6 +1,6 @@
 package org.appdevforall.codeonthego.app
 
-import android.app.Activity
+import android.content.Context
 import androidx.preference.PreferenceManager
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -28,11 +28,11 @@ class GameWipeGestureTest {
 	class TestApp :
 		BaseApplication(),
 		WipeServiceProvider {
-		val triggers = mutableListOf<Activity>()
+		val triggers = mutableListOf<Context>()
 		override val wipeService: WipeService =
 			object : WipeService {
-				override fun trigger(activity: Activity) {
-					triggers += activity
+				override fun trigger(context: Context) {
+					triggers += context
 				}
 
 				override fun plan() = WipePlan(secureTargets = emptyList(), emptied = emptyList(), keep = emptySet())

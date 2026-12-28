@@ -24,7 +24,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Instant Wipe's circle (ADFA-6510) as a screen's window gets it, with Instant Hide off unless a test arms it. */
+/** Instant Wipe's circle (ADFA-6510) as a screen's window, or a floating one, gets it, with Instant Hide off unless a test arms it. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = WipeCircleTest.TestApp::class)
 class WipeCircleTest {
@@ -32,10 +32,12 @@ class WipeCircleTest {
 		Application(),
 		WipeServiceProvider {
 		var triggers = 0
+		var from: Context? = null
 		override val wipeService: WipeService =
 			object : WipeService {
-				override fun trigger(activity: Activity) {
+				override fun trigger(context: Context) {
 					triggers++
+					from = context
 				}
 
 				override fun plan() = WipePlan(secureTargets = emptyList(), emptied = emptyList(), keep = emptySet())
@@ -122,6 +124,49 @@ class WipeCircleTest {
 		state.wipeArmed = false
 		val screen = Robolectric.buildActivity(CountingActivity::class.java).setup().get()
 		circle { screen.window.callback.dispatchTouchEvent(it) }
+
+		assertThat(app.triggers).isEqualTo(0)
+	}
+
+	private fun circleOnFloatingWindow() {
+		val filter = InstantHide.floatingTouchFilter(app)
+		var touches = 0
+		val sent =
+			circle {
+				filter(it) {
+					touches++
+					true
+				}
+			}
+		assertThat(touches).isEqualTo(sent)
+	}
+
+	@Test
+	fun `a circle on a floating window over another app wipes once, from the Application`() {
+		circleOnFloatingWindow()
+
+		assertThat(app.triggers).isEqualTo(1)
+		assertThat(app.from).isSameInstanceAs(app)
+	}
+
+	@Test
+	fun `a circle on a floating window over an IDE screen wipes once, from that screen, which the wipe closes`() {
+		val screen = Robolectric.buildActivity(CountingActivity::class.java).setup().get()
+
+		circleOnFloatingWindow()
+
+		assertThat(app.triggers).isEqualTo(1)
+		assertThat(app.from).isSameInstanceAs(screen)
+	}
+
+	@Test
+	fun `a circle on a floating window beside an exempt screen, or with Instant Wipe off, does not wipe`() {
+		val exempt = Robolectric.buildActivity(ExemptActivity::class.java).setup()
+		circleOnFloatingWindow()
+		exempt.pause()
+
+		state.wipeArmed = false
+		circleOnFloatingWindow()
 
 		assertThat(app.triggers).isEqualTo(0)
 	}

@@ -46,6 +46,9 @@ internal class SecurityController(
 	/** Whether the triggers may fire here now. */
 	val triggersOn: Boolean get() = enabled && gesturesEnabled()
 
+	/** The same for the wipe circle. */
+	val wipeOn: Boolean get() = wipeEnabled && gesturesEnabled()
+
 	val finishing: Boolean get() = activity.isFinishing
 
 	var resumed = false
@@ -102,8 +105,7 @@ internal class SecurityController(
 		if (!finishing) InstantHide.hide(activity)
 	}
 
-	private fun triggerInstantWipe() {
-		if (activity.isFinishing || !wipeEnabled) return
-		(activity.applicationContext as? WipeServiceProvider)?.wipeService?.trigger(activity)
+	fun triggerInstantWipe() {
+		if (!finishing) InstantHide.wipe(activity)
 	}
 }
