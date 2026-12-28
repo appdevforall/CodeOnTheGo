@@ -249,15 +249,20 @@ class RunControlTest {
 			}
 		ended.await()
 
-		val resume = pool.submit<Boolean> { resume() }
+		val resume =
+			pool.submit<Boolean> {
+				control.resume {
+					listOf(a, b).forEach { it.goOn() }
+					// The app runs into its next breakpoint at once. The debugger hears of it later.
+					suspendAll()
+				}
+			}
 		Thread.sleep(50)
 		resultArrives.countDown()
-		assertThat(resume.result()).isTrue()
-		assertThat(a.suspends.get()).isEqualTo(0)
-		stopIn(a)
 
+		assertThat(resume.result()).isTrue()
 		method.result()
-		assertThat(a.suspends.get()).isEqualTo(1)
+		assertThat(listOf(a, b).map { it.suspends.get() }).containsExactly(1, 1)
 	}
 
 	@Test
