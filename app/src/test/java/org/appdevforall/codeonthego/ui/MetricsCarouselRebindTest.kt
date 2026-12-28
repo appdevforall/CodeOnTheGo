@@ -24,15 +24,21 @@ import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.widget.ImageViewCompat
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.LayoutMemUsageBinding
 import org.appdevforall.codeonthego.utils.MemoryUsageWatcher
+import org.appdevforall.codeonthego.utils.MetricsCsvFile
+import org.appdevforall.codeonthego.utils.MetricsSnapshot
 import org.appdevforall.codeonthego.utils.NetworkUsageWatcher
 import org.appdevforall.codeonthego.utils.PowerUsageWatcher
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
 
 /**
  * What has to survive the carousel moving between the editor and its floating window.
@@ -82,6 +88,31 @@ class MetricsCarouselRebindTest {
 		binding.root.layout(0, 0, 720, 400)
 	}
 
+	/**
+	 * Runs [block] with every export stopped inside its write.
+	 *
+	 * A real write can finish before the call that started it returns, and the next export is then
+	 * rightly accepted.
+	 */
+	private fun withWritesHeld(block: () -> Unit) {
+		val release = CountDownLatch(1)
+		mockkObject(MetricsSnapshot, MetricsCsvFile)
+		try {
+			every { MetricsSnapshot.write(any(), any(), any()) } answers {
+				release.await()
+				null
+			}
+			every { MetricsCsvFile.write(any(), any(), any(), any()) } answers {
+				release.await()
+				null
+			}
+			block()
+		} finally {
+			release.countDown()
+			unmockkObject(MetricsSnapshot, MetricsCsvFile)
+		}
+	}
+
 	@Test
 	fun `the page survives a rebind`() {
 		val controller = controller()
@@ -124,8 +155,10 @@ class MetricsCarouselRebindTest {
 		// the same scratch directory -- and, within the same second, the same filename, since the
 		// name is the chart label plus a whole-second timestamp. The first export could then hand
 		// another app a URI whose file the second had already replaced.
-		assertThat(controller.exportSnapshot()).isTrue()
-		assertThat(controller.exportSnapshot()).isFalse()
+		withWritesHeld {
+			assertThat(controller.exportSnapshot()).isTrue()
+			assertThat(controller.exportSnapshot()).isFalse()
+		}
 	}
 
 	@Test
@@ -149,8 +182,10 @@ class MetricsCarouselRebindTest {
 		controller.bind(binding)
 		laidOut(binding)
 
-		assertThat(controller.exportCsv()).isTrue()
-		assertThat(controller.exportCsv()).isFalse()
+		withWritesHeld {
+			assertThat(controller.exportCsv()).isTrue()
+			assertThat(controller.exportCsv()).isFalse()
+		}
 	}
 
 	@Test
