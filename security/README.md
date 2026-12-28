@@ -17,8 +17,11 @@ does. Arming or disarming starts or stops the triggers at once on every open win
 (`InstantHide.armedChanged`), one resumed beside Settings on a large screen included.
 
 - **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
-  Once hidden, the window gets a cancel in place of each touch, so the rest of the tap that hid clicks
-  nothing under the first finger (`InputWatcher`).
+  Android gives each finger's touches to the view under it, so a finger on a button that lifts first would
+  click it before the tap is complete. Once a third finger lands, the window therefore gets a cancel and
+  nothing more of that gesture, whether it turns out to hide or not (`HideTouchFilter`): while armed, no
+  screen but an exempt one sees a gesture of three or more fingers. One- and two-finger gestures, a pinch among them, are not
+  touched.
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast). `InstantHide` registers one receiver on the Application,
   only while armed and only in the IDE's process, so it works with every screen paused, and with none open
   while a build or the terminal keeps the process alive after its task was swiped away. It does not hide
@@ -186,6 +189,7 @@ and to close it first with Back or its Cancel button (`DialogsWarning`). A short
 |---|---|
 | `GestureDetectorHelper.kt` | Three-finger tap + slow-double-three-finger-tap detectors (unit-tested). |
 | `InstantHide.kt` | Mounts a controller on every activity, listens for the screen going off, hides, and redirects to the disguise while hidden. |
+| `HideTouchFilter.kt` | Keeps a three-finger tap from clicking what is under the fingers. One per window. |
 | `FaceDownDetector.kt` | When a gravity reading completes a flip to face down (unit-tested). |
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |

@@ -254,26 +254,16 @@ object InstantHide {
 		) = Unit
 	}
 
-	/**
-	 * Passes every touch the window receives to [controller], for the gestures, on its way to the activity.
-	 * Once hidden, the activity gets a cancel instead.
-	 */
+	/** Passes every touch the window receives to [controller], for the gestures, on its way to the activity ([HideTouchFilter]). */
 	private class InputWatcher(
 		private val delegate: Window.Callback,
 		private val controller: SecurityController,
 	) : Window.Callback by delegate {
+		private val filter = HideTouchFilter({ controller.triggersOn }, controller::onTouchEvent)
+
 		override fun dispatchTouchEvent(event: MotionEvent): Boolean {
 			if (event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT) GestureDetectorHelper.threeFingersSeen = true
-			controller.onTouchEvent(event)
-			if (!isHidden) return delegate.dispatchTouchEvent(event)
-			// The rest of the tap that hid would click whatever the first finger is on, as Run or Delete,
-			// and that could start work or a screen over the disguise.
-			val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
-			return try {
-				delegate.dispatchTouchEvent(cancel)
-			} finally {
-				cancel.recycle()
-			}
+			return filter.pass(event, withheld = true, delegate::dispatchTouchEvent)
 		}
 
 		// Java default methods: forwarded by hand so the activity's own still run.

@@ -32,6 +32,8 @@ import android.os.Bundle
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
@@ -62,7 +64,13 @@ class InstantHideTest {
 		Activity(),
 		InstantHide.GesturesExempt {
 		var exempt = true
+		var onTouch: (MotionEvent) -> Unit = {}
 		override val gesturesExempt: Boolean get() = exempt
+
+		override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+			onTouch(ev)
+			return true
+		}
 	}
 
 	/** A screen whose every activity start throws, as one Android refuses with an exception does. */
@@ -80,6 +88,39 @@ class InstantHideTest {
 		override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
 			actions += ev.actionMasked
 			return true
+		}
+	}
+
+	/** Two buttons side by side, each with its own touches: Android splits a gesture between them. */
+	class TwoButtonActivity : Activity() {
+		lateinit var leftButton: Button
+		lateinit var rightButton: Button
+		var clicks = 0
+		val rightActions = mutableListOf<Int>()
+
+		override fun onCreate(savedInstanceState: Bundle?) {
+			super.onCreate(savedInstanceState)
+			leftButton = Button(this).apply { setOnClickListener { clicks++ } }
+			rightButton =
+				Button(this).apply {
+					setOnTouchListener { _, event ->
+						rightActions += event.actionMasked
+						false
+					}
+				}
+			setContentView(
+				LinearLayout(this).apply {
+					for (button in listOf(leftButton, rightButton)) addView(button, LinearLayout.LayoutParams(150, 200))
+				},
+			)
+		}
+
+		fun inside(
+			button: Button,
+			x: Float,
+		): Pair<Float, Float> {
+			val at = IntArray(2).also { button.getLocationInWindow(it) }
+			return at[0] + x to at[1] + 50f
 		}
 	}
 
@@ -232,6 +273,96 @@ class InstantHideTest {
 		window.dispatchTouchEvent(touch(MotionEvent.ACTION_UP))
 
 		assertThat(activity.actions).containsExactly(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL).inOrder()
+	}
+
+	private fun twoButtons() = Robolectric.buildActivity(TwoButtonActivity::class.java).setup().get()
+
+	/** Taps with a finger on the left button and [others] on the right one, each lifting on its own, the left one first. */
+	private fun tapLiftingLeftFirst(
+		activity: TwoButtonActivity,
+		others: Int,
+	) {
+		val window = activity.window.callback
+		val right = List(others) { activity.inside(activity.rightButton, 30f + 40f * it) }
+		val touches = listOf(activity.inside(activity.leftButton, 50f)) + right
+		for (count in 1..touches.size) {
+			val action = if (count == 1) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_POINTER_DOWN
+			window.dispatchTouchEvent(event(action, 0, 10L * count, touches.take(count), actionIndex = count - 1))
+		}
+		var ids = touches.indices.toList()
+		while (ids.isNotEmpty()) {
+			val action = if (ids.size == 1) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP
+			window.dispatchTouchEvent(event(action, 0, 200L - 10 * ids.size, ids.map(touches::get), ids = ids))
+			// A click runs from the looper, in time before the next finger lifts.
+			shadowOf(Looper.getMainLooper()).idle()
+			ids = ids.drop(1)
+		}
+	}
+
+	@Test
+	fun `a three-finger tap whose finger on a button lifts first hides and does not click it`() {
+		state.armed = true
+		val activity = twoButtons()
+
+		tapLiftingLeftFirst(activity, others = 2)
+
+		assertThat(state.hidden).isTrue()
+		assertThat(activity.clicks).isEqualTo(0)
+		assertThat(activity.rightActions.last()).isEqualTo(MotionEvent.ACTION_CANCEL)
+	}
+
+	@Test
+	fun `a two-finger gesture reaches an armed screen in full`() {
+		state.armed = true
+		val activity = twoButtons()
+
+		tapLiftingLeftFirst(activity, others = 1)
+
+		assertThat(state.hidden).isFalse()
+		assertThat(activity.clicks).isEqualTo(1)
+		assertThat(activity.rightActions.first()).isEqualTo(MotionEvent.ACTION_DOWN)
+		assertThat(activity.rightActions.last()).isEqualTo(MotionEvent.ACTION_UP)
+	}
+
+	@Test
+	fun `the gesture after a three-finger one that did not hide works as usual`() {
+		state.armed = true
+		val activity = twoButtons()
+		val at = activity.inside(activity.leftButton, 50f)
+		val window = activity.window.callback
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(at)))
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 5, listOf(at, at), actionIndex = 1))
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 10, listOf(at, at, at), actionIndex = 2))
+		// Too slow to be the tap that hides.
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 0, 5_000, listOf(at)))
+		assertThat(activity.clicks).isEqualTo(0)
+
+		tapLiftingLeftFirst(activity, others = 0)
+
+		assertThat(state.hidden).isFalse()
+		assertThat(activity.clicks).isEqualTo(1)
+	}
+
+	@Test
+	fun `with Instant Hide off, a three-finger tap reaches the screen in full`() {
+		val activity = twoButtons()
+
+		tapLiftingLeftFirst(activity, others = 2)
+
+		assertThat(activity.clicks).isEqualTo(1)
+		assertThat(activity.rightActions).doesNotContain(MotionEvent.ACTION_CANCEL)
+	}
+
+	@Test
+	fun `on an exempt screen, a three-finger gesture reaches the screen in full`() {
+		state.armed = true
+		val actions = mutableListOf<Int>()
+		val activity = Robolectric.buildActivity(PartlyExemptActivity::class.java).setup().get()
+		activity.onTouch = { actions += it.actionMasked }
+
+		activity.window.callback.dispatchTouchEvent(fingers(3))
+
+		assertThat(actions).containsExactly(MotionEvent.ACTION_MOVE)
 	}
 
 	@Test
