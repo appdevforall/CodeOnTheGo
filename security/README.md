@@ -8,13 +8,14 @@ the user arms it in Settings → Security.
 
 ## Triggers (when armed)
 
-Owned by `SecurityController`. `InstantHide.register`, called from `IDEApplication`, mounts one on
-every activity through `ActivityLifecycleCallbacks` and wraps its window callback to see its input, so
-the triggers are live on every screen whatever its base class, the terminal included. Settings is
-`InstantHide.GesturesExempt` only while the page with the Instant Hide switch is on show (read at each
-trigger), so arming the feature there does not hide it; every other Settings page hides as any screen
-does. Arming or disarming starts or stops the triggers at once on every open window
-(`InstantHide.armedChanged`), one resumed beside Settings on a large screen included.
+Owned by `InstantHide` and one `SecurityController` per activity. `InstantHide.register`, called from
+`IDEApplication` through `registerInstantHide`, mounts one on every activity through
+`ActivityLifecycleCallbacks` and wraps its window callback to see its input, so the triggers are live on
+every screen whatever its base class, the terminal included. Settings is `InstantHide.GesturesExempt` only
+while the page with the Instant Hide switch is on show (read at each trigger), so arming the feature there
+does not hide it; every other Settings page hides as any screen does. Arming or disarming starts or stops
+the triggers at once on every open window (`InstantHide.armedChanged`), one resumed beside Settings on a
+large screen included.
 
 - **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window
   and on its dialogs). A dialog is a window of its own: `InstantHide` learns of each one through
@@ -24,15 +25,27 @@ does. Arming or disarming starts or stops the triggers at once on every open win
   in bold red that an open menu may block the hide (`DialogsWarning`). A dialog built on a context
   that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
   windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
-  Once hidden, the window gets a cancel in place of each touch, so the rest of the tap that hid clicks
-  nothing under the first finger (`InputWatcher`).
-- **Screen off** (`ACTION_SCREEN_OFF` broadcast; registered once and kept across `onPause`, since the
-  pause races the broadcast).
+  Android gives each finger's touches to the view under it, so a finger on a button that lifts first would
+  click it before the tap is complete. Once a third finger lands, the window therefore gets a cancel and
+  nothing more of that gesture, whether it turns out to hide or not (`HideTouchFilter`): while armed, no
+  screen or dialog but an exempt one's sees a gesture of three or more fingers. One- and two-finger
+  gestures, a pinch among them, are not touched.
+- **Screen off** (`ACTION_SCREEN_OFF` broadcast). `InstantHide` registers one receiver on the Application,
+  only while armed and only in the IDE's process, so it works with every screen paused, and with none open
+  while a build or the terminal keeps the process alive after its task was swiped away. It does not hide
+  when every open screen is exempt. See Known limits for a process that is not running.
 - **Face-down** (`FaceDownDetector`): gravity Z past a threshold, armed only by a face-up or upright
   reading, so a phone already face down when a screen opens (held overhead, lying on your back) does
-  not fire.
+  not fire. `InstantHide` runs the sensor only while armed, and while a screen is resumed or a floating
+  window shows.
 
-Any trigger calls `triggerInstantHide()`: set the hidden-state flag (one that can't be saved does not
+A floating window (`:floating-window`) draws over other apps from a service, with no activity to watch it.
+`:floating-window` does not know this module, so `registerInstantHide`, in `:app`, connects them:
+`FLAG_SECURE` through `DockingManager.secure`, on windows already open too, and its touches through
+`DockingManager.touchFilter`, one `HideTouchFilter` per window. While the only screen resumed is exempt,
+neither the tap on a floating window nor turning the phone face down hides.
+
+Any trigger calls `InstantHide.hide`: set the hidden-state flag (one that can't be saved does not
 stop the hide), swap to the stealth launcher
 alias, close the floating windows (the `onHide` hook), mask the notifications (`NeutralNotifications`),
 then `InstantHide.showDisguise`: launch `CryptogramActivity` (`NEW_TASK | CLEAR_TASK`), remove the app's
@@ -50,6 +63,15 @@ disguise (`CLEAR_TOP | SINGLE_TOP`), so a link or file opened while hidden does 
 The redirect removes the entry point's own task too, so Recents keeps one card, the disguise's. The
 exit gesture (slow double three-finger tap) clears the flag, restores the default alias, returns to
 the IDE, and removes the disguise's task.
+
+The exit gesture is the only way out, and the game shows none, since that would give the disguise away. So
+the switch does not turn on where the touchscreen can't report the gesture: `canReportThreeFingers`
+wants the platform's five-point feature, the only one above two points, or three fingers seen at once on
+any IDE screen since the app started, for a screen that tracks three or four points or under-declares.
+With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
+reader handles touches itself, so the app may not see the taps that hide and exit. One turned on after
+arming gets no such question; Settings always says to turn it off before using the taps
+(`ScreenReaderWarning`), which also gets a user stuck in the game out.
 
 ## The IDE ends behind the disguise
 
@@ -130,11 +152,12 @@ Recents entry uses this device's stealth alias icon (`LauncherAliasManager.steal
 
 ## Screenshot / Recents masking
 
-`FLAG_SECURE` is applied to each activity's window whenever Instant Hide is armed — it blocks
-screenshots and masks the Recents thumbnail (a single flag; the two can't be separated). A dialog or
-popup has a window of its own, which the flag does not cover. There is **no UI toggle**. The only override is
-a QA escape hatch: if `/sdcard/Download/CodeOnTheGo.mfs` exists (`SecurityOverride`), `FLAG_SECURE` is
-not applied and the app shows a one-time advisory, so QA can capture screenshots and bug reports.
+`FLAG_SECURE` is applied to each activity's window, and to each floating window, whenever Instant Hide is
+armed — it blocks screenshots and masks the Recents thumbnail (a single flag; the two can't be separated).
+A dialog or popup has a window of its own, which the flag does not cover. There is **no UI toggle**. The
+only override is a QA escape hatch: if `/sdcard/Download/CodeOnTheGo.mfs` exists (`SecurityOverride`),
+`FLAG_SECURE` is not applied and the app shows a one-time advisory, so QA can capture screenshots and bug
+reports.
 
 ## Known limits
 
@@ -156,12 +179,25 @@ the user picks, and asks nothing.
 Apps the user built and installed stay in view while hidden: each is an app of its own, and Android
 lets one app uninstall another only once the user confirms. Settings says so below the switch, under a
 heading that names the feature (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`). The
-switch's own summary says that open files close unsaved.
+switch's own summary says that open files close unsaved, and shows all of its lines at any font size:
+the standard row stops at ten.
 
 The settings live in credential-protected storage, which can't be read before the first unlock after a
 boot. Until then Instant Hide reads as off and does nothing (`SecurityPreferences.readable`); after it,
 every process reads the real settings, even one started before the unlock, whose shared `prefManager`
 stays on the empty device-protected storage.
+
+Screen off needs the IDE's process. Android can end it once the user leaves the app, and nothing then
+listens. Since Android 14 it also holds the broadcast back from a cached process, one with no screen on
+show and no foreground service, until the process next runs, if it ever does. Until then the launcher keeps
+the IDE's name and icon. An app armed when the phone restarts listens once its process starts after the
+unlock, or else once a screen of its opens. Settings says to hide before leaving the app
+(`StoppedAppNotice`).
+
+A three-finger tap on a floating window needs all three fingers on that window: Android gives a finger
+beside it to whatever is behind. A small or minimized one may have no room; turn the phone face down
+instead. The debugger's floating toolbar shows only its buttons, no code, so it has neither the tap nor
+`FLAG_SECURE`.
 
 The three-finger tap is not seen on a popup menu, dropdown or completion list (see Three-finger tap
 above); a dialog, a bottom sheet included, no longer blocks it. The screen-off and face-down triggers
@@ -173,12 +209,13 @@ the phone face down (`DialogsWarning`).
 | File | Role |
 |---|---|
 | `GestureDetectorHelper.kt` | Three-finger tap + slow-double-three-finger-tap detectors (unit-tested). |
-| `InstantHide.kt` | Mounts a controller on every activity and redirects to the disguise while hidden. |
+| `InstantHide.kt` | Mounts a controller on every activity, runs the screen-off and face-down triggers, hides, and redirects to the disguise while hidden. |
+| `HideTouchFilter.kt` | Keeps a three-finger tap from clicking what is under the fingers. One per window. |
 | `FaceDownDetector.kt` | When a gravity reading completes a flip to face down (unit-tested). |
 | `NeutralNotifications.kt` | Removes or neutralises the app's notifications while hidden (unit-tested). |
 | `HideState.kt` | The armed and hidden flags, behind an interface tests can replace. |
 | `LauncherAliasManager.kt` | Picks one of five stealth aliases per device (FNV-1a hash); enables/disables aliases. |
-| `SecurityController.kt` | Owns the three triggers and the `FLAG_SECURE` policy. |
+| `SecurityController.kt` | One activity's three-finger tap and `FLAG_SECURE`. |
 | `SecurityOverride.kt` | The `CodeOnTheGo.mfs` magic-file check. |
 | `CryptogramActivity.kt` + `FlowLayout.kt` + `res/layout/activity_cryptogram.xml` | The disguise game. |
 | `DisguiseProcess.kt` | The disguise's own process, which ends the IDE's as it comes to the front (unit-tested). |

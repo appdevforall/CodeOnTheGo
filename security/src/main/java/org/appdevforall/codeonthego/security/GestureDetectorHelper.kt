@@ -18,8 +18,10 @@
 package org.appdevforall.codeonthego.security
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.PointF
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityManager
 import kotlin.math.sqrt
 
 /**
@@ -42,6 +44,23 @@ object GestureDetectorHelper {
 	// Slow double three-finger tap (exit disguise): the gap between the two taps.
 	const val MIN_DOUBLE_TAP_GAP_MS = 150L
 	const val MAX_DOUBLE_TAP_GAP_MS = 1600L
+
+	/** An IDE window has seen three fingers at once, so this touchscreen can report the taps whatever it declares. */
+	internal var threeFingersSeen = false
+
+	/**
+	 * Whether the touchscreen can report the three-finger taps, the exit's among them. Android has no feature
+	 * for three points: this one means five or more, so a screen without it counts once three fingers were seen.
+	 */
+	fun canReportThreeFingers(context: Context): Boolean =
+		threeFingersSeen || context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND)
+
+	/**
+	 * Whether a screen reader such as TalkBack explores by touch: it handles touches itself, so the app may
+	 * not see the gestures here.
+	 */
+	fun isTouchExplorationOn(context: Context): Boolean =
+		context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
 
 	/**
 	 * Fires [onDetected] with the tap's up-event time when a single three-finger tap completes
