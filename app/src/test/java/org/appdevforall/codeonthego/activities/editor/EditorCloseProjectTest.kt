@@ -101,6 +101,8 @@ class EditorCloseProjectTest {
 
 	@After
 	fun tearDown() {
+		// A Recents write still running when the database closes never ends, and the next test waits for it.
+		waitUntil("the Recents writes finish") { isIdle(ProcessLifecycleOwner.get().lifecycleScope) }
 		appScope.cancel()
 		DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
 		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
