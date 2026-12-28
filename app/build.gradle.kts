@@ -19,6 +19,7 @@ import com.itsaky.androidide.plugins.conf.hasBundledAssets
 import com.itsaky.androidide.plugins.tasks.AddFileToAssetsTask
 import com.itsaky.androidide.plugins.tasks.Asset
 import com.itsaky.androidide.plugins.tasks.DevAssetsDownloadTask
+import com.itsaky.androidide.plugins.tasks.ListLibrariesTask
 import org.adfa.constants.GRADLE_API_NAME_JAR_BR
 import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
@@ -1004,6 +1005,59 @@ val pluginApiKeepRules =
 		keepRules.set(layout.buildDirectory.file("generated/proguard/plugin-api-keep.pro"))
 	}
 
+// The class loader of the Java compiler asks the app first. A library in both APKs is a copy that
+// never runs, and `common` alone once brought 10 MB of them (ADFA-5053). Compares lists of names, so
+// it is quick enough for every build.
+abstract class CheckJavaCompilerLibraries : DefaultTask() {
+	@get:InputFile
+	@get:PathSensitive(PathSensitivity.NONE)
+	abstract val compilerLibraries: RegularFileProperty
+
+	@get:InputFile
+	@get:PathSensitive(PathSensitivity.NONE)
+	abstract val appLibraries: RegularFileProperty
+
+	@get:OutputFile
+	abstract val result: RegularFileProperty
+
+	@TaskAction
+	fun check() {
+		val inApp = appLibraries.get().asFile.readLines()
+		val copies = compilerLibraries.get().asFile.readLines() intersect inApp.toSet() - IN_BOTH
+		check(copies.isEmpty()) {
+			"These are in the Java compiler's APK and in the app. The copy in the compiler's APK never runs and " +
+				"makes the app bigger. Use compileOnly for a project of ours, and exclude a library in " +
+				"subprojects/java-compiler-carrier/build.gradle.kts:\n" + copies.joinToString("\n")
+		}
+		result.get().asFile.writeText("ok\n")
+	}
+
+	private companion object {
+		/** The compiler needs its own google-java-format (see JavaCompilerLoader). A BOM has no classes. */
+		val IN_BOTH = setOf(":build-deps:google-java-format", "io.github.Rosemoe.sora-editor:bom")
+	}
+}
+
+androidComponents.onVariants { variant ->
+	val variantName = variant.name.replaceFirstChar(Char::uppercaseChar)
+	val listLibraries =
+		tasks.register<ListLibrariesTask>("list${variantName}Libraries") {
+			root.set(variant.runtimeConfiguration.incoming.resolutionResult.rootComponent)
+			libraries.set(layout.buildDirectory.file("intermediates/libraries/${variant.name}.txt"))
+		}
+
+	@Suppress("UNCHECKED_CAST")
+	val ofCompiler =
+		project(":subprojects:java-compiler-carrier").extensions.extraProperties["releaseLibraries"] as Provider<RegularFile>
+	val checkLibraries =
+		tasks.register<CheckJavaCompilerLibraries>("check${variantName}JavaCompilerLibraries") {
+			compilerLibraries.set(ofCompiler)
+			appLibraries.set(listLibraries.flatMap { it.libraries })
+			result.set(layout.buildDirectory.file("intermediates/java_compiler_libraries/${variant.name}.txt"))
+		}
+	tasks.matching { it.name == "pre${variantName}Build" }.configureEach { dependsOn(checkLibraries) }
+}
+
 // The Java compiler loads from its own APK through a DexClassLoader that asks the app first, so R8
 // never sees what it uses here: methods, fields and string IDs. Without these rules a release build
 // loses them, and Java support fails when it runs (ADFA-5053).
@@ -1030,15 +1084,8 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 		val appJar = temporaryDir.resolve("app.jar")
 		val inApp = pack((appJars.get() + appDirs.get()).map { it.asFile }, appJar) { !it.startsWith(fromCompiler) }
 		val compilerJar = temporaryDir.resolve("compiler.jar")
-		val copies = sortedSetOf<String>()
-		val traced = pack(compilerClasses.files, compilerJar) { name -> (name !in inApp).also { if (!it) copies += name } }
-		// google-java-format has a few helpers of its own in this package of Guava.
-		copies.removeAll { it.startsWith("com/google/common/collect/") }
-		check(copies.isEmpty()) {
-			"The Java compiler's APK has ${copies.size} classes that the app has too. They never run and make the app " +
-				"bigger. Exclude their library in subprojects/java-compiler-carrier/build.gradle.kts:\n" +
-				copies.take(20).joinToString("\n")
-		}
+		// The app's version runs of what both have: two helpers of google-java-format in a package of Guava.
+		val traced = pack(compilerClasses.files, compilerJar) { it !in inApp }
 		check("org/appdevforall/codeonthego/lsp/java/compiler/JavaCompilerSessionFactoryImpl.class" in traced) {
 			"The Java compiler's classes are missing, so what they use in the app would ship unprotected."
 		}
@@ -1059,7 +1106,9 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 				.build(),
 		)
 		check(consumer.missing.isEmpty()) {
-			"The Java compiler uses these, but the app's version of the class does not have them:\n" +
+			"The Java compiler uses these, but the app does not have them, so Java support would fail when it runs. " +
+				"For a class: do not exclude its library in subprojects/java-compiler-carrier/build.gradle.kts, or add it " +
+				"to the app. For a member: use the same version of the library in both.\n" +
 				consumer.missing.joinToString("\n")
 		}
 		logger.lifecycle("Traced ${traced.size} classes of the Java compiler to ${output.absolutePath}")
@@ -1106,14 +1155,24 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 	}
 
 	/**
-	 * Passes all references on to [rules] and collects the members that the compiler uses and the app's
-	 * version of the class does not have.
+	 * Passes all references on to [rules] and collects what the compiler uses and the app does not have:
+	 * members of a class in the app, and classes of our own or of the libraries that are excluded from
+	 * the compiler's APK. The other missing classes are optional parts of the compiler's libraries.
 	 */
 	private class MissingMembers(
 		rules: TraceReferencesConsumer,
 		private val inApp: Set<String>,
 	) : TraceReferencesConsumer.ForwardingConsumer(rules) {
 		val missing = sortedSetOf<String>()
+
+		override fun acceptType(
+			type: TraceReferencesConsumer.TracedClass,
+			handler: DiagnosticsHandler,
+		) {
+			val name = type.reference.binaryName
+			if (type.isMissingDefinition && EXPECTED_IN_APP.any(name::startsWith)) missing += name
+			super.acceptType(type, handler)
+		}
 
 		override fun acceptField(
 			field: TraceReferencesConsumer.TracedField,
@@ -1136,6 +1195,11 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 			member: Any,
 		) {
 			if ("$holder.class" in inApp) missing += member.toString()
+		}
+
+		private companion object {
+			val EXPECTED_IN_APP =
+				listOf("org/appdevforall/", "openjdk/", "jdkx/", "kotlin/", "kotlinx/", "com/google/common/", "androidx/", "org/slf4j/")
 		}
 	}
 }

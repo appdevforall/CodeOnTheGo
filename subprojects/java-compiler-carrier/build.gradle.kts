@@ -17,6 +17,7 @@
 
 import com.android.build.api.artifact.SingleArtifact
 import com.itsaky.androidide.build.config.BuildConfig
+import com.itsaky.androidide.plugins.tasks.ListLibrariesTask
 
 plugins {
 	alias(libs.plugins.android.application)
@@ -47,8 +48,9 @@ dependencies {
 }
 
 // Libraries of the compiler that the app has too. The class loader asks the app first, so a copy here
-// would never run and only make the app bigger. A release build of the app fails if a copy comes back
-// (see GenerateJavaCompilerKeepRules in app/build.gradle.kts).
+// would never run and only make the app bigger. The app's build fails if one comes back (see
+// CheckJavaCompilerLibraries in app/build.gradle.kts), and a shrunk build if one of these is not in the
+// app after all.
 configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
 	listOf(
 		"androidx.annotation",
@@ -74,6 +76,13 @@ configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
 androidComponents {
 	onVariants(selector().withBuildType("release")) { variant ->
 		extensions.extraProperties["releaseApkOutputDir"] = variant.artifacts.get(SingleArtifact.APK)
+		// For app's check that no library is in both APKs.
+		val listLibraries =
+			tasks.register<ListLibrariesTask>("list${variant.name.replaceFirstChar(Char::uppercaseChar)}Libraries") {
+				root.set(variant.runtimeConfiguration.incoming.resolutionResult.rootComponent)
+				libraries.set(layout.buildDirectory.file("intermediates/libraries/${variant.name}.txt"))
+			}
+		extensions.extraProperties["releaseLibraries"] = listLibraries.flatMap { it.libraries }
 		// For app's keep rules: what these classes use in the app must survive its R8 run.
 		extensions.extraProperties["releaseClasses"] =
 			variant.runtimeConfiguration.incoming
