@@ -192,6 +192,7 @@ class JavaDebugAdapterTest {
 			delay(50)
 
 			// A breakpoint in the method that reads the variable.
+			suspendCount = 1
 			evaluations.onStop(stopped)
 
 			assertThat(withTimeout(5_000) { step.await() }).isInstanceOf(StepResult.Failure::class.java)

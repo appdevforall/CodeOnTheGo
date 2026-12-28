@@ -122,9 +122,9 @@ class EvaluationContext(
 		synchronized(methodLock) {
 			val inMethod =
 				invoking?.let {
-					// A suspended thread has left the method already, and only its result is on the way. Unless it
-					// stopped in the method, or a pause came after it was told to go on.
-					(thread == null || thread == it) && (stoppedInMethod || goOnAfterMethod || !it.isSuspended)
+					// A suspended thread has left the method, and only the result is still on its way. Unless it
+					// stopped in the method.
+					(thread == null || thread == it) && (stoppedInMethod || !it.isSuspended)
 				} == true
 			resume()
 			if (inMethod) {
