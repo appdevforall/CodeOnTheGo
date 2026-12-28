@@ -354,7 +354,7 @@
    if( v==0 ) return;
    sqlite3VdbeRunOnlyOnce(v);
    pParse->nMem = 2;
-@@ -149403,6 +149510,31 @@
+@@ -149403,6 +149510,32 @@
    assert( rc==SQLITE_OK || ppStmt==0 || *ppStmt==0 );
    return rc;
  }
@@ -365,7 +365,8 @@
 +** with sqlite3_free(). *pRc is what sqlite3_prepare_v2() returned, or SQLITE_TOOBIG for a tree over
 +** nMax bytes or COGO_TREE_DEPTH levels. A PRAGMA is not compiled: SQLite carries out some of them then.
 +** NULL means no tree: a statement with none (PRAGMA, most DDL), one that failed before its
-+** tree was complete, one that the authorizer refused, or no memory.
++** tree was printed, or no memory. An error found later, such as an unknown name or a column that the
++** authorizer refuses, comes with the tree.
 +*/
 +SQLITE_API char *cogo_sqlite3_parse_tree(sqlite3 *db, const char *zSql, int nMax, int *pRc){
 +  sqlite3_stmt *pStmt = 0;
@@ -386,7 +387,7 @@
  SQLITE_API int sqlite3_prepare_v3(
    sqlite3 *db,              /* Database handle. */
    const char *zSql,         /* UTF-8 encoded SQL statement. */
-@@ -157316,6 +157448,12 @@
+@@ -157316,6 +157449,12 @@
    }
    assert( db->mallocFailed==0 );
    if( sqlite3AuthCheck(pParse, SQLITE_SELECT, 0, 0, 0) ) return 1;
@@ -399,7 +400,7 @@
  #if TREETRACE_ENABLED
    TREETRACE(0x1,pParse,p, ("begin processing:\n", pParse->addrExplain));
    if( sqlite3TreeTrace & 0x10000 ){
-@@ -160853,6 +160991,13 @@
+@@ -160853,6 +160992,13 @@
  # define isView 0
  #endif
  

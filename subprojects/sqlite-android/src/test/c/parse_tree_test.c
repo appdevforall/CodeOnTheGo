@@ -190,11 +190,15 @@ int main(int argc, char **argv) {
 	sqlite3_close(db);
 	if (argc > 1) test_schema_change(argv[1]);
 	pthread_t threads[8];
-	for (int i = 0; i < 8; i++) pthread_create(&threads[i], NULL, worker, (void *)(intptr_t)i);
+	for (int i = 0; i < 8; i++) {
+		if (pthread_create(&threads[i], NULL, worker, (void *)(intptr_t)i) != 0) {
+			printf("FAIL cannot start a thread\n");
+			return 1;
+		}
+	}
 	for (int i = 0; i < 8; i++) {
 		void *bad = NULL;
-		pthread_join(threads[i], &bad);
-		CHECK(bad == NULL, "a tree of another thread's statement");
+		CHECK(pthread_join(threads[i], &bad) == 0 && bad == NULL, "a tree of another thread's statement");
 	}
 	printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures != 0;
