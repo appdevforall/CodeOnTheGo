@@ -262,13 +262,8 @@ internal class JavaDebugAdapter :
 	override suspend fun suspendClient(client: RemoteClient) =
 		doSuspensionIfEnabled(client) { vm ->
 			try {
-				// After a step that still waits. If that step failed, the app is stopped already, and a
-				// second suspend would take a second Resume.
-				val suspend = { if (vm.threadState.current == null) vm.vm.suspend() }
-				vm.evalContext.whenIdle(suspend) ?: suspend()
+				vm.vm.suspend()
 				true
-			} catch (e: CancellationException) {
-				throw e
 			} catch (e: Throwable) {
 				logger.error("Failed to suspend VM '{}'", vm.client.name, e)
 				false
@@ -293,7 +288,7 @@ internal class JavaDebugAdapter :
 
 	private suspend inline fun <T> doSuspensionIfEnabled(
 		client: RemoteClient,
-		crossinline action: suspend (VmConnection) -> T,
+		crossinline action: (VmConnection) -> T,
 	): T? =
 		withContext(Dispatchers.IO) {
 			val vm = connVm()
@@ -444,7 +439,10 @@ internal class JavaDebugAdapter :
 			)
 		}
 
-	override suspend fun step(request: StepRequestParams): StepResponse =
+	override suspend fun step(
+		request: StepRequestParams,
+		onStart: () -> Unit,
+	): StepResponse =
 		withContext(Dispatchers.IO) {
 			logger.debug("step: {}", request)
 
@@ -463,8 +461,14 @@ internal class JavaDebugAdapter :
 				vm.threadState.current
 					?: return@withContext StepResponse(StepResult.Failure("No thread is currently suspended"))
 
-			vm.evalContext.whenIdle { startStep(vm, suspendedThread, request) }
-				?: StepResponse(StepResult.Failure("The debugger still reads a variable in the stopped thread"))
+			val stops = vm.evalContext.stops
+			vm.evalContext.whenIdle {
+				if (vm.evalContext.stops == stops && vm.threadState.current === suspendedThread) {
+					startStep(vm, suspendedThread, request, onStart)
+				} else {
+					StepResponse(StepResult.Failure("The app went on or stopped again before the step could start"))
+				}
+			} ?: StepResponse(StepResult.Failure("The debugger still reads a variable in the stopped thread"))
 		}
 
 	/** Starts a step in [stopped]. Must run while no variable is read, so that its state cannot change. */
@@ -472,11 +476,8 @@ internal class JavaDebugAdapter :
 		vm: VmConnection,
 		stopped: ThreadInfo,
 		request: StepRequestParams,
+		onStart: () -> Unit,
 	): StepResponse {
-		if (vm.threadState.current !== stopped) {
-			return StepResponse(StepResult.Failure("The app went on, or stopped in another thread"))
-		}
-
 		val thread = stopped.thread
 		val suspendCount = thread.suspendCount()
 		logger.debug("Thread {} suspend count: {}", thread.name(), suspendCount)
@@ -499,6 +500,7 @@ internal class JavaDebugAdapter :
 			req.enable()
 			// Before the resume: the step can end, and EventHandler record its thread, at once.
 			vm.threadState.invalidateAll()
+			onStart()
 			vm.evalContext.goOn(thread) { thread.resume() }
 		} catch (e: Throwable) {
 			// The thread is still stopped: the next step needs it, and this one must not end later.

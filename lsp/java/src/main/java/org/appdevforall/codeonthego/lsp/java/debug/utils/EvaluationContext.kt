@@ -65,6 +65,11 @@ class EvaluationContext(
 	/** Whether [invoking] was told to go on before that method ended. */
 	private var goOnAfterMethod = false
 
+	/** How often [onStop] was called. */
+	@Volatile
+	var stops = 0
+		private set
+
 	override fun close() {
 		evaluationActor.trySend(EvaluationMessage.Shutdown)
 		evaluationActor.close()
@@ -100,6 +105,7 @@ class EvaluationContext(
 	/** Tells that [thread] stopped. Call it before anybody hears of the stop. */
 	fun onStop(thread: ThreadReference) {
 		synchronized(methodLock) {
+			stops++
 			if (thread == invoking) {
 				stoppedInMethod = true
 				goOnAfterMethod = false
@@ -114,8 +120,14 @@ class EvaluationContext(
 	) {
 		evaluationActor.trySend(EvaluationMessage.CancelPending(thread))
 		synchronized(methodLock) {
+			val inMethod =
+				invoking?.let {
+					// A suspended thread has left the method already, and only its result is on the way. Unless it
+					// stopped in the method, or a pause came after it was told to go on.
+					(thread == null || thread == it) && (stoppedInMethod || goOnAfterMethod || !it.isSuspended)
+				} == true
 			resume()
-			if (invoking != null && (thread == null || thread == invoking)) {
+			if (inMethod) {
 				stoppedInMethod = false
 				goOnAfterMethod = true
 			}

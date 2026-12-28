@@ -30,12 +30,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** ADFA-7855: a step that fails leaves the app stopped, so the editor must still show where. */
+/** ADFA-7855: the editor shows the app as running when a step starts, and as stopped when it does not. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = IDEDebugClientFailedStepTest.TestApp::class)
-class IDEDebugClientFailedStepTest {
+@Config(application = IDEDebugClientStepTest.TestApp::class)
+class IDEDebugClientStepTest {
 	open class TestApp : BaseApplication()
 
 	@get:Rule
@@ -55,7 +58,6 @@ class IDEDebugClientFailedStepTest {
 		IDELanguageClientImpl.initialize(mockk(relaxed = true))
 		every { viewModel.connectionState } returns state
 		every { viewModel.setConnectionState(any()) } answers { state.value = firstArg() }
-		coEvery { adapter.step(any()) } returns StepResponse(StepResult.Failure("No thread is currently suspended"))
 		client = IDEDebugClientImpl(viewModel)
 		client.onAttach(app)
 	}
@@ -68,29 +70,63 @@ class IDEDebugClientFailedStepTest {
 	}
 
 	@Test
-	fun `a step that fails shows the line of the stop again`() {
-		val file = tempFolder.newFile("Main.java")
-		client.onBreakpointHit(BreakpointHitEvent(app, "7", Location(Source("Main.java", file.path), 3)))
-		waitUntil { client.breakpoints.highlightedLocation != null }
+	fun `a step that does not start leaves the app shown as stopped at its line`() {
+		val file = stopAtLine3()
+		val states = CopyOnWriteArrayList<DebuggerConnectionState>()
+		every { viewModel.setConnectionState(any()) } answers { states += firstArg<DebuggerConnectionState>() }
+		val asked = CountDownLatch(1)
+		coEvery { adapter.step(any(), any()) } answers {
+			asked.countDown()
+			StepResponse(StepResult.Failure("The debugger still reads a variable"))
+		}
 
 		client.stepOver()
 
-		waitUntil { state.value == DebuggerConnectionState.AWAITING_BREAKPOINT && client.breakpoints.highlightedLocation != null }
+		assertThat(asked.await(10, TimeUnit.SECONDS)).isTrue()
+		repeat(20) { waitOnce() }
+		assertThat(states).isEmpty()
 		assertThat(client.breakpoints.highlightedLocation).isEqualTo(file.path to 3)
 	}
 
 	@Test
-	fun `a step that fails after a pause shows no line of an earlier stop`() {
-		val file = tempFolder.newFile("Main.java")
-		client.onBreakpointHit(BreakpointHitEvent(app, "7", Location(Source("Main.java", file.path), 3)))
-		waitUntil { client.breakpoints.highlightedLocation != null }
-		state.value = DebuggerConnectionState.SUSPENDED
+	fun `a step that starts shows the app as running`() {
+		stopAtLine3()
+		coEvery { adapter.step(any(), any()) } answers {
+			secondArg<() -> Unit>().invoke()
+			StepResponse(StepResult.Success)
+		}
 
 		client.stepOver()
 
-		waitUntil { state.value == DebuggerConnectionState.SUSPENDED && client.breakpoints.highlightedLocation == null }
+		waitUntil { state.value == DebuggerConnectionState.ATTACHED && client.breakpoints.highlightedLocation == null }
+	}
+
+	@Test
+	fun `a step that does not start leaves a resume alone that came before it failed`() {
+		stopAtLine3()
+		val failNow = CountDownLatch(1)
+		val failed = CountDownLatch(1)
+		coEvery { adapter.resumeClient(any()) } returns true
+		coEvery { adapter.step(any(), any()) } answers {
+			failNow.await()
+			failed.countDown()
+			StepResponse(StepResult.Failure("The app went on"))
+		}
+
+		client.stepOver()
+		client.resumeVm()
+		failNow.countDown()
+
+		assertThat(failed.await(10, TimeUnit.SECONDS)).isTrue()
 		repeat(20) { waitOnce() }
-		assertThat(client.breakpoints.highlightedLocation).isNull()
+		assertThat(state.value).isEqualTo(DebuggerConnectionState.ATTACHED)
+	}
+
+	private fun stopAtLine3(): File {
+		val file = tempFolder.newFile("Main.java")
+		client.onBreakpointHit(BreakpointHitEvent(app, "7", Location(Source("Main.java", file.path), 3)))
+		waitUntil { client.breakpoints.highlightedLocation != null }
+		return file
 	}
 
 	private fun waitUntil(condition: () -> Boolean) {

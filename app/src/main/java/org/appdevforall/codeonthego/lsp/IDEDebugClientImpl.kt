@@ -56,10 +56,6 @@ class IDEDebugClientImpl(
 	val breakpoints = BreakpointHandler()
 	private val threadInfoJob = AtomicReference<Job?>(null)
 
-	/** The last stop that the debugger reported: its thread and its location. */
-	@Volatile
-	private var lastStop: Pair<String, Location>? = null
-
 	companion object {
 		@JvmStatic
 		fun getInstance() = Lookup.getDefault().lookup(IDEDebugClientImpl::class.java)
@@ -157,7 +153,10 @@ class IDEDebugClientImpl(
 						logger.error("Failed to resume client", e)
 						false
 					}
-				if (!resumed) showStillStopped(client, previousState)
+				if (!resumed && connectionState == DebuggerConnectionState.ATTACHED) {
+					connectionState = previousState
+					launchUpdateThreadInfo(client)
+				}
 			}
 		}
 
@@ -195,12 +194,9 @@ class IDEDebugClientImpl(
 			return@withClient
 		}
 
-		cancelThreadInfoJob()
 		val previousState = connectionState
-		connectionState = DebuggerConnectionState.ATTACHED
-		breakpoints.unhighlightHighlightedLocation()
-
 		clientScope.launch {
+			var started = false
 			val params =
 				StepRequestParams(
 					remoteClient = client,
@@ -210,7 +206,14 @@ class IDEDebugClientImpl(
 
 			val result =
 				try {
-					client.adapter.step(params).result
+					client.adapter
+						.step(params) {
+							// Not earlier: a step can wait, or not start at all. Then the app is still stopped here.
+							started = true
+							cancelThreadInfoJob()
+							connectionState = DebuggerConnectionState.ATTACHED
+							breakpoints.unhighlightHighlightedLocation()
+						}.result
 				} catch (e: CancellationException) {
 					throw e
 				} catch (e: Exception) {
@@ -219,21 +222,13 @@ class IDEDebugClientImpl(
 				}
 			if (result != StepResult.Success) {
 				logger.error("Failed to perform step action, result={}", result)
-				showStillStopped(client, previousState)
+				// VM did not move: undo the optimistic ATTACHED unless a stop event already replaced it.
+				if (started && connectionState == DebuggerConnectionState.ATTACHED) {
+					connectionState = previousState
+					launchUpdateThreadInfo(client)
+				}
 			}
 		}
-	}
-
-	/** The app did not go on: undoes the optimistic ATTACHED, unless a stop event already replaced it. */
-	private fun showStillStopped(
-		client: RemoteClient,
-		previousState: DebuggerConnectionState,
-	) {
-		if (connectionState != DebuggerConnectionState.ATTACHED) return
-		connectionState = previousState
-		// A pause by the user has no line to show.
-		val stop = lastStop.takeIf { previousState == DebuggerConnectionState.AWAITING_BREAKPOINT }
-		launchUpdateThreadInfo(client, stop?.first) { stop?.let { openLocation(it.second) } }
 	}
 
 	init {
@@ -281,7 +276,6 @@ class IDEDebugClientImpl(
 	override fun onBreakpointHit(event: BreakpointHitEvent) {
 		logger.debug("onBreakpointHit: {}", event)
 
-		lastStop = event.threadId to event.location
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}
@@ -289,7 +283,6 @@ class IDEDebugClientImpl(
 	override fun onStep(event: StepEvent) {
 		logger.debug("onStep: {}", event)
 
-		lastStop = event.threadId to event.location
 		connectionState = DebuggerConnectionState.AWAITING_BREAKPOINT
 		launchUpdateThreadInfo(event.remoteClient, event.threadId) { openLocation(event) }
 	}

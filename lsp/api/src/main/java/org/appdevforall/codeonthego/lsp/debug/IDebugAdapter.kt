@@ -69,8 +69,14 @@ interface IDebugAdapter {
 
 	/**
 	 * Step through a suspended program.
+	 *
+	 * @param onStart Called right before the program goes on. It is not called when the step does not
+	 * start: the program is then still stopped in the same place, or something else let it go on.
 	 */
-	suspend fun step(request: StepRequestParams): StepResponse
+	suspend fun step(
+		request: StepRequestParams,
+		onStart: () -> Unit = {},
+	): StepResponse
 
 	/**
 	 * Get the information about a thread.

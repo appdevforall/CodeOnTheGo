@@ -340,6 +340,49 @@ class EvaluationContextTest {
 			assertThat(thread.suspended).isTrue()
 		}
 
+	@Test
+	fun `a thread whose method has ended already is left alone at its next stop`() =
+		runBlocking {
+			val thread = StoppedThread()
+			val resultArrives = CountDownLatch(1)
+			val evaluation =
+				async(Dispatchers.IO) {
+					context.evaluate(thread.ref) {
+						context.invoke(thread.ref) {
+							thread.methodRuns.countDown()
+							resultArrives.await()
+							"method"
+						}
+					}
+				}
+			thread.methodRuns.await()
+
+			// The VM has stopped the thread after the method, but the debugger does not have the result yet.
+			context.goOn(null) { thread.goOn() }
+			thread.suspended = true // the next stop
+			resultArrives.countDown()
+
+			evaluation.await()
+			assertThat(thread.log).containsExactly("goes on")
+			assertThat(thread.suspended).isTrue()
+		}
+
+	@Test
+	fun `a thread that was paused in a method still goes on after it`() =
+		runBlocking {
+			val thread = StoppedThread()
+			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			thread.methodRuns.await()
+
+			context.goOn(null) { thread.goOn() }
+			thread.suspended = true // Pause, in the method
+			context.goOn(null) { thread.goOn() }
+			thread.methodCanEnd.countDown()
+
+			evaluation.await()
+			assertThat(thread.suspended).isFalse()
+		}
+
 	/** A stopped thread. The VM lets it go on for a method that it is made to run, and stops it again after it. */
 	private inner class StoppedThread {
 		@Volatile
