@@ -34,6 +34,9 @@ import android.os.Build
  * It runs in the wiper's process ([WiperService]), and starts the wipe there itself, so the wipe also
  * runs when the wiper was not loaded or its message was lost: the trigger and the wiper schedule it either
  * way, and [Wiper.start] runs one wipe however often it is called.
+ *
+ * It outlives a restart: a wipe the phone's power-off cut short goes on once the user has unlocked the
+ * phone, without the game being opened. So a wipe that has run to its end takes it off ([cancel]).
  */
 class WipeJob : JobService() {
 	override fun onStartJob(params: JobParameters?): Boolean {
@@ -54,6 +57,14 @@ class WipeJob : JobService() {
 		internal const val JOB_ID = 0x6510
 
 		/**
+		 * Takes the job off, once a wipe has run to its end: one the system stopped waits minutes or hours to
+		 * run again, across a restart too, and would then delete what the user has made since.
+		 */
+		fun cancel(context: Context) {
+			runCatching { context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID) }
+		}
+
+		/**
 		 * Schedules the job: expedited, so it runs at once, or, without quota for one or before Android 12,
 		 * a plain job with no wait. Returns whether it is scheduled. Never throws: the trigger has a wipe to
 		 * start whatever happens here.
@@ -61,7 +72,7 @@ class WipeJob : JobService() {
 		fun schedule(context: Context): Boolean =
 			runCatching {
 				val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
-				val job = JobInfo.Builder(JOB_ID, ComponentName(context, WipeJob::class.java))
+				val job = JobInfo.Builder(JOB_ID, ComponentName(context, WipeJob::class.java)).setPersisted(true)
 				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
 					val expedited = runCatching { scheduler.schedule(job.setExpedited(true).build()) }.getOrNull()
 					if (expedited == JobScheduler.RESULT_SUCCESS) return true

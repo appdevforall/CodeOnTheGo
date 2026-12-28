@@ -203,6 +203,15 @@ class AppWipeServiceTest {
 	}
 
 	@Test
+	fun `a dry run schedules no job, which would wipe for real, and after a restart too`() {
+		val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+
+		AppWipeService(context).apply { startWipe = { _, _ -> } }.showDisguise(activity, dryRun = true)
+
+		assertThat(context.getSystemService(JobScheduler::class.java).allPendingJobs).isEmpty()
+	}
+
+	@Test
 	fun `a disguise that cannot start leaves the wipe to the wiper and the job, and runs it here only if neither can`() {
 		val activity = Robolectric.buildActivity(NoDisguiseActivity::class.java).setup().get()
 		val runs = mutableListOf<Boolean>()

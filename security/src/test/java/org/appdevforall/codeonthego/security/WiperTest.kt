@@ -17,17 +17,24 @@
 
 package org.appdevforall.codeonthego.security
 
+import android.app.Activity
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -35,6 +42,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 class WiperTest {
+	@get:Rule val tmp = TemporaryFolder()
+
 	private val context: Context = RuntimeEnvironment.getApplication()
 	private val disguiseProcess = context.packageName + ":disguise"
 
@@ -192,6 +201,44 @@ class WiperTest {
 		val job = Robolectric.buildService(WipeJob::class.java).create().get()
 
 		assertThat(job.onStopJob(null)).isTrue()
+	}
+
+	/** An app whose wipe is [plan]. */
+	private inner class WipedApp(
+		private val plan: () -> WipePlan,
+	) : ContextWrapper(context),
+		WipeServiceProvider {
+		override val wipeService =
+			object : WipeService {
+				override fun trigger(activity: Activity) = Unit
+
+				override fun plan() = plan.invoke()
+			}
+	}
+
+	private fun jobAfterWipe(
+		dryRun: Boolean,
+		plan: () -> WipePlan,
+	): JobInfo? {
+		WipeJob.schedule(context)
+		originalRun(WipedApp(plan), dryRun)
+		return context.getSystemService(JobScheduler::class.java).getPendingJob(WipeJob.JOB_ID)
+	}
+
+	@Test
+	fun `a wipe that ran to its end leaves no job to wipe again after a restart`() {
+		val projects = tmp.newFolder("Projects").also { File(it, "App.kt").writeText("secret") }
+
+		val job = jobAfterWipe(dryRun = false) { WipePlan(listOf(projects), emptied = emptyList(), keep = emptySet()) }
+
+		assertThat(projects.exists()).isFalse()
+		assertThat(job).isNull()
+	}
+
+	@Test
+	fun `a wipe that failed, or a dry run, leaves a real wipe's job to run`() {
+		assertThat(jobAfterWipe(dryRun = false) { error("no plan") }).isNotNull()
+		assertThat(jobAfterWipe(dryRun = true) { WipePlan(emptyList(), emptyList(), emptySet()) }).isNotNull()
 	}
 
 	@Test

@@ -17,8 +17,10 @@
 
 package org.appdevforall.codeonthego.security
 
+import android.Manifest
 import android.app.job.JobScheduler
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
@@ -59,6 +61,25 @@ class WipeJobTest {
 		assertThat(WipeJob.schedule(context)).isTrue()
 
 		assertThat(scheduler.getPendingJob(WipeJob.JOB_ID)!!.maxExecutionDelayMillis).isEqualTo(0L)
+	}
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.P, Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+	fun `the job outlives a restart, with the permission Android asks for that`() {
+		assertThat(WipeJob.schedule(context)).isTrue()
+
+		assertThat(scheduler.getPendingJob(WipeJob.JOB_ID)!!.isPersisted).isTrue()
+		val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
+		assertThat(permissions).asList().contains(Manifest.permission.RECEIVE_BOOT_COMPLETED)
+	}
+
+	@Test
+	fun `without quota for an expedited job, the plain one outlives a restart too`() {
+		shadowOf(scheduler).failExpeditedJob(true)
+
+		assertThat(WipeJob.schedule(context)).isTrue()
+
+		assertThat(scheduler.getPendingJob(WipeJob.JOB_ID)!!.isPersisted).isTrue()
 	}
 
 	@Test

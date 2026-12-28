@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The IDE's circle asks the loaded wiper. The disguise, started for the wipe ([intent]) and each time it
  * starts on a wiped install ([NeutralizationMarker]), asks it too: a wipe cut short, by the game swiped
  * away or the phone turned off, is then finished the next time the app is opened. [WipeJob] keeps it
- * running once the game leaves the screen.
+ * running once the game leaves the screen, and finishes it after a restart though nobody opens the app.
  */
 object Wiper {
 	private const val TAG = "Wiper"
@@ -132,6 +132,7 @@ object Wiper {
 		val result =
 			runCatching { runWipe(dryRun, { AppProcessKiller.killOthers(app) }, service::plan) { if (dryRun) Log.w(TAG, it) } }
 				.getOrNull() ?: return
+		if (!dryRun) WipeJob.cancel(app)
 		if (dryRun) {
 			// Advisory in dry-run only (QA). A real wipe shows nothing: a toast over the disguise would
 			// announce the wipe to anyone watching.

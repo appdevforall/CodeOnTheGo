@@ -238,7 +238,10 @@ practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot w
   and changes no other: on shared storage each change is a round trip through FUSE. A real wipe logs
   nothing.
 - **A wipe cut short is finished** (the game swiped away, the phone turned off): the disguise wipes again,
-  unasked, each time it starts on an install that has the markers. One real wipe runs per process: a
+  unasked, each time it starts on an install that has the markers, and `WipeJob` outlives a restart, so
+  the wipe goes on without anyone opening the game. It waits for the first unlock after the restart: until
+  then Android keeps the files encrypted, and the wipe can't reach them. A wipe that has run to its end takes the job off, so nothing the user makes later is deleted by it; only the
+  game, opened on a wiped install, wipes again. One real wipe runs per process: a
   wipe that fails in a wiper process that stays alive, as when its plan can't be made, runs again only
   once Android has ended that process, since until then the disguise hands each wipe to it, and it does
   nothing.
@@ -354,6 +357,11 @@ the app asks for them, as the wipe does.
 Android stops a job after about ten minutes. A wipe still running then goes on while the game is in
 front; behind it, the process can freeze until the job runs again, which Android does after a pause.
 
+Android writes its list of jobs to disk about two seconds after a change. A phone that loses power within
+two seconds of the circle forgets `WipeJob`, and the wipe goes on only once the game is opened; one that
+loses power within two seconds of the wipe's end wipes once more after the restart. Force stop, in the
+app's App info, also takes the job off, and so does clearing the app's data.
+
 If the disguise, the wiper's message and `WipeJob` all fail, the wipe runs in the IDE's process: the
 IDE's own threads can write behind it, and a crash ends it, until the disguise next starts and wipes
 again. A wiper that answers the game late wipes beside the game's own wipe: both delete the same files,
@@ -408,7 +416,7 @@ and closes by itself.
 | `Wiper.kt` | Runs the wipe, killing the app's other processes before and during it but the game's and the wiper's (unit-tested). |
 | `DisguiseService.kt` + `DisguiseLink.kt` | The game's process, loaded while Instant Hide or Instant Wipe is on (unit-tested). |
 | `WiperService.kt` + `WiperLink.kt` | The wiper's process, loaded while Instant Wipe is on, and the IDE's and the game's side of it: bind, message, hand-off (unit-tested). |
-| `WipeJob.kt` | Keeps the wiper's process from being cached and frozen once the game leaves the screen, and starts the wipe if the message did not (unit-tested). |
+| `WipeJob.kt` | Keeps the wiper's process from being cached and frozen once the game leaves the screen, starts the wipe if the message did not, and finishes one after a restart (unit-tested). |
 | `WipeManager.kt` + `SecureShredder.kt` | Instant Wipe engine: deletes the user's work, caches last, while the app's storage is emptied but the markers (unit-tested). |
 | `MediaIndex.kt` | Deletes through MediaStore what it indexes under the projects folder: the user's files before their file-by-file delete, Gradle's output before its own, and everything once more after (unit-tested). |
 | `GradleCacheDirs.kt` | Which folders in a project are Gradle's, deleted after the user's files (unit-tested). |
