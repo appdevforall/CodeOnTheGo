@@ -56,7 +56,6 @@ import org.appdevforall.codeonthego.utils.ILogger
 import java.io.File
 import java.io.IOException
 import java.util.Collections
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** ViewModel for data used in [org.appdevforall.codeonthego.activities.editor.EditorActivityKt] */
@@ -94,16 +93,6 @@ class EditorViewModel : ViewModel() {
 	internal val _displayedFile = MutableLiveData(-1)
 	internal val _startDrawerOpened = MutableLiveData(false)
 	internal val _isSyncNeeded = MutableLiveData(false)
-
-	/**
-	 * A failed save-all wrote a Gradle file, which still needs a sync. The file is clean now, so no later
-	 * save reports it. Cleared by the next save-all that can ask for the sync, or by a sync. The save
-	 * before a build asks for nothing, so it leaves this set.
-	 */
-	internal val owesSync = AtomicBoolean()
-
-	/** As [owesSync], for a resource file and the R fields that it changes. */
-	internal val owesResources = AtomicBoolean()
 
 	internal val _filesModified = MutableLiveData(false)
 	internal val _filesSaving = MutableLiveData(false)

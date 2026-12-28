@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.activities.editor
 import android.os.Looper
 import android.system.ErrnoException
 import android.system.OsConstants
+import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
 import com.google.common.truth.Truth.assertThat
 import io.github.rosemoe.sora.text.Content
@@ -25,16 +26,14 @@ import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.editor.floating.EditorPanelDockableContent
 import org.appdevforall.codeonthego.editor.floating.IdeFloatingTabController
+import org.appdevforall.codeonthego.editor.ui.IDEEditor
 import org.appdevforall.codeonthego.editor.utils.ContentReadWrite
 import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.window.WindowBounds
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
-import org.appdevforall.codeonthego.projects.ProjectManagerImpl
-import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.GenerateSourcesDeferral
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
-import org.appdevforall.codeonthego.services.builder.GradleBuildService
 import org.appdevforall.codeonthego.ui.CodeEditorView
 import org.appdevforall.codeonthego.utils.ImageUtils
 import org.appdevforall.codeonthego.utils.flashError
@@ -57,7 +56,6 @@ import org.robolectric.shadows.ShadowSettings
 import org.robolectric.shadows.ShadowToast
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /** ADFA-7011: a file that cannot be saved must not crash the app, nor leave other files unsaved. */
@@ -71,6 +69,10 @@ class EditorSaveFailureTest {
 
 	private lateinit var activity: EditorHandlerActivity
 	private val errors = mutableListOf<String?>()
+
+	/** What the editor asked for after a save, in order: a sync, a resource build. */
+	private val followUps = mutableListOf<String>()
+	private val syncObserver = Observer<Boolean> { if (it) followUps += "sync" }
 	private val binds = module { single<RecentProjectRepository> { mockk(relaxed = true) } }
 	private var startedKoin = false
 
@@ -94,6 +96,9 @@ class EditorSaveFailureTest {
 		every { ImageUtils.isImage(any<File>()) } returns false
 		mockkStatic(FLASHBAR_UTILS)
 		every { activity.flashError(captureNullable(errors)) } returns Unit
+		mockkObject(GenerateSourcesDeferral.Companion)
+		every { GenerateSourcesDeferral.notifyResourceSaved() } answers { followUps += "resources" }
+		activity.editorViewModel._isSyncNeeded.observeForever(syncObserver)
 	}
 
 	@After
@@ -103,6 +108,8 @@ class EditorSaveFailureTest {
 			activity.closeFile(0) {}
 		}
 		DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
+		activity.editorViewModel._isSyncNeeded.removeObserver(syncObserver)
+		unmockkObject(GenerateSourcesDeferral.Companion)
 		unmockkStatic(ContentReadWrite::class)
 		unmockkStatic(FLASHBAR_UTILS)
 		unmockkStatic(ImageUtils::class)
@@ -197,81 +204,44 @@ class EditorSaveFailureTest {
 	}
 
 	@Test
-	fun `the sync for a saved Gradle file waits for a save that can ask for it`() {
-		val broken = openEdited("a.txt").apply { turnIntoFolder() }
-		openEdited("build.gradle")
-		val askForSync = { finish { activity.saveAll(notify = false) } }
-
-		assertThat(askForSync().isFailure).isTrue()
-		assertThat(activity.editorViewModel.isSyncNeeded).isFalse()
-
-		check(broken.delete())
-		// A build saves like this. It asks for nothing, so the sync must stay owed.
-		assertThat(saveAll().isSuccess).isTrue()
-		assertThat(finish { activity.saveAll(notify = false, requestSync = false) }.isSuccess).isTrue()
-		assertThat(activity.editorViewModel.isSyncNeeded).isFalse()
-
-		assertThat(askForSync().isSuccess).isTrue()
-		assertThat(activity.editorViewModel.isSyncNeeded).isTrue()
-
-		activity.editorViewModel.isSyncNeeded = false
-		assertThat(askForSync().isSuccess).isTrue()
-		assertThat(activity.editorViewModel.isSyncNeeded).isFalse()
-	}
-
-	@Test
-	fun `the Save button asks for what an earlier failed save still owes`() {
-		val broken = openEdited("a.txt").apply { turnIntoFolder() }
+	fun `a failed save asks for what the files that it wrote need`() {
+		openEdited("a.txt").turnIntoFolder()
 		openEdited("build.gradle")
 		openEdited("AndroidManifest.xml")
-		every { activity.flashSuccess(any<Int>()) } returns Unit
-		mockkObject(GenerateSourcesDeferral.Companion)
-		try {
-			var askedForSyncFirst = false
-			// The resource build takes the Gradle slot, and then no sync prompt shows.
-			every { GenerateSourcesDeferral.notifyResourceSaved() } answers { askedForSyncFirst = activity.editorViewModel.isSyncNeeded }
 
-			tapSave()
-			assertThat(activity.editorViewModel.isSyncNeeded).isFalse()
-			verify(exactly = 0) { GenerateSourcesDeferral.notifyResourceSaved() }
+		assertThat(saveAll().isFailure).isTrue()
 
-			check(broken.delete())
-			tapSave()
-			assertThat(askedForSyncFirst).isTrue()
-			verify(exactly = 1) { GenerateSourcesDeferral.notifyResourceSaved() }
-
-			activity.editorViewModel.isSyncNeeded = false
-			tapSave()
-			assertThat(activity.editorViewModel.isSyncNeeded).isFalse()
-			verify(exactly = 1) { GenerateSourcesDeferral.notifyResourceSaved() }
-		} finally {
-			unmockkObject(GenerateSourcesDeferral.Companion)
-		}
+		assertThat(followUps).containsExactly("sync", "resources").inOrder()
 	}
 
 	@Test
-	fun `a sync settles what an earlier failed save still owes`() {
-		var syncs = 0
-		val service =
-			mockk<GradleBuildService>(relaxed = true) {
-				every { isToolingServerStarted() } returns true
-				every { initializeProject(any()) } answers {
-					syncs++
-					CompletableFuture()
-				}
-			}
-		Lookup.getDefault().update(BuildService.KEY_BUILD_SERVICE, service)
-		try {
-			ProjectManagerImpl.getInstance().projectPath = tempFolder.root.path
-			activity.editorViewModel.owesSync.set(true)
+	fun `a failed save asks for nothing that would read the file it may have cut off`() {
+		val broken = openEdited("strings.xml").apply { turnIntoFolder() }
+		openEdited("AndroidManifest.xml")
+		openEdited("build.gradle")
+		assertThat(saveAll().isFailure).isTrue()
+		assertThat(followUps).containsExactly("sync")
 
-			activity.initializeProject(buildVariants = emptyMap(), forceSync = true)
-			waitUntil("the sync starts") { syncs == 1 }
+		followUps.clear()
+		check(broken.delete())
+		openEdited("libs.versions.toml").turnIntoFolder()
+		activity.getEditorAtIndex(1)!!.editor!!.edit("again")
+		activity.getEditorAtIndex(2)!!.editor!!.edit("again")
+		assertThat(saveAll().isFailure).isTrue()
+		assertThat(followUps).isEmpty()
+	}
 
-			assertThat(activity.editorViewModel.owesSync.get()).isFalse()
-		} finally {
-			Lookup.getDefault().unregister(BuildService.KEY_BUILD_SERVICE)
-		}
+	@Test
+	fun `the Save button asks for the sync before the resource build takes the Gradle slot`() {
+		openEdited("AndroidManifest.xml")
+		openEdited("build.gradle")
+		every { activity.flashSuccess(any<Int>()) } returns Unit
+		val action = SaveFileAction(activity, 0)
+		val data = ActionData.create(activity)
+
+		action.postExec(data, finish { action.execAction(data) }.getOrThrow())
+
+		assertThat(followUps).containsExactly("sync", "resources").inOrder()
 	}
 
 	@Test
@@ -352,10 +322,13 @@ class EditorSaveFailureTest {
 		file.writeText("text")
 		val index = activity.openFileAndGetIndex(file, null)
 		waitUntil("${file.name} loads") { editorText(index) == "text" && activity.getEditorAtIndex(index)?.file == file }
-		val editor = activity.getEditorAtIndex(index)!!.editor!!
-		editor.setText("edited")
-		editor.markModified()
+		activity.getEditorAtIndex(index)!!.editor!!.edit("edited")
 		return file
+	}
+
+	private fun IDEEditor.edit(text: String) {
+		setText(text)
+		markModified()
 	}
 
 	/** Makes each write to [file] fail with [error], after [before]. */
@@ -391,12 +364,6 @@ class EditorSaveFailureTest {
 	}
 
 	private fun saveAll() = finish { activity.saveAllResult() }
-
-	private fun tapSave() {
-		val action = SaveFileAction(activity, 0)
-		val data = ActionData.create(activity)
-		action.postExec(data, finish { action.execAction(data) }.getOrThrow())
-	}
 
 	private fun <T> finish(save: suspend () -> T): Result<T> {
 		val result = activity.lifecycleScope.async { runCatching { save() } }

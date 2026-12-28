@@ -1527,17 +1527,16 @@ open class EditorHandlerActivity :
 		progressConsumer: ((Int, Int) -> Unit)?,
 	): Boolean {
 		val result = saveAllResult(progressConsumer)
-		val askForSync = requestSync && (editorViewModel.owesSync.getAndSet(false) || result.gradleSaved)
 
 		// don't bother to switch the context if we don't need to
-		if (notify || askForSync) {
+		if (notify || (result.gradleSaved && requestSync)) {
 			withContext(Dispatchers.Main) {
 				if (contentOrNull == null) return@withContext
 				if (notify) {
 					flashSuccess(string.all_saved)
 				}
 
-				if (askForSync) {
+				if (result.gradleSaved && requestSync) {
 					editorViewModel.isSyncNeeded = true
 				}
 			}
@@ -1550,7 +1549,7 @@ open class EditorHandlerActivity :
 		// non-resource saves is a save-latency win for every user.
 		// Routed through the deferral: immediate with no Quick Build session, parked and
 		// coalesced until the session pipeline settles with one (see GenerateSourcesDeferral).
-		if (processResources && (editorViewModel.owesResources.getAndSet(false) || result.resourceXmlSaved)) {
+		if (processResources && result.resourceXmlSaved) {
 			GenerateSourcesDeferral.notifyResourceSaved()
 		}
 
@@ -1566,6 +1565,7 @@ open class EditorHandlerActivity :
 				val result = SaveResult()
 				var wrote = false
 				var failure: Exception? = null
+				val failedFiles = mutableListOf<File>()
 				val editors =
 					withContext(Dispatchers.Main.immediate) {
 						List(editorViewModel.getOpenedFileCount()) { getEditorAtIndex(it) }
@@ -1591,6 +1591,7 @@ open class EditorHandlerActivity :
 						if (storageFull || !nothingToSave) {
 							Sentry.captureException(e)
 							failure = failure ?: e
+							file?.let { failedFiles += it }
 						}
 					}
 					progressConsumer?.invoke(i + 1, editors.size)
@@ -1599,14 +1600,31 @@ open class EditorHandlerActivity :
 				if (wrote) notifyQuickBuildOfSave()
 
 				failure?.let {
-					// No sync or build now: a failed save can leave a file cut off on disk.
-					if (result.gradleSaved) editorViewModel.owesSync.set(true)
-					if (result.resourceXmlSaved) editorViewModel.owesResources.set(true)
+					followUpFailedSave(result, failedFiles)
 					throw it
 				}
 				return@performFileSave result
 			}
 		}
+
+	/**
+	 * Asks for what the files that a failed save-all did write still need: a sync, or new R fields.
+	 * They are clean now, so no later save asks. Not when Gradle would read one of the [failed] files,
+	 * which may be cut off on disk: that file still has its edits, so its next save asks.
+	 */
+	private suspend fun followUpFailedSave(
+		saved: SaveResult,
+		failed: List<File>,
+	) {
+		if (failed.any { it.extension in GRADLE_CONFIG_EXTENSIONS }) return
+		// The sync first, because the resource build takes the Gradle slot, and then no sync prompt shows.
+		if (saved.gradleSaved) {
+			withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
+		}
+		if (saved.resourceXmlSaved && failed.none { it.extension == "xml" }) {
+			GenerateSourcesDeferral.notifyResourceSaved()
+		}
+	}
 
 	/**
 	 * Tells the Quick Build session a save wrote something, which clears a failed-start error
@@ -3649,6 +3667,9 @@ private fun isStorageFull(
 private fun File.nearestExisting(): File? = generateSequence(this) { it.parentFile }.firstOrNull { it.exists() }
 
 private const val ONE_DISK_BLOCK = 4096L
+
+/** The kinds of files that Gradle reads before it runs any task. */
+private val GRADLE_CONFIG_EXTENSIONS = setOf("gradle", "kts", "properties", "toml")
 
 private fun dismissible(
 	showing: () -> Boolean,

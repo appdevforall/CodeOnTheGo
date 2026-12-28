@@ -1721,7 +1721,6 @@ abstract class ProjectHandlerActivity :
 			return@launch
 		}
 
-		if (needsSync) editorViewModel.owesSync.set(false)
 		log.info("Sending init request to tooling server (needs sync: {})...", needsSync)
 		initializingFuture =
 			buildService.initializeProject(

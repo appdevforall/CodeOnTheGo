@@ -102,11 +102,11 @@ class SaveFileAction(
 			// (see GenerateSourcesDeferral).
 			val followUp = saveFollowUpFor(result.result)
 			// First, because the resource build below takes the Gradle slot, and then no sync prompt shows.
-			if (context.editorViewModel.owesSync.getAndSet(false) || followUp.markSyncNeeded) {
+			if (followUp.markSyncNeeded) {
 				context.editorViewModel.isSyncNeeded = true
 			}
 
-			if (context.editorViewModel.owesResources.getAndSet(false) || followUp.regenerateSources) {
+			if (followUp.regenerateSources) {
 				GenerateSourcesDeferral.notifyResourceSaved()
 			}
 
