@@ -475,6 +475,17 @@ class PluginManager private constructor(
 	suspend fun loadPlugins() = withLoadLock("load plugins") { loadAllPlugins() }
 
 	/**
+	 * As [loadPlugins], then runs [afterLoad] still holding the load lock, so another load can't
+	 * change [getLoadFailures] while it reads them. Skipped when the load throws. [afterLoad] must not
+	 * load or call [whileNotLoading]: the lock is not reentrant, so that would wait out [loadLockWaitMs].
+	 */
+	suspend fun loadPlugins(afterLoad: suspend () -> Unit) =
+		withLoadLock("load plugins") {
+			loadAllPlugins()
+			afterLoad()
+		}
+
+	/**
 	 * Runs [block] while no plugin load is under way. Install swaps a plugin's file in it, so a load
 	 * that started first can't load the old file after the old version was unloaded. See [withLoadLock].
 	 */
@@ -514,14 +525,19 @@ class PluginManager private constructor(
 			// After loading all plugins, verify documentation for already loaded plugins
 			verifyDocumentationForLoadedPlugins()
 
-			val pluginFiles =
+			val allFiles =
 				pluginsDir.listFiles { file ->
 					file.isFile && file.name.endsWith(".$PLUGIN_ARCHIVE_EXTENSION", ignoreCase = true)
 				} ?: return@withContext
 
-			logger.info("Found ${pluginFiles.size} plugin files")
+			// Loading a file again would replace its entry without deactivating the old instance.
+			val loadedPaths = loadedPlugins.values.map { it.apkPath }.toSet()
+			val pluginFiles = allFiles.filter { it.absolutePath !in loadedPaths }
 
-			loadFailures.clear()
+			logger.info("Found ${allFiles.size} plugin files, ${pluginFiles.size} not loaded yet")
+
+			// Keep what a loaded plugin failed at (activation), which a skipped file cannot report again.
+			loadFailures.keys.removeAll { !loadedPlugins.containsKey(it) }
 
 			// Load plugins in parallel
 			val loadJobs =
@@ -874,8 +890,10 @@ class PluginManager private constructor(
 			buildActionManager.registerManifestActions(manifest.id, manifest.name, manifest)
 			lifecycleDispatcher.notifyActivated(manifest.id)
 			notifyLanguageContributionsChanged(plugin)
+			loadFailures.remove(manifest.id)
 		}.onFailure { e ->
 			logger.error("Failed to activate  plugin: ${manifest.id}", e)
+			loadFailures[manifest.id] = addonFailureReason(e)
 			markDisabled(loadedPlugin)
 			savePluginState(manifest.id, false)
 			// activate() may have registered workspace listeners before it failed.
@@ -1008,6 +1026,20 @@ class PluginManager private constructor(
 		}
 	}
 
+	/**
+	 * Forgets why [pluginId] failed to load once no file of it is left. No load reports it again,
+	 * and a record of the failures taken later would name a plugin that is gone. While a file is
+	 * left, the next load loads it again, so the failure stays. True when no file is left.
+	 *
+	 * Call it holding the load lock ([whileNotLoading] or the after-load step of [loadPlugins]):
+	 * a load between the file check and the removal could record a failure this then drops.
+	 */
+	fun forgetLoadFailureWithoutFile(pluginId: String): Boolean {
+		if (buildFiles.filesOf(pluginId).isNotEmpty()) return false
+		loadFailures.remove(pluginId)
+		return true
+	}
+
 	fun haveMatchingSignatures(
 		incomingFile: File,
 		existingPluginId: String,
@@ -1032,7 +1064,14 @@ class PluginManager private constructor(
 		return comparison.allowsReplace
 	}
 
-	fun uninstallPlugin(pluginId: String): Boolean {
+	/**
+	 * Removes every installed file of [pluginId] and its state. [keepData] keeps the plugin's own data folder
+	 * (PluginContext.getPluginFilesDir), for a caller that installs another build of the same plugin next.
+	 */
+	fun uninstallPlugin(
+		pluginId: String,
+		keepData: Boolean = false,
+	): Boolean {
 		logger.info("=== Starting uninstall for plugin: $pluginId ===")
 
 		// Release sidebar slots reserved by this plugin
@@ -1050,12 +1089,14 @@ class PluginManager private constructor(
 		}
 
 		val deleted = buildFiles.delete(pluginId)
+		forgetLoadFailureWithoutFile(pluginId)
 
 		// Remove plugin state and cleanup contributions
 		if (deleted) {
+			if (!unloaded) cleanupContributionsOfUnloadedPlugin(pluginId)
 			removePluginState(pluginId)
 			crashTracker.removeCrashCount(pluginId)
-			cleanupPluginCacheFiles(pluginId)
+			cleanupPluginCacheFiles(pluginId, keepData)
 			lifecycleDispatcher.notifyUninstalled(pluginId)
 			logger.info("Plugin uninstall completed successfully: $pluginId")
 		} else {
@@ -1065,9 +1106,37 @@ class PluginManager private constructor(
 		return deleted
 	}
 
+	/**
+	 * Removes what a plugin that is not loaded left on disk: its templates and its documentation.
+	 * [unloadPlugin] does this for a loaded plugin; the bundle sync uninstalls dropped plugins at
+	 * start-up, before any plugin loads. Snippets and build actions live in memory only.
+	 */
+	private fun cleanupContributionsOfUnloadedPlugin(pluginId: String) {
+		// Nothing may be loaded yet, so every installed plugin's ID guards the template name prefix.
+		runCatching {
+			PluginProjectManager.getInstance().cleanupPluginTemplates(
+				pluginId,
+				buildFiles.installedIds() + loadedPlugins.keys - pluginId,
+			)
+		}.onFailure { logger.error("Failed to clean project templates for: $pluginId", it) }
+		CoroutineScope(Dispatchers.IO).launch {
+			runCatching { documentationManager.removePluginDocumentation(pluginId) }
+				.onFailure { logger.error("Error removing documentation for plugin: $pluginId", it) }
+			runCatching { documentationManager.removePluginTier3Documentation(pluginId) }
+				.onFailure { logger.error("Error removing Tier 3 docs for plugin: $pluginId", it) }
+		}
+	}
+
 	fun getPlugin(pluginId: String): IPlugin? = loadedPlugins[pluginId]?.plugin
 
-	fun getLoadError(pluginId: String): String? = loadFailures[pluginId]
+	/** Why [pluginId] failed to load, in the in-app language. */
+	fun getLoadError(pluginId: String): String? = loadFailures[pluginId]?.let { context.inAppLanguage().addonFailureText(it) }
+
+	/**
+	 * Every plugin that failed to load or activate, by plugin ID (or file name, when its manifest can't be
+	 * read). Each reason is in [addonFailureReason]'s stored form: show it with [addonFailureText].
+	 */
+	fun getLoadFailures(): Map<String, String> = HashMap(loadFailures)
 
 	private fun recordLoadFailure(
 		pluginFile: File,
@@ -1075,7 +1144,7 @@ class PluginManager private constructor(
 	) {
 		logger.error("Failed to load plugin from ${pluginFile.name}", error)
 		val id = loadAndValidate(pluginFile).getOrNull()?.first?.id ?: pluginFile.nameWithoutExtension
-		loadFailures[id] = error.message ?: error.toString()
+		loadFailures[id] = addonFailureReason(error)
 	}
 
 	fun getAllPlugins(): List<PluginInfo> =
@@ -1893,16 +1962,21 @@ class PluginManager private constructor(
 	}
 
 	/**
-	 * Clean up ALL plugin files and cache directories
+	 * Clean up ALL plugin files and cache directories; with [keepData], all but the plugin's data folder
 	 */
-	private fun cleanupPluginCacheFiles(pluginId: String) {
+	private fun cleanupPluginCacheFiles(
+		pluginId: String,
+		keepData: Boolean,
+	) {
 		executeWithErrorHandling("cleanup plugin cache files", pluginId) {
 			logger.debug("Cleaning up ALL files and cache for plugin: $pluginId")
 
-			val pluginDir = File(pluginsDir, pluginId)
-			// No exists() guard: it follows links, so a dangling link would survive.
-			val deleted = pluginDir.deleteWithoutFollowingLinks()
-			logger.debug("Deleted plugin directory: ${pluginDir.absolutePath} (success: $deleted)")
+			if (!keepData) {
+				val pluginDir = File(pluginsDir, pluginId)
+				// No exists() guard: it follows links, so a dangling link would survive.
+				val deleted = pluginDir.deleteWithoutFollowingLinks()
+				logger.debug("Deleted plugin directory: ${pluginDir.absolutePath} (success: $deleted)")
+			}
 
 			File(context.getDir("plugin_icons", Context.MODE_PRIVATE), pluginId).let { dir ->
 				dir.deleteWithoutFollowingLinks()

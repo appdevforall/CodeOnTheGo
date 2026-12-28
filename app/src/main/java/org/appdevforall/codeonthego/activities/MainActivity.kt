@@ -52,6 +52,7 @@ import org.appdevforall.codeonthego.analytics.IAnalyticsManager
 import org.appdevforall.codeonthego.analytics.depth
 import org.appdevforall.codeonthego.analytics.selector
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
+import org.appdevforall.codeonthego.assets.addons.reportAddonFailuresWhileInFront
 import org.appdevforall.codeonthego.commands.CommandContext
 import org.appdevforall.codeonthego.databinding.ActivityMainBinding
 import org.appdevforall.codeonthego.deeplink.ConsumedRequests
@@ -199,6 +200,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 
 		MainScreenActions.register(this)
 		reloadKeymap(keymapStore)
+		reportAddonFailuresWhileInFront()
 
 		// Start WebServer after installation is complete
 		startWebServer()
