@@ -55,6 +55,9 @@ data class SetupProgress(
 class InstallProgressTracker(
 	private val entrySizes: Map<String, Long>,
 ) {
+	/** The entries no step names: the add-ons this build bundles, all of them templates or plugins. */
+	private val addons = entrySizes.keys - SetupStep.entries.flatMap { it.entries }.toSet() - BOOTSTRAP
+
 	private val fractions = ConcurrentHashMap<String, Double>()
 	private val finished = ConcurrentHashMap.newKeySet<String>()
 
@@ -140,7 +143,7 @@ class InstallProgressTracker(
 		terminalNow: ProgressType,
 	): SetupStepProgress {
 		if (step.entries.isNotEmpty()) {
-			val done = step.entries.all { it in finished }
+			val done = finished.containsAll(step.entries) && (step != SetupStep.TEMPLATES_AND_PLUGINS || finished.containsAll(addons))
 			return SetupStepProgress(step, if (done) SetupStepStatus.DONE else SetupStepStatus.RUNNING)
 		}
 
