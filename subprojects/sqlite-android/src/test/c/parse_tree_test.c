@@ -110,6 +110,12 @@ static void test_as_written(sqlite3 *db) {
 	int on = -1;
 	sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, -1, &on);
 	CHECK(on == 0, "a PRAGMA is not carried out");
+
+	// Carried out, this one drops every TEMP table
+	sqlite3_exec(db, "CREATE TEMP TABLE kept(a); INSERT INTO kept VALUES (1)", NULL, NULL, NULL);
+	CHECK(cogo_sqlite3_parse_tree(db, "PRAGMA temp_store = MEMORY", 1000000, &rc) == NULL, "PRAGMA temp_store has no tree");
+	CHECK(sqlite3_exec(db, "SELECT a FROM kept", NULL, NULL, NULL) == SQLITE_OK, "PRAGMA temp_store keeps the TEMP tables");
+	sqlite3_exec(db, "DROP TABLE kept", NULL, NULL, NULL);
 }
 
 // SQLite here has no limit on the depth of an expression, so the printer needs its own
