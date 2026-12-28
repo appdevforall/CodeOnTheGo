@@ -39,7 +39,13 @@ Round 1 (d3b2018; no hidden-API bypass, no cache flush). API 28, 30 and 37; no A
   targeting API 28+ cannot reach these without a bypass.
 - 4: all reads pass on API 30 and 37. On API 37 some buttons kept their old color.
 
-Round 2 (bypass as in `IDEApplication`, plus a cache flush): not run yet.
+Round 2 (ff43b94; bypass as in `IDEApplication`, plus a cache flush). Same phones.
+
+- 3: all reads pass on API 28, 30 and 37, through 15 changes in one process and a rotation.
+- 4: all reads pass on API 30 and 37.
+- 2: the first apply is now complete on API 28.
+- **Open, API 37 only:** `MaterialButton`s often show an earlier theme under methods 3 and 4. The
+  seven reads do not catch it. Cause unknown.
 
 Robolectric passed methods 1-3, so it is no evidence here.
 
