@@ -133,7 +133,10 @@ class DeepLinkSetupGateTest {
 		try {
 			SetupMarker.create()
 			assertThat(context.isIdeSetupComplete()).isFalse()
+			// The start-up add-on sync asks this one: setup installs the bundle when it runs again.
+			assertThat(areIdeToolsInstalled()).isFalse()
 			SetupMarker.delete()
+			assertThat(areIdeToolsInstalled()).isTrue()
 			assertThat(context.isIdeSetupComplete()).isTrue()
 		} finally {
 			unmockkAll()
