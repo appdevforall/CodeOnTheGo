@@ -110,6 +110,12 @@ class CircleGestureDetectorTest {
 	}
 
 	@Test
+	fun `the circle of the gesture injector is detected`() {
+		// security/tools/inject-gestures: 80% of the screen wide, 375 degrees, 36 moves in 0.9 s.
+		assertThat(detect { feedCircle(it, radius = 400f, sweepDegrees = 375.0, nMove = 36, durationMs = 900) }).isTrue()
+	}
+
+	@Test
 	fun `a sweep just past the threshold is detected`() {
 		assertThat(detect { feedCircle(it, radius = 400f, sweepDegrees = 335.0) }).isTrue()
 	}

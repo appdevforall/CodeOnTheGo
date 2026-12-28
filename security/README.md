@@ -164,11 +164,20 @@ not applied and the app shows a one-time advisory, so QA can capture screenshots
 
 A separately-armed escalation (its own Settings toggle, off by default, behind a blocking destructive
 warning). When armed, a single-finger **circular sweep** (`GestureDetectorHelper.CircleGestureDetector`:
-most of the screen wide, a near-full turn, and round in any direction, so a swipe out and back is not one)
+most of the screen wide, a near-full turn or more, and round in any direction, so a swipe out and back is not
+one; nor is a stroke that crosses its own middle, or one made of legs at right angles, below)
 on any surface -- IDE, the disguise, or the terminal -- irreversibly destroys everything the app keeps
 and leaves it the disguise for good. Instant, no dialog, no undo. The Security page of Settings and the
 practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
+- **What counts as a circle**: under stress a user overshoots, stops short, shakes, or goes round again, since
+  nothing happens until the finger lifts. So a circle may pass a full turn by any amount and end anywhere;
+  a cap on the turn, or on the distance from end to start, misses those. A long pan or a wandering stroke
+  can turn as far as a circle, and differs in two ways: it runs through the middle of its own box
+  (`insideShare`), or along two directions at right angles (`squareness`, so a rectangle does not fire).
+  `CircleGestureRatesTest` measures both sides on simulated strokes with a fixed seed; change a limit only
+  with its rates in view. Of the wandering strokes, up to 1% still fire: those that close a rough triangle or
+  loop round the middle.
 - **The wiper is loaded before it is needed** (`WiperService`, a process of its own, `:wiper`): the IDE
   binds it as it starts with Instant Wipe on and as Instant Wipe is turned on (`WiperLink`), so a wipe
   does not wait on a process starting, which can fail or lag on a phone short of memory. Only when no
