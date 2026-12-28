@@ -976,7 +976,6 @@
 	<string name="loading_project">Memuat proyek…</string>
 	<string name="project_directory_invalid">%s bukan folder proyek Android yang valid. Silakan buka folder lain.</string>
 	<string name="open_from_folder">Buka dari folder</string>
-	<string name="msg_delete_selected_project">Apakah Anda yakin ingin menghapus proyek yang dipilih? Tindakan ini tidak dapat dibatalkan.</string>
 	<string name="no_email_apps">Tidak ada aplikasi email yang ditemukan</string>
 	<string name="msg_internet_access_required">Akses internet diperlukan.</string>
 	<string name="msg_contact_app_dev_title">Hubungi App Dev for All</string>

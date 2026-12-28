@@ -28,6 +28,9 @@ on:
   # to let this work from a feature branch before it reaches stage. Note that a
   # push on any branch therefore deploys the live Worker.
   push:
+    # Not the merge queue's temporary branches (ADFA-7850): a queued PR is not merged yet
+    branches-ignore:
+      - gh-readonly-queue/**
     paths:
       - 'infra/well-known-worker/**'
       - '.github/workflows/deploy-well-known-worker.yml'
