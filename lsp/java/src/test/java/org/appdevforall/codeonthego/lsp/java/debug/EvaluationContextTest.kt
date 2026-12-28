@@ -163,7 +163,7 @@ class EvaluationContextTest {
 					}
 				}
 
-			context.resumeAfterEvaluation(thread) {}
+			context.goOn(thread) {}
 
 			assertThat(deferred.await()).isNull()
 		}
@@ -187,7 +187,7 @@ class EvaluationContextTest {
 					}
 				}
 
-			context.resumeAfterEvaluation(null) {}
+			context.goOn(null) {}
 
 			assertThat(first.await()).isNull()
 			assertThat(second.await()).isNull()
@@ -205,104 +205,165 @@ class EvaluationContextTest {
 				}
 
 			// Lands in the channel during the batching delay for `other`.
-			context.resumeAfterEvaluation(stepped) {}
+			context.goOn(stepped) {}
 
 			val result = withTimeout(2_000) { pending.await() }
 			assertThat(result).isEqualTo("other-val")
 		}
 
 	@Test
-	fun `a resume waits for the evaluation that runs, and the ones behind it do not run`() =
+	fun `an action waits for the evaluation that runs, and the ones behind it do not run after it`() =
 		runBlocking {
 			val thread = StoppedThread()
 			val first = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
 			thread.methodRuns.await()
 			val second = async(Dispatchers.Unconfined) { context.evaluate(thread.ref) { "second" } }
 
-			val resume = async(Dispatchers.IO) { context.resumeAfterEvaluation(thread.ref) { thread.goOn() } }
+			val action = async(Dispatchers.IO) { context.whenIdle { context.goOn(thread.ref) { thread.goOn() } } }
 			delay(100)
 			assertThat(thread.log).isEmpty()
 			thread.methodCanEnd.countDown()
 
-			withTimeout(5_000) { resume.await() }
+			withTimeout(5_000) { action.await() }
 			assertThat(first.await()).isEqualTo("method")
 			assertThat(second.await()).isNull()
 			assertThat(thread.log).containsExactly("method ends", "goes on").inOrder()
-			assertThat(thread.suspended).isFalse()
 		}
 
 	@Test
-	fun `a resume does not wait forever, and the thread goes on when its evaluation ends`() =
+	fun `an action does not run when an evaluation takes too long`() =
 		runBlocking {
-			val thread = StoppedThread()
 			context.close()
 			context = EvaluationContext(maxWaitMs = 50)
+			val thread = StoppedThread()
 			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
 			thread.methodRuns.await()
 
-			withTimeout(5_000) { context.resumeAfterEvaluation(null) { thread.goOn() } }
+			assertThat(withTimeout(5_000) { context.whenIdle { "ran" } }).isNull()
+
+			thread.methodCanEnd.countDown()
+			evaluation.await()
+			assertThat(withTimeout(5_000) { context.whenIdle { "ran" } }).isEqualTo("ran")
+		}
+
+	@Test
+	fun `an action that fails does not block the next evaluation`() =
+		runBlocking {
+			val failure = runCatching { context.whenIdle<Unit> { error("no") } }
+
+			assertThat(failure.isFailure).isTrue()
+			val next = withTimeout(5_000) { context.evaluate(fakeThread(isSuspended = true)) { "next" } }
+			assertThat(next).isEqualTo("next")
+		}
+
+	@Test
+	fun `a thread that goes on during a method goes on again when the method ends`() =
+		runBlocking {
+			val thread = StoppedThread()
+			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			thread.methodRuns.await()
+
+			context.goOn(null) { thread.goOn() }
 			thread.methodCanEnd.countDown()
 
-			withTimeout(5_000) { evaluation.await() }
-			// The next evaluation runs only after the first one is over in every respect.
-			context.resumeAfterEvaluation(null) {}
+			evaluation.await()
 			assertThat(thread.log).containsExactly("goes on", "method ends", "goes on").inOrder()
 			assertThat(thread.suspended).isFalse()
 		}
 
 	@Test
-	fun `a thread stays stopped when another one goes on during its evaluation`() =
+	fun `a thread that goes on while no method runs is left alone at its next stop`() =
 		runBlocking {
 			val thread = StoppedThread()
-			context.close()
-			context = EvaluationContext(maxWaitMs = 50)
-			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			val evaluation =
+				async(Dispatchers.IO) {
+					context.evaluate(thread.ref) {
+						thread.methodRuns.countDown()
+						thread.methodCanEnd.await()
+						"fields only"
+					}
+				}
 			thread.methodRuns.await()
 
-			withTimeout(5_000) { context.resumeAfterEvaluation(fakeThread(isSuspended = true)) {} }
+			context.goOn(null) { thread.goOn() }
+			thread.suspended = true // the next stop
 			thread.methodCanEnd.countDown()
 
-			withTimeout(5_000) { evaluation.await() }
-			context.resumeAfterEvaluation(null) {}
+			evaluation.await()
 			assertThat(thread.suspended).isTrue()
 		}
 
-	/** A stopped thread that the VM stops again when a method that it was made to run ends. */
-	private class StoppedThread {
+	@Test
+	fun `a thread stays stopped when another one goes on during its method`() =
+		runBlocking {
+			val thread = StoppedThread()
+			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			thread.methodRuns.await()
+
+			context.goOn(fakeThread(isSuspended = true)) {}
+			thread.methodCanEnd.countDown()
+
+			evaluation.await()
+			assertThat(thread.suspended).isTrue()
+		}
+
+	@Test
+	fun `an action does not wait for a method in which the thread stopped`() =
+		runBlocking {
+			context.close()
+			context = EvaluationContext(maxWaitMs = 60_000)
+			val thread = StoppedThread()
+			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			thread.methodRuns.await()
+
+			context.onStop(thread.ref)
+			withTimeout(5_000) { context.whenIdle { context.goOn(thread.ref) { thread.goOn() } } }
+			thread.methodCanEnd.countDown()
+
+			evaluation.await()
+			assertThat(thread.log).containsExactly("goes on", "method ends", "goes on").inOrder()
+		}
+
+	@Test
+	fun `a stop in a method takes back that the thread was told to go on`() =
+		runBlocking {
+			val thread = StoppedThread()
+			val evaluation = async(Dispatchers.IO) { context.evaluate(thread.ref) { thread.runMethod() } }
+			thread.methodRuns.await()
+
+			context.goOn(null) { thread.goOn() }
+			context.onStop(thread.ref)
+			thread.methodCanEnd.countDown()
+
+			evaluation.await()
+			assertThat(thread.log).containsExactly("goes on", "method ends").inOrder()
+			assertThat(thread.suspended).isTrue()
+		}
+
+	/** A stopped thread. The VM lets it go on for a method that it is made to run, and stops it again after it. */
+	private inner class StoppedThread {
 		@Volatile
 		var suspended = true
 		val log = CopyOnWriteArrayList<String>()
 		val methodRuns = CountDownLatch(1)
 		val methodCanEnd = CountDownLatch(1)
 
-		val ref =
-			Proxy.newProxyInstance(
-				ThreadReference::class.java.classLoader,
-				arrayOf(ThreadReference::class.java),
-			) { self, method, args ->
-				when (method.name) {
-					"isSuspended" -> suspended
-					"resume" -> goOn()
-					"name" -> "stopped-thread"
-					"equals" -> args[0] === self
-					"hashCode" -> System.identityHashCode(self)
-					"toString" -> "stopped-thread"
-					else -> null
-				}
-			} as ThreadReference
+		val ref = fake<ThreadReference>("isSuspended" to { suspended }, "resume" to { goOn() }, "name" to { "stopped" })
 
 		fun goOn() {
 			suspended = false
 			log += "goes on"
 		}
 
-		fun runMethod(): String {
-			methodRuns.countDown()
-			methodCanEnd.await()
-			suspended = true
-			log += "method ends"
-			return "method"
-		}
+		fun runMethod(): String =
+			context.invoke(ref) {
+				suspended = false
+				methodRuns.countDown()
+				methodCanEnd.await()
+				suspended = true
+				log += "method ends"
+				"method"
+			}
 	}
 
 	@Test

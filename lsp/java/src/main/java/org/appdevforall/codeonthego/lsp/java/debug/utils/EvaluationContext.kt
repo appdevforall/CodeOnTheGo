@@ -50,16 +50,20 @@ class EvaluationContext(
 		private const val MAX_WAIT_MS = 2_000L
 	}
 
-	/** Held while an evaluator runs, and while the app is told to go on. */
+	/** Held while an evaluator runs, and while [whenIdle] acts. */
 	private val running = Mutex()
 
-	/** The thread whose evaluator runs now. */
-	@Volatile
-	private var evaluating: ThreadReference? = null
+	/** Guards the three fields below. */
+	private val methodLock = Any()
 
-	/** Whether [evaluating] was told to go on before its evaluator ended. */
-	@Volatile
-	private var goOnAfterEvaluation = false
+	/** The stopped thread in which [invoke] runs a method of the app now. */
+	private var invoking: ThreadReference? = null
+
+	/** Whether [invoking] stopped in that method, for example at a breakpoint. */
+	private var stoppedInMethod = false
+
+	/** Whether [invoking] was told to go on before that method ended. */
+	private var goOnAfterMethod = false
 
 	override fun close() {
 		evaluationActor.trySend(EvaluationMessage.Shutdown)
@@ -67,31 +71,79 @@ class EvaluationContext(
 	}
 
 	/**
-	 * Runs [resume], which lets [thread] go on, or the whole app if it is null. Drops the pending
-	 * requests first, and waits for the evaluator that runs now.
-	 *
-	 * An evaluator can call a method of the app in the stopped thread. The VM stops the thread again
-	 * when that method ends, so a resume before that is lost and the thread hangs (ADFA-7857).
-	 *
-	 * Such a method can also wait for another stopped thread and never end. So after [maxWaitMs] this
-	 * runs [resume] anyway, and the thread is told to go on again when its evaluator ends.
+	 * Runs [call], which calls a method of the app in the stopped [thread]. The VM lets the thread go
+	 * on for that, and stops it again when the method ends. If [goOn] came in between, that stop would
+	 * undo it and the app would hang (ADFA-7857), so the thread then goes on once more.
 	 */
-	suspend fun <R> resumeAfterEvaluation(
-		thread: ThreadReference?,
-		resume: () -> R,
+	fun <R> invoke(
+		thread: ThreadReference,
+		call: () -> R,
 	): R {
+		synchronized(methodLock) {
+			invoking = thread
+			stoppedInMethod = false
+			goOnAfterMethod = false
+		}
+		try {
+			return call()
+		} finally {
+			synchronized(methodLock) {
+				invoking = null
+				if (goOnAfterMethod) {
+					runCatching { thread.resume() }
+						.onFailure { logger.warn("A thread could not go on after a method that it ran", it) }
+				}
+			}
+		}
+	}
+
+	/** Tells that [thread] stopped. Call it before anybody hears of the stop. */
+	fun onStop(thread: ThreadReference) {
+		synchronized(methodLock) {
+			if (thread == invoking) {
+				stoppedInMethod = true
+				goOnAfterMethod = false
+			}
+		}
+	}
+
+	/** Runs [resume], which lets [thread] go on, or the whole app if it is null. Drops its pending requests. */
+	fun goOn(
+		thread: ThreadReference?,
+		resume: () -> Unit,
+	) {
 		evaluationActor.trySend(EvaluationMessage.CancelPending(thread))
+		synchronized(methodLock) {
+			resume()
+			if (invoking != null && (thread == null || thread == invoking)) {
+				stoppedInMethod = false
+				goOnAfterMethod = true
+			}
+		}
+	}
+
+	/**
+	 * Runs [action] while no evaluator runs. Until then a stopped thread can be in a method that
+	 * [invoke] runs, where the VM counts it as running and a step would start in the wrong place.
+	 *
+	 * Does not wait when the thread stopped in such a method: the evaluator ends only after the user
+	 * lets it go on.
+	 *
+	 * @return the result of [action], or null if an evaluator still runs after [maxWaitMs].
+	 */
+	suspend fun <R : Any> whenIdle(action: () -> R): R? {
+		fun stoppedInMethod() = synchronized(methodLock) { stoppedInMethod }
+
 		var locked = false
 		try {
-			withTimeoutOrNull(maxWaitMs) {
-				running.lock()
-				locked = true
+			if (!stoppedInMethod()) {
+				withTimeoutOrNull(maxWaitMs) {
+					running.lock()
+					locked = true
+				}
+				if (!locked && !stoppedInMethod()) return null
 			}
-			if (!locked) {
-				logger.warn("An evaluation still runs after {} ms; resuming anyway", maxWaitMs)
-				if (thread == null || thread == evaluating) goOnAfterEvaluation = true
-			}
-			return resume()
+			return action()
 		} finally {
 			if (locked) running.unlock()
 		}
@@ -203,8 +255,6 @@ class EvaluationContext(
 			return
 		}
 
-		goOnAfterEvaluation = false
-		evaluating = thread
 		try {
 			@Suppress("UNCHECKED_CAST")
 			val typedRequest = request as EvaluationMessage.EvaluateRequest<Any?>
@@ -228,12 +278,6 @@ class EvaluationContext(
 				}
 			}
 			request.deferred.complete(null)
-		} finally {
-			evaluating = null
-			if (goOnAfterEvaluation) {
-				runCatching { thread.resume() }
-					.onFailure { logger.warn("Thread {} could not go on after an evaluation", threadName, it) }
-			}
 		}
 	}
 
