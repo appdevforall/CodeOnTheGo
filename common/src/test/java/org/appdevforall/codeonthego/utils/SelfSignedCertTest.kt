@@ -4,6 +4,8 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import java.math.BigInteger
 import java.security.KeyPairGenerator
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.Locale
 
@@ -36,28 +38,37 @@ class SelfSignedCertTest {
 
 	@Test
 	fun `certificate generation is unaffected by a non-Gregorian default locale`() {
+		val keyPair = rsaKeyPair()
+		val notBefore = Date(0)
+		val notAfter = Date(2461449600L * 1000)
 		val original = Locale.getDefault()
-		try {
-			// Thai triggers a Buddhist (non-Gregorian) Calendar from Calendar.getInstance()
-			// unless Locale.ROOT is passed explicitly - see derTime in SelfSignedCert.kt.
-			Locale.setDefault(
-				Locale
-					.Builder()
-					.setLanguage("th")
-					.setRegion("TH")
-					.build(),
-			)
-			val keyPair = rsaKeyPair()
-			val notBefore = Date(0)
-			val notAfter = Date(2461449600L * 1000)
-			val cert = generateSelfSignedCert(keyPair, "CN=00", BigInteger.ONE, notBefore, notAfter)
+		val generated =
+			try {
+				// Thai triggers a Buddhist (non-Gregorian) Calendar from Calendar.getInstance()
+				// unless Locale.ROOT is passed explicitly - see derTime in SelfSignedCert.kt.
+				Locale.setDefault(
+					Locale
+						.Builder()
+						.setLanguage("th")
+						.setRegion("TH")
+						.build(),
+				)
+				generateSelfSignedCert(keyPair, "CN=00", BigInteger.ONE, notBefore, notAfter)
+			} finally {
+				Locale.setDefault(original)
+			}
 
-			cert.verify(keyPair.public)
-			assertSameInstant(cert.notBefore, notBefore)
-			assertSameInstant(cert.notAfter, notAfter)
-		} finally {
-			Locale.setDefault(original)
-		}
+		// Conscrypt, which Robolectric installs for the whole JVM, computes the dates with the
+		// default locale's calendar while parsing. Re-parse the encoded bytes in the original
+		// locale so this checks what we encoded, not how the installed provider reads it.
+		val cert =
+			CertificateFactory
+				.getInstance("X.509")
+				.generateCertificate(generated.encoded.inputStream()) as X509Certificate
+
+		cert.verify(keyPair.public)
+		assertSameInstant(cert.notBefore, notBefore)
+		assertSameInstant(cert.notAfter, notAfter)
 	}
 
 	@Test
