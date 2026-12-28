@@ -25,7 +25,8 @@ internal const val LINT_REFUSED_MESSAGE =
 private const val AGP_LINT_PACKAGE = "com.android.build.gradle.internal.lint."
 private const val AGP_EXTRACT_ANNOTATIONS = "com.android.build.gradle.tasks.ExtractAnnotations"
 private const val GRADLE_HTTP_ERROR = "org.gradle.internal.resource.transport.http.HttpErrorStatusCodeException"
-private val URL_QUERY = Regex("""\?\S*""")
+private val URL_USER_INFO = Regex("""(?<=://)[^/\s]*@""")
+private val URL_QUERY = Regex("""\?\S*?('\.?)?(?=\s|$)""")
 
 /**
  * Skips AGP's lint tasks, with a message, when lint's own libraries cannot be downloaded. The IDE
@@ -48,7 +49,7 @@ internal fun Gradle.skipLintWhenUnavailable(logger: Logger) {
 		val tasks = lintTasks + annotationTasks
 		val failure = tasks.firstNotNullOfOrNull { it.lintDownloadFailure() } ?: return@whenReady
 
-		logger.info("Android lint is not available", failure)
+		logger.info("Android lint is not available: " + failure.stackTraceToString().withoutUrlSecrets())
 		if (lintTasks.isNotEmpty()) logger.warn(failure.lintSkippedMessage())
 		lintTasks.forEach { it.enabled = false }
 		annotationTasks.forEach { it.skipAnnotationExtraction() }
@@ -139,14 +140,20 @@ internal fun Throwable.isDownloadFailure(offline: Boolean): Boolean =
 	offline || findCause { it is IOException || it.isRefusedDownload() } != null
 
 /**
- * Names the server's answer, if there is one: the user may be online already. Without the address's
- * query, which can hold a token; Gradle itself leaves out a user name and password. Gradle writes the
- * address as `'<address>'.`, and a query can hold a quote too, so all up to the next space goes.
+ * Names the server's answer, if there is one: the user may be online already. The build output
+ * can be shared, so the address goes in without its secrets.
  */
 internal fun Throwable.lintSkippedMessage(): String {
 	val refused = findCause { it.isRefusedDownload() } ?: return LINT_UNAVAILABLE_MESSAGE
-	return LINT_REFUSED_MESSAGE + refused.message?.replace(URL_QUERY, "'.")
+	return LINT_REFUSED_MESSAGE + refused.message?.withoutUrlSecrets()
 }
+
+/**
+ * Without the user name, password and query of each address: all can hold a secret. Gradle writes an
+ * address as `'<address>'.`, and a query can hold a quote too, so all up to the next space goes,
+ * except that closing quote.
+ */
+internal fun String.withoutUrlSecrets(): String = replace(URL_USER_INFO, "").replace(URL_QUERY, "$1")
 
 private fun Throwable.isRefusedDownload(): Boolean = javaClass.name == GRADLE_HTTP_ERROR
 

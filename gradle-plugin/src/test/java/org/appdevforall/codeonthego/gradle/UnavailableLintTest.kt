@@ -157,4 +157,18 @@ class UnavailableLintTest {
 		assertThat(refused.lintSkippedMessage()).doesNotContain("connect to the internet")
 		assertThat(noConnection.lintSkippedMessage()).isEqualTo(LINT_UNAVAILABLE_MESSAGE)
 	}
+
+	@Test
+	fun `the logged stack trace names every failed address without its private parts`() {
+		val refused = HttpErrorStatusCodeException("GET", "https://repo/a.pom?name='a'&token=secret", 403, "Forbidden")
+		val noConnection = ConnectException("Searched in:\n  - https://user:secret@repo/b.pom?token=secret\n  - https://repo/c.pom")
+
+		val log = DefaultMultiCauseException("", refused, noConnection).stackTraceToString().withoutUrlSecrets()
+
+		assertThat(log).contains("'https://repo/a.pom'. ")
+		assertThat(log).contains("- https://repo/b.pom\n  - https://repo/c.pom")
+		assertThat(log).contains("403")
+		assertThat(log).contains("UnavailableLintTest")
+		assertThat(log).doesNotContain("secret")
+	}
 }
