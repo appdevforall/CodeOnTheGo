@@ -540,7 +540,7 @@
 	<string name="xml_formatting_options">Opsi pemformatan XML</string>
 	<string name="xml_formatting_options_summary">Atur preferensi format untuk file XML.</string>
 	<string name="idepref_customFont_title">Gunakan font kustom</string>
-	<string name="idepref_customFont_summary">Jika diaktifkan, file di \"/data/data/com.itsaky.androidide/files/home/.androidide/ui/font.ttf\" akan digunakan sebagai font editor.</string>
+	<string name="idepref_customFont_summary">Jika diaktifkan, file di \"/data/data/org.appdevforall.codeonthego/files/home/.androidide/ui/font.ttf\" akan digunakan sebagai font editor.</string>
 	<string name="msg_installing_apk">Menginstal APK…</string>
 	<string name="msg_action_open_application">Aplikasi Anda telah terinstal. Apakah Anda ingin menjalankannya?</string>
 	<string name="msg_action_open_title_application">Aplikasi terinstal</string>
@@ -976,7 +976,6 @@
 	<string name="loading_project">Memuat proyek…</string>
 	<string name="project_directory_invalid">%s bukan folder proyek Android yang valid. Silakan buka folder lain.</string>
 	<string name="open_from_folder">Buka dari folder</string>
-	<string name="msg_delete_selected_project">Apakah Anda yakin ingin menghapus proyek yang dipilih? Tindakan ini tidak dapat dibatalkan.</string>
 	<string name="no_email_apps">Tidak ada aplikasi email yang ditemukan</string>
 	<string name="msg_internet_access_required">Akses internet diperlukan.</string>
 	<string name="msg_contact_app_dev_title">Hubungi App Dev for All</string>
@@ -1229,7 +1228,7 @@
 	<string name="label_download_file_details">%1$s · %2$s</string>
 	<string name="msg_plugin_manager_init_failed">Gagal menginisialisasi Pengelola Plugin: %1$s</string>
 	<string name="checkbox_delete_source_after_install">Hapus file instalasi setelah terinstal</string>
-	<string name="action_discover_plugins">Temukan plugin</string>
+	<string name="action_discover_addons">Temukan plugin dan template</string>
 	<string name="title_uninstall_plugin">Hapus Instalasi Plugin</string>
 	<string name="msg_uninstall_plugin_confirm">Apakah Anda yakin ingin menghapus instalasi \'%1$s\'?</string>
 	<string name="label_plugin_name">Nama</string>
@@ -1753,3 +1752,4 @@
 	<string name="initialize_git_repository">Inisialisasi Repositori Git</string>
 	<string name="git_init_failed">Gagal menginisialisasi repositori Git</string>
 </resources>
+

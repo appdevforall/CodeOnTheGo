@@ -1,9 +1,9 @@
 package org.appdevforall.codeonthego.indexing.service
 
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.logging.provider.IdeLogRouter
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.junit.After
 import org.junit.Before
 import org.junit.Test

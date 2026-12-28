@@ -1,8 +1,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
+	alias(libs.plugins.android.library)
 }
 
 android {
@@ -50,6 +49,7 @@ dependencies {
 	api(projects.resources)
 	api(projects.subprojects.flashbar)
 	implementation(libs.monitor)
+	implementation(libs.androidx.webkit)
 
 	// BrotliDictionaryCodec's tests live in :app (BrotliDictionaryDecodeTest), not here, so
 	// `:common:test` passing says nothing about it. They need brotli4j's per-OS/arch desktop

@@ -16,9 +16,9 @@
  */
 
 plugins {
-  kotlin("jvm")
+	alias(libs.plugins.kotlin.jvm)
 }
 
 dependencies {
-  api(projects.buildDeps.javaCompiler)
+	api(projects.buildDeps.javaCompiler)
 }

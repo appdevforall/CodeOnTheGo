@@ -1,10 +1,9 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-	id("com.android.library")
-	id("kotlin-android")
-	id("kotlin-kapt")
-	id("com.google.devtools.ksp") version libs.versions.ksp
+	alias(libs.plugins.android.library)
+	alias(libs.plugins.android.legacy.kapt)
+	alias(libs.plugins.ksp)
 }
 
 android {
@@ -65,6 +64,6 @@ dependencies {
 		// duplicate classes. Consequence: MockK, which testing:android exposes, cannot be used in this source
 		// set - it needs kotlin-reflect at runtime and will fail on device with NoClassDefFoundError.
 		exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
-		exclude(group = "com.itsaky.androidide", module = "common")
+		exclude(group = "org.appdevforall.codeonthego", module = "common")
 	}
 }

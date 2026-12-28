@@ -482,7 +482,7 @@
 	<string name="xml_formatting_options">XML 格式化选项</string>
 	<string name="xml_formatting_options_summary">设置 XML 文件的格式化偏好 </string>
 	<string name="idepref_customFont_title">使用自定义字体</string>
-	<string name="idepref_customFont_summary">启用后，将使用 “/data/data/com.itsaky.androidide/files/home/.cg/ui/font.ttf” 作为编辑器字体 </string>
+	<string name="idepref_customFont_summary">启用后，将使用 “/data/data/org.appdevforall.codeonthego/files/home/.cg/ui/font.ttf” 作为编辑器字体 </string>
 	<string name="msg_installing_apk">正在安装 APK…</string>
 	<string name="msg_action_open_application">你的应用已安装 是否要启动该应用？</string>
 	<string name="msg_action_open_title_application">应用已安装</string>
@@ -849,7 +849,6 @@
 	<string name="loading_project">正在加载项目…</string>
 	<string name="project_directory_invalid">%s 不是有效的 Android 项目文件夹 请打开其他文件夹 </string>
 	<string name="open_from_folder">从文件夹打开</string>
-	<string name="msg_delete_selected_project">确定要删除所选项目吗？此操作无法撤消 </string>
 	<string name="feedback_email">feedback@appdevforall.org</string>
 	<string name="no_email_apps">未找到邮件应用</string>
 	<string name="msg_internet_access_required">需要互联网访问 </string>
@@ -1055,8 +1054,7 @@
 	<string name="msg_no_file_manager">未找到文件管理器</string>
 	<string name="msg_plugin_manager_init_failed">初始化插件管理器失败：%1$s</string>
 	<string name="checkbox_delete_source_after_install">安装后删除安装文件</string>
-	<string name="action_discover_plugins">发现插件</string>
-	<string name="url_discover_plugins" translatable="false">https://www.appdevforall.org/contribute/</string>
+	<string name="action_discover_addons">发现插件和模板</string>
 	<string name="init_failed_with_reason">%1$s：%2$s</string>
 
 	<string name="msg_template_warnings">\n\n项目创建已完成，但有警告/错误 请打开 IDE 日志查看详情 </string>
@@ -1427,3 +1425,4 @@
 	<string name="floating_window_action_close">关闭</string>
 
 </resources>
+
