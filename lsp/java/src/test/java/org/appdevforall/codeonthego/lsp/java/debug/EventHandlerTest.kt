@@ -17,7 +17,7 @@ import org.junit.runners.JUnit4
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** ADFA-7855: the client may ask for a step as soon as it hears of a stop, and a step can end at once. */
+/** ADFA-7855: which stops the client hears of, and how often. */
 @RunWith(JUnit4::class)
 class EventHandlerTest {
 	private val events = ArrayDeque<EventSet>()
@@ -32,23 +32,7 @@ class EventHandlerTest {
 		)
 	private val threadState = ThreadState(vm).apply { initThreads() }
 
-	private var threadAtReport: ThreadReference? = null
 	private var reports = 0
-
-	@Test
-	fun `the stopped thread is known when the client hears of a breakpoint`() {
-		handle(fake<BreakpointEvent>("thread" to { main }))
-
-		assertThat(threadAtReport === main).isTrue()
-	}
-
-	@Test
-	fun `the stopped thread is known when the client hears of a step`() {
-		handle(fake<StepEvent>("thread" to { main }))
-
-		assertThat(threadAtReport === main).isTrue()
-		assertThat(threadState.current?.thread === main).isTrue()
-	}
 
 	@Test
 	fun `a step that goes on by itself leaves no current thread`() {
@@ -80,7 +64,6 @@ class EventHandlerTest {
 		handle(fake<StepEvent>("thread" to { main }), fake<BreakpointEvent>("thread" to { main }), stopAtStep = false)
 
 		assertThat(reports).isEqualTo(1)
-		assertThat(threadState.current?.thread === main).isTrue()
 	}
 
 	/** Runs the handler until it has dealt with [set] and asks for the next one. */
@@ -114,7 +97,6 @@ class EventHandlerTest {
 
 	private fun report() {
 		reports++
-		threadAtReport = threadState.current?.thread
 	}
 
 	private fun nextEvents(): EventSet =

@@ -78,7 +78,7 @@ internal object JdiTypes {
 					?: throw RuntimeException("Method not found: ${name}$signature in ${type.name()}")
 			val result =
 				evalContext.evaluate(thread) {
-					evalContext.invoke(thread) {
+					JavaDebugAdapter.requireInstance().runControl().invoke(thread) {
 						type.invokeMethod(
 							thread,
 							method,

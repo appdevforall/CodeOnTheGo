@@ -137,7 +137,7 @@ internal class JavaReferenceValue private constructor(
 							).firstOrNull() ?: return@runCatching ref.toString()
 
 					val result =
-						JavaDebugAdapter.requireInstance().evalContext().invoke(thread) {
+						JavaDebugAdapter.requireInstance().runControl().invoke(thread) {
 							ref.invokeMethod(
 								thread,
 								method,

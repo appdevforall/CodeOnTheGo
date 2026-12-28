@@ -2,35 +2,32 @@ package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
 import com.sun.jdi.InternalException
+import com.sun.jdi.Location
+import com.sun.jdi.ReferenceType
 import com.sun.jdi.ThreadGroupReference
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.request.EventRequestManager
 import com.sun.jdi.request.StepRequest
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import org.appdevforall.codeonthego.lsp.debug.IDebugClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
 import org.appdevforall.codeonthego.lsp.debug.RemoteClientCapabilities
 import org.appdevforall.codeonthego.lsp.debug.model.StepRequestParams
 import org.appdevforall.codeonthego.lsp.debug.model.StepResult
 import org.appdevforall.codeonthego.lsp.debug.model.StepType
-import org.appdevforall.codeonthego.lsp.java.debug.utils.EvaluationContext
-import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
 
-/** ADFA-7855, ADFA-7857: steps and Resume while the debugger may still read a variable of the stopped app. */
+/** ADFA-7855, ADFA-7857: what a step and a resume tell the VM and the client. */
 @RunWith(JUnit4::class)
 class JavaDebugAdapterTest {
 	private val log = CopyOnWriteArrayList<String>()
 
-	@Volatile
 	private var suspendCount = 1
 	private var onThreadResume: () -> Unit = {}
 	private var onVmResume: () -> Unit = {}
@@ -64,7 +61,6 @@ class JavaDebugAdapterTest {
 			},
 		)
 	private val threadState = ThreadState(vm).apply { initThreads() }
-	private val evaluations = EvaluationContext(maxWaitMs = 200)
 	private val adapter = JavaDebugAdapter()
 	private val client = RemoteClient("app", "1", RemoteClientCapabilities(true, true, true, true, true, true), adapter)
 
@@ -76,63 +72,49 @@ class JavaDebugAdapterTest {
 				.getDeclaredField("vms")
 				.apply { isAccessible = true }
 				.get(adapter) as MutableCollection<VmConnection>
-		connections += VmConnection(client, vm, threadState, EventHandler(vm, threadState, false, adapter), evaluations)
-	}
-
-	private val methodRuns = CountDownLatch(1)
-	private val methodCanEnd = CountDownLatch(1)
-
-	@After
-	fun tearDown() {
-		methodCanEnd.countDown()
-		evaluations.close()
+		connections += VmConnection(client, vm, threadState, EventHandler(vm, threadState, false, adapter))
 	}
 
 	@Test
-	fun `a step waits for the method that reads a variable`() =
+	fun `the client hears of a breakpoint when its thread is known`() {
+		threadState.setCurrentThread(null)
+		var known: ThreadReference? = null
+		listen(fake("onBreakpointHit" to { known = threadState.current?.thread }))
+
+		adapter.breakpointEvent(fake("virtualMachine" to { vm }, "thread" to { stopped }, "location" to { line3 }))
+
+		assertThat(known === stopped).isTrue()
+	}
+
+	@Test
+	fun `the client hears of the end of a step when its thread is known`() {
+		threadState.setCurrentThread(null)
+		var known: ThreadReference? = null
+		listen(fake("onStep" to { known = threadState.current?.thread }))
+
+		adapter.stepEvent(fake("virtualMachine" to { vm }, "thread" to { stopped }, "location" to { line3 }))
+
+		assertThat(known === stopped).isTrue()
+	}
+
+	@Test
+	fun `a step tells the client that it starts right before the thread goes on`() =
 		runBlocking {
-			val evaluation = async(Dispatchers.IO) { evaluations.evaluate(stopped) { readVariable() } }
-			methodRuns.await()
+			assertThat(step()).isEqualTo(StepResult.Success)
 
-			val step = async(Dispatchers.IO) { step() }
-			delay(50)
-			assertThat(log).isEmpty()
-			methodCanEnd.countDown()
-
-			assertThat(withTimeout(5_000) { step.await() }).isEqualTo(StepResult.Success)
-			evaluation.await()
-			assertThat(log).containsExactly("method ends", "step enabled", "step starts", "thread goes on").inOrder()
+			assertThat(log).containsExactly("step enabled", "step starts", "thread goes on").inOrder()
+			assertThat(threadState.current).isNull()
 		}
 
 	@Test
-	fun `a step fails when a variable still takes too long, and the app stays stopped`() =
+	fun `a step does not start in a thread that is not suspended`() =
 		runBlocking {
-			val evaluation = async(Dispatchers.IO) { evaluations.evaluate(stopped) { readVariable() } }
-			methodRuns.await()
+			suspendCount = 0
 
 			assertThat(step()).isInstanceOf(StepResult.Failure::class.java)
 
-			methodCanEnd.countDown()
-			evaluation.await()
-			assertThat(log).containsExactly("method ends")
+			assertThat(log).isEmpty()
 			assertThat(threadState.current?.thread === stopped).isTrue()
-		}
-
-	@Test
-	fun `a step does not start when another thread stopped during the wait`() =
-		runBlocking {
-			val evaluation = async(Dispatchers.IO) { evaluations.evaluate(stopped) { readVariable() } }
-			methodRuns.await()
-			val step = async(Dispatchers.IO) { step() }
-			delay(50)
-
-			threadState.setCurrentThread(other)
-			methodCanEnd.countDown()
-
-			assertThat(withTimeout(5_000) { step.await() }).isInstanceOf(StepResult.Failure::class.java)
-			evaluation.await()
-			assertThat(log).containsExactly("method ends")
-			assertThat(threadState.current?.thread === other).isTrue()
 		}
 
 	@Test
@@ -159,21 +141,6 @@ class JavaDebugAdapterTest {
 		}
 
 	@Test
-	fun `a resume does not wait for a variable, and the thread goes on again after it`() =
-		runBlocking {
-			val evaluation = async(Dispatchers.IO) { evaluations.evaluate(stopped) { readVariable() } }
-			methodRuns.await()
-
-			assertThat(adapter.resumeClient(client)).isTrue()
-			assertThat(log).containsExactly("app goes on")
-			methodCanEnd.countDown()
-
-			evaluation.await()
-			assertThat(log).containsExactly("app goes on", "method ends", "thread goes on").inOrder()
-			assertThat(step()).isInstanceOf(StepResult.Failure::class.java)
-		}
-
-	@Test
 	fun `a resume that fails keeps the stopped thread`() =
 		runBlocking {
 			onVmResume = { throw InternalException() }
@@ -183,36 +150,24 @@ class JavaDebugAdapterTest {
 			assertThat(threadState.current?.thread === stopped).isTrue()
 		}
 
-	@Test
-	fun `a step does not start from a later stop of the same thread`() =
-		runBlocking<Unit> {
-			val evaluation = async(Dispatchers.IO) { evaluations.evaluate(stopped) { readVariable() } }
-			methodRuns.await()
-			val step = async(Dispatchers.IO) { step() }
-			delay(50)
+	private val line3 =
+		fake<Location>(
+			"declaringType" to { fake<ReferenceType>("availableStrata" to { emptyList<String>() }, "name" to { "Main" }) },
+			"sourceName" to { "Main.java" },
+			"sourcePath" to { "Main.java" },
+			"lineNumber" to { 3 },
+		)
 
-			// A breakpoint in the method that reads the variable.
-			suspendCount = 1
-			evaluations.onStop(stopped)
-
-			assertThat(withTimeout(5_000) { step.await() }).isInstanceOf(StepResult.Failure::class.java)
-			assertThat(log).isEmpty()
-			methodCanEnd.countDown()
-			evaluation.await()
-		}
+	private fun listen(debugClient: IDebugClient) {
+		// Mocked: its connector is a class that the JDK does not export.
+		val listener = mockk<ListenerState> { every { client } returns debugClient }
+		JavaDebugAdapter::class.java
+			.getDeclaredField("_listenerState")
+			.apply { isAccessible = true }
+			.set(adapter, listener)
+	}
 
 	private suspend fun step() = adapter.step(StepRequestParams(client, StepType.Over)) { log += "step starts" }.result
-
-	/** Runs a method in the stopped thread, as toString() does. The VM counts the thread as running until it ends. */
-	private fun readVariable(): String =
-		evaluations.invoke(stopped) {
-			suspendCount = 0
-			methodRuns.countDown()
-			methodCanEnd.await()
-			suspendCount = 1
-			log += "method ends"
-			"value"
-		}
 
 	private fun thread(
 		id: Long,
