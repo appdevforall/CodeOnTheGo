@@ -63,6 +63,7 @@ import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -616,7 +617,7 @@ internal class KtSymbolIndex(
 	 * else `null`. Safe to call while holding `project.read` (unlike [getCurrentKtFile], which may
 	 * trigger a blocking refresh that needs `project.write`).
 	 */
-	private fun getCurrentKtFileIfPresent(path: Path): KtFile? = currentFiles[path]?.valueNowOrNull()?.ktFile
+	private fun getCurrentKtFileIfPresent(path: Path): KtFile? = currentFiles[path]?.getNowUnlessCancelled()?.ktFile
 
 	/**
 	 * Runs [block] with the file at [path] pinned, or returns `null` if the path has no Kotlin PSI.
@@ -1035,6 +1036,14 @@ private fun <T> CompletableFuture<T>.getOrCancelled(): T =
 		get()
 	} catch (e: ExecutionException) {
 		throw e.cause as? CancellationException ?: e
+	}
+
+/** [CompletableFuture.getNow], with a cancellation inside the future read as no value. A real failure is still thrown. */
+private fun <T> CompletableFuture<T>.getNowUnlessCancelled(): T? =
+	try {
+		getNow(null)
+	} catch (e: CompletionException) {
+		if (e.cause is CancellationException) null else throw e
 	}
 
 /** This future's value if it has completed normally, else `null`. */

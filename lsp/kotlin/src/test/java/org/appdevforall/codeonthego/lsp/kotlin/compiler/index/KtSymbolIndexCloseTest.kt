@@ -178,6 +178,35 @@ class KtSymbolIndexCloseTest : KtLspTest() {
 		}
 	}
 
+	@OptIn(UnpinnedKtFileAccess::class)
+	@Test
+	fun `a refresh that failed is not read as no cached file`() {
+		val symbols = jvmIndex()
+		val index =
+			KtSymbolIndex(
+				kind = env.ktSymbolIndex.kind,
+				project = env.project,
+				modules = emptyList(),
+				fileIndex = slowFileIndex(),
+				sourceIndex = symbols,
+				libraryIndex = symbols,
+			)
+		index.parser = env.ktSymbolIndex.parser
+		index.beforeParsedDocumentPublished = { throw IllegalStateException("parse failed") }
+		val path = openDocument("A.kt")
+		try {
+			assertThat(runCatching { index.withLiveKtFile(path) {} }.isFailure).isTrue()
+
+			// Null would send the indexer to the disk copy while the editor holds newer text.
+			val failure = runCatching { index.peekLiveKtFile(path) }.exceptionOrNull()
+
+			assertThat(failure).hasCauseThat().isInstanceOf(IllegalStateException::class.java)
+		} finally {
+			FileManager.onDocumentClose(DocumentCloseEvent(path))
+			runBlocking { index.close() }
+		}
+	}
+
 	private fun openDocument(name: String): Path {
 		val content = "fun foo() = 1"
 		createSourceFile(name, content)
