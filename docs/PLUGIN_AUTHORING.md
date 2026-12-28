@@ -133,7 +133,9 @@ won't fail, but the plugin will be hard to identify in the UI.
 
 To choose `plugin.min_ide_version`, see the
 [Plugin API Changelog](PLUGIN_API_CHANGELOG.md) — it maps each plugin
-capability to the `YY.WW` release that first shipped it.
+capability to the `YY.WW` release that first shipped it. The IDE records and
+shows the value but does not enforce it at install, and does not enforce
+`plugin.max_ide_version` either.
 
 Example (adapted from `apk-viewer-plugin/src/main/AndroidManifest.xml`):
 
@@ -343,7 +345,7 @@ Defined by `PluginPermission` in `plugin-api/src/main/kotlin/org/appdevforall/co
 | `project.structure`      | Modify project structure                                                        |
 | `native.code`            | Execute native machine code                                                     |
 | `ide.environment.write`  | Write to IDE-managed directories (Android SDK, NDK, cache)                      |
-| `debugger.endpoints`     | Read the port and token of the open project's SQLite debugger servers, and so query the apps' databases (read-only for now) |
+| `debugger.endpoints`     | Read the port and token of the open project's SQLite debugger servers, and so query and write the apps' databases; render the project's SQL templates (`SqlTemplateService`) |
 
 Plugins run in Code on the Go's process. A permission declares what a plugin means to do, and the
 services check it on every call, but it cannot stop a plugin that reaches into the host by
