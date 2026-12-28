@@ -8,6 +8,7 @@ import org.appdevforall.sqlitedebugger.engine.EventKind
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.ServerConnection
+import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementCounters
 import org.json.JSONArray
 import org.json.JSONException
@@ -96,9 +97,6 @@ class DatabaseTools internal constructor(
 
 		/** get_template_variables' limit on each list it reads (tables, columns, index columns, foreign key columns). */
 		const val MAX_TEMPLATE_ROWS = 20_000
-
-		/** Databases a library creates, by file name, and the library. */
-		val LIBRARY_DATABASES = mapOf("androidx.work.workdb" to "androidx.work")
 
 		/** The prefix of the triggers Room keeps an external-content FTS table in step with. */
 		const val ROOM_FTS_SYNC_PREFIX = "room_fts_content_sync_"
@@ -819,11 +817,6 @@ class DatabaseTools internal constructor(
 		}
 	})
 
-	private fun prop(
-		type: String,
-		description: String,
-	) = JSONObject().put("type", type).put("description", description)
-
 	private fun argsSchema() =
 		JSONObject()
 			.put("type", JSONArray(listOf("array", "object")))
@@ -1138,16 +1131,6 @@ class DatabaseTools internal constructor(
 		out.put("header", JSONObject().also { h -> fields.forEach { (k, v) -> h.put(k, v) } })
 	}
 
-	private fun booleanArg(
-		args: JSONObject,
-		name: String,
-	): Boolean =
-		when (val v = args.opt(name)) {
-			null, JSONObject.NULL -> false
-			is Boolean -> v
-			else -> throw McpToolError("$name must be true or false.")
-		}
-
 	private fun integrityCheck(
 		call: Call,
 		args: JSONObject,
@@ -1442,7 +1425,7 @@ class DatabaseTools internal constructor(
 				JSONObject()
 					.put("path", path)
 					.put("name", File(path).name)
-					.put("library", LIBRARY_DATABASES[File(path).name] ?: JSONObject.NULL)
+					.put("library", StatementBreakpoints.LIBRARY_DATABASES[File(path).name] ?: JSONObject.NULL)
 					.put("user_version", encodeValue(userVersion))
 					.put("journal_mode", encodeValue(pragma("journal_mode")))
 					.put("page_size", encodeValue(pragma("page_size")))
@@ -2684,36 +2667,6 @@ class DatabaseTools internal constructor(
 
 	private fun engineError(e: DebugEngineException) =
 		McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", sqliteCodeDetails(e.sqliteCode))
-
-	private fun stringArg(
-		args: JSONObject,
-		name: String,
-	): String {
-		val v = args.opt(name)
-		if (v !is String || v.isEmpty()) throw McpToolError("$name is required and must be a non-empty string.")
-		return v
-	}
-
-	private fun intArg(
-		args: JSONObject,
-		name: String,
-		default: Long,
-		min: Long,
-		max: Long,
-	): Long {
-		val v = args.opt(name)
-		if (v == null || v == JSONObject.NULL) return default
-		val n = v as? Number ?: throw McpToolError("$name must be an integer.")
-		// org.json parses a decimal as BigDecimal, not Double
-		if (n !is Int && n !is Long && n !is Short && n !is Byte) {
-			val d = n.toDouble()
-			if (d != Math.floor(d) || d.isInfinite() || Math.abs(d) >= 9.2e18) throw McpToolError("$name must be an integer.")
-		}
-		val l = n.toLong()
-		val upper = if (max == Long.MAX_VALUE) "2^63-1" else max.toString()
-		if (l < min || l > max) throw McpToolError("$name must be between $min and $upper.")
-		return l
-	}
 
 	/** Values to bind: by position when [names] is null, else `names[i]` names the parameter of `values[i]`. */
 	private class Bind(

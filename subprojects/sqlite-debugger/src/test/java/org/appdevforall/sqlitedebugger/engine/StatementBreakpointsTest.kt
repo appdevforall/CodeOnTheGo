@@ -1,0 +1,202 @@
+package org.appdevforall.sqlitedebugger.engine
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.After
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+class StatementBreakpointsTest {
+	private class FakeHook : StatementHook {
+		@Volatile var callback: ((String, String, Array<Any?>?) -> Unit)? = null
+
+		override fun install(callback: ((database: String, sql: String, args: Array<Any?>?) -> Unit)?) {
+			this.callback = callback
+		}
+
+		/** What the app does: a statement runs once the hook, if any, returns. */
+		fun run(
+			sql: String,
+			vararg args: Any?,
+			database: String = "/data/a.db",
+		) {
+			callback?.invoke(database, sql, arrayOf(*args))
+		}
+	}
+
+	private val hook = FakeHook()
+	private val logged = mutableListOf<Throwable>()
+	private val breakpoints = StatementBreakpoints(hook, onMainThread = { false }, clock = { 7 }, log = { _, t -> logged += t })
+
+	@After
+	fun resumeLeftovers() {
+		breakpoints.resumeAll()
+	}
+
+	private fun regex(text: String) = Regex(text, RegexOption.IGNORE_CASE)
+
+	private fun onAppThread(block: () -> Unit) = thread(name = "app", isDaemon = true, block = block)
+
+	private fun awaitPaused(count: Int = 1): List<PausedStatement> {
+		val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (breakpoints.paused().size < count) {
+			check(System.nanoTime() < end) { "only ${breakpoints.paused().size} of $count statements paused" }
+			Thread.sleep(2)
+		}
+		return breakpoints.paused()
+	}
+
+	private fun Thread.finishes(): Boolean {
+		join(10_000)
+		return !isAlive
+	}
+
+	@Test
+	fun aMatchingStatementWaitsUntilItIsResumed() {
+		val breakpoint = breakpoints.add(regex("limit [12][0-9];"))
+		val app = onAppThread { hook.run("SELECT * FROM foo LIMIT 18;", 1L, null) }
+
+		val paused = awaitPaused().single()
+		assertThat(paused.breakpointId).isEqualTo(breakpoint.id)
+		assertThat(paused.database).isEqualTo("/data/a.db")
+		assertThat(paused.sql).isEqualTo("SELECT * FROM foo LIMIT 18;")
+		assertThat(paused.args).containsExactly(1L, null).inOrder()
+		assertThat(paused.threadName).isEqualTo("app")
+		assertThat(paused.pausedAtMs).isEqualTo(7)
+		app.join(50)
+		assertThat(app.isAlive).isTrue()
+
+		assertThat(breakpoints.resume(paused.id)).isTrue()
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(breakpoints.paused()).isEmpty()
+		assertThat(breakpoints.resume(paused.id)).isFalse()
+	}
+
+	@Test
+	fun aStatementThatDoesNotMatchRunsAtOnce() {
+		breakpoints.add(regex("limit [12][0-9];"))
+
+		// Too few digits, and no semicolon.
+		assertThat(onAppThread { hook.run("SELECT * FROM foo LIMIT 1;") }.finishes()).isTrue()
+		assertThat(onAppThread { hook.run("SELECT * FROM foo LIMIT 18") }.finishes()).isTrue()
+	}
+
+	@Test
+	fun theHookIsInstalledOnlyWhileABreakpointExists() {
+		assertThat(hook.callback).isNull()
+		val first = breakpoints.add(regex("a"))
+		val second = breakpoints.add(regex("b"))
+
+		assertThat(breakpoints.remove(first.id)).isTrue()
+		assertThat(hook.callback).isNotNull()
+		assertThat(breakpoints.remove(second.id)).isTrue()
+
+		assertThat(hook.callback).isNull()
+		assertThat(breakpoints.remove(second.id)).isFalse()
+	}
+
+	@Test
+	fun aRemovedBreakpointPausesNothingMoreWhileAnotherRemains() {
+		val removed = breakpoints.add(regex("insert"))
+		breakpoints.add(regex("select"))
+
+		breakpoints.remove(removed.id)
+
+		assertThat(onAppThread { hook.run("INSERT INTO t VALUES (1)") }.finishes()).isTrue()
+	}
+
+	@Test
+	fun removingABreakpointLeavesItsStatementPaused() {
+		val breakpoint = breakpoints.add(regex("insert"))
+		val app = onAppThread { hook.run("INSERT INTO t VALUES (1)") }
+		val paused = awaitPaused().single()
+
+		breakpoints.remove(breakpoint.id)
+
+		app.join(50)
+		assertThat(app.isAlive).isTrue()
+		breakpoints.resume(paused.id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun oneStatementOrAllCanBeResumed() {
+		breakpoints.add(regex("select"))
+		val first = onAppThread { hook.run("SELECT 1") }
+		val firstId = awaitPaused(1).single().id
+		val second = onAppThread { hook.run("SELECT 2") }
+		val third = onAppThread { hook.run("SELECT 3") }
+		awaitPaused(3)
+
+		breakpoints.resume(firstId)
+		assertThat(first.finishes()).isTrue()
+		assertThat(second.isAlive && third.isAlive).isTrue()
+
+		assertThat(breakpoints.resumeAll()).isEqualTo(2)
+		assertThat(second.finishes() && third.finishes()).isTrue()
+	}
+
+	@Test
+	fun aStatementResumesByItselfOnlyWhenAsked() {
+		breakpoints.add(regex("select"), autoResumeMs = 100)
+		val start = System.nanoTime()
+
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+
+		assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)).isAtLeast(100)
+		assertThat(breakpoints.paused()).isEmpty()
+	}
+
+	@Test
+	fun anInterruptDoesNotEndThePauseAndIsKeptForTheApp() {
+		breakpoints.add(regex("select"))
+		var interrupted = false
+		val app =
+			onAppThread {
+				hook.run("SELECT 1")
+				interrupted = Thread.currentThread().isInterrupted
+			}
+		val paused = awaitPaused().single()
+
+		app.interrupt()
+		app.join(50)
+		assertThat(app.isAlive).isTrue()
+		breakpoints.resume(paused.id)
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(interrupted).isTrue()
+	}
+
+	@Test
+	fun aLibrarysDatabaseIsLeftAloneUnlessAskedFor() {
+		val workManager = "/data/user/0/app/no_backup/androidx.work.workdb"
+		breakpoints.add(regex("select"))
+		assertThat(onAppThread { hook.run("SELECT 1", database = workManager) }.finishes()).isTrue()
+
+		breakpoints.add(regex("select"), includeLibraryDatabases = true)
+		val app = onAppThread { hook.run("SELECT 1", database = workManager) }
+		breakpoints.resume(awaitPaused().single().id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aPatternThatOverflowsTheStackDoesNotReachTheApp() {
+		breakpoints.add(regex("(a|b)*c"))
+
+		assertThat(onAppThread { hook.run("ab".repeat(200_000)) }.finishes()).isTrue()
+
+		assertThat(logged.single()).isInstanceOf(StackOverflowError::class.java)
+	}
+
+	// The unit tests have no requery on their class path, as an app with an older sqlite-android.aar lacks the hook.
+	@Test
+	fun anAppWhoseSqliteHasNoHookGetsAnErrorAndNoBreakpoint() {
+		val breakpoints = StatementBreakpoints(RequeryStatementHook)
+
+		assertThrows(BreakpointsUnavailableException::class.java) { breakpoints.add(regex("select")) }
+
+		assertThat(breakpoints.list()).isEmpty()
+	}
+}

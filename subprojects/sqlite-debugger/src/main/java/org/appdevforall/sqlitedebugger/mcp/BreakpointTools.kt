@@ -1,0 +1,211 @@
+package org.appdevforall.sqlitedebugger.mcp
+
+import org.appdevforall.sqlitedebugger.engine.Breakpoint
+import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
+import org.appdevforall.sqlitedebugger.engine.PausedStatement
+import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.regex.PatternSyntaxException
+
+/**
+ * The tools for breakpoints on SQL statements (ADFA-7872). None runs SQL or takes [DatabaseTools]'s lock: a
+ * query can be waiting there for a lock that only a paused statement can release.
+ */
+class BreakpointTools(
+	private val breakpoints: StatementBreakpoints,
+	private val clock: () -> Long = System::currentTimeMillis,
+	/** One line per tool call: its name and outcome. Never given SQL or arguments. */
+	private val log: (String) -> Unit = {},
+) {
+	companion object {
+		const val MAX_AUTO_RESUME_SECONDS = 3600L
+
+		/** The most bound values listed for one paused statement; SQLite allows 32766. */
+		const val MAX_ARGS = 1000
+	}
+
+	fun tools(): List<McpTool> =
+		listOf(
+			tool(
+				"set_breakpoint",
+				"Set an SQL breakpoint",
+				"Pauses the app at each SQL statement whose text matches sql_pattern, before the statement runs, until " +
+					"resume_statement. The app's thread waits: on the main thread the screen freezes, and Android can end the " +
+					"app unless it is chosen under Select debug app in the phone's Developer options. While a statement waits, " +
+					"other statements that need its connection wait too, and one paused inside a transaction keeps the " +
+					"database locked. list_breakpoints shows what is paused.",
+				JSONObject()
+					.put("type", "object")
+					.put("additionalProperties", false)
+					.put(
+						"properties",
+						JSONObject()
+							.put(
+								"sql_pattern",
+								prop(
+									"string",
+									"A regular expression, found anywhere in the statement's text as the app wrote it, with ? marks, " +
+										"ignoring case. Transactions run as BEGIN EXCLUSIVE;, BEGIN IMMEDIATE;, COMMIT; or ROLLBACK;. " +
+										"Examples: order by, or ^\\s*(insert|update|delete)\\b.",
+								),
+							).put(
+								"auto_resume_seconds",
+								prop(
+									"integer",
+									"Resume by itself after this many seconds (1 to $MAX_AUTO_RESUME_SECONDS). Default: never.",
+								),
+							).put(
+								"include_library_databases",
+								prop("boolean", "Also pause in a library's databases, such as WorkManager's. Default false."),
+							),
+					).put("required", JSONArray(listOf("sql_pattern"))),
+			) { setBreakpoint(it) },
+			tool(
+				"list_breakpoints",
+				"List SQL breakpoints",
+				"Lists the SQL breakpoints and the statements paused now, oldest first, each with its database, sql, bound args, " +
+					"thread, main_thread (true: the app's screen is frozen) and paused_ms. Text is cut at " +
+					"${DatabaseTools.MAX_TEXT_BYTES} characters and a BLOB at ${DatabaseTools.MAX_BLOB_BYTES} bytes: sql_truncated and " +
+					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS.",
+				readOnly = true,
+			) { listBreakpoints() },
+			tool(
+				"remove_breakpoint",
+				"Remove an SQL breakpoint",
+				"Removes a breakpoint. A statement it has already paused stays paused until resume_statement.",
+				idSchema("The breakpoint's id, from set_breakpoint or list_breakpoints."),
+			) { removeBreakpoint(it) },
+			tool(
+				"resume_statement",
+				"Resume a paused statement",
+				"Lets a paused statement run as the app wrote it. Without id, resumes every paused statement. The breakpoint stays, " +
+					"so the next statement that matches pauses again.",
+				idSchema("The paused statement's id, from list_breakpoints. Default: all of them.", required = false),
+			) { resumeStatement(it) },
+		)
+
+	private fun idSchema(
+		description: String,
+		required: Boolean = true,
+	) = JSONObject()
+		.put("type", "object")
+		.put("additionalProperties", false)
+		.put("properties", JSONObject().put("id", prop("integer", description)))
+		.put("required", JSONArray(if (required) listOf("id") else emptyList<String>()))
+
+	private fun tool(
+		name: String,
+		title: String,
+		description: String,
+		inputSchema: JSONObject = JSONObject().put("type", "object").put("properties", JSONObject()).put("additionalProperties", false),
+		readOnly: Boolean = false,
+		run: (JSONObject) -> JSONObject,
+	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = false, run = { args, _, _ ->
+		var outcome = "error"
+		try {
+			run(args).also { outcome = "ok" }
+		} finally {
+			log("$name: $outcome")
+		}
+	})
+
+	private fun setBreakpoint(args: JSONObject): JSONObject {
+		val text = stringArg(args, "sql_pattern")
+		if (text.isBlank()) throw McpToolError("sql_pattern is blank; use . to pause at every statement.")
+		val pattern =
+			try {
+				Regex(text, RegexOption.IGNORE_CASE)
+			} catch (e: PatternSyntaxException) {
+				throw McpToolError("sql_pattern is not a valid regular expression: ${e.description} near index ${e.index}.")
+			}
+		// 0, below the least allowed, stands for none given.
+		val seconds = intArg(args, "auto_resume_seconds", 0, 1, MAX_AUTO_RESUME_SECONDS)
+		val breakpoint =
+			try {
+				breakpoints.add(pattern, if (seconds == 0L) null else seconds * 1000, booleanArg(args, "include_library_databases"))
+			} catch (e: BreakpointsUnavailableException) {
+				throw McpToolError(
+					"SQL breakpoints need a newer sqlite-android.aar than the one in this app. Copy app/libs/sqlite-android.aar from a " +
+						"new project made from the JavaScript in SQLite template, then build and run the app again.",
+				)
+			}
+		return encode(breakpoint)
+	}
+
+	private fun listBreakpoints() =
+		JSONObject()
+			.put("breakpoints", JSONArray(breakpoints.list().map(::encode)))
+			.put("paused", JSONArray(breakpoints.paused().map(::encode)))
+
+	private fun removeBreakpoint(args: JSONObject): JSONObject {
+		val id = requiredId(args)
+		if (!breakpoints.remove(id)) throw McpToolError("There is no breakpoint $id; list_breakpoints lists them.")
+		return JSONObject().put("removed", id)
+	}
+
+	private fun resumeStatement(args: JSONObject): JSONObject {
+		if (args.isNull("id")) return JSONObject().put("resumed", breakpoints.resumeAll())
+		val id = requiredId(args)
+		if (!breakpoints.resume(id)) throw McpToolError("Statement $id is not paused, or was already resumed; list_breakpoints lists them.")
+		return JSONObject().put("resumed", 1)
+	}
+
+	private fun requiredId(args: JSONObject): Long {
+		if (args.isNull("id")) throw McpToolError("id is required.")
+		return intArg(args, "id", 0, 1, Long.MAX_VALUE)
+	}
+
+	private fun encode(b: Breakpoint) =
+		JSONObject()
+			.put("id", b.id)
+			.put("sql_pattern", b.sqlPattern.pattern)
+			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
+			.put("include_library_databases", b.includeLibraryDatabases)
+
+	private fun encode(s: PausedStatement): JSONObject {
+		val args = s.args.take(MAX_ARGS).map(::sqliteValue)
+		val cut = JSONArray()
+		val values =
+			args.mapIndexed { i, v ->
+				when {
+					v is String && v.length > DatabaseTools.MAX_TEXT_BYTES -> {
+						cut.put(i)
+						v.take(DatabaseTools.MAX_TEXT_BYTES)
+					}
+
+					v is ByteArray && v.size > DatabaseTools.MAX_BLOB_BYTES -> {
+						cut.put(i)
+						DatabaseTools.encodeValue(v.copyOf(DatabaseTools.MAX_BLOB_BYTES), truncated = true)
+					}
+
+					else -> {
+						DatabaseTools.encodeValue(v)
+					}
+				}
+			}
+		return JSONObject()
+			.put("id", s.id)
+			.put("breakpoint_id", s.breakpointId)
+			.put("database", s.database)
+			.put("sql", s.sql.take(DatabaseTools.MAX_TEXT_BYTES))
+			.put("sql_truncated", s.sql.length > DatabaseTools.MAX_TEXT_BYTES)
+			.put("args", JSONArray(values))
+			.put("arg_count", s.args.size)
+			.put("storage_classes", DatabaseTools.storageClasses(args))
+			.put("cut_args", cut)
+			.put("thread", s.threadName)
+			.put("main_thread", s.onMainThread)
+			.put("paused_ms", clock() - s.pausedAtMs)
+	}
+
+	/** The value requery binds for [arg] (`SQLiteConnection.bindArguments`): it takes any object. */
+	private fun sqliteValue(arg: Any?): Any? =
+		when (arg) {
+			null, is ByteArray, is Long, is Double -> arg
+			is Float -> arg.toDouble()
+			is Int, is Short, is Byte -> (arg as Number).toLong()
+			is Boolean -> if (arg) 1L else 0L
+			else -> arg.toString()
+		}
+}

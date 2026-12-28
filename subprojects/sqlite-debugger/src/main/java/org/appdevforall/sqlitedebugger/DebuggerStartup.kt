@@ -7,9 +7,13 @@ import android.content.pm.ApplicationInfo
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.os.Process
 import android.util.Log
 import org.appdevforall.sqlitedebugger.engine.NativeDebugEngine
+import org.appdevforall.sqlitedebugger.engine.RequeryStatementHook
+import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
+import org.appdevforall.sqlitedebugger.mcp.BreakpointTools
 import org.appdevforall.sqlitedebugger.mcp.DatabaseTools
 import org.appdevforall.sqlitedebugger.mcp.McpHttp
 import org.appdevforall.sqlitedebugger.mcp.McpProtocol
@@ -66,8 +70,21 @@ class DebuggerStartup : ContentProvider() {
 				environment = { JSONObject().put("app", app).put("device", deviceInfo()) },
 				log = { Log.i(TAG, it) },
 			)
+		val breakpoints =
+			StatementBreakpoints(
+				RequeryStatementHook,
+				onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
+				log = { message, t -> Log.w(TAG, message, t) },
+			)
+		val breakpointTools = BreakpointTools(breakpoints, log = { Log.i(TAG, it) })
 		val token = McpHttp.newToken()
-		val protocol = McpProtocol(tools.tools(), "1", { UUID.randomUUID().toString() }, postTimeLimitMs = DatabaseTools.DEADLINE_MS)
+		val protocol =
+			McpProtocol(
+				tools.tools() + breakpointTools.tools(),
+				"1",
+				{ UUID.randomUUID().toString() },
+				postTimeLimitMs = DatabaseTools.DEADLINE_MS,
+			)
 		val http = McpHttp(protocol, { token }, log = { Log.w(TAG, it) })
 		http.start()
 		port = http.boundPort

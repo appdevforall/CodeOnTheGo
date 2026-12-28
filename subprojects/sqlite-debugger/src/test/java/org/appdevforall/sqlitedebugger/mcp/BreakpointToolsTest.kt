@@ -1,0 +1,159 @@
+package org.appdevforall.sqlitedebugger.mcp
+
+import com.google.common.truth.Truth.assertThat
+import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
+import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
+import org.appdevforall.sqlitedebugger.engine.StatementHook
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import kotlin.concurrent.thread
+
+class BreakpointToolsTest {
+	private var hookMissing = false
+	private var callback: ((String, String, Array<Any?>?) -> Unit)? = null
+	private val hook =
+		object : StatementHook {
+			override fun install(callback: ((database: String, sql: String, args: Array<Any?>?) -> Unit)?) {
+				if (hookMissing) throw BreakpointsUnavailableException("old", NoClassDefFoundError())
+				this@BreakpointToolsTest.callback = callback
+			}
+		}
+	private var now = 1000L
+	private val breakpoints = StatementBreakpoints(hook, onMainThread = { true }, clock = { now })
+	private val log = mutableListOf<String>()
+	private val tools = BreakpointTools(breakpoints, { now }, { log += it }).tools().associateBy { it.name }
+
+	@After
+	fun resumeLeftovers() {
+		breakpoints.resumeAll()
+	}
+
+	private fun call(
+		name: String,
+		vararg args: Pair<String, Any?>,
+	): JSONObject = tools.getValue(name).run(JSONObject().apply { args.forEach { put(it.first, it.second) } }, null, McpCancel())
+
+	private fun error(
+		name: String,
+		vararg args: Pair<String, Any?>,
+	): String = assertThrows(McpToolError::class.java) { call(name, *args) }.message!!
+
+	private fun pauseApp(
+		sql: String,
+		vararg args: Any?,
+	): Thread {
+		val before = breakpoints.paused().size
+		val app = thread(isDaemon = true, name = "app") { callback!!("/data/a.db", sql, arrayOf(*args)) }
+		while (breakpoints.paused().size == before && app.isAlive) Thread.sleep(2)
+		return app
+	}
+
+	private fun paused(): JSONArray = call("list_breakpoints").getJSONArray("paused")
+
+	@Test
+	fun aStatementIsPausedListedAndResumed() {
+		val set = call("set_breakpoint", "sql_pattern" to "INSERT into")
+		assertThat(set.isNull("auto_resume_seconds")).isTrue()
+		val app = pauseApp("insert into t values (?, ?, ?, ?, ?, ?)", 1, 2.0, "x", null, byteArrayOf(1, 2), true)
+		now += 250
+
+		val listed = call("list_breakpoints")
+		assertThat(listed.getJSONArray("breakpoints").getJSONObject(0).getString("sql_pattern")).isEqualTo("INSERT into")
+		val s = listed.getJSONArray("paused").getJSONObject(0)
+		assertThat(s.getLong("breakpoint_id")).isEqualTo(set.getLong("id"))
+		assertThat(s.getString("database")).isEqualTo("/data/a.db")
+		assertThat(s.getString("sql")).isEqualTo("insert into t values (?, ?, ?, ?, ?, ?)")
+		assertThat(s.getString("storage_classes")).isEqualTo("irtnbi")
+		assertThat(s.getJSONArray("args").getLong(0)).isEqualTo(1)
+		assertThat(s.getJSONArray("args").getString(2)).isEqualTo("x")
+		assertThat(s.getJSONArray("args").isNull(3)).isTrue()
+		assertThat(s.getJSONArray("args").getJSONObject(4).getString("hex")).isEqualTo("0102")
+		assertThat(s.getJSONArray("args").getLong(5)).isEqualTo(1)
+		assertThat(s.getInt("arg_count")).isEqualTo(6)
+		assertThat(s.getJSONArray("cut_args").length()).isEqualTo(0)
+		assertThat(s.getBoolean("main_thread")).isTrue()
+		assertThat(s.getLong("paused_ms")).isEqualTo(250)
+
+		assertThat(call("resume_statement", "id" to s.getLong("id")).getInt("resumed")).isEqualTo(1)
+		app.join(10_000)
+		assertThat(app.isAlive).isFalse()
+		assertThat(paused().length()).isEqualTo(0)
+		assertThat(error("resume_statement", "id" to s.getLong("id"))).contains("is not paused")
+	}
+
+	@Test
+	fun longTextAndBlobsAreCutAndSaySo() {
+		call("set_breakpoint", "sql_pattern" to "select")
+		pauseApp("SELECT " + "x".repeat(5000), "ok", "y".repeat(5000), ByteArray(2000))
+
+		val s = paused().getJSONObject(0)
+
+		assertThat(s.getString("sql")).hasLength(4096)
+		assertThat(s.getBoolean("sql_truncated")).isTrue()
+		assertThat(s.getJSONArray("cut_args").toString()).isEqualTo("[1,2]")
+		assertThat(s.getJSONArray("args").getString(1)).hasLength(4096)
+		assertThat(s.getJSONArray("args").getJSONObject(2).getInt("bytes")).isEqualTo(1024)
+		assertThat(s.getJSONArray("args").getJSONObject(2).getBoolean("truncated")).isTrue()
+	}
+
+	@Test
+	fun resumingWithoutAnIdResumesEveryStatement() {
+		call("set_breakpoint", "sql_pattern" to "select")
+		val apps = listOf(pauseApp("SELECT 1"), pauseApp("SELECT 2"))
+
+		assertThat(call("resume_statement").getInt("resumed")).isEqualTo(2)
+
+		apps.forEach { it.join(10_000) }
+		assertThat(apps.none { it.isAlive }).isTrue()
+	}
+
+	@Test
+	fun aRemovedBreakpointPausesNothingMore() {
+		val id = call("set_breakpoint", "sql_pattern" to "select", "auto_resume_seconds" to 5).getLong("id")
+
+		assertThat(call("remove_breakpoint", "id" to id).getLong("removed")).isEqualTo(id)
+
+		assertThat(callback).isNull()
+		assertThat(call("list_breakpoints").getJSONArray("breakpoints").length()).isEqualTo(0)
+		assertThat(error("remove_breakpoint", "id" to id)).contains("no breakpoint $id")
+	}
+
+	@Test
+	fun badArgumentsAreRefusedAndSetNothing() {
+		assertThat(error("set_breakpoint")).contains("sql_pattern")
+		assertThat(error("set_breakpoint", "sql_pattern" to "  ")).contains("blank")
+		assertThat(error("set_breakpoint", "sql_pattern" to "limit (")).contains("not a valid regular expression")
+		assertThat(error("set_breakpoint", "sql_pattern" to "x", "auto_resume_seconds" to 0)).contains("between 1 and 3600")
+		assertThat(error("set_breakpoint", "sql_pattern" to "x", "include_library_databases" to "yes")).contains("true or false")
+		assertThat(error("remove_breakpoint")).contains("id is required")
+
+		assertThat(breakpoints.list()).isEmpty()
+		assertThat(callback).isNull()
+	}
+
+	@Test
+	fun anAppWithAnOlderSqliteIsToldWhatToUpdate() {
+		hookMissing = true
+
+		assertThat(error("set_breakpoint", "sql_pattern" to "x")).contains("newer sqlite-android.aar")
+	}
+
+	@Test
+	fun onlyListingIsReadOnlyAndNothingIsDestructive() {
+		for (tool in tools.values) {
+			assertThat(tool.readOnly).isEqualTo(tool.name == "list_breakpoints")
+			assertThat(tool.destructive).isFalse()
+		}
+	}
+
+	@Test
+	fun theLogHasNoSql() {
+		call("set_breakpoint", "sql_pattern" to "secret")
+		error("resume_statement", "id" to 9)
+
+		assertThat(log).containsExactly("set_breakpoint: ok", "resume_statement: error").inOrder()
+	}
+}

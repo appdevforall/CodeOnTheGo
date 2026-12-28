@@ -66,6 +66,9 @@ kotlin {
 }
 
 dependencies {
+	// For its statement hook only. The app brings its own copy, which can be older (RequeryStatementHook)
+	compileOnly(projects.subprojects.sqliteAndroid)
+
 	// Android provides org.json on a device
 	testImplementation(libs.org.json)
 	testImplementation(libs.tests.junit)
