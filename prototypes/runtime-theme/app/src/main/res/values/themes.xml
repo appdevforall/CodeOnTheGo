@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<style name="Theme.Proto" parent="Theme.Material3.Light.NoActionBar">
+		<item name="colorPrimary">@color/p_primary</item>
+		<item name="colorOnPrimary">@color/p_on_primary</item>
+		<item name="colorSurface">@color/p_surface</item>
+		<item name="colorOnSurface">@color/p_on_surface</item>
+		<item name="android:colorBackground">@color/p_surface</item>
+	</style>
+
+	<style name="ProtoStyledText">
+		<item name="android:textColor">@color/p_primary</item>
+	</style>
+</resources>
