@@ -385,8 +385,8 @@ class IdeArchiveServiceImpl(
 		const val PROGRESS_REPORT_INTERVAL = 1L * 1024 * 1024
 		const val OWNER_EXECUTE_BIT = 0b001_000_000
 
-		/** The names createTempFile gives: a long number, unlike a user's own archive2024.tar.xz. */
-		val STALE_ARCHIVE = Regex("""archive\d{10,}\.tar\.xz""")
+		/** The names createTempFile gives: a random number, longer than any date or time in a user's own archive name. */
+		val STALE_ARCHIVE = Regex("""archive\d{18,}\.tar\.xz""")
 		const val TERMUX_BIN_PATH = "/data/data/org.appdevforall.codeonthego/files/usr/bin"
 		val writePermissions =
 			setOf(
