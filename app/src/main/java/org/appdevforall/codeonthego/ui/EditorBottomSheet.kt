@@ -473,13 +473,19 @@ class EditorBottomSheet
 					showChild(CHILD_ACTION)
 				}
 
+				// A committed session's failure is reported by BaseEditorActivity from its status
+				// broadcast, which names the reason; flashing here as well stacked a generic message
+				// on top of it.
 				is ApkInstallationViewModel.SessionState.Finished -> {
 					setActionProgress(0)
 					showChild(CHILD_HEADER)
-					if (!state.isSuccess) {
-						flashError(context.getString(R.string.title_installation_failed))
-					}
+					apkViewModel.resetState()
+				}
 
+				ApkInstallationViewModel.SessionState.FailedToStart -> {
+					setActionProgress(0)
+					showChild(CHILD_HEADER)
+					flashError(context.getString(R.string.title_installation_failed))
 					apkViewModel.resetState()
 				}
 			}

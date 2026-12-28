@@ -45,6 +45,12 @@ class ApkInstallationViewModel : ViewModel() {
 			val sessionId: Int,
 			val isSuccess: Boolean,
 		) : SessionState()
+
+		/**
+		 * The install never reached PackageInstaller (no APK, or staging or committing the
+		 * session threw), so no status broadcast will report it.
+		 */
+		object FailedToStart : SessionState()
 	}
 
 	private lateinit var packageInstaller: PackageInstaller
@@ -135,13 +141,17 @@ class ApkInstallationViewModel : ViewModel() {
 		packageInstaller.registerSessionCallback(callback)
 
 		viewModelScope.launch {
-			ApkInstaller.installApk(
-				context,
-				apk,
-				launchInDebugMode,
-				beforeCommit = beforeCommit,
-				onCommitFailed = onCommitFailed,
-			)
+			val started =
+				ApkInstaller.installApk(
+					context,
+					apk,
+					launchInDebugMode,
+					beforeCommit = beforeCommit,
+					onCommitFailed = onCommitFailed,
+				)
+			if (!started) {
+				setSessionState(SessionState.FailedToStart)
+			}
 		}
 	}
 
@@ -154,7 +164,7 @@ class ApkInstallationViewModel : ViewModel() {
 		val state = sessionState.value
 		val sessionId =
 			when (state) {
-				SessionState.Idle -> return -1
+				SessionState.Idle, SessionState.FailedToStart -> return -1
 				is SessionState.InProgress -> state.sessionId
 				is SessionState.Finished -> state.sessionId
 			}
