@@ -149517,7 +149517,8 @@ SQLITE_API int sqlite3_prepare_v2(
 ** with sqlite3_free(). *pRc is what sqlite3_prepare_v2() returned, or SQLITE_TOOBIG for a tree over
 ** nMax bytes or COGO_TREE_DEPTH levels. A PRAGMA is not compiled: SQLite carries out some of them then.
 ** NULL means no tree: a statement with none (PRAGMA, most DDL), one that failed before its
-** tree was complete, one that the authorizer refused, or no memory.
+** tree was printed, or no memory. An error found later, such as an unknown name or a column that the
+** authorizer refuses, comes with the tree.
 */
 SQLITE_API char *cogo_sqlite3_parse_tree(sqlite3 *db, const char *zSql, int nMax, int *pRc){
   sqlite3_stmt *pStmt = 0;
