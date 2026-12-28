@@ -550,12 +550,52 @@ static int prepare_one(sqlite3 *db, const jchar *sql, jsize len, sqlite3_stmt **
 	return SQLITE_OK;
 }
 
+// Makes db read the schema again if the app has changed it (see answers_from_old_schema). Any read of the
+// database checks that; a schema that is current is not read again.
+static int refresh_schema(sqlite3 *db) {
+	sqlite3_stmt *st = NULL;
+	int rc = sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master LIMIT 0", -1, &st, NULL);
+	if (rc == SQLITE_OK) rc = sqlite3_step(st);
+	sqlite3_finalize(st);
+	return rc;
+}
+
+// Whether sql may be a statement that answers from the schema the connection last read, without checking that
+// it is current: EXPLAIN (a plan without the index the app just made), PRAGMA foreign_key_check,
+// foreign_key_list, index_list, index_info and index_xinfo (nothing for a table the app just made). Not every
+// PRAGMA: some, such as compile_options, answer while the app holds an exclusive lock, and a refresh would
+// make them wait for it. A word found in a name or a comment costs one short read.
+static int answers_from_old_schema(JNIEnv *env, jstring sql) {
+	static const char *const words[] = {"explain", "foreign_key_", "index_"};
+	jsize len = (*env)->GetStringLength(env, sql);
+	const jchar *s = (*env)->GetStringChars(env, sql, NULL);
+	if (!s) return 0;
+	int found = 0;
+	for (size_t w = 0; !found && w < sizeof words / sizeof *words; w++) {
+		jsize n = (jsize)strlen(words[w]);
+		for (jsize i = 0; !found && i + n <= len; i++) {
+			jsize k = 0;
+			while (k < n && (s[i + k] >= 'A' && s[i + k] <= 'Z' ? s[i + k] + 32 : s[i + k]) == words[w][k]) k++;
+			found = k == n;
+		}
+	}
+	(*env)->ReleaseStringChars(env, sql, s);
+	return found;
+}
+
 // Prepares sql (one statement, see prepare_one) and binds args to it, by name when names is not NULL
 // (bind_named), else by position. Returns 1 with *st set, or 0 with an exception pending and *st NULL.
 static int prepare_bound(JNIEnv *env, sqlite3 *db, jstring sql, jobjectArray args, jobjectArray names,
                          sqlite3_stmt **st) {
 	*st = NULL;
 	const char *message = NULL;
+	// Only a busy lock ends the call here: a PRAGMA would wait for it a second time, and an EXPLAIN would
+	// give a plan that may be old. The statement itself meets, and reports, any other error.
+	if (answers_from_old_schema(env, sql) && refresh_schema(db) == SQLITE_BUSY) {
+		throw_engine(env, SQLITE_BUSY, sqlite3_errmsg(db));
+		return 0;
+	}
+	if ((*env)->ExceptionCheck(env)) return 0;
 	jsize sql_len = (*env)->GetStringLength(env, sql);
 	const jchar *sql_chars = (*env)->GetStringChars(env, sql, NULL);
 	if (!sql_chars) return 0;
@@ -784,33 +824,6 @@ done:
 	return result;
 }
 
-// Makes db read the schema again if the app has changed it. PRAGMA foreign_key_check, foreign_key_list, index_list
-// and index_info answer from the schema the connection last read and never check that it is current, so
-// after the app creates a table they report no foreign key and no broken row. Any read of the database does check.
-static int refresh_schema(sqlite3 *db) {
-	sqlite3_stmt *st = NULL;
-	int rc = sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master LIMIT 0", -1, &st, NULL);
-	if (rc == SQLITE_OK) rc = sqlite3_step(st);
-	sqlite3_finalize(st);
-	return rc;
-}
-
-// Whether sql has the word "pragma" anywhere, so also after a comment or in pragma_foreign_key_list(...).
-static int mentions_pragma(JNIEnv *env, jstring sql) {
-	static const char word[] = "pragma";
-	jsize len = (*env)->GetStringLength(env, sql);
-	const jchar *s = (*env)->GetStringChars(env, sql, NULL);
-	if (!s) return 0;
-	int found = 0;
-	for (jsize i = 0; !found && i + 6 <= len; i++) {
-		int n = 0;
-		while (n < 6 && (s[i + n] | 0x20) == word[n]) n++;
-		found = n == 6;
-	}
-	(*env)->ReleaseStringChars(env, sql, s);
-	return found;
-}
-
 static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring sql, jobjectArray args,
                                  jobjectArray names, jlong offset,
                                  jint max_rows, jint max_text, jint max_blob, jint max_total, jlong deadline_ms) {
@@ -829,13 +842,6 @@ static jobjectArray bridge_query(JNIEnv *env, jclass cls, jlong handle, jstring 
 		throw_engine(env, SQLITE_INTERRUPT, "the time limit passed before the query started");
 		goto done;
 	}
-	// Only a busy lock ends the call here, so that it is not waited for twice; the statement itself meets,
-	// and reports, any other error.
-	if (mentions_pragma(env, sql) && refresh_schema(db) == SQLITE_BUSY) {
-		throw_engine(env, SQLITE_BUSY, sqlite3_errmsg(db));
-		goto done;
-	}
-	if ((*env)->ExceptionCheck(env)) goto done;
 	if (!prepare_bound(env, db, sql, args, names, &st)) {
 		if (__atomic_load_n(&dl.cancelled, __ATOMIC_RELAXED) && sqlite3_errcode(db) == SQLITE_INTERRUPT) {
 			(*env)->ExceptionClear(env);

@@ -731,9 +731,9 @@ class DatabaseTools internal constructor(
 			tool(
 				"get_events",
 				"Get SQL events",
-				"Returns the SQL the app ran, with each statement's time and cost (full_scan_steps, sorts), oldest first, " +
-					"after the cursor. Pass the returned next as after and the returned run " +
-					"as run to continue; dropped counts events that left the buffer unread. reset true means the app restarted " +
+				"Returns the SQL the app ran and what it cost (counters), oldest first. Pass the returned next as after and " +
+					"the returned run as run to continue; dropped counts events that left the buffer unread. reset true means " +
+					"the app restarted " +
 					"(run differs, or after is past the newest event), and events are read from the start. " +
 					"The first call starts recording bound values into the SQL; " +
 					"that stops ${EVENTS_IDLE_MS / 1000} s after the last get_events call, so call it at least that often while " +

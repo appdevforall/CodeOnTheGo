@@ -83,6 +83,10 @@ public class JniQueryTest {
 		eq(Arrays.asList(broken.get(0)), Arrays.<Object> asList("orphan", 5L, "orphan", 0L), "its table, rowid, parent and key");
 		eq(Helper.exec(app, "CREATE TABLE late(a UNIQUE REFERENCES orphan(id))"), 0, "create late");
 		eq(q(srv, "/* c */ pragma index_list(late)").rows.size(), 1, "index_list of a new table");
+		check(q(srv, "Explain Query Plan SELECT id FROM orphan WHERE t_id = 4").rows.get(0)[3].toString().startsWith("SCAN"), "no index yet");
+		eq(Helper.exec(app, "CREATE INDEX orphan_t ON orphan(t_id)"), 0, "the app adds the index");
+		check(q(srv, "Explain Query Plan SELECT id FROM orphan WHERE t_id = 4").rows.get(0)[3].toString().contains("orphan_t"),
+				"the plan uses the new index");
 		eq(Helper.exec(app, "DROP TABLE late"), 0, "drop late");
 		eq(Helper.exec(app, "DROP TABLE orphan"), 0, "drop orphan");
 
@@ -1035,6 +1039,19 @@ public class JniQueryTest {
 		NativeBridge.close(fresh);
 		long r = NativeBridge.openServer(bytes, false);
 		eq(q(r, "SELECT count(*) FROM t WHERE id = 8001").rows.get(0)[0], 0L, "waits: the INSERT did not run");
+
+		// EXPLAIN answers from the schema last read, also of a write in execute; it is refreshed first (ADFA-7867).
+		// A PRAGMA that needs no lock must not wait for that refresh.
+		long wr = NativeBridge.openServer(bytes, true);
+		String update = "EXPLAIN QUERY PLAN UPDATE w SET x = 1 WHERE x = 2";
+		check(show(rowsOf(run(wr, update, null, 10, 4096, 1024, MAX, FAR)).rows.get(0)[3]).contains("SCAN"), "old schema: no index yet");
+		eq(Helper.exec(a, "CREATE INDEX w_x ON w(x)"), 0, "old schema: the app adds the index");
+		check(show(rowsOf(run(wr, update, null, 10, 4096, 1024, MAX, FAR)).rows.get(0)[3]).contains("w_x"), "old schema: execute plans with it");
+		NativeBridge.close(wr);
+		eq(Helper.exec(a, "BEGIN EXCLUSIVE"), 0, "old schema: the app holds the EXCLUSIVE lock");
+		check(q(r, "PRAGMA compile_options").rows.size() > 0, "old schema: compile_options answers while the app holds the lock");
+		check(refusal(r, "PRAGMA index_list(w)").contains("locked"), "old schema: index_list says the database is locked");
+		eq(Helper.exec(a, "COMMIT"), 0, "old schema: the app commits");
 
 		// The same for query: a read too short for a progress callback must not return rows once the deadline
 		// passed while it prepared. The app commits only after the deadline, by the clock; the call started

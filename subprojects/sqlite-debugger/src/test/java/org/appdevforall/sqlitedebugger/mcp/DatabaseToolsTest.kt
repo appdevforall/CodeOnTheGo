@@ -361,7 +361,8 @@ class DatabaseToolsTest {
 			assertTrue(queryStart, queryStart.contains(sql))
 		}
 		val eventsStart = descriptions.getValue("get_events").take(150)
-		assertTrue(eventsStart, eventsStart.contains("full_scan_steps, sorts"))
+		assertTrue(eventsStart, eventsStart.contains("what it cost (counters)"))
+		assertTrue(eventsStart, eventsStart.contains("Pass the returned next as after and the returned run as run to continue"))
 		// get_schema has no offset, and either limit can leave entries out.
 		val schema = descriptions.getValue("get_schema")
 		assertTrue(schema, schema.contains("past the first ${DatabaseTools.MAX_ROWS}"))
