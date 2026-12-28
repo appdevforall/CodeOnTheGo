@@ -33,4 +33,10 @@ interface RecentProjectRepository {
 		location: String,
 		language: String,
 	)
+
+	/** Updates the Modified date, in epoch milliseconds, for the Recents row at [location]. */
+	suspend fun updateLastModified(
+		location: String,
+		lastModified: String,
+	)
 }
