@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.repositories
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.adfa.constants.PLUGIN_ARCHIVE_EXTENSION
@@ -14,10 +15,18 @@ import java.io.File
 /**
  * Implementation of PluginRepository
  * Handles all plugin-related data operations
+ *
+ * [recordLoadFailures] runs after each load, still holding the load lock unless the wait for it ran
+ * out (see [PluginManager.whileNotLoading]), and after an enable, which
+ * activates the plugin and so clears or replaces its failure. [forgetLoadFailure] runs after an
+ * uninstall, or an install that failed and left no file of the plugin. So the error bar stops naming a
+ * plugin the user fixed or removed here (ADFA-7383).
  */
 class PluginRepositoryImpl(
 	private val pluginManagerProvider: () -> PluginManager?,
 	private val pluginsDir: File,
+	private val recordLoadFailures: suspend (PluginManager) -> Unit = {},
+	private val forgetLoadFailure: (pluginId: String) -> Unit = {},
 ) : PluginRepository {
 	private companion object {
 		private const val TAG = "PluginRepository"
@@ -44,9 +53,13 @@ class PluginRepositoryImpl(
 				val manager =
 					pluginManager
 						?: throw IllegalStateException("Plugin system not available")
-				val result = manager.enablePlugin(pluginId)
-				result
+				val enabled = manager.enablePlugin(pluginId)
+				// Under the lock: a load under way has dropped failures it has not yet found again.
+				manager.whileNotLoading { recordLoadFailures(manager) }
+				enabled
 			}.onFailure { exception ->
+				// The plugin may be on by now, so a caller cancelled during the wait is not a failure.
+				if (exception is CancellationException) throw exception
 				Log.e(TAG, "Failed to enable plugin: $pluginId", exception)
 			}
 		}
@@ -73,7 +86,7 @@ class PluginRepositoryImpl(
 
 				Log.d(TAG, "Uninstalling plugin: $pluginId")
 				// A load already under way could otherwise load the plugin again after it was removed.
-				manager.whileNotLoading { manager.uninstallPlugin(pluginId) }
+				manager.whileNotLoading { manager.uninstallPlugin(pluginId) }.also { if (it) forgetLoadFailure(pluginId) }
 			}.onFailure { exception ->
 				Log.e(TAG, "Failed to uninstall plugin: $pluginId", exception)
 			}
@@ -151,8 +164,9 @@ class PluginRepositoryImpl(
 				// No load may run between the unload and the copy: it could load the old file again.
 				manager.whileNotLoading {
 					try {
-						manager.uninstallPlugin(pluginId)
-						Log.d(TAG, "Uninstalled existing version of plugin: $pluginId")
+						manager.uninstallPlugin(pluginId).also {
+							Log.d(TAG, "Uninstalled existing version of plugin: $pluginId")
+						}
 					} catch (e: Exception) {
 						Log.w(TAG, "Error uninstalling existing plugin: ${e.message}")
 					}
@@ -165,19 +179,39 @@ class PluginRepositoryImpl(
 						pluginFile.delete()
 					} catch (e: Exception) {
 						Log.e(TAG, "Failed to copy plugin file to plugins directory", e)
+						// A copy cut short can't be read, so nothing finds it by its plugin ID: neither the
+						// check below nor a later uninstall. Each build has a name of its own, so this
+						// deletes only the failed copy.
+						finalFile.delete()
+						// With no file of the plugin left, the install error names it. An old build that
+						// could not be deleted loads again, so its failure stays.
+						if (manager.forgetLoadFailureWithoutFile(pluginId)) forgetLoadFailure(pluginId)
 						throw e
 					}
 				}
 
-				manager.loadPlugins()
+				var failedToLoad = false
+				var loadError: String? = null
+				// The clean-up runs under the load lock: a load in between could list the file before
+				// the delete and record its failure again, or clear the error before it is read.
+				manager.loadPlugins {
+					if (manager.getPlugin(pluginId) == null) {
+						failedToLoad = true
+						// Read before the failure is forgotten below.
+						loadError = manager.getLoadError(pluginId)
+						// The new package replaced the previous one but failed to load. Remove the broken
+						// artifact so subsequent loadPlugins() calls don't keep retrying it.
+						finalFile.delete()
+						// With no file of the plugin left, the install error names it. An old build that
+						// could not be deleted loads again, so its failure stays.
+						if (manager.forgetLoadFailureWithoutFile(pluginId)) forgetLoadFailure(pluginId)
+					}
+					recordLoadFailures(manager)
+				}
 
-				if (manager.getPlugin(pluginId) == null) {
-					// The new package replaced the previous one but failed to load. Remove the broken
-					// artifact so subsequent loadPlugins() calls don't keep retrying it.
-					finalFile.delete()
+				if (failedToLoad) {
 					throw IllegalStateException(
-						manager.getLoadError(pluginId)
-							?: "Plugin \"$pluginId\" was installed but failed to load.",
+						loadError ?: "Plugin \"$pluginId\" was installed but failed to load.",
 					)
 				}
 			}.onFailure { exception ->
@@ -192,7 +226,7 @@ class PluginRepositoryImpl(
 					pluginManager
 						?: throw IllegalStateException("Plugin system not available")
 
-				manager.loadPlugins()
+				manager.loadPlugins { recordLoadFailures(manager) }
 			}.onFailure { exception ->
 				Log.e(TAG, "Failed to reload plugins", exception)
 			}

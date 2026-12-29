@@ -18,8 +18,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
+import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
+import org.appdevforall.codeonthego.assets.addons.BundledPluginStartup
+import org.appdevforall.codeonthego.assets.addons.recordLoadFailures
 import org.appdevforall.codeonthego.events.InstallationEvent
 import org.appdevforall.codeonthego.models.StorageInfo
+import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
+import org.appdevforall.codeonthego.plugins.manager.core.addonFailureReason
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.bytesToGigabytes
@@ -37,6 +42,7 @@ import kotlin.coroutines.cancellation.CancellationException
 // All-default constructor, so the default ViewModel factory still finds a no-arg one.
 class InstallationViewModel(
 	private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+	private val startBundledPlugins: suspend (Context) -> Unit = { startBundledPluginsWithManager(it) },
 ) : ViewModel() {
 	private val log = LoggerFactory.getLogger(InstallationViewModel::class.java)
 
@@ -68,9 +74,16 @@ class InstallationViewModel(
 		// before this run even starts, leaving no progress and no navigation on success.
 		_state.update { Installing() }
 
+		// The setup outlives the screen that starts it, and installing the bundled add-ons reads
+		// their APKs on an IO thread, where the platform package parser keeps the caller's
+		// PackageManager in a ThreadLocal: an activity context there leaks the activity. The
+		// caller's configuration keeps its messages in the in-app language, which below Android
+		// 13 AppCompat applies to activities only.
+		val appContext = context.applicationContext.createConfigurationContext(context.resources.configuration)
+
 		viewModelScope.launch {
-			if (!checkStorageAndNotify(context)) {
-				_state.update { InstallationError(context.getString(R.string.title_installation_failed)) }
+			if (!checkStorageAndNotify(appContext)) {
+				_state.update { InstallationError(appContext.getString(R.string.title_installation_failed)) }
 				return@launch
 			}
 			if (withContext(ioDispatcher) { checkToolsIsInstalled() }) {
@@ -82,7 +95,7 @@ class InstallationViewModel(
 				withContext(ioDispatcher) {
 					val result =
 						withStopWatch("Assets installation") {
-							AssetsInstallationHelper.install(context) { progress ->
+							AssetsInstallationHelper.install(appContext) { progress ->
 								log.debug("Assets installation progress: {}", progress.message)
 								_installationProgress.value = progress.message
 							}
@@ -95,6 +108,15 @@ class InstallationViewModel(
 							val distributionProvider = IJdkDistributionProvider.getInstance()
 							distributionProvider.loadDistributions()
 
+							// Plugins from the build's bundle; the setup completes whatever they do.
+							try {
+								startBundledPlugins(appContext)
+							} catch (e: CancellationException) {
+								throw e
+							} catch (e: Exception) {
+								log.warn("Could not start the bundled plugins", e)
+							}
+
 							_state.update { InstallationComplete }
 						}
 
@@ -104,7 +126,7 @@ class InstallationViewModel(
 							}
 							val errorMsg =
 								result.errorMessage
-									?: context.getString(R.string.title_installation_failed)
+									?: appContext.getString(R.string.title_installation_failed)
 							_events.emit(InstallationEvent.ShowError(errorMsg))
 							_state.update {
 								InstallationError(errorMsg)
@@ -119,7 +141,7 @@ class InstallationViewModel(
 				}
 				Sentry.captureException(e)
 				log.error("IDE setup installation failed", e)
-				val errorMsg = e.message ?: context.getString(R.string.unknown_error)
+				val errorMsg = e.message ?: appContext.getString(R.string.unknown_error)
 				_events.emit(InstallationEvent.ShowError(errorMsg))
 				_state.update {
 					InstallationError(errorMsg)
@@ -176,4 +198,16 @@ class InstallationViewModel(
 
 			return@withContext true
 		}
+}
+
+/** Without the plugin system (not initialized yet) there is nothing to start; the files stay for the next start. */
+private suspend fun startBundledPluginsWithManager(context: Context) {
+	val manager = PluginManager.getInstance() ?: return
+	BundledPluginStartup(
+		record = BundledAddonsRecord.inFilesDir(context.filesDir),
+		// Recorded as the start-up's list is, so dismissing a failure once covers the next start too,
+		// and under the load lock, so another load can't change the list it reads (ADFA-7383).
+		reloadPlugins = { manager.loadPlugins { recordLoadFailures(context, manager) } },
+		reason = ::addonFailureReason,
+	).start()
 }
