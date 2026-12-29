@@ -11,7 +11,9 @@ Taken from CoGo's code. Delete, add or rename lines; the keys become the `ColorR
 | `logFont` | Build output and logs | JetBrains Mono | `editorFont` |
 | `terminalFont` | Terminal | System monospace | `editorFont` |
 
-Each slot takes one file, so Android imitates bold and italic.
+Each slot takes one file, so Android imitates bold and italic. A font the user set with their own file wins over the theme, and so do their own terminal colors.
+
+An editor color the theme does not set follows the interface colors where the built-in scheme uses a shared color; otherwise it keeps its built-in value.
 
 ## Interface colors (37)
 

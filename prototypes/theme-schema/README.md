@@ -30,6 +30,11 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 * Applying a theme shows a preview that reverts unless confirmed within 15 seconds.
 * If `Download/CodeOnTheGo.notheme` exists when CoGo starts, no theme is applied: the built-in default is used and a dialog that can be dismissed says so. The file stays, and so do the user's theme choices. CoGo can read it on Android 11 and later only once it has all-files access.
 
+## What wins
+
+* A user's own editor font, terminal font and terminal colors, set with files, win over a theme. Turning themes off leaves them in place.
+* An editor color the theme doesn't set follows the theme's interface colors, where CoGo's built-in scheme takes it from a shared color: surface, surface variant, inverse surface, their text colors, primary, inverse primary and outline. Selected text background follows the primary container color. Other editor colors keep their built-in values.
+
 ## Project themes (not built)
 
 * A project's theme is the folder `cogo-theme` in the project. Not `.cg`: duplicating a project skips it.
