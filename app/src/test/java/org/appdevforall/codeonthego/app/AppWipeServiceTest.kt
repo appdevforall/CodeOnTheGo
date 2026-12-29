@@ -27,10 +27,20 @@ import android.os.Bundle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.mockk.Runs
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
+import io.mockk.verifyOrder
 import org.appdevforall.codeonthego.activities.projectsRoot
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.CryptogramActivity
+import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.LauncherAliasManager
 import org.appdevforall.codeonthego.security.NeutralizationMarker
+import org.appdevforall.codeonthego.security.SecurityOverride
 import org.appdevforall.codeonthego.security.WipeJob
 import org.appdevforall.codeonthego.security.WipeManager
 import org.appdevforall.codeonthego.utils.Environment
@@ -81,6 +91,62 @@ class AppWipeServiceTest {
 			assertThat(plan().secureTargets).contains(projectsRoot())
 		} finally {
 			Environment.PROJECTS_DIR = saved
+		}
+	}
+
+	@Test
+	fun `the wipe deletes the launcher shortcuts' id key`() {
+		val targets = plan().secureTargets
+		assertThat(targets).contains(File(context.noBackupFilesDir, "quote.key"))
+	}
+
+	@Test
+	fun `a wipe conceals the launcher shortcuts quietly, before the alias swap and before the disguise`() {
+		triggerMocked(dryRun = false) { hiddenAtConceal ->
+			verifyOrder {
+				InstantHide.conceal(any(), true)
+				LauncherAliasManager.setStealthMode(any(), true, any())
+				InstantHide.showDisguise(any(), any(), any())
+			}
+			// The hidden flag is set first, so a failure from here on leaves the install hidden.
+			assertThat(hiddenAtConceal).isTrue()
+		}
+	}
+
+	@Test
+	fun `a dry run conceals the launcher shortcuts with their failure logs on`() {
+		triggerMocked(dryRun = true) {
+			verify { InstantHide.conceal(any(), false) }
+		}
+	}
+
+	/** Runs a trigger with its hide steps mocked and the wipe itself stubbed out; [assertions] gets the hidden flag the conceal saw. */
+	private fun triggerMocked(
+		dryRun: Boolean,
+		assertions: (hiddenAtConceal: Boolean?) -> Unit,
+	) {
+		mockkObject(InstantHide, LauncherAliasManager, SecurityOverride)
+		try {
+			SecurityPreferences.isHiddenStateActive = false
+			var hiddenAtConceal: Boolean? = null
+			every { SecurityOverride.isWipeDryRun() } returns dryRun
+			every { InstantHide.conceal(any(), any()) } answers { hiddenAtConceal = SecurityPreferences.isHiddenStateActive }
+			every { InstantHide.hideOutsideActivities(any(), any()) } just Runs
+			every { InstantHide.showDisguise(any(), any(), any()) } returns true
+			every { LauncherAliasManager.setStealthMode(any(), any(), any()) } just Runs
+			val activity = Robolectric.buildActivity(Activity::class.java).get()
+
+			AppWipeService(context)
+				.apply {
+					startWipe = { _, _ -> }
+					scheduleWipeJob = { true }
+					tellWiper = { true }
+				}.trigger(activity)
+
+			assertions(hiddenAtConceal)
+		} finally {
+			SecurityPreferences.isHiddenStateActive = false
+			unmockkObject(InstantHide, LauncherAliasManager, SecurityOverride)
 		}
 	}
 

@@ -22,6 +22,7 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import org.appdevforall.codeonthego.BuildConfig
 import org.appdevforall.codeonthego.activities.projectsRoot
+import org.appdevforall.codeonthego.launchershortcuts.ShortcutIds
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.GradleCacheDirs
 import org.appdevforall.codeonthego.security.InstantHide
@@ -63,6 +64,9 @@ class AppWipeService(
 		}
 		runCatching { SecurityPreferences.isHiddenStateActive = true }
 			.onFailure { e -> if (!quiet) Log.w(TAG, "Failed to record the hidden state", e) }
+		// The launcher shortcuts go before the alias swap, while nothing has failed yet, and before the wipe
+		// deletes the recent-projects database they are built from (ADFA-7375).
+		InstantHide.conceal(app, quiet)
 		runCatching { LauncherAliasManager.setStealthMode(context, true, quiet) }
 		// As a hide does: the floating windows draw over other apps and would show the IDE over the
 		// disguise until its process ends this one.
@@ -113,7 +117,10 @@ class AppWipeService(
 			// And what the IDE was deleting outside the projects folder as it ended (OutsideDeletes).
 			secureTargets =
 				listOf(projectsRoot(), CredentialProtectedApplicationLoader.crashLog()) +
-					listOf(db, File(db.path + "-wal"), File(db.path + "-shm")) + OutsideDeletes.pending(app),
+					listOf(db, File(db.path + "-wal"), File(db.path + "-shm")) + OutsideDeletes.pending(app) +
+					// The shortcut-id key too: without it, a shortcut still pinned to the home screen cannot be
+					// matched to a project (ADFA-7375).
+					File(app.noBackupFilesDir, ShortcutIds.KEY_FILE_NAME),
 			isSecureTargetCache = GradleCacheDirs::isCache,
 			bulkDelete = { target, caches -> MediaIndex.delete(app.contentResolver, target, caches) },
 			// Then everything else the app keeps: the settings, the saved Git login, the terminal's home and

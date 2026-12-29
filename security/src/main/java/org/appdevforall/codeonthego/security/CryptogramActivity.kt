@@ -457,6 +457,8 @@ class CryptogramActivity : AppCompatActivity() {
 		InstantHide.state.hidden = false
 		IdeComponents.switchOn(this)
 		LauncherAliasManager.setStealthMode(this, false)
+		// After the swap: the launcher shortcuts attach to the default alias, which must be enabled.
+		InstantHide.reveal(applicationContext)
 
 		val launch =
 			packageManager.getLaunchIntentForPackage(packageName)?.apply {

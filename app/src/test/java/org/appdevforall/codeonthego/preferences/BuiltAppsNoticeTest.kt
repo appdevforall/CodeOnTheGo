@@ -29,7 +29,7 @@ class BuiltAppsNoticeTest {
 			.containsExactly(EmergencyHidingConfig::class.java, SecurityWarnings::class.java)
 			.inOrder()
 		assertThat(EmergencyHidingConfig().children.map { it.javaClass })
-			.containsExactly(InstantHide::class.java, InstantWipe::class.java)
+			.containsExactly(InstantHide::class.java, InstantWipe::class.java, PinnedShortcuts::class.java)
 			.inOrder()
 		val warnings = SecurityWarnings()
 		assertThat(warnings.children.map { it.javaClass })

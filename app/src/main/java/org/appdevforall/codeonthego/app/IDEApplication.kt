@@ -43,6 +43,7 @@ import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.BuildConfig
 import org.appdevforall.codeonthego.commands.CommandRegistry
 import org.appdevforall.codeonthego.commands.IdeCommands
+import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.di.coreModule
 import org.appdevforall.codeonthego.di.pluginModule
 import org.appdevforall.codeonthego.di.quickBuildModule
@@ -50,6 +51,7 @@ import org.appdevforall.codeonthego.di.templateModule
 import org.appdevforall.codeonthego.editor.floating.registerInstantHide
 import org.appdevforall.codeonthego.handlers.GlitchTipDiagnosticsContext
 import org.appdevforall.codeonthego.launchershortcuts.AppShortcutPublisher
+import org.appdevforall.codeonthego.launchershortcuts.LauncherShortcutHooks
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.security.DisguiseProcess
 import org.appdevforall.codeonthego.security.InstantHide
@@ -246,8 +248,20 @@ class IDEApplication :
 		// holds the Application (ADFA-7464).
 		SamsungClipboardLeakFix.apply(this)
 		registerActivityLifecycleCallbacks(this)
+		// The launcher shortcuts go with every hide and wipe and come back when a hide ends (ADFA-7375); a
+		// project switch the editor holds is dropped, so it cannot open as the editor closes.
+		val shortcutHooks =
+			LauncherShortcutHooks(
+				publisher = { GlobalContext.get().get<AppShortcutPublisher>() },
+				pendingOpen = { GlobalContext.get().get<PendingDeepLinkOpen>() },
+			)
 		// Instant Hide (ADFA-40) on every activity and floating window.
-		registerInstantHide(this, coroutineScope)
+		registerInstantHide(
+			this,
+			coroutineScope,
+			onConceal = { _, quiet -> shortcutHooks.conceal(quiet) },
+			onReveal = { shortcutHooks.reveal() },
+		)
 
 		// @devs: looking to initialize a component at application startup?
 		// first, decide whether the component you want to initialize can be

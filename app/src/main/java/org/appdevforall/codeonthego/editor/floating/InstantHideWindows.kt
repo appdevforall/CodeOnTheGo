@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.editor.floating
 
 import android.app.Application
+import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.floating.model.DockingManager
@@ -23,8 +24,15 @@ private val logger = LoggerFactory.getLogger("InstantHideWindows")
 internal fun registerInstantHide(
 	application: Application,
 	scope: CoroutineScope,
+	onConceal: (context: Context, quiet: Boolean) -> Unit = { _, _ -> },
+	onReveal: (Context) -> Unit = {},
 ) {
-	InstantHide.register(application, onSecure = { DockingManager.secure.value = it }) { _, quiet ->
+	InstantHide.register(
+		application,
+		onSecure = { DockingManager.secure.value = it },
+		onConceal = onConceal,
+		onReveal = onReveal,
+	) { _, quiet ->
 		for (tab in DockingManager.windows.value) {
 			DockingManager.remove(tab.id)
 			val panel = tab.content as? EditorPanelDockableContent

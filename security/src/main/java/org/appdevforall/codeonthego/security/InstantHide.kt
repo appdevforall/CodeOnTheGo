@@ -79,6 +79,8 @@ object InstantHide {
 
 	internal val controllers = WeakHashMap<Activity, SecurityController>()
 	private var onHide: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
+	private var onConceal: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
+	private var onReveal: (Context) -> Unit = {}
 
 	/** Null until [register]. */
 	private var application: Application? = null
@@ -127,14 +129,24 @@ object InstantHide {
 	 *
 	 * @param onSecure told whether what the app shows outside its activities must stay out of screenshots, as
 	 *   FLAG_SECURE keeps the activities; at once, and again whenever it may have changed.
+	 * @param onConceal removes what would show the IDE from outside the app, such as launcher
+	 *   shortcuts (ADFA-7375); runs on every hide and wipe, right after the hidden flag is set and
+	 *   before the launcher aliases are swapped, so nothing that can fail runs before it. When `quiet` is
+	 *   true (a real wipe) it must not log.
+	 * @param onReveal brings back what [onConceal] removed; runs when the exit gesture ends a hide,
+	 *   after the default alias is restored.
 	 * @param onHide closes what the app shows outside its activities, such as floating windows; runs on
 	 *   every hide, before the disguise starts. When `quiet` is true (a real wipe) it must not log.
 	 */
 	fun register(
 		application: Application,
 		onSecure: (Boolean) -> Unit = {},
+		onConceal: (context: Context, quiet: Boolean) -> Unit = { _, _ -> },
+		onReveal: (Context) -> Unit = {},
 		onHide: (context: Context, quiet: Boolean) -> Unit,
 	) {
+		this.onConceal = onConceal
+		this.onReveal = onReveal
 		Neutralization.prefetch(application)
 		this.onSecure = onSecure
 		this.onHide = onHide
@@ -232,6 +244,8 @@ object InstantHide {
 		// back the settings the wipe deleted. A hidden flag that can't be read or saved goes on to hide.
 		if (!armed || runCatching { state.hidden || state.neutralized(context) }.getOrDefault(false)) return
 		val saved = runCatching { state.hidden = true }.onFailure { e -> Log.w(TAG, "Failed to record the hidden state", e) }.isSuccess
+		// Before the alias swap: the launcher shortcuts go first, while nothing has failed yet (ADFA-7375).
+		conceal(context.applicationContext)
 		LauncherAliasManager.setStealthMode(context, true)
 		// Floating windows and notifications outlive the activity; they must not show the IDE.
 		// Best effort: one failing clean-up must not keep the disguise from starting.
@@ -241,6 +255,31 @@ object InstantHide {
 		// disguise to end the IDE either, so the IDE ends itself then too, whatever the flag reads.
 		val shown = runCatching { showDisguise(context, newDisguiseIntent(context)) }.getOrDefault(false)
 		if (!shown || !saved) DisguiseProcess.endIdeHere(context.applicationContext, saved)
+	}
+
+	/**
+	 * Whether the IDE must not show itself: the disguise is engaged, or the install is neutralized
+	 * (ADFA-6510). Code outside the activities, such as the launcher shortcuts, checks this.
+	 *
+	 * When the hidden flag is clear, a call can block: it waits for the check of a wiped install
+	 * ([Neutralization]), which it starts if needed, and rethrows the error of a check that failed.
+	 * After a wipe in this process it returns true at once.
+	 */
+	fun isConcealed(context: Context): Boolean = state.hidden || state.neutralized(context)
+
+	/**
+	 * Runs the [register]ed `onConceal`. A failure is swallowed: it must never stop a hide or a wipe. [quiet]
+	 * is passed on, for a real wipe: the hook's failure logs would name the wipe.
+	 */
+	fun conceal(
+		context: Context,
+		quiet: Boolean = false,
+	) {
+		runCatching { onConceal(context, quiet) }
+	}
+
+	internal fun reveal(context: Context) {
+		runCatching { onReveal(context) }
 	}
 
 	/**

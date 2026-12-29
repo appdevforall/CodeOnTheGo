@@ -238,7 +238,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 			openLastProject()
 		}
 
-		val shortcutRequest = ShortcutRequest.from(intent)
+		val shortcutRequest = ShortcutRequest.from(this, intent)
 
 		if (deepLinkRequest != null && deepLinkRequest !in consumedDeepLinkRequests) {
 			handleDeepLinkRequest(deepLinkRequest)
@@ -760,7 +760,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
 		setIntent(intent)
-		ShortcutRequest.from(intent)?.let {
+		ShortcutRequest.from(this, intent)?.let {
 			handleShortcutRequest(it)
 			return
 		}
