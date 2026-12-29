@@ -26,7 +26,7 @@ class SQLiteIndexReindexVisibilityTest {
 			context = context,
 			dbName = DB_NAME,
 			formatVersion = 1,
-			batchSize = 1,
+			writeSettings = IndexWriteSettings(batchSize = 1),
 		)
 
 	private val indexer = BackgroundIndexer(index)

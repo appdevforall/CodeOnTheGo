@@ -39,9 +39,6 @@ object BuildOutputLocation {
 	const val RELOCATING_SYNC_FILE = "relocating-sync"
 
 	private const val KOTLIN_PERSISTENT_DIR = "kotlin.project.persistent.dir"
-	private const val WATCH_FS = "--watch-fs"
-	private const val NO_WATCH_FS = "--no-watch-fs"
-	private const val PROJECT_CACHE_DIR = "--project-cache-dir"
 
 	/** Where Android mounts storage volumes: internal storage, and each SD card or USB drive. */
 	private val STORAGE_ROOT = File("/storage")
@@ -59,22 +56,18 @@ object BuildOutputLocation {
 
 	/**
 	 * The Gradle arguments that send a project's build output into [tree]: every project's build
-	 * directory (set by the init script plugin), the project cache that is otherwise `.gradle/`,
-	 * and Kotlin's `.kotlin/`. Kotlin Gradle plugins that predate that property ignore it.
+	 * directory (set by the init script plugin) and Kotlin's `.kotlin/`. Kotlin Gradle plugins that
+	 * predate that property ignore it.
 	 *
-	 * They end with `--no-watch-fs`, which overrides `org.gradle.vfs.watch=true` in a project's
-	 * `gradle.properties`: Gradle refuses `--project-cache-dir` with file-system watching turned on.
-	 * [withoutWatchConflict] removes the tuner's `--watch-fs` wherever it sits. Nothing is lost:
-	 * watching cannot run on Android, where Gradle's native file-events library does not load
-	 * (ADFA-6545).
+	 * The project cache (`.gradle/`) stays in each build's root (ADFA-7128). `--project-cache-dir`
+	 * applies to every build in the tree, so the main build and its included builds would share one
+	 * task history, keyed by task path within each build: two builds with a `:lib` project would
+	 * then read each other's history, and re-running one task deletes the other's outputs.
 	 */
 	fun gradleArgs(tree: File): List<String> =
 		listOf(
 			"-P$PROPERTY_BUILD_OUTPUT_DIR=${tree.absolutePath}",
-			PROJECT_CACHE_DIR,
-			File(tree, "project-cache").absolutePath,
 			"-P$KOTLIN_PERSISTENT_DIR=${File(tree, "kotlin").absolutePath}",
-			NO_WATCH_FS,
 		)
 
 	/**
@@ -90,12 +83,6 @@ object BuildOutputLocation {
 
 	/** Whether a sync's or build's arguments relocate its output, from [gradleArgs]. */
 	fun isRelocating(args: List<String>): Boolean = args.any { it.startsWith("-P$PROPERTY_BUILD_OUTPUT_DIR=") }
-
-	/**
-	 * Drops `--watch-fs` from a build's complete argument list when it also relocates the project
-	 * cache, so the build does not fail whatever order the tuner's and these arguments are in.
-	 */
-	fun withoutWatchConflict(args: List<String>): List<String> = if (PROJECT_CACHE_DIR in args) args.filterNot { it == WATCH_FS } else args
 
 	/**
 	 * Creates [tree] and records [projectDir] in it, canonically: a project deleted through its real

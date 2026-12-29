@@ -29,6 +29,7 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.databinding.LayoutOnboardingPermissionItemBinding
 import org.appdevforall.codeonthego.models.OnboardingPermissionItem
 import org.appdevforall.codeonthego.utils.dpToPx
+import org.appdevforall.codeonthego.utils.getStringWithAppName
 
 /**
  * @author Akash Yadav
@@ -68,7 +69,7 @@ class OnboardingPermissionsAdapter(
 
 		binding.infoContent.apply {
 			title.setText(permission.title)
-			description.setText(permission.description)
+			description.setText(context.getStringWithAppName(permission.description, context.getString(R.string.app_name)))
 			title.setTextColor(if (permission.isSupportedOnDevice) holder.titleColor else holder.disabledTitleColor)
 			description.setTextColor(if (permission.isSupportedOnDevice) holder.descriptionColor else holder.disabledDescriptionColor)
 		}

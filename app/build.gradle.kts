@@ -7,6 +7,8 @@ import com.itsaky.androidide.desugaring.utils.JavaIOReplacements.applyJavaIORepl
 import com.itsaky.androidide.plugins.AndroidIDEAssetsPlugin
 import com.itsaky.androidide.plugins.conf.hasBundledAssets
 import com.itsaky.androidide.plugins.tasks.AddFileToAssetsTask
+import com.itsaky.androidide.plugins.tasks.Asset
+import com.itsaky.androidide.plugins.tasks.DevAssetsDownloadTask
 import org.adfa.constants.GRADLE_API_NAME_JAR_BR
 import org.adfa.constants.GRADLE_API_NAME_JAR_ZIP
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
@@ -21,11 +23,12 @@ import java.io.Closeable
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.DigestInputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.CRC32
@@ -452,6 +455,7 @@ dependencies {
 	implementation(projects.lsp.api)
 	implementation(projects.lsp.external)
 	implementation(projects.lsp.java)
+	implementation(projects.lsp.jvmSymbolIndex)
 	implementation(projects.lsp.kotlin)
 	implementation(projects.lsp.xml)
 	implementation(projects.lexers)
@@ -531,6 +535,9 @@ dependencies {
 // (QuickBuildArtifactStager).
 evaluationDependsOn(":quickbuild:runtime")
 evaluationDependsOn(":quickbuild:daemon")
+// The assets plugin bundles its release AAR (ADFA-7131).
+evaluationDependsOn(":subprojects:sqlite-debugger")
+evaluationDependsOn(":subprojects:sqlite-rewrite-runtime")
 
 // ADFA-4931: jars the daemon loads from the on-device Gradle distribution instead of shipping its
 // own copy, since `gradle-dists/` and `quickbuild/` both sit under <ANDROIDIDE_HOME>.
@@ -699,9 +706,121 @@ val quickBuildDaemonZip =
 		}
 	}
 
+// A fat build bundles add-ons: the *.cgp files of assets/plugins and the *.cgt files of
+// assets/templates, put in the APK assets as plugins/<name> and templates/<name>. A folder that is
+// missing or empty bundles nothing, and the build is the thin one. Plugin files keep their names:
+// the installer names each after the plugin ID in its manifest, which Gradle does not read.
+// Beside them goes the bundle index, bundled-addons.tsv (BundledAddons.INDEX_FILE): one line per
+// add-on, "<dir>/<name>\t<size>\t<sha256>", empty in a thin build. The app lists and fingerprints
+// the bundle from it, so it opens no add-on at start-up and notices a rebuild of the same size.
+// The one copy of the add-on file rule and the index format, for the release staging task and the
+// debug zip alike. The app's side is BundledAddons (INDEX_FILE, isAddonFile, parseIndex): an index
+// it rejects silently loses every copy's SHA-256 check, so these must not drift.
+object BundledAddonFiles {
+	const val INDEX_FILE = "bundled-addons.tsv"
+
+	/** Each bundled folder with the extension of its add-ons, plugins first. */
+	val DIRS = listOf("plugins" to "cgp", "templates" to "cgt")
+
+	/** A file named [name] is a bundled add-on: not hidden, [extension] in any case, not core.cgt. */
+	fun isAddonName(
+		name: String,
+		extension: String,
+	): Boolean =
+		!name.startsWith(".") &&
+			name.endsWith(".$extension", ignoreCase = true) &&
+			// core.cgt has its own asset entry; same rule as BundledAddons.isAddonFile.
+			!name.equals("core.cgt", ignoreCase = true)
+
+	/**
+	 * The index line of the add-on [name] in [dir]: "<dir>/<name>\t<size>\t<sha256 hex>\n". A name
+	 * with a tab or line break would make the app reject the whole index and skip every hash check.
+	 */
+	fun indexLine(
+		dir: String,
+		name: String,
+		size: Long,
+		sha256: ByteArray,
+	): String {
+		if (name.any { it == '\t' || it == '\n' || it == '\r' }) {
+			val shown = name.replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+			throw GradleException("Bundled add-on file name has a tab or line break: $dir/$shown")
+		}
+		return "$dir/$name\t$size\t${sha256.joinToString("") { "%02x".format(it) }}\n"
+	}
+}
+
+abstract class StageBundledAddons : DefaultTask() {
+	@get:InputFiles
+	@get:PathSensitive(PathSensitivity.NAME_ONLY)
+	abstract val pluginFiles: ConfigurableFileCollection
+
+	@get:InputFiles
+	@get:PathSensitive(PathSensitivity.NAME_ONLY)
+	abstract val templateFiles: ConfigurableFileCollection
+
+	@get:OutputDirectory
+	abstract val outputDirectory: DirectoryProperty
+
+	@TaskAction
+	fun stage() {
+		val out = outputDirectory.get().asFile
+		out.deleteRecursively()
+		out.mkdirs()
+		val index = StringBuilder()
+		pluginFiles.files
+			.filter { !it.name.startsWith(".") }
+			.sortedBy { it.name }
+			.forEach { index.append(stage(it, "plugins", out)) }
+		templateFiles.files
+			.filter { !it.name.startsWith(".") }
+			.sortedBy { it.name }
+			.forEach { index.append(stage(it, "templates", out)) }
+		File(out, BundledAddonFiles.INDEX_FILE).writeText(index.toString())
+	}
+
+	/** Copies [file] into [dir] of [out], hashing it on the way, and returns its index line. */
+	private fun stage(
+		file: File,
+		dir: String,
+		out: File,
+	): String {
+		val dest = File(out, "$dir/${file.name}")
+		dest.parentFile.mkdirs()
+		val digest = MessageDigest.getInstance("SHA-256")
+		file.inputStream().use { input ->
+			DigestOutputStream(dest.outputStream(), digest).use { output -> input.copyTo(output) }
+		}
+		return BundledAddonFiles.indexLine(dir, file.name, dest.length(), digest.digest())
+	}
+}
+
+/** A bundled add-on file: directly in its folder, not hidden, with [extension] in any case. */
+fun isBundledAddon(
+	element: FileTreeElement,
+	extension: String,
+): Boolean =
+	!element.isDirectory &&
+		element.relativePath.segments.size == 1 &&
+		BundledAddonFiles.isAddonName(element.name, extension)
+
 androidComponents.onVariants { variant ->
 	val variantName = variant.name.replaceFirstChar(Char::uppercaseChar)
 	val flavorName = variant.flavorName!!
+
+	if (hasBundledAssets(variant)) {
+		val stageBundledAddons =
+			tasks.register<StageBundledAddons>("stage${variantName}BundledAddons") {
+				// Top-level files only, extension in any case, as the debug zip takes them.
+				pluginFiles.from(fileTree(rootProject.file("assets/plugins")) { include { isBundledAddon(it, "cgp") } })
+				templateFiles.from(fileTree(rootProject.file("assets/templates")) { include { isBundledAddon(it, "cgt") } })
+			}
+		// AGP sets the task's outputDirectory: build/generated/assets/<task name>.
+		variant.sources.assets?.addGeneratedSourceDirectory(
+			stageBundledAddons,
+			StageBundledAddons::outputDirectory,
+		)
+	}
 
 	val copyRuntimeAar =
 		tasks.register<AddFileToAssetsTask>("copy${variantName}QuickBuildRuntimeAar") {
@@ -1045,6 +1164,28 @@ fun createAssetsZip(arch: String) {
 			filePath.inputStream().use { input -> input.copyTo(zipOut) }
 			zipOut.closeEntry()
 		}
+
+		// Add-ons of a fat build, as plugins/<name> and templates/<name>; none in a thin one. Then the
+		// bundle index, as StageBundledAddons writes it for a release build.
+		val index = StringBuilder()
+		BundledAddonFiles.DIRS.forEach { (dirName, extension) ->
+			sourceDir
+				.resolve(dirName)
+				.listFiles { file -> file.isFile && BundledAddonFiles.isAddonName(file.name, extension) }
+				.orEmpty()
+				.sortedBy { it.name }
+				.forEach { file ->
+					project.logger.lifecycle("Zipping bundled add-on $dirName/${file.name} from ${file.absolutePath}")
+					val digest = MessageDigest.getInstance("SHA-256")
+					zipOut.putNextEntry(ZipEntry("$dirName/${file.name}"))
+					file.inputStream().use { input -> DigestInputStream(input, digest).copyTo(zipOut) }
+					zipOut.closeEntry()
+					index.append(BundledAddonFiles.indexLine(dirName, file.name, file.length(), digest.digest()))
+				}
+		}
+		zipOut.putNextEntry(ZipEntry(BundledAddonFiles.INDEX_FILE))
+		zipOut.write(index.toString().toByteArray(Charsets.UTF_8))
+		zipOut.closeEntry()
 	}
 	project.logger.lifecycle("Created ${zipFile.name} at ${zipFile.parentFile.absolutePath}")
 }
@@ -1185,12 +1326,13 @@ afterEvaluate {
 	}
 
 	tasks.named("assembleV8Debug").configure {
+		// Only CI recompresses debug APKs. Adding the action unconditionally would make every
+		// local and on-device debug build capture the script, which the configuration cache
+		// cannot serialize.
 		if (isCiCd) {
 			finalizedBy("recompressApk")
-		}
 
-		doLast {
-			if (isCiCd) {
+			doLast {
 				tasks.named("recompressApk").configure {
 					extensions.extraProperties["abi"] = "v8"
 					extensions.extraProperties["buildName"] = "debug"
@@ -1205,12 +1347,13 @@ afterEvaluate {
 	}
 
 	tasks.named("assembleV7Debug").configure {
+		// Only CI recompresses debug APKs. Adding the action unconditionally would make every
+		// local and on-device debug build capture the script, which the configuration cache
+		// cannot serialize.
 		if (isCiCd) {
 			finalizedBy("recompressApk")
-		}
 
-		doLast {
-			if (isCiCd) {
+			doLast {
 				tasks.named("recompressApk").configure {
 					extensions.extraProperties["abi"] = "v7"
 					extensions.extraProperties["buildName"] = "debug"
@@ -1634,12 +1777,6 @@ fun signApk(apkFile: File) {
 
 val devAssetsBaseUrl = "https://dev-assets.appdevforall.org"
 
-// git lfs avoidance
-data class Asset(
-	val localPath: String,
-	val url: String,
-)
-
 val debugAssets =
 	listOf(
 		Asset(
@@ -1720,132 +1857,24 @@ val releaseAssets =
 		),
 	)
 
-fun assetsFileDownload(
-	asset: Asset,
-	target: File,
-) {
-	val url = URL(asset.url)
-	val conn = url.openConnection() as HttpURLConnection
-	conn.requestMethod = "GET"
-	conn.setRequestProperty(
-		"User-Agent",
-		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-	)
-	conn.setRequestProperty("Accept", "*/*")
-	conn.setRequestProperty("Connection", "keep-alive")
-	conn.instanceFollowRedirects = true
-	conn.connectTimeout = 10_000
-	conn.readTimeout = 60_000
+val assetsSkip =
+	providers
+		.gradleProperty("assetsSkip")
+		.map { it.split(',') }
+		.orElse(emptyList())
 
-	try {
-		val status = conn.responseCode
-		if (status == HttpURLConnection.HTTP_OK) {
-			conn.inputStream.use { input ->
-				target.outputStream().use { output ->
-					input.copyTo(output)
-				}
-			}
-			project.logger.lifecycle("Downloaded ${asset.url} → ${target.absolutePath}")
-		} else {
-			throw GradleException("Failed to download ${asset.url} (HTTP $status: ${conn.responseMessage})")
-		}
-	} finally {
-		conn.disconnect()
-	}
-}
-
-fun fileMd5(file: File): String {
-	val digest = MessageDigest.getInstance("MD5")
-	file.inputStream().use { input ->
-		val buffer = ByteArray(8192)
-		var read: Int
-		while (input.read(buffer).also { read = it } > 0) {
-			digest.update(buffer, 0, read)
-		}
-	}
-	return digest.digest().joinToString("") { "%02x".format(it) }
-}
-
-fun assetsFileChecksum(asset: Asset): String {
-	val checksumUrl = asset.url + ".md5"
-	val conn = URL(checksumUrl).openConnection() as HttpURLConnection
-	conn.requestMethod = "GET"
-	conn.setRequestProperty("User-Agent", "Mozilla/5.0")
-	conn.instanceFollowRedirects = true
-	conn.connectTimeout = 10_000
-	conn.readTimeout = 10_000
-
-	val checksum =
-		try {
-			val status = conn.responseCode
-			if (status != HttpURLConnection.HTTP_OK) {
-				throw GradleException("Failed to fetch checksum from $checksumUrl (HTTP $status: ${conn.responseMessage})")
-			}
-			conn.inputStream.bufferedReader().use { it.readText().trim() }
-		} finally {
-			conn.disconnect()
-		}
-
-	if (!checksum.matches(Regex("^[a-fA-F0-9]{32}$"))) {
-		throw GradleException(
-			"Invalid MD5 checksum for ${asset.url} (got: '${checksum.take(
-				50,
-			)}') - the server may be returning an error page instead of the checksum",
-		)
-	}
-	return checksum.lowercase()
-}
-
-fun assetsDownload(
-	assets: List<Asset>,
-	projectDir: File,
-) {
-	val skipped = (project.findProperty("assetsSkip") as String?)?.split(',').orEmpty()
-	val unknown = skipped - assets.map { it.localPath }.toSet()
-	if (unknown.isNotEmpty()) {
-		throw GradleException("assetsSkip names paths that are not assets of this task: ${unknown.joinToString()}")
-	}
-
-	assets.forEach { asset ->
-		if (asset.localPath in skipped) {
-			project.logger.lifecycle("Skipping ${asset.localPath} (assetsSkip).")
-			return@forEach
-		}
-
-		val target = File(projectDir, asset.localPath)
-		target.parentFile.mkdirs()
-
-		val remoteChecksum = assetsFileChecksum(asset)
-
-		if (target.exists() && fileMd5(target) == remoteChecksum) {
-			project.logger.lifecycle("File ${asset.localPath} is up-to-date (checksum matches).")
-			return@forEach
-		}
-
-		project.logger.lifecycle("Downloading ${asset.url} → ${asset.localPath}")
-		assetsFileDownload(asset, target)
-
-		val newChecksum = fileMd5(target)
-		if (newChecksum != remoteChecksum) {
-			throw GradleException(
-				"Checksum mismatch for ${asset.localPath} (expected $remoteChecksum, got $newChecksum)",
-			)
-		}
-	}
-}
-
-tasks.register("assetsDownloadDebug") {
+tasks.register<DevAssetsDownloadTask>("assetsDownloadDebug") {
 	group = "setup"
 	description = "Download and verify debug assets"
-	doLast {
-		assetsDownload(debugAssets, rootProject.projectDir)
-	}
+	assets.set(debugAssets)
+	skipped.set(assetsSkip)
+	rootDir.set(rootProject.layout.projectDirectory)
 }
 
-tasks.register("assetsDownloadRelease") {
+tasks.register<DevAssetsDownloadTask>("assetsDownloadRelease") {
 	group = "setup"
 	description = "Download and verify release assets"
-	doLast {
-		assetsDownload(releaseAssets, rootProject.projectDir)
-	}
+	assets.set(releaseAssets)
+	skipped.set(assetsSkip)
+	rootDir.set(rootProject.layout.projectDirectory)
 }

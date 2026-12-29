@@ -404,7 +404,8 @@ Apps the user built and installed stay in view while hidden, and installed after
 app of its own, and Android lets one app uninstall another only once the user confirms, in a dialog
 that would name the wipe. Settings says so below the switches, under a heading that names both
 features (`SecurityWarnings`), and to uninstall them (`BuiltAppsNotice`); it also says that the app
-stays, as the game. Instant Hide's own summary says that open files close unsaved; a wipe deletes
+stays, as the game. The projects folder, `/sdcard/CodeOnTheGoProjects`, keeps its name in
+shared storage, where any Files app shows it; Settings says so too (`ProjectsFolderNotice`). Instant Hide's own summary says that open files close unsaved; a wipe deletes
 them anyway. Each switch shows all the lines of its summary at any font size: the standard row stops at
 ten.
 

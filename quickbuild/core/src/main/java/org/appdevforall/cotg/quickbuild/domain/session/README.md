@@ -24,10 +24,10 @@ stateDiagram-v2
 
     Idle --> Provisioning: QuickBuildTapped (RecordAsk)
     Idle --> Prebuilding: PrebuildRequested
-    Idle --> Idle: FileSaved (clears lastStartFailed)
+    Idle --> Idle: FileSaved (clears lastStartFailed unless startRefused)
 
     Prebuilding --> Prebuilding: QuickBuildTapped (queue the tap; RecordAsk)
-    Prebuilding --> Prebuilding: FileSaved (clears lastStartFailed)
+    Prebuilding --> Prebuilding: FileSaved (clears lastStartFailed unless startRefused)
     Prebuilding --> Provisioning: PrebuildFinished (tap queued)
     Prebuilding --> Idle: PrebuildFinished (no tap)
     Prebuilding --> Idle: CancelRequested (tap queued)

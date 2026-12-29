@@ -38,6 +38,11 @@
 	<string name="idepref_security_builtApps_title">Limits</string>
 	<string name="idepref_security_builtApps_summary">Apps you built and installed are not hidden or deleted. You must uninstall them.
 		\nCode on the Go stays on the phone, disguised as the puzzle game.</string>
+	<!-- Below the switch, always shown: the projects folder is in shared storage under the IDE's name, out of the disguise's
+		reach. -->
+	<string name="idepref_security_projectsFolder_title">Your projects folder</string>
+	<string name="idepref_security_projectsFolder_summary">Instant Hide doesn\'t hide the CodeOnTheGoProjects folder: anyone who opens a
+		Files app can see it and the projects in it.</string>
 
 	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation. It says "delete", not "securely
 		erase": nothing is overwritten. -->
