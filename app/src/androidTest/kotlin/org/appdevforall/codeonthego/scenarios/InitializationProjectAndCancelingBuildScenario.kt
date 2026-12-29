@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.scenarios
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiSelector
@@ -13,6 +14,7 @@ private const val CLOSE_PROJECT_TAG = "CloseProjectScenario"
 private const val DEFAULT_TOOLBAR_BUTTON_TIMEOUT_MS = 10_000L
 private const val SHORT_UI_TIMEOUT_MS = 2_000L
 private const val DEFAULT_UI_TIMEOUT_MS = 3_000L
+private const val EDITOR_READY_TIMEOUT_MS = 60_000L
 private const val CLOSE_DIALOG_TIMEOUT_MS = 10_000L
 private const val INSTALLER_GONE_TIMEOUT_MS = 5_000L
 private const val POLL_INTERVAL_MS = 1_000L
@@ -66,20 +68,41 @@ class InitializationProjectAndCancelingBuildScenario(
 		d.waitForIdle()
 	}
 
+	/**
+	 * Waits for the editor and taps "Sync project", closing the first build notice whenever it is in
+	 * the way. On a slow phone the notice can open at any point here, even between finding the button
+	 * and tapping it, and while it is open the editor behind it can't be found (ADFA-7898).
+	 */
+	private fun TestContext<Unit>.startSyncWhenEditorIsReady() {
+		val d = device.uiDevice
+		val toolbar = d.findObject(UiSelector().resourceIdMatches(".*:id/editor_appBarLayout"))
+		val deadline = SystemClock.elapsedRealtime() + EDITOR_READY_TIMEOUT_MS
+		var sawToolbar = false
+		var lastClickError: IllegalStateException? = null
+
+		while (SystemClock.elapsedRealtime() < deadline) {
+			dismissFirstBuildNotice()
+			if (toolbar.waitForExists(POLL_INTERVAL_MS)) {
+				sawToolbar = true
+				d.waitForIdle()
+				try {
+					clickToolbarButton("Sync project", SHORT_UI_TIMEOUT_MS)
+					return
+				} catch (e: IllegalStateException) {
+					lastClickError = e
+					closeProjectLog("Could not tap Sync project, trying again: ${e.message}")
+				}
+			}
+		}
+
+		check(sawToolbar) { "Editor toolbar not found" }
+		throw IllegalStateException("Could not tap Sync project", lastClickError)
+	}
+
 	override val steps: TestContext<Unit>.() -> Unit = {
 		step("Dismiss first build notice and start init") {
-			val d = device.uiDevice
 			dismissFirstBuildNotice(DEFAULT_UI_TIMEOUT_MS)
-			// Wait for the editor UI to settle after dialog dismiss
-			// before clicking the quick-run button
-			val toolbar =
-				d.findObject(
-					UiSelector().resourceIdMatches(".*:id/editor_appBarLayout"),
-				)
-			check(toolbar.waitForExists(DEFAULT_UI_TIMEOUT_MS)) { "Editor toolbar not found" }
-			d.waitForIdle()
-			// The button may be "Sync project" or "Quick run" depending on state
-			clickToolbarButton("Sync project")
+			startSyncWhenEditorIsReady()
 		}
 
 		step("Wait for project initialized") {
