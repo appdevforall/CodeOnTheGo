@@ -106,6 +106,8 @@ sealed class PluginManagerUiEffect {
 		@param:StringRes @get:StringRes val messageResId: Int,
 		val formatArgs: List<Any> = emptyList(),
 		val copyable: Boolean = false,
+		// The message also takes the app name, after formatArgs (ADFA-7237); the view model has no resources.
+		val withAppName: Boolean = false,
 	) : PluginManagerUiEffect()
 
 	data class ShowSuccess(

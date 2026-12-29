@@ -135,7 +135,13 @@ fun PluginManagerContent(
 			viewModel.uiEffect.collect { effect ->
 				when (effect) {
 					is PluginManagerUiEffect.ShowError -> {
-						val message = activity.getString(effect.messageResId, *effect.formatArgs.toTypedArray())
+						val args =
+							if (effect.withAppName) {
+								effect.formatArgs + activity.getString(R.string.app_name)
+							} else {
+								effect.formatArgs
+							}
+						val message = activity.getString(effect.messageResId, *args.toTypedArray())
 						if (effect.copyable) {
 							activity.flashCopyableError(message, activity.getString(R.string.msg_plugin_error_clip_label))
 						} else {
