@@ -61,6 +61,7 @@ enum class PluginPermission(
 			"schemas it exports (SqlTemplateService). Plugins run in " +
 			"Code on the Go's process, so this declares intent and cannot stop reflection",
 	),
+	KEYMAP_WRITE("keymap.write", "Change the IDE's keyboard shortcuts"),
 }
 
 data class PluginInfo(
