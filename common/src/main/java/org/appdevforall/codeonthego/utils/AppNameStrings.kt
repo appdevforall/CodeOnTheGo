@@ -33,6 +33,7 @@ internal val APP_NAME_STRINGS: Set<Int> =
 		R.string.msg_long_press_help,
 		R.string.msg_need_help,
 		R.string.msg_open_projects,
+		R.string.msg_shortcut_setup_incomplete,
 		R.string.notification_adb_pairing_succeed_text,
 		R.string.onboarding_subtitle_permissions,
 		R.string.package_name_change_message,
