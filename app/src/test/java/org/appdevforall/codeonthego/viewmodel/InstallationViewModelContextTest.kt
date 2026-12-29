@@ -48,7 +48,7 @@ class InstallationViewModelContextTest {
 		val startedWith = mutableListOf<Context>()
 		val viewModel = viewModel { startedWith += it }
 		val checkedWith = mutableListOf<Context>()
-		coEvery { viewModel.checkStorageAndNotify(capture(checkedWith)) } returns true
+		coEvery { viewModel.lowStorageMessage(capture(checkedWith)) } returns null
 		val installedWith = mutableListOf<Context>()
 		coEvery {
 			AssetsInstallationHelper.install(capture(installedWith), any<AssetsInstallerProgressConsumer>())
@@ -101,7 +101,7 @@ class InstallationViewModelContextTest {
 					startBundledPlugins = startPlugins,
 				),
 			)
-		coEvery { viewModel.checkStorageAndNotify(any()) } returns true
+		coEvery { viewModel.lowStorageMessage(any()) } returns null
 		every { viewModel["checkToolsIsInstalled"]() } returns false
 		return viewModel
 	}
