@@ -135,6 +135,7 @@ import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.builder.BuildResult
 import org.appdevforall.codeonthego.quickbuild.GenerateSourcesDeferral
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
+import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.shortcuts.KeyDispatchRequest
 import org.appdevforall.codeonthego.shortcuts.KeymapStore
 import org.appdevforall.codeonthego.shortcuts.ShortcutContext
@@ -153,6 +154,7 @@ import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.ImageUtils
 import org.appdevforall.codeonthego.utils.IntentUtils.openImage
 import org.appdevforall.codeonthego.utils.UniqueNameBuilder
+import org.appdevforall.codeonthego.utils.WipeProjectScope
 import org.appdevforall.codeonthego.utils.capHeightToSpaceBelow
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfoLong
@@ -174,6 +176,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Consumer
+import org.appdevforall.codeonthego.resources.R as ResR
 
 /**
  * Base class for EditorActivity. Handles logic for working with file editors.
@@ -552,6 +555,9 @@ open class EditorHandlerActivity :
 	// hand-off waits until here) and confirmProjectClose's "Save and close" completion (the race
 	// case -- see there for why that path can't always rely on onDestroy() running afterward).
 	private fun performPendingDeepLinkOpen(pending: DeepLinkOpenRequest) {
+		// A hide or a wipe finishes this activity; a switch confirmed before it must not open over the
+		// disguise (ADFA-7375). The conceal also drops the armed request; this covers one drained first.
+		if (InstantHide.isConcealed(applicationContext)) return
 		// A launcher shortcut that leaves the project: nothing to open here, only the screen to show.
 		// Started now, with this activity gone, so MainActivity is the top of the task and receives the
 		// request in onNewIntent. Started any earlier, Android only brings the task forward and the
@@ -694,6 +700,16 @@ open class EditorHandlerActivity :
 		// onResume() at all, so this can't re-expose a partially-constructed instance the way doing this
 		// unconditionally in onCreate() would.
 		ActionContextProvider.setActivity(this)
+		// While Instant Wipe is on, no project stays open where a wipe would leave it
+		// (WipeProjectScope): one opened before it was turned on, or restored here after the process died.
+		// A check that fails closes it. Skipped when the disguise has just taken over this screen.
+		// It closes without saving, floating windows included: unsaved edits there are lost.
+		val open = IProjectManager.getInstance().projectDirPath
+		if (!isFinishing && open.isNotBlank() && runCatching { !WipeProjectScope.allows(File(open)) }.getOrDefault(true)) {
+			flashError(getString(ResR.string.instant_wipe_outside_blocked, projectsRoot().name))
+			closeProject(saveFloatingFiles = false)
+			return
+		}
 		isOpenedFilesSaved.set(false)
 		checkForExternalFileChanges()
 		// Picks up keymap edits made outside CoGo's editor, such as from the terminal.
@@ -3113,7 +3129,7 @@ open class EditorHandlerActivity :
 		// forward. Returned before the project-switch bookkeeping below, and setIntent() is deliberately
 		// not called, so a No leaves this activity's own intent exactly as it was.
 		ShortcutRequest
-			.from(intent)
+			.from(this, intent)
 			?.let { request ->
 				// The newest request wins: a deep link still resolving must not replace this one's close
 				// callback when its lookup finishes (see the identity checks in the deep-link path).

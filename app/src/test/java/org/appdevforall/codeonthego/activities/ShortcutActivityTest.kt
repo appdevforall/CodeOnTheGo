@@ -30,7 +30,7 @@ import org.robolectric.Shadows.shadowOf
 
 /**
  * Rule 1 of the entry point (ADFA-3010): before setup is complete, a shortcut sends the user to
- * [SplashActivity] and never reaches [MainActivity]. A Robolectric device has no JDK installed, so
+ * [LauncherActivity] and never reaches [MainActivity]. A Robolectric device has no JDK installed, so
  * setup is always incomplete here; the rules that apply after setup are covered by
  * ShortcutRequestTest and by the device checks.
  */
@@ -43,7 +43,7 @@ class ShortcutActivityTest {
 		val controller = Robolectric.buildActivity(ShortcutActivity::class.java, intent).create()
 
 		val started = shadowOf(controller.get()).nextStartedActivity
-		assertThat(started.component?.className).isEqualTo(SplashActivity::class.java.name)
+		assertThat(started.component?.className).isEqualTo(LauncherActivity::class.java.name)
 		assertThat(started.hasExtra(ShortcutRequest.EXTRA_KEY)).isFalse()
 		assertThat(shadowOf(controller.get()).nextStartedActivity).isNull()
 		assertThat(controller.get().isFinishing).isTrue()

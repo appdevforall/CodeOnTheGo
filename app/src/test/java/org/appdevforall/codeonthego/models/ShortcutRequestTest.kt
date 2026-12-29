@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.models
 
 import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,9 +68,11 @@ class ShortcutRequestTest {
 	@Test
 	fun `a hand-off replayed from Recents is ignored`() {
 		val handOff = Intent().putExtra(ShortcutRequest.EXTRA_KEY, ShortcutRequest.OpenRecent("/sdcard/App"))
-		assertThat(ShortcutRequest.from(handOff)).isEqualTo(ShortcutRequest.OpenRecent("/sdcard/App"))
+		assertThat(
+			ShortcutRequest.from(ApplicationProvider.getApplicationContext(), handOff),
+		).isEqualTo(ShortcutRequest.OpenRecent("/sdcard/App"))
 
 		handOff.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
-		assertThat(ShortcutRequest.from(handOff)).isNull()
+		assertThat(ShortcutRequest.from(ApplicationProvider.getApplicationContext(), handOff)).isNull()
 	}
 }
