@@ -55,7 +55,7 @@ These of requery's matter to anyone moving a database from the phone's SQLite to
 - `SQLITE_DEFAULT_AUTOVACUUM=1`: new databases use full auto-vacuum, so pages freed by a delete go back to the file system at each commit. The phone's SQLite did the same on the Galaxy J7 and the Note 20 (ADFA-7433).
 - `SQLITE_DEFAULT_JOURNAL_SIZE_LIMIT=1048576`: a journal or write-ahead log is cut back to 1 MiB when it is reset. requery's Java then sets 512 KiB on each connection, as Android does.
 - `SQLITE_TEMP_STORE=3`: temporary tables and indexes are always in memory.
-- requery's Java sets a checkpoint every 1,000 write-ahead log pages, against Android's 100, and synchronous NORMAL in WAL mode, as Android does.
+- requery's Java sets synchronous NORMAL in WAL mode, as Android does, but a checkpoint every 1,000 write-ahead log pages, against Android's 100. See Write-ahead log checkpoints.
 
 The rest: thread-safe for one connection per thread (`SQLITE_THREADSAFE=2`, as Android's connection pool uses it), FTS3, FTS4, FTS5, R*Tree and JSON (built in since 3.38, so `SQLITE_ENABLE_JSON1` no longer changes anything), batch atomic writes where the file system supports them, no memory statistics, no expression depth limit, new files readable only by the app (0600), and no compile-option diagnostics.
 
@@ -63,6 +63,23 @@ What the move from requery's ndk-build to CMake needs, none of which changes SQL
 
 - C++ without exceptions or RTTI, as ndk-build compiles by default and the NDK's CMake toolchain does not, and without sized deallocation. There is no C++ runtime (`ANDROID_STL=none`): requery's `JNIHelp.cpp` defines only the plain `operator new` and `delete`.
 - On Linux and macOS the compiler runs without `CPATH`. flox points it at the desktop JDK's headers, which the compiler would search before the NDK's, and that JDK's `jni.h` lacks the `C_JNIEnv` that requery's `JNIHelp.h` uses.
+
+## Write-ahead log checkpoints
+
+In WAL mode, a checkpoint copies committed changes from the write-ahead log (the `-wal` file) into the database file. We keep requery's interval, which is also SQLite's default, so it differs from Android's on purpose:
+
+| | This library | Android |
+|---|---|---|
+| `PRAGMA wal_autocheckpoint` | 1,000 pages | 100 pages (AOSP's `db_wal_autocheckpoint`; a phone maker can change it) |
+| Log size that starts a checkpoint, with 4 KiB pages | about 4 MB | about 400 KB |
+
+Query results and what a transaction guarantees are the same. What can differ:
+
+- The `-wal` file can grow about ten times larger between checkpoints. On both, it is cut back to 512 KiB when the log is reset, and it can grow past the interval while a long read holds a checkpoint back.
+- Checkpoints are rarer, but each can have more to copy, so the commit that triggers one can take longer.
+- More recent commits can be in the `-wal` file only. Code that copies a database must copy the `-wal` file with it, or run `PRAGMA wal_checkpoint(TRUNCATE)` first and check that it was not busy. That is true on Android too, but a copy that leaves the log out can lose more here.
+
+An app that wants Android's interval runs `PRAGMA wal_autocheckpoint=100` with `rawQuery` inside a transaction, and reads the row it returns. In WAL mode a `rawQuery` outside a transaction can run on a read connection, and the interval that counts is the one of the connection that commits. The setting is not stored in the file, so set it each time the database is opened. We have not measured the speed of the two intervals.
 
 ## Android's SQL functions
 
