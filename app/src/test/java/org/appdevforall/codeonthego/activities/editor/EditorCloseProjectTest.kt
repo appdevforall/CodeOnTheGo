@@ -101,14 +101,14 @@ class EditorCloseProjectTest {
 
 	@After
 	fun tearDown() {
-		appScope.cancel()
-		DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
-		Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
-		ProjectManagerImpl.getInstance().projectPath = previousProjectPath
-		// A write cut off by close() can stay suspended, and the next test then never sees this scope idle.
+		// A Recents write still running when the database closes never ends, and the next test waits for it.
 		try {
-			waitUntil("the background writes finish") { isIdle(ProcessLifecycleOwner.get().lifecycleScope) }
+			waitUntil("the Recents writes finish") { isIdle(ProcessLifecycleOwner.get().lifecycleScope) }
 		} finally {
+			appScope.cancel()
+			DockingManager.windows.value.forEach { DockingManager.remove(it.id) }
+			Lookup.getDefault().unregister(IDEDebugClientImpl::class.java)
+			ProjectManagerImpl.getInstance().projectPath = previousProjectPath
 			room.close()
 			if (startedKoin) stopKoin()
 		}
@@ -127,10 +127,10 @@ class EditorCloseProjectTest {
 
 	@Test
 	fun `saving a file in a tab updates the Modified date`() {
-		val file = newFile("notes.txt")
+		val file = tempFolder.newFile("notes.txt")
 		activity.openFileAndGetIndex(file, null)
 
-		saveEdit(activity.getEditorAtIndex(0)!!, file)
+		saveEdit(activity.getEditorAtIndex(0)!!)
 
 		waitUntil("the Modified date changes") { modifiedDate() != NOT_MODIFIED }
 	}
@@ -146,7 +146,7 @@ class EditorCloseProjectTest {
 				.single()
 				.content as EditorPanelDockableContent
 
-		saveEdit(window.onCreateView(activity, mockk(relaxed = true)) as CodeEditorView, newFile("notes.txt"))
+		saveEdit(window.onCreateView(activity, mockk(relaxed = true)) as CodeEditorView)
 
 		waitUntil("the Modified date changes") { modifiedDate() != NOT_MODIFIED }
 	}
@@ -169,24 +169,18 @@ class EditorCloseProjectTest {
 		waitUntil("the edited file is saved") { saved }
 	}
 
-	private fun saveEdit(
-		view: CodeEditorView,
-		file: File,
-	) {
+	private fun saveEdit(view: CodeEditorView) {
 		val editor = view.editor!!
-		// Loading finishes later, and would replace the edit.
-		waitUntil("the file is loaded") { editor.text.toString() == ON_DISK && editor.isEditable && !view.isModified }
-		editor.file = file
+		// The view sets the file once it has loaded; an edit made before that is overwritten.
+		waitUntil("the file loads") { editor.file != null }
 		editor.setText("edited")
 		editor.markModified()
 
 		val save = appScope.async { view.save() }
 		waitUntil("the file is saved") { save.isCompleted }
 
-		assertThat(file.readText()).isEqualTo("edited")
+		assertThat(editor.file!!.readText()).isEqualTo("edited")
 	}
-
-	private fun newFile(name: String) = tempFolder.newFile(name).apply { writeText(ON_DISK) }
 
 	private fun projectLocation() = tempFolder.root.canonicalProjectLocation()
 
@@ -211,7 +205,7 @@ class EditorCloseProjectTest {
 	private fun openFile(modified: Boolean) = openFile { modified }
 
 	private fun openFile(isModified: () -> Boolean): CodeEditorView {
-		val file = newFile("A.kt")
+		val file = tempFolder.newFile("A.txt")
 		val editor = mockk<CodeEditorView>(relaxed = true)
 		every { editor.parent } returns null
 		every { editor.file } returns file
@@ -229,6 +223,5 @@ class EditorCloseProjectTest {
 
 	private companion object {
 		const val NOT_MODIFIED = "1"
-		const val ON_DISK = "old"
 	}
 }

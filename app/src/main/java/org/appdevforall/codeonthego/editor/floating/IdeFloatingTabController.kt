@@ -15,6 +15,7 @@ import org.appdevforall.codeonthego.floating.permission.OverlayPermission
 import org.appdevforall.codeonthego.floating.service.FloatingTabService
 import org.appdevforall.codeonthego.floating.window.InitialBounds
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.ui.MetricsCarouselController
 import org.appdevforall.codeonthego.utils.recordProjectModified
 import org.slf4j.LoggerFactory
@@ -64,7 +65,12 @@ class IdeFloatingTabController(
 					return@launch
 				}
 				val outcome = AtomicReference(FileSaveOutcome.FAILED)
-				if (!activity.saveFileResult(file, outcome)) {
+				val saved = activity.saveFileResult(file, outcome)
+				// Instant Hide or Instant Wipe may have started while the file was saving. Its clean-up closed
+				// only the floating windows that existed then, so floating this one now would put the editor
+				// above the disguise. The file stays docked, in an activity the hide or wipe is finishing.
+				if (InstantHide.isHidden(activity)) return@launch
+				if (!saved) {
 					// Nothing to say if the user closed the tab meanwhile.
 					if (outcome.get() != FileSaveOutcome.NOT_OPEN) {
 						Toast.makeText(activity, activity.getString(R.string.msg_undock_save_failed, file.name), Toast.LENGTH_LONG).show()
