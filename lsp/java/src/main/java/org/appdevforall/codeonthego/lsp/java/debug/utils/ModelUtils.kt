@@ -18,8 +18,7 @@ private val logger = LoggerFactory.getLogger("ModelUtilsKt")
  * @param useDeclTypeName Whether to the [Location.declaringType] to get the name of the declaring
  * type of this location.
  * @param session The current javac session, or null if the carrier hasn't been loaded yet (e.g.
- * no `.java` file has been touched this session) -- source-path resolution is skipped in that
- * case, same as when no matching source is found.
+ * no `.java` file has been touched this session). The file is then looked up in the source roots.
  */
 fun Location.asLspLocation(
 	useDeclTypeName: Boolean = true,

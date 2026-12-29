@@ -20,7 +20,6 @@ import android.content.Context
 import dalvik.system.DexClassLoader
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSession
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSessionFactory
-import org.appdevforall.codeonthego.projects.api.Workspace
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -71,14 +70,14 @@ class JavaCompilerLoader(
 	 * `JavaCompilerService`/`SourceFileManager` construction it replaces was already
 	 * blocking when it ran inside `ensureProjectReset()`.
 	 */
-	fun getOrCreateSession(workspace: Workspace): IJavaCompilerSession {
+	fun getOrCreateSession(): IJavaCompilerSession {
 		session?.let { return it }
 
 		synchronized(this) {
 			session?.let { return it }
 
 			val factory = testFactory ?: loadFactory()
-			val created = factory.create(workspace)
+			val created = factory.create()
 			session = created
 			return created
 		}

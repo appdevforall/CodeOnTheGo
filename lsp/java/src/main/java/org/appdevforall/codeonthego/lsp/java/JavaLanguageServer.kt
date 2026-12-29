@@ -367,16 +367,13 @@ class JavaLanguageServer(
 			// PENDING is the only state a reset starts from.
 			if (compilerLifecycle != CompilerLifecycle.PENDING) return@withLock loader.currentSession()
 			val workspace = pendingWorkspace ?: return@withLock loader.currentSession()
-			// Not our own, which waits for this lock: a shutdown() since the check above sets teardown
-			// before lastTeardown.
-			val priorTeardown = lastTeardown
-			if (priorTeardown !== teardown) priorTeardown.join()
+			awaitPriorTeardown()
 			pendingWorkspace = null
 			compilerLifecycle = CompilerLifecycle.RESETTING
 
 			val session: IJavaCompilerSession
 			try {
-				session = loader.getOrCreateSession(workspace)
+				session = loader.getOrCreateSession()
 				session.resetProject(workspace)
 				if (!codeActionsRegistered) {
 					session.registerCodeActions()
@@ -415,6 +412,26 @@ class JavaLanguageServer(
 			session
 		}
 
+	/**
+	 * Like [ensureProjectReset], but gives a session also before a project is set up, which never happens
+	 * when a sync fails. A Java file can still be formatted and completed then, without the project's
+	 * classes.
+	 */
+	private fun sessionEvenWithoutProject(): IJavaCompilerSession? =
+		compilerLifecycleLock.withLock {
+			ensureProjectReset()?.let { return@withLock it }
+			if (shutdownRequested) return@withLock null
+			awaitPriorTeardown()
+			loader.getOrCreateSession()
+		}
+
+	// Not our own, which waits for the lock that the caller holds: a shutdown() since the caller's check
+	// sets teardown before lastTeardown.
+	private fun awaitPriorTeardown() {
+		val priorTeardown = lastTeardown
+		if (priorTeardown !== teardown) priorTeardown.join()
+	}
+
 	// complete() and formatCode() aren't suspend (fixed by the ILanguageServer contract), so --
 	// like onContentChange() below -- they can hold compilerLifecycleLock across both
 	// ensureProjectReset() and the actual use of the session it returns: releasing the lock in
@@ -425,7 +442,7 @@ class JavaLanguageServer(
 			return CompletionResult.EMPTY
 		}
 		return compilerLifecycleLock.withLock {
-			ensureProjectReset()?.complete(params) ?: CompletionResult.EMPTY
+			sessionEvenWithoutProject()?.complete(params) ?: CompletionResult.EMPTY
 		}
 	}
 
@@ -457,7 +474,7 @@ class JavaLanguageServer(
 		if (!settings.smartSelectionsEnabled()) {
 			return params.selection
 		}
-		return ensureProjectReset()?.expandSelection(params) ?: params.selection
+		return sessionEvenWithoutProject()?.expandSelection(params) ?: params.selection
 	}
 
 	override suspend fun signatureHelp(params: SignatureHelpParams): SignatureHelp {
@@ -498,7 +515,7 @@ class JavaLanguageServer(
 
 	override fun formatCode(params: FormatCodeParams?): CodeFormatResult =
 		compilerLifecycleLock.withLock {
-			ensureProjectReset()?.formatCode(params) ?: CodeFormatResult.NONE
+			sessionEvenWithoutProject()?.formatCode(params) ?: CodeFormatResult.NONE
 		}
 
 	override fun handleFailure(failure: LSPFailure?): Boolean =

@@ -16,8 +16,6 @@
  */
 package org.appdevforall.codeonthego.lsp.java.api
 
-import org.appdevforall.codeonthego.projects.api.Workspace
-
 /**
  * Entry point loaded by name (reflection) from the carrier APK's `DexClassLoader` -- see
  * `JavaCompilerLoader`. Implemented by `JavaCompilerSessionFactoryImpl` in the isolated
@@ -25,5 +23,5 @@ import org.appdevforall.codeonthego.projects.api.Workspace
  * to work.
  */
 interface IJavaCompilerSessionFactory {
-	fun create(workspace: Workspace): IJavaCompilerSession
+	fun create(): IJavaCompilerSession
 }

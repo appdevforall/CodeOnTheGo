@@ -76,7 +76,7 @@ class JavaLanguageServerLifecycleTest {
 	private fun newServer(session: IJavaCompilerSession = newSession()): JavaLanguageServer {
 		val factory =
 			object : IJavaCompilerSessionFactory {
-				override fun create(workspace: Workspace) = session
+				override fun create() = session
 			}
 		return JavaLanguageServer(JavaCompilerLoader(mockk(relaxed = true), factory)).also { servers += it }
 	}
@@ -238,6 +238,44 @@ class JavaLanguageServerLifecycleTest {
 		val server = newServer()
 
 		server.editJavaFile()
+
+		assertThat(server.hasUsedJavac).isFalse()
+	}
+
+	// A project whose sync fails is never set up. Its Java files can still be formatted and completed.
+	@Test
+	fun `a Java file can be formatted and completed before project setup`() {
+		val session = newSession()
+		val server = newServer(session)
+		server.applySettings(mockk<IServerSettings>(relaxed = true) { every { completionsEnabled() } returns true })
+
+		server.formatCode(mockk(relaxed = true))
+		server.complete(mockk(relaxed = true) { every { file } returns javaFile("A.java") })
+
+		verify { session.formatCode(any()) }
+		verify { session.complete(any()) }
+		verify(exactly = 0) { session.resetProject(any()) }
+	}
+
+	@Test
+	fun `a session made before project setup is reset once the project is there`() {
+		val session = newSession()
+		val server = newServer(session)
+		server.formatCode(mockk(relaxed = true))
+
+		server.setupWithProject(emptyWorkspace())
+		server.editJavaFile()
+
+		verify(exactly = 1) { session.resetProject(any()) }
+		verify(exactly = 1) { session.registerCodeActions() }
+	}
+
+	@Test
+	fun `formatting after shutdown makes no session`() {
+		val server = newServer()
+		server.shutdown()
+
+		server.formatCode(mockk(relaxed = true))
 
 		assertThat(server.hasUsedJavac).isFalse()
 	}

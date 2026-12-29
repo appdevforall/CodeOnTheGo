@@ -118,8 +118,9 @@ class JavaCompilerSessionImpl : IJavaCompilerSession {
 		tearDown("no-module compiler") { JavaCompilerService.NO_MODULE_COMPILER.destroy() }
 		tearDown("javac compilers") { JavaCompilerProvider.getInstance().destroy() }
 		tearDown("source file managers") { fileManagersClosed = SourceFileManager.clearCache() }
-		if (isTSJavaParserInUse) {
-			fileManagersClosed.whenComplete { _, _ -> tearDown("tree-sitter parser") { closeParserOnceFree() } }
+		// Asked only then: a compile that still runs can be the first to use the parser.
+		fileManagersClosed.whenComplete { _, _ ->
+			if (isTSJavaParserInUse) tearDown("tree-sitter parser") { closeParserOnceFree() }
 		}
 		return fileManagersClosed
 	}

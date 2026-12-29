@@ -131,6 +131,8 @@ object TSJavaParser : IJavaParser<TSParseResult> {
 			if (isClosed) return
 			isClosed = true
 			EventBus.getDefault().unregister(this)
+			// It also caches each subscriber's class, and with this one its session's class loader.
+			EventBus.clearCaches()
 			this.cache.evictAll()
 			parser.close()
 		}

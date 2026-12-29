@@ -18,7 +18,6 @@ package org.appdevforall.codeonthego.lsp.java.compiler
 
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSession
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSessionFactory
-import org.appdevforall.codeonthego.projects.api.Workspace
 
 /**
  * Loaded by name (reflection) via `JavaCompilerLoader` -- must keep a public no-arg
@@ -27,5 +26,5 @@ import org.appdevforall.codeonthego.projects.api.Workspace
  * already existing (e.g. after a project switch), so resetting here too would be redundant.
  */
 class JavaCompilerSessionFactoryImpl : IJavaCompilerSessionFactory {
-	override fun create(workspace: Workspace): IJavaCompilerSession = JavaCompilerSessionImpl()
+	override fun create(): IJavaCompilerSession = JavaCompilerSessionImpl()
 }
