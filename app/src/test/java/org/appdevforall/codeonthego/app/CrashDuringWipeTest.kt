@@ -30,14 +30,19 @@ class CrashDuringWipeTest {
 
 	private class Ended : RuntimeException()
 
+	// The build sets unit-test mode, where the handler only logs (ADFA-7339); these tests need the real one.
+	private var previousTestMode: String? = null
+
 	@Before
 	fun clean() {
+		previousTestMode = System.clearProperty("androidide.test.mode")
 		log.delete()
 		CredentialProtectedApplicationLoader.endSilently = { throw Ended() }
 	}
 
 	@After
 	fun restore() {
+		previousTestMode?.let { System.setProperty("androidide.test.mode", it) }
 		CredentialProtectedApplicationLoader.endSilently = originalEnd
 		PreferenceManager
 			.getDefaultSharedPreferences(app)
