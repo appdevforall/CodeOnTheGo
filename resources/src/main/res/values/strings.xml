@@ -833,12 +833,12 @@
 	<string name="idepref_general_themeSelector_summary">Select a theme for %1$s (requires restart).</string>
 	<string name="idepref_general_projectConfig">Project configuration</string>
 	<string name="debug_err_low_memory">The phone is low on memory. Close other apps and try again.</string>
-	<string name="debug_err_could_not_reach">Code on the Go could not reach the app\'s debug support. Rebuild and try again.</string>
+	<string name="debug_err_could_not_reach">%1$s could not reach the app\'s debug support. Rebuild and try again.</string>
 	<string name="debug_err_did_not_stop">The app did not stop. Close it and try again.</string>
 	<string name="debug_err_stopped_while_starting">The app stopped while starting. See App Logs, fix the code, then tap Debug.</string>
 	<string name="debug_err_not_connected">The app did not connect to the debugger. If it crashes as it starts, see App Logs.</string>
 	<string name="debug_try_again">Try again</string>
-	<string name="debug_err_editor_closed">Code on the Go closed its editor to save memory. Open Code on the Go and tap Debug.</string>
+	<string name="debug_err_editor_closed">%1$s closed its editor to save memory. Open %1$s and tap Debug.</string>
 	<string name="debug_err_launch_running">A debug launch is already running.</string>
 	<string name="debug_app_title">Before you debug</string>
 	<string name="debug_app_intro">Android closes an app that stays paused too long. To stop that:</string>

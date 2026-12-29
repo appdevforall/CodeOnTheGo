@@ -112,7 +112,9 @@ object DebugLauncher {
 		if (result is DebugSession.Result.Failed) {
 			// Try again would run the same APK, which crashes the same way: the fix needs a rebuild.
 			val retry = result.failure != DebugSession.Failure.STOPPED_WHILE_STARTING
-			showFailure(context, packageName, context.getString(messageOf(result.failure)), retry)
+			// Only COULD_NOT_REACH takes the app name; the other messages ignore the extra argument.
+			val message = context.getString(messageOf(result.failure), context.getString(R.string.app_name))
+			showFailure(context, packageName, message, retry)
 			return false
 		}
 		return true
