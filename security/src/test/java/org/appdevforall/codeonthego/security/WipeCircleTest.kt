@@ -2,6 +2,7 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Activity
 import android.app.Application
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.hardware.Sensor
@@ -10,6 +11,7 @@ import android.os.Looper
 import android.view.MotionEvent
 import android.view.WindowManager
 import com.google.common.truth.Truth.assertThat
+import curtains.Curtains
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -114,6 +116,33 @@ class WipeCircleTest {
 			assertThat(app.triggers).isEqualTo(1)
 			assertThat(screen.touches).isEqualTo(sent)
 		}
+	}
+
+	/** Counts the touches the dialog itself gets. */
+	private class CountingDialog(
+		context: Context,
+	) : Dialog(context) {
+		var touches = 0
+
+		override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+			touches++
+			return true
+		}
+	}
+
+	@Test
+	fun `a circle on a dialog wipes once, and the dialog gets each touch once`() {
+		val screen = Robolectric.buildActivity(CountingActivity::class.java).setup().get()
+		val dialog = CountingDialog(screen).apply { show() }
+		// Robolectric gives each test its own WindowManagerGlobal, so Curtains sees no new window; report it.
+		Curtains.onRootViewsChangedListeners.forEach { it.onRootViewsChanged(dialog.window!!.decorView, true) }
+		shadowOf(Looper.getMainLooper()).idle()
+
+		val sent = circle { dialog.window!!.callback.dispatchTouchEvent(it) }
+
+		assertThat(app.triggers).isEqualTo(1)
+		assertThat(app.from).isSameInstanceAs(screen)
+		assertThat(dialog.touches).isEqualTo(sent)
 	}
 
 	@Test
