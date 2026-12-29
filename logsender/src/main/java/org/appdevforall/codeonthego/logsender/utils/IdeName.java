@@ -5,7 +5,7 @@ import android.content.pm.PackageManager;
 import org.appdevforall.codeonthego.logsender.LogSender;
 
 /**
- * The IDE's name for log lines, read from the installed IDE: a custom copy keeps the package name but has its own label (ADFA-7886).
+ * The IDE's name for log lines and messages, read from the installed IDE: a custom copy keeps the package name but has its own label (ADFA-7886).
  */
 public final class IdeName {
 

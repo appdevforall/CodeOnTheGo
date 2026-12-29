@@ -125,7 +125,7 @@ public class LogSenderService extends Service {
 		}
 
 		if (!result) {
-			Toast.makeText(this, getString(R.string.msg_bind_service_failed), Toast.LENGTH_SHORT).show();
+			Toast.makeText(this, getString(R.string.msg_bind_service_failed, IdeName.of(this)), Toast.LENGTH_SHORT).show();
 			actionStopService();
 		}
 	}
@@ -146,7 +146,7 @@ public class LogSenderService extends Service {
 		// Build the notification
 		final Builder builder = new Builder(this);
 		String title = getString(R.string.notification_title);
-		String text = getString(R.string.notification_text);
+		String text = getString(R.string.notification_text, IdeName.of(this));
 		builder.setContentTitle(title);
 		builder.setContentText(text);
 		builder.setStyle(new BigTextStyle().bigText(text));

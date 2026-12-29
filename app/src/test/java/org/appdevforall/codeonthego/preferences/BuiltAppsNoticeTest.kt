@@ -48,7 +48,9 @@ class BuiltAppsNoticeTest {
 	fun `the notice says to uninstall the apps the user built, and is not a button`() {
 		val row = BuiltAppsNotice().onCreateView(context)
 
-		assertThat(row.summary.toString()).isEqualTo(context.getString(R.string.idepref_security_builtApps_summary))
+		assertThat(
+			row.summary.toString(),
+		).isEqualTo(context.getString(R.string.idepref_security_builtApps_summary, context.getString(R.string.app_name)))
 		assertThat(row.isSelectable).isFalse()
 	}
 

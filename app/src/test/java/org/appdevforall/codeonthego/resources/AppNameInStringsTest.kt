@@ -10,7 +10,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * ADFA-7237: the app name is `app_name`, and every other string takes it as a format argument,
  * so a build that replaces `app_name` renames the app everywhere.
  *
- * Reads the `values* /strings.xml` files straight from the source tree, so it needs no Android.
+ * Reads the string files of the resources and logsender modules straight from the source tree, so it
+ * needs no Android.
  */
 class AppNameInStringsTest {
 	private val resDir: File by lazy {
@@ -20,14 +21,16 @@ class AppNameInStringsTest {
 	}
 
 	private val stringFiles: List<File> by lazy {
-		resDir
-			.listFiles { f -> f.isDirectory && f.name.startsWith("values") }!!
-			.map { File(it, "strings.xml") }
-			.filter { it.isFile }
-			.sortedBy { it.parentFile.name }
+		listOf(resDir, File(repoRoot, "logsender/src/main/res"))
+			.flatMap { res -> res.listFiles { f -> f.isDirectory && f.name.startsWith("values") }!!.asList() }
+			.flatMap { values -> values.listFiles { f -> f.extension == "xml" }!!.asList() }
+			.sortedBy { it.path }
 	}
 
-	private val defaultFile: File get() = File(resDir, "values/strings.xml")
+	/** Every string in the default language, by key. */
+	private val defaults: Map<String, String> by lazy {
+		stringFiles.filter { it.parentFile.name == "values" }.flatMap(::entries).associate { it.key to it.text }
+	}
 
 	/** The repository root: `resources/src/main/res` is four levels down. */
 	private val repoRoot: File by lazy { resDir.parentFile.parentFile.parentFile.parentFile }
@@ -37,25 +40,39 @@ class AppNameInStringsTest {
 		val text: String,
 	)
 
-	/** `<string>` values, plus every `<item>` of a `<string-array>`, keyed `array[index]`. */
+	/**
+	 * `<string>` values, plus every `<item>` of a `<string-array>`, keyed `array[index]`, and of a
+	 * `<plurals>`, keyed `plural[quantity]`. A line break in the file reads as a space, as in the app.
+	 */
 	private fun entries(file: File): List<Entry> {
 		val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
 		val out = mutableListOf<Entry>()
 		val strings = doc.getElementsByTagName("string")
 		for (i in 0 until strings.length) {
 			val el = strings.item(i) as Element
-			out += Entry(el.getAttribute("name"), el.textContent)
+			out += Entry(el.getAttribute("name"), el.oneLine())
 		}
 		val arrays = doc.getElementsByTagName("string-array")
 		for (i in 0 until arrays.length) {
 			val array = arrays.item(i) as Element
 			val items = array.getElementsByTagName("item")
 			for (j in 0 until items.length) {
-				out += Entry("${array.getAttribute("name")}[$j]", items.item(j).textContent)
+				out += Entry("${array.getAttribute("name")}[$j]", (items.item(j) as Element).oneLine())
+			}
+		}
+		val plurals = doc.getElementsByTagName("plurals")
+		for (i in 0 until plurals.length) {
+			val plural = plurals.item(i) as Element
+			val items = plural.getElementsByTagName("item")
+			for (j in 0 until items.length) {
+				val item = items.item(j) as Element
+				out += Entry("${plural.getAttribute("name")}[${item.getAttribute("quantity")}]", item.oneLine())
 			}
 		}
 		return out
 	}
+
+	private fun Element.oneLine() = textContent.replace(WHITESPACE, " ")
 
 	@Test
 	fun `no string spells out the app name unless it is on a list`() {
@@ -97,27 +114,25 @@ class AppNameInStringsTest {
 		val source =
 			File(repoRoot, "common/src/main/java/org/appdevforall/codeonthego/utils/AppNameStrings.kt").readText()
 		val listed = Regex("R\\.string\\.(\\w+)").findAll(source).map { it.groupValues[1] }.toSet()
-		val takeItFirst = NAME_POSITION.filterValues { it == 1 }.keys
+		val takeItFirst = NAME_POSITION.filterValues { it == 1 }.keys - LOGSENDER_STRINGS
 		assertThat(listed).containsExactlyElementsIn(takeItFirst)
 	}
 
 	@Test
 	fun `every parameterised string takes the app name at its position in the default`() {
-		val defaults = entries(defaultFile).associate { it.key to it.text }
 		for ((key, position) in NAME_POSITION) {
-			val text = defaults[key] ?: error("values/strings.xml has no $key")
+			val text = defaults[key] ?: error("no default string $key")
 			assertThat(positions(text)).contains("${position}s")
 		}
 	}
 
 	@Test
 	fun `a locale never uses a placeholder the default lacks`() {
-		val defaults = entries(defaultFile).associate { it.key to positions(it.text) }
 		val bad = mutableListOf<String>()
 		for (file in stringFiles) {
 			for (entry in entries(file)) {
 				if (entry.key !in NAME_POSITION) continue
-				val inDefault = defaults[entry.key] ?: continue
+				val inDefault = defaults[entry.key]?.let(::positions) ?: continue
 				val here = positions(entry.text)
 				// A translation may leave the name out; it may not invent or move an argument.
 				if (!inDefault.containsAll(here)) bad += "${file.parentFile.name}/${entry.key}"
@@ -157,6 +172,8 @@ class AppNameInStringsTest {
 
 		val SKIPPED_DIRS = setOf(".git", ".gradle", "build", "node_modules")
 
+		val WHITESPACE = Regex("\\s+")
+
 		val NUMBERED_ARGUMENT = Regex("%(\\d+)\\$([a-zA-Z])")
 		val BARE_ARGUMENT = Regex("%[sd]")
 
@@ -187,7 +204,10 @@ class AppNameInStringsTest {
 
 		val FORMATTED_ARRAYS = setOf("overlay_restricted_settings_steps", "debugger_setup_pairing_steps")
 
-		/** Strings changed by ADFA-7237 and the position the app name takes in each. */
+		/** Built into the user's own apps, where the common module is not available. */
+		val LOGSENDER_STRINGS = setOf("msg_bind_service_failed", "notification_text")
+
+		/** The strings that name the app (ADFA-7237, ADFA-7246) and the position the name takes in each. */
 		val NAME_POSITION =
 			mapOf(
 				"about_footer_alternate" to 2,
@@ -239,6 +259,19 @@ class AppNameInStringsTest {
 				"url_consent_message" to 2,
 				"quick_build_reinstall_return_to_cogo" to 1,
 				"quick_build_reinstall_tap_again" to 1,
+				"bootstrap_error_body" to 1,
+				"bootstrap_error_not_primary_user_message" to 2,
+				"bootstrap_error_installed_on_portable_sd" to 2,
+				"error_display_over_other_apps_permission_not_granted_to_start_terminal" to 1,
+				"msg_termux_app_required_by_app" to 2,
+				"error_termux_app_package_context_not_accessible" to 1,
+				"error_termux_prefix_dir_path_not_accessible" to 2,
+				"idepref_security_builtApps_summary" to 1,
+				"instant_wipe_arm_message" to 1,
+				"idepref_security_pinnedShortcuts_summary[one]" to 2,
+				"idepref_security_pinnedShortcuts_summary[other]" to 2,
+				"msg_bind_service_failed" to 1,
+				"notification_text" to 1,
 			)
 	}
 }

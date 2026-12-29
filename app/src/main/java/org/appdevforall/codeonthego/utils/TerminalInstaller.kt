@@ -157,6 +157,7 @@ object TerminalInstaller {
 							TermuxConstants.TERMUX_PREFIX_DIR_PATH,
 							false,
 						),
+						context.getString(R.string.app_name),
 					)
 
 				logger.error("isFilesDirAccessible: $isFilesDirAccessible")
@@ -182,6 +183,7 @@ object TerminalInstaller {
 								TermuxConstants.TERMUX_PREFIX_DIR_PATH,
 								false,
 							),
+							context.getString(R.string.app_name),
 						)
 				}
 
