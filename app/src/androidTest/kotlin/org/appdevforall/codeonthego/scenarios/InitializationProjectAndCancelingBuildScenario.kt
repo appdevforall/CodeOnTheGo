@@ -77,31 +77,32 @@ class InitializationProjectAndCancelingBuildScenario(
 		val d = device.uiDevice
 		val toolbar = d.findObject(UiSelector().resourceIdMatches(".*:id/editor_appBarLayout"))
 		val deadline = SystemClock.elapsedRealtime() + EDITOR_READY_TIMEOUT_MS
+		var noticeWaitMs = DEFAULT_UI_TIMEOUT_MS
 		var sawToolbar = false
-		var lastClickError: IllegalStateException? = null
+		var lastError: IllegalStateException? = null
 
 		while (SystemClock.elapsedRealtime() < deadline) {
-			dismissFirstBuildNotice()
-			if (toolbar.waitForExists(POLL_INTERVAL_MS)) {
-				sawToolbar = true
-				d.waitForIdle()
-				try {
+			try {
+				dismissFirstBuildNotice(noticeWaitMs)
+				noticeWaitMs = 0L
+				if (toolbar.waitForExists(POLL_INTERVAL_MS)) {
+					sawToolbar = true
+					d.waitForIdle()
 					clickToolbarButton("Sync project", SHORT_UI_TIMEOUT_MS)
 					return
-				} catch (e: IllegalStateException) {
-					lastClickError = e
-					closeProjectLog("Could not tap Sync project, trying again: ${e.message}")
 				}
+			} catch (e: IllegalStateException) {
+				lastError = e
+				closeProjectLog("Could not start the sync, trying again: ${e.message}")
 			}
 		}
 
-		check(sawToolbar) { "Editor toolbar not found" }
-		throw IllegalStateException("Could not tap Sync project", lastClickError)
+		val problem = if (sawToolbar) "Could not tap Sync project" else "Editor toolbar not found"
+		throw IllegalStateException(problem, lastError)
 	}
 
 	override val steps: TestContext<Unit>.() -> Unit = {
 		step("Dismiss first build notice and start init") {
-			dismissFirstBuildNotice(DEFAULT_UI_TIMEOUT_MS)
 			startSyncWhenEditorIsReady()
 		}
 
