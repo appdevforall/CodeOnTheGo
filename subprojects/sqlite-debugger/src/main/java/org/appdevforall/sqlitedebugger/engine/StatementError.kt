@@ -52,4 +52,14 @@ enum class StatementError(
 
 	/** Worded as requery words SQLite's own. Create it on the thread that throws it, whose stack trace it takes. */
 	fun exception(text: String = this.text): SQLiteException = create("$text (code $code)")
+
+	companion object {
+		/**
+		 * Whether SQLite rolls the open transaction back with this error (`sqlite3VdbeHalt`). For `full` and `nomem` it
+		 * undoes only the statement if that keeps a statement journal, as some that change several rows do; here it is
+		 * always the transaction, the usual case.
+		 */
+		fun rollsBackTransaction(thrown: Throwable): Boolean =
+			thrown is SQLiteDiskIOException || thrown is SQLiteFullException || thrown is SQLiteOutOfMemoryException
+	}
 }

@@ -7,6 +7,8 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.database.Cursor;
+import android.database.sqlite.SQLiteException;
+import android.database.sqlite.SQLiteFullException;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import io.requery.android.database.sqlite.SQLiteDatabase;
@@ -98,6 +100,37 @@ public class StatementHookTest {
 		other.start();
 		other.join(10000);
 		assertEquals(0, rows.get());
+	}
+
+	@Test
+	public void anExceptionThatRollsBackLeavesTheAppOutsideItsTransactionAsSqliteDoes() {
+		db.beginTransaction();
+		db.execSQL("INSERT INTO t (n) VALUES (1)");
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public void beforeStatement(String databasePath, String sql, Object[] bindArgs) {
+				throw new SQLiteFullException("full");
+			}
+
+			@Override
+			public boolean rollsBackTransaction(Throwable thrown) {
+				return thrown instanceof SQLiteFullException;
+			}
+		});
+		assertThrows(SQLiteFullException.class, () -> db.execSQL("INSERT INTO t (n) VALUES (2)"));
+		SQLiteStatementHook.install(null);
+		// Saved on its own, as no transaction is open any more
+		db.execSQL("INSERT INTO t (n) VALUES (3)");
+		db.setTransactionSuccessful();
+		SQLiteException e = assertThrows(SQLiteException.class, () -> db.endTransaction());
+		assertTrue(e.getMessage(), e.getMessage().contains("no transaction is active"));
+		try (Cursor c = db.rawQuery("SELECT n FROM t", null)) {
+			assertEquals(1, c.getCount());
+			c.moveToFirst();
+			assertEquals(3, c.getInt(0));
+		}
+		db.beginTransaction();
+		db.endTransaction();
 	}
 
 	@Test

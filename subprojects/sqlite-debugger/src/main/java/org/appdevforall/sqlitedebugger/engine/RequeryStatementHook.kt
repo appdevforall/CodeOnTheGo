@@ -23,5 +23,7 @@ object RequeryStatementHook : StatementHook {
 			sql: String,
 			bindArgs: Array<Any?>?,
 		) = callback(databasePath, sql, bindArgs)
+
+		override fun rollsBackTransaction(thrown: Throwable) = StatementError.rollsBackTransaction(thrown)
 	}
 }

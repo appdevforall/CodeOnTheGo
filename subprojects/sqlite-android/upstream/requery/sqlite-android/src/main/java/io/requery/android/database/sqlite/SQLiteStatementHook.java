@@ -30,10 +30,38 @@ public abstract class SQLiteStatementHook {
      */
     public abstract void beforeStatement(String databasePath, String sql, Object[] bindArgs);
 
-    static void before(SQLiteConnectionPool pool, String sql, Object[] bindArgs) {
+    /**
+     * Whether SQLite would have rolled the transaction back before reporting this error, as it does for a
+     * full disk. Asked about what {@link #beforeStatement} threw; if true, the open transaction is rolled
+     * back before the app gets the exception. Not asked for a BEGIN, COMMIT or ROLLBACK.
+     */
+    public boolean rollsBackTransaction(Throwable thrown) {
+        return false;
+    }
+
+    static void before(SQLiteConnection connection, String sql, Object[] bindArgs) {
+        final SQLiteStatementHook hook = sInstalled;
+        if (hook == null) {
+            return;
+        }
+        try {
+            hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs);
+        } catch (Throwable ex) {
+            if (hook.rollsBackTransaction(ex)) {
+                try {
+                    connection.execute("ROLLBACK;", null, null);
+                } catch (RuntimeException ignored) {
+                    // No transaction was open.
+                }
+            }
+            throw ex;
+        }
+    }
+
+    static void beforeTransactionStatement(SQLiteConnection connection, String sql) {
         final SQLiteStatementHook hook = sInstalled;
         if (hook != null) {
-            hook.beforeStatement(pool.getDatabasePath(), sql, bindArgs);
+            hook.beforeStatement(connection.getDatabasePath(), sql, null);
         }
     }
 }

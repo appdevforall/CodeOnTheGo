@@ -1,6 +1,6 @@
---- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteConnectionPool.java
-+++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteConnectionPool.java
-@@ -1064,6 +1064,10 @@
+--- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteConnection.java
++++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteConnection.java
+@@ -283,6 +283,10 @@
          }
      }
  
@@ -8,9 +8,9 @@
 +        return mConfiguration.path;
 +    }
 +
-     @Override
-     public String toString() {
-         return "SQLiteConnectionPool: " + mConfiguration.path;
+     private void setPageSize() {
+         if (!mConfiguration.isInMemoryDb() && !mIsReadOnlyConnection) {
+             final long newValue = SQLiteGlobal.getDefaultPageSize();
 --- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteSession.java
 +++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteSession.java
 @@ -326,15 +326,13 @@
@@ -57,7 +57,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
++            SQLiteStatementHook.before(mConnection, sql, bindArgs);
              mConnection.execute(sql, bindArgs, cancellationSignal); // might throw
          } finally {
              releaseConnection(); // might throw
@@ -65,7 +65,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
++            SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForLong(sql, bindArgs, cancellationSignal); // might throw
          } finally {
              releaseConnection(); // might throw
@@ -73,7 +73,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
++            SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForString(sql, bindArgs, cancellationSignal); // might throw
          } finally {
              releaseConnection(); // might throw
@@ -81,7 +81,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
++            SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForBlobFileDescriptor(sql, bindArgs,
                      cancellationSignal); // might throw
          } finally {
@@ -89,7 +89,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
++            SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForChangedRowCount(sql, bindArgs,
                      cancellationSignal); // might throw
          } finally {
@@ -97,7 +97,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
++            SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForLastInsertedRowId(sql, bindArgs,
                      cancellationSignal); // might throw
          } finally {
@@ -106,7 +106,7 @@
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
 +            if (startPos == 0) {
-+                SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
++                SQLiteStatementHook.before(mConnection, sql, bindArgs);
 +            }
              return mConnection.executeForCursorWindow(sql, bindArgs,
                      window, startPos, requiredPos, countAllRows,
@@ -117,7 +117,7 @@
  
 +    private void executeTransactionStatement(String sql, CancellationSignal cancellationSignal) {
 +        try {
-+            SQLiteStatementHook.before(mConnectionPool, sql, null);
++            SQLiteStatementHook.beforeTransactionStatement(mConnection, sql);
 +        } catch (Throwable ex) {
 +            // The caller drops the transaction and the connection, so SQLite's must not stay open.
 +            if (!sql.startsWith("BEGIN")) {
@@ -137,7 +137,7 @@
          if (mConnection == null) {
 --- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteStatementHook.java
 +++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteStatementHook.java
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,67 @@
 +package io.requery.android.database.sqlite;
 +
 +/**
@@ -170,10 +170,38 @@
 +     */
 +    public abstract void beforeStatement(String databasePath, String sql, Object[] bindArgs);
 +
-+    static void before(SQLiteConnectionPool pool, String sql, Object[] bindArgs) {
++    /**
++     * Whether SQLite would have rolled the transaction back before reporting this error, as it does for a
++     * full disk. Asked about what {@link #beforeStatement} threw; if true, the open transaction is rolled
++     * back before the app gets the exception. Not asked for a BEGIN, COMMIT or ROLLBACK.
++     */
++    public boolean rollsBackTransaction(Throwable thrown) {
++        return false;
++    }
++
++    static void before(SQLiteConnection connection, String sql, Object[] bindArgs) {
++        final SQLiteStatementHook hook = sInstalled;
++        if (hook == null) {
++            return;
++        }
++        try {
++            hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs);
++        } catch (Throwable ex) {
++            if (hook.rollsBackTransaction(ex)) {
++                try {
++                    connection.execute("ROLLBACK;", null, null);
++                } catch (RuntimeException ignored) {
++                    // No transaction was open.
++                }
++            }
++            throw ex;
++        }
++    }
++
++    static void beforeTransactionStatement(SQLiteConnection connection, String sql) {
 +        final SQLiteStatementHook hook = sInstalled;
 +        if (hook != null) {
-+            hook.beforeStatement(pool.getDatabasePath(), sql, bindArgs);
++            hook.beforeStatement(connection.getDatabasePath(), sql, null);
 +        }
 +    }
 +}

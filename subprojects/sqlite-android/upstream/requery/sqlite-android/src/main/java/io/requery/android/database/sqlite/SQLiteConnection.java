@@ -283,6 +283,10 @@ public final class SQLiteConnection implements CancellationSignal.OnCancelListen
         }
     }
 
+    String getDatabasePath() {
+        return mConfiguration.path;
+    }
+
     private void setPageSize() {
         if (!mConfiguration.isInMemoryDb() && !mIsReadOnlyConnection) {
             final long newValue = SQLiteGlobal.getDefaultPageSize();

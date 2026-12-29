@@ -624,7 +624,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
-            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
             mConnection.execute(sql, bindArgs, cancellationSignal); // might throw
         } finally {
             releaseConnection(); // might throw
@@ -658,7 +658,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
-            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
             return mConnection.executeForLong(sql, bindArgs, cancellationSignal); // might throw
         } finally {
             releaseConnection(); // might throw
@@ -692,7 +692,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
-            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
             return mConnection.executeForString(sql, bindArgs, cancellationSignal); // might throw
         } finally {
             releaseConnection(); // might throw
@@ -728,7 +728,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
-            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
             return mConnection.executeForBlobFileDescriptor(sql, bindArgs,
                     cancellationSignal); // might throw
         } finally {
@@ -763,7 +763,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
-            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
             return mConnection.executeForChangedRowCount(sql, bindArgs,
                     cancellationSignal); // might throw
         } finally {
@@ -798,7 +798,7 @@ public final class SQLiteSession {
 
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
-            SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
             return mConnection.executeForLastInsertedRowId(sql, bindArgs,
                     cancellationSignal); // might throw
         } finally {
@@ -850,7 +850,7 @@ public final class SQLiteSession {
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
             if (startPos == 0) {
-                SQLiteStatementHook.before(mConnectionPool, sql, bindArgs);
+                SQLiteStatementHook.before(mConnection, sql, bindArgs);
             }
             return mConnection.executeForCursorWindow(sql, bindArgs,
                     window, startPos, requiredPos, countAllRows,
@@ -908,7 +908,7 @@ public final class SQLiteSession {
 
     private void executeTransactionStatement(String sql, CancellationSignal cancellationSignal) {
         try {
-            SQLiteStatementHook.before(mConnectionPool, sql, null);
+            SQLiteStatementHook.beforeTransactionStatement(mConnection, sql);
         } catch (Throwable ex) {
             // The caller drops the transaction and the connection, so SQLite's must not stay open.
             if (!sql.startsWith("BEGIN")) {

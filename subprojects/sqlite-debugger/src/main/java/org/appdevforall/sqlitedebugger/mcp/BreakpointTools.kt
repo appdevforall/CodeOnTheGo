@@ -99,8 +99,8 @@ class BreakpointTools(
 				"Ends a statement's pause with an error: the statement does not run, and the app gets the exception Android throws " +
 					"for that SQLite error, with the app's own stack trace. An app that does not catch it crashes; " +
 					"SQLiteDatabase.insert() and replace() catch it themselves and return -1. An open " +
-					"transaction stays open, unless the statement is COMMIT;, which then rolls it back: the app loses that " +
-					"transaction's changes. A ROLLBACK; still rolls back. The breakpoint stays, so a retry pauses again.",
+					"transaction stays open, except that full, ioerr and nomem roll it back, as in SQLite: the app loses its changes " +
+					"so far, and what it writes next is saved at once. A COMMIT; that fails rolls back too, with any error. A ROLLBACK; still rolls back. The breakpoint stays, so a retry pauses again.",
 				failSchema(),
 				destructive = true,
 			) { failStatement(it) },

@@ -12,6 +12,13 @@ class StatementErrorTest {
 	private val jni = File("../sqlite-android/upstream/requery/sqlite-android/src/main/jni/sqlite")
 
 	@Test
+	fun onlyTheErrorsSqliteRollsBackForRollBack() {
+		val rolledBack = StatementError.entries.filter { StatementError.rollsBackTransaction(it.exception()) }
+
+		assertThat(rolledBack).containsExactly(StatementError.NOMEM, StatementError.IOERR, StatementError.FULL)
+	}
+
+	@Test
 	fun eachErrorHasTheExceptionRequeryThrowsForItsCode() {
 		val source = File(jni, "android_database_SQLiteCommon.cpp").readText()
 		val classes = mutableMapOf<String, String>()
