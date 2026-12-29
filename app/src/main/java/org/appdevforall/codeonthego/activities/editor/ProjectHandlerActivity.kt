@@ -135,6 +135,7 @@ import org.appdevforall.codeonthego.tooling.api.messages.result.isSuccessful
 import org.appdevforall.codeonthego.tooling.api.models.BuildVariantInfo
 import org.appdevforall.codeonthego.tooling.api.models.mapToSelectedVariants
 import org.appdevforall.codeonthego.tooling.api.sync.ProjectSyncHelper
+import org.appdevforall.codeonthego.tooling.api.sync.ProjectSyncHelper.SyncReason
 import org.appdevforall.codeonthego.ui.CodeEditorView
 import org.appdevforall.codeonthego.utils.DURATION_INDEFINITE
 import org.appdevforall.codeonthego.utils.DURATION_LONG
@@ -316,6 +317,18 @@ abstract class ProjectHandlerActivity :
 				}
 			return packageName?.takeIf { it.isNotBlank() }
 		}
+
+		/**
+		 * Whether to open the project on its saved model after a sync ended in [result]. Only when
+		 * missing library JARs were the sole [syncReason]: any other sync ran because that model
+		 * can't be used, or because the user asked for it. A null [result] means the tooling server
+		 * never answered, so it can't open the model either.
+		 */
+		internal fun shouldOpenSavedModel(
+			syncReason: SyncReason?,
+			result: InitializeResult?,
+			isClosing: Boolean,
+		): Boolean = syncReason == SyncReason.MISSING_LIBRARY_JARS && result is InitializeResult.Failure && !isClosing
 	}
 
 	abstract fun doCloseAll()
@@ -430,7 +443,7 @@ abstract class ProjectHandlerActivity :
 								}
 
 								QuickBuildNotice.RELOAD_CRASHED -> {
-									flashError(getString(string.quick_build_reload_crashed))
+									flashError(getString(string.quick_build_reload_crashed, getString(string.app_name)))
 								}
 
 								QuickBuildNotice.RELINK_STUCK -> {
@@ -711,7 +724,7 @@ abstract class ProjectHandlerActivity :
 						QuickBuildClobberConfirmation.NeededForUnknownAppId -> {
 							awaitBuildTypeSwitchConfirmation(
 								getString(string.quick_build_switch_unknown_app_title),
-								getString(string.quick_build_switch_unknown_app_message),
+								getString(string.quick_build_switch_unknown_app_message, getString(string.app_name)),
 							)
 						}
 
@@ -1085,7 +1098,7 @@ abstract class ProjectHandlerActivity :
 	private suspend fun confirmUnknownOccupantSwitch(): Boolean =
 		awaitBuildTypeSwitchConfirmation(
 			getString(string.quick_build_switch_unknown_app_title),
-			getString(string.quick_build_switch_unknown_app_message),
+			getString(string.quick_build_switch_unknown_app_message, getString(string.app_name)),
 		)
 
 	private fun projectRealApplicationId(): String? {
@@ -1215,7 +1228,7 @@ abstract class ProjectHandlerActivity :
 				}.onFailure { error ->
 					flashError(
 						if (error is PluginStillLoadedException) {
-							getString(string.msg_plugin_install_still_loaded, error.pluginId)
+							getString(string.msg_plugin_install_still_loaded, error.pluginId, getString(string.app_name))
 						} else {
 							getString(
 								string.msg_plugin_install_failed,
@@ -1323,7 +1336,7 @@ abstract class ProjectHandlerActivity :
 
 	/**
 	 * ADFA-4930: an existing project's cached model builds into the project folder until its next
-	 * sync, and opening it does not sync, so offer one, once, and withdraw the offer once the synced
+	 * sync, and opening it rarely syncs, so offer one, once, and withdraw the offer once the synced
 	 * model is relocated, or once a sync can no longer relocate it. This is the first thing an
 	 * existing project shows after the update.
 	 *
@@ -1601,12 +1614,9 @@ abstract class ProjectHandlerActivity :
 		val currentVariants = buildVariantsViewModel._buildVariants.value
 
 		// no information about the build variants is available
-		// use the default variant selections
+		// a sync uses the saved model's selections, or else the default ones
 		if (currentVariants == null) {
-			log.debug(
-				"No variant selection information available. " +
-					"Default build variants will be selected.",
-			)
+			log.debug("No variant selection information available.")
 			initializeProject(buildVariants = emptyMap(), forceSync = forceSync)
 			return
 		}
@@ -1658,7 +1668,7 @@ abstract class ProjectHandlerActivity :
 	 * Initialize (sync) the project.
 	 *
 	 * @param buildVariants A map of project paths to the selected build
-	 *    variants.
+	 *    variants. When empty, a sync keeps the variants of the saved model.
 	 */
 	fun initializeProject(
 		buildVariants: Map<String, String>,
@@ -1685,9 +1695,9 @@ abstract class ProjectHandlerActivity :
 			}
 		}
 
-		val needsSync =
+		val syncReason =
 			try {
-				forceSync || manager.isGradleSyncNeeded(projectDir)
+				if (forceSync) null else manager.gradleSyncReason(projectDir)
 			} catch (e: Exception) {
 				when (e) {
 					is FileNotFoundException -> {
@@ -1700,6 +1710,8 @@ abstract class ProjectHandlerActivity :
 					}
 				}
 			}
+
+		val needsSync = forceSync || syncReason != null
 
 		withContext(Dispatchers.Main.immediate) {
 			preProjectInit()
@@ -1725,6 +1737,27 @@ abstract class ProjectHandlerActivity :
 			return@launch
 		}
 
+		// A cold open has no selections yet, and a sync without any would save the first variant over
+		// the user's. Read after the sync check, which discards a model of another schema version.
+		val selectedVariants =
+			if (needsSync) buildVariants.ifEmpty { ProjectSyncHelper.savedVariantSelections(projectDir) } else buildVariants
+		sendInitRequest(buildService, projectDir, selectedVariants, needsSync, syncReason)
+	}
+
+	/**
+	 * @param syncReason why the project's state calls for a sync; null when it doesn't, or when the
+	 *   user forced one.
+	 * @param syncFailure how the sync before this request failed, when this one opens the saved model
+	 *   in its place.
+	 */
+	private fun sendInitRequest(
+		buildService: GradleBuildService,
+		projectDir: File,
+		buildVariants: Map<String, String>,
+		needsSync: Boolean,
+		syncReason: SyncReason?,
+		syncFailure: TaskExecutionResult.Failure? = null,
+	) {
 		log.info("Sending init request to tooling server (needs sync: {})...", needsSync)
 		initializingFuture =
 			buildService.initializeProject(
@@ -1746,12 +1779,28 @@ abstract class ProjectHandlerActivity :
 				}
 
 				activityScope.launch(context = Dispatchers.Main) {
+					// On the main thread, so it can't interleave with onPause's teardown.
+					if (shouldOpenSavedModel(syncReason, result, isClosing = isDestroying || isFinishing)) {
+						log.info("Sync for missing library JARs failed ({}), opening the saved model", result?.failure)
+						withContext(Dispatchers.Default) {
+							// No sync reason, so a second failure can't come back here.
+							sendInitRequest(
+								buildService = buildService,
+								projectDir = projectDir,
+								buildVariants = buildVariants,
+								needsSync = false,
+								syncReason = null,
+								syncFailure = result?.failure ?: TaskExecutionResult.Failure.UNKNOWN,
+							)
+						}
+						return@launch
+					}
 					postProjectInit(isSuccessful = false, failure = result?.failure)
 				}
 				return@whenCompleteAsync
 			}
 
-			onProjectInitialized(result as InitializeResult.Success, synced = needsSync)
+			onProjectInitialized(result as InitializeResult.Success, synced = needsSync, syncFailure = syncFailure)
 		}
 	}
 
@@ -1872,10 +1921,14 @@ abstract class ProjectHandlerActivity :
 		}
 	}
 
-	/** @param synced whether this initialization ran a Gradle sync, rather than reading the cached model. */
+	/**
+	 * @param synced whether this initialization ran a Gradle sync, rather than reading the cached model.
+	 * @param syncFailure how the sync failed that the cached model is opened in place of, if one did.
+	 */
 	protected open fun onProjectInitialized(
 		result: InitializeResult.Success,
 		synced: Boolean,
+		syncFailure: TaskExecutionResult.Failure? = null,
 	) {
 		// A callback queued before onPause cancelled the future still lands here after the teardown.
 		if (!sessionCloser.record { ProjectManagerImpl.getInstance().indexingServiceManager }) {
@@ -1928,7 +1981,7 @@ abstract class ProjectHandlerActivity :
 			updateBuildVariants(manager.androidBuildVariants)
 
 			withContext(Dispatchers.Main) {
-				postProjectInit(isSuccessful = true, failure = null)
+				postProjectInit(isSuccessful = true, failure = syncFailure)
 			}
 		}
 	}
@@ -1938,6 +1991,10 @@ abstract class ProjectHandlerActivity :
 		editorViewModel.isInitializing = true
 	}
 
+	/**
+	 * @param failure why the initialization failed or, when [isSuccessful], how the sync failed that
+	 *   the saved model was opened in place of; null if none did.
+	 */
 	protected open fun postProjectInit(
 		isSuccessful: Boolean,
 		failure: TaskExecutionResult.Failure?,
@@ -2001,7 +2058,16 @@ abstract class ProjectHandlerActivity :
 		}
 
 		initialSetup()
-		setStatus(getString(string.msg_project_initialized))
+		// The build listener has already flashed a failed or stopped sync; keep it on the status line.
+		setStatus(
+			getString(
+				when (failure) {
+					null -> string.msg_project_initialized
+					BUILD_CANCELLED -> string.info_build_cancelled
+					else -> string.build_status_failed
+				},
+			),
+		)
 		editorViewModel.isInitializing = false
 		invalidateOptionsMenu()
 
@@ -2569,19 +2635,35 @@ abstract class ProjectHandlerActivity :
 								?: (result.cause as? SocketException?).let { err ->
 									val msg = err?.message ?: ""
 									when {
-										msg.contains("EPERM") -> getString(string.debugger_error_errno_eperm)
-										msg.contains("ECONNREFUSED") -> getString(string.debugger_error_errno_econnrefused)
-										else -> null
+										msg.contains("EPERM") -> {
+											getString(string.debugger_error_errno_eperm, getString(string.app_name))
+										}
+
+										msg.contains("ECONNREFUSED") -> {
+											getString(string.debugger_error_errno_econnrefused, getString(string.app_name))
+										}
+
+										else -> {
+											null
+										}
 									}
 								}
 								?: (result.cause as? ErrnoException? ?: result.cause?.cause as? ErrnoException?)?.let { err ->
 									when (err.errno) {
-										OsConstants.EPERM -> getString(string.debugger_error_errno_eperm)
-										OsConstants.ECONNREFUSED -> getString(string.debugger_error_errno_econnrefused)
-										else -> getString(R.string.debugger_error_errno, err.errno)
+										OsConstants.EPERM -> {
+											getString(string.debugger_error_errno_eperm, getString(string.app_name))
+										}
+
+										OsConstants.ECONNREFUSED -> {
+											getString(string.debugger_error_errno_econnrefused, getString(string.app_name))
+										}
+
+										else -> {
+											getString(R.string.debugger_error_errno, err.errno)
+										}
 									}
 								}
-								?: getString(R.string.debugger_error_debugger_startup_failure)
+								?: getString(R.string.debugger_error_debugger_startup_failure, getString(R.string.app_name))
 
 						append(msg)
 						append(System.lineSeparator())
@@ -2591,7 +2673,7 @@ abstract class ProjectHandlerActivity :
 						append(System.lineSeparator())
 					}
 
-					append(getString(R.string.debugger_error_suggestion_network_restriction))
+					append(getString(R.string.debugger_error_suggestion_network_restriction, getString(R.string.app_name)))
 				}
 
 			withContext(Dispatchers.Main) {

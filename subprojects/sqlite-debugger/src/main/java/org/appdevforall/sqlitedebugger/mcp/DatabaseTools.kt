@@ -14,22 +14,33 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 /**
- * The debugger's MCP tools, all read-only: they open server connections through [engine] with
- * `writable = false`, so SQLite's authorizer refuses a write whatever SQL a client sends. A tool
+ * The debugger's MCP tools. All but execute are read-only: they open server connections through
+ * [engine] with `writable = false`, so SQLite's authorizer refuses a write whatever SQL a client
+ * sends. execute (ADFA-7298) runs one statement that writes on a separate writable connection, in
+ * autocommit; on both, the authorizer refuses transactions, the PRAGMAs that would reach the
+ * app's own connections and every PRAGMA that sets a value (user_version on the writable one excepted).
+ * Read-only was a guard against accidents, not a security boundary (ADFA-7131, D11); the client decides
+ * which tools to allow. A tool
  * names a database by the path one of the app's own connections has open; any other path is
  * refused before the engine is called (opening a file Android's SQLite has open, with the
  * extension's SQLite, can corrupt it).
  *
- * One lock guards the cached server connections and every query, so tool calls run one at a time:
+ * One lock guards the cached server connections and every query, so statements run one at a time:
  * a slow query (up to [DEADLINE_MS]) makes the others wait. That is accepted: the debugger serves
- * one agent, and a connection per call would open the app's file many times over. The time limit
- * belongs to the POST ([McpProtocol] passes it in): it starts when the POST is handled and is shared
- * by every call of a batch, so waits for the lock count and the server gives up before the client
- * does; a call that waited at least half the limit says so in its error. A call that starts after
- * the limit fails at once, as the engine refuses to start a query past its deadline; the tools that
- * run no SQL (list_databases, list_connections, get_events) still answer, as they are quick.
+ * one agent, and a connection per call would open the app's file many times over. The tools that run
+ * no SQL (list_databases, list_connections, get_events) don't take it, so they answer while a query
+ * runs. The time limit belongs to the POST ([McpProtocol] passes it in): it starts when the POST is
+ * handled and is shared by every call of a batch, so waits for the lock count and the server gives up
+ * before the client does; a call that waited at least half the limit says so in its error. A call
+ * that starts after the limit fails at once, as the engine refuses to start a query past its deadline.
+ * When the client stops waiting (the call's [McpCancel] fires), a call waiting for the lock gives up and
+ * a running statement or index analysis is interrupted, so the next call need not wait for a result
+ * nobody will read; execute's write, once started, runs to its end. A tool that keeps one part's failure
+ * as text (get_stats, get_template_variables) still ends on a cancel.
  */
 class DatabaseTools internal constructor(
 	private val engine: DebugEngine,
@@ -37,12 +48,21 @@ class DatabaseTools internal constructor(
 	private val databaseDir: File?,
 	private val clock: () -> Long,
 	private val idleScheduler: IdleScheduler,
+	/**
+	 * get_template_variables' app and device objects, read on each call (the locale can change); null on the JVM.
+	 * Called outside the lock, so it must be quick and thread-safe.
+	 */
+	private val environment: () -> JSONObject? = { null },
+	/** One line per tool call: its name, timings and outcome. Never given SQL, arguments or results. */
+	private val log: (String) -> Unit = {},
 ) {
 	constructor(
 		engine: DebugEngine,
 		databaseDir: File? = null,
 		clock: () -> Long = System::currentTimeMillis,
-	) : this(engine, databaseDir, clock, TimerIdleScheduler())
+		environment: () -> JSONObject? = { null },
+		log: (String) -> Unit = {},
+	) : this(engine, databaseDir, clock, TimerIdleScheduler(), environment, log)
 
 	companion object {
 		const val DEFAULT_MAX_ROWS = 100
@@ -70,8 +90,27 @@ class DatabaseTools internal constructor(
 		const val EVENT_BATCH_BYTES = 256 * 1024
 		const val MAX_TABLES_FOR_COUNTS = 10
 
+		/** get_template_variables' limit on each list it reads (tables, columns, index columns, foreign key columns). */
+		const val MAX_TEMPLATE_ROWS = 20_000
+
+		/** Databases a library creates, by file name, and the library. */
+		val LIBRARY_DATABASES = mapOf("androidx.work.workdb" to "androidx.work")
+
+		/** The prefix of the triggers Room keeps an external-content FTS table in step with. */
+		const val ROOM_FTS_SYNC_PREFIX = "room_fts_content_sync_"
+
+		/** What get_template_variables says of a database it did not read because the call's time limit had passed. */
+		const val TIME_LIMIT_SKIP = "not read: the call's time limit passed before this database"
+
+		/** The tables Room's runtime creates itself (room-runtime 2.8.4: RoomMasterTable, InvalidationTracker); an app's `room_*` is not one. */
+		val ROOM_OWN_TABLES = setOf("room_master_table", "room_table_modification_log")
+		private val FTS_MODULES = setOf("fts3", "fts4", "fts5")
+
 		/** Bound values stop being recorded this long after the last get_events call. */
 		const val EVENTS_IDLE_MS = 60_000L
+
+		/** How often a call waiting for the lock checks whether it was cancelled or ran out of time. */
+		private const val LOCK_POLL_MS = 50L
 
 		/**
 		 * export's limit on one TEXT or BLOB value: higher than query's, as a cut value is wrong data in an export. A
@@ -128,9 +167,49 @@ class DatabaseTools internal constructor(
 		 * sqlitedbg.h, which says why); this text must follow it.
 		 */
 		const val NON_WAL_NOTE =
-			"On a database that is not in WAL mode a statement is stopped after 1.5 s (best effort: it can run up to about 3 s " +
-				"longer), so a long read does not block the app's own writes; use a narrower query or a LIMIT. A database in " +
-				"WAL mode has no such limit (the $DEADLINE_SECONDS s limit applies, also best effort)."
+			"On a database that is not in WAL mode a statement is stopped after 1.5 s of holding its lock (best effort; a wait " +
+				"of up to 3 s for the app's lock is not counted), so a long read does not block the app's own writes; use a " +
+				"narrower query or a LIMIT. A database in WAL mode has no such limit (the $DEADLINE_SECONDS s limit applies, also " +
+				"best effort)."
+
+		/**
+		 * Said by execute. The limit is the same C constant as [NON_WAL_NOTE]'s (sqlitedbg.h), applied to every write
+		 * whatever the journal mode: a write holds the database's write lock, which the app's own writes wait for.
+		 */
+		const val WRITE_NOTE =
+			"A statement is stopped and rolled back after 1.5 s of holding the database's write lock, waiting to commit " +
+				"included (best effort; a wait of up to 3 s for the app's lock before that is not counted), in every journal " +
+				"mode, so a long write does not make the app's own writes fail; change fewer rows per call."
+
+		/**
+		 * Said by execute: the rollbacks above are SQLite's and the limits are best effort, so an error is not always a
+		 * proof that nothing changed.
+		 */
+		const val COMMIT_UNCERTAIN_NOTE =
+			"Limits are best effort: a write cut at the row or size limit is committed in full, and an out-of-memory " +
+				"failure while building the result after the write finished can leave it committed, in which case the error " +
+				"says whether it was; if an error does not say the write was rolled back, check the data before repeating it."
+
+		/** Said by execute's description: the first write to a Room database is refused until acknowledged (ADFA-7299). */
+		const val ROOM_DESCRIPTION =
+			"The first write to a Room database (one with room_master_table) is refused with a warning until it is sent again " +
+				"with acknowledge_room true; later writes to it run without asking until the app restarts."
+
+		/**
+		 * Why a write to a Room database waits for acknowledge_room. Room records changes with TEMP triggers on its own
+		 * connection, which a write on the server's connection does not fire, and the debugger must not change how the app
+		 * behaves, so it does not make Room refresh (ADFA-7131, D6).
+		 */
+		const val ROOM_WARNING =
+			"Nothing was run: this is a Room database. Room learns about changes through triggers on its own connection, so it " +
+				"will not see a write from the debugger. Screens that observe this data (Flow, LiveData, Paging, " +
+				"InvalidationTracker) can show stale data, and the app's caches can keep old values, until the app queries again " +
+				"or restarts. Tell the user this; to write anyway, call execute again with acknowledge_room true. Later writes to " +
+				"this database then run without asking until the app restarts."
+
+		private const val READ_PRAGMAS_NOTE =
+			"table_info, table_xinfo, table_list, index_info, index_xinfo, index_list, foreign_key_list, " +
+				"foreign_key_check, integrity_check or quick_check (no setting can be changed)"
 
 		/** Server connections never load what the app registers on its own connections (see the README). */
 		private const val APP_FUNCTIONS_NOTE =
@@ -208,8 +287,33 @@ class DatabaseTools internal constructor(
 		fun quoteIdentifier(name: String) = "\"" + name.replace("\"", "\"\"") + "\""
 	}
 
-	private val lock = Any()
+	/** Guards [serverConnections] and every statement: see the class comment. */
+	private val lock = ReentrantLock()
 	private val serverConnections = HashMap<String, CachedConnection>()
+
+	/** execute's connections, apart from the read-only ones, so a read never runs where writes are allowed. */
+	private val writableConnections = HashMap<String, CachedConnection>()
+
+	/**
+	 * Room databases execute may write to without asking again (ADFA-7299): acknowledged once with
+	 * `acknowledge_room` in this server process. Guarded by [lock].
+	 */
+	private val roomAcknowledged = HashSet<String>()
+
+	/** The connection whose statement is running, for [onServerStopped] to interrupt. */
+	@Volatile private var runningConnection: ServerConnection? = null
+
+	/**
+	 * Set while [onServerStopped] runs: a statement about to start fails instead, as one already running is
+	 * interrupted. Set before [runningConnection] is read, and read after it is set, so one of the two sees the other.
+	 */
+	@Volatile private var stopping = false
+
+	/**
+	 * Guards the idle-client state below, apart from [lock] so get_events and the idle timer never wait for a
+	 * query. The engine's setClientConnected and setRowCapture are atomic stores, safe while a statement runs.
+	 */
+	private val stateLock = Any()
 	private var clientConnected = false
 	private var rowCapture = false
 	private var lastEventsCallMs = 0L
@@ -222,27 +326,103 @@ class DatabaseTools internal constructor(
 		val appConnectionIds: Set<Long>,
 	)
 
-	/** One tool call: its deadline, the POST's (or its own when none was set), and the time it has spent waiting for [lock]. */
+	/**
+	 * One tool call: its deadline, the POST's (or its own when none was set), the time it has spent waiting
+	 * for [lock], and its [cancel].
+	 */
 	private inner class Call(
 		postDeadline: Long?,
+		val cancel: McpCancel,
 	) {
 		val deadline = postDeadline ?: (clock() + DEADLINE_MS)
 		var waitedMs = 0L
 
+		/**
+		 * [ReentrantLock.tryLock] for one poll; a thread interrupt is a cancel, with the flag kept for the caller.
+		 * [before] is when the wait began, so the wait is counted on that exit too.
+		 */
+		private fun tryLockOrCancel(before: Long): Boolean =
+			try {
+				lock.tryLock(LOCK_POLL_MS, TimeUnit.MILLISECONDS)
+			} catch (e: InterruptedException) {
+				Thread.currentThread().interrupt()
+				waitedMs += clock() - before
+				throw cancelledError()
+			}
+
+		/** Runs [block] holding [lock]. Gives up waiting for it when the call is cancelled or its time is up. */
 		fun <T> locked(block: () -> T): T {
 			val before = clock()
-			return synchronized(lock) {
+			if (cancel.cancelled) throw cancelledError()
+			while (!tryLockOrCancel(before)) {
+				if (cancel.cancelled) {
+					waitedMs += clock() - before
+					throw cancelledError()
+				}
+				if (clock() >= deadline) {
+					// The same error as the engine's for a query that starts past its deadline.
+					waitedMs += clock() - before
+					val message = "the time limit passed before the query started"
+					val details = sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT)
+					throw if (waitedMs * 2 >= DEADLINE_MS) waitedTooLong(message, waitedMs, details) else McpToolError(message, details)
+				}
+			}
+			try {
 				waitedMs += clock() - before
-				block()
+				return block()
+			} finally {
+				lock.unlock()
 			}
 		}
 	}
 
+	/**
+	 * A cancel or a server stop: it ends the whole call, where a tool that reads several things keeps one
+	 * failure as that part's text and goes on.
+	 */
+	private fun endsCall(e: McpToolError) = e.details?.optBoolean("cancelled") == true || e.details?.optBoolean("server_stopping") == true
+
+	private fun stoppingError() =
+		McpToolError(
+			"The call was stopped: the server is stopping.",
+			sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT).put("server_stopping", true),
+		)
+
+	private fun cancelledError() =
+		McpToolError(
+			"The call was cancelled: the client stopped waiting for it.",
+			sqliteCodeDetails(DebugEngineException.SQLITE_INTERRUPT).put("cancelled", true),
+		)
+
+	private fun sqliteCodeDetails(code: Int) = JSONObject().put("sqlite_code", code)
+
+	/** The time-limit error of a call that spent at least half its limit waiting for [lock], for the agent to retry. */
+	private fun waitedTooLong(
+		message: String,
+		waited: Long,
+		details: JSONObject?,
+	) = McpToolError(
+		"$message (this call waited ${waited / 1000.0} s of its ${DEADLINE_MS / 1000} s for another tool " +
+			"call to finish; tool calls run one at a time, so retry it)",
+		details,
+	)
+
 	/** Closes the server connections and tells the engine no client is watching. Call when the server stops. */
 	fun onServerStopped() {
-		synchronized(lock) {
-			serverConnections.values.forEach { runCatching { it.connection.close() } }
-			serverConnections.clear()
+		// Stops a running statement first, so this doesn't wait for it.
+		stopping = true
+		runningConnection?.interrupt()
+		lock.lock()
+		try {
+			for (cache in listOf(serverConnections, writableConnections)) {
+				cache.values.forEach { runCatching { it.connection.close() } }
+				cache.clear()
+			}
+		} finally {
+			stopping = false
+			lock.unlock()
+		}
+		synchronized(stateLock) {
 			cancelPendingIdleCheck()
 			if (clientConnected) {
 				clientConnected = false
@@ -252,7 +432,7 @@ class DatabaseTools internal constructor(
 		}
 	}
 
-	/** Row recording costs the app time on every row it reads, so it is on only while a get_events client asks for rows. [lock] held. */
+	/** Row recording costs the app time on every row it reads, so it is on only while a get_events client asks for rows. [stateLock] held. */
 	private fun setRowCaptureLocked(on: Boolean) {
 		if (on == rowCapture) return
 		rowCapture = on
@@ -264,7 +444,7 @@ class DatabaseTools internal constructor(
 	 * expanding every statement costs memory, and nobody is reading. Checked on every tool call and
 	 * by a timer, so it also happens when no call comes.
 	 */
-	fun expireIdleClient() = synchronized(lock) { expireIdleClientLocked() }
+	fun expireIdleClient() = synchronized(stateLock) { expireIdleClientLocked() }
 
 	private fun expireIdleClientLocked() {
 		if (clientConnected && clock() - lastEventsCallMs >= EVENTS_IDLE_MS) {
@@ -274,21 +454,21 @@ class DatabaseTools internal constructor(
 		}
 	}
 
-	/** Cancels the pending check, and a check already running no longer reschedules. [lock] held. */
+	/** Cancels the pending check, and a check already running no longer reschedules. [stateLock] held. */
 	private fun cancelPendingIdleCheck() {
 		idleCheckGeneration++
 		cancelIdleCheck?.invoke()
 		cancelIdleCheck = null
 	}
 
-	/** At most one check is pending: each one cancels the one before it. [lock] held. */
+	/** At most one check is pending: each one cancels the one before it. [stateLock] held. */
 	private fun scheduleIdleCheck() {
 		cancelPendingIdleCheck()
 		val generation = idleCheckGeneration
 		cancelIdleCheck =
 			idleScheduler.schedule(EVENTS_IDLE_MS / 4) {
 				expireIdleClient()
-				synchronized(lock) {
+				synchronized(stateLock) {
 					if (clientConnected && idleCheckGeneration == generation) scheduleIdleCheck()
 				}
 			}
@@ -331,7 +511,8 @@ class DatabaseTools internal constructor(
 					"A result also stops at about " +
 					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cell bytes (has_more is then true), though the first row always " +
 					"comes back whole. Use offset to page. " +
-					"$PAGING_NOTE Writes are refused. $APP_FUNCTIONS_NOTE: read the rows or compute in plain SQL instead. $NON_WAL_NOTE",
+					"$PAGING_NOTE Writes are refused: use execute. A PRAGMA with an argument is refused unless it is " +
+					"$READ_PRAGMAS_NOTE. $APP_FUNCTIONS_NOTE: read the rows or compute in plain SQL instead. $NON_WAL_NOTE",
 				databaseSchema(
 					"sql" to prop("string", "The SQL statement."),
 					"args" to argsSchema(),
@@ -340,6 +521,51 @@ class DatabaseTools internal constructor(
 					required = listOf("sql"),
 				),
 			) { call, args -> query(call, args) },
+			tool(
+				"execute",
+				"Run a statement that writes",
+				"Runs one SQL statement that writes, such as INSERT, UPDATE, DELETE, CREATE, DROP, ALTER or " +
+					"PRAGMA user_version = n, on the app's database, in autocommit: it is committed at once and cannot be undone. " +
+					"Returns changes, the rows the statement itself inserted, updated or deleted (not those of triggers or " +
+					"foreign key actions), and 0 for one that changes no row, such as CREATE TABLE, and last_insert_rowid, " +
+					"the rowid of the last row it inserted into a rowid table, or null when it inserted none (an UPDATE, " +
+					"a WITHOUT ROWID table, an ignored row; rows inserted by triggers do not count). One statement per call; " +
+					"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused, so several statements cannot be made atomic. " +
+					"A statement that does not write is refused: use query. Rows the statement returns (from RETURNING, or an " +
+					"EXPLAIN of a write) come back as query returns them (columns, column_types, rows, storage_classes, " +
+					"has_more, truncated_cells, truncated_cell_indexes), at " +
+					"most max_rows (default $DEFAULT_MAX_ROWS, at most $MAX_ROWS) and about " +
+					"${MAX_TOTAL_BYTES / (1024 * 1024)} MiB of cells; $CUT_CELLS_NOTE Every change is committed whatever is returned: " +
+					"has_more true means the statement returned more rows than came back, and the omitted rows cannot be " +
+					"recovered from this result or paged (that would write again); a follow-up query returns them only if the " +
+					"data still exists, which it does not after a DELETE. With RETURNING, SQLite makes every change before the " +
+					"first row comes back, so the time limit covers the whole write. A statement that fails returns no rows, " +
+					"and SQLite rolls back " +
+					"its changes, except that FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows " +
+					"changed before the failing one; the error then says how many were kept. Rows written by triggers or " +
+					"foreign key actions may also be kept, even when the error counts none, so check the data before " +
+					"retrying a failed write. $COMMIT_UNCERTAIN_NOTE " +
+					"Foreign keys are enforced here whatever the app's own connections do: ON DELETE and ON UPDATE actions " +
+					"run, and a write the app could make with foreign keys off may be refused. " +
+					"Also refused: ATTACH, every PRAGMA that takes a value except user_version (no setting can be " +
+					"changed), and PRAGMA locking_mode, busy_timeout, query_only, writable_schema, the heap limits and " +
+					"temp_store_directory in any form, as they would reach the app's own connections. $WRITE_NOTE " +
+					"The app is not told about the change: a screen showing this data may stay " +
+					"stale until it reads it again. $ROOM_DESCRIPTION $APP_FUNCTIONS_NOTE.",
+				databaseSchema(
+					"sql" to prop("string", "The SQL statement."),
+					"args" to argsSchema(),
+					"max_rows" to
+						prop("integer", "Rows to return, from RETURNING or EXPLAIN. Default $DEFAULT_MAX_ROWS, at most $MAX_ROWS."),
+					"acknowledge_room" to
+						prop(
+							"boolean",
+							"Set to true, after telling the user, to write to a Room database: Room's observers will not see the change.",
+						),
+					required = listOf("sql"),
+				),
+				readOnly = false,
+			) { call, args -> execute(call, args) },
 			tool(
 				"explain_query_plan",
 				"Explain a query plan",
@@ -400,6 +626,39 @@ class DatabaseTools internal constructor(
 					required = listOf("sql"),
 				),
 			) { call, args -> suggestIndexes(call, args) },
+			tool(
+				"get_template_variables",
+				"Get template variables",
+				"Returns, in one call, what a SQL template (.read with a Pebble template, rendered by Code on the Go) can use " +
+					"without reading the app's rows: app (package, version_name, version_code) and device (api_level, abi, abis, " +
+					"locale), then for each database the app has open (or only database): path, name, library (the library " +
+					"that owns it, such as androidx.work, recognised by file name; else null), user_version, journal_mode, " +
+					"page_size, page_count; tables, each with type (table, virtual or shadow, the last for the tables a " +
+					"virtual table such as FTS keeps its data in), without_rowid, column_count, columns (name, declared_type, " +
+					"not_null, default as SQL text, primary_key: its position in the key from 1, else 0, generated), " +
+					"primary_key (column names), indexes (name, unique, origin: c CREATE INDEX, u UNIQUE, pk PRIMARY KEY; " +
+					"partial; columns, null for an expression) and foreign_keys (table, from, to: null names the parent's " +
+					"primary key, on_update, on_delete) and error (null, or why this table's columns, indexes or foreign keys could not " +
+					"be read, as for a virtual table whose module the server lacks; those lists are then empty); views (name) and " +
+					"triggers (name, table); fts_tables (virtual tables using " +
+					"fts3, fts4 or fts5); has_sqlite_sequence; and room, null unless the database has room_master_table: " +
+					"schema_version (user_version), identity_hash, own_tables (room_master_table and room_table_modification_log, " +
+					"when present) and fts_sync_triggers " +
+					"(room_fts_content_sync_ triggers). sqlite_ tables are left out. A database that cannot be read is in " +
+					"errors with the message, and so is each database left unread because the call's time limit passed " +
+					"(\"not read: ...\"). truncated is true when a list stopped at $MAX_TEMPLATE_ROWS rows, or when a value " +
+					"(a name, declared type or default) was longer than ${MAX_SCHEMA_SQL_BYTES / 1024} KiB and was cut. Row counts " +
+					"and other reads of the data are not here: a template calls them as functions. The lists are read in separate " +
+					"queries, so they are not one snapshot: if the app changes its schema during the call, a list can miss a row or " +
+					"repeat one, or disagree with another list. $NON_WAL_NOTE",
+				JSONObject()
+					.put("type", "object")
+					.put("additionalProperties", false)
+					.put(
+						"properties",
+						JSONObject().put("database", prop("string", "Only this database, as list_databases gives it. Default: all.")),
+					).put("required", JSONArray()),
+			) { call, args -> getTemplateVariables(call, args) },
 			tool(
 				"lint_foreign_keys",
 				"Check foreign key indexes",
@@ -487,13 +746,16 @@ class DatabaseTools internal constructor(
 					"end. " +
 					"With include_rows true (the default), the app's statements " +
 					"after the call also record their first $EVENT_ROWS_PER_STATEMENT rows as row events: row_number (from 1), " +
-					"column_count, values, storage_classes, cut_values (indexes of values over the $EVENT_VALUE_BYTES-byte " +
-					"limit: a TEXT keeps at most its first $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so " +
-					"its hex is empty and its bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of " +
-					"cut_values); a row's data stops at ${EVENT_ROW_BYTES / 1024} KiB, and then values holds fewer " +
-					"than column_count and truncated is true. A profile's rows_cut says rows went unrecorded past the limit. " +
+					"column_count, values, storage_classes, cut_values (indexes of values cut, by the $EVENT_VALUE_BYTES-byte " +
+					"limit or by the room left in the row's ${EVENT_ROW_BYTES / 1024} KiB: a TEXT keeps the first bytes that " +
+					"fit, at most $EVENT_VALUE_BYTES bytes, and none past 1 MiB; a BLOB keeps none, so its hex is empty and its " +
+					"bytes 0) and cut_sizes (each cut value's whole size in bytes, in the order of cut_values); a row's data " +
+					"stops at ${EVENT_ROW_BYTES / 1024} KiB, so the value that reaches it can be cut and the columns after it " +
+					"left out (values then holds fewer than column_count); truncated is true either way. A profile's rows_cut " +
+					"says rows went unrecorded past the limit. " +
 					"$VALUES_NOTE Recording rows costs the app a few microseconds a row, so pass include_rows false when you need " +
-					"only the SQL; it then stops, and row events are left out.",
+					"only the SQL; it then stops, and row events are left out. Recording is one switch shared by every client: the " +
+					"latest get_events call, from any client, sets it for all of them.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)
@@ -514,11 +776,28 @@ class DatabaseTools internal constructor(
 		title: String,
 		description: String,
 		inputSchema: JSONObject = JSONObject().put("type", "object").put("properties", JSONObject()).put("additionalProperties", false),
+		readOnly: Boolean = true,
 		run: (Call, JSONObject) -> JSONObject,
-	) = McpTool(name, title, description, inputSchema, readOnly = true, run = { args, deadline ->
-		val call = Call(deadline)
-		call.locked { expireIdleClientLocked() }
-		run(call, args)
+	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = !readOnly, run = { args, deadline, cancel ->
+		val call = Call(deadline, cancel)
+		val start = clock()
+		synchronized(stateLock) { expireIdleClientLocked() }
+		var outcome = "error"
+		try {
+			run(call, args).also { outcome = "ok" }
+		} catch (e: McpToolError) {
+			outcome =
+				when {
+					e.details?.optBoolean("cancelled") == true -> "cancelled"
+					e.details?.optBoolean("server_stopping") == true -> "server stopping"
+					e.details?.optInt("sqlite_code") == DebugEngineException.SQLITE_INTERRUPT -> "time limit"
+					else -> "error"
+				}
+			throw e
+		} finally {
+			val total = clock() - start
+			log("$name: waited ${call.waitedMs} ms for the lock, ran ${total - call.waitedMs} ms, $outcome")
+		}
 	})
 
 	private fun prop(
@@ -633,6 +912,57 @@ class DatabaseTools internal constructor(
 		return out
 	}
 
+	private fun execute(
+		call: Call,
+		args: JSONObject,
+	): JSONObject {
+		val sql = stringArg(args, "sql")
+		val bind = bindArgs(args)
+		val maxRows = intArg(args, "max_rows", DEFAULT_MAX_ROWS.toLong(), 1, MAX_ROWS.toLong()).toInt()
+		val acknowledge =
+			when (val v = args.opt("acknowledge_room")) {
+				null, JSONObject.NULL -> false
+				is Boolean -> v
+				else -> throw McpToolError("acknowledge_room must be true or false.")
+			}
+		val path = checkedPath(call, args)
+		if (!call.locked { path in roomAcknowledged } && isRoomDatabase(call, path)) {
+			if (!acknowledge) {
+				throw McpToolError(ROOM_WARNING, JSONObject().put("room", true).put("acknowledge_with", "acknowledge_room"))
+			}
+			call.locked { roomAcknowledged += path }
+		}
+		val limits = QueryLimits(maxRows, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+		val result = withConnection(call, path, writable = true) { it.execute(sql, bind.values, bind.names, limits, call.deadline) }
+		// Rows only for a statement with result columns (RETURNING, EXPLAIN); there is no offset to page with.
+		val out =
+			if (result.rows.columns.isEmpty()) {
+				JSONObject()
+			} else {
+				encodeResult(result.rows, 0).also {
+					it.remove("offset")
+					it.remove("next_offset")
+				}
+			}
+		return out
+			.put("changes", encodeLong(result.changes))
+			.put("last_insert_rowid", result.lastInsertRowid?.let { encodeLong(it) } ?: JSONObject.NULL)
+	}
+
+	/** Room creates room_master_table in every database it opens; read on the read-only connection. */
+	private fun isRoomDatabase(
+		call: Call,
+		path: String,
+	): Boolean =
+		runChecked(
+			call,
+			path,
+			"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'room_master_table'",
+			Bind.NONE,
+			0,
+			QueryLimits(1, MAX_TEXT_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES),
+		).rows.isNotEmpty()
+
 	private fun explain(
 		call: Call,
 		args: JSONObject,
@@ -692,6 +1022,8 @@ class DatabaseTools internal constructor(
 							limits,
 						).rows.firstOrNull()?.firstOrNull()
 					} catch (e: McpToolError) {
+						// One table's failure is its count's text; a cancel or a server stop ends the call.
+						if (endsCall(e)) throw e
 						e.message
 					}
 				counts.put(t, encodeValue(n))
@@ -747,6 +1079,7 @@ class DatabaseTools internal constructor(
 			}
 			out.put("schema_objects", objects).put("schema_size", schemaSize)
 		} catch (e: McpToolError) {
+			if (endsCall(e)) throw e
 			out.put(
 				"dbinfo_unavailable",
 				"Some .dbinfo fields could not be read (${e.message}), so they and the header fields are left out.",
@@ -760,6 +1093,7 @@ class DatabaseTools internal constructor(
 					.firstOrNull()
 					?.firstOrNull()
 			} catch (e: McpToolError) {
+				if (endsCall(e)) throw e
 				// not only a missing sqlite_dbpage: the time limit or a lock fails the read too
 				out.put("header_unavailable", "Page 1 could not be read (${e.message}), so the header fields are left out.")
 				return
@@ -800,7 +1134,7 @@ class DatabaseTools internal constructor(
 		val sql = stringArg(args, "sql")
 		val sample = intArg(args, "sample", 0, 0, 100).toInt()
 		val path = checkedPath(call, args)
-		val result = onConnection(call, path) { it.suggestIndexes(sql, sample, call.deadline) }
+		val result = withConnection(call, path, writable = false) { it.suggestIndexes(sql, sample, call.deadline) }
 
 		fun lines(text: String?) = JSONArray(text?.lines()?.map { it.trimEnd() }?.filter { it.isNotEmpty() } ?: emptyList<String>())
 		val statements = JSONArray()
@@ -917,6 +1251,444 @@ class DatabaseTools internal constructor(
 			out.put(item)
 		}
 		return JSONObject().put("foreign_keys", out).put("uncovered", uncovered).put("truncated", list.hasMore)
+	}
+
+	private fun getTemplateVariables(
+		call: Call,
+		args: JSONObject,
+	): JSONObject {
+		val paths =
+			if (args.opt("database") == null || args.opt("database") == JSONObject.NULL) {
+				knownPaths(engine.connections()).sorted()
+			} else {
+				listOf(checkedPath(call, args))
+			}
+		val out = JSONObject()
+		val env = environment()
+		out.put("app", env?.optJSONObject("app") ?: JSONObject.NULL)
+		out.put("device", env?.optJSONObject("device") ?: JSONObject.NULL)
+		val databases = JSONArray()
+		val errors = JSONArray()
+		var truncated = false
+		for ((i, path) in paths.withIndex()) {
+			try {
+				val db = TemplateReader(call, path)
+				databases.put(db.read())
+				truncated = truncated || db.truncated
+			} catch (e: McpToolError) {
+				if (endsCall(e)) throw e
+				errors.put(JSONObject().put("database", path).put("error", e.message))
+				if (clock() >= call.deadline) {
+					// Past the time limit every later database fails the same way: stop, as the call is over, but say which were left.
+					for (skipped in paths.drop(i + 1)) errors.put(JSONObject().put("database", skipped).put("error", TIME_LIMIT_SKIP))
+					break
+				}
+			} catch (e: InterruptedException) {
+				throw e
+			} catch (e: Exception) {
+				// One database's odd answer (a value of another type, say) must not lose the others. An Error still propagates.
+				errors.put(JSONObject().put("database", path).put("error", "${e.javaClass.simpleName}: ${e.message}"))
+			}
+		}
+		return out
+			.put("databases", databases)
+			.put("errors", errors)
+			.put("truncated", truncated)
+	}
+
+	/** get_template_variables for one database. */
+	private inner class TemplateReader(
+		val call: Call,
+		val path: String,
+	) {
+		var truncated = false
+
+		// Names, declared types, defaults and CREATE VIRTUAL TABLE statements as long as get_schema reads a statement:
+		// query's 4 KiB would cut a long DEFAULT literal, which a template splices into SQL.
+		private val limits = QueryLimits(MAX_ROWS, MAX_SCHEMA_SQL_BYTES, MAX_BLOB_BYTES, MAX_TOTAL_BYTES)
+
+		/**
+		 * Every row of [sql], page by page, up to [MAX_TEMPLATE_ROWS]. A value cut at the text limit sets [truncated] unless
+		 * [cutIsWhole] says the cut part is all this reads of it (row, column).
+		 */
+		private fun rows(
+			sql: String,
+			cutIsWhole: (List<Any?>, Int) -> Boolean = { _, _ -> false },
+		): List<List<Any?>> {
+			val all = ArrayList<List<Any?>>()
+			while (true) {
+				val page = runChecked(call, path, sql, Bind.NONE, all.size.toLong(), limits)
+				for (cell in page.truncatedCellIndexes) {
+					val row = (cell / page.columns.size).toInt()
+					if (!cutIsWhole(page.rows[row], (cell % page.columns.size).toInt())) truncated = true
+				}
+				all.addAll(page.rows)
+				// Pages need not end on the cap (a page stops early at the byte budget), so the last one can cross it too.
+				if (all.size > MAX_TEMPLATE_ROWS || (all.size == MAX_TEMPLATE_ROWS && page.hasMore)) {
+					truncated = true
+					return all.subList(0, MAX_TEMPLATE_ROWS)
+				}
+				if (!page.hasMore) return all
+				if (page.rows.isEmpty()) {
+					// More was promised but none came: the list may be short.
+					truncated = true
+					return all
+				}
+			}
+		}
+
+		/**
+		 * Reads one list that joins `pragma_table_list` to a per-table pragma, handing each row to [onRow]. [sql] takes an
+		 * extra condition on `t.name` (empty for every table). A table the pragma cannot read (a virtual table whose module
+		 * this connection lacks fails with "no such module") would fail the whole join and blank the database, so when the
+		 * join fails each table is read alone and only the one that fails loses this list, with the message in its `error`.
+		 * Nothing from a failed attempt is handed over: [rows] returns only a whole list.
+		 */
+		private fun readPerTable(
+			tables: Map<String, TemplateTable>,
+			sql: (String) -> String,
+			onRow: (List<Any?>) -> Unit,
+		) {
+			try {
+				rows(sql("")).forEach(onRow)
+			} catch (e: McpToolError) {
+				// Past the time limit, or for a failure no single table caused (a dropped connection, an unknown database,
+				// corruption), the database is in errors as before: reading each table would only repeat the failure.
+				if (clock() >= call.deadline || !isPerTableFailure(e)) throw e
+				var failed = 0
+				var first: McpToolError? = null
+				// The row cap is for the list, not for each table: what the tables read so far counts.
+				var total = 0
+				for (table in tables.values) {
+					val remaining = MAX_TEMPLATE_ROWS - total
+					if (remaining <= 0) {
+						truncated = true
+						break
+					}
+					try {
+						val got = rows(sql(" AND t.name = '${table.name.replace("'", "''")}'"))
+						val use =
+							if (got.size > remaining) {
+								truncated = true
+								got.subList(0, remaining)
+							} else {
+								got
+							}
+						use.forEach(onRow)
+						total += use.size
+					} catch (inner: McpToolError) {
+						// A lock, corruption or the time limit is the database's failure, as for the all-tables query.
+						if (clock() >= call.deadline || !isPerTableFailure(inner)) throw inner
+						failed++
+						if (first == null) first = inner
+						if (table.error == null) table.error = inner.message ?: "could not be read"
+					}
+				}
+				// Every table failing is a failure of the database, not of some tables.
+				if (failed > 0 && failed == tables.size) throw first!!
+			}
+		}
+
+		/**
+		 * True for what one table's pragma can raise alone: SQLite's generic error (code 1) for a virtual table whose module
+		 * this connection lacks ("no such module: fts4") or whose constructor fails ("vtable constructor failed").
+		 */
+		private fun isPerTableFailure(e: McpToolError): Boolean =
+			e.details?.optInt("sqlite_code") == 1 &&
+				Regex("no such module|vtable constructor|virtual table", RegexOption.IGNORE_CASE).containsMatchIn(e.message ?: "")
+
+		private fun pragma(name: String) = runChecked(call, path, "PRAGMA $name", Bind.NONE, 0, limits).rows.firstOrNull()?.firstOrNull()
+
+		fun read(): JSONObject {
+			val userVersion = pragma("user_version")
+			val db =
+				JSONObject()
+					.put("path", path)
+					.put("name", File(path).name)
+					.put("library", LIBRARY_DATABASES[File(path).name] ?: JSONObject.NULL)
+					.put("user_version", encodeValue(userVersion))
+					.put("journal_mode", encodeValue(pragma("journal_mode")))
+					.put("page_size", encodeValue(pragma("page_size")))
+					.put("page_count", encodeValue(pragma("page_count")))
+
+			val tables = LinkedHashMap<String, TemplateTable>()
+			var hasSqliteSequence = false
+			for (row in rows("SELECT name, type, wr FROM pragma_table_list WHERE schema = 'main' AND type <> 'view' ORDER BY name")) {
+				val name = row[0] as String
+				if (name == "sqlite_sequence") hasSqliteSequence = true
+				if (isInternal(name)) continue
+				tables[name] = TemplateTable(name, row[1] as String, row[2] == 1L)
+			}
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, c.name, c.type, c.\"notnull\", c.dflt_value, c.pk, c.hidden FROM pragma_table_list AS t, " +
+						"pragma_table_xinfo(t.name, t.schema) AS c WHERE t.schema = 'main' AND t.type <> 'view'$only ORDER BY t.name, c.cid"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
+				// hidden 1 is a virtual table's hidden column (such as FTS's own); 2 and 3 are generated columns.
+				val hidden = row[6] as Long
+				if (hidden == 1L) return@readPerTable
+				table.columns +=
+					JSONObject()
+						.put("name", row[1])
+						.put("declared_type", row[2])
+						.put("not_null", row[3] == 1L)
+						.put("default", row[4] ?: JSONObject.NULL)
+						.put("primary_key", row[5])
+						.put("generated", hidden >= 2L)
+				val pk = row[5] as Long
+				if (pk > 0) table.primaryKey += (pk to row[1] as String)
+			}
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, il.name, il.\"unique\", il.origin, il.partial, ii.name FROM pragma_table_list AS t, " +
+						"pragma_index_list(t.name, t.schema) AS il, pragma_index_xinfo(il.name, t.schema) AS ii " +
+						"WHERE t.schema = 'main' AND t.type IN ('table', 'shadow') AND ii.key = 1$only ORDER BY t.name, il.name, ii.seqno"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
+				val name = row[1] as String
+				val index =
+					table.indexes.getOrPut(name) {
+						JSONObject()
+							.put("name", name)
+							.put("unique", row[2] == 1L)
+							.put("origin", row[3])
+							.put("partial", row[4] == 1L)
+							.put("columns", JSONArray())
+					}
+				index.getJSONArray("columns").put(row[5] ?: JSONObject.NULL)
+			}
+			readPerTable(
+				tables,
+				{ only ->
+					"SELECT t.name, f.id, f.\"table\", f.\"from\", f.\"to\", f.on_update, f.on_delete FROM pragma_table_list AS t, " +
+						"pragma_foreign_key_list(t.name, t.schema) AS f WHERE t.schema = 'main' AND t.type = 'table'$only " +
+						"ORDER BY t.name, f.id, f.seq"
+				},
+			) { row ->
+				val table = tables[row[0] as String] ?: return@readPerTable
+				val key =
+					table.foreignKeys.getOrPut(row[1] as Long) {
+						JSONObject()
+							.put("table", row[2])
+							.put("from", JSONArray())
+							.put("to", JSONArray())
+							.put("on_update", row[5])
+							.put("on_delete", row[6])
+					}
+				key.getJSONArray("from").put(row[3])
+				key.getJSONArray("to").put(row[4] ?: JSONObject.NULL)
+			}
+
+			val views = JSONArray()
+			val triggers = JSONArray()
+			val ftsTables = JSONArray()
+			val ftsSyncTriggers = JSONArray()
+			// A virtual table's module is the word after USING: only that is read of the statement, so a statement cut past it
+			// gives the whole answer.
+			for (row in rows(
+				"SELECT type, name, tbl_name, CASE WHEN type = 'table' THEN sql END FROM sqlite_master " +
+					"WHERE type IN ('view', 'trigger') OR (type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%') ORDER BY type, name",
+			) { row, column -> column == 3 && virtualModule(row[3] as String?) != null }) {
+				val name = row[1] as String
+				when (row[0]) {
+					"view" -> {
+						views.put(JSONObject().put("name", name))
+					}
+
+					"trigger" -> {
+						triggers.put(JSONObject().put("name", name).put("table", row[2]))
+						if (name.startsWith(ROOM_FTS_SYNC_PREFIX)) ftsSyncTriggers.put(name)
+					}
+
+					"table" -> {
+						if (virtualModule(row[3] as String?)?.lowercase() in FTS_MODULES) ftsTables.put(name)
+					}
+				}
+			}
+
+			db.put("tables", JSONArray(tables.values.map { it.toJson() }))
+			db.put("views", views)
+			db.put("triggers", triggers)
+			db.put("fts_tables", ftsTables)
+			db.put("has_sqlite_sequence", hasSqliteSequence)
+			db.put(
+				"room",
+				if (isRoomMasterTable(tables["room_master_table"])) {
+					// Room writes its one row with id 42 (RoomMasterTable.DEFAULT_ID).
+					val hash =
+						runChecked(call, path, "SELECT identity_hash FROM room_master_table WHERE id = 42", Bind.NONE, 0, limits)
+							.rows
+							.firstOrNull()
+							?.firstOrNull()
+					JSONObject()
+						.put("schema_version", encodeValue(userVersion))
+						.put("identity_hash", hash ?: JSONObject.NULL)
+						.put("own_tables", JSONArray(tables.keys.filter { it in ROOM_OWN_TABLES }))
+						.put("fts_sync_triggers", ftsSyncTriggers)
+				} else {
+					JSONObject.NULL
+				},
+			)
+			return db
+		}
+
+		private fun isInternal(name: String) = name.regionMatches(0, "sqlite_", 0, 7, ignoreCase = true)
+
+		/**
+		 * Room's table, by its shape too: an app's own `room_master_table` without the `id` and `identity_hash` columns
+		 * would fail the identity read and with it the whole database, so it is left as an ordinary table.
+		 */
+		private fun isRoomMasterTable(table: TemplateTable?): Boolean {
+			val columns = table?.columns?.map { it.optString("name") } ?: return false
+			return "id" in columns && "identity_hash" in columns
+		}
+	}
+
+	private class TemplateTable(
+		val name: String,
+		val type: String,
+		val withoutRowid: Boolean,
+	) {
+		val columns = mutableListOf<JSONObject>()
+		val primaryKey = mutableListOf<Pair<Long, String>>()
+		val indexes = LinkedHashMap<String, JSONObject>()
+		val foreignKeys = LinkedHashMap<Long, JSONObject>()
+
+		/** Why a list of this table could not be read (a virtual table whose module is missing, say), else null. */
+		var error: String? = null
+
+		fun toJson(): JSONObject =
+			JSONObject()
+				.put("name", name)
+				.put("type", type)
+				.put("without_rowid", withoutRowid)
+				.put("column_count", columns.size)
+				.put("columns", JSONArray(columns))
+				.put("primary_key", JSONArray(primaryKey.sortedBy { it.first }.map { it.second }))
+				.put("indexes", JSONArray(indexes.values))
+				.put("foreign_keys", JSONArray(foreignKeys.values))
+				.put("error", error ?: JSONObject.NULL)
+	}
+
+	/**
+	 * The module of a CREATE VIRTUAL TABLE statement: the name after the table's name and USING, without the quotes SQLite
+	 * allows around it, or null. Read with SQLite's token rules (sqlite_master keeps the text as written): comments may sit
+	 * wherever a space may, and a bare name may hold any non-ASCII character or a `$` after its first, so a quoted table
+	 * name holding "USING" is not read as the module.
+	 */
+	private fun virtualModule(sql: String?): String? {
+		if (sql == null) return null
+		val tokens = SqlTokens(sql)
+		for (keyword in listOf("CREATE", "VIRTUAL", "TABLE")) if (!tokens.next().isKeyword(keyword)) return null
+		var name = tokens.next()
+		if (name.isKeyword("IF")) {
+			if (!tokens.next().isKeyword("NOT") || !tokens.next().isKeyword("EXISTS")) return null
+			name = tokens.next()
+		}
+		if (name?.name == null) return null
+		var after = tokens.next()
+		if (after?.punctuation == '.') {
+			if (tokens.next()?.name == null) return null
+			after = tokens.next()
+		}
+		if (!after.isKeyword("USING")) return null
+		return tokens.next()?.name
+	}
+
+	/** One token: a name (bare or quoted; [bare] says which) or one punctuation character. */
+	private class SqlToken(
+		val name: String?,
+		val bare: Boolean,
+		val punctuation: Char?,
+	)
+
+	private fun SqlToken?.isKeyword(word: String) = this != null && bare && name.equals(word, ignoreCase = true)
+
+	/** Names and punctuation of SQL text as SQLite's tokenizer splits them, skipping spaces and comments. */
+	private class SqlTokens(
+		private val sql: String,
+	) {
+		private var at = 0
+
+		/** The next token, or null at the end or inside an unterminated quote. */
+		fun next(): SqlToken? {
+			skipSpace()
+			if (at >= sql.length) return null
+			val c = sql[at]
+			return when {
+				c == '"' || c == '\'' || c == '`' -> {
+					quoted(c, c)
+				}
+
+				c == '[' -> {
+					quoted('[', ']')
+				}
+
+				isIdChar(c) && c !in '0'..'9' && c != '$' -> {
+					val start = at
+					while (at < sql.length && isIdChar(sql[at])) at++
+					SqlToken(sql.substring(start, at), bare = true, punctuation = null)
+				}
+
+				else -> {
+					at++
+					SqlToken(null, bare = false, punctuation = c)
+				}
+			}
+		}
+
+		/** A quoted name; the closing quote doubled stands for itself, except in [ ]. */
+		private fun quoted(
+			open: Char,
+			close: Char,
+		): SqlToken? {
+			val out = StringBuilder()
+			at++
+			while (at < sql.length) {
+				val c = sql[at++]
+				if (c != close) {
+					out.append(c)
+				} else if (open != '[' && at < sql.length && sql[at] == close) {
+					out.append(c)
+					at++
+				} else {
+					return SqlToken(out.toString(), bare = false, punctuation = null)
+				}
+			}
+			return null
+		}
+
+		private fun skipSpace() {
+			while (at < sql.length) {
+				when {
+					sql[at].isWhitespace() -> {
+						at++
+					}
+
+					sql.startsWith("--", at) -> {
+						val end = sql.indexOf('\n', at)
+						at = if (end < 0) sql.length else end + 1
+					}
+
+					sql.startsWith("/*", at) -> {
+						val end = sql.indexOf("*/", at + 2)
+						at = if (end < 0) sql.length else end + 2
+					}
+
+					else -> {
+						return
+					}
+				}
+			}
+		}
+
+		/** SQLite's IdChar: ASCII letters, digits, `_`, `$`, and every non-ASCII character. */
+		private fun isIdChar(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '$' || c.code >= 0x80
 	}
 
 	/**
@@ -1640,7 +2412,7 @@ class DatabaseTools internal constructor(
 				else -> throw McpToolError("include_rows must be true or false.")
 			}
 		val otherRun = run != null && run != engine.runId
-		synchronized(lock) {
+		synchronized(stateLock) {
 			lastEventsCallMs = clock()
 			setRowCaptureLocked(includeRows)
 			if (!clientConnected) {
@@ -1791,12 +2563,13 @@ class DatabaseTools internal constructor(
 		bind: Bind,
 		offset: Long,
 		limits: QueryLimits,
-	): QueryResult = onConnection(call, path) { it.query(sql, bind.values, bind.names, offset, limits, call.deadline) }
+	): QueryResult = withConnection(call, path, writable = false) { it.query(sql, bind.values, bind.names, offset, limits, call.deadline) }
 
 	/** Runs [block] on the cached server connection to [path], opening it if needed, under [lock]. */
-	private fun <T> onConnection(
+	private fun <T> withConnection(
 		call: Call,
 		path: String,
+		writable: Boolean,
 		block: (ServerConnection) -> T,
 	): T =
 		call.locked {
@@ -1804,27 +2577,41 @@ class DatabaseTools internal constructor(
 				val live = engine.connections()
 				dropStaleServerConnections(live)
 				val conn =
-					serverConnections
+					(if (writable) writableConnections else serverConnections)
 						.getOrPut(path) {
 							// checkedPath looked at an earlier snapshot: the app may have closed, or begun closing, its
 							// last connection to this path since, and the server never opens a database the app doesn't
 							// have open. knownPaths skips closing connections too; this re-check covers the gap since its snapshot.
 							val ids = live.filter { it.path == path && !it.closing }.map { it.id }.toSet()
 							if (ids.isEmpty()) throw unknownDatabase(path, knownPaths(live))
-							CachedConnection(engine.openServerConnection(path, writable = false), ids)
+							CachedConnection(engine.openServerConnection(path, writable), ids)
 						}.connection
-				block(conn)
+				runningConnection = conn
+				try {
+					if (stopping) throw stoppingError()
+					// A cancel from here on reaches the statement: the engine keeps one that comes before it starts.
+					// Once this block is closed no cancel action runs, so clearInterrupt drops any it left behind.
+					try {
+						call.cancel.onCancel { conn.interrupt() }.use {
+							if (call.cancel.cancelled) throw cancelledError()
+							block(conn)
+						}
+					} finally {
+						conn.clearInterrupt()
+					}
+				} finally {
+					runningConnection = null
+				}
 			} catch (e: DebugEngineException) {
 				val error = engineError(e)
+				// Only an interrupted statement counts as cancelled: one that finished first keeps its own result or error.
+				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && call.cancel.cancelled) throw cancelledError()
+				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && stopping) throw stoppingError()
 				// The time limit counts the call's waits for the lock, so a quick query can run out of time
 				// behind a slow call: say so, for the agent to retry, not simplify it.
 				val waited = call.waitedMs
 				if (e.sqliteCode == DebugEngineException.SQLITE_INTERRUPT && waited * 2 >= DEADLINE_MS) {
-					throw McpToolError(
-						"${error.message} (this call waited ${waited / 1000.0} s of its ${DEADLINE_MS / 1000} s for another tool " +
-							"call to finish; tool calls run one at a time, so retry it)",
-						error.details,
-					)
+					throw waitedTooLong(error.message ?: "", waited, error.details)
 				}
 				throw error
 			}
@@ -1837,19 +2624,21 @@ class DatabaseTools internal constructor(
 	 * has any more, or only new ones, is stale. Call with [lock] held.
 	 */
 	private fun dropStaleServerConnections(live: List<AppConnection>) {
-		val it = serverConnections.entries.iterator()
-		while (it.hasNext()) {
-			val (path, cached) = it.next()
-			val ids = live.filter { c -> c.path == path && !c.closing }.map { c -> c.id }
-			if (ids.none { id -> id in cached.appConnectionIds }) {
-				runCatching { cached.connection.close() }
-				it.remove()
+		for (cache in listOf(serverConnections, writableConnections)) {
+			val it = cache.entries.iterator()
+			while (it.hasNext()) {
+				val (path, cached) = it.next()
+				val ids = live.filter { c -> c.path == path && !c.closing }.map { c -> c.id }
+				if (ids.none { id -> id in cached.appConnectionIds }) {
+					runCatching { cached.connection.close() }
+					it.remove()
+				}
 			}
 		}
 	}
 
 	private fun engineError(e: DebugEngineException) =
-		McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", JSONObject().put("sqlite_code", e.sqliteCode))
+		McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", sqliteCodeDetails(e.sqliteCode))
 
 	private fun stringArg(
 		args: JSONObject,
