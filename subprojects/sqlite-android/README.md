@@ -13,7 +13,7 @@ requery's latest release, 3.49.0, ships SQLite 3.49.0, and requery has released 
 - `upstream/sqlite/`: `sqlite3.c`, `sqlite3.h` and `sqlite3ext.h` from the SQLite 3.54.1 amalgamation. SQLite is in the public domain.
 - `patches/`: our changes to requery's files, which `vendor.sh` applies in order. `0001-default-page-size-4096.patch` makes new databases use 4096-byte pages instead of 1024; see Page size. `0002-register-android-functions.patch` turns on, in requery's `nativeOpen`, the call that registers Android's own SQL functions on each connection, which requery left disabled, and points it at ours. `0003-load-extension-c-api-only.patch` makes loading an extension from Java (`customExtensions`) turn on only SQLite's C function for it, not also the SQL function `load_extension()`, which in requery stayed on afterwards and let any SQL run on that database load native code.
 - `src/main/cpp/cogo_android.cpp`: Android's own SQL functions, ported from AOSP's `sqlite3_android.cpp`. See Android's SQL functions.
-- `src/main/cpp/CMakeLists.txt`: the build of `libsqlite3x.so`, with requery's compile options (from its `jni/sqlite/Android.mk`), eight sets of SQLite functions no Android SQLite has, four of Android's own options, and what building with CMake instead of ndk-build needs. See Compile options.
+- `src/main/cpp/CMakeLists.txt`: the build of `libsqlite3x.so`, with requery's compile options (from its `jni/sqlite/Android.mk`) except one, eight sets of SQLite functions no Android SQLite has, four of Android's own options, and what building with CMake instead of ndk-build needs. See Compile options.
 - `src/main/resources/META-INF/`: requery's license (it has no NOTICE file), AOSP's `external/sqlite` NOTICE and SQLite's public-domain notice, which `vendor.sh` writes and which go into every app that uses the AAR.
 
 The AAR has `libsqlite3x.so` for arm64-v8a and armeabi-v7a, the ABIs of the phones CoGo and the apps it builds run on, in one artifact, so this module has no v7/v8 flavors. Its minSdk is requery's, 21, and it does not need core-library desugaring (see `AndroidModuleConf`). The library and the classes keep requery's names, so code written for requery's AAR works unchanged.
@@ -26,7 +26,7 @@ It applies only to databases created after the change: the page size of an exist
 
 ## Compile options
 
-requery's, plus some that requery's build doesn't set.
+requery's, except one, plus some that requery's build doesn't set.
 
 Ours: SQLite functions that no Android SQLite has, so SQL that uses them works only on this one.
 
@@ -47,6 +47,8 @@ Android's: matching what Android's own SQLite has.
 - `SQLITE_ENABLE_DBSTAT_VTAB`: the `dbstat` table of page and space use per table and index, as Android's SQLite has from Android 13.
 - `SQLITE_DEFAULT_LEGACY_ALTER_TABLE`: `ALTER TABLE ... RENAME` behaves as it did before SQLite 3.24.0 (the compatibility notice in SQLite's `ALTER TABLE` documentation says how), as on Android 13 and later. Android 9's SQLite 3.22.0 always worked this way.
 - `SQLITE_ALLOW_ROWID_IN_VIEW`: `SELECT rowid FROM` a view works, as on Android 14 and later. Android 9's SQLite 3.22.0 always allowed it.
+
+Not requery's `SQLITE_ENABLE_FTS3_PARENTHESIS`, which selects the enhanced query syntax of FTS3 and FTS4. Android's SQLite uses the standard syntax, and the same `MATCH` finds different rows in each: `apple -banana` leaves out rows with "banana" only in the standard syntax, while `apple AND banana` and `apple NOT banana` are operators only in the enhanced one, and search for the words "and" and "not" in the standard one. An app that used the enhanced syntax with an earlier AAR must rewrite those searches: a space instead of `AND`, `-word` instead of `NOT word`. FTS5 has its own syntax and does not change.
 
 These of requery's matter to anyone moving a database from the phone's SQLite to this one:
 

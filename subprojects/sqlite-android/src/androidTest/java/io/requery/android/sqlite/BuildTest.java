@@ -137,6 +137,23 @@ public class BuildTest {
 	}
 
 	@Test
+	public void fts4UsesAndroidsQuerySyntax() {
+		// Without requery's SQLITE_ENABLE_FTS3_PARENTHESIS, as in Android's SQLite: -word excludes, and AND and
+		// NOT are words to search for
+		SQLiteDatabase db = SQLiteDatabase.create(null);
+		try {
+			db.execSQL("CREATE VIRTUAL TABLE t USING fts4(x)");
+			db.execSQL("INSERT INTO t (x) VALUES ('apple'), ('apple banana'), ('apple not banana')");
+			String matches = "SELECT group_concat(x, '|') FROM t WHERE t MATCH ";
+			assertEquals("apple", queryString(db, matches + "'apple -banana'"));
+			assertEquals("apple not banana", queryString(db, matches + "'apple NOT banana'"));
+			assertEquals("0", queryString(db, "SELECT count(*) FROM t WHERE t MATCH 'apple AND banana'"));
+		} finally {
+			db.close();
+		}
+	}
+
+	@Test
 	public void newDatabasesUse4096BytePages() {
 		// patches/0001-default-page-size-4096.patch; requery's own default is 1024
 		Context context = ApplicationProvider.getApplicationContext();
