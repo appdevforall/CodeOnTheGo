@@ -198,6 +198,9 @@ class AssetsInstallationHelperTest {
 		every { PrebuiltLibraries.fromAssets(any()) } returns null
 		coEvery { SplitAssetsInstaller.preInstall(any(), any()) } just Runs
 		coEvery { SplitAssetsInstaller.postInstall(any(), any()) } just Runs
+		every { SplitAssetsInstaller.listBundledAddons(any()) } returns emptyList()
+		every { SplitAssetsInstaller.installedAddons() } returns emptyList()
+		every { ctx.filesDir } returns root
 		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } just Runs
 		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), GRADLE_DISTRIBUTION_ARCHIVE_NAME) } answers {
 			File(root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME").mkdirs()

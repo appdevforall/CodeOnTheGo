@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
+import org.appdevforall.codeonthego.assets.GradleJarLinks
 import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.BundledPluginStartup
 import org.appdevforall.codeonthego.assets.addons.recordLoadFailures
@@ -156,7 +157,8 @@ class InstallationViewModel(
 
 	private fun checkToolsIsInstalled(): Boolean =
 		IJdkDistributionProvider.getInstance().installedDistributions.isNotEmpty() &&
-			Environment.ANDROID_HOME.exists()
+			Environment.ANDROID_HOME.exists() &&
+			GradleJarLinks.isComplete()
 
 	/**
 	 * Checks the app's internal storage and returns detailed information.

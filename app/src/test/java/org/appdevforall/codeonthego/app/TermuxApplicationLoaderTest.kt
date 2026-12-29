@@ -1,12 +1,23 @@
 package org.appdevforall.codeonthego.app
 
 import com.google.common.truth.Truth.assertThat
+import com.termux.shared.termux.file.TermuxFileUtils
+import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences
+import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties
+import com.termux.shared.termux.shell.TermuxShellManager
+import com.termux.shared.termux.shell.am.TermuxAmSocketServer
+import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
+import com.termux.shared.termux.theme.TermuxThemeUtils
+import io.mockk.Runs
 import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import io.mockk.verify
 import io.sentry.Sentry
 import io.sentry.protocol.SentryId
+import kotlinx.coroutines.test.runTest
 import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
 import org.adfa.constants.GRADLE_LINKED_JARS_FILE
 import org.appdevforall.codeonthego.utils.Environment
@@ -54,6 +65,36 @@ class TermuxApplicationLoaderTest {
 		assertThat(File(gradleHome, "lib/asm.jar").readText()).isEqualTo("asm")
 		verify(exactly = 0) { Sentry.captureException(any()) }
 	}
+
+	@Test
+	fun `loading the Termux part makes the missing links`() =
+		runTest {
+			val app = mockk<IDEApplication>(relaxed = true)
+			mockkStatic(
+				TermuxAppSharedPreferences::class,
+				TermuxAppSharedProperties::class,
+				TermuxShellManager::class,
+				TermuxThemeUtils::class,
+				TermuxFileUtils::class,
+				TermuxAmSocketServer::class,
+				TermuxShellEnvironment::class,
+			)
+			every { TermuxAppSharedPreferences.build(any()) } returns null
+			every { TermuxAppSharedProperties.init(any()) } returns mockk(relaxed = true)
+			every { TermuxShellManager.init(any()) } returns mockk()
+			every { TermuxThemeUtils.setAppNightMode(any<String>()) } just Runs
+			every { TermuxFileUtils.isTermuxFilesDirectoryAccessible(any(), any(), any()) } returns null
+			every { TermuxFileUtils.isAppsTermuxAppDirectoryAccessible(any(), any()) } returns null
+			every { TermuxAmSocketServer.setupTermuxAmSocketServer(any()) } just Runs
+			every { TermuxShellEnvironment.init(any()) } just Runs
+			every { TermuxShellEnvironment.writeEnvironmentToFile(any()) } just Runs
+			writeList("lib/asm.jar asm.jar ${"0".repeat(64)}")
+			File(Environment.LOCAL_MAVEN_DIR, "asm.jar").writeText("asm")
+
+			TermuxApplicationLoader.load(app)
+
+			assertThat(File(gradleHome, "lib/asm.jar").readText()).isEqualTo("asm")
+		}
 
 	@Test
 	fun `a failed repair is reported and does not stop the app from starting`() {

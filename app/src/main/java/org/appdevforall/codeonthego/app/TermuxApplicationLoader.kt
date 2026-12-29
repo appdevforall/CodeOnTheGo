@@ -77,8 +77,9 @@ object TermuxApplicationLoader : ApplicationLoader {
 	}
 
 	/**
-	 * Finishes the Gradle jar links of a setup that was killed before it made them: setup counts as
-	 * complete without them, so nothing else would. Never throws, as the app must still start.
+	 * Finishes the Gradle jar links of a setup that was killed before it made them, so the
+	 * user need not run setup again. Never throws, as the app must still start; while a jar is missing,
+	 * the setup checks send the user back to setup.
 	 */
 	internal fun repairGradleJarLinks() {
 		try {

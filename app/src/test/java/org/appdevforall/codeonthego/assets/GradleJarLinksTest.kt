@@ -65,6 +65,26 @@ class GradleJarLinksTest {
 	}
 
 	@Test
+	fun `it is complete once every listed jar resolves, and with no list`() {
+		fun complete() = GradleJarLinks.isComplete(gradleHome.toPath())
+		assertThat(complete()).isTrue()
+
+		list(asm, grpc)
+		inLibrary(asm, grpc)
+		assertThat(complete()).isFalse()
+		assertThat(link(asm).exists()).isFalse()
+
+		ensure()
+		assertThat(complete()).isTrue()
+
+		File(repository, grpc.second).delete()
+		assertThat(complete()).isFalse()
+
+		File(gradleHome, GRADLE_LINKED_JARS_FILE).writeText("malformed")
+		assertThat(complete()).isFalse()
+	}
+
+	@Test
 	fun `a second run changes nothing`() {
 		list(asm)
 		inLibrary(asm)

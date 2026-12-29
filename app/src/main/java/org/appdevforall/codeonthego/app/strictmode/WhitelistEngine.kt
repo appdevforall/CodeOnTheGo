@@ -230,6 +230,21 @@ object WhitelistEngine {
 				ofType<DiskReadViolation>()
 				allow(
 					"""
+					The setup checks (OnboardingActivity, InstallationViewModel, SetupState) ask on the
+					main thread whether Gradle has every jar it links to. It reads one short list and
+					stats each jar in it, before the IDE opens.
+					""".trimIndent(),
+				)
+
+				matchFramesInOrder(
+					classAndMethod("org.appdevforall.codeonthego.assets.GradleJarLinks", "isComplete"),
+				)
+			}
+
+			rule {
+				ofType<DiskReadViolation>()
+				allow(
+					"""
 					On MediaTek devices, BoostFwk's 'Util.isGameApp' is invoked from ScrollIdentify
 					(via OverScroller's BoostFwkManagerImpl.perfHint) when a RecyclerView/ViewPager2
 					is initialized. It checks for a file's existence, resulting in a DiskReadViolation.
