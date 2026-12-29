@@ -6,11 +6,13 @@ import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Looper
+import android.os.Parcel
 import android.text.Spanned
 import android.text.style.BulletSpan
 import android.text.style.StyleSpan
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -130,6 +132,36 @@ class SecuritySwitchesTest {
 		assertThat(dialogText(android.R.id.message)).isEqualTo(context.getString(R.string.instant_hide_unfinished_message))
 	}
 
+	// Leaving the second one would say that Instant Hide is off, though finishing the first turned it on.
+	@Test
+	fun `a second quick tap does not open a second rehearsal, and a tap after the first ends does`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		val switch = InstantHide().onCreateView(context)
+		turnOn(switch)
+		turnOn(switch)
+
+		endRehearsal(Activity.RESULT_CANCELED)
+		assertThat(shadowOf(screen).nextStartedActivityForResult).isNull()
+
+		turnOn(switch)
+		assertThat(shadowOf(screen).nextStartedActivityForResult).isNotNull()
+	}
+
+	@Test
+	fun `a Security page restored after the app was killed has each row once`() {
+		val parcel = Parcel.obtain()
+		parcel.writeParcelable(SecurityPreferencesScreen(), 0)
+		parcel.setDataPosition(0)
+		@Suppress("DEPRECATION")
+		val restored = parcel.readParcelable<SecurityPreferencesScreen>(javaClass.classLoader)!!
+		parcel.recycle()
+
+		assertThat(rowKeys(restored)).isEqualTo(rowKeys(SecurityPreferencesScreen()))
+	}
+
+	private fun rowKeys(group: IPreferenceGroup): List<String> =
+		group.children.flatMap { listOf(it.key) + ((it as? IPreferenceGroup)?.let(::rowKeys) ?: emptyList()) }
+
 	@Test
 	fun `a rehearsal finished after Settings was recreated turns the new screen's switch on`() {
 		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
@@ -193,11 +225,32 @@ class SecuritySwitchesTest {
 		assertThat(text.substring(text.getSpanStart(styled), text.getSpanEnd(styled))).isEqualTo("unsaved changes will be lost")
 	}
 
-	private fun shownSummary(row: IPreference): TextView {
+	@Test
+	fun `with an accessibility service on, a tap keeps the styles of the Instant Hide summary`() = checkStylesAfterTap(InstantHide())
+
+	@Test
+	fun `with an accessibility service on, a tap keeps the styles of the Instant Wipe summary`() = checkStylesAfterTap(InstantWipe())
+
+	private fun checkStylesAfterTap(row: IPreference) {
+		shadowOf(context.getSystemService(AccessibilityManager::class.java)).setEnabled(true)
+		val view = shownRow(row)
+		val summary = view.findViewById<TextView>(android.R.id.summary)
+		val before = summary.text.toString()
+
+		assertThat(view.performClick()).isTrue()
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(summary.text.toString()).isEqualTo(before)
+		assertThat((summary.text as Spanned).getSpans(0, summary.length(), StyleSpan::class.java)).isNotEmpty()
+	}
+
+	private fun shownRow(row: IPreference): View {
 		val view = LayoutInflater.from(context).inflate(androidx.preference.R.layout.preference_material, null)
 		row.onCreateView(context).onBindViewHolder(PreferenceViewHolder.createInstanceForTests(view))
-		return view.findViewById(android.R.id.summary)
+		return view
 	}
+
+	private fun shownSummary(row: IPreference): TextView = shownRow(row).findViewById(android.R.id.summary)
 
 	private fun checkWholeSummary(row: IPreference) {
 		val view = LayoutInflater.from(context).inflate(androidx.preference.R.layout.preference_material, null)

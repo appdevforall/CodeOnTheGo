@@ -59,8 +59,12 @@ class SecurityPreferencesScreen(
 ) : IPreferenceScreen() {
 
 	init {
-		addPreference(EmergencyHidingConfig())
-		addPreference(SecurityWarnings())
+		// A screen restored after the app was killed brings its children: adding them again shows each row twice,
+		// and a finished rehearsal turns only one of the two switches on.
+		if (children.isEmpty()) {
+			addPreference(EmergencyHidingConfig())
+			addPreference(SecurityWarnings())
+		}
 	}
 }
 
@@ -72,9 +76,11 @@ class EmergencyHidingConfig(
 ) : IPreferenceGroup() {
 
 	init {
-		addPreference(InstantHide())
-		addPreference(InstantWipe())
-		addPreference(PinnedShortcuts())
+		if (children.isEmpty()) {
+			addPreference(InstantHide())
+			addPreference(InstantWipe())
+			addPreference(PinnedShortcuts())
+		}
 	}
 }
 
@@ -89,12 +95,14 @@ class SecurityWarnings(
 	override val children: List<IPreference> = mutableListOf(),
 ) : IPreferenceGroup() {
 	init {
-		addPreference(DialogsWarning())
-		addPreference(ErrorBoxWarning())
-		addPreference(ScreenReaderWarning())
-		addPreference(StoppedAppNotice())
-		addPreference(BuiltAppsNotice())
-		addPreference(ProjectsFolderNotice())
+		if (children.isEmpty()) {
+			addPreference(DialogsWarning())
+			addPreference(ErrorBoxWarning())
+			addPreference(ScreenReaderWarning())
+			addPreference(StoppedAppNotice())
+			addPreference(BuiltAppsNotice())
+			addPreference(ProjectsFolderNotice())
+		}
 	}
 }
 
@@ -152,15 +160,16 @@ private fun wholeSummaryNotice(
 
 /**
  * Shows [summary] in the row with every line, its bold and italics, and a bullet for each line that starts
- * with "- ". The standard row stops at ten lines, and [BasePreference] sets a summary as plain text.
+ * with "- ", and returns that text. The standard row stops at ten lines, and [BasePreference] sets a summary
+ * as plain text.
  */
 private fun showWholeSummary(
 	holder: PreferenceViewHolder,
 	@StringRes summary: Int,
-) {
-	val view = holder.findViewById(android.R.id.summary) as? TextView ?: return
+): CharSequence? {
+	val view = holder.findViewById(android.R.id.summary) as? TextView ?: return null
 	view.maxLines = Int.MAX_VALUE
-	view.text = bulleted(styledText(view.context, summary), view)
+	return bulleted(styledText(view.context, summary), view).also { view.text = it }
 }
 
 /** The string [text] with its escaped b and i tags as bold and italics. */
@@ -260,9 +269,14 @@ private fun wholeSummarySwitch(
 	@StringRes summary: Int,
 ): androidx.preference.SwitchPreference =
 	object : androidx.preference.SwitchPreference(context) {
+		private var shown: CharSequence? = null
+
+		// With an accessibility service on, the switch writes this over the row's text after each tap.
+		override fun getSummary(): CharSequence? = shown ?: super.getSummary()
+
 		override fun onBindViewHolder(holder: PreferenceViewHolder) {
 			super.onBindViewHolder(holder)
-			showWholeSummary(holder, summary)
+			shown = showWholeSummary(holder, summary)
 		}
 	}
 
@@ -363,8 +377,11 @@ class InstantWipe(
 		rehearsal =
 			Rehearsal(context, WipePracticeActivity::class.java) { finished ->
 				if (finished) {
-					arm(context)
-					pref.isChecked = true
+					// Again: another window can have opened one during the rehearsal.
+					if (!refusedForOpenProject(context)) {
+						arm(context)
+						pref.isChecked = true
+					}
 				} else {
 					showRehearsalUnfinished(context, R.string.instant_wipe_unfinished_title, R.string.instant_wipe_unfinished_message)
 				}
@@ -383,6 +400,14 @@ class InstantWipe(
 		OutsideProjectsOffer.show(context)
 	}
 
+	/** Whether a project is open where a wipe would leave it, and so would stay open; says to close it first. */
+	private fun refusedForOpenProject(context: Context): Boolean {
+		val open = OutsideProjectsOffer.openProjectOutside() ?: return false
+		// On this screen: after the rehearsal, Settings is not in front again yet.
+		activityOf(context)?.flashError(context.getString(R.string.instant_wipe_close_project_first, open.name, projectsRoot().name))
+		return true
+	}
+
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		val switch = preference as? androidx.preference.SwitchPreference
 		if (newValue != true) {
@@ -394,11 +419,7 @@ class InstantWipe(
 			DisguiseLink.update(preference.context)
 			return true
 		}
-		// A project open where a wipe would leave it would stay open.
-		OutsideProjectsOffer.openProjectOutside()?.let { open ->
-			flashError(preference.context.getString(R.string.instant_wipe_close_project_first, open.name, projectsRoot().name))
-			return false
-		}
+		if (refusedForOpenProject(preference.context)) return false
 		// Arming is destructive and has no per-trigger confirmation, so gate it behind an explicit,
 		// non-dismissable warning. Reject the toggle now; only the rehearsal that the dialog's positive
 		// button starts, once finished, arms and re-checks the switch.

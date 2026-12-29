@@ -14,12 +14,17 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.CredentialProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.OutsideDeletes
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
+import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.security.DisguiseLink
 import org.appdevforall.codeonthego.security.WiperLink
@@ -138,6 +143,27 @@ class InstantWipeArmingTest {
 
 		assertThat(SecurityPreferences.instantWipeEnabled).isTrue()
 		assertThat(switch.isChecked).isTrue()
+	}
+
+	@Test
+	fun `a project that a wipe would leave, opened during the rehearsal, keeps Instant Wipe off`() {
+		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
+		val switch = InstantWipe().onCreateView(screen) as androidx.preference.SwitchPreference
+		switch.callChangeListener(true)
+		confirm(awaitDialog(null))
+		val manager = mockk<IProjectManager>(relaxed = true)
+		every { manager.projectDirPath } returns "/sdcard/Work/App"
+		mockkObject(IProjectManager.Companion)
+		every { IProjectManager.getInstance() } returns manager
+		try {
+			endRehearsal(screen, Activity.RESULT_OK)
+
+			assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
+			assertThat(switch.isChecked).isFalse()
+			assertThat(WiperLink.bound).isFalse()
+		} finally {
+			unmockkObject(IProjectManager.Companion)
+		}
 	}
 
 	@Test

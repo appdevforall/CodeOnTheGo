@@ -21,12 +21,18 @@ internal class Rehearsal(
 	private val screen: Class<out Activity>,
 	onEnd: (finished: Boolean) -> Unit,
 ) {
+	private var running = false
+
 	private val launcher =
 		activityOf(context)?.activityResultRegistry?.register(screen.name, ActivityResultContracts.StartActivityForResult()) {
+			running = false
 			onEnd(it.resultCode == Activity.RESULT_OK)
 		}
 
+	/** Does nothing while one runs: leaving a second one, from a quick second tap, would say the feature is off. */
 	fun start() {
+		if (running) return
+		running = true
 		launcher?.launch(Intent(context, screen))
 	}
 }

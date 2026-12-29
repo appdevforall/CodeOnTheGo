@@ -41,8 +41,8 @@ internal object OutsideProjectsOffer {
 		WipeProjectScope.outside(dao(context).dumpAll().orEmpty().map { it.location })
 	}
 
-	// The screen the offer is up on, and its dialog. A screen restored after the app was killed builds
-	// each preference twice; that second build is not a new screen.
+	// The screen the offer is up on, and its dialog. A screen can build its preferences more than once; a
+	// later build is not a new screen.
 	private var shownOn = WeakReference<ComponentActivity>(null)
 	private var dialog = WeakReference<Dialog>(null)
 
