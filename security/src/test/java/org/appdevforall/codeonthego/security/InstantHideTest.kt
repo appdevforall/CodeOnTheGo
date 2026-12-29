@@ -26,6 +26,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.Sensor
@@ -53,6 +54,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowSensor
 import org.robolectric.shadows.ShadowSensorManager
 import java.time.Duration
@@ -64,8 +66,17 @@ import org.appdevforall.codeonthego.resources.R as ResR
 class InstantHideTest {
 	private class FakeState(
 		override var armed: Boolean = false,
+		override var wipeArmed: Boolean = false,
 		override var hidden: Boolean = false,
-	) : HideState
+		var wiped: Boolean = false,
+	) : HideState {
+		/** What reading the settings file again finds: another process's change, if a test sets one. */
+		var onReread: () -> Unit = {}
+
+		override fun neutralized(context: Context): Boolean = wiped
+
+		override fun reread() = onReread()
+	}
 
 	/** Exempt only while [exempt], as Settings is only on the Instant Hide page. */
 	class PartlyExemptActivity :
@@ -141,10 +152,19 @@ class InstantHideTest {
 	private val originalKillThis = DisguiseProcess.killThis
 	private val context: Context = RuntimeEnvironment.getApplication()
 
+	// What each conceal saw: the hidden flag, and the default launcher alias's state.
+	private val conceals = mutableListOf<Pair<Boolean, Int>>()
+
+	private fun defaultAliasState() =
+		context.packageManager.getComponentEnabledSetting(ComponentName(context, LauncherAliasManager.DEFAULT_ALIAS))
+
 	@Before
 	fun mount() {
 		InstantHide.state = state
-		InstantHide.register(RuntimeEnvironment.getApplication()) { hides++ }
+		InstantHide.register(
+			RuntimeEnvironment.getApplication(),
+			onConceal = { _, _ -> conceals += state.hidden to defaultAliasState() },
+		) { _, _ -> hides++ }
 		// Counts a kill only if it would go on: a flag that reads as no hide stops a real one at once.
 		DisguiseProcess.killIde = { _, keepGoing -> if (keepGoing()) endedHere.put(Unit) }
 		DisguiseProcess.killThis = {}
@@ -227,6 +247,141 @@ class InstantHideTest {
 		assertThat(activity.isFinishing).isTrue()
 		val next = shadowOf(activity).nextStartedActivity
 		assertThat(next.component?.className).isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen reads the settings again as it opens, so a hide another process recorded counts`() {
+		state.onReread = { state.hidden = true }
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen reads the settings again as it resumes`() {
+		val screen = Robolectric.buildActivity(Activity::class.java).create().start()
+		state.onReread = { state.hidden = true }
+
+		screen.resume()
+
+		assertThat(screen.get().isFinishing).isTrue()
+	}
+
+	@Test
+	fun `a wiped install sends every activity to the disguise even with the hidden flag clear`() {
+		state.wiped = true
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen that can't read whether it is hidden goes to the disguise`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = false
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen that can't read whether it is hidden, with neither feature on, is left alone`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = false
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = false
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isFalse()
+	}
+
+	@Test
+	fun `a wiped install whose hidden flag can't be read still goes to the disguise`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = false
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = true
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+	}
+
+	@Test
+	fun `a trigger whose arm flag can't be read still hides`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed: Boolean get() = error("prefs went away")
+				override val wipeArmed = false
+				override var hidden = false
+
+				override fun neutralized(context: Context) = false
+			}
+		val activity = focusedActivity().get()
+
+		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(hides).isEqualTo(1)
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a hide trigger whose read fails still hides`() {
+		var failReads = false
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean = false
+					get() = if (failReads) error("prefs went away") else field
+					set(value) {
+						if (failReads) error("prefs went away")
+						field = value
+					}
+
+				override fun neutralized(context: Context) = false
+			}
+		val activity = focusedActivity().get()
+		failReads = true
+
+		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(hides).isEqualTo(1)
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
 	}
 
 	@Test
@@ -435,6 +590,28 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a hide conceals once, after setting the flag and before the launcher alias swap`() {
+		state.armed = true
+		Robolectric.buildActivity(Activity::class.java).setup()
+
+		screenOff()
+
+		// ADFA-7375: the launcher shortcuts go while the default alias is still as the manifest left it.
+		assertThat(conceals).containsExactly(true to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+		assertThat(defaultAliasState()).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+	}
+
+	@Test
+	fun `concealed means hidden or neutralized`() {
+		assertThat(InstantHide.isConcealed(context)).isFalse()
+		state.wiped = true
+		assertThat(InstantHide.isConcealed(context)).isTrue()
+		state.wiped = false
+		state.hidden = true
+		assertThat(InstantHide.isConcealed(context)).isTrue()
+	}
+
+	@Test
 	fun `one screen-off broadcast hides once, however many IDE screens are open`() {
 		state.armed = true
 		// Both paused, as MainActivity under the editor: the screen going off can pause them before the
@@ -446,6 +623,19 @@ class InstantHideTest {
 
 		assertThat(state.hidden).isTrue()
 		assertThat(hides).isEqualTo(1)
+	}
+
+	@Test
+	fun `the screen going off does nothing on a wiped install whose settings can't be read`() {
+		// A failed read counts as armed, and a hide would write the settings back.
+		state.armed = true
+		state.wiped = true
+		InstantHide.armedChanged()
+
+		screenOff()
+
+		assertThat(state.hidden).isFalse()
+		assertThat(hides).isEqualTo(0)
 	}
 
 	@Test
@@ -464,7 +654,7 @@ class InstantHideTest {
 	@Test
 	fun `an app that starts armed listens for the screen going off before any screen opens`() {
 		state.armed = true
-		InstantHide.register(RuntimeEnvironment.getApplication()) { hides++ }
+		InstantHide.register(RuntimeEnvironment.getApplication()) { _, _ -> hides++ }
 
 		screenOff()
 
@@ -533,9 +723,12 @@ class InstantHideTest {
 		InstantHide.state =
 			object : HideState {
 				override val armed = true
+				override val wipeArmed = false
 				override var hidden: Boolean
 					get() = false
 					set(_) = error("disk full")
+
+				override fun neutralized(context: Context) = false
 			}
 	}
 
@@ -857,5 +1050,62 @@ class InstantHideTest {
 
 		assertThat(clicks).isEqualTo(0)
 		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a disguise that started finishes the screen even when the tasks cannot be listed`() {
+		fun failureLogs() = ShadowLog.getLogsForTag("InstantHide").map { it.msg }
+
+		val quietly = Robolectric.buildActivity(NoTasksActivity::class.java).setup().get()
+		InstantHide.showDisguise(quietly, InstantHide.newDisguiseIntent(quietly), quiet = true)
+		assertThat(quietly.isFinishing).isTrue()
+		assertThat(failureLogs()).isEmpty()
+		// The same failure, not quiet, is logged: the call above did fail to list the tasks.
+		val loudly = Robolectric.buildActivity(NoTasksActivity::class.java).setup().get()
+		InstantHide.showDisguise(loudly, InstantHide.newDisguiseIntent(loudly))
+		assertThat(loudly.isFinishing).isTrue()
+		assertThat(failureLogs()).containsExactly("Failed to list the app's tasks while showing the disguise")
+	}
+
+	class NoTasksActivity : Activity() {
+		override fun getSystemService(name: String): Any? {
+			if (name == Context.ACTIVITY_SERVICE) throw IllegalStateException("no tasks")
+			return super.getSystemService(name)
+		}
+	}
+
+	@Test
+	fun `conceal passes quiet on to the hook`() {
+		val quietSeen = mutableListOf<Boolean>()
+		InstantHide.register(RuntimeEnvironment.getApplication(), onConceal = { _, quiet -> quietSeen += quiet }) { _, _ -> }
+		InstantHide.conceal(context, quiet = true)
+		InstantHide.conceal(context)
+		assertThat(quietSeen).containsExactly(true, false).inOrder()
+	}
+
+	@Test
+	fun `a quiet hide passes quiet on and logs nothing when its steps fail`() {
+		val quietSeen = mutableListOf<Boolean>()
+		InstantHide.register(RuntimeEnvironment.getApplication()) { _, quiet ->
+			quietSeen += quiet
+			throw IllegalStateException("a floating window")
+		}
+		val noNotifications =
+			object : ContextWrapper(context) {
+				override fun getSystemService(name: String): Any? {
+					if (name == Context.NOTIFICATION_SERVICE) throw IllegalStateException("no notifications")
+					return super.getSystemService(name)
+				}
+			}
+
+		fun failureLogs() = ShadowLog.getLogsForTag("InstantHide").map { it.msg }
+
+		InstantHide.hideOutsideActivities(noNotifications, quiet = true)
+		assertThat(failureLogs()).isEmpty()
+		// The same failures, not quiet, are logged: both steps of the hide above did fail.
+		InstantHide.hideOutsideActivities(noNotifications)
+		assertThat(failureLogs())
+			.containsExactly("Failed to close the app's floating windows on hide", "Failed to mask the notifications on hide")
+		assertThat(quietSeen).containsExactly(true, false).inOrder()
 	}
 }

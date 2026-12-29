@@ -43,18 +43,26 @@ import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.BuildConfig
 import org.appdevforall.codeonthego.commands.CommandRegistry
 import org.appdevforall.codeonthego.commands.IdeCommands
+import org.appdevforall.codeonthego.deeplink.PendingDeepLinkOpen
 import org.appdevforall.codeonthego.di.coreModule
 import org.appdevforall.codeonthego.di.pluginModule
 import org.appdevforall.codeonthego.di.quickBuildModule
 import org.appdevforall.codeonthego.di.templateModule
 import org.appdevforall.codeonthego.editor.floating.registerInstantHide
 import org.appdevforall.codeonthego.handlers.GlitchTipDiagnosticsContext
+import org.appdevforall.codeonthego.launchershortcuts.AppShortcutPublisher
+import org.appdevforall.codeonthego.launchershortcuts.LauncherShortcutHooks
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.security.DisguiseProcess
+import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.Neutralization
+import org.appdevforall.codeonthego.security.WipeService
+import org.appdevforall.codeonthego.security.WipeServiceProvider
 import org.appdevforall.codeonthego.utils.RecyclableObjectPool
 import org.appdevforall.codeonthego.utils.VMUtils
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.isTestMode
+import org.appdevforall.codeonthego.utils.isUnitTestMode
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
@@ -66,11 +74,33 @@ import kotlin.system.exitProcess
 
 const val EXIT_CODE_CRASH = 1
 
+/**
+ * In a JVM unit test, logs [exception] and returns true, and the caller must then neither pass
+ * the crash on nor exit. Robolectric creates many [IDEApplication] instances in one process, so
+ * the saved previous handler can be another instance's, which loops until StackOverflowError,
+ * and exitProcess would end every remaining test (ADFA-7339). A plain JVM only logs a
+ * background thread's crash too. Always false on a device, including instrumented tests.
+ */
+internal fun logCrashInUnitTest(
+	thread: Thread,
+	exception: Throwable,
+): Boolean {
+	if (!isUnitTestMode()) return false
+	LoggerFactory
+		.getLogger(IDEApplication::class.java)
+		.error("Uncaught exception on thread {} in a unit test", thread.name, exception)
+	return true
+}
+
 class IDEApplication :
 	BaseApplication(),
 	Configuration.Provider,
+	WipeServiceProvider,
 	Application.ActivityLifecycleCallbacks by ActivityLifecycleCallbacksDelegate() {
 	val coroutineScope = MainScope() + CoroutineName("ApplicationScope")
+
+	/** Instant Wipe (ADFA-6510) entry point; resolved from `:security` surfaces via this Application. */
+	override val wipeService: WipeService by lazy { AppWipeService(this) }
 
 	internal var uncaughtExceptionHandler: UncaughtExceptionHandler? = null
 	private var _foregroundActivity = MutableStateFlow<Activity?>(null)
@@ -100,6 +130,7 @@ class IDEApplication :
 					coroutineScope.launch(Dispatchers.Default) {
 						logger.info("Device unlocked! Loading all components...")
 						CredentialProtectedApplicationLoader.load(this@IDEApplication)
+						startAppShortcuts()
 					}
 				}
 			}
@@ -194,10 +225,10 @@ class IDEApplication :
 	@OptIn(DelicateCoroutinesApi::class)
 	override fun onCreate() {
 		instance = this
-		if (DisguiseProcess.isCurrent(this)) {
-			// The disguise's own process (ADFA-40) runs the game and nothing of the IDE, whose processes it
-			// ends: no components, no telemetry. A crash there ends it without a word: the system's crash
-			// dialog would name the IDE.
+		if (DisguiseProcess.isApart(this)) {
+			// The disguise's own process (ADFA-40) runs the game, and the wiper's (ADFA-6510) waits for a
+			// wipe: nothing of the IDE, no components, no telemetry. A crash there ends it without a word:
+			// the system's crash dialog would name the IDE.
 			Thread.setDefaultUncaughtExceptionHandler { _, _ -> exitProcess(EXIT_CODE_CRASH) }
 			super.onCreate()
 			return
@@ -206,12 +237,31 @@ class IDEApplication :
 		Thread.setDefaultUncaughtExceptionHandler(::handleUncaughtException)
 
 		super.onCreate()
+		if (isUserUnlocked && Neutralization.isNeutralized(this)) {
+			// A wiped install (ADFA-6510) runs nothing of the IDE, which would make folders again, the
+			// projects folder among them: its first screen goes to the disguise, which finishes the wipe if
+			// it was cut short, and ends this process.
+			InstantHide.register(this) { _, _ -> }
+			return
+		}
 		// Before any activity exists, so Samsung's shared clipboard manager
 		// holds the Application (ADFA-7464).
 		SamsungClipboardLeakFix.apply(this)
 		registerActivityLifecycleCallbacks(this)
+		// The launcher shortcuts go with every hide and wipe and come back when a hide ends (ADFA-7375); a
+		// project switch the editor holds is dropped, so it cannot open as the editor closes.
+		val shortcutHooks =
+			LauncherShortcutHooks(
+				publisher = { GlobalContext.get().get<AppShortcutPublisher>() },
+				pendingOpen = { GlobalContext.get().get<PendingDeepLinkOpen>() },
+			)
 		// Instant Hide (ADFA-40) on every activity and floating window.
-		registerInstantHide(this, coroutineScope)
+		registerInstantHide(
+			this,
+			coroutineScope,
+			onConceal = { _, quiet -> shortcutHooks.conceal(quiet) },
+			onReveal = { shortcutHooks.reveal() },
+		)
 
 		// @devs: looking to initialize a component at application startup?
 		// first, decide whether the component you want to initialize can be
@@ -255,6 +305,7 @@ class IDEApplication :
 			// the device
 			if (isUserUnlocked) {
 				CredentialProtectedApplicationLoader.load(instance)
+				startAppShortcuts()
 			} else {
 				logger.info("Device in Direct Boot Mode: postponing initialization...")
 				registerReceiver(deviceUnlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
@@ -264,6 +315,13 @@ class IDEApplication :
 
 	override val workManagerConfiguration: Configuration
 		get() = Configuration.Builder().build()
+
+	// Needs the recent-projects database, which lives in credential-protected storage, so it starts
+	// where that storage is first usable. Never allowed to stop the app from starting.
+	private fun startAppShortcuts() {
+		runCatching { GlobalContext.get().get<AppShortcutPublisher>().start() }
+			.onFailure { logger.warn("Could not start the launcher shortcut publisher", it) }
+	}
 
 	private fun ensureKoinStarted() {
 		runCatching { GlobalContext.get() }.getOrNull()?.let { return }
@@ -277,6 +335,8 @@ class IDEApplication :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		// First: the branches below log and report, and the one before unlock has no check of its own.
+		CredentialProtectedApplicationLoader.endIfWiped()
 		if (isNonFatalGcCleanupFailure(exception)) {
 			logger.warn("Non-fatal: ZipFile GC cleanup failed with I/O error", exception)
 			return

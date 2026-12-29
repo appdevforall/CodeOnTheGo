@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
@@ -16,7 +17,13 @@ import java.nio.file.attribute.BasicFileAttributes
  * @return whether [dir] is gone.
  */
 internal fun deleteWithoutFollowingLinks(dir: File): Boolean {
-	val start = dir.toPath()
+	// A path java.nio cannot take (a NUL in it) names nothing on disk.
+	val start =
+		try {
+			dir.toPath()
+		} catch (_: InvalidPathException) {
+			return true
+		}
 	if (Files.notExists(start, LinkOption.NOFOLLOW_LINKS)) return true
 	try {
 		Files.walkFileTree(

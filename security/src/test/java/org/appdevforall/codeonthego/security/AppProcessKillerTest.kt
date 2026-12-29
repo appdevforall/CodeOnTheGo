@@ -53,6 +53,8 @@ class AppProcessKillerTest {
 	}
 
 	private fun killOthers(
+		spared: (File) -> Boolean = { false },
+		unnamed: (File) -> Boolean = { false },
 		onSleep: () -> Unit = {},
 		keepGoing: () -> Boolean = { true },
 		onKill: (Int) -> Kill = { pid ->
@@ -75,8 +77,169 @@ class AppProcessKillerTest {
 			sleeps++
 			onSleep()
 		},
+		spared = spared,
+		unnamed = unnamed,
 		keepGoing = keepGoing,
 	)
+
+	@Test
+	fun `the disguise's process and the wiper's are spared, and a spare check that fails spares nothing`() {
+		proc("100", myUid)
+		proc("200", myUid)
+		proc("300", myUid)
+
+		killOthers(spared = { dir ->
+			when (dir.name) {
+				"100" -> true
+				"200" -> error("cmdline unreadable")
+				else -> false
+			}
+		})
+
+		assertThat(killed).containsExactly(200, 300)
+	}
+
+	@Test
+	fun `a disguise that takes its name between the two reads of it is spared`() {
+		proc("100", myUid)
+		// The first read finds the birth name, every later one the disguise's.
+		var reads = 0
+
+		killOthers(spared = { reads++ > 0 }, unnamed = { reads++ == 0 })
+
+		assertThat(killed).isEmpty()
+	}
+
+	@Test
+	fun `the processes spared are the disguise's and the wiper's, by name`() {
+		val pkg = "org.appdevforall.codeonthego"
+
+		assertThat(DisguiseProcess.runsApart("$pkg:disguise", pkg)).isTrue()
+		assertThat(DisguiseProcess.runsApart("$pkg:wiper", pkg)).isTrue()
+		assertThat(DisguiseProcess.runsApart(pkg, pkg)).isFalse()
+		assertThat(DisguiseProcess.runsApart("$pkg:gradle", pkg)).isFalse()
+		assertThat(DisguiseProcess.runsApart(null, pkg)).isFalse()
+	}
+
+	@Test
+	fun `a process still being born is not killed until it has its name, which then decides`() {
+		// The game started for a wipe, and an IDE process, each for two scans under zygote's name.
+		proc("100", myUid)
+		proc("200", myUid)
+		val unnamed = mutableSetOf("100", "200")
+		val spared = mutableSetOf<String>()
+
+		killOthers(
+			spared = { it.name in spared },
+			unnamed = { it.name in unnamed },
+			onSleep = {
+				if (sleeps == 2) {
+					unnamed.clear()
+					spared += "100"
+				}
+			},
+		)
+
+		assertThat(killed).containsExactly(200)
+		assertThat(nowMs).isLessThan(2_000L)
+	}
+
+	@Test
+	fun `a process born late in the wait for a stuck one gets two seconds of its own to take its name`() {
+		// The IDE, stuck in a write, does not exit; the game is forked 1.99 s in and named 40 ms later.
+		proc("100", myUid)
+		val unnamed = mutableSetOf<String>()
+		val spared = mutableSetOf<String>()
+
+		killOthers(
+			spared = { it.name in spared },
+			unnamed = { it.name in unnamed },
+			onSleep = {
+				when (nowMs) {
+					1_990L -> {
+						proc("200", myUid)
+						unnamed += "200"
+					}
+
+					2_030L -> {
+						unnamed.clear()
+						spared += "200"
+					}
+				}
+			},
+			onKill = { Kill.SENT },
+		)
+
+		assertThat(killed).containsExactly(100)
+	}
+
+	@Test
+	fun `a pid used again is a new process, with two seconds of its own to take its name`() {
+		// The IDE does not exit, and 300, born at 1.9 s, keeps the call going: pid 200, named at once, is used
+		// again at 2.1 s by the game, named 40 ms later.
+		proc("100", myUid)
+		proc("200", myUid)
+		val unnamed = mutableSetOf("200")
+		val spared = mutableSetOf<String>()
+
+		killOthers(
+			spared = { it.name in spared },
+			unnamed = { it.name in unnamed },
+			onSleep = {
+				when (nowMs) {
+					10L -> {
+						unnamed -= "200"
+						spared += "200"
+					}
+
+					1_900L -> {
+						proc("300", myUid)
+						unnamed += "300"
+					}
+
+					2_100L -> {
+						stats["200"] = Stat('S', 2_000)
+						spared -= "200"
+						unnamed += "200"
+					}
+
+					2_140L -> {
+						unnamed -= "200"
+						spared += "200"
+					}
+				}
+			},
+			onKill = { pid ->
+				if (pid != 100) exit(pid)
+				Kill.SENT
+			},
+		)
+
+		assertThat(killed).containsExactly(100, 300).inOrder()
+	}
+
+	@Test
+	fun `a process still unnamed after two seconds is killed, and so is one whose name cannot be told`() {
+		proc("100", myUid)
+		proc("200", myUid)
+
+		killOthers(unnamed = { if (it.name == "200") error("cmdline unreadable") else true })
+
+		assertThat(killed).containsExactly(200, 100).inOrder()
+		assertThat(nowMs).isAtLeast(2_000L)
+	}
+
+	@Test
+	fun `the names a process bears before its own are zygote's and the pool's`() {
+		val pkg = "org.appdevforall.codeonthego"
+
+		for (name in listOf("zygote", "zygote64", "<pre-initialized>", "usap32", "usap64")) {
+			assertThat(AppProcessKiller.isBirthName(name)).isTrue()
+		}
+		for (name in listOf(pkg, "$pkg:disguise", "$pkg:wiper", "/data/data/$pkg/files/usr/bin/bash", "", null)) {
+			assertThat(AppProcessKiller.isBirthName(name)).isFalse()
+		}
+	}
 
 	@Test
 	fun `kills the other processes of the app's uid, and no other`() {

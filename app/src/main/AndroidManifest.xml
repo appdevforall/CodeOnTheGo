@@ -183,6 +183,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!--
+            Not exported: Android starts a launcher shortcut on the app's behalf, so nothing outside
+            the app needs to reach this activity. Same shape as DeepLinkActivity: no screen of its
+            own, kept out of Recents, and in a task of its own so it can never root the real one.
+        -->
+        <activity
+            android:name=".activities.ShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
             android:name="org.appdevforall.codeonthego.activities.OnboardingActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"

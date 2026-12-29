@@ -16,6 +16,7 @@
  */
 package org.appdevforall.codeonthego.security
 
+import android.content.Context
 import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
@@ -25,11 +26,19 @@ import java.io.File
 /**
  * Kills every other process that runs as this app's uid: the IDE, the Gradle tooling server and its
  * daemons, the Termux shells, and whatever they started. The disguise calls it from its own process
- * ([DisguiseProcess]), so nothing of the IDE runs behind it (ADFA-40). This process is left alone.
+ * ([DisguiseProcess]), so nothing of the IDE runs behind it (ADFA-40), and a wipe calls it before it
+ * deletes anything and until it ends ([Wiper]), so nothing writes behind it (ADFA-6510). This process
+ * is left alone.
  *
  * kill(2) lets a process signal any process of its own uid. /proc is mounted hidepid on every Android
  * the app runs on, so it lists only the processes the app may read: those of its uid that have not made
  * themselves non-dumpable. A child that has cannot be found here, and is not killed.
+ *
+ * The disguise's process and the wiper's are spared, besides this one ([DisguiseProcess.runsApart]): the
+ * game stays on screen while the wiper runs, and a wiper loaded but not asked ends itself with the IDE.
+ * A process zygote has just forked runs as the app's uid under a placeholder name ([BIRTH_NAMES]) for
+ * some milliseconds before it takes its own, so it is not killed until it has its name, which then
+ * decides: killed as such, the game started for a wipe died as it was born (seen on a Pixel 8a).
  */
 object AppProcessKiller {
 	private const val MAX_KILL_ROUNDS = 10
@@ -39,6 +48,12 @@ object AppProcessKiller {
 	// holding up its caller.
 	private const val EXIT_WAIT_MS = 2_000L
 	private const val POLL_MS = 10L
+
+	/** The names a new process bears before its own: zygote's, or the zygote pool's ("usap"). */
+	private val BIRTH_NAMES = setOf("zygote", "zygote64", "<pre-initialized>", "usap32", "usap64")
+
+	/** Whether [name], read from a process's cmdline, is a placeholder it bears before its own. */
+	internal fun isBirthName(name: String?): Boolean = name in BIRTH_NAMES
 
 	/** What one kill(2) did. */
 	internal enum class Kill { SENT, GONE, FAILED }
@@ -65,13 +80,19 @@ object AppProcessKiller {
 	 *   while a kill still runs, and that new process must live.
 	 * @return how many processes SIGKILL reached.
 	 */
-	fun killOthers(keepGoing: () -> Boolean = { true }): Int {
+	fun killOthers(
+		context: Context,
+		keepGoing: () -> Boolean = { true },
+	): Int {
 		if (!onAndroid) return 0
 		return killOthers(
 			procDir = File("/proc"),
 			myUid = Process.myUid(),
 			myPid = Process.myPid(),
 			uidOf = { dir -> runCatching { Os.stat(dir.path).st_uid }.getOrNull() },
+			// An app's process is named in its cmdline. One that cannot be read is not spared.
+			spared = { dir -> DisguiseProcess.runsApart(nameOf(dir), context.packageName) },
+			unnamed = { dir -> isBirthName(nameOf(dir)) },
 			statOf = { dir -> runCatching { parseStat(File(dir, "stat").readText()) }.getOrNull() },
 			// Os.kill, not Process.killProcess: that logs "Sending signal. PID: <pid> SIG: 9" for each kill,
 			// which would tell whoever reads logcat that the disguise had engaged.
@@ -89,9 +110,14 @@ object AppProcessKiller {
 		)
 	}
 
+	/** The process name in [dir]'s cmdline, or null if it cannot be read. */
+	private fun nameOf(dir: File): String? = runCatching { File(dir, "cmdline").readText().substringBefore('\u0000') }.getOrNull()
+
 	/**
-	 * Kills each running process in [procDir] owned by [myUid], except [myPid], then waits up to
-	 * [EXIT_WAIT_MS] for every process it killed to exit.
+	 * Kills each running process in [procDir] owned by [myUid], except [myPid] and the [spared], then waits
+	 * up to [EXIT_WAIT_MS] for every process it killed to exit. One still [unnamed] is not killed until it
+	 * has its name, or until [EXIT_WAIT_MS] has passed with none since it was first seen: a process born
+	 * late in the wait for a stuck one gets the same time as one born at the start.
 	 *
 	 * Each scan also catches what the last one missed: a child a shell started between the scan and the
 	 * kill, a process whose kill failed (tried again, up to [MAX_KILL_ROUNDS] rounds), and a new process
@@ -107,17 +133,27 @@ object AppProcessKiller {
 		kill: (Int) -> Kill,
 		nowMs: () -> Long,
 		sleepMs: (Long) -> Unit,
+		spared: (File) -> Boolean = { false },
+		unnamed: (File) -> Boolean = { false },
 		keepGoing: () -> Boolean = { true },
 	): Int {
 		// pid -> start time when it was killed; null when its stat could not be read.
 		val killed = mutableMapOf<Int, Long?>()
+		// (pid, start time) -> when it was first seen still unnamed: a pid used again is another process.
+		val unnamedSince = mutableMapOf<Pair<Int, Long?>, Long>()
 		var sent = 0
 		val deadline = nowMs() + EXIT_WAIT_MS
 		var rounds = 0
 		while (true) {
 			if (!keepGoing()) return sent
-			val running = scan(procDir, myUid, myPid, uidOf, statOf)
-			val fresh = running.filter { (pid, stat) -> pid !in killed || isNewProcess(killed[pid], stat) }
+			val now = nowMs()
+			// One unnamed for longer, or whose name cannot be told, is killed with the rest.
+			val running =
+				scan(procDir, myUid, myPid, uidOf, statOf, spared) { dir, stat ->
+					runCatching { unnamed(dir) }.getOrDefault(false) &&
+						now - unnamedSince.getOrPut(dir.name.toInt() to stat?.startTime) { now } < EXIT_WAIT_MS
+				}
+			val fresh = running.filter { (pid, stat, born) -> !born && (pid !in killed || isNewProcess(killed[pid], stat)) }
 			if (fresh.isNotEmpty() && rounds < MAX_KILL_ROUNDS) {
 				rounds++
 				var failed = false
@@ -134,26 +170,41 @@ object AppProcessKiller {
 				if (failed) sleepMs(POLL_MS)
 				continue
 			}
-			val waiting = running.any { (pid, stat) -> pid in killed && !isNewProcess(killed[pid], stat) }
-			if (!waiting || nowMs() >= deadline) return sent
+			val born = running.any { it.born }
+			val waiting = born || running.any { (pid, stat) -> pid in killed && !isNewProcess(killed[pid], stat) }
+			// Past the deadline only a process still being born is waited for: its own time is not up.
+			if (!waiting || (nowMs() >= deadline && !born)) return sent
 			sleepMs(POLL_MS)
 		}
 	}
 
-	/** The pids in [procDir] owned by [myUid], except [myPid] and those that have exited, with their stat. */
+	/** A process [scan] found: its pid, its stat, and whether it is still [unnamed][killOthers]. */
+	private data class Running(
+		val pid: Int,
+		val stat: Stat?,
+		val born: Boolean,
+	)
+
+	/** The pids in [procDir] owned by [myUid], except [myPid], the [spared] and those that have exited, with their stat. */
 	private fun scan(
 		procDir: File,
 		myUid: Int,
 		myPid: Int,
 		uidOf: (File) -> Int?,
 		statOf: (File) -> Stat?,
-	): List<Pair<Int, Stat?>> =
+		spared: (File) -> Boolean,
+		unnamed: (File, Stat?) -> Boolean,
+	): List<Running> =
 		procDir.listFiles().orEmpty().mapNotNull { dir ->
 			val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
 			if (pid == myPid || uidOf(dir) != myUid) return@mapNotNull null
 			// An unreadable stat says nothing about the process: kill it anyway.
 			val stat = statOf(dir)
-			if (stat?.exited == true) null else pid to stat
+			// Each reads the name again. Unnamed first: a process takes its own name once, after its birth
+			// name, so one that does so between the two reads is still spared, not killed as neither.
+			val young = unnamed(dir, stat)
+			if (runCatching { spared(dir) }.getOrDefault(false)) return@mapNotNull null
+			if (stat?.exited == true) null else Running(pid, stat, young)
 		}
 
 	/** Whether [stat] belongs to a process started after the one killed with [killedStartTime]. */
