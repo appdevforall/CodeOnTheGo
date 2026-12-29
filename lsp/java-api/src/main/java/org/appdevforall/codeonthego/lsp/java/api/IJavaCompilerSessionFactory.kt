@@ -17,7 +17,7 @@
 package org.appdevforall.codeonthego.lsp.java.api
 
 /**
- * Entry point loaded by name (reflection) from the carrier APK's `DexClassLoader` -- see
+ * Entry point loaded by name (reflection) from the carrier APK's class loader -- see
  * `JavaCompilerLoader`. Implemented by `JavaCompilerSessionFactoryImpl` in the isolated
  * `lsp:java-compiler-impl` module, which must expose a public no-arg constructor for this
  * to work.

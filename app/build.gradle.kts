@@ -929,7 +929,7 @@ tasks.register("downloadDocDb") {
 // Copies the isolated javac carrier APK -- built by :subprojects:java-compiler-carrier, which
 // bundles lsp:java-compiler-impl (the vendored javac fork + its LSP consumers) -- straight into
 // app's own assets, so it ships in the base APK and D8 never merges it into app's own
-// classes*.dex. JavaCompilerLoader (lsp:java) extracts and DexClassLoader-loads it lazily on
+// classes*.dex. JavaCompilerLoader (lsp:java) extracts and loads it lazily on
 // first real .java-file interaction (ADFA-5053, mirrors ADFA-5010's Kotlin precedent). No PNG
 // optimization needed here (unlike the Kotlin carrier) -- this module has no resources at all.
 tasks.register("copyJavaCompilerCarrierToAssets") {
@@ -1121,9 +1121,9 @@ val pluginApiKeepRules =
 		keepRules.set(layout.buildDirectory.file("generated/proguard/plugin-api-keep.pro"))
 	}
 
-// The class loader of the Java compiler asks the app first. A library in both APKs is a copy that
-// never runs, and `common` alone once brought 10 MB of them (ADFA-5053). Compares lists of names, so
-// it is quick enough for every build.
+// The class loader of the Java compiler asks the compiler's APK first. With a library in both APKs, the
+// compiler's objects do not fit the app's classes of the same name, and `common` alone once brought
+// 10 MB of copies (ADFA-5053). Compares lists of names, so it is quick enough for every build.
 abstract class CheckJavaCompilerLibraries : DefaultTask() {
 	@get:InputFile
 	@get:PathSensitive(PathSensitivity.NONE)
@@ -1141,8 +1141,8 @@ abstract class CheckJavaCompilerLibraries : DefaultTask() {
 		val inApp = appLibraries.get().asFile.readLines()
 		val copies = compilerLibraries.get().asFile.readLines() intersect inApp.toSet() - IN_BOTH
 		check(copies.isEmpty()) {
-			"These are in the Java compiler's APK and in the app. The copy in the compiler's APK never runs and " +
-				"makes the app bigger. Use compileOnly for a project of ours, and exclude a library in " +
+			"These are in the Java compiler's APK and in the app. The two copies do not fit each other when they " +
+				"run, and make the app bigger. Use compileOnly for a project of ours, and exclude a library in " +
 				"subprojects/java-compiler-carrier/build.gradle.kts:\n" + copies.joinToString("\n")
 		}
 		result.get().asFile.writeText("ok\n")
@@ -1174,9 +1174,9 @@ androidComponents.onVariants { variant ->
 	tasks.matching { it.name == "pre${variantName}Build" }.configureEach { dependsOn(checkLibraries) }
 }
 
-// The Java compiler loads from its own APK through a DexClassLoader that asks the app first, so R8
-// never sees what it uses here: methods, fields and string IDs. Without these rules a release build
-// loses them, and Java support fails when it runs (ADFA-5053).
+// The Java compiler loads from its own APK when a Java file is opened, so R8 never sees what it uses
+// here: methods, fields and string IDs. Without these rules a release build loses them, and Java support
+// fails when it runs (ADFA-5053).
 abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 	@get:Classpath
 	abstract val compilerClasses: ConfigurableFileCollection
@@ -1200,8 +1200,16 @@ abstract class GenerateJavaCompilerKeepRules : DefaultTask() {
 		val appJar = temporaryDir.resolve("app.jar")
 		val inApp = pack((appJars.get() + appDirs.get()).map { it.asFile }, appJar) { !it.startsWith(fromCompiler) }
 		val compilerJar = temporaryDir.resolve("compiler.jar")
-		// The app's version runs of what both have: two helpers of google-java-format in a package of Guava.
-		val traced = pack(compilerClasses.files, compilerJar) { it !in inApp }
+		val inBoth = mutableListOf<String>()
+		val traced =
+			pack(compilerClasses.files, compilerJar) {
+				if (it in inApp) inBoth += it
+				it !in inApp
+			}
+		check(inBoth.isEmpty()) {
+			"These classes are in the Java compiler's APK and in the app, and the two do not fit each other when they " +
+				"run:\n" + inBoth.joinToString("\n")
+		}
 		check("org/appdevforall/codeonthego/lsp/java/compiler/JavaCompilerSessionFactoryImpl.class" in traced) {
 			"The Java compiler's classes are missing, so what they use in the app would ship unprotected."
 		}

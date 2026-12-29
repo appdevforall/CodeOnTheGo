@@ -62,8 +62,8 @@ dependencies {
 	// Resident (bundled in the main app dex via editor/editor-api/lsp:java/etc.) -- like the
 	// appcompat/material block below, `implementation` here would duplicate these, including
 	// their native .so payloads, into the isolated carrier dex alongside the identical resident
-	// copies, breaking type identity across the DexClassLoader boundary (see docs/adr/0021).
-	// The carrier's DexClassLoader resolves them from its parent (the resident classloader)
+	// copies, breaking type identity across the class loader boundary (see docs/adr/0021).
+	// The carrier's class loader resolves them from its parent (the resident classloader)
 	// instead.
 	compileOnly(libs.androidide.ts)
 	compileOnly(libs.androidide.ts.java)
@@ -84,7 +84,7 @@ dependencies {
 	// The actual javac fork -- this is the payload this module exists to isolate. NOT
 	// libs.composite.javac (the aggregate): that also pulls in java-compiler, which must stay
 	// resident-only (see docs/adr/0021) -- duplicating it here would break type identity
-	// across the DexClassLoader boundary for CacheFSInfo/Context/etc.
+	// across the class loader boundary for CacheFSInfo/Context/etc.
 	implementation(libs.composite.jdkCompiler)
 	implementation(projects.subprojects.javacServices)
 

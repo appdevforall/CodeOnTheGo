@@ -27,8 +27,6 @@ import org.appdevforall.codeonthego.lsp.java.JavaCompilerProvider
 import org.appdevforall.codeonthego.lsp.java.actions.JavaCodeActionsMenu
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSession
 import org.appdevforall.codeonthego.lsp.java.models.JavaServerSettings
-import org.appdevforall.codeonthego.lsp.java.parser.ts.TSJavaParser
-import org.appdevforall.codeonthego.lsp.java.parser.ts.isTSJavaParserInUse
 import org.appdevforall.codeonthego.lsp.java.providers.CodeFormatProvider
 import org.appdevforall.codeonthego.lsp.java.providers.CompletionProvider
 import org.appdevforall.codeonthego.lsp.java.providers.DefinitionProvider
@@ -58,11 +56,9 @@ import org.appdevforall.codeonthego.projects.api.Workspace
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
-import kotlin.concurrent.thread
-import kotlin.concurrent.withLock
 
 /**
- * Implements [IJavaCompilerSession] on the isolated side of the DexClassLoader boundary --
+ * Implements [IJavaCompilerSession] on the isolated side of the class loader boundary --
  * everything [JavaLanguageServer][org.appdevforall.codeonthego.lsp.java.JavaLanguageServer]'s
  * complete/findReferences/findDefinition/expandSelection/signatureHelp/analyze/onContentChange
  * bodies used to do directly, before javac moved out of the main dex (ADFA-5053).
@@ -113,39 +109,11 @@ class JavaCompilerSessionImpl : IJavaCompilerSession {
 	override fun close(): CompletableFuture<Void> {
 		var fileManagersClosed: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
 		// Mirrors resetProject(): NO_MODULE_COMPILER accumulates state via onContentChange()'s
-		// unconditional onDocumentChange() calls too, and each session now owns its own
-		// discardable DexClassLoader -- nothing can reach back to release it once replaced.
+		// unconditional onDocumentChange() calls too, and the next project's session gets the same one.
 		tearDown("no-module compiler") { JavaCompilerService.NO_MODULE_COMPILER.destroy() }
 		tearDown("javac compilers") { JavaCompilerProvider.getInstance().destroy() }
 		tearDown("source file managers") { fileManagersClosed = SourceFileManager.clearCache() }
-		// Asked only then: a compile that still runs can be the first to use the parser.
-		fileManagersClosed.whenComplete { _, _ ->
-			if (isTSJavaParserInUse) tearDown("tree-sitter parser") { closeParserOnceFree() }
-		}
 		return fileManagersClosed
-	}
-
-	/**
-	 * Closes this session's [TSJavaParser]. The app-wide EventBus holds it, and through it the
-	 * session's DexClassLoader, until it is closed. A later session gets its own class loader, and so
-	 * its own parser.
-	 *
-	 * A compile parses with it, so it must wait for any still running: the caller waits for the module
-	 * file managers, and this waits for the no-module one, which is never closed. Never blocks.
-	 */
-	private fun closeParserOnceFree() {
-		val lock = SourceFileManager.NO_MODULE.compileLock()
-		if (lock.tryLock()) {
-			try {
-				TSJavaParser.close()
-			} finally {
-				lock.unlock()
-			}
-			return
-		}
-		thread(isDaemon = true, name = "TSJavaParserClose") {
-			lock.withLock { tearDown("tree-sitter parser") { TSJavaParser.close() } }
-		}
 	}
 
 	/** Logs instead of throwing, so one failing step of [close] does not skip the others. */

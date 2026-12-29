@@ -36,7 +36,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 
 /**
- * Bridge to the isolated javac session, loaded lazily via `DexClassLoader` on the first
+ * Bridge to the isolated javac session, loaded lazily from its own APK on the first
  * real `.java`-file interaction (see `JavaCompilerLoader`) instead of being always resident
  * in the main app dex. Exposes the LSP operations directly rather than a `getCompiler()`
  * accessor, since the underlying `JavaCompilerService`/`Provider` types live entirely on
@@ -54,11 +54,8 @@ interface IJavaCompilerSession {
 	fun registerCodeActions()
 
 	/**
-	 * Removes this session's code actions from the shared editor actions menu. Call this on
-	 * shutdown -- otherwise a dead session's action objects (bound to a now-closed
-	 * `DexClassLoader`) stay wired into the app-wide menu and can later execute against a
-	 * different session's data, throwing `ClassCastException` on same-named-but-differently
-	 * -loaded classes.
+	 * Removes the Java code actions from the shared editor actions menu. Call this on shutdown, so
+	 * that they do not stay in the app-wide menu once their project is closed.
 	 */
 	fun unregisterCodeActions()
 

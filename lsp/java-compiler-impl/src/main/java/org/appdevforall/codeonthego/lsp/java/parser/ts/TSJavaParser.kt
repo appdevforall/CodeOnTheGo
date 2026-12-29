@@ -31,14 +31,6 @@ import org.greenrobot.eventbus.ThreadMode
 import org.slf4j.LoggerFactory
 
 /**
- * Whether [TSJavaParser] has finished initializing. It is outside the object so that closing the
- * session can ask without creating a parser just to close it.
- */
-@Volatile
-internal var isTSJavaParserInUse = false
-	private set
-
-/**
  * [IJavaParser] which uses tree sitter to parse source files.
  *
  * @author Akash Yadav
@@ -54,7 +46,6 @@ object TSJavaParser : IJavaParser<TSParseResult> {
 
 	init {
 		EventBus.getDefault().register(this)
-		isTSJavaParserInUse = true
 	}
 
 	@Subscribe(threadMode = ThreadMode.ASYNC)

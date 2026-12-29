@@ -26,7 +26,7 @@ plugins {
 android {
 	namespace = "${BuildConfig.PACKAGE_NAME}.javacompilercarrier"
 
-	// This APK is never installed -- only its classes.dex is read, via DexClassLoader, by
+	// This APK is never installed -- only its classes.dex is read, by
 	// JavaCompilerLoader in lsp:java. Shrinking/obfuscating it would require porting over the
 	// javac fork's own keep rules for no benefit (see ADFA-3604 -- the same "ship intact rather
 	// than shrink" call already made for the analogous Kotlin carrier, ADFA-5010).
@@ -47,10 +47,10 @@ dependencies {
 	implementation(projects.lsp.javaCompilerImpl)
 }
 
-// Libraries of the compiler that the app has too. The class loader asks the app first, so a copy here
-// would never run and only make the app bigger. The app's build fails if one comes back (see
-// CheckJavaCompilerLibraries in app/build.gradle.kts), and a shrunk build if one of these is not in the
-// app after all.
+// Libraries of the compiler that the app has too. The class loader asks this APK first, so the compiler
+// would use a copy here, and its objects would not fit the app's own classes of the same name. The app's
+// build fails if one comes back (see CheckJavaCompilerLibraries in app/build.gradle.kts), and a shrunk
+// build if one of these is not in the app after all.
 configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
 	listOf(
 		"androidx.annotation",

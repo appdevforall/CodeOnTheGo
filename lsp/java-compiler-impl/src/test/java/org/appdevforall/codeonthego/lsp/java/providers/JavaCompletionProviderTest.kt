@@ -87,7 +87,7 @@ class JavaCompletionProviderTest {
 	}
 
 	private fun completionTitles(pos: Position): List<CharSequence> {
-		// Bypass JavaLanguageServer.complete() -- it now routes through the DexClassLoader carrier
+		// Bypass JavaLanguageServer.complete() -- it now routes through the compiler carrier
 		// (ADFA-5053), which isn't available in this unit test environment. Test the isolated
 		// provider directly instead, mirroring what JavaCompilerSessionImpl.complete() does.
 		val params =

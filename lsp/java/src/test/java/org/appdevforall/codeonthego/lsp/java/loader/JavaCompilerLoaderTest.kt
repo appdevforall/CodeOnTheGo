@@ -22,7 +22,7 @@ import io.mockk.mockk
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-// getOrCreateSession() extracts a real carrier APK and DexClassLoader-loads it, neither of
+// getOrCreateSession() extracts a real carrier APK and loads it, neither of
 // which works in this JVM unit-test environment (no carrier APK asset is present, and there's
 // no on-device ART to load it into -- see JavaCompletionProviderTest's own comment for the same
 // constraint). So this only covers close()/currentSession()'s contract when no session was ever

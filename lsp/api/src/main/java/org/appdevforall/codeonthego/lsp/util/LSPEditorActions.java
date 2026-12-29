@@ -40,11 +40,8 @@ public class LSPEditorActions {
 
 		final var editorActions = (ActionMenu) action;
 		for (final var item : provider.getActions()) {
-			// Replace rather than skip: a stale entry with the same ID may belong to a previous
-			// language server session (e.g. a prior project's DexClassLoader-loaded compiler
-			// module), whose action objects are bound to a now-dead classloader. Keeping it around
-			// would let it later execute against data produced by the new session, causing a
-			// ClassCastException between two same-named-but-differently-loaded classes.
+			// Replace rather than skip: an entry with the same ID may belong to a previous
+			// language server session.
 			final var existing = editorActions.findAction(item.getId());
 			if (existing != null) {
 				editorActions.removeAction(existing);
@@ -54,7 +51,7 @@ public class LSPEditorActions {
 	}
 
 	/**
-	 * Removes every action in {@code provider}'s menu from the shared editor actions menu, matched by ID. Call this when a language server session (and the classloader its action objects are bound to, e.g. a {@code DexClassLoader}-loaded module) is being shut down, so a dead session's actions cannot outlive it in the shared, app-wide {@link ActionsRegistry}.
+	 * Removes every action in {@code provider}'s menu from the shared editor actions menu, matched by ID. Call this when a language server session is being shut down, so its actions cannot outlive it in the shared, app-wide {@link ActionsRegistry}.
 	 */
 	public static void ensureActionsMenuUnregistered(IActionsMenuProvider provider) {
 		final var registry = ActionsRegistry.getInstance();

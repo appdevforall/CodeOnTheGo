@@ -17,7 +17,7 @@
 package org.appdevforall.codeonthego.lsp.java.loader
 
 import android.content.Context
-import dalvik.system.DexClassLoader
+import dalvik.system.DelegateLastClassLoader
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSession
 import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSessionFactory
 import org.slf4j.LoggerFactory
@@ -25,10 +25,10 @@ import java.io.File
 import java.util.concurrent.CompletableFuture
 
 /**
- * Extracts the javac carrier APK from assets and loads it via [DexClassLoader] on first use,
+ * Extracts the javac carrier APK from assets and loads it via [DelegateLastClassLoader] on first use,
  * so the vendored javac fork (ADFA-5053) is never resident in the main app dex or
  * classloaded until a real `.java`-file interaction actually needs it. Mirrors
- * `plugin-manager`'s `PluginLoader` construction -- the same lazy-`DexClassLoader` pattern
+ * `plugin-manager`'s `PluginLoader` construction -- the same lazy class-loader pattern
  * ADFA-5010's `KotlinCompilerLoader` (its ADR is not on stage yet) applies to the Kotlin Analysis API, a concurrent
  * sibling effort not yet merged into `stage` as of this change (see docs/adr/0021).
  *
@@ -65,8 +65,8 @@ class JavaCompilerLoader(
 	}
 
 	/**
-	 * Returns the current session, creating one (extracting the carrier APK and
-	 * `DexClassLoader`-loading it if needed) on first call. Blocking, like the
+	 * Returns the current session, creating one (extracting and loading the carrier APK if needed) on
+	 * first call. Blocking, like the
 	 * `JavaCompilerService`/`SourceFileManager` construction it replaces was already
 	 * blocking when it ran inside `ensureProjectReset()`.
 	 */
@@ -83,20 +83,11 @@ class JavaCompilerLoader(
 		}
 	}
 
-	private fun loadFactory(): IJavaCompilerSessionFactory {
-		val optimizedDir = File(context.codeCacheDir, "java_compiler_dex").apply { mkdirs() }
-		val classLoader =
-			CarrierClassLoader(
-				carrierApk.absolutePath,
-				optimizedDir.absolutePath,
-				this::class.java.classLoader,
-			)
-
-		return classLoader
+	private fun loadFactory(): IJavaCompilerSessionFactory =
+		compilerClassLoader(carrierApk)
 			.loadClass(FACTORY_CLASS_NAME)
 			.getDeclaredConstructor()
 			.newInstance() as IJavaCompilerSessionFactory
-	}
 
 	fun currentSession(): IJavaCompilerSession? = session
 
@@ -111,34 +102,28 @@ class JavaCompilerLoader(
 		}
 	}
 
-	/**
-	 * Takes google-java-format from the carrier, not from the app. The app has a copy too, for ktfmt,
-	 * but without the javac parser that formatting Java needs, and a plain [DexClassLoader] asks its
-	 * parent first (docs/adr/0021).
-	 */
-	private class CarrierClassLoader(
-		dexPath: String,
-		optimizedDirectory: String,
-		parent: ClassLoader?,
-	) : DexClassLoader(dexPath, optimizedDirectory, null, parent) {
-		override fun loadClass(
-			name: String,
-			resolve: Boolean,
-		): Class<*> =
-			if (name.startsWith(GOOGLE_JAVA_FORMAT_PACKAGE)) {
-				findLoadedClass(name) ?: findClass(name)
-			} else {
-				super.loadClass(name, resolve)
-			}
-	}
-
 	companion object {
 		private const val CARRIER_DIR_NAME = "java_compiler"
 		private const val CARRIER_APK_FILE_NAME = "java-compiler-carrier.apk"
 		private const val CARRIER_APK_ASSET_PATH = "data/common/$CARRIER_APK_FILE_NAME"
-		private const val GOOGLE_JAVA_FORMAT_PACKAGE = "com.google.googlejavaformat."
 		private const val FACTORY_CLASS_NAME =
 			"org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerSessionFactoryImpl"
 		private val logger = LoggerFactory.getLogger(JavaCompilerLoader::class.java)
+
+		private var compilerClassLoader: ClassLoader? = null
+
+		/**
+		 * One loader for the whole process: a new one for each project would load every class again, and
+		 * something keeps the old ones in memory.
+		 *
+		 * It asks the carrier before the app, for google-java-format: the app has a copy too, for ktfmt, but
+		 * without the javac parser that formatting Java needs. Do not subclass it: Android keeps compiled
+		 * code only for the class loaders it knows (docs/adr/0021).
+		 */
+		@Synchronized
+		private fun compilerClassLoader(carrierApk: File): ClassLoader =
+			compilerClassLoader
+				?: DelegateLastClassLoader(carrierApk.absolutePath, JavaCompilerLoader::class.java.classLoader)
+					.also { compilerClassLoader = it }
 	}
 }

@@ -97,7 +97,7 @@ class JavaLanguageServer(
 	private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 	private var indexingStateCollectorJob: Job? = null
 
-	// Lifecycle of the isolated javac session (extracted + DexClassLoader-loaded lazily via
+	// Lifecycle of the isolated javac session (extracted and loaded lazily via
 	// `loader`), which setupWithProject() defers instead of loading eagerly (ADFA-5052,
 	// extended by ADFA-5053 to also gate the carrier-APK load). All reads/writes of
 	// pendingWorkspace and compilerLifecycle go through compilerLifecycleLock, held for the
@@ -235,8 +235,7 @@ class JavaLanguageServer(
 	private fun tearDownJavacState() {
 		var fileManagersClosed: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
 		loader.currentSession()?.let { session ->
-			// Before closing: the session's action objects (bound to its DexClassLoader) would otherwise
-			// stay wired into the shared, app-wide editor actions menu.
+			// The session's action objects would otherwise stay in the shared, app-wide editor actions menu.
 			tearDown("code actions") { session.unregisterCodeActions() }
 			codeActionsRegistered = false
 			tearDown("javac session") { fileManagersClosed = loader.close() }
@@ -354,7 +353,7 @@ class JavaLanguageServer(
 	/**
 	 * Runs the javac-specific project reset deferred by [setupWithProject], for the most
 	 * recently opened project, the first time a real Java file is actually interacted with --
-	 * extracting and `DexClassLoader`-loading the carrier APK if this is the first interaction
+	 * extracting and loading the carrier APK if this is the first interaction
 	 * of the whole session. No-ops if already up to date. Blocks concurrent callers (and
 	 * [shutdown]'s teardown) for the entire reset, not just the decision to run one.
 	 *
@@ -384,7 +383,7 @@ class JavaLanguageServer(
 				// second analysis 400 ms into the first one's javac start, and the two raced on the
 				// module's shared JavacFileManager (ConcurrentModificationException, ADFA-5052).
 			} catch (e: Throwable) {
-				// Throwable, not Exception: failures at the DexClassLoader boundary and in javac's
+				// Throwable, not Exception: failures at the class loader boundary and in javac's
 				// class-init are Errors (IllegalAccessError, NoClassDefFoundError,
 				// ExceptionInInitializerError, OutOfMemoryError). Catching only Exception left
 				// compilerLifecycle stuck at RESETTING with the workspace already discarded, so
