@@ -17,12 +17,23 @@ internal object BuildExport {
 	private val log = LoggerFactory.getLogger(BuildExport::class.java)
 
 	/**
-	 * What to tell the user before a copy to the Download folder, or null when nothing needs saying.
-	 * While Instant Hide is on (ADFA-40) the copy stays there under its own name, out of the disguise's
-	 * reach, so the user chooses. A check that fails counts as on.
+	 * What to tell the user before a copy to the Download folder, or null when nothing needs saying. The
+	 * copy stays there under its own name, where neither Instant Hide (ADFA-40) nor Instant Wipe (ADFA-6510)
+	 * reaches, so while either is on the user chooses. A check that fails counts as on.
 	 */
-	fun copyOutWarning(hideOn: () -> Boolean = { SecurityPreferences.instantHideEnabled }): Int? =
-		if (runCatching(hideOn).getOrDefault(true)) R.string.instant_hide_copy_out else null
+	fun copyOutWarning(
+		hideOn: () -> Boolean = { SecurityPreferences.instantHideEnabled },
+		wipeOn: () -> Boolean = { SecurityPreferences.instantWipeEnabled },
+	): Int? {
+		val hide = runCatching(hideOn).getOrDefault(true)
+		val wipe = runCatching(wipeOn).getOrDefault(true)
+		return when {
+			hide && wipe -> R.string.instant_security_copy_out_both
+			wipe -> R.string.instant_wipe_copy_out
+			hide -> R.string.instant_hide_copy_out
+			else -> null
+		}
+	}
 
 	/** A kind of build output, with what a share or a copy of it needs. */
 	enum class Kind(

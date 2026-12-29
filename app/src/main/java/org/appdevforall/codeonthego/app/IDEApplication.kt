@@ -52,6 +52,10 @@ import org.appdevforall.codeonthego.handlers.GlitchTipDiagnosticsContext
 import org.appdevforall.codeonthego.launchershortcuts.AppShortcutPublisher
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.security.DisguiseProcess
+import org.appdevforall.codeonthego.security.InstantHide
+import org.appdevforall.codeonthego.security.Neutralization
+import org.appdevforall.codeonthego.security.WipeService
+import org.appdevforall.codeonthego.security.WipeServiceProvider
 import org.appdevforall.codeonthego.utils.RecyclableObjectPool
 import org.appdevforall.codeonthego.utils.VMUtils
 import org.appdevforall.codeonthego.utils.isAtLeastR
@@ -89,8 +93,12 @@ internal fun logCrashInUnitTest(
 class IDEApplication :
 	BaseApplication(),
 	Configuration.Provider,
+	WipeServiceProvider,
 	Application.ActivityLifecycleCallbacks by ActivityLifecycleCallbacksDelegate() {
 	val coroutineScope = MainScope() + CoroutineName("ApplicationScope")
+
+	/** Instant Wipe (ADFA-6510) entry point; resolved from `:security` surfaces via this Application. */
+	override val wipeService: WipeService by lazy { AppWipeService(this) }
 
 	internal var uncaughtExceptionHandler: UncaughtExceptionHandler? = null
 	private var _foregroundActivity = MutableStateFlow<Activity?>(null)
@@ -215,10 +223,10 @@ class IDEApplication :
 	@OptIn(DelicateCoroutinesApi::class)
 	override fun onCreate() {
 		instance = this
-		if (DisguiseProcess.isCurrent(this)) {
-			// The disguise's own process (ADFA-40) runs the game and nothing of the IDE, whose processes it
-			// ends: no components, no telemetry. A crash there ends it without a word: the system's crash
-			// dialog would name the IDE.
+		if (DisguiseProcess.isApart(this)) {
+			// The disguise's own process (ADFA-40) runs the game, and the wiper's (ADFA-6510) waits for a
+			// wipe: nothing of the IDE, no components, no telemetry. A crash there ends it without a word:
+			// the system's crash dialog would name the IDE.
 			Thread.setDefaultUncaughtExceptionHandler { _, _ -> exitProcess(EXIT_CODE_CRASH) }
 			super.onCreate()
 			return
@@ -227,6 +235,13 @@ class IDEApplication :
 		Thread.setDefaultUncaughtExceptionHandler(::handleUncaughtException)
 
 		super.onCreate()
+		if (isUserUnlocked && Neutralization.isNeutralized(this)) {
+			// A wiped install (ADFA-6510) runs nothing of the IDE, which would make folders again, the
+			// projects folder among them: its first screen goes to the disguise, which finishes the wipe if
+			// it was cut short, and ends this process.
+			InstantHide.register(this) { _, _ -> }
+			return
+		}
 		// Before any activity exists, so Samsung's shared clipboard manager
 		// holds the Application (ADFA-7464).
 		SamsungClipboardLeakFix.apply(this)
@@ -306,6 +321,8 @@ class IDEApplication :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		// First: the branches below log and report, and the one before unlock has no check of its own.
+		CredentialProtectedApplicationLoader.endIfWiped()
 		if (isNonFatalGcCleanupFailure(exception)) {
 			logger.warn("Non-fatal: ZipFile GC cleanup failed with I/O error", exception)
 			return

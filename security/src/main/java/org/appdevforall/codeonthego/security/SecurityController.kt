@@ -39,10 +39,18 @@ internal class SecurityController(
 	private val gesturesEnabled: () -> Boolean,
 	private val state: HideState,
 ) {
-	private val enabled: Boolean get() = state.armed
+	// A read that fails counts as on, so every trigger still hides or wipes: an error hides or wipes.
+	private val enabled: Boolean get() = runCatching { state.armed }.getOrDefault(true)
+	private val wipeEnabled: Boolean get() = runCatching { state.wipeArmed }.getOrDefault(true)
 
 	/** Whether the triggers may fire here now. */
 	val triggersOn: Boolean get() = enabled && gesturesEnabled()
+
+	/** From the activity's start to its stop: longer than [resumed], since a paused screen can still show. */
+	var started = false
+
+	/** Whether this is a screen where no gesture counts, and it may be on show. */
+	val exemptShowing: Boolean get() = started && !gesturesEnabled()
 
 	val finishing: Boolean get() = activity.isFinishing
 
@@ -50,6 +58,10 @@ internal class SecurityController(
 		private set
 
 	private var hideDetector: GestureDetectorHelper.ThreeFingerTapDetector? = null
+
+	// Created once (the circle detector is stateless between strokes); fed only while Instant Wipe is
+	// armed. Independent of Instant Hide -- the two features arm separately.
+	private val wipeDetector = GestureDetectorHelper.CircleGestureDetector(activity) { triggerInstantWipe() }
 
 	private var advisoryShown = false
 
@@ -86,12 +98,17 @@ internal class SecurityController(
 	}
 
 	fun onTouchEvent(ev: MotionEvent) {
-		if (!triggersOn) return
-		hideDetector?.onTouchEvent(ev)
+		if (!gesturesEnabled()) return
+		if (enabled) hideDetector?.onTouchEvent(ev)
+		if (wipeEnabled) wipeDetector.onTouchEvent(ev)
 	}
 
 	/** Hides from this activity, unless it is on its way out. */
 	fun triggerInstantHide() {
 		if (!finishing) InstantHide.hide(activity)
+	}
+
+	fun triggerInstantWipe() {
+		if (!finishing) InstantHide.wipe(activity)
 	}
 }

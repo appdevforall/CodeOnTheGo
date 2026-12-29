@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.preferences
 
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Looper
@@ -14,10 +15,12 @@ import androidx.preference.SwitchPreference
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
+import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -31,14 +34,18 @@ import com.google.android.material.R as MaterialR
 class SecuritySwitchesTest {
 	open class TestApp : BaseApplication()
 
+	// An activity's, as in Settings: turning a switch on starts its practice screen.
 	private val context: Context =
-		ContextThemeWrapper(RuntimeEnvironment.getApplication(), MaterialR.style.Theme_Material3_DayNight)
+		ContextThemeWrapper(Robolectric.buildActivity(Activity::class.java).setup().get(), MaterialR.style.Theme_Material3_DayNight)
 
 	private val touchscreen = shadowOf(context.packageManager)
 
 	private fun screenReader(on: Boolean) {
 		shadowOf(context.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(on)
 	}
+
+	private fun startedPractice(): Boolean =
+		shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity?.component?.className == HidePracticeActivity::class.java.name
 
 	/** Presses [switch] to turn it on; false if it refused. */
 	private fun turnOn(switch: Preference): Boolean {
@@ -77,6 +84,7 @@ class SecuritySwitchesTest {
 
 		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
 		assertThat(ShadowDialog.getLatestDialog()).isNull()
+		assertThat(startedPractice()).isTrue()
 	}
 
 	@Test
@@ -87,12 +95,14 @@ class SecuritySwitchesTest {
 
 		assertThat(turnOn(switch)).isFalse()
 		assertThat(SecurityPreferences.instantHideEnabled).isFalse()
+		assertThat(startedPractice()).isFalse()
 
 		(ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
 		shadowOf(Looper.getMainLooper()).idle()
 
 		assertThat(SecurityPreferences.instantHideEnabled).isTrue()
 		assertThat(switch.isChecked).isTrue()
+		assertThat(startedPractice()).isTrue()
 	}
 
 	@Test
@@ -105,6 +115,9 @@ class SecuritySwitchesTest {
 	// narrower phone needs more; the last sentence, on unsaved changes, is the one that would go.
 	@Test
 	fun `the Instant Hide switch shows all of its summary`() = checkWholeSummary(InstantHide())
+
+	@Test
+	fun `the Instant Wipe switch shows all of its summary`() = checkWholeSummary(InstantWipe())
 
 	private fun checkWholeSummary(row: IPreference) {
 		val view = LayoutInflater.from(context).inflate(androidx.preference.R.layout.preference_material, null)

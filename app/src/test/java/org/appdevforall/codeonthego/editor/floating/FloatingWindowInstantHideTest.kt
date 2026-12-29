@@ -17,6 +17,7 @@ import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.service.FloatingTabService
 import org.appdevforall.codeonthego.floating.window.FloatingWindowHost
 import org.appdevforall.codeonthego.floating.window.WindowBounds
+import org.appdevforall.codeonthego.logging.provider.IdeLogRouter
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.security.InstantHide
 import org.junit.After
@@ -47,6 +48,8 @@ class FloatingWindowInstantHideTest {
 	private val scope = MainScope()
 	private lateinit var service: ServiceController<FloatingTabService>
 
+	private var contentFails = false
+
 	private val content =
 		object : DockableContent {
 			override val id = "instant-hide-test"
@@ -56,6 +59,10 @@ class FloatingWindowInstantHideTest {
 				context: Context,
 				host: FloatingWindowHost,
 			): View = View(context)
+
+			override fun onDestroyView() {
+				if (contentFails) error("content")
+			}
 		}
 
 	private val windows
@@ -118,6 +125,28 @@ class FloatingWindowInstantHideTest {
 		assertThat(SecurityPreferences.isHiddenStateActive).isTrue()
 		assertThat(DockingManager.windows.value).isEmpty()
 		assertThat(windows).isEmpty()
+	}
+
+	@Test
+	fun `a real wipe closes the floating windows and logs nothing, not even a failure`() {
+		val logs = mutableListOf<String>()
+		val sink = IdeLogRouter.ExternalSink { _, logger, message, _ -> if (logger == "InstantHideWindows") logs += message }
+		IdeLogRouter.addSink(sink)
+		contentFails = true
+		try {
+			InstantHide.hideOutsideActivities(context, quiet = true)
+			assertThat(DockingManager.windows.value).isEmpty()
+			idle()
+			assertThat(windows).isEmpty()
+			assertThat(logs).isEmpty()
+
+			// The same failure, not quiet, is logged.
+			DockingManager.undock(content, WindowBounds(0, 100, 600, 800))
+			InstantHide.hideOutsideActivities(context)
+			assertThat(logs).hasSize(1)
+		} finally {
+			IdeLogRouter.removeSink(sink)
+		}
 	}
 
 	@Test

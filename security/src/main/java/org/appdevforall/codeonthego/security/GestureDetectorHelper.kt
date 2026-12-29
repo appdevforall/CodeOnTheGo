@@ -22,6 +22,11 @@ import android.content.pm.PackageManager
 import android.graphics.PointF
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityManager
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -32,8 +37,8 @@ import kotlin.math.sqrt
  * clock, so a gesture's duration is the input system's own measurement (and so the detectors are
  * deterministically testable from synthesised events).
  *
- * The self-destruct circle detector from the original mockup is deliberately not ported here;
- * self-destruct is out of scope for this change.
+ * [CircleGestureDetector] drives Instant Wipe (ADFA-6510): a deliberate single-finger circular sweep,
+ * shaped to be hard to perform by accident while scrolling an editor or the terminal.
  */
 object GestureDetectorHelper {
 	// Three-finger tap (enter disguise).
@@ -44,6 +49,117 @@ object GestureDetectorHelper {
 	// Slow double three-finger tap (exit disguise): the gap between the two taps.
 	const val MIN_DOUBLE_TAP_GAP_MS = 150L
 	const val MAX_DOUBLE_TAP_GAP_MS = 1600L
+
+	// Single-finger circular sweep (Instant Wipe). A near-full rotation spanning most of the screen
+	// width: deliberately awkward so an editor/terminal scroll or a scribble cannot accumulate it.
+	const val MIN_STROKE_POINTS = 10
+	const val MIN_CIRCLE_DURATION_MS = 400L
+	const val MIN_CIRCLE_WIDTH_FRACTION = 0.70f
+
+	// A circle is round: a swipe out and back along nearly the same line, in any direction, also turns a
+	// full 360 degrees around the centre between its two legs. So the stroke's roundness must be at
+	// least this. An ellipse about 0.39 as wide across as it is long scores 0.48; a straight stroke 0.
+	const val MIN_CIRCLE_ROUNDNESS = 0.48
+	const val MIN_CIRCLE_SWEEP_DEGREES = 330.0
+
+	// A circle leaves its middle empty; a wandering stroke crosses it. At most this share of the path may run
+	// through the inner half: room for a finger that lands inside the circle and moves out to it.
+	const val MAX_CIRCLE_INSIDE_SHARE = 0.10
+
+	// A circle heads every way in turn, a pan along two lines at right angles: 0 for a circle, 1 for a
+	// rectangle. CircleGestureRatesTest measures both limits, on circles as on pans.
+	const val MAX_CIRCLE_SQUARENESS = 0.60
+
+	/**
+	 * How round a stroke is, whatever its direction: 0 for a straight line, 1 for a circle. It is the
+	 * square root of the smaller principal second moment of the path over the larger, that is the
+	 * stroke's spread across its main axis over its spread along it. The moments are those of the path
+	 * itself, each segment integrated along its length, so splitting a segment into more samples does
+	 * not change the result, wherever along the stroke the samples fall.
+	 */
+	internal fun roundness(points: List<PointF>): Double {
+		// Segment i runs from points[i] to points[i + 1].
+		val segments = points.size - 1
+		if (segments < 1) return 0.0
+		val length =
+			DoubleArray(segments) { i ->
+				hypot((points[i + 1].x - points[i].x).toDouble(), (points[i + 1].y - points[i].y).toDouble())
+			}
+		val total = length.sum()
+		if (total == 0.0) return 0.0
+		val meanX = (0 until segments).sumOf { length[it] * (points[it].x + points[it + 1].x) / 2.0 } / total
+		val meanY = (0 until segments).sumOf { length[it] * (points[it].y + points[it + 1].y) / 2.0 } / total
+		var xx = 0.0
+		var yy = 0.0
+		var xy = 0.0
+		for (i in 0 until segments) {
+			// The segment's ends, about the mean. A point moving evenly from a to b gives, integrated over
+			// the segment, length * (ax * ax + ax * bx + bx * bx) / 3 for x * x, and likewise for the others.
+			val ax = points[i].x - meanX
+			val ay = points[i].y - meanY
+			val bx = points[i + 1].x - meanX
+			val by = points[i + 1].y - meanY
+			xx += length[i] * (ax * ax + ax * bx + bx * bx) / 3
+			yy += length[i] * (ay * ay + ay * by + by * by) / 3
+			xy += length[i] * (2 * ax * ay + 2 * bx * by + ax * by + bx * ay) / 6
+		}
+		val mean = (xx + yy) / 2
+		val spread = hypot((xx - yy) / 2, xy)
+		val major = mean + spread
+		val minor = mean - spread
+		return if (major <= 0.0) 0.0 else sqrt(maxOf(minor, 0.0) / major)
+	}
+
+	/**
+	 * The share of the stroke's length inside the ellipse half as wide and half as tall as its bounding
+	 * box, about the same centre. Each segment is measured at ten places, so a fast crossing with no sample
+	 * in the middle counts too.
+	 */
+	internal fun insideShare(points: List<PointF>): Double {
+		val centerX = (points.minOf { it.x } + points.maxOf { it.x }) / 2.0
+		val centerY = (points.minOf { it.y } + points.maxOf { it.y }) / 2.0
+		val halfWidth = points.maxOf { it.x } - centerX
+		val halfHeight = points.maxOf { it.y } - centerY
+		var inside = 0.0
+		var total = 0.0
+		points.zipWithNext { a, b ->
+			val step = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) / 10
+			for (i in 0 until 10) {
+				val at = (i + 0.5) / 10
+				val x = a.x + (b.x - a.x) * at
+				val y = a.y + (b.y - a.y) * at
+				if (hypot((x - centerX) / halfWidth, (y - centerY) / halfHeight) < 0.5) inside += step
+				total += step
+			}
+		}
+		return inside / total
+	}
+
+	/**
+	 * How much the stroke runs along two directions at right angles, whatever those are: 1 for a rectangle
+	 * or any pan of straight right-angled legs, however long, 0 for a circle of any number of turns. It is
+	 * the mean direction with each angle taken four times, so that all four sides of a rectangle agree.
+	 * Directions are read over a tenth of the stroke's width, as a shaking finger's change at every sample.
+	 */
+	internal fun squareness(points: List<PointF>): Double {
+		val stride = (points.maxOf { it.x } - points.minOf { it.x }) / 10
+		var from = points.first()
+		var cosSum = 0.0
+		var sinSum = 0.0
+		var total = 0.0
+		for (to in points) {
+			val dx = (to.x - from.x).toDouble()
+			val dy = (to.y - from.y).toDouble()
+			val length = hypot(dx, dy)
+			if (length < stride || length == 0.0) continue
+			val angle = 4 * atan2(dy, dx)
+			cosSum += length * cos(angle)
+			sinSum += length * sin(angle)
+			total += length
+			from = to
+		}
+		return hypot(cosSum, sinSum) / total
+	}
 
 	/** An IDE window has seen three fingers at once, so this touchscreen can report the taps whatever it declares. */
 	internal var threeFingersSeen = false
@@ -67,13 +183,15 @@ object GestureDetectorHelper {
 	 * within [MAX_TAP_DURATION_MS] and with no pointer drifting more than [MAX_TAP_DRIFT_DP].
 	 */
 	class ThreeFingerTapDetector(
-		context: Context,
+		private val context: Context,
 		private val onDetected: (upEventTime: Long) -> Unit,
 	) {
 		private var maxPointerCount = 0
 		private val initialPositions = mutableMapOf<Int, PointF>()
 		private var driftExceeded = false
-		private val maxDriftPx = MAX_TAP_DRIFT_DP * context.resources.displayMetrics.density
+
+		// Read on use: an activity that handles a display size change itself keeps this detector across it.
+		private val maxDriftPx: Float get() = MAX_TAP_DRIFT_DP * context.resources.displayMetrics.density
 
 		fun onTouchEvent(event: MotionEvent): Boolean {
 			when (event.actionMasked) {
@@ -148,5 +266,105 @@ object GestureDetectorHelper {
 			}
 
 		fun onTouchEvent(event: MotionEvent): Boolean = singleDetector.onTouchEvent(event)
+	}
+
+	/**
+	 * Fires [onDetected] when a single-finger stroke traces a near-complete circle: one pointer for
+	 * the whole stroke, at least [MIN_STROKE_POINTS] move samples lasting at least
+	 * [MIN_CIRCLE_DURATION_MS], a bounding box at least [MIN_CIRCLE_WIDTH_FRACTION] of the screen wide,
+	 * a [roundness] of at least [MIN_CIRCLE_ROUNDNESS] in whatever direction, an [insideShare] of at most
+	 * [MAX_CIRCLE_INSIDE_SHARE], a [squareness] of at most [MAX_CIRCLE_SQUARENESS], and a cumulative signed
+	 * sweep around the box centre of at least [MIN_CIRCLE_SWEEP_DEGREES]. A second pointer disqualifies the
+	 * stroke, so it never collides with the tap gestures.
+	 *
+	 * Going on past a full turn is no fault, and neither is ending far from the start for that reason: the
+	 * circle fires only as the finger lifts, so a user who sees nothing happen may go round again.
+	 */
+	class CircleGestureDetector(
+		private val context: Context,
+		private val onDetected: () -> Unit,
+	) {
+		// Read on use: an activity that handles rotation itself keeps this detector across it, and a width
+		// from before the turn would make the circle impossible or let a much smaller one through.
+		private val screenWidthPx: Int get() = context.resources.displayMetrics.widthPixels
+
+		// The stroke's path: the DOWN point, every MOVE sample, and the UP point.
+		private val points = mutableListOf<PointF>()
+		private var moves = 0
+		private var singleFinger = true
+
+		fun onTouchEvent(event: MotionEvent): Boolean {
+			when (event.actionMasked) {
+				MotionEvent.ACTION_DOWN -> {
+					points.clear()
+					points.add(PointF(event.x, event.y))
+					moves = 0
+					singleFinger = true
+				}
+
+				// A second finger means this is one of the tap gestures, not a wipe circle.
+				MotionEvent.ACTION_POINTER_DOWN -> {
+					singleFinger = false
+				}
+
+				MotionEvent.ACTION_MOVE -> {
+					if (singleFinger) {
+						points.add(PointF(event.getX(0), event.getY(0)))
+						moves++
+					}
+				}
+
+				MotionEvent.ACTION_UP -> {
+					val duration = event.eventTime - event.downTime
+					if (singleFinger) points.add(PointF(event.x, event.y))
+					if (singleFinger &&
+						moves >= MIN_STROKE_POINTS &&
+						duration >= MIN_CIRCLE_DURATION_MS &&
+						isCircle()
+					) {
+						onDetected()
+						return true
+					}
+				}
+
+				MotionEvent.ACTION_CANCEL -> {
+					points.clear()
+					moves = 0
+				}
+			}
+			return false
+		}
+
+		/**
+		 * True when the stroke spans enough width, is round enough, keeps out of its middle, is not made of
+		 * right-angled legs, and sweeps a near-full turn around its bounding-box centre. Each step's angle delta
+		 * is normalised to [-PI, PI] so the running sum measures *net* rotation -- a back-and-forth scribble
+		 * cancels out instead of accumulating arc length.
+		 */
+		private fun isCircle(): Boolean {
+			val minX = points.minOf { it.x }
+			val maxX = points.maxOf { it.x }
+			val minY = points.minOf { it.y }
+			val maxY = points.maxOf { it.y }
+			val width = maxX - minX
+			if (width < screenWidthPx * MIN_CIRCLE_WIDTH_FRACTION) return false
+			// Written so that a NaN fails too.
+			if (!(roundness(points) >= MIN_CIRCLE_ROUNDNESS)) return false
+			if (!(insideShare(points) <= MAX_CIRCLE_INSIDE_SHARE)) return false
+			if (!(squareness(points) <= MAX_CIRCLE_SQUARENESS)) return false
+
+			val centerX = (minX + maxX) / 2f
+			val centerY = (minY + maxY) / 2f
+			var sweep = 0.0
+			for (i in 1 until points.size) {
+				val a1 = atan2((points[i - 1].y - centerY).toDouble(), (points[i - 1].x - centerX).toDouble())
+				val a2 = atan2((points[i].y - centerY).toDouble(), (points[i].x - centerX).toDouble())
+				var delta = a2 - a1
+				while (delta > Math.PI) delta -= 2 * Math.PI
+				while (delta < -Math.PI) delta += 2 * Math.PI
+				sweep += delta
+			}
+			return abs(Math.toDegrees(sweep)) >= MIN_CIRCLE_SWEEP_DEGREES
+		}
 	}
 }

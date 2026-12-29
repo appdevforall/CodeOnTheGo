@@ -17,6 +17,7 @@
 
 package org.appdevforall.codeonthego.security
 
+import android.content.Context
 import android.view.MotionEvent
 
 /**
@@ -30,6 +31,7 @@ import android.view.MotionEvent
  * @param watch sees every touch, whatever the window gets.
  */
 internal class HideTouchFilter(
+	private val context: Context,
 	private val triggersOn: () -> Boolean,
 	private val watch: (MotionEvent) -> Unit,
 ) {
@@ -45,7 +47,7 @@ internal class HideTouchFilter(
 		if (event.actionMasked == MotionEvent.ACTION_DOWN) withholding = false
 		if (withholding) return withheld
 		val tapping = event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT && triggersOn()
-		if (!tapping && !InstantHide.isHidden) return dispatch(event)
+		if (!tapping && !InstantHide.isHidden(context)) return dispatch(event)
 		withholding = true
 		val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
 		return try {

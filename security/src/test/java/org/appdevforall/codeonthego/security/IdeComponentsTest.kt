@@ -38,8 +38,16 @@ import org.robolectric.Shadows.shadowOf
 class IdeComponentsTest {
 	private class FakeState(
 		override var armed: Boolean = true,
+		override var wipeArmed: Boolean = false,
 		override var hidden: Boolean = true,
-	) : HideState
+		var wiped: Boolean = false,
+	) : HideState {
+		var onReread: () -> Unit = {}
+
+		override fun neutralized(context: Context): Boolean = wiped
+
+		override fun reread() = onReread()
+	}
 
 	private val context: Context = RuntimeEnvironment.getApplication()
 	private val pm = context.packageManager
@@ -51,17 +59,22 @@ class IdeComponentsTest {
 	private val filesProvider = ComponentName(context, "org.example.FilesProvider")
 	private val ideService = ComponentName(context, "org.example.IdeService")
 	private val openWith = ComponentName(context, "org.example.OpenWithActivity")
+	private val launcher = ComponentName(context, "org.example.LauncherActivity")
 
-	// Left alone: the disguise's process, a launcher alias and the activity it opens.
+	// Left alone: the disguise's process, the activity the disguise's icon opens among them, the wiper's,
+	// and the launcher aliases.
 	private val disguiseService = ComponentName(context, "org.example.DisguiseService")
+	private val wiperService = ComponentName(context, "org.example.WiperService")
 	private val alias = ComponentName(context, "org.example.LauncherAlias")
-	private val aliasTarget = ComponentName(context, "org.example.LauncherActivity")
+	private val stealthAlias = ComponentName(context, "org.example.StealthAlias")
+	private val stealthSplash = ComponentName(context, "org.example.StealthSplashActivity")
 	private val disguise = ComponentName(context, CryptogramActivity::class.java)
 
-	private val ide = listOf(bootReceiver, filesProvider, ideService, openWith)
-	private val kept = listOf(disguiseService, alias, aliasTarget, disguise)
+	private val ide = listOf(bootReceiver, filesProvider, ideService, openWith, launcher)
+	private val kept = listOf(disguiseService, wiperService, alias, stealthAlias, stealthSplash, disguise)
 
 	private val state = FakeState()
+	private val realCheck = Neutralization.check
 
 	private fun <T : ComponentInfo> T.at(
 		component: ComponentName,
@@ -82,20 +95,31 @@ class IdeComponentsTest {
 		shadow.addOrUpdateService(ServiceInfo().at(ideService, ideProcess))
 		shadow.addOrUpdateActivity(ActivityInfo().at(openWith, ideProcess))
 		shadow.addOrUpdateService(ServiceInfo().at(disguiseService, disguiseProcess))
-		shadow.addOrUpdateActivity(ActivityInfo().at(aliasTarget, ideProcess))
-		shadow.addOrUpdateActivity(ActivityInfo().at(alias, ideProcess).apply { targetActivity = aliasTarget.className })
+		shadow.addOrUpdateService(ServiceInfo().at(wiperService, context.packageName + ":wiper"))
+		shadow.addOrUpdateActivity(ActivityInfo().at(launcher, ideProcess))
+		shadow.addOrUpdateActivity(ActivityInfo().at(alias, ideProcess).apply { targetActivity = launcher.className })
+		shadow.addOrUpdateActivity(ActivityInfo().at(stealthSplash, disguiseProcess))
+		shadow.addOrUpdateActivity(ActivityInfo().at(stealthAlias, disguiseProcess).apply { targetActivity = stealthSplash.className })
 		InstantHide.state = state
+		// Not wiped: the exit refuses on a wiped install.
+		Neutralization.check = { false }
 	}
+
+	private val realLauncher = IdeComponents.launcher
+	private val realComponents = IdeComponents.components
 
 	@After
 	fun restore() {
+		IdeComponents.launcher = realLauncher
+		IdeComponents.components = realComponents
 		InstantHide.state = PreferencesHideState
+		Neutralization.check = realCheck
 	}
 
 	private fun stateOf(component: ComponentName) = pm.getComponentEnabledSetting(component)
 
 	@Test
-	fun `a hide switches off what runs in the IDE's process, and nothing of the disguise's or the launcher's`() {
+	fun `a hide switches off what runs in the IDE's process, the real icon's activity too, and nothing else`() {
 		IdeComponents.switchOff(context) { true }
 
 		ide.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DISABLED) }
@@ -112,10 +136,44 @@ class IdeComponentsTest {
 	}
 
 	@Test
+	fun `switching back on turns the real icon's activity on though the components can't be listed`() {
+		IdeComponents.launcher = { launcher }
+		IdeComponents.switchOff(context) { true }
+		IdeComponents.components = { error("package manager died") }
+
+		IdeComponents.switchOn(context)
+
+		assertThat(stateOf(launcher)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+	}
+
+	@Test
 	fun `a switch-off that comes after the exit leaves the IDE's components on`() {
 		IdeComponents.switchOff(context) { false }
 
 		ide.forEach { assertThat(stateOf(it)).isEqualTo(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) }
+	}
+
+	@Test
+	fun `a wiped install, whose hidden flag the wipe deleted, still counts as hidden for the switch-off`() {
+		state.hidden = false
+		state.wiped = true
+		assertThat(DisguiseProcess.hidden(context)).isTrue()
+
+		state.wiped = false
+		assertThat(DisguiseProcess.hidden(context)).isFalse()
+	}
+
+	@Test
+	fun `the game reads the settings again itself as it opens and as it resumes`() {
+		// As in its own process, nothing here registers InstantHide's callbacks, which reread for the IDE's screens.
+		var rereads = 0
+		state.onReread = { rereads++ }
+
+		val game = Robolectric.buildActivity(CryptogramActivity::class.java).create()
+		assertThat(rereads).isEqualTo(1)
+
+		game.start().resume()
+		assertThat(rereads).isEqualTo(2)
 	}
 
 	@Test

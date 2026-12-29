@@ -17,6 +17,7 @@
 
 package org.appdevforall.codeonthego.app
 
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Looper
 import android.os.UserManager
@@ -32,6 +33,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -58,11 +60,15 @@ class TelemetryOffTest {
 	@After
 	fun tearDown() {
 		SecurityPreferences.instantHideEnabled = false
+		SecurityPreferences.instantWipeEnabled = false
 	}
+
+	// Turning Instant Hide on opens the practice screen, which needs a screen to start from.
+	private fun screen(): Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
 
 	@Test
 	fun `turning Instant Hide on in Settings records telemetry as declined`() {
-		val preference = InstantHidePreference().onCreateView(RuntimeEnvironment.getApplication())
+		val preference = InstantHidePreference().onCreateView(screen())
 
 		preference.callChangeListener(true)
 
@@ -71,7 +77,7 @@ class TelemetryOffTest {
 
 	@Test
 	fun `turning Instant Hide off leaves telemetry as it was`() {
-		val preference = InstantHidePreference().onCreateView(RuntimeEnvironment.getApplication())
+		val preference = InstantHidePreference().onCreateView(screen())
 
 		preference.callChangeListener(false)
 
@@ -151,8 +157,17 @@ class TelemetryOffTest {
 		assertThat(TelemetryOff.required).isTrue()
 	}
 
+	@Test
+	fun `telemetry must stay off while Instant Wipe is on, too`() {
+		SecurityPreferences.instantHideEnabled = false
+		SecurityPreferences.instantWipeEnabled = true
+
+		assertThat(TelemetryOff.required).isTrue()
+	}
+
 	private fun unlocked(value: Boolean) {
 		shadowOf(RuntimeEnvironment.getApplication().getSystemService(UserManager::class.java)).setUserUnlocked(value)
+		if (!value) SecurityPreferences.forgetUnlock()
 	}
 
 	@Test
@@ -180,6 +195,18 @@ class TelemetryOffTest {
 	@Test
 	fun `once the settings can be read, Instant Hide turns telemetry off instead of starting it`() {
 		SecurityPreferences.instantHideEnabled = true
+		var started = false
+
+		runBlocking { TelemetryOff.whenReadable { started = true } }
+
+		assertThat(started).isFalse()
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.DECLINED)
+	}
+
+	@Test
+	fun `once the settings can be read, Instant Wipe turns telemetry off instead of starting it`() {
+		SecurityPreferences.instantHideEnabled = false
+		SecurityPreferences.instantWipeEnabled = true
 		var started = false
 
 		runBlocking { TelemetryOff.whenReadable { started = true } }
