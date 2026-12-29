@@ -436,7 +436,7 @@ class KotlinLanguageServer : ILanguageServer {
 
 		compiler
 			?.compilationEnvironmentFor(event.closedFile)
-			?.onFileClosed(event.closedFile)
+			?.closeFile(event.closedFile)
 	}
 
 	@Subscribe(threadMode = ThreadMode.ASYNC)
@@ -552,4 +552,13 @@ class KotlinLanguageServer : ILanguageServer {
 			toEnv?.onFileCreated(toPath)
 		}
 	}
+}
+
+/**
+ * Open and close events are handled on a thread pool, so a file reopened at once may already be
+ * scheduled for analysis when its close is handled. The close cancels that, so it is scheduled again.
+ */
+internal fun CompilationEnvironment.closeFile(path: Path) {
+	onFileClosed(path)
+	if (FileManager.isActive(path)) onFileOpen(path)
 }

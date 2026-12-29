@@ -19,22 +19,18 @@ package org.appdevforall.codeonthego.editor.ui
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentCloseEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentEvent
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentOpenEvent
-import org.appdevforall.codeonthego.eventbus.events.editor.DocumentSaveEvent
-import org.appdevforall.codeonthego.eventbus.events.editor.DocumentSelectedEvent
 import org.appdevforall.codeonthego.projects.FileManager.onDocumentClose
 import org.appdevforall.codeonthego.projects.FileManager.onDocumentContentChange
 import org.appdevforall.codeonthego.projects.FileManager.onDocumentOpen
 import org.greenrobot.eventbus.EventBus
 import org.slf4j.LoggerFactory
-import java.util.concurrent.CancellationException
 
 /**
  * Dispatches events for the editor.
@@ -42,32 +38,8 @@ import java.util.concurrent.CancellationException
  * @author Akash Yadav
  */
 class EditorEventDispatcher(
-	var editor: IDEEditor? = null,
+	@Volatile var editor: IDEEditor? = null,
 ) {
-	// A blocking queue would hold a shared Dispatchers.IO thread for every open editor (ADFA-7862).
-	private val eventQueue = Channel<DocumentEvent>(Channel.UNLIMITED)
-	private var eventDispatcherJob: Job? = null
-
-	companion object {
-		private val log = LoggerFactory.getLogger(EditorEventDispatcher::class.java)
-	}
-
-	fun init(scope: CoroutineScope) {
-		eventDispatcherJob =
-			scope
-				.launch(Dispatchers.Default) {
-					while (isActive) {
-						dispatchNextEvent()
-					}
-				}.also {
-					it.invokeOnCompletion { error ->
-						if (error != null && error !is CancellationException) {
-							log.error("Failed to dispatch editor events", error)
-						}
-					}
-				}
-	}
-
 	fun dispatch(event: DocumentEvent) {
 		when (event) {
 			is DocumentOpenEvent -> onDocumentOpen(event)
@@ -75,54 +47,50 @@ class EditorEventDispatcher(
 			is DocumentCloseEvent -> onDocumentClose(event)
 		}
 
-		check(eventQueue.trySend(event).isSuccess) {
+		check(eventQueue.trySend(QueuedEvent(this, event)).isSuccess) {
 			"Failed to dispatch event: $event"
 		}
 	}
 
-	private suspend fun dispatchNextEvent() {
-		val event = eventQueue.receive()
-
-		if (editor?.isReleased != false) {
+	private fun post(event: DocumentEvent) {
+		// The editor is released right after it sends the close event, so that one is still due (ADFA-7904).
+		if (event !is DocumentCloseEvent && editor?.isReleased != false) {
 			return
 		}
 
-		when (event) {
-			is DocumentOpenEvent -> dispatchOpen(event)
-			is DocumentChangeEvent -> dispatchChange(event)
-			is DocumentSaveEvent -> dispatchSave(event)
-			is DocumentCloseEvent -> dispatchClose(event)
-			is DocumentSelectedEvent -> dispatchSelected(event)
-			else -> throw IllegalArgumentException("Unknown document event: $event")
-		}
-	}
-
-	private fun dispatchOpen(event: DocumentOpenEvent) {
-		post(event)
-	}
-
-	private fun dispatchChange(event: DocumentChangeEvent) {
-		post(event)
-	}
-
-	private fun dispatchSave(event: DocumentSaveEvent) {
-		post(event)
-	}
-
-	private fun dispatchClose(event: DocumentCloseEvent) {
-		post(event)
-	}
-
-	private fun dispatchSelected(event: DocumentSelectedEvent) {
-		post(event)
-	}
-
-	private fun post(event: DocumentEvent) {
 		EventBus.getDefault().post(event)
 	}
 
 	fun destroy() {
 		editor = null
-		eventDispatcherJob?.cancel(CancellationException("Cancellation requested"))
+	}
+
+	private class QueuedEvent(
+		val sender: EditorEventDispatcher,
+		val event: DocumentEvent,
+	)
+
+	companion object {
+		private val log = LoggerFactory.getLogger(EditorEventDispatcher::class.java)
+
+		/**
+		 * Shared by all editors: a file closed in one editor and reopened in another must be reported in
+		 * that order, or language servers forget the open file. A blocking queue would hold a shared
+		 * Dispatchers.IO thread while it waits (ADFA-7862).
+		 */
+		private val eventQueue = Channel<QueuedEvent>(Channel.UNLIMITED)
+
+		init {
+			CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+				for (queued in eventQueue) {
+					try {
+						queued.sender.post(queued.event)
+					} catch (e: Exception) {
+						// One failure must not stop the events of every editor.
+						log.error("Failed to dispatch editor event for {}", queued.event.file, e)
+					}
+				}
+			}
+		}
 	}
 }

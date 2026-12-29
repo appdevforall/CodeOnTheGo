@@ -71,10 +71,7 @@ class EditorEventDispatcherTest {
 			EventBus.getDefault().register(listener)
 			val paths = List(200) { Paths.get("/file$it") }
 			val dispatcher = EditorEventDispatcher(openEditor())
-			// Events sent before the start are kept.
-			paths.take(50).forEach { dispatcher.dispatch(DocumentSelectedEvent(it)) }
-			dispatcher.init(scope)
-			paths.drop(50).forEach { dispatcher.dispatch(DocumentSelectedEvent(it)) }
+			paths.forEach { dispatcher.dispatch(DocumentSelectedEvent(it)) }
 
 			waitForEvents(paths.size)
 
@@ -85,7 +82,7 @@ class EditorEventDispatcherTest {
 	fun `an event sent after the editor closed is dropped`() =
 		runBlocking<Unit> {
 			EventBus.getDefault().register(listener)
-			val dispatcher = EditorEventDispatcher(openEditor()).apply { init(scope) }
+			val dispatcher = EditorEventDispatcher(openEditor())
 			dispatcher.dispatch(DocumentSelectedEvent(Paths.get("/before")))
 			waitForEvents(1)
 
@@ -96,7 +93,20 @@ class EditorEventDispatcherTest {
 			assertThat(listener.received).containsExactlyElementsIn(listOf(Paths.get("/before")))
 		}
 
-	private fun startDispatcher() = EditorEventDispatcher().apply { init(scope) }
+	@Test
+	fun `a failed event does not stop the events after it`() =
+		runBlocking<Unit> {
+			EventBus.getDefault().register(listener)
+			val broken = mockk<IDEEditor> { every { isReleased } throws IllegalStateException("broken editor") }
+			EditorEventDispatcher(broken).dispatch(DocumentSelectedEvent(Paths.get("/broken")))
+			EditorEventDispatcher(openEditor()).dispatch(DocumentSelectedEvent(Paths.get("/next")))
+
+			waitForEvents(1)
+
+			assertThat(listener.received).containsExactly(Paths.get("/next"))
+		}
+
+	private fun startDispatcher() = EditorEventDispatcher()
 
 	private fun openEditor() = mockk<IDEEditor> { every { isReleased } returns false }
 

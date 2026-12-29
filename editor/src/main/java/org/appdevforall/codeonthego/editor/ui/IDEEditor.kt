@@ -285,7 +285,6 @@ open class IDEEditor
 			run {
 				editorFeatures.editor = this
 				eventDispatcher.editor = this
-				eventDispatcher.init(editorScope)
 				initEditor()
 			}
 		}
@@ -603,8 +602,6 @@ open class IDEEditor
 			markUnmodified()
 
 			editorFeatures.editor = null
-			eventDispatcher.editor = null
-
 			eventDispatcher.destroy()
 
 			selectionChangeRunner?.also { selectionChangeHandler.removeCallbacks(it) }
