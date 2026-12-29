@@ -1,5 +1,6 @@
 package org.appdevforall.sqlitedebugger.engine
 
+import android.database.sqlite.SQLiteAbortException
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Assert.assertThrows
@@ -23,10 +24,51 @@ class StatementBreakpointsTest {
 			vararg args: Any?,
 			database: String = "/data/a.db",
 		) {
-			callback?.invoke(database, sql, arrayOf(*args), 42L)
+			callback?.invoke(database, sql, arrayOf(*args), SQLITE3)
 		}
 	}
 
+	private class FakeLocks : AppLocks {
+		@Volatile var state = TransactionState()
+
+		@Volatile var broken = false
+		val calls = CopyOnWriteArrayList<String>()
+
+		override fun transaction(sqlite3: Long): TransactionState {
+			if (broken) throw UnsatisfiedLinkError()
+			return state
+		}
+
+		override fun pauseWithLocks(begins: Boolean) {
+			calls += "pause $begins"
+		}
+
+		override fun waitOutPauses(
+			sqlite3: Long,
+			on: Boolean,
+		) {
+			if (broken) throw UnsatisfiedLinkError()
+			check(sqlite3 == SQLITE3)
+			calls += "wait $on"
+		}
+
+		override fun abortTransaction(sqlite3: Long) {
+			calls += "abort"
+			state = TransactionState(open = true)
+		}
+
+		override fun endAbortedTransaction(sqlite3: Long) {
+			calls += "end"
+			state = TransactionState()
+		}
+	}
+
+	private companion object {
+		const val SQLITE3 = 42L
+		val WRITING = TransactionState(open = true, locks = true, writes = true)
+	}
+
+	private val locks = FakeLocks()
 	private val hook = FakeHook()
 	private val asked = CopyOnWriteArrayList<String>()
 	private val copy = "INSERT INTO bar SELECT a FROM foo_1"
@@ -72,6 +114,7 @@ class StatementBreakpointsTest {
 				saves += it
 			},
 			clientWaitMs = 200,
+			locks = locks,
 		)
 	private var diskFull = false
 	private val saves = mutableListOf<List<Breakpoint>>()
@@ -119,6 +162,186 @@ class StatementBreakpointsTest {
 		assertThat(app.finishes()).isTrue()
 		assertThat(breakpoints.paused()).isEmpty()
 		assertThat(breakpoints.resume(paused.id)).isFalse()
+	}
+
+	/** Runs [sql] as the app does, and returns what the hook threw. */
+	private fun thrownBy(sql: String): Throwable? =
+		try {
+			hook.run(sql)
+			null
+		} catch (t: Throwable) {
+			t
+		}
+
+	@Test
+	fun otherConnectionsAreMadeToWaitOnlyForAPauseThatHoldsALock() {
+		breakpoints.add(regex("insert"))
+		hook.run("SELECT 1")
+		hook.run("PRAGMA Busy_Timeout = 9000")
+		assertThat(locks.calls).containsExactly("wait true", "wait false").inOrder()
+
+		for (state in listOf(TransactionState(), TransactionState(open = true), TransactionState(open = true, locks = true))) {
+			locks.calls.clear()
+			locks.state = state
+			val app = onAppThread { hook.run("INSERT INTO t VALUES (1)") }
+			val paused = awaitPaused().single()
+			assertThat(paused.transaction).isEqualTo(state)
+			app.join(50)
+			val begins = if (state.locks) listOf("pause true") else emptyList()
+			assertThat(locks.calls).containsExactlyElementsIn(listOf("wait true") + begins).inOrder()
+			breakpoints.resume(paused.id)
+			assertThat(app.finishes()).isTrue()
+			assertThat(locks.calls.drop(1)).isEqualTo(if (state.locks) listOf("pause true", "pause false") else emptyList<String>())
+		}
+	}
+
+	@Test
+	fun anAbortedTransactionFailsEveryStatementUntilTheAppEndsIt() {
+		val breakpoint = breakpoints.add(regex("values \\(1\\)"))
+		locks.state = WRITING
+		val thrown = CopyOnWriteArrayList<Throwable?>()
+		var hookedUntilTheEnd = false
+		val app =
+			onAppThread {
+				thrown += thrownBy("INSERT INTO t VALUES (1)")
+				// Not what the hook is still there for
+				breakpoints.remove(breakpoints.add(regex("other")).id)
+				for (sql in listOf("INSERT INTO t VALUES (2)", "SELECT 1", "SAVEPOINT a", "RELEASE a")) thrown += thrownBy(sql)
+				hookedUntilTheEnd = hook.callback != null
+				thrownBy("ROLLBACK;")?.let { throw it }
+			}
+		val paused = awaitPaused().single()
+		breakpoints.remove(breakpoint.id)
+		assertThat(hook.callback).isNull()
+
+		assertThat(breakpoints.abortTransaction(paused.id)).isTrue()
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(thrown).hasSize(5)
+		for (t in thrown) assertThat(t).isInstanceOf(SQLiteAbortException::class.java)
+		assertThat(locks.calls).containsExactly("wait true", "pause true", "abort", "pause false").inOrder()
+		assertThat(hookedUntilTheEnd).isTrue()
+		assertThat(hook.callback).isNull()
+		assertThat(breakpoints.abortTransaction(paused.id)).isFalse()
+	}
+
+	/** [then] runs next on the same thread. Returns what that threw. */
+	private fun abortAtInsertThen(then: () -> Throwable?): Throwable? {
+		val breakpoint = breakpoints.add(regex("insert"))
+		locks.state = WRITING
+		var thrown: Throwable? = null
+		val app =
+			onAppThread {
+				thrownBy("INSERT INTO t VALUES (1)")
+				thrown = then()
+			}
+		breakpoints.abortTransaction(awaitPaused().single().id)
+		assertThat(app.finishes()).isTrue()
+		breakpoints.remove(breakpoint.id)
+		return thrown
+	}
+
+	@Test
+	fun aCommitOfAnAbortedTransactionFailsAndEndsIt() {
+		assertThat(abortAtInsertThen { thrownBy("COMMIT;") }).isInstanceOf(SQLiteAbortException::class.java)
+		assertThat(hook.callback).isNull()
+	}
+
+	@Test
+	fun anAbortedSavepointEndsWithTheAppsNextTransactionOrOnAnotherThread() {
+		assertThat(abortAtInsertThen { thrownBy("BEGIN EXCLUSIVE;") }).isNull()
+		assertThat(locks.calls).contains("end")
+		assertThat(hook.callback).isNull()
+
+		locks.calls.clear()
+		abortAtInsertThen { null }
+		assertThat(thrownBy("SELECT 1")).isNull()
+		assertThat(locks.calls).contains("end")
+		assertThat(hook.callback).isNull()
+	}
+
+	@Test
+	fun anAbortedTransactionThatTheAppEndedUnseenIsForgotten() {
+		assertThat(
+			abortAtInsertThen {
+				locks.state = TransactionState()
+				thrownBy("SELECT 1")
+			},
+		).isNull()
+		assertThat(locks.calls).doesNotContain("end")
+	}
+
+	@Test
+	fun abortingAtARollbackLetsItRun() {
+		breakpoints.add(regex("rollback"))
+		locks.state = WRITING
+		var thrown: Throwable? = null
+		val app = onAppThread { thrown = thrownBy("ROLLBACK;") }
+		breakpoints.abortTransaction(awaitPaused().single().id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(thrown).isNull()
+		assertThat(locks.calls).contains("abort")
+	}
+
+	@Test
+	fun aBreakpointThatRecordsPausesOnlyWithoutTheWriteLock() {
+		breakpoints.add(regex("insert"), recordIfWriteLocked = true)
+		locks.state = WRITING
+		// On this thread, which a pause would hang
+		repeat(StatementBreakpoints.MAX_RECORDED + 2) { hook.run("INSERT INTO t VALUES (?)", it) }
+		assertThat(breakpoints.paused()).isEmpty()
+		assertThat(locks.calls).doesNotContain("pause true")
+		val record = breakpoints.recorded(clear = true)
+		assertThat(record.dropped).isEqualTo(2)
+		assertThat(record.statements.map { it.args.single() }).isEqualTo((2..StatementBreakpoints.MAX_RECORDED + 1).toList())
+		assertThat(breakpoints.recorded().statements).isEmpty()
+		assertThat(breakpoints.recorded().dropped).isEqualTo(0)
+
+		locks.state = TransactionState(open = true, locks = true)
+		val app = onAppThread { hook.run("INSERT INTO t VALUES (1)") }
+		val paused = awaitPaused().single()
+		breakpoints.resume(paused.id, record = true)
+		assertThat(app.finishes()).isTrue()
+		assertThat(
+			breakpoints
+				.recorded()
+				.statements
+				.single()
+				.id,
+		).isEqualTo(paused.id)
+	}
+
+	@Test
+	fun aRecordedStatementIsACopyOfLimitedSize() {
+		breakpoints.add(regex("insert"), recordIfWriteLocked = true)
+		locks.state = WRITING
+		val blob = byteArrayOf(1, 2)
+		val changing = StringBuilder("abc")
+		val long = "x".repeat(PausedStatement.MAX_RECORDED_CHARS)
+		hook.run("INSERT INTO t VALUES (?)" + " ".repeat(20_000), blob, changing, 5, null, long, "y")
+		blob[0] = 9
+		changing.append("d")
+
+		val recorded = breakpoints.recorded().statements.single()
+		assertThat(recorded.args[0] as ByteArray).isEqualTo(byteArrayOf(1, 2))
+		assertThat(recorded.args.subList(1, 4)).containsExactly("abc", 5, null).inOrder()
+		assertThat(recorded.args[4]).isEqualTo(long.drop(5))
+		assertThat(recorded.args[5]).isEqualTo("")
+		assertThat(recorded.cutArgs).containsExactly(4, 5)
+		assertThat(recorded.argCount).isEqualTo(6)
+		assertThat(recorded.sql).hasLength(PausedStatement.MAX_RECORDED_CHARS)
+	}
+
+	@Test
+	fun aStatementStillPausesWhenItsLocksAreNotKnown() {
+		breakpoints.add(regex("insert"))
+		locks.broken = true
+		val app = onAppThread { hook.run("INSERT INTO t VALUES (1)") }
+		val paused = awaitPaused().single()
+		assertThat(paused.transaction).isEqualTo(TransactionState())
+		breakpoints.resume(paused.id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(logged).hasSize(1)
 	}
 
 	@Test
@@ -420,7 +643,7 @@ class StatementBreakpointsTest {
 		id: Long,
 		pattern: String,
 		enabled: Boolean = true,
-	) = Breakpoint(id, regex(pattern), null, null, false, enabled)
+	) = Breakpoint(id, regex(pattern), null, null, false, enabled = enabled)
 
 	@Test
 	fun aRestoredBreakpointPausesOnceAClientIsThere() {

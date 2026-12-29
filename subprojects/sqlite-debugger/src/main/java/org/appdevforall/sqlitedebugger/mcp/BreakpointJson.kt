@@ -12,6 +12,10 @@ import java.util.regex.PatternSyntaxException
 internal object BreakpointJson {
 	const val MAX_AUTO_RESUME_SECONDS = 3600L
 
+	/** The values of if_write_locked. */
+	const val PAUSE = "pause"
+	const val RECORD = "record"
+
 	/** Of the saved list. Raise it when an older debugger would misread the new form. */
 	private const val VERSION = 1
 
@@ -22,6 +26,7 @@ internal object BreakpointJson {
 		val table: TableCondition?,
 		val autoResumeMs: Long?,
 		val includeLibraryDatabases: Boolean,
+		val recordIfWriteLocked: Boolean,
 	)
 
 	/** @throws McpToolError if [args] are not what set_breakpoint takes. */
@@ -42,7 +47,13 @@ internal object BreakpointJson {
 		// 0, below the least allowed, stands for none given.
 		val seconds = intArg(args, "auto_resume_seconds", 0, 1, MAX_AUTO_RESUME_SECONDS)
 		val includeLibraries = booleanArg(args, "include_library_databases")
-		return Condition(sql, table, if (seconds == 0L) null else seconds * 1000, includeLibraries)
+		val record =
+			when (val choice = if (args.isNull("if_write_locked")) PAUSE else stringArg(args, "if_write_locked")) {
+				PAUSE -> false
+				RECORD -> true
+				else -> throw McpToolError("if_write_locked cannot be $choice; use $PAUSE or $RECORD.")
+			}
+		return Condition(sql, table, if (seconds == 0L) null else seconds * 1000, includeLibraries, record)
 	}
 
 	fun encodeList(breakpoints: List<Breakpoint>): String {
@@ -59,7 +70,15 @@ internal object BreakpointJson {
 		return (0 until list.length()).map { i ->
 			val entry = list.getJSONObject(i)
 			val c = condition(entry)
-			Breakpoint(entry.getLong("id"), c.sql, c.table, c.autoResumeMs, c.includeLibraryDatabases, entry.getBoolean("enabled"))
+			Breakpoint(
+				entry.getLong("id"),
+				c.sql,
+				c.table,
+				c.autoResumeMs,
+				c.includeLibraryDatabases,
+				c.recordIfWriteLocked,
+				entry.getBoolean("enabled"),
+			)
 		}
 	}
 
@@ -72,6 +91,7 @@ internal object BreakpointJson {
 			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
 			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
 			.put("include_library_databases", b.includeLibraryDatabases)
+			.put("if_write_locked", if (b.recordIfWriteLocked) RECORD else PAUSE)
 
 	fun name(verb: TableVerb) = verb.name.lowercase(Locale.ROOT)
 

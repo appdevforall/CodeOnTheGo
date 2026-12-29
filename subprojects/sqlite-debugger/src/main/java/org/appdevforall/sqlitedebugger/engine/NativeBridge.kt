@@ -115,6 +115,25 @@ internal object NativeBridge {
 		sql: String,
 	): Array<Any?>
 
+	/** The transaction open on [sqlite3], as `SQLITEDBG_TRANSACTION_` bits. This and the next four: [AppLocks]. */
+	@JvmStatic
+	external fun transaction(sqlite3: Long): Int
+
+	@JvmStatic
+	external fun pauseWithLocks(begins: Boolean)
+
+	@JvmStatic
+	external fun waitOutPauses(
+		sqlite3: Long,
+		on: Boolean,
+	)
+
+	@JvmStatic
+	external fun abortTransaction(sqlite3: Long)
+
+	@JvmStatic
+	external fun endAbortedTransaction(sqlite3: Long)
+
 	/**
 	 * Interrupts the [query] or [suggestIndexes] running on [handle] from another thread. Returns false, doing
 	 * nothing, when neither is running on it (also before it has registered its call). [execute] is not reached.

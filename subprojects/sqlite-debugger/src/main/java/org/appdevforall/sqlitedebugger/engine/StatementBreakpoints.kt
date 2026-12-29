@@ -68,6 +68,8 @@ data class Breakpoint(
 	val autoResumeMs: Long?,
 	/** Also stop in databases a library owns ([StatementBreakpoints.LIBRARY_DATABASES]). */
 	val includeLibraryDatabases: Boolean,
+	/** Only record a statement whose transaction holds the write lock, instead of pausing it. */
+	val recordIfWriteLocked: Boolean = false,
 	/** The user's choice. */
 	val enabled: Boolean = true,
 	/** Why the debugger turned it off in this process, or null. Not saved: the next process tries again. */
@@ -89,8 +91,59 @@ class PausedStatement(
 	val args: List<Any?>,
 	val threadName: String,
 	val onMainThread: Boolean,
+	/** Or when it was recorded. */
 	val pausedAtMs: Long,
-)
+	/** When it paused. */
+	val transaction: TransactionState = TransactionState(),
+	/** How many values the app bound: [args] of a recorded statement can hold fewer. */
+	val argCount: Int = args.size,
+	/** The indexes of the [args] that were cut short. */
+	val cutArgs: Set<Int> = emptySet(),
+) {
+	/** A copy to keep, without the app's own objects and at most [MAX_RECORDED_CHARS] of the text and of the values. */
+	fun recorded(): PausedStatement {
+		var left = MAX_RECORDED_CHARS
+		val cut = mutableSetOf<Int>()
+		val kept =
+			args.take(MAX_RECORDED_ARGS).mapIndexed { i, arg ->
+				when (arg) {
+					null, is Number, is Boolean -> {
+						arg
+					}
+
+					is ByteArray -> {
+						if (arg.size > left) cut += i
+						arg.copyOf(minOf(arg.size, left)).also { left -= it.size }
+					}
+
+					else -> {
+						val text = arg.toString()
+						if (text.length > left) cut += i
+						text.take(left).also { left -= it.length }
+					}
+				}
+			}
+		return PausedStatement(
+			id,
+			breakpointId,
+			access,
+			database,
+			sql.take(MAX_RECORDED_CHARS),
+			kept,
+			threadName,
+			onMainThread,
+			pausedAtMs,
+			transaction,
+			argCount,
+			cut,
+		)
+	}
+
+	companion object {
+		const val MAX_RECORDED_CHARS = 8192
+		const val MAX_RECORDED_ARGS = 1000
+	}
+}
 
 /** Told when a statement waits that nobody can resume: Code on the Go, which sets and resumes them, is gone. */
 interface StrandedListener {
@@ -111,6 +164,9 @@ interface StrandedListener {
  * While Code on the Go is gone ([setClientLost]), a statement that was already waiting leaves the app stranded, unless
  * it resumes by itself. If none was, matching statements run without a pause, since nobody could resume them. The same
  * goes for saved breakpoints ([restore]) until something is known to be there, for which the first match waits a little.
+ *
+ * A pause inside a transaction can keep a database locked. Statements that share the connection wait for it anyway;
+ * those on the app's other connections are made to wait too, rather than fail with "database is locked" ([AppLocks]).
  */
 class StatementBreakpoints(
 	private val hook: StatementHook,
@@ -123,6 +179,7 @@ class StatementBreakpoints(
 	/** Stores the list for the next process. Called after each change, on the thread that made it. */
 	private val save: (List<Breakpoint>) -> Unit = {},
 	private val clientWaitMs: Long = CLIENT_WAIT_MS,
+	private val locks: AppLocks = NativeAppLocks,
 ) {
 	private class Pause(
 		val statement: PausedStatement,
@@ -132,10 +189,16 @@ class StatementBreakpoints(
 
 		/** Makes what the statement throws instead of running; null lets it run. */
 		var failure: (() -> RuntimeException)? = null
+
+		/** Roll the transaction back first. */
+		var aborts = false
 	}
 
 	/** Set at the first statement whose tables SQLite did not tell, or an app's every statement could be logged. */
 	@Volatile private var tablesFailed = false
+
+	/** The same for [AppLocks]. */
+	@Volatile private var locksFailed = false
 
 	/** Guards every change below. The app's threads read [breakpoints] without it. */
 	private val lock = Any()
@@ -145,6 +208,12 @@ class StatementBreakpoints(
 	private var nextBreakpointId = 1L
 	private var nextPauseId = 1L
 	private var clientLost = false
+	private var hookInstalled = false
+
+	/** The connections whose transaction was aborted and is not known to have ended, with the id of the thread that used it. */
+	@Volatile private var aborted: Map<Long, Long> = emptyMap()
+	private val recorded = ArrayDeque<PausedStatement>()
+	private var recordedDropped = 0L
 
 	/** Open once Code on the Go or another client has been heard from in this process. */
 	private val clientKnown = CountDownLatch(1)
@@ -167,9 +236,10 @@ class StatementBreakpoints(
 		table: TableCondition? = null,
 		autoResumeMs: Long? = null,
 		includeLibraryDatabases: Boolean = false,
+		recordIfWriteLocked: Boolean = false,
 	): Breakpoint =
 		synchronized(lock) {
-			val added = Breakpoint(nextBreakpointId, sqlPattern, table, autoResumeMs, includeLibraryDatabases)
+			val added = Breakpoint(nextBreakpointId, sqlPattern, table, autoResumeMs, includeLibraryDatabases, recordIfWriteLocked)
 			replace(breakpoints + added)
 			nextBreakpointId++
 			added
@@ -238,12 +308,23 @@ class StatementBreakpoints(
 	private fun replace(new: List<Breakpoint>) {
 		val was = breakpoints.any { it.active }
 		val now = new.any { it.active }
-		if (now && !was) {
-			hook.install(::beforeStatement)
-			strandedListener?.prepare()
-		}
+		if (now) installHook()
+		if (now && !was) strandedListener?.prepare()
 		breakpoints = new
-		if (was && !now) hook.install(null)
+		removeUnusedHook()
+	}
+
+	/** Call with [lock] held. */
+	private fun installHook() {
+		if (!hookInstalled) hook.install(::beforeStatement)
+		hookInstalled = true
+	}
+
+	/** Call with [lock] held. An aborted transaction needs the hook without a breakpoint too: its statements must fail. */
+	private fun removeUnusedHook() {
+		if (!hookInstalled || aborted.isNotEmpty() || breakpoints.any { it.active }) return
+		hook.install(null)
+		hookInstalled = false
 	}
 
 	/** The list is read inside [saveLock], so that the last to write has the latest. */
@@ -265,8 +346,11 @@ class StatementBreakpoints(
 	/** The statements waiting now, oldest first. */
 	fun paused(): List<PausedStatement> = synchronized(lock) { pauses.values.map { it.statement } }
 
-	/** Returns false if no such statement is paused. */
-	fun resume(id: Long): Boolean = release(id, failure = null)
+	/** Returns false if no such statement is paused. With [record] it is also kept in the record. */
+	fun resume(
+		id: Long,
+		record: Boolean = false,
+	): Boolean = release(id) { if (record) record(it.statement) }
 
 	/**
 	 * Ends the pause with an exception in the app; the statement does not run. [failure] is called on the app's thread,
@@ -275,28 +359,63 @@ class StatementBreakpoints(
 	fun fail(
 		id: Long,
 		failure: () -> RuntimeException,
-	): Boolean = release(id, failure)
+	): Boolean = release(id) { it.failure = failure }
+
+	/**
+	 * Ends the pause of a statement inside a transaction and rolls that back, which frees its locks. The statement does not
+	 * run, and it and each later one of the transaction fail, or an app that carries on would save them without the rest.
+	 * That ends when the app ends the transaction, where a commit fails too. Returns false if no such statement is paused.
+	 */
+	fun abortTransaction(id: Long): Boolean = release(id) { it.aborts = true }
 
 	private fun release(
 		id: Long,
-		failure: (() -> RuntimeException)?,
+		prepare: (Pause) -> Unit,
 	): Boolean =
 		synchronized(lock) {
 			val pause = pauses.remove(id) ?: return false
-			pause.failure = failure
+			prepare(pause)
 			pause.resumed.countDown()
 			updateStranded()
 			true
 		}
 
 	/** Returns how many statements were paused. */
-	fun resumeAll(): Int =
+	fun resumeAll(record: Boolean = false): Int =
 		synchronized(lock) {
 			val count = pauses.size
+			if (record) pauses.values.forEach { record(it.statement) }
 			pauses.values.forEach { it.resumed.countDown() }
 			pauses.clear()
 			updateStranded()
 			count
+		}
+
+	/** Call with [lock] held. */
+	private fun record(statement: PausedStatement) {
+		if (recorded.size == MAX_RECORDED) {
+			recorded.removeFirst()
+			recordedDropped++
+		}
+		recorded += statement.recorded()
+	}
+
+	class Record(
+		/** The latest [MAX_RECORDED], oldest first. */
+		val statements: List<PausedStatement>,
+		/** How many older ones were dropped. */
+		val dropped: Long,
+	)
+
+	/** The statements recorded instead of paused, or as they were resumed. [clear] empties the record. */
+	fun recorded(clear: Boolean = false): Record =
+		synchronized(lock) {
+			Record(recorded.toList(), recordedDropped).also {
+				if (clear) {
+					recorded.clear()
+					recordedDropped = 0
+				}
+			}
 		}
 
 	/** Code on the Go's process ended ([lost]), or it is back. Never called: it is taken to be there. */
@@ -336,14 +455,24 @@ class StatementBreakpoints(
 		args: Array<Any?>?,
 		sqlite3: Long,
 	) {
+		val abortedThread = aborted[sqlite3]
+		if (abortedThread != null && isAborted(sqlite3, sql, abortedThread)) {
+			if (sql == ROLLBACK || sql == COMMIT) forgetAborted(sqlite3)
+			if (sql == ROLLBACK) return
+			throw abortError()
+		}
+		// One about the timeout itself must see the app's own.
+		guarded { locks.waitOutPauses(sqlite3, on = !sql.contains("busy_timeout", ignoreCase = true)) }
 		val (breakpoint, access) = firstMatch(database, sql, sqlite3) ?: return
-		if (!hasClient()) return
+		val transaction = transactionOf(sqlite3)
+		val records = breakpoint.recordIfWriteLocked && transaction.writes
+		if (!records && !hasClient()) return
 		val main = onMainThread()
 		val pause =
 			synchronized(lock) {
 				// Removed or turned off since it was read: nobody expects a pause from it any more.
 				if (breakpoint !in breakpoints) return
-				if (clientLost && !stranded) return
+				if (!records && clientLost && !stranded) return
 				val statement =
 					PausedStatement(
 						nextPauseId++,
@@ -355,21 +484,75 @@ class StatementBreakpoints(
 						Thread.currentThread().name,
 						main,
 						clock(),
+						transaction,
 					)
+				if (records) {
+					record(statement)
+					return
+				}
 				Pause(statement, resumesByItself = breakpoint.autoResumeMs != null).also {
 					pauses[statement.id] = it
 					updateStranded()
 				}
 			}
+		val holdsUp = transaction.locks && guarded { locks.pauseWithLocks(true) }
 		awaitUninterruptibly(pause.resumed, breakpoint.autoResumeMs?.let { System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(it) })
-		val failure =
-			synchronized(lock) {
-				pauses.remove(pause.statement.id)
-				updateStranded()
-				pause.failure
+		synchronized(lock) {
+			pauses.remove(pause.statement.id)
+			updateStranded()
+			// Either of the two ends the transaction, a refused commit too.
+			if (pause.aborts && sql != ROLLBACK && sql != COMMIT) {
+				aborted = aborted + (sqlite3 to Thread.currentThread().id)
+				// Its breakpoint can have been removed meanwhile, and the hook with it.
+				installHook()
 			}
-		if (failure != null) throw failure()
+		}
+		if (pause.aborts) guarded { locks.abortTransaction(sqlite3) }
+		if (holdsUp) guarded { locks.pauseWithLocks(false) }
+		if (pause.aborts && sql != ROLLBACK) throw abortError()
+		pause.failure?.let { throw it() }
 	}
+
+	/** False if the transaction is over, or [sqlite3] is a new connection at the old one's address. */
+	private fun isAborted(
+		sqlite3: Long,
+		sql: String,
+		thread: Long,
+	): Boolean {
+		if (transactionOf(sqlite3).open) {
+			// requery keeps a connection for the thread whose transaction it is, and begins none inside another. So the aborted
+			// one came from a raw SAVEPOINT, which the app can no longer release.
+			if (!sql.startsWith("BEGIN") && thread == Thread.currentThread().id) return true
+			guarded { locks.endAbortedTransaction(sqlite3) }
+		}
+		forgetAborted(sqlite3)
+		return false
+	}
+
+	private fun forgetAborted(sqlite3: Long) =
+		synchronized(lock) {
+			aborted = aborted - sqlite3
+			removeUnusedHook()
+		}
+
+	private fun abortError() = StatementError.ABORT.exception(ABORT_MESSAGE)
+
+	private fun transactionOf(sqlite3: Long): TransactionState {
+		var state = TransactionState()
+		guarded { state = locks.transaction(sqlite3) }
+		return state
+	}
+
+	/** Returns whether [block] worked. What it throws must not reach the app. */
+	private fun guarded(block: () -> Unit): Boolean =
+		try {
+			block()
+			true
+		} catch (t: Throwable) {
+			if (!locksFailed) log("could not handle a database's locks; logged once", t)
+			locksFailed = true
+			false
+		}
 
 	/** With the access that met its table condition, if it has one. */
 	private fun firstMatch(
@@ -436,6 +619,15 @@ class StatementBreakpoints(
 	companion object {
 		/** How long after [restore] a match waits for a client. Less than the 10 s after which Android can kill an app that is starting. */
 		const val CLIENT_WAIT_MS = 5_000L
+
+		/** How many statements the record keeps. */
+		const val MAX_RECORDED = 100
+
+		private const val ABORT_MESSAGE = "the SQLite debugger rolled this transaction back"
+
+		/** requery's own, which it also runs in place of any statement of the app's that begins with such a word. */
+		private const val ROLLBACK = "ROLLBACK;"
+		private const val COMMIT = "COMMIT;"
 
 		/** Databases a library creates, by file name, and the library. */
 		val LIBRARY_DATABASES = mapOf("androidx.work.workdb" to "androidx.work")

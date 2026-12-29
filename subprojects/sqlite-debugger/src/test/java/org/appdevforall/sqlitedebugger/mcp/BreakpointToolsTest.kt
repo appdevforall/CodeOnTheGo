@@ -1,9 +1,11 @@
 package org.appdevforall.sqlitedebugger.mcp
 
+import android.database.sqlite.SQLiteAbortException
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabaseLockedException
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.sqlitedebugger.engine.AppConnection
+import org.appdevforall.sqlitedebugger.engine.AppLocks
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
@@ -14,6 +16,7 @@ import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
 import org.appdevforall.sqlitedebugger.engine.TableVerb
+import org.appdevforall.sqlitedebugger.engine.TransactionState
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -56,10 +59,28 @@ class BreakpointToolsTest {
 			QueryResult(listOf("name"), rows.map { listOf(it) }, 0, false)
 		}).apply { appConnections += AppConnection(1, "/data/a.db", false, false, 0, 0) }
 	private var now = 1000L
+	private var transaction = TransactionState()
+	private val locks =
+		object : AppLocks {
+			override fun transaction(sqlite3: Long) = transaction
+
+			override fun pauseWithLocks(begins: Boolean) = Unit
+
+			override fun waitOutPauses(
+				sqlite3: Long,
+				on: Boolean,
+			) = Unit
+
+			override fun abortTransaction(sqlite3: Long) {
+				transaction = TransactionState(open = true)
+			}
+
+			override fun endAbortedTransaction(sqlite3: Long) = Unit
+		}
 	private val breakpoints =
 		StatementBreakpoints(hook, { _, _ -> accesses }, onMainThread = {
 			true
-		}, clock = { now }, save = { if (diskFull) throw IOException("full") })
+		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks)
 	private val log = mutableListOf<String>()
 	private val tools = BreakpointTools(breakpoints, TableConditionCheck(engine), { now }, { log += it }).tools().associateBy { it.name }
 
@@ -89,6 +110,62 @@ class BreakpointToolsTest {
 	}
 
 	private fun paused(): JSONArray = call("list_breakpoints").getJSONArray("paused")
+
+	@Test
+	fun aPauseThatHoldsTheWriteLockIsWarnedAboutAndCanBeAborted() {
+		call("set_breakpoint", "sql_pattern" to "insert")
+		var app = pauseApp("insert into t values (1)")
+		var s = paused().getJSONObject(0)
+		assertThat(s.getBoolean("in_transaction")).isFalse()
+		assertThat(s.getBoolean("holds_write_lock")).isFalse()
+		assertThat(s.isNull("lock_warning")).isTrue()
+		assertThat(error("abort_transaction", "id" to s.getLong("id"))).contains("not in a transaction")
+		call("resume_statement")
+		app.join(10_000)
+
+		transaction = TransactionState(open = true, locks = true, writes = true)
+		var thrown: Throwable? = null
+		app =
+			thread(isDaemon = true) {
+				thrown = runCatching { callback!!("/data/a.db", "insert into t values (2)", null, 1L) }.exceptionOrNull()
+			}
+		while (paused().length() == 0) Thread.sleep(2)
+		s = paused().getJSONObject(0)
+		assertThat(s.getBoolean("in_transaction")).isTrue()
+		assertThat(s.getBoolean("holds_write_lock")).isTrue()
+		assertThat(s.getString("lock_warning")).contains("abort_transaction")
+		assertThat(call("abort_transaction", "id" to s.getLong("id")).getLong("aborted")).isEqualTo(s.getLong("id"))
+		app.join(10_000)
+		assertThat(thrown).isInstanceOf(SQLiteAbortException::class.java)
+		assertThat(error("abort_transaction", "id" to s.getLong("id"))).contains("is not paused")
+	}
+
+	@Test
+	fun statementsAreRecordedInsteadOfPausedWhileTheWriteLockIsHeld() {
+		val set = call("set_breakpoint", "sql_pattern" to "insert", "if_write_locked" to "record")
+		assertThat(set.getString("if_write_locked")).isEqualTo("record")
+		assertThat(call("set_breakpoint", "sql_pattern" to "nothing").getString("if_write_locked")).isEqualTo("pause")
+		assertThat(error("set_breakpoint", "sql_pattern" to "x", "if_write_locked" to "skip")).contains("use pause or record")
+
+		transaction = TransactionState(open = true, locks = true, writes = true)
+		callback!!("/data/a.db", "insert into t values (?, ?)", arrayOf(7, "x".repeat(9000)), 1L)
+		now += 40
+		val listed = call("get_recorded_statements", "clear" to true)
+		assertThat(listed.getLong("dropped")).isEqualTo(0)
+		val s = listed.getJSONArray("recorded").getJSONObject(0)
+		assertThat(s.getLong("breakpoint_id")).isEqualTo(set.getLong("id"))
+		assertThat(s.getLong("ms_ago")).isEqualTo(40)
+		assertThat(s.has("paused_ms")).isFalse()
+		assertThat(s.getJSONArray("args").getLong(0)).isEqualTo(7)
+		assertThat(s.getJSONArray("cut_args").getInt(0)).isEqualTo(1)
+		assertThat(call("get_recorded_statements").getJSONArray("recorded").length()).isEqualTo(0)
+
+		transaction = TransactionState()
+		val app = pauseApp("insert into t values (3)")
+		call("resume_statement", "record" to true)
+		app.join(10_000)
+		assertThat(call("get_recorded_statements").getJSONArray("recorded").length()).isEqualTo(1)
+	}
 
 	@Test
 	fun aStatementIsPausedListedAndResumed() {
@@ -282,10 +359,10 @@ class BreakpointToolsTest {
 	}
 
 	@Test
-	fun onlyListingIsReadOnlyAndOnlyFailingIsDestructive() {
+	fun onlyListingIsReadOnlyAndOnlyFailingAndAbortingAreDestructive() {
 		for (tool in tools.values) {
 			assertThat(tool.readOnly).isEqualTo(tool.name == "list_breakpoints")
-			assertThat(tool.destructive).isEqualTo(tool.name == "fail_statement")
+			assertThat(tool.destructive).isEqualTo(tool.name in listOf("fail_statement", "abort_transaction"))
 		}
 	}
 

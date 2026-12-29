@@ -34,6 +34,7 @@ class BreakpointFileTest {
 			b.table?.column?.pattern,
 			b.autoResumeMs,
 			b.includeLibraryDatabases,
+			b.recordIfWriteLocked,
 			b.enabled,
 			b.offReason,
 			b.restored,
@@ -45,7 +46,14 @@ class BreakpointFileTest {
 			listOf(
 				Breakpoint(2, regex("\\blimit [12]\"\u00e9"), null, null, false),
 				Breakpoint(5, null, TableCondition(regex("user.*"), setOf(TableVerb.READ), regex("e?mail")), 30_000, true, enabled = false),
-				Breakpoint(7, regex("a"), TableCondition(null, setOf(TableVerb.DROP, TableVerb.ALTER)), null, false),
+				Breakpoint(
+					7,
+					regex("a"),
+					TableCondition(null, setOf(TableVerb.DROP, TableVerb.ALTER)),
+					null,
+					false,
+					recordIfWriteLocked = true,
+				),
 			)
 		file.save(all)
 

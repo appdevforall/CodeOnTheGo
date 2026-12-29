@@ -87,6 +87,11 @@ typedef struct conn_state {
 	sqlitedbg_access_fn access_fn;  // set only while it prepares
 	void *access_context;
 	int access_drops;  // it has reported a DROP TABLE
+	// sqlitedbg_wait_out_pauses, on that thread too.
+	int waits_out_pauses;
+	int busy_timeout_ms;  // the app's, which wait_out_pauses keeps to
+	int busy_naps, busy_slept_ms;
+	int own_statement;  // the extension's, on the app's connection: not an event
 } conn_state;
 
 // Taken only for the fields below; never while SQLite runs.
@@ -102,6 +107,7 @@ static int g_client_connected;  // atomic
 static uint32_t g_max_rows;       // atomic; 0: off
 static uint32_t g_max_value = DEFAULT_MAX_VALUE_BYTES;  // atomic
 static uint32_t g_max_row = DEFAULT_MAX_ROW_BYTES;      // atomic
+static int g_pauses_with_locks;                         // atomic
 
 static conn_state *g_first, *g_last;
 static uint64_t g_next_conn_id = 1;
@@ -355,6 +361,7 @@ static int is_dml_sql(const char *sql) {
 // connection, so it outlives every callback.
 static int trace_cb(unsigned type, void *c, void *p, void *x) {
 	conn_state *cs = (conn_state *)c;
+	if (cs->own_statement) return 0;
 	switch (type) {
 		case SQLITE_TRACE_STMT:
 		case SQLITE_TRACE_PROFILE: {
@@ -749,11 +756,16 @@ static int access_authorizer(void *p, int action, const char *a1, const char *a2
 	return SQLITE_OK;
 }
 
-int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_access_fn fn, void *context) {
+static conn_state *find_connection(sqlite3 *db) {
 	pthread_mutex_lock(&g_lock);
 	conn_state *cs = g_first;
 	while (cs && cs->db != db) cs = cs->next;
 	pthread_mutex_unlock(&g_lock);
+	return cs;
+}
+
+int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_access_fn fn, void *context) {
+	conn_state *cs = find_connection(db);
 	if (!cs) return SQLITE_NOTFOUND;
 	if (!cs->has_authorizer) {
 		int rc = sqlite3_set_authorizer(db, access_authorizer, cs);
@@ -768,6 +780,87 @@ int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_ac
 	cs->access_fn = NULL;
 	sqlite3_finalize(stmt);
 	return rc;
+}
+
+int sqlitedbg_transaction(sqlite3 *db) {
+	if (!find_connection(db)) return 0;
+	int state = sqlite3_txn_state(db, NULL);
+	return (sqlite3_get_autocommit(db) ? 0 : SQLITEDBG_TRANSACTION_OPEN) |
+	       (state == SQLITE_TXN_NONE ? 0 : SQLITEDBG_TRANSACTION_LOCKS) |
+	       (state == SQLITE_TXN_WRITE ? SQLITEDBG_TRANSACTION_WRITES : 0);
+}
+
+void sqlitedbg_pause_with_locks(int begins) { __atomic_add_fetch(&g_pauses_with_locks, begins ? 1 : -1, __ATOMIC_RELAXED); }
+
+// The busy handler sqlite3_busy_timeout sets, except that time during such a pause does not count.
+static int wait_out_pauses(void *p, int count) {
+	static const int naps_ms[] = {1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100};
+	conn_state *cs = (conn_state *)p;
+	int nap;
+	if (__atomic_load_n(&g_pauses_with_locks, __ATOMIC_RELAXED) > 0) {
+		cs->busy_naps = cs->busy_slept_ms = 0;
+		nap = 20;
+	} else {
+		if (count == 0) cs->busy_naps = cs->busy_slept_ms = 0;
+		int last = (int)(sizeof naps_ms / sizeof naps_ms[0]) - 1;
+		nap = naps_ms[cs->busy_naps < last ? cs->busy_naps++ : last];
+		if (nap > cs->busy_timeout_ms - cs->busy_slept_ms) nap = cs->busy_timeout_ms - cs->busy_slept_ms;
+		if (nap <= 0) return 0;
+		cs->busy_slept_ms += nap;
+	}
+	// Not sqlite3_sleep: it sleeps whole seconds in a build without HAVE_USLEEP.
+	struct timespec ts = {0, nap * 1000000L};
+	nanosleep(&ts, NULL);
+	return 1;
+}
+
+static int exec_own(conn_state *cs, const char *sql) {
+	cs->own_statement = 1;
+	int rc = sqlite3_exec(cs->db, sql, NULL, NULL, NULL);
+	cs->own_statement = 0;
+	return rc;
+}
+
+// 0 for none, also while a handler is set.
+static int read_busy_timeout(conn_state *cs, int *ms) {
+	sqlite3_stmt *stmt = NULL;
+	*ms = 0;
+	cs->own_statement = 1;
+	int rc = sqlite3_prepare_v2(cs->db, "PRAGMA busy_timeout", -1, &stmt, NULL);
+	if (rc == SQLITE_OK) {
+		if (sqlite3_step(stmt) == SQLITE_ROW) *ms = sqlite3_column_int(stmt, 0);
+		rc = sqlite3_finalize(stmt);
+	}
+	cs->own_statement = 0;
+	return rc;
+}
+
+int sqlitedbg_wait_out_pauses(sqlite3 *db, int on) {
+	conn_state *cs = find_connection(db);
+	if (!cs) return SQLITE_NOTFOUND;
+	if (!on == !cs->waits_out_pauses) return SQLITE_OK;
+	int ms;
+	int rc = read_busy_timeout(cs, &ms);
+	if (rc != SQLITE_OK) return rc;
+	cs->waits_out_pauses = on;
+	if (on) {
+		cs->busy_timeout_ms = ms;
+		return ms > 0 ? sqlite3_busy_handler(db, wait_out_pauses, cs) : SQLITE_OK;
+	}
+	// ms > 0: the app has set one since, with no breakpoint on.
+	return ms == 0 && cs->busy_timeout_ms > 0 ? sqlite3_busy_timeout(db, cs->busy_timeout_ms) : SQLITE_OK;
+}
+
+int sqlitedbg_abort_transaction(sqlite3 *db) {
+	conn_state *cs = find_connection(db);
+	if (!cs) return SQLITE_NOTFOUND;
+	int rc = sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+	return rc == SQLITE_OK ? exec_own(cs, "BEGIN") : rc;
+}
+
+int sqlitedbg_end_aborted_transaction(sqlite3 *db) {
+	conn_state *cs = find_connection(db);
+	return cs ? exec_own(cs, "ROLLBACK") : SQLITE_NOTFOUND;
 }
 
 // The user data of a writable server connection's authorizer; a read-only one gets NULL.

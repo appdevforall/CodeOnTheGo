@@ -2852,6 +2852,139 @@ static void test_table_access(void) {
 	CHECK_EQ(sqlitedbg_table_access(db, sql, sizeof sql, count_access, NULL), SQLITE_NOTFOUND);
 }
 
+static int64_t ms_now(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+typedef struct lock_waiter {
+	sqlite3 *db;
+	int rc;
+	int64_t waited_ms;
+	int done;  // atomic
+} lock_waiter;
+
+static void *write_once(void *p) {
+	lock_waiter *w = (lock_waiter *)p;
+	int64_t from = ms_now();
+	w->rc = sqlite3_exec(w->db, "INSERT INTO tl VALUES(2)", NULL, NULL, NULL);
+	w->waited_ms = ms_now() - from;
+	__atomic_store_n(&w->done, 1, __ATOMIC_RELEASE);
+	return NULL;
+}
+
+static int busy_timeout_of(sqlite3 *db) {
+	sqlite3_stmt *st;
+	int ms = -1;
+	CHECK_EQ(sqlite3_prepare_v2(db, "PRAGMA busy_timeout", -1, &st, NULL), SQLITE_OK);
+	if (sqlite3_step(st) == SQLITE_ROW) ms = sqlite3_column_int(st, 0);
+	sqlite3_finalize(st);
+	return ms;
+}
+
+static void sleep_ms(int ms) {
+	struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
+	nanosleep(&ts, NULL);
+}
+
+static void test_pauses_and_locks(void) {
+	sqlite3 *a = open_app(g_db_path), *b = open_app(g_db_path);
+	exec_ok(a, "CREATE TABLE tl(x)");
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	exec_ok(a, "BEGIN");
+	CHECK_EQ(sqlitedbg_transaction(a), SQLITEDBG_TRANSACTION_OPEN);
+	exec_ok(a, "SELECT * FROM tl");
+	CHECK_EQ(sqlitedbg_transaction(a), SQLITEDBG_TRANSACTION_OPEN | SQLITEDBG_TRANSACTION_LOCKS);
+	exec_ok(a, "INSERT INTO tl VALUES(1)");
+	const int writing = SQLITEDBG_TRANSACTION_OPEN | SQLITEDBG_TRANSACTION_LOCKS | SQLITEDBG_TRANSACTION_WRITES;
+	CHECK_EQ(sqlitedbg_transaction(a), writing);
+
+	CHECK_EQ(sqlite3_busy_timeout(b, 200), SQLITE_OK);
+	for (int i = 0; i < 2; i++) CHECK_EQ(sqlitedbg_wait_out_pauses(b, 1), SQLITE_OK);
+	// with no pause it gives up as the app's timeout does
+	lock_waiter w = {b, 0, 0, 0};
+	write_once(&w);
+	CHECK_EQ(w.rc, SQLITE_BUSY);
+	CHECK(w.waited_ms >= 190 && w.waited_ms < 2000);
+
+	// in a pause it waits on, and has the whole timeout left after it
+	sqlitedbg_pause_with_locks(1);
+	w.done = 0;
+	pthread_t t;
+	pthread_create(&t, NULL, write_once, &w);
+	sleep_ms(900);
+	CHECK(!__atomic_load_n(&w.done, __ATOMIC_ACQUIRE));
+	sqlitedbg_pause_with_locks(0);
+	sleep_ms(60);
+	exec_ok(a, "COMMIT");
+	pthread_join(t, NULL);
+	CHECK_EQ(w.rc, SQLITE_OK);
+	CHECK(w.waited_ms >= 900);
+
+	// the app's timeout comes back, also one it changed meanwhile
+	CHECK_EQ(sqlitedbg_wait_out_pauses(b, 0), SQLITE_OK);
+	CHECK_EQ(busy_timeout_of(b), 200);
+	exec_ok(b, "PRAGMA busy_timeout = 300");
+	CHECK_EQ(sqlitedbg_wait_out_pauses(b, 1), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_wait_out_pauses(b, 0), SQLITE_OK);
+	CHECK_EQ(busy_timeout_of(b), 300);
+	// also while no breakpoint kept it from replacing the handler
+	CHECK_EQ(sqlitedbg_wait_out_pauses(b, 1), SQLITE_OK);
+	exec_ok(b, "PRAGMA busy_timeout = 400");
+	CHECK_EQ(sqlitedbg_wait_out_pauses(b, 0), SQLITE_OK);
+	CHECK_EQ(busy_timeout_of(b), 400);
+	// an app that wants no wait gets none
+	exec_ok(b, "PRAGMA busy_timeout = 0");
+	CHECK_EQ(sqlitedbg_wait_out_pauses(b, 1), SQLITE_OK);
+	exec_ok(a, "BEGIN IMMEDIATE; INSERT INTO tl VALUES(3)");
+	sqlitedbg_pause_with_locks(1);
+	write_once(&w);
+	CHECK_EQ(w.rc, SQLITE_BUSY);
+	CHECK(w.waited_ms < 150);
+	sqlitedbg_pause_with_locks(0);
+
+	// an abort frees the lock, saves nothing, and leaves a transaction for the app to end
+	batch events;
+	uint64_t cursor = 0;
+	size_t read;
+	do {
+		read_all(cursor, &events);
+		cursor = events.next;
+		read = events.count;
+		batch_free(&events);
+	} while (read > 0);
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), SQLITEDBG_TRANSACTION_OPEN);
+	write_once(&w);
+	CHECK_EQ(w.rc, SQLITE_OK);
+	exec_ok(a, "ROLLBACK");
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_ERROR);
+	exec_ok(a, "BEGIN IMMEDIATE");
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_end_aborted_transaction(a), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(sqlitedbg_wait_out_pauses(a, 1), SQLITE_OK);
+	// of all that, the app's events show only what it ran and what it lost
+	read_all(cursor, &events);
+	CHECK(find_event(&events, SQLITEDBG_EVENT_STATEMENT, "ROLLBACK") != NULL);
+	CHECK(find_event(&events, SQLITEDBG_EVENT_STATEMENT, "BEGIN") == NULL);
+	CHECK(find_event(&events, SQLITEDBG_EVENT_STATEMENT, "PRAGMA busy_timeout") == NULL);
+	batch_free(&events);
+	sqlite3_stmt *st;
+	CHECK_EQ(sqlite3_prepare_v2(a, "SELECT group_concat(x) FROM tl", -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	CHECK(strcmp((const char *)sqlite3_column_text(st, 0), "1,2,2") == 0);
+	sqlite3_finalize(st);
+	exec_ok(a, "DROP TABLE tl");
+	CHECK_EQ(sqlite3_close(b), SQLITE_OK);
+	CHECK_EQ(sqlite3_close(a), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(sqlitedbg_wait_out_pauses(a, 1), SQLITE_NOTFOUND);
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_NOTFOUND);
+}
+
 int main(int argc, char **argv) {
 	snprintf(g_dir, sizeof g_dir, "/tmp/sqlitedbg-test-XXXXXX");
 	if (!mkdtemp(g_dir)) {
@@ -2903,6 +3036,8 @@ int main(int argc, char **argv) {
 		test_server_waits_for_locks();
 		printf("# table access\n");
 		test_table_access();
+		printf("# pauses and locks\n");
+		test_pauses_and_locks();
 		printf("# expert\n");
 		test_expert();
 		test_expert_upstream_fixes();

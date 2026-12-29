@@ -38,6 +38,11 @@ class BreakpointTools(
 		/** The most bound values listed for one paused statement; SQLite allows 32766. */
 		const val MAX_ARGS = 1000
 
+		private const val LOCK_WARNING =
+			"This statement's transaction holds the database's write lock, so nothing else can write to that database while the " +
+				"statement waits: the app's other writers wait too, and another process can get \"database is locked\". " +
+				"resume_statement lets it go on (record true keeps a copy), abort_transaction rolls it back."
+
 		/** The longest text for an error, in characters. */
 		const val MAX_MESSAGE = 1000
 
@@ -51,12 +56,15 @@ class BreakpointTools(
 				"Set an SQL breakpoint",
 				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, column_pattern, " +
 					"table_verbs; at least one), before the statement runs, until " +
-					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, and Android can " +
-					"end the app unless it is chosen under Select debug app in the phone's Developer options. While a statement waits, " +
-					"other statements that need its connection wait too, and one paused inside a transaction keeps the " +
-					"database locked. list_breakpoints shows what is paused. If Code on the Go closes while a statement waits " +
-					"without auto_resume_seconds, the app shows a ${StrandedCountdown.SECONDS} second countdown, then crashes on purpose " +
-					"unless Code on the Go is back. While Code on the Go is closed and no statement waits, none pauses. " +
+					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, " +
+					"and Android can end the app unless it is chosen under Select debug app in the phone's Developer options. " +
+					"While a statement waits, other statements that need its connection wait too. One paused inside a " +
+					"transaction can keep the database locked: the app's other writers then wait until it goes on, " +
+					"and list_breakpoints warns. " +
+					"list_breakpoints shows what is paused. If Code on the Go closes while a statement waits " +
+					"without auto_resume_seconds, the app shows a ${StrandedCountdown.SECONDS} second " +
+					"countdown, then crashes on purpose unless Code on the Go is back. " +
+					"While Code on the Go is closed and no statement waits, none pauses. " +
 					"A column that table_pattern's table does not have is refused. warning in the result says that no table or column " +
 					"matches yet, and can name a similar one. The breakpoint is saved in the app's private files and is there " +
 					"again when the app restarts; saved false says that failed.",
@@ -111,6 +119,14 @@ class BreakpointTools(
 							).put(
 								"include_library_databases",
 								prop("boolean", "Also pause in a library's databases, such as WorkManager's. Default false."),
+							).put(
+								"if_write_locked",
+								prop(
+									"string",
+									"What to do with a statement whose transaction already holds the database's write lock, as every one " +
+										"after beginTransaction() does. pause (default), or record: it runs without a pause, so nothing " +
+										"waits for the lock, and get_recorded_statements lists it.",
+								).put("enum", JSONArray(listOf(BreakpointJson.PAUSE, BreakpointJson.RECORD))),
 							),
 					),
 			) { setBreakpoint(it) },
@@ -122,7 +138,8 @@ class BreakpointTools(
 					"Paused statements are listed oldest first, each with its database, sql, bound args, " +
 					"matched_table (what met the breakpoint's table conditions; column only with column_pattern; within is " +
 					"the view, trigger or WITH name that uses it), " +
-					"thread, main_thread (true: the app's screen is frozen) and paused_ms. Text is cut at " +
+					"thread, main_thread (true: the app's screen is frozen), paused_ms, in_transaction, holds_write_lock " +
+					"and lock_warning. Text is cut at " +
 					"${DatabaseTools.MAX_TEXT_BYTES} characters and a BLOB at ${DatabaseTools.MAX_BLOB_BYTES} bytes: sql_truncated and " +
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS.",
 				readOnly = true,
@@ -153,7 +170,7 @@ class BreakpointTools(
 				"Resume a paused statement",
 				"Lets a paused statement run as the app wrote it. Without id, resumes every paused statement. The breakpoint stays, " +
 					"so the next statement that matches pauses again.",
-				idSchema("The paused statement's id, from list_breakpoints. Default: all of them.", required = false),
+				resumeSchema(),
 			) { resumeStatement(it) },
 			tool(
 				"fail_statement",
@@ -167,6 +184,32 @@ class BreakpointTools(
 				failSchema(),
 				destructive = true,
 			) { failStatement(it) },
+			tool(
+				"abort_transaction",
+				"Abort a paused statement's transaction",
+				"For a statement paused inside a transaction: rolls the transaction back at once, which frees the database's lock. The " +
+					"app loses the transaction's changes so far. The statement does not run. It and every later statement of that " +
+					"transaction, a commit too, fail with SQLiteAbortException, so an app that carries on saves nothing " +
+					"of it. That ends when the app ends the transaction. An app that does not catch the exception crashes. Outside a " +
+					"transaction, use fail_statement.",
+				idSchema("The paused statement's id, from list_breakpoints."),
+				destructive = true,
+			) { abortTransaction(it) },
+			tool(
+				"get_recorded_statements",
+				"List recorded statements",
+				"Lists the statements that ran without a pause because of if_write_locked record, or that " +
+					"resume_statement resumed with record true: oldest first, " +
+					"the latest ${StatementBreakpoints.MAX_RECORDED} since the app started. dropped counts older ones. " +
+					"Each has the fields of a paused statement in list_breakpoints, with ms_ago " +
+					"in place of paused_ms, and at most " +
+					"${PausedStatement.MAX_RECORDED_CHARS} characters and bytes of its values together. It does not say " +
+					"whether the statement worked.",
+				JSONObject()
+					.put("type", "object")
+					.put("additionalProperties", false)
+					.put("properties", JSONObject().put("clear", prop("boolean", "Empty the record after reading it. Default false."))),
+			) { recordedStatements(it) },
 		)
 
 	private fun failSchema() =
@@ -193,6 +236,12 @@ class BreakpointTools(
 						),
 					),
 			).put("required", JSONArray(listOf("id", "error")))
+
+	private fun resumeSchema(): JSONObject {
+		val schema = idSchema("The paused statement's id, from list_breakpoints. Default: all of them.", required = false)
+		schema.getJSONObject("properties").put("record", prop("boolean", "Also keep a copy for get_recorded_statements. Default false."))
+		return schema
+	}
 
 	private fun idSchema(
 		description: String,
@@ -225,7 +274,15 @@ class BreakpointTools(
 		val condition = BreakpointJson.condition(args)
 		val warning = checkNames(condition.table, condition.includeLibraryDatabases)
 		val breakpoint =
-			hooked { breakpoints.add(condition.sql, condition.table, condition.autoResumeMs, condition.includeLibraryDatabases) }
+			hooked {
+				breakpoints.add(
+					condition.sql,
+					condition.table,
+					condition.autoResumeMs,
+					condition.includeLibraryDatabases,
+					condition.recordIfWriteLocked,
+				)
+			}
 		return changed(breakpoint, warning)
 	}
 
@@ -284,7 +341,7 @@ class BreakpointTools(
 		checkRestored()
 		return JSONObject()
 			.put("breakpoints", JSONArray(breakpoints.list().map { encode(it, if (it.restored) restoredChecks[it.id]?.warning else null) }))
-			.put("paused", JSONArray(breakpoints.paused().map(::encode)))
+			.put("paused", JSONArray(breakpoints.paused().map { encode(it).put("paused_ms", clock() - it.pausedAtMs) }))
 	}
 
 	private fun removeBreakpoint(args: JSONObject): JSONObject {
@@ -294,10 +351,28 @@ class BreakpointTools(
 	}
 
 	private fun resumeStatement(args: JSONObject): JSONObject {
-		if (args.isNull("id")) return JSONObject().put("resumed", breakpoints.resumeAll())
+		val record = booleanArg(args, "record")
+		if (args.isNull("id")) return JSONObject().put("resumed", breakpoints.resumeAll(record))
 		val id = requiredId(args)
-		if (!breakpoints.resume(id)) throw notPaused(id)
+		if (!breakpoints.resume(id, record)) throw notPaused(id)
 		return JSONObject().put("resumed", 1)
+	}
+
+	private fun abortTransaction(args: JSONObject): JSONObject {
+		val id = requiredId(args)
+		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
+		if (!statement.transaction.open) {
+			throw McpToolError("Statement $id is not in a transaction, so nothing can be rolled back; use fail_statement.")
+		}
+		if (!breakpoints.abortTransaction(id)) throw notPaused(id)
+		return JSONObject().put("aborted", id)
+	}
+
+	private fun recordedStatements(args: JSONObject): JSONObject {
+		val record = breakpoints.recorded(booleanArg(args, "clear"))
+		return JSONObject()
+			.put("recorded", JSONArray(record.statements.map { encode(it).put("ms_ago", clock() - it.pausedAtMs) }))
+			.put("dropped", record.dropped)
 	}
 
 	private fun failStatement(args: JSONObject): JSONObject {
@@ -341,14 +416,14 @@ class BreakpointTools(
 		val values =
 			args.mapIndexed { i, v ->
 				when {
-					v is String && v.length > DatabaseTools.MAX_TEXT_BYTES -> {
+					v is String && (v.length > DatabaseTools.MAX_TEXT_BYTES || i in s.cutArgs) -> {
 						cut.put(i)
 						v.take(DatabaseTools.MAX_TEXT_BYTES)
 					}
 
-					v is ByteArray && v.size > DatabaseTools.MAX_BLOB_BYTES -> {
+					v is ByteArray && (v.size > DatabaseTools.MAX_BLOB_BYTES || i in s.cutArgs) -> {
 						cut.put(i)
-						DatabaseTools.encodeValue(v.copyOf(DatabaseTools.MAX_BLOB_BYTES), truncated = true)
+						DatabaseTools.encodeValue(v.copyOf(minOf(v.size, DatabaseTools.MAX_BLOB_BYTES)), truncated = true)
 					}
 
 					else -> {
@@ -364,12 +439,14 @@ class BreakpointTools(
 			.put("sql", s.sql.take(DatabaseTools.MAX_TEXT_BYTES))
 			.put("sql_truncated", s.sql.length > DatabaseTools.MAX_TEXT_BYTES)
 			.put("args", JSONArray(values))
-			.put("arg_count", s.args.size)
+			.put("arg_count", s.argCount)
 			.put("storage_classes", DatabaseTools.storageClasses(args))
 			.put("cut_args", cut)
 			.put("thread", s.threadName)
 			.put("main_thread", s.onMainThread)
-			.put("paused_ms", clock() - s.pausedAtMs)
+			.put("in_transaction", s.transaction.open)
+			.put("holds_write_lock", s.transaction.writes)
+			.put("lock_warning", if (s.transaction.writes) LOCK_WARNING else JSONObject.NULL)
 	}
 
 	/** The value requery binds for [arg] (`SQLiteConnection.bindArguments`): it takes any object. */

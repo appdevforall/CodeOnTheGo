@@ -4,9 +4,13 @@ package org.appdevforall.sqlitedebugger.engine;
  * Stands in for NativeBridge.kt in the host JNI test (test.sh): the same class name and native signatures, which sqlitedbg_jni.c registers by name in JNI_OnLoad, so a Java-only toolchain can run the real C. test.sh checks that the native names here match the ones in NativeBridge.kt.
  */
 public final class NativeBridge {
+	public static native void abortTransaction(long sqlite3) throws DebugEngineException;
+
 	public static native void close(long handle);
 
 	public static native Object[] connections();
+
+	public static native void endAbortedTransaction(long sqlite3) throws DebugEngineException;
 
 	public static native Object[] execute(long handle, String sql, Object[] args, byte[][] names, int maxRows, int maxTextBytes,
 			int maxBlobBytes, int maxTotalBytes, long deadlineMillis) throws DebugEngineException;
@@ -18,6 +22,8 @@ public final class NativeBridge {
 	public static native long openServer(byte[] path, boolean writable) throws DebugEngineException;
 
 	public static native String parseTree(long handle, String sql, int maxBytes) throws DebugEngineException;
+
+	public static native void pauseWithLocks(boolean begins);
 
 	public static native Object[] query(long handle, String sql, Object[] args, byte[][] names, long offset, int maxRows, int maxTextBytes,
 			int maxBlobBytes, int maxTotalBytes, long deadlineMillis)
@@ -32,6 +38,10 @@ public final class NativeBridge {
 	public static native String[] suggestIndexes(long handle, byte[] sqlUtf8, int sample, long deadlineMillis) throws DebugEngineException;
 
 	public static native Object[] tableAccess(long sqlite3, String sql) throws DebugEngineException;
+
+	public static native int transaction(long sqlite3);
+
+	public static native void waitOutPauses(long sqlite3, boolean on) throws DebugEngineException;
 
 	private NativeBridge() {}
 }

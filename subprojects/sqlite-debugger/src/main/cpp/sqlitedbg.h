@@ -250,6 +250,32 @@ typedef void (*sqlitedbg_access_fn)(void *context, int verb, const char *table, 
 // been called for part of the statement.
 int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_access_fn fn, void *context);
 
+// Pauses and locks (ADFA-7872). Those that take db: call them as sqlitedbg_table_access.
+
+#define SQLITEDBG_TRANSACTION_OPEN 1    // the app began one
+#define SQLITEDBG_TRANSACTION_LOCKS 2   // it holds a read or a write lock
+#define SQLITEDBG_TRANSACTION_WRITES 4  // a write lock: no other connection can write
+
+// The transaction open on db, as SQLITEDBG_TRANSACTION_ bits; 0 without one, or if the extension does not know db.
+int sqlitedbg_transaction(sqlite3 *db);
+
+// Reports that a pause of a statement whose transaction holds a lock begins, or ends. Call it in pairs, on any thread.
+void sqlitedbg_pause_with_locks(int begins);
+
+// While such a pause lasts, db waits for a lock without a limit; its own busy timeout starts after it. Every such
+// pause counts, whichever database it has locked. A db with no busy timeout is left as it is.
+// This replaces the timeout by a handler, so a PRAGMA busy_timeout the app runs then would read 0, or end the waiting: call this
+// with on 0 before one, and with 1 again after it. Cheap when nothing changes.
+// Returns SQLITE_NOTFOUND if the extension does not know db, or what SQLite returned.
+int sqlitedbg_wait_out_pauses(sqlite3 *db, int on);
+
+// Rolls db's open transaction back, which frees its locks, and begins an empty one that takes none: the app still
+// has to end its own, and its ROLLBACK would fail without one. Returns as sqlitedbg_wait_out_pauses.
+int sqlitedbg_abort_transaction(sqlite3 *db);
+
+// Ends that empty transaction for an app that has none left to end. Returns likewise.
+int sqlitedbg_end_aborted_transaction(sqlite3 *db);
+
 // Server connections
 
 #define SQLITEDBG_SERVER_BUSY_MS 3000

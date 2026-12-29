@@ -187,6 +187,38 @@ static void bridge_set_row_capture(JNIEnv *env, jclass cls, jint max_rows, jint 
 	                          max_row_bytes > 0 ? (uint32_t)max_row_bytes : 0);
 }
 
+// pauses and locks
+
+static jint bridge_transaction(JNIEnv *env, jclass cls, jlong sqlite) {
+	(void)env;
+	(void)cls;
+	return sqlitedbg_transaction((sqlite3 *)(intptr_t)sqlite);
+}
+
+static void bridge_pause_with_locks(JNIEnv *env, jclass cls, jboolean begins) {
+	(void)env;
+	(void)cls;
+	sqlitedbg_pause_with_locks(begins);
+}
+
+static void bridge_wait_out_pauses(JNIEnv *env, jclass cls, jlong sqlite, jboolean on) {
+	(void)cls;
+	int rc = sqlitedbg_wait_out_pauses((sqlite3 *)(intptr_t)sqlite, on);
+	if (rc != SQLITE_OK) throw_engine(env, rc, "could not set how the connection waits for a lock");
+}
+
+static void bridge_abort_transaction(JNIEnv *env, jclass cls, jlong sqlite) {
+	(void)cls;
+	int rc = sqlitedbg_abort_transaction((sqlite3 *)(intptr_t)sqlite);
+	if (rc != SQLITE_OK) throw_engine(env, rc, "could not roll the transaction back");
+}
+
+static void bridge_end_aborted_transaction(JNIEnv *env, jclass cls, jlong sqlite) {
+	(void)cls;
+	int rc = sqlitedbg_end_aborted_transaction((sqlite3 *)(intptr_t)sqlite);
+	if (rc != SQLITE_OK) throw_engine(env, rc, "could not end the aborted transaction");
+}
+
 // table access
 
 typedef struct access_list {
@@ -1351,6 +1383,11 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;[[BIIIIJ)[Ljava/lang/Object;", (void *)bridge_execute},
 	    {"parseTree", "(JLjava/lang/String;I)Ljava/lang/String;", (void *)bridge_parse_tree},
 	    {"tableAccess", "(JLjava/lang/String;)[Ljava/lang/Object;", (void *)bridge_table_access},
+	    {"transaction", "(J)I", (void *)bridge_transaction},
+	    {"pauseWithLocks", "(Z)V", (void *)bridge_pause_with_locks},
+	    {"waitOutPauses", "(JZ)V", (void *)bridge_wait_out_pauses},
+	    {"abortTransaction", "(J)V", (void *)bridge_abort_transaction},
+	    {"endAbortedTransaction", "(J)V", (void *)bridge_end_aborted_transaction},
 	    {"interrupt", "(J)Z", (void *)bridge_interrupt},
 	    {"close", "(J)V", (void *)bridge_close},
 	};

@@ -603,6 +603,7 @@ public class JniQueryTest {
 
 		utf16Keys(dir);
 		tableAccess(dir);
+		pausesAndLocks(dir);
 		nonWalCap(dir, path);
 		interruptStopsARunningQuery(dir);
 		cancelBeforeFirstStep(dir);
@@ -1465,6 +1466,50 @@ public class JniQueryTest {
 			last = (byte[]) page.rows.get(0)[1];
 		}
 		return seen;
+	}
+
+	static void pausesAndLocks(Path dir) throws Exception {
+		String p = dir.resolve("locks.db").toString();
+		long a = Helper.open(p);
+		long b = Helper.open(p);
+		eq(Helper.exec(a, "CREATE TABLE t(x)"), 0, "locks: schema");
+		eq(Helper.busyTimeout(b, 100), 0, "locks: b's timeout");
+		NativeBridge.waitOutPauses(b, true);
+		eq(NativeBridge.transaction(a), 0, "locks: none");
+		eq(Helper.exec(a, "BEGIN IMMEDIATE; INSERT INTO t VALUES(1)"), 0, "locks: a writes");
+		eq(NativeBridge.transaction(a), 7, "locks: a's transaction is open and writes");
+		NativeBridge.pauseWithLocks(true);
+		int[] rc = {-1};
+		Thread writer = new Thread(() -> rc[0] = Helper.exec(b, "INSERT INTO t VALUES(2)"));
+		writer.start();
+		writer.join(500);
+		check(writer.isAlive(), "locks: b waits past its timeout while a is paused");
+		NativeBridge.abortTransaction(a);
+		writer.join(10000);
+		eq(rc[0], 0, "locks: and writes once a's transaction is aborted");
+		NativeBridge.pauseWithLocks(false);
+		eq(NativeBridge.transaction(a), 1, "locks: a still has one to end");
+		eq(Helper.exec(a, "ROLLBACK"), 0, "locks: and ends it");
+		eq(Helper.exec(a, "BEGIN IMMEDIATE"), 0, "locks: a begins again");
+		NativeBridge.abortTransaction(a);
+		NativeBridge.endAbortedTransaction(a);
+		eq(NativeBridge.transaction(a), 0, "locks: an aborted one ended for the app");
+		NativeBridge.waitOutPauses(b, false);
+		try {
+			NativeBridge.waitOutPauses(12345, true);
+			check(false, "locks: an unknown connection");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 12, "locks: an unknown connection is refused, not used");
+		}
+		try {
+			NativeBridge.abortTransaction(12345);
+			check(false, "locks: abort on an unknown connection");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 12, "locks: nor aborted");
+		}
+		eq(NativeBridge.transaction(12345), 0, "locks: nor asked");
+		eq(Helper.close(b), 0, "locks: close b");
+		eq(Helper.close(a), 0, "locks: close a");
 	}
 
 	/** The last line of sql's EXPLAIN QUERY PLAN, or all of them joined when there are more. */
