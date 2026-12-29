@@ -16,7 +16,7 @@
   -->
 
 <!-- This APK is never installed or launched: it only exists so AGP produces a real
-     classes.dex, which JavaCompilerLoader reads via DexClassLoader (see ADFA-5053). -->
+     classes.dex, which JavaCompilerLoader loads (see ADFA-5053). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
 	<application android:hasCode="true" />

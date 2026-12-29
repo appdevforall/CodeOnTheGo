@@ -106,7 +106,7 @@ dependencies {
 	// Resident modules, visible at compile time but never bundled into this module's own
 	// output -- `implementation` here would duplicate their classes into the isolated
 	// carrier dex alongside the identical resident copies, breaking type identity across
-	// the DexClassLoader boundary (see docs/adr/0021).
+	// the class loader boundary (see docs/adr/0021).
 	compileOnly(libs.androidx.appcompat)
 	compileOnly(libs.google.material)
 	compileOnly(projects.actions)

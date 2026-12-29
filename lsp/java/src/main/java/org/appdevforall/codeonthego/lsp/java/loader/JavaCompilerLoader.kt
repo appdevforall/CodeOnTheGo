@@ -123,7 +123,10 @@ class JavaCompilerLoader(
 		@Synchronized
 		private fun compilerClassLoader(carrierApk: File): ClassLoader =
 			compilerClassLoader
-				?: DelegateLastClassLoader(carrierApk.absolutePath, JavaCompilerLoader::class.java.classLoader)
-					.also { compilerClassLoader = it }
+				?: DelegateLastClassLoader(carrierApk.absolutePath, JavaCompilerLoader::class.java.classLoader).also {
+					// The constructor does not say when it cannot open the APK. Keep only a loader that works.
+					it.loadClass(FACTORY_CLASS_NAME)
+					compilerClassLoader = it
+				}
 	}
 }
