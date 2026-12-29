@@ -44,9 +44,9 @@
 	<!-- Below the switches, always shown: once the user leaves the app, Android may pause or stop its process, and the screen-off
 		trigger with it. -->
 	<string name="idepref_security_stoppedApp_title">Hide before you leave the app</string>
-	<string name="idepref_security_stoppedApp_summary">Instant Hide will trigger when you turn the screen off
-		&lt;b&gt;only if Code on the Go is on screen.&lt;/b&gt; If some other app is in front, Code on the Go
-		may be stopped and unable to start Instant Hide.</string>
+	<string name="idepref_security_stoppedApp_summary">Instant Hide is sure to trigger when you turn the screen off
+		&lt;b&gt;only if Code on the Go is on screen.&lt;/b&gt; If some other app is in front, Code on the Go may be
+		stopped and unable to start Instant Hide.</string>
 	<!-- Below the switches, always shown: what neither feature removes (an app the user built and installed is a separate
 		app, and Code on the Go itself stays). Each line that starts with "- " shows as a bullet. -->
 	<string name="idepref_security_builtApps_title">Limits</string>
