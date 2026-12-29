@@ -131,7 +131,8 @@ class ProjectManagerImpl :
 		fun getInstance(): ProjectManagerImpl = IProjectManager.getInstance() as ProjectManagerImpl
 	}
 
-	suspend fun isGradleSyncNeeded(projectDir: File): Boolean = ProjectSyncHelper.checkSyncNeeded(projectDir)
+	/** Why opening [projectDir] needs a Gradle sync, or null if its saved model can be reused. */
+	suspend fun gradleSyncReason(projectDir: File): ProjectSyncHelper.SyncReason? = ProjectSyncHelper.checkSyncNeeded(projectDir)
 
 	override suspend fun setup(gradleBuild: GradleModels.GradleBuild) {
 		if (!this::projectPath.isInitialized) {

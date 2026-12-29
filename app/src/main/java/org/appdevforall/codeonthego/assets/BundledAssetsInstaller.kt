@@ -16,6 +16,9 @@ import org.adfa.constants.PLUGIN_MAVEN_REPO_ZIP_BR
 import org.adfa.constants.TEMPLATE_CORE_ARCHIVE
 import org.adfa.constants.TEMPLATE_CORE_ARCHIVE_BR
 import org.appdevforall.codeonthego.app.configuration.CpuArch
+import org.appdevforall.codeonthego.assets.addons.AssetManagerBundleSource
+import org.appdevforall.codeonthego.assets.addons.BundleSource
+import org.appdevforall.codeonthego.assets.addons.BundledAddons
 import org.appdevforall.codeonthego.managers.ToolsManager
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.Environment
@@ -169,10 +172,15 @@ data object BundledAssetsInstaller : BaseAssetsInstaller() {
 				}
 
 				else -> {
-					throw IllegalStateException("Unknown entry: $entryName")
+					if (!BundledAddons.isAddonEntry(entryName)) {
+						throw IllegalStateException("Unknown entry: $entryName")
+					}
+					assets.open(entryName).use { installBundledAddon(context, entryName, it) }
 				}
 			}
 		}
+
+	override fun bundleSource(context: Context): BundleSource = AssetManagerBundleSource(context.assets)
 
 	override fun expectedSize(entryName: String): Long =
 		when (entryName) {

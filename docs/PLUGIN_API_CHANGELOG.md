@@ -42,7 +42,7 @@ need a source change, a recompile, or both · `tooling` = API-stability
 milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]**
 = diffed from `plugin-api/src` history (predates the dump; symbol-accurate).
 
-### YY.WW — unreleased (the release that ships ADFA-7178, ADFA-7302 and ADFA-7814)
+### YY.WW — unreleased (the release that ships ADFA-7178, ADFA-7302, ADFA-7596 and ADFA-7814)
 - **added — Write to the offline Maven repository** _(ADFA-7814)_
   With `ide.environment.write`, `IdeFileService` and `IdeArchiveService` can also write to and delete from
   `$HOME/maven/localMvnRepository`, the libraries that builds use without a connection. Get it with
@@ -54,6 +54,22 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
   fails builds with a connection too. Write each `.pom` after its `.jar`, record which files you add and when you are
   done, and in `activate()` remove what an unfinished install left. The Android Lint plugin does this.
   An older IDE refuses the write (`SecurityException`, as `ExtractResult.Failure` from `extract`). Floor `plugin.min_ide_version` at `YY.WW`.
+- **added — Read and edit keyboard shortcuts** _(ADFA-7596)_ **[verified]**
+  `IdeKeymapService` exposes the keymap that `docs/keybindings.md` documents.
+  `getBindableTargets()` lists the commands (with their arguments as `KeymapParameter`s) and the
+  actions registered so far, sorted by ID; the editor's actions appear once an editor screen has
+  opened, and file-tree actions, which a key press cannot run, never appear. `getDefaultBindings()` returns the built-in bindings and `getUserKeymap()` the valid
+  entries of the user's `keybindings.json` with its problems (`KeymapIssue`). Keys use the file's
+  notation, such as `ctrl+shift+e`. `writeUserEntries(List<KeymapUserEntry>)` replaces the file and
+  applies it at once; it writes nothing when an entry is invalid, returning the problems with
+  `saved = false`, also returns `saved = false` when the written file cannot be read back (the
+  defaults alone are then in effect), and drops entries of the old file that `getUserKeymap()` could not read. Reading
+  needs no permission; writing needs the new `keymap.write` permission
+  (`PluginPermission.KEYMAP_WRITE`) and throws `SecurityException` without it. Every call throws
+  `IllegalStateException` on the main thread or when the IDE could not set up access to the keymap
+  at startup. As with `debugger.endpoints`, the permission declares intent and cannot stop
+  reflection. Floor `plugin.min_ide_version` at the release that ships this: an older IDE rejects
+  the unknown `keymap.write` permission and refuses to install the plugin.
 - **added — Render the project's SQL templates for the SQLite debugger** _(ADFA-7302)_ **[verified]**
   `SqlTemplateService.render(templatePath, variables, functions, timeoutMillis)` renders a Pebble template of the open
   project (a path relative to its root, ending in `.peb`, inside it once links are resolved) and returns the SQL, at
