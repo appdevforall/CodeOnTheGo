@@ -479,7 +479,12 @@ class EditorViewModel : ViewModel() {
 	fun updateFile(
 		index: Int,
 		newFile: File,
-	) = updateFiles({ it[index] = newFile })
+	) {
+		val oldFile = files[index]
+		updateFiles({ it[index] = newFile }) {
+			if (getCurrentFile() == oldFile) mCurrentFile.value = index to newFile
+		}
+	}
 
 	/**
 	 * Get the opened file at the given index.
