@@ -92,6 +92,34 @@ class PluginManagerLoadPassTest {
 	}
 
 	@Test
+	fun anUninstallForgetsTheFailureWithoutWaitingForAPass() {
+		CountingPlugin.failActivation = true
+		countingPlugin("a")
+		load()
+		assertThat(pluginManager().getLoadError("a")).isEqualTo(CountingPlugin.ACTIVATION_ERROR)
+
+		assertThat(pluginManager().uninstallPlugin("a")).isTrue()
+
+		// ADFA-7383: turning on another plugin records the failures, which would name "a" again.
+		assertWithMessage("the failure of uninstalled plugin a is still reported")
+			.that(pluginManager().getLoadFailures())
+			.doesNotContainKey("a")
+	}
+
+	@Test
+	fun aFailureStaysWhileAFileOfThePluginIsLeft() {
+		CountingPlugin.failActivation = true
+		countingPlugin("a")
+		load()
+
+		assertThat(pluginManager().forgetLoadFailureWithoutFile("a")).isFalse()
+
+		assertWithMessage("the failure of plugin a went while its file, which loads again, is left")
+			.that(pluginManager().getLoadError("a"))
+			.isEqualTo(CountingPlugin.ACTIVATION_ERROR)
+	}
+
+	@Test
 	fun aSuccessfulActivationClearsTheEarlierFailure() {
 		CountingPlugin.failActivation = true
 		countingPlugin("a")

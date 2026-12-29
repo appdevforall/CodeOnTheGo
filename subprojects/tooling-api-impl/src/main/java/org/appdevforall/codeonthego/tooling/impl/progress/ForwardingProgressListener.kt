@@ -18,6 +18,8 @@
 package org.appdevforall.codeonthego.tooling.impl.progress
 
 import org.appdevforall.codeonthego.tooling.api.IToolingApiClient
+import org.appdevforall.codeonthego.tooling.events.internal.DefaultOperationDescriptor
+import org.appdevforall.codeonthego.tooling.events.transform.TransformCountEvent
 import org.appdevforall.codeonthego.tooling.impl.Main
 import org.gradle.tooling.events.FinishEvent
 import org.gradle.tooling.events.ProgressEvent
@@ -34,22 +36,41 @@ import org.gradle.tooling.events.task.TaskStartEvent
 import org.gradle.tooling.events.test.TestFinishEvent
 import org.gradle.tooling.events.test.TestProgressEvent
 import org.gradle.tooling.events.test.TestStartEvent
-import org.gradle.tooling.events.transform.TransformFinishEvent
-import org.gradle.tooling.events.transform.TransformProgressEvent
-import org.gradle.tooling.events.transform.TransformStartEvent
 import org.gradle.tooling.events.work.WorkItemFinishEvent
 import org.gradle.tooling.events.work.WorkItemProgressEvent
 import org.gradle.tooling.events.work.WorkItemStartEvent
+import org.slf4j.LoggerFactory
+import java.util.concurrent.Future
 
 /**
- * A [ProgressListener] which forwards all of its event to [IToolingApiClient].
+ * A [ProgressListener] which forwards its events to [IToolingApiClient], and reports the library
+ * transforms its launcher's run, a sync or a build, has finished so far (ADFA-7442). Those come from
+ * [TransformCacheCounter], not from transform events, which these transforms never produce.
  * @author Akash Yadav
  */
-class ForwardingProgressListener : ProgressListener {
+class ForwardingProgressListener internal constructor(
+	countAdded: () -> Int,
+	schedule: (periodMs: Long, task: Runnable) -> Future<*>,
+) : ProgressListener {
+	// Counted from here, before the run starts, so that its first transforms count.
+	constructor() : this(TransformCacheCounter.forThisProcess()::added, TransformCountPoller.sharedTimer)
+
+	private val transformCounts =
+		TransformCountPoller(
+			countAdded = countAdded,
+			send = { count ->
+				Main.client?.onProgressEvent(TransformCountEvent(count, DISPLAY_NAME, System.currentTimeMillis(), DESCRIPTOR))
+			},
+			schedule = schedule,
+		)
+
 	override fun statusChanged(event: ProgressEvent?) {
 		if (event == null || Main.client == null) {
 			return
 		}
+
+		// Polls only once the run has started: a launcher that never runs never reaches flush().
+		transformCounts.start()
 
 		// File download progress event must not be sent
 		if (event.descriptor is FileDownloadOperationDescriptor) {
@@ -82,14 +103,6 @@ class ForwardingProgressListener : ProgressListener {
 					}
 				}
 
-				is TransformProgressEvent -> {
-					when (event) {
-						is TransformStartEvent -> EventTransformer.transformStart(event)
-						is TransformFinishEvent -> EventTransformer.transformFinish(event)
-						else -> EventTransformer.transformProgress(event)
-					}
-				}
-
 				is WorkItemProgressEvent -> {
 					when (event) {
 						is WorkItemStartEvent -> EventTransformer.workStart(event)
@@ -112,5 +125,20 @@ class ForwardingProgressListener : ProgressListener {
 			}
 
 		Main.client?.onProgressEvent(ideEvent)
+	}
+
+	/** Sends the last count and stops polling; call before the run's result is reported. */
+	fun flush() {
+		try {
+			transformCounts.stop()
+		} catch (err: Exception) {
+			log.warn("Could not send the final transform count", err)
+		}
+	}
+
+	private companion object {
+		const val DISPLAY_NAME = "Library transforms"
+		val DESCRIPTOR = DefaultOperationDescriptor(name = "transforms", displayName = DISPLAY_NAME)
+		val log = LoggerFactory.getLogger(ForwardingProgressListener::class.java)
 	}
 }

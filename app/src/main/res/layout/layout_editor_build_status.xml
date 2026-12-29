@@ -18,7 +18,9 @@
 		so swiping up hides the line rather than revealing more of it. The collapsed header takes its height from what this block
 		measures, with editor_sheet_collapsed_height as a floor, so three lines at a 2x font scale get the room they need instead
 		of being clipped against a fixed 100dp. No minHeight here: the floor lives in EditorBottomSheet, and the block is included
-		with match_parent so it fills the header's on-screen content box rather than the part that hangs below the window. -->
+		with match_parent so it fills the header's on-screen content box rather than the part that hangs below the window. 56dp a
+		side keeps the line clear of the feedback button, which sits at the bottom left by default (16dp margin + 32dp), and the
+		same on the right keeps it centered. -->
 	<TextView
 		android:id="@+id/statusText"
 		android:layout_width="0dp"
@@ -26,8 +28,8 @@
 		android:ellipsize="end"
 		android:gravity="center"
 		android:maxLines="3"
-		android:paddingStart="16dp"
-		android:paddingEnd="16dp"
+		android:paddingStart="56dp"
+		android:paddingEnd="56dp"
 		android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
 		app:layout_constraintBottom_toTopOf="@id/swipe_hint"
 		app:layout_constraintEnd_toEndOf="parent"
