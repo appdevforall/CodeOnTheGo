@@ -1,8 +1,6 @@
 package org.appdevforall.codeonthego.fragments
 
 import android.app.Application
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Looper
 import android.view.View
@@ -17,7 +15,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /** At font scale 2.0 the closing text and the OK button covered the crash message (ADFA-7896). */
 @RunWith(RobolectricTestRunner::class)
@@ -60,7 +57,7 @@ class CrashReportLayoutTest {
 			.replace(android.R.id.content, CrashReportFragment.newInstance())
 			.commitNow()
 		shadowOf(Looper.getMainLooper()).idle()
-		return activity.findViewById<View>(android.R.id.content).also(::saveScreenshot)
+		return activity.findViewById<View>(android.R.id.content)
 	}
 
 	private fun assertMessageClearsClosingText(root: View) {
@@ -87,14 +84,4 @@ class CrashReportLayoutTest {
 	private fun View.messageScroll(): ScrollView = findViewById(R.id.crash_message_scroll)
 
 	private fun View.visibleBounds(id: Int): Rect = Rect().also { assertThat(findViewById<View>(id).getGlobalVisibleRect(it)).isTrue() }
-
-	private fun saveScreenshot(root: View) {
-		val dir = System.getenv("CRASH_SHOTS") ?: return
-		val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-		Canvas(bitmap).apply { drawColor(-1) }.let(root::draw)
-		val metrics = root.resources.configuration
-		File(dir, "crash-${metrics.fontScale}-${metrics.screenWidthDp}.png").outputStream().use {
-			bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
-		}
-	}
 }
