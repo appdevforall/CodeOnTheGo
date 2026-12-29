@@ -58,6 +58,7 @@ internal class IndexWorkerOpenFileTest : KtLspTest() {
 					sourceIndex = sourceIndex,
 					scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
 					resolvesTo = env.ktSymbolIndex::resolvesTo,
+					diskCopy = env.ktSymbolIndex::diskCopyForIndexing,
 				)
 
 			worker.submitCommand(IndexCommand.IndexSourceFile(vf))

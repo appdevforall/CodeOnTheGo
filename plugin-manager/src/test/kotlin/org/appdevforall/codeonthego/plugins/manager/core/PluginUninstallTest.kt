@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.plugins.manager.core
 import android.content.Context
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,6 +92,40 @@ class PluginUninstallTest {
 		assertThat(pluginManager().uninstallPlugin("a")).isTrue()
 
 		assertWithMessage("uninstalling \"a\" left its own files").that(own.filter(File::exists)).isEmpty()
+	}
+
+	@Test
+	fun aPluginThatIsNotLoadedLosesItsTemplatesButAnotherInstalledPluginKeepsItsOwn() {
+		// The bundle sync uninstalls a dropped plugin at start-up, before any plugin loads.
+		val previous = Environment.TEMPLATES_DIR
+		val templates = File(RuntimeEnvironment.getApplication().filesDir, "templates").apply { mkdirs() }
+		Environment.TEMPLATES_DIR = templates
+		try {
+			fakePlugin(File(pluginsDir, "a-0123456789012345.cgp"), "a")
+			fakePlugin(File(pluginsDir, "a_tools-1111111111111111.cgp"), "a_tools")
+			val own = file(templates, "plugin_a_starter.cgt")
+			val other = file(templates, "plugin_a_tools_starter.cgt")
+
+			assertThat(pluginManager().uninstallPlugin("a")).isTrue()
+
+			assertWithMessage("uninstalling \"a\" left its template").that(own.exists()).isFalse()
+			assertWithMessage("uninstalling \"a\" deleted another installed plugin's template").that(other.exists()).isTrue()
+		} finally {
+			Environment.TEMPLATES_DIR = previous
+		}
+	}
+
+	@Test
+	fun keepDataKeepsThePluginsDataButNotItsBuildOrCompiledCode() {
+		val build = fakePlugin(File(pluginsDir, "a-0123456789012345.cgp"), "a")
+		val data = file(pluginsDir, "a/run-configurations.json")
+		val compiled = file(oatDir, "arm64/a-0123456789012345.odex")
+
+		assertThat(pluginManager().uninstallPlugin("a", keepData = true)).isTrue()
+
+		assertWithMessage("replacing a build of \"a\" deleted its saved data").that(data.exists()).isTrue()
+		assertThat(build.exists()).isFalse()
+		assertThat(compiled.exists()).isFalse()
 	}
 
 	@Test

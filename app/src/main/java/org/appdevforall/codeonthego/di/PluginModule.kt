@@ -1,6 +1,8 @@
 package org.appdevforall.codeonthego.di
 
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.assets.addons.forgetLoadFailure
+import org.appdevforall.codeonthego.assets.addons.recordLoadFailures
 import org.appdevforall.codeonthego.preferences.internal.BuildPreferences
 import org.appdevforall.codeonthego.repositories.DownloadFilesRepository
 import org.appdevforall.codeonthego.repositories.DownloadFilesRepositoryImpl
@@ -27,9 +29,12 @@ val pluginModule =
 
 		// Repository
 		single<PluginRepository> {
+			val context = androidContext()
 			PluginRepositoryImpl(
 				pluginManagerProvider = { IDEApplication.getPluginManager() },
 				pluginsDir = File(IDEApplication.cachedFilesDir, "plugins"),
+				recordLoadFailures = { recordLoadFailures(context, it) },
+				forgetLoadFailure = { forgetLoadFailure(context, it) },
 			)
 		}
 

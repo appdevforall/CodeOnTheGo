@@ -188,8 +188,9 @@ provider, `<queries>` entry or classes). The release build must never contain th
 classes in a minified release, so the class check can miss them; the manifest and native-library checks are the
 ones that hold.
 
-`:gradle-plugin:sqliteReleaseApkTest` (`SqliteReleaseApkTest`) runs it on every push, in the `build_apk` job of
-`.github/workflows/debug.yml`. It builds the minified release and the debug variant of the functional tests' sample
+`:gradle-plugin:sqliteReleaseApkTest` (`SqliteReleaseApkTest`) runs it in the `build_apk` job of
+`.github/workflows/debug.yml`, on every push to `stage` and on a branch push that changes one of its inputs (the
+list is in the `check_changes` job). It builds the minified release and the debug variant of the functional tests' sample
 app, opted in, with the debugger and rewrite runtime AARs this repo builds and requery 3.49.0 from JitPack as a file
 dependency, and runs the script on both APKs. The release must pass. The debug APK must fail on the provider and on
 `libsqlitedbg.so`, which shows the check still sees what the AAR brings. The task builds the AARs it needs, so
