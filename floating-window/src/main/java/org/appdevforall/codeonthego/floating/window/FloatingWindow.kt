@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
+import androidx.core.view.children
 import org.appdevforall.codeonthego.floating.model.DockingManager
 import org.appdevforall.codeonthego.floating.model.FloatingTab
 import org.appdevforall.codeonthego.floating.ui.FloatingTheme
@@ -485,10 +486,14 @@ internal class OverlayRootView(
 	private fun dispatchToContent(event: MotionEvent): Boolean {
 		if (event.action == MotionEvent.ACTION_DOWN) {
 			onInsideTouch?.invoke()
-			if (isContentTouch?.invoke(event.rawX, event.rawY) == true) {
+			if (isContentTouch?.invoke(event.rawX, event.rawY) == true && !isOverContent(event)) {
 				onContentTap?.invoke()
 			}
 		}
 		return super.dispatchTouchEvent(event)
 	}
+
+	/** Whether the touch is on a view over the content, such as the editor's error box. The content is in the first child. */
+	private fun isOverContent(event: MotionEvent): Boolean =
+		children.drop(1).any { event.x >= it.x && event.x < it.x + it.width && event.y >= it.y && event.y < it.y + it.height }
 }
