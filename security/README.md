@@ -32,8 +32,9 @@ large screen included.
   the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
   completion list) has no `Window` to hook, so a tap on one does nothing; the Security page warns
   in bold red that an open menu may block the hide (`DialogsWarning`). The editor's error box and its parameter
-  hints are views in the editor's own window (`BaseEditorWindow`), so both gestures work on them. With one
-  of three fingers on a popup, the other two still click what is under them. A dialog built on a context
+  hints are views in the editor's own window (`BaseEditorWindow`), so both gestures work on them. The name
+  badge of a peer in shared editing (`PeerCursorWindow`) is a popup, but takes no touches, so they reach the
+  editor's window. With one of three fingers on a popup, the other two still click what is under them. A dialog built on a context
   that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
   windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
   Android 9 closes a dialog as the first finger lands outside it, before the others land or the wipe
