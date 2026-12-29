@@ -53,7 +53,8 @@ class ShortcutActivity : ComponentActivity() {
 		// SplashActivity and OnboardingActivity, which enforce the terms, permissions, JDK and SDK
 		// install and the storage check, so SplashActivity decides what the user needs first.
 		if (!isIdeSetupComplete()) {
-			Toast.makeText(applicationContext, getString(string.msg_shortcut_setup_incomplete), Toast.LENGTH_LONG).show()
+			val message = getString(string.msg_shortcut_setup_incomplete, getString(string.app_name))
+			Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
 			startActivity(
 				Intent(this, SplashActivity::class.java).apply {
 					addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
