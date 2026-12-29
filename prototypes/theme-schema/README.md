@@ -29,15 +29,17 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 
 ## Limits and formats
 
-* A theme is at most 10 MB unpacked (10,485,760 bytes), database included. A temp trigger checks this when an asset row is written. Import must also count bytes as it unpacks and stop at the limit.
-* The app checks a file's size on disk before adding it, because the triggers load the whole file.
-* Images: PNG, JPEG, GIF, WebP, BMP. Sounds: WAV, MP3, Ogg, M4A, FLAC. Fonts: TTF, OTF.
-* Windows `.cur` and `.ico` files are converted during Windows theme import.
+* A theme is at most 10 MB (10,485,760 bytes). A temp trigger checks files plus database when an asset row is written. The app checks a file's size on disk before adding it, because the triggers load the whole file.
+* Images: PNG, JPEG, GIF, WebP, BMP. Sounds: WAV (8 or 16 bit PCM), MP3, Ogg (Vorbis, Opus), M4A (AAC, up to 48 kHz), FLAC (mono or stereo). Fonts: TTF, OTF.
+* Accept a format only if Android documents it ([supported formats](https://developer.android.com/media/platform/supported-formats)). That page says nothing about fonts.
+* Every format here works on Android 9, CoGo's minimum. A format added later that needs a newer Android must warn the user who adds such a file. Nothing needs the warning today.
+* Windows `.cur` and `.ico` files, and sounds in other WAV encodings, are converted during Windows theme import.
 
 ## Sharing (not built)
 
-* Export: check that `Asset` rows and files match one to one, copy `theme.db` without indexes and triggers, zip the folder with no compression, then Brotli.
-* Import: allow only flat, safe entry names; extract to a new folder; copy the rows of the received database into a new one made from these files, mapping reference rows by name and inserting `Theme` last; then run the one-to-one check. Nothing stored in the received database runs. A color role or slot this version doesn't know is skipped, and the user is told.
+* Export: check that `Asset` rows and files match one to one, copy `theme.db` without indexes and triggers, zip the folder with no compression, check that the zip is within 10 MB, then Brotli.
+* Import: decompress Brotli, stopping and refusing past 10 MB, before reading the zip. Refuse compressed zip entries, which could expand past the limit.
+* Then allow only flat, safe entry names; extract to a new folder; copy the rows of the received database into a new one made from these files, mapping reference rows by name and inserting `Theme` last; then run the one-to-one check. Nothing stored in the received database runs. A color role or slot this version doesn't know is skipped, and the user is told.
 
 ## Not enforced
 

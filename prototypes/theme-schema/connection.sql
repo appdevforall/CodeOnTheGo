@@ -17,7 +17,7 @@ FROM Info LEFT JOIN AssetType ON AssetType.name = info ->> 'type';
 
 CREATE TEMP TRIGGER AssetInsertFileCheck AFTER INSERT ON main.Asset
 BEGIN
-    SELECT RAISE(ABORT, 'unrecognized asset file') WHERE assetInfo(js_load_blob((SELECT path FROM ThemeFolder) || NEW.filename)) IS NULL;
+    SELECT RAISE(ABORT, 'unsupported asset file') WHERE assetInfo(js_load_blob((SELECT path FROM ThemeFolder) || NEW.filename)) IS NULL;
 END;
 
 CREATE TEMP TRIGGER ThemeAssetInsertFileCheck AFTER INSERT ON main.ThemeAsset
@@ -29,7 +29,7 @@ END;
 
 CREATE TEMP TRIGGER AssetUpdateFileCheck AFTER UPDATE ON main.Asset
 BEGIN
-    SELECT RAISE(ABORT, 'unrecognized asset file') WHERE assetInfo(js_load_blob((SELECT path FROM ThemeFolder) || NEW.filename)) IS NULL;
+    SELECT RAISE(ABORT, 'unsupported asset file') WHERE assetInfo(js_load_blob((SELECT path FROM ThemeFolder) || NEW.filename)) IS NULL;
 END;
 
 CREATE TEMP TRIGGER ThemeAssetUpdateFileCheck AFTER UPDATE ON main.ThemeAsset

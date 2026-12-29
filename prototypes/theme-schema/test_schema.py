@@ -148,7 +148,9 @@ got = {r[0]: (r[2], json.loads(r[3])) for r in db.execute('SELECT * FROM AssetDe
 for f, (codec, expected) in real.items():
     found = got.get(f)
     check(found is not None and found[0] == codec and expected.items() <= found[1].items(), f, found)
-check(no(asset, 'video.mp4') == 'unrecognized asset file', 'a video was accepted')
+for f in sorted(p.name for p in (here / 'fixtures').glob('bad_*')):
+    check(no(asset, f) == 'unsupported asset file', 'accepted', f)
+check(no(asset, 'video.mp4') == 'unsupported asset file', 'a video was accepted')
 check(no(asset, 'huge.wav') == 'the theme is larger than 10 MB', 'wrong reason for a huge file')
 
 try:

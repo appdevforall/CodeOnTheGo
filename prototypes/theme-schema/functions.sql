@@ -13,6 +13,9 @@ SELECT js_create_scalar('isCleanName', '(function (args) {
 -- Reads a file's bytes and returns {"type", "codec", "metadata"}, or NULL if unrecognized.
 -- Images: PNG, JPEG, GIF, WebP, BMP. Sounds: WAV, MP3, Ogg (Vorbis, Opus), M4A (AAC), FLAC.
 -- Fonts: TrueType, OpenType. An MP3's bitRate is that of its first frame.
+-- Only what Android documents for the oldest version CoGo runs on (9, API 28) is accepted:
+-- https://developer.android.com/media/platform/supported-formats
+-- So: WAV is 8 or 16 bit PCM, FLAC is mono or stereo, M4A is AAC up to 48 kHz.
 SELECT js_create_scalar('assetInfo', '(function (args) {
     if (!(args[0] instanceof ArrayBuffer)) return null;
     const b = new Uint8Array(args[0]);
@@ -37,6 +40,9 @@ SELECT js_create_scalar('assetInfo', '(function (args) {
         if (tag(0) === "RIFF" && tag(8) === "WAVE") {
             for (let at = 12; at + 8 <= b.length; at += 8 + v.getUint32(at + 4, true) + (v.getUint32(at + 4, true) & 1)) {
                 if (tag(at) === "fmt ") {
+                    let format = v.getUint16(at + 8, true);
+                    if (format === 0xfffe) format = v.getUint16(at + 32, true); // extensible
+                    if (format !== 1 || ![8, 16].includes(v.getUint16(at + 22, true))) return null;
                     return out("Sound", "wav", { channels: v.getUint16(at + 10, true),
                         sampleRate: v.getUint32(at + 12, true), bitRate: 8 * v.getUint32(at + 16, true),
                         bitsPerSample: v.getUint16(at + 22, true) });
@@ -89,6 +95,7 @@ SELECT js_create_scalar('assetInfo', '(function (args) {
         }
         if (tag(0) === "fLaC" && (b[4] & 0x7f) === 0) {
             const x = v.getUint32(18); // 20 bits rate, 3 channels, 5 bits per sample
+            if (((x >>> 9) & 7) > 1) return null;
             return out("Sound", "flac", { channels: ((x >>> 9) & 7) + 1, sampleRate: x >>> 12,
                 bitsPerSample: ((x >>> 4) & 31) + 1 });
         }
@@ -116,7 +123,33 @@ SELECT js_create_scalar('assetInfo', '(function (args) {
                 }
             };
             walk(0, b.length);
-            if (!entries.length || !entries.every((at) => tag(at + 4) === "mp4a")) return null;
+            // "mp4a" can hold other codecs; the esds box says which. 0x40 and 0x67 are AAC.
+            const isAac = (entry) => {
+                const end = entry + v.getUint32(entry);
+                for (let at = entry + 36; at + 8 <= end && v.getUint32(at) >= 8; at += v.getUint32(at)) {
+                    if (tag(at + 4) !== "esds") continue;
+                    let d = at + 12;
+                    const open = (id) => { // a descriptor: tag, then a length of up to 4 bytes
+                        if (v.getUint8(d++) !== id) throw new Error("bad esds");
+                        while (v.getUint8(d++) & 0x80);
+                    };
+                    open(3);
+                    const flags = v.getUint8(d + 2);
+                    d += 3 + (flags & 0x80 ? 2 : 0);
+                    if (flags & 0x40) d += 1 + v.getUint8(d);
+                    d += flags & 0x20 ? 2 : 0;
+                    open(4);
+                    const type = v.getUint8(d);
+                    if (type === 0x67) return true;
+                    if (type !== 0x40) return false;
+                    d += 13;
+                    open(5);
+                    return [2, 5, 29].includes(v.getUint8(d) >> 3); // LC, HE, HE v2
+                }
+                return false;
+            };
+            if (!entries.length || !entries.every((at) => tag(at + 4) === "mp4a" && isAac(at)
+                && v.getUint16(at + 32) <= 48000)) return null;
             return out("Sound", "aac", { channels: v.getUint16(entries[0] + 24),
                 sampleRate: v.getUint16(entries[0] + 32) });
         }
