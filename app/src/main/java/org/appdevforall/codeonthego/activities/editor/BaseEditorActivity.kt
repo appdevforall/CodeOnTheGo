@@ -151,6 +151,7 @@ import org.appdevforall.codeonthego.utils.dpToPx
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashMessage
 import org.appdevforall.codeonthego.utils.getOrStoreInitialPadding
+import org.appdevforall.codeonthego.utils.getStringWithAppName
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.isDeepLinkTargetOfOpenProject
 import org.appdevforall.codeonthego.viewmodel.ApkInstallationViewModel
@@ -826,7 +827,7 @@ abstract class BaseEditorActivity :
 	private fun showInstallConflictDialog(packageName: String) {
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.msg_install_conflict_title)
-		builder.setMessage(getString(string.msg_install_conflict_message, packageName))
+		builder.setMessage(getString(string.msg_install_conflict_message, packageName, getString(string.app_name)))
 		builder.setPositiveButton(string.action_uninstall) { dialog, _ ->
 			dialog.dismiss()
 			startActivity(InstallationResultHandler.createUninstallIntent(packageName))
@@ -1516,7 +1517,7 @@ abstract class BaseEditorActivity :
 		newMaterialDialogBuilder(this)
 			.setPositiveButton(android.R.string.ok, null)
 			.setTitle(string.title_first_build)
-			.setMessage(string.msg_first_build)
+			.setMessage(getString(string.msg_first_build, getString(string.app_name)))
 			.setCancelable(false)
 			.create()
 			.show()
@@ -1923,7 +1924,7 @@ abstract class BaseEditorActivity :
 		val indentChild = 140
 
 		fun appendHierarchicalText(textRes: Int) {
-			val text = getString(textRes)
+			val text = getStringWithAppName(textRes, getString(string.app_name))
 			text.split("\n").forEach { line ->
 				val trimmed = line.trimStart()
 

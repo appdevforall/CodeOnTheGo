@@ -2,6 +2,8 @@
 
 package org.appdevforall.codeonthego.floating.model
 
+import android.content.Context
+import android.view.MotionEvent
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -27,6 +29,15 @@ object DockingManager {
 
 	private val _events = MutableSharedFlow<DockingEvent>(extraBufferCapacity = 16)
 	val events: SharedFlow<DockingEvent> = _events.asSharedFlow()
+
+	/** Whether the windows stay out of screenshots and screen recordings (FLAG_SECURE). The app sets it. */
+	val secure = MutableStateFlow(false)
+
+	/**
+	 * Makes a filter for each window's touches; null for none. The filter takes a touch and what passes one on
+	 * to the window's content, and returns whether the touch was handled. The app sets it as it starts.
+	 */
+	var touchFilter: ((Context) -> (MotionEvent, (MotionEvent) -> Boolean) -> Boolean)? = null
 
 	fun isFloating(id: String): Boolean = _windows.value.any { it.id == id }
 
