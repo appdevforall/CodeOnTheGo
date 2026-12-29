@@ -67,6 +67,7 @@ import org.appdevforall.codeonthego.localWebServer.WebServer
 import org.appdevforall.codeonthego.models.DeepLinkRequest
 import org.appdevforall.codeonthego.models.EditorIntentExtras
 import org.appdevforall.codeonthego.models.PendingFileRequest
+import org.appdevforall.codeonthego.models.ShortcutRequest
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.projects.IProjectManager
 import org.appdevforall.codeonthego.repositories.RecentProjectRepository
@@ -138,6 +139,10 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	// Tracked so a slower, older deep-link resolve (still in flight when a second, faster-resolving
 	// deep link arrives) can tell it's been superseded -- see handleDeepLinkRequest.
 	private var latestDeepLinkRequest: DeepLinkRequest? = null
+
+	// Set when a launcher shortcut arrives, so the startup scan for the last project, which may still
+	// be running, does not open that project over the shortcut's screen (ADFA-3010).
+	private var autoOpenSuperseded = false
 
 	// The last deep-link request actually opened (or, if GeneralPreferences.confirmProjectOpen is on,
 	// actually confirmed) -- see handleOpenProject/askProjectOpenPermission. Persisted via
@@ -232,8 +237,16 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 			openLastProject()
 		}
 
+		val shortcutRequest = ShortcutRequest.from(intent)
+
 		if (deepLinkRequest != null && deepLinkRequest !in consumedDeepLinkRequests) {
 			handleDeepLinkRequest(deepLinkRequest)
+		} else if (shortcutRequest != null && savedInstanceState == null) {
+			// Takes the place of openLastProject(): the user asked for a specific screen, so reopening
+			// the last project over it would defeat the shortcut (ADFA-3010). Only on a fresh launch:
+			// a recreate keeps the screen in the ViewModel, and a process death redelivers this same
+			// Intent, which must not send the user back to the screen they have since left.
+			handleShortcutRequest(shortcutRequest)
 		} else if (savedInstanceState == null && !shouldShowPackageNameChangeDialog()) {
 			openLastProject()
 		}
@@ -303,6 +316,30 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	fun showOpenProject(): Boolean {
 		viewModel.setScreen(SCREEN_SAVED_PROJECTS)
 		return true
+	}
+
+	private fun handleShortcutRequest(request: ShortcutRequest) {
+		// The newest request wins. A deep link still resolving must not navigate or ask over this one,
+		// the startup scan for the last project must not open it over this screen, and a confirmation
+		// that is already showing is answered by this newer request.
+		// Recorded as consumed too: a launch link still resolving would otherwise be retried from the
+		// original launch Intent after a process death, and open its project over this screen.
+		consumedDeepLinkRequests.add(latestDeepLinkRequest)
+		latestDeepLinkRequest = null
+		autoOpenSuperseded = true
+		if (activeOpenPermissionDialog?.isShowing == true) {
+			consumedDeepLinkRequests.add(activeOpenPermissionDialogRequest)
+			activeOpenPermissionDialog?.dismiss()
+		}
+		when (request) {
+			ShortcutRequest.CreateProject -> showCreateProject()
+
+			ShortcutRequest.OpenProjectList -> showOpenProject()
+
+			// handleOpenProject, not openProject: the "confirm before opening" preference applies, and
+			// the editor's own project-switch path asks before leaving a project that is already open.
+			is ShortcutRequest.OpenRecent -> handleOpenProject(File(request.location))
+		}
 	}
 
 	fun showCloneRepository(): Boolean {
@@ -549,6 +586,7 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 					?: validProjects.maxByOrNull { it.lastModified() }
 
 			withContext(Dispatchers.Main) {
+				if (autoOpenSuperseded) return@withContext
 				when {
 					projectToOpen != null -> {
 						handleOpenProject(projectToOpen)
@@ -716,6 +754,10 @@ class MainActivity : EdgeToEdgeIDEActivity() {
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
 		setIntent(intent)
+		ShortcutRequest.from(intent)?.let {
+			handleShortcutRequest(it)
+			return
+		}
 		IntentCompat
 			.getParcelableExtra(intent, DeepLinkRequest.EXTRA_KEY, DeepLinkRequest::class.java)
 			// The consumed gate applies to a RE-FORWARD only. BaseEditorActivity bounces a request back
