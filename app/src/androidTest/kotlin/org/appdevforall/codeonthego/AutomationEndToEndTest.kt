@@ -6,7 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kaspersky.kaspresso.testcases.api.testcase.TestCase
 import org.appdevforall.codeonthego.R
-import org.appdevforall.codeonthego.activities.SplashActivity
+import org.appdevforall.codeonthego.activities.LauncherActivity
 import org.appdevforall.codeonthego.helper.advancePastWelcomeScreen
 import org.appdevforall.codeonthego.helper.clickFirstAccessibilityNodeByText
 import org.appdevforall.codeonthego.helper.configureAutomationBuildPreferences
@@ -50,7 +50,7 @@ class AutomationEndToEndTest : TestCase() {
 			// ── Launch ──
 
 			step("Launch app") {
-				ActivityScenario.launch(SplashActivity::class.java)
+				ActivityScenario.launch(LauncherActivity::class.java)
 				Thread.sleep(LAUNCH_SETTLE_DELAY_MS)
 			}
 

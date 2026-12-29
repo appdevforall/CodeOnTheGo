@@ -199,6 +199,7 @@ class AppNameInStringsTest {
 				"msg_unsupported_device" to 3,
 				"msg_first_build" to 1,
 				"msg_deeplink_setup_incomplete" to 1,
+				"msg_shortcut_setup_incomplete" to 1,
 				"idepref_about_title" to 1,
 				"msg_open_projects" to 1,
 				"msg_confirm_project_open" to 1,
