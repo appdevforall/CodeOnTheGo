@@ -101,7 +101,10 @@ class OnboardingActivitySetupStateTest {
 
 			activity.findViewById<View>(R.id.next).performClick()
 			idle()
-			assertThat(activity.supportFragmentManager.fragments.filterIsInstance<PermissionsFragment>()).hasSize(1)
+			// The pager creates every slide up front but resumes only the selected one.
+			assertThat(activity.supportFragmentManager.fragments.single { it.isResumed }).isInstanceOf(PermissionsFragment::class.java)
+			assertThat(activity.isFinishing).isFalse()
+			assertThat(shadowOf(activity).nextStartedActivity).isNull()
 		}
 
 	/** Sets [state] before `onCreate`, as when the screen is recreated during setup. */
