@@ -36,7 +36,7 @@ internal class StrandedCountdown(
 	// Kept, so that a countdown allocates as little as it can: the app may be out of memory.
 	private val prepare =
 		Runnable {
-			crash.prepare()
+			guarded { crash.prepare() }
 			guarded { warning.prepare(SECONDS) }
 		}
 	private val restart = Runnable { restart() }

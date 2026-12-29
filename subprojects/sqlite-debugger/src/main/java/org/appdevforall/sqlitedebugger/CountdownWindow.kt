@@ -84,8 +84,10 @@ internal class CountdownWindow(
 		if (view != null) return
 		texts = (0..seconds).map { context.getString(R.string.sqlite_debugger_countdown, it) }
 		val padding = (24 * context.resources.displayMetrics.density).toInt()
+		// StrictMode reports a view made with the application's context, and an app can have set it to end the process.
+		val viewContext = context.createConfigurationContext(context.resources.configuration)
 		view =
-			TextView(context).apply {
+			TextView(viewContext).apply {
 				setPadding(padding, padding, padding, padding)
 				setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
 				setTextColor(Color.WHITE)
