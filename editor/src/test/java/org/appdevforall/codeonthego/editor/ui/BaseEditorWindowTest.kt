@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
@@ -74,6 +75,15 @@ class BaseEditorWindowTest {
 		}
 	}
 
+	private fun tap(
+		x: Float,
+		y: Float,
+	) {
+		touch(MotionEvent.ACTION_DOWN, x, y)
+		touch(MotionEvent.ACTION_UP, x, y)
+		ShadowLooper.idleMainLooper()
+	}
+
 	@Test
 	fun `the error box is in the editor's window, where a gesture on it is seen`() {
 		val box = showError("package com.example does not exist")
@@ -88,12 +98,14 @@ class BaseEditorWindowTest {
 		val x = box.x + box.width / 2
 		val y = box.y + box.height / 2
 
-		touch(MotionEvent.ACTION_DOWN, x, y)
-		touch(MotionEvent.ACTION_UP, x, y)
-		ShadowLooper.idleMainLooper()
-
+		tap(x, y)
 		assertThat(editor.cursor.leftLine).isEqualTo(10)
 		assertThat(editor.diagnosticWindow.isShowing).isTrue()
+
+		// The same tap without the box does reach the editor.
+		editor.diagnosticWindow.dismiss()
+		tap(x, y)
+		assertThat(editor.cursor.leftLine).isNotEqualTo(10)
 	}
 
 	@Test
@@ -109,6 +121,23 @@ class BaseEditorWindowTest {
 		assertThat(box.y).isAtLeast(0f)
 		assertThat(box.x + box.width).isAtMost(1080f)
 		assertThat(box.y + box.height).isAtMost(1920f)
+	}
+
+	// As when the phone is turned, a floating window is made smaller, or the keyboard opens.
+	@Test
+	fun `the error box fits an editor that gets smaller`() {
+		editor.layoutParams = FrameLayout.LayoutParams(1000, 800)
+		layOut()
+		val box = showError(("cannot find symbol ".repeat(50) + "\n").repeat(50))
+		assertThat(box.width).isGreaterThan(300)
+		assertThat(box.height).isGreaterThan(100)
+
+		editor.layoutParams = FrameLayout.LayoutParams(300, 200)
+		layOut()
+
+		assertThat(editor.diagnosticWindow.isShowing).isTrue()
+		assertThat(box.width).isAtMost(300)
+		assertThat(box.height).isAtMost(100)
 	}
 
 	@Test

@@ -71,6 +71,13 @@ public abstract class BaseEditorWindow {
 		this.text = onCreateTextView(editor);
 		this.scrollView = onCreateContentView(editor.getContext());
 		editor.subscribeEvent(ScrollEvent.class, (event, unsubscribe) -> place());
+		editor.addOnLayoutChangeListener(
+				(v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+					if (isShowing() && (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)) {
+						// Later: Android is still laying out the views the box is one of.
+						this.scrollView.post(this::refit);
+					}
+				});
 		editor.addOnAttachStateChangeListener(
 				new View.OnAttachStateChangeListener() {
 					@Override
@@ -99,18 +106,8 @@ public abstract class BaseEditorWindow {
 	}
 
 	public void displayWindow() {
-		final var dp16 = ContextUtilsKt.dpToPx(getEditor().getContext(), 16f);
-		final int width = getEditor().getWidth() - dp16;
-		final int height = getEditor().getHeight() / 2;
-		final var widthMeasureSpec = makeMeasureSpec(width, AT_MOST);
-		final var heightMeasureSpec = makeMeasureSpec(height, AT_MOST);
 		this.scrollView.scrollTo(0, 0);
-		this.scrollView.measure(widthMeasureSpec, heightMeasureSpec);
-
-		final var line = getEditor().getCursor().getLeftLine();
-		final var column = getEditor().getCursor().getLeftColumn();
-		this.contentX = (int) getEditor().getOffset(line, column) - this.scrollView.getMeasuredWidth() / 2 + getEditor().getOffsetX();
-		this.contentY = getEditor().getRowHeight() * line - this.scrollView.getMeasuredHeight() - 5;
+		measure();
 		show();
 	}
 
@@ -159,6 +156,21 @@ public abstract class BaseEditorWindow {
 		return text;
 	}
 
+	/** Sets the size of the box, and its place in the text, from the size of the editor. */
+	private void measure() {
+		final var dp16 = ContextUtilsKt.dpToPx(getEditor().getContext(), 16f);
+		final int width = getEditor().getWidth() - dp16;
+		final int height = getEditor().getHeight() / 2;
+		final var widthMeasureSpec = makeMeasureSpec(width, AT_MOST);
+		final var heightMeasureSpec = makeMeasureSpec(height, AT_MOST);
+		this.scrollView.measure(widthMeasureSpec, heightMeasureSpec);
+
+		final var line = getEditor().getCursor().getLeftLine();
+		final var column = getEditor().getCursor().getLeftColumn();
+		this.contentX = (int) getEditor().getOffset(line, column) - this.scrollView.getMeasuredWidth() / 2 + getEditor().getOffsetX();
+		this.contentY = getEditor().getRowHeight() * line - this.scrollView.getMeasuredHeight() - 5;
+	}
+
 	/** Moves the box to its place in the text, or as near to it as the window and the system bars leave room for. */
 	private void place() {
 		if (!isShowing()) {
@@ -176,6 +188,19 @@ public abstract class BaseEditorWindow {
 		final int y = editorAt[1] + this.contentY - getEditor().getOffsetY();
 		this.scrollView.setX(MathUtils.clamp(x, bars.left, Math.max(bars.left, root.getWidth() - bars.right - size.width)));
 		this.scrollView.setY(MathUtils.clamp(y, bars.top, Math.max(bars.top, root.getHeight() - bars.bottom - size.height)));
+	}
+
+	/** For a window that was turned or resized, or made room for the keyboard. */
+	private void refit() {
+		if (!isShowing()) {
+			return;
+		}
+		measure();
+		final var size = this.scrollView.getLayoutParams();
+		size.width = this.scrollView.getMeasuredWidth();
+		size.height = this.scrollView.getMeasuredHeight();
+		this.scrollView.setLayoutParams(size);
+		place();
 	}
 
 	private void show() {
