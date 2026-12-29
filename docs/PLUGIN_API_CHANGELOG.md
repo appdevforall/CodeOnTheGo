@@ -44,8 +44,8 @@ milestone. **[verified]** = read from the checked-in ABI dump. **[reconstructed]
 
 ### YY.WW — unreleased (the release that ships ADFA-7178, ADFA-7302, ADFA-7596 and ADFA-7814)
 - **added — Write to the offline Maven repository** _(ADFA-7814)_
-  With `ide.environment.write`, `IdeFileService` and `IdeArchiveService` can also write to and delete from
-  `$HOME/maven/localMvnRepository`, the libraries that builds use without a connection. Get it with
+  With `ide.environment.write`, `IdeFileService` can also write to and delete from `$HOME/maven/localMvnRepository`,
+  the libraries that builds use without a connection, and `IdeArchiveService` can extract into it. Get it with
   `environmentService.getAndroidHomeDirectory().resolveSibling("maven/localMvnRepository")`, not from
   `getAppFilesDir()`: that path starts with `/data/user/0`, and the IDE refuses it. If the IDE's setup runs again,
   it replaces that folder, which removes what a plugin added: check for your files, and offer to install them again.
