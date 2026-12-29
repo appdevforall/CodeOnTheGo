@@ -74,6 +74,7 @@ class SecurityWarnings(
 		addPreference(ScreenReaderWarning())
 		addPreference(StoppedAppNotice())
 		addPreference(BuiltAppsNotice())
+		addPreference(ProjectsFolderNotice())
 	}
 }
 
@@ -139,6 +140,16 @@ class BuiltAppsNotice(
 	override val key: String = "idepref_security_builtApps",
 	override val title: Int = R.string.idepref_security_builtApps_title,
 	override val summary: Int? = R.string.idepref_security_builtApps_summary,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference = super.onCreatePreference(context).apply { isSelectable = false }
+}
+
+/** Says the projects folder keeps its name in shared storage, where any Files app shows it while hidden. */
+@Parcelize
+class ProjectsFolderNotice(
+	override val key: String = "idepref_security_projectsFolder",
+	override val title: Int = R.string.idepref_security_projectsFolder_title,
+	override val summary: Int? = R.string.idepref_security_projectsFolder_summary,
 ) : SimplePreference() {
 	override fun onCreatePreference(context: Context): Preference = super.onCreatePreference(context).apply { isSelectable = false }
 }

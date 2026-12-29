@@ -33,6 +33,11 @@
 	<string name="idepref_security_builtApps_title">Apps you built</string>
 	<string name="idepref_security_builtApps_summary">Instant Hide doesn\'t hide apps you built and installed: anyone who looks through the
 		phone can see them. You must uninstall them.</string>
+	<!-- Below the switch, always shown: the projects folder is in shared storage under the IDE's name, out of the disguise's
+		reach. -->
+	<string name="idepref_security_projectsFolder_title">Your projects folder</string>
+	<string name="idepref_security_projectsFolder_summary">Instant Hide doesn\'t hide the CodeOnTheGoProjects folder: anyone who opens a
+		Files app can see it and the projects in it.</string>
 
 	<!-- Shown in place of turning the switch on, when the touchscreen does not say it can follow enough fingers. -->
 	<string name="instant_hide_no_three_fingers_title">Instant Hide stays off</string>

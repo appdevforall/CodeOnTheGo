@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -29,6 +30,7 @@ class BuiltAppsNoticeTest {
 				ScreenReaderWarning::class.java,
 				StoppedAppNotice::class.java,
 				BuiltAppsNotice::class.java,
+				ProjectsFolderNotice::class.java,
 			).inOrder()
 		assertThat(context.getString(warnings.title)).contains("Instant Hide")
 	}
@@ -38,6 +40,14 @@ class BuiltAppsNoticeTest {
 		val row = BuiltAppsNotice().onCreateView(context)
 
 		assertThat(row.summary.toString()).isEqualTo(context.getString(R.string.idepref_security_builtApps_summary))
+		assertThat(row.isSelectable).isFalse()
+	}
+
+	@Test
+	fun `the notice names the projects folder that stays in view, and is not a button`() {
+		val row = ProjectsFolderNotice().onCreateView(context)
+
+		assertThat(row.summary.toString()).contains(Environment.PROJECTS_FOLDER)
 		assertThat(row.isSelectable).isFalse()
 	}
 }
