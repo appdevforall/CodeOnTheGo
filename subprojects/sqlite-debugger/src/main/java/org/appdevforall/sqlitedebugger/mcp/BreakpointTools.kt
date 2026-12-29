@@ -5,8 +5,10 @@ import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
+import org.appdevforall.sqlitedebugger.engine.StatementError
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.regex.PatternSyntaxException
 
 /**
@@ -24,6 +26,11 @@ class BreakpointTools(
 
 		/** The most bound values listed for one paused statement; SQLite allows 32766. */
 		const val MAX_ARGS = 1000
+
+		/** The longest text for an error, in characters. */
+		const val MAX_MESSAGE = 1000
+
+		private val ERRORS = StatementError.entries.associateBy { it.name.lowercase(Locale.ROOT) }
 	}
 
 	fun tools(): List<McpTool> =
@@ -32,8 +39,8 @@ class BreakpointTools(
 				"set_breakpoint",
 				"Set an SQL breakpoint",
 				"Pauses the app at each SQL statement whose text matches sql_pattern, before the statement runs, until " +
-					"resume_statement. The app's thread waits: on the main thread the screen freezes, and Android can end the " +
-					"app unless it is chosen under Select debug app in the phone's Developer options. While a statement waits, " +
+					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, and Android can " +
+					"end the app unless it is chosen under Select debug app in the phone's Developer options. While a statement waits, " +
 					"other statements that need its connection wait too, and one paused inside a transaction keeps the " +
 					"database locked. list_breakpoints shows what is paused. If Code on the Go closes while a statement waits " +
 					"without auto_resume_seconds, the app shows a ${StrandedCountdown.SECONDS} second countdown, then crashes on purpose " +
@@ -86,7 +93,43 @@ class BreakpointTools(
 					"so the next statement that matches pauses again.",
 				idSchema("The paused statement's id, from list_breakpoints. Default: all of them.", required = false),
 			) { resumeStatement(it) },
+			tool(
+				"fail_statement",
+				"Make a paused statement fail",
+				"Ends a statement's pause with an error: the statement does not run, and the app gets the exception Android throws " +
+					"for that SQLite error, with the app's own stack trace. An app that does not catch it crashes; " +
+					"SQLiteDatabase.insert() and replace() catch it themselves and return -1. An open " +
+					"transaction stays open, unless the statement is COMMIT;, which then rolls it back: the app loses that " +
+					"transaction's changes. A ROLLBACK; still rolls back. The breakpoint stays, so a retry pauses again.",
+				failSchema(),
+				destructive = true,
+			) { failStatement(it) },
 		)
+
+	private fun failSchema() =
+		JSONObject()
+			.put("type", "object")
+			.put("additionalProperties", false)
+			.put(
+				"properties",
+				JSONObject()
+					.put("id", prop("integer", "The paused statement's id, from list_breakpoints."))
+					.put(
+						"error",
+						prop(
+							"string",
+							"SQLite's name for the error, without SQLITE_. Corruption is not offered, as Android " +
+								"answers it by deleting the database.",
+						).put("enum", JSONArray(ERRORS.keys)),
+					).put(
+						"message",
+						prop(
+							"string",
+							"The error's text, such as UNIQUE constraint failed: t.a. The code is added to it. " +
+								"Default: SQLite's text for the error, without a table or column.",
+						),
+					),
+			).put("required", JSONArray(listOf("id", "error")))
 
 	private fun idSchema(
 		description: String,
@@ -103,8 +146,9 @@ class BreakpointTools(
 		description: String,
 		inputSchema: JSONObject = JSONObject().put("type", "object").put("properties", JSONObject()).put("additionalProperties", false),
 		readOnly: Boolean = false,
+		destructive: Boolean = false,
 		run: (JSONObject) -> JSONObject,
-	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = false, run = { args, _, _ ->
+	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = destructive, run = { args, _, _ ->
 		var outcome = "error"
 		try {
 			run(args).also { outcome = "ok" }
@@ -150,9 +194,21 @@ class BreakpointTools(
 	private fun resumeStatement(args: JSONObject): JSONObject {
 		if (args.isNull("id")) return JSONObject().put("resumed", breakpoints.resumeAll())
 		val id = requiredId(args)
-		if (!breakpoints.resume(id)) throw McpToolError("Statement $id is not paused, or was already resumed; list_breakpoints lists them.")
+		if (!breakpoints.resume(id)) throw notPaused(id)
 		return JSONObject().put("resumed", 1)
 	}
+
+	private fun failStatement(args: JSONObject): JSONObject {
+		val id = requiredId(args)
+		val name = stringArg(args, "error")
+		val error = ERRORS[name] ?: throw McpToolError("There is no error $name; use one of ${ERRORS.keys.joinToString()}.")
+		val text = if (args.isNull("message")) error.text else stringArg(args, "message")
+		if (text.length > MAX_MESSAGE) throw McpToolError("message is longer than $MAX_MESSAGE characters.")
+		if (!breakpoints.fail(id) { error.exception(text) }) throw notPaused(id)
+		return JSONObject().put("failed", id).put("code", error.code)
+	}
+
+	private fun notPaused(id: Long) = McpToolError("Statement $id is not paused, or was already resumed; list_breakpoints lists them.")
 
 	private fun requiredId(args: JSONObject): Long {
 		if (args.isNull("id")) throw McpToolError("id is required.")

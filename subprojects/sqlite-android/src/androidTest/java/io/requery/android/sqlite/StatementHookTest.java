@@ -1,6 +1,7 @@
 package io.requery.android.sqlite;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -47,6 +48,34 @@ public class StatementHookTest {
 		}
 		assertEquals(4000, rows);
 		assertEquals(Collections.singletonList("SELECT n, b FROM t"), seen);
+	}
+
+	@Test
+	public void anExceptionInPlaceOfACommitOrRollbackEndsTheTransactionWithoutSavingIt() throws Exception {
+		for (boolean commit : new boolean[]{true, false}) {
+			db.beginTransaction();
+			db.execSQL("INSERT INTO t (n) VALUES (1)");
+			SQLiteStatementHook.install(new SQLiteStatementHook() {
+				@Override
+				public void beforeStatement(String databasePath, String sql, Object[] bindArgs) {
+					throw new IllegalStateException(sql);
+				}
+			});
+			if (commit) {
+				db.setTransactionSuccessful();
+			}
+			Exception e = assertThrows(IllegalStateException.class, () -> db.endTransaction());
+			assertEquals(commit ? "COMMIT;" : "ROLLBACK;", e.getMessage());
+			assertEquals(0, e.getSuppressed().length);
+			SQLiteStatementHook.install(null);
+			assertFalse(db.inTransaction());
+			try (SQLiteStatement s = db.compileStatement("SELECT count(*) FROM t")) {
+				assertEquals(0, s.simpleQueryForLong());
+			}
+			// Fails with "cannot start a transaction within a transaction" if SQLite's was left open
+			db.beginTransaction();
+			db.endTransaction();
+		}
 	}
 
 	@Test

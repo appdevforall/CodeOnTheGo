@@ -89,6 +89,49 @@ class StatementBreakpointsTest {
 	}
 
 	@Test
+	fun aFailedStatementThrowsOnTheAppsThreadInsteadOfRunning() {
+		breakpoints.add(regex("select"))
+		var ran = false
+		var thrown: Throwable? = null
+		val app =
+			onAppThread {
+				thrown =
+					runCatching {
+						hook.run("SELECT 1")
+						ran = true
+					}.exceptionOrNull()
+			}
+		val id = awaitPaused().single().id
+
+		assertThat(breakpoints.fail(id) { IllegalStateException(Thread.currentThread().name) }).isTrue()
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(ran).isFalse()
+		assertThat(thrown).isInstanceOf(IllegalStateException::class.java)
+		assertThat(thrown).hasMessageThat().isEqualTo("app")
+		assertThat(breakpoints.paused()).isEmpty()
+		assertThat(breakpoints.fail(id) { IllegalStateException() }).isFalse()
+		assertThat(breakpoints.list()).hasSize(1)
+	}
+
+	@Test
+	fun onlyTheChosenStatementFails() {
+		breakpoints.add(regex("select"))
+		val thrown = CopyOnWriteArrayList<String>()
+		val apps =
+			listOf("SELECT 1", "SELECT 2").map { sql ->
+				onAppThread { runCatching { hook.run(sql) }.onFailure { thrown += sql } }
+			}
+		val second = awaitPaused(2).single { it.sql == "SELECT 2" }
+
+		breakpoints.fail(second.id) { IllegalStateException() }
+		breakpoints.resumeAll()
+
+		assertThat(apps.all { it.finishes() }).isTrue()
+		assertThat(thrown).containsExactly("SELECT 2")
+	}
+
+	@Test
 	fun aStatementThatDoesNotMatchRunsAtOnce() {
 		breakpoints.add(regex("limit [12][0-9];"))
 

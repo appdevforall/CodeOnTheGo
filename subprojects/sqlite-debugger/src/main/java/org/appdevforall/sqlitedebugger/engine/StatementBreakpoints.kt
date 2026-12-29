@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit
 /** Calls back before each statement the app runs, on the app's thread, while a callback is installed. */
 interface StatementHook {
 	/**
-	 * Replaces the callback; null stops the calls.
+	 * Replaces the callback; null stops the calls. What the callback throws goes to the app in place of running the statement.
 	 *
 	 * @throws BreakpointsUnavailableException if the app's SQLite cannot call back.
 	 */
@@ -53,7 +53,8 @@ interface StrandedListener {
 
 /**
  * Breakpoints on the text of the app's statements (ADFA-7872). A statement that matches one waits, on the
- * app's own thread and before it starts, until it is resumed. The app sees only that time has passed.
+ * app's own thread and before it starts, until it is resumed or made to fail. Resumed, the app sees only that time
+ * has passed.
  *
  * The hook is installed only while a breakpoint exists, so an app without one pays nothing.
  *
@@ -72,6 +73,9 @@ class StatementBreakpoints(
 		val resumesByItself: Boolean,
 	) {
 		val resumed = CountDownLatch(1)
+
+		/** Makes what the statement throws instead of running; null lets it run. */
+		var failure: (() -> RuntimeException)? = null
 	}
 
 	/** Guards every change below. The app's threads read [breakpoints] without it. */
@@ -114,9 +118,24 @@ class StatementBreakpoints(
 	fun paused(): List<PausedStatement> = synchronized(lock) { pauses.values.map { it.statement } }
 
 	/** Returns false if no such statement is paused. */
-	fun resume(id: Long): Boolean =
+	fun resume(id: Long): Boolean = release(id, failure = null)
+
+	/**
+	 * Ends the pause with an exception in the app; the statement does not run. [failure] is called on the app's thread,
+	 * so that the exception has its stack trace. Returns false if no such statement is paused.
+	 */
+	fun fail(
+		id: Long,
+		failure: () -> RuntimeException,
+	): Boolean = release(id, failure)
+
+	private fun release(
+		id: Long,
+		failure: (() -> RuntimeException)?,
+	): Boolean =
 		synchronized(lock) {
 			val pause = pauses.remove(id) ?: return false
+			pause.failure = failure
 			pause.resumed.countDown()
 			updateStranded()
 			true
@@ -177,10 +196,13 @@ class StatementBreakpoints(
 				}
 			}
 		await(pause, breakpoint.autoResumeMs)
-		synchronized(lock) {
-			pauses.remove(pause.statement.id)
-			updateStranded()
-		}
+		val failure =
+			synchronized(lock) {
+				pauses.remove(pause.statement.id)
+				updateStranded()
+				pause.failure
+			}
+		if (failure != null) throw failure()
 	}
 
 	private fun matches(

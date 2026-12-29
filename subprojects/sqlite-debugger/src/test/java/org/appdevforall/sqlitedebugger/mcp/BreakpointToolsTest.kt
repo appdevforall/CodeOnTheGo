@@ -1,5 +1,7 @@
 package org.appdevforall.sqlitedebugger.mcp
 
+import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteDatabaseLockedException
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
@@ -9,8 +11,11 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import kotlin.concurrent.thread
 
+@RunWith(RobolectricTestRunner::class)
 class BreakpointToolsTest {
 	private var hookMissing = false
 	private var callback: ((String, String, Array<Any?>?) -> Unit)? = null
@@ -84,6 +89,46 @@ class BreakpointToolsTest {
 		assertThat(error("resume_statement", "id" to s.getLong("id"))).contains("is not paused")
 	}
 
+	private fun failWith(vararg args: Pair<String, Any?>): Throwable {
+		var thrown: Throwable? = null
+		val app = thread(isDaemon = true) { thrown = runCatching { callback!!("/data/a.db", "INSERT", null) }.exceptionOrNull() }
+		while (breakpoints.paused().isEmpty()) Thread.sleep(2)
+		val id = breakpoints.paused().single().id
+		assertThat(call("fail_statement", "id" to id, *args).getLong("failed")).isEqualTo(id)
+		app.join(10_000)
+		return thrown!!
+	}
+
+	@Test
+	fun aStatementFailsWithTheChosenErrorAndText() {
+		call("set_breakpoint", "sql_pattern" to "insert")
+
+		val own = failWith("error" to "constraint_unique", "message" to "UNIQUE constraint failed: t.a")
+		val standard = failWith("error" to "busy")
+
+		assertThat(own).isInstanceOf(SQLiteConstraintException::class.java)
+		assertThat(own).hasMessageThat().isEqualTo("UNIQUE constraint failed: t.a (code 2067)")
+		assertThat(standard).isInstanceOf(SQLiteDatabaseLockedException::class.java)
+		assertThat(standard).hasMessageThat().isEqualTo("database is locked (code 5)")
+	}
+
+	@Test
+	fun aRefusedFailureLeavesTheStatementPaused() {
+		call("set_breakpoint", "sql_pattern" to "select")
+		pauseApp("SELECT 1")
+		val id = breakpoints.paused().single().id
+
+		assertThat(error("fail_statement", "id" to id)).contains("error is required")
+		assertThat(error("fail_statement", "error" to "busy")).contains("id is required")
+		assertThat(error("fail_statement", "id" to id, "error" to "busy", "message" to "x".repeat(1001))).contains("1000")
+		for (name in listOf("corrupt", "notadb", "BUSY")) {
+			assertThat(error("fail_statement", "id" to id, "error" to name)).contains("no error $name")
+		}
+		assertThat(error("fail_statement", "id" to id + 1, "error" to "busy")).contains("is not paused")
+
+		assertThat(breakpoints.paused().single().id).isEqualTo(id)
+	}
+
 	@Test
 	fun longTextAndBlobsAreCutAndSaySo() {
 		call("set_breakpoint", "sql_pattern" to "select")
@@ -142,10 +187,10 @@ class BreakpointToolsTest {
 	}
 
 	@Test
-	fun onlyListingIsReadOnlyAndNothingIsDestructive() {
+	fun onlyListingIsReadOnlyAndOnlyFailingIsDestructive() {
 		for (tool in tools.values) {
 			assertThat(tool.readOnly).isEqualTo(tool.name == "list_breakpoints")
-			assertThat(tool.destructive).isFalse()
+			assertThat(tool.destructive).isEqualTo(tool.name == "fail_statement")
 		}
 	}
 

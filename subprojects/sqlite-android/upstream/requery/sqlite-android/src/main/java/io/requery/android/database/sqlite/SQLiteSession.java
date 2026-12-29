@@ -907,7 +907,19 @@ public final class SQLiteSession {
     }
 
     private void executeTransactionStatement(String sql, CancellationSignal cancellationSignal) {
-        SQLiteStatementHook.before(mConnectionPool, sql, null);
+        try {
+            SQLiteStatementHook.before(mConnectionPool, sql, null);
+        } catch (Throwable ex) {
+            // The caller drops the transaction and the connection, so SQLite's must not stay open.
+            if (!sql.startsWith("BEGIN")) {
+                try {
+                    mConnection.execute("ROLLBACK;", null, null);
+                } catch (RuntimeException rollbackEx) {
+                    ex.addSuppressed(rollbackEx);
+                }
+            }
+            throw ex;
+        }
         mConnection.execute(sql, null, cancellationSignal); // might throw
     }
 

@@ -18,8 +18,8 @@ public abstract class SQLiteStatementHook {
     /**
      * Called once a statement has its connection and before it starts. The connection stays taken until
      * this returns, so other statements that need it wait. An exception thrown here goes to the app in
-     * place of running the statement. Do not throw for a COMMIT or ROLLBACK: the session has already
-     * dropped the transaction by then, so SQLite's would stay open on the connection.
+     * place of running the statement. One thrown for a COMMIT rolls the transaction back, as the session
+     * has already dropped it by then; one thrown for a ROLLBACK does not stop the rollback.
      *
      * <p>Called for the BEGIN, COMMIT and ROLLBACK of the transaction methods too, and once for a
      * query's first window of rows, not for the later ones. Not called for the PRAGMAs that set up a
