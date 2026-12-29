@@ -295,7 +295,11 @@ class InstantHide(
 					setArmed(context, true)
 					pref.isChecked = true
 				} else {
-					showRehearsalUnfinished(context, R.string.instant_hide_unfinished_title, R.string.instant_hide_unfinished_message)
+					// Another Settings window can have turned it on meanwhile.
+					pref.isChecked = SecurityPreferences.instantHideEnabled
+					if (!pref.isChecked) {
+						showRehearsalUnfinished(context, R.string.instant_hide_unfinished_title, R.string.instant_hide_unfinished_message)
+					}
 				}
 			}
 		return pref
@@ -365,7 +369,11 @@ class InstantWipe(
 						pref.isChecked = true
 					}
 				} else {
-					showRehearsalUnfinished(context, R.string.instant_wipe_unfinished_title, R.string.instant_wipe_unfinished_message)
+					// Another Settings window can have turned it on meanwhile.
+					pref.isChecked = SecurityPreferences.instantWipeEnabled
+					if (!pref.isChecked) {
+						showRehearsalUnfinished(context, R.string.instant_wipe_unfinished_title, R.string.instant_wipe_unfinished_message)
+					}
 				}
 			}
 		return pref

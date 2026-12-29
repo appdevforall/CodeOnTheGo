@@ -132,6 +132,19 @@ class SecuritySwitchesTest {
 		assertThat(dialogText(android.R.id.message)).isEqualTo(context.getString(R.string.instant_hide_unfinished_message))
 	}
 
+	@Test
+	fun `leaving the rehearsal does not say Instant Hide is off once another Settings window turned it on`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		val switch = InstantHide().onCreateView(context) as SwitchPreference
+		turnOn(switch)
+		SecurityPreferences.instantHideEnabled = true
+
+		endRehearsal(Activity.RESULT_CANCELED)
+
+		assertThat(ShadowDialog.getLatestDialog()).isNull()
+		assertThat(switch.isChecked).isTrue()
+	}
+
 	// Leaving the second one would say that Instant Hide is off, though finishing the first turned it on.
 	@Test
 	fun `a second quick tap does not open a second rehearsal, and a tap after the first ends does`() {

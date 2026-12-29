@@ -128,8 +128,8 @@
 	<string name="instant_hide_unfinished_message">You did not finish the rehearsal, so we turned Instant Hide off. Without the
 		three-finger taps, you could not return from the puzzle game to the IDE.
 		\n\nIf the rehearsal did not react to three fingers, the phone may use three-finger gestures for something else, such
-		as a screenshot or split screen. Turn off those gestures in the phone\'s settings. If a screen reader is on, turn
-		off the screen reader too. Then turn on Instant Hide again.</string>
+		as a screenshot or split screen. Turn off all three-finger gestures in the phone\'s settings: even one that stays on
+		can block Instant Hide. If a screen reader is on, turn off the screen reader too. Then turn on Instant Hide again.</string>
 	<string name="instant_wipe_unfinished_title">Instant Wipe is off</string>
 	<string name="instant_wipe_unfinished_message">You did not finish the rehearsal, so we turned Instant Wipe off. Nothing was
 		deleted. To use Instant Wipe, turn on the switch again and draw the circle in the rehearsal.</string>
