@@ -1024,6 +1024,8 @@
 	<string name="idepref_jdkVersion_summary">Currently selected: %1$s (requires restart if changed)</string>
 	<string name="ide_setup_in_progress">Setup is in progress</string>
 	<string name="ide_setup_complete">%1$s setup complete.</string>
+	<!-- %1$s is the label of the button on the same page (finish_installation). -->
+	<string name="msg_setup_gradle_jar_missing">A library file that Gradle needs is missing, so projects cannot be built. Tap \"%1$s\" to restore it. This unpacks the Android SDK, Gradle and the library again, and removes anything you added to them.</string>
 	<string name="msg_complete_ide_setup">Please complete the IDE setup to continue.</string>
 	<string name="debugger_title">Debugger</string>
 	<string name="debugger_starting">Starting debugger…</string>

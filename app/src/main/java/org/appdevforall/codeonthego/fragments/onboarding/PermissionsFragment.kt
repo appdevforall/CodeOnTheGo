@@ -35,6 +35,7 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.github.appintro.SlidePolicy
 import com.github.appintro.SlideSelectionListener
@@ -48,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.activities.OnboardingActivity
+import org.appdevforall.codeonthego.adapters.onboarding.OnboardingNoticeAdapter
 import org.appdevforall.codeonthego.adapters.onboarding.OnboardingPermissionsAdapter
 import org.appdevforall.codeonthego.app.DeviceProtectedApplicationLoader
 import org.appdevforall.codeonthego.app.IDEApplication
@@ -83,6 +85,7 @@ class PermissionsFragment :
 	private var permissionsBinding: LayoutOnboardingPermissionsBinding? = null
 	private var recyclerView: RecyclerView? = null
 	private var finishButton: MaterialButton? = null
+	private val noticeAdapter = OnboardingNoticeAdapter()
 	private lateinit var pulseAnimation: Animation
 
 	private val storagePermissionRequestLauncher =
@@ -158,6 +161,7 @@ class PermissionsFragment :
 		super.onViewCreated(view, savedInstanceState)
 		observeViewModelState()
 		observeViewModelEvents()
+		observeMissingGradleJar()
 		val allGranted = PermissionsHelper.areAllPermissionsGranted(requireContext())
 		viewModel.onPermissionsUpdated(allGranted)
 	}
@@ -166,6 +170,7 @@ class PermissionsFragment :
 		super.onResume()
 		(activity as? OnboardingActivity)?.setOnboardingChromeVisible(false)
 		onPermissionsUpdated()
+		viewLifecycleScope.launch { viewModel.isSetupCompleteAsync() }
 		if (isSlideSelected) {
 			showPrivacyDialogIfNeeded()
 		}
@@ -181,6 +186,18 @@ class PermissionsFragment :
 			viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
 				viewModel.state.collect { state ->
 					handleState(state)
+				}
+			}
+		}
+	}
+
+	/** Says why a setup that was finished is open again; without this the page looks like a first install. */
+	private fun observeMissingGradleJar() {
+		viewLifecycleScope.launch {
+			viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+				viewModel.isOnlyAGradleJarMissing.collect { missing ->
+					noticeAdapter.notice =
+						if (missing) getString(R.string.msg_setup_gradle_jar_missing, getString(R.string.finish_installation)) else null
 				}
 			}
 		}
@@ -239,10 +256,13 @@ class PermissionsFragment :
 	}
 
 	private fun createAdapter(): RecyclerView.Adapter<*> =
-		OnboardingPermissionsAdapter(
-			permissions,
-			this::requestPermission,
-		).also { this.adapter = it }
+		ConcatAdapter(
+			noticeAdapter,
+			OnboardingPermissionsAdapter(
+				permissions,
+				this::requestPermission,
+			).also { this.adapter = it },
+		)
 
 	private fun onPermissionsUpdated() {
 		permissions.forEach { it.isGranted = PermissionsHelper.isPermissionGranted(requireContext(), it.permission) }

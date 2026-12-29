@@ -90,27 +90,6 @@ class WhitelistRulesTest {
 	}
 
 	@Test
-	fun allow_DiskRead_on_OnboardingActivity_ToolsCheck() {
-		assertAllowed<DiskReadViolation>(
-			stackTraceElement("java.io.File", "exists"),
-			stackTraceElement(
-				"org.appdevforall.codeonthego.activities.OnboardingActivity",
-				"checkToolsIsInstalled",
-			),
-		)
-	}
-
-	@Test
-	fun allow_DiskRead_on_GradleJarLinksCheck() {
-		assertAllowed<DiskReadViolation>(
-			stackTraceElement("java.nio.file.Files", "isRegularFile"),
-			stackTraceElement("org.appdevforall.codeonthego.assets.GradleJarLinks", "unresolvedJars"),
-			stackTraceElement("org.appdevforall.codeonthego.assets.GradleJarLinks", "isComplete"),
-			stackTraceElement("org.appdevforall.codeonthego.activities.SetupStateKt", "isIdeSetupComplete"),
-		)
-	}
-
-	@Test
 	fun allow_DiskRead_on_MiuiEpFrameworkFactoryIsEnterpriseJarExists() {
 		assertAllowed<DiskReadViolation>(
 			// @formatter:off

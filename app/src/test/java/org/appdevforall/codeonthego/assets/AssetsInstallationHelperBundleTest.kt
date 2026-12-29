@@ -20,6 +20,7 @@ import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.BundledAddonsState
 import org.appdevforall.codeonthego.assets.addons.BundledEntry
 import org.appdevforall.codeonthego.assets.addons.InstalledAddon
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -40,6 +41,8 @@ class AssetsInstallationHelperBundleTest {
 	private val ctx: Context = mockk(relaxed = true)
 	private val helper = AssetsInstallationHelper
 	private lateinit var filesDir: File
+	private val previousDists: File? = Environment.GRADLE_DISTS
+	private val previousMaven: File? = Environment.LOCAL_MAVEN_DIR
 
 	@Before
 	fun setUp() {
@@ -54,6 +57,8 @@ class AssetsInstallationHelperBundleTest {
 
 		filesDir = tempFolder.newFolder("files")
 		every { ctx.filesDir } returns filesDir
+		Environment.GRADLE_DISTS = tempFolder.newFolder("gradle-dists")
+		Environment.LOCAL_MAVEN_DIR = tempFolder.newFolder("maven")
 
 		mockkObject(helper)
 		every {
@@ -75,6 +80,8 @@ class AssetsInstallationHelperBundleTest {
 	@After
 	fun tearDown() {
 		unmockkAll()
+		Environment.GRADLE_DISTS = previousDists
+		Environment.LOCAL_MAVEN_DIR = previousMaven
 	}
 
 	private val record get() = BundledAddonsRecord.inFilesDir(filesDir)

@@ -26,6 +26,7 @@ import io.mockk.every
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
+import kotlinx.coroutines.runBlocking
 import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
 import org.adfa.constants.GRADLE_LINKED_JARS_FILE
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
@@ -59,6 +60,7 @@ class DeepLinkSetupGateTest {
 		val intent =
 			Intent(Intent.ACTION_VIEW, Uri.parse("https://appdevforall.org/device/open/project/MyApp"))
 		val activity = Robolectric.buildActivity(DeepLinkActivity::class.java, intent).create().get()
+		activity.awaitFinish()
 
 		val next = shadowOf(activity).nextStartedActivity
 		assertThat(next).isNotNull()
@@ -76,6 +78,7 @@ class DeepLinkSetupGateTest {
 				Uri.parse("https://appdevforall.org/device/open/project/%3C%2A%3E/file/a.kt/line/1"),
 			)
 		val activity = Robolectric.buildActivity(DeepLinkActivity::class.java, intent).create().get()
+		activity.awaitFinish()
 
 		val next = shadowOf(activity).nextStartedActivity
 		assertThat(next.component?.className).isEqualTo(LauncherActivity::class.java.name)
@@ -85,7 +88,7 @@ class DeepLinkSetupGateTest {
 	@Test
 	fun `the setup predicate is false when no toolchain is installed`() {
 		val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-		assertThat(context.isIdeSetupComplete()).isFalse()
+		assertThat(runBlocking { context.isIdeSetupComplete() }).isFalse()
 	}
 
 	/**
@@ -110,7 +113,7 @@ class DeepLinkSetupGateTest {
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
 		try {
 			assertThat(IJdkDistributionProvider.getInstance().installedDistributions).isEmpty()
-			assertThat(context.isIdeSetupComplete()).isTrue()
+			assertThat(runBlocking { context.isIdeSetupComplete() }).isTrue()
 		} finally {
 			unmockkAll()
 			Environment.PREFIX = previousPrefix
@@ -132,9 +135,13 @@ class DeepLinkSetupGateTest {
 		mockkObject(PermissionsHelper)
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
 		try {
-			assertThat(context.isIdeSetupComplete()).isFalse()
+			assertThat(runBlocking { context.isIdeSetupComplete() }).isFalse()
+			assertThat(areIdeToolsInstalled()).isFalse()
+			assertThat(isOnlyAGradleJarMissing()).isTrue()
 			jar.writeText("asm")
-			assertThat(context.isIdeSetupComplete()).isTrue()
+			assertThat(runBlocking { context.isIdeSetupComplete() }).isTrue()
+			assertThat(areIdeToolsInstalled()).isTrue()
+			assertThat(isOnlyAGradleJarMissing()).isFalse()
 		} finally {
 			unmockkAll()
 			Environment.PREFIX = previousPrefix
@@ -192,7 +199,7 @@ class DeepLinkSetupGateTest {
 		mockkObject(PermissionsHelper)
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
 		try {
-			assertThat(context.isIdeSetupComplete()).isTrue()
+			assertThat(runBlocking { context.isIdeSetupComplete() }).isTrue()
 		} finally {
 			unmockkAll()
 			Environment.PREFIX = previousPrefix
@@ -214,7 +221,7 @@ class DeepLinkSetupGateTest {
 		mockkObject(PermissionsHelper)
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
 		try {
-			assertThat(context.isIdeSetupComplete()).isFalse()
+			assertThat(runBlocking { context.isIdeSetupComplete() }).isFalse()
 		} finally {
 			unmockkAll()
 			Environment.PREFIX = previousPrefix

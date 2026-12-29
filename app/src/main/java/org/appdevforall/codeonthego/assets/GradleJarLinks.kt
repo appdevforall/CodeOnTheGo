@@ -21,7 +21,7 @@ object GradleJarLinks {
 
 	/**
 	 * True if every listed jar is readable, or there is no list; false if the list itself cannot be read.
-	 * Changes nothing and reads little (the list, and one stat per jar), so the main thread may call it.
+	 * Changes nothing. Reads the disk, so call it off the main thread.
 	 */
 	fun isComplete(gradleHome: Path = Environment.GRADLE_DISTS.toPath().resolve(GRADLE_DISTRIBUTION_NAME)): Boolean =
 		try {

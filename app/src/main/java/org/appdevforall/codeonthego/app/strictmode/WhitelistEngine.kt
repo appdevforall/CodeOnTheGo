@@ -214,37 +214,6 @@ object WhitelistEngine {
 				ofType<DiskReadViolation>()
 				allow(
 					"""
-					OnboardingActivity checks if ANDROID_HOME exists during onCreate to
-					determine if setup is completed. This File.exists() call is a lightweight
-					stat check required before navigating to the main screen.
-					""".trimIndent(),
-				)
-
-				matchFramesInOrder(
-					classAndMethod("java.io.File", "exists"),
-					classAndMethod("org.appdevforall.codeonthego.activities.OnboardingActivity", "checkToolsIsInstalled"),
-				)
-			}
-
-			rule {
-				ofType<DiskReadViolation>()
-				allow(
-					"""
-					The setup checks (OnboardingActivity, InstallationViewModel, SetupState) ask on the
-					main thread whether Gradle has every jar it links to. It reads one short list and
-					stats each jar in it, before the IDE opens.
-					""".trimIndent(),
-				)
-
-				matchFramesInOrder(
-					classAndMethod("org.appdevforall.codeonthego.assets.GradleJarLinks", "isComplete"),
-				)
-			}
-
-			rule {
-				ofType<DiskReadViolation>()
-				allow(
-					"""
 					On MediaTek devices, BoostFwk's 'Util.isGameApp' is invoked from ScrollIdentify
 					(via OverScroller's BoostFwkManagerImpl.perfHint) when a RecyclerView/ViewPager2
 					is initialized. It checks for a file's existence, resulting in a DiskReadViolation.
