@@ -2,11 +2,13 @@ package org.appdevforall.codeonthego.plugins.manager.core
 
 private const val APP_ROOT = "org.appdevforall.codeonthego"
 
-private const val PLUGIN_API_ROOT = "$APP_ROOT.plugins"
+// The app's packages before they were renamed to APP_ROOT (ADFA-174). A plugin built before that asks for these.
+private const val OLD_APP_ROOT = "com.itsaky.androidide"
 
-// The plugin API's packages. Code on the Go provides their classes, as it does every other class under
-// APP_ROOT, which first-party plugins compile against (eventbus-events, common). But not the rest of
-// PLUGIN_API_ROOT: first-party plugins put their own classes there, as org.appdevforall.codeonthego.plugins.aicore.
+// The plugin API's packages, under "plugins" in the app's root. Code on the Go provides their classes, as
+// it does every other class under its root, which first-party plugins compile against (eventbus-events,
+// common). But not the rest of "plugins": first-party plugins put their own classes there, as
+// org.appdevforall.codeonthego.plugins.aicore.
 private val PLUGIN_API_SUBPACKAGES = listOf("ai", "base", "extensions", "net", "security", "services", "templates")
 
 private const val MAX_REASON_LENGTH = 300
@@ -42,12 +44,19 @@ private val URL_OR_ABSOLUTE_PATH =
 // that shows it, not of the moment it was recorded. Shown untranslated, it still reads.
 private const val MISSING_APP_CLASS = "missing app class: "
 
+private const val MISSING_OLD_APP_CLASS = "missing old app class: "
+
 private const val MISSING_CLASS = "missing class: "
+
+private const val MAX_ERROR_DEPTH = 10
 
 /** The sentences [addonFailureText] writes itself, so they can be given in the user's language. */
 interface AddonFailureTexts {
 	/** A class Code on the Go provides is missing: the plugin may need a newer Code on the Go. */
 	fun missingAppClass(name: String): String
+
+	/** A class of the app from before its packages were renamed is missing: the plugin needs an update. */
+	fun missingOldAppClass(name: String): String
 
 	/** Any other class is missing. */
 	fun missingClass(name: String): String
@@ -65,9 +74,16 @@ interface AddonFailureTexts {
  */
 fun addonFailureReason(error: Throwable): String {
 	missingClass(error)?.let { name ->
-		// A class missing from the app usually means the plugin was built for a newer one. One missing
-		// elsewhere could be the plugin's own or a library's, so say no more than that it is missing.
-		return (if (isAppClass(name)) MISSING_APP_CLASS else MISSING_CLASS) + name
+		// A class missing from the app usually means the plugin was built for a newer one, and one under
+		// the app's old name that it was built for an older one. One missing elsewhere could be the
+		// plugin's own or a library's, so say no more than that it is missing.
+		val kind =
+			when {
+				isAppClass(name, APP_ROOT) -> MISSING_APP_CLASS
+				isAppClass(name, OLD_APP_ROOT) -> MISSING_OLD_APP_CLASS
+				else -> MISSING_CLASS
+			}
+		return kind + name
 	}
 	val firstLine = error.message?.substringBefore('\n')?.trim()
 	val message = if (firstLine.isNullOrEmpty()) error.javaClass.simpleName else firstLine
@@ -83,34 +99,55 @@ fun addonFailureText(
 ): String =
 	when {
 		reason.startsWith(MISSING_APP_CLASS) -> texts.missingAppClass(reason.removePrefix(MISSING_APP_CLASS))
+		reason.startsWith(MISSING_OLD_APP_CLASS) -> texts.missingOldAppClass(reason.removePrefix(MISSING_OLD_APP_CLASS))
 		reason.startsWith(MISSING_CLASS) -> texts.missingClass(reason.removePrefix(MISSING_CLASS))
 		else -> reason
 	}
 
-/** Whether Code on the Go, not the plugin, provides the class [name]. */
-private fun isAppClass(name: String): Boolean {
+/** Whether the app whose packages start with [appRoot], not the plugin, provides the class [name]. */
+private fun isAppClass(
+	name: String,
+	appRoot: String,
+): Boolean {
 	val pkg = name.substringBeforeLast('.', "")
+	val pluginRoot = "$appRoot.plugins"
 
 	fun under(root: String) = pkg == root || pkg.startsWith("$root.")
 
-	if (!under(APP_ROOT)) return false
-	if (!under(PLUGIN_API_ROOT) || pkg == PLUGIN_API_ROOT) return true
-	return PLUGIN_API_SUBPACKAGES.any { under("$PLUGIN_API_ROOT.$it") }
+	if (!under(appRoot)) return false
+	if (!under(pluginRoot) || pkg == pluginRoot) return true
+	return PLUGIN_API_SUBPACKAGES.any { under("$pluginRoot.$it") }
 }
 
-/** The class whose absence caused [error], looking through its causes; null if none did. */
-private fun missingClass(error: Throwable): String? =
-	generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }
-		.take(10)
-		.firstNotNullOfOrNull { e ->
-			val message = e.message?.trim().orEmpty()
-			val pattern =
-				when (e) {
-					is ClassNotFoundException -> DEX_CLASS_NOT_FOUND
-					is NoClassDefFoundError -> FAILED_RESOLUTION
-					else -> return@firstNotNullOfOrNull null
-				}
-			// On the JVM, and for some errors on Android, the message is the bare class name.
-			val name = pattern.find(message)?.groupValues?.get(1) ?: message.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) }
-			name?.replace('/', '.')
+/**
+ * The class whose absence caused [error], looking through its causes; null if none did.
+ *
+ * When a class is in the plugin but cannot be linked, for example because an interface it implements is
+ * missing, Android reports that class as not found and attaches the real reason as a suppressed error
+ * (ADFA-7897). So a different class named deeper wins over the one the error itself names.
+ */
+private fun missingClass(
+	error: Throwable,
+	depth: Int = 0,
+): String? {
+	if (depth == MAX_ERROR_DEPTH) return null
+	val name = namedMissingClass(error) ?: return error.cause?.let { missingClass(it, depth + 1) }
+	return (error.suppressed.asSequence() + listOfNotNull(error.cause))
+		.mapNotNull { missingClass(it, depth + 1) }
+		.firstOrNull { it != name }
+		?: name
+}
+
+/** The class [error] itself says is missing, or null if it is another kind of error. */
+private fun namedMissingClass(error: Throwable): String? {
+	val message = error.message?.trim().orEmpty()
+	val pattern =
+		when (error) {
+			is ClassNotFoundException -> DEX_CLASS_NOT_FOUND
+			is NoClassDefFoundError -> FAILED_RESOLUTION
+			else -> return null
 		}
+	// On the JVM, and for some errors on Android, the message is the bare class name.
+	val name = pattern.find(message)?.groupValues?.get(1) ?: message.takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) }
+	return name?.replace('/', '.')
+}
