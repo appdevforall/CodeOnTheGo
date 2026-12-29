@@ -34,13 +34,14 @@ class JvmGeneratedIndexingService(
 ) : JarIndexingService(context, progressTracker, unreadableJarFilter = unreadableJarFilter) {
 	companion object {
 		const val ID = "jvm-generated-indexing-service"
-		private const val DB_NAME = "jvm_generated_symbol_index.db"
+		private const val DB_NAME = "jvm_generated_symbol_index_requery.db"
 		private const val INDEX_NAME = "jvm-generated-cache"
 	}
 
 	override val id = ID
 	override val indexKey = JVM_GENERATED_SYMBOL_INDEX
 	override val dbName = DB_NAME
+	override val androidSQLiteDbName = "jvm_generated_symbol_index.db"
 	override val indexName = INDEX_NAME
 
 	override suspend fun initialize(registry: IndexRegistry) {
