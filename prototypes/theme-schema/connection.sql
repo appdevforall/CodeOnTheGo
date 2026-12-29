@@ -38,3 +38,17 @@ BEGIN
         IS NOT (SELECT y.name FROM AssetSlot s JOIN AssetRole r ON r.id = s.assetRoleId
         JOIN AssetType y ON y.id = r.assetTypeId WHERE s.id = NEW.assetSlotId);
 END;
+
+CREATE TEMP TRIGGER AssetInsertSizeCheck AFTER INSERT ON main.Asset
+BEGIN
+    SELECT RAISE(ABORT, 'the theme is larger than 10 MB')
+    WHERE (SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size())
+        + (SELECT total(length(js_load_blob((SELECT path FROM ThemeFolder) || filename))) FROM Asset) > 10485760;
+END;
+
+CREATE TEMP TRIGGER AssetUpdateSizeCheck AFTER UPDATE ON main.Asset
+BEGIN
+    SELECT RAISE(ABORT, 'the theme is larger than 10 MB')
+    WHERE (SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size())
+        + (SELECT total(length(js_load_blob((SELECT path FROM ThemeFolder) || filename))) FROM Asset) > 10485760;
+END;

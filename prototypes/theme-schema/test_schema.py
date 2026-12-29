@@ -18,6 +18,10 @@ family = 'Test Mono'.encode('utf-16-be')
 names = struct.pack('>HHH', 0, 1, 18) + struct.pack('>6H', 3, 1, 0x409, 1, len(family), 0) + family
 (files / 'mono.ttf').write_bytes(struct.pack('>IHHHH', 0x10000, 1, 16, 0, 0) + b'name' + struct.pack('>III', 0, 28, len(names)) + names)
 (files / 'notes.txt').write_bytes(b'hello')
+# Files from real encoders (ffmpeg, Pillow): 64x32 images, 0.1 s of 44.1 kHz stereo.
+for f in (here / 'fixtures').iterdir():
+    (files / f.name).write_bytes(f.read_bytes())
+(files / 'huge.wav').write_bytes((files / 'click.wav').read_bytes() + bytes(10 * 1024 * 1024))
 
 db = sqlite3.connect(':memory:', isolation_level=None)
 db.enable_load_extension(True)
@@ -128,6 +132,25 @@ want = {
 }
 for f, row in want.items():
     check(got.get(f) == row, f, got.get(f))
+size = {'width': 64, 'height': 32}
+stereo = {'channels': 2, 'sampleRate': 44100}
+real = {
+    'real.png': ('png', size), 'real.jpg': ('jpeg', size), 'real.gif': ('gif', size), 'real.bmp': ('bmp', size),
+    'lossy.webp': ('webp', size), 'lossless.webp': ('webp', size), 'alpha.webp': ('webp', dict(size, alpha=True)),
+    'real.wav': ('wav', stereo), 'real.mp3': ('mp3', dict(stereo, bitRate=128000)),
+    'untagged.mp3': ('mp3', dict(stereo, bitRate=128000)), 'vorbis.ogg': ('vorbis', stereo),
+    'opus.ogg': ('opus', {'channels': 2, 'sampleRate': 48000}), 'real.m4a': ('aac', stereo),
+    'real.flac': ('flac', stereo),
+}
+for f in real:
+    ok(asset, f)
+got = {r[0]: (r[2], json.loads(r[3])) for r in db.execute('SELECT * FROM AssetDetail')}
+for f, (codec, expected) in real.items():
+    found = got.get(f)
+    check(found is not None and found[0] == codec and expected.items() <= found[1].items(), f, found)
+check(no(asset, 'video.mp4') == 'unrecognized asset file', 'a video was accepted')
+check(no(asset, 'huge.wav') == 'the theme is larger than 10 MB', 'wrong reason for a huge file')
+
 try:
     db.execute("CREATE VIEW Stored AS SELECT js_load_blob('x')")
     db.execute('SELECT * FROM Stored')

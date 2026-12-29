@@ -9,6 +9,8 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 | `indexes.sql` | Indexes, all unique |
 | `triggers.sql` | Validation on insert and update, and the last-modified stamp |
 | `connection.sql` | TEMP objects that read files: the `AssetDetail` view and file type checks |
+| `theme-in-git.md` | For users: committing a project's theme |
+| `fixtures/` | Small files from real encoders, for the tests |
 | `test.sh` | Builds the vendored sqlite-js on the host and checks what is accepted and rejected |
 
 ## Design
@@ -19,16 +21,29 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 * `AssetType` is what a file is, read from its bytes. `AssetRole` is what it is used as.
 * All tables are in BCNF and 4NF. The one nullable column is `AssetSlot.fallbackAssetSlotId`.
 
+## Project themes (not built)
+
+* A project's theme is the folder `cogo-theme` in the project. Not `.cg`: duplicating a project skips it.
+* When the app creates the folder it writes `cogo-theme/.gitignore` containing `*`, and never writes it again.
+* A theme that arrived with a clone is someone else's database: read it the way import does, never run what is stored in it.
+
+## Limits and formats
+
+* A theme is at most 10 MB unpacked (10,485,760 bytes), database included. A temp trigger checks this when an asset row is written. Import must also count bytes as it unpacks and stop at the limit.
+* The app checks a file's size on disk before adding it, because the triggers load the whole file.
+* Images: PNG, JPEG, GIF, WebP, BMP. Sounds: WAV, MP3, Ogg, M4A, FLAC. Fonts: TTF, OTF.
+* Windows `.cur` and `.ico` files are converted during Windows theme import.
+
 ## Sharing (not built)
 
 * Export: check that `Asset` rows and files match one to one, copy `theme.db` without indexes and triggers, zip the folder with no compression, then Brotli.
-* Import: allow only flat, safe entry names; extract to a new folder; copy the rows of the received database into a new one made from these files, mapping reference rows by name and inserting `Theme` last; then run the one-to-one check. Nothing stored in the received database runs.
+* Import: allow only flat, safe entry names; extract to a new folder; copy the rows of the received database into a new one made from these files, mapping reference rows by name and inserting `Theme` last; then run the one-to-one check. Nothing stored in the received database runs. A color role or slot this version doesn't know is skipped, and the user is told.
 
 ## Not enforced
 
 * Deletes, beyond foreign keys and the `Theme` row.
 * That a theme has a mode. A file changed on disk after its row was written.
-* Unique theme names: that spans folders, so the app checks it.
+* Unique theme names, ignoring case: that spans folders, so the app checks it.
 
 ## Checked
 
