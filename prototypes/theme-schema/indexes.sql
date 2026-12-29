@@ -1,18 +1,17 @@
--- Kept out of schema.sql so that a database can ship without them.
+-- Kept out of schema.sql so that a theme can ship without them.
 -- They also enforce uniqueness, so create them before the first write.
-CREATE UNIQUE INDEX ModeByName                     ON Mode (name);
-CREATE UNIQUE INDEX ThemeByName                    ON Theme (name COLLATE NOCASE);
-CREATE UNIQUE INDEX ThemeModeByThemeAndMode        ON ThemeMode (themeId, modeId);
-CREATE UNIQUE INDEX ColorGroupByName               ON ColorGroup (name);
-CREATE UNIQUE INDEX ColorRoleByGroupAndName        ON ColorRole (colorGroupId, name);
-CREATE UNIQUE INDEX ThemeColorByModeAndRole        ON ThemeColor (themeModeId, colorRoleId);
-CREATE UNIQUE INDEX AssetKindByName                ON AssetKind (name);
-CREATE UNIQUE INDEX AssetSlotByName                ON AssetSlot (name);
-CREATE UNIQUE INDEX AssetByHash                    ON Asset (sha256);
-CREATE UNIQUE INDEX ThemeAssetByThemeAndSlot       ON ThemeAsset (themeId, assetSlotId);
-CREATE UNIQUE INDEX BackgroundBrightnessByAsset    ON BackgroundBrightness (themeAssetId);
-CREATE UNIQUE INDEX UiPartByName                   ON UiPart (name);
-CREATE UNIQUE INDEX ThemeOpacityByThemeAndPart     ON ThemeOpacity (themeId, uiPartId);
-CREATE UNIQUE INDEX ThemeScaleByThemeAndPart       ON ThemeScale (themeId, uiPartId);
-CREATE UNIQUE INDEX ProjectByPath                  ON Project (path);
-CREATE UNIQUE INDEX ProjectThemeByProject          ON ProjectTheme (projectId);
+CREATE UNIQUE INDEX ModeByName                   ON Mode (name);
+CREATE UNIQUE INDEX ThemeModeByMode              ON ThemeMode (modeId);
+CREATE UNIQUE INDEX ColorGroupByName             ON ColorGroup (name);
+CREATE UNIQUE INDEX ColorRoleByGroupAndName      ON ColorRole (colorGroupId, name);
+CREATE UNIQUE INDEX ThemeColorByModeAndRole      ON ThemeColor (themeModeId, colorRoleId);
+CREATE UNIQUE INDEX AssetTypeByName              ON AssetType (name);
+CREATE UNIQUE INDEX AssetRoleByName              ON AssetRole (name);
+CREATE UNIQUE INDEX AssetSlotByName              ON AssetSlot (name);
+CREATE UNIQUE INDEX AssetByFilename              ON Asset (filename COLLATE NOCASE);
+CREATE UNIQUE INDEX ThemeAssetBySlot             ON ThemeAsset (assetSlotId);
+CREATE UNIQUE INDEX UiPartByName                 ON UiPart (name);
+CREATE UNIQUE INDEX ThemeOpacityByPart           ON ThemeOpacity (uiPartId);
+CREATE UNIQUE INDEX ThemeScaleByPart             ON ThemeScale (uiPartId);
+CREATE UNIQUE INDEX BackgroundBrightnessByAsset  ON BackgroundBrightness (themeAssetId);
+CREATE UNIQUE INDEX CursorHotspotByAsset         ON CursorHotspot (themeAssetId);
