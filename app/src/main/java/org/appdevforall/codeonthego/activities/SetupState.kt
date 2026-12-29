@@ -19,14 +19,15 @@ package org.appdevforall.codeonthego.activities
 
 import android.content.Context
 import androidx.annotation.VisibleForTesting
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.FileUtil
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import java.io.File
 
 /**
- * Whether the IDE has everything it needs to open a project: a JDK, an SDK, and the permissions to
- * reach them.
+ * Whether the IDE has everything it needs to open a project: a JDK, an SDK, a setup that was not cut
+ * short ([SetupMarker]), and the permissions to reach them.
  *
  * Asked by [DeepLinkActivity], because a link arriving before setup finishes would otherwise walk
  * straight past onboarding into an editor with no toolchain (ADFA-5067 review).
@@ -51,8 +52,7 @@ import java.io.File
  * that must cover them has to be added here too, or hoisted somewhere both paths share.
  */
 internal fun Context.isIdeSetupComplete(): Boolean =
-	isJdkInstalled() &&
-		androidSdkHome().exists() &&
+	areIdeToolsInstalled() &&
 		PermissionsHelper.areAllPermissionsGranted(this)
 
 /**
@@ -78,11 +78,14 @@ internal fun isJdkInstalled(): Boolean {
 }
 
 /**
- * Whether first-time setup has put a JDK and the Android SDK on disk: [isIdeSetupComplete] without
- * the permissions. The bundle sync at start-up (ADFA-7239) asks it, from the loader coroutine, before
- * the JDK provider has loaded.
+ * Whether first-time setup has put a JDK and the Android SDK on disk and was not cut short
+ * ([SetupMarker]): [isIdeSetupComplete] without the permissions. The bundle sync at start-up
+ * (ADFA-7239) asks it, from the loader coroutine, before the JDK provider has loaded.
  */
-internal fun areIdeToolsInstalled(): Boolean = isJdkInstalled() && androidSdkHome().exists()
+internal fun areIdeToolsInstalled(): Boolean =
+	isJdkInstalled() &&
+		androidSdkHome().exists() &&
+		!SetupMarker.exists()
 
 /**
  * [Environment.PREFIX], or the same path it will hold once `Environment.init()` has run.

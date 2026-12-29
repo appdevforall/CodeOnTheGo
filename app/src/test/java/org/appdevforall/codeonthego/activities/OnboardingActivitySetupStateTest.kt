@@ -13,6 +13,7 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.fragments.onboarding.PermissionsFragment
 import org.appdevforall.codeonthego.models.JdkDistribution
 import org.appdevforall.codeonthego.utils.Environment
@@ -42,10 +43,12 @@ class OnboardingActivitySetupStateTest {
 	val tempFolder = TemporaryFolder()
 
 	private val previousAndroidHome = Environment.ANDROID_HOME
+	private val previousRoot = Environment.ROOT
 
 	@Before
 	fun setUp() {
 		Environment.ANDROID_HOME = tempFolder.newFolder("android-sdk")
+		Environment.ROOT = tempFolder.root
 
 		val provider = mockk<IJdkDistributionProvider>(relaxed = true)
 		every { provider.installedDistributions } returns listOf(JdkDistribution("21", "/jdk"))
@@ -65,6 +68,7 @@ class OnboardingActivitySetupStateTest {
 	fun tearDown() {
 		unmockkAll()
 		Environment.ANDROID_HOME = previousAndroidHome
+		Environment.ROOT = previousRoot
 	}
 
 	@Test
@@ -73,9 +77,21 @@ class OnboardingActivitySetupStateTest {
 	@Test
 	fun `stays after setup failed`() = assertStaysOnPermissionsSlide(InstallationState.InstallationError("failed"))
 
+	// A new process knows nothing of the setup that Android cut short, except for the marker.
 	@Test
-	fun `opens the main screen once setup is complete`() =
-		withActivity(InstallationState.InstallationComplete) { controller ->
+	fun `stays when the app was closed during setup`() {
+		SetupMarker.create()
+		assertStaysOnPermissionsSlide(InstallationState.InstallationPending)
+	}
+
+	@Test
+	fun `opens the main screen on a later launch`() = assertOpensMainScreen(InstallationState.InstallationPending)
+
+	@Test
+	fun `opens the main screen once setup is complete`() = assertOpensMainScreen(InstallationState.InstallationComplete)
+
+	private fun assertOpensMainScreen(state: InstallationState) =
+		withActivity(state) { controller ->
 			// Not setup(): Android does not start an activity that finished in onCreate.
 			val activity = controller.create().get()
 			idle()

@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.assets.SetupProgress
 import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.BundledPluginStartup
@@ -192,7 +193,8 @@ class InstallationViewModel(
 
 	private fun checkToolsIsInstalled(): Boolean =
 		IJdkDistributionProvider.getInstance().installedDistributions.isNotEmpty() &&
-			Environment.ANDROID_HOME.exists()
+			Environment.ANDROID_HOME.exists() &&
+			!SetupMarker.exists()
 
 	/**
 	 * Checks the app's internal storage and returns detailed information.

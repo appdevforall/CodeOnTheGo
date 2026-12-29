@@ -20,6 +20,7 @@ import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.BundledAddonsState
 import org.appdevforall.codeonthego.assets.addons.BundledEntry
 import org.appdevforall.codeonthego.assets.addons.InstalledAddon
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -40,6 +41,7 @@ class AssetsInstallationHelperBundleTest {
 	private val ctx: Context = mockk(relaxed = true)
 	private val helper = AssetsInstallationHelper
 	private lateinit var filesDir: File
+	private val previousRoot = Environment.ROOT
 
 	@Before
 	fun setUp() {
@@ -54,6 +56,8 @@ class AssetsInstallationHelperBundleTest {
 
 		filesDir = tempFolder.newFolder("files")
 		every { ctx.filesDir } returns filesDir
+		// Where the unfinished-setup marker goes.
+		Environment.ROOT = tempFolder.root
 
 		mockkObject(helper)
 		every {
@@ -74,6 +78,7 @@ class AssetsInstallationHelperBundleTest {
 
 	@After
 	fun tearDown() {
+		Environment.ROOT = previousRoot
 		unmockkAll()
 	}
 

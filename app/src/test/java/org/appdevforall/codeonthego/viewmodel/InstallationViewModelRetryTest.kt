@@ -15,11 +15,17 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
 import org.appdevforall.codeonthego.assets.AssetsInstallerProgressConsumer
+import org.appdevforall.codeonthego.assets.SetupMarker
+import org.appdevforall.codeonthego.models.JdkDistribution
+import org.appdevforall.codeonthego.models.StorageInfo
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * ADFA-977: after a failed install (e.g. missing assets zip), pressing "Finish installation"
@@ -35,12 +41,54 @@ class InstallationViewModelRetryTest {
 	@get:Rule
 	val mainDispatcherRule = MainDispatcherRule(StandardTestDispatcher())
 
+	@get:Rule
+	val tempFolder = TemporaryFolder()
+
 	private val ctx: Context = mockk(relaxed = true)
+	private val previousRoot = Environment.ROOT
+	private val previousAndroidHome = Environment.ANDROID_HOME
 
 	@After
 	fun tearDown() {
 		unmockkAll()
+		Environment.ROOT = previousRoot
+		Environment.ANDROID_HOME = previousAndroidHome
 	}
+
+	@Test
+	fun `setup runs again when the app was closed during it although the tools are found`() =
+		runTest(mainDispatcherRule.testDispatcher) {
+			Environment.ROOT = tempFolder.root
+			Environment.ANDROID_HOME = tempFolder.newFolder("android-sdk")
+			SetupMarker.create()
+			mockkObject(IJdkDistributionProvider.Companion)
+			every { IJdkDistributionProvider.getInstance() } returns
+				mockk(relaxed = true) {
+					every { installedDistributions } returns listOf(JdkDistribution("21", "/jdk"))
+				}
+			val viewModel = spyk(InstallationViewModel(ioDispatcher = mainDispatcherRule.testDispatcher))
+			every { viewModel["getStorageInfo"](any<Context>()) } returns StorageInfo(false, 0L, 0L)
+
+			mockkStatic(SystemClock::class)
+			every { SystemClock.elapsedRealtime() } returns 0L
+
+			mockkObject(AssetsInstallationHelper)
+			coEvery {
+				AssetsInstallationHelper.install(any(), any<AssetsInstallerProgressConsumer>())
+			} coAnswers {
+				SetupMarker.delete()
+				AssetsInstallationHelper.Result.Success
+			}
+
+			assertThat(viewModel.isSetupCompleteAsync()).isFalse()
+			viewModel.startIdeSetup(ctx)
+			advanceUntilIdle()
+
+			coVerify(exactly = 1) {
+				AssetsInstallationHelper.install(any(), any<AssetsInstallerProgressConsumer>())
+			}
+			assertThat(viewModel.isSetupCompleteAsync()).isTrue()
+		}
 
 	@Test
 	fun `retry after a failed install replaces the stale error before returning`() =
