@@ -29,10 +29,17 @@ class StatementBreakpointsTest {
 	private val hook = FakeHook()
 	private val asked = CopyOnWriteArrayList<String>()
 	private val copy = "INSERT INTO bar SELECT a FROM foo_1"
+	private val update = "UPDATE bar SET name = 1 WHERE id = 2"
 	private val accesses =
 		mapOf(
-			copy to listOf(TableAccess(TableVerb.INSERT, "bar", null), TableAccess(TableVerb.READ, "foo_1", null)),
+			copy to listOf(TableAccess(TableVerb.INSERT, "bar", null, null), TableAccess(TableVerb.READ, "foo_1", null, null)),
 			"SELECT 1" to emptyList(),
+			update to
+				listOf(
+					TableAccess(TableVerb.READ, "bar", null, null),
+					TableAccess(TableVerb.READ, "bar", "id", null),
+					TableAccess(TableVerb.UPDATE, "bar", "Name", "tr"),
+				),
 		)
 	private val logged = mutableListOf<Throwable>()
 	private val stranded = CopyOnWriteArrayList<Boolean>()
@@ -188,6 +195,23 @@ class StatementBreakpointsTest {
 		assertThat(pausesAt(copy, TableCondition(null, setOf(TableVerb.DELETE)))).isNull()
 		assertThat(pausesAt("SELECT 1", TableCondition(null, all))).isNull()
 		assertThat(logged).isEmpty()
+	}
+
+	@Test
+	fun aColumnConditionIsMetByTheSameAccessAsTheTableAndTheVerb() {
+		val (_, id, name) = accesses.getValue(update)
+		val both = TableCondition.COLUMN_VERBS
+
+		assertThat(pausesAt(update, TableCondition(regex("bar"), both, regex("name")))).isEqualTo(name)
+		assertThat(pausesAt(update, TableCondition(null, both, regex("i.")))).isEqualTo(id)
+		// Even .* does not match a read of no column.
+		assertThat(pausesAt(update, TableCondition(null, both, regex(".*")))).isEqualTo(id)
+		// The column is only updated, part of its name, a column of no table, and an insert, which has none.
+		assertThat(pausesAt(update, TableCondition(regex("bar"), setOf(TableVerb.READ), regex("name")))).isNull()
+		assertThat(pausesAt(update, TableCondition(regex("bar"), both, regex("nam")))).isNull()
+		assertThat(pausesAt(copy, TableCondition(regex("bar"), TableVerb.entries.toSet(), regex(".*")))).isNull()
+		// Without a column condition no column is named: it would be the first of several.
+		assertThat(pausesAt(update, TableCondition(null, setOf(TableVerb.UPDATE)))).isEqualTo(name.copy(column = null))
 	}
 
 	@Test

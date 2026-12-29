@@ -703,16 +703,19 @@ static int access_authorizer(void *p, int action, const char *a1, const char *a2
 	conn_state *cs = (conn_state *)p;
 	if (!cs->access_fn) return SQLITE_OK;
 	int verb;
-	const char *table = a1;
+	const char *table = a1, *column = NULL;
 	switch (action) {
 		case SQLITE_READ:
 			verb = SQLITEDBG_VERB_READ;
+			// "" for a read of no column in particular
+			column = a2 && *a2 ? a2 : NULL;
 			break;
 		case SQLITE_INSERT:
 			verb = SQLITEDBG_VERB_INSERT;
 			break;
 		case SQLITE_UPDATE:
 			verb = SQLITEDBG_VERB_UPDATE;
+			column = a2;
 			break;
 		case SQLITE_DELETE:
 			// SQLite reports a DROP TABLE as both.
@@ -742,7 +745,7 @@ static int access_authorizer(void *p, int action, const char *a1, const char *a2
 			return SQLITE_OK;
 	}
 	// SQLite's own bookkeeping, as a CREATE TABLE's insert into sqlite_master, is not the app's.
-	if (table && sqlite3_strnicmp(table, "sqlite_", 7) != 0) cs->access_fn(cs->access_context, verb, table, within);
+	if (table && sqlite3_strnicmp(table, "sqlite_", 7) != 0) cs->access_fn(cs->access_context, verb, table, column, within);
 	return SQLITE_OK;
 }
 

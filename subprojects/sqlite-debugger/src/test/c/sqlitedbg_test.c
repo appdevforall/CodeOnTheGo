@@ -2819,8 +2819,8 @@ static void check_fixture(const char *bin_path, const char *tsv_path) {
 	free(tsv);
 }
 
-static void count_access(void *count, int verb, const char *table, const char *within) {
-	if (verb == SQLITEDBG_VERB_READ && strcmp(table, "ta") == 0 && !within) ++*(int *)count;
+static void count_access(void *count, int verb, const char *table, const char *column, const char *within) {
+	if (verb == SQLITEDBG_VERB_READ && strcmp(table, "ta") == 0 && column && strcmp(column, "a") == 0 && !within) ++*(int *)count;
 }
 
 // The authorizer it leaves on the connection must not change what the app's own statements do.

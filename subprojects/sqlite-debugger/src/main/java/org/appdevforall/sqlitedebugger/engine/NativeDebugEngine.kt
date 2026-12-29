@@ -78,7 +78,7 @@ class NativeDebugEngine : DebugEngine {
 
 		@Suppress("UNCHECKED_CAST")
 		val names = result[1] as Array<String?>
-		return verbs.indices.map { TableAccess(TableVerb.entries[verbs[it]], names[it * 2]!!, names[it * 2 + 1]) }
+		return verbs.indices.map { TableAccess(TableVerb.entries[verbs[it]], names[it * 3]!!, names[it * 3 + 1], names[it * 3 + 2]) }
 	}
 
 	override fun setClientConnected(connected: Boolean) = NativeBridge.setClientConnected(connected)

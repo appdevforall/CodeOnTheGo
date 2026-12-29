@@ -192,19 +192,21 @@ static void bridge_set_row_capture(JNIEnv *env, jclass cls, jint max_rows, jint 
 typedef struct access_list {
 	struct table_access {
 		int verb;
-		char *table, *within;
+		// table, column, within; the last two can be NULL
+		char *text[3];
 	} *items;
 	size_t n, cap;
 	int oom;
 } access_list;
 
-static void collect_access(void *context, int verb, const char *table, const char *within) {
+static int same_text(const char *a, const char *b) { return a && b ? strcmp(a, b) == 0 : a == b; }
+
+static void collect_access(void *context, int verb, const char *table, const char *column, const char *within) {
 	access_list *l = (access_list *)context;
 	if (l->oom) return;
 	for (size_t i = 0; i < l->n; i++) {
 		const struct table_access *a = &l->items[i];
-		if (a->verb == verb && strcmp(a->table, table) == 0 && (within ? a->within && strcmp(a->within, within) == 0 : !a->within))
-			return;
+		if (a->verb == verb && same_text(a->text[1], column) && same_text(a->text[0], table) && same_text(a->text[2], within)) return;
 	}
 	if (l->n == l->cap) {
 		size_t cap = l->cap ? l->cap * 2 : 8;
@@ -218,13 +220,10 @@ static void collect_access(void *context, int verb, const char *table, const cha
 	}
 	struct table_access *a = &l->items[l->n];
 	a->verb = verb;
-	a->table = strdup(table);
-	a->within = within ? strdup(within) : NULL;
-	if (!a->table || (within && !a->within)) {
-		free(a->table);
-		free(a->within);
-		l->oom = 1;
-		return;
+	const char *text[3] = {table, column, within};
+	for (int k = 0; k < 3; k++) {
+		a->text[k] = text[k] ? strdup(text[k]) : NULL;
+		if (text[k] && !a->text[k]) l->oom = 1;
 	}
 	l->n++;
 }
@@ -244,17 +243,17 @@ static jobjectArray bridge_table_access(JNIEnv *env, jclass cls, jlong sqlite, j
 	}
 	// Any other error is one the app is about to get itself; what was reported until then still counts.
 	jintArray verbs = (*env)->NewIntArray(env, (jsize)l.n);
-	jobjectArray names = verbs ? (*env)->NewObjectArray(env, (jsize)(l.n * 2), g_string, NULL) : NULL;
+	jobjectArray names = verbs ? (*env)->NewObjectArray(env, (jsize)(l.n * 3), g_string, NULL) : NULL;
 	if (!names) goto done;
 	for (size_t i = 0; i < l.n; i++) {
 		jint verb = l.items[i].verb;
 		(*env)->SetIntArrayRegion(env, verbs, (jsize)i, 1, &verb);
-		const char *text[2] = {l.items[i].table, l.items[i].within};
-		for (int k = 0; k < 2; k++) {
-			if (!text[k]) continue;
-			jstring s = utf8_string(env, text[k], (int)strlen(text[k]));
+		for (int k = 0; k < 3; k++) {
+			const char *text = l.items[i].text[k];
+			if (!text) continue;
+			jstring s = utf8_string(env, text, (int)strlen(text));
 			if (!s) goto done;
-			(*env)->SetObjectArrayElement(env, names, (jsize)(i * 2) + k, s);
+			(*env)->SetObjectArrayElement(env, names, (jsize)(i * 3) + k, s);
 			(*env)->DeleteLocalRef(env, s);
 		}
 	}
@@ -264,10 +263,8 @@ static jobjectArray bridge_table_access(JNIEnv *env, jclass cls, jlong sqlite, j
 		(*env)->SetObjectArrayElement(env, result, 1, names);
 	}
 done:
-	for (size_t i = 0; i < l.n; i++) {
-		free(l.items[i].table);
-		free(l.items[i].within);
-	}
+	for (size_t i = 0; i < l.n; i++)
+		for (int k = 0; k < 3; k++) free(l.items[i].text[k]);
 	free(l.items);
 	return result;
 }

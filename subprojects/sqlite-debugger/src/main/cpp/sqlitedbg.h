@@ -234,11 +234,13 @@ void sqlitedbg_set_row_capture(uint32_t max_rows_per_statement, uint32_t max_val
 #define SQLITEDBG_VERB_DROP 5
 #define SQLITEDBG_VERB_ALTER 6
 
+// column: for a read or an update, the column, else NULL; also NULL for a read of no column in particular, as
+// count(*). A rowid is the INTEGER PRIMARY KEY's name, or ROWID without one.
 // within: the view, trigger or WITH name whose SQL uses the table, or NULL. The strings last for the call only.
-typedef void (*sqlitedbg_access_fn)(void *context, int verb, const char *table, const char *within);
+typedef void (*sqlitedbg_access_fn)(void *context, int verb, const char *table, const char *column, const char *within);
 
-// Calls fn for each table the first statement of sql (UTF-16, bytes long) uses, also in its subqueries and in the
-// views and triggers it runs, with repeats: SQLite reports a read for each column. A statement is
+// Calls fn for each table and column the first statement of sql (UTF-16, bytes long) uses, also in its subqueries and in the
+// views and triggers it runs, with repeats. A statement is
 // prepared for it and never run. SQLite's own tables (sqlite_...) are left out. The row lookup of an UPDATE's or
 // DELETE's WHERE is a read. CREATE INDEX reads its table. Nothing is reported for a PRAGMA.
 // Call it only on the thread that is using db, an app connection, with no statement of it running. Its first call

@@ -622,12 +622,20 @@ public class JniQueryTest {
 
 	/** The tables a statement uses, as breakpoints see them (ADFA-7872): "verb table[ in view or trigger]", sorted. */
 	static List<String> access(long app, String sql) throws Exception {
+		return access(app, sql, false);
+	}
+
+	static List<String> access(long app, String sql, boolean columns) throws Exception {
 		String[] verbs = {"read", "insert", "update", "delete", "create", "drop", "alter"};
 		Object[] ret = NativeBridge.tableAccess(app, sql);
 		String[] names = (String[]) ret[1];
 		List<String> found = new ArrayList<>();
-		for (int i = 0; i < names.length / 2; i++)
-			found.add(verbs[((int[]) ret[0])[i]] + " " + names[i * 2] + (names[i * 2 + 1] == null ? "" : " in " + names[i * 2 + 1]));
+		for (int i = 0; i < names.length / 3; i++) {
+			String column = columns && names[i * 3 + 1] != null ? "." + names[i * 3 + 1] : "";
+			String use = verbs[((int[]) ret[0])[i]] + " " + names[i * 3] + column + (names[i * 3 + 2] == null ? "" : " in " + names[i * 3 + 2]);
+			if (columns || !found.contains(use))
+				found.add(use);
+		}
 		found.sort(null);
 		return found;
 	}
@@ -696,6 +704,24 @@ public class JniQueryTest {
 		} catch (DebugEngineException e) {
 			return e.sqliteCode;
 		}
+	}
+
+	/** A table's columns through the SQL of TableConditionCheck. */
+	static String columnNames(String path, String table) throws Exception {
+		long srv = NativeBridge.openServer(path.getBytes(StandardCharsets.UTF_8), false);
+		try {
+			StringBuilder names = new StringBuilder();
+			for (Object[] row : q(srv, "SELECT name FROM pragma_table_xinfo(?) ORDER BY cid", table).rows)
+				names.append(row[0]).append(' ');
+			return names.toString().trim();
+		} finally {
+			NativeBridge.close(srv);
+		}
+	}
+
+	/** The same with each column: "verb table.column[ in view or trigger]". */
+	static List<String> columns(long app, String sql) throws Exception {
+		return access(app, sql, true);
 	}
 
 	static long[] counts(Object[] r) {
@@ -1453,6 +1479,10 @@ public class JniQueryTest {
 		return query(h, sql, new Object[0], 0, 1000, 4096, 1024, MAX, FAR);
 	}
 
+	static Result q(long h, String sql, String arg) throws DebugEngineException {
+		return query(h, sql, new Object[]{arg}, 0, 1000, 4096, 1024, MAX, FAR);
+	}
+
 	@SuppressWarnings("unchecked")
 	static Result query(long h, String sql, Object[] args, long offset, int maxRows, int maxText, int maxBlob, int maxTotal,
 			long deadline) throws DebugEngineException {
@@ -1808,6 +1838,26 @@ public class JniQueryTest {
 		eq(access(a, "SELECT x FROM \"h\u00e9 t\""), Arrays.asList("read h\u00e9 t"), "access: a name that is not ASCII");
 		eq(access(a, "CREATE TABLE new1(z)"), Arrays.asList("create new1"), "access: CREATE TABLE, without SQLite's own tables");
 		eq(access(a, "ALTER TABLE foo ADD COLUMN z"), Arrays.asList("alter foo"), "access: ALTER TABLE");
+		eq(columns(a, "SELECT a, a FROM foo WHERE b = ?"), Arrays.asList("read foo.a", "read foo.b"), "access: each column once");
+		eq(columns(a, "SELECT * FROM foo"), Arrays.asList("read foo.a", "read foo.b"), "access: SELECT * reads each column");
+		eq(columns(a, "SELECT count(*) FROM foo"), Arrays.asList("read foo"), "access: count(*) reads no column");
+		eq(columns(a, "UPDATE foo SET a = a + 1 WHERE b = 1"), Arrays.asList("read foo.a", "read foo.b", "update foo.a"), "access: UPDATE's columns");
+		eq(columns(a, "INSERT INTO foo(a) VALUES(1)"), Arrays.asList("insert foo"), "access: INSERT names no column");
+		eq(columns(a, "DELETE FROM foo WHERE b = 1"), Arrays.asList("delete foo", "read foo.b"), "access: DELETE's WHERE");
+		eq(columns(a, "SELECT oid FROM foo"), Arrays.asList("read foo", "read foo.ROWID"), "access: a rowid that is not a column");
+		eq(columns(a, "WITH w AS (SELECT c, d FROM bar) SELECT c FROM w"), Arrays.asList("read bar.c in w", "read bar.d in w"),
+				"access: a WITH reads all it lists");
+		eq(Helper.exec(a, "CREATE TABLE k(id INTEGER PRIMARY KEY, n UNIQUE); CREATE VIEW w2 AS SELECT id, n FROM k"), 0, "access: more schema");
+		eq(columns(a, "SELECT rowid FROM k"), Arrays.asList("read k", "read k.id"), "access: a rowid that is a column goes by its name");
+		eq(columns(a, "INSERT INTO k VALUES(1, 2) ON CONFLICT(id) DO UPDATE SET n = excluded.n"),
+				Arrays.asList("insert k", "read k.id", "update k.n"), "access: an upsert's update");
+		check(columns(a, "SELECT id FROM w2").containsAll(Arrays.asList("read k.id in w2", "read k.n in w2", "read w2.id")),
+				"access: a view reads all it lists");
+		eq(columnNames(p, "k"), "id n", "access: TableConditionCheck reads a table's columns");
+		eq(columnNames(p, "w2"), "id n", "access: and a view's");
+		check(columns(a, "UPDATE k SET rowid = 5").contains("update k.ROWID"), "access: setting a rowid goes by ROWID always");
+		check(columns(a, "DELETE FROM bar").contains("read bar.c in tr"), "access: a trigger's old.c is a read");
+		eq(Helper.exec(a, "DROP VIEW w2; DROP TABLE k"), 0, "access: drop them");
 		eq(access(a, "DROP TABLE log"), Arrays.asList("drop log"), "access: DROP TABLE, not a delete too");
 		eq(access(a, "CREATE INDEX i ON foo(a)"), Arrays.asList("read foo"), "access: CREATE INDEX reads its table");
 		eq(access(a, "DELETE FROM foo"), Arrays.asList("delete foo"), "access: DELETE after a DROP TABLE");

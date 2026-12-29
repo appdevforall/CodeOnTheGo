@@ -105,8 +105,8 @@ internal object NativeBridge {
 	): String?
 
 	/**
-	 * `[IntArray, Array<String?>]`: for each table [sql] uses, the ordinal of its [TableVerb], and two strings, the table
-	 * and the view, trigger or WITH name that uses it, or null (`sqlitedbg_table_access`). [sqlite3] is an app connection that this
+	 * `[IntArray, Array<String?>]`: for each table and column [sql] uses, the ordinal of its [TableVerb], and three strings:
+	 * the table, the column or null, and the view, trigger or WITH name that uses it, or null (`sqlitedbg_table_access`). [sqlite3] is an app connection that this
 	 * thread is using. Throws [DebugEngineException].
 	 */
 	@JvmStatic

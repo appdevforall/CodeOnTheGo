@@ -34,17 +34,27 @@ enum class TableVerb {
 data class TableAccess(
 	val verb: TableVerb,
 	val table: String,
+	/** For [TableVerb.READ] and [TableVerb.UPDATE]; null for a read of no column in particular, as count(*). */
+	val column: String?,
 	/** The view, trigger or WITH name whose SQL uses the table, or null. */
 	val within: String?,
 )
 
-/** True of a statement if one of the tables it uses meets both parts. */
+/** True of a statement if one of the tables it uses meets every part. */
 data class TableCondition(
 	/** Must match the table's whole name; null for any table. */
 	val name: Regex?,
 	val verbs: Set<TableVerb>,
+	/** Must match the whole name of a column read or updated; null for any, and for none. */
+	val column: Regex? = null,
 ) {
-	fun accepts(access: TableAccess) = access.verb in verbs && name?.matches(access.table) != false
+	fun accepts(access: TableAccess) =
+		access.verb in verbs && name?.matches(access.table) != false && (column == null || access.column?.let(column::matches) == true)
+
+	companion object {
+		/** The verbs SQLite names a column for; the others concern whole rows or the table. */
+		val COLUMN_VERBS = setOf(TableVerb.READ, TableVerb.UPDATE)
+	}
 }
 
 /** A statement must meet every condition that is not null. */
@@ -64,7 +74,7 @@ class PausedStatement(
 	/** Unique within the process, never reused. */
 	val id: Long,
 	val breakpointId: Long,
-	/** What met the breakpoint's table condition; null if it has none. */
+	/** What met the breakpoint's table condition; null if it has none. Its column is null if the condition has none. */
 	val access: TableAccess?,
 	val database: String,
 	val sql: String,
@@ -260,7 +270,9 @@ class StatementBreakpoints(
 				if (breakpoint.sqlPattern?.containsMatchIn(sql) == false) continue
 				val table = breakpoint.table ?: return breakpoint to null
 				val used = accesses ?: tablesOf(sql, sqlite3).also { accesses = it }
-				return breakpoint to (used.firstOrNull(table::accepts) ?: continue)
+				val access = used.firstOrNull(table::accepts) ?: continue
+				// Without a column condition it is only the first of several.
+				return breakpoint to if (table.column == null) access.copy(column = null) else access
 			} catch (t: Throwable) {
 				// Throwable: a pattern that backtracks too deep ends in a StackOverflowError, which must not reach the app.
 				log("breakpoint ${breakpoint.id}'s pattern failed on a statement, which it did not pause", t)

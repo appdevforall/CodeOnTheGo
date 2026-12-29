@@ -8,6 +8,7 @@ import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementError
 import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
+import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
 import org.appdevforall.sqlitedebugger.engine.TableVerb
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,6 +21,7 @@ import java.util.regex.PatternSyntaxException
  */
 class BreakpointTools(
 	private val breakpoints: StatementBreakpoints,
+	private val tableCheck: TableConditionCheck,
 	private val clock: () -> Long = System::currentTimeMillis,
 	/** One line per tool call: its name and outcome. Never given SQL or arguments. */
 	private val log: (String) -> Unit = {},
@@ -43,14 +45,16 @@ class BreakpointTools(
 			tool(
 				"set_breakpoint",
 				"Set an SQL breakpoint",
-				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, table_verbs; at " +
-					"least one), before the statement runs, until " +
+				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, column_pattern, " +
+					"table_verbs; at least one), before the statement runs, until " +
 					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, and Android can " +
 					"end the app unless it is chosen under Select debug app in the phone's Developer options. While a statement waits, " +
 					"other statements that need its connection wait too, and one paused inside a transaction keeps the " +
 					"database locked. list_breakpoints shows what is paused. If Code on the Go closes while a statement waits " +
 					"without auto_resume_seconds, the app shows a ${StrandedCountdown.SECONDS} second countdown, then crashes on purpose " +
-					"unless Code on the Go is back. While Code on the Go is closed and no statement waits, none pauses.",
+					"unless Code on the Go is back. While Code on the Go is closed and no statement waits, none pauses. " +
+					"A column that table_pattern's table does not have is refused. warning in the result says that no table or column " +
+					"matches yet, and can name a similar one.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)
@@ -74,6 +78,14 @@ class BreakpointTools(
 										"trigger count too.",
 								),
 							).put(
+								"column_pattern",
+								prop(
+									"string",
+									"A regular expression that must match the whole name of a column that the statement reads or updates " +
+										"in that table, ignoring case. SELECT * reads every column. Reading a view reads each column " +
+										"in its definition. INSERT and DELETE concern whole rows and have no column.",
+								),
+							).put(
 								"table_verbs",
 								JSONObject()
 									.put("type", "array")
@@ -83,7 +95,7 @@ class BreakpointTools(
 										"Pause only if the statement does one of these to the table: read is a SELECT at any " +
 											"depth, such as one inside an INSERT, or the rows an UPDATE or DELETE looks up; " +
 											"replacing a row is insert. " +
-											"Without table_pattern: to any table. Default: all.",
+											"Without table_pattern: to any table. Default: all, or read and update with column_pattern.",
 									),
 							).put(
 								"auto_resume_seconds",
@@ -101,7 +113,8 @@ class BreakpointTools(
 				"list_breakpoints",
 				"List SQL breakpoints",
 				"Lists the SQL breakpoints and the statements paused now, oldest first, each with its database, sql, bound args, " +
-					"matched_table (what met the breakpoint's table conditions; within is the view, trigger or WITH name that uses it), " +
+					"matched_table (what met the breakpoint's table conditions; column only with column_pattern; within is " +
+					"the view, trigger or WITH name that uses it), " +
 					"thread, main_thread (true: the app's screen is frozen) and paused_ms. Text is cut at " +
 					"${DatabaseTools.MAX_TEXT_BYTES} characters and a BLOB at ${DatabaseTools.MAX_BLOB_BYTES} bytes: sql_truncated and " +
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS.",
@@ -188,23 +201,32 @@ class BreakpointTools(
 	private fun setBreakpoint(args: JSONObject): JSONObject {
 		val sql = patternArg(args, "sql_pattern")
 		val tableName = patternArg(args, "table_pattern")
+		val column = patternArg(args, "column_pattern")
 		val verbs = verbsArg(args)
-		if (sql == null && tableName == null && verbs == null) {
-			throw McpToolError("Give sql_pattern, table_pattern or table_verbs; sql_pattern .* pauses at every statement.")
+		if (sql == null && tableName == null && column == null && verbs == null) {
+			throw McpToolError("Give a sql_pattern, table_pattern, column_pattern or table_verbs; sql_pattern .* matches everything.")
 		}
-		val table = if (tableName == null && verbs == null) null else TableCondition(tableName, verbs ?: TableVerb.entries.toSet())
+		if (column != null && verbs != null && !TableCondition.COLUMN_VERBS.containsAll(verbs)) {
+			throw McpToolError("column_pattern works only with the verbs read and update: the others concern whole rows or the table.")
+		}
+		val allVerbs = if (column == null) TableVerb.entries.toSet() else TableCondition.COLUMN_VERBS
+		val table =
+			if (tableName == null && column == null && verbs == null) null else TableCondition(tableName, verbs ?: allVerbs, column)
 		// 0, below the least allowed, stands for none given.
 		val seconds = intArg(args, "auto_resume_seconds", 0, 1, MAX_AUTO_RESUME_SECONDS)
+		val includeLibraries = booleanArg(args, "include_library_databases")
+		val names = table?.let { tableCheck.check(it, includeLibraries) }
+		names?.error?.let { throw McpToolError(it) }
 		val breakpoint =
 			try {
-				breakpoints.add(sql, table, if (seconds == 0L) null else seconds * 1000, booleanArg(args, "include_library_databases"))
+				breakpoints.add(sql, table, if (seconds == 0L) null else seconds * 1000, includeLibraries)
 			} catch (e: BreakpointsUnavailableException) {
 				throw McpToolError(
 					"SQL breakpoints need a newer sqlite-android.aar than the one in this app. Copy app/libs/sqlite-android.aar from a " +
 						"new project made from the JavaScript in SQLite template, then build and run the app again.",
 				)
 			}
-		return encode(breakpoint)
+		return encode(breakpoint).put("warning", names?.warning ?: JSONObject.NULL)
 	}
 
 	private fun patternArg(
@@ -272,6 +294,7 @@ class BreakpointTools(
 			.put("id", b.id)
 			.put("sql_pattern", b.sqlPattern?.pattern ?: JSONObject.NULL)
 			.put("table_pattern", b.table?.name?.pattern ?: JSONObject.NULL)
+			.put("column_pattern", b.table?.column?.pattern ?: JSONObject.NULL)
 			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
 			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
 			.put("include_library_databases", b.includeLibraryDatabases)
@@ -279,6 +302,7 @@ class BreakpointTools(
 	private fun encode(a: TableAccess) =
 		JSONObject()
 			.put("table", a.table)
+			.put("column", a.column ?: JSONObject.NULL)
 			.put("verb", name(a.verb))
 			.put("within", a.within ?: JSONObject.NULL)
 

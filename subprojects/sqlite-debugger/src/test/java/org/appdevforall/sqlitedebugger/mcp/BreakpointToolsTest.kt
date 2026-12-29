@@ -3,10 +3,14 @@ package org.appdevforall.sqlitedebugger.mcp
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabaseLockedException
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.sqlitedebugger.engine.AppConnection
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
+import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
+import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementHook
 import org.appdevforall.sqlitedebugger.engine.TableAccess
+import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
 import org.appdevforall.sqlitedebugger.engine.TableVerb
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,11 +32,26 @@ class BreakpointToolsTest {
 				this@BreakpointToolsTest.callback = callback
 			}
 		}
-	private val accesses = listOf(TableAccess(TableVerb.INSERT, "log", "on_delete"), TableAccess(TableVerb.DELETE, "user", null))
+	private val accesses =
+		listOf(
+			TableAccess(TableVerb.INSERT, "log", null, "on_delete"),
+			TableAccess(TableVerb.DELETE, "user", null, null),
+			TableAccess(TableVerb.READ, "user", "id", null),
+		)
+	private val engine =
+		FakeDebugEngine({ _, _, sql, _ ->
+			val rows =
+				when {
+					"sqlite_master" in sql -> listOf("log", "user")
+					"HAVING" in sql -> listOf("id")
+					else -> listOf("id", "name")
+				}
+			QueryResult(listOf("name"), rows.map { listOf(it) }, 0, false)
+		}).apply { appConnections += AppConnection(1, "/data/a.db", false, false, 0, 0) }
 	private var now = 1000L
 	private val breakpoints = StatementBreakpoints(hook, { _, _ -> accesses }, onMainThread = { true }, clock = { now })
 	private val log = mutableListOf<String>()
-	private val tools = BreakpointTools(breakpoints, { now }, { log += it }).tools().associateBy { it.name }
+	private val tools = BreakpointTools(breakpoints, TableConditionCheck(engine), { now }, { log += it }).tools().associateBy { it.name }
 
 	@After
 	fun resumeLeftovers() {
@@ -116,6 +135,39 @@ class BreakpointToolsTest {
 
 		assertThat(matched.getString("table")).isEqualTo("user")
 		assertThat(matched.isNull("within")).isTrue()
+	}
+
+	@Test
+	fun aBreakpointOnAColumnSaysWhatItMatched() {
+		val set = call("set_breakpoint", "table_pattern" to "user", "column_pattern" to "ID")
+		assertThat(set.getString("column_pattern")).isEqualTo("ID")
+		assertThat(set.getJSONArray("table_verbs").toString()).isEqualTo("""["read","update"]""")
+		assertThat(set.isNull("warning")).isTrue()
+		pauseApp("DELETE FROM user WHERE id = 1")
+
+		val matched = paused().getJSONObject(0).getJSONObject("matched_table")
+
+		assertThat(matched.getString("verb")).isEqualTo("read")
+		assertThat(matched.getString("column")).isEqualTo("id")
+	}
+
+	@Test
+	fun aColumnTheTableDoesNotHaveIsRefusedAndAnUnknownTableIsOnlyAWarning() {
+		assertThat(error("set_breakpoint", "table_pattern" to "user", "column_pattern" to "nme")).contains("Did you mean name?")
+		assertThat(breakpoints.list()).isEmpty()
+
+		assertThat(call("set_breakpoint", "table_pattern" to "users").getString("warning")).contains("Did you mean user?")
+		assertThat(breakpoints.list()).hasSize(1)
+	}
+
+	@Test
+	fun aColumnGoesOnlyWithTheVerbsThatHaveOne() {
+		for (verb in listOf("insert", "delete", "create", "drop", "alter")) {
+			val verbs = JSONArray(listOf("read", verb))
+			assertThat(error("set_breakpoint", "column_pattern" to "id", "table_verbs" to verbs)).contains("only with the verbs")
+		}
+		val set = call("set_breakpoint", "column_pattern" to "id", "table_verbs" to JSONArray(listOf("update")))
+		assertThat(set.getJSONArray("table_verbs").toString()).isEqualTo("""["update"]""")
 	}
 
 	private fun failWith(vararg args: Pair<String, Any?>): Throwable {
