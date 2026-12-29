@@ -25,7 +25,7 @@ public interface ToolSourceRegistry {
 	 * Contract revision, bumped whenever a member is added here.
 	 *
 	 * <p>
-	 * It marks the revision, it does not negotiate one: javac inlines a constant into every class that reads it, so a plugin carries the value it compiled against and the host its own, and neither can read the other's. Version compatibility is enforced where the loader already enforces it, by {@code plugin.min_ide_version} in the plugin manifest.
+	 * It marks the revision, it does not negotiate one: javac inlines a constant into every class that reads it, so a plugin carries the value it compiled against and the host its own, and neither can read the other's. Nothing enforces compatibility either: a plugin states the IDE version it needs in {@code plugin.min_ide_version}, which the loader records and the Plugin Manager shows, but the IDE does not compare it with its own version at install, so on an older IDE a member added after it fails at the call with {@code NoSuchMethodError}.
 	 */
 	int CONTRACT_VERSION = 2;
 

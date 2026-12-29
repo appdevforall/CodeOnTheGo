@@ -73,6 +73,7 @@ class IndexWorkerPhaseLifecycleTest {
 			sourceIndex = sourceIndex,
 			scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
 			resolvesTo = { _, _ -> true },
+			diskCopy = { PsiManager.getInstance(project).findFile(it) as? KtFile },
 		)
 	}
 

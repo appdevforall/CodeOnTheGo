@@ -20,6 +20,8 @@ import org.appdevforall.codeonthego.activities.CrashHandlerActivity
 import org.appdevforall.codeonthego.activities.editor.IDELogcatReader
 import org.appdevforall.codeonthego.api.BuildOutputProvider
 import org.appdevforall.codeonthego.api.LogsProvider
+import org.appdevforall.codeonthego.assets.addons.BundleSyncAtStart
+import org.appdevforall.codeonthego.assets.addons.recordLoadFailures
 import org.appdevforall.codeonthego.documentation.OffDeviceRequests
 import org.appdevforall.codeonthego.editor.schemes.IDEColorSchemeProvider
 import org.appdevforall.codeonthego.eventbus.events.plugin.PluginCrashedEvent
@@ -34,6 +36,7 @@ import org.appdevforall.codeonthego.plugins.manager.services.DebuggerEndpointSou
 import org.appdevforall.codeonthego.plugins.manager.services.IdeBuildServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeLogServiceImpl
 import org.appdevforall.codeonthego.plugins.manager.services.IdeTerminalServiceImpl
+import org.appdevforall.codeonthego.plugins.manager.services.KeymapSource
 import org.appdevforall.codeonthego.preferences.internal.DevOpsPreferences
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
@@ -209,6 +212,8 @@ internal object CredentialProtectedApplicationLoader :
 		thread: Thread,
 		exception: Throwable,
 	) {
+		if (logCrashInUnitTest(thread, exception)) return
+
 		val pluginManager = PluginManager.getInstance()
 		val pluginId =
 			runCatching {
@@ -342,11 +347,13 @@ internal object CredentialProtectedApplicationLoader :
 		ideLogcatReader = null
 	}
 
-	/** [context] and [endpointSource] are parameters only so a test can start the plugin system without the app. */
+	/** [context], [endpointSource] and [keymapSource] are parameters only so a test can start the plugin system without the app. */
 	@VisibleForTesting
 	@OptIn(DelicateCoroutinesApi::class)
 	internal fun initializePluginSystem(
 		context: Context = application,
+		// Before endpointSource, so a caller's trailing lambda still means the endpoint source.
+		keymapSource: () -> KeymapSource = { get() },
 		endpointSource: () -> DebuggerEndpointSource = { get() },
 	) {
 		try {
@@ -396,35 +403,53 @@ internal object CredentialProtectedApplicationLoader :
 			pluginManager?.setLanguageContributionsListener(PluginLanguageSupport::refresh)
 
 			// Set up plugin service providers
-			setupPluginServices(endpointSource)
+			setupPluginServices(endpointSource, keymapSource)
 			setupPluginInflationErrorHandler()
 
-			// Load plugins asynchronously
+			// Load plugins asynchronously. The build's bundled add-ons are applied first, so the
+			// synced set loads once (ADFA-7239).
+			BundleSyncAtStart.begin()
 			GlobalScope.launch {
 				try {
-					pluginManager?.loadPlugins()
+					val manager = pluginManager
+					if (manager != null) {
+						// Under the load lock, as Add-ons Manager installs are: the sync replaces plugin files.
+						manager.whileNotLoading { withContext(Dispatchers.IO) { BundleSyncAtStart.run(context, manager) } }
+						BundleSyncAtStart.loading()
+						// Every plugin that failed, bundled or not, for the error bar, read under the load
+						// lock so another load can't change the list (ADFA-7383).
+						manager.loadPlugins { recordLoadFailures(context, manager) }
+					}
 					EditorDecorationBridge.init()
 					logger.info("Plugin system initialized successfully")
 				} catch (e: Exception) {
 					logger.error("Failed to load plugins", e)
+				} finally {
+					BundleSyncAtStart.end()
 				}
 			}
 		} catch (e: Exception) {
 			Sentry.captureException(e)
 			logger.error("Failed to initialize plugin system", e)
+			// No start-up coroutine will end the bundle check, so the screen in front must not wait for it.
+			BundleSyncAtStart.end()
 		}
 	}
 
 	/**
 	 * Sets up the plugin service providers to integrate with AndroidIDE's actual systems.
 	 */
-	private fun setupPluginServices(endpointSource: () -> DebuggerEndpointSource) {
+	private fun setupPluginServices(
+		endpointSource: () -> DebuggerEndpointSource,
+		keymapSource: () -> KeymapSource,
+	) {
 		pluginManager?.let { manager ->
 			manager.setActivityProvider { application.foregroundActivity }
 			setupBuildServiceProviders()
 			setupProjectManipulationProviders()
 			IdeLogServiceImpl.getInstance().setLogReader(LogsProvider::read)
 			installDebuggerEndpointSource(manager, endpointSource)
+			installKeymapSource(manager, keymapSource)
 			IdeTerminalServiceImpl.setSessionLauncher(PluginTerminalLauncher { application.foregroundActivity })
 			logger.info("Plugin services configured successfully")
 		}
@@ -449,6 +474,29 @@ internal object CredentialProtectedApplicationLoader :
 		} catch (e: LinkageError) {
 			reportEndpointSourceFailure(e)
 		}
+	}
+
+	/**
+	 * Installs where every plugin's IdeKeymapService reads and writes the keymap. Handled like
+	 * [installDebuggerEndpointSource]: a failure is reported and plugins load anyway, and the
+	 * service's calls then throw IllegalStateException saying the keymap is unavailable.
+	 */
+	private fun installKeymapSource(
+		manager: PluginManager,
+		keymapSource: () -> KeymapSource,
+	) {
+		try {
+			manager.installKeymapSource(keymapSource())
+		} catch (e: Exception) {
+			reportKeymapSourceFailure(e)
+		} catch (e: LinkageError) {
+			reportKeymapSourceFailure(e)
+		}
+	}
+
+	private fun reportKeymapSourceFailure(e: Throwable) {
+		Sentry.captureException(e)
+		logger.error("Could not set up the keymap for plugins; plugins load without it", e)
 	}
 
 	private fun reportEndpointSourceFailure(e: Throwable) {
