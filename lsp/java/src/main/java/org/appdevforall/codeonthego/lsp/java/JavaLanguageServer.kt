@@ -414,8 +414,8 @@ class JavaLanguageServer(
 
 	/**
 	 * Like [ensureProjectReset], but gives a session also before a project is set up, which never happens
-	 * when a sync fails. A Java file can still be formatted and completed then, without the project's
-	 * classes.
+	 * when a sync fails. A Java file can still be formatted, completed and looked up in then,
+	 * without the project's classes.
 	 */
 	private fun sessionEvenWithoutProject(): IJavaCompilerSession? =
 		compilerLifecycleLock.withLock {
@@ -460,14 +460,14 @@ class JavaLanguageServer(
 		if (!settings.referencesEnabled() || isOutsideSelectedVariant(params.file)) {
 			return ReferenceResult(emptyList())
 		}
-		return ensureProjectReset()?.findReferences(params) ?: ReferenceResult(emptyList())
+		return sessionEvenWithoutProject()?.findReferences(params) ?: ReferenceResult(emptyList())
 	}
 
 	override suspend fun findDefinition(params: DefinitionParams): DefinitionResult {
 		if (!settings.definitionsEnabled() || isOutsideSelectedVariant(params.file)) {
 			return DefinitionResult(emptyList())
 		}
-		return ensureProjectReset()?.findDefinition(params) ?: DefinitionResult(emptyList())
+		return sessionEvenWithoutProject()?.findDefinition(params) ?: DefinitionResult(emptyList())
 	}
 
 	override suspend fun expandSelection(params: ExpandSelectionParams): Range {
@@ -481,7 +481,7 @@ class JavaLanguageServer(
 		if (!settings.signatureHelpEnabled() || isOutsideSelectedVariant(params.file)) {
 			return SignatureHelp(emptyList(), -1, -1)
 		}
-		return ensureProjectReset()?.signatureHelp(params) ?: SignatureHelp(emptyList(), -1, -1)
+		return sessionEvenWithoutProject()?.signatureHelp(params) ?: SignatureHelp(emptyList(), -1, -1)
 	}
 
 	override suspend fun analyze(file: Path): DiagnosticResult {

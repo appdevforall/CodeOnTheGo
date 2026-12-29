@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.lsp.java
 
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -255,6 +256,30 @@ class JavaLanguageServerLifecycleTest {
 		verify { session.formatCode(any()) }
 		verify { session.complete(any()) }
 		verify(exactly = 0) { session.resetProject(any()) }
+	}
+
+	@Test
+	fun `a Java file can be looked up in before project setup`() {
+		val session = newSession()
+		val server = newServer(session)
+		server.applySettings(
+			mockk<IServerSettings>(relaxed = true) {
+				every { signatureHelpEnabled() } returns true
+				every { definitionsEnabled() } returns true
+				every { referencesEnabled() } returns true
+			},
+		)
+		val javaFile = javaFile("A.java")
+
+		runBlocking {
+			server.signatureHelp(mockk(relaxed = true) { every { file } returns javaFile })
+			server.findDefinition(mockk(relaxed = true) { every { file } returns javaFile })
+			server.findReferences(mockk(relaxed = true) { every { file } returns javaFile })
+		}
+
+		coVerify { session.signatureHelp(any()) }
+		coVerify { session.findDefinition(any()) }
+		coVerify { session.findReferences(any()) }
 	}
 
 	@Test
