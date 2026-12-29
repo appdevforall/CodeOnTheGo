@@ -26,12 +26,22 @@ does not hide it; every other Settings page hides as any screen does. Arming or 
 the triggers at once on every open window (`InstantHide.armedChanged`), one resumed beside Settings on a
 large screen included.
 
-- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window).
+- **Three-finger tap** (`GestureDetectorHelper.ThreeFingerTapDetector`, fed every touch on the window
+  and on its dialogs). A dialog is a window of its own: `InstantHide` learns of each one through
+  [Curtains](https://github.com/square/curtains), which LeakCanary also uses, and feeds its touches to
+  the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
+  completion list) has no `Window` to hook, so a tap on one does nothing; the Security page warns
+  in bold red that an open menu may block the hide (`DialogsWarning`). A dialog built on a context
+  that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
+  windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
+  Android 9 closes a dialog as the first finger lands outside it, before the others land, so there,
+  while armed, a touch that starts outside a dialog reaches it only as the last finger lifts, which is
+  when later versions close one, and not at all once a third finger lands.
   Android gives each finger's touches to the view under it, so a finger on a button that lifts first would
   click it before the tap is complete. Once a third finger lands, the window therefore gets a cancel and
   nothing more of that gesture, whether it turns out to hide or not (`HideTouchFilter`): while armed, no
-  screen but an exempt one sees a gesture of three or more fingers. One- and two-finger gestures, a pinch among them, are not
-  touched.
+  screen or dialog but an exempt one's sees a gesture of three or more fingers. One- and two-finger
+  gestures, a pinch among them, are not touched.
 - **Screen off** (`ACTION_SCREEN_OFF` broadcast). `InstantHide` registers one receiver on the Application,
   only while armed and only in the IDE's process, so it works with every screen paused, and with none open
   while a build or the terminal keeps the process alive after its task was swiped away. It does not hide
@@ -191,7 +201,7 @@ A separately-armed escalation (its own Settings toggle, off by default, behind a
 warning). When armed, a single-finger **circular sweep** (`GestureDetectorHelper.CircleGestureDetector`:
 most of the screen wide, a near-full turn or more, and round in any direction, so a swipe out and back is not
 one; nor is a stroke that crosses its own middle, or one made of legs at right angles, below)
-on any surface -- IDE, a floating window, the disguise, or the terminal -- irreversibly destroys everything
+on any surface -- IDE, a dialog over it, a floating window, the disguise, or the terminal -- irreversibly destroys everything
 the app keeps and leaves it the disguise for good. Instant, no dialog, no undo. The Security page of Settings and the
 practice screens are `InstantHide.GesturesExempt`, so arming/practicing cannot wipe.
 
@@ -472,11 +482,10 @@ A wipe circle on a floating window has only to start on its content: Android sen
 stroke to the window, past its edges too. Started on the title bar of a window that is not maximized, it
 moves the window instead.
 
-The three-finger tap and the wipe circle are seen on an activity's own window, or a floating one, only: a
-dialog or popup over it takes its own touches. The screen-off and face-down triggers still hide there;
-nothing else wipes. The Security page says so in bold red, and to close it first with Back or
-its Cancel button (`DialogsWarning`). A short progress sheet (searching for a project, applying a quick
-fix) has neither, and closes by itself.
+The three-finger tap and the wipe circle are not seen on a popup menu, dropdown or completion list (see
+Three-finger tap above); a dialog, a bottom sheet included, no longer blocks them. The screen-off and
+face-down triggers still hide over a popup; nothing else wipes. The Security page says so in bold red,
+and to close it first with Back, or turn the phone face down to hide (`DialogsWarning`).
 
 ## Pieces
 

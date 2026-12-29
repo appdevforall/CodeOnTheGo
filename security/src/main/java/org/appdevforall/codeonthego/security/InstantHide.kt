@@ -22,18 +22,28 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyboardShortcutGroup
 import android.view.Menu
 import android.view.MotionEvent
+import android.view.View
 import android.view.Window
+import curtains.Curtains
+import curtains.DispatchState
+import curtains.OnRootViewAddedListener
+import curtains.TouchEventInterceptor
+import curtains.phoneWindow
+import curtains.touchEventInterceptors
+import java.util.Collections
 import java.util.WeakHashMap
 
 /**
@@ -81,6 +91,9 @@ object InstantHide {
 	private var onHide: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
 	private var onConceal: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
 	private var onReveal: (Context) -> Unit = {}
+
+	private var dialogsWatched = false
+	private val watchedWindows: MutableSet<Window> = Collections.newSetFromMap(WeakHashMap())
 
 	/** Null until [register]. */
 	private var application: Application? = null
@@ -152,7 +165,73 @@ object InstantHide {
 		this.onHide = onHide
 		this.application = application
 		application.registerActivityLifecycleCallbacks(Callbacks)
+		if (!dialogsWatched) {
+			dialogsWatched = true
+			Curtains.onRootViewsChangedListeners += OnRootViewAddedListener(::watchWindow)
+		}
 		refresh()
+	}
+
+	/**
+	 * Feeds the touches on a dialog's window to the controller of the activity that shows it, as
+	 * [InputWatcher] does for the activity's own window, so a three-finger tap on a dialog hides: a dialog
+	 * is a window of its own, whose touches the activity never sees (ADFA-7657). Android has no public
+	 * way to see every window an app adds, so Curtains, which LeakCanary also uses, reports each one
+	 * through hidden APIs.
+	 *
+	 * A popup window (a menu, a dropdown, the completion list) has no Window to hook, so a tap on it
+	 * stays unseen.
+	 */
+	internal fun watchWindow(rootView: View) {
+		val window = rootView.phoneWindow ?: return
+		val activity = window.context.activity() ?: return
+		if (window === activity.window || !watchedWindows.add(window)) return
+		// Looked up at each event: the dialog outlives neither its activity nor that activity's controller.
+		val filter =
+			HideTouchFilter(activity, { controllers[activity]?.triggersOn == true }) {
+				noteFingers(it)
+				controllers[activity]?.onTouchEvent(it)
+			}
+		var heldDown: MotionEvent? = null
+		window.touchEventInterceptors +=
+			TouchEventInterceptor { event, dispatch ->
+				filter.pass<DispatchState>(event, withheld = DispatchState.Consumed) { passed ->
+					if (passed.actionMasked == MotionEvent.ACTION_DOWN) {
+						heldDown = if (closesTooSoon(rootView, passed)) MotionEvent.obtain(passed) else null
+					}
+					val down = heldDown ?: return@pass dispatch(passed)
+					// The filter's cancel ends here too: the dialog never got the touch it would cancel.
+					if (passed.actionMasked != MotionEvent.ACTION_UP) return@pass DispatchState.Consumed
+					heldDown = null
+					dispatch(down)
+					dispatch(passed)
+				}
+			}
+	}
+
+	/**
+	 * Android 9 closes a dialog as the first finger lands outside it, before a three-finger tap's other
+	 * fingers do. While armed, that touch waits for the last finger to lift, when Android 10+ closes one.
+	 */
+	private fun closesTooSoon(
+		dialogView: View,
+		down: MotionEvent,
+	): Boolean =
+		Build.VERSION.SDK_INT == Build.VERSION_CODES.P &&
+			state.armed &&
+			!(down.x >= 0 && down.x < dialogView.width && down.y >= 0 && down.y < dialogView.height)
+
+	private fun noteFingers(event: MotionEvent) {
+		if (event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT) GestureDetectorHelper.threeFingersSeen = true
+	}
+
+	private fun Context.activity(): Activity? {
+		var context: Context? = this
+		while (context is ContextWrapper) {
+			if (context is Activity) return context
+			context = context.baseContext
+		}
+		return null
 	}
 
 	/** Brings what needs no activity in line with whether the feature is armed. */
@@ -455,7 +534,7 @@ object InstantHide {
 		private val filter = HideTouchFilter(activity, { controller.triggersOn }, controller::onTouchEvent)
 
 		override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-			if (event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT) GestureDetectorHelper.threeFingersSeen = true
+			noteFingers(event)
 			return filter.pass(event, withheld = true, delegate::dispatchTouchEvent)
 		}
 

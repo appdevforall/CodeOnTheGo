@@ -19,6 +19,8 @@ package org.appdevforall.codeonthego.security
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlertDialog
+import android.app.Dialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -29,13 +31,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import com.google.common.truth.Truth.assertThat
+import curtains.Curtains
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -45,6 +51,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
 import org.robolectric.shadows.ShadowLog
@@ -189,6 +196,34 @@ class InstantHideTest {
 			.buildActivity(Activity::class.java)
 			.setup()
 			.windowFocusChanged(true)
+
+	/** A dialog shown over [activity], its window watched as Curtains reports it on a device. */
+	private fun shownDialog(activity: Activity): Dialog = watchShown(Dialog(activity))
+
+	private fun watchShown(dialog: Dialog): Dialog {
+		dialog.show()
+		// Robolectric replaces WindowManagerGlobal for each test, so Curtains, installed once, sees no
+		// window after the first test's. Reporting the window to Curtains' listeners still tests that
+		// register() hooks dialogs.
+		val rootView = dialog.window!!.decorView
+		Curtains.onRootViewsChangedListeners.forEach { it.onRootViewsChanged(rootView, true) }
+		shadowOf(Looper.getMainLooper()).idle()
+		return dialog
+	}
+
+	private fun threeFingerTap(
+		callback: Window.Callback,
+		upTime: Long = 1_300,
+	) {
+		val p1 = 100f to 100f
+		val p2 = 200f to 100f
+		val p3 = 300f to 100f
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, listOf(p1)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_005, listOf(p1, p2), actionIndex = 1))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_010, listOf(p1, p2, p3), actionIndex = 2))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, upTime, listOf(p1)))
+		shadowOf(Looper.getMainLooper()).idle()
+	}
 
 	/** A task of the app's in Recents, started by [baseClass]. */
 	private fun appTask(baseClass: String): ActivityManager.AppTask =
@@ -858,6 +893,163 @@ class InstantHideTest {
 				.notification.extras
 				.getString(Notification.EXTRA_TITLE),
 		).isEqualTo(context.getString(ResR.string.stealth_app_name))
+	}
+
+	@Test
+	fun `a three-finger tap on a dialog hides the screen`() {
+		state.armed = true
+		val dialog = shownDialog(focusedActivity().get())
+
+		threeFingerTap(dialog.window!!.callback)
+
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `a three-finger tap on a dialog does not hide while Instant Hide is off`() {
+		val dialog = shownDialog(focusedActivity().get())
+
+		threeFingerTap(dialog.window!!.callback)
+
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	fun `a three-finger tap that hides does not click the dialog button it lands on`() {
+		state.armed = true
+		val activity = focusedActivity().get()
+		var clicked = false
+		val button = Button(activity).apply { setOnClickListener { clicked = true } }
+		val dialog = Dialog(activity)
+		dialog.setContentView(button, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+		watchShown(dialog)
+
+		threeFingerTap(dialog.window!!.callback)
+
+		assertThat(state.hidden).isTrue()
+		assertThat(clicked).isFalse()
+	}
+
+	@Test
+	fun `a three-finger gesture on a dialog button, too slow to hide, does not click it`() {
+		state.armed = true
+		val activity = focusedActivity().get()
+		var clicked = false
+		val dialog = Dialog(activity)
+		dialog.setContentView(
+			Button(activity).apply { setOnClickListener { clicked = true } },
+			ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+		)
+		watchShown(dialog)
+
+		threeFingerTap(dialog.window!!.callback, upTime = 5_000)
+
+		assertThat(state.hidden).isFalse()
+		assertThat(clicked).isFalse()
+	}
+
+	@Test
+	fun `three fingers seen on a dialog prove a touchscreen that declares no multi-touch`() {
+		shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, false)
+		val dialog = shownDialog(focusedActivity().get())
+		assertThat(GestureDetectorHelper.canReportThreeFingers(context)).isFalse()
+
+		threeFingerTap(dialog.window!!.callback)
+
+		assertThat(GestureDetectorHelper.canReportThreeFingers(context)).isTrue()
+	}
+
+	@Test
+	fun `a tap on a dialog button still clicks it`() {
+		val activity = focusedActivity().get()
+		var clicked = false
+		val button = Button(activity).apply { setOnClickListener { clicked = true } }
+		val dialog = Dialog(activity)
+		dialog.setContentView(button, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+		watchShown(dialog)
+
+		val callback = dialog.window!!.callback
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, listOf(100f to 100f)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_050, listOf(100f to 100f)))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(clicked).isTrue()
+	}
+
+	private val outside = listOf(-500f to -500f)
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.P])
+	fun `on Android 9 a three-finger tap whose first finger is outside the dialog hides`() {
+		state.armed = true
+		val dialog = shownDialog(focusedActivity().get())
+		val callback = dialog.window!!.callback
+		val two = outside + (100f to 100f)
+		val three = two + (200f to 100f)
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, outside))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_005, two, actionIndex = 1))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 1_000, 1_010, three, actionIndex = 2))
+		// A closed dialog gets no more touches on a device, so the tap could not complete.
+		assertThat(dialog.isShowing).isTrue()
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_300, outside))
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.P])
+	fun `on Android 9 a tap outside a dialog still closes it while armed`() {
+		state.armed = true
+		val dialog = shownDialog(focusedActivity().get())
+		val callback = dialog.window!!.callback
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, outside))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 1_000, 1_050, outside))
+
+		assertThat(dialog.isShowing).isFalse()
+		assertThat(state.hidden).isFalse()
+	}
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.P])
+	fun `on Android 9 a touch outside a dialog closes it at once while Instant Hide is off`() {
+		val dialog = shownDialog(focusedActivity().get())
+
+		dialog.window!!.callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 1_000, 1_000, outside))
+
+		assertThat(dialog.isShowing).isFalse()
+	}
+
+	@Test
+	fun `a three-finger tap on a dialog hides and clicks nothing, though the finger on a button lifts first`() {
+		state.armed = true
+		var clicks = 0
+		val dialog =
+			AlertDialog
+				.Builder(focusedActivity().get())
+				.setMessage("Delete the file?")
+				.setPositiveButton("Delete") { _, _ -> clicks++ }
+				.create()
+		watchShown(dialog)
+		val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+		val at = IntArray(2).also { button.getLocationInWindow(it) }
+		val p1 = at[0] + button.width / 2f to at[1] + button.height / 2f
+		val p2 = 20f to 20f
+		val p3 = 60f to 20f
+		val callback = dialog.window!!.callback
+
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(p1)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 10, listOf(p1, p2), actionIndex = 1))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 20, listOf(p1, p2, p3), actionIndex = 2))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_UP, 0, 100, listOf(p1, p2, p3), actionIndex = 0))
+		// The click runs from the looper, in time before the next finger lifts.
+		shadowOf(Looper.getMainLooper()).idle()
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_UP, 0, 110, listOf(p2, p3), actionIndex = 0, ids = listOf(1, 2)))
+		callback.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 0, 120, listOf(p3), ids = listOf(2)))
+
+		assertThat(clicks).isEqualTo(0)
+		assertThat(state.hidden).isTrue()
 	}
 
 	@Test

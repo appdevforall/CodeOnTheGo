@@ -95,8 +95,9 @@ class SecurityWarnings(
 }
 
 /**
- * Says to close a dialog or menu before either gesture: each is a window of its own and takes the touches,
- * so the watcher on the screen below never sees them. Bold and red, so it is not read past.
+ * Says to close a popup menu or list before either gesture: a popup has no `Window` to hook, so the watcher
+ * never sees touches on it. Dialogs are hooked (ADFA-7657); see security/README.md for the exceptions. Bold
+ * and red, so it is not read past.
  */
 @Parcelize
 class DialogsWarning(
