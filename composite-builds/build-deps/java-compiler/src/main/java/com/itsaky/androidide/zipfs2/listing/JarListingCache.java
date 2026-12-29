@@ -25,6 +25,7 @@ import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
@@ -91,8 +92,12 @@ public final class JarListingCache {
 
 	private final Reader reader;
 	private final AtomicLong generations = new AtomicLong();
-	private final ConcurrentHashMap<String, Snapshot> entries = new ConcurrentHashMap<>();
-	private final ConcurrentHashMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+	/*
+	 * Declared as ConcurrentMap, not ConcurrentHashMap: javac compiles ConcurrentHashMap.keySet() to
+	 * the covariant KeySetView signature, which Android 9 lacks (NoSuchMethodError, ADFA-7482).
+	 */
+	private final ConcurrentMap<String, Snapshot> entries = new ConcurrentHashMap<>();
+	private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
 	private final List<Consumer<Path>> listeners = new CopyOnWriteArrayList<>();
 
 	/** Creates a cache that builds listings with the given reader. */

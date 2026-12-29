@@ -55,6 +55,9 @@ class FloatingTabService : Service() {
 						.onFailure { log.error("Floating window reconcile failed", it) }
 				}
 			}
+		scope.launch {
+			DockingManager.secure.collect { windows.values.forEach(FloatingWindow::refreshFlags) }
+		}
 		log.debug("FloatingTabService created")
 	}
 

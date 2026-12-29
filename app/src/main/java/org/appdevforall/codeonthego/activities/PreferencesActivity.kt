@@ -21,6 +21,8 @@ import android.view.View
 import androidx.core.graphics.Insets
 import androidx.core.os.BundleCompat
 import androidx.fragment.app.Fragment
+import androidx.preference.Preference
+import androidx.preference.PreferenceFragmentCompat
 import org.appdevforall.codeonthego.FeedbackButtonManager
 import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.app.EdgeToEdgeIDEActivity
@@ -29,6 +31,7 @@ import org.appdevforall.codeonthego.fragments.IDEPreferencesFragment
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.preferences.PluginSettingsEntryPreference
 import org.appdevforall.codeonthego.preferences.addRootPreferences
+import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
 import org.appdevforall.codeonthego.preferences.pluginSettingsPreferences
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.utils.onLongPress
@@ -53,6 +56,17 @@ class PreferencesActivity :
 	 * in the Plugin Manager, with no IDE restart.
 	 */
 	private var contributedPreferences: List<PluginSettingsEntryPreference>? = null
+
+	/**
+	 * Only while the page with the Instant Hide switch is on show, where the user arms the triggers: every
+	 * other page hides as any screen does. Not exempt once destroyed, when no page is on show.
+	 */
+	override val gesturesExempt: Boolean
+		get() {
+			val container = _binding?.fragmentContainer?.id ?: return false
+			val page = supportFragmentManager.findFragmentById(container) as? PreferenceFragmentCompat
+			return page?.findPreference<Preference>(SecurityPreferences.INSTANT_HIDE) != null
+		}
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)

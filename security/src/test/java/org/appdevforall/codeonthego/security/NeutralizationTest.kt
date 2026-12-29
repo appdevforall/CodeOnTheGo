@@ -23,7 +23,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -89,6 +88,18 @@ class NeutralizationTest {
 	}
 
 	@Test
+	fun `a check that fails counts as neutralized, but not as known wiped`() {
+		Neutralization.check = { error("PackageManager died") }
+
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+		assertThat(Neutralization.isKnownWiped(app)).isFalse()
+
+		Neutralization.markNeutralized(app)
+
+		assertThat(Neutralization.isKnownWiped(app)).isTrue()
+	}
+
+	@Test
 	fun `a wipe in this process counts at once, before its markers exist`() {
 		Neutralization.check = { false }
 		assertThat(Neutralization.isNeutralized(app)).isFalse()
@@ -131,17 +142,34 @@ class NeutralizationTest {
 	}
 
 	@Test
-	fun `a check that fails is tried again by the next screen`() {
+	fun `a check that fails counts as neutralized, and keeps doing so`() {
 		var calls = 0
 		Neutralization.check = {
-			if (++calls == 1) error("PackageManager went away")
-			true
+			calls++
+			error("PackageManager went away")
 		}
 
-		assertThrows(IllegalStateException::class.java) { Neutralization.isNeutralized(app) }
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+		assertThat(Neutralization.isNeutralized(app)).isTrue()
+		assertThat(calls).isEqualTo(1)
+	}
+
+	@Test
+	fun `a check that fails counts as neutralized with both features off, as a wipe leaves them`() {
+		InstantHide.state = armedState(armed = false)
+		Neutralization.check = { error("PackageManager went away") }
 
 		assertThat(Neutralization.isNeutralized(app)).isTrue()
 	}
+
+	private fun armedState(armed: Boolean): HideState =
+		object : HideState {
+			override val armed = armed
+			override val wipeArmed = false
+			override var hidden = false
+
+			override fun neutralized(context: Context) = false
+		}
 
 	@Test
 	fun `a wipe marked while a screen waits on a check that fails still counts`() {

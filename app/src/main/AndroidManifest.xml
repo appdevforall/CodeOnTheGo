@@ -99,14 +99,13 @@
         <activity
             android:name="org.appdevforall.codeonthego.activities.StealthSplashActivity"
             android:exported="false"
+            android:process=":disguise"
             android:theme="@style/AppTheme.Splash.Stealth" />
 
         <activity-alias
             android:name="org.appdevforall.codeonthego.activities.SplashActivity"
             android:targetActivity="org.appdevforall.codeonthego.activities.LauncherActivity"
             android:label="@string/app_name"
-            android:icon="@drawable/ic_launcher"
-            android:roundIcon="@drawable/ic_launcher"
             android:enabled="true"
             android:exported="true">
             <intent-filter>

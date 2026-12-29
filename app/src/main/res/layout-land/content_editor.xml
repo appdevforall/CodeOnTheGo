@@ -27,8 +27,7 @@
 			android:id="@+id/editor_appbar_content"
 			android:layout_width="match_parent"
 			android:layout_height="wrap_content"
-			android:orientation="vertical"
-			app:layout_scrollFlags="scroll|enterAlways|snap">
+			android:orientation="vertical">
 
 			<!-- Landscape: project name and project actions toolbar in one row; long name truncates so toolbar stays visible -->
 			<com.google.android.flexbox.FlexboxLayout
@@ -104,8 +103,7 @@
 		<ViewFlipper
 			android:id="@+id/editor_container"
 			android:layout_width="match_parent"
-			android:layout_height="match_parent"
-			android:layout_marginBottom="@dimen/editor_sheet_collapsed_height" />
+			android:layout_height="match_parent" />
 
 		<androidx.constraintlayout.widget.ConstraintLayout
 			android:id="@+id/no_editor_layout"

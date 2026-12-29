@@ -41,22 +41,37 @@ object NeutralizationMarker {
 
 	fun pip2File(context: Context): File = File(context.noBackupFilesDir, PIP2)
 
+	/**
+	 * Creates both markers, the first thing a real wipe does, so that an install the wipe has not yet
+	 * finished is the disguise for good however the wipe ends. Never throws.
+	 */
+	fun write(context: Context) {
+		listOf(pipFile(context), pip2File(context)).forEach { marker ->
+			runCatching {
+				marker.parentFile?.mkdirs()
+				marker.createNewFile()
+			}
+		}
+	}
+
 	/** True once Instant Wipe has neutralized this install (either marker present). */
 	fun isWiped(context: Context): Boolean = runCatching { pipFile(context).exists() || pip2File(context).exists() }.getOrDefault(false)
 
 	/**
 	 * True when the markers are gone but the install still looks wiped: no marker, security prefs
 	 * blank, yet a stealth launcher alias is enabled and the real icon is not. See the class doc for why
-	 * this is the data-clear tamper fingerprint.
+	 * this is the data-clear tamper fingerprint. False before the first unlock: the prefs can't be read
+	 * then, and would read blank.
 	 */
 	fun isTampered(context: Context): Boolean =
-		isTamperSignature(
-			wiped = isWiped(context),
-			hideArmed = SecurityPreferences.instantHideEnabled,
-			wipeArmed = SecurityPreferences.instantWipeEnabled,
-			stealthAliasEnabled = LauncherAliasManager.isStealthAliasEnabled(context),
-			realIconEnabled = LauncherAliasManager.isRealIconEnabled(context),
-		)
+		SecurityPreferences.readable &&
+			isTamperSignature(
+				wiped = isWiped(context),
+				hideArmed = SecurityPreferences.instantHideEnabled,
+				wipeArmed = SecurityPreferences.instantWipeEnabled,
+				stealthAliasEnabled = LauncherAliasManager.isStealthAliasEnabled(context),
+				realIconEnabled = LauncherAliasManager.isRealIconEnabled(context),
+			)
 
 	/**
 	 * The pure tamper decision, split out so it is unit-testable without a PackageManager or the

@@ -55,14 +55,17 @@ sealed interface ShortcutRequest : Parcelable {
 		const val EXTRA_LOCATION = "org.appdevforall.codeonthego.shortcut.LOCATION"
 
 		/**
-		 * The request [intent] carries, or null while Instant Hide or Instant Wipe conceals the IDE
-		 * (ADFA-7375): a leftover shortcut must never open a screen or a project then.
+		 * The request [ShortcutActivity] put on [intent], or null. Null too when Android relaunches the task
+		 * from Recents: it replays the hand-off as the task's base intent, long after rule 3 checked the
+		 * project, which may since have been closed or deleted; and null while Instant Hide or Instant Wipe
+		 * conceals the IDE (ADFA-7375): a leftover shortcut must never open a screen or a project then.
 		 */
 		fun from(
 			context: Context,
 			intent: Intent?,
 		): ShortcutRequest? {
-			if (intent == null || InstantHide.isConcealed(context)) return null
+			if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+			if (InstantHide.isConcealed(context)) return null
 			return IntentCompat.getParcelableExtra(intent, EXTRA_KEY, ShortcutRequest::class.java)
 		}
 

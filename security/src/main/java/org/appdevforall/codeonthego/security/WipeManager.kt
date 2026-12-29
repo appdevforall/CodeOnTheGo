@@ -18,70 +18,63 @@
 package org.appdevforall.codeonthego.security
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * What Instant Wipe destroys, resolved by the caller (`:app` owns the real paths like
- * `Environment.PROJECTS_DIR` and the Room database files -- `:security` must not depend on `:app`).
+ * What Instant Wipe destroys, resolved by the caller (`:app` owns the real paths like the projects
+ * folder and the Room database files -- `:security` must not depend on `:app`).
  *
- * @property secureTargets small, sensitive files/trees to overwrite-then-delete (project source, the
- *   Recents DB files). See [SecureShredder] for why "secure" is best-effort only.
- * @property fastDeleteTargets bulk, regenerable trees to plain-delete fast (Gradle/build/`cacheDir`);
- *   overwriting these would defeat "instant" and buys nothing (they hold no user secrets).
- * @property isSecureTargetCache which directories within [secureTargets] to fast plain-delete instead
- *   of shredding (regenerable caches, such as [GradleCacheDirs] -- keeps the shred fast).
- * @property markerFiles tripwire files to create after a real wipe (e.g. `.pip` / `.pip2`).
+ * @property first small folders of secrets in plain text, the settings, emptied before anything else
+ *   but the keys: the delete of the projects can take minutes, and a phone turned off meanwhile keeps
+ *   what the wipe has not reached.
+ * @property secureTargets the user's work: the projects folder, the crash log beside it, the Recents DB
+ *   files. Each is deleted on a thread of its own, the user's own files before Gradle's caches.
+ * @property isSecureTargetCache which directories within [secureTargets] to delete last (Gradle's caches
+ *   in the projects, [GradleCacheDirs]): they are the biggest trees and the least the user's.
+ * @property bulkDelete deletes, in a few calls, what shared storage's index (MediaStore) holds under a
+ *   secure target, files and their index entries: before the file-by-file delete, which takes what the
+ *   index missed, all but Gradle's caches; with them once the rest is gone and before the caches go file
+ *   by file; and with them again after, for the index entries of what the file-by-file delete took.
+ *   See [MediaIndex].
+ * @property emptied everything else the app keeps, emptied whole, on a thread of its own: all of each
+ *   folder goes but [keep].
+ * @property keep the marker files that keep the install the disguise ([NeutralizationMarker]).
+ * @property last files kept while every other step runs, for [finish]: the list of folders outside the
+ *   projects folder that the wipe is deleting, which a wipe cut short must find again to finish them.
+ * @property finish runs once every other step has ended: takes off that list the folders now gone, and
+ *   deletes it once none is left. One that survived stays listed for the next wipe.
+ * @property forgetKeys removes the app's Keystore keys: what they encrypted can then never be read.
  */
 data class WipePlan(
 	val secureTargets: List<File>,
-	val fastDeleteTargets: List<File>,
-	val markerFiles: List<File>,
+	val emptied: List<File>,
+	val keep: Set<File>,
 	val isSecureTargetCache: (File) -> Boolean = { false },
+	val forgetKeys: () -> Unit = {},
+	val first: List<File> = emptyList(),
+	val bulkDelete: (target: File, caches: Boolean) -> Unit = { _, _ -> },
+	val last: List<File> = emptyList(),
+	val finish: () -> Unit = {},
 )
 
 /**
- * The Android-side work Instant Wipe needs but `:security` cannot reach across the module boundary;
- * `:app` implements it. All of it is kept behind this interface so [WipeManager] stays a pure,
- * unit-testable orchestrator over [File]s.
- */
-interface WipeTeardown {
-	/**
-	 * Release every runtime hold on the targets BEFORE anything is deleted: cancel and stop the
-	 * Gradle build service, stop the Termux session, kill the app's other processes
-	 * ([AppProcessKiller]), close the project (`IProjectManager.destroy()`) and the editor tab cache,
-	 * and close the Recents Room database (so no live connection resurrects its file). Called in both
-	 * real and dry-run modes.
-	 */
-	fun stopEverything()
-
-	/** Reset open-project bookkeeping so nothing reopens a deleted dir (`lastOpenedProject`, etc.). */
-	fun resetBookkeeping()
-
-	/** Blank the security/app preferences, leaving the post-destruct state. */
-	fun clearPreferences()
-}
-
-/**
- * Outcome of a [WipeManager.wipe] call; [enumeratedTargets] is populated in dry-run too.
- * [secureShredded] counts the files shredded over both passes, [fastDeleted] the fast-delete targets
- * gone after the second pass.
+ * Outcome of a [WipeManager.wipe] call; [enumeratedTargets] is populated in dry-run too. [deleted]
+ * counts the entries of the emptied folders that are gone.
  */
 data class WipeResult(
 	val dryRun: Boolean,
 	val secureShredded: Int,
-	val fastDeleted: Int,
-	val markersWritten: Int,
+	val deleted: Int,
 	val enumeratedTargets: List<String>,
 )
 
 /**
- * Orchestrates Instant Wipe (ADFA-6510): stop the world, destroy the user's work, reset state, drop
- * the tripwire markers. Presenting the disguise ([CryptogramActivity]) is the caller's job.
+ * Destroys what a [WipePlan] names (ADFA-6510). [Wiper] runs it in the wiper's process, or in the
+ * disguise's when the wiper cannot be reached, once every other process of the app is dead, so nothing
+ * writes behind it and one pass is enough.
  *
  * In **dry-run** mode (the `/sdcard/Download/CodeOnTheGo.nowipe` QA override, see
- * [SecurityOverride.isWipeDryRun]) it runs the real teardown, which stops the build, the shells and the
- * tooling server, and enumerates every target for the log, but destroys nothing and leaves
- * prefs/markers untouched -- so the irreversible feature can be exercised on a real device without
- * data loss.
+ * [SecurityOverride.isWipeDryRun]) it enumerates every target for the log and destroys nothing.
  */
 object WipeManager {
 	/**
@@ -90,65 +83,84 @@ object WipeManager {
 	 */
 	fun wipe(
 		plan: WipePlan,
-		teardown: WipeTeardown,
 		dryRun: Boolean,
 		log: (String) -> Unit = {},
-	): WipeResult = wipe(plan, teardown, dryRun, log, betweenPasses = {})
-
-	/** [betweenPasses] lets a test write a file back between the two delete passes. */
-	internal fun wipe(
-		plan: WipePlan,
-		teardown: WipeTeardown,
-		dryRun: Boolean,
-		log: (String) -> Unit,
-		betweenPasses: () -> Unit,
 	): WipeResult {
-		val enumerated = (plan.secureTargets + plan.fastDeleteTargets).map { it.absolutePath }
+		val enumerated = (plan.first + plan.secureTargets + plan.emptied + plan.last).map { it.absolutePath }
 		if (dryRun) {
 			log("Instant Wipe: ${enumerated.size} target(s) (DRY RUN)")
 			enumerated.forEach { log("  target: $it") }
+			log("DRY RUN: nothing destroyed")
+			return WipeResult(dryRun = true, 0, 0, enumerated)
 		}
 
-		// Release handles first, in both modes -- a delete while the build/editor holds files fails
-		// piecemeal, and running teardown in dry-run is how QA verifies it. A dry run deletes nothing,
-		// but it does stop the build, the shells and the tooling server.
-		teardown.stopEverything()
-
-		if (dryRun) {
-			log("DRY RUN: nothing destroyed; preferences and markers left untouched")
-			return WipeResult(dryRun = true, 0, 0, 0, enumerated)
-		}
-
-		// Drop the durable wipe markers FIRST, before any destruction or pref-clearing. If the process
-		// dies mid-wipe (user swipes the app away, OS kill), the next launch must still read isWiped and
-		// stay the disguise -- independent of the now-blank prefs and of whether the alias swap succeeded
-		// (ADFA-6510 review F02). Safe to write before the shred: the markers live in filesDir /
-		// noBackupFilesDir, outside every secure-shred and fast-delete target.
-		var markers = 0
-		plan.markerFiles.forEach { marker ->
-			runCatching {
-				marker.parentFile?.mkdirs()
-				marker.createNewFile()
-				if (marker.exists()) markers++
+		// An error of any kind on one step, an Error too, leaves the rest to run: the wipe never stops
+		// partway. The keys first: it takes a moment, and the saved logins they encrypt are then unreadable.
+		runCatching { plan.forgetKeys() }
+		val deleted = AtomicInteger()
+		val keep = plan.keep + plan.last
+		plan.first.forEach { deleted.addAndGet(runCatching { empty(it, keep) }.getOrDefault(0)) }
+		val shredded = AtomicInteger()
+		// A cache check that fails puts the folder among the user's files: it goes, only sooner.
+		val isCache = { dir: File -> runCatching { plan.isSecureTargetCache(dir) }.getOrDefault(false) }
+		val secure: List<() -> Unit> =
+			plan.secureTargets.map { target ->
+				{
+					// Not the caches yet: the user's files the index does not hold, such as .git, go before them.
+					// The index takes the caches once those are gone, before the rest of the caches goes file by file.
+					runCatching { plan.bulkDelete(target, false) }
+					runCatching {
+						shredded.addAndGet(SecureShredder.shredTree(target, isCache) { plan.bulkDelete(target, true) })
+					}
+					// Whatever is left: the file-by-file delete leaves a file it could not delete, and a folder a
+					// file was written into after it was listed, without throwing.
+					runCatching { SecureShredder.deleteTree(target) }
+					// The index entries of what the file-by-file delete took.
+					runCatching { plan.bulkDelete(target, true) }
+				}
 			}
-		}
+		val private = { plan.emptied.forEach { deleted.addAndGet(runCatching { empty(it, keep) }.getOrDefault(0)) } }
+		// Shared storage goes a file at a time through Android's storage layer (FUSE), the app's own
+		// folders a hundred times faster: neither waits for the other.
+		runAll(secure + private)
+		runCatching { plan.finish() }
+		return WipeResult(dryRun = false, shredded.get(), deleted.get(), enumerated)
+	}
 
-		// Two passes. A write already under way when teardown killed the other processes, or one from a
-		// thread of this process, can put a file back behind the first pass. The second costs little:
-		// what the first removed is gone. fastDeleted counts the targets gone after the second pass.
-		var shredded = 0
+	/** Runs each job on a thread of its own and waits for them all; a job whose thread cannot start runs here. */
+	private fun runAll(jobs: List<() -> Unit>) {
+		val threads =
+			jobs.mapNotNull { job ->
+				runCatching { Thread({ runCatching(job) }, "Wipe").apply { start() } }
+					.getOrElse {
+						runCatching(job)
+						null
+					}
+			}
+		// An interrupt does not cut the wait short: the wipe ends only when every job has.
+		threads.forEach { thread -> while (thread.isAlive) runCatching { thread.join() } }
+	}
+
+	/**
+	 * Deletes everything in [dir] but the files in [keep], and the folders that hold them. A link is
+	 * removed, never followed. Returns how many entries went.
+	 */
+	internal fun empty(
+		dir: File,
+		keep: Set<File>,
+	): Int {
 		var deleted = 0
-		for (pass in 1..2) {
-			if (pass == 2) betweenPasses()
-			plan.secureTargets.forEach { shredded += SecureShredder.shredTree(it, isCacheDir = plan.isSecureTargetCache) }
-			plan.fastDeleteTargets.forEach { target ->
-				if (SecureShredder.deleteTree(target) && pass == 2) deleted++
+		// A folder its owner cannot read lists as empty, which would keep all that is in it.
+		if (SecureShredder.isRealDir(dir)) SecureShredder.openUp(dir)
+		dir.listFiles().orEmpty().forEach { child ->
+			runCatching {
+				when {
+					child in keep -> Unit
+					keep.any { it.startsWith(child) } && SecureShredder.isRealDir(child) -> deleted += empty(child, keep)
+					SecureShredder.deleteTree(child) -> deleted++
+				}
 			}
 		}
-
-		teardown.resetBookkeeping()
-		teardown.clearPreferences()
-
-		return WipeResult(dryRun = false, shredded, deleted, markers, enumerated)
+		return deleted
 	}
 }

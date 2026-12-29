@@ -21,6 +21,7 @@ import android.content.Context
 import android.graphics.PointF
 import android.view.MotionEvent
 import com.google.common.truth.Truth.assertThat
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,10 +39,18 @@ class CircleGestureDetectorTest {
 	private val centerX = 500f
 	private val centerY = 700f
 
+	private var originalWidth = 0
+
 	@Before
 	fun fixScreenWidth() {
 		// Deterministic width so MIN_CIRCLE_WIDTH_FRACTION (0.70 -> 700px) is predictable.
+		originalWidth = context.resources.displayMetrics.widthPixels
 		context.resources.displayMetrics.widthPixels = screenWidth
+	}
+
+	@After
+	fun restoreScreenWidth() {
+		context.resources.displayMetrics.widthPixels = originalWidth
 	}
 
 	private fun newDetector(onDetected: () -> Unit) = GestureDetectorHelper.CircleGestureDetector(context, onDetected)
@@ -101,6 +110,12 @@ class CircleGestureDetectorTest {
 	}
 
 	@Test
+	fun `the circle of the gesture injector is detected`() {
+		// security/tools/inject-gestures: 80% of the screen wide, 375 degrees, 36 moves in 0.9 s.
+		assertThat(detect { feedCircle(it, radius = 400f, sweepDegrees = 375.0, nMove = 36, durationMs = 900) }).isTrue()
+	}
+
+	@Test
 	fun `a sweep just past the threshold is detected`() {
 		assertThat(detect { feedCircle(it, radius = 400f, sweepDegrees = 335.0) }).isTrue()
 	}
@@ -143,6 +158,29 @@ class CircleGestureDetectorTest {
 	fun `a circle narrower than the width threshold is rejected`() {
 		// radius 100 -> 200px wide, below 0.70 * 1000 = 700px, even though it is a full rotation.
 		assertThat(detect { feedCircle(it, radius = 100f, sweepDegrees = 360.0) }).isFalse()
+	}
+
+	@Test
+	fun `a turn to a narrower screen after the detector was made lowers the width threshold`() {
+		// Made 2000px wide (threshold 1400px), then turned to 1000px (700px): an 800px circle counts.
+		context.resources.displayMetrics.widthPixels = 2 * screenWidth
+		val detected =
+			detect {
+				context.resources.displayMetrics.widthPixels = screenWidth
+				feedCircle(it, radius = 400f, sweepDegrees = 360.0)
+			}
+		assertThat(detected).isTrue()
+	}
+
+	@Test
+	fun `a turn to a wider screen after the detector was made raises the width threshold`() {
+		// Made 1000px wide (threshold 700px), then turned to 2000px (1400px): an 800px circle is too small.
+		val detected =
+			detect {
+				context.resources.displayMetrics.widthPixels = 2 * screenWidth
+				feedCircle(it, radius = 400f, sweepDegrees = 360.0)
+			}
+		assertThat(detected).isFalse()
 	}
 
 	@Test

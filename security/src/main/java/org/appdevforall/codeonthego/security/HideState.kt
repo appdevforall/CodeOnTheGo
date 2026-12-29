@@ -40,6 +40,12 @@ internal interface HideState {
 	 * Answered from [Neutralization], which checks once per process.
 	 */
 	fun neutralized(context: Context): Boolean
+
+	/**
+	 * Reads the flags again if another process changed them since this one read them; reads in between
+	 * come from memory.
+	 */
+	fun reread() = Unit
 }
 
 internal object PreferencesHideState : HideState {
@@ -54,4 +60,6 @@ internal object PreferencesHideState : HideState {
 		}
 
 	override fun neutralized(context: Context): Boolean = Neutralization.isNeutralized(context)
+
+	override fun reread() = SecurityPreferences.reread()
 }

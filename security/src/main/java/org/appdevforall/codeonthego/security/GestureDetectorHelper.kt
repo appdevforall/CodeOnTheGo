@@ -18,11 +18,15 @@
 package org.appdevforall.codeonthego.security
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.PointF
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityManager
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -57,6 +61,14 @@ object GestureDetectorHelper {
 	// least this. An ellipse about 0.39 as wide across as it is long scores 0.48; a straight stroke 0.
 	const val MIN_CIRCLE_ROUNDNESS = 0.48
 	const val MIN_CIRCLE_SWEEP_DEGREES = 330.0
+
+	// A circle leaves its middle empty; a wandering stroke crosses it. At most this share of the path may run
+	// through the inner half: room for a finger that lands inside the circle and moves out to it.
+	const val MAX_CIRCLE_INSIDE_SHARE = 0.10
+
+	// A circle heads every way in turn, a pan along two lines at right angles: 0 for a circle, 1 for a
+	// rectangle. CircleGestureRatesTest measures both limits, on circles as on pans.
+	const val MAX_CIRCLE_SQUARENESS = 0.60
 
 	/**
 	 * How round a stroke is, whatever its direction: 0 for a straight line, 1 for a circle. It is the
@@ -99,17 +111,87 @@ object GestureDetectorHelper {
 	}
 
 	/**
+	 * The share of the stroke's length inside the ellipse half as wide and half as tall as its bounding
+	 * box, about the same centre. Each segment is measured at ten places, so a fast crossing with no sample
+	 * in the middle counts too.
+	 */
+	internal fun insideShare(points: List<PointF>): Double {
+		val centerX = (points.minOf { it.x } + points.maxOf { it.x }) / 2.0
+		val centerY = (points.minOf { it.y } + points.maxOf { it.y }) / 2.0
+		val halfWidth = points.maxOf { it.x } - centerX
+		val halfHeight = points.maxOf { it.y } - centerY
+		var inside = 0.0
+		var total = 0.0
+		points.zipWithNext { a, b ->
+			val step = hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) / 10
+			for (i in 0 until 10) {
+				val at = (i + 0.5) / 10
+				val x = a.x + (b.x - a.x) * at
+				val y = a.y + (b.y - a.y) * at
+				if (hypot((x - centerX) / halfWidth, (y - centerY) / halfHeight) < 0.5) inside += step
+				total += step
+			}
+		}
+		return inside / total
+	}
+
+	/**
+	 * How much the stroke runs along two directions at right angles, whatever those are: 1 for a rectangle
+	 * or any pan of straight right-angled legs, however long, 0 for a circle of any number of turns. It is
+	 * the mean direction with each angle taken four times, so that all four sides of a rectangle agree.
+	 * Directions are read over a tenth of the stroke's width, as a shaking finger's change at every sample.
+	 */
+	internal fun squareness(points: List<PointF>): Double {
+		val stride = (points.maxOf { it.x } - points.minOf { it.x }) / 10
+		var from = points.first()
+		var cosSum = 0.0
+		var sinSum = 0.0
+		var total = 0.0
+		for (to in points) {
+			val dx = (to.x - from.x).toDouble()
+			val dy = (to.y - from.y).toDouble()
+			val length = hypot(dx, dy)
+			if (length < stride || length == 0.0) continue
+			val angle = 4 * atan2(dy, dx)
+			cosSum += length * cos(angle)
+			sinSum += length * sin(angle)
+			total += length
+			from = to
+		}
+		return hypot(cosSum, sinSum) / total
+	}
+
+	/** An IDE window has seen three fingers at once, so this touchscreen can report the taps whatever it declares. */
+	internal var threeFingersSeen = false
+
+	/**
+	 * Whether the touchscreen can report the three-finger taps, the exit's among them. Android has no feature
+	 * for three points: this one means five or more, so a screen without it counts once three fingers were seen.
+	 */
+	fun canReportThreeFingers(context: Context): Boolean =
+		threeFingersSeen || context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND)
+
+	/**
+	 * Whether a screen reader such as TalkBack explores by touch: it handles touches itself, so the app may
+	 * not see the gestures here.
+	 */
+	fun isTouchExplorationOn(context: Context): Boolean =
+		context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+
+	/**
 	 * Fires [onDetected] with the tap's up-event time when a single three-finger tap completes
 	 * within [MAX_TAP_DURATION_MS] and with no pointer drifting more than [MAX_TAP_DRIFT_DP].
 	 */
 	class ThreeFingerTapDetector(
-		context: Context,
+		private val context: Context,
 		private val onDetected: (upEventTime: Long) -> Unit,
 	) {
 		private var maxPointerCount = 0
 		private val initialPositions = mutableMapOf<Int, PointF>()
 		private var driftExceeded = false
-		private val maxDriftPx = MAX_TAP_DRIFT_DP * context.resources.displayMetrics.density
+
+		// Read on use: an activity that handles a display size change itself keeps this detector across it.
+		private val maxDriftPx: Float get() = MAX_TAP_DRIFT_DP * context.resources.displayMetrics.density
 
 		fun onTouchEvent(event: MotionEvent): Boolean {
 			when (event.actionMasked) {
@@ -190,15 +272,21 @@ object GestureDetectorHelper {
 	 * Fires [onDetected] when a single-finger stroke traces a near-complete circle: one pointer for
 	 * the whole stroke, at least [MIN_STROKE_POINTS] move samples lasting at least
 	 * [MIN_CIRCLE_DURATION_MS], a bounding box at least [MIN_CIRCLE_WIDTH_FRACTION] of the screen wide,
-	 * a [roundness] of at least [MIN_CIRCLE_ROUNDNESS] in whatever direction, and a cumulative signed sweep
-	 * around the box centre of at least [MIN_CIRCLE_SWEEP_DEGREES]. A second pointer disqualifies the
+	 * a [roundness] of at least [MIN_CIRCLE_ROUNDNESS] in whatever direction, an [insideShare] of at most
+	 * [MAX_CIRCLE_INSIDE_SHARE], a [squareness] of at most [MAX_CIRCLE_SQUARENESS], and a cumulative signed
+	 * sweep around the box centre of at least [MIN_CIRCLE_SWEEP_DEGREES]. A second pointer disqualifies the
 	 * stroke, so it never collides with the tap gestures.
+	 *
+	 * Going on past a full turn is no fault, and neither is ending far from the start for that reason: the
+	 * circle fires only as the finger lifts, so a user who sees nothing happen may go round again.
 	 */
 	class CircleGestureDetector(
-		context: Context,
+		private val context: Context,
 		private val onDetected: () -> Unit,
 	) {
-		private val screenWidthPx = context.resources.displayMetrics.widthPixels
+		// Read on use: an activity that handles rotation itself keeps this detector across it, and a width
+		// from before the turn would make the circle impossible or let a much smaller one through.
+		private val screenWidthPx: Int get() = context.resources.displayMetrics.widthPixels
 
 		// The stroke's path: the DOWN point, every MOVE sample, and the UP point.
 		private val points = mutableListOf<PointF>()
@@ -248,9 +336,10 @@ object GestureDetectorHelper {
 		}
 
 		/**
-		 * True when the stroke spans enough width, is round enough, and sweeps a near-full turn around its
-		 * bounding-box centre. Each step's angle delta is normalised to [-PI, PI] so the running sum measures *net*
-		 * rotation -- a back-and-forth scribble cancels out instead of accumulating arc length.
+		 * True when the stroke spans enough width, is round enough, keeps out of its middle, is not made of
+		 * right-angled legs, and sweeps a near-full turn around its bounding-box centre. Each step's angle delta
+		 * is normalised to [-PI, PI] so the running sum measures *net* rotation -- a back-and-forth scribble
+		 * cancels out instead of accumulating arc length.
 		 */
 		private fun isCircle(): Boolean {
 			val minX = points.minOf { it.x }
@@ -261,6 +350,8 @@ object GestureDetectorHelper {
 			if (width < screenWidthPx * MIN_CIRCLE_WIDTH_FRACTION) return false
 			// Written so that a NaN fails too.
 			if (!(roundness(points) >= MIN_CIRCLE_ROUNDNESS)) return false
+			if (!(insideShare(points) <= MAX_CIRCLE_INSIDE_SHARE)) return false
+			if (!(squareness(points) <= MAX_CIRCLE_SQUARENESS)) return false
 
 			val centerX = (minX + maxX) / 2f
 			val centerY = (minY + maxY) / 2f

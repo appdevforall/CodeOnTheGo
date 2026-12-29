@@ -68,6 +68,11 @@ class ShortcutHandOffTest {
 
 		override suspend fun allLocations(): Set<String> = error("not used")
 
+		override suspend fun updateLastModified(
+			location: String,
+			lastModified: String,
+		) = error("not used")
+
 		override fun observeNewest(limit: Int): Flow<List<RecentProject>> = error("not used")
 	}
 
@@ -126,6 +131,25 @@ class ShortcutHandOffTest {
 
 		assertThat(started.component?.className).isEqualTo(org.appdevforall.codeonthego.activities.editor.EditorActivityKt::class.java.name)
 		assertThat(pending.drainArmedBy(closingEditor)?.projectRoot).isEqualTo("/projects/B")
+	}
+
+	// Android 9 and 10 drop REORDER_TO_FRONT when MainActivity roots the task and the new Intent
+	// filterEquals the root's, so the request was lost under Preferences. Each hand-off must differ.
+	@Test
+	fun `each MainActivity hand-off differs from the last, so Android 9 and 10 cannot drop it`() {
+		every { ActionContextProvider.hasEditorInstance() } returns false
+
+		val first = fire()
+		val second = fire()
+
+		assertThat(first.filterEquals(second)).isFalse()
+	}
+
+	@Test
+	fun `an editor hand-off carries no data`() {
+		every { ActionContextProvider.hasEditorInstance() } returns true
+
+		assertThat(fire().data).isNull()
 	}
 
 	private fun tapRecent(location: String) =

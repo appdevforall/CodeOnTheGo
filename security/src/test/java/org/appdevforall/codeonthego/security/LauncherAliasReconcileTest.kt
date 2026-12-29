@@ -26,6 +26,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import org.appdevforall.codeonthego.security.LauncherAliasManager.AliasOp
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.shadows.ShadowLog
@@ -122,6 +123,87 @@ class LauncherAliasReconcileTest {
 			val shown = shownAliases()
 			assertWithMessage(start).that(shown).hasSize(1)
 			assertWithMessage(start).that(shown).doesNotContain(defaultAlias)
+		}
+	}
+
+	private val noAnswer: () -> Boolean = { throw IllegalStateException("no answer") }
+
+	private fun stateOf(
+		hidden: Boolean = false,
+		neutralized: () -> Boolean = { false },
+		readHidden: () -> Boolean = { hidden },
+		armed: Boolean = false,
+	): HideState =
+		object : HideState {
+			override val armed = armed
+			override val wipeArmed = false
+			override var hidden: Boolean
+				get() = readHidden()
+				set(_) {}
+
+			override fun neutralized(context: Context) = neutralized()
+		}
+
+	@Test
+	fun `the disguise leaves a stealth icon beside the real one unless it is or may be hidden or neutralized`() {
+		// A restore that failed halfway, then both features disarmed, then a tap on the stealth icon.
+		val states =
+			mapOf(
+				"neither" to stateOf(hidden = false),
+				"hidden unreadable, nothing armed" to stateOf(readHidden = noAnswer),
+			)
+		for ((name, state) in states) {
+			launcherStates.getValue("both icons")()
+			CryptogramActivity.healLauncherIcons(context, state)
+
+			val stealth = LauncherAliasManager.isStealthAliasEnabled(context)
+			val real = LauncherAliasManager.isRealIconEnabled(context)
+			assertWithMessage(name).that(stealth).isTrue()
+			assertWithMessage(name).that(real).isTrue()
+			// So the next start does not read the install as tampered and lock it in the disguise.
+			val tampered =
+				NeutralizationMarker.isTamperSignature(
+					wiped = false,
+					hideArmed = false,
+					wipeArmed = false,
+					stealthAliasEnabled = stealth,
+					realIconEnabled = real,
+				)
+			assertWithMessage(name).that(tampered).isFalse()
+		}
+	}
+
+	@Test
+	fun `the disguise heals the icons while it is or may be hidden or neutralized`() {
+		val states =
+			mapOf(
+				"hidden" to stateOf(hidden = true),
+				"neutralized" to stateOf(hidden = false, neutralized = { true }),
+				"hidden unreadable, armed" to stateOf(readHidden = noAnswer, armed = true),
+				"neutralized unreadable" to stateOf(hidden = false, neutralized = noAnswer),
+			)
+		for ((name, state) in states) {
+			launcherStates.getValue("both icons")()
+			CryptogramActivity.healLauncherIcons(context, state)
+			assertWithMessage(name).that(LauncherAliasManager.isStealthAliasEnabled(context)).isTrue()
+			assertWithMessage(name).that(LauncherAliasManager.isRealIconEnabled(context)).isFalse()
+		}
+	}
+
+	@Test
+	fun `the disguise heals the icons as it starts only while engaged`() {
+		val saved = InstantHide.state
+		try {
+			launcherStates.getValue("both icons")()
+			InstantHide.state = stateOf(hidden = false)
+			Robolectric.buildActivity(CryptogramActivity::class.java).create()
+			assertWithMessage("not engaged").that(LauncherAliasManager.isRealIconEnabled(context)).isTrue()
+
+			InstantHide.state = stateOf(hidden = true)
+			Robolectric.buildActivity(CryptogramActivity::class.java).create()
+			assertWithMessage("hidden").that(LauncherAliasManager.isRealIconEnabled(context)).isFalse()
+		} finally {
+			InstantHide.state = saved
 		}
 	}
 

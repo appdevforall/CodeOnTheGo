@@ -30,8 +30,9 @@ import java.util.concurrent.FutureTask
  *
  * The answer can turn true while the process runs only through a wipe, which reports it with
  * [markNeutralized]. Clearing app data, the other way to change what the check reads, ends the process.
- * The check runs again after the user unlocks the phone if it first ran before (Direct Boot), and after
- * a check that failed.
+ * The check runs again after the user unlocks the phone if it first ran before (Direct Boot). A check
+ * that fails is not run again in the process, and counts as neutralized: an error hides. Whether a
+ * feature is on can't decide it, since a wipe and a data clear both leave them off.
  */
 object Neutralization {
 	/** The check itself. A test replaces it. */
@@ -71,12 +72,21 @@ object Neutralization {
 		val answer = answerFor(app)
 		return try {
 			answer.task.getUninterruptibly() || wipedIn === app
-		} catch (e: ExecutionException) {
-			if (wipedIn === app) return true
-			// A failed check isn't kept: the next screen checks again, as every screen did before.
-			synchronized(this) { if (this.answer === answer) this.answer = null }
-			throw e.cause ?: e
+		} catch (_: ExecutionException) {
+			// An error hides: a lockout is the safer failure.
+			true
 		}
+	}
+
+	/**
+	 * Whether the install is known to be wiped: a wipe has started in this process, or the check found
+	 * the markers. Unlike [isNeutralized], a check that failed answers no: for a caller about to wipe, as
+	 * the game's gesture is, a no wipes, and an error must wipe.
+	 */
+	fun isKnownWiped(context: Context): Boolean {
+		val app = appOf(context)
+		if (wipedIn === app) return true
+		return runCatching { answerFor(app).task.getUninterruptibly() }.getOrDefault(false) || wipedIn === app
 	}
 
 	/**

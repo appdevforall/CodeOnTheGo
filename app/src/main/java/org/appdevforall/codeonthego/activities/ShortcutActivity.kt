@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.activities
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -32,6 +33,7 @@ import org.appdevforall.codeonthego.repositories.RecentProjectRepository
 import org.appdevforall.codeonthego.resources.R.string
 import org.appdevforall.codeonthego.security.InstantHide
 import org.koin.android.ext.android.inject
+import java.util.UUID
 
 /**
  * The target of the launcher shortcuts (ADFA-3010). Never shows UI: it turns the shortcut's intent
@@ -56,7 +58,8 @@ class ShortcutActivity : ComponentActivity() {
 		// LauncherActivity and OnboardingActivity, which enforce the terms, permissions, JDK and SDK
 		// install and the storage check, so LauncherActivity decides what the user needs first.
 		if (!isIdeSetupComplete()) {
-			Toast.makeText(applicationContext, getString(string.msg_shortcut_setup_incomplete), Toast.LENGTH_LONG).show()
+			val message = getString(string.msg_shortcut_setup_incomplete, getString(string.app_name))
+			Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
 			startActivity(
 				Intent(this, LauncherActivity::class.java).apply {
 					addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -113,7 +116,10 @@ class ShortcutActivity : ComponentActivity() {
 		// Add-ons manager, the terminal or a plugin screen can sit above it, and MainActivity is standard
 		// launch mode, so Android would only bring the task forward and the request would never arrive.
 		// REORDER_TO_FRONT moves the existing MainActivity above them and delivers the request to its
-		// onNewIntent, and closes none of them, so their state is kept (see [shortcutHandOffFlags]). Any
+		// onNewIntent, and closes none of them, so their state is kept (see [shortcutHandOffFlags]).
+		// Android 9 and 10 ignore REORDER_TO_FRONT when MainActivity is the task's root (a cold start from
+		// a shortcut) and the Intent filterEquals the root's: they only bring the task forward. A fresh
+		// data Uri per tap ([shortcutHandOffData]) makes them push a new MainActivity instead. Any
 		// editor instance that is not finishing, live or not (getLiveActivity() can miss a live one), gets
 		// the request instead (singleTask, so it reuses that instance). A shortcut fired after a project is
 		// tapped but before the editor's onCreate goes to MainActivity; no editor exists yet, so nothing is
@@ -131,6 +137,7 @@ class ShortcutActivity : ComponentActivity() {
 			Intent(this, target).apply {
 				putExtra(ShortcutRequest.EXTRA_KEY, request)
 				addFlags(shortcutHandOffFlags(toEditor))
+				if (!toEditor) data = shortcutHandOffData()
 			},
 		)
 	}
@@ -150,9 +157,23 @@ class ShortcutActivity : ComponentActivity() {
  * exists that is not finishing. It brings an existing MainActivity to the front of its task, where
  * [MainActivity.onNewIntent] gets the request, without finishing what was above it: CLEAR_TOP did
  * that and lost the state of a terminal or a plugin screen. It is left out for the editor, which is
- * singleTask and reuses its instance through onNewIntent anyway.
+ * singleTask and reuses its instance through onNewIntent anyway. On Android 9 and 10 the flag alone
+ * is not enough when MainActivity roots the task; see [shortcutHandOffData].
  */
 internal fun shortcutHandOffFlags(toEditor: Boolean): Int {
 	val base = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
 	return if (toEditor) base else base or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
 }
+
+/**
+ * A data Uri unique to each MainActivity hand-off. Android 9 and 10 honour REORDER_TO_FRONT only for a
+ * caller in the same task, and ShortcutActivity is not. When MainActivity is the task's root and the
+ * new Intent filterEquals the root's (extras do not count), they only bring the task forward and the
+ * request is lost under Preferences or the terminal. A different Uri makes them push a new MainActivity,
+ * which handles the request in onCreate. Random, not a counter: the root can outlive the process.
+ * Android 11+ reorders by component before comparing Intents, so there it changes nothing.
+ * Nothing reads it: MainActivity takes the request from the extra only.
+ */
+internal fun shortcutHandOffData(): Uri = Uri.fromParts(SHORTCUT_HAND_OFF_SCHEME, UUID.randomUUID().toString(), null)
+
+private const val SHORTCUT_HAND_OFF_SCHEME = "codeonthego-shortcut"

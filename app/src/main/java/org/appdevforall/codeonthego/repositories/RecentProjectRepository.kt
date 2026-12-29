@@ -43,4 +43,10 @@ interface RecentProjectRepository {
 
 	/** The newest [limit] projects, in the same order as the saved-projects list, again after every change to Recents. */
 	fun observeNewest(limit: Int): Flow<List<RecentProject>>
+
+	/** Updates the Modified date, in epoch milliseconds, for the Recents row at [location]. */
+	suspend fun updateLastModified(
+		location: String,
+		lastModified: String,
+	)
 }

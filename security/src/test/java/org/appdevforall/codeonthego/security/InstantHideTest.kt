@@ -27,9 +27,14 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.os.Bundle
 import android.os.Looper
-import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Before
@@ -43,7 +48,11 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAppTask
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowSensor
+import org.robolectric.shadows.ShadowSensorManager
 import java.time.Duration
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.appdevforall.codeonthego.resources.R as ResR
 
 @RunWith(RobolectricTestRunner::class)
@@ -54,11 +63,86 @@ class InstantHideTest {
 		override var hidden: Boolean = false,
 		var wiped: Boolean = false,
 	) : HideState {
+		/** What reading the settings file again finds: another process's change, if a test sets one. */
+		var onReread: () -> Unit = {}
+
 		override fun neutralized(context: Context): Boolean = wiped
+
+		override fun reread() = onReread()
+	}
+
+	/** Exempt only while [exempt], as Settings is only on the Instant Hide page. */
+	class PartlyExemptActivity :
+		Activity(),
+		InstantHide.GesturesExempt {
+		var exempt = true
+		var onTouch: (MotionEvent) -> Unit = {}
+		override val gesturesExempt: Boolean get() = exempt
+
+		override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+			onTouch(ev)
+			return true
+		}
+	}
+
+	/** A screen whose every activity start throws, as one Android refuses with an exception does. */
+	class RefusingActivity : Activity() {
+		override fun startActivity(
+			intent: Intent?,
+			options: Bundle?,
+		): Unit = throw SecurityException("refused")
+	}
+
+	/** Records the action of each touch the activity itself gets. */
+	class TouchRecordingActivity : Activity() {
+		val actions = mutableListOf<Int>()
+
+		override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+			actions += ev.actionMasked
+			return true
+		}
+	}
+
+	/** Two buttons side by side, each with its own touches: Android splits a gesture between them. */
+	class TwoButtonActivity : Activity() {
+		lateinit var leftButton: Button
+		lateinit var rightButton: Button
+		var clicks = 0
+		val rightActions = mutableListOf<Int>()
+
+		override fun onCreate(savedInstanceState: Bundle?) {
+			super.onCreate(savedInstanceState)
+			leftButton = Button(this).apply { setOnClickListener { clicks++ } }
+			rightButton =
+				Button(this).apply {
+					setOnTouchListener { _, event ->
+						rightActions += event.actionMasked
+						false
+					}
+				}
+			setContentView(
+				LinearLayout(this).apply {
+					for (button in listOf(leftButton, rightButton)) addView(button, LinearLayout.LayoutParams(150, 200))
+				},
+			)
+		}
+
+		fun inside(
+			button: Button,
+			x: Float,
+		): Pair<Float, Float> {
+			val at = IntArray(2).also { button.getLocationInWindow(it) }
+			return at[0] + x to at[1] + 50f
+		}
 	}
 
 	private val state = FakeState()
 	private var hides = 0
+
+	// One entry each time the IDE ended itself, for a disguise Android refused; that runs on a thread.
+	private val endedHere = LinkedBlockingQueue<Unit>()
+	private val originalKillIde = DisguiseProcess.killIde
+	private val originalKillThis = DisguiseProcess.killThis
 	private val context: Context = RuntimeEnvironment.getApplication()
 
 	// What each conceal saw: the hidden flag, and the default launcher alias's state.
@@ -74,15 +158,30 @@ class InstantHideTest {
 			RuntimeEnvironment.getApplication(),
 			onConceal = { _, _ -> conceals += state.hidden to defaultAliasState() },
 		) { _, _ -> hides++ }
+		// Counts a kill only if it would go on: a flag that reads as no hide stops a real one at once.
+		DisguiseProcess.killIde = { _, keepGoing -> if (keepGoing()) endedHere.put(Unit) }
+		DisguiseProcess.killThis = {}
 	}
 
 	@After
 	fun unmount() {
+		// InstantHide lives as long as the JVM: leave the next test none of this one's screens or receivers.
+		InstantHide.state = FakeState()
+		InstantHide.controllers.clear()
+		InstantHide.floatingWindowsShown(false)
+		InstantHide.armedChanged()
 		InstantHide.state = PreferencesHideState
-		InstantHide.keyboardShown = InstantHide::softKeyboardShown
+		GestureDetectorHelper.threeFingersSeen = false
+		DisguiseProcess.killIde = originalKillIde
+		DisguiseProcess.killThis = originalKillThis
 	}
 
 	private fun idle(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+
+	private fun screenOff() {
+		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+		shadowOf(Looper.getMainLooper()).idle()
+	}
 
 	/** A resumed, focused activity with no base class of the IDE's, as the terminal is. */
 	private fun focusedActivity(): ActivityController<Activity> =
@@ -90,10 +189,6 @@ class InstantHideTest {
 			.buildActivity(Activity::class.java)
 			.setup()
 			.windowFocusChanged(true)
-
-	private fun pressKey(activity: Activity) {
-		activity.window.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
-	}
 
 	/** A task of the app's in Recents, started by [baseClass]. */
 	private fun appTask(baseClass: String): ActivityManager.AppTask =
@@ -120,12 +215,136 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a screen reads the settings again as it opens, so a hide another process recorded counts`() {
+		state.onReread = { state.hidden = true }
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen reads the settings again as it resumes`() {
+		val screen = Robolectric.buildActivity(Activity::class.java).create().start()
+		state.onReread = { state.hidden = true }
+
+		screen.resume()
+
+		assertThat(screen.get().isFinishing).isTrue()
+	}
+
+	@Test
 	fun `a wiped install sends every activity to the disguise even with the hidden flag clear`() {
 		state.wiped = true
 
 		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
 
 		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen that can't read whether it is hidden goes to the disguise`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = false
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen that can't read whether it is hidden, with neither feature on, is left alone`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = false
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = false
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isFalse()
+	}
+
+	@Test
+	fun `a wiped install whose hidden flag can't be read still goes to the disguise`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = false
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = error("prefs went away")
+					set(_) {}
+
+				override fun neutralized(context: Context) = true
+			}
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
+		assertThat(activity.isFinishing).isTrue()
+	}
+
+	@Test
+	fun `a trigger whose arm flag can't be read still hides`() {
+		InstantHide.state =
+			object : HideState {
+				override val armed: Boolean get() = error("prefs went away")
+				override val wipeArmed = false
+				override var hidden = false
+
+				override fun neutralized(context: Context) = false
+			}
+		val activity = focusedActivity().get()
+
+		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(hides).isEqualTo(1)
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a hide trigger whose read fails still hides`() {
+		var failReads = false
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean = false
+					get() = if (failReads) error("prefs went away") else field
+					set(value) {
+						if (failReads) error("prefs went away")
+						field = value
+					}
+
+				override fun neutralized(context: Context) = false
+			}
+		val activity = focusedActivity().get()
+		failReads = true
+
+		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(hides).isEqualTo(1)
 		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
 			.isEqualTo(CryptogramActivity::class.java.name)
 	}
@@ -159,7 +378,7 @@ class InstantHideTest {
 		setAppTasks(ide, disguise)
 		focusedActivity()
 
-		idle(61)
+		screenOff()
 
 		assertThat(state.hidden).isTrue()
 		assertThat(removed(ide)).isTrue()
@@ -189,23 +408,145 @@ class InstantHideTest {
 	}
 
 	@Test
-	fun `typing keeps an armed screen from hiding for inactivity`() {
+	fun `an armed screen left with no input does not hide on its own`() {
 		state.armed = true
-		val activity = focusedActivity().get()
+		focusedActivity()
 
-		idle(50)
-		pressKey(activity)
-		idle(50)
+		idle(600)
 
 		assertThat(state.hidden).isFalse()
+		assertThat(hides).isEqualTo(0)
 	}
 
 	@Test
-	fun `an armed screen with no input hides after a minute and closes the floating windows`() {
+	fun `once hidden, the rest of the tap that hid reaches the screen as a cancel, not a click`() {
+		state.armed = true
+		val activity = Robolectric.buildActivity(TouchRecordingActivity::class.java).setup().get()
+		val window = activity.window.callback
+
+		window.dispatchTouchEvent(touch(MotionEvent.ACTION_DOWN))
+		// The tap's third finger hid; the first finger is still on a button, as Run.
+		state.hidden = true
+		window.dispatchTouchEvent(touch(MotionEvent.ACTION_UP))
+
+		assertThat(activity.actions).containsExactly(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL).inOrder()
+	}
+
+	private fun twoButtons() = Robolectric.buildActivity(TwoButtonActivity::class.java).setup().get()
+
+	/** Taps with a finger on the left button and [others] on the right one, each lifting on its own, the left one first. */
+	private fun tapLiftingLeftFirst(
+		activity: TwoButtonActivity,
+		others: Int,
+	) {
+		val window = activity.window.callback
+		val right = List(others) { activity.inside(activity.rightButton, 30f + 40f * it) }
+		val touches = listOf(activity.inside(activity.leftButton, 50f)) + right
+		for (count in 1..touches.size) {
+			val action = if (count == 1) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_POINTER_DOWN
+			window.dispatchTouchEvent(event(action, 0, 10L * count, touches.take(count), actionIndex = count - 1))
+		}
+		var ids = touches.indices.toList()
+		while (ids.isNotEmpty()) {
+			val action = if (ids.size == 1) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP
+			window.dispatchTouchEvent(event(action, 0, 200L - 10 * ids.size, ids.map(touches::get), ids = ids))
+			// A click runs from the looper, in time before the next finger lifts.
+			shadowOf(Looper.getMainLooper()).idle()
+			ids = ids.drop(1)
+		}
+	}
+
+	@Test
+	fun `a three-finger tap whose finger on a button lifts first hides and does not click it`() {
+		state.armed = true
+		val activity = twoButtons()
+
+		tapLiftingLeftFirst(activity, others = 2)
+
+		assertThat(state.hidden).isTrue()
+		assertThat(activity.clicks).isEqualTo(0)
+		assertThat(activity.rightActions.last()).isEqualTo(MotionEvent.ACTION_CANCEL)
+	}
+
+	@Test
+	fun `a two-finger gesture reaches an armed screen in full`() {
+		state.armed = true
+		val activity = twoButtons()
+
+		tapLiftingLeftFirst(activity, others = 1)
+
+		assertThat(state.hidden).isFalse()
+		assertThat(activity.clicks).isEqualTo(1)
+		assertThat(activity.rightActions.first()).isEqualTo(MotionEvent.ACTION_DOWN)
+		assertThat(activity.rightActions.last()).isEqualTo(MotionEvent.ACTION_UP)
+	}
+
+	@Test
+	fun `the gesture after a three-finger one that did not hide works as usual`() {
+		state.armed = true
+		val activity = twoButtons()
+		val at = activity.inside(activity.leftButton, 50f)
+		val window = activity.window.callback
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(at)))
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 5, listOf(at, at), actionIndex = 1))
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 10, listOf(at, at, at), actionIndex = 2))
+		// Too slow to be the tap that hides.
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_UP, 0, 5_000, listOf(at)))
+		assertThat(activity.clicks).isEqualTo(0)
+
+		tapLiftingLeftFirst(activity, others = 0)
+
+		assertThat(state.hidden).isFalse()
+		assertThat(activity.clicks).isEqualTo(1)
+	}
+
+	@Test
+	fun `with Instant Hide off, a three-finger tap reaches the screen in full`() {
+		val activity = twoButtons()
+
+		tapLiftingLeftFirst(activity, others = 2)
+
+		assertThat(activity.clicks).isEqualTo(1)
+		assertThat(activity.rightActions).doesNotContain(MotionEvent.ACTION_CANCEL)
+	}
+
+	@Test
+	fun `on an exempt screen, a three-finger gesture reaches the screen in full`() {
+		state.armed = true
+		val actions = mutableListOf<Int>()
+		val activity = Robolectric.buildActivity(PartlyExemptActivity::class.java).setup().get()
+		activity.onTouch = { actions += it.actionMasked }
+
+		activity.window.callback.dispatchTouchEvent(fingers(3))
+
+		assertThat(actions).containsExactly(MotionEvent.ACTION_MOVE)
+	}
+
+	@Test
+	fun `three fingers seen on a screen prove a touchscreen that declares no multi-touch`() {
+		shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, false)
+		val window = focusedActivity().get().window.callback
+
+		window.dispatchTouchEvent(fingers(2))
+		assertThat(GestureDetectorHelper.canReportThreeFingers(context)).isFalse()
+
+		window.dispatchTouchEvent(fingers(3))
+		assertThat(GestureDetectorHelper.canReportThreeFingers(context)).isTrue()
+	}
+
+	private fun fingers(count: Int): MotionEvent {
+		val coords = List(count) { 100f * it to 100f }
+		return event(MotionEvent.ACTION_MOVE, downTime = 0, eventTime = 5, coords = coords)
+	}
+
+	private fun touch(action: Int) = MotionEvent.obtain(0L, 0L, action, 100f, 100f, 0)
+
+	@Test
+	fun `the screen going off hides an armed screen and closes the floating windows`() {
 		state.armed = true
 		val activity = focusedActivity().get()
 
-		idle(61)
+		screenOff()
 
 		assertThat(state.hidden).isTrue()
 		assertThat(hides).isEqualTo(1)
@@ -238,54 +579,251 @@ class InstantHideTest {
 	@Test
 	fun `one screen-off broadcast hides once, however many IDE screens are open`() {
 		state.armed = true
-		// The screen below keeps its screen-off receiver while paused, as MainActivity under the editor.
-		Robolectric.buildActivity(Activity::class.java).setup()
-		Robolectric.buildActivity(Activity::class.java).setup()
+		// Both paused, as MainActivity under the editor: the screen going off can pause them before the
+		// broadcast arrives.
+		Robolectric.buildActivity(Activity::class.java).setup().pause()
+		Robolectric.buildActivity(Activity::class.java).setup().pause()
 
-		context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
-		shadowOf(Looper.getMainLooper()).idle()
+		screenOff()
 
 		assertThat(state.hidden).isTrue()
 		assertThat(hides).isEqualTo(1)
 	}
 
 	@Test
-	fun `a screen whose dialog or popup has the focus does not hide until a minute after it is back`() {
+	fun `the screen going off does nothing on a wiped install whose settings can't be read`() {
+		// A failed read counts as armed, and a hide would write the settings back.
 		state.armed = true
-		val controller = focusedActivity()
+		state.wiped = true
+		InstantHide.armedChanged()
 
-		controller.windowFocusChanged(false)
-		idle(130)
-		assertThat(state.hidden).isFalse()
+		screenOff()
 
-		controller.windowFocusChanged(true)
-		idle(59)
 		assertThat(state.hidden).isFalse()
-		idle(2)
+		assertThat(hides).isEqualTo(0)
+	}
+
+	@Test
+	fun `the screen going off hides an armed app whose last screen is gone`() {
+		// As after the task is swiped away while a build or the terminal keeps the process running.
+		state.armed = true
+		focusedActivity().pause().stop().destroy()
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(hides).isEqualTo(1)
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `an app that starts armed listens for the screen going off before any screen opens`() {
+		state.armed = true
+		InstantHide.register(RuntimeEnvironment.getApplication()) { _, _ -> hides++ }
+
+		screenOff()
+
 		assertThat(state.hidden).isTrue()
 	}
 
 	@Test
-	fun `closing the soft keyboard starts the inactivity minute again`() {
+	fun `only an armed app listens for the screen going off`() {
+		fun listening() =
+			shadowOf(RuntimeEnvironment.getApplication()).registeredReceivers.count {
+				it.intentFilter.hasAction(Intent.ACTION_SCREEN_OFF)
+			}
+		focusedActivity()
+		assertThat(listening()).isEqualTo(0)
+
 		state.armed = true
-		var keyboard = false
-		InstantHide.keyboardShown = { keyboard }
+		InstantHide.armedChanged()
+		assertThat(listening()).isEqualTo(1)
+
+		state.armed = false
+		InstantHide.armedChanged()
+		assertThat(listening()).isEqualTo(0)
+	}
+
+	@Test
+	fun `a hide whose disguise Android refuses ends the IDE itself`() {
+		// Android starts no activity for an app with none on screen, as when the screen goes off (F2125):
+		// no task of the disguise's then.
+		state.armed = true
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a hide whose disguise can't even be asked for still ends the IDE`() {
+		state.armed = true
+		Robolectric
+			.buildActivity(RefusingActivity::class.java)
+			.setup()
+			.windowFocusChanged(true)
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a hide whose disguise starts leaves ending the IDE to the disguise`() {
+		state.armed = true
+		setAppTasks(appTask(CryptogramActivity::class.java.name))
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(endedHere.poll(500, TimeUnit.MILLISECONDS)).isNull()
+	}
+
+	// A hidden flag whose write fails, as on a full disk: it reads as no hide.
+	private fun unsavedFlag() {
+		InstantHide.state =
+			object : HideState {
+				override val armed = true
+				override val wipeArmed = false
+				override var hidden: Boolean
+					get() = false
+					set(_) = error("disk full")
+
+				override fun neutralized(context: Context) = false
+			}
+	}
+
+	@Test
+	fun `a hidden flag that can't be saved still shows the disguise`() {
+		unsavedFlag()
 		val activity = focusedActivity().get()
-		val layout = {
-			activity.window.decorView.viewTreeObserver
-				.dispatchOnGlobalLayout()
-		}
 
-		// The user taps the editor, types on the keyboard for 50 s, then closes it with the keyboard's key.
-		keyboard = true
-		layout()
-		idle(50)
-		keyboard = false
-		layout()
+		screenOff()
 
-		idle(59)
+		assertThat(hides).isEqualTo(1)
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a hide whose flag can't be saved ends the IDE when Android refuses the disguise`() {
+		unsavedFlag()
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `a hide whose flag can't be saved ends the IDE though the disguise starts`() {
+		// The disguise reads the same flag to know whether to end the IDE: it reads as no hide.
+		unsavedFlag()
+		setAppTasks(appTask(CryptogramActivity::class.java.name))
+		focusedActivity()
+
+		screenOff()
+
+		assertThat(endedHere.poll(5, TimeUnit.SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `the stealth icon opens the disguise though the hidden flag was lost`() {
+		// LauncherAliasManager tells the stealth icon is on by the real icon being off.
+		context.packageManager.setComponentEnabledSetting(
+			ComponentName(context, "org.appdevforall.codeonthego.activities.SplashActivity"),
+			PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+			PackageManager.DONT_KILL_APP,
+		)
+
+		val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+
 		assertThat(state.hidden).isFalse()
-		idle(2)
+		assertThat(activity.isFinishing).isTrue()
+		assertThat(shadowOf(activity).nextStartedActivity.component?.className)
+			.isEqualTo(CryptogramActivity::class.java.name)
+	}
+
+	@Test
+	fun `a screen exempt only part of the time hides once its exemption ends`() {
+		// Settings is exempt only on the Instant Hide page; every other page hides (F2127).
+		state.armed = true
+		val activity = Robolectric.buildActivity(PartlyExemptActivity::class.java).setup().get()
+
+		screenOff()
+		assertThat(state.hidden).isFalse()
+
+		activity.exempt = false
+		screenOff()
+		assertThat(state.hidden).isTrue()
+	}
+
+	@Test
+	fun `arming starts the face-down sensor of a screen already resumed, and disarming stops it`() {
+		val sensors = shadowOf(context.getSystemService(SensorManager::class.java))
+		sensors.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+		// On a large screen this one stays resumed beside Settings, where the user arms.
+		focusedActivity()
+		assertThat(sensors.listeners).isEmpty()
+
+		state.armed = true
+		InstantHide.armedChanged()
+		assertThat(sensors.listeners).hasSize(1)
+
+		state.armed = false
+		InstantHide.armedChanged()
+		assertThat(sensors.listeners).isEmpty()
+	}
+
+	private fun gravity(z: Float) {
+		val sensors = shadowOf(context.getSystemService(SensorManager::class.java))
+		sensors.sendSensorEventToListeners(ShadowSensorManager.createSensorEvent(3, Sensor.TYPE_GRAVITY).apply { values[2] = z })
+	}
+
+	@Test
+	fun `turning the phone face down hides a floating window that shows with every screen paused`() {
+		val sensors = shadowOf(context.getSystemService(SensorManager::class.java))
+		sensors.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+		state.armed = true
+		focusedActivity().pause()
+		assertThat(sensors.listeners).isEmpty()
+
+		InstantHide.floatingWindowsShown(true)
+		gravity(9.8f)
+		gravity(-9.8f)
+
+		assertThat(state.hidden).isTrue()
+		assertThat(hides).isEqualTo(1)
+	}
+
+	@Test
+	fun `an app that is not armed reads no sensor for a floating window`() {
+		val sensors = shadowOf(context.getSystemService(SensorManager::class.java))
+		sensors.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+
+		InstantHide.floatingWindowsShown(true)
+
+		assertThat(sensors.listeners).isEmpty()
+	}
+
+	@Test
+	fun `turning the phone face down on an exempt screen does not hide, floating window or not`() {
+		shadowOf(context.getSystemService(SensorManager::class.java)).addSensor(ShadowSensor.newInstance(Sensor.TYPE_GRAVITY))
+		state.armed = true
+		val activity = Robolectric.buildActivity(PartlyExemptActivity::class.java).setup().get()
+		InstantHide.floatingWindowsShown(true)
+
+		gravity(9.8f)
+		gravity(-9.8f)
+		assertThat(state.hidden).isFalse()
+
+		activity.exempt = false
+		gravity(9.8f)
+		gravity(-9.8f)
 		assertThat(state.hidden).isTrue()
 	}
 
