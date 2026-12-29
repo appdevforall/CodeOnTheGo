@@ -1,0 +1,100 @@
+package org.appdevforall.sqlitedebugger.mcp
+
+import org.appdevforall.sqlitedebugger.engine.Breakpoint
+import org.appdevforall.sqlitedebugger.engine.TableCondition
+import org.appdevforall.sqlitedebugger.engine.TableVerb
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import java.util.regex.PatternSyntaxException
+
+/** A breakpoint as JSON: the arguments of set_breakpoint, which are also what is saved. */
+internal object BreakpointJson {
+	const val MAX_AUTO_RESUME_SECONDS = 3600L
+
+	/** Of the saved list. Raise it when an older debugger would misread the new form. */
+	private const val VERSION = 1
+
+	val VERBS = TableVerb.entries.associateBy { it.name.lowercase(Locale.ROOT) }
+
+	class Condition(
+		val sql: Regex?,
+		val table: TableCondition?,
+		val autoResumeMs: Long?,
+		val includeLibraryDatabases: Boolean,
+	)
+
+	/** @throws McpToolError if [args] are not what set_breakpoint takes. */
+	fun condition(args: JSONObject): Condition {
+		val sql = patternArg(args, "sql_pattern")
+		val tableName = patternArg(args, "table_pattern")
+		val column = patternArg(args, "column_pattern")
+		val verbs = verbsArg(args)
+		if (sql == null && tableName == null && column == null && verbs == null) {
+			throw McpToolError("Give a sql_pattern, table_pattern, column_pattern or table_verbs; sql_pattern .* matches everything.")
+		}
+		if (column != null && verbs != null && !TableCondition.COLUMN_VERBS.containsAll(verbs)) {
+			throw McpToolError("column_pattern works only with the verbs read and update: the others concern whole rows or the table.")
+		}
+		val allVerbs = if (column == null) TableVerb.entries.toSet() else TableCondition.COLUMN_VERBS
+		val table =
+			if (tableName == null && column == null && verbs == null) null else TableCondition(tableName, verbs ?: allVerbs, column)
+		// 0, below the least allowed, stands for none given.
+		val seconds = intArg(args, "auto_resume_seconds", 0, 1, MAX_AUTO_RESUME_SECONDS)
+		val includeLibraries = booleanArg(args, "include_library_databases")
+		return Condition(sql, table, if (seconds == 0L) null else seconds * 1000, includeLibraries)
+	}
+
+	fun encodeList(breakpoints: List<Breakpoint>): String {
+		val list = breakpoints.map { encode(it).put("enabled", it.enabled) }
+		return JSONObject().put("version", VERSION).put("breakpoints", JSONArray(list)).toString()
+	}
+
+	/** @throws Exception of any kind if [text] is not what [encodeList] writes. */
+	fun decodeList(text: String): List<Breakpoint> {
+		val saved = JSONObject(text)
+		val version = saved.getInt("version")
+		require(version == VERSION) { "version $version is not known" }
+		val list = saved.getJSONArray("breakpoints")
+		return (0 until list.length()).map { i ->
+			val entry = list.getJSONObject(i)
+			val c = condition(entry)
+			Breakpoint(entry.getLong("id"), c.sql, c.table, c.autoResumeMs, c.includeLibraryDatabases, entry.getBoolean("enabled"))
+		}
+	}
+
+	fun encode(b: Breakpoint) =
+		JSONObject()
+			.put("id", b.id)
+			.put("sql_pattern", b.sqlPattern?.pattern ?: JSONObject.NULL)
+			.put("table_pattern", b.table?.name?.pattern ?: JSONObject.NULL)
+			.put("column_pattern", b.table?.column?.pattern ?: JSONObject.NULL)
+			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
+			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
+			.put("include_library_databases", b.includeLibraryDatabases)
+
+	fun name(verb: TableVerb) = verb.name.lowercase(Locale.ROOT)
+
+	private fun patternArg(
+		args: JSONObject,
+		name: String,
+	): Regex? {
+		if (args.isNull(name)) return null
+		val text = stringArg(args, name)
+		if (text.isBlank()) throw McpToolError("$name is blank; leave it out, or use .* to match anything.")
+		return try {
+			Regex(text, RegexOption.IGNORE_CASE)
+		} catch (e: PatternSyntaxException) {
+			throw McpToolError("$name is not a valid regular expression: ${e.description} near index ${e.index}.")
+		}
+	}
+
+	private fun verbsArg(args: JSONObject): Set<TableVerb>? {
+		if (args.isNull("table_verbs")) return null
+		val names = args.optJSONArray("table_verbs") ?: throw McpToolError("table_verbs must be an array.")
+		if (names.length() == 0) throw McpToolError("table_verbs is empty; leave it out for every verb.")
+		return (0 until names.length()).mapTo(mutableSetOf()) {
+			VERBS[names.opt(it)] ?: throw McpToolError("There is no verb ${names.opt(it)}; use ${VERBS.keys.joinToString()}.")
+		}
+	}
+}

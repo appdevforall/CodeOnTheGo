@@ -26,6 +26,14 @@ class TableConditionCheck(
 		val columns: List<String>?,
 	)
 
+	/** The paths of the databases [check] looks at now; empty for one in memory. */
+	fun databases(includeLibraryDatabases: Boolean): Set<String> =
+		engine
+			.connections()
+			.filterNot { it.closing }
+			.map { it.path }
+			.filterTo(LinkedHashSet()) { includeLibraryDatabases || File(it).name !in StatementBreakpoints.LIBRARY_DATABASES }
+
 	fun check(
 		condition: TableCondition,
 		includeLibraryDatabases: Boolean,
@@ -35,13 +43,7 @@ class TableConditionCheck(
 		val tableNames = mutableSetOf<String>()
 		val matching = mutableListOf<Table>()
 		var allRead = true
-		val paths =
-			engine
-				.connections()
-				.filterNot { it.closing }
-				.filter { includeLibraryDatabases || File(it.path).name !in StatementBreakpoints.LIBRARY_DATABASES }
-				.map { it.path }
-				.distinct()
+		val paths = databases(includeLibraryDatabases)
 		if (paths.isEmpty()) return Result(warning = "The app has no database open now, so the names could not be checked.")
 		for (path in paths) {
 			// An in-memory database. SQLite would open another one, which is empty.

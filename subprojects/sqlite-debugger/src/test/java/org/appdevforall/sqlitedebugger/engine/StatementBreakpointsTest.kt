@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -41,7 +42,7 @@ class StatementBreakpointsTest {
 					TableAccess(TableVerb.UPDATE, "bar", "Name", "tr"),
 				),
 		)
-	private val logged = mutableListOf<Throwable>()
+	private val logged = CopyOnWriteArrayList<Throwable?>()
 	private val stranded = CopyOnWriteArrayList<Boolean>()
 	private var prepared = 0
 	private val listener =
@@ -66,7 +67,14 @@ class StatementBreakpointsTest {
 			clock = { 7 },
 			log = { _, t -> logged += t },
 			strandedListener = listener,
+			save = {
+				if (diskFull) throw IOException("full")
+				saves += it
+			},
+			clientWaitMs = 200,
 		)
+	private var diskFull = false
+	private val saves = mutableListOf<List<Breakpoint>>()
 
 	@After
 	fun resumeLeftovers() {
@@ -406,5 +414,142 @@ class StatementBreakpointsTest {
 		assertThrows(BreakpointsUnavailableException::class.java) { breakpoints.add(regex("select")) }
 
 		assertThat(breakpoints.list()).isEmpty()
+	}
+
+	private fun saved(
+		id: Long,
+		pattern: String,
+		enabled: Boolean = true,
+	) = Breakpoint(id, regex(pattern), null, null, false, enabled)
+
+	@Test
+	fun aRestoredBreakpointPausesOnceAClientIsThere() {
+		breakpoints.restore(listOf(saved(4, "select 1")))
+		val app = onAppThread { hook.run("SELECT 1") }
+		Thread.sleep(20)
+		assertThat(breakpoints.paused()).isEmpty()
+		assertThat(app.isAlive).isTrue()
+
+		breakpoints.clientSeen()
+
+		assertThat(awaitPaused().single().breakpointId).isEqualTo(4)
+		assertThat(prepared).isEqualTo(1)
+		assertThat(breakpoints.add(regex("x")).id).isEqualTo(5)
+	}
+
+	@Test
+	fun codeOnTheGoConnectingEndsTheWaitToo() {
+		breakpoints.restore(listOf(saved(1, "select 1")))
+		onAppThread { hook.run("SELECT 1") }
+
+		breakpoints.setClientLost(false)
+
+		awaitPaused()
+	}
+
+	@Test
+	fun withoutAClientARestoredBreakpointDelaysTheAppOnceAndPausesNothing() {
+		breakpoints.restore(listOf(saved(1, "select 1")))
+		val app = onAppThread { hook.run("SELECT 1") }
+		assertThat(app.finishes()).isTrue()
+
+		val start = System.nanoTime()
+		repeat(20) { hook.run("SELECT 1") }
+		assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)).isLessThan(200)
+		assertThat(breakpoints.paused()).isEmpty()
+		assertThat(logged).containsExactly(null)
+
+		breakpoints.clientSeen()
+		onAppThread { hook.run("SELECT 1") }
+		awaitPaused()
+	}
+
+	@Test
+	fun aStatementThatMatchesNoRestoredBreakpointDoesNotWait() {
+		breakpoints.restore(listOf(saved(1, "select 2"), saved(2, "select 1", enabled = false)))
+		val start = System.nanoTime()
+		hook.run("SELECT 1")
+		assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)).isLessThan(150)
+	}
+
+	@Test
+	fun aBreakpointThatIsOffPausesNothingAndTheHookGoesWithTheLastOneOn() {
+		val a = breakpoints.add(regex("select 1"))
+		val b = breakpoints.add(regex("select 2"))
+		assertThat(breakpoints.setEnabled(a.id, false)!!.enabled).isFalse()
+		hook.run("SELECT 1")
+		assertThat(hook.callback).isNotNull()
+		breakpoints.setEnabled(b.id, false)
+		assertThat(hook.callback).isNull()
+		assertThat(breakpoints.list()).hasSize(2)
+
+		breakpoints.setEnabled(a.id, true)
+
+		onAppThread { hook.run("SELECT 1") }
+		awaitPaused()
+		assertThat(breakpoints.setEnabled(99, true)).isNull()
+	}
+
+	@Test
+	fun theDebuggerTurnsOffOnlyARestoredBreakpointAndDoesNotSaveThat() {
+		breakpoints.restore(listOf(saved(1, "select 1")))
+		breakpoints.setOffReason(1, "gone")
+		assertThat(breakpoints.list().single().active).isFalse()
+		assertThat(hook.callback).isNull()
+		assertThat(saves).isEmpty()
+
+		breakpoints.setOffReason(1, null)
+		assertThat(hook.callback).isNotNull()
+
+		breakpoints.setEnabled(1, true)
+		breakpoints.setOffReason(1, "gone")
+		assertThat(breakpoints.list().single().active).isTrue()
+	}
+
+	@Test
+	fun eachChangeSavesTheWholeList() {
+		val a = breakpoints.add(regex("a"))
+		breakpoints.add(regex("b"))
+		breakpoints.setEnabled(a.id, false)
+		breakpoints.remove(a.id)
+
+		assertThat(saves.map { list -> list.map { it.sqlPattern!!.pattern to it.enabled } })
+			.containsExactly(
+				listOf("a" to true),
+				listOf("a" to true, "b" to true),
+				listOf("a" to false, "b" to true),
+				listOf("b" to true),
+			).inOrder()
+		assertThat(breakpoints.saved).isTrue()
+	}
+
+	@Test
+	fun aBreakpointThatCannotBeSavedStillPauses() {
+		diskFull = true
+		breakpoints.add(regex("select 1"))
+		assertThat(breakpoints.saved).isFalse()
+		onAppThread { hook.run("SELECT 1") }
+		awaitPaused()
+
+		diskFull = false
+		breakpoints.add(regex("b"))
+		assertThat(breakpoints.saved).isTrue()
+	}
+
+	@Test
+	fun withoutAHookTheRestoredBreakpointsAreOffAndSayWhy() {
+		val old =
+			StatementBreakpoints(
+				object : StatementHook {
+					override fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?): Unit =
+						throw BreakpointsUnavailableException("no hook", NoClassDefFoundError())
+				},
+				{ _, _ -> emptyList() },
+			)
+		old.restore(listOf(saved(1, "a")))
+		old.setOffReason(1, null)
+
+		assertThat(old.list().single().offReason).isEqualTo("no hook")
+		assertThat(old.list().single().enabled).isTrue()
 	}
 }

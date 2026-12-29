@@ -49,9 +49,12 @@ class DebuggerStartup : ContentProvider() {
 			// provider would otherwise be missed.
 			val engine = NativeDebugEngine()
 			engine.install()
+			// Not the main thread, which a breakpoint can hold.
+			val handler = Handler(HandlerThread("sqlite-debugger-client").apply { start() }.looper)
+			val breakpoints = breakpoints(context, engine, handler, screens)
 			thread(name = "sqlite-debugger-start", isDaemon = true) {
 				try {
-					startServer(context, engine, databaseDir, screens)
+					startServer(context, engine, databaseDir, handler, breakpoints)
 				} catch (t: Throwable) {
 					Log.e(TAG, "could not start the server", t)
 				}
@@ -62,11 +65,34 @@ class DebuggerStartup : ContentProvider() {
 		return true
 	}
 
+	/**
+	 * With the breakpoints saved by an earlier process, so that they also pause what the app runs as it starts. That
+	 * needs the file read here, on the main thread: a few kB, and only if there are any.
+	 */
+	private fun breakpoints(
+		context: Context,
+		engine: NativeDebugEngine,
+		handler: Handler,
+		screens: AppScreens,
+	): StatementBreakpoints {
+		// Not in the app's backup: a breakpoint would come back on another phone.
+		val file = BreakpointFile(File(context.noBackupFilesDir, BreakpointFile.NAME))
+		return StatementBreakpoints(
+			RequeryStatementHook,
+			engine::tableAccess,
+			onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
+			log = { message, t -> Log.w(TAG, message, t) },
+			strandedListener = StrandedCountdown(handler, CountdownWindow(context, screens), StrandedCrash()),
+			save = file::save,
+		).apply { restore(file.load()) }
+	}
+
 	private fun startServer(
 		context: Context,
 		engine: NativeDebugEngine,
 		databaseDir: File,
-		screens: AppScreens,
+		handler: Handler,
+		breakpoints: StatementBreakpoints,
 	) {
 		val app = appInfo(context)
 		// One line per tool call (name, timings, outcome), so a slow or cancelled call can be traced in logcat.
@@ -76,16 +102,6 @@ class DebuggerStartup : ContentProvider() {
 				databaseDir,
 				environment = { JSONObject().put("app", app).put("device", deviceInfo()) },
 				log = { Log.i(TAG, it) },
-			)
-		// Not the main thread, which a breakpoint can hold.
-		val handler = Handler(HandlerThread("sqlite-debugger-client").apply { start() }.looper)
-		val breakpoints =
-			StatementBreakpoints(
-				RequeryStatementHook,
-				engine::tableAccess,
-				onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
-				log = { message, t -> Log.w(TAG, message, t) },
-				strandedListener = StrandedCountdown(handler, CountdownWindow(context, screens), StrandedCrash()),
 			)
 		val clientLink = ClientLink(breakpoints::setClientLost)
 		val breakpointTools = BreakpointTools(breakpoints, TableConditionCheck(engine), log = { Log.i(TAG, it) })

@@ -4,12 +4,14 @@ import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabaseLockedException
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.sqlitedebugger.engine.AppConnection
+import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementHook
 import org.appdevforall.sqlitedebugger.engine.TableAccess
+import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
 import org.appdevforall.sqlitedebugger.engine.TableVerb
 import org.json.JSONArray
@@ -19,6 +21,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -38,18 +41,25 @@ class BreakpointToolsTest {
 			TableAccess(TableVerb.DELETE, "user", null, null),
 			TableAccess(TableVerb.READ, "user", "id", null),
 		)
+	private var userColumns = listOf("id", "name")
+	private var queries = 0
+	private var diskFull = false
 	private val engine =
 		FakeDebugEngine({ _, _, sql, _ ->
+			queries++
 			val rows =
 				when {
 					"sqlite_master" in sql -> listOf("log", "user")
 					"HAVING" in sql -> listOf("id")
-					else -> listOf("id", "name")
+					else -> userColumns
 				}
 			QueryResult(listOf("name"), rows.map { listOf(it) }, 0, false)
 		}).apply { appConnections += AppConnection(1, "/data/a.db", false, false, 0, 0) }
 	private var now = 1000L
-	private val breakpoints = StatementBreakpoints(hook, { _, _ -> accesses }, onMainThread = { true }, clock = { now })
+	private val breakpoints =
+		StatementBreakpoints(hook, { _, _ -> accesses }, onMainThread = {
+			true
+		}, clock = { now }, save = { if (diskFull) throw IOException("full") })
 	private val log = mutableListOf<String>()
 	private val tools = BreakpointTools(breakpoints, TableConditionCheck(engine), { now }, { log += it }).tools().associateBy { it.name }
 
@@ -285,5 +295,78 @@ class BreakpointToolsTest {
 		error("resume_statement", "id" to 9)
 
 		assertThat(log).containsExactly("set_breakpoint: ok", "resume_statement: error").inOrder()
+	}
+
+	private fun restore(
+		column: String,
+		table: String = "user",
+	) = breakpoints.restore(
+		listOf(Breakpoint(3, null, TableCondition(Regex(table), TableCondition.COLUMN_VERBS, Regex(column)), null, false)),
+	)
+
+	private fun listed() = call("list_breakpoints").getJSONArray("breakpoints").getJSONObject(0)
+
+	@Test
+	fun aSavedBreakpointWhoseColumnIsGoneIsTurnedOffUntilADatabaseHasIt() {
+		restore("nam")
+		val open = engine.appConnections.toList()
+		engine.appConnections.clear()
+		assertThat(listed().getBoolean("enabled")).isTrue()
+
+		engine.appConnections += open
+		val off = listed()
+		assertThat(off.getBoolean("enabled")).isFalse()
+		assertThat(off.getString("off_reason")).contains("Table user has no column that matches nam. Did you mean name?")
+		assertThat(callback).isNull()
+		assertThat(error("enable_breakpoint", "id" to 3)).contains("Did you mean name?")
+
+		userColumns = listOf("id", "nam")
+		engine.appConnections += AppConnection(2, "/data/b.db", false, false, 0, 0)
+		assertThat(listed().getBoolean("enabled")).isTrue()
+		assertThat(callback).isNotNull()
+	}
+
+	@Test
+	fun aSavedBreakpointIsCheckedOnceForTheSameDatabasesAndNotWhileAStatementWaits() {
+		restore("name", table = "usr")
+		assertThat(listed().getString("warning")).contains("Did you mean user?")
+		val reads = queries
+		assertThat(listed().getString("warning")).contains("Did you mean user?")
+		assertThat(queries).isEqualTo(reads)
+
+		call("set_breakpoint", "sql_pattern" to "delete")
+		pauseApp("DELETE FROM user")
+		engine.appConnections += AppConnection(2, "/data/b.db", false, false, 0, 0)
+		listed()
+		assertThat(queries).isEqualTo(reads)
+	}
+
+	@Test
+	fun aBreakpointIsTurnedOffAndOn() {
+		val id = call("set_breakpoint", "sql_pattern" to "delete").getLong("id")
+		val off = call("enable_breakpoint", "id" to id, "enabled" to false)
+		assertThat(off.getBoolean("enabled")).isFalse()
+		assertThat(off.isNull("off_reason")).isTrue()
+		assertThat(callback).isNull()
+
+		assertThat(call("enable_breakpoint", "id" to id).getBoolean("enabled")).isTrue()
+		pauseApp("DELETE FROM user")
+		assertThat(paused().length()).isEqualTo(1)
+		assertThat(error("enable_breakpoint", "id" to 99)).contains("There is no breakpoint 99")
+	}
+
+	@Test
+	fun aToolCallIsTheClientASavedBreakpointWaitsFor() {
+		breakpoints.restore(listOf(Breakpoint(1, Regex("DELETE"), null, null, false)))
+		call("list_breakpoints")
+		pauseApp("DELETE FROM user")
+		assertThat(paused().length()).isEqualTo(1)
+	}
+
+	@Test
+	fun aBreakpointThatCouldNotBeSavedSaysSo() {
+		assertThat(call("set_breakpoint", "sql_pattern" to "a").getBoolean("saved")).isTrue()
+		diskFull = true
+		assertThat(call("set_breakpoint", "sql_pattern" to "b").getBoolean("saved")).isFalse()
 	}
 }

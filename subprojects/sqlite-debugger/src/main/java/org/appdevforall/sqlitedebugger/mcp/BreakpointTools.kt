@@ -9,11 +9,10 @@ import org.appdevforall.sqlitedebugger.engine.StatementError
 import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
-import org.appdevforall.sqlitedebugger.engine.TableVerb
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
-import java.util.regex.PatternSyntaxException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The tools for breakpoints on SQL statements (ADFA-7872). None runs SQL or takes [DatabaseTools]'s lock: a
@@ -26,16 +25,21 @@ class BreakpointTools(
 	/** One line per tool call: its name and outcome. Never given SQL or arguments. */
 	private val log: (String) -> Unit = {},
 ) {
-	companion object {
-		const val MAX_AUTO_RESUME_SECONDS = 3600L
+	private class RestoredCheck(
+		/** The databases open at the time. */
+		val databases: Set<String>,
+		val warning: String?,
+	)
 
+	/** The last check of each saved breakpoint, by its id. */
+	private val restoredChecks = ConcurrentHashMap<Long, RestoredCheck>()
+
+	companion object {
 		/** The most bound values listed for one paused statement; SQLite allows 32766. */
 		const val MAX_ARGS = 1000
 
 		/** The longest text for an error, in characters. */
 		const val MAX_MESSAGE = 1000
-
-		private val VERBS = TableVerb.entries.associateBy { it.name.lowercase(Locale.ROOT) }
 
 		private val ERRORS = StatementError.entries.associateBy { it.name.lowercase(Locale.ROOT) }
 	}
@@ -54,7 +58,8 @@ class BreakpointTools(
 					"without auto_resume_seconds, the app shows a ${StrandedCountdown.SECONDS} second countdown, then crashes on purpose " +
 					"unless Code on the Go is back. While Code on the Go is closed and no statement waits, none pauses. " +
 					"A column that table_pattern's table does not have is refused. warning in the result says that no table or column " +
-					"matches yet, and can name a similar one.",
+					"matches yet, and can name a similar one. The breakpoint is saved in the app's private files and is there " +
+					"again when the app restarts; saved false says that failed.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)
@@ -89,7 +94,7 @@ class BreakpointTools(
 								"table_verbs",
 								JSONObject()
 									.put("type", "array")
-									.put("items", JSONObject().put("type", "string").put("enum", JSONArray(VERBS.keys)))
+									.put("items", JSONObject().put("type", "string").put("enum", JSONArray(BreakpointJson.VERBS.keys)))
 									.put(
 										"description",
 										"Pause only if the statement does one of these to the table: read is a SELECT at any " +
@@ -101,7 +106,7 @@ class BreakpointTools(
 								"auto_resume_seconds",
 								prop(
 									"integer",
-									"Resume by itself after this many seconds (1 to $MAX_AUTO_RESUME_SECONDS). Default: never.",
+									"Resume by itself after this many seconds (1 to ${BreakpointJson.MAX_AUTO_RESUME_SECONDS}). Default: never.",
 								),
 							).put(
 								"include_library_databases",
@@ -112,7 +117,9 @@ class BreakpointTools(
 			tool(
 				"list_breakpoints",
 				"List SQL breakpoints",
-				"Lists the SQL breakpoints and the statements paused now, oldest first, each with its database, sql, bound args, " +
+				"Lists the SQL breakpoints, on or off, and the statements paused now. off_reason says why the debugger turned a saved " +
+					"breakpoint off, as when its column is gone; enable_breakpoint turns it on. " +
+					"Paused statements are listed oldest first, each with its database, sql, bound args, " +
 					"matched_table (what met the breakpoint's table conditions; column only with column_pattern; within is " +
 					"the view, trigger or WITH name that uses it), " +
 					"thread, main_thread (true: the app's screen is frozen) and paused_ms. Text is cut at " +
@@ -121,9 +128,24 @@ class BreakpointTools(
 				readOnly = true,
 			) { listBreakpoints() },
 			tool(
+				"enable_breakpoint",
+				"Turn an SQL breakpoint on or off",
+				"Turns a breakpoint on, or off with enabled false. One that is off pauses nothing, and stays in the list and saved. " +
+					"Turning it on checks its names again, as set_breakpoint does. A statement it has already paused stays paused.",
+				JSONObject()
+					.put("type", "object")
+					.put("additionalProperties", false)
+					.put(
+						"properties",
+						JSONObject()
+							.put("id", prop("integer", "The breakpoint's id, from set_breakpoint or list_breakpoints."))
+							.put("enabled", prop("boolean", "false turns it off. Default true.")),
+					).put("required", JSONArray(listOf("id"))),
+			) { enableBreakpoint(it) },
+			tool(
 				"remove_breakpoint",
 				"Remove an SQL breakpoint",
-				"Removes a breakpoint. A statement it has already paused stays paused until resume_statement.",
+				"Removes a breakpoint, also from those saved. A statement it has already paused stays paused until resume_statement.",
 				idSchema("The breakpoint's id, from set_breakpoint or list_breakpoints."),
 			) { removeBreakpoint(it) },
 			tool(
@@ -190,6 +212,7 @@ class BreakpointTools(
 		destructive: Boolean = false,
 		run: (JSONObject) -> JSONObject,
 	) = McpTool(name, title, description, inputSchema, readOnly = readOnly, destructive = destructive, run = { args, _, _ ->
+		breakpoints.clientSeen()
 		var outcome = "error"
 		try {
 			run(args).also { outcome = "ok" }
@@ -199,70 +222,75 @@ class BreakpointTools(
 	})
 
 	private fun setBreakpoint(args: JSONObject): JSONObject {
-		val sql = patternArg(args, "sql_pattern")
-		val tableName = patternArg(args, "table_pattern")
-		val column = patternArg(args, "column_pattern")
-		val verbs = verbsArg(args)
-		if (sql == null && tableName == null && column == null && verbs == null) {
-			throw McpToolError("Give a sql_pattern, table_pattern, column_pattern or table_verbs; sql_pattern .* matches everything.")
-		}
-		if (column != null && verbs != null && !TableCondition.COLUMN_VERBS.containsAll(verbs)) {
-			throw McpToolError("column_pattern works only with the verbs read and update: the others concern whole rows or the table.")
-		}
-		val allVerbs = if (column == null) TableVerb.entries.toSet() else TableCondition.COLUMN_VERBS
-		val table =
-			if (tableName == null && column == null && verbs == null) null else TableCondition(tableName, verbs ?: allVerbs, column)
-		// 0, below the least allowed, stands for none given.
-		val seconds = intArg(args, "auto_resume_seconds", 0, 1, MAX_AUTO_RESUME_SECONDS)
-		val includeLibraries = booleanArg(args, "include_library_databases")
-		val names = table?.let { tableCheck.check(it, includeLibraries) }
-		names?.error?.let { throw McpToolError(it) }
+		val condition = BreakpointJson.condition(args)
+		val warning = checkNames(condition.table, condition.includeLibraryDatabases)
 		val breakpoint =
-			try {
-				breakpoints.add(sql, table, if (seconds == 0L) null else seconds * 1000, includeLibraries)
-			} catch (e: BreakpointsUnavailableException) {
-				throw McpToolError(
-					"SQL breakpoints need a newer sqlite-android.aar than the one in this app. Copy app/libs/sqlite-android.aar from a " +
-						"new project made from the JavaScript in SQLite template, then build and run the app again.",
-				)
-			}
-		return encode(breakpoint).put("warning", names?.warning ?: JSONObject.NULL)
+			hooked { breakpoints.add(condition.sql, condition.table, condition.autoResumeMs, condition.includeLibraryDatabases) }
+		return changed(breakpoint, warning)
 	}
 
-	private fun patternArg(
-		args: JSONObject,
-		name: String,
-	): Regex? {
-		if (args.isNull(name)) return null
-		val text = stringArg(args, name)
-		if (text.isBlank()) throw McpToolError("$name is blank; leave it out, or use .* to match anything.")
-		return try {
-			Regex(text, RegexOption.IGNORE_CASE)
-		} catch (e: PatternSyntaxException) {
-			throw McpToolError("$name is not a valid regular expression: ${e.description} near index ${e.index}.")
+	private fun enableBreakpoint(args: JSONObject): JSONObject {
+		val id = requiredId(args)
+		val enabled = args.isNull("enabled") || booleanArg(args, "enabled")
+		val breakpoint = breakpoints.list().find { it.id == id } ?: throw noBreakpoint(id)
+		val warning = if (enabled) checkNames(breakpoint.table, breakpoint.includeLibraryDatabases) else null
+		return changed(hooked { breakpoints.setEnabled(id, enabled) } ?: throw noBreakpoint(id), warning)
+	}
+
+	/** Returns a warning, or null. */
+	private fun checkNames(
+		table: TableCondition?,
+		includeLibraryDatabases: Boolean,
+	): String? {
+		val names = table?.let { tableCheck.check(it, includeLibraryDatabases) } ?: return null
+		names.error?.let { throw McpToolError(it) }
+		return names.warning
+	}
+
+	private fun changed(
+		breakpoint: Breakpoint,
+		warning: String?,
+	) = encode(breakpoint, warning).put("saved", breakpoints.saved)
+
+	private fun <T> hooked(block: () -> T): T =
+		try {
+			block()
+		} catch (e: BreakpointsUnavailableException) {
+			throw McpToolError(
+				"SQL breakpoints need a newer sqlite-android.aar than the one in this app. Copy app/libs/sqlite-android.aar from a " +
+					"new project made from the JavaScript in SQLite template, then build and run the app again.",
+			)
+		}
+
+	/**
+	 * Compares the names in the saved breakpoints with the app's databases, which were not open yet when the
+	 * breakpoints were restored. Turns off one whose column is gone, and back on when it is there again.
+	 */
+	private fun checkRestored() {
+		for (b in breakpoints.list()) {
+			val table = b.table
+			if (!b.restored || !b.enabled || table == null) continue
+			// A paused statement can lock the database, and list_breakpoints is how the user finds it.
+			if (breakpoints.paused().isNotEmpty()) return
+			val databases = tableCheck.databases(b.includeLibraryDatabases)
+			if (databases.isEmpty() || restoredChecks[b.id]?.databases == databases) continue
+			val names = tableCheck.check(table, b.includeLibraryDatabases)
+			restoredChecks[b.id] = RestoredCheck(databases, names.warning)
+			breakpoints.setOffReason(b.id, names.error)
 		}
 	}
 
-	private fun verbsArg(args: JSONObject): Set<TableVerb>? {
-		if (args.isNull("table_verbs")) return null
-		val names = args.optJSONArray("table_verbs") ?: throw McpToolError("table_verbs must be an array.")
-		if (names.length() == 0) throw McpToolError("table_verbs is empty; leave it out for every verb.")
-		return (0 until names.length()).mapTo(mutableSetOf()) {
-			VERBS[names.opt(it)] ?: throw McpToolError("There is no verb ${names.opt(it)}; use ${VERBS.keys.joinToString()}.")
-		}
-	}
-
-	private fun name(verb: TableVerb) = verb.name.lowercase(Locale.ROOT)
-
-	private fun listBreakpoints() =
-		JSONObject()
-			.put("breakpoints", JSONArray(breakpoints.list().map(::encode)))
+	private fun listBreakpoints(): JSONObject {
+		checkRestored()
+		return JSONObject()
+			.put("breakpoints", JSONArray(breakpoints.list().map { encode(it, if (it.restored) restoredChecks[it.id]?.warning else null) }))
 			.put("paused", JSONArray(breakpoints.paused().map(::encode)))
+	}
 
 	private fun removeBreakpoint(args: JSONObject): JSONObject {
 		val id = requiredId(args)
-		if (!breakpoints.remove(id)) throw McpToolError("There is no breakpoint $id; list_breakpoints lists them.")
-		return JSONObject().put("removed", id)
+		if (!breakpoints.remove(id)) throw noBreakpoint(id)
+		return JSONObject().put("removed", id).put("saved", breakpoints.saved)
 	}
 
 	private fun resumeStatement(args: JSONObject): JSONObject {
@@ -282,6 +310,8 @@ class BreakpointTools(
 		return JSONObject().put("failed", id).put("code", error.code)
 	}
 
+	private fun noBreakpoint(id: Long) = McpToolError("There is no breakpoint $id; list_breakpoints lists them.")
+
 	private fun notPaused(id: Long) = McpToolError("Statement $id is not paused, or was already resumed; list_breakpoints lists them.")
 
 	private fun requiredId(args: JSONObject): Long {
@@ -289,21 +319,20 @@ class BreakpointTools(
 		return intArg(args, "id", 0, 1, Long.MAX_VALUE)
 	}
 
-	private fun encode(b: Breakpoint) =
-		JSONObject()
-			.put("id", b.id)
-			.put("sql_pattern", b.sqlPattern?.pattern ?: JSONObject.NULL)
-			.put("table_pattern", b.table?.name?.pattern ?: JSONObject.NULL)
-			.put("column_pattern", b.table?.column?.pattern ?: JSONObject.NULL)
-			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
-			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
-			.put("include_library_databases", b.includeLibraryDatabases)
+	private fun encode(
+		b: Breakpoint,
+		warning: String?,
+	) = BreakpointJson
+		.encode(b)
+		.put("enabled", b.active)
+		.put("off_reason", b.offReason ?: JSONObject.NULL)
+		.put("warning", warning ?: JSONObject.NULL)
 
 	private fun encode(a: TableAccess) =
 		JSONObject()
 			.put("table", a.table)
 			.put("column", a.column ?: JSONObject.NULL)
-			.put("verb", name(a.verb))
+			.put("verb", BreakpointJson.name(a.verb))
 			.put("within", a.within ?: JSONObject.NULL)
 
 	private fun encode(s: PausedStatement): JSONObject {

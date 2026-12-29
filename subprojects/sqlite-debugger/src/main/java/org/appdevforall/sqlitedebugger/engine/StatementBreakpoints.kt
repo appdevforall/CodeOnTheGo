@@ -59,7 +59,7 @@ data class TableCondition(
 
 /** A statement must meet every condition that is not null. */
 data class Breakpoint(
-	/** Unique within the process, never reused. */
+	/** Never that of another breakpoint in the list; kept when it is saved. */
 	val id: Long,
 	/** Matched anywhere in the statement's text as the app wrote it, ignoring case. */
 	val sqlPattern: Regex?,
@@ -68,7 +68,15 @@ data class Breakpoint(
 	val autoResumeMs: Long?,
 	/** Also stop in databases a library owns ([StatementBreakpoints.LIBRARY_DATABASES]). */
 	val includeLibraryDatabases: Boolean,
-)
+	/** The user's choice. */
+	val enabled: Boolean = true,
+	/** Why the debugger turned it off in this process, or null. Not saved: the next process tries again. */
+	val offReason: String? = null,
+	/** Saved by an earlier process, so its names have not been checked in this one. */
+	val restored: Boolean = false,
+) {
+	val active get() = enabled && offReason == null
+}
 
 class PausedStatement(
 	/** Unique within the process, never reused. */
@@ -98,10 +106,11 @@ interface StrandedListener {
  * app's own thread and before it starts, until it is resumed or made to fail. Resumed, the app sees only that time
  * has passed.
  *
- * The hook is installed only while a breakpoint exists, so an app without one pays nothing.
+ * The hook is installed only while a breakpoint is on, so an app without one pays nothing.
  *
  * While Code on the Go is gone ([setClientLost]), a statement that was already waiting leaves the app stranded, unless
- * it resumes by itself. If none was, matching statements run without a pause, since nobody could resume them.
+ * it resumes by itself. If none was, matching statements run without a pause, since nobody could resume them. The same
+ * goes for saved breakpoints ([restore]) until something is known to be there, for which the first match waits a little.
  */
 class StatementBreakpoints(
 	private val hook: StatementHook,
@@ -109,8 +118,11 @@ class StatementBreakpoints(
 	private val tableAccess: (sqlite3: Long, sql: String) -> List<TableAccess>,
 	private val onMainThread: () -> Boolean = { false },
 	private val clock: () -> Long = System::currentTimeMillis,
-	private val log: (String, Throwable) -> Unit = { _, _ -> },
+	private val log: (String, Throwable?) -> Unit = { _, _ -> },
 	private val strandedListener: StrandedListener? = null,
+	/** Stores the list for the next process. Called after each change, on the thread that made it. */
+	private val save: (List<Breakpoint>) -> Unit = {},
+	private val clientWaitMs: Long = CLIENT_WAIT_MS,
 ) {
 	private class Pause(
 		val statement: PausedStatement,
@@ -133,6 +145,20 @@ class StatementBreakpoints(
 	private var nextBreakpointId = 1L
 	private var nextPauseId = 1L
 	private var clientLost = false
+
+	/** Open once Code on the Go or another client has been heard from in this process. */
+	private val clientKnown = CountDownLatch(1)
+
+	/** In System.nanoTime(): until when a statement waits for [clientKnown]; null without [restore]. */
+	@Volatile private var clientDeadline: Long? = null
+	private var clientMissed = false
+
+	/** Guards [save], and is never held by the app's threads: the disk can be slow. */
+	private val saveLock = Any()
+
+	/** Whether the last [save] worked. */
+	@Volatile var saved = true
+		private set
 	private var stranded = false
 
 	/** @throws BreakpointsUnavailableException if the app's SQLite has no hook for them. */
@@ -143,23 +169,96 @@ class StatementBreakpoints(
 		includeLibraryDatabases: Boolean = false,
 	): Breakpoint =
 		synchronized(lock) {
-			if (breakpoints.isEmpty()) {
-				hook.install(::beforeStatement)
-				strandedListener?.prepare()
-			}
-			Breakpoint(nextBreakpointId++, sqlPattern, table, autoResumeMs, includeLibraryDatabases)
-				.also { breakpoints = breakpoints + it }
-		}
+			val added = Breakpoint(nextBreakpointId, sqlPattern, table, autoResumeMs, includeLibraryDatabases)
+			replace(breakpoints + added)
+			nextBreakpointId++
+			added
+		}.also { save() }
 
 	/** Statements it has paused stay paused. Returns false if there is no such breakpoint. */
-	fun remove(id: Long): Boolean =
+	fun remove(id: Long): Boolean {
 		synchronized(lock) {
 			val left = breakpoints.filterNot { it.id == id }
 			if (left.size == breakpoints.size) return false
-			breakpoints = left
-			if (left.isEmpty()) hook.install(null)
-			true
+			replace(left)
 		}
+		save()
+		return true
+	}
+
+	/**
+	 * Turns a breakpoint on or off, by the user's choice, which ends [Breakpoint.offReason] and [Breakpoint.restored].
+	 * Statements it has paused stay paused. Returns null if there is no such breakpoint.
+	 *
+	 * @throws BreakpointsUnavailableException as [add] does.
+	 */
+	fun setEnabled(
+		id: Long,
+		enabled: Boolean,
+	): Breakpoint? = change(id) { it.copy(enabled = enabled, offReason = null, restored = false) }?.also { save() }
+
+	/** Turns a [Breakpoint.restored] breakpoint off for this process, or with null back on. Anything else is left alone. */
+	fun setOffReason(
+		id: Long,
+		reason: String?,
+	) {
+		change(id) { if (it.restored) it.copy(offReason = reason) else it }
+	}
+
+	/**
+	 * Takes the breakpoints an earlier process saved. Call it before the app's first statement and before any other
+	 * function. If the app's SQLite has no hook they are all off, and say so.
+	 */
+	fun restore(saved: List<Breakpoint>) {
+		if (saved.isEmpty()) return
+		synchronized(lock) {
+			nextBreakpointId = saved.maxOf { it.id } + 1
+			clientDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(clientWaitMs)
+			try {
+				replace(saved.map { it.copy(restored = true) })
+			} catch (e: BreakpointsUnavailableException) {
+				log("the saved breakpoints are off", e)
+				breakpoints = saved.map { it.copy(offReason = e.message) }
+			}
+		}
+	}
+
+	private fun change(
+		id: Long,
+		block: (Breakpoint) -> Breakpoint,
+	): Breakpoint? =
+		synchronized(lock) {
+			val old = breakpoints.find { it.id == id } ?: return null
+			val new = block(old)
+			if (new != old) replace(breakpoints.map { if (it.id == id) new else it })
+			new
+		}
+
+	/** Call with [lock] held. Changes nothing if it throws. */
+	private fun replace(new: List<Breakpoint>) {
+		val was = breakpoints.any { it.active }
+		val now = new.any { it.active }
+		if (now && !was) {
+			hook.install(::beforeStatement)
+			strandedListener?.prepare()
+		}
+		breakpoints = new
+		if (was && !now) hook.install(null)
+	}
+
+	/** The list is read inside [saveLock], so that the last to write has the latest. */
+	private fun save() {
+		synchronized(saveLock) {
+			saved =
+				try {
+					save(breakpoints)
+					true
+				} catch (e: Exception) {
+					log("could not save the breakpoints", e)
+					false
+				}
+		}
+	}
 
 	fun list(): List<Breakpoint> = breakpoints
 
@@ -206,6 +305,21 @@ class StatementBreakpoints(
 			clientLost = lost
 			updateStranded()
 		}
+		clientKnown.countDown()
+	}
+
+	/** A client other than Code on the Go's process, or before it has said so, used the breakpoints: it can resume a statement. */
+	fun clientSeen() = clientKnown.countDown()
+
+	/** False if nobody has been heard from in time, so that nobody could resume a statement. */
+	private fun hasClient(): Boolean {
+		val deadline = clientDeadline ?: return true
+		if (awaitUninterruptibly(clientKnown, deadline)) return true
+		synchronized(lock) {
+			if (!clientMissed) log("no client yet, so statements that match a saved breakpoint run; logged once", null)
+			clientMissed = true
+		}
+		return false
 	}
 
 	/** Call with [lock] held, after any change of [pauses] or [clientLost]. */
@@ -223,10 +337,11 @@ class StatementBreakpoints(
 		sqlite3: Long,
 	) {
 		val (breakpoint, access) = firstMatch(database, sql, sqlite3) ?: return
+		if (!hasClient()) return
 		val main = onMainThread()
 		val pause =
 			synchronized(lock) {
-				// Removed since it was read: nobody expects a pause from it any more.
+				// Removed or turned off since it was read: nobody expects a pause from it any more.
 				if (breakpoint !in breakpoints) return
 				if (clientLost && !stranded) return
 				val statement =
@@ -246,7 +361,7 @@ class StatementBreakpoints(
 					updateStranded()
 				}
 			}
-		await(pause, breakpoint.autoResumeMs)
+		awaitUninterruptibly(pause.resumed, breakpoint.autoResumeMs?.let { System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(it) })
 		val failure =
 			synchronized(lock) {
 				pauses.remove(pause.statement.id)
@@ -265,6 +380,7 @@ class StatementBreakpoints(
 		// Asked for at most once a statement, and only if a breakpoint gets as far as its table condition.
 		var accesses: List<TableAccess>? = null
 		for (breakpoint in breakpoints) {
+			if (!breakpoint.active) continue
 			if (!breakpoint.includeLibraryDatabases && File(database).name in LIBRARY_DATABASES) continue
 			try {
 				if (breakpoint.sqlPattern?.containsMatchIn(sql) == false) continue
@@ -293,25 +409,34 @@ class StatementBreakpoints(
 			emptyList()
 		}
 
-	/** An interrupt of the app's thread does not end the pause; the thread finds its flag set afterwards, as without one. */
-	private fun await(
-		pause: Pause,
-		autoResumeMs: Long?,
-	) {
-		val deadline = autoResumeMs?.let { System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(it) }
+	/**
+	 * An interrupt of the app's thread does not end the wait; the thread finds its flag set afterwards, as without one.
+	 * [deadline] is in System.nanoTime(). Returns whether [latch] opened by then.
+	 */
+	private fun awaitUninterruptibly(
+		latch: CountDownLatch,
+		deadline: Long?,
+	): Boolean {
 		var interrupted = false
-		while (true) {
-			try {
-				if (deadline == null) pause.resumed.await() else pause.resumed.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
-				break
-			} catch (e: InterruptedException) {
-				interrupted = true
+		try {
+			while (true) {
+				try {
+					if (deadline != null) return latch.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+					latch.await()
+					return true
+				} catch (e: InterruptedException) {
+					interrupted = true
+				}
 			}
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt()
 		}
-		if (interrupted) Thread.currentThread().interrupt()
 	}
 
 	companion object {
+		/** How long after [restore] a match waits for a client. Less than the 10 s after which Android can kill an app that is starting. */
+		const val CLIENT_WAIT_MS = 5_000L
+
 		/** Databases a library creates, by file name, and the library. */
 		val LIBRARY_DATABASES = mapOf("androidx.work.workdb" to "androidx.work")
 	}
