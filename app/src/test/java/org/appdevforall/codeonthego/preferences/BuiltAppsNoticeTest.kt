@@ -35,6 +35,7 @@ class BuiltAppsNoticeTest {
 		assertThat(warnings.children.map { it.javaClass })
 			.containsExactly(
 				DialogsWarning::class.java,
+				ErrorBoxWarning::class.java,
 				ScreenReaderWarning::class.java,
 				StoppedAppNotice::class.java,
 				BuiltAppsNotice::class.java,

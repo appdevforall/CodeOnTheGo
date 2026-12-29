@@ -21,6 +21,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Looper
 import android.os.UserManager
+import androidx.activity.ComponentActivity
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.common.truth.Truth.assertThat
@@ -63,14 +64,16 @@ class TelemetryOffTest {
 		SecurityPreferences.instantWipeEnabled = false
 	}
 
-	// Turning Instant Hide on opens the practice screen, which needs a screen to start from.
-	private fun screen(): Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+	// Turning Instant Hide on opens its rehearsal, which needs a screen to start from and to answer.
+	private fun screen(): ComponentActivity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
 
 	@Test
-	fun `turning Instant Hide on in Settings records telemetry as declined`() {
-		val preference = InstantHidePreference().onCreateView(screen())
+	fun `turning Instant Hide on in Settings, once rehearsed, records telemetry as declined`() {
+		val screen = screen()
 
-		preference.callChangeListener(true)
+		InstantHidePreference().onCreateView(screen).callChangeListener(true)
+		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.GRANTED)
+		shadowOf(screen).receiveResult(shadowOf(screen).nextStartedActivityForResult.intent, Activity.RESULT_OK, null)
 
 		assertThat(StatPreferences.telemetryConsent).isEqualTo(TelemetryConsent.DECLINED)
 	}

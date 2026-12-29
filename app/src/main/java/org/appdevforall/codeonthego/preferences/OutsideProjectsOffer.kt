@@ -2,7 +2,6 @@ package org.appdevforall.codeonthego.preferences
 
 import android.app.Dialog
 import android.content.Context
-import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.lifecycleScope
@@ -68,7 +67,7 @@ internal object OutsideProjectsOffer {
 	 */
 	fun show(
 		context: Context,
-		then: () -> Unit,
+		then: () -> Unit = {},
 	) {
 		runCatching { SecurityPreferences.instantWipeOfferPending = true }
 		present(context, then)
@@ -77,7 +76,7 @@ internal object OutsideProjectsOffer {
 	/** Shows again, while Instant Wipe is on, an offer the screen lost before the user answered it. */
 	fun showIfPending(
 		context: Context,
-		then: () -> Unit,
+		then: () -> Unit = {},
 	) {
 		val pending = runCatching { SecurityPreferences.instantWipeEnabled && SecurityPreferences.instantWipeOfferPending }
 		if (pending.getOrDefault(false)) present(context, then)
@@ -185,7 +184,4 @@ internal object OutsideProjectsOffer {
 	private fun real(dir: File): File = runCatching { dir.canonicalFile }.getOrDefault(dir)
 
 	private fun dao(context: Context) = RecentProjectRoomDatabase.getDatabase(context.applicationContext, MainScope()).recentProjectDao()
-
-	private fun activityOf(context: Context): ComponentActivity? =
-		generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<ComponentActivity>().firstOrNull()
 }

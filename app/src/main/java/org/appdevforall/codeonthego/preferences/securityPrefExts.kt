@@ -18,14 +18,16 @@
 package org.appdevforall.codeonthego.preferences
 
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.BulletSpan
 import android.widget.TextView
+import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -39,6 +41,7 @@ import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.WipePracticeActivity
 import org.appdevforall.codeonthego.security.WiperLink
+import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_SECURITY
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -87,6 +90,7 @@ class SecurityWarnings(
 ) : IPreferenceGroup() {
 	init {
 		addPreference(DialogsWarning())
+		addPreference(ErrorBoxWarning())
 		addPreference(ScreenReaderWarning())
 		addPreference(StoppedAppNotice())
 		addPreference(BuiltAppsNotice())
@@ -96,8 +100,7 @@ class SecurityWarnings(
 
 /**
  * Says to close a popup menu or list before either gesture: a popup has no `Window` to hook, so the watcher
- * never sees touches on it. Dialogs are hooked (ADFA-7657); see security/README.md for the exceptions. Bold
- * and red, so it is not read past.
+ * never sees touches on it. Dialogs are hooked (ADFA-7657); see security/README.md for the exceptions.
  */
 @Parcelize
 class DialogsWarning(
@@ -105,28 +108,66 @@ class DialogsWarning(
 	override val title: Int = R.string.idepref_security_dialogs_title,
 	override val summary: Int? = R.string.idepref_security_dialogs_summary,
 ) : SimplePreference() {
-	override fun onCreatePreference(context: Context): Preference =
-		object : Preference(context) {
-			override fun onBindViewHolder(holder: PreferenceViewHolder) {
-				super.onBindViewHolder(holder)
-				for (id in listOf(android.R.id.title, android.R.id.summary)) {
-					val text = holder.findViewById(id) as? TextView ?: continue
-					text.setTextColor(ContextCompat.getColor(text.context, R.color.security_warning))
-					text.setTypeface(text.typeface, Typeface.BOLD)
-					text.maxLines = Int.MAX_VALUE
-				}
-			}
-		}.apply { isSelectable = false }
+	override fun onCreatePreference(context: Context): Preference = redNotice(context)
 }
 
-/** A row of text that shows all of its summary, for the reason [wholeSummarySwitch] does, and is not a button. */
-private fun wholeSummaryNotice(context: Context): Preference =
+/**
+ * Says to keep off the editor's error box, a popup too, which opens by itself above the cursor's line and
+ * is nearly as wide as the screen.
+ */
+@Parcelize
+class ErrorBoxWarning(
+	override val key: String = "idepref_security_errorBox",
+	override val title: Int = R.string.idepref_security_errorBox_title,
+	override val summary: Int? = R.string.idepref_security_errorBox_summary,
+) : SimplePreference() {
+	override fun onCreatePreference(context: Context): Preference = redNotice(context)
+}
+
+/** A row of bold red text, so it is not read past; not a button. */
+private fun redNotice(context: Context): Preference =
 	object : Preference(context) {
 		override fun onBindViewHolder(holder: PreferenceViewHolder) {
 			super.onBindViewHolder(holder)
-			(holder.findViewById(android.R.id.summary) as? TextView)?.maxLines = Int.MAX_VALUE
+			for (id in listOf(android.R.id.title, android.R.id.summary)) {
+				val text = holder.findViewById(id) as? TextView ?: continue
+				text.setTextColor(ContextCompat.getColor(text.context, R.color.security_warning))
+				text.setTypeface(text.typeface, Typeface.BOLD)
+				text.maxLines = Int.MAX_VALUE
+			}
 		}
 	}.apply { isSelectable = false }
+
+/** A row of text that shows all of [summary] with its styles, for the reason [wholeSummarySwitch] does, and is not a button. */
+private fun wholeSummaryNotice(
+	context: Context,
+	@StringRes summary: Int,
+): Preference =
+	object : Preference(context) {
+		override fun onBindViewHolder(holder: PreferenceViewHolder) {
+			super.onBindViewHolder(holder)
+			showWholeSummary(holder, summary)
+		}
+	}.apply { isSelectable = false }
+
+/**
+ * Shows [summary] in the row with every line, its bold and italics, and a bullet for each line that starts
+ * with "- ". The standard row stops at ten lines, and [BasePreference] sets a summary as plain text.
+ */
+private fun showWholeSummary(
+	holder: PreferenceViewHolder,
+	@StringRes summary: Int,
+) {
+	val view = holder.findViewById(android.R.id.summary) as? TextView ?: return
+	view.maxLines = Int.MAX_VALUE
+	view.text = bulleted(styledText(view.context, summary), view)
+}
+
+/** The string [text] with its escaped b and i tags as bold and italics. */
+private fun styledText(
+	context: Context,
+	@StringRes text: Int,
+): CharSequence = HtmlCompat.fromHtml(context.getString(text).replace("\n", "<br>"), HtmlCompat.FROM_HTML_MODE_COMPACT)
 
 /** Says that a screen reader can take the taps and the circle: one turned on after arming gets no warning of its own. */
 @Parcelize
@@ -135,7 +176,8 @@ class ScreenReaderWarning(
 	override val title: Int = R.string.idepref_security_screenReader_title,
 	override val summary: Int? = R.string.idepref_security_screenReader_summary,
 ) : SimplePreference() {
-	override fun onCreatePreference(context: Context): Preference = wholeSummaryNotice(context)
+	override fun onCreatePreference(context: Context): Preference =
+		wholeSummaryNotice(context, R.string.idepref_security_screenReader_summary)
 }
 
 /** Says that the screen-off trigger needs the app running, which Android decides once the user has left it. */
@@ -145,13 +187,14 @@ class StoppedAppNotice(
 	override val title: Int = R.string.idepref_security_stoppedApp_title,
 	override val summary: Int? = R.string.idepref_security_stoppedApp_summary,
 ) : SimplePreference() {
-	override fun onCreatePreference(context: Context): Preference = wholeSummaryNotice(context)
+	override fun onCreatePreference(context: Context): Preference =
+		wholeSummaryNotice(context, R.string.idepref_security_stoppedApp_summary)
 }
 
 /**
  * Says that the apps the user built and installed stay in view, and to uninstall them: each is an app of
  * its own, and Android lets one app uninstall another only once the user confirms. Also that the app
- * stays, as the game. One bullet per line of the summary.
+ * stays, as the game.
  */
 @Parcelize
 class BuiltAppsNotice(
@@ -160,37 +203,43 @@ class BuiltAppsNotice(
 	override val summary: Int? = R.string.idepref_security_builtApps_summary,
 ) : SimplePreference() {
 	override fun onCreatePreference(context: Context): Preference =
-		object : Preference(context) {
-			override fun onBindViewHolder(holder: PreferenceViewHolder) {
-				super.onBindViewHolder(holder)
-				val text = holder.findViewById(android.R.id.summary) as? TextView ?: return
-				// The standard row cuts a summary at 10 lines, which this one passes at twice the font size.
-				text.maxLines = Int.MAX_VALUE
-				text.text = bulleted(text.text, text)
-			}
-		}.apply { isSelectable = false }
+		wholeSummaryNotice(context, R.string.idepref_security_builtApps_summary)
 }
 
-/** Each line of [lines] as a bullet in [view]'s text color; a line that wraps stays indented under its bullet. */
+/**
+ * [text], styles kept, with each line that starts with "- " as a bullet in [view]'s text color; a line that
+ * wraps stays indented under its bullet.
+ */
 internal fun bulleted(
-	lines: CharSequence,
+	text: CharSequence,
 	view: TextView,
 ): CharSequence {
 	val dp = view.resources.displayMetrics.density
 	val out = SpannableStringBuilder()
-	lines.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
-		if (out.isNotEmpty()) out.append('\n')
+	var from = 0
+	while (from <= text.length) {
+		val to = text.indexOf('\n', from).let { if (it < 0) text.length else it }
+		// Not split(): it returns plain strings.
+		val line = text.subSequence(from, to).trim()
+		if (from > 0) out.append('\n')
 		val start = out.length
-		out.append(line)
-		out.setSpan(
-			BulletSpan((8 * dp).toInt(), view.currentTextColor, (3 * dp).toInt()),
-			start,
-			out.length,
-			Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-		)
+		if (line.startsWith(BULLET)) {
+			out.append(line.subSequence(BULLET.length, line.length))
+			out.setSpan(
+				BulletSpan((8 * dp).toInt(), view.currentTextColor, (3 * dp).toInt()),
+				start,
+				out.length,
+				Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+			)
+		} else {
+			out.append(line)
+		}
+		from = to + 1
 	}
 	return out
 }
+
+private const val BULLET = "- "
 
 /** Says the projects folder keeps its name in shared storage, where any Files app shows it while hidden. */
 @Parcelize
@@ -203,16 +252,32 @@ class ProjectsFolderNotice(
 }
 
 /**
- * A switch that shows all of its summary. The standard row stops at ten lines, and at a large font size
- * a security switch's summary runs near that, with the feature's limits at its end.
+ * A switch that shows all of [summary] with its styles. The standard row stops at ten lines, which a security
+ * switch's summary passes.
  */
-private fun wholeSummarySwitch(context: Context): androidx.preference.SwitchPreference =
+private fun wholeSummarySwitch(
+	context: Context,
+	@StringRes summary: Int,
+): androidx.preference.SwitchPreference =
 	object : androidx.preference.SwitchPreference(context) {
 		override fun onBindViewHolder(holder: PreferenceViewHolder) {
 			super.onBindViewHolder(holder)
-			(holder.findViewById(android.R.id.summary) as? TextView)?.maxLines = Int.MAX_VALUE
+			showWholeSummary(holder, summary)
 		}
 	}
+
+/** Says that the feature is off because its rehearsal was not finished. */
+private fun showRehearsalUnfinished(
+	context: Context,
+	@StringRes title: Int,
+	@StringRes message: Int,
+) {
+	MaterialAlertDialogBuilder(context)
+		.setTitle(title)
+		.setMessage(message)
+		.setPositiveButton(android.R.string.ok, null)
+		.show()
+}
 
 @Parcelize
 class InstantHide(
@@ -220,10 +285,21 @@ class InstantHide(
 	override val title: Int = R.string.idepref_security_instantHide_title,
 	override val summary: Int? = R.string.idepref_security_instantHide_summary,
 ) : SwitchPreference() {
+	@IgnoredOnParcel
+	private var rehearsal: Rehearsal? = null
 
 	override fun onCreatePreference(context: Context): Preference {
-		val pref = wholeSummarySwitch(context)
+		val pref = wholeSummarySwitch(context, R.string.idepref_security_instantHide_summary)
 		pref.isChecked = SecurityPreferences.instantHideEnabled
+		rehearsal =
+			Rehearsal(context, HidePracticeActivity::class.java) { finished ->
+				if (finished) {
+					setArmed(context, true)
+					pref.isChecked = true
+				} else {
+					showRehearsalUnfinished(context, R.string.instant_hide_unfinished_title, R.string.instant_hide_unfinished_message)
+				}
+			}
 		return pref
 	}
 
@@ -244,12 +320,13 @@ class InstantHide(
 					.setTitle(R.string.instant_hide_screen_reader_title)
 					.setMessage(R.string.idepref_security_screenReader_summary)
 					.setNegativeButton(android.R.string.cancel, null)
-					.setPositiveButton(R.string.instant_hide_turn_on_anyway) { _, _ ->
-						(preference as? androidx.preference.SwitchPreference)?.isChecked = true
-						setArmed(context, true)
-					}.show()
+					.setPositiveButton(R.string.instant_hide_turn_on_anyway) { _, _ -> rehearsal?.start() }
+					.show()
 				return false
 			}
+			// Off until the user has made both gestures in a safe rehearsal (nothing is hidden there).
+			rehearsal?.start()
+			return false
 		}
 		setArmed(context, newValue as Boolean? ?: SecurityPreferences.instantHideEnabled)
 		return true
@@ -266,10 +343,6 @@ class InstantHide(
 		// window can stay resumed beside it, and would otherwise get FLAG_SECURE and its triggers only on
 		// its next resume. Also clears both at once when the user turns it back off.
 		InstantHide.armedChanged()
-		if (on) {
-			// Offer a safe rehearsal of the eyes-free hide and exit gestures (nothing is hidden there).
-			context.startActivity(Intent(context, HidePracticeActivity::class.java))
-		}
 	}
 }
 
@@ -279,17 +352,36 @@ class InstantWipe(
 	override val title: Int = R.string.idepref_security_instantWipe_title,
 	override val summary: Int? = R.string.idepref_security_instantWipe_summary,
 ) : SwitchPreference() {
+	@IgnoredOnParcel
+	private var rehearsal: Rehearsal? = null
 
 	override fun onCreatePreference(context: Context): Preference {
-		val pref = wholeSummarySwitch(context)
+		val pref = wholeSummarySwitch(context, R.string.idepref_security_instantWipe_summary)
 		pref.isChecked = SecurityPreferences.instantWipeEnabled
 		// An offer the screen lost before it was answered comes back.
-		OutsideProjectsOffer.showIfPending(context) { practice(context) }
+		OutsideProjectsOffer.showIfPending(context)
+		rehearsal =
+			Rehearsal(context, WipePracticeActivity::class.java) { finished ->
+				if (finished) {
+					arm(context)
+					pref.isChecked = true
+				} else {
+					showRehearsalUnfinished(context, R.string.instant_wipe_unfinished_title, R.string.instant_wipe_unfinished_message)
+				}
+			}
 		return pref
 	}
 
-	// A safe rehearsal of the irreversible gesture (nothing is wiped there).
-	private fun practice(context: Context) = context.startActivity(Intent(context, WipePracticeActivity::class.java))
+	private fun arm(context: Context) {
+		SecurityPreferences.instantWipeEnabled = true
+		WiperLink.bind(context)
+		DisguiseLink.update(context)
+		// A clone where a wipe would leave it stops, and its work goes.
+		StoppedClonesNotice.show(context, RunningClones.stopOutside(projectsRoot()))
+		TelemetryOff.apply()
+		CredentialProtectedApplicationLoader.eraseCrashLog()
+		OutsideProjectsOffer.show(context)
+	}
 
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		val switch = preference as? androidx.preference.SwitchPreference
@@ -308,35 +400,27 @@ class InstantWipe(
 			return false
 		}
 		// Arming is destructive and has no per-trigger confirmation, so gate it behind an explicit,
-		// non-dismissable warning. Reject the toggle now; only the dialog's positive button actually
-		// arms and re-checks the switch.
+		// non-dismissable warning. Reject the toggle now; only the rehearsal that the dialog's positive
+		// button starts, once finished, arms and re-checks the switch.
 		val context = preference.context
 		// A screen reader takes the circle, the only way to wipe. Said first in the same warning, not in a
 		// dialog before it.
-		val message =
+		val parts =
 			listOfNotNull(
 				R.string.idepref_security_screenReader_summary
 					.takeIf { GestureDetectorHelper.isTouchExplorationOn(context) }
 					?.let(context::getString),
-				context.getString(R.string.instant_wipe_arm_message),
+				styledText(context, R.string.instant_wipe_arm_message),
 				pinnedShortcutsWarning(context),
-			).joinToString("\n\n")
+			)
+		// Not joinToString(): it drops the styles.
+		val message = parts.drop(1).fold(parts.first()) { all, part -> TextUtils.concat(all, "\n\n", part) }
 		MaterialAlertDialogBuilder(context)
 			.setTitle(R.string.instant_wipe_arm_title)
 			.setMessage(message)
 			.setCancelable(false)
 			.setNegativeButton(android.R.string.cancel) { _, _ -> switch?.isChecked = false }
-			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->
-				SecurityPreferences.instantWipeEnabled = true
-				switch?.isChecked = true
-				WiperLink.bind(preference.context)
-				DisguiseLink.update(preference.context)
-				// A clone where a wipe would leave it stops, and its work goes.
-				StoppedClonesNotice.show(preference.context, RunningClones.stopOutside(projectsRoot()))
-				TelemetryOff.apply()
-				CredentialProtectedApplicationLoader.eraseCrashLog()
-				OutsideProjectsOffer.show(preference.context) { practice(preference.context) }
-			}
+			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ -> rehearsal?.start() }
 			.show()
 		return false
 	}

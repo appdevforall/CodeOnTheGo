@@ -22,9 +22,9 @@ import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
 
 /**
- * Full-screen host for the safe Instant Hide gesture rehearsal (ADFA-40), launched when the user arms
- * Instant Hide. Shows a [HidePracticeOverlayView] and finishes once both gestures are rehearsed (or on
- * back). It is [InstantHide.GesturesExempt], so the real hide triggers do not fire here and practice
+ * Full-screen host for the safe Instant Hide gesture rehearsal (ADFA-40), launched when the user turns
+ * Instant Hide on. Shows a [HidePracticeOverlayView] and finishes once both gestures are rehearsed, with
+ * RESULT_OK, or on back, with RESULT_CANCELED: Settings turns the feature on only for the first. It is [InstantHide.GesturesExempt], so the real hide triggers do not fire here and practice
  * never engages the disguise for real.
  */
 class HidePracticeActivity :
@@ -38,6 +38,6 @@ class HidePracticeActivity :
 					ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 			}
 		setContentView(overlay)
-		overlay.startPractice { finish() }
+		overlay.startPractice(onRecognized = { setResult(RESULT_OK) }) { finish() }
 	}
 }
