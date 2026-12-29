@@ -5,6 +5,7 @@ import android.content.DialogInterface
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Looper
+import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -82,6 +83,34 @@ class InstantWipeArmingTest {
 		(warning as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
 		shadowOf(Looper.getMainLooper()).idle()
 		return screen
+	}
+
+	private fun armingWarning(screenReader: Boolean): Dialog {
+		val screen = Robolectric.buildActivity(Screen::class.java).setup().get()
+		shadowOf(screen.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(screenReader)
+		val before = ShadowDialog.getShownDialogs().size
+		assertThat(InstantWipe().onCreateView(screen).callChangeListener(true)).isFalse()
+		val warning = awaitDialog(null)
+		assertThat(ShadowDialog.getShownDialogs()).hasSize(before + 1)
+		assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
+		return warning
+	}
+
+	@Test
+	fun `with a screen reader on, the one warning before Instant Wipe turns on says the circle may not work`() {
+		val warning = armingWarning(screenReader = true)
+
+		assertThat(warning.message()).contains("the circle may not work")
+		assertThat(warning.message()).contains("There is no confirmation and no undo")
+
+		(warning as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+		shadowOf(Looper.getMainLooper()).idle()
+		assertThat(SecurityPreferences.instantWipeEnabled).isTrue()
+	}
+
+	@Test
+	fun `with no screen reader, the warning before Instant Wipe turns on does not mention one`() {
+		assertThat(armingWarning(screenReader = false).message()).doesNotContain("screen reader")
 	}
 
 	@Test

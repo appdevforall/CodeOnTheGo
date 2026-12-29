@@ -124,7 +124,7 @@ private fun wholeSummaryNotice(context: Context): Preference =
 		}
 	}.apply { isSelectable = false }
 
-/** Says that a screen reader can take the gestures: one turned on after arming gets no warning of its own. */
+/** Says that a screen reader can take the taps and the circle: one turned on after arming gets no warning of its own. */
 @Parcelize
 class ScreenReaderWarning(
 	override val key: String = "idepref_security_screenReader",
@@ -296,9 +296,16 @@ class InstantWipe(
 		// Arming is destructive and has no per-trigger confirmation, so gate it behind an explicit,
 		// non-dismissable warning. Reject the toggle now; only the dialog's positive button actually
 		// arms and re-checks the switch.
+		// A screen reader takes the circle, the only way to wipe. Said first in the same warning, not in a
+		// dialog before it.
+		val message =
+			listOfNotNull(
+				R.string.idepref_security_screenReader_summary.takeIf { GestureDetectorHelper.isTouchExplorationOn(preference.context) },
+				R.string.instant_wipe_arm_message,
+			).joinToString("\n\n") { preference.context.getString(it) }
 		MaterialAlertDialogBuilder(preference.context)
 			.setTitle(R.string.instant_wipe_arm_title)
-			.setMessage(R.string.instant_wipe_arm_message)
+			.setMessage(message)
 			.setCancelable(false)
 			.setNegativeButton(android.R.string.cancel) { _, _ -> switch?.isChecked = false }
 			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ ->

@@ -73,7 +73,7 @@ wants the platform's five-point feature, the only one above two points, or three
 any IDE screen since the app started, for a screen that tracks three or four points or under-declares.
 With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
 reader handles touches itself, so the app may not see the taps that hide and exit. One turned on after
-arming gets no such question; Settings always says to turn it off before using the taps
+arming gets no such question; Settings always says to turn it off before using the taps or the circle
 (`ScreenReaderWarning`), which also gets a user stuck in the game out.
 
 ## The IDE ends behind the disguise
@@ -427,6 +427,11 @@ A three-finger tap on a floating window needs all three fingers on that window: 
 beside it to whatever is behind. A small or minimized one may have no room; turn the phone face down
 instead. The debugger's floating toolbar shows only its buttons, no code, so it has neither the tap nor
 `FLAG_SECURE`.
+
+With touch exploration on, as with TalkBack, Android turns a one-finger drag into hover events, so the
+circle, the only way to wipe, is not seen and nothing is deleted, in the game too. The warning shown as
+Instant Wipe is turned on says so first if a screen reader is on then; one turned on later gets only the
+Settings text (`ScreenReaderWarning`). Hover events are not read for a circle.
 
 A wipe circle on a floating window has only to start on its content: Android sends that finger's whole
 stroke to the window, past its edges too. Started on the title bar of a window that is not maximized, it

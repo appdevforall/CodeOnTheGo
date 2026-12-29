@@ -21,11 +21,12 @@
 	<string name="idepref_security_dialogs_title">Close dialogs first</string>
 	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle do not work while a dialog or menu is open. Close
 		the dialog or menu first with Back, or with the dialog\'s Cancel button.</string>
-	<!-- Below the switches, always shown, and the message of the warning when the switch is turned on with a screen reader
-		on. -->
+	<!-- Below the switches, always shown, and in the warning when either switch is turned on with a screen reader on. The
+		circle is Instant Wipe's gesture. -->
 	<string name="idepref_security_screenReader_title">Turn off screen readers first</string>
-	<string name="idepref_security_screenReader_summary">While TalkBack or another screen reader is on, the three-finger taps may not work,
-		and you may be unable to return from the puzzle game to the IDE. Turn off the screen reader before you use the taps.</string>
+	<string name="idepref_security_screenReader_summary">While TalkBack or another screen reader is on, the three-finger taps and the circle
+		may not work. Then you may be unable to return from the puzzle game to the IDE, and Instant Wipe deletes nothing. Turn
+		off the screen reader before you use the taps or the circle.</string>
 	<!-- Below the switches, always shown: once the user leaves the app, Android may pause or stop its process, and the screen-off
 		trigger with it. -->
 	<string name="idepref_security_stoppedApp_title">Hide before you leave the app</string>
