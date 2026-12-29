@@ -42,9 +42,10 @@
 	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation. It says "delete", not "securely
 		erase": nothing is overwritten. -->
 	<string name="instant_wipe_arm_title">Enable Instant Wipe?</string>
-	<string name="instant_wipe_arm_message">While Instant Wipe is on, drawing a full circle anywhere in the app at once deletes all your
-		projects and everything else the app keeps, including the terminal\'s files, SSH keys, and Git logins and
-		settings. There is no confirmation and no undo. The app then stays a puzzle game. To use the IDE again,
+	<string name="instant_wipe_arm_message">While Instant Wipe is on, drawing a full circle anywhere in the app, or on one of its floating
+		windows over another app, at once deletes all your projects and everything else the app keeps, including the
+		terminal\'s files, SSH keys, and Git logins and settings. There is no confirmation and no undo. The app then
+		stays a puzzle game. To use the IDE again,
 		uninstall Code on the Go, then install Code on the Go again. The phone\'s app settings still show the name
 		Code on the Go, so a competent investigator can find the app.</string>
 	<string name="instant_wipe_arm_confirm">Enable</string>

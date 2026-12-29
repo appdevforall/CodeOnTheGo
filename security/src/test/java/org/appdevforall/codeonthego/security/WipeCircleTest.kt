@@ -160,12 +160,34 @@ class WipeCircleTest {
 	}
 
 	@Test
-	fun `a circle on a floating window beside an exempt screen, or with Instant Wipe off, does not wipe`() {
+	fun `a circle on a floating window beside an exempt screen does not wipe until that screen stops`() {
 		val exempt = Robolectric.buildActivity(ExemptActivity::class.java).setup()
 		circleOnFloatingWindow()
-		exempt.pause()
+		assertThat(app.triggers).isEqualTo(0)
 
+		// Paused but still on show, as beside another app in split screen.
+		exempt.pause()
+		circleOnFloatingWindow()
+		assertThat(app.triggers).isEqualTo(0)
+
+		exempt.stop()
+		circleOnFloatingWindow()
+		assertThat(app.triggers).isEqualTo(1)
+	}
+
+	@Test
+	fun `a circle on a floating window beside a paused ordinary screen wipes`() {
+		Robolectric.buildActivity(CountingActivity::class.java).setup().pause()
+
+		circleOnFloatingWindow()
+
+		assertThat(app.triggers).isEqualTo(1)
+	}
+
+	@Test
+	fun `a circle on a floating window with Instant Wipe off does not wipe`() {
 		state.wipeArmed = false
+
 		circleOnFloatingWindow()
 
 		assertThat(app.triggers).isEqualTo(0)

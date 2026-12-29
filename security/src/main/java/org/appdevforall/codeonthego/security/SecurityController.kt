@@ -46,8 +46,11 @@ internal class SecurityController(
 	/** Whether the triggers may fire here now. */
 	val triggersOn: Boolean get() = enabled && gesturesEnabled()
 
-	/** The same for the wipe circle. */
-	val wipeOn: Boolean get() = wipeEnabled && gesturesEnabled()
+	/** From the activity's start to its stop: longer than [resumed], since a paused screen can still show. */
+	var started = false
+
+	/** Whether this is a screen where no gesture counts, and it may be on show. */
+	val exemptShowing: Boolean get() = started && !gesturesEnabled()
 
 	val finishing: Boolean get() = activity.isFinishing
 

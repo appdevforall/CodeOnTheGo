@@ -164,12 +164,11 @@ object InstantHide {
 	fun floatingTouchFilter(windowContext: Context): (MotionEvent, (MotionEvent) -> Boolean) -> Boolean {
 		val detector = GestureDetectorHelper.ThreeFingerTapDetector(windowContext) { hideFrom(resumedScreens()) }
 		val triggersOn = { armed && resumedScreens().let { screens -> screens.isEmpty() || screens.any { it.triggersOn } } }
-		val circle = GestureDetectorHelper.CircleGestureDetector(windowContext) { wipeFrom(resumedScreens()) }
-		val wipeOn = { wipeArmed && resumedScreens().let { screens -> screens.isEmpty() || screens.any { it.wipeOn } } }
+		val circle = GestureDetectorHelper.CircleGestureDetector(windowContext) { wipeFromFloating() }
 		val filter =
 			HideTouchFilter(windowContext, triggersOn) {
 				if (triggersOn()) detector.onTouchEvent(it)
-				if (wipeOn()) circle.onTouchEvent(it)
+				if (floatingWipeOn) circle.onTouchEvent(it)
 			}
 		return { event, dispatch -> filter.pass(event, withheld = true, dispatch) }
 	}
@@ -211,10 +210,15 @@ object InstantHide {
 		if (open.isEmpty()) application?.let(::hide) else open.firstOrNull { it.triggersOn }?.triggerInstantHide()
 	}
 
-	/** As [hideFrom], for the wipe circle on a floating window. */
-	private fun wipeFrom(screens: Collection<SecurityController>) {
-		val open = screens.filterNot { it.finishing }
-		if (open.isEmpty()) application?.let(::wipe) else open.firstOrNull { it.wipeOn }?.triggerInstantWipe()
+	// Stricter than the hide, since a wipe can't be undone: off while an exempt screen is started, not only
+	// resumed. In split screen on Android 9, practice still shows, saying nothing is deleted, once paused.
+	private val floatingWipeOn: Boolean get() = wipeArmed && controllers.values.none { it.exemptShowing }
+
+	/** Wipes from the IDE screen resumed, or from the Application when there is none. */
+	private fun wipeFromFloating() {
+		if (!floatingWipeOn) return
+		val screen = resumedScreens().firstOrNull { !it.finishing }
+		if (screen != null) screen.triggerInstantWipe() else application?.let(::wipe)
 	}
 
 	/** Engages Instant Wipe from [context], an activity or, with none on screen, the Application. */
@@ -389,9 +393,13 @@ object InstantHide {
 			controllers.remove(activity)
 		}
 
-		override fun onActivityStarted(activity: Activity) = Unit
+		override fun onActivityStarted(activity: Activity) {
+			controllers[activity]?.started = true
+		}
 
-		override fun onActivityStopped(activity: Activity) = Unit
+		override fun onActivityStopped(activity: Activity) {
+			controllers[activity]?.started = false
+		}
 
 		override fun onActivitySaveInstanceState(
 			activity: Activity,
