@@ -16,8 +16,8 @@
 		Instant, with no confirmation and no undo.</string>
 	<!-- Heading of the warnings below the switches, naming both features they apply to. -->
 	<string name="idepref_security_warnings_group">Warnings for Instant Hide and Instant Wipe</string>
-	<!-- Below the switches, always shown in bold red: a popup menu or list takes its own touches and has no window the
-		gestures can be read from, so neither gesture is seen until it is closed. Dialogs no longer block them. -->
+	<!-- Below the switches, always shown in bold red: a popup menu or list takes its own touches and has no window the gestures
+		can be read from, so neither gesture is seen until it is closed. Dialogs no longer block them. -->
 	<string name="idepref_security_dialogs_title">Close menus first</string>
 	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle may not work while a menu or list pops up. Close
 		it first with Back. To hide, you can also turn the phone face down.</string>
