@@ -66,7 +66,7 @@ class DexToolEdgeTest {
 		val tiny = File(classesDir, "demo/Tiny.class")
 		check(tiny.setReadable(false)) { "could not revoke read permission" }
 		try {
-			DexTool(File(tempDir, "no-such-d8.jar"), File(tempDir, "android.jar"), minApi = 30).use { tool ->
+			DexTool(File(tempDir, "no-such-d8.jar"), File(tempDir, "android.jar"), minApi = 30, classpath = emptyList()).use { tool ->
 				val result = tool.dex(listOf(classesDir), File(tempDir, "dex"))
 
 				assertThat(result).isInstanceOf(DexTool.Result.Failed::class.java)
@@ -87,7 +87,7 @@ class DexToolEdgeTest {
 		bytes[7] = 99
 		tiny.writeBytes(bytes)
 
-		DexTool(File(tempDir, "no-such-d8.jar"), File(tempDir, "android.jar"), minApi = 30).use { tool ->
+		DexTool(File(tempDir, "no-such-d8.jar"), File(tempDir, "android.jar"), minApi = 30, classpath = emptyList()).use { tool ->
 			val result = tool.dex(listOf(classesDir), File(tempDir, "dex"))
 
 			assertThat(result).isInstanceOf(DexTool.Result.Failed::class.java)
@@ -102,7 +102,7 @@ class DexToolEdgeTest {
 
 		// A missing library archive makes D8 itself fail (CompilationFailedException
 		// through the reflective call) - the daemon must relay the cause's message.
-		DexTool(TestSdk.d8Jar()!!, File(tempDir, "no-such-android.jar"), minApi = 30).use { tool ->
+		DexTool(TestSdk.d8Jar()!!, File(tempDir, "no-such-android.jar"), minApi = 30, classpath = emptyList()).use { tool ->
 			val result = tool.dex(listOf(classesDir), File(tempDir, "dex"))
 
 			assertThat(result).isInstanceOf(DexTool.Result.Failed::class.java)
@@ -119,7 +119,7 @@ class DexToolEdgeTest {
 		val outDir = File(tempDir, "dex").apply { mkdirs() }
 		val stale = File(outDir, "classes2.dex").apply { writeText("stale") }
 
-		DexTool(File(tempDir, "unopened-d8.jar"), File(tempDir, "unopened-android.jar"), minApi = 30).use { tool ->
+		DexTool(File(tempDir, "unopened-d8.jar"), File(tempDir, "unopened-android.jar"), minApi = 30, classpath = emptyList()).use { tool ->
 			val result = tool.dex(listOf(File(tempDir, "empty").apply { mkdirs() }), outDir)
 
 			assertThat(result).isInstanceOf(DexTool.Result.Failed::class.java)
@@ -134,7 +134,7 @@ class DexToolEdgeTest {
 		val outDir = File(tempDir, "dex").apply { mkdirs() }
 		File(outDir, "classes2.dex").writeText("what a bigger earlier payload left")
 
-		DexTool(TestSdk.d8Jar()!!, TestSdk.androidJar()!!, minApi = 30).use { tool ->
+		DexTool(TestSdk.d8Jar()!!, TestSdk.androidJar()!!, minApi = 30, classpath = emptyList()).use { tool ->
 			val result = tool.dex(listOf(classesDir), outDir)
 
 			// Success is only reachable on a single dex, so a leftover second one would have to
@@ -155,7 +155,7 @@ class DexToolEdgeTest {
 		// runs the strip at all.
 		val classesDir = compile("TinyFinal", "public final class TinyFinal", "final-classes")
 
-		DexTool(TestSdk.d8Jar()!!, TestSdk.androidJar()!!, minApi = 30).use { tool ->
+		DexTool(TestSdk.d8Jar()!!, TestSdk.androidJar()!!, minApi = 30, classpath = emptyList()).use { tool ->
 			val result = tool.dex(listOf(classesDir), File(tempDir, "dex")) as DexTool.Result.Success
 
 			val accessFlags = dexClassAccessFlags(result.dexFile)
@@ -217,6 +217,7 @@ class DexToolEdgeTest {
 						"\t\tBuilder(DiagnosticsHandler handler) {\n\t\t\tthis.handler = handler;\n\t\t}\n\n" +
 						"\t\tpublic Builder addProgramFiles(Collection<Path> files) {\n\t\t\treturn this;\n\t\t}\n\n" +
 						"\t\tpublic Builder addLibraryFiles(Collection<Path> files) {\n\t\t\treturn this;\n\t\t}\n\n" +
+						"\t\tpublic Builder addClasspathFiles(Collection<Path> files) {\n\t\t\treturn this;\n\t\t}\n\n" +
 						"\t\tpublic Builder setMinApiLevel(int minApi) {\n\t\t\treturn this;\n\t\t}\n\n" +
 						"\t\tpublic Builder setOutput(Path path, OutputMode mode) {\n\t\t\treturn this;\n\t\t}\n\n" +
 						"\t\tpublic D8Command build() {\n\t\t\treturn new D8Command(handler);\n\t\t}\n\t}\n}\n",
@@ -253,7 +254,7 @@ class DexToolEdgeTest {
 		val fakeD8 = compileFakeD8()
 		val classesDir = compileTinyClass()
 
-		DexTool(fakeD8, File(tempDir, "android.jar"), minApi = 30).use { tool ->
+		DexTool(fakeD8, File(tempDir, "android.jar"), minApi = 30, classpath = emptyList()).use { tool ->
 			val result = tool.dex(listOf(classesDir), File(tempDir, "dex"))
 
 			assertThat(result).isInstanceOf(DexTool.Result.Failed::class.java)
@@ -360,7 +361,7 @@ class DexToolEdgeTest {
 		// the user nothing pointing at the toolchain.
 		val classesDir = compileTinyClass()
 
-		DexTool(d8JarWithoutDexIndexed(), File(tempDir, "android.jar"), minApi = 30).use { tool ->
+		DexTool(d8JarWithoutDexIndexed(), File(tempDir, "android.jar"), minApi = 30, classpath = emptyList()).use { tool ->
 			val result = tool.dex(listOf(classesDir), File(tempDir, "dex"))
 
 			assertThat(result).isInstanceOf(DexTool.Result.Failed::class.java)

@@ -17,7 +17,7 @@
 
 package io.github.rosemoe.sora.widget
 
-import com.itsaky.androidide.editor.ui.IDEEditor
+import org.appdevforall.codeonthego.editor.ui.IDEEditor
 
 /**
  * Search text in editor. As the constructor of [EditorSearcher] is package private, we cannot
@@ -65,9 +65,9 @@ open class IDEEditorSearcher(
 		super.replaceAll(replacement, whenFinished)
 	}
 
-	override fun replaceThis(replacement: String) {
+	override fun replaceCurrentMatch(replacement: String) {
 		markSearching()
-		super.replaceThis(replacement)
+		super.replaceCurrentMatch(replacement)
 	}
 
 	override fun gotoNext(): Boolean {

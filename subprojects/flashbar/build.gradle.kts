@@ -18,8 +18,7 @@
 import com.itsaky.androidide.build.config.BuildConfig
 
 plugins {
-  id("com.android.library")
-  id("kotlin-android")
+  alias(libs.plugins.android.library)
 }
 
 android {
@@ -32,6 +31,7 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.constraintlayout)
   implementation(libs.google.material)
+  implementation(libs.google.flexbox)
 
   implementation(projects.resources)
 }
