@@ -19,7 +19,7 @@ package org.appdevforall.codeonthego.editor.ui
 import org.appdevforall.codeonthego.lsp.models.DiagnosticItem
 
 /**
- * Popup window used to show diagnostic messages.
+ * The box used to show diagnostic messages.
  *
  * @author Akash Yadav
  */

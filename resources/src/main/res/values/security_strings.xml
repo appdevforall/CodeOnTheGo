@@ -29,13 +29,9 @@
 	<!-- Below the switches, always shown in bold red: a popup menu or list takes its own touches and has no window the gestures
 		can be read from, so neither gesture is seen until it is closed. Dialogs no longer block them. -->
 	<string name="idepref_security_dialogs_title">Close menus first</string>
-	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle may not work while a menu, a list or the editor\'s error box
-		is open. Close a menu or list first with Back. To hide, you can also turn the phone face down.</string>
-	<!-- Below the switches, always shown in bold red. The error box is a popup that the editor opens by itself when the
-		cursor is on a line with an error. The error bar at the top of a screen does not block the gestures. -->
-	<string name="idepref_security_errorBox_title">Avoid the error box in the editor</string>
-	<string name="idepref_security_errorBox_summary">We can\'t detect the circle or the three-finger tap if a finger starts in the error
-		box, which opens above a line with an error. Dismiss the box or start outside the box.</string>
+	<string name="idepref_security_dialogs_summary">The three-finger tap and the circle may not work while a menu or a list is open. Close the menu
+		or
+		list first with Back. To hide, you can also turn the phone face down.</string>
 	<!-- Below the switches, always shown, and in the warning when either switch is turned on with a screen reader on. The
 		circle is Instant Wipe's gesture. -->
 	<string name="idepref_security_screenReader_title">Turn off screen readers first</string>

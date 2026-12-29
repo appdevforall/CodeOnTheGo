@@ -96,7 +96,6 @@ class SecurityWarnings(
 	init {
 		if (children.isEmpty()) {
 			addPreference(DialogsWarning())
-			addPreference(ErrorBoxWarning())
 			addPreference(ScreenReaderWarning())
 			addPreference(StoppedAppNotice())
 			addPreference(BuiltAppsNotice())
@@ -114,19 +113,6 @@ class DialogsWarning(
 	override val key: String = "idepref_security_dialogs",
 	override val title: Int = R.string.idepref_security_dialogs_title,
 	override val summary: Int? = R.string.idepref_security_dialogs_summary,
-) : SimplePreference() {
-	override fun onCreatePreference(context: Context): Preference = redNotice(context)
-}
-
-/**
- * Says to keep off the editor's error box, a popup too, which opens by itself above the cursor's line and
- * is nearly as wide as the screen.
- */
-@Parcelize
-class ErrorBoxWarning(
-	override val key: String = "idepref_security_errorBox",
-	override val title: Int = R.string.idepref_security_errorBox_title,
-	override val summary: Int? = R.string.idepref_security_errorBox_summary,
 ) : SimplePreference() {
 	override fun onCreatePreference(context: Context): Preference = redNotice(context)
 }

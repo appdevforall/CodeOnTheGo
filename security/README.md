@@ -30,9 +30,9 @@ large screen included.
   and on its dialogs). A dialog is a window of its own: `InstantHide` learns of each one through
   [Curtains](https://github.com/square/curtains), which LeakCanary also uses, and feeds its touches to
   the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
-  completion list or its error box) has no `Window` to hook, so a tap on one does nothing; the Security page warns
-  in bold red that an open menu may block the hide (`DialogsWarning`), and to keep off the error box
-  (`ErrorBoxWarning`), which opens by itself above the cursor's line, nearly as wide as the screen. With one
+  completion list) has no `Window` to hook, so a tap on one does nothing; the Security page warns
+  in bold red that an open menu may block the hide (`DialogsWarning`). The editor's error box and its parameter
+  hints are views in the editor's own window (`BaseEditorWindow`), so both gestures work on them. With one
   of three fingers on a popup, the other two still click what is under them. A dialog built on a context
   that is not an activity belongs to no activity, so it behaves as a popup. Curtains reaches the app's
   windows through hidden APIs; if a future Android blocks them, dialogs behave as popups too.
@@ -493,7 +493,7 @@ moves the window instead.
 A phone setting for three-finger gestures turned on after Instant Hide can still take the exit gesture from the
 game. Turning that setting off again gives the gesture back.
 
-The three-finger tap and the wipe circle are not seen on a popup menu, dropdown, completion list or error box (see
+The three-finger tap and the wipe circle are not seen on a popup menu, dropdown or completion list (see
 Three-finger tap above); a dialog, a bottom sheet included, no longer blocks them. The screen-off and
 face-down triggers still hide over a popup; nothing else wipes. The Security page says so in bold red,
 and to close it first with Back, or turn the phone face down to hide (`DialogsWarning`).
