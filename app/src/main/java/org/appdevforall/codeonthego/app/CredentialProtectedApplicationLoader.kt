@@ -11,9 +11,11 @@ import androidx.core.os.LocaleListCompat
 import androidx.work.WorkManager
 import com.google.android.material.color.DynamicColors
 import io.sentry.Sentry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.activities.CrashHandlerActivity
@@ -130,7 +132,7 @@ internal object CredentialProtectedApplicationLoader :
 				EventBus.getDefault().register(this)
 			}
 
-			greetDebuggedApps()
+			greetDebuggedApps(app)
 
 			// Before plugins load, since they can open WebViews. Not in the device protected phase:
 			// this starts the WebView engine, whose data is in credential protected storage.
@@ -180,12 +182,20 @@ internal object CredentialProtectedApplicationLoader :
 		}
 	}
 
-	/** Early in [load]: an app stopped at an SQL breakpoint may be counting down the seconds until it is ended. */
-	private fun greetDebuggedApps() {
-		try {
-			get<DebuggerEndpointRepository>().greetReportedApps()
-		} catch (e: Exception) {
-			logger.error("Could not greet the apps with a SQLite debugger", e)
+	/**
+	 * Early in [load]: an app stopped at an SQL breakpoint may be counting down the seconds until it is ended. Waits
+	 * for a screen, since a broadcast can start this process with no user to resume what an app pauses.
+	 */
+	private fun greetDebuggedApps(app: IDEApplication) {
+		app.coroutineScope.launch(Dispatchers.Default) {
+			try {
+				app.foregroundActivityState.first { it != null }
+				get<DebuggerEndpointRepository>().greetReportedApps()
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Exception) {
+				logger.error("Could not greet the apps with a SQLite debugger", e)
+			}
 		}
 	}
 

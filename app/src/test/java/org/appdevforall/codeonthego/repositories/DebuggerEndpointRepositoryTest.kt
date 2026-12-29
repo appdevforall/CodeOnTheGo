@@ -422,6 +422,7 @@ class DebuggerEndpointRepositoryTest {
 	fun `an app whose report is stored is told that Code on the Go is running`() =
 		runBlocking<Unit> {
 			addProject("/p/a")
+			repository.greetReportedApps().join()
 			repository.recordInstalled("com.example", "/p/a")
 			assertThat(greeted).isEmpty()
 
@@ -432,7 +433,20 @@ class DebuggerEndpointRepositoryTest {
 		}
 
 	@Test
-	fun `at start only the apps that reported are told that Code on the Go is running`() =
+	fun `an app that reports before the user opens Code on the Go is told only then`() =
+		runBlocking<Unit> {
+			addProject("/p/a")
+			repository.recordInstalled("com.example", "/p/a")
+
+			assertThat(repository.storeEndpoint("com.example", endpoint)).isTrue()
+			assertThat(greeted).isEmpty()
+
+			repository.greetReportedApps().join()
+			assertThat(greeted).containsExactly("com.example" to "tok-en_1")
+		}
+
+	@Test
+	fun `on opening only the apps that reported are told that Code on the Go is running`() =
 		runBlocking<Unit> {
 			addProject("/p/a")
 			repository.recordInstalled("com.example", "/p/a")

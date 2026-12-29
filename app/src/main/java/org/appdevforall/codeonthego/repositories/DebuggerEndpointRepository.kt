@@ -142,19 +142,28 @@ class DebuggerEndpointRepository(
 		}.also { if (it) announce(applicationId) }
 
 	/**
-	 * Call when Code on the Go starts: an app that reported to an earlier process may have a statement paused, and be
-	 * counting down to its end (ADFA-7872).
+	 * Whether the user has opened Code on the Go in this process. An app's report can start the process without them,
+	 * and an app that is told of it then pauses at its saved SQL breakpoints, with nobody there to resume it.
 	 */
-	fun greetReportedApps(): Job =
-		scope.launch {
+	@Volatile private var opened = false
+
+	/**
+	 * Call when the user opens Code on the Go: an app that reported to an earlier process, or before this, may have a
+	 * statement paused, and be counting down to its end (ADFA-7872).
+	 */
+	fun greetReportedApps(): Job {
+		// Before the read: a report stored after it is answered by storeEndpoint.
+		opened = true
+		return scope.launch {
 			guarded("greet the apps with a SQLite debugger") {
 				dao.getReported().forEach { row -> row.token?.let { sendClient(row.applicationId, it) } }
 			}
 		}
+	}
 
 	/**
 	 * Returns true when [applicationId] has a pairing and its token and port were stored. The app is then told that
-	 * Code on the Go is running.
+	 * Code on the Go is running, or once the user opens it ([greetReportedApps]).
 	 */
 	suspend fun storeEndpoint(
 		applicationId: String,
@@ -165,7 +174,7 @@ class DebuggerEndpointRepository(
 			guarded("store the endpoint of $applicationId") {
 				stored = dao.updateEndpoint(applicationId, endpoint.token, endpoint.port, clock()) > 0
 			}
-		return (ok && stored).also { if (it) sendClient(applicationId, endpoint.token) }
+		return (ok && stored).also { if (it && opened) sendClient(applicationId, endpoint.token) }
 	}
 
 	/**
