@@ -96,12 +96,10 @@ public class EventBus {
     return new EventBusBuilder();
   }
 
-  /** The caches fill again when they are next needed. */
+  /** For unit test primarily. */
   public static void clearCaches() {
     SubscriberMethodFinder.clearCaches();
-    synchronized (eventTypesCache) {
-      eventTypesCache.clear();
-    }
+    eventTypesCache.clear();
   }
 
   /**
