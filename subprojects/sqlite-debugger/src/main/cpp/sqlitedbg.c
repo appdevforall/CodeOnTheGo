@@ -68,6 +68,7 @@ typedef struct stmt_slot {
 typedef struct conn_state {
 	struct conn_state *prev, *next;
 	uint64_t id;
+	sqlite3 *db;
 	char *path;
 	int read_only;
 	int closing;  // atomic: set by the close event, cleared by a later statement event
@@ -81,6 +82,11 @@ typedef struct conn_state {
 	// that statement's PROFILE: its trigger's steps are traced as "-- " + step text, the same shape as a
 	// statement an app runs in a callback, and must not be taken for one.
 	sqlite3_stmt *trigger_owner;
+	// sqlitedbg_table_access, on the same thread as the trace callback.
+	int has_authorizer;
+	sqlitedbg_access_fn access_fn;  // set only while it prepares
+	void *access_context;
+	int access_drops;  // it has reported a DROP TABLE
 } conn_state;
 
 // Taken only for the fields below; never while SQLite runs.
@@ -558,6 +564,7 @@ static int init_connection(sqlite3 *db, const sqlite3_api_routines *api) {
 		free(cs);
 		return SQLITE_NOMEM;
 	}
+	cs->db = db;
 	cs->read_only = sqlite3_db_readonly(db, "main") == 1;
 	cs->opened_at_ns = now_ns();
 	cs->open_thread_id = this_thread_id();
@@ -688,6 +695,76 @@ void sqlitedbg_set_row_capture(uint32_t max_rows_per_statement, uint32_t max_val
 	uint32_t row = max_row_bytes ? max_row_bytes : DEFAULT_MAX_ROW_BYTES;
 	__atomic_store_n(&g_max_row, row < SQLITEDBG_MAX_ROW_BYTES ? row : SQLITEDBG_MAX_ROW_BYTES, __ATOMIC_RELAXED);
 	__atomic_store_n(&g_max_rows, max_rows_per_statement, __ATOMIC_RELAXED);
+}
+
+// On an app connection. It lets everything through, except while sqlitedbg_table_access prepares.
+static int access_authorizer(void *p, int action, const char *a1, const char *a2, const char *db, const char *within) {
+	(void)db;
+	conn_state *cs = (conn_state *)p;
+	if (!cs->access_fn) return SQLITE_OK;
+	int verb;
+	const char *table = a1;
+	switch (action) {
+		case SQLITE_READ:
+			verb = SQLITEDBG_VERB_READ;
+			break;
+		case SQLITE_INSERT:
+			verb = SQLITEDBG_VERB_INSERT;
+			break;
+		case SQLITE_UPDATE:
+			verb = SQLITEDBG_VERB_UPDATE;
+			break;
+		case SQLITE_DELETE:
+			// SQLite reports a DROP TABLE as both.
+			if (cs->access_drops) return SQLITE_OK;
+			verb = SQLITEDBG_VERB_DELETE;
+			break;
+		case SQLITE_CREATE_TABLE:
+		case SQLITE_CREATE_TEMP_TABLE:
+		case SQLITE_CREATE_VTABLE:
+			verb = SQLITEDBG_VERB_CREATE;
+			break;
+		case SQLITE_DROP_TABLE:
+		case SQLITE_DROP_TEMP_TABLE:
+		case SQLITE_DROP_VTABLE:
+			cs->access_drops = 1;
+			verb = SQLITEDBG_VERB_DROP;
+			break;
+		case SQLITE_ALTER_TABLE:
+			verb = SQLITEDBG_VERB_ALTER;
+			table = a2;
+			break;
+		case SQLITE_PRAGMA:
+			// SQLite applies a setting while it prepares the statement, so this would run the app's for it. One without
+			// a value only reads: FTS3 and FTS4 read page_size as they connect a table, and take 1024 if refused.
+			return a2 ? SQLITE_DENY : SQLITE_OK;
+		default:
+			return SQLITE_OK;
+	}
+	// SQLite's own bookkeeping, as a CREATE TABLE's insert into sqlite_master, is not the app's.
+	if (table && sqlite3_strnicmp(table, "sqlite_", 7) != 0) cs->access_fn(cs->access_context, verb, table, within);
+	return SQLITE_OK;
+}
+
+int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_access_fn fn, void *context) {
+	pthread_mutex_lock(&g_lock);
+	conn_state *cs = g_first;
+	while (cs && cs->db != db) cs = cs->next;
+	pthread_mutex_unlock(&g_lock);
+	if (!cs) return SQLITE_NOTFOUND;
+	if (!cs->has_authorizer) {
+		int rc = sqlite3_set_authorizer(db, access_authorizer, cs);
+		if (rc != SQLITE_OK) return rc;
+		cs->has_authorizer = 1;
+	}
+	cs->access_fn = fn;
+	cs->access_context = context;
+	cs->access_drops = 0;
+	sqlite3_stmt *stmt = NULL;
+	int rc = sqlite3_prepare16_v2(db, sql, bytes, &stmt, NULL);
+	cs->access_fn = NULL;
+	sqlite3_finalize(stmt);
+	return rc;
 }
 
 // The user data of a writable server connection's authorizer; a read-only one gets NULL.

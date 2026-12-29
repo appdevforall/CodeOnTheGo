@@ -162,6 +162,7 @@ public final class SQLiteConnection implements CancellationSignal.OnCancelListen
             long connectionPtr, long statementPtr, long winPtr,
             int startPos, int requiredPos, boolean countAllRows);
     private static native int nativeGetDbLookaside(long connectionPtr);
+    private static native long nativeGetSqlite3(long connectionPtr);
     private static native void nativeCancel(long connectionPtr);
     private static native void nativeResetCancel(long connectionPtr, boolean cancelable);
 
@@ -285,6 +286,11 @@ public final class SQLiteConnection implements CancellationSignal.OnCancelListen
 
     String getDatabasePath() {
         return mConfiguration.path;
+    }
+
+    /** The connection's sqlite3*, for native code that calls SQLite itself. */
+    long getSqlite3() {
+        return nativeGetSqlite3(mConnectionPtr);
     }
 
     private void setPageSize() {

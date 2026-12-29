@@ -27,8 +27,10 @@ public abstract class SQLiteStatementHook {
      *
      * @param databasePath the path the app opened, or ":memory:".
      * @param bindArgs the app's own array, or null: do not change it, and do not keep it.
+     * @param sqlite3 the statement's connection, a sqlite3*, for native code. It is this thread's until
+     * this returns: do not keep it.
      */
-    public abstract void beforeStatement(String databasePath, String sql, Object[] bindArgs);
+    public abstract void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3);
 
     /**
      * Whether SQLite would have rolled the transaction back before reporting this error, as it does for a
@@ -45,7 +47,7 @@ public abstract class SQLiteStatementHook {
             return;
         }
         try {
-            hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs);
+            hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs, connection.getSqlite3());
         } catch (Throwable ex) {
             if (hook.rollsBackTransaction(ex)) {
                 try {
@@ -61,7 +63,7 @@ public abstract class SQLiteStatementHook {
     static void beforeTransactionStatement(SQLiteConnection connection, String sql) {
         final SQLiteStatementHook hook = sInstalled;
         if (hook != null) {
-            hook.beforeStatement(connection.getDatabasePath(), sql, null);
+            hook.beforeStatement(connection.getDatabasePath(), sql, null, connection.getSqlite3());
         }
     }
 }

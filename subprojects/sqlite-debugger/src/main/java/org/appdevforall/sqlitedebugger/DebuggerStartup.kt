@@ -81,6 +81,7 @@ class DebuggerStartup : ContentProvider() {
 		val breakpoints =
 			StatementBreakpoints(
 				RequeryStatementHook,
+				engine::tableAccess,
 				onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
 				log = { message, t -> Log.w(TAG, message, t) },
 				strandedListener = StrandedCountdown(handler, CountdownWindow(context, screens), StrandedCrash()),

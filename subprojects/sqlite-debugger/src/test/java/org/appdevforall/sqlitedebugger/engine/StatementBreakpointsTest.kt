@@ -10,9 +10,9 @@ import kotlin.concurrent.thread
 
 class StatementBreakpointsTest {
 	private class FakeHook : StatementHook {
-		@Volatile var callback: ((String, String, Array<Any?>?) -> Unit)? = null
+		@Volatile var callback: ((String, String, Array<Any?>?, Long) -> Unit)? = null
 
-		override fun install(callback: ((database: String, sql: String, args: Array<Any?>?) -> Unit)?) {
+		override fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?) {
 			this.callback = callback
 		}
 
@@ -22,11 +22,18 @@ class StatementBreakpointsTest {
 			vararg args: Any?,
 			database: String = "/data/a.db",
 		) {
-			callback?.invoke(database, sql, arrayOf(*args))
+			callback?.invoke(database, sql, arrayOf(*args), 42L)
 		}
 	}
 
 	private val hook = FakeHook()
+	private val asked = CopyOnWriteArrayList<String>()
+	private val copy = "INSERT INTO bar SELECT a FROM foo_1"
+	private val accesses =
+		mapOf(
+			copy to listOf(TableAccess(TableVerb.INSERT, "bar", null), TableAccess(TableVerb.READ, "foo_1", null)),
+			"SELECT 1" to emptyList(),
+		)
 	private val logged = mutableListOf<Throwable>()
 	private val stranded = CopyOnWriteArrayList<Boolean>()
 	private var prepared = 0
@@ -41,7 +48,18 @@ class StatementBreakpointsTest {
 			}
 		}
 	private val breakpoints =
-		StatementBreakpoints(hook, onMainThread = { false }, clock = { 7 }, log = { _, t -> logged += t }, strandedListener = listener)
+		StatementBreakpoints(
+			hook,
+			tableAccess = { sqlite3, sql ->
+				asked += sql
+				check(sqlite3 == 42L)
+				accesses.getValue(sql)
+			},
+			onMainThread = { false },
+			clock = { 7 },
+			log = { _, t -> logged += t },
+			strandedListener = listener,
+		)
 
 	@After
 	fun resumeLeftovers() {
@@ -138,6 +156,69 @@ class StatementBreakpointsTest {
 		// Too few digits, and no semicolon.
 		assertThat(onAppThread { hook.run("SELECT * FROM foo LIMIT 1;") }.finishes()).isTrue()
 		assertThat(onAppThread { hook.run("SELECT * FROM foo LIMIT 18") }.finishes()).isTrue()
+	}
+
+	/** What met the condition, or null if the statement ran without a pause. */
+	private fun pausesAt(
+		sql: String,
+		table: TableCondition,
+		sqlPattern: Regex? = null,
+	): TableAccess? {
+		val breakpoint = breakpoints.add(sqlPattern, table)
+		val app = onAppThread { hook.run(sql) }
+		while (app.isAlive && breakpoints.paused().isEmpty()) Thread.sleep(2)
+		val access = breakpoints.paused().singleOrNull()?.access
+		breakpoints.resumeAll()
+		breakpoints.remove(breakpoint.id)
+		assertThat(app.finishes()).isTrue()
+		return access
+	}
+
+	@Test
+	fun aTableConditionIsMetByOneAccessThatMeetsBothParts() {
+		val all = TableVerb.entries.toSet()
+		val read = accesses.getValue(copy)[1]
+
+		assertThat(pausesAt(copy, TableCondition(regex("FOO_1"), all))).isEqualTo(read)
+		assertThat(pausesAt(copy, TableCondition(regex("foo.*"), setOf(TableVerb.READ)))).isEqualTo(read)
+		assertThat(pausesAt(copy, TableCondition(null, setOf(TableVerb.READ)))).isEqualTo(read)
+		// Part of a name, a verb done to another table, and a verb done to none.
+		assertThat(pausesAt(copy, TableCondition(regex("foo"), all))).isNull()
+		assertThat(pausesAt(copy, TableCondition(regex("bar"), setOf(TableVerb.READ)))).isNull()
+		assertThat(pausesAt(copy, TableCondition(null, setOf(TableVerb.DELETE)))).isNull()
+		assertThat(pausesAt("SELECT 1", TableCondition(null, all))).isNull()
+		assertThat(logged).isEmpty()
+	}
+
+	@Test
+	fun theTextAndTheTableMustBothMatch() {
+		val table = TableCondition(regex("bar"), setOf(TableVerb.INSERT))
+
+		assertThat(pausesAt(copy, table, regex("^insert"))).isNotNull()
+		assertThat(pausesAt(copy, table, regex("^select"))).isNull()
+		assertThat(asked).hasSize(1)
+	}
+
+	@Test
+	fun aStatementIsAskedForItsTablesOnceForAllBreakpoints() {
+		breakpoints.add(table = TableCondition(regex("a"), TableVerb.entries.toSet()))
+		breakpoints.add(table = TableCondition(regex("b"), TableVerb.entries.toSet()))
+
+		assertThat(onAppThread { hook.run(copy) }.finishes()).isTrue()
+
+		assertThat(asked).containsExactly(copy)
+	}
+
+	@Test
+	fun aStatementWhoseTablesAreNotKnownIsLoggedAndMeetsNoTableCondition() {
+		breakpoints.add(table = TableCondition(null, TableVerb.entries.toSet()))
+		assertThat(onAppThread { hook.run("SELECT unknown") }.finishes()).isTrue()
+		assertThat(logged).hasSize(1)
+
+		breakpoints.add(regex("select"))
+		onAppThread { hook.run("SELECT unknown") }
+
+		assertThat(awaitPaused().single().access).isNull()
 	}
 
 	@Test
@@ -296,7 +377,7 @@ class StatementBreakpointsTest {
 	// The unit tests have no requery on their class path, as an app with an older sqlite-android.aar lacks the hook.
 	@Test
 	fun anAppWhoseSqliteHasNoHookGetsAnErrorAndNoBreakpoint() {
-		val breakpoints = StatementBreakpoints(RequeryStatementHook)
+		val breakpoints = StatementBreakpoints(RequeryStatementHook, { _, _ -> emptyList() })
 
 		assertThrows(BreakpointsUnavailableException::class.java) { breakpoints.add(regex("select")) }
 

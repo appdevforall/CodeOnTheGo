@@ -105,9 +105,10 @@ The text comes from SQLite's own printer, which it otherwise compiles only with 
 
 ## Statement hook
 
-`SQLiteStatementHook.install(hook)` (ADFA-7872) has `hook.beforeStatement(databasePath, sql, bindArgs)` called on the app's thread before each statement the app runs. It is for the SQLite debugger's breakpoints: the hook pauses the app by not returning. Nothing in the library installs one, and without one a statement costs one extra read of a field.
+`SQLiteStatementHook.install(hook)` (ADFA-7872) has `hook.beforeStatement(databasePath, sql, bindArgs, sqlite3)` called on the app's thread before each statement the app runs. It is for the SQLite debugger's breakpoints: the hook pauses the app by not returning. Nothing in the library installs one, and without one a statement costs one extra read of a field.
 
 - `SQLiteSession` calls it, not `SQLiteConnection`, whose methods also run a connection's setup PRAGMAs while the connection pool's lock is held: a pause there would stop every thread that uses the database.
+- `sqlite3` is that connection's `sqlite3*`, so the debugger can ask SQLite which tables the statement uses.
 - The statement has its connection by then, so another statement that needs that connection waits in the pool, without SQLite's 2.5 s limit on waiting for a lock.
 - The BEGIN, COMMIT and ROLLBACK of `beginTransaction` and `endTransaction` are seen too. A query is seen at each window read from its first row, so once, unless the app moves its cursor back past a window.
 - An exception the hook throws goes to the app in place of running the statement. For a COMMIT or ROLLBACK the session then rolls SQLite's transaction back itself, since it has already dropped its own record of it: left open, it would make the connection's next `beginTransaction` fail.

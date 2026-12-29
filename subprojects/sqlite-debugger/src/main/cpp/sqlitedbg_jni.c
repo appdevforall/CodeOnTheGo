@@ -187,6 +187,91 @@ static void bridge_set_row_capture(JNIEnv *env, jclass cls, jint max_rows, jint 
 	                          max_row_bytes > 0 ? (uint32_t)max_row_bytes : 0);
 }
 
+// table access
+
+typedef struct access_list {
+	struct table_access {
+		int verb;
+		char *table, *within;
+	} *items;
+	size_t n, cap;
+	int oom;
+} access_list;
+
+static void collect_access(void *context, int verb, const char *table, const char *within) {
+	access_list *l = (access_list *)context;
+	if (l->oom) return;
+	for (size_t i = 0; i < l->n; i++) {
+		const struct table_access *a = &l->items[i];
+		if (a->verb == verb && strcmp(a->table, table) == 0 && (within ? a->within && strcmp(a->within, within) == 0 : !a->within))
+			return;
+	}
+	if (l->n == l->cap) {
+		size_t cap = l->cap ? l->cap * 2 : 8;
+		struct table_access *items = realloc(l->items, cap * sizeof *items);
+		if (!items) {
+			l->oom = 1;
+			return;
+		}
+		l->items = items;
+		l->cap = cap;
+	}
+	struct table_access *a = &l->items[l->n];
+	a->verb = verb;
+	a->table = strdup(table);
+	a->within = within ? strdup(within) : NULL;
+	if (!a->table || (within && !a->within)) {
+		free(a->table);
+		free(a->within);
+		l->oom = 1;
+		return;
+	}
+	l->n++;
+}
+
+static jobjectArray bridge_table_access(JNIEnv *env, jclass cls, jlong sqlite, jstring sql) {
+	(void)cls;
+	jsize len = (*env)->GetStringLength(env, sql);
+	const jchar *chars = (*env)->GetStringChars(env, sql, NULL);
+	if (!chars) return NULL;
+	access_list l = {0};
+	int rc = sqlitedbg_table_access((sqlite3 *)(intptr_t)sqlite, chars, len * (int)sizeof(jchar), collect_access, &l);
+	(*env)->ReleaseStringChars(env, sql, chars);
+	jobjectArray result = NULL;
+	if (l.oom || rc == SQLITE_NOTFOUND) {
+		throw_engine(env, l.oom ? SQLITE_NOMEM : rc, l.oom ? "out of memory" : "the debugger does not know this connection");
+		goto done;
+	}
+	// Any other error is one the app is about to get itself; what was reported until then still counts.
+	jintArray verbs = (*env)->NewIntArray(env, (jsize)l.n);
+	jobjectArray names = verbs ? (*env)->NewObjectArray(env, (jsize)(l.n * 2), g_string, NULL) : NULL;
+	if (!names) goto done;
+	for (size_t i = 0; i < l.n; i++) {
+		jint verb = l.items[i].verb;
+		(*env)->SetIntArrayRegion(env, verbs, (jsize)i, 1, &verb);
+		const char *text[2] = {l.items[i].table, l.items[i].within};
+		for (int k = 0; k < 2; k++) {
+			if (!text[k]) continue;
+			jstring s = utf8_string(env, text[k], (int)strlen(text[k]));
+			if (!s) goto done;
+			(*env)->SetObjectArrayElement(env, names, (jsize)(i * 2) + k, s);
+			(*env)->DeleteLocalRef(env, s);
+		}
+	}
+	result = (*env)->NewObjectArray(env, 2, g_object, NULL);
+	if (result) {
+		(*env)->SetObjectArrayElement(env, result, 0, verbs);
+		(*env)->SetObjectArrayElement(env, result, 1, names);
+	}
+done:
+	for (size_t i = 0; i < l.n; i++) {
+		free(l.items[i].table);
+		free(l.items[i].within);
+	}
+	free(l.items);
+	return result;
+}
+
 // server connections
 
 static jlong bridge_open_server(JNIEnv *env, jclass cls, jbyteArray path, jboolean writable) {
@@ -1268,6 +1353,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"suggestIndexes", "(J[BIJ)[Ljava/lang/String;", (void *)bridge_suggest_indexes},
 	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;[[BIIIIJ)[Ljava/lang/Object;", (void *)bridge_execute},
 	    {"parseTree", "(JLjava/lang/String;I)Ljava/lang/String;", (void *)bridge_parse_tree},
+	    {"tableAccess", "(JLjava/lang/String;)[Ljava/lang/Object;", (void *)bridge_table_access},
 	    {"interrupt", "(J)Z", (void *)bridge_interrupt},
 	    {"close", "(J)V", (void *)bridge_close},
 	};

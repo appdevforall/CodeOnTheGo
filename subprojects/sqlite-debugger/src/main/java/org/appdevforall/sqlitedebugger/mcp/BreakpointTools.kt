@@ -6,6 +6,9 @@ import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementError
+import org.appdevforall.sqlitedebugger.engine.TableAccess
+import org.appdevforall.sqlitedebugger.engine.TableCondition
+import org.appdevforall.sqlitedebugger.engine.TableVerb
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -30,6 +33,8 @@ class BreakpointTools(
 		/** The longest text for an error, in characters. */
 		const val MAX_MESSAGE = 1000
 
+		private val VERBS = TableVerb.entries.associateBy { it.name.lowercase(Locale.ROOT) }
+
 		private val ERRORS = StatementError.entries.associateBy { it.name.lowercase(Locale.ROOT) }
 	}
 
@@ -38,7 +43,8 @@ class BreakpointTools(
 			tool(
 				"set_breakpoint",
 				"Set an SQL breakpoint",
-				"Pauses the app at each SQL statement whose text matches sql_pattern, before the statement runs, until " +
+				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, table_verbs; at " +
+					"least one), before the statement runs, until " +
 					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, and Android can " +
 					"end the app unless it is chosen under Select debug app in the phone's Developer options. While a statement waits, " +
 					"other statements that need its connection wait too, and one paused inside a transaction keeps the " +
@@ -60,6 +66,26 @@ class BreakpointTools(
 										"Examples: order by, or ^\\s*(insert|update|delete)\\b.",
 								),
 							).put(
+								"table_pattern",
+								prop(
+									"string",
+									"A regular expression that must match the whole name of a table the statement uses, ignoring case: " +
+										"user, or user.* for every table that starts with user. Tables used in a subquery, a view or a " +
+										"trigger count too.",
+								),
+							).put(
+								"table_verbs",
+								JSONObject()
+									.put("type", "array")
+									.put("items", JSONObject().put("type", "string").put("enum", JSONArray(VERBS.keys)))
+									.put(
+										"description",
+										"Pause only if the statement does one of these to the table: read is a SELECT at any " +
+											"depth, such as one inside an INSERT, or the rows an UPDATE or DELETE looks up; " +
+											"replacing a row is insert. " +
+											"Without table_pattern: to any table. Default: all.",
+									),
+							).put(
 								"auto_resume_seconds",
 								prop(
 									"integer",
@@ -69,12 +95,13 @@ class BreakpointTools(
 								"include_library_databases",
 								prop("boolean", "Also pause in a library's databases, such as WorkManager's. Default false."),
 							),
-					).put("required", JSONArray(listOf("sql_pattern"))),
+					),
 			) { setBreakpoint(it) },
 			tool(
 				"list_breakpoints",
 				"List SQL breakpoints",
 				"Lists the SQL breakpoints and the statements paused now, oldest first, each with its database, sql, bound args, " +
+					"matched_table (what met the breakpoint's table conditions; within is the view, trigger or WITH name that uses it), " +
 					"thread, main_thread (true: the app's screen is frozen) and paused_ms. Text is cut at " +
 					"${DatabaseTools.MAX_TEXT_BYTES} characters and a BLOB at ${DatabaseTools.MAX_BLOB_BYTES} bytes: sql_truncated and " +
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS.",
@@ -100,7 +127,8 @@ class BreakpointTools(
 					"for that SQLite error, with the app's own stack trace. An app that does not catch it crashes; " +
 					"SQLiteDatabase.insert() and replace() catch it themselves and return -1. An open " +
 					"transaction stays open, except that full, ioerr and nomem roll it back, as in SQLite: the app loses its changes " +
-					"so far, and what it writes next is saved at once. A COMMIT; that fails rolls back too, with any error. A ROLLBACK; still rolls back. The breakpoint stays, so a retry pauses again.",
+					"so far, and what it writes next is saved at once. A COMMIT; that fails rolls back too, with any error. " +
+					"A ROLLBACK; still rolls back. The breakpoint stays, so a retry pauses again.",
 				failSchema(),
 				destructive = true,
 			) { failStatement(it) },
@@ -158,19 +186,18 @@ class BreakpointTools(
 	})
 
 	private fun setBreakpoint(args: JSONObject): JSONObject {
-		val text = stringArg(args, "sql_pattern")
-		if (text.isBlank()) throw McpToolError("sql_pattern is blank; use . to pause at every statement.")
-		val pattern =
-			try {
-				Regex(text, RegexOption.IGNORE_CASE)
-			} catch (e: PatternSyntaxException) {
-				throw McpToolError("sql_pattern is not a valid regular expression: ${e.description} near index ${e.index}.")
-			}
+		val sql = patternArg(args, "sql_pattern")
+		val tableName = patternArg(args, "table_pattern")
+		val verbs = verbsArg(args)
+		if (sql == null && tableName == null && verbs == null) {
+			throw McpToolError("Give sql_pattern, table_pattern or table_verbs; sql_pattern .* pauses at every statement.")
+		}
+		val table = if (tableName == null && verbs == null) null else TableCondition(tableName, verbs ?: TableVerb.entries.toSet())
 		// 0, below the least allowed, stands for none given.
 		val seconds = intArg(args, "auto_resume_seconds", 0, 1, MAX_AUTO_RESUME_SECONDS)
 		val breakpoint =
 			try {
-				breakpoints.add(pattern, if (seconds == 0L) null else seconds * 1000, booleanArg(args, "include_library_databases"))
+				breakpoints.add(sql, table, if (seconds == 0L) null else seconds * 1000, booleanArg(args, "include_library_databases"))
 			} catch (e: BreakpointsUnavailableException) {
 				throw McpToolError(
 					"SQL breakpoints need a newer sqlite-android.aar than the one in this app. Copy app/libs/sqlite-android.aar from a " +
@@ -179,6 +206,31 @@ class BreakpointTools(
 			}
 		return encode(breakpoint)
 	}
+
+	private fun patternArg(
+		args: JSONObject,
+		name: String,
+	): Regex? {
+		if (args.isNull(name)) return null
+		val text = stringArg(args, name)
+		if (text.isBlank()) throw McpToolError("$name is blank; leave it out, or use .* to match anything.")
+		return try {
+			Regex(text, RegexOption.IGNORE_CASE)
+		} catch (e: PatternSyntaxException) {
+			throw McpToolError("$name is not a valid regular expression: ${e.description} near index ${e.index}.")
+		}
+	}
+
+	private fun verbsArg(args: JSONObject): Set<TableVerb>? {
+		if (args.isNull("table_verbs")) return null
+		val names = args.optJSONArray("table_verbs") ?: throw McpToolError("table_verbs must be an array.")
+		if (names.length() == 0) throw McpToolError("table_verbs is empty; leave it out for every verb.")
+		return (0 until names.length()).mapTo(mutableSetOf()) {
+			VERBS[names.opt(it)] ?: throw McpToolError("There is no verb ${names.opt(it)}; use ${VERBS.keys.joinToString()}.")
+		}
+	}
+
+	private fun name(verb: TableVerb) = verb.name.lowercase(Locale.ROOT)
 
 	private fun listBreakpoints() =
 		JSONObject()
@@ -218,9 +270,17 @@ class BreakpointTools(
 	private fun encode(b: Breakpoint) =
 		JSONObject()
 			.put("id", b.id)
-			.put("sql_pattern", b.sqlPattern.pattern)
+			.put("sql_pattern", b.sqlPattern?.pattern ?: JSONObject.NULL)
+			.put("table_pattern", b.table?.name?.pattern ?: JSONObject.NULL)
+			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
 			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
 			.put("include_library_databases", b.includeLibraryDatabases)
+
+	private fun encode(a: TableAccess) =
+		JSONObject()
+			.put("table", a.table)
+			.put("verb", name(a.verb))
+			.put("within", a.within ?: JSONObject.NULL)
 
 	private fun encode(s: PausedStatement): JSONObject {
 		val args = s.args.take(MAX_ARGS).map(::sqliteValue)
@@ -246,6 +306,7 @@ class BreakpointTools(
 		return JSONObject()
 			.put("id", s.id)
 			.put("breakpoint_id", s.breakpointId)
+			.put("matched_table", s.access?.let(::encode) ?: JSONObject.NULL)
 			.put("database", s.database)
 			.put("sql", s.sql.take(DatabaseTools.MAX_TEXT_BYTES))
 			.put("sql_truncated", s.sql.length > DatabaseTools.MAX_TEXT_BYTES)

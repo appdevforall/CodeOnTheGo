@@ -102,11 +102,14 @@ What the server gives a client so it can format results as the sqlite3 shell wou
 
 ### Breakpoints on SQL statements (ADFA-7872)
 
-`set_breakpoint` pauses the app at each statement whose text matches a regular expression, before the statement runs. `list_breakpoints` shows the paused statements with their bound values, and `resume_statement` lets one or all go on. The app sees only that time has passed. `fail_statement` ends the pause with an error instead.
+`set_breakpoint` pauses the app at each statement that meets every condition given, before the statement runs: a regular expression on its text, one on the name of a table it uses, and what it does to that table. `list_breakpoints` shows the paused statements with their bound values, and `resume_statement` lets one or all go on. The app sees only that time has passed. `fail_statement` ends the pause with an error instead.
 
 - **How.** `StatementBreakpoints` blocks the app's own thread in the statement hook that Code on the Go adds to requery (see Statement hook in `../sqlite-android/README.md`). SQLite's trace callback, which feeds `get_events`, could block too, but the only way to refuse a statement there, as `fail_statement` does, is `sqlite3_interrupt`, and that rolls back the whole transaction. The hook is installed only while a breakpoint exists.
 - **An older SQLite.** The app brings its own `sqlite-android.aar`. If that has no hook, `set_breakpoint` fails and says to update it; everything else works.
 - **Matching.** The pattern is found anywhere in the text, ignoring case. The text is the app's own, with its `?` marks, except that requery runs the statements that start and end a transaction as its own `BEGIN EXCLUSIVE;`, `BEGIN IMMEDIATE;`, `COMMIT;` and `ROLLBACK;`, and a nested one not at all. Databases a library creates (WorkManager's) are left out unless `include_library_databases` is true. A pattern that fails on a statement, as by overflowing the stack, is logged and does not pause. One that backtracks for very long, such as `(a+)+$`, holds up the app's thread while it matches, and nothing shows it.
+- **Tables.** `table_pattern` must match a table's whole name, and `table_verbs` (read, insert, update, delete, create, drop, alter) what the statement does to that same table. The statement's text is not parsed for it: `sqlitedbg_table_access` has SQLite prepare the statement, without running it, on the app's own connection, whose authorizer callback reports each use, so subqueries, views and triggers count and a name in a comment or string does not. `matched_table` in `list_breakpoints` says what matched, and `within` the view, trigger or `WITH` name.
+  - *Cost.* Only a statement whose text conditions match is prepared, once for all breakpoints. The first time on a connection, setting the authorizer makes SQLite compile that connection's cached statements again. The authorizer stays and then lets everything through; one that an app's own SQLite extension had set is replaced.
+  - *Limits.* `read` covers the rows an UPDATE or DELETE looks up as well as a SELECT, as SQLite reports both alike; add a `sql_pattern` to tell them apart. REPLACE is an insert, and rows a foreign key's action changes are not reported. CREATE INDEX is a read of its table. The first statement on a connection that uses an FTS5 table also reads its `..._config` table. SQLite's own tables (`sqlite_...`) never match, nor does anything on a connection opened before the debugger started; that is logged once. A name that matches no table is not refused yet.
 - **While a statement waits** it keeps its connection, so the app's other writes wait for it rather than fail. If it is inside a transaction, the database can be locked: `query` then fails after 3 s on a database that is not in WAL mode, and `execute` on any. The breakpoint tools take no lock, so they always answer.
 - **On the main thread** (`main_thread` true) the app's screen is frozen, and Android ends or reports the app after 6 to 31 s unless it is chosen under Select debug app in Developer options (ADFA-7872, step 1).
 - **Not seen:** statements inside triggers, custom functions and extensions, the tools' own statements, and a second read of a query whose rows need more than one window, unless the app goes back to its start.
@@ -202,7 +205,7 @@ Capabilities of the sqlite3 shell, in the server so every client has them. All a
 
 ## Not done yet
 
-Breakpoints (ADFA-7872) have not run on a phone.
+Breakpoints (ADFA-7872) ran on a C107 tablet with Android 14: pausing the main thread, the countdown and failing a statement. Breakpoints on tables, and the rollback for `full`, `ioerr` and `nomem`, have not run on a phone.
 
 On devices, this module has run only as part of the whole stack, at 632bc27eb, on 2026-11-21:
 - on a Galaxy Note 20 (Android 13, arm64-v8a);

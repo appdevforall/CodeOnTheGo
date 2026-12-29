@@ -105,6 +105,17 @@ internal object NativeBridge {
 	): String?
 
 	/**
+	 * `[IntArray, Array<String?>]`: for each table [sql] uses, the ordinal of its [TableVerb], and two strings, the table
+	 * and the view, trigger or WITH name that uses it, or null (`sqlitedbg_table_access`). [sqlite3] is an app connection that this
+	 * thread is using. Throws [DebugEngineException].
+	 */
+	@JvmStatic
+	external fun tableAccess(
+		sqlite3: Long,
+		sql: String,
+	): Array<Any?>
+
+	/**
 	 * Interrupts the [query] or [suggestIndexes] running on [handle] from another thread. Returns false, doing
 	 * nothing, when neither is running on it (also before it has registered its call). [execute] is not reached.
 	 */

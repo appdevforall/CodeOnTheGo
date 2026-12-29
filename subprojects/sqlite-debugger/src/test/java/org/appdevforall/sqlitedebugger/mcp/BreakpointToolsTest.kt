@@ -6,6 +6,8 @@ import com.google.common.truth.Truth.assertThat
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementHook
+import org.appdevforall.sqlitedebugger.engine.TableAccess
+import org.appdevforall.sqlitedebugger.engine.TableVerb
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -18,16 +20,17 @@ import kotlin.concurrent.thread
 @RunWith(RobolectricTestRunner::class)
 class BreakpointToolsTest {
 	private var hookMissing = false
-	private var callback: ((String, String, Array<Any?>?) -> Unit)? = null
+	private var callback: ((String, String, Array<Any?>?, Long) -> Unit)? = null
 	private val hook =
 		object : StatementHook {
-			override fun install(callback: ((database: String, sql: String, args: Array<Any?>?) -> Unit)?) {
+			override fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?) {
 				if (hookMissing) throw BreakpointsUnavailableException("old", NoClassDefFoundError())
 				this@BreakpointToolsTest.callback = callback
 			}
 		}
+	private val accesses = listOf(TableAccess(TableVerb.INSERT, "log", "on_delete"), TableAccess(TableVerb.DELETE, "user", null))
 	private var now = 1000L
-	private val breakpoints = StatementBreakpoints(hook, onMainThread = { true }, clock = { now })
+	private val breakpoints = StatementBreakpoints(hook, { _, _ -> accesses }, onMainThread = { true }, clock = { now })
 	private val log = mutableListOf<String>()
 	private val tools = BreakpointTools(breakpoints, { now }, { log += it }).tools().associateBy { it.name }
 
@@ -51,7 +54,7 @@ class BreakpointToolsTest {
 		vararg args: Any?,
 	): Thread {
 		val before = breakpoints.paused().size
-		val app = thread(isDaemon = true, name = "app") { callback!!("/data/a.db", sql, arrayOf(*args)) }
+		val app = thread(isDaemon = true, name = "app") { callback!!("/data/a.db", sql, arrayOf(*args), 1L) }
 		while (breakpoints.paused().size == before && app.isAlive) Thread.sleep(2)
 		return app
 	}
@@ -89,9 +92,35 @@ class BreakpointToolsTest {
 		assertThat(error("resume_statement", "id" to s.getLong("id"))).contains("is not paused")
 	}
 
+	@Test
+	fun aBreakpointOnATableSaysWhatItMatched() {
+		val set = call("set_breakpoint", "table_pattern" to "LOG", "table_verbs" to JSONArray(listOf("insert", "update")))
+		assertThat(set.isNull("sql_pattern")).isTrue()
+		assertThat(set.getString("table_pattern")).isEqualTo("LOG")
+		assertThat(set.getJSONArray("table_verbs").toString()).isEqualTo("""["insert","update"]""")
+		pauseApp("DELETE FROM user")
+
+		val matched = paused().getJSONObject(0).getJSONObject("matched_table")
+
+		assertThat(matched.getString("table")).isEqualTo("log")
+		assertThat(matched.getString("verb")).isEqualTo("insert")
+		assertThat(matched.getString("within")).isEqualTo("on_delete")
+	}
+
+	@Test
+	fun aBreakpointOnAVerbAloneMatchesAnyTable() {
+		assertThat(call("set_breakpoint", "table_verbs" to JSONArray(listOf("delete"))).isNull("table_pattern")).isTrue()
+		pauseApp("DELETE FROM user")
+
+		val matched = paused().getJSONObject(0).getJSONObject("matched_table")
+
+		assertThat(matched.getString("table")).isEqualTo("user")
+		assertThat(matched.isNull("within")).isTrue()
+	}
+
 	private fun failWith(vararg args: Pair<String, Any?>): Throwable {
 		var thrown: Throwable? = null
-		val app = thread(isDaemon = true) { thrown = runCatching { callback!!("/data/a.db", "INSERT", null) }.exceptionOrNull() }
+		val app = thread(isDaemon = true) { thrown = runCatching { callback!!("/data/a.db", "INSERT", null, 1L) }.exceptionOrNull() }
 		while (breakpoints.paused().isEmpty()) Thread.sleep(2)
 		val id = breakpoints.paused().single().id
 		assertThat(call("fail_statement", "id" to id, *args).getLong("failed")).isEqualTo(id)
@@ -171,6 +200,10 @@ class BreakpointToolsTest {
 		assertThat(error("set_breakpoint")).contains("sql_pattern")
 		assertThat(error("set_breakpoint", "sql_pattern" to "  ")).contains("blank")
 		assertThat(error("set_breakpoint", "sql_pattern" to "limit (")).contains("not a valid regular expression")
+		assertThat(error("set_breakpoint", "table_pattern" to "limit (")).contains("table_pattern is not a valid regular expression")
+		assertThat(error("set_breakpoint", "table_verbs" to "read")).contains("must be an array")
+		assertThat(error("set_breakpoint", "table_verbs" to JSONArray())).contains("empty")
+		assertThat(error("set_breakpoint", "table_verbs" to JSONArray(listOf("select")))).contains("no verb select; use read, insert")
 		assertThat(error("set_breakpoint", "sql_pattern" to "x", "auto_resume_seconds" to 0)).contains("between 1 and 3600")
 		assertThat(error("set_breakpoint", "sql_pattern" to "x", "include_library_databases" to "yes")).contains("true or false")
 		assertThat(error("remove_breakpoint")).contains("id is required")

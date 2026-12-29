@@ -11,7 +11,7 @@ interface StatementHook {
 	 *
 	 * @throws BreakpointsUnavailableException if the app's SQLite cannot call back.
 	 */
-	fun install(callback: ((database: String, sql: String, args: Array<Any?>?) -> Unit)?)
+	fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?)
 }
 
 class BreakpointsUnavailableException(
@@ -19,11 +19,41 @@ class BreakpointsUnavailableException(
 	cause: Throwable,
 ) : Exception(message, cause)
 
+/** What a statement does to a table. In the order of `SQLITEDBG_VERB_` in sqlitedbg.h. */
+enum class TableVerb {
+	/** A SELECT at any depth, or the rows an UPDATE or DELETE looks up: SQLite does not tell them apart. */
+	READ,
+	INSERT,
+	UPDATE,
+	DELETE,
+	CREATE,
+	DROP,
+	ALTER,
+}
+
+data class TableAccess(
+	val verb: TableVerb,
+	val table: String,
+	/** The view, trigger or WITH name whose SQL uses the table, or null. */
+	val within: String?,
+)
+
+/** True of a statement if one of the tables it uses meets both parts. */
+data class TableCondition(
+	/** Must match the table's whole name; null for any table. */
+	val name: Regex?,
+	val verbs: Set<TableVerb>,
+) {
+	fun accepts(access: TableAccess) = access.verb in verbs && name?.matches(access.table) != false
+}
+
+/** A statement must meet every condition that is not null. */
 data class Breakpoint(
 	/** Unique within the process, never reused. */
 	val id: Long,
 	/** Matched anywhere in the statement's text as the app wrote it, ignoring case. */
-	val sqlPattern: Regex,
+	val sqlPattern: Regex?,
+	val table: TableCondition?,
 	/** Resume a statement by itself after this long; null waits until it is resumed. */
 	val autoResumeMs: Long?,
 	/** Also stop in databases a library owns ([StatementBreakpoints.LIBRARY_DATABASES]). */
@@ -34,6 +64,8 @@ class PausedStatement(
 	/** Unique within the process, never reused. */
 	val id: Long,
 	val breakpointId: Long,
+	/** What met the breakpoint's table condition; null if it has none. */
+	val access: TableAccess?,
 	val database: String,
 	val sql: String,
 	val args: List<Any?>,
@@ -52,7 +84,7 @@ interface StrandedListener {
 }
 
 /**
- * Breakpoints on the text of the app's statements (ADFA-7872). A statement that matches one waits, on the
+ * Breakpoints on the app's statements, by their text and the tables they use (ADFA-7872). A statement that matches one waits, on the
  * app's own thread and before it starts, until it is resumed or made to fail. Resumed, the app sees only that time
  * has passed.
  *
@@ -63,6 +95,8 @@ interface StrandedListener {
  */
 class StatementBreakpoints(
 	private val hook: StatementHook,
+	/** The tables a statement uses, asked on the app's thread with its connection (a `sqlite3*`). */
+	private val tableAccess: (sqlite3: Long, sql: String) -> List<TableAccess>,
 	private val onMainThread: () -> Boolean = { false },
 	private val clock: () -> Long = System::currentTimeMillis,
 	private val log: (String, Throwable) -> Unit = { _, _ -> },
@@ -78,6 +112,9 @@ class StatementBreakpoints(
 		var failure: (() -> RuntimeException)? = null
 	}
 
+	/** Set at the first statement whose tables SQLite did not tell, or an app's every statement could be logged. */
+	@Volatile private var tablesFailed = false
+
 	/** Guards every change below. The app's threads read [breakpoints] without it. */
 	private val lock = Any()
 
@@ -90,7 +127,8 @@ class StatementBreakpoints(
 
 	/** @throws BreakpointsUnavailableException if the app's SQLite has no hook for them. */
 	fun add(
-		sqlPattern: Regex,
+		sqlPattern: Regex? = null,
+		table: TableCondition? = null,
 		autoResumeMs: Long? = null,
 		includeLibraryDatabases: Boolean = false,
 	): Breakpoint =
@@ -99,7 +137,8 @@ class StatementBreakpoints(
 				hook.install(::beforeStatement)
 				strandedListener?.prepare()
 			}
-			Breakpoint(nextBreakpointId++, sqlPattern, autoResumeMs, includeLibraryDatabases).also { breakpoints = breakpoints + it }
+			Breakpoint(nextBreakpointId++, sqlPattern, table, autoResumeMs, includeLibraryDatabases)
+				.also { breakpoints = breakpoints + it }
 		}
 
 	/** Statements it has paused stay paused. Returns false if there is no such breakpoint. */
@@ -171,8 +210,9 @@ class StatementBreakpoints(
 		database: String,
 		sql: String,
 		args: Array<Any?>?,
+		sqlite3: Long,
 	) {
-		val breakpoint = breakpoints.firstOrNull { matches(it, database, sql) } ?: return
+		val (breakpoint, access) = firstMatch(database, sql, sqlite3) ?: return
 		val main = onMainThread()
 		val pause =
 			synchronized(lock) {
@@ -183,6 +223,7 @@ class StatementBreakpoints(
 					PausedStatement(
 						nextPauseId++,
 						breakpoint.id,
+						access,
 						database,
 						sql,
 						args?.toList().orEmpty(),
@@ -205,20 +246,40 @@ class StatementBreakpoints(
 		if (failure != null) throw failure()
 	}
 
-	private fun matches(
-		breakpoint: Breakpoint,
+	/** With the access that met its table condition, if it has one. */
+	private fun firstMatch(
 		database: String,
 		sql: String,
-	): Boolean {
-		if (!breakpoint.includeLibraryDatabases && File(database).name in LIBRARY_DATABASES) return false
-		return try {
-			breakpoint.sqlPattern.containsMatchIn(sql)
-		} catch (t: Throwable) {
-			// Throwable: a pattern that backtracks too deep ends in a StackOverflowError, which must not reach the app.
-			log("breakpoint ${breakpoint.id}'s pattern failed on a statement, which was not paused", t)
-			false
+		sqlite3: Long,
+	): Pair<Breakpoint, TableAccess?>? {
+		// Asked for at most once a statement, and only if a breakpoint gets as far as its table condition.
+		var accesses: List<TableAccess>? = null
+		for (breakpoint in breakpoints) {
+			if (!breakpoint.includeLibraryDatabases && File(database).name in LIBRARY_DATABASES) continue
+			try {
+				if (breakpoint.sqlPattern?.containsMatchIn(sql) == false) continue
+				val table = breakpoint.table ?: return breakpoint to null
+				val used = accesses ?: tablesOf(sql, sqlite3).also { accesses = it }
+				return breakpoint to (used.firstOrNull(table::accepts) ?: continue)
+			} catch (t: Throwable) {
+				// Throwable: a pattern that backtracks too deep ends in a StackOverflowError, which must not reach the app.
+				log("breakpoint ${breakpoint.id}'s pattern failed on a statement, which it did not pause", t)
+			}
 		}
+		return null
 	}
+
+	private fun tablesOf(
+		sql: String,
+		sqlite3: Long,
+	): List<TableAccess> =
+		try {
+			tableAccess(sqlite3, sql)
+		} catch (t: Throwable) {
+			if (!tablesFailed) log("no breakpoint on a table can match a statement, as its tables are not known; logged once", t)
+			tablesFailed = true
+			emptyList()
+		}
 
 	/** An interrupt of the app's thread does not end the pause; the thread finds its flag set afterwards, as without one. */
 	private fun await(

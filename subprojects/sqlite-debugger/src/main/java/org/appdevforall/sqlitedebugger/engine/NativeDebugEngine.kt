@@ -68,6 +68,19 @@ class NativeDebugEngine : DebugEngine {
 		)
 	}
 
+	/** For [StatementBreakpoints]: [sqlite3] is an app connection that this thread is using. */
+	fun tableAccess(
+		sqlite3: Long,
+		sql: String,
+	): List<TableAccess> {
+		val result = NativeBridge.tableAccess(sqlite3, sql)
+		val verbs = result[0] as IntArray
+
+		@Suppress("UNCHECKED_CAST")
+		val names = result[1] as Array<String?>
+		return verbs.indices.map { TableAccess(TableVerb.entries[verbs[it]], names[it * 2]!!, names[it * 2 + 1]) }
+	}
+
 	override fun setClientConnected(connected: Boolean) = NativeBridge.setClientConnected(connected)
 
 	override fun setRowCapture(

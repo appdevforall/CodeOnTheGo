@@ -1,11 +1,24 @@
 --- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteConnection.java
 +++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteConnection.java
-@@ -283,6 +283,10 @@
+@@ -162,6 +162,7 @@
+             long connectionPtr, long statementPtr, long winPtr,
+             int startPos, int requiredPos, boolean countAllRows);
+     private static native int nativeGetDbLookaside(long connectionPtr);
++    private static native long nativeGetSqlite3(long connectionPtr);
+     private static native void nativeCancel(long connectionPtr);
+     private static native void nativeResetCancel(long connectionPtr, boolean cancelable);
+ 
+@@ -283,6 +284,15 @@
          }
      }
  
 +    String getDatabasePath() {
 +        return mConfiguration.path;
++    }
++
++    /** The connection's sqlite3*, for native code that calls SQLite itself. */
++    long getSqlite3() {
++        return nativeGetSqlite3(mConnectionPtr);
 +    }
 +
      private void setPageSize() {
@@ -137,7 +150,7 @@
          if (mConnection == null) {
 --- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteStatementHook.java
 +++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteStatementHook.java
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,69 @@
 +package io.requery.android.database.sqlite;
 +
 +/**
@@ -167,8 +180,10 @@
 +     *
 +     * @param databasePath the path the app opened, or ":memory:".
 +     * @param bindArgs the app's own array, or null: do not change it, and do not keep it.
++     * @param sqlite3 the statement's connection, a sqlite3*, for native code. It is this thread's until
++     * this returns: do not keep it.
 +     */
-+    public abstract void beforeStatement(String databasePath, String sql, Object[] bindArgs);
++    public abstract void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3);
 +
 +    /**
 +     * Whether SQLite would have rolled the transaction back before reporting this error, as it does for a
@@ -185,7 +200,7 @@
 +            return;
 +        }
 +        try {
-+            hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs);
++            hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs, connection.getSqlite3());
 +        } catch (Throwable ex) {
 +            if (hook.rollsBackTransaction(ex)) {
 +                try {
@@ -201,7 +216,30 @@
 +    static void beforeTransactionStatement(SQLiteConnection connection, String sql) {
 +        final SQLiteStatementHook hook = sInstalled;
 +        if (hook != null) {
-+            hook.beforeStatement(connection.getDatabasePath(), sql, null);
++            hook.beforeStatement(connection.getDatabasePath(), sql, null, connection.getSqlite3());
 +        }
 +    }
 +}
+--- a/sqlite-android/src/main/jni/sqlite/android_database_SQLiteConnection.cpp
++++ b/sqlite-android/src/main/jni/sqlite/android_database_SQLiteConnection.cpp
+@@ -925,6 +925,11 @@
+     return cur;
+ }
+ 
++// Code on the Go (ADFA-7872): for SQLiteStatementHook
++static jlong nativeGetSqlite3(JNIEnv* env, jobject clazz, jlong connectionPtr) {
++    return reinterpret_cast<jlong>(reinterpret_cast<SQLiteConnection*>(connectionPtr)->db);
++}
++
+ static void nativeCancel(JNIEnv* env, jobject clazz, jlong connectionPtr) {
+     SQLiteConnection* connection = reinterpret_cast<SQLiteConnection*>(connectionPtr);
+     connection->canceled = true;
+@@ -1034,6 +1039,8 @@
+             (void*)nativeExecuteForCursorWindow },
+     { "nativeGetDbLookaside", "(J)I",
+             (void*)nativeGetDbLookaside },
++    { "nativeGetSqlite3", "(J)J",
++            (void*)nativeGetSqlite3 },
+     { "nativeCancel", "(J)V",
+             (void*)nativeCancel },
+     { "nativeResetCancel", "(JZ)V",

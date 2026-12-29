@@ -602,6 +602,7 @@ public class JniQueryTest {
 		vacuumRows(dir);
 
 		utf16Keys(dir);
+		tableAccess(dir);
 		nonWalCap(dir, path);
 		interruptStopsARunningQuery(dir);
 		cancelBeforeFirstStep(dir);
@@ -617,6 +618,18 @@ public class JniQueryTest {
 		eq(((String[]) NativeBridge.connections()[1]).length, 0, "all freed");
 		System.out.println(checks + " checks, " + failures + " failures");
 		System.exit(failures == 0 ? 0 : 1);
+	}
+
+	/** The tables a statement uses, as breakpoints see them (ADFA-7872): "verb table[ in view or trigger]", sorted. */
+	static List<String> access(long app, String sql) throws Exception {
+		String[] verbs = {"read", "insert", "update", "delete", "create", "drop", "alter"};
+		Object[] ret = NativeBridge.tableAccess(app, sql);
+		String[] names = (String[]) ret[1];
+		List<String> found = new ArrayList<>();
+		for (int i = 0; i < names.length / 2; i++)
+			found.add(verbs[((int[]) ret[0])[i]] + " " + names[i * 2] + (names[i * 2 + 1] == null ? "" : " in " + names[i * 2 + 1]));
+		found.sort(null);
+		return found;
 	}
 
 	/**
@@ -1772,6 +1785,59 @@ public class JniQueryTest {
 
 	static String show(Object o) {
 		return o instanceof byte[] ? Arrays.toString((byte[]) o) : String.valueOf(o);
+	}
+
+	static void tableAccess(Path dir) throws Exception {
+		String p = dir.resolve("access.db").toString();
+		long a = Helper.open(p);
+		eq(Helper.exec(a, "CREATE TABLE foo(a, b); CREATE TABLE bar(c, d); CREATE TABLE log(m); CREATE TABLE \"h\u00e9 t\"(x);"
+				+ "CREATE VIEW v AS SELECT a FROM foo; CREATE TRIGGER tr AFTER DELETE ON bar BEGIN INSERT INTO log VALUES(old.c); END;"
+				+ "INSERT INTO foo VALUES(1, 2)"), 0, "access: schema");
+		eq(access(a, "SELECT a, b FROM foo WHERE a = ?"), Arrays.asList("read foo"), "access: one entry, not one a column");
+		eq(access(a, "SELECT count(*) FROM foo"), Arrays.asList("read foo"), "access: no column named");
+		eq(access(a, "INSERT INTO bar SELECT a, b FROM foo"), Arrays.asList("insert bar", "read foo"), "access: a SELECT in an INSERT");
+		eq(access(a, "SELECT 1 WHERE EXISTS (SELECT 1 FROM foo WHERE a IN (SELECT c FROM bar))"), Arrays.asList("read bar", "read foo"),
+				"access: nested SELECTs");
+		eq(access(a, "WITH w AS (SELECT c FROM bar) SELECT * FROM w"), Arrays.asList("read bar in w"), "access: a WITH name is not a table, but says where");
+		eq(access(a, "UPDATE foo SET a = 1 WHERE b = 2"), Arrays.asList("read foo", "update foo"), "access: UPDATE");
+		eq(access(a, "INSERT INTO foo VALUES(1, 2)"), Arrays.asList("insert foo"), "access: INSERT");
+		eq(access(a, "REPLACE INTO foo VALUES(1, 2)"), Arrays.asList("insert foo"), "access: REPLACE");
+		eq(access(a, "DELETE FROM foo"), Arrays.asList("delete foo"), "access: DELETE");
+		check(access(a, "DELETE FROM bar").contains("insert log in tr"), "access: through a trigger");
+		check(access(a, "SELECT a FROM v").contains("read foo in v"), "access: through a view");
+		eq(access(a, "SELECT x FROM \"h\u00e9 t\""), Arrays.asList("read h\u00e9 t"), "access: a name that is not ASCII");
+		eq(access(a, "CREATE TABLE new1(z)"), Arrays.asList("create new1"), "access: CREATE TABLE, without SQLite's own tables");
+		eq(access(a, "ALTER TABLE foo ADD COLUMN z"), Arrays.asList("alter foo"), "access: ALTER TABLE");
+		eq(access(a, "DROP TABLE log"), Arrays.asList("drop log"), "access: DROP TABLE, not a delete too");
+		eq(access(a, "CREATE INDEX i ON foo(a)"), Arrays.asList("read foo"), "access: CREATE INDEX reads its table");
+		eq(access(a, "DELETE FROM foo"), Arrays.asList("delete foo"), "access: DELETE after a DROP TABLE");
+		for (String none : new String[]{"SELECT 1", "", "COMMIT;", "BEGIN IMMEDIATE;", "SELECT nope(", "SELECT a FROM missing"})
+			eq(access(a, none), new ArrayList<String>(), "access: none for " + none);
+
+		eq(Helper.exec(a, "SELECT a FROM new1"), 1, "access: nothing ran, so the table was not created");
+		eq(access(a, "PRAGMA recursive_triggers = ON"), new ArrayList<String>(), "access: a PRAGMA has none");
+		NativeBridge.setClientConnected(true);
+		NativeBridge.setRowCapture(1, 0, 0);
+		long rows = rowEvents();
+		eq(Helper.exec(a, "SELECT 1 FROM pragma_recursive_triggers WHERE recursive_triggers = 1"), 0, "access: read the setting");
+		eq(rowEvents(), rows, "access: and the PRAGMA was not applied");
+		eq(Helper.exec(a, "PRAGMA recursive_triggers = ON"), 0, "access: the app's own PRAGMA still runs");
+		eq(Helper.exec(a, "SELECT 1 FROM pragma_recursive_triggers WHERE recursive_triggers = 1"), 0, "access: read the setting again");
+		eq(rowEvents(), rows + 1, "access: and it is applied");
+		NativeBridge.setRowCapture(0, 0, 0);
+		NativeBridge.setClientConnected(false);
+
+		eq(Helper.exec(a, "BEGIN; INSERT INTO foo VALUES(3, 4)"), 0, "access: in a transaction");
+		eq(access(a, "SELECT a FROM foo"), Arrays.asList("read foo"), "access: inside the app's transaction");
+		eq(Helper.autocommit(a), 0, "access: which stays open");
+		eq(Helper.exec(a, "COMMIT"), 0, "access: and commits");
+		try {
+			NativeBridge.tableAccess(12345, "SELECT 1");
+			check(false, "access: an unknown connection");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 12, "access: an unknown connection is refused, not used");
+		}
+		eq(Helper.close(a), 0, "access: close, so no statement was left open");
 	}
 
 	/**

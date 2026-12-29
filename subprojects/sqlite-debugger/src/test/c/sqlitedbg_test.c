@@ -2819,6 +2819,39 @@ static void check_fixture(const char *bin_path, const char *tsv_path) {
 	free(tsv);
 }
 
+static void count_access(void *count, int verb, const char *table, const char *within) {
+	if (verb == SQLITEDBG_VERB_READ && strcmp(table, "ta") == 0 && !within) ++*(int *)count;
+}
+
+// The authorizer it leaves on the connection must not change what the app's own statements do.
+static void test_table_access(void) {
+	static const uint16_t sql[] = {'S', 'E', 'L', 'E', 'C', 'T', ' ', 'a', ' ', 'F', 'R', 'O', 'M', ' ', 't', 'a'};
+	sqlite3 *db = open_app(g_db_path);
+	exec_ok(db, "CREATE TABLE ta(a); INSERT INTO ta VALUES(7)");
+	sqlite3_stmt *cached;
+	CHECK_EQ(sqlite3_prepare_v2(db, "SELECT a + ? FROM ta", -1, &cached, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_bind_int(cached, 1, 1), SQLITE_OK);
+	for (int i = 0; i < 3; i++) {
+		int count = 0;
+		CHECK_EQ(sqlitedbg_table_access(db, sql, sizeof sql, count_access, &count), SQLITE_OK);
+		CHECK_EQ(count, 1);
+		CHECK_EQ(sqlite3_step(cached), SQLITE_ROW);
+		CHECK_EQ(sqlite3_column_int(cached, 0), 8);
+		CHECK_EQ(sqlite3_reset(cached), SQLITE_OK);
+	}
+	// compiled again once, for the first call only
+	CHECK_EQ(sqlite3_stmt_status(cached, SQLITE_STMTSTATUS_REPREPARE, 0), 1);
+	sqlite3_finalize(cached);
+	// SQLite's own modules prepare such a PRAGMA inside ours, as FTS3 does as it connects a table
+	static const uint16_t pragma[] = {'P', 'R', 'A', 'G', 'M', 'A', ' ', 'p', 'a', 'g', 'e', '_', 's', 'i', 'z', 'e'};
+	static const uint16_t setting[] = {'P', 'R', 'A', 'G', 'M', 'A', ' ', 'c', 'a', 'c', 'h', 'e', '_', 's', 'i', 'z', 'e', '=', '9'};
+	CHECK_EQ(sqlitedbg_table_access(db, pragma, sizeof pragma, count_access, NULL), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_table_access(db, setting, sizeof setting, count_access, NULL), SQLITE_AUTH);
+	exec_ok(db, "PRAGMA cache_size = 100; DELETE FROM ta; DROP TABLE ta");
+	CHECK_EQ(sqlite3_close(db), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_table_access(db, sql, sizeof sql, count_access, NULL), SQLITE_NOTFOUND);
+}
+
 int main(int argc, char **argv) {
 	snprintf(g_dir, sizeof g_dir, "/tmp/sqlitedbg-test-XXXXXX");
 	if (!mkdtemp(g_dir)) {
@@ -2868,6 +2901,8 @@ int main(int argc, char **argv) {
 		test_server_ends_transaction();
 		printf("# server waits for locks\n");
 		test_server_waits_for_locks();
+		printf("# table access\n");
+		test_table_access();
 		printf("# expert\n");
 		test_expert();
 		test_expert_upstream_fixes();

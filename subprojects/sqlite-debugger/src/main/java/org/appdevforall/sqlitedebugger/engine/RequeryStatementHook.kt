@@ -7,7 +7,7 @@ import io.requery.android.database.sqlite.SQLiteStatementHook
  * The app brings its own copy of that library, which can be older and lack the class: then [install] throws.
  */
 object RequeryStatementHook : StatementHook {
-	override fun install(callback: ((database: String, sql: String, args: Array<Any?>?) -> Unit)?) {
+	override fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?) {
 		try {
 			SQLiteStatementHook.install(callback?.let(::Hook))
 		} catch (e: LinkageError) {
@@ -16,13 +16,14 @@ object RequeryStatementHook : StatementHook {
 	}
 
 	private class Hook(
-		private val callback: (String, String, Array<Any?>?) -> Unit,
+		private val callback: (String, String, Array<Any?>?, Long) -> Unit,
 	) : SQLiteStatementHook() {
 		override fun beforeStatement(
 			databasePath: String,
 			sql: String,
 			bindArgs: Array<Any?>?,
-		) = callback(databasePath, sql, bindArgs)
+			sqlite3: Long,
+		) = callback(databasePath, sql, bindArgs, sqlite3)
 
 		override fun rollsBackTransaction(thrown: Throwable) = StatementError.rollsBackTransaction(thrown)
 	}

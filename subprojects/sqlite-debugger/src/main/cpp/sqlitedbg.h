@@ -224,6 +224,30 @@ void sqlitedbg_set_row_capture(uint32_t max_rows_per_statement, uint32_t max_val
 // stay well below the 256 KiB the server reads at a time (DatabaseTools.EVENT_BATCH_BYTES).
 #define SQLITEDBG_MAX_ROW_BYTES (64u * 1024u)
 
+// Table access (ADFA-7872)
+
+#define SQLITEDBG_VERB_READ 0
+#define SQLITEDBG_VERB_INSERT 1
+#define SQLITEDBG_VERB_UPDATE 2
+#define SQLITEDBG_VERB_DELETE 3
+#define SQLITEDBG_VERB_CREATE 4
+#define SQLITEDBG_VERB_DROP 5
+#define SQLITEDBG_VERB_ALTER 6
+
+// within: the view, trigger or WITH name whose SQL uses the table, or NULL. The strings last for the call only.
+typedef void (*sqlitedbg_access_fn)(void *context, int verb, const char *table, const char *within);
+
+// Calls fn for each table the first statement of sql (UTF-16, bytes long) uses, also in its subqueries and in the
+// views and triggers it runs, with repeats: SQLite reports a read for each column. A statement is
+// prepared for it and never run. SQLite's own tables (sqlite_...) are left out. The row lookup of an UPDATE's or
+// DELETE's WHERE is a read. CREATE INDEX reads its table. Nothing is reported for a PRAGMA.
+// Call it only on the thread that is using db, an app connection, with no statement of it running. Its first call
+// on a connection sets an authorizer there, in place of any an app's own extension set, and leaves it: setting it
+// makes SQLite compile the connection's cached statements again, once.
+// Returns SQLITE_NOTFOUND if the extension does not know db, else what preparing returned: with an error fn may have
+// been called for part of the statement.
+int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_access_fn fn, void *context);
+
 // Server connections
 
 #define SQLITEDBG_SERVER_BUSY_MS 3000

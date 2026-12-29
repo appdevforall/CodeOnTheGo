@@ -31,5 +31,7 @@ public final class NativeBridge {
 
 	public static native String[] suggestIndexes(long handle, byte[] sqlUtf8, int sample, long deadlineMillis) throws DebugEngineException;
 
+	public static native Object[] tableAccess(long sqlite3, String sql) throws DebugEngineException;
+
 	private NativeBridge() {}
 }

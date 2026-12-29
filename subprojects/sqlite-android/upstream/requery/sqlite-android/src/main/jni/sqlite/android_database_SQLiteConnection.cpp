@@ -925,6 +925,11 @@ static jint nativeGetDbLookaside(JNIEnv* env, jobject clazz, jlong connectionPtr
     return cur;
 }
 
+// Code on the Go (ADFA-7872): for SQLiteStatementHook
+static jlong nativeGetSqlite3(JNIEnv* env, jobject clazz, jlong connectionPtr) {
+    return reinterpret_cast<jlong>(reinterpret_cast<SQLiteConnection*>(connectionPtr)->db);
+}
+
 static void nativeCancel(JNIEnv* env, jobject clazz, jlong connectionPtr) {
     SQLiteConnection* connection = reinterpret_cast<SQLiteConnection*>(connectionPtr);
     connection->canceled = true;
@@ -1034,6 +1039,8 @@ static JNINativeMethod sMethods[] =
             (void*)nativeExecuteForCursorWindow },
     { "nativeGetDbLookaside", "(J)I",
             (void*)nativeGetDbLookaside },
+    { "nativeGetSqlite3", "(J)J",
+            (void*)nativeGetSqlite3 },
     { "nativeCancel", "(J)V",
             (void*)nativeCancel },
     { "nativeResetCancel", "(JZ)V",
