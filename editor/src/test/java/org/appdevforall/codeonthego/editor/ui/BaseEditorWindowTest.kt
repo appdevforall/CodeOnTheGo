@@ -122,6 +122,18 @@ class BaseEditorWindowTest {
 
 		showError("';' expected")
 		activity.setContentView(View(activity))
+		ShadowLooper.idleMainLooper()
+		assertThat(editor.diagnosticWindow.isShowing).isFalse()
+	}
+
+	// The box is taken out of the window's views, which Android is going through as the window closes.
+	@Test
+	fun `a window that closes with the error box open does not crash`() {
+		showError("';' expected")
+
+		activity.windowManager.removeViewImmediate(activity.window.decorView)
+		ShadowLooper.idleMainLooper()
+
 		assertThat(editor.diagnosticWindow.isShowing).isFalse()
 	}
 }
