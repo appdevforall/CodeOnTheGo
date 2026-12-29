@@ -557,9 +557,9 @@ class InstantHideTest {
 	@Test
 	fun `a hide conceals once, after setting the flag and before the launcher alias swap`() {
 		state.armed = true
-		focusedActivity()
+		Robolectric.buildActivity(Activity::class.java).setup()
 
-		idle(61)
+		screenOff()
 
 		// ADFA-7375: the launcher shortcuts go while the default alias is still as the manifest left it.
 		assertThat(conceals).containsExactly(true to PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)

@@ -24,8 +24,8 @@ private val logger = LoggerFactory.getLogger("InstantHideWindows")
 internal fun registerInstantHide(
 	application: Application,
 	scope: CoroutineScope,
-	onConceal: (context: Context, quiet: Boolean) -> Unit,
-	onReveal: (Context) -> Unit,
+	onConceal: (context: Context, quiet: Boolean) -> Unit = { _, _ -> },
+	onReveal: (Context) -> Unit = {},
 ) {
 	InstantHide.register(
 		application,
