@@ -300,7 +300,7 @@ class BreakpointTools(
 		includeLibraryDatabases: Boolean,
 	): String? {
 		val names = table?.let { tableCheck.check(it, includeLibraryDatabases) } ?: return null
-		names.error?.let { throw McpToolError(it) }
+		names.error?.let { throw McpToolError(listOfNotNull(it, names.wayThrough).joinToString(" ")) }
 		return names.warning
 	}
 

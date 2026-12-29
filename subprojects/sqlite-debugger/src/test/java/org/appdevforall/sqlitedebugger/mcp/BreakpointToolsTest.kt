@@ -240,7 +240,9 @@ class BreakpointToolsTest {
 
 	@Test
 	fun aColumnTheTableDoesNotHaveIsRefusedAndAnUnknownTableIsOnlyAWarning() {
-		assertThat(error("set_breakpoint", "table_pattern" to "user", "column_pattern" to "nme")).contains("Did you mean name?")
+		val refused = error("set_breakpoint", "table_pattern" to "user", "column_pattern" to "nme")
+		assertThat(refused).contains("Did you mean name?")
+		assertThat(refused).endsWith("send (user) as table_pattern.")
 		assertThat(breakpoints.list()).isEmpty()
 
 		assertThat(call("set_breakpoint", "table_pattern" to "users").getString("warning")).contains("Did you mean user?")
@@ -393,7 +395,8 @@ class BreakpointToolsTest {
 		engine.appConnections += open
 		val off = listed()
 		assertThat(off.getBoolean("enabled")).isFalse()
-		assertThat(off.getString("off_reason")).contains("Table user has no column that matches nam. Did you mean name?")
+		assertThat(off.getString("off_reason"))
+			.isEqualTo("Table user has no column that matches nam. Did you mean name? Its columns: id, name.")
 		assertThat(callback).isNull()
 		assertThat(error("enable_breakpoint", "id" to 3)).contains("Did you mean name?")
 

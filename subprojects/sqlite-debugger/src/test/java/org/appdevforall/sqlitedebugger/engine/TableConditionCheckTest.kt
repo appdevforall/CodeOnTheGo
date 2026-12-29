@@ -65,11 +65,11 @@ class TableConditionCheckTest {
 
 	@Test
 	fun aColumnThatTheTableDoesNotHaveIsAnErrorThatNamesTheClosest() {
-		assertThat(check("user", "emial").error)
-			.isEqualTo(
-				"Table user has no column that matches emial. Did you mean email? Its columns: id, name, email. " +
-					"If the app is adding the column in a transaction it has not committed, send (user) as table_pattern.",
-			)
+		val result = check("user", "emial")
+		assertThat(result.error)
+			.isEqualTo("Table user has no column that matches emial. Did you mean email? Its columns: id, name, email.")
+		assertThat(result.wayThrough)
+			.isEqualTo("If the app is adding the column in a transaction it has not committed, send (user) as table_pattern.")
 		assertThat(check("user", "at").error).startsWith("Table user has no column that matches at. Its columns: id, name, email.")
 		// What the error says to send instead.
 		assertThat(check("(user)", "emial").warning).startsWith("No table that matches (user) has a column that matches emial")

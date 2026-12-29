@@ -16,6 +16,8 @@ class TableConditionCheck(
 	class Result(
 		/** Why the condition can never be met: its table exists, and has no such column. */
 		val error: String? = null,
+		/** With [error]: how to set the condition for a column that is still to come. */
+		val wayThrough: String? = null,
 		/** Why the condition is not met by any statement now, or could not be checked. */
 		val warning: String? = null,
 	)
@@ -95,9 +97,9 @@ class TableConditionCheck(
 		val list = columns.take(MAX_LISTED).joinToString() + if (columns.size > MAX_LISTED) ", ..." else ""
 		return if (allRead) {
 			Result(
-				error =
-					"Table $name has no column that matches ${column.pattern}.$hint Its columns: $list. " +
-						"If the app is adding the column in a transaction it has not committed, send ($table) as table_pattern.",
+				error = "Table $name has no column that matches ${column.pattern}.$hint Its columns: $list.",
+				wayThrough =
+					"If the app is adding the column in a transaction it has not committed, send ($table) as table_pattern.",
 			)
 		} else {
 			Result(warning = "No column that matches ${column.pattern} was found in table $name.$hint$unread")
