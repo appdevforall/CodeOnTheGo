@@ -22,4 +22,19 @@ class DebuggerEndpointAnnounceTest {
 		assertThat(intent.action).isEqualTo("org.appdevforall.sqlitedebugger.ANNOUNCE")
 		assertThat(intent.`package`).isEqualTo("com.example")
 	}
+
+	@Test
+	fun `each app is given the same Binder, with the token it reported`() {
+		val app = ApplicationProvider.getApplicationContext<Application>()
+
+		DebuggerEndpointAnnounce.sendClient(app, "com.example", "tok-en_1")
+		DebuggerEndpointAnnounce.sendClient(app, "com.other", "tok-en_2")
+
+		val (first, second) = shadowOf(app).broadcastIntents
+		assertThat(first.action).isEqualTo("org.appdevforall.sqlitedebugger.CLIENT")
+		assertThat(first.`package`).isEqualTo("com.example")
+		assertThat(first.getStringExtra("token")).isEqualTo("tok-en_1")
+		assertThat(first.extras!!.getBinder("client")).isNotNull()
+		assertThat(second.extras!!.getBinder("client")).isSameInstanceAs(first.extras!!.getBinder("client"))
+	}
 }

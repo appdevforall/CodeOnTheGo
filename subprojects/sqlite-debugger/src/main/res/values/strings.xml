@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="sqlite_debugger_countdown">Code on the Go closed while an SQL breakpoint had this app paused.\n\nThis app will be stopped in %1$d s. Open Code on the Go to stop the countdown.</string>
+</resources>

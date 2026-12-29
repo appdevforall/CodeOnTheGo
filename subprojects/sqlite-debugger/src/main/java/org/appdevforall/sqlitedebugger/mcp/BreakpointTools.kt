@@ -1,5 +1,6 @@
 package org.appdevforall.sqlitedebugger.mcp
 
+import org.appdevforall.sqlitedebugger.StrandedCountdown
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
@@ -34,7 +35,9 @@ class BreakpointTools(
 					"resume_statement. The app's thread waits: on the main thread the screen freezes, and Android can end the " +
 					"app unless it is chosen under Select debug app in the phone's Developer options. While a statement waits, " +
 					"other statements that need its connection wait too, and one paused inside a transaction keeps the " +
-					"database locked. list_breakpoints shows what is paused.",
+					"database locked. list_breakpoints shows what is paused. If Code on the Go closes while a statement waits " +
+					"without auto_resume_seconds, the app shows a ${StrandedCountdown.SECONDS} second countdown, then crashes on purpose " +
+					"unless Code on the Go is back. While Code on the Go is closed and no statement waits, none pauses.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)

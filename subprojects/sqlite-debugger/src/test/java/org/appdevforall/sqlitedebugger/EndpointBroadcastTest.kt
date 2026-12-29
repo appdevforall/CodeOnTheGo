@@ -3,6 +3,10 @@ package org.appdevforall.sqlitedebugger
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Binder
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -26,6 +30,8 @@ class EndpointBroadcastTest {
 		assertThat(EndpointBroadcast.EXTRA_PORT).isEqualTo("port")
 		assertThat(EndpointBroadcast.EXTRA_SENDER).isEqualTo("sender")
 		assertThat(EndpointBroadcast.ANNOUNCE_ACTION).isEqualTo("org.appdevforall.sqlitedebugger.ANNOUNCE")
+		assertThat(EndpointBroadcast.CLIENT_ACTION).isEqualTo("org.appdevforall.sqlitedebugger.CLIENT")
+		assertThat(EndpointBroadcast.EXTRA_CLIENT).isEqualTo("client")
 	}
 
 	@Test
@@ -50,7 +56,7 @@ class EndpointBroadcastTest {
 	@Config(sdk = [28, 33])
 	fun `an announce request sends the endpoint again with the same token and port`() {
 		val app = ApplicationProvider.getApplicationContext<Application>()
-		EndpointBroadcast.sendAndListen(app, "tok-en_1", 5555)
+		EndpointBroadcast.sendAndListen(app, "tok-en_1", 5555, Handler(Looper.getMainLooper())) {}
 		assertThat(endpointBroadcasts(app)).hasSize(1)
 
 		app.sendBroadcast(Intent("org.appdevforall.sqlitedebugger.ANNOUNCE").setPackage(app.packageName))
@@ -62,6 +68,30 @@ class EndpointBroadcastTest {
 		assertThat(again.`package`).isEqualTo("org.appdevforall.codeonthego")
 		assertThat(again.getStringExtra("token")).isEqualTo("tok-en_1")
 		assertThat(again.getIntExtra("port", 0)).isEqualTo(5555)
+	}
+
+	@Test
+	@Config(sdk = [28, 33])
+	fun `only a client message with the token delivers its Binder`() {
+		val app = ApplicationProvider.getApplicationContext<Application>()
+		val clients = mutableListOf<IBinder>()
+		EndpointBroadcast.sendAndListen(app, "tok-en_1", 5555, Handler(Looper.getMainLooper())) { clients += it }
+		val client = Binder()
+
+		fun send(token: String?) {
+			val extras = Bundle().apply { putBinder("client", client) }
+			app.sendBroadcast(
+				Intent("org.appdevforall.sqlitedebugger.CLIENT").setPackage(app.packageName).putExtras(extras).putExtra("token", token),
+			)
+			shadowOf(Looper.getMainLooper()).idle()
+		}
+
+		send("another")
+		send(null)
+		assertThat(clients).isEmpty()
+
+		send("tok-en_1")
+		assertThat(clients).containsExactly(client)
 	}
 
 	private fun endpointBroadcasts(app: Application) =

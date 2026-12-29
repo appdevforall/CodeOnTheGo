@@ -43,7 +43,14 @@ class DebuggerEndpointReceiverTest {
 				.build()
 		val scope = CoroutineScope(Dispatchers.IO)
 		val repository =
-			DebuggerEndpointRepository(room.debuggerEndpointDao(), scope, clock = { 99L }, isInstalled = { true }, announce = {})
+			DebuggerEndpointRepository(
+				room.debuggerEndpointDao(),
+				scope,
+				clock = { 99L },
+				isInstalled = { true },
+				announce = {},
+				sendClient = { _, _ -> },
+			)
 		if (GlobalContext.getOrNull() != null) stopKoin()
 		startKoin {
 			modules(

@@ -34,6 +34,8 @@ class DebuggerEndpointRepository(
 	 * default: one that did nothing would leave an app that was already running unknown until its process restarts.
 	 */
 	private val announce: (applicationId: String) -> Unit,
+	/** Tells the app that Code on the Go is running; see DebuggerEndpointAnnounce.sendClient. Required, as [announce] is. */
+	private val sendClient: (applicationId: String, token: String) -> Unit,
 ) {
 	private class PendingInstall(
 		val applicationId: String,
@@ -139,7 +141,21 @@ class DebuggerEndpointRepository(
 			dao.insertPairingIfAbsent(applicationId, projectLocation)
 		}.also { if (it) announce(applicationId) }
 
-	/** Returns true when [applicationId] has a pairing and its token and port were stored. */
+	/**
+	 * Call when Code on the Go starts: an app that reported to an earlier process may have a statement paused, and be
+	 * counting down to its end (ADFA-7872).
+	 */
+	fun greetReportedApps(): Job =
+		scope.launch {
+			guarded("greet the apps with a SQLite debugger") {
+				dao.getReported().forEach { row -> row.token?.let { sendClient(row.applicationId, it) } }
+			}
+		}
+
+	/**
+	 * Returns true when [applicationId] has a pairing and its token and port were stored. The app is then told that
+	 * Code on the Go is running.
+	 */
 	suspend fun storeEndpoint(
 		applicationId: String,
 		endpoint: DebuggerEndpointValidation.Endpoint,
@@ -149,7 +165,7 @@ class DebuggerEndpointRepository(
 			guarded("store the endpoint of $applicationId") {
 				stored = dao.updateEndpoint(applicationId, endpoint.token, endpoint.port, clock()) > 0
 			}
-		return ok && stored
+		return (ok && stored).also { if (it) sendClient(applicationId, endpoint.token) }
 	}
 
 	/**

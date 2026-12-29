@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -27,7 +28,20 @@ class StatementBreakpointsTest {
 
 	private val hook = FakeHook()
 	private val logged = mutableListOf<Throwable>()
-	private val breakpoints = StatementBreakpoints(hook, onMainThread = { false }, clock = { 7 }, log = { _, t -> logged += t })
+	private val stranded = CopyOnWriteArrayList<Boolean>()
+	private var prepared = 0
+	private val listener =
+		object : StrandedListener {
+			override fun prepare() {
+				prepared++
+			}
+
+			override fun onStranded(stranded: Boolean) {
+				this@StatementBreakpointsTest.stranded += stranded
+			}
+		}
+	private val breakpoints =
+		StatementBreakpoints(hook, onMainThread = { false }, clock = { 7 }, log = { _, t -> logged += t }, strandedListener = listener)
 
 	@After
 	fun resumeLeftovers() {
@@ -188,6 +202,52 @@ class StatementBreakpointsTest {
 		assertThat(onAppThread { hook.run("ab".repeat(200_000)) }.finishes()).isTrue()
 
 		assertThat(logged.single()).isInstanceOf(StackOverflowError::class.java)
+	}
+
+	@Test
+	fun aWaitingStatementIsStrandedWhileTheClientIsGone() {
+		breakpoints.add(regex("select"))
+		assertThat(prepared).isEqualTo(1)
+		val app = onAppThread { hook.run("SELECT 1") }
+		val paused = awaitPaused().single()
+		assertThat(stranded).isEmpty()
+
+		breakpoints.setClientLost(true)
+		assertThat(stranded).containsExactly(true)
+		breakpoints.setClientLost(false)
+		assertThat(stranded).containsExactly(true, false).inOrder()
+
+		assertThat(app.isAlive).isTrue()
+		breakpoints.setClientLost(true)
+		breakpoints.resume(paused.id)
+		assertThat(stranded).containsExactly(true, false, true, false).inOrder()
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aStatementThatResumesByItselfIsNotStranded() {
+		breakpoints.add(regex("select"), autoResumeMs = 60_000)
+		onAppThread { hook.run("SELECT 1") }
+		awaitPaused()
+
+		breakpoints.setClientLost(true)
+
+		assertThat(stranded).isEmpty()
+	}
+
+	@Test
+	fun whileTheClientIsGoneStatementsPauseOnlyIfOneIsStranded() {
+		breakpoints.add(regex("select"))
+		breakpoints.setClientLost(true)
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+
+		breakpoints.setClientLost(false)
+		onAppThread { hook.run("SELECT 2") }
+		awaitPaused(1)
+		breakpoints.setClientLost(true)
+		onAppThread { hook.run("SELECT 3") }
+
+		assertThat(awaitPaused(2)).hasSize(2)
 	}
 
 	// The unit tests have no requery on their class path, as an app with an older sqlite-android.aar lacks the hook.

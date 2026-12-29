@@ -52,6 +52,9 @@ interface DebuggerEndpointDao {
 	@Query("SELECT * FROM debugger_endpoint_table WHERE project_location = :projectLocation")
 	suspend fun getByProjectLocation(projectLocation: String): List<DebuggerEndpoint>
 
+	@Query("SELECT * FROM debugger_endpoint_table WHERE token IS NOT NULL")
+	suspend fun getReported(): List<DebuggerEndpoint>
+
 	@Query("SELECT * FROM debugger_endpoint_table WHERE application_id = :applicationId")
 	suspend fun getByApplicationId(applicationId: String): DebuggerEndpoint?
 }

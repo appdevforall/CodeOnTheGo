@@ -16,5 +16,7 @@ class DebuggerEndpointContractTest {
 		assertThat(DebuggerEndpointValidation.EXTRA_PORT).isEqualTo("port")
 		assertThat(DebuggerEndpointValidation.EXTRA_SENDER).isEqualTo("sender")
 		assertThat(DebuggerEndpointAnnounce.ACTION).isEqualTo("org.appdevforall.sqlitedebugger.ANNOUNCE")
+		assertThat(DebuggerEndpointAnnounce.CLIENT_ACTION).isEqualTo("org.appdevforall.sqlitedebugger.CLIENT")
+		assertThat(DebuggerEndpointAnnounce.EXTRA_CLIENT).isEqualTo("client")
 	}
 }

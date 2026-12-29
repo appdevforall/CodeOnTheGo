@@ -79,6 +79,7 @@ val coreModule =
 				get(named(APPLICATION_SCOPE)),
 				isInstalled = { DebuggerEndpointRepository.isPackageInstalled(packageManager, it) },
 				announce = { DebuggerEndpointAnnounce.send(context, it) },
+				sendClient = { applicationId, token -> DebuggerEndpointAnnounce.sendClient(context, applicationId, token) },
 			)
 		}
 

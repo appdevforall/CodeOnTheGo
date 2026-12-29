@@ -42,20 +42,34 @@ class PausedStatement(
 	val pausedAtMs: Long,
 )
 
+/** Told when a statement waits that nobody can resume: Code on the Go, which sets and resumes them, is gone. */
+interface StrandedListener {
+	/** A first breakpoint was set, so that may come. Allocate now what [onStranded] needs. */
+	fun prepare()
+
+	/** Called on each change, on any thread, with a lock held: hand the work to another thread. */
+	fun onStranded(stranded: Boolean)
+}
+
 /**
  * Breakpoints on the text of the app's statements (ADFA-7872). A statement that matches one waits, on the
  * app's own thread and before it starts, until it is resumed. The app sees only that time has passed.
  *
  * The hook is installed only while a breakpoint exists, so an app without one pays nothing.
+ *
+ * While Code on the Go is gone ([setClientLost]), a statement that was already waiting leaves the app stranded, unless
+ * it resumes by itself. If none was, matching statements run without a pause, since nobody could resume them.
  */
 class StatementBreakpoints(
 	private val hook: StatementHook,
 	private val onMainThread: () -> Boolean = { false },
 	private val clock: () -> Long = System::currentTimeMillis,
 	private val log: (String, Throwable) -> Unit = { _, _ -> },
+	private val strandedListener: StrandedListener? = null,
 ) {
 	private class Pause(
 		val statement: PausedStatement,
+		val resumesByItself: Boolean,
 	) {
 		val resumed = CountDownLatch(1)
 	}
@@ -67,6 +81,8 @@ class StatementBreakpoints(
 	private val pauses = LinkedHashMap<Long, Pause>()
 	private var nextBreakpointId = 1L
 	private var nextPauseId = 1L
+	private var clientLost = false
+	private var stranded = false
 
 	/** @throws BreakpointsUnavailableException if the app's SQLite has no hook for them. */
 	fun add(
@@ -75,7 +91,10 @@ class StatementBreakpoints(
 		includeLibraryDatabases: Boolean = false,
 	): Breakpoint =
 		synchronized(lock) {
-			if (breakpoints.isEmpty()) hook.install(::beforeStatement)
+			if (breakpoints.isEmpty()) {
+				hook.install(::beforeStatement)
+				strandedListener?.prepare()
+			}
 			Breakpoint(nextBreakpointId++, sqlPattern, autoResumeMs, includeLibraryDatabases).also { breakpoints = breakpoints + it }
 		}
 
@@ -99,6 +118,7 @@ class StatementBreakpoints(
 		synchronized(lock) {
 			val pause = pauses.remove(id) ?: return false
 			pause.resumed.countDown()
+			updateStranded()
 			true
 		}
 
@@ -108,8 +128,25 @@ class StatementBreakpoints(
 			val count = pauses.size
 			pauses.values.forEach { it.resumed.countDown() }
 			pauses.clear()
+			updateStranded()
 			count
 		}
+
+	/** Code on the Go's process ended ([lost]), or it is back. Never called: it is taken to be there. */
+	fun setClientLost(lost: Boolean) {
+		synchronized(lock) {
+			clientLost = lost
+			updateStranded()
+		}
+	}
+
+	/** Call with [lock] held, after any change of [pauses] or [clientLost]. */
+	private fun updateStranded() {
+		val now = clientLost && pauses.values.any { !it.resumesByItself }
+		if (now == stranded) return
+		stranded = now
+		strandedListener?.onStranded(now)
+	}
 
 	private fun beforeStatement(
 		database: String,
@@ -122,6 +159,7 @@ class StatementBreakpoints(
 			synchronized(lock) {
 				// Removed since it was read: nobody expects a pause from it any more.
 				if (breakpoint !in breakpoints) return
+				if (clientLost && !stranded) return
 				val statement =
 					PausedStatement(
 						nextPauseId++,
@@ -133,10 +171,16 @@ class StatementBreakpoints(
 						main,
 						clock(),
 					)
-				Pause(statement).also { pauses[statement.id] = it }
+				Pause(statement, resumesByItself = breakpoint.autoResumeMs != null).also {
+					pauses[statement.id] = it
+					updateStranded()
+				}
 			}
 		await(pause, breakpoint.autoResumeMs)
-		synchronized(lock) { pauses.remove(pause.statement.id) }
+		synchronized(lock) {
+			pauses.remove(pause.statement.id)
+			updateStranded()
+		}
 	}
 
 	private fun matches(

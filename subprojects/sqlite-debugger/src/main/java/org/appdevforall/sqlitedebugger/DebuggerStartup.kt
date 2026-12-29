@@ -1,5 +1,6 @@
 package org.appdevforall.sqlitedebugger
 
+import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -7,6 +8,8 @@ import android.content.pm.ApplicationInfo
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
 import android.util.Log
@@ -35,6 +38,8 @@ class DebuggerStartup : ContentProvider() {
 		check(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
 			"The SQLite debugger is in a build that is not debuggable. Remove it from release builds."
 		}
+		val screens = AppScreens()
+		(context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(screens)
 		val databaseDir = File(context.applicationInfo.dataDir, "databases")
 		// Throwable, not Exception: a missing library is an UnsatisfiedLinkError, and an Error that
 		// escapes here kills the host app. A debugger that cannot start is disabled, never a crash.
@@ -45,7 +50,7 @@ class DebuggerStartup : ContentProvider() {
 			engine.install()
 			thread(name = "sqlite-debugger-start", isDaemon = true) {
 				try {
-					startServer(context, engine, databaseDir)
+					startServer(context, engine, databaseDir, screens)
 				} catch (t: Throwable) {
 					Log.e(TAG, "could not start the server", t)
 				}
@@ -60,6 +65,7 @@ class DebuggerStartup : ContentProvider() {
 		context: Context,
 		engine: NativeDebugEngine,
 		databaseDir: File,
+		screens: AppScreens,
 	) {
 		val app = appInfo(context)
 		// One line per tool call (name, timings, outcome), so a slow or cancelled call can be traced in logcat.
@@ -70,12 +76,16 @@ class DebuggerStartup : ContentProvider() {
 				environment = { JSONObject().put("app", app).put("device", deviceInfo()) },
 				log = { Log.i(TAG, it) },
 			)
+		// Not the main thread, which a breakpoint can hold.
+		val handler = Handler(HandlerThread("sqlite-debugger-client").apply { start() }.looper)
 		val breakpoints =
 			StatementBreakpoints(
 				RequeryStatementHook,
 				onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
 				log = { message, t -> Log.w(TAG, message, t) },
+				strandedListener = StrandedCountdown(handler, CountdownWindow(context, screens), StrandedCrash()),
 			)
+		val clientLink = ClientLink(breakpoints::setClientLost)
 		val breakpointTools = BreakpointTools(breakpoints, log = { Log.i(TAG, it) })
 		val token = McpHttp.newToken()
 		val protocol =
@@ -90,7 +100,7 @@ class DebuggerStartup : ContentProvider() {
 		port = http.boundPort
 		endpointToken = token
 		Log.i(TAG, "listening on 127.0.0.1:${http.boundPort} (pid ${Process.myPid()})")
-		EndpointBroadcast.sendAndListen(context, token, http.boundPort)
+		EndpointBroadcast.sendAndListen(context, token, http.boundPort, handler, clientLink::connect)
 	}
 
 	/**

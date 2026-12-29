@@ -38,6 +38,7 @@ import org.appdevforall.codeonthego.preferences.internal.DevOpsPreferences
 import org.appdevforall.codeonthego.preferences.internal.GeneralPreferences
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
+import org.appdevforall.codeonthego.repositories.DebuggerEndpointRepository
 import org.appdevforall.codeonthego.resources.localization.LocaleProvider
 import org.appdevforall.codeonthego.services.builder.BuildOutputLocation
 import org.appdevforall.codeonthego.tooling.api.messages.result.TaskExecutionResult
@@ -129,6 +130,8 @@ internal object CredentialProtectedApplicationLoader :
 				EventBus.getDefault().register(this)
 			}
 
+			greetDebuggedApps()
+
 			// Before plugins load, since they can open WebViews. Not in the device protected phase:
 			// this starts the WebView engine, whose data is in credential protected storage.
 			val offline = StatPreferences.telemetryConsent != TelemetryConsent.GRANTED
@@ -174,6 +177,15 @@ internal object CredentialProtectedApplicationLoader :
 			// some components never actually initialized.
 			_isLoaded.set(false)
 			throw e
+		}
+	}
+
+	/** Early in [load]: an app stopped at an SQL breakpoint may be counting down the seconds until it is ended. */
+	private fun greetDebuggedApps() {
+		try {
+			get<DebuggerEndpointRepository>().greetReportedApps()
+		} catch (e: Exception) {
+			logger.error("Could not greet the apps with a SQLite debugger", e)
 		}
 	}
 

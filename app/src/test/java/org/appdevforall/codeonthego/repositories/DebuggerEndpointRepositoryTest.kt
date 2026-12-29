@@ -29,6 +29,9 @@ class DebuggerEndpointRepositoryTest {
 	/** The application IDs the repository asked to report again, in order. */
 	private val announced = CopyOnWriteArrayList<String>()
 
+	/** The apps the repository told that Code on the Go is running, with the token it used. */
+	private val greeted = CopyOnWriteArrayList<Pair<String, String>>()
+
 	@Before
 	fun setUp() {
 		room =
@@ -43,6 +46,7 @@ class DebuggerEndpointRepositoryTest {
 				clock = { 1234L },
 				isInstalled = { true },
 				announce = { announced += it },
+				sendClient = { id, token -> greeted += id to token },
 			)
 	}
 
@@ -135,6 +139,7 @@ class DebuggerEndpointRepositoryTest {
 			clock = { now.get() },
 			isInstalled = { true },
 			announce = { announced += it },
+			sendClient = { id, token -> greeted += id to token },
 		)
 
 	@Test
@@ -335,6 +340,7 @@ class DebuggerEndpointRepositoryTest {
 								replying.storeEndpoint(id, fresh)
 							}
 						},
+						sendClient = { id, token -> greeted += id to token },
 					)
 				replying.notePendingInstall(1, dir, "com.example")
 				// The post-install launch does not wait for the write, so the new process can report first.
@@ -412,6 +418,33 @@ class DebuggerEndpointRepositoryTest {
 			assertThat(repository.recordLaunched("com.example", "/p/missing")).isFalse()
 		}
 
+	@Test
+	fun `an app whose report is stored is told that Code on the Go is running`() =
+		runBlocking<Unit> {
+			addProject("/p/a")
+			repository.recordInstalled("com.example", "/p/a")
+			assertThat(greeted).isEmpty()
+
+			repository.storeEndpoint("com.example", endpoint)
+			repository.storeEndpoint("com.stranger", endpoint)
+
+			assertThat(greeted).containsExactly("com.example" to "tok-en_1")
+		}
+
+	@Test
+	fun `at start only the apps that reported are told that Code on the Go is running`() =
+		runBlocking<Unit> {
+			addProject("/p/a")
+			repository.recordInstalled("com.example", "/p/a")
+			repository.recordInstalled("com.unreported", "/p/a")
+			repository.storeEndpoint("com.example", endpoint)
+			greeted.clear()
+
+			repository.greetReportedApps().join()
+
+			assertThat(greeted).containsExactly("com.example" to "tok-en_1")
+		}
+
 	private class ThrowingDao(
 		private val error: () -> Exception,
 	) : DebuggerEndpointDao {
@@ -441,6 +474,8 @@ class DebuggerEndpointRepositoryTest {
 
 		override suspend fun getByProjectLocation(projectLocation: String): List<DebuggerEndpoint> = throw error()
 
+		override suspend fun getReported(): List<DebuggerEndpoint> = throw error()
+
 		override suspend fun getByApplicationId(applicationId: String): DebuggerEndpoint? = throw error()
 	}
 
@@ -457,13 +492,16 @@ class DebuggerEndpointRepositoryTest {
 						CoroutineScope(Dispatchers.IO),
 						isInstalled = { true },
 						announce = { announced += it },
+						sendClient = { id, token -> greeted += id to token },
 					)
 
 				assertThat(failing.recordInstalled("com.example", "/p/a")).isFalse()
 				assertThat(failing.recordLaunched("com.example", "/p/a")).isFalse()
 				assertThat(failing.storeEndpoint("com.example", endpoint)).isFalse()
+				failing.greetReportedApps().join()
 			}
 			assertThat(announced).isEmpty()
+			assertThat(greeted).isEmpty()
 		}
 
 	@Test
@@ -474,6 +512,7 @@ class DebuggerEndpointRepositoryTest {
 				CoroutineScope(Dispatchers.IO),
 				isInstalled = { true },
 				announce = {},
+				sendClient = { id, token -> greeted += id to token },
 			)
 
 		val result = runCatching { runBlocking { failing.storeEndpoint("com.example", endpoint) } }
@@ -526,6 +565,7 @@ class DebuggerEndpointRepositoryTest {
 							true
 						},
 						announce = {},
+						sendClient = { id, token -> greeted += id to token },
 					)
 				assertThat(counting.recordInstalled("com.example.reported", dir.canonicalPath)).isTrue()
 				assertThat(counting.recordInstalled("com.example.silent", dir.canonicalPath)).isTrue()
@@ -555,6 +595,7 @@ class DebuggerEndpointRepositoryTest {
 						clock = { 1234L },
 						isInstalled = { it in installed },
 						announce = {},
+						sendClient = { id, token -> greeted += id to token },
 					)
 				for (id in listOf("com.example.alive", "com.example.gone")) {
 					assertThat(pruning.recordInstalled(id, dir.canonicalPath)).isTrue()
