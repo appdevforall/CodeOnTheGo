@@ -6,6 +6,9 @@
 CREATE TRIGGER ThemeInsertCheck AFTER INSERT ON Theme
 BEGIN
     SELECT RAISE(ABORT, 'Theme.name is not a clean name') WHERE NOT isCleanName(NEW.name);
+    SELECT RAISE(ABORT, 'Theme.author is not clean text') WHERE NOT isCleanText(NEW.author, 80, 0);
+    SELECT RAISE(ABORT, 'Theme.description is not clean text') WHERE NOT isCleanText(NEW.description, 1000, 1);
+    SELECT RAISE(ABORT, 'Theme.license is not clean text') WHERE NOT isCleanText(NEW.license, 80, 0);
     SELECT RAISE(ABORT, 'Theme holds one row') WHERE (SELECT count(*) FROM Theme) > 1;
     SELECT RAISE(ABORT, 'Theme.id must be positive') WHERE NEW.id < 1;
     SELECT RAISE(ABORT, 'Theme.formatVersion must be at least 1') WHERE NEW.formatVersion < 1;
@@ -15,6 +18,9 @@ END;
 CREATE TRIGGER ThemeUpdateCheck AFTER UPDATE ON Theme
 BEGIN
     SELECT RAISE(ABORT, 'Theme.name is not a clean name') WHERE NOT isCleanName(NEW.name);
+    SELECT RAISE(ABORT, 'Theme.author is not clean text') WHERE NOT isCleanText(NEW.author, 80, 0);
+    SELECT RAISE(ABORT, 'Theme.description is not clean text') WHERE NOT isCleanText(NEW.description, 1000, 1);
+    SELECT RAISE(ABORT, 'Theme.license is not clean text') WHERE NOT isCleanText(NEW.license, 80, 0);
     SELECT RAISE(ABORT, 'Theme holds one row') WHERE (SELECT count(*) FROM Theme) > 1;
     SELECT RAISE(ABORT, 'Theme.id must be positive') WHERE NEW.id < 1;
     SELECT RAISE(ABORT, 'Theme.formatVersion must be at least 1') WHERE NEW.formatVersion < 1;
@@ -161,6 +167,10 @@ BEGIN
         AND NOT EXISTS (SELECT 1 FROM ThemeAsset t
         JOIN AssetSlot s ON s.id = t.assetSlotId JOIN AssetRole r ON r.id = s.assetRoleId
         WHERE t.id = NEW.id AND r.name = 'Background');
+    SELECT RAISE(ABORT, 'a fit applies only to backgrounds') WHERE EXISTS (SELECT 1 FROM ThemeBackgroundFit WHERE themeAssetId = NEW.id)
+        AND NOT EXISTS (SELECT 1 FROM ThemeAsset t
+        JOIN AssetSlot s ON s.id = t.assetSlotId JOIN AssetRole r ON r.id = s.assetRoleId
+        WHERE t.id = NEW.id AND r.name = 'Background');
     SELECT RAISE(ABORT, 'a hotspot applies only to cursors') WHERE EXISTS (SELECT 1 FROM CursorHotspot WHERE themeAssetId = NEW.id)
         AND NOT EXISTS (SELECT 1 FROM ThemeAsset t
         JOIN AssetSlot s ON s.id = t.assetSlotId JOIN AssetRole r ON r.id = s.assetRoleId
@@ -199,6 +209,30 @@ CREATE TRIGGER BackgroundBrightnessUpdateCheck AFTER UPDATE ON BackgroundBrightn
 BEGIN
     SELECT RAISE(ABORT, 'brightness must be 0 to 100') WHERE NEW.percent NOT BETWEEN 0 AND 100;
     SELECT RAISE(ABORT, 'brightness applies only to backgrounds') WHERE NOT EXISTS (SELECT 1 FROM ThemeAsset t
+        JOIN AssetSlot s ON s.id = t.assetSlotId JOIN AssetRole r ON r.id = s.assetRoleId
+        WHERE t.id = NEW.themeAssetId AND r.name = 'Background');
+END;
+
+CREATE TRIGGER BackgroundFitInsertCheck AFTER INSERT ON BackgroundFit
+BEGIN
+    SELECT RAISE(ABORT, 'BackgroundFit.name must be Crop, Stretch, Center or Tile') WHERE NEW.name NOT IN ('Crop', 'Stretch', 'Center', 'Tile');
+END;
+
+CREATE TRIGGER ThemeBackgroundFitInsertCheck AFTER INSERT ON ThemeBackgroundFit
+BEGIN
+    SELECT RAISE(ABORT, 'a fit applies only to backgrounds') WHERE NOT EXISTS (SELECT 1 FROM ThemeAsset t
+        JOIN AssetSlot s ON s.id = t.assetSlotId JOIN AssetRole r ON r.id = s.assetRoleId
+        WHERE t.id = NEW.themeAssetId AND r.name = 'Background');
+END;
+
+CREATE TRIGGER BackgroundFitUpdateCheck AFTER UPDATE ON BackgroundFit
+BEGIN
+    SELECT RAISE(ABORT, 'BackgroundFit.name must be Crop, Stretch, Center or Tile') WHERE NEW.name NOT IN ('Crop', 'Stretch', 'Center', 'Tile');
+END;
+
+CREATE TRIGGER ThemeBackgroundFitUpdateCheck AFTER UPDATE ON ThemeBackgroundFit
+BEGIN
+    SELECT RAISE(ABORT, 'a fit applies only to backgrounds') WHERE NOT EXISTS (SELECT 1 FROM ThemeAsset t
         JOIN AssetSlot s ON s.id = t.assetSlotId JOIN AssetRole r ON r.id = s.assetRoleId
         WHERE t.id = NEW.themeAssetId AND r.name = 'Background');
 END;
@@ -327,6 +361,21 @@ BEGIN
     UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
 END;
 
+CREATE TRIGGER ThemeBackgroundFitInsertTouch AFTER INSERT ON ThemeBackgroundFit
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
+CREATE TRIGGER ThemeBackgroundFitUpdateTouch AFTER UPDATE ON ThemeBackgroundFit
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
+CREATE TRIGGER ThemeBackgroundFitDeleteTouch AFTER DELETE ON ThemeBackgroundFit
+BEGIN
+    UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+END;
+
 CREATE TRIGGER CursorHotspotInsertTouch AFTER INSERT ON CursorHotspot
 BEGIN
     UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
@@ -342,7 +391,7 @@ BEGIN
     UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
 END;
 
-CREATE TRIGGER ThemeUpdateTouch AFTER UPDATE OF name, formatVersion ON Theme
+CREATE TRIGGER ThemeUpdateTouch AFTER UPDATE OF name, author, description, license, formatVersion ON Theme
 BEGIN
     UPDATE Theme SET modifiedMillis = CAST(unixepoch('subsec') * 1000 AS INTEGER);
 END;

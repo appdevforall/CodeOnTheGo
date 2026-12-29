@@ -9,6 +9,8 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 | `indexes.sql` | Indexes, all unique |
 | `triggers.sql` | Validation on insert and update, and the last-modified stamp |
 | `connection.sql` | TEMP objects that read files: the `AssetDetail` view and file type checks |
+| `theme-items.md` | Draft list of what a theme can change in release 1 |
+| `theme-recovery.md` | For users: getting out of an unreadable theme |
 | `theme-in-git.md` | For users: committing a project's theme |
 | `fixtures/` | Small files from real encoders, for the tests |
 | `test.sh` | Builds the vendored sqlite-js on the host and checks what is accepted and rejected |
@@ -20,6 +22,13 @@ A proposal for review, not part of the CoGo build. A theme is one folder: `theme
 * `AssetDetail` is a view, not an SQLite virtual table: sqlite-js can't make virtual tables.
 * `AssetType` is what a file is, read from its bytes. `AssetRole` is what it is used as.
 * All tables are in BCNF and 4NF. The one nullable column is `AssetSlot.fallbackAssetSlotId`.
+
+## Screen behavior (not built)
+
+* A theme's Light and Dark modes may differ in colors, images, sounds, fonts, opacity and scale.
+* A background with no `ThemeBackgroundFit` row is cropped to fill the screen.
+* Applying a theme shows a preview that reverts unless confirmed within 15 seconds.
+* If `Download/CodeOnTheGo.notheme` exists when CoGo starts, no theme is applied: the built-in default is used and a dialog that can be dismissed says so. The file stays, and so do the user's theme choices. CoGo can read it on Android 11 and later only once it has all-files access.
 
 ## Project themes (not built)
 

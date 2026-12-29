@@ -10,6 +10,14 @@ SELECT js_create_scalar('isCleanName', '(function (args) {
     return n >= 1 && n <= 80 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s) ? 1 : 0;
 })');
 
+-- Free text that may be empty: isCleanText(value, maxCharacters, allowNewlines).
+SELECT js_create_scalar('isCleanText', '(function (args) {
+    const [s, max, newlines] = args;
+    if (typeof s !== "string" || s !== s.normalize("NFC") || s !== s.trim()) return 0;
+    const t = newlines ? s.replace(/\n/g, " ") : s;
+    return [...s].length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(t) ? 1 : 0;
+})');
+
 -- Reads a file's bytes and returns {"type", "codec", "metadata"}, or NULL if unrecognized.
 -- Images: PNG, JPEG, GIF, WebP, BMP. Sounds: WAV, MP3, Ogg (Vorbis, Opus), M4A (AAC), FLAC.
 -- Fonts: TrueType, OpenType. An MP3's bitRate is that of its first frame.

@@ -61,12 +61,15 @@ def modified():
 
 ok("INSERT INTO Mode (name) VALUES ('Light'), ('Dark')")
 no("INSERT INTO Mode (name) VALUES ('Dim')")
-theme = 'INSERT INTO Theme (id, name, formatVersion, modifiedMillis) VALUES (?, ?, 1, 1000)'
+theme = "INSERT INTO Theme (id, name, author, description, license, formatVersion, modifiedMillis) VALUES (?, ?, '', '', '', 1, 1000)"
 for bad in ('', ' x', 'x\n', 'a\u202eb', 'Cafe\u0301', 'x' * 81):
     no(theme, 7, bad)
 no(theme, 7, None)
 ok(theme, 7, 'Caf\u00e9')
 no(theme, 8, 'Second')
+ok('UPDATE Theme SET author = ?, description = ?, license = ?', 'Ada', 'Two\nlines', 'CC0-1.0')
+for column, bad in (('author', 'a\nb'), ('author', None), ('description', 'x' * 1001), ('description', 'a\x07'), ('license', ' x')):
+    no(f'UPDATE Theme SET {column} = ?', bad)
 no('UPDATE Theme SET id = 8')
 no('DELETE FROM Theme')
 
@@ -114,6 +117,12 @@ no('UPDATE ThemeAsset SET assetId = 3 WHERE id = 2')
 ok('INSERT INTO BackgroundBrightness (themeAssetId, percent) VALUES (2, 50)')
 no('INSERT INTO BackgroundBrightness (themeAssetId, percent) VALUES (1, 50)')
 no('UPDATE BackgroundBrightness SET percent = 101')
+ok("INSERT INTO BackgroundFit (name) VALUES ('Crop'), ('Tile')")
+no("INSERT INTO BackgroundFit (name) VALUES ('Zoom')")
+ok('INSERT INTO ThemeBackgroundFit (themeAssetId, backgroundFitId) VALUES (2, 2)')
+no('INSERT INTO ThemeBackgroundFit (themeAssetId, backgroundFitId) VALUES (2, 1)')
+no('INSERT INTO ThemeBackgroundFit (themeAssetId, backgroundFitId) VALUES (1, 1)')
+no('UPDATE ThemeAsset SET assetSlotId = 1, assetId = 4 WHERE id = 2')
 ok('INSERT INTO CursorHotspot (themeAssetId, x, y) VALUES (3, 0, 0)')
 no('INSERT INTO CursorHotspot (themeAssetId, x, y) VALUES (2, 0, 0)')
 no('UPDATE CursorHotspot SET x = -1')

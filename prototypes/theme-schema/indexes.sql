@@ -14,4 +14,6 @@ CREATE UNIQUE INDEX UiPartByName                 ON UiPart (name);
 CREATE UNIQUE INDEX ThemeOpacityByPart           ON ThemeOpacity (uiPartId);
 CREATE UNIQUE INDEX ThemeScaleByPart             ON ThemeScale (uiPartId);
 CREATE UNIQUE INDEX BackgroundBrightnessByAsset  ON BackgroundBrightness (themeAssetId);
+CREATE UNIQUE INDEX BackgroundFitByName          ON BackgroundFit (name);
+CREATE UNIQUE INDEX ThemeBackgroundFitByAsset    ON ThemeBackgroundFit (themeAssetId);
 CREATE UNIQUE INDEX CursorHotspotByAsset         ON CursorHotspot (themeAssetId);

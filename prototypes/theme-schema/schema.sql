@@ -6,6 +6,9 @@
 CREATE TABLE Theme (
     id                   INTEGER NOT NULL PRIMARY KEY,      -- random, made once; follows the theme everywhere
     name                 TEXT NOT NULL,
+    author               TEXT NOT NULL,                     -- may be empty
+    description          TEXT NOT NULL,                     -- may be empty
+    license              TEXT NOT NULL,                     -- may be empty
     formatVersion        INTEGER NOT NULL,
     modifiedMillis       INTEGER NOT NULL                   -- Unix epoch, UTC
 ) STRICT;
@@ -98,6 +101,18 @@ CREATE TABLE BackgroundBrightness (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
     themeAssetId         INTEGER NOT NULL REFERENCES ThemeAsset (id) ON DELETE CASCADE,
     percent              INTEGER NOT NULL                   -- 0 to 100
+) STRICT;
+
+-- Release 3. How a background fits the screen: Crop, Stretch, Center, Tile.
+CREATE TABLE BackgroundFit (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                 TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE ThemeBackgroundFit (                           -- no row: Crop
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    themeAssetId         INTEGER NOT NULL REFERENCES ThemeAsset (id) ON DELETE CASCADE,
+    backgroundFitId      INTEGER NOT NULL REFERENCES BackgroundFit (id)
 ) STRICT;
 
 -- Release 4. The click point of a cursor image.
