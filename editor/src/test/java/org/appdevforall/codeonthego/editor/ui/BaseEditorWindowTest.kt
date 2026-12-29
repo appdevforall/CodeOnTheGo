@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ScrollView
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
@@ -123,6 +124,32 @@ class BaseEditorWindowTest {
 		showError("';' expected")
 		activity.setContentView(View(activity))
 		ShadowLooper.idleMainLooper()
+		assertThat(editor.diagnosticWindow.isShowing).isFalse()
+	}
+
+	// As when the editor moves to a floating window and back.
+	@Test
+	fun `an error box that opens after its editor left the window and came back stays`() {
+		editor.diagnosticWindow
+		activity.setContentView(View(activity))
+		ShadowLooper.idleMainLooper()
+		activity.setContentView(editor)
+		layOut()
+
+		showError("';' expected")
+
+		assertThat(editor.diagnosticWindow.isShowing).isTrue()
+	}
+
+	@Test
+	fun `an error box does not stay behind when its editor moves to another window`() {
+		showError("';' expected")
+		val other = Robolectric.buildActivity(Activity::class.java).setup().get()
+
+		(editor.parent as ViewGroup).removeView(editor)
+		other.setContentView(editor)
+		ShadowLooper.idleMainLooper()
+
 		assertThat(editor.diagnosticWindow.isShowing).isFalse()
 	}
 

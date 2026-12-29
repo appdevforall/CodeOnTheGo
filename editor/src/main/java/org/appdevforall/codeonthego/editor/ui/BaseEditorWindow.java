@@ -78,8 +78,16 @@ public abstract class BaseEditorWindow {
 
 					@Override
 					public void onViewDetachedFromWindow(@NonNull View v) {
+						if (!isShowing()) {
+							return;
+						}
 						// Later: when the whole window closes, Android is going through the views the box is one of.
-						scrollView.post(BaseEditorWindow.this::dismiss);
+						scrollView.post(
+								() -> {
+									if (!getEditor().isAttachedToWindow() || getEditor().getRootView() != scrollView.getRootView()) {
+										dismiss();
+									}
+								});
 					}
 				});
 	}
