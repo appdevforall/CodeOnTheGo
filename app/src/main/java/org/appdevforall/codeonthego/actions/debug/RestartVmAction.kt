@@ -29,7 +29,8 @@ class RestartVmAction(
 		if (client == null) {
 			// Android can destroy the editor, which owns the client, while the overlay stays up.
 			withContext(Dispatchers.Main) {
-				val message = context.getTextWithIcon(R.string.debug_err_editor_closed, R.drawable.ic_db_startdebugger)
+				val appName = context.getString(R.string.app_name)
+				val message = context.getTextWithIcon(R.string.debug_err_editor_closed, R.drawable.ic_db_startdebugger, appName)
 				Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
 			}
 			return

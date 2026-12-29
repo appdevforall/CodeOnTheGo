@@ -13,17 +13,19 @@ import androidx.annotation.StringRes
 import androidx.appcompat.content.res.AppCompatResources
 import kotlin.math.roundToInt
 
-/** The text of [text] with [icon] drawn in place of its `^1`, in the size and color of the text. */
+/** The text of [text], formatted with [formatArgs] if there are any, with [icon] drawn in place of its `^1`, in the size and color of the text. */
 fun Context.getTextWithIcon(
 	@StringRes text: Int,
 	@DrawableRes icon: Int,
+	vararg formatArgs: Any,
 ): CharSequence {
 	val drawable = checkNotNull(AppCompatResources.getDrawable(this, icon)).mutate()
 	// A space, so that TalkBack reads only the words. No-break: Android does not draw a plain space
 	// that ends a wrapped line.
 	val image = SpannableString("\u00A0")
 	image.setSpan(TextIconSpan(drawable), 0, image.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-	return TextUtils.expandTemplate(getText(text), image)
+	val template = if (formatArgs.isEmpty()) getText(text) else getString(text, *formatArgs)
+	return TextUtils.expandTemplate(template, image)
 }
 
 // Not ImageSpan: it has a fixed size and color, and a toast's text color is not known here.

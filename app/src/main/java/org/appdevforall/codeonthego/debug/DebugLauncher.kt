@@ -131,7 +131,7 @@ object DebugLauncher {
 	): CharSequence =
 		when (failure) {
 			DebugSession.Failure.COULD_NOT_REACH -> {
-				context.getString(R.string.debug_err_could_not_reach)
+				context.getString(R.string.debug_err_could_not_reach, context.getString(R.string.app_name))
 			}
 
 			DebugSession.Failure.DID_NOT_STOP -> {

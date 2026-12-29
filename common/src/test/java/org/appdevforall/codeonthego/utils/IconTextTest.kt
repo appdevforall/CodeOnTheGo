@@ -36,6 +36,13 @@ class IconTextTest {
 	}
 
 	@Test
+	fun theAppNameIsFilledInBesideTheIcon() {
+		val text = context.getTextWithIcon(R.string.debug_err_editor_closed, R.drawable.ic_db_startdebugger, "My IDE") as Spanned
+		assertThat(text.toString()).isEqualTo("My IDE closed its editor to save memory. Open My IDE and tap Debug\u00A0\u00A0.")
+		assertThat(text.getSpans(0, text.length, TextIconSpan::class.java)).hasLength(1)
+	}
+
+	@Test
 	fun theIconHasTheColorAndSizeOfTheText() {
 		val text = context.getTextWithIcon(R.string.debug_err_editor_closed, R.drawable.ic_db_startdebugger) as Spanned
 		val span = text.getSpans(0, text.length, TextIconSpan::class.java).single()
