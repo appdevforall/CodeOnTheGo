@@ -72,7 +72,7 @@ protobuf = "4.32.1"
 protobuf-plugin = "0.10.1"
 protoc-gen-kotlin-ext = "1.1.0"
 
-sonarqube = "7.0.0.6105"
+sonarqube = "7.6.0.18749"
 
 binary-compatibility-validator = "0.18.1"
 
@@ -80,6 +80,8 @@ compose-bom = "2024.02.00"
 compose-compiler = "2.1.21"
 
 leakcanary = "2.14"
+# Matches the version LeakCanary pulls into debug builds, so debug and release run the same code.
+curtains = "1.2.4"
 
 
 [libraries]
@@ -187,6 +189,7 @@ common-lsp4j = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j", version = "0.22
 common-retrofit = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofit" }
 common-retrofit-gson = { module = "com.squareup.retrofit2:converter-gson", version.ref = "retrofit" }
 common-leakcanary = { module = "com.squareup.leakcanary:leakcanary-android", version.ref = "leakcanary" }
+common-curtains = { module = "com.squareup.curtains:curtains", version.ref = "curtains" }
 common-markwon-core = { module = "io.noties.markwon:core", version.ref = "markwon" }
 common-markwon-extStrikethrough = { module = "io.noties.markwon:ext-strikethrough", version.ref = "markwon" }
 common-markwon-linkify = { module = "io.noties.markwon:linkify", version.ref = "markwon" }
@@ -293,6 +296,9 @@ composeRuntimeDaemonTests = { module = "androidx.compose.runtime:runtime-android
 # Only :quickbuild:daemon uses this, and it takes the jar from the on-device Gradle
 # distribution rather than the APK - so the version is the distribution's, not ours.
 ow2-asm = { module = "org.ow2.asm:asm", version = "9.9" }
+ow2-asmAnalysis = { module = "org.ow2.asm:asm-analysis", version = "9.9" }
+ow2-asmCommons = { module = "org.ow2.asm:asm-commons", version = "9.9" }
+ow2-asmTree = { module = "org.ow2.asm:asm-tree", version = "9.9" }
 
 # Tests
 tests-junit = { module = "junit:junit", version = "4.13.2" }
@@ -301,6 +307,8 @@ tests-junit-platformLauncher = { module = "org.junit.platform:junit-platform-lau
 tests-junit-vintageEngine = { module = "org.junit.vintage:junit-vintage-engine", version.ref = "junit-jupiter" }
 core-tests-anroidx-arch = { module = "androidx.arch.core:core-testing", version.ref = "anroidx-test-core" }
 tests-google-truth = { module = "com.google.truth:truth", version = "1.4.1" }
+# The requery the ADFA-7082 template ships in libs/ (JitPack); :gradle-plugin's sqliteReleaseApkTest builds against it
+tests-requery-sqliteAndroid = { module = "com.github.requery:sqlite-android", version = "3.49.0" }
 
 # plugin-api compiles against the oldest versions plugins may run with; never bump these with the app's.
 plugin-api-appcompat = { module = "androidx.appcompat:appcompat", version = "1.6.1" }

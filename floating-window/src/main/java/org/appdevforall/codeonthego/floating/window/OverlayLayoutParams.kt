@@ -7,6 +7,7 @@ import android.os.Build
 import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowManager
+import org.appdevforall.codeonthego.floating.model.DockingManager
 
 /**
  * Builds the [WindowManager.LayoutParams] for a floating overlay window.
@@ -56,7 +57,8 @@ object OverlayLayoutParams {
 			WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
 				WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
 				WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-				WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+				WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+				(if (DockingManager.secure.value) WindowManager.LayoutParams.FLAG_SECURE else 0)
 		return if (focusable) {
 			common
 		} else {
