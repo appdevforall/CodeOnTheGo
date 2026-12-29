@@ -157,9 +157,10 @@ open class JvmSymbolIndex(
 		sourceId: String,
 		fingerprint: String,
 		file: File,
+		onRows: ((Int) -> Unit)? = null,
 	): Int {
 		val sqlite = backing as? SQLiteIndex<*> ?: throw UnsupportedOperationException("Only a SQLite index imports")
-		return sqlite.importSource(sourceId, fingerprint, file)
+		return sqlite.importSource(sourceId, fingerprint, file, onRows)
 	}
 
 	/** See [SQLiteIndex.createTableIndexes]; throws [UnsupportedOperationException] unless the backing index is SQLite. */

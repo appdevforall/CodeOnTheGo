@@ -169,7 +169,7 @@ class DebugOverlayManager private constructor(
 				if (state == PermissionsHelper.OverlayPermissionState.UNSUPPORTED) {
 					context.getString(R.string.permission_overlay_unsupported_hint)
 				} else {
-					context.getString(R.string.permission_overlay_restricted_settings_hint)
+					context.getString(R.string.permission_overlay_restricted_settings_hint, context.getString(R.string.app_name))
 				}
 			Toast.makeText(context, message, Toast.LENGTH_LONG).show()
 			return

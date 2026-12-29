@@ -3,15 +3,27 @@ name: Build and deploy to firebase app distribution
 permissions:
   id-token: write
   contents: read
-  actions: write
+  actions: read
   pull-requests: read
 
 on:
   push:
     branches-ignore:
       - main
+      # The merge queue's temporary branches run through merge_group below
+      - gh-readonly-queue/**
+
+  # ADFA-7850: the merge queue runs "Build Universal APK" on each group before merging it into
+  # stage. Those runs build and check only; the steps that publish skip merge_group events.
+  merge_group:
 
   workflow_dispatch: { }
+
+# A new push cancels the branch's older run at once, checks job included (ADFA-7850). The
+# cancel-workflow-action step this replaces ran only when build_apk started.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -36,6 +48,7 @@ jobs:
     runs-on: self-hosted
     outputs:
       must_build: ${{ steps.check.outputs.must_build }}
+      sqlite_check: ${{ steps.sqlite_inputs.outputs.sqlite_check }}
     steps:
       - name: Checkout PR branch
         uses: actions/checkout@v4
@@ -69,6 +82,36 @@ jobs:
           else
             echo "Stage branch detected, proceeding with build"
             echo "must_build=true" >> $GITHUB_OUTPUT
+          fi
+
+      # ADFA-7850: the SQLite release-APK check adds about 5 minutes to build_apk, so a branch runs
+      # it only when it changes one of the check's inputs: the modules :gradle-plugin:sqliteReleaseApkTest
+      # builds or stages, the check script, and the build setup. A merge-queue run checks the group's
+      # changes the same way, against the stage it is based on. stage and manual runs always run it,
+      # so an input this list misses (an AGP or R8 bump, say) is still caught at the next merge.
+      # Keep the list in step with sqliteReleaseApkTest in gradle-plugin/build.gradle.kts.
+      - name: Check whether the SQLite release-APK check's inputs changed
+        id: sqlite_inputs
+        run: |
+          if [[ "$GITHUB_REF_NAME" == stage || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Three dots: only what this branch changed since it left stage. quotePath off, or Git quotes a
+          # non-ASCII path and the anchored patterns miss it. A failed diff runs the check, not skips it.
+          if ! FILES=$(git -c core.quotePath=false diff --name-only origin/stage...HEAD); then
+            echo "::warning::Could not diff against origin/stage; running the SQLite release-APK check"
+            echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(printf '%s\n' "$FILES" | grep -E '^(gradle-plugin|gradle-plugin-config|build-info|logger|logsender|shared|resources|subprojects/(sqlite-debugger|sqlite-rewrite-runtime|sqlite-js|framework-stubs)|composite-builds|gradle|flox)/|^scripts/check-release-apk-no-sqlite-debugger\.sh$|^(build|settings)\.gradle\.kts$|^gradle\.properties$|^\.github/workflows/debug\.yml$' || true)
+          if [[ -n "$CHANGED" ]]; then
+            echo "SQLite release-APK check inputs changed:"
+            echo "$CHANGED"
+            echo "sqlite_check=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No SQLite release-APK check input changed; skipping the check"
+            echo "sqlite_check=false" >> "$GITHUB_OUTPUT"
           fi
 
   validate_branch:
@@ -168,6 +211,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
 
+      # ADFA-7211: a plugin API change must add its PLUGIN_API_CHANGELOG entry to the unreleased
+      # bucket, and that bucket must be renamed once a release tag ships it. Git only, so it runs
+      # first. The self-test keeps the gate itself honest.
+      - name: Check the plugin API changelog
+        run: |
+          scripts/test-check-plugin-api-changelog.sh
+          scripts/check-plugin-api-changelog.sh origin/stage HEAD
+
       - name: Check if Nix is installed
         run: |
           if command -v nix >/dev/null 2>&1; then
@@ -208,7 +259,7 @@ jobs:
       # fails, so a single run reports all of them; the log is then searched for each failing task
       # to say which check it was. The heap in CHECKS_JVMARGS is unchanged. Gradle runs tasks in
       # parallel here (org.gradle.parallel=true in gradle.properties), up to --max-workers=2, and
-      # the two unit-test tasks fork test JVMs of 1g each (maxHeapSize in build.gradle.kts). The
+      # the unit-test tasks fork test JVMs of 1g each (maxHeapSize in build.gradle.kts). The
       # worst case is therefore Gradle 3g + Kotlin 2g + two 1g test workers = 7g, against 6g for
       # the four separate calls; the checks are mostly light, so the peak should stay well below it.
       #   :plugin-api:apiCheck                      binary compatibility of the plugin API
@@ -220,6 +271,12 @@ jobs:
       #     (EventDecoder, McpProtocol, McpHttp, DatabaseTools). Its own workflow,
       #     test-sqlite-debugger.yml, runs only test.sh (the C and JNI tests) on ubuntu-latest. Like
       #     :plugin-api it has no product flavors.
+      #   :lsp:java:testV8DebugUnitTest            the Java refactoring tests (Extract Method, Extract
+      #     Variable) and the code-action tooltip test. 56 of them failed on stage unseen from
+      #     2026-12-11 (ADFA-7727), since no PR check ran them and the nightly analysis ignores test
+      #     failures. The --tests filters are required: the rest of the suite includes the
+      #     Robolectric JavaLSPTest harness, which starts Gradle in a separate process and exceeds the
+      #     task's 10-minute timeout (docs/features/java-extract-method.md, Tests).
       #   :common:compileV8DebugKotlin spotlessCheck   combined on purpose: spotlessCheck alone never
       #     pulls a source-tree-writing task into the graph, so the implicit-dependency failure
       #     ADFA-5244 fixed cannot reproduce in a standalone run. Without the compile task a
@@ -233,6 +290,9 @@ jobs:
             :plugin-api:apiCheck \
             :plugin-api:testDebugUnitTest \
             :subprojects:sqlite-debugger:testDebugUnitTest \
+            :lsp:java:testV8DebugUnitTest \
+              --tests "org.appdevforall.codeonthego.lsp.java.refactor.*" \
+              --tests "org.appdevforall.codeonthego.lsp.java.actions.JavaCodeActionTooltipTagTest" \
             :common:compileV8DebugKotlin spotlessCheck \
             --continue --no-daemon --max-workers=2 "-Dorg.gradle.jvmargs=$CHECKS_JVMARGS" 2>&1 | tee "$log"
           status=${PIPESTATUS[0]}
@@ -260,6 +320,10 @@ jobs:
               echo "::error::Task :subprojects:sqlite-debugger:testDebugUnitTest failed: see the failing tests in the Gradle output above."
               found=true
             fi
+            if failed ':lsp:java:testV8DebugUnitTest'; then
+              echo "::error::Task :lsp:java:testV8DebugUnitTest failed: see the failing tests in the Gradle output above."
+              found=true
+            fi
             if failed ':common:compileV8DebugKotlin'; then
               echo "::error::Task :common:compileV8DebugKotlin failed: a compile error, which spotlessApply will not fix. The Gradle output above shows it."
               found=true
@@ -277,7 +341,7 @@ jobs:
             if [ -n "$others" ]; then
               while IFS= read -r task; do
                 case "$task" in
-                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
+                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :lsp:java:testV8DebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
                   *)
                     echo "::error::Task '$task' failed. The Gradle output above says why."
                     found=true
@@ -331,11 +395,6 @@ jobs:
       - name: Record the job start time
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Cancel previous runs
-        uses: styfle/cancel-workflow-action@0.12.1
-        with:
-          access_token: ${{ github.token }}
-
       - name: Checkout PR branch
         uses: actions/checkout@v4
         with:
@@ -379,6 +438,23 @@ jobs:
         run: |
           echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
           echo "google-services.json created successfully"
+
+      # ADFA-7138: builds the minified release and the debug variant of a sample app that opted into the
+      # SQLite debugger, with the real debugger, rewrite runtime and requery AARs, and runs
+      # scripts/check-release-apk-no-sqlite-debugger.sh on both. The release must pass; the debug APK must
+      # fail, which shows the check still sees the debugger. The AARs it builds are the ones the assemble
+      # below bundles, so they are not built twice. Skipped when check_changes finds none of its inputs
+      # changed.
+      - name: Check that an opted-in app's release APK carries no SQLite debugger
+        if: needs.check_changes.outputs.sqlite_check == 'true'
+        run: |
+          command -v unzip || { sudo apt-get update && sudo apt-get install -y unzip; }
+          # The test stages :logger, :logsender and :build-info into build-local Maven repositories, which
+          # needs no signing. With the job's signing key present MavenPublishConf runs the Sign tasks, and
+          # they fail, so the key is left out of this step.
+          env -u ORG_GRADLE_PROJECT_signingInMemoryKey -u ORG_GRADLE_PROJECT_signingInMemoryKeyId \
+            -u ORG_GRADLE_PROJECT_signingInMemoryKeyPassword \
+            flox activate -d flox/base -- ./gradlew :gradle-plugin:sqliteReleaseApkTest --no-daemon
 
       # advzip runs only for stage builds; see the assemble step.
       - name: Install advancecomp (advzip, used by recompressApk)
@@ -595,6 +671,7 @@ jobs:
           done
 
       - name: Authenticate to Google Cloud via Workload Identity
+        if: github.event_name != 'merge_group'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
@@ -609,6 +686,7 @@ jobs:
           ls -la "${{ steps.find_apk.outputs.APK_PATH }}"
 
       - name: Deploy to Firebase App Distribution
+        if: github.event_name != 'merge_group'
         id: firebase_upload
         env:
           APK_PATH: ${{ steps.find_apk.outputs.APK_PATH }}
@@ -783,6 +861,7 @@ jobs:
           echo "APK output cleanup completed"
 
       - name: Send Rich Slack Notification
+        if: github.event_name != 'merge_group'
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
           JIRA_URL: ${{ steps.extract_jira.outputs.JIRA_URL }}

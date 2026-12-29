@@ -151,6 +151,7 @@ import org.appdevforall.codeonthego.utils.dpToPx
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashMessage
 import org.appdevforall.codeonthego.utils.getOrStoreInitialPadding
+import org.appdevforall.codeonthego.utils.getStringWithAppName
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.isDeepLinkTargetOfOpenProject
 import org.appdevforall.codeonthego.viewmodel.ApkInstallationViewModel
@@ -163,6 +164,7 @@ import org.appdevforall.codeonthego.viewmodel.EditorViewModel
 import org.appdevforall.codeonthego.viewmodel.FileManagerViewModel
 import org.appdevforall.codeonthego.viewmodel.FileOpResult
 import org.appdevforall.codeonthego.viewmodel.IDELogsViewModel
+import org.appdevforall.codeonthego.viewmodel.IndexingStatusFormatter
 import org.appdevforall.codeonthego.viewmodel.MetricsViewModel
 import org.appdevforall.codeonthego.viewmodel.RecentProjectsViewModel
 import org.appdevforall.codeonthego.viewmodel.WADBConnectionViewModel
@@ -815,7 +817,7 @@ abstract class BaseEditorActivity :
 	private fun showInstallConflictDialog(packageName: String) {
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.msg_install_conflict_title)
-		builder.setMessage(getString(string.msg_install_conflict_message, packageName))
+		builder.setMessage(getString(string.msg_install_conflict_message, packageName, getString(string.app_name)))
 		builder.setPositiveButton(string.action_uninstall) { dialog, _ ->
 			dialog.dismiss()
 			startActivity(InstallationResultHandler.createUninstallIntent(packageName))
@@ -1353,6 +1355,8 @@ abstract class BaseEditorActivity :
 		if (this is EditorHandlerActivity && isPluginTab(position)) {
 			val pluginTabId = getPluginTabId(position)
 			if (pluginTabId != null) {
+				// No file is shown: listeners hear null, as when a plugin tab is first added.
+				editorViewModel.displayedFileIndex = -1
 				val tabManager = PluginEditorTabManager.getInstance()
 				tabManager.onTabSelected(pluginTabId)
 				invalidateOptionsMenu()
@@ -1372,7 +1376,9 @@ abstract class BaseEditorActivity :
 			return
 		}
 
-		editorViewModel.displayedFileIndex = fileIndex
+		// With the current file, not the index alone: plugins hear the switch as the index is set, and
+		// may ask for the current file.
+		editorViewModel.selectFile(fileIndex)
 
 		val editorView =
 			if (this is EditorHandlerActivity) {
@@ -1387,7 +1393,7 @@ abstract class BaseEditorActivity :
 		}
 
 		editorView.onEditorSelected()
-		editorViewModel.setCurrentFile(fileIndex, editorView.file)
+		editorViewModel.selectFile(fileIndex, editorView.file)
 		refreshSymbolInput(editorView)
 		invalidateOptionsMenu()
 	}
@@ -1501,7 +1507,7 @@ abstract class BaseEditorActivity :
 		newMaterialDialogBuilder(this)
 			.setPositiveButton(android.R.string.ok, null)
 			.setTitle(string.title_first_build)
-			.setMessage(string.msg_first_build)
+			.setMessage(getString(string.msg_first_build, getString(string.app_name)))
 			.setCancelable(false)
 			.create()
 			.show()
@@ -1666,8 +1672,17 @@ abstract class BaseEditorActivity :
 	}
 
 	private fun onUpdateIndexingStatus() {
-		editorViewModel.updateIndexingStatus(isStatusOwnedElsewhere) { done, total ->
-			getString(string.status_indexing_classes, done, total)
+		editorViewModel.updateIndexingStatus(isStatusOwnedElsewhere) { state ->
+			IndexingStatusFormatter.format(
+				state,
+				jarCounts = { done, total -> getString(string.status_indexing_classes, done, total) },
+				percent = { pct -> getString(string.status_indexing_percent, pct) },
+				percentWithEta = { pct, left -> getString(string.status_indexing_percent_eta, pct, left) },
+				lessThanMinute = { getString(string.status_indexing_less_than_minute) },
+				minutesLeft = { min ->
+					resources.getQuantityString(R.plurals.status_indexing_minutes_left, min, min)
+				},
+			)
 		}
 	}
 
@@ -1898,7 +1913,7 @@ abstract class BaseEditorActivity :
 		val indentChild = 140
 
 		fun appendHierarchicalText(textRes: Int) {
-			val text = getString(textRes)
+			val text = getStringWithAppName(textRes, getString(string.app_name))
 			text.split("\n").forEach { line ->
 				val trimmed = line.trimStart()
 

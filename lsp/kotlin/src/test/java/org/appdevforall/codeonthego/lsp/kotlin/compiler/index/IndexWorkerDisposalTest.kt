@@ -46,6 +46,7 @@ class IndexWorkerDisposalTest : KtLspTest() {
 					sourceIndex = jvmIndex(),
 					scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
 					resolvesTo = env.ktSymbolIndex::resolvesTo,
+					diskCopy = env.ktSymbolIndex::diskCopyForIndexing,
 				)
 
 			/*

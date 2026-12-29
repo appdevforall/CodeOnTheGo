@@ -48,11 +48,13 @@ import org.appdevforall.codeonthego.di.pluginModule
 import org.appdevforall.codeonthego.di.quickBuildModule
 import org.appdevforall.codeonthego.di.templateModule
 import org.appdevforall.codeonthego.handlers.GlitchTipDiagnosticsContext
+import org.appdevforall.codeonthego.launchershortcuts.AppShortcutPublisher
 import org.appdevforall.codeonthego.plugins.manager.core.PluginManager
 import org.appdevforall.codeonthego.utils.RecyclableObjectPool
 import org.appdevforall.codeonthego.utils.VMUtils
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.isTestMode
+import org.appdevforall.codeonthego.utils.isUnitTestMode
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
@@ -62,6 +64,24 @@ import java.io.File
 import java.lang.Thread.UncaughtExceptionHandler
 
 const val EXIT_CODE_CRASH = 1
+
+/**
+ * In a JVM unit test, logs [exception] and returns true, and the caller must then neither pass
+ * the crash on nor exit. Robolectric creates many [IDEApplication] instances in one process, so
+ * the saved previous handler can be another instance's, which loops until StackOverflowError,
+ * and exitProcess would end every remaining test (ADFA-7339). A plain JVM only logs a
+ * background thread's crash too. Always false on a device, including instrumented tests.
+ */
+internal fun logCrashInUnitTest(
+	thread: Thread,
+	exception: Throwable,
+): Boolean {
+	if (!isUnitTestMode()) return false
+	LoggerFactory
+		.getLogger(IDEApplication::class.java)
+		.error("Uncaught exception on thread {} in a unit test", thread.name, exception)
+	return true
+}
 
 class IDEApplication :
 	BaseApplication(),
@@ -97,6 +117,7 @@ class IDEApplication :
 					coroutineScope.launch(Dispatchers.Default) {
 						logger.info("Device unlocked! Loading all components...")
 						CredentialProtectedApplicationLoader.load(this@IDEApplication)
+						startAppShortcuts()
 					}
 				}
 			}
@@ -242,6 +263,7 @@ class IDEApplication :
 			// the device
 			if (isUserUnlocked) {
 				CredentialProtectedApplicationLoader.load(instance)
+				startAppShortcuts()
 			} else {
 				logger.info("Device in Direct Boot Mode: postponing initialization...")
 				registerReceiver(deviceUnlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
@@ -251,6 +273,13 @@ class IDEApplication :
 
 	override val workManagerConfiguration: Configuration
 		get() = Configuration.Builder().build()
+
+	// Needs the recent-projects database, which lives in credential-protected storage, so it starts
+	// where that storage is first usable. Never allowed to stop the app from starting.
+	private fun startAppShortcuts() {
+		runCatching { GlobalContext.get().get<AppShortcutPublisher>().start() }
+			.onFailure { logger.warn("Could not start the launcher shortcut publisher", it) }
+	}
 
 	private fun ensureKoinStarted() {
 		runCatching { GlobalContext.get() }.getOrNull()?.let { return }

@@ -11,13 +11,12 @@ import org.appdevforall.codeonthego.indexing.jvm.KtFileMetadataIndex
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.CompilationEnvironment
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.AnalysisPreemptedException
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.modules.backingFilePath
-import org.appdevforall.codeonthego.lsp.kotlin.compiler.read
 import org.appdevforall.codeonthego.memprof.Memprof
 import org.appdevforall.codeonthego.memprof.MemprofSpan
 import org.appdevforall.codeonthego.progress.ICancelChecker
 import org.appdevforall.codeonthego.utils.KeyedDebouncingAction
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
-import org.jetbrains.kotlin.com.intellij.psi.PsiManager
+import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
 import org.jetbrains.kotlin.psi.KtFile
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -31,6 +30,8 @@ internal class IndexWorker(
 	private val scope: CoroutineScope,
 	/** [KtSymbolIndex.resolvesTo]. */
 	private val resolvesTo: (Path, KtFile) -> Boolean,
+	/** [KtSymbolIndex.diskCopyForIndexing]. */
+	private val diskCopy: (VirtualFile) -> KtFile?,
 ) {
 	companion object {
 		private val logger = LoggerFactory.getLogger(IndexWorker::class.java)
@@ -196,11 +197,7 @@ internal class IndexWorker(
 						is IndexCommand.ScanSourceFile -> {
 							if (project.isDisposed) break
 
-							val ktFile =
-								project.read {
-									PsiManager.getInstance(project).findFile(cmd.vf) as? KtFile
-								}
-									?: continue
+							val ktFile = diskCopy(cmd.vf) ?: continue
 
 							val newFile = ktFile.toMetadata(project, isIndexed = false)
 							val existingFile = fileIndex.get(newFile.filePath)
@@ -251,11 +248,7 @@ internal class IndexWorker(
 		}
 
 		val ktFile =
-			project.read {
-				PsiManager
-					.getInstance(project)
-					.findFile(cmd.vf) as? KtFile
-			}
+			diskCopy(cmd.vf)
 				// probably a non-kotlin file
 				?: return IndexOutcome.SKIPPED
 
