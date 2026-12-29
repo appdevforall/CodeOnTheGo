@@ -17,6 +17,7 @@
 
 package org.appdevforall.codeonthego.editor.utils
 
+import android.os.StatFs
 import android.system.ErrnoException
 import android.system.OsConstants
 import io.github.rosemoe.sora.text.CharArrayWrapper
@@ -179,10 +180,14 @@ object ContentReadWrite {
 
 	private fun Content.checkForSpace(file: File) {
 		val parent = file.parentFile ?: return
+		// With a size of 0, the free space is not known. A read-only disk can say that it has none. The
+		// write itself then tells what is wrong.
+		if (parent.totalSpace == 0L || !parent.canWrite()) return
+		val blockSize = runCatching { StatFs(parent.path).blockSizeLong }.getOrDefault(0L).coerceAtLeast(MIN_BLOCK_SIZE)
 		// The write can use the blocks of the old text again.
-		val available = parent.usableSpace + inBlocks(file.length())
+		val available = parent.usableSpace + inBlocks(file.length(), blockSize)
 		// Counted only when the longest form of the text might not fit.
-		if (inBlocks(length * 3L) <= available || inBlocks(utf8Length()) <= available) return
+		if (inBlocks(length * 3L, blockSize) <= available || inBlocks(utf8Length(), blockSize) <= available) return
 		throw IOException("Not enough storage space to save ${file.name}", ErrnoException("write", OsConstants.ENOSPC))
 	}
 
@@ -203,7 +208,10 @@ object ContentReadWrite {
 		return bytes
 	}
 
-	private fun inBlocks(bytes: Long) = (bytes + BLOCK_SIZE - 1) / BLOCK_SIZE * BLOCK_SIZE
+	private fun inBlocks(
+		bytes: Long,
+		blockSize: Long,
+	) = (bytes + blockSize - 1) / blockSize * blockSize
 
-	private const val BLOCK_SIZE = 4096L
+	private const val MIN_BLOCK_SIZE = 4096L
 }

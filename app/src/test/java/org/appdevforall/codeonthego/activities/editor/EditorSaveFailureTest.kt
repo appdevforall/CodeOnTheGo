@@ -159,6 +159,15 @@ class EditorSaveFailureTest {
 	}
 
 	@Test
+	fun `a save is not refused when the free space is not known`() {
+		val file = openEdited(OnSmallDisk(File(tempFolder.root, "a.txt"), free = 0, total = 0), "x".repeat(5000))
+
+		saveAll().getOrThrow()
+
+		assertThat(file.readText()).isEqualTo("x".repeat(5000))
+	}
+
+	@Test
 	fun `a save fails when its tab is discarded before the write fails`() {
 		val file = openEdited("a.txt")
 		val view = activity.getEditorAtIndex(0)!!
@@ -352,10 +361,11 @@ class EditorSaveFailureTest {
 	private class OnSmallDisk(
 		file: File,
 		private val free: Long,
+		private val total: Long = 1,
 	) : File(file.path) {
-		override fun getParentFile() = super.getParentFile()?.let { OnSmallDisk(it, free) }
+		override fun getParentFile() = super.getParentFile()?.let { OnSmallDisk(it, free, total) }
 
-		override fun getTotalSpace() = 1L
+		override fun getTotalSpace() = total
 
 		override fun getUsableSpace() = free
 	}
