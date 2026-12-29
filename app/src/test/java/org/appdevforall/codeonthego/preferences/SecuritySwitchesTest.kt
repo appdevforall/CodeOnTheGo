@@ -147,6 +147,21 @@ class SecuritySwitchesTest {
 		assertThat(shadowOf(screen).nextStartedActivityForResult).isNotNull()
 	}
 
+	// The app keeps one set of rows, which outlives a Settings screen and is shared by two of them.
+	@Test
+	fun `a switch's rehearsal answers to its own screen, not to one built later from the same rows`() {
+		touchscreen.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true)
+		val row = InstantHide()
+		val switch = row.onCreateView(context) as SwitchPreference
+		val later = row.onCreateView(themed(Robolectric.buildActivity(ComponentActivity::class.java).setup().get())) as SwitchPreference
+
+		turnOn(switch)
+		endRehearsal(Activity.RESULT_OK)
+
+		assertThat(switch.isChecked).isTrue()
+		assertThat(later.isChecked).isFalse()
+	}
+
 	@Test
 	fun `a Security page restored after the app was killed has each row once`() {
 		val parcel = Parcel.obtain()

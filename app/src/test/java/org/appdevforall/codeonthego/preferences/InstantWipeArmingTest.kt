@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.text.Spanned
 import android.text.style.StyleSpan
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -161,6 +162,10 @@ class InstantWipeArmingTest {
 			assertThat(SecurityPreferences.instantWipeEnabled).isFalse()
 			assertThat(switch.isChecked).isFalse()
 			assertThat(WiperLink.bound).isFalse()
+			val said = arrayListOf<View>()
+			val message = screen.getString(R.string.instant_wipe_close_project_first, "App", Environment.PROJECTS_DIR.name)
+			screen.window.decorView.findViewsWithText(said, message, View.FIND_VIEWS_WITH_TEXT)
+			assertThat(said).isNotEmpty()
 		} finally {
 			unmockkObject(IProjectManager.Companion)
 		}

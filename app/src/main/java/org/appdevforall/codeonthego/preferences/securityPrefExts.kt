@@ -41,7 +41,6 @@ import org.appdevforall.codeonthego.security.HidePracticeActivity
 import org.appdevforall.codeonthego.security.InstantHide
 import org.appdevforall.codeonthego.security.WipePracticeActivity
 import org.appdevforall.codeonthego.security.WiperLink
-import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import org.appdevforall.codeonthego.idetooltips.TooltipTag.PREFS_SECURITY
 import org.appdevforall.codeonthego.preferences.internal.SecurityPreferences
@@ -146,7 +145,7 @@ private fun redNotice(context: Context): Preference =
 		}
 	}.apply { isSelectable = false }
 
-/** A row of text that shows all of [summary] with its styles, for the reason [wholeSummarySwitch] does, and is not a button. */
+/** A row of text that shows all of [summary] with its styles, for the reason [SecuritySwitch] does, and is not a button. */
 private fun wholeSummaryNotice(
 	context: Context,
 	@StringRes summary: Int,
@@ -264,21 +263,23 @@ class ProjectsFolderNotice(
  * A switch that shows all of [summary] with its styles. The standard row stops at ten lines, which a security
  * switch's summary passes.
  */
-private fun wholeSummarySwitch(
+private class SecuritySwitch(
 	context: Context,
-	@StringRes summary: Int,
-): androidx.preference.SwitchPreference =
-	object : androidx.preference.SwitchPreference(context) {
-		private var shown: CharSequence? = null
+	@param:StringRes private val summary: Int,
+) : androidx.preference.SwitchPreference(context) {
+	// Here, not in InstantHide or InstantWipe: those outlive the Settings screen, and two of its windows share them.
+	var rehearsal: Rehearsal? = null
 
-		// With an accessibility service on, the switch writes this over the row's text after each tap.
-		override fun getSummary(): CharSequence? = shown ?: super.getSummary()
+	private var shown: CharSequence? = null
 
-		override fun onBindViewHolder(holder: PreferenceViewHolder) {
-			super.onBindViewHolder(holder)
-			shown = showWholeSummary(holder, summary)
-		}
+	// With an accessibility service on, the switch writes this over the row's text after each tap.
+	override fun getSummary(): CharSequence? = shown ?: super.getSummary()
+
+	override fun onBindViewHolder(holder: PreferenceViewHolder) {
+		super.onBindViewHolder(holder)
+		shown = showWholeSummary(holder, summary)
 	}
+}
 
 /** Says that the feature is off because its rehearsal was not finished. */
 private fun showRehearsalUnfinished(
@@ -299,13 +300,10 @@ class InstantHide(
 	override val title: Int = R.string.idepref_security_instantHide_title,
 	override val summary: Int? = R.string.idepref_security_instantHide_summary,
 ) : SwitchPreference() {
-	@IgnoredOnParcel
-	private var rehearsal: Rehearsal? = null
-
 	override fun onCreatePreference(context: Context): Preference {
-		val pref = wholeSummarySwitch(context, R.string.idepref_security_instantHide_summary)
+		val pref = SecuritySwitch(context, R.string.idepref_security_instantHide_summary)
 		pref.isChecked = SecurityPreferences.instantHideEnabled
-		rehearsal =
+		pref.rehearsal =
 			Rehearsal(context, HidePracticeActivity::class.java) { finished ->
 				if (finished) {
 					setArmed(context, true)
@@ -319,6 +317,7 @@ class InstantHide(
 
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
 		val context = preference.context
+		val rehearsal = (preference as? SecuritySwitch)?.rehearsal
 		if (newValue == true) {
 			// The three-finger exit is the game's only one: arming without it could lock the user out.
 			if (!GestureDetectorHelper.canReportThreeFingers(context)) {
@@ -366,15 +365,12 @@ class InstantWipe(
 	override val title: Int = R.string.idepref_security_instantWipe_title,
 	override val summary: Int? = R.string.idepref_security_instantWipe_summary,
 ) : SwitchPreference() {
-	@IgnoredOnParcel
-	private var rehearsal: Rehearsal? = null
-
 	override fun onCreatePreference(context: Context): Preference {
-		val pref = wholeSummarySwitch(context, R.string.idepref_security_instantWipe_summary)
+		val pref = SecuritySwitch(context, R.string.idepref_security_instantWipe_summary)
 		pref.isChecked = SecurityPreferences.instantWipeEnabled
 		// An offer the screen lost before it was answered comes back.
 		OutsideProjectsOffer.showIfPending(context)
-		rehearsal =
+		pref.rehearsal =
 			Rehearsal(context, WipePracticeActivity::class.java) { finished ->
 				if (finished) {
 					// Again: another window can have opened one during the rehearsal.
@@ -409,7 +405,7 @@ class InstantWipe(
 	}
 
 	override fun onPreferenceChanged(preference: Preference, newValue: Any?): Boolean {
-		val switch = preference as? androidx.preference.SwitchPreference
+		val switch = preference as? SecuritySwitch
 		if (newValue != true) {
 			// Disarming is immediate and needs no confirmation. What a delete outside the projects folder
 			// left is the user's again.
@@ -441,7 +437,7 @@ class InstantWipe(
 			.setMessage(message)
 			.setCancelable(false)
 			.setNegativeButton(android.R.string.cancel) { _, _ -> switch?.isChecked = false }
-			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ -> rehearsal?.start() }
+			.setPositiveButton(R.string.instant_wipe_arm_confirm) { _, _ -> switch?.rehearsal?.start() }
 			.show()
 		return false
 	}
