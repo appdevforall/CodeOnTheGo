@@ -2,8 +2,12 @@ package org.appdevforall.codeonthego.plugins.manager.core
 
 private const val APP_ROOT = "org.appdevforall.codeonthego"
 
-// The app's packages before they were renamed to APP_ROOT (ADFA-174). A plugin built before that asks for these.
+// The app's root before its packages were renamed to APP_ROOT (ADFA-174). A plugin built before that asks for these.
 private const val OLD_APP_ROOT = "com.itsaky.androidide"
+
+// The renamed packages that plugins used, besides the plugin API. The app still ships others under the old
+// root (treesitter, buildinfo and more, see ADR 0017), and a class missing there says nothing about age.
+private val RENAMED_APP_SUBPACKAGES = listOf("eventbus", "utils")
 
 // The plugin API's packages, under "plugins" in the app's root. Code on the Go provides their classes, as
 // it does every other class under its root, which first-party plugins compile against (eventbus-events,
@@ -79,8 +83,8 @@ fun addonFailureReason(error: Throwable): String {
 		// plugin's own or a library's, so say no more than that it is missing.
 		val kind =
 			when {
-				isAppClass(name, APP_ROOT) -> MISSING_APP_CLASS
-				isAppClass(name, OLD_APP_ROOT) -> MISSING_OLD_APP_CLASS
+				isAppClass(name) -> MISSING_APP_CLASS
+				isRenamedAppClass(name) -> MISSING_OLD_APP_CLASS
 				else -> MISSING_CLASS
 			}
 		return kind + name
@@ -104,20 +108,29 @@ fun addonFailureText(
 		else -> reason
 	}
 
-/** Whether the app whose packages start with [appRoot], not the plugin, provides the class [name]. */
-private fun isAppClass(
-	name: String,
-	appRoot: String,
-): Boolean {
-	val pkg = name.substringBeforeLast('.', "")
-	val pluginRoot = "$appRoot.plugins"
-
-	fun under(root: String) = pkg == root || pkg.startsWith("$root.")
-
-	if (!under(appRoot)) return false
-	if (!under(pluginRoot) || pkg == pluginRoot) return true
-	return PLUGIN_API_SUBPACKAGES.any { under("$pluginRoot.$it") }
+/** Whether Code on the Go, not the plugin, provides the class [name]. */
+private fun isAppClass(name: String): Boolean {
+	val pkg = packageOf(name)
+	return isUnder(pkg, APP_ROOT) && (!isUnder(pkg, "$APP_ROOT.plugins") || isPluginApiPackage(pkg, APP_ROOT))
 }
+
+/** Whether [name] is a class plugins used under the app's old package name, which it no longer has. */
+private fun isRenamedAppClass(name: String): Boolean {
+	val pkg = packageOf(name)
+	return isPluginApiPackage(pkg, OLD_APP_ROOT) || RENAMED_APP_SUBPACKAGES.any { isUnder(pkg, "$OLD_APP_ROOT.$it") }
+}
+
+private fun isPluginApiPackage(
+	pkg: String,
+	appRoot: String,
+): Boolean = pkg == "$appRoot.plugins" || PLUGIN_API_SUBPACKAGES.any { isUnder(pkg, "$appRoot.plugins.$it") }
+
+private fun packageOf(className: String) = className.substringBeforeLast('.', "")
+
+private fun isUnder(
+	pkg: String,
+	root: String,
+) = pkg == root || pkg.startsWith("$root.")
 
 /**
  * The class whose absence caused [error], looking through its causes; null if none did.

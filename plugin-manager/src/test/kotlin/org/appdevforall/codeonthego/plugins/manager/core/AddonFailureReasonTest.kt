@@ -100,6 +100,18 @@ class AddonFailureReasonTest {
 	}
 
 	@Test
+	fun `a plugin built for an old class outside the plugin API needs an update`() {
+		assertThat(reason(ClassNotFoundException("com.itsaky.androidide.eventbus.events.Event")))
+			.isEqualTo("needs an update: com.itsaky.androidide.eventbus.events.Event")
+	}
+
+	@Test
+	fun `a class in a package that kept the old name does not mean the plugin is old`() {
+		assertThat(reason(ClassNotFoundException("com.itsaky.androidide.treesitter.NewThing")))
+			.isEqualTo("missing: com.itsaky.androidide.treesitter.NewThing")
+	}
+
+	@Test
 	fun `an old first-party plugin's own class is not an old app class`() {
 		assertThat(reason(ClassNotFoundException("com.itsaky.androidide.plugins.aicore.Main")))
 			.isEqualTo("missing: com.itsaky.androidide.plugins.aicore.Main")
