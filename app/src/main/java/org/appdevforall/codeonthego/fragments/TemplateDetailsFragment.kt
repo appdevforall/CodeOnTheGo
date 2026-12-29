@@ -110,6 +110,9 @@ class TemplateDetailsFragment :
 		scrollGateKeeper?.detach()
 		scrollGateKeeper = null
 
+		// The view model keeps the template across a recreate, but the provider may have dropped it already.
+		viewModel.template.value?.release()
+
 		super.onDestroyView()
 	}
 
