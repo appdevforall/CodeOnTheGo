@@ -50,7 +50,7 @@ public class LogReader extends Thread {
 	}
 
 	public LogReader(String senderId, String packageName, int port, String[] cmd) {
-		super("CodeOnTheGo-LogReader");
+		super("IDE-LogReader");
 		this.senderId = senderId;
 		this.packageName = packageName;
 		this.port = port;
