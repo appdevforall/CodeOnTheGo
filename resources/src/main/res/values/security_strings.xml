@@ -21,7 +21,7 @@
 	<string name="idepref_security_instantWipe_summary">&lt;b&gt;&lt;i&gt;Permanently
 		deletes&lt;/i&gt;&lt;/b&gt; all of your Code on the Go projects and the app\'s internal data. There is
 		&lt;b&gt;&lt;i&gt;NO CONFIRMATION and NO UNDO!&lt;/i&gt;&lt;/b&gt; You activate the wipe by drawing a
-		circle that starts in Code on the Go and covers the full width of the phone. See warnings below.
+		circle that starts in Code on the Go and covers most of the width of the screen. See warnings below.
 		\n\nTap the switch to the right to enable Instant Wipe. You will be asked to rehearse the circle
 		gesture. Review the warnings below.</string>
 	<!-- Heading of the warnings below the switches, naming both features they apply to. -->
@@ -63,8 +63,8 @@
 	<!-- Shown once when arming Instant Wipe. It is destructive with no per-trigger confirmation. It says "delete", not "securely
 		erase": nothing is overwritten. -->
 	<string name="instant_wipe_arm_title">Enable Instant Wipe?</string>
-	<string name="instant_wipe_arm_message">While Instant Wipe is on, drawing a full-screen-width circle
-		anywhere in the app, or starting one on any of the app\'s floating windows over another app,
+	<string name="instant_wipe_arm_message">While Instant Wipe is on, drawing a circle that covers most of
+		the width of the screen, anywhere in the app, or starting one on any of the app\'s floating windows over another app,
 		&lt;b&gt;&lt;i&gt;immediately&lt;/i&gt;&lt;/b&gt; deletes all your projects and everything the app
 		keeps, including the terminal\'s files, SSH keys, and Git logins and settings. &lt;i&gt;There is no
 		confirmation and no undo.&lt;/i&gt; The phone\'s app settings still show the name &lt;b&gt;Code on the
