@@ -26,10 +26,19 @@ user_visible is true when the change alters what a CoGo user sees or does: a scr
 
 Tell how the change alters what users see and do, in at most 120 words. The change is on the stage branch, and users do not have it yet. Describe it as a change that comes in the next release.
 
+- Name the feature by the label that users see. Use that name again later, instead of "it".
+- Describe what users see and do. Leave out how the code works.
+- Use "because" for a cause. Use "since" only for time.
+- Do not use em dashes or filler words such as "actually", "really", "very", or "just".
+
 ## Tooltips
 
 - tier1 is the short text that the tooltip shows first: one or two sentences, at most 25 words.
 - tier2 is the longer text that the tooltip shows after "See more": what the control does, when to use it, and its limits, in at most 80 words.
+- In tier2, put the goal before the action: "To keep your edits, tap Save."
+- Use "select" and "clear" for checkboxes.
+- Name the control type after its label, for example "the Text to find field".
+- Do not explain why the control works as it does, unless the reason changes what the user does.
 
 ## Writing style
 
