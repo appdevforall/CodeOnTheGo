@@ -1,0 +1,62 @@
+# Documentation alerts
+
+Two GitHub Actions workflows tell the documentation team in Slack `#documentation-request` about work that needs documentation (ADFA-7285). They mention no one. The logic is `scripts/doc_alerts.py`: the script finds every fact, and Claude writes only the prose.
+
+| Workflow | Runs | Posts |
+| --- | --- | --- |
+| `doc-ticket-review.yml` | every 30 minutes (:07 and :37), and by hand | one message for each new ADFA ticket that needs documentation |
+| `doc-merge-post.yml` | on every push to `stage` | one message for the push, unless it adds no strings, no tooltip tags and no user-visible change |
+
+## Ticket review
+
+The job reads ADFA tickets with a key above the watermark that are at least 10 minutes old, oldest first, at most 50 a run. The wait lets the author write the description, and keeps the watermark from passing a ticket that the search index does not show yet.
+
+For each ticket, Claude returns `{needs_docs, types, reason}`, where `types` is any of `user_docs`, `release_notes`, `web_marketing` and `internal_dev`. When `needs_docs` is true, the job posts the ticket link, the types and the reason. When it is false, the job does nothing: no message, no Jira comment, no label.
+
+The watermark, the last reviewed ADFA number, is the file `last-reviewed` on the `doc-alerts-state` branch. The job moves it past a ticket only after that ticket's post succeeds, so a failed run posts no ticket twice and skips none. The first run finds no watermark: it records the newest ticket and posts nothing.
+
+## Merge post
+
+The script reads the pushed range (`before..after`) and finds:
+
+- Jira keys: every `ADFA-N` in the commit messages and in the pull request's branch name, with each ticket's summary from Jira.
+- New strings: `<string>`, `<plurals>` and `<string-array>` added to a `res/values/*.xml`, with file and line. Translations (`values-xx/`), tests and fixtures are left out, and so is a name that the push also removes, because that string moved or changed.
+- New tooltip tags: `const val` lines added to `TooltipTag.kt`, and `tooltipTag = "..."` literals added elsewhere, with file and line.
+
+Claude gets these facts, the list of changed files and the diff without tests and translations, cut at 150,000 characters. It returns whether users see a change, a description in ASD-STE100 Simplified Technical English, and Tier 1 and Tier 2 text for each new tooltip tag. The message shows the tooltips as a monospace table, because no Slack document says that an incoming webhook takes a `table` block.
+
+## Models
+
+- Ticket review: `claude-haiku-5-5` at low effort. It is a yes-or-no classification of a short ticket, and it is the cheapest current model.
+- Merge post: `claude-opus-5-6` at medium effort. It reads a large diff and writes text that people publish, and Anthropic recommends it for most work. The largest push costs about $0.30 (estimated: 150,000 characters of diff are about 40,000 input tokens).
+
+## Secrets
+
+| Secret | Use |
+| --- | --- |
+| `CLAUDE_ADFA7285_KEY` | Anthropic API key |
+| `DOCREQ_ADFA7285_WEBHOOK` | Slack incoming webhook for `#documentation-request` |
+| `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira, as in `debug.yml` and `stale-experiments.yml` |
+
+## Failures
+
+A failed Jira, Claude or Slack call fails the job, and no partial message goes out. Ticket review then keeps the watermark at the last ticket that succeeded, and the next run tries the failed ticket again. A failed merge post is not retried: run the job again from the Actions tab.
+
+## Dry run
+
+A pull request that changes either workflow or the script runs both as dry runs with the real secrets: the unit tests, the 5 newest tickets, and the fixed ADFA-3517 merge `a63d9c5a38`. The payloads go to the job log and summary. Nothing goes to Slack, and the watermark is not read or written.
+
+Locally, `DOC_ALERTS_DRY_RUN=1` prints the payload instead of posting it. `DOC_ALERTS_FAKE_MODEL` replaces every Claude answer with the JSON it holds, so no API key is needed:
+
+```bash
+export JIRA_EMAIL=... JIRA_API_TOKEN=... DOC_ALERTS_DRY_RUN=1
+DOC_ALERTS_FAKE_MODEL='{"user_visible": true, "description": "x", "tooltips": []}' \
+	uv run scripts/doc_alerts.py merge-post --base a63d9c5a38^ --head a63d9c5a38
+DOC_ALERTS_FAKE_MODEL='{"needs_docs": true, "types": ["user_docs"], "reason": "x"}' \
+	uv run scripts/doc_alerts.py ticket-review --state /tmp/unused --recent 3
+uv run scripts/test_doc_alerts.py
+```
+
+## Why GitHub Actions
+
+The ticket asked for automatic review, so an on-demand Claude skill does not fit. Jira Automation would need a GitHub token stored in Jira and cannot catch up after a missed run; the watermark can. `claude-code-action` does not run on push, and the script already collects the facts, so the model needs no tools: one Messages API call for each ticket or push is enough.
