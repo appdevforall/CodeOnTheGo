@@ -753,7 +753,8 @@ static int access_authorizer(void *p, int action, const char *a1, const char *a2
 		case SQLITE_PRAGMA:
 			// SQLite applies a setting while it prepares the statement, so this would run the app's for it. One without
 			// a value only reads: FTS3 and FTS4 read page_size as they connect a table, and take 1024 if refused.
-			return a2 ? SQLITE_DENY : SQLITE_OK;
+			// SQLITE_IGNORE leaves the PRAGMA out; SQLITE_DENY does too, but Android logs that as an error of the app's.
+			return a2 ? SQLITE_IGNORE : SQLITE_OK;
 		default:
 			return SQLITE_OK;
 	}

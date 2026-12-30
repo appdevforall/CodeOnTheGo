@@ -2846,7 +2846,8 @@ static void test_table_access(void) {
 	static const uint16_t pragma[] = {'P', 'R', 'A', 'G', 'M', 'A', ' ', 'p', 'a', 'g', 'e', '_', 's', 'i', 'z', 'e'};
 	static const uint16_t setting[] = {'P', 'R', 'A', 'G', 'M', 'A', ' ', 'c', 'a', 'c', 'h', 'e', '_', 's', 'i', 'z', 'e', '=', '9'};
 	CHECK_EQ(sqlitedbg_table_access(db, pragma, sizeof pragma, count_access, NULL), SQLITE_OK);
-	CHECK_EQ(sqlitedbg_table_access(db, setting, sizeof setting, count_access, NULL), SQLITE_AUTH);
+	// Left out, but with no error: Android logs each one
+	CHECK_EQ(sqlitedbg_table_access(db, setting, sizeof setting, count_access, NULL), SQLITE_OK);
 	exec_ok(db, "PRAGMA cache_size = 100; DELETE FROM ta; DROP TABLE ta");
 	CHECK_EQ(sqlite3_close(db), SQLITE_OK);
 	CHECK_EQ(sqlitedbg_table_access(db, sql, sizeof sql, count_access, NULL), SQLITE_NOTFOUND);

@@ -245,7 +245,7 @@ Capabilities of the sqlite3 shell, in the server so every client has them. All a
 
 ## Not done yet
 
-Breakpoints (ADFA-7872) ran on a C107 tablet with Android 14: pausing the main thread, the countdown and failing a statement. The rollback for `full` and breakpoints on tables ran there too, and a breakpoint on a table name on a OnePlus 6T with Android 11. Breakpoints on columns and saved breakpoints ran on the C107. The choices for a locked database, the columns of bound values, changing the values, `explain_statement` and `stop_after` ran on a OnePlus 6T (Android 11, 64-bit); all but `stop_after` also ran on an itel A667L (Android 14, 32-bit). `slower_than_ms`, `only_if_failed`, `min_rows` and `max_rows` have not run on a phone yet.
+Breakpoints (ADFA-7872) ran on a C107 tablet with Android 14: pausing the main thread, the countdown and failing a statement. The rollback for `full` and breakpoints on tables ran there too, and a breakpoint on a table name on a OnePlus 6T with Android 11. Breakpoints on columns and saved breakpoints ran on the C107. The choices for a locked database, the columns of bound values, changing the values, `explain_statement`, `stop_after` and `slower_than_ms` ran on a OnePlus 6T (Android 11, 64-bit); all but the last two also ran on an itel A667L (Android 14, 32-bit). `only_if_failed`, `min_rows` and `max_rows` have not run on a phone yet.
 
 On devices, this module has run only as part of the whole stack, at 632bc27eb, on 2026-11-21:
 - on a Galaxy Note 20 (Android 13, arm64-v8a);
