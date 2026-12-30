@@ -55,6 +55,7 @@ data object SplitAssetsInstaller : BaseAssetsInstaller() {
 		stagingDir: Path,
 		cpuArch: CpuArch,
 		entryName: String,
+		progress: InstallProgressTracker,
 	): Unit =
 		withContext(Dispatchers.IO) {
 			val entry =
@@ -62,7 +63,7 @@ data object SplitAssetsInstaller : BaseAssetsInstaller() {
 					?: throw FileNotFoundException(context.getString(R.string.err_asset_entry_not_found, entryName))
 			val time =
 				measureTimeMillis {
-					zipFile.getInputStream(entry).use { zipInput ->
+					progress.track(entryName, zipFile.getInputStream(entry), entry.size).use { zipInput ->
 						when (entry.name) {
 							GRADLE_DISTRIBUTION_ARCHIVE_NAME,
 							ANDROID_SDK_ZIP,
@@ -123,14 +124,14 @@ data object SplitAssetsInstaller : BaseAssetsInstaller() {
 											stagingDir = stagingDir,
 											prefix = "bootstrap",
 											writeTo = { path ->
-												zipFile.getInputStream(entry).use { freshZipInput ->
+												progress.track(entryName, zipFile.getInputStream(entry), entry.size).use { freshZipInput ->
 													Files.newOutputStream(path).use { out ->
 														freshZipInput.copyTo(out)
 													}
 												}
 											},
 											useChannel = { ch ->
-												TerminalInstaller.installIfNeeded(context, ch)
+												TerminalInstaller.installIfNeeded(context, ch, onProgress = progress::onTerminalProgress)
 											},
 										)
 									}

@@ -36,7 +36,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 import kotlin.Unit;
 import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity;
 import org.appdevforall.codeonthego.adapters.DiagnosticsAdapter;
@@ -210,10 +209,7 @@ public class IDELanguageClientImpl implements ILanguageClient {
 			if (editor != null) {
 				final var container = new DiagnosticsContainer();
 				try {
-					container.addDiagnostics(
-							result.getDiagnostics().stream()
-									.map(DiagnosticItem::asDiagnosticRegion)
-									.collect(Collectors.toList()));
+					container.addDiagnostics(DiagnosticUtil.toVisibleRegions(result.getDiagnostics()));
 				} catch (Throwable err) {
 					LOG.error("Unable to map DiagnosticItem to DiagnosticRegion", err);
 				}

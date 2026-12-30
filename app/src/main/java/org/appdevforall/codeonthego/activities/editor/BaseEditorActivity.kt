@@ -1423,6 +1423,7 @@ abstract class BaseEditorActivity :
 				val fileIndex = getFileIndexForTabPosition(position)
 				if (fileIndex >= 0) {
 					val file = editorViewModel.getOpenedFile(fileIndex)
+					val editor = getEditorAtIndex(fileIndex)
 					val pluginItems =
 						IDEApplication.getPluginManager()?.getFileTabMenuItems(file) ?: emptyList()
 					listOf(
@@ -1430,7 +1431,11 @@ abstract class BaseEditorActivity :
 							id = "ide.floating.undock",
 							title = getString(R.string.undock),
 							tooltipTag = TooltipTag.WINDOW_UNDOCK,
-						) { self.undockFileTab(fileIndex) },
+						) {
+							// Looked up on tap: the tab can have moved, or its file been renamed, since the
+							// menu opened.
+							self.undockFileTab(self.findIndexOfEditorByFile(editor?.file))
+						},
 					) + pluginItems
 				} else {
 					emptyList()
