@@ -8,8 +8,8 @@ name: Doc ticket review
 # because stage takes changes only through the merge queue.
 #
 # A pull request that changes this pipeline runs it as a dry run on the 5 newest tickets:
-# the verdicts and the Slack payloads go to the log and the job summary, nothing is posted,
-# and the watermark is not read or written.
+# the verdicts and each payload's size go to the log and the job summary, nothing is posted,
+# and the watermark is not read or written. The log is public, so it holds no Jira text.
 
 on:
   # Off the top of the hour, when GitHub most often delays or drops scheduled runs.

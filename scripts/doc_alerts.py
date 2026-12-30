@@ -8,7 +8,8 @@ ticket-review  asks Claude whether each new ADFA ticket needs documentation; pos
 merge-post     describes what a push to stage changes for users, with its new strings and tooltip tags.
 
 The script collects every fact (keys, strings, tags, file:line). The model writes only prose.
-DOC_ALERTS_DRY_RUN=1 prints the Slack payloads instead of posting them and never writes state.
+DOC_ALERTS_DRY_RUN=1 prints the Slack payloads instead of posting them and never writes state. In GitHub
+Actions it prints only each payload's size, because that log is public and the payloads hold Jira text.
 DOC_ALERTS_FAKE_MODEL='<json>' answers every model call with that JSON, for runs without an API key.
 """
 
@@ -31,6 +32,8 @@ ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 TRIAGE_MODEL = "claude-haiku-5-5"
 PROSE_MODEL = "claude-opus-5-6"
 DRY_RUN = os.environ.get("DOC_ALERTS_DRY_RUN") == "1"
+# The Actions log and job summary of this public repository are public; Jira is not.
+IN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
 
 TOOLTIP_FILE = "idetooltips/src/main/java/org/appdevforall/codeonthego/idetooltips/TooltipTag.kt"
 VALUES_XML = re.compile(r"(^|/)res/values/[^/]+\.xml$")
@@ -55,6 +58,8 @@ UNRESTRICTED = "project = ADFA AND level is EMPTY"
 TICKETS_PER_RUN = 50
 
 SECTION_CHARS = 3000  # Slack's limit for a section block's text
+TEXT_LIMITS = {"header": 150, "section": SECTION_CHARS}
+MAX_BLOCKS = 50
 
 DOC_TYPES = {
 	"user_docs": "User docs and tutorials",
@@ -254,13 +259,26 @@ def parse_prose(d):
 	return MergeProse(typed(d, "user_visible", bool), typed(d, "description", str), drafts)
 
 
-def post(payload):
+def check_limits(payload):
+	"""Slack refuses a message over its limits; a dry run must fail on one too."""
+	blocks = payload["blocks"]
+	over = [b["type"] for b in blocks if len(b.get("text", {}).get("text", "")) > TEXT_LIMITS.get(b["type"], SECTION_CHARS)]
+	if len(blocks) > MAX_BLOCKS or over:
+		raise SystemExit(f"Slack payload over its limits: {len(blocks)} blocks, too long: {over}")
+
+
+def post(payload, label):
+	"""label names the message in a public log: a ticket key or a commit, never Jira text."""
+	check_limits(payload)
 	if DRY_RUN:
-		text = json.dumps(payload, indent=2)
+		if IN_ACTIONS:
+			text = f"Not posted, {label}: {len(payload['blocks'])} block(s), {len(json.dumps(payload))} bytes"
+		else:
+			text = json.dumps(payload, indent=2)
 		print(text)
 		if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
 			with open(summary, "a") as f:
-				f.write(f"```json\n{text}\n```\n")
+				f.write(f"```\n{text}\n```\n")
 		return
 	status, text = request("POST", os.environ["SLACK_WEBHOOK_URL"], payload)
 	if status != 200 or text != "ok":
@@ -379,11 +397,11 @@ def ticket_review(state, recent):
 		except ModelAnswerError as e:
 			# A ticket the model cannot judge goes to a person, so it does not hold up the tickets after it.
 			print(f"{key}: automatic review failed ({e.reason})")
-			post(manual_review_payload(key, e.reason))
+			post(manual_review_payload(key, e.reason), key)
 		else:
 			print(f"{key}: needs_docs={verdict.needs_docs} types={verdict.types}")
 			if verdict.needs_docs:
-				post(ticket_payload(issue, verdict))
+				post(ticket_payload(issue, verdict), key)
 		if not DRY_RUN:
 			state.write_text(f"{key_number(issue['key'])}\n")
 
@@ -568,14 +586,17 @@ def merge_payload(facts, prose, repo):
 def merge_post(base, head, repo):
 	base, head = (git("rev-parse", "--verify", f"{r}^{{commit}}").strip() for r in (base, head))
 	facts = merge_facts(base, head, repo)
-	# Jira summaries stay out of the public Actions log.
-	print(json.dumps({**asdict(facts), "jira": [j.key for j in facts.jira]}, indent=2))
+	# Jira summaries, and the model's text that can repeat them, stay out of the public Actions log.
+	if IN_ACTIONS:
+		print(f"{head[:10]}: jira={[j.key for j in facts.jira]} strings={len(facts.strings)} tooltip_tags={len(facts.tooltip_tags)}")
+	else:
+		print(json.dumps(asdict(facts), indent=2))
 	prose = write_prose(facts, base, head)
-	print(json.dumps(asdict(prose), indent=2))
+	print(f"user_visible={prose.user_visible} tooltip_drafts={len(prose.tooltips)}" if IN_ACTIONS else json.dumps(asdict(prose), indent=2))
 	if not (facts.strings or facts.tooltip_tags or prose.user_visible):
 		print("No user-visible change, no new strings and no new tooltip tags: nothing to post.")
 		return
-	post(merge_payload(facts, prose, repo))
+	post(merge_payload(facts, prose, repo), head[:10])
 
 
 def main():

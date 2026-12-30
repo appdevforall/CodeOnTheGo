@@ -116,6 +116,14 @@ class JiraKeysTest(unittest.TestCase):
 
 
 class SlackTest(unittest.TestCase):
+	def test_a_dry_run_fails_on_a_payload_over_slack_limits(self):
+		with mock.patch.object(da, "DRY_RUN", True), mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), contextlib.redirect_stdout(io.StringIO()):
+			da.post(da.slack_message("x", [da.section("x")] * 50), "ADFA-1")
+			with self.assertRaises(SystemExit):
+				da.post(da.slack_message("x", [da.section("x")] * 51), "ADFA-1")
+			with self.assertRaises(SystemExit):
+				da.post(da.slack_message("x", [da.section("x" * (da.SECTION_CHARS + 1))]), "ADFA-1")
+
 	def test_a_long_list_stays_in_its_block_budget_and_says_what_it_left_out(self):
 		blocks = da.list_blocks("Strings", [f"- line {n} " + "x" * 200 for n in range(100)], 2)
 		texts = [b["text"]["text"] for b in blocks]
@@ -170,7 +178,7 @@ NO_DOCS = answer(needs_docs=False, types=[], reason="Secret reason from the mode
 class TicketReviewTest(unittest.TestCase):
 	"""ticket_review against fake Jira (ADFA-11 and ADFA-12), Claude (an answer per key) and Slack."""
 
-	def review(self, answers, dry_run=False):
+	def review(self, answers, dry_run=False, in_actions=False):
 		self.posted = []
 		issues = [{"key": k, "fields": {"summary": f"{SECRET} {k}", "issuetype": {"name": "Task"}}} for k in ("ADFA-12", "ADFA-11")]
 
@@ -182,8 +190,17 @@ class TicketReviewTest(unittest.TestCase):
 			self.posted.append(json.dumps(body))
 			return 200, "ok"
 
-		env = {"JIRA_EMAIL": "e", "JIRA_API_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "SLACK_WEBHOOK_URL": "https://hooks.example/x"}
-		with mock.patch.dict(os.environ, env), mock.patch.object(da, "request", fake_request), mock.patch.object(da, "DRY_RUN", dry_run), mock.patch.object(da.time, "sleep"):
+		env = {"JIRA_EMAIL": "e", "JIRA_API_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "SLACK_WEBHOOK_URL": "https://hooks.example/x", "GITHUB_STEP_SUMMARY": str(self.summary)}
+		patches = (
+			mock.patch.dict(os.environ, env),
+			mock.patch.object(da, "request", fake_request),
+			mock.patch.object(da, "DRY_RUN", dry_run),
+			mock.patch.object(da, "IN_ACTIONS", in_actions),
+			mock.patch.object(da.time, "sleep"),
+		)
+		with contextlib.ExitStack() as stack:
+			for p in patches:
+				stack.enter_context(p)
 			os.environ.pop("DOC_ALERTS_FAKE_MODEL", None)
 			self.out = io.StringIO()
 			with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(io.StringIO()):
@@ -194,6 +211,8 @@ class TicketReviewTest(unittest.TestCase):
 		self.addCleanup(tmp.cleanup)
 		self.state = Path(tmp.name, "last-reviewed")
 		self.state.write_text("10\n")
+		self.summary = Path(tmp.name, "summary.md")
+		self.summary.touch()
 
 	def test_a_ticket_the_model_cannot_judge_goes_to_a_person_and_the_run_goes_on(self):
 		failures = {
@@ -218,6 +237,19 @@ class TicketReviewTest(unittest.TestCase):
 		self.assertNotIsInstance(e.exception, da.ModelAnswerError)
 		self.assertEqual(self.posted, [])
 		self.assertEqual(self.state.read_text(), "11\n")
+
+	def test_a_dry_run_in_actions_logs_no_jira_or_model_text(self):
+		self.review({"ADFA-11": NEEDS_DOCS, "ADFA-12": NEEDS_DOCS}, dry_run=True, in_actions=True)
+		for shown in (self.out.getvalue(), self.summary.read_text()):
+			self.assertIn("ADFA-12", shown)
+			self.assertNotIn("Secret", shown)
+		self.assertEqual(self.posted, [])
+
+	def test_a_local_dry_run_shows_the_whole_payload(self):
+		self.review({"ADFA-11": NEEDS_DOCS, "ADFA-12": NEEDS_DOCS}, dry_run=True)
+		self.assertIn(f"{SECRET} ADFA-12", self.out.getvalue())
+		self.assertIn("Secret reason from the model", self.summary.read_text())
+		self.assertEqual(self.state.read_text(), "10\n")
 
 
 if __name__ == "__main__":

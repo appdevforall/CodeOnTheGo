@@ -6,8 +6,9 @@ name: Doc merge post
 # `doc_alerts.py merge-post`.
 #
 # A pull request that changes this pipeline runs the unit tests, then a dry run on a fixed
-# merge that adds strings and tooltip tags (a63d9c5a38, ADFA-3517): the facts, Claude's text
-# and the Slack payload go to the log and the job summary, and nothing is posted.
+# merge that adds strings and tooltip tags (a63d9c5a38, ADFA-3517): counts of the facts and
+# the payload's size go to the log and the job summary, and nothing is posted. The log is
+# public, so it holds no Jira text and no text from Claude.
 
 on:
   push:

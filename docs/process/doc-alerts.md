@@ -46,9 +46,9 @@ When Claude gives no usable answer for one ticket (a refusal, an answer cut at `
 
 ## Dry run
 
-A pull request that changes either workflow or the script runs both as dry runs with the real secrets: the unit tests, the 5 newest tickets, and the fixed ADFA-3517 merge `a63d9c5a38`. The payloads go to the job log and summary. Nothing goes to Slack, and the watermark is not read or written. That log is public, like this repository, so these payloads show the 5 tickets' summaries to anyone. Scheduled runs log only ticket keys and verdicts, never Jira text.
+A pull request that changes either workflow or the script runs both as dry runs with the real secrets: the unit tests, the 5 newest tickets, and the fixed ADFA-3517 merge `a63d9c5a38`. Nothing goes to Slack, and the watermark is not read or written. The job log and summary are public, like this repository, so in GitHub Actions the script shows no Jira text and no text from Claude. It shows ticket keys, verdicts (`needs_docs`, `types`, `user_visible`), counts of Jira keys, strings and tooltip tags, and the block count and size of each payload that it builds but does not post. Every run, dry or not, fails on a payload over Slack's limits (50 blocks, 3,000 characters for a section, 150 for the header).
 
-Locally, `DOC_ALERTS_DRY_RUN=1` prints the payload instead of posting it. `DOC_ALERTS_FAKE_MODEL` replaces every Claude answer with the JSON it holds, so no API key is needed:
+Locally, `DOC_ALERTS_DRY_RUN=1` prints the whole payload instead of posting it. `DOC_ALERTS_FAKE_MODEL` replaces every Claude answer with the JSON it holds, so no API key is needed:
 
 ```bash
 export JIRA_EMAIL=... JIRA_API_TOKEN=... DOC_ALERTS_DRY_RUN=1
