@@ -21,6 +21,10 @@ import android.animation.ObjectAnimator
 import androidx.appcompat.app.AppCompatActivity
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.app.BaseApplication
+import org.appdevforall.codeonthego.templates.BooleanParameterBuilder
+import org.appdevforall.codeonthego.templates.CheckBoxWidget
+import org.appdevforall.codeonthego.templates.EMPTY_RECIPE
+import org.appdevforall.codeonthego.templates.Template
 import org.appdevforall.codeonthego.viewmodel.MainViewModel
 import org.junit.After
 import org.junit.Before
@@ -104,6 +108,30 @@ class TemplateDetailsBlinkLifecycleTest {
 		fragment.viewModel().setScreen(MainViewModel.SCREEN_MAIN)
 
 		assertThat(fragment.blinkAnimator()).isNull()
+	}
+
+	/** The template outlives the view in [MainViewModel], so a row observer left on it leaks the activity. */
+	@Test
+	fun `destroying the view releases the observers of the template it shows`() {
+		val controller = Robolectric.buildActivity(AppCompatActivity::class.java).setup()
+		val fragment = controller.get().showTemplateDetails()
+		val parameter =
+			BooleanParameterBuilder()
+				.apply {
+					name = android.R.string.ok
+					default = false
+				}.build()
+		fragment.viewModel().template.value = Template(-1, -1, null, listOf(CheckBoxWidget(parameter)), EMPTY_RECIPE)
+		var notified = 0
+		parameter.observe { notified++ }
+
+		parameter.setValue(true)
+		assertThat(notified).isEqualTo(1)
+
+		controller.destroy()
+
+		parameter.setValue(false)
+		assertThat(notified).isEqualTo(1)
 	}
 
 	private fun AppCompatActivity.showTemplateDetails(): TemplateDetailsFragment {
