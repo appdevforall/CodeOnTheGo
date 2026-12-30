@@ -109,7 +109,7 @@ private const val UNIMPORTED_SYMBOL_FETCH_BUDGET = 3 * UNIMPORTED_SYMBOL_DISPLAY
  */
 private val currentCancelChecker = ThreadLocal<ScheduledCancelChecker?>()
 
-private fun abortIfCancelled() {
+internal fun abortIfCancelled() {
 	ProgressManager.abortIfCancelled()
 	val checker = currentCancelChecker.get()
 	if (checker != null) {
@@ -128,7 +128,7 @@ private fun abortIfCancelled() {
  * sora-publisher-specific [CompletionCancelledException] is layered on here. All mean
  * "superseded/cancelled"; treat them uniformly so none is logged as a spurious error.
  */
-private fun Throwable.isCancellation(): Boolean = isAnalysisCancellation() || this is CompletionCancelledException
+internal fun Throwable.isCancellation(): Boolean = isAnalysisCancellation() || this is CompletionCancelledException
 
 /**
  * Provide code completion for the given completion parameters.
@@ -276,8 +276,9 @@ internal fun doComplete(params: CompletionParams): CompletionResult {
 					throw e
 				}
 
-				// The user sees an empty popup, identical to "no matches", so the log must not hide it.
-				logger.error("Completion analysis failed for {}, returning no items", params.file, e)
+				// No source could run. The user sees an empty popup, identical to "no matches", so record it.
+				abortIfCancelled()
+				CompletionFailures.record("analysis", e)
 				CompletionResult.EMPTY
 			} finally {
 				currentCancelChecker.remove()
@@ -322,14 +323,16 @@ private fun KaSession.collectMemberCompletions(to: MutableList<CompletionItem>) 
 
 	to +=
 		symbols.members.mapNotNull { symbol ->
-			when (symbol) {
-				is KaCallableSymbol -> callableSymbolToCompletionItem(symbol)
-				is KaClassifierSymbol -> classifierSymbolToCompletionItem(symbol)
-				else -> null
+			isolateFailure("member item") {
+				when (symbol) {
+					is KaCallableSymbol -> callableSymbolToCompletionItem(symbol)
+					is KaClassifierSymbol -> classifierSymbolToCompletionItem(symbol)
+					else -> null
+				}
 			}
 		}
 
-	symbols.extensionReceiverType?.let { collectExtensionFunctions(it, to) }
+	symbols.extensionReceiverType?.let { isolateFailure("extensions") { collectExtensionFunctions(it, to) } }
 }
 
 context(ctx: AnalysisContext)
@@ -355,17 +358,19 @@ private fun indexedExtensionNames(receiverTypeNames: Set<String>): Set<Name> {
 	val indexes = ctx.env.unimportedSymbolIndexes
 	val names = mutableSetOf<Name>()
 	for (index in indexes) {
-		for (receiverTypeName in receiverTypeNames) {
-			abortIfCancelled()
-			val query =
-				indexQuery {
-					eq(JvmSymbolDescriptor.KEY_RECEIVER_TYPE, receiverTypeName)
-					limit = 0
-				}
-			index
-				.distinctValues(JvmSymbolDescriptor.KEY_NAME, query)
-				.filter(Name::isValidIdentifier)
-				.mapTo(names, Name::identifier)
+		isolateFailure("extension name index") {
+			for (receiverTypeName in receiverTypeNames) {
+				abortIfCancelled()
+				val query =
+					indexQuery {
+						eq(JvmSymbolDescriptor.KEY_RECEIVER_TYPE, receiverTypeName)
+						limit = 0
+					}
+				index
+					.distinctValues(JvmSymbolDescriptor.KEY_NAME, query)
+					.filter(Name::isValidIdentifier)
+					.mapTo(names, Name::identifier)
+			}
 		}
 	}
 	return names
@@ -390,31 +395,34 @@ private fun KaSession.collectScopeCompletions(to: MutableList<CompletionItem>) {
 		ctx.partial,
 	)
 
-	val callables =
-		scope
-			.callables { name -> matchesFilter(name) }
-			.filter { symbol ->
+	isolateFailure("scope callables") {
+		val callables =
+			scope
+				.callables { name -> matchesFilter(name) }
+				.filter { symbol ->
 
-				abortIfCancelled()
+					abortIfCancelled()
 
-				// always include non-extension functions
-				if (!symbol.isExtension) return@filter true
+					// always include non-extension functions
+					if (!symbol.isExtension) return@filter true
 
-				// include extension functions with matching implicit receivers
-				val extReceiverType = symbol.receiverType ?: return@filter true
-				scopeContext.implicitReceivers.any { receiver ->
-					receiver.type.isSubtypeOf(extReceiverType)
+					// include extension functions with matching implicit receivers
+					val extReceiverType = symbol.receiverType ?: return@filter true
+					scopeContext.implicitReceivers.any { receiver ->
+						receiver.type.isSubtypeOf(extReceiverType)
+					}
 				}
-			}
+		to += toCompletionItems(callables)
+	}
 
-	val classifiers = scope.classifiers { name -> matchesFilter(name) }
+	// Reading a class can fail while iterating the sequence, which ends it: later classifiers are lost.
+	isolateFailure("scope classifiers") {
+		to += toCompletionItems(scope.classifiers { name -> matchesFilter(name) })
+	}
 
-	to += toCompletionItems(callables)
-	to += toCompletionItems(classifiers)
-
-	collectUnimportedSymbols(to)
-	collectSnippetCompletions(to)
-	collectKeywordCompletions(to)
+	isolateFailure("unimported symbols") { collectUnimportedSymbols(to) }
+	isolateFailure("snippets") { collectSnippetCompletions(to) }
+	isolateFailure("keywords") { collectKeywordCompletions(to) }
 }
 
 context(env: AbstractCompilationEnvironment, ctx: AnalysisContext)
@@ -429,9 +437,11 @@ private fun KaSession.collectUnimportedSymbols(to: MutableList<CompletionItem>) 
 		abortIfCancelled()
 
 		if (symbol.packageName == currentPackage) return false
-		if (!visibility.isVisible(symbol, useSitePackage = currentPackage)) return false
 
-		val item = buildUnimportedSymbolItem(symbol) ?: return false
+		val item =
+			isolateFailure("unimported symbol item") {
+				if (visibility.isVisible(symbol, useSitePackage = currentPackage)) buildUnimportedSymbolItem(symbol) else null
+			} ?: return false
 		to += item
 		return true
 	}
@@ -530,6 +540,8 @@ internal fun collectUnimportedSymbolMatches(
  * A [limit] of zero or less accepts nothing and returns 0 without querying any source. This is the
  * opposite of an index query's own convention, where a limit of zero means unbounded -- this helper
  * has no unbounded case, since every caller caps how many items a user is offered.
+ *
+ * A source that fails, when queried or while its items are read, is skipped and the rest still run.
  */
 internal fun <T> collectUpToLimit(
 	limit: Int,
@@ -541,12 +553,14 @@ internal fun <T> collectUpToLimit(
 		if (accepted >= limit) {
 			break
 		}
-		for (item in source()) {
-			if (accepted >= limit) {
-				break
-			}
-			if (accept(item)) {
-				accepted++
+		isolateFailure("unimported symbol index") {
+			for (item in source()) {
+				if (accepted >= limit) {
+					break
+				}
+				if (accept(item)) {
+					accepted++
+				}
 			}
 		}
 	}
@@ -769,14 +783,14 @@ private fun computeIndentLevelAt(ktElement: KtElement): Int {
 context(ctx: AnalysisContext)
 private fun KaSession.toCompletionItems(callables: Sequence<KaCallableSymbol>): Sequence<CompletionItem> =
 	callables.mapNotNull {
-		callableSymbolToCompletionItem(it)
+		isolateFailure("callable item") { callableSymbolToCompletionItem(it) }
 	}
 
 @JvmName("classifiersToCompletionItems")
 context(ctx: AnalysisContext)
 private fun KaSession.toCompletionItems(classifiers: Sequence<KaClassifierSymbol>): Sequence<CompletionItem> =
 	classifiers.mapNotNull {
-		classifierSymbolToCompletionItem(it)
+		isolateFailure("classifier item") { classifierSymbolToCompletionItem(it) }
 	}
 
 @OptIn(KaExperimentalApi::class)

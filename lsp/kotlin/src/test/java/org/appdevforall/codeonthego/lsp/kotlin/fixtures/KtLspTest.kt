@@ -45,9 +45,12 @@ abstract class KtLspTest {
 	 */
 	internal open fun layout(baseDir: Path): KotlinModuleLayout? = null
 
+	/** JARs to add as library modules: write them under [baseDir] and return their paths. */
+	internal open fun extraLibraryJars(baseDir: Path): List<Path> = emptyList()
+
 	@get:Rule
 	@PublishedApi
-	internal val lspTestRule = KtLspTestRule({ moduleSpecs }, { enableParserEventSystem }, ::layout)
+	internal val lspTestRule = KtLspTestRule({ moduleSpecs }, { enableParserEventSystem }, ::layout, ::extraLibraryJars)
 
 	internal val env: KtLspTestEnvironment
 		get() = lspTestRule.env

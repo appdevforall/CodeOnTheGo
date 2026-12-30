@@ -30,6 +30,7 @@ internal class MemberCompletionSymbols(
  * The members of [receiver] whose names pass [nameFilter], or `null` when the receiver has no type.
  *
  * With [isSafeCall] (`receiver?.`) the members of the receiver's non-null type are offered as well.
+ * Members that cannot be read are left out, but a receiver that cannot be resolved still throws.
  */
 internal fun KaSession.memberCompletionSymbols(
 	receiver: KtExpression,
@@ -40,9 +41,11 @@ internal fun KaSession.memberCompletionSymbols(
 
 	val receiverType = receiver.expressionType ?: return null
 	val members = mutableListOf<KaSymbol>()
-	addTypeMembers(receiverType, nameFilter, members)
-	if (isSafeCall) {
-		addTypeMembers(receiverType.withNullability(isMarkedNullable = false), nameFilter, members)
+	isolateFailure("members") {
+		addTypeMembers(receiverType, nameFilter, members)
+		if (isSafeCall) {
+			addTypeMembers(receiverType.withNullability(isMarkedNullable = false), nameFilter, members)
+		}
 	}
 	return MemberCompletionSymbols(members, receiverType)
 }
@@ -69,14 +72,14 @@ private fun KaSession.classQualifierSymbols(
 ): MemberCompletionSymbols {
 	val staticScope = classSymbol.staticMemberScope
 	val members = mutableListOf<KaSymbol>()
-	members += staticScope.callables(nameFilter)
-	members += staticScope.classifiers(nameFilter)
+	isolateFailure("static callables") { members += staticScope.callables(nameFilter) }
+	isolateFailure("static classifiers") { members += staticScope.classifiers(nameFilter) }
 
 	val companion =
 		(classSymbol as? KaNamedClassSymbol)?.companionObject
 			?: return MemberCompletionSymbols(members, extensionReceiverType = null)
 	val companionType = buildClassType(companion)
-	addTypeMembers(companionType, nameFilter, members)
+	isolateFailure("companion members") { addTypeMembers(companionType, nameFilter, members) }
 	return MemberCompletionSymbols(members, extensionReceiverType = companionType)
 }
 

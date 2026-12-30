@@ -252,6 +252,14 @@ internal class KtLspTestEnvironment(
 					onSymbolIndexQuery?.invoke(query)
 					return super.query(query)
 				}
+
+				override fun distinctValues(
+					fieldName: String,
+					query: IndexQuery,
+				): Sequence<String> {
+					onSymbolIndexQuery?.invoke(query)
+					return super.distinctValues(fieldName, query)
+				}
 			}
 
 		val inMemoryFileMetaBackingIndex = InMemoryIndex(KtFileMetadataDescriptor)

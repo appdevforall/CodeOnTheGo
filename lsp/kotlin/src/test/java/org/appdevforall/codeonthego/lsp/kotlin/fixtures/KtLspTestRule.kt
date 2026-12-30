@@ -20,6 +20,7 @@ internal class KtLspTestRule(
 	},
 	private val enableParserEventSystem: () -> Boolean = { false },
 	private val layout: (Path) -> KotlinModuleLayout? = { null },
+	private val extraLibraryJars: (Path) -> List<Path> = { emptyList() },
 ) : TestRule {
 	val tempDir = TemporaryFolder()
 	lateinit var env: KtLspTestEnvironment
@@ -38,6 +39,7 @@ internal class KtLspTestRule(
 						KtLspTestEnvironment(
 							tempDir.root.toPath(),
 							moduleSpecs(),
+							extraLibraryJars = extraLibraryJars(tempDir.root.toPath()),
 							enableParserEventSystem = enableParserEventSystem(),
 							layout = layout(tempDir.root.toPath()),
 						)
