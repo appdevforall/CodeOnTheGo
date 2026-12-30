@@ -310,6 +310,13 @@ def esc(text):
 	return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def esc_fit(text, limit):
+	"""esc(text), cut from the end until the escaped form fits in limit characters."""
+	while len(esc(text)) > limit:
+		text = text[: len(text) - (len(esc(text)) - limit)]
+	return esc(text)
+
+
 def section(text):
 	# verbatim: Slack would otherwise turn a bare @here or #channel into a live mention or link.
 	return {"type": "section", "text": {"type": "mrkdwn", "text": text, "verbatim": True}}
@@ -383,7 +390,11 @@ def ticket_review(state, recent):
 	else:
 		last = int(state.read_text()) if state.exists() else None
 		if last is None:
-			top = search(f"{UNRESTRICTED} AND {SETTLED} ORDER BY key DESC", 1)[0]["key"]
+			found = search(f"{UNRESTRICTED} AND {SETTLED} ORDER BY key DESC", 1)
+			if not found:
+				print("No watermark yet and no ticket to start from: recorded nothing and posted nothing.")
+				return
+			top = found[0]["key"]
 			state.write_text(f"{key_number(top)}\n")
 			print(f"No watermark yet: recorded {top} as the baseline and posted nothing.")
 			return
@@ -567,7 +578,7 @@ def merge_payload(facts, prose, repo):
 	title = f"Merged to stage: {facts.subject}"
 	blocks = [{"type": "header", "text": {"type": "plain_text", "text": title[:150]}}]
 	if prose.description:
-		blocks.append(section(esc(prose.description[:2800])))
+		blocks.append(section(esc_fit(prose.description, SECTION_CHARS)))
 	if facts.jira:
 		blocks += list_blocks("Jira tickets", [f"- <{JIRA_BASE}/browse/{j.key}|{j.key}> {esc(j.summary or '(no such ticket)')}" for j in facts.jira], 3)
 	if facts.strings:
@@ -584,6 +595,10 @@ def merge_payload(facts, prose, repo):
 
 
 def merge_post(base, head, repo):
+	# A push that creates the branch has no previous commit: GitHub sends all zeros.
+	if set(base) == {"0"}:
+		print("This push created the branch, so there is no previous commit to compare: nothing to post.")
+		return
 	base, head = (git("rev-parse", "--verify", f"{r}^{{commit}}").strip() for r in (base, head))
 	facts = merge_facts(base, head, repo)
 	# Jira summaries, and the model's text that can repeat them, stay out of the public Actions log.

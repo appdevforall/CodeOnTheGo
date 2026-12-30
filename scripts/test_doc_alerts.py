@@ -144,6 +144,22 @@ class SlackTest(unittest.TestCase):
 		added = [(path, 1, '<string name="<!channel>">x</string>'), (path, 2, '<string name="ok_name.v2">y</string>')]
 		self.assertEqual([s.name for s in da.new_strings(added, [])], ["ok_name.v2"])
 
+	def test_a_long_description_full_of_escaped_characters_still_fits_its_block(self):
+		facts = da.MergeFacts("c" * 40, "Subject", None, [], [], [])
+		payload = da.merge_payload(facts, da.MergeProse(True, "List<String> && " * 400, []), "o/r")
+		text = payload["blocks"][1]["text"]["text"]
+		self.assertLessEqual(len(text), da.SECTION_CHARS)
+		self.assertNotRegex(text, r"&[a-z]*$")
+		with mock.patch.object(da, "DRY_RUN", True), mock.patch.object(da, "IN_ACTIONS", True), mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), contextlib.redirect_stdout(io.StringIO()):
+			da.post(payload, "c" * 10)
+
+	def test_a_push_that_creates_the_branch_posts_nothing(self):
+		out = io.StringIO()
+		with mock.patch.object(da, "git", side_effect=AssertionError("no git call expected")), mock.patch.object(da, "post") as post, contextlib.redirect_stdout(out):
+			da.merge_post("0" * 40, "a" * 40, "o/r")
+		post.assert_not_called()
+		self.assertIn("nothing to post", out.getvalue())
+
 	def test_string_names_are_escaped_and_paths_are_url_encoded(self):
 		facts = da.MergeFacts("c" * 40, "Subject", None, [], [da.NewString("a<!channel>", "res/values/my strings.xml", 3, "v")], [])
 		text = json.dumps(da.merge_payload(facts, da.MergeProse(False, "", []), "o/r"))
@@ -230,6 +246,12 @@ class TicketReviewTest(unittest.TestCase):
 				self.assertNotIn(SECRET, self.posted[0])
 				self.assertIn(f"{SECRET} ADFA-12", self.posted[1])
 				self.assertEqual(self.state.read_text(), "12\n")
+
+	def test_a_first_run_with_no_ticket_to_start_from_records_nothing(self):
+		self.state.unlink()
+		with mock.patch.object(da, "search", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+			da.ticket_review(self.state, 5)
+		self.assertFalse(self.state.exists())
 
 	def test_a_service_failure_stops_the_run_before_the_ticket(self):
 		with self.assertRaises(SystemExit) as e:
