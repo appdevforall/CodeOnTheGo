@@ -90,6 +90,17 @@ class WhitelistRulesTest {
 	}
 
 	@Test
+	fun allow_DiskRead_on_OnboardingActivity_ToolsCheck() {
+		assertAllowed<DiskReadViolation>(
+			stackTraceElement("java.io.File", "exists"),
+			stackTraceElement(
+				"org.appdevforall.codeonthego.activities.OnboardingActivity",
+				"checkToolsIsInstalled",
+			),
+		)
+	}
+
+	@Test
 	fun allow_DiskRead_on_MiuiEpFrameworkFactoryIsEnterpriseJarExists() {
 		assertAllowed<DiskReadViolation>(
 			// @formatter:off

@@ -21,7 +21,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.runBlocking
 import org.appdevforall.codeonthego.models.ShortcutRequest
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,9 +39,8 @@ class ShortcutActivityTest {
 	@Test
 	fun `before setup, a shortcut goes to Splash and not to MainActivity`() {
 		val intent = Intent(ShortcutRequest.ACTION_CREATE_PROJECT)
-		assertThat(runBlocking { ApplicationProvider.getApplicationContext<Context>().isIdeSetupComplete() }).isFalse()
+		assertThat(ApplicationProvider.getApplicationContext<Context>().isIdeSetupComplete()).isFalse()
 		val controller = Robolectric.buildActivity(ShortcutActivity::class.java, intent).create()
-		controller.get().awaitFinish()
 
 		val started = shadowOf(controller.get()).nextStartedActivity
 		assertThat(started.component?.className).isEqualTo(LauncherActivity::class.java.name)

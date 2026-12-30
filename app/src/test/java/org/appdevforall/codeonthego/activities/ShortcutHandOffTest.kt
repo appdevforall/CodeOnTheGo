@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Looper
 import androidx.core.content.IntentCompat
 import com.google.common.truth.Truth.assertThat
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
@@ -92,7 +91,7 @@ class ShortcutHandOffTest {
 			existing.loadModules(listOf(binding), allowOverride = true)
 		}
 		mockkStatic("org.appdevforall.codeonthego.activities.SetupStateKt")
-		coEvery { any<Context>().isIdeSetupComplete() } returns true
+		every { any<Context>().isIdeSetupComplete() } returns true
 		mockkObject(ActionContextProvider)
 		every { ActionContextProvider.getLiveActivity() } returns null
 		pending.arm(closingEditor, DeepLinkOpenRequest("/projects/B", null))

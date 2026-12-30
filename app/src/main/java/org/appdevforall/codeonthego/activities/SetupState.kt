@@ -19,28 +19,23 @@ package org.appdevforall.codeonthego.activities
 
 import android.content.Context
 import androidx.annotation.VisibleForTesting
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
-import org.appdevforall.codeonthego.assets.GradleJarLinks
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.FileUtil
 import org.appdevforall.codeonthego.utils.PermissionsHelper
-import org.appdevforall.codeonthego.utils.SharedEnvironment
 import java.io.File
 
 /**
- * Whether the IDE has everything it needs to open a project: a JDK, an SDK, every jar Gradle links to,
- * and the permissions to reach them.
+ * Whether the IDE has everything it needs to open a project: a JDK, an SDK, and the permissions to
+ * reach them.
  *
  * Asked by [DeepLinkActivity], because a link arriving before setup finishes would otherwise walk
  * straight past onboarding into an editor with no toolchain (ADFA-5067 review).
  *
  * OnboardingActivity deliberately does *not* share this: it asks the stricter question -- a JDK the
  * provider has loaded and validated -- because it can afford to wait for one and must not hand over
- * to MainActivity until the toolchain is really usable. This one has to answer on a cold start,
- * where nothing has loaded yet, so it asks what is on disk, off the main thread. Two questions, not
- * two copies of one question.
+ * to MainActivity until the toolchain is really usable. This one has to answer on a cold-start main
+ * thread, where nothing has loaded yet, so it asks what is on disk. Two questions, not two copies of
+ * one question.
  *
  * Deliberately *not* the whole of what [LauncherActivity] enforces -- free storage and the x86 exit are
  * its business, and a caller that finds this false should send the user there rather than re-deciding
@@ -55,10 +50,10 @@ import java.io.File
  * but it means any check added to Splash or Onboarding is silently NOT applied to links: a new one
  * that must cover them has to be added here too, or hoisted somewhere both paths share.
  */
-internal suspend fun Context.isIdeSetupComplete(): Boolean =
-	withContext(Dispatchers.IO) {
-		areIdeToolsInstalled() && PermissionsHelper.areAllPermissionsGranted(this@isIdeSetupComplete)
-	}
+internal fun Context.isIdeSetupComplete(): Boolean =
+	isJdkInstalled() &&
+		androidSdkHome().exists() &&
+		PermissionsHelper.areAllPermissionsGranted(this)
 
 /**
  * Whether a JDK is present *on disk*, which is not the same question as whether one has been loaded
@@ -72,7 +67,8 @@ internal suspend fun Context.isIdeSetupComplete(): Boolean =
  * setup they had already finished (ADFA-5067 review).
  *
  * So this reads the same directory `JdkUtils.findJavaInstallations` scans, and only that: one stat
- * and one listing, and true as soon as the bootstrap has unpacked regardless of what has been loaded. It deliberately does not validate the installations -- that is
+ * and one listing, cheap enough for the main thread, and true as soon as the bootstrap has unpacked
+ * regardless of what has been loaded. It deliberately does not validate the installations -- that is
  * the provider's job once it runs, and a directory that exists but holds nothing usable is a broken
  * install, not an unfinished setup.
  */
@@ -82,19 +78,11 @@ internal fun isJdkInstalled(): Boolean {
 }
 
 /**
- * Whether first-time setup has put a JDK, the Android SDK and every jar Gradle links to on disk:
- * [isIdeSetupComplete] without the permissions. The bundle sync at start-up (ADFA-7239) asks it, from
- * the loader coroutine, before the JDK provider has loaded. Reads the disk: not for the main thread.
+ * Whether first-time setup has put a JDK and the Android SDK on disk: [isIdeSetupComplete] without
+ * the permissions. The bundle sync at start-up (ADFA-7239) asks it, from the loader coroutine, before
+ * the JDK provider has loaded.
  */
-internal fun areIdeToolsInstalled(): Boolean = isJdkInstalled() && androidSdkHome().exists() && areGradleJarsInPlace()
-
-/**
- * Whether the JDK and the SDK are there but Gradle lacks a jar it links to (ADFA-7861), which is what
- * sends a finished setup back to the setup page. Reads the disk: not for the main thread.
- */
-internal fun isOnlyAGradleJarMissing(): Boolean = isJdkInstalled() && androidSdkHome().exists() && !areGradleJarsInPlace()
-
-private fun areGradleJarsInPlace(): Boolean = GradleJarLinks.isComplete(gradleHome().toPath())
+internal fun areIdeToolsInstalled(): Boolean = isJdkInstalled() && androidSdkHome().exists()
 
 /**
  * [Environment.PREFIX], or the same path it will hold once `Environment.init()` has run.
@@ -121,17 +109,6 @@ internal fun jdkInstallPrefix(): File = Environment.PREFIX ?: File(Environment.D
  */
 @VisibleForTesting
 internal fun androidSdkHome(): File = Environment.ANDROID_HOME ?: File(Environment.DEFAULT_HOME, "android-sdk")
-
-/**
- * The Gradle distribution in [Environment.GRADLE_DISTS], with the same pre-`Environment.init()`
- * fallback as [jdkInstallPrefix].
- */
-@VisibleForTesting
-internal fun gradleHome(): File =
-	File(
-		Environment.GRADLE_DISTS ?: File(Environment.DEFAULT_HOME, "${SharedEnvironment.PROJECT_CACHE_DIR_NAME}/gradle-dists"),
-		GRADLE_DISTRIBUTION_NAME,
-	)
 
 /**
  * [Environment.PROJECTS_DIR], with the same pre-`Environment.init()` fallback as

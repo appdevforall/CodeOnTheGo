@@ -28,7 +28,6 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -47,7 +46,6 @@ import org.appdevforall.codeonthego.R
 import org.appdevforall.codeonthego.R.string
 import org.appdevforall.codeonthego.app.configuration.IDEBuildConfigProvider
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
-import org.appdevforall.codeonthego.assets.GradleJarLinks
 import org.appdevforall.codeonthego.fragments.onboarding.GreetingFragment
 import org.appdevforall.codeonthego.fragments.onboarding.OnboardingInfoFragment
 import org.appdevforall.codeonthego.fragments.onboarding.PermissionsFragment
@@ -96,14 +94,8 @@ class OnboardingActivity : AppIntro2() {
 			window.statusBarColor = resolveAttr(R.attr.colorSurface)
 		}
 
-		// The check reads the disk, so it runs off the main thread. Hidden until it answers, so a
-		// finished setup does not flash the first page on the way to the main screen.
-		val content = findViewById<View>(android.R.id.content)
-		content.isInvisible = true
-		lifecycleScope.launch {
-			if (!tryNavigateToMainIfSetupIsCompleted()) {
-				content.isInvisible = false
-			}
+		if (tryNavigateToMainIfSetupIsCompleted()) {
+			return
 		}
 
 		setSwipeLock(true)
@@ -163,7 +155,9 @@ class OnboardingActivity : AppIntro2() {
 			return
 		}
 
-		addSlide(PermissionsFragment.newInstance(this))
+		if (!PermissionsHelper.areAllPermissionsGranted(this) || !checkToolsIsInstalled()) {
+			addSlide(PermissionsFragment.newInstance(this))
+		}
 	}
 
 	private fun setupFeedbackButton() {
@@ -221,7 +215,7 @@ class OnboardingActivity : AppIntro2() {
 		if (!isTestMode()) {
 			lifecycleScope.launch {
 				reloadJdkDistInfo {
-					lifecycleScope.launch { tryNavigateToMainIfSetupIsCompleted() }
+					tryNavigateToMainIfSetupIsCompleted()
 				}
 			}
 		}
@@ -233,7 +227,7 @@ class OnboardingActivity : AppIntro2() {
 			return
 		}
 
-		lifecycleScope.launch { tryNavigateToMainIfSetupIsCompleted() }
+		tryNavigateToMainIfSetupIsCompleted()
 	}
 
 	fun setOnboardingChromeVisible(visible: Boolean) {
@@ -250,30 +244,25 @@ class OnboardingActivity : AppIntro2() {
 		}
 	}
 
-	private suspend fun checkToolsIsInstalled(): Boolean =
-		withContext(Dispatchers.IO) {
-			IJdkDistributionProvider.getInstance().installedDistributions.isNotEmpty() &&
-				Environment.ANDROID_HOME.exists() &&
-				GradleJarLinks.isComplete()
-		}
+	private fun checkToolsIsInstalled(): Boolean =
+		IJdkDistributionProvider.getInstance().installedDistributions.isNotEmpty() &&
+			Environment.ANDROID_HOME.exists()
 
 	// Deliberately the provider's loaded list, not isIdeSetupComplete()'s on-disk check: this screen
 	// can afford to wait for a validated JDK (it calls loadDistributions() itself when the list is
 	// empty, a few lines below) and should not hand over to MainActivity until one is really usable.
-	// The deep-link gate asks the weaker on-disk question because it runs on a cold start and cannot
-	// wait -- see SetupState.kt.
-	private suspend fun isSetupCompleted(): Boolean =
+	// The deep-link gate asks the weaker on-disk question because it runs on a cold-start main
+	// thread and cannot wait -- see SetupState.kt.
+	private fun isSetupCompleted(): Boolean =
 		checkToolsIsInstalled() &&
 			PermissionsHelper.areAllPermissionsGranted(this)
 
 	internal fun navigateToMain() {
-		// onCreate and onResume both check, so both can find the setup complete.
-		if (isFinishing) return
 		startActivity(Intent(this, MainActivity::class.java))
 		finish()
 	}
 
-	internal suspend fun tryNavigateToMainIfSetupIsCompleted(): Boolean {
+	internal fun tryNavigateToMainIfSetupIsCompleted(): Boolean {
 		if (isSetupCompleted()) {
 			navigateToMain()
 			return true

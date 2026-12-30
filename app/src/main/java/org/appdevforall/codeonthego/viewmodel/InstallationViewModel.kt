@@ -16,10 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.appdevforall.codeonthego.activities.isOnlyAGradleJarMissing
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.assets.AssetsInstallationHelper
-import org.appdevforall.codeonthego.assets.GradleJarLinks
 import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.BundledPluginStartup
 import org.appdevforall.codeonthego.assets.addons.recordLoadFailures
@@ -57,14 +55,6 @@ class InstallationViewModel(
 	private val _events = MutableSharedFlow<InstallationEvent>()
 	val events = _events.asSharedFlow()
 
-	private val _isOnlyAGradleJarMissing = MutableStateFlow(false)
-
-	/** Why a finished setup is back on the setup page (ADFA-7861), as of the last [isSetupCompleteAsync]. */
-	val isOnlyAGradleJarMissing: StateFlow<Boolean> = _isOnlyAGradleJarMissing.asStateFlow()
-
-	@Volatile
-	private var wasSetupComplete = false
-
 	fun onPermissionsUpdated(allGranted: Boolean) {
 		if (allGranted && _state.value is InstallationPending) {
 			_state.update { InstallationGranted }
@@ -96,7 +86,7 @@ class InstallationViewModel(
 				_state.update { InstallationError(appContext.getString(R.string.title_installation_failed)) }
 				return@launch
 			}
-			if (isSetupCompleteAsync()) {
+			if (withContext(ioDispatcher) { checkToolsIsInstalled() }) {
 				// Tools already installed
 				_state.update { InstallationComplete }
 				return@launch
@@ -117,7 +107,6 @@ class InstallationViewModel(
 						is AssetsInstallationHelper.Result.Success -> {
 							val distributionProvider = IJdkDistributionProvider.getInstance()
 							distributionProvider.loadDistributions()
-							isSetupCompleteAsync()
 
 							// Plugins from the build's bundle; the setup completes whatever they do.
 							try {
@@ -161,21 +150,13 @@ class InstallationViewModel(
 		}
 	}
 
-	/** What the last [isSetupCompleteAsync] answered, for callers on the main thread that cannot wait. */
-	fun isSetupComplete(): Boolean = wasSetupComplete
+	fun isSetupComplete(): Boolean = checkToolsIsInstalled()
 
-	suspend fun isSetupCompleteAsync(): Boolean =
-		withContext(ioDispatcher) {
-			checkToolsIsInstalled().also { complete ->
-				wasSetupComplete = complete
-				_isOnlyAGradleJarMissing.value = !complete && isOnlyAGradleJarMissing()
-			}
-		}
+	suspend fun isSetupCompleteAsync(): Boolean = withContext(ioDispatcher) { checkToolsIsInstalled() }
 
 	private fun checkToolsIsInstalled(): Boolean =
 		IJdkDistributionProvider.getInstance().installedDistributions.isNotEmpty() &&
-			Environment.ANDROID_HOME.exists() &&
-			GradleJarLinks.isComplete()
+			Environment.ANDROID_HOME.exists()
 
 	/**
 	 * Checks the app's internal storage and returns detailed information.

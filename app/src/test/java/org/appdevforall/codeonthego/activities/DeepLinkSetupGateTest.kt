@@ -26,9 +26,6 @@ import io.mockk.every
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.unmockkAll
-import kotlinx.coroutines.runBlocking
-import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
-import org.adfa.constants.GRADLE_LINKED_JARS_FILE
 import org.appdevforall.codeonthego.app.configuration.IJdkDistributionProvider
 import org.appdevforall.codeonthego.utils.Environment
 import org.appdevforall.codeonthego.utils.PermissionsHelper
@@ -60,7 +57,6 @@ class DeepLinkSetupGateTest {
 		val intent =
 			Intent(Intent.ACTION_VIEW, Uri.parse("https://appdevforall.org/device/open/project/MyApp"))
 		val activity = Robolectric.buildActivity(DeepLinkActivity::class.java, intent).create().get()
-		activity.awaitFinish()
 
 		val next = shadowOf(activity).nextStartedActivity
 		assertThat(next).isNotNull()
@@ -78,7 +74,6 @@ class DeepLinkSetupGateTest {
 				Uri.parse("https://appdevforall.org/device/open/project/%3C%2A%3E/file/a.kt/line/1"),
 			)
 		val activity = Robolectric.buildActivity(DeepLinkActivity::class.java, intent).create().get()
-		activity.awaitFinish()
 
 		val next = shadowOf(activity).nextStartedActivity
 		assertThat(next.component?.className).isEqualTo(LauncherActivity::class.java.name)
@@ -88,7 +83,7 @@ class DeepLinkSetupGateTest {
 	@Test
 	fun `the setup predicate is false when no toolchain is installed`() {
 		val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-		assertThat(runBlocking { context.isIdeSetupComplete() }).isFalse()
+		assertThat(context.isIdeSetupComplete()).isFalse()
 	}
 
 	/**
@@ -113,40 +108,11 @@ class DeepLinkSetupGateTest {
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
 		try {
 			assertThat(IJdkDistributionProvider.getInstance().installedDistributions).isEmpty()
-			assertThat(runBlocking { context.isIdeSetupComplete() }).isTrue()
+			assertThat(context.isIdeSetupComplete()).isTrue()
 		} finally {
 			unmockkAll()
 			Environment.PREFIX = previousPrefix
 			Environment.ANDROID_HOME = previousHome
-		}
-	}
-
-	@Test
-	fun `the setup predicate is false while Gradle lacks a jar it links to`() {
-		val context = ApplicationProvider.getApplicationContext<Context>()
-		val previousPrefix = Environment.PREFIX
-		val previousHome = Environment.ANDROID_HOME
-		val previousDists = Environment.GRADLE_DISTS
-		Environment.PREFIX = tempFolder.newFolder("prefix-links").also { File(it, "lib/jvm/jdk-17").mkdirs() }
-		Environment.ANDROID_HOME = tempFolder.newFolder("android-sdk-links")
-		Environment.GRADLE_DISTS = tempFolder.newFolder("gradle-dists-links")
-		val jar = File(gradleHome(), "lib/asm.jar").apply { parentFile!!.mkdirs() }
-		File(gradleHome(), GRADLE_LINKED_JARS_FILE).writeText("lib/asm.jar asm.jar ${"0".repeat(64)}")
-		mockkObject(PermissionsHelper)
-		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
-		try {
-			assertThat(runBlocking { context.isIdeSetupComplete() }).isFalse()
-			assertThat(areIdeToolsInstalled()).isFalse()
-			assertThat(isOnlyAGradleJarMissing()).isTrue()
-			jar.writeText("asm")
-			assertThat(runBlocking { context.isIdeSetupComplete() }).isTrue()
-			assertThat(areIdeToolsInstalled()).isTrue()
-			assertThat(isOnlyAGradleJarMissing()).isFalse()
-		} finally {
-			unmockkAll()
-			Environment.PREFIX = previousPrefix
-			Environment.ANDROID_HOME = previousHome
-			Environment.GRADLE_DISTS = previousDists
 		}
 	}
 
@@ -158,17 +124,12 @@ class DeepLinkSetupGateTest {
 	fun `the toolchain paths do not wait for Environment-init`() {
 		val previousPrefix = Environment.PREFIX
 		val previousHome = Environment.ANDROID_HOME
-		val previousDists = Environment.GRADLE_DISTS
 		Environment.PREFIX = null
 		Environment.ANDROID_HOME = null
-		Environment.GRADLE_DISTS = null
 		try {
 			assertThat(jdkInstallPrefix().path).isEqualTo(Environment.DEFAULT_PREFIX)
 			assertThat(androidSdkHome().path).isEqualTo(Environment.DEFAULT_HOME + "/android-sdk")
-			assertThat(gradleHome().path)
-				.isEqualTo(Environment.DEFAULT_HOME + "/.cg/gradle-dists/" + GRADLE_DISTRIBUTION_NAME)
 		} finally {
-			Environment.GRADLE_DISTS = previousDists
 			Environment.PREFIX = previousPrefix
 			Environment.ANDROID_HOME = previousHome
 		}
@@ -199,7 +160,7 @@ class DeepLinkSetupGateTest {
 		mockkObject(PermissionsHelper)
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
 		try {
-			assertThat(runBlocking { context.isIdeSetupComplete() }).isTrue()
+			assertThat(context.isIdeSetupComplete()).isTrue()
 		} finally {
 			unmockkAll()
 			Environment.PREFIX = previousPrefix
@@ -221,7 +182,7 @@ class DeepLinkSetupGateTest {
 		mockkObject(PermissionsHelper)
 		every { PermissionsHelper.areAllPermissionsGranted(any()) } returns true
 		try {
-			assertThat(runBlocking { context.isIdeSetupComplete() }).isFalse()
+			assertThat(context.isIdeSetupComplete()).isFalse()
 		} finally {
 			unmockkAll()
 			Environment.PREFIX = previousPrefix

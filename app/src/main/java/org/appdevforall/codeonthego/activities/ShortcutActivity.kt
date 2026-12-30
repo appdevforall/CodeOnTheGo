@@ -54,32 +54,10 @@ class ShortcutActivity : ComponentActivity() {
 		// shows the disguise and nothing else, as LauncherActivity and DeepLinkActivity do.
 		if (InstantHide.redirectIfHidden(this)) return
 
-		val request =
-			ShortcutRequest.parse(intent?.action, intent?.getStringExtra(ShortcutRequest.EXTRA_LOCATION))
-		// Counted before the setup check, which runs off the main thread, so taps keep their order.
-		val tap = if (request != null) ++newestTap else newestTap
-
-		lifecycleScope.launch {
-			val setupComplete = isIdeSetupComplete()
-			// A hide can land while the check runs: then neither a hand-off nor a toast may happen. A
-			// newer tap can come in too, and the newest request wins (rule 6).
-			if (tap != newestTap || InstantHide.isConcealed(this@ShortcutActivity)) {
-				finish()
-				return@launch
-			}
-			follow(request, tap, setupComplete)
-		}
-	}
-
-	private fun follow(
-		request: ShortcutRequest?,
-		tap: Long,
-		setupComplete: Boolean,
-	) {
 		// Rule 1: like DeepLinkActivity, never act before the IDE is usable. MainActivity sits past
 		// LauncherActivity and OnboardingActivity, which enforce the terms, permissions, JDK and SDK
 		// install and the storage check, so LauncherActivity decides what the user needs first.
-		if (!setupComplete) {
+		if (!isIdeSetupComplete()) {
 			val message = getString(string.msg_shortcut_setup_incomplete, getString(string.app_name))
 			Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
 			startActivity(
@@ -92,10 +70,13 @@ class ShortcutActivity : ComponentActivity() {
 		}
 
 		// Rule 2: an action this app did not define is ignored.
+		val request =
+			ShortcutRequest.parse(intent?.action, intent?.getStringExtra(ShortcutRequest.EXTRA_LOCATION))
 		if (request == null) {
 			finish()
 			return
 		}
+		val tap = ++newestTap
 
 		// Rule 3: a recent project is opened only if it is still in the user's recent list and its folder
 		// still exists. Any failure reading either counts as "not there".
@@ -162,9 +143,9 @@ class ShortcutActivity : ComponentActivity() {
 	}
 
 	private companion object {
-		// Counts the requests this app defines (rule 2), so the setup check and a recent project's check can
-		// tell whether a newer tap came in while they ran. Read and written on the main thread only: onCreate,
-		// and the checks' continuations, which lifecycleScope resumes there.
+		// Counts the requests accepted (past rules 1 and 2), so a recent project's check can tell whether a
+		// newer tap came in while it ran. Read and written on the main thread only: onCreate, and the check's
+		// continuation, which lifecycleScope resumes there.
 		var newestTap = 0L
 	}
 }

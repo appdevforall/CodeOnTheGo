@@ -2,7 +2,6 @@ package org.appdevforall.codeonthego.assets
 
 import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
 import org.adfa.constants.GRADLE_LINKED_JARS_FILE
-import org.adfa.constants.GradleLinkedJar
 import org.adfa.constants.parseGradleLinkedJars
 import org.appdevforall.codeonthego.utils.Environment
 import org.slf4j.LoggerFactory
@@ -18,28 +17,6 @@ import java.nio.file.StandardCopyOption
  */
 object GradleJarLinks {
 	private val log = LoggerFactory.getLogger(GradleJarLinks::class.java)
-
-	/**
-	 * True if every listed jar is readable, or there is no list; false if the list itself cannot be read.
-	 * Changes nothing. Reads the disk, so call it off the main thread.
-	 */
-	fun isComplete(gradleHome: Path = Environment.GRADLE_DISTS.toPath().resolve(GRADLE_DISTRIBUTION_NAME)): Boolean =
-		try {
-			unresolvedJars(gradleHome).isEmpty()
-		} catch (e: IOException) {
-			log.warn("Could not read the list of linked Gradle jars", e)
-			false
-		} catch (e: IllegalArgumentException) {
-			log.warn("The list of linked Gradle jars is malformed", e)
-			false
-		}
-
-	private fun unresolvedJars(gradleHome: Path): List<GradleLinkedJar> {
-		val list = gradleHome.resolve(GRADLE_LINKED_JARS_FILE)
-		if (!Files.isRegularFile(list)) return emptyList()
-		return parseGradleLinkedJars(String(Files.readAllBytes(list), Charsets.UTF_8))
-			.filterNot { Files.isRegularFile(gradleHome.resolve(it.link)) }
-	}
 
 	/**
 	 * Makes every jar named in [GRADLE_LINKED_JARS_FILE] readable in [gradleHome]. Jars that already are
@@ -62,7 +39,13 @@ object GradleJarLinks {
 		repository: Path = Environment.LOCAL_MAVEN_DIR.toPath(),
 		createLink: (Path, Path) -> Unit = { link, target -> Files.createSymbolicLink(link, target) },
 	): Int {
-		val (present, missing) = unresolvedJars(gradleHome).partition { Files.isRegularFile(repository.resolve(it.target)) }
+		val list = gradleHome.resolve(GRADLE_LINKED_JARS_FILE)
+		if (!Files.isRegularFile(list)) return 0
+
+		val unresolved =
+			parseGradleLinkedJars(String(Files.readAllBytes(list), Charsets.UTF_8))
+				.filterNot { Files.isRegularFile(gradleHome.resolve(it.link)) }
+		val (present, missing) = unresolved.partition { Files.isRegularFile(repository.resolve(it.target)) }
 		val failures = mutableListOf<IOException>()
 		if (missing.isNotEmpty()) {
 			failures +=

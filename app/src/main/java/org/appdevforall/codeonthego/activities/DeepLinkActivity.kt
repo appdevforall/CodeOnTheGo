@@ -17,12 +17,10 @@
 
 package org.appdevforall.codeonthego.activities
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
 import org.appdevforall.codeonthego.activities.editor.EditorActivityKt
 import org.appdevforall.codeonthego.analytics.DeepLinkDepth
 import org.appdevforall.codeonthego.analytics.DeepLinkMetric
@@ -44,10 +42,10 @@ import org.koin.android.ext.android.inject
  * [MainActivity] if nothing is open yet, or the already-running [EditorActivityKt] (via its
  * `singleTask` `onNewIntent`) if one is.
  *
- * A plain [ComponentActivity] (like [ShortcutActivity]), not [org.appdevforall.codeonthego.app.BaseIDEActivity],
+ * Kept as a plain [Activity] (like [LauncherActivity]), not [org.appdevforall.codeonthego.app.BaseIDEActivity],
  * since it never calls `setContentView` and has no theming needs of its own.
  */
-class DeepLinkActivity : ComponentActivity() {
+class DeepLinkActivity : Activity() {
 	private val analyticsManager: IAnalyticsManager by inject()
 
 	override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,18 +57,6 @@ class DeepLinkActivity : ComponentActivity() {
 		// presence. Mirrors LauncherActivity; the state persists until the user performs the exit gesture.
 		if (InstantHide.redirectIfHidden(this)) return
 
-		lifecycleScope.launch {
-			val setupComplete = isIdeSetupComplete()
-			// A hide can land while the check runs: then neither a hand-off nor a toast may happen.
-			if (InstantHide.isConcealed(this@DeepLinkActivity)) {
-				finish()
-				return@launch
-			}
-			followLink(setupComplete)
-		}
-	}
-
-	private fun followLink(setupComplete: Boolean) {
 		// A link can arrive before the IDE is usable -- a fresh install, or a Clear Data. Both targets
 		// below sit *past* LauncherActivity and OnboardingActivity, which are the only things enforcing
 		// the terms, the permissions, the JDK and SDK install, the low-storage check and the x86
@@ -81,7 +67,7 @@ class DeepLinkActivity : ComponentActivity() {
 		// take several minutes, and may not finish at all, is a lot of machinery for a rare case. The
 		// user is told, and sent to the normal entry point, which decides what they actually need --
 		// storage, ABI and onboarding are LauncherActivity's to enforce, not this activity's to repeat.
-		if (!setupComplete) {
+		if (!isIdeSetupComplete()) {
 			// Depth is UNKNOWN rather than parsed: the readiness gate deliberately runs before the
 			// URI is looked at, and reordering it just to enrich a metric would put parsing ahead of
 			// the check that exists to stop this activity acting on anything at all.
