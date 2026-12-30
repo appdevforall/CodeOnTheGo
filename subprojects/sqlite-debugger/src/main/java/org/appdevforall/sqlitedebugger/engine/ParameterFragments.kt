@@ -137,12 +137,14 @@ internal object ParameterFragments {
 	): Boolean {
 		var i = bracket
 		// Past the rows before it
-		while (tokens.getOrNull(i - 1)?.text == "," &&
-			tokens.getOrNull(i - 2)?.text == ")"
-		) {
+		repeat(MAX_STEPS) {
+			if (tokens.getOrNull(i - 1)?.text != "," || tokens.getOrNull(i - 2)?.text != ")") {
+				return tokens.getOrNull(i - 1)?.text == "VALUES"
+			}
 			i = tokens[i - 2].match.also { if (it < 0) return false }
 		}
-		return tokens.getOrNull(i - 1)?.text == "VALUES"
+		// Only a VALUES has so many brackets in a row
+		return true
 	}
 
 	/** Tokens [first] to [last], with one space where the statement has any space or a comment. */
@@ -256,8 +258,7 @@ internal object ParameterFragments {
 				}
 
 				(c == ':' || c == '@' || c == '$' || c == '#') && i + 1 < sql.length && isNamePart(sql[i + 1]) -> {
-					i++
-					while (i < sql.length && isNamePart(sql[i])) i++
+					i = parameterEnd(sql, i + 1)
 					val number = names.getOrPut(sql.substring(start, i)) { ++parameters }
 					tokens += Token(start, i, "", number)
 				}
@@ -274,6 +275,35 @@ internal object ParameterFragments {
 			}
 		}
 		return tokens
+	}
+
+	/** The end of a parameter's name, which can go on as in Tcl: `$a::b(1)`. */
+	private fun parameterEnd(
+		sql: String,
+		from: Int,
+	): Int {
+		var i = from
+		while (i < sql.length) {
+			when {
+				isNamePart(sql[i]) -> {
+					i++
+				}
+
+				sql.startsWith("::", i) -> {
+					i += 2
+				}
+
+				sql[i] == '(' -> {
+					while (i < sql.length && sql[i] != ')' && !sql[i].isWhitespace()) i++
+					return if (i < sql.length && sql[i] == ')') i + 1 else i
+				}
+
+				else -> {
+					return i
+				}
+			}
+		}
+		return i
 	}
 
 	private fun isNamePart(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '$' || c >= '\u0080'

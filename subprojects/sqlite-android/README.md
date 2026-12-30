@@ -107,9 +107,9 @@ The text comes from SQLite's own printer, which it otherwise compiles only with 
 
 `cogo_sqlite3_parameter_columns(db, sql, bytes, callback, context)` (ADFA-7872) compiles one statement (UTF-16), does not run it, and calls back with the table and column that each bound parameter goes with. The database debugger shows them beside the values of a paused statement. Nothing in the library calls it, and there is no Java method for it. For `UPDATE foo SET baz = ? WHERE id = ? AND lower(bar) = ?` it reports `foo.baz` and `foo.id`, and nothing for the third.
 
-- A parameter goes with a column if it is stored in it, by INSERT, UPDATE or an upsert, or compared with it, by `=`, `<` and the like, IS, IN, BETWEEN, LIKE, GLOB, MATCH or REGEXP, also inside `nullif()`, `ifnull()`, `coalesce()`, a CAST or a COLLATE. Any other expression around it, such as `? + 1`, leaves it without one.
+- A parameter goes with a column if it is stored in it, by INSERT, UPDATE or an upsert, or compared with it, by `=`, `<` and the like, IS, IN, BETWEEN, LIKE, GLOB, MATCH or REGEXP, also as the first argument of `nullif()` or inside `ifnull()`, `coalesce()`, a CAST or a COLLATE. Any other expression around it, such as `? + 1`, leaves it without one.
 - The rowid goes by its INTEGER PRIMARY KEY's name, or `rowid` without one. The table is NULL for a column of a subquery or a WITH name.
-- Not reported: a parameter in a RETURNING clause, in a table function's arguments, after a `*` in the SELECT of an INSERT, or in `CASE column WHEN ?`.
+- Not reported: a parameter in a table function's arguments, after a `*` in the SELECT of an INSERT, or in `CASE column WHEN ?`.
 - A PRAGMA is not compiled, as for the parse tree.
 - It is compiled under `COGO_PARAMETER_COLUMNS`, and adds 3.5 KB to `libsqlite3x.so`. An app that never asks pays a few NULL checks for each statement compiled.
 

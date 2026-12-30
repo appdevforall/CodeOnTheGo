@@ -94,6 +94,9 @@ static const struct {
     {"SELECT * FROM (SELECT bar AS b FROM foo) WHERE b = ?", "b"},
     {"WITH c(n) AS (SELECT bar FROM foo WHERE id = ?) SELECT * FROM c WHERE n = ?", "foo.id n"},
     {"SELECT * FROM ft WHERE x MATCH ? AND docid = ?", "ft.x ft.docid"},
+    {"UPDATE foo SET baz = nullif(bar, ?), bar = nullif(?, '')", "- foo.bar"},
+    {"SELECT * FROM foo WHERE nullif(bar, ?) = baz", "-"},
+    {"DELETE FROM foo WHERE id = ? RETURNING bar = ?, ?", "foo.id foo.bar -"},
     {"EXPLAIN SELECT * FROM foo WHERE id = ?", "foo.id"},
     {"SELECT * FROM foo WHERE id = 1", ""},
 };

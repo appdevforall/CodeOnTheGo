@@ -112751,7 +112751,7 @@ SQLITE_PRIVATE int cogoParamWanted(Parse *pParse){
 /*
 ** The value of pExpr is compared with, or stored in, column iCol of pTab (less than 0: its rowid). If
 ** it is a parameter, report the column. +? is what SQLite makes of IN (?), and Room writes nullif(?, 0)
-** for a generated key.
+** for a generated key. The second argument of nullif() is only compared with the first.
 */
 SQLITE_PRIVATE void cogoParamValue(Parse *pParse, Expr *pExpr, Table *pTab, int iCol){
   while( (pExpr = sqlite3ExprSkipCollateAndLikely(pExpr))!=0 ){
@@ -112766,8 +112766,11 @@ SQLITE_PRIVATE void cogoParamValue(Parse *pParse, Expr *pExpr, Table *pTab, int 
     }else if( pExpr->op==TK_UPLUS || pExpr->op==TK_CAST ){
       pExpr = pExpr->pLeft;
     }else if( pExpr->op==TK_FUNCTION && ExprUseXList(pExpr) && pExpr->x.pList
-     && (sqlite3StrICmp(pExpr->u.zToken, "nullif")==0
-      || sqlite3StrICmp(pExpr->u.zToken, "ifnull")==0
+     && sqlite3StrICmp(pExpr->u.zToken, "nullif")==0
+    ){
+      pExpr = pExpr->x.pList->a[0].pExpr;
+    }else if( pExpr->op==TK_FUNCTION && ExprUseXList(pExpr) && pExpr->x.pList
+     && (sqlite3StrICmp(pExpr->u.zToken, "ifnull")==0
       || sqlite3StrICmp(pExpr->u.zToken, "coalesce")==0)
     ){
       int i;

@@ -47,6 +47,19 @@ class ParameterFragmentsTest {
 	}
 
 	@Test
+	fun aNameCanGoOnAsInTcl() {
+		assertThat(ParameterFragments.of("SELECT f(\$x::y), g(:a(1)), h(@b::c::d), i(?), j(:a", (1..20).toSet()))
+			.containsExactly(1, "f(\$x::y)", 2, "g(:a(1))", 3, "h(@b::c::d)", 4, "i(?)", 5, "j(:a")
+	}
+
+	@Test
+	fun aRowFarDownALongValuesIsStillARow() {
+		val rows = List(300) { "(1, 2)" }.joinToString()
+		assertThat(pieces("INSERT INTO t VALUES (?, 2)")).containsExactly("VALUES (?, 2)")
+		assertThat(pieces("INSERT INTO t VALUES $rows, (f(?), 2)")).containsExactly("f(?)")
+	}
+
+	@Test
 	fun textInStringsNamesAndCommentsIsNoParameterOrKeyword() {
 		val sql = "SELECT '?''?', \"a?\", `b?`, [c?] -- ? and ?\n FROM t /* WHERE ? */ WHERE f([and]) || ' or ' /* x */ || x'00' = ?"
 		assertThat(pieces(sql)).containsExactly("f([and]) || ' or ' || x'00' = ?")
