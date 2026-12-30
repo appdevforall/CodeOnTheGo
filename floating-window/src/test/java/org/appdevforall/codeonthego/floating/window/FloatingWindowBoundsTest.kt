@@ -1,4 +1,4 @@
-package com.itsaky.androidide.floating.window
+package org.appdevforall.codeonthego.floating.window
 
 import android.content.Context
 import android.os.Looper
@@ -7,10 +7,9 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
-import com.itsaky.androidide.floating.model.DockableContent
-import com.itsaky.androidide.floating.model.DockingManager
-import com.itsaky.androidide.floating.model.FloatingTab
-import org.appdevforall.codeonthego.floating.window.SafeWindowArea
+import org.appdevforall.codeonthego.floating.model.DockableContent
+import org.appdevforall.codeonthego.floating.model.DockingManager
+import org.appdevforall.codeonthego.floating.model.FloatingTab
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
