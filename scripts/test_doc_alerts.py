@@ -1,11 +1,13 @@
 """Tests for doc_alerts.py, with Jira, Claude and Slack faked. Run: uv run scripts/test_doc_alerts.py"""
 
 import contextlib
+import http.server
 import io
 import json
 import os
 import re
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -191,6 +193,45 @@ NEEDS_DOCS = answer(needs_docs=True, types=["user_docs"], reason="Secret reason 
 NO_DOCS = answer(needs_docs=False, types=[], reason="Secret reason from the model")
 
 
+class SecretsTest(unittest.TestCase):
+	def test_a_malformed_webhook_is_refused_without_printing_it(self):
+		for url in ("https://hooks.slack.com/services/T0/B0/TOKEN PART", "https://evil.example/services/T0/B0/TOKEN"):
+			with self.subTest(url), mock.patch.dict(os.environ, {"SLACK_WEBHOOK_URL": url}), mock.patch.object(da, "DRY_RUN", False), mock.patch.object(da, "request") as request:
+				with self.assertRaises(SystemExit) as e:
+					da.post(da.slack_message("x", [da.section("x")]), "ADFA-1")
+				self.assertNotIn("TOKEN", str(e.exception))
+				request.assert_not_called()
+
+	def test_a_redirect_is_not_followed_and_the_key_stays_home(self):
+		received = []
+
+		class Target(http.server.BaseHTTPRequestHandler):
+			def do_GET(self):
+				received.append(self.headers.get("x-api-key"))
+				self.send_response(200)
+				self.end_headers()
+
+			def log_message(self, *args):
+				pass
+
+		target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+
+		class Redirect(Target):
+			def do_POST(self):
+				self.send_response(302)
+				self.send_header("Location", f"http://127.0.0.1:{target.server_port}/")
+				self.end_headers()
+
+		origin = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+		for server in (target, origin):
+			threading.Thread(target=server.serve_forever, daemon=True).start()
+			self.addCleanup(server.server_close)
+			self.addCleanup(server.shutdown)
+		status, _ = da.request("POST", f"http://127.0.0.1:{origin.server_port}/", {}, {"x-api-key": "sk-ant-FAKE"}, timeout=5)
+		self.assertEqual(status, 302)
+		self.assertEqual(received, [])
+
+
 class TriageCriteriaTest(unittest.TestCase):
 	def test_the_criteria_name_every_type_and_hide_the_editor_notes(self):
 		criteria = da.triage_criteria()
@@ -226,7 +267,7 @@ class TicketReviewTest(unittest.TestCase):
 			self.posted.append(json.dumps(body))
 			return 200, "ok"
 
-		env = {"JIRA_EMAIL": "e", "JIRA_API_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "SLACK_WEBHOOK_URL": "https://hooks.example/x", "GITHUB_STEP_SUMMARY": str(self.summary)}
+		env = {"JIRA_EMAIL": "e", "JIRA_API_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "SLACK_WEBHOOK_URL": "https://hooks.slack.com/services/T0/B0/x", "GITHUB_STEP_SUMMARY": str(self.summary)}
 		patches = (
 			mock.patch.dict(os.environ, env),
 			mock.patch.object(da, "request", fake_request),

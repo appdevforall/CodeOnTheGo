@@ -49,17 +49,20 @@ jobs:
       - name: Pre-flight checks
         env:
           ANTHROPIC_API_KEY: ${{ secrets.CLAUDE_ADFA7285_KEY }}
-          SLACK_WEBHOOK_URL: ${{ secrets.DOCREQ_ADFA7285_WEBHOOK }}
+          SLACK_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.DOCREQ_ADFA7285_WEBHOOK || '' }}
           JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
         run: |
           failed=0
-          for name in ANTHROPIC_API_KEY SLACK_WEBHOOK_URL JIRA_EMAIL JIRA_API_TOKEN; do
+          # Pull request dry runs never post, so they do not get the webhook.
+          names="ANTHROPIC_API_KEY JIRA_EMAIL JIRA_API_TOKEN"
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || names="$names SLACK_WEBHOOK_URL"
+          for name in $names; do
             [ -n "${!name}" ] || { echo "::error::$name is empty: check the repository secret behind it."; failed=1; }
           done
           exit "$failed"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -85,11 +88,14 @@ jobs:
           esac
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        # A version setup-uv v6.8.0 has a checksum for: it verifies the download only then.
+        with:
+          version: 0.8.20
 
       - name: Review new tickets
         env:
           ANTHROPIC_API_KEY: ${{ secrets.CLAUDE_ADFA7285_KEY }}
-          SLACK_WEBHOOK_URL: ${{ secrets.DOCREQ_ADFA7285_WEBHOOK }}
+          SLACK_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.DOCREQ_ADFA7285_WEBHOOK || '' }}
           JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
           DOC_ALERTS_DRY_RUN: ${{ github.event_name == 'pull_request' && '1' || '' }}

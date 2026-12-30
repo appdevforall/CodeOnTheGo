@@ -27,7 +27,7 @@ import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-JIRA_BASE = os.environ.get("JIRA_BASE_URL", "https://appdevforall.atlassian.net")
+JIRA_BASE = "https://appdevforall.atlassian.net"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 TRIAGE_MODEL = "claude-haiku-5-5"
 PROSE_MODEL = "claude-opus-5-6"
@@ -158,12 +158,23 @@ These rules apply always, and they override the style guide:
 - Do not mention people."""
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+	"""urllib copies every header, x-api-key and Authorization included, to a redirect's host."""
+
+	def redirect_request(self, req, fp, code, msg, headers, newurl):
+		return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+SLACK_WEBHOOK = re.compile(r"https://hooks\.slack\.com/services/\S+")
+
+
 def request(method, url, body=None, headers=None, timeout=60):
-	"""Returns (status, text). An HTTP error comes back as its status; a network error raises OSError."""
+	"""Returns (status, text). An HTTP error or a redirect comes back as its status; a network error raises OSError."""
 	data = None if body is None else json.dumps(body).encode()
 	req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", **(headers or {})})
 	try:
-		with urllib.request.urlopen(req, timeout=timeout) as r:
+		with OPENER.open(req, timeout=timeout) as r:
 			return r.status, r.read().decode()
 	except urllib.error.HTTPError as e:
 		return e.code, e.read().decode(errors="replace")
@@ -264,7 +275,11 @@ def post(payload, label):
 			with open(summary, "a") as f:
 				f.write(f"```\n{text}\n```\n")
 		return
-	status, text = request("POST", os.environ["SLACK_WEBHOOK_URL"], payload)
+	url = os.environ["SLACK_WEBHOOK_URL"]
+	# The message names the variable, never its value: GitHub masks only the whole secret, not a part of it.
+	if not SLACK_WEBHOOK.fullmatch(url):
+		raise SystemExit("SLACK_WEBHOOK_URL is not a https://hooks.slack.com/services/ URL")
+	status, text = request("POST", url, payload)
 	if status != 200 or text != "ok":
 		raise SystemExit(f"Slack: HTTP {status}: {text[:500]}")
 
