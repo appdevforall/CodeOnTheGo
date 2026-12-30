@@ -1,5 +1,6 @@
 """Tests for the pure parts of doc_alerts.py. Run: uv run scripts/test_doc_alerts.py"""
 
+import json
 import unittest
 
 import doc_alerts as da
@@ -122,6 +123,17 @@ class SlackTest(unittest.TestCase):
 		text = da.ticket_payload(issue, verdict)["blocks"][0]["text"]
 		self.assertTrue(text["verbatim"])
 		self.assertNotIn("<!", text["text"])
+
+	def test_a_resource_name_that_is_not_valid_is_not_a_new_string(self):
+		path = "res/values/strings.xml"
+		added = [(path, 1, '<string name="<!channel>">x</string>'), (path, 2, '<string name="ok_name.v2">y</string>')]
+		self.assertEqual([s.name for s in da.new_strings(added, [])], ["ok_name.v2"])
+
+	def test_string_names_are_escaped_and_paths_are_url_encoded(self):
+		facts = da.MergeFacts("c" * 40, "Subject", None, [], [da.NewString("a<!channel>", "res/values/my strings.xml", 3, "v")], [])
+		text = json.dumps(da.merge_payload(facts, da.MergeProse(False, "", []), "o/r"))
+		self.assertNotIn("<!", text)
+		self.assertIn("/blob/" + "c" * 40 + "/res/values/my%20strings.xml#L3|", text)
 
 
 class AdfTextTest(unittest.TestCase):

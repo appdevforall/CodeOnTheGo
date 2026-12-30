@@ -393,7 +393,8 @@ def parse_diff(diff):
 	return added, removed
 
 
-ELEMENT = re.compile(r'<(string-array|plurals|string)\b[^>]*\bname="([^"]+)"')
+# Only a valid resource name, so no Slack markup can ride in on one.
+ELEMENT = re.compile(r'<(string-array|plurals|string)\b[^>]*\bname="([A-Za-z_][A-Za-z0-9_.]*)"')
 ITEM = re.compile(r'<item\b(?:[^>]*\bquantity="(\w+)")?[^>]*>(.*?)</item>', re.S)
 
 
@@ -522,7 +523,10 @@ def merge_payload(facts, prose, repo):
 	if facts.jira:
 		blocks += list_blocks("Jira tickets", [f"- <{JIRA_BASE}/browse/{j.key}|{j.key}> {esc(j.summary or '(no such ticket)')}" for j in facts.jira], 3)
 	if facts.strings:
-		lines = [f'- `{s.name}` "{esc(s.value[:300])}" <{gh}/blob/{facts.commit}/{s.file}#L{s.line}|{esc(s.file)}:{s.line}>' for s in facts.strings]
+		lines = [
+			f'- `{esc(s.name)}` "{esc(s.value[:300])}" <{gh}/blob/{facts.commit}/{urllib.parse.quote(s.file)}#L{s.line}|{esc(s.file)}:{s.line}>'
+			for s in facts.strings
+		]
 		blocks += list_blocks(f"New strings ({len(facts.strings)})", lines, 15)
 	if facts.tooltip_tags:
 		blocks += list_blocks(f"New tooltip tags ({len(facts.tooltip_tags)})", tooltip_table(facts.tooltip_tags, prose.tooltips), 10, code=True)
