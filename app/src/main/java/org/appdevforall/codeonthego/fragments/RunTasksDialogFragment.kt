@@ -204,6 +204,11 @@ class RunTasksDialogFragment : BottomSheetDialogFragment() {
 						return@setOnClickListener
 					}
 
+					if (buildService.isBuildInProgress) {
+						flashError(R.string.build_in_progress_warning)
+						return@setOnClickListener
+					}
+
 					val toRun = viewModel.selected.toList()
 					if (!buildViewModel.installsAnAppVariant(toRun)) {
 						buildService.executeTasks(*toRun.toTypedArray())
