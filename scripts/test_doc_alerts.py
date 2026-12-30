@@ -1,7 +1,14 @@
-"""Tests for the pure parts of doc_alerts.py. Run: uv run scripts/test_doc_alerts.py"""
+"""Tests for doc_alerts.py, with Jira, Claude and Slack faked. Run: uv run scripts/test_doc_alerts.py"""
 
+import contextlib
+import io
 import json
+import os
+import re
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import doc_alerts as da
 
@@ -147,6 +154,70 @@ class AdfTextTest(unittest.TestCase):
 		}
 		self.assertEqual(da.adf_text(doc), "One\n@Hal\nTwo\n")
 		self.assertEqual(da.adf_text(None), "")
+
+
+SECRET = "Secret summary from Jira"
+
+
+def answer(**verdict):
+	return 200, json.dumps({"stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(verdict)}]})
+
+
+NEEDS_DOCS = answer(needs_docs=True, types=["user_docs"], reason="Secret reason from the model")
+NO_DOCS = answer(needs_docs=False, types=[], reason="Secret reason from the model")
+
+
+class TicketReviewTest(unittest.TestCase):
+	"""ticket_review against fake Jira (ADFA-11 and ADFA-12), Claude (an answer per key) and Slack."""
+
+	def review(self, answers, dry_run=False):
+		self.posted = []
+		issues = [{"key": k, "fields": {"summary": f"{SECRET} {k}", "issuetype": {"name": "Task"}}} for k in ("ADFA-12", "ADFA-11")]
+
+		def fake_request(method, url, body=None, headers=None, timeout=60):
+			if url.startswith(da.JIRA_BASE):
+				return 200, json.dumps({"issues": issues})
+			if url == da.ANTHROPIC_URL:
+				return answers[re.search(r"Key: (\S+)", body["messages"][0]["content"])[1]]
+			self.posted.append(json.dumps(body))
+			return 200, "ok"
+
+		env = {"JIRA_EMAIL": "e", "JIRA_API_TOKEN": "t", "ANTHROPIC_API_KEY": "k", "SLACK_WEBHOOK_URL": "https://hooks.example/x"}
+		with mock.patch.dict(os.environ, env), mock.patch.object(da, "request", fake_request), mock.patch.object(da, "DRY_RUN", dry_run), mock.patch.object(da.time, "sleep"):
+			os.environ.pop("DOC_ALERTS_FAKE_MODEL", None)
+			self.out = io.StringIO()
+			with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(io.StringIO()):
+				da.ticket_review(self.state, 5)
+
+	def setUp(self):
+		tmp = tempfile.TemporaryDirectory()
+		self.addCleanup(tmp.cleanup)
+		self.state = Path(tmp.name, "last-reviewed")
+		self.state.write_text("10\n")
+
+	def test_a_ticket_the_model_cannot_judge_goes_to_a_person_and_the_run_goes_on(self):
+		failures = {
+			"refusal": (200, json.dumps({"stop_reason": "refusal", "content": []})),
+			"max_tokens": (200, json.dumps({"stop_reason": "max_tokens", "content": []})),
+			"schema_enforcement_failed": (200, json.dumps({"stop_reason": "schema_enforcement_failed", "content": []})),
+			"types is not a list": answer(needs_docs=True, types="user_docs", reason="x"),
+		}
+		for reason, failure in failures.items():
+			with self.subTest(reason):
+				self.state.write_text("10\n")
+				self.review({"ADFA-11": failure, "ADFA-12": NEEDS_DOCS})
+				self.assertEqual(len(self.posted), 2)
+				self.assertIn(f"ADFA-11: automatic review failed ({reason}), review it by hand", self.posted[0])
+				self.assertNotIn(SECRET, self.posted[0])
+				self.assertIn(f"{SECRET} ADFA-12", self.posted[1])
+				self.assertEqual(self.state.read_text(), "12\n")
+
+	def test_a_service_failure_stops_the_run_before_the_ticket(self):
+		with self.assertRaises(SystemExit) as e:
+			self.review({"ADFA-11": NO_DOCS, "ADFA-12": (401, "invalid x-api-key")})
+		self.assertNotIsInstance(e.exception, da.ModelAnswerError)
+		self.assertEqual(self.posted, [])
+		self.assertEqual(self.state.read_text(), "11\n")
 
 
 if __name__ == "__main__":

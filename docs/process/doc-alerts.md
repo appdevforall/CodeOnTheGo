@@ -42,6 +42,8 @@ Claude gets these facts, the list of changed files and the diff without tests an
 
 A failed Jira, Claude or Slack call fails the job, and no partial message goes out. Ticket review then keeps the watermark at the last ticket that succeeded, and the next run tries the failed ticket again. A failed merge post is not retried: run the job again from the Actions tab.
 
+When Claude gives no usable answer for one ticket (a refusal, an answer cut at `max_tokens`, an answer that does not match the schema after 4 attempts, or an answer the script cannot read), trying again gives the same result. Ticket review then posts `ADFA-N: automatic review failed (<reason>), review it by hand`, moves the watermark past the ticket and goes on to the next. The message holds only the key and the reason, no ticket text. Merge post has no queue to hold up, so it fails the job for these too.
+
 ## Dry run
 
 A pull request that changes either workflow or the script runs both as dry runs with the real secrets: the unit tests, the 5 newest tickets, and the fixed ADFA-3517 merge `a63d9c5a38`. The payloads go to the job log and summary. Nothing goes to Slack, and the watermark is not read or written. That log is public, like this repository, so these payloads show the 5 tickets' summaries to anyone. Scheduled runs log only ticket keys and verdicts, never Jira text.

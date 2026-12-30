@@ -180,6 +180,15 @@ def request(method, url, body=None, headers=None, timeout=60):
 		return e.code, e.read().decode(errors="replace")
 
 
+class ModelAnswerError(SystemExit):
+	"""The model gave no usable answer for this input: a property of the input, not of the service.
+	A SystemExit, so a command that does not catch it fails as it does for any other error."""
+
+	def __init__(self, reason):
+		super().__init__(f"Model answer: {reason}")
+		self.reason = reason  # a fixed class such as "refusal", never the input's text
+
+
 def ask_claude(model, effort, max_tokens, system, prompt, schema):
 	fake = os.environ.get("DOC_ALERTS_FAKE_MODEL")
 	if fake:
@@ -198,36 +207,45 @@ def ask_claude(model, effort, max_tokens, system, prompt, schema):
 		try:
 			status, text = request("POST", ANTHROPIC_URL, body, headers, timeout=600)
 		except OSError as e:
-			print(f"Anthropic: {e}", file=sys.stderr)
+			failure = SystemExit(f"Anthropic: {e}")
+			print(failure.code, file=sys.stderr)
 			continue
 		# 429 and 529 also come back while the API compiles a new output schema.
 		if status in (429, 500, 502, 503, 504, 529):
-			print(f"Anthropic: HTTP {status}: {text[:300]}", file=sys.stderr)
+			failure = SystemExit(f"Anthropic: HTTP {status}: {text[:300]}")
+			print(failure.code, file=sys.stderr)
 			continue
 		if status != 200:
 			raise SystemExit(f"Anthropic: HTTP {status}: {text[:1000]}")
 		message = json.loads(text)
 		stop = message.get("stop_reason")
 		if stop == "schema_enforcement_failed":
+			failure = ModelAnswerError(stop)
 			print("Anthropic: the answer did not match the schema", file=sys.stderr)
 			continue
 		if stop != "end_turn":
-			raise SystemExit(f"Anthropic: stop_reason {stop}: {message.get('stop_details')}")
-		return json.loads([b["text"] for b in message["content"] if b["type"] == "text"][-1])
-	raise SystemExit("Anthropic: no usable answer after 4 attempts")
+			# refusal, max_tokens: the same input gets the same answer again.
+			raise ModelAnswerError(stop)
+		try:
+			return json.loads([b["text"] for b in message["content"] if b["type"] == "text"][-1])
+		except (IndexError, json.JSONDecodeError):
+			raise ModelAnswerError("no JSON answer") from None
+	print("Anthropic: no usable answer after 4 attempts", file=sys.stderr)
+	raise failure
 
 
 def typed(d, key, kind):
-	value = d.get(key)
+	# The answer itself stays out of the message: it can quote Jira, and the Actions log is public.
+	value = d.get(key) if isinstance(d, dict) else None
 	if not isinstance(value, kind):
-		raise SystemExit(f"Model answer: {key} is not a {kind.__name__}: {d}")
+		raise ModelAnswerError(f"{key} is not a {kind.__name__}")
 	return value
 
 
 def parse_verdict(d):
 	verdict = Verdict(typed(d, "needs_docs", bool), typed(d, "types", list), typed(d, "reason", str))
 	if not set(verdict.types) <= DOC_TYPES.keys():
-		raise SystemExit(f"Model answer: unknown documentation types {verdict.types}")
+		raise ModelAnswerError("unknown documentation types")
 	return verdict
 
 
@@ -336,6 +354,11 @@ def ticket_payload(issue, verdict):
 	return slack_message(f"{key} may need documentation: {summary}", [section(text)])
 
 
+def manual_review_payload(key, reason):
+	text = f"{key}: automatic review failed ({reason}), review it by hand"
+	return slack_message(text, [section(f"<{JIRA_BASE}/browse/{key}|{key}>: automatic review failed ({esc(reason)}), review it by hand")])
+
+
 def ticket_review(state, recent):
 	if DRY_RUN:
 		issues = search(f"{UNRESTRICTED} ORDER BY key DESC", recent)
@@ -349,11 +372,18 @@ def ticket_review(state, recent):
 		issues = search(f"{UNRESTRICTED} AND key > ADFA-{last} AND {SETTLED} ORDER BY key ASC", TICKETS_PER_RUN)
 	print(f"{len(issues)} ticket(s) to review.")
 	for issue in sorted(issues, key=lambda i: key_number(i["key"])):
-		verdict = triage(issue)
+		key = issue["key"]
 		# The Actions log of this public repository is public; Jira is not, so no ticket text goes there.
-		print(f"{issue['key']}: needs_docs={verdict.needs_docs} types={verdict.types}")
-		if verdict.needs_docs:
-			post(ticket_payload(issue, verdict))
+		try:
+			verdict = triage(issue)
+		except ModelAnswerError as e:
+			# A ticket the model cannot judge goes to a person, so it does not hold up the tickets after it.
+			print(f"{key}: automatic review failed ({e.reason})")
+			post(manual_review_payload(key, e.reason))
+		else:
+			print(f"{key}: needs_docs={verdict.needs_docs} types={verdict.types}")
+			if verdict.needs_docs:
+				post(ticket_payload(issue, verdict))
 		if not DRY_RUN:
 			state.write_text(f"{key_number(issue['key'])}\n")
 
