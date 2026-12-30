@@ -131,6 +131,8 @@ public class ProviderCallsTest {
 		TargetRuntimeInstaller provider = Robolectric.setupContentProvider(TargetRuntimeInstaller.class, "com.example.app" + TargetRuntimeInstaller.AUTHORITY_SUFFIX);
 
 		assertThrows(SecurityException.class, () -> provider.call(TargetRuntimeInstaller.METHOD_ARM_JDWP, "41234", null));
+		// Or any app could hold back this one's crashes
+		assertThat(provider.called.getCount()).isEqualTo(1);
 	}
 
 	@Test
@@ -138,6 +140,7 @@ public class ProviderCallsTest {
 		TargetRuntimeInstaller provider = providerTrusting(CallerCheckTest.IDE_CERT);
 
 		Bundle reply = provider.call(TargetRuntimeInstaller.METHOD_ARM_JDWP, "41234", null);
+		assertThat(provider.called.getCount()).isEqualTo(0);
 
 		assertThat(reply.getBoolean(TargetRuntimeInstaller.KEY_ARMED)).isTrue();
 	}
