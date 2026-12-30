@@ -20,6 +20,7 @@ import io.sentry.protocol.SentryId
 import kotlinx.coroutines.test.runTest
 import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
 import org.adfa.constants.GRADLE_LINKED_JARS_FILE
+import org.appdevforall.codeonthego.assets.SetupMarker
 import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
 import org.junit.Before
@@ -33,12 +34,14 @@ class TermuxApplicationLoaderTest {
 	@get:Rule
 	val temp = TemporaryFolder()
 
+	private val originalRoot: File? = Environment.ROOT
 	private val originalGradleDists: File? = Environment.GRADLE_DISTS
 	private val originalLocalMavenDir: File? = Environment.LOCAL_MAVEN_DIR
 	private lateinit var gradleHome: File
 
 	@Before
 	fun setup() {
+		Environment.ROOT = temp.root
 		Environment.GRADLE_DISTS = temp.newFolder("gradle-dists")
 		Environment.LOCAL_MAVEN_DIR = temp.newFolder("localMvnRepository")
 		gradleHome = File(Environment.GRADLE_DISTS, GRADLE_DISTRIBUTION_NAME).apply { mkdirs() }
@@ -48,6 +51,7 @@ class TermuxApplicationLoaderTest {
 
 	@After
 	fun tearDown() {
+		Environment.ROOT = originalRoot
 		Environment.GRADLE_DISTS = originalGradleDists
 		Environment.LOCAL_MAVEN_DIR = originalLocalMavenDir
 		unmockkAll()
@@ -56,7 +60,7 @@ class TermuxApplicationLoaderTest {
 	private fun writeList(text: String) = File(gradleHome, GRADLE_LINKED_JARS_FILE).writeText(text)
 
 	@Test
-	fun `app start makes the links a killed setup left out`() {
+	fun `app start restores a link that was lost after setup`() {
 		writeList("lib/asm.jar asm.jar ${"0".repeat(64)}")
 		File(Environment.LOCAL_MAVEN_DIR, "asm.jar").writeText("asm")
 
@@ -64,6 +68,18 @@ class TermuxApplicationLoaderTest {
 
 		assertThat(File(gradleHome, "lib/asm.jar").readText()).isEqualTo("asm")
 		verify(exactly = 0) { Sentry.captureException(any()) }
+	}
+
+	@Test
+	fun `app start leaves an unfinished setup alone`() {
+		SetupMarker.create()
+		writeList("lib/asm.jar asm.jar ${"0".repeat(64)}")
+		TermuxApplicationLoader.repairGradleJarLinks()
+		verify(exactly = 0) { Sentry.captureException(any()) }
+
+		File(Environment.LOCAL_MAVEN_DIR, "asm.jar").writeText("asm")
+		TermuxApplicationLoader.repairGradleJarLinks()
+		assertThat(File(gradleHome, "lib/asm.jar").exists()).isFalse()
 	}
 
 	@Test
