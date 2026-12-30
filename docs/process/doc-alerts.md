@@ -40,7 +40,7 @@ Claude gets these facts, the list of changed files and the diff without tests an
 | `DOCREQ_ADFA7285_WEBHOOK` | Slack incoming webhook for `#documentation-request` |
 | `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira, as in `debug.yml` and `stale-experiments.yml` |
 
-Pull request dry runs do not get the webhook, because they never post. The script posts only to a `https://hooks.slack.com/services/` URL, and its error names the variable without its value. It does not follow HTTP redirects, because `urllib` would send the API key and the Jira credentials to the new host. Both workflows pin `actions/checkout` and `astral-sh/setup-uv` by SHA, because they run in the jobs that hold the secrets. setup-uv v10 installs the newest `uv` it has a checksum for, verifies the download, and fails the job when it has no checksum.
+Pull request dry runs do not get the webhook, because they never post. The script posts only to a `https://hooks.slack.com/services/` URL, and its error names the variable without its value. It does not follow HTTP redirects, because `urllib` would send the API key and the Jira credentials to the new host. Both workflows pin `actions/checkout` and `astral-sh/setup-uv` by SHA, because they run in the jobs that hold the secrets. With `version: latest-known` and `require-checksums: true`, setup-uv installs the newest `uv` whose checksum is bundled in the pinned setup-uv commit, and checks the download against that checksum. A checksum from uv's own release manifest would come from the same source as the download, so it would not catch a tampered release. To move to a newer `uv`, move the setup-uv pin to a newer commit.
 
 ## Failures
 

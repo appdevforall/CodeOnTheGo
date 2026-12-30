@@ -87,8 +87,12 @@ jobs:
                exit 1 ;;
           esac
 
-      # v10 verifies every uv download and fails when it has no checksum for it.
+      # Install the newest uv whose checksum is bundled in this pinned setup-uv commit, and check
+      # the download against that checksum, not against one from the same source as the download.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
 
       - name: Review new tickets
         env:
