@@ -779,7 +779,9 @@ class StatementBreakpoints(
 				if (breakpoint.sqlPattern?.containsMatchIn(sql) == false) continue
 				val table = breakpoint.table ?: return breakpoint to null
 				val used = accesses ?: tablesOf(sql, sqlite3).also { accesses = it }
-				val access = used.firstOrNull(table::accepts) ?: continue
+				val accepted = used.filter(table::accepts)
+				// An UPDATE that also reads the table is shown as the update.
+				val access = accepted.firstOrNull { it.verb != TableVerb.READ } ?: accepted.firstOrNull() ?: continue
 				// Without a column condition it is only the first of several.
 				return breakpoint to if (table.column == null) access.copy(column = null) else access
 			} catch (t: Throwable) {

@@ -761,7 +761,10 @@ class StatementBreakpointsTest {
 		assertThat(pausesAt(update, TableCondition(regex("bar"), both, regex("name")))).isEqualTo(name)
 		assertThat(pausesAt(update, TableCondition(null, both, regex("i.")))).isEqualTo(id)
 		// Even .* does not match a read of no column.
-		assertThat(pausesAt(update, TableCondition(null, both, regex(".*")))).isEqualTo(id)
+		assertThat(pausesAt(update, TableCondition(null, setOf(TableVerb.READ), regex(".*")))).isEqualTo(id)
+		// A statement that reads and changes what matches is shown as the change.
+		assertThat(pausesAt(update, TableCondition(null, both, regex(".*")))).isEqualTo(name)
+		assertThat(pausesAt(update, TableCondition(regex("bar"), TableVerb.entries.toSet()))).isEqualTo(name.copy(column = null))
 		// The column is only updated, part of its name, a column of no table, and an insert, which has none.
 		assertThat(pausesAt(update, TableCondition(regex("bar"), setOf(TableVerb.READ), regex("name")))).isNull()
 		assertThat(pausesAt(update, TableCondition(regex("bar"), both, regex("nam")))).isNull()
