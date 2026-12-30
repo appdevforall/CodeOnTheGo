@@ -662,6 +662,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+          # "Re-run all jobs" after a failed deploy uploads again under the same name.
+          overwrite: true
 
       - name: Clean up APK output after upload
         run: |
@@ -681,8 +683,9 @@ jobs:
   # that build_apk frees its runner when the APK is built instead of waiting for the checks, which
   # can queue for the other runners behind the builds that wait (ADFA-7581).
   deploy:
-    # Named for the status check that stage's branch protection requires, so that check goes red
-    # when the build or the checks fail, and green only when the APK was published.
+    # Named for the status check that stage's branch protection and merge queue require, so that check
+    # goes red when the build or the checks fail, and green only when the APK was published, or, in a
+    # merge-queue run, when both passed.
     name: Build Universal APK
     runs-on: self-hosted
     # Download, Firebase upload, Jira and Slack normally take a few minutes.
