@@ -29,8 +29,10 @@ public abstract class SQLiteStatementHook {
      * @param bindArgs the app's own array, or null: do not change it, and do not keep it.
      * @param sqlite3 the statement's connection, a sqlite3*, for native code. It is this thread's until
      * this returns: do not keep it.
+     * @return the values to run the statement with: bindArgs itself, or another array of the same length.
+     * The app's statement keeps its own for its next run, but a query keeps these for all of its rows.
      */
-    public abstract void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3);
+    public abstract Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3);
 
     /**
      * Whether SQLite would have rolled the transaction back before reporting this error, as it does for a
@@ -41,13 +43,13 @@ public abstract class SQLiteStatementHook {
         return false;
     }
 
-    static void before(SQLiteConnection connection, String sql, Object[] bindArgs) {
+    static Object[] before(SQLiteConnection connection, String sql, Object[] bindArgs) {
         final SQLiteStatementHook hook = sInstalled;
         if (hook == null) {
-            return;
+            return bindArgs;
         }
         try {
-            hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs, connection.getSqlite3());
+            return hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs, connection.getSqlite3());
         } catch (Throwable ex) {
             if (hook.rollsBackTransaction(ex)) {
                 try {

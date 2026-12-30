@@ -144,7 +144,8 @@ class BreakpointTools(
 					"${DatabaseTools.MAX_TEXT_BYTES} characters and a BLOB at ${DatabaseTools.MAX_BLOB_BYTES} bytes: sql_truncated and " +
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS. " +
 					"arg_columns has, for each of args, the table.column it is stored in or compared with, or null; arg_sql then has the " +
-					"SQL around it, such as LIMIT ?, with ?2 for the second of several.",
+					"SQL around it, such as LIMIT ?, with ?2 for the second of several. edited_args (indexes into args) are the values " +
+					"set_statement_args changed.",
 				readOnly = true,
 			) { listBreakpoints() },
 			tool(
@@ -169,10 +170,20 @@ class BreakpointTools(
 				idSchema("The breakpoint's id, from set_breakpoint or list_breakpoints."),
 			) { removeBreakpoint(it) },
 			tool(
+				"set_statement_args",
+				"Change a paused statement's values",
+				"Changes bound values of a paused statement, which it runs with when it resumes; it stays paused. Only this run " +
+					"changes: the app's own variables do not, and the app is not told. A query uses the new values for all of its " +
+					"rows. A value keeps the type given here, so \"5\" is TEXT and 5 INTEGER; storage_classes in list_breakpoints " +
+					"has the app's. Later calls add to earlier ones. The result is the statement as list_breakpoints lists it.",
+				editSchema(),
+				destructive = true,
+			) { setStatementArgs(it) },
+			tool(
 				"resume_statement",
 				"Resume a paused statement",
-				"Lets a paused statement run as the app wrote it. Without id, resumes every paused statement. The breakpoint stays, " +
-					"so the next statement that matches pauses again.",
+				"Lets a paused statement run, with the values from set_statement_args if any. " +
+					"Without id, resumes every paused statement. The breakpoint stays, so the next statement that matches pauses again.",
 				resumeSchema(),
 			) { resumeStatement(it) },
 			tool(
@@ -239,6 +250,39 @@ class BreakpointTools(
 						),
 					),
 			).put("required", JSONArray(listOf("id", "error")))
+
+	private fun editSchema() =
+		JSONObject()
+			.put("type", "object")
+			.put("additionalProperties", false)
+			.put(
+				"properties",
+				JSONObject()
+					.put("id", prop("integer", "The paused statement's id, from list_breakpoints."))
+					.put(
+						"edits",
+						JSONObject()
+							.put("type", "array")
+							.put("description", "The values to change. May be left out with reset.")
+							.put(
+								"items",
+								JSONObject()
+									.put("type", "object")
+									.put("additionalProperties", false)
+									.put(
+										"properties",
+										JSONObject()
+											.put("index", prop("integer", "The value's index in args, from 0."))
+											.put(
+												"value",
+												JSONObject()
+													.put("type", JSONArray(listOf("string", "number", "null")))
+													.put("description", "The new value; null for NULL."),
+											).put("hex", prop("string", "In place of value: a BLOB's bytes as hex digits, such as 00ff.")),
+									).put("required", JSONArray(listOf("index"))),
+							),
+					).put("reset", prop("boolean", "First put the app's own values back. Default false.")),
+			).put("required", JSONArray(listOf("id")))
 
 	private fun resumeSchema(): JSONObject {
 		val schema = idSchema("The paused statement's id, from list_breakpoints. Default: all of them.", required = false)
@@ -361,6 +405,39 @@ class BreakpointTools(
 		return JSONObject().put("resumed", 1)
 	}
 
+	private fun setStatementArgs(args: JSONObject): JSONObject {
+		val id = requiredId(args)
+		val reset = booleanArg(args, "reset")
+		val raw = if (args.isNull("edits")) JSONArray() else args.opt("edits")
+		val list = raw as? JSONArray ?: throw McpToolError("edits must be an array.")
+		if (list.length() == 0 && !reset) throw McpToolError("Give edits, reset, or both.")
+		val edits = mutableMapOf<Int, Any?>()
+		for (i in 0 until list.length()) {
+			val edit = list.opt(i) as? JSONObject ?: throw McpToolError("edits[$i] must be an object.")
+			if (edit.isNull("index")) throw McpToolError("edits[$i] has no index.")
+			val index = intArg(edit, "index", 0, 0, Int.MAX_VALUE.toLong()).toInt()
+			if (index in edits) throw McpToolError("edits has index $index twice.")
+			edits[index] = editedValue(edit, "edits[$i]")
+		}
+		val statement =
+			try {
+				breakpoints.edit(id, edits, reset)
+			} catch (e: IndexOutOfBoundsException) {
+				throw McpToolError("Statement $id has no value ${e.message}: indexes start at 0, and arg_count says how many there are.")
+			}
+		return encode(statement ?: throw notPaused(id)).put("paused_ms", clock() - statement.pausedAtMs)
+	}
+
+	private fun editedValue(
+		edit: JSONObject,
+		what: String,
+	): Any? {
+		// NULL has to be written out, so that a misspelt or forgotten value does not become one.
+		if (edit.has("value") == edit.has("hex")) throw McpToolError("$what needs either value or hex.")
+		if (edit.has("value")) return DatabaseTools.bindable(edit.opt("value"), "$what.value")
+		return (edit.opt("hex") as? String)?.let(DatabaseTools::unhex) ?: throw McpToolError("$what.hex must be pairs of hex digits.")
+	}
+
 	private fun abortTransaction(args: JSONObject): JSONObject {
 		val id = requiredId(args)
 		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
@@ -447,6 +524,7 @@ class BreakpointTools(
 			.put("arg_count", s.argCount)
 			.put("storage_classes", DatabaseTools.storageClasses(args))
 			.put("cut_args", cut)
+			.put("edited_args", JSONArray(s.editedArgs.filter { it < args.size }.sorted()))
 			.put("arg_columns", JSONArray(columns.map { it ?: JSONObject.NULL }))
 			.put("arg_sql", JSONArray(args.indices.map { fragments[it + 1] ?: JSONObject.NULL }))
 			.put("thread", s.threadName)

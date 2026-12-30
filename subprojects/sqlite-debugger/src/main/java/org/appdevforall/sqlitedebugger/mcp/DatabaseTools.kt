@@ -272,6 +272,33 @@ class DatabaseTools internal constructor(
 			return String(out)
 		}
 
+		/** Null if [s] is not pairs of hex digits. */
+		fun unhex(s: String): ByteArray? {
+			if (s.length % 2 != 0) return null
+			val out = ByteArray(s.length / 2)
+			for (i in out.indices) {
+				val hi = Character.digit(s[2 * i], 16)
+				val lo = Character.digit(s[2 * i + 1], 16)
+				if (hi < 0 || lo < 0) return null
+				out[i] = ((hi shl 4) or lo).toByte()
+			}
+			return out
+		}
+
+		/** The value to bind for a tool's argument [v], named [what] in the error. */
+		fun bindable(
+			v: Any?,
+			what: String,
+		): Any? =
+			when (v) {
+				null, JSONObject.NULL -> null
+				is Int, is Long, is Short -> (v as Number).toLong()
+				is Number -> v.toDouble()
+				is String -> v
+				is Boolean -> if (v) 1L else 0L
+				else -> throw McpToolError("$what must be null, a number or a string.")
+			}
+
 		/** One letter per value: i INTEGER, r REAL, t TEXT, b BLOB, n NULL (see [VALUES_NOTE]). */
 		fun storageClasses(values: List<Any?>): String =
 			values.joinToString("") {
@@ -1832,18 +1859,6 @@ class DatabaseTools internal constructor(
 					else -> throw McpToolError(BAD)
 				}
 			}
-
-			private fun unhex(s: String): ByteArray? {
-				if (s.length % 2 != 0) return null
-				val out = ByteArray(s.length / 2)
-				for (i in out.indices) {
-					val hi = Character.digit(s[2 * i], 16)
-					val lo = Character.digit(s[2 * i + 1], 16)
-					if (hi < 0 || lo < 0) return null
-					out[i] = ((hi shl 4) or lo).toByte()
-				}
-				return out
-			}
 		}
 	}
 
@@ -2678,26 +2693,14 @@ class DatabaseTools internal constructor(
 		}
 	}
 
-	private fun bindArgs(args: JSONObject): Bind {
-		fun value(
-			v: Any?,
-			what: String,
-		): Any? =
-			when (v) {
-				null, JSONObject.NULL -> null
-				is Int, is Long, is Short -> (v as Number).toLong()
-				is Number -> v.toDouble()
-				is String -> v
-				is Boolean -> if (v) 1L else 0L
-				else -> throw McpToolError("$what must be null, a number or a string.")
-			}
-		return when (val raw = args.opt("args")) {
+	private fun bindArgs(args: JSONObject): Bind =
+		when (val raw = args.opt("args")) {
 			null, JSONObject.NULL -> {
 				Bind.NONE
 			}
 
 			is JSONArray -> {
-				Bind((0 until raw.length()).map { i -> value(raw.opt(i), "args[$i]") }, null)
+				Bind((0 until raw.length()).map { i -> bindable(raw.opt(i), "args[$i]") }, null)
 			}
 
 			is JSONObject -> {
@@ -2708,14 +2711,13 @@ class DatabaseTools internal constructor(
 						.sorted()
 						.toList()
 				names.forEach { if (it.isEmpty()) throw McpToolError("args has an empty name.") }
-				Bind(names.map { value(raw.opt(it), "args.$it") }, names)
+				Bind(names.map { bindable(raw.opt(it), "args.$it") }, names)
 			}
 
 			else -> {
 				throw McpToolError("args must be an array or an object.")
 			}
 		}
-	}
 }
 
 /** Runs the idle check later; a test seam, the real one is [TimerIdleScheduler]. */

@@ -70,7 +70,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
++            bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
              mConnection.execute(sql, bindArgs, cancellationSignal); // might throw
          } finally {
              releaseConnection(); // might throw
@@ -78,7 +78,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
++            bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForLong(sql, bindArgs, cancellationSignal); // might throw
          } finally {
              releaseConnection(); // might throw
@@ -86,7 +86,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
++            bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForString(sql, bindArgs, cancellationSignal); // might throw
          } finally {
              releaseConnection(); // might throw
@@ -94,7 +94,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
++            bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForBlobFileDescriptor(sql, bindArgs,
                      cancellationSignal); // might throw
          } finally {
@@ -102,7 +102,7 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
++            bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForChangedRowCount(sql, bindArgs,
                      cancellationSignal); // might throw
          } finally {
@@ -110,21 +110,25 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
-+            SQLiteStatementHook.before(mConnection, sql, bindArgs);
++            bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
              return mConnection.executeForLastInsertedRowId(sql, bindArgs,
                      cancellationSignal); // might throw
          } finally {
-@@ -845,6 +849,9 @@
+@@ -845,6 +849,13 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
 +            if (startPos == 0) {
-+                SQLiteStatementHook.before(mConnection, sql, bindArgs);
++                final Object[] hookArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
++                if (hookArgs != bindArgs) {
++                    // Into the query's own array, so that its later windows are read with these values too.
++                    System.arraycopy(hookArgs, 0, bindArgs, 0, bindArgs.length);
++                }
 +            }
              return mConnection.executeForCursorWindow(sql, bindArgs,
                      window, startPos, requiredPos, countAllRows,
                      cancellationSignal); // might throw
-@@ -899,6 +906,23 @@
+@@ -899,6 +910,23 @@
          return false;
      }
  
@@ -150,7 +154,7 @@
          if (mConnection == null) {
 --- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteStatementHook.java
 +++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteStatementHook.java
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,71 @@
 +package io.requery.android.database.sqlite;
 +
 +/**
@@ -182,8 +186,10 @@
 +     * @param bindArgs the app's own array, or null: do not change it, and do not keep it.
 +     * @param sqlite3 the statement's connection, a sqlite3*, for native code. It is this thread's until
 +     * this returns: do not keep it.
++     * @return the values to run the statement with: bindArgs itself, or another array of the same length.
++     * The app's statement keeps its own for its next run, but a query keeps these for all of its rows.
 +     */
-+    public abstract void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3);
++    public abstract Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3);
 +
 +    /**
 +     * Whether SQLite would have rolled the transaction back before reporting this error, as it does for a
@@ -194,13 +200,13 @@
 +        return false;
 +    }
 +
-+    static void before(SQLiteConnection connection, String sql, Object[] bindArgs) {
++    static Object[] before(SQLiteConnection connection, String sql, Object[] bindArgs) {
 +        final SQLiteStatementHook hook = sInstalled;
 +        if (hook == null) {
-+            return;
++            return bindArgs;
 +        }
 +        try {
-+            hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs, connection.getSqlite3());
++            return hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs, connection.getSqlite3());
 +        } catch (Throwable ex) {
 +            if (hook.rollsBackTransaction(ex)) {
 +                try {

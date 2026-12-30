@@ -12,9 +12,9 @@ import kotlin.concurrent.thread
 
 class StatementBreakpointsTest {
 	private class FakeHook : StatementHook {
-		@Volatile var callback: ((String, String, Array<Any?>?, Long) -> Unit)? = null
+		@Volatile var callback: StatementCallback? = null
 
-		override fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?) {
+		override fun install(callback: StatementCallback?) {
 			this.callback = callback
 		}
 
@@ -24,8 +24,16 @@ class StatementBreakpointsTest {
 			vararg args: Any?,
 			database: String = "/data/a.db",
 		) {
-			callback?.invoke(database, sql, arrayOf(*args), SQLITE3)
+			val own = arrayOf(*args)
+			appArgs = own
+			ranWith = callback?.invoke(database, sql, own, SQLITE3) ?: own
 		}
+
+		/** The values of the last statement that ran. */
+		@Volatile var ranWith: Array<out Any?>? = null
+
+		/** The app's own array for that statement. */
+		@Volatile var appArgs: Array<out Any?>? = null
 	}
 
 	private class FakeLocks : AppLocks {
@@ -169,6 +177,58 @@ class StatementBreakpointsTest {
 		assertThat(app.finishes()).isTrue()
 		assertThat(breakpoints.paused()).isEmpty()
 		assertThat(breakpoints.resume(paused.id)).isFalse()
+	}
+
+	@Test
+	fun anEditedStatementRunsWithTheNewValuesOnce() {
+		breakpoints.add(regex("update"))
+		val sql = "UPDATE foo SET a = ?, b = ?, c = ? WHERE id = ?"
+		var app = onAppThread { hook.run(sql, 1L, "b", null, 4L) }
+		val id = awaitPaused().single().id
+
+		assertThat(breakpoints.edit(id, mapOf(0 to 9L))!!.args).containsExactly(9L, "b", null, 4L).inOrder()
+		val edited = breakpoints.edit(id, mapOf(1 to null, 2 to "c"))!!
+		assertThat(edited.args).containsExactly(9L, null, "c", 4L).inOrder()
+		assertThat(edited.editedArgs).containsExactly(0, 1, 2)
+		assertThat(edited.sql).isEqualTo(sql)
+		assertThat(edited.pausedAtMs).isEqualTo(7)
+		assertThat(breakpoints.paused().single()).isSameInstanceAs(edited)
+		assertThat(app.isAlive).isTrue()
+
+		breakpoints.resume(id, record = true)
+		assertThat(app.finishes()).isTrue()
+		assertThat(hook.ranWith!!.toList()).containsExactly(9L, null, "c", 4L).inOrder()
+		assertThat(hook.appArgs!!.toList()).containsExactly(1L, "b", null, 4L).inOrder()
+		val recorded = breakpoints.recorded().statements.single()
+		assertThat(recorded.args).containsExactly(9L, null, "c", 4L).inOrder()
+		assertThat(recorded.editedArgs).containsExactly(0, 1, 2)
+		assertThat(breakpoints.edit(id, mapOf(0 to 5L))).isNull()
+
+		app = onAppThread { hook.run(sql, 1L, "b", null, 4L) }
+		assertThat(awaitPaused().single().editedArgs).isEmpty()
+		breakpoints.resumeAll()
+		assertThat(app.finishes()).isTrue()
+		assertThat(hook.ranWith!!.toList()).containsExactly(1L, "b", null, 4L).inOrder()
+	}
+
+	@Test
+	fun editsCanBeTakenBackAndABadOneChangesNothing() {
+		breakpoints.add(regex("update"))
+		val app = onAppThread { hook.run("UPDATE foo SET a = ?, b = ?", 1L, 2L) }
+		val id = awaitPaused().single().id
+		breakpoints.edit(id, mapOf(0 to 8L, 1 to 9L))
+		for (bad in listOf(-1, 2)) {
+			val edits = mapOf(0 to 7L, bad to 7L)
+			assertThrows(IndexOutOfBoundsException::class.java) { breakpoints.edit(id, edits, reset = true) }
+		}
+		assertThat(breakpoints.paused().single().args).containsExactly(8L, 9L).inOrder()
+
+		val left = breakpoints.edit(id, mapOf(1 to 3L), reset = true)!!
+		assertThat(left.args).containsExactly(1L, 3L).inOrder()
+		assertThat(left.editedArgs).containsExactly(1)
+		breakpoints.resumeAll()
+		assertThat(app.finishes()).isTrue()
+		assertThat(hook.ranWith!!.toList()).containsExactly(1L, 3L).inOrder()
 	}
 
 	@Test
@@ -809,8 +869,10 @@ class StatementBreakpointsTest {
 		val old =
 			StatementBreakpoints(
 				object : StatementHook {
-					override fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?): Unit =
-						throw BreakpointsUnavailableException("no hook", NoClassDefFoundError())
+					override fun install(callback: StatementCallback?) {
+						val cause = NoClassDefFoundError()
+						throw BreakpointsUnavailableException("no hook", cause)
+					}
 				},
 				{ _, _ -> emptyList() },
 			)

@@ -4,6 +4,9 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/** Gets a statement's values and returns those to run it with: the same array, or another of that length. */
+typealias StatementCallback = (database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Array<Any?>?
+
 /** Calls back before each statement the app runs, on the app's thread, while a callback is installed. */
 interface StatementHook {
 	/**
@@ -11,7 +14,7 @@ interface StatementHook {
 	 *
 	 * @throws BreakpointsUnavailableException if the app's SQLite cannot call back.
 	 */
-	fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?)
+	fun install(callback: StatementCallback?)
 }
 
 class BreakpointsUnavailableException(
@@ -108,7 +111,30 @@ class PausedStatement(
 	val cutArgs: Set<Int> = emptySet(),
 	/** For each of [args], or fewer. Null where SQLite names none; empty if it cannot tell. */
 	val argColumns: List<ParameterColumn?> = emptyList(),
+	/** The indexes of the [args] that are the user's and not the app's. */
+	val editedArgs: Set<Int> = emptySet(),
 ) {
+	/** With [edits], by index, in place of the app's values [appArgs]. */
+	fun withEdits(
+		appArgs: List<Any?>,
+		edits: Map<Int, Any?>,
+	) = PausedStatement(
+		id,
+		breakpointId,
+		access,
+		database,
+		sql,
+		appArgs.mapIndexed { i, arg -> if (i in edits) edits[i] else arg },
+		threadName,
+		onMainThread,
+		pausedAtMs,
+		transaction,
+		argCount,
+		cutArgs,
+		argColumns,
+		edits.keys,
+	)
+
 	/** A copy to keep, without the app's own objects and at most [MAX_RECORDED_CHARS] of the text and of the values. */
 	fun recorded(): PausedStatement {
 		var left = MAX_RECORDED_CHARS
@@ -146,6 +172,7 @@ class PausedStatement(
 			argCount,
 			cut,
 			argColumns.take(MAX_RECORDED_ARGS),
+			editedArgs.filterTo(mutableSetOf()) { it < MAX_RECORDED_ARGS },
 		)
 	}
 
@@ -167,7 +194,7 @@ interface StrandedListener {
 /**
  * Breakpoints on the app's statements, by their text and the tables they use (ADFA-7872). A statement that matches one waits, on the
  * app's own thread and before it starts, until it is resumed or made to fail. Resumed, the app sees only that time
- * has passed.
+ * has passed, unless the user changed the statement's values ([edit]).
  *
  * The hook is installed only while a breakpoint is on, so an app without one pays nothing.
  *
@@ -194,10 +221,14 @@ class StatementBreakpoints(
 	private val locks: AppLocks = NativeAppLocks,
 ) {
 	private class Pause(
-		val statement: PausedStatement,
+		var statement: PausedStatement,
 		val resumesByItself: Boolean,
 	) {
 		val resumed = CountDownLatch(1)
+		val appArgs = statement.args
+
+		/** Values to use in place of [appArgs], by index. */
+		var edits: Map<Int, Any?> = emptyMap()
 
 		/** Makes what the statement throws instead of running; null lets it run. */
 		var failure: (() -> RuntimeException)? = null
@@ -368,6 +399,25 @@ class StatementBreakpoints(
 	): Boolean = release(id) { if (record) record(it.statement) }
 
 	/**
+	 * Has a paused statement run with other values when it is resumed: [edits], by index, null for NULL. They add to
+	 * earlier ones, or with [reset] replace them all. The app's own objects do not change. Returns the statement as it
+	 * would run, or null if no such statement is paused.
+	 *
+	 * @throws IndexOutOfBoundsException if the statement has no such value; then nothing changes.
+	 */
+	fun edit(
+		id: Long,
+		edits: Map<Int, Any?>,
+		reset: Boolean = false,
+	): PausedStatement? =
+		synchronized(lock) {
+			val pause = pauses[id] ?: return null
+			edits.keys.find { it !in pause.appArgs.indices }?.let { throw IndexOutOfBoundsException("$it") }
+			pause.edits = if (reset) edits.toMap() else pause.edits + edits
+			pause.statement.withEdits(pause.appArgs, pause.edits).also { pause.statement = it }
+		}
+
+	/**
 	 * Ends the pause with an exception in the app; the statement does not run. [failure] is called on the app's thread,
 	 * so that the exception has its stack trace. Returns false if no such statement is paused.
 	 */
@@ -469,26 +519,26 @@ class StatementBreakpoints(
 		sql: String,
 		args: Array<Any?>?,
 		sqlite3: Long,
-	) {
+	): Array<Any?>? {
 		val abortedThread = aborted[sqlite3]
 		if (abortedThread != null && isAborted(sqlite3, sql, abortedThread)) {
 			if (sql == ROLLBACK || sql == COMMIT) forgetAborted(sqlite3)
-			if (sql == ROLLBACK) return
+			if (sql == ROLLBACK) return args
 			throw abortError()
 		}
 		// One about the timeout itself must see the app's own.
 		guarded { locks.waitOutPauses(sqlite3, on = !sql.contains("busy_timeout", ignoreCase = true)) }
-		val (breakpoint, access) = firstMatch(database, sql, sqlite3) ?: return
+		val (breakpoint, access) = firstMatch(database, sql, sqlite3) ?: return args
 		val transaction = transactionOf(sqlite3)
 		val records = breakpoint.recordIfWriteLocked && transaction.writes
-		if (!records && !hasClient()) return
+		if (!records && !hasClient()) return args
 		val columns = columnsOf(sql, sqlite3, args?.size ?: 0)
 		val main = onMainThread()
 		val pause =
 			synchronized(lock) {
 				// Removed or turned off since it was read: nobody expects a pause from it any more.
-				if (breakpoint !in breakpoints) return
-				if (!records && clientLost && !stranded) return
+				if (breakpoint !in breakpoints) return args
+				if (!records && clientLost && !stranded) return args
 				val statement =
 					PausedStatement(
 						nextPauseId++,
@@ -505,7 +555,7 @@ class StatementBreakpoints(
 					)
 				if (records) {
 					record(statement)
-					return
+					return args
 				}
 				Pause(statement, resumesByItself = breakpoint.autoResumeMs != null).also {
 					pauses[statement.id] = it
@@ -528,6 +578,9 @@ class StatementBreakpoints(
 		if (holdsUp) guarded { locks.pauseWithLocks(false) }
 		if (pause.aborts && sql != ROLLBACK) throw abortError()
 		pause.failure?.let { throw it() }
+		// Nothing changes an edit once the pause is out of the list, above.
+		if (args == null || pause.edits.isEmpty()) return args
+		return Array(args.size) { i -> if (i in pause.edits) pause.edits[i] else args[i] }
 	}
 
 	/** False if the transaction is over, or [sqlite3] is a new connection at the old one's address. */

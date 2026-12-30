@@ -60,7 +60,7 @@ public class StatementHookTest {
 			db.execSQL("INSERT INTO t (n) VALUES (1)");
 			SQLiteStatementHook.install(new SQLiteStatementHook() {
 				@Override
-				public void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+				public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
 					throw new IllegalStateException(sql);
 				}
 			});
@@ -85,7 +85,7 @@ public class StatementHookTest {
 	public void anExceptionReachesTheAppInPlaceOfTheStatementAndTheConnectionIsFreed() throws Exception {
 		SQLiteStatementHook.install(new SQLiteStatementHook() {
 			@Override
-			public void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
 				throw new IllegalStateException("refused");
 			}
 		});
@@ -109,7 +109,7 @@ public class StatementHookTest {
 		db.execSQL("INSERT INTO t (n) VALUES (1)");
 		SQLiteStatementHook.install(new SQLiteStatementHook() {
 			@Override
-			public void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
 				throw new SQLiteFullException("full");
 			}
 
@@ -140,7 +140,7 @@ public class StatementHookTest {
 		CountDownLatch resume = new CountDownLatch(1);
 		SQLiteStatementHook.install(new SQLiteStatementHook() {
 			@Override
-			public void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
 				if (sql.contains("VALUES (1)")) {
 					paused.countDown();
 					try {
@@ -149,6 +149,7 @@ public class StatementHookTest {
 						throw new AssertionError(e);
 					}
 				}
+				return bindArgs;
 			}
 		});
 		Thread first = new Thread(() -> db.execSQL("INSERT INTO t (n) VALUES (1)"));
@@ -220,6 +221,55 @@ public class StatementHookTest {
 	}
 
 	@Test
+	public void otherValuesFromTheHookAreUsedForEveryWindowOfAQuery() {
+		db.execSQL("WITH RECURSIVE s(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM s WHERE n < 3999)"
+				+ " INSERT INTO t SELECT n, zeroblob(1024) FROM s");
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+				return new Object[]{100L};
+			}
+		});
+		String[] args = {"0"};
+		try (Cursor c = db.rawQuery("SELECT n + CAST(? AS INTEGER), b FROM t ORDER BY n", args)) {
+			assertEquals(4000, c.getCount());
+			SQLiteStatementHook.install(null);
+			for (int i = 0; c.moveToNext(); i++) {
+				assertEquals(i + 100, c.getInt(0));
+			}
+			// Back past a window, which reads the first one again
+			assertTrue(c.moveToFirst());
+			assertEquals(100, c.getInt(0));
+		}
+		assertEquals("0", args[0]);
+	}
+
+	@Test
+	public void otherValuesFromTheHookAreUsedForThatRunOnly() {
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+				return bindArgs == null ? null : new Object[]{7L, null};
+			}
+		});
+		try (SQLiteStatement s = db.compileStatement("INSERT INTO t (n, b) VALUES (?, ?)")) {
+			s.bindLong(1, 1);
+			s.bindBlob(2, new byte[]{1});
+			s.executeInsert();
+			SQLiteStatementHook.install(null);
+			s.executeInsert();
+		}
+		try (Cursor c = db.rawQuery("SELECT n, b FROM t ORDER BY rowid", null)) {
+			c.moveToNext();
+			assertEquals(7, c.getInt(0));
+			assertTrue(c.isNull(1));
+			c.moveToNext();
+			assertEquals(1, c.getInt(0));
+			assertEquals(1, c.getBlob(1).length);
+		}
+	}
+
+	@Test
 	public void theTransactionMethodsAreSeen() {
 		record();
 		db.beginTransaction();
@@ -233,10 +283,11 @@ public class StatementHookTest {
 	private void record() {
 		SQLiteStatementHook.install(new SQLiteStatementHook() {
 			@Override
-			public void beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
 				assertEquals(file.getPath(), databasePath);
 				assertNotEquals(0, sqlite3);
 				seen.add(sql + (bindArgs == null || bindArgs.length == 0 ? "" : " " + Arrays.toString(bindArgs)));
+				return bindArgs;
 			}
 		});
 	}

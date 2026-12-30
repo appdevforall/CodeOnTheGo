@@ -12,6 +12,7 @@ import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
+import org.appdevforall.sqlitedebugger.engine.StatementCallback
 import org.appdevforall.sqlitedebugger.engine.StatementHook
 import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
@@ -31,10 +32,10 @@ import kotlin.concurrent.thread
 @RunWith(RobolectricTestRunner::class)
 class BreakpointToolsTest {
 	private var hookMissing = false
-	private var callback: ((String, String, Array<Any?>?, Long) -> Unit)? = null
+	private var callback: StatementCallback? = null
 	private val hook =
 		object : StatementHook {
-			override fun install(callback: ((database: String, sql: String, args: Array<Any?>?, sqlite3: Long) -> Unit)?) {
+			override fun install(callback: StatementCallback?) {
 				if (hookMissing) throw BreakpointsUnavailableException("old", NoClassDefFoundError())
 				this@BreakpointToolsTest.callback = callback
 			}
@@ -106,10 +107,12 @@ class BreakpointToolsTest {
 		vararg args: Any?,
 	): Thread {
 		val before = breakpoints.paused().size
-		val app = thread(isDaemon = true, name = "app") { callback!!("/data/a.db", sql, arrayOf(*args), 1L) }
+		val app = thread(isDaemon = true, name = "app") { ranWith = callback!!("/data/a.db", sql, arrayOf(*args), 1L) }
 		while (breakpoints.paused().size == before && app.isAlive) Thread.sleep(2)
 		return app
 	}
+
+	@Volatile private var ranWith: Array<Any?>? = null
 
 	private fun paused(): JSONArray = call("list_breakpoints").getJSONArray("paused")
 
@@ -129,6 +132,58 @@ class BreakpointToolsTest {
 		s = paused().getJSONObject(0)
 		assertThat(s.getJSONArray("arg_columns").toString()).isEqualTo("[null]")
 		assertThat(s.getJSONArray("arg_sql").toString()).isEqualTo("""["id = ?"]""")
+	}
+
+	private fun edits(json: String) = "edits" to JSONArray(json)
+
+	@Test
+	fun aPausedStatementsValuesAreChangedByIndex() {
+		call("set_breakpoint", "sql_pattern" to "update")
+		val app = pauseApp("UPDATE t SET a = ?, b = ?, c = ?, d = ?", 1L, "b", 3.5, null)
+		val id = "id" to paused().getJSONObject(0).getLong("id")
+
+		val s =
+			call(
+				"set_statement_args",
+				id,
+				edits("""[{"index":0,"value":"1"},{"index":1,"value":null},{"index":2,"value":2},{"index":3,"hex":"00fF"}]"""),
+			)
+		assertThat(s.getString("storage_classes")).isEqualTo("tnib")
+		assertThat(s.getJSONArray("args").getJSONObject(3).getString("hex")).isEqualTo("00ff")
+		assertThat(s.getJSONArray("edited_args").toString()).isEqualTo("[0,1,2,3]")
+		assertThat(s.toString()).isEqualTo(paused().getJSONObject(0).toString())
+
+		assertThat(call("set_statement_args", id, "reset" to true).getString("storage_classes")).isEqualTo("itrn")
+		call("set_statement_args", id, edits("""[{"index":2,"value":4.25}]"""))
+		call("resume_statement", id)
+		app.join(10_000)
+		assertThat(ranWith!!.toList()).containsExactly(1L, "b", 4.25, null).inOrder()
+		assertThat(error("set_statement_args", id, "reset" to true)).contains("is not paused")
+	}
+
+	@Test
+	fun aRefusedChangeOfValuesChangesNothing() {
+		call("set_breakpoint", "sql_pattern" to "update")
+		pauseApp("UPDATE t SET a = ?, b = ?", 1L, 2L)
+		val id = "id" to paused().getJSONObject(0).getLong("id")
+		for ((edits, message) in listOf(
+			"[]" to "Give edits, reset, or both",
+			"[5]" to "edits[0] must be an object",
+			"""[{"value":5}]""" to "edits[0] has no index",
+			"""[{"index":0}]""" to "needs either value or hex",
+			"""[{"index":0,"value":5,"hex":"00"}]""" to "needs either value or hex",
+			"""[{"index":0,"value":[5]}]""" to "must be null, a number or a string",
+			"""[{"index":0,"hex":"0"}]""" to "pairs of hex digits",
+			"""[{"index":0,"hex":null}]""" to "pairs of hex digits",
+			"""[{"index":-1,"value":5}]""" to "index must be between 0",
+			"""[{"index":0,"value":5},{"index":0,"value":6}]""" to "index 0 twice",
+			"""[{"index":0,"value":5},{"index":2,"value":5}]""" to "has no value 2",
+		)) {
+			assertThat(error("set_statement_args", id, edits(edits))).contains(message)
+		}
+		assertThat(error("set_statement_args", id, "edits" to "x")).contains("edits must be an array")
+		assertThat(paused().getJSONObject(0).getJSONArray("args").toString()).isEqualTo("[1,2]")
+		assertThat(paused().getJSONObject(0).getJSONArray("edited_args").length()).isEqualTo(0)
 	}
 
 	@Test
@@ -381,10 +436,10 @@ class BreakpointToolsTest {
 	}
 
 	@Test
-	fun onlyListingIsReadOnlyAndOnlyFailingAndAbortingAreDestructive() {
+	fun onlyListingIsReadOnlyAndFailingAbortingAndEditingAreDestructive() {
 		for (tool in tools.values) {
 			assertThat(tool.readOnly).isEqualTo(tool.name == "list_breakpoints")
-			assertThat(tool.destructive).isEqualTo(tool.name in listOf("fail_statement", "abort_transaction"))
+			assertThat(tool.destructive).isEqualTo(tool.name in listOf("fail_statement", "abort_transaction", "set_statement_args"))
 		}
 	}
 
