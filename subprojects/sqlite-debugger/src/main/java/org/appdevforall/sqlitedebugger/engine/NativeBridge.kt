@@ -138,6 +138,16 @@ internal object NativeBridge {
 		maxBytes: Int,
 	): Array<String?>
 
+	/**
+	 * How many rows [sqlUtf8], the last statement [sqlite3] ran, inserted, updated or deleted (`sqlitedbg_changed_rows`),
+	 * or -1 if it is no such statement. Call it as [tableAccess].
+	 */
+	@JvmStatic
+	external fun changedRows(
+		sqlite3: Long,
+		sqlUtf8: ByteArray,
+	): Long
+
 	/** The transaction open on [sqlite3], as `SQLITEDBG_TRANSACTION_` bits. This and the next four: [AppLocks]. */
 	@JvmStatic
 	external fun transaction(sqlite3: Long): Int

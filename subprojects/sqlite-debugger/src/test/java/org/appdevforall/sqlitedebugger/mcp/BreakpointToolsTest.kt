@@ -86,10 +86,14 @@ class BreakpointToolsTest {
 			override fun endAbortedTransaction(sqlite3: Long) = Unit
 		}
 	private val breakpoints =
-		StatementBreakpoints(hook, { _, _ -> accesses }, { _, _, _ -> columns }, { _, _ -> explanation }, onMainThread = {
+		StatementBreakpoints(hook, { _, _ ->
+			accesses
+		}, { _, _, _ -> columns }, { _, _ -> explanation }, { _, _ -> changedRows }, onMainThread = {
 			true
 		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks)
 	private var columns = emptyList<ParameterColumn?>()
+
+	@Volatile private var changedRows: Long? = null
 	private var explanation = StatementExplanation("SELECT", listOf(PlanStep(2, 0, "SCAN foo")), null)
 	private val log = mutableListOf<String>()
 	private val tools = BreakpointTools(breakpoints, TableConditionCheck(engine), { now }, { log += it }).tools().associateBy { it.name }
@@ -145,7 +149,6 @@ class BreakpointToolsTest {
 		call("set_breakpoint", "sql_pattern" to "foo")
 		for ((kind, key) in mapOf(
 			ResultKind.VALUE to "value",
-			ResultKind.CHANGED_ROWS to "changed_rows",
 			ResultKind.INSERTED_ROW_ID to "inserted_row_id",
 			ResultKind.ROWS to "rows",
 		)) {
@@ -170,6 +173,53 @@ class BreakpointToolsTest {
 			val recorded = call("get_recorded_statements", "clear" to true).getJSONArray("recorded").getJSONObject(0)
 			assertThat(recorded.getJSONObject("outcome").getLong(key)).isEqualTo(5_000_000_000)
 		}
+	}
+
+	@Test
+	fun theRowsAStatementChangedAreShownBesideWhatTheAppAskedForAndNeverAnEarlierStatements() {
+		call("set_breakpoint", "min_rows" to 0)
+		changedRows = 3
+		outcome = StatementOutcome(ResultKind.INSERTED_ROW_ID, 7, null)
+		var app = pauseApp("INSERT INTO foo SELECT * FROM bar")
+		var shown = paused().getJSONObject(0).getJSONObject("outcome")
+		assertThat(shown.getLong("changed_rows")).isEqualTo(3)
+		assertThat(shown.getLong("inserted_row_id")).isEqualTo(7)
+		call("resume_statement")
+		app.join(10_000)
+
+		call("set_breakpoint", "sql_pattern" to "create")
+		changedRows = null
+		outcome = StatementOutcome(ResultKind.CHANGED_ROWS, 3, null)
+		app = pauseApp("CREATE TABLE foo(a)")
+		call("resume_statement", "id" to paused().getJSONObject(0).getLong("id"), "stop_after" to true)
+		shown = awaitOutcome().getJSONObject("outcome")
+		assertThat(shown.keys().asSequence().toSet()).containsExactly("ran_ms", "error")
+		call("resume_statement")
+		app.join(10_000)
+		assertThat(app.isAlive).isFalse()
+	}
+
+	@Test
+	fun aRowCountAloneStopsAStatementAfterItRan() {
+		val set = call("set_breakpoint", "min_rows" to 2)
+		assertThat(set.getLong("min_rows")).isEqualTo(2)
+		assertThat(set.isNull("max_rows")).isTrue()
+		call("remove_breakpoint", "id" to set.getLong("id"))
+
+		val none = call("set_breakpoint", "max_rows" to 0)
+		assertThat(none.getLong("min_rows")).isEqualTo(0)
+		assertThat(none.getLong("max_rows")).isEqualTo(0)
+		outcome = StatementOutcome(ResultKind.ROWS, 0, null)
+		val app = pauseApp("SELECT 1")
+		assertThat(paused().getJSONObject(0).getJSONObject("outcome").getLong("rows")).isEqualTo(0)
+		call("resume_statement")
+		app.join(10_000)
+		assertThat(app.isAlive).isFalse()
+
+		assertThat(error("set_breakpoint", "min_rows" to 3, "max_rows" to 2)).contains("min_rows must not be more")
+		assertThat(error("set_breakpoint", "min_rows" to -1)).contains("min_rows must be between 0")
+		assertThat(error("set_breakpoint", "max_rows" to 1, "only_if_failed" to true)).contains("only_if_failed cannot go")
+		assertThat(error("set_breakpoint")).contains("max_rows")
 	}
 
 	@Test

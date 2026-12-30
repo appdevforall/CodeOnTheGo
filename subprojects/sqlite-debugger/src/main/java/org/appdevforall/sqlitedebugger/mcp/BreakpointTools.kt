@@ -59,8 +59,8 @@ class BreakpointTools(
 				"set_breakpoint",
 				"Set an SQL breakpoint",
 				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, column_pattern, " +
-					"table_verbs, slower_than_ms, only_if_failed; at least one), before the statement runs, or after it with " +
-					"slower_than_ms or only_if_failed, until " +
+					"table_verbs, slower_than_ms, only_if_failed, min_rows, max_rows; at least one), before the statement runs, or " +
+					"after it with any of the last four, until " +
 					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, " +
 					"and Android can end the app unless it is chosen under Select debug app in the phone's Developer options. " +
 					"While a statement waits, other statements that need its connection wait too. One paused inside a " +
@@ -136,6 +136,25 @@ class BreakpointTools(
 										"not known. With slower_than_ms the statement must have run and taken longer too. Default false.",
 								),
 							).put(
+								"min_rows",
+								prop(
+									"integer",
+									"Pause only a statement that inserted, updated or deleted at least this many rows, or a query that " +
+										"has at least as many, and only after it has run, before the app gets the result; outcome in " +
+										"list_breakpoints has the number. What it changed is already done. Rows that triggers and " +
+										"foreign keys change do not count. A query is counted when the app first uses its cursor. Not " +
+										"counted, so never paused: a query for a single value, as DatabaseUtils.queryNumEntries, and " +
+										"statements such as CREATE TABLE, except through rawQuery, where they have 0. " +
+										"Not with only_if_failed. Default: no lower limit.",
+								),
+							).put(
+								"max_rows",
+								prop(
+									"integer",
+									"The same for at most this many rows: 0 finds a query without a result and an UPDATE that changed " +
+										"nothing. With min_rows, both must be true. Default: no upper limit.",
+								),
+							).put(
 								"auto_resume_seconds",
 								prop(
 									"integer",
@@ -170,9 +189,10 @@ class BreakpointTools(
 					"arg_columns has, for each of args, the table.column it is stored in or compared with, or null; arg_sql then has the " +
 					"SQL around it, such as LIMIT ?, with ?2 for the second of several. edited_args (indexes into args) are the values " +
 					"set_statement_args changed. outcome is null until the statement has run or failed; after resume_statement with " +
-					"stop_after, or at a breakpoint with slower_than_ms or only_if_failed, it has ran_ms, " +
+					"stop_after, or at a breakpoint with slower_than_ms, only_if_failed, min_rows or max_rows, it has ran_ms, " +
 					"error (the exception the app is about to get, or null) " +
-					"and, if the statement gave a number, one of changed_rows, inserted_row_id (-1: none), " +
+					"changed_rows if it is an INSERT, UPDATE or DELETE that worked, " +
+					"and, if the app asked for it, one of inserted_row_id (-1: none), " +
 					"rows (how many a query has; not when its cursor goes back to its " +
 					"start) or value (what a query for one number returned). " +
 					"pragma_warning, if not null, says that a paused PRAGMA has already changed its setting.",
@@ -387,6 +407,7 @@ class BreakpointTools(
 					condition.recordIfWriteLocked,
 					condition.slowerThanMs,
 					condition.onlyIfFailed,
+					condition.rows,
 				)
 			}
 		return changed(breakpoint, warning)
@@ -584,11 +605,11 @@ class BreakpointTools(
 		val key =
 			when (o.kind) {
 				ResultKind.VALUE -> "value"
-				ResultKind.CHANGED_ROWS -> "changed_rows"
 				ResultKind.INSERTED_ROW_ID -> "inserted_row_id"
 				ResultKind.ROWS -> "rows"
-				null -> null
+				ResultKind.CHANGED_ROWS, null -> null
 			}
+		o.changedRows?.let { outcome.put("changed_rows", it) }
 		return if (key == null || o.error != null) outcome else outcome.put(key, o.result)
 	}
 

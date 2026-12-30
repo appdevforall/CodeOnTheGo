@@ -223,6 +223,21 @@ static jlong bridge_waited_out_ms(JNIEnv *env, jclass cls, jlong sqlite) {
 	return sqlitedbg_waited_out_ms((sqlite3 *)(intptr_t)sqlite);
 }
 
+static jlong bridge_changed_rows(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray sql_utf8) {
+	(void)cls;
+	jsize len = (*env)->GetArrayLength(env, sql_utf8);
+	char *sql = malloc((size_t)len + 1);
+	if (!sql) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		return -1;
+	}
+	(*env)->GetByteArrayRegion(env, sql_utf8, 0, len, (jbyte *)sql);
+	sql[len] = 0;
+	jlong rows = sqlitedbg_changed_rows((sqlite3 *)(intptr_t)sqlite, sql);
+	free(sql);
+	return rows;
+}
+
 static void bridge_abort_transaction(JNIEnv *env, jclass cls, jlong sqlite) {
 	(void)cls;
 	int rc = sqlitedbg_abort_transaction((sqlite3 *)(intptr_t)sqlite);
@@ -1519,6 +1534,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"pauseWithLocks", "(Z)V", (void *)bridge_pause_with_locks},
 	    {"waitOutPauses", "(JZ)V", (void *)bridge_wait_out_pauses},
 	    {"waitedOutMs", "(J)J", (void *)bridge_waited_out_ms},
+	    {"changedRows", "(J[B)J", (void *)bridge_changed_rows},
 	    {"abortTransaction", "(J)V", (void *)bridge_abort_transaction},
 	    {"endAbortedTransaction", "(J)V", (void *)bridge_end_aborted_transaction},
 	    {"interrupt", "(J)Z", (void *)bridge_interrupt},

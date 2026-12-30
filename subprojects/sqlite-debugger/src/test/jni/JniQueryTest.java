@@ -603,6 +603,7 @@ public class JniQueryTest {
 
 		utf16Keys(dir);
 		tableAccess(dir);
+		changedRows(dir);
 		pausesAndLocks(dir);
 		nonWalCap(dir, path);
 		interruptStopsARunningQuery(dir);
@@ -688,6 +689,30 @@ public class JniQueryTest {
 		eq(q(srv, "SELECT 41 + 1").rows.get(0)[0], 42L, "and the query after it is not cancelled");
 		NativeBridge.close(srv);
 		Helper.close(app);
+	}
+
+	static void changedRows(Path dir) throws Exception {
+		long a = Helper.open(dir.resolve("changed.db").toString());
+		eq(Helper.exec(a, "CREATE TABLE foo(a UNIQUE); CREATE TABLE log(m);"
+				+ "CREATE TRIGGER tr AFTER DELETE ON foo BEGIN INSERT INTO log VALUES(old.a), (old.a); END"), 0, "changed rows: schema");
+		eq(changes(a, "INSERT INTO foo VALUES(1), (2), (3)"), 3L, "changed rows: INSERT");
+		eq(changes(a, "CREATE TABLE bar(c)"), -1L, "changed rows: not the INSERT's count for a CREATE TABLE");
+		eq(changes(a, "SELECT a FROM foo"), -1L, "changed rows: nor for a SELECT");
+		eq(changes(a, "WITH w AS (SELECT 1) SELECT * FROM w"), -1L, "changed rows: nor for a SELECT that starts with WITH");
+		eq(changes(a, " /* h\u00e9 */ with w AS (SELECT 7 AS x UNION SELECT 8) INSERT INTO foo SELECT x FROM w"), 2L,
+				"changed rows: an INSERT that starts with WITH");
+		eq(changes(a, "UPDATE foo SET a = a WHERE a > 90"), 0L, "changed rows: none");
+		eq(changes(a, "INSERT OR IGNORE INTO foo VALUES(1), (4)"), 1L, "changed rows: without those ignored");
+		eq(changes(a, "REPLACE INTO foo VALUES(1)"), 1L, "changed rows: REPLACE");
+		eq(changes(a, "DELETE FROM foo WHERE a < 3 RETURNING a"), 2L, "changed rows: without the trigger's");
+		eq(NativeBridge.changedRows(12345, "DELETE FROM foo".getBytes(StandardCharsets.UTF_8)), -1L, "changed rows: an unknown connection");
+		eq(Helper.close(a), 0, "changed rows: close, so no statement was left open");
+	}
+
+	/** Runs sql as the app and returns the rows it changed, as a breakpoint's min_rows and max_rows see them (ADFA-7872). */
+	static long changes(long app, String sql) throws Exception {
+		eq(Helper.exec(app, sql), 0, "changed rows: run " + sql);
+		return NativeBridge.changedRows(app, sql.getBytes(StandardCharsets.UTF_8));
 	}
 
 	static void check(boolean ok, String what) {

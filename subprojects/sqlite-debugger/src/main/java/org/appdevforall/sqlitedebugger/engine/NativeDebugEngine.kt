@@ -104,6 +104,12 @@ class NativeDebugEngine : DebugEngine {
 		return StatementExplanation(parts[0], plan, parts[1])
 	}
 
+	/** For [StatementBreakpoints], as [tableAccess]. */
+	fun changedRows(
+		sqlite3: Long,
+		sql: String,
+	): Long? = NativeBridge.changedRows(sqlite3, sql.toByteArray(Charsets.UTF_8)).takeIf { it >= 0 }
+
 	override fun setClientConnected(connected: Boolean) = NativeBridge.setClientConnected(connected)
 
 	override fun setRowCapture(

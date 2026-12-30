@@ -6,6 +6,8 @@ package org.appdevforall.sqlitedebugger.engine;
 public final class NativeBridge {
 	public static native void abortTransaction(long sqlite3) throws DebugEngineException;
 
+	public static native long changedRows(long sqlite3, byte[] sqlUtf8) throws DebugEngineException;
+
 	public static native void close(long handle);
 
 	public static native Object[] connections();

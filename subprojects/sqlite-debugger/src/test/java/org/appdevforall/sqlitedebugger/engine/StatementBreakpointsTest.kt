@@ -118,6 +118,7 @@ class StatementBreakpointsTest {
 				this@StatementBreakpointsTest.stranded += stranded
 			}
 		}
+	private var changed: (String) -> Long? = { null }
 	private val breakpoints =
 		StatementBreakpoints(
 			hook,
@@ -125,6 +126,10 @@ class StatementBreakpointsTest {
 				asked += sql
 				check(sqlite3 == 42L)
 				accesses.getValue(sql)
+			},
+			changedRows = { sqlite3, sql ->
+				check(sqlite3 == 42L)
+				changed(sql)
 			},
 			parameterColumns = { sqlite3, sql, count ->
 				check(sqlite3 == 42L)
@@ -939,6 +944,74 @@ class StatementBreakpointsTest {
 		assertThat(after.breakpointId).isEqualTo(later.id)
 		breakpoints.resume(after.id)
 		assertThat(app.finishes()).isTrue()
+	}
+
+	/** Whether a statement that ends with [outcome] stops after it ran. */
+	private fun stops(
+		outcome: StatementOutcome,
+		changedRows: Long? = null,
+		sql: String = "SELECT 1",
+	): Boolean {
+		hook.outcome = outcome
+		changed = { asked -> changedRows.also { check(asked == sql) } }
+		val app = onAppThread { hook.run(sql) }
+		while (app.isAlive && breakpoints.paused().isEmpty()) Thread.sleep(2)
+		val statement = breakpoints.paused().singleOrNull()
+		breakpoints.resumeAll()
+		assertThat(app.finishes()).isTrue()
+		if (statement != null) assertThat(statement.outcome).isEqualTo(outcome.copy(changedRows = changedRows))
+		return statement != null
+	}
+
+	private fun query(rows: Long) = StatementOutcome(ResultKind.ROWS, rows, null)
+
+	@Test
+	fun aStatementStopsIfItsNumberOfRowsIsInTheRange() {
+		val breakpoint = breakpoints.add(rows = 2L..4L)
+		assertThat((1L..5L).filter { stops(query(it)) }).containsExactly(2L, 3L, 4L)
+		breakpoints.remove(breakpoint.id)
+
+		breakpoints.add(rows = 0L..0L)
+		assertThat((0L..1L).filter { stops(query(it)) }).containsExactly(0L)
+		assertThat(logged).isEmpty()
+	}
+
+	@Test
+	fun theRowsAStatementChangedCountWhateverTheAppAskedFor() {
+		breakpoints.add(rows = 3L..3L)
+		for (kind in listOf(null) + ResultKind.entries) {
+			assertThat(stops(StatementOutcome(kind, 9, null), changedRows = 3)).isTrue()
+			assertThat(stops(StatementOutcome(kind, 3, null), changedRows = 9)).isFalse()
+		}
+	}
+
+	@Test
+	fun aStatementWithoutANumberOfRowsNeverStopsAtOne() {
+		breakpoints.add(rows = 0..Long.MAX_VALUE)
+		// The kind CHANGED_ROWS then has an earlier statement's.
+		for (kind in listOf(null) + ResultKind.entries - ResultKind.ROWS) {
+			assertThat(stops(StatementOutcome(kind, 3, null))).isFalse()
+		}
+		assertThat(stops(query(3).copy(error = "SQLiteException: no"))).isFalse()
+		assertThat(onAppThread { notCompiled("SELECT * FROM foo") }.finishes()).isTrue()
+	}
+
+	@Test
+	fun aRowCountAndATimeLimitMustBothBeMet() {
+		breakpoints.add(slowerThanMs = 50, rows = 3L..3L)
+		assertThat(stops(query(3))).isFalse()
+		hook.running = slow
+		assertThat(stops(query(2))).isFalse()
+		assertThat(stops(query(3))).isTrue()
+	}
+
+	@Test
+	fun rowsThatCannotBeCountedAreLoggedOnceAndTheStatementGoesOn() {
+		breakpoints.add(rows = 0..Long.MAX_VALUE)
+		changed = { throw UnsatisfiedLinkError() }
+		hook.outcome = StatementOutcome(ResultKind.CHANGED_ROWS, 3, null)
+		repeat(2) { assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue() }
+		assertThat(logged).hasSize(1)
 	}
 
 	private fun notCompiled(sql: String) = hook.callback!!.notCompiled("/data/a.db", sql, SQLITE3, "no such table: foo")

@@ -31,6 +31,7 @@ internal object BreakpointJson {
 		val recordIfWriteLocked: Boolean,
 		val slowerThanMs: Long?,
 		val onlyIfFailed: Boolean,
+		val rows: LongRange?,
 	)
 
 	/** @throws McpToolError if [args] are not what set_breakpoint takes. */
@@ -42,9 +43,13 @@ internal object BreakpointJson {
 		// 0, below the least allowed, stands for none given. The same for the seconds.
 		val slowerThanMs = intArg(args, "slower_than_ms", 0, 1, MAX_SLOWER_THAN_MS)
 		val onlyIfFailed = booleanArg(args, "only_if_failed")
-		if (sql == null && tableName == null && column == null && verbs == null && slowerThanMs == 0L && !onlyIfFailed) {
+		val rows = rowsArg(args)
+		if (rows != null && onlyIfFailed) {
+			throw McpToolError("A statement that failed has no number of rows, so only_if_failed cannot go with min_rows or max_rows.")
+		}
+		if (sql == null && tableName == null && column == null && verbs == null && slowerThanMs == 0L && !onlyIfFailed && rows == null) {
 			throw McpToolError(
-				"Give a sql_pattern, table_pattern, column_pattern, table_verbs, slower_than_ms or only_if_failed; " +
+				"Give a sql_pattern, table_pattern, column_pattern, table_verbs, slower_than_ms, only_if_failed, min_rows or max_rows; " +
 					"sql_pattern .* matches everything.",
 			)
 		}
@@ -70,6 +75,7 @@ internal object BreakpointJson {
 			record,
 			if (slowerThanMs == 0L) null else slowerThanMs,
 			onlyIfFailed,
+			rows,
 		)
 	}
 
@@ -97,6 +103,7 @@ internal object BreakpointJson {
 				entry.getBoolean("enabled"),
 				slowerThanMs = c.slowerThanMs,
 				onlyIfFailed = c.onlyIfFailed,
+				rows = c.rows,
 			)
 		}
 	}
@@ -110,6 +117,8 @@ internal object BreakpointJson {
 			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
 			.put("slower_than_ms", b.slowerThanMs ?: JSONObject.NULL)
 			.put("only_if_failed", b.onlyIfFailed)
+			.put("min_rows", b.rows?.first ?: JSONObject.NULL)
+			.put("max_rows", b.rows?.last?.takeIf { it != Long.MAX_VALUE } ?: JSONObject.NULL)
 			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
 			.put("include_library_databases", b.includeLibraryDatabases)
 			.put("if_write_locked", if (b.recordIfWriteLocked) RECORD else PAUSE)
@@ -128,6 +137,15 @@ internal object BreakpointJson {
 		} catch (e: PatternSyntaxException) {
 			throw McpToolError("$name is not a valid regular expression: ${e.description} near index ${e.index}.")
 		}
+	}
+
+	/** Null if neither is given. */
+	private fun rowsArg(args: JSONObject): LongRange? {
+		if (args.isNull("min_rows") && args.isNull("max_rows")) return null
+		val min = intArg(args, "min_rows", 0, 0, Long.MAX_VALUE)
+		val max = intArg(args, "max_rows", Long.MAX_VALUE, 0, Long.MAX_VALUE)
+		if (min > max) throw McpToolError("min_rows must not be more than max_rows.")
+		return min..max
 	}
 
 	private fun verbsArg(args: JSONObject): Set<TableVerb>? {

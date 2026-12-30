@@ -33,6 +33,8 @@ interface StatementCallback {
 enum class ResultKind {
 	/** The number the app asked for, as the first column of the first row. */
 	VALUE,
+
+	/** After a statement that is no INSERT, UPDATE or DELETE, the count of an earlier one: use [StatementOutcome.changedRows]. */
 	CHANGED_ROWS,
 
 	/** -1 if none was inserted. */
@@ -48,7 +50,12 @@ data class StatementOutcome(
 	val result: Long,
 	/** The exception the app gets, as text; null if the statement worked. */
 	val error: String?,
-)
+	/** How many rows the statement inserted, updated or deleted, whatever [kind] is; null for any other, and if it failed. */
+	val changedRows: Long? = null,
+) {
+	/** How many rows it changed or, for a query, has; null if it is neither, or they were not counted. */
+	val rows get() = if (error != null) null else changedRows ?: result.takeIf { kind == ResultKind.ROWS }
+}
 
 /** Calls back before and after each statement the app runs, on the app's thread, while a callback is installed. */
 interface StatementHook {
@@ -156,17 +163,21 @@ data class Breakpoint(
 	val slowerThanMs: Long? = null,
 	/** Stop a statement only after it failed, or could not be compiled. */
 	val onlyIfFailed: Boolean = false,
+	/** Stop a statement only after it ran, and only if its [StatementOutcome.rows] are in this range. */
+	val rows: LongRange? = null,
 ) {
 	val active get() = enabled && offReason == null
 
 	/** Whether how a statement ran decides if it stops; else it stops before it runs. */
-	val stopsAfterwards get() = slowerThanMs != null || onlyIfFailed
+	val stopsAfterwards get() = slowerThanMs != null || onlyIfFailed || rows != null
 
 	/** For one that [stopsAfterwards]. */
 	fun accepts(
 		outcome: StatementOutcome,
 		ranMs: Long,
-	) = (slowerThanMs == null || ranMs > slowerThanMs) && (!onlyIfFailed || outcome.error != null)
+	) = (slowerThanMs == null || ranMs > slowerThanMs) &&
+		(!onlyIfFailed || outcome.error != null) &&
+		(rows == null || outcome.rows?.let { it in rows } == true)
 }
 
 data class PausedStatement(
@@ -258,7 +269,7 @@ interface StrandedListener {
  * Breakpoints on the app's statements, by their text and the tables they use (ADFA-7872). A statement that matches one waits, on the
  * app's own thread and before it starts, until it is resumed or made to fail. Resumed, the app sees only that time
  * has passed, unless the user changed the statement's values ([edit]). It can also stop once more after it ran ([resume]),
- * or stop only then, if it took long or failed ([Breakpoint.stopsAfterwards]).
+ * or stop only then, if it took long, failed or had so many rows ([Breakpoint.stopsAfterwards]).
  *
  * The hook is installed only while a breakpoint is on, so an app without one pays nothing.
  *
@@ -280,6 +291,8 @@ class StatementBreakpoints(
 		sqlite3: Long,
 		sql: String,
 	) -> StatementExplanation = { _, _ -> StatementExplanation(null, emptyList(), null) },
+	/** [StatementOutcome.changedRows] of the statement that has just worked, asked the same way. */
+	private val changedRows: (sqlite3: Long, sql: String) -> Long? = { _, _ -> null },
 	private val onMainThread: () -> Boolean = { false },
 	private val clock: () -> Long = System::currentTimeMillis,
 	private val log: (String, Throwable?) -> Unit = { _, _ -> },
@@ -336,6 +349,9 @@ class StatementBreakpoints(
 	/** The same for [parameterColumns]. */
 	@Volatile private var columnsFailed = false
 
+	/** The same for [changedRows]. */
+	@Volatile private var changesFailed = false
+
 	/** The same for [AppLocks]. */
 	@Volatile private var locksFailed = false
 
@@ -384,6 +400,7 @@ class StatementBreakpoints(
 		recordIfWriteLocked: Boolean = false,
 		slowerThanMs: Long? = null,
 		onlyIfFailed: Boolean = false,
+		rows: LongRange? = null,
 	): Breakpoint =
 		synchronized(lock) {
 			val added =
@@ -396,6 +413,7 @@ class StatementBreakpoints(
 					recordIfWriteLocked,
 					slowerThanMs = slowerThanMs,
 					onlyIfFailed = onlyIfFailed,
+					rows = rows,
 				)
 			replace(breakpoints + added)
 			nextBreakpointId++
@@ -784,12 +802,13 @@ class StatementBreakpoints(
 
 	private fun afterStatement(
 		sqlite3: Long,
-		outcome: StatementOutcome,
+		reported: StatementOutcome,
 	) {
 		val start = started.remove(sqlite3) ?: return
 		val tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start.ns)
 		// A wait that the user's own pause of another statement caused says nothing about this one.
 		val ranMs = (tookMs - (waitedOutMs(sqlite3) - start.waitedOutMs).coerceAtLeast(0)).coerceAtLeast(0)
+		val outcome = if (reported.error == null) reported.copy(changedRows = changedRowsOf(start.statement.sql, sqlite3)) else reported
 		val run = running[sqlite3]
 		val match = if (run == null) start.later.firstOrNull { it.breakpoint.accepts(outcome, ranMs) && isOn(it) } else null
 		if (run == null && match == null) return
@@ -994,6 +1013,18 @@ class StatementBreakpoints(
 			emptyList()
 		}
 	}
+
+	private fun changedRowsOf(
+		sql: String,
+		sqlite3: Long,
+	): Long? =
+		try {
+			changedRows(sqlite3, sql)
+		} catch (t: Throwable) {
+			if (!changesFailed) log("could not tell how many rows a statement changed; logged once", t)
+			changesFailed = true
+			null
+		}
 
 	/**
 	 * An interrupt of the app's thread does not end the wait; the thread finds its flag set afterwards, as without one.

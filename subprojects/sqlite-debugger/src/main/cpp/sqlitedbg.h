@@ -272,6 +272,11 @@ int sqlitedbg_wait_out_pauses(sqlite3 *db, int on);
 // How long db has waited for locks in all because of such pauses, in milliseconds; 0 if the extension does not know db.
 int64_t sqlitedbg_waited_out_ms(sqlite3 *db);
 
+// How many rows sql (UTF-8, ending in 0), the last statement to finish on db, inserted, updated or deleted, without
+// those of triggers and foreign keys. -1 for any other statement, for which sqlite3_changes64 has an earlier one's
+// count, and if the extension does not know db.
+int64_t sqlitedbg_changed_rows(sqlite3 *db, const char *sql);
+
 // Between on 1 and on 0, what runs on the app's connection db is the debugger's and makes no events.
 void sqlitedbg_own_statement(sqlite3 *db, int on);
 

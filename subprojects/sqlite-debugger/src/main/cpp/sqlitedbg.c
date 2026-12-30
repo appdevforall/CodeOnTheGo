@@ -335,8 +335,10 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64
 }
 
 // Whether sql starts with INSERT, UPDATE, DELETE or REPLACE (a leading WITH counts), after whitespace and
-// comments: the statements that set sqlite3_changes64.
-static int is_dml_sql(const char *sql) {
+// comments: the statements that set sqlite3_changes64. with, if not NULL, is set to whether it is WITH, which can also be a
+// SELECT's.
+static int is_dml_sql(const char *sql, int *with) {
+	if (with) *with = 0;
 	if (!sql) return 0;
 	for (;;) {
 		while (*sql == ' ' || *sql == '\t' || *sql == '\n' || *sql == '\r' || *sql == '\f') sql++;
@@ -353,7 +355,10 @@ static int is_dml_sql(const char *sql) {
 	static const char *const words[] = {"INSERT", "UPDATE", "DELETE", "REPLACE", "WITH"};
 	for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
 		size_t n = strlen(words[i]);
-		if (!strncasecmp(sql, words[i], n) && !isalnum((unsigned char)sql[n]) && sql[n] != '_') return 1;
+		if (!strncasecmp(sql, words[i], n) && !isalnum((unsigned char)sql[n]) && sql[n] != '_') {
+			if (with) *with = i == sizeof words / sizeof words[0] - 1;
+			return 1;
+		}
 	}
 	return 0;
 }
@@ -457,7 +462,7 @@ static int trace_cb(unsigned type, void *c, void *p, void *x) {
 						// of its changes, or all of them without sqlite3_changes64 knowing: unknown.
 						if (unfinished) changes = -1;
 						else if (sqlite3_total_changes64(db) == slot->total_changes) changes = 0;
-						else changes = is_dml_sql(sqlite3_sql(stmt)) ? sqlite3_changes64(db) : -1;
+						else changes = is_dml_sql(sqlite3_sql(stmt), NULL) ? sqlite3_changes64(db) : -1;
 					}
 					// A step that returned SQLITE_BUSY before any row also ends in this event, and SQLite
 					// fires no other for the execution that resumes when the lock is free: keep the slot, so
@@ -819,6 +824,18 @@ static int wait_out_pauses(void *p, int count) {
 		cs->waited_out_ns += (to.tv_sec - from.tv_sec) * 1000000000LL + (to.tv_nsec - from.tv_nsec);
 	}
 	return 1;
+}
+
+int64_t sqlitedbg_changed_rows(sqlite3 *db, const char *sql) {
+	int with;
+	if (!find_connection(db) || !is_dml_sql(sql, &with)) return -1;
+	if (with) {
+		sqlite3_stmt *stmt = NULL;
+		int writes = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK && !sqlite3_stmt_readonly(stmt);
+		sqlite3_finalize(stmt);
+		if (!writes) return -1;
+	}
+	return sqlite3_changes64(db);
 }
 
 int64_t sqlitedbg_waited_out_ms(sqlite3 *db) {

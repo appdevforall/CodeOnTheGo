@@ -82,6 +82,7 @@ class DebuggerStartup : ContentProvider() {
 			engine::tableAccess,
 			engine::parameterColumns,
 			engine::explainStatement,
+			engine::changedRows,
 			onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
 			log = { message, t -> Log.w(TAG, message, t) },
 			strandedListener = StrandedCountdown(handler, CountdownWindow(context, screens), StrandedCrash()),
