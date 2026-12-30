@@ -37,6 +37,10 @@ static jstring g_utf8_name;
 // libsqlite3x.so is a build without it, such as requery's own.
 typedef char *(*parse_tree_fn)(sqlite3 *db, const char *sql, int max_bytes, int *rc);
 static parse_tree_fn g_parse_tree;
+// The same for the column each parameter goes with (ADFA-7872)
+typedef int (*parameter_columns_fn)(sqlite3 *db, const void *sql, int bytes,
+                                    void (*fn)(void *context, int parameter, const char *table, const char *column), void *context);
+static parameter_columns_fn g_parameter_columns;
 
 static jclass global_class(JNIEnv *env, const char *name) {
 	jclass local = (*env)->FindClass(env, name);
@@ -82,6 +86,7 @@ static jint bridge_install(JNIEnv *env, jclass cls) {
 	if (!lib) return -1;
 	sqlitedbg_auto_extension_fn auto_extension = (sqlitedbg_auto_extension_fn)dlsym(lib, "sqlite3_auto_extension");
 	g_parse_tree = (parse_tree_fn)dlsym(lib, "cogo_sqlite3_parse_tree");
+	g_parameter_columns = (parameter_columns_fn)dlsym(lib, "cogo_sqlite3_parameter_columns");
 	int rc = auto_extension ? sqlitedbg_install(auto_extension, NULL) : -1;
 	dlclose(lib);
 	return rc;
@@ -298,6 +303,52 @@ done:
 	for (size_t i = 0; i < l.n; i++)
 		for (int k = 0; k < 3; k++) free(l.items[i].text[k]);
 	free(l.items);
+	return result;
+}
+
+typedef struct column_list {
+	char **names;  // table and column of each parameter
+	int n;         // parameters
+	int oom;
+} column_list;
+
+static void collect_column(void *context, int parameter, const char *table, const char *column) {
+	column_list *l = (column_list *)context;
+	if (parameter < 1 || parameter > l->n) return;
+	char **names = l->names + (size_t)(parameter - 1) * 2;
+	if (names[1]) return;  // the first place it is used counts
+	names[0] = table ? strdup(table) : NULL;
+	names[1] = strdup(column);
+	if (!names[1] || (table && !names[0])) l->oom = 1;
+}
+
+// Any error in sql is one the app is about to get itself.
+static jobjectArray bridge_parameter_columns(JNIEnv *env, jclass cls, jlong sqlite, jstring sql, jint count) {
+	(void)cls;
+	if (!g_parameter_columns || count < 0) return NULL;
+	column_list l = {calloc((size_t)count * 2 + 1, sizeof(char *)), count, 0};
+	const jchar *chars = l.names ? (*env)->GetStringChars(env, sql, NULL) : NULL;
+	if (chars) {
+		jsize len = (*env)->GetStringLength(env, sql);
+		g_parameter_columns((sqlite3 *)(intptr_t)sqlite, chars, len * (int)sizeof(jchar), collect_column, &l);
+		(*env)->ReleaseStringChars(env, sql, chars);
+	}
+	jobjectArray result = NULL;
+	if (!chars || l.oom) throw_engine(env, SQLITE_NOMEM, "out of memory");
+	else result = (*env)->NewObjectArray(env, count * 2, g_string, NULL);
+	for (jsize i = 0; l.names && i < count * 2; i++) {
+		if (result && l.names[i]) {
+			jstring s = utf8_string(env, l.names[i], (int)strlen(l.names[i]));
+			if (s) {
+				(*env)->SetObjectArrayElement(env, result, i, s);
+				(*env)->DeleteLocalRef(env, s);
+			} else {
+				result = NULL;  // with the exception pending
+			}
+		}
+		free(l.names[i]);
+	}
+	free(l.names);
 	return result;
 }
 
@@ -1383,6 +1434,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;[[BIIIIJ)[Ljava/lang/Object;", (void *)bridge_execute},
 	    {"parseTree", "(JLjava/lang/String;I)Ljava/lang/String;", (void *)bridge_parse_tree},
 	    {"tableAccess", "(JLjava/lang/String;)[Ljava/lang/Object;", (void *)bridge_table_access},
+	    {"parameterColumns", "(JLjava/lang/String;I)[Ljava/lang/String;", (void *)bridge_parameter_columns},
 	    {"transaction", "(J)I", (void *)bridge_transaction},
 	    {"pauseWithLocks", "(Z)V", (void *)bridge_pause_with_locks},
 	    {"waitOutPauses", "(JZ)V", (void *)bridge_wait_out_pauses},

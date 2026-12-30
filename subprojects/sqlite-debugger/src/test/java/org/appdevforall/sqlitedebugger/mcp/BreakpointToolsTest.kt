@@ -9,6 +9,7 @@ import org.appdevforall.sqlitedebugger.engine.AppLocks
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
+import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementHook
@@ -78,9 +79,10 @@ class BreakpointToolsTest {
 			override fun endAbortedTransaction(sqlite3: Long) = Unit
 		}
 	private val breakpoints =
-		StatementBreakpoints(hook, { _, _ -> accesses }, onMainThread = {
+		StatementBreakpoints(hook, { _, _ -> accesses }, { _, _, _ -> columns }, onMainThread = {
 			true
 		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks)
+	private var columns = emptyList<ParameterColumn?>()
 	private val log = mutableListOf<String>()
 	private val tools = BreakpointTools(breakpoints, TableConditionCheck(engine), { now }, { log += it }).tools().associateBy { it.name }
 
@@ -110,6 +112,24 @@ class BreakpointToolsTest {
 	}
 
 	private fun paused(): JSONArray = call("list_breakpoints").getJSONArray("paused")
+
+	@Test
+	fun eachBoundValueHasItsColumnOrTheSqlAroundIt() {
+		call("set_breakpoint", "sql_pattern" to "limit")
+		columns = listOf(ParameterColumn("foo", "id"), ParameterColumn(null, "b"), null, null)
+		pauseApp("SELECT * FROM foo, (SELECT 1 AS b) WHERE id = ? AND b = ? AND f(id) = ? LIMIT ?", 1L, 2L, 3L, 4L)
+		var s = paused().getJSONObject(0)
+		assertThat(s.getJSONArray("arg_columns").toString()).isEqualTo("""["foo.id","b",null,null]""")
+		assertThat(s.getJSONArray("arg_sql").toString()).isEqualTo("""[null,null,"f(id) = ?","LIMIT ?"]""")
+		call("resume_statement")
+
+		// As with an app whose SQLite cannot tell the columns
+		columns = emptyList()
+		pauseApp("SELECT * FROM foo WHERE id = ? LIMIT 1", 1L)
+		s = paused().getJSONObject(0)
+		assertThat(s.getJSONArray("arg_columns").toString()).isEqualTo("[null]")
+		assertThat(s.getJSONArray("arg_sql").toString()).isEqualTo("""["id = ?"]""")
+	}
 
 	@Test
 	fun aPauseThatHoldsTheWriteLockIsWarnedAboutAndCanBeAborted() {

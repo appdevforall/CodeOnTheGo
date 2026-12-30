@@ -3,6 +3,7 @@ package org.appdevforall.sqlitedebugger.mcp
 import org.appdevforall.sqlitedebugger.StrandedCountdown
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
+import org.appdevforall.sqlitedebugger.engine.ParameterFragments
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementError
@@ -36,7 +37,7 @@ class BreakpointTools(
 
 	companion object {
 		/** The most bound values listed for one paused statement; SQLite allows 32766. */
-		const val MAX_ARGS = 1000
+		const val MAX_ARGS = StatementBreakpoints.MAX_NAMED_ARGS
 
 		private const val LOCK_WARNING =
 			"This statement's transaction holds the database's write lock, so nothing else can write to that database while the " +
@@ -141,7 +142,9 @@ class BreakpointTools(
 					"thread, main_thread (true: the app's screen is frozen), paused_ms, in_transaction, holds_write_lock " +
 					"and lock_warning. Text is cut at " +
 					"${DatabaseTools.MAX_TEXT_BYTES} characters and a BLOB at ${DatabaseTools.MAX_BLOB_BYTES} bytes: sql_truncated and " +
-					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS.",
+					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS. " +
+					"arg_columns has, for each of args, the table.column it is stored in or compared with, or null; arg_sql then has the " +
+					"SQL around it, such as LIMIT ?, with ?2 for the second of several.",
 				readOnly = true,
 			) { listBreakpoints() },
 			tool(
@@ -431,6 +434,8 @@ class BreakpointTools(
 					}
 				}
 			}
+		val columns = args.indices.map { i -> s.argColumns.getOrNull(i)?.let { listOfNotNull(it.table, it.column).joinToString(".") } }
+		val fragments = ParameterFragments.of(s.sql, args.indices.filter { columns[it] == null }.mapTo(mutableSetOf()) { it + 1 })
 		return JSONObject()
 			.put("id", s.id)
 			.put("breakpoint_id", s.breakpointId)
@@ -442,6 +447,8 @@ class BreakpointTools(
 			.put("arg_count", s.argCount)
 			.put("storage_classes", DatabaseTools.storageClasses(args))
 			.put("cut_args", cut)
+			.put("arg_columns", JSONArray(columns.map { it ?: JSONObject.NULL }))
+			.put("arg_sql", JSONArray(args.indices.map { fragments[it + 1] ?: JSONObject.NULL }))
 			.put("thread", s.threadName)
 			.put("main_thread", s.onMainThread)
 			.put("in_transaction", s.transaction.open)

@@ -194,7 +194,7 @@ internal object CredentialProtectedApplicationLoader :
 			} catch (e: CancellationException) {
 				throw e
 			} catch (e: Exception) {
-				logger.error("Could not greet the apps with a SQLite debugger", e)
+				logger.error("Could not greet the apps with a database debugger", e)
 			}
 		}
 	}

@@ -115,6 +115,18 @@ internal object NativeBridge {
 		sql: String,
 	): Array<Any?>
 
+	/**
+	 * For each of [sql]'s first [count] parameters two strings, the table and the column that it is stored in or compared
+	 * with: the table is null for a subquery's or WITH name's column, both are if there is none. Null if the app's SQLite
+	 * cannot tell. Call it as [tableAccess].
+	 */
+	@JvmStatic
+	external fun parameterColumns(
+		sqlite3: Long,
+		sql: String,
+		count: Int,
+	): Array<String?>?
+
 	/** The transaction open on [sqlite3], as `SQLITEDBG_TRANSACTION_` bits. This and the next four: [AppLocks]. */
 	@JvmStatic
 	external fun transaction(sqlite3: Long): Int

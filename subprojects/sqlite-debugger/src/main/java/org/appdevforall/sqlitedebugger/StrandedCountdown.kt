@@ -106,7 +106,7 @@ internal class StrandedCrash(
 		}
 		error =
 			CodeOnTheGoClosedError(
-				"The SQLite debugger ended this app on purpose. An SQL breakpoint had paused a statement, Code on the Go closed, " +
+				"The database debugger ended this app on purpose. An SQL breakpoint had paused a statement, Code on the Go closed, " +
 					"and it did not come back within ${StrandedCountdown.SECONDS} seconds. The paused statement did not run.",
 			)
 	}

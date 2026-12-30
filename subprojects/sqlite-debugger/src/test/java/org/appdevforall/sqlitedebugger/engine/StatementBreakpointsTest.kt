@@ -105,6 +105,11 @@ class StatementBreakpointsTest {
 				check(sqlite3 == 42L)
 				accesses.getValue(sql)
 			},
+			parameterColumns = { sqlite3, sql, count ->
+				check(sqlite3 == 42L)
+				columnsAsked += sql to count
+				parameterColumns()
+			},
 			onMainThread = { false },
 			clock = { 7 },
 			log = { _, t -> logged += t },
@@ -116,6 +121,8 @@ class StatementBreakpointsTest {
 			clientWaitMs = 200,
 			locks = locks,
 		)
+	private val columnsAsked = CopyOnWriteArrayList<Pair<String, Int>>()
+	private var parameterColumns: () -> List<ParameterColumn?> = { emptyList() }
 	private var diskFull = false
 	private val saves = mutableListOf<List<Breakpoint>>()
 
@@ -162,6 +169,44 @@ class StatementBreakpointsTest {
 		assertThat(app.finishes()).isTrue()
 		assertThat(breakpoints.paused()).isEmpty()
 		assertThat(breakpoints.resume(paused.id)).isFalse()
+	}
+
+	@Test
+	fun theColumnsOfTheValuesAreAskedOnlyForAStatementThatPauses() {
+		val columns = listOf(ParameterColumn("foo", "id"), null)
+		parameterColumns = { columns }
+		breakpoints.add(regex("limit"))
+		hook.run("SELECT * FROM foo WHERE id = ?", 1L)
+		assertThat(columnsAsked).isEmpty()
+
+		onAppThread { hook.run("SELECT * FROM foo WHERE id = ? LIMIT ?", 1L, 2L) }
+		assertThat(awaitPaused().single().argColumns).isEqualTo(columns)
+		assertThat(columnsAsked).containsExactly("SELECT * FROM foo WHERE id = ? LIMIT ?" to 2)
+		breakpoints.resumeAll(record = true)
+		assertThat(
+			breakpoints
+				.recorded()
+				.statements
+				.single()
+				.argColumns,
+		).isEqualTo(columns)
+
+		onAppThread { hook.run("SELECT * FROM foo LIMIT 1") }
+		awaitPaused()
+		breakpoints.resumeAll()
+		assertThat(columnsAsked).hasSize(1)
+	}
+
+	@Test
+	fun aFailureToTellTheColumnsIsLoggedOnceAndTheStatementStillPauses() {
+		parameterColumns = { throw DebugEngineException(7, "out of memory") }
+		breakpoints.add(regex("limit"))
+		repeat(2) {
+			onAppThread { hook.run("SELECT * FROM foo LIMIT ?", 1L) }
+			assertThat(awaitPaused().single().argColumns).isEmpty()
+			breakpoints.resumeAll()
+		}
+		assertThat(logged).hasSize(1)
 	}
 
 	/** Runs [sql] as the app does, and returns what the hook threw. */

@@ -155,7 +155,7 @@ class DebuggerEndpointRepository(
 		// Before the read: a report stored after it is answered by storeEndpoint.
 		opened = true
 		return scope.launch {
-			guarded("greet the apps with a SQLite debugger") {
+			guarded("greet the apps with a database debugger") {
 				dao.getReported().forEach { row -> row.token?.let { sendClient(row.applicationId, it) } }
 			}
 		}

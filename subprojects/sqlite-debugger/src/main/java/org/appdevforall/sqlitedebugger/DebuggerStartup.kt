@@ -80,6 +80,7 @@ class DebuggerStartup : ContentProvider() {
 		return StatementBreakpoints(
 			RequeryStatementHook,
 			engine::tableAccess,
+			engine::parameterColumns,
 			onMainThread = { Looper.myLooper() == Looper.getMainLooper() },
 			log = { message, t -> Log.w(TAG, message, t) },
 			strandedListener = StrandedCountdown(handler, CountdownWindow(context, screens), StrandedCrash()),

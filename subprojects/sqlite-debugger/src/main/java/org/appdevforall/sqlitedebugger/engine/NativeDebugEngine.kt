@@ -81,6 +81,16 @@ class NativeDebugEngine : DebugEngine {
 		return verbs.indices.map { TableAccess(TableVerb.entries[verbs[it]], names[it * 3]!!, names[it * 3 + 1], names[it * 3 + 2]) }
 	}
 
+	/** For [StatementBreakpoints], as [tableAccess]. */
+	fun parameterColumns(
+		sqlite3: Long,
+		sql: String,
+		count: Int,
+	): List<ParameterColumn?> {
+		val names = NativeBridge.parameterColumns(sqlite3, sql, count) ?: return emptyList()
+		return List(count) { i -> names[i * 2 + 1]?.let { ParameterColumn(names[i * 2], it) } }
+	}
+
 	override fun setClientConnected(connected: Boolean) = NativeBridge.setClientConnected(connected)
 
 	override fun setRowCapture(

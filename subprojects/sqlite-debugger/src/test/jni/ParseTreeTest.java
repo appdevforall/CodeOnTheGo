@@ -1,9 +1,12 @@
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 import org.appdevforall.sqlitedebugger.engine.DebugEngineException;
 import org.appdevforall.sqlitedebugger.engine.NativeBridge;
 
-/** NativeBridge.parseTree (ADFA-7867). With the argument "none", against a SQLite without the printer; else against ../sqlite-android's. */
+/**
+ * NativeBridge.parseTree (ADFA-7867) and parameterColumns (ADFA-7872). With the argument "none", against a SQLite without them; else against ../sqlite-android's.
+ */
 public class ParseTreeTest {
 	static int failures, checks;
 
@@ -20,9 +23,21 @@ public class ParseTreeTest {
 		if (a.length > 0) {
 			String e = error(srv, "SELECT 1", 65536);
 			check(e.contains("has no parse tree printer"), "a SQLite without the printer: " + e);
+			check(NativeBridge.parameterColumns(app, "SELECT * FROM t WHERE id = ?", 1) == null, "a SQLite that cannot tell the columns");
 		} else {
 			holds(srv, "SELECT s FROM t WHERE id > ? AND s = 'h\u00e9llo \ud83d\ude00'", "SELECT", "ID \"s\"", "AND", "VARIABLE(?,1)",
 					"h\u00e9llo \ud83d\ude00");
+			columns(app, "SELECT * FROM t WHERE id = ? LIMIT ?", 2, "t", "id", null, null);
+			columns(app, "SELECT * FROM (SELECT s AS \u00e9 FROM t) WHERE \u00e9 = ?", 1, null, "\u00e9");
+			// fewer than it has, and more
+			columns(app, "INSERT INTO t VALUES(?, ?)", 1, "t", "id");
+			columns(app, "INSERT INTO t VALUES(?, 'two')", 2, "t", "id", null, null);
+			// an error is the app's to get
+			columns(app, "SELECT nope FROM t WHERE id = ?", 1, null, null);
+			columns(app, "SELECT FROM ?", 1, null, null);
+			// also with the authorizer that tableAccess leaves on the connection
+			NativeBridge.tableAccess(app, "SELECT 1");
+			columns(app, "UPDATE t SET s = ?2 WHERE id = ?1", 2, "t", "id", "t", "s");
 			// writes: prepared on the read-only connection, never run
 			holds(srv, "INSERT INTO t(s) VALUES(:v)", "INSERT", "VARIABLE(:v,1)");
 			holds(srv, "UPDATE t SET s = 'x' WHERE id = 1", "UPDATE", "SET");
@@ -72,6 +87,11 @@ public class ParseTreeTest {
 			return;
 		failures++;
 		System.out.println("FAIL " + what);
+	}
+
+	static void columns(long app, String sql, int count, String... want) throws DebugEngineException {
+		String[] got = NativeBridge.parameterColumns(app, sql, count);
+		check(Arrays.equals(got, want), "the columns of " + sql + ": " + Arrays.toString(got));
 	}
 
 	/** The error of sql's tree, as "code message", or "none". */

@@ -12,7 +12,7 @@ requery's latest release, 3.49.0, ships SQLite 3.49.0, and requery has released 
 - `upstream/aosp/`: three files from AOSP's `external/sqlite` (Apache-2.0) at commit `38878b88`, the one `AOSP_COMMIT` names: Android's phone-number comparison (`PhoneNumberUtils.cpp`, `PhoneNumberUtils.h`, `OldPhoneNumberUtils.cpp`). Its `NOTICE` goes to `META-INF`. See Android's SQL functions.
 - `upstream/sqlite/`: `sqlite3.c`, `sqlite3.h` and `sqlite3ext.h` from the SQLite 3.54.1 amalgamation. SQLite is in the public domain.
 - `patches/`: our changes to requery's files, which `vendor.sh` applies in order. `0001-default-page-size-4096.patch` makes new databases use 4096-byte pages instead of 1024; see Page size. `0002-register-android-functions.patch` turns on, in requery's `nativeOpen`, the call that registers Android's own SQL functions on each connection, which requery left disabled, and points it at ours. `0003-load-extension-c-api-only.patch` makes loading an extension from Java (`customExtensions`) turn on only SQLite's C function for it, not also the SQL function `load_extension()`, which in requery stayed on afterwards and let any SQL run on that database load native code. `0004-statement-hook.patch` adds `SQLiteStatementHook`; see Statement hook.
-- `patches/sqlite/`: our changes to SQLite's own files, applied the same way. `0001-parse-tree.patch` adds `cogo_sqlite3_parse_tree`; see Parse tree.
+- `patches/sqlite/`: our changes to SQLite's own files, applied the same way. `0001-parse-tree.patch` adds `cogo_sqlite3_parse_tree`; see Parse tree. `0002-parameter-columns.patch` adds `cogo_sqlite3_parameter_columns`; see Parameter columns.
 - `src/main/cpp/cogo_android.cpp`: Android's own SQL functions, ported from AOSP's `sqlite3_android.cpp`. See Android's SQL functions.
 - `src/main/cpp/CMakeLists.txt`: the build of `libsqlite3x.so`, with requery's compile options (from its `jni/sqlite/Android.mk`), eight sets of SQLite functions no Android SQLite has, four of Android's own options, and what building with CMake instead of ndk-build needs. See Compile options.
 - `src/main/resources/META-INF/`: requery's license (it has no NOTICE file), AOSP's `external/sqlite` NOTICE and SQLite's public-domain notice, which `vendor.sh` writes and which go into every app that uses the AAR.
@@ -103,9 +103,19 @@ The text comes from SQLite's own printer, which it otherwise compiles only with 
 - The text is for people and models to read. Its format can change with any SQLite version, and it holds memory addresses, so do not parse it or compare two of them.
 - One tree is printed at a time in a process, under SQLite's main mutex. An app that never asks for one pays a NULL check for each statement compiled: no difference showed in a host test of 20,000 prepares. It adds 32 KB to `libsqlite3x.so` on arm64-v8a and 36 KB on armeabi-v7a, or 15 and 17 KB compressed.
 
+## Parameter columns
+
+`cogo_sqlite3_parameter_columns(db, sql, bytes, callback, context)` (ADFA-7872) compiles one statement (UTF-16), does not run it, and calls back with the table and column that each bound parameter goes with. The database debugger shows them beside the values of a paused statement. Nothing in the library calls it, and there is no Java method for it. For `UPDATE foo SET baz = ? WHERE id = ? AND lower(bar) = ?` it reports `foo.baz` and `foo.id`, and nothing for the third.
+
+- A parameter goes with a column if it is stored in it, by INSERT, UPDATE or an upsert, or compared with it, by `=`, `<` and the like, IS, IN, BETWEEN, LIKE, GLOB, MATCH or REGEXP, also inside `nullif()`, `ifnull()`, `coalesce()`, a CAST or a COLLATE. Any other expression around it, such as `? + 1`, leaves it without one.
+- The rowid goes by its INTEGER PRIMARY KEY's name, or `rowid` without one. The table is NULL for a column of a subquery or a WITH name.
+- Not reported: a parameter in a RETURNING clause, in a table function's arguments, after a `*` in the SELECT of an INSERT, or in `CASE column WHEN ?`.
+- A PRAGMA is not compiled, as for the parse tree.
+- It is compiled under `COGO_PARAMETER_COLUMNS`, and adds 3.5 KB to `libsqlite3x.so`. An app that never asks pays a few NULL checks for each statement compiled.
+
 ## Statement hook
 
-`SQLiteStatementHook.install(hook)` (ADFA-7872) has `hook.beforeStatement(databasePath, sql, bindArgs, sqlite3)` called on the app's thread before each statement the app runs. It is for the SQLite debugger's breakpoints: the hook pauses the app by not returning. Nothing in the library installs one, and without one a statement costs one extra read of a field.
+`SQLiteStatementHook.install(hook)` (ADFA-7872) has `hook.beforeStatement(databasePath, sql, bindArgs, sqlite3)` called on the app's thread before each statement the app runs. It is for the database debugger's breakpoints: the hook pauses the app by not returning. Nothing in the library installs one, and without one a statement costs one extra read of a field.
 
 - `SQLiteSession` calls it, not `SQLiteConnection`, whose methods also run a connection's setup PRAGMAs while the connection pool's lock is held: a pause there would stop every thread that uses the database.
 - `sqlite3` is that connection's `sqlite3*`, so the debugger can ask SQLite which tables the statement uses.
@@ -117,7 +127,7 @@ The text comes from SQLite's own printer, which it otherwise compiles only with 
 
 ## Testing
 
-`test.sh` tests the parse tree on a host (gcc), with SQLite built with the options in `CMakeLists.txt`, under AddressSanitizer, UBSan and ThreadSanitizer. `test-sqlite-android.yml` runs it. The rest needs a phone.
+`test.sh` tests the parse tree and the parameter columns on a host (gcc), with SQLite built with the options in `CMakeLists.txt`, under AddressSanitizer, UBSan and ThreadSanitizer. `test-sqlite-android.yml` runs it. The rest needs a phone.
 
 The Android build compiles the library but can't run it: unit tests run on the desktop JVM, which can't load an Android `.so`. `test-sqlite-android.yml` runs `vendor.sh --check` on every pull request that changes this module. What the library does is checked on a phone: `BuildTest` in `src/androidTest` checks the SQLite version, each of the compile options above that adds or turns on something, requery's FTS, R*Tree, JSON and auto-vacuum options, a cursor that reads more rows than one window holds, that `sqlite_dbpage` is absent, and the 4096-byte pages of a new database. `AndroidFunctionsTest` runs AOSP's own phone-number test cases on this library and, on Android 9 and later, on the phone's SQLite (older Android has an older comparator), and checks that `_DELETE_FILE` is absent and that SQL's `load_extension()` stays off. `StatementHookTest` checks what the statement hook sees, that a second writer waits for a paused one, and that an exception in place of a COMMIT leaves no transaction open, or rolls one back when the hook asks. ADFA-7451's Steps to QA check that every database CoGo owns reports `sqlite_version()` 3.54.1 and the index databases `page_size` 4096.
 

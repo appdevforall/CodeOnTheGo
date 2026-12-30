@@ -40,6 +40,13 @@ data class TableAccess(
 	val within: String?,
 )
 
+/** The column a bound value is stored in or compared with. */
+data class ParameterColumn(
+	/** Null if the column is a subquery's or a WITH name's. */
+	val table: String?,
+	val column: String,
+)
+
 /** True of a statement if one of the tables it uses meets every part. */
 data class TableCondition(
 	/** Must match the table's whole name; null for any table. */
@@ -99,6 +106,8 @@ class PausedStatement(
 	val argCount: Int = args.size,
 	/** The indexes of the [args] that were cut short. */
 	val cutArgs: Set<Int> = emptySet(),
+	/** For each of [args], or fewer. Null where SQLite names none; empty if it cannot tell. */
+	val argColumns: List<ParameterColumn?> = emptyList(),
 ) {
 	/** A copy to keep, without the app's own objects and at most [MAX_RECORDED_CHARS] of the text and of the values. */
 	fun recorded(): PausedStatement {
@@ -136,6 +145,7 @@ class PausedStatement(
 			transaction,
 			argCount,
 			cut,
+			argColumns.take(MAX_RECORDED_ARGS),
 		)
 	}
 
@@ -172,6 +182,8 @@ class StatementBreakpoints(
 	private val hook: StatementHook,
 	/** The tables a statement uses, asked on the app's thread with its connection (a `sqlite3*`). */
 	private val tableAccess: (sqlite3: Long, sql: String) -> List<TableAccess>,
+	/** The columns of a statement's first parameters, asked the same way ([PausedStatement.argColumns]). */
+	private val parameterColumns: (sqlite3: Long, sql: String, count: Int) -> List<ParameterColumn?> = { _, _, _ -> emptyList() },
 	private val onMainThread: () -> Boolean = { false },
 	private val clock: () -> Long = System::currentTimeMillis,
 	private val log: (String, Throwable?) -> Unit = { _, _ -> },
@@ -196,6 +208,9 @@ class StatementBreakpoints(
 
 	/** Set at the first statement whose tables SQLite did not tell, or an app's every statement could be logged. */
 	@Volatile private var tablesFailed = false
+
+	/** The same for [parameterColumns]. */
+	@Volatile private var columnsFailed = false
 
 	/** The same for [AppLocks]. */
 	@Volatile private var locksFailed = false
@@ -467,6 +482,7 @@ class StatementBreakpoints(
 		val transaction = transactionOf(sqlite3)
 		val records = breakpoint.recordIfWriteLocked && transaction.writes
 		if (!records && !hasClient()) return
+		val columns = columnsOf(sql, sqlite3, args?.size ?: 0)
 		val main = onMainThread()
 		val pause =
 			synchronized(lock) {
@@ -485,6 +501,7 @@ class StatementBreakpoints(
 						main,
 						clock(),
 						transaction,
+						argColumns = columns,
 					)
 				if (records) {
 					record(statement)
@@ -592,6 +609,21 @@ class StatementBreakpoints(
 			emptyList()
 		}
 
+	private fun columnsOf(
+		sql: String,
+		sqlite3: Long,
+		args: Int,
+	): List<ParameterColumn?> {
+		if (args == 0) return emptyList()
+		return try {
+			parameterColumns(sqlite3, sql, minOf(args, MAX_NAMED_ARGS))
+		} catch (t: Throwable) {
+			if (!columnsFailed) log("could not tell which columns a statement's values go with; logged once", t)
+			columnsFailed = true
+			emptyList()
+		}
+	}
+
 	/**
 	 * An interrupt of the app's thread does not end the wait; the thread finds its flag set afterwards, as without one.
 	 * [deadline] is in System.nanoTime(). Returns whether [latch] opened by then.
@@ -623,7 +655,10 @@ class StatementBreakpoints(
 		/** How many statements the record keeps. */
 		const val MAX_RECORDED = 100
 
-		private const val ABORT_MESSAGE = "the SQLite debugger rolled this transaction back"
+		/** The most bound values of a statement whose columns are looked up. */
+		const val MAX_NAMED_ARGS = 1000
+
+		private const val ABORT_MESSAGE = "the database debugger rolled this transaction back"
 
 		/** requery's own, which it also runs in place of any statement of the app's that begins with such a word. */
 		private const val ROLLBACK = "ROLLBACK;"

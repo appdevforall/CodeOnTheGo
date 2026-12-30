@@ -1,0 +1,263 @@
+--- a/sqlite3.c
++++ b/sqlite3.c
+@@ -18990,6 +18990,11 @@
+ #ifdef COGO_PARSE_TREE
+   sqlite3_str *pCogoTree;       /* Code on the Go: where the parse tree goes, or NULL */
+ #endif
++#ifdef COGO_PARAMETER_COLUMNS
++  /* Code on the Go: see cogo_sqlite3_parameter_columns() */
++  void (*xCogoParam)(void*,int,const char*,const char*);
++  void *pCogoParamCtx;
++#endif
+   u64 nSpill;                   /* TEMP content spilled to disk */
+ #ifdef SQLITE_ENABLE_UNLOCK_NOTIFY
+   /* The following variables are all protected by the STATIC_MAIN
+@@ -22187,6 +22192,11 @@
+ SQLITE_PRIVATE   int cogoTreeBegin(Parse*);
+ SQLITE_PRIVATE   void cogoTreeEnd(void);
+ #endif
++#ifdef COGO_PARAMETER_COLUMNS
++/* Code on the Go: see cogo_sqlite3_parameter_columns() */
++SQLITE_PRIVATE   int cogoParamWanted(Parse*);
++SQLITE_PRIVATE   void cogoParamValue(Parse*, Expr*, Table*, int);
++#endif
+ 
+ SQLITE_PRIVATE void sqlite3SetString(char **, sqlite3*, const char*);
+ SQLITE_PRIVATE void sqlite3ProgressCheck(Parse*);
+@@ -112727,6 +112737,115 @@
+   return WRC_Prune;
+ }
+ 
++#ifdef COGO_PARAMETER_COLUMNS
++/*
++** Code on the Go: true if the columns that go with the parameters of the statement in pParse are
++** wanted. Not for a trigger's program, SQL that SQLite generates itself, or a statement that a
++** virtual table prepares meanwhile.
++*/
++SQLITE_PRIVATE int cogoParamWanted(Parse *pParse){
++  return pParse->db->xCogoParam!=0 && pParse->nested==0
++      && pParse->pToplevel==0 && pParse->pOuterParse==0;
++}
++
++/*
++** The value of pExpr is compared with, or stored in, column iCol of pTab (less than 0: its rowid). If
++** it is a parameter, report the column. +? is what SQLite makes of IN (?), and Room writes nullif(?, 0)
++** for a generated key.
++*/
++SQLITE_PRIVATE void cogoParamValue(Parse *pParse, Expr *pExpr, Table *pTab, int iCol){
++  while( (pExpr = sqlite3ExprSkipCollateAndLikely(pExpr))!=0 ){
++    if( pExpr->op==TK_VARIABLE ){
++      sqlite3 *db = pParse->db;
++      if( iCol<0 ) iCol = pTab->iPKey;
++      /* The name of a subquery's table is one SQLite made up */
++      db->xCogoParam(db->pCogoParamCtx, pExpr->iColumn,
++                     (pTab->tabFlags & TF_Ephemeral)!=0 ? 0 : pTab->zName,
++                     iCol<0 ? "rowid" : pTab->aCol[iCol].zCnName);
++      return;
++    }else if( pExpr->op==TK_UPLUS || pExpr->op==TK_CAST ){
++      pExpr = pExpr->pLeft;
++    }else if( pExpr->op==TK_FUNCTION && ExprUseXList(pExpr) && pExpr->x.pList
++     && (sqlite3StrICmp(pExpr->u.zToken, "nullif")==0
++      || sqlite3StrICmp(pExpr->u.zToken, "ifnull")==0
++      || sqlite3StrICmp(pExpr->u.zToken, "coalesce")==0)
++    ){
++      int i;
++      for(i=0; i<pExpr->x.pList->nExpr; i++){
++        cogoParamValue(pParse, pExpr->x.pList->a[i].pExpr, pTab, iCol);
++      }
++      return;
++    }else{
++      return;
++    }
++  }
++}
++
++/* If pCol is a column, pValue is compared with it. */
++static void cogoParamCompare(Parse *pParse, Expr *pCol, Expr *pValue){
++  pCol = sqlite3ExprSkipCollateAndLikely(pCol);
++  if( pCol && pCol->op==TK_COLUMN && ExprUseYTab(pCol) && pCol->y.pTab ){
++    cogoParamValue(pParse, pValue, pCol->y.pTab, pCol->iColumn);
++  }
++}
++
++/* Walker callback: report the parameters that are compared with a column in pExpr itself. */
++static int cogoParamStep(Walker *pWalker, Expr *pExpr){
++  Parse *pParse = pWalker->pParse;
++  Expr *pL = pExpr->pLeft;
++  Expr *pR = pExpr->pRight;
++  int i;
++  switch( pExpr->op ){
++    case TK_EQ: case TK_NE: case TK_LT: case TK_LE: case TK_GT: case TK_GE:
++    case TK_IS: case TK_ISNOT: {
++      if( pL && pR && pL->op==TK_VECTOR && pR->op==TK_VECTOR ){
++        ExprList *pA = pL->x.pList;
++        ExprList *pB = pR->x.pList;
++        for(i=0; i<pA->nExpr && i<pB->nExpr; i++){
++          cogoParamCompare(pParse, pA->a[i].pExpr, pB->a[i].pExpr);
++          cogoParamCompare(pParse, pB->a[i].pExpr, pA->a[i].pExpr);
++        }
++      }else{
++        cogoParamCompare(pParse, pL, pR);
++        cogoParamCompare(pParse, pR, pL);
++      }
++      break;
++    }
++    case TK_IN: case TK_BETWEEN: {
++      if( ExprUseXList(pExpr) && pExpr->x.pList ){
++        for(i=0; i<pExpr->x.pList->nExpr; i++){
++          cogoParamCompare(pParse, pL, pExpr->x.pList->a[i].pExpr);
++        }
++      }
++      break;
++    }
++    case TK_FUNCTION: {
++      /* "x LIKE y" is like(y, x) by now, and the same for the others */
++      if( ExprUseXList(pExpr) && pExpr->x.pList && pExpr->x.pList->nExpr>=2
++       && (sqlite3StrICmp(pExpr->u.zToken, "like")==0
++        || sqlite3StrICmp(pExpr->u.zToken, "glob")==0
++        || sqlite3StrICmp(pExpr->u.zToken, "match")==0
++        || sqlite3StrICmp(pExpr->u.zToken, "regexp")==0)
++      ){
++        cogoParamCompare(pParse, pExpr->x.pList->a[1].pExpr, pExpr->x.pList->a[0].pExpr);
++      }
++      break;
++    }
++  }
++  return WRC_Continue;
++}
++
++/* Report the parameters in pExpr, whose names are resolved. Its subqueries report their own. */
++static void cogoParamWalk(Parse *pParse, Expr *pExpr){
++  Walker w;
++  if( pParse->nErr || !cogoParamWanted(pParse) ) return;
++  memset(&w, 0, sizeof(w));
++  w.pParse = pParse;
++  w.xExprCallback = cogoParamStep;
++  sqlite3WalkExpr(&w, pExpr);
++}
++#endif /* COGO_PARAMETER_COLUMNS */
++
+ /*
+ ** This routine walks an expression tree and resolves references to
+ ** table columns and result-set columns.  At the same time, do error
+@@ -112807,6 +112926,9 @@
+   testcase( pNC->ncFlags & NC_HasWin );
+   ExprSetProperty(pExpr, pNC->ncFlags & (NC_HasAgg|NC_HasWin) );
+   pNC->ncFlags |= savedHasAgg;
++#ifdef COGO_PARAMETER_COLUMNS
++  cogoParamWalk(w.pParse, pExpr);
++#endif
+   return pNC->nNcErr>0 || w.pParse->nErr>0;
+ }
+ 
+@@ -112857,6 +112979,9 @@
+       pNC->ncFlags &= ~(NC_HasAgg|NC_MinMaxAgg|NC_HasWin|NC_OrderAgg);
+     }
+     if( w.pParse->nErr>0 ) return SQLITE_ERROR;
++#ifdef COGO_PARAMETER_COLUMNS
++    cogoParamWalk(w.pParse, pExpr);
++#endif
+   }
+   pNC->ncFlags |= savedHasAgg;
+   return SQLITE_OK;
+@@ -140101,6 +140226,9 @@
+ #else
+   if( pParse->bHasWith                   /* condition (a) above */
+ #endif
++#ifdef COGO_PARAMETER_COLUMNS
++   || pParse->db->xCogoParam!=0          /* sqlite3Insert() must see every row */
++#endif
+    || pParse->db->init.busy              /* condition (b) above */
+    || sqlite3ExprListIsConstant(pParse, pRow, 1)==0   /* condition (c) above */
+    || (pLeft->pSrc->nSrc==0 &&
+@@ -140536,6 +140664,34 @@
+     }
+   }
+ 
++#ifdef COGO_PARAMETER_COLUMNS
++  if( cogoParamWanted(pParse) ){
++    /* The rows of a VALUES, or the SELECTs of a compound, are linked by pPrior */
++    Select *pRow = pSelect;
++    ExprList *pVal = pList ? pList : (pRow ? pRow->pEList : 0);
++    while( pVal ){
++      int iTab = 0;     /* Without an IDLIST: the next column of pTab */
++      for(i=0; i<pVal->nExpr; i++){
++        Expr *pE = pVal->a[i].pExpr;
++        /* "*" is not expanded yet, so what follows it has no known place */
++        if( pE==0 || pE->op==TK_ASTERISK
++         || (pE->op==TK_DOT && pE->pRight && pE->pRight->op==TK_ASTERISK) ) break;
++        if( pColumn ){
++          if( i>=pColumn->nId ) break;
++          j = sqlite3ColumnIndex(pTab, pColumn->a[i].zName);
++        }else{
++          while( iTab<pTab->nCol && (pTab->aCol[iTab].colFlags & COLFLAG_NOINSERT)!=0 ) iTab++;
++          if( iTab>=pTab->nCol ) break;
++          j = iTab++;
++        }
++        cogoParamValue(pParse, pE, pTab, j);
++      }
++      pRow = pRow ? pRow->pPrior : 0;
++      pVal = pRow ? pRow->pEList : 0;
++    }
++  }
++#endif
++
+   /* Figure out how many columns of data are supplied.  If the data
+   ** is coming from a SELECT statement, then generate a co-routine that
+   ** produces a single row of the SELECT on each invocation.  The
+@@ -145864,6 +146020,10 @@
+   /* It has no tree, and compiling one can change the connection */
+   if( db->pCogoTree && pParse->pOuterParse==0 ) return;
+ #endif
++#ifdef COGO_PARAMETER_COLUMNS
++  /* It has no parameters, and compiling one can change the connection */
++  if( db->xCogoParam && pParse->pOuterParse==0 ) return;
++#endif
+   if( v==0 ) return;
+   sqlite3VdbeRunOnlyOnce(v);
+   pParse->nMem = 2;
+@@ -149673,6 +149833,34 @@
+   assert( rc==SQLITE_OK || ppStmt==0 || *ppStmt==0 );  /* VERIFY: F13021 */
+   return rc;
+ }
++#ifdef COGO_PARAMETER_COLUMNS
++/*
++** Code on the Go: compile the first statement of zSql (UTF-16, nBytes long), without running it, and
++** call xParam for each bound parameter that is stored in a column, or compared with one, with
++** the parameter's number, the table (NULL for a subquery or WITH name) and the column. The names last for the call
++** only. A parameter can be reported more than once, and one in any other place is not reported. Returns
++** what sqlite3_prepare16_v2() returned: with an error, some can have been reported. A PRAGMA is not
++** compiled: SQLite carries out some of them then.
++*/
++SQLITE_API int cogo_sqlite3_parameter_columns(
++  sqlite3 *db,
++  const void *zSql,
++  int nBytes,
++  void (*xParam)(void*,int,const char*,const char*),
++  void *pCtx
++){
++  sqlite3_stmt *pStmt = 0;
++  int rc;
++  sqlite3_mutex_enter(db->mutex);
++  db->xCogoParam = xParam;
++  db->pCogoParamCtx = pCtx;
++  rc = sqlite3_prepare16_v2(db, zSql, nBytes, &pStmt, 0);
++  db->xCogoParam = 0;
++  sqlite3_mutex_leave(db->mutex);
++  sqlite3_finalize(pStmt);
++  return rc;
++}
++#endif
+ 
+ #endif /* SQLITE_OMIT_UTF16 */
+ 
+@@ -161121,6 +161309,9 @@
+         goto update_cleanup;
+       }
+     }
++#ifdef COGO_PARAMETER_COLUMNS
++    if( cogoParamWanted(pParse) ) cogoParamValue(pParse, pChanges->a[i].pExpr, pTab, j);
++#endif
+ #ifndef SQLITE_OMIT_AUTHORIZATION
+     {
+       int rc;

@@ -97,11 +97,12 @@ run_jni () {
 		"$jni/org/appdevforall/sqlitedebugger/engine/DebugEngineException.java" "$jni/Helper.java" "$jni/JniQueryTest.java" "$jni/ParseTreeTest.java"
 	# JniQueryTest's temp directory (its databases, ~80 MB with the 6,000,000-row table) goes under $WORK, which the trap removes
 	LD_LIBRARY_PATH="$out/lib" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/lib" -cp "$out/classes" JniQueryTest
-	# The parse tree (ADFA-7867): this SQLite has no printer, and the one apps get, from ../sqlite-android, has
+	# The parse tree (ADFA-7867) and the parameters' columns (ADFA-7872): this SQLite has neither, and the one apps get,
+	# from ../sqlite-android, has both
 	LD_LIBRARY_PATH="$out/lib" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/lib" -cp "$out/classes" ParseTreeTest none
 	mkdir "$out/tree"
 	cp "$out/lib/libsqlitedbg.so" "$out/lib/libhosthelper.so" "$out/tree/"
-	build gcc -O1 -w -shared -fPIC -DCOGO_PARSE_TREE -DSQLITE_MAX_EXPR_DEPTH=0 -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 \
+	build gcc -O1 -w -shared -fPIC -DCOGO_PARSE_TREE -DCOGO_PARAMETER_COLUMNS -DSQLITE_MAX_EXPR_DEPTH=0 -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 \
 		"$HERE/../sqlite-android/upstream/sqlite/sqlite3.c" -o "$out/tree/libsqlite3x.so" -lpthread -ldl -lm
 	LD_LIBRARY_PATH="$out/tree" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/tree" -cp "$out/classes" ParseTreeTest
 }
