@@ -10,6 +10,7 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import java.io.File;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * The runtime's one component (ADFA-7162). Its {@link #onCreate} runs after the app's {@code Application} is constructed (so its constructor and {@code attachBaseContext} run before the attach) and before {@code Application.onCreate}, the other providers and any activity, and, when CoGo has armed this start, attaches the debugger ({@link DebugStart}). Its {@link #call} is how CoGo arms and ends the process: exported, it reaches a stopped app (the call starts it) and runs on a binder thread even while the main thread is busy. Every method checks the caller with {@link CallerCheck} and serves only a debuggable build; a refusal or an unknown method throws SecurityException. The data methods always throw.
@@ -45,9 +46,14 @@ public final class TargetRuntimeInstaller extends ContentProvider {
 
 	private volatile ProviderCalls calls;
 
+	/** Opens at the first call that was not refused, so one from CoGo: see {@link HiddenStartCrash}. */
+	final CountDownLatch called = new CountDownLatch(1);
+
 	@Override
 	public Bundle call(String method, String arg, Bundle extras) {
-		return calls().call(Binder.getCallingUid(), method, arg);
+		Bundle reply = calls().call(Binder.getCallingUid(), method, arg);
+		called.countDown();
+		return reply;
 	}
 
 	@Override
@@ -70,6 +76,9 @@ public final class TargetRuntimeInstaller extends ContentProvider {
 		// Nothing may reach the app's start-up: an Error would crash it just like an Exception.
 		try {
 			ApplicationInfo info = getContext().getApplicationInfo();
+			if (DebugGate.isDebuggable(info.flags)) {
+				HiddenStartCrash.install(called);
+			}
 			DebugStart.run(new File(info.dataDir), info.flags, System.currentTimeMillis(), JdwpAgent::attach);
 		} catch (Throwable e) {
 			RuntimeLog.w("The CoGo target runtime did not start", e);
