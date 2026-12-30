@@ -211,7 +211,8 @@ class BreakpointTools(
 			tool(
 				"fail_statement",
 				"Make a paused statement fail",
-				"Ends a statement's pause with an error: the statement does not run, and the app gets the exception Android throws " +
+				"Ends a statement's pause with an error: the statement does not run (but a PRAGMA that sets a flag or a cache size " +
+					"already has), and the app gets the exception Android throws " +
 					"for that SQLite error, with the app's own stack trace. An app that does not catch it crashes; " +
 					"SQLiteDatabase.insert() and replace() catch it themselves and return -1. An open " +
 					"transaction stays open, except that full, ioerr and nomem roll it back, as in SQLite: the app loses its changes " +
