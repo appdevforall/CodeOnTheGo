@@ -11,8 +11,9 @@ with each new ticket. Edit it like any other document.
 - Open a pull request with your change. The pull request runs the review on
   the five newest tickets and shows true or false for each one. It posts
   nothing to Slack.
-- A change applies to tickets created after it merges. Tickets that were
-  already reviewed are not reviewed again.
+- A change applies to every ticket reviewed after it merges, including older
+  tickets that were not reviewed yet. Tickets that were already reviewed are
+  not reviewed again.
 -->
 
 You review new Jira tickets for Code on the Go (CoGo), an Android IDE that runs on the phone. Users write, build, and run Android apps on the device, offline. The documentation team must know early about work that changes what users or developers must read.

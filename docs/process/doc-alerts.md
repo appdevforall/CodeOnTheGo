@@ -15,7 +15,7 @@ For each ticket, Claude returns `{needs_docs, types, reason}`, where `types` is 
 
 The documentation team owns the review criteria in [`docs/doc-alerts/ticket-review-criteria.md`](../doc-alerts/ticket-review-criteria.md). The file is plain Markdown: the job sends it to Claude as written, without the editor notes in its `<!-- -->` comment. A pull request that changes it runs the review on the five newest tickets as a dry run. A unit test fails if the file loses one of the four type names.
 
-The watermark, the last reviewed ADFA number, is the file `last-reviewed` on the `doc-alerts-state` branch. The job moves it past a ticket only after that ticket's post succeeds, so a failed run posts no ticket twice and skips none. The first run finds no watermark: it records the newest ticket and posts nothing.
+The watermark, the last reviewed ADFA number, is the file `last-reviewed` on the `doc-alerts-state` branch. The job moves it past a ticket only after that ticket's post succeeds, so no ticket is skipped. Delivery is at least once: the `save` job pushes the watermark after the posts, and if that push fails, the next run posts the same tickets again. The first run finds no watermark: it records the newest ticket and posts nothing.
 
 ## Merge post
 
