@@ -213,7 +213,7 @@ def ask_claude(model, effort, max_tokens, system, prompt, schema):
 			print("Anthropic: the answer did not match the schema", file=sys.stderr)
 			continue
 		if stop != "end_turn":
-			# refusal, max_tokens: the same input gets the same answer again.
+			# refusal, max_tokens: not retried here; ticket review hands the ticket to a person.
 			raise ModelAnswerError(stop)
 		try:
 			return json.loads([b["text"] for b in message["content"] if b["type"] == "text"][-1])

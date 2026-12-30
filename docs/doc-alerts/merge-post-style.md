@@ -15,7 +15,7 @@ inside a short frame that the alert code adds. Edit it like any other document.
   one known commit as a dry run and posts nothing to Slack. Its public log shows
   only counts, so ask a developer to run a local preview if you want to read
   the text that your change produces.
-- A change applies to merges after it merges.
+- A change to this file applies to every push to stage after the change merges.
 -->
 
 ## What counts as user-visible
@@ -24,7 +24,7 @@ user_visible is true when the change alters what a CoGo user sees or does: a scr
 
 ## Description
 
-Tell how the change alters what users see and do, in at most 120 words.
+Tell how the change alters what users see and do, in at most 120 words. The change is on the stage branch, and users do not have it yet. Describe it as a change that comes in the next release.
 
 ## Tooltips
 
