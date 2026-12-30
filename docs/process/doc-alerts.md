@@ -9,7 +9,7 @@ Two GitHub Actions workflows tell the documentation team in Slack `#documentatio
 
 ## Ticket review
 
-The job reads ADFA tickets with a key above the watermark that are at least 10 minutes old, oldest first, at most 50 a run. The wait lets the author write the description, and keeps the watermark from passing a ticket that the search index does not show yet.
+The job reads ADFA tickets with a key above the watermark that are at least 10 minutes old and have no security level, oldest first, at most 50 a run. A ticket with a security level is restricted, so it never goes to Slack or to the public Actions log. The wait lets the author write the description, and keeps the watermark from passing a ticket that the search index does not show yet.
 
 For each ticket, Claude returns `{needs_docs, types, reason}`, where `types` is any of `user_docs`, `release_notes`, `web_marketing` and `internal_dev`. When `needs_docs` is true, the job posts the ticket link, the types and the reason. When it is false, the job does nothing: no message, no Jira comment, no label.
 

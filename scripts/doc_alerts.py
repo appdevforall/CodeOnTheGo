@@ -50,6 +50,8 @@ MAX_DIFF_CHARS = 150_000
 # Only tickets this old: every lower key is old enough to be in the search index, so the
 # watermark cannot pass a ticket the index has yet to show, and its author had time to write it.
 SETTLED = 'created <= "-10m"'
+# A ticket with a security level is restricted: it stays out of Slack and the public Actions log.
+UNRESTRICTED = "project = ADFA AND level is EMPTY"
 TICKETS_PER_RUN = 50
 
 SECTION_CHARS = 3000  # Slack's limit for a section block's text
@@ -336,15 +338,15 @@ def ticket_payload(issue, verdict):
 
 def ticket_review(state, recent):
 	if DRY_RUN:
-		issues = search("project = ADFA ORDER BY key DESC", recent)
+		issues = search(f"{UNRESTRICTED} ORDER BY key DESC", recent)
 	else:
 		last = int(state.read_text()) if state.exists() else None
 		if last is None:
-			top = search(f"project = ADFA AND {SETTLED} ORDER BY key DESC", 1)[0]["key"]
+			top = search(f"{UNRESTRICTED} AND {SETTLED} ORDER BY key DESC", 1)[0]["key"]
 			state.write_text(f"{key_number(top)}\n")
 			print(f"No watermark yet: recorded {top} as the baseline and posted nothing.")
 			return
-		issues = search(f"project = ADFA AND key > ADFA-{last} AND {SETTLED} ORDER BY key ASC", TICKETS_PER_RUN)
+		issues = search(f"{UNRESTRICTED} AND key > ADFA-{last} AND {SETTLED} ORDER BY key ASC", TICKETS_PER_RUN)
 	print(f"{len(issues)} ticket(s) to review.")
 	for issue in sorted(issues, key=lambda i: key_number(i["key"])):
 		verdict = triage(issue)
