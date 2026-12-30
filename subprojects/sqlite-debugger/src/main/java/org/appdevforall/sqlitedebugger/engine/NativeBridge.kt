@@ -152,6 +152,9 @@ internal object NativeBridge {
 	)
 
 	@JvmStatic
+	external fun waitedOutMs(sqlite3: Long): Long
+
+	@JvmStatic
 	external fun abortTransaction(sqlite3: Long)
 
 	@JvmStatic

@@ -91,6 +91,7 @@ typedef struct conn_state {
 	int waits_out_pauses;
 	int busy_timeout_ms;  // the app's, which wait_out_pauses keeps to
 	int busy_naps, busy_slept_ms;
+	int64_t waited_out_ns;  // slept so far because of a pause
 	int own_statement;  // the extension's, on the app's connection: not an event
 } conn_state;
 
@@ -796,10 +797,11 @@ void sqlitedbg_pause_with_locks(int begins) { __atomic_add_fetch(&g_pauses_with_
 static int wait_out_pauses(void *p, int count) {
 	static const int naps_ms[] = {1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100};
 	conn_state *cs = (conn_state *)p;
-	int nap;
+	int nap, in_pause = 0;
 	if (__atomic_load_n(&g_pauses_with_locks, __ATOMIC_RELAXED) > 0) {
 		cs->busy_naps = cs->busy_slept_ms = 0;
 		nap = 20;
+		in_pause = 1;
 	} else {
 		if (count == 0) cs->busy_naps = cs->busy_slept_ms = 0;
 		int last = (int)(sizeof naps_ms / sizeof naps_ms[0]) - 1;
@@ -809,9 +811,19 @@ static int wait_out_pauses(void *p, int count) {
 		cs->busy_slept_ms += nap;
 	}
 	// Not sqlite3_sleep: it sleeps whole seconds in a build without HAVE_USLEEP.
-	struct timespec ts = {0, nap * 1000000L};
+	struct timespec ts = {0, nap * 1000000L}, from, to;
+	if (in_pause) clock_gettime(CLOCK_MONOTONIC, &from);
 	nanosleep(&ts, NULL);
+	if (in_pause) {
+		clock_gettime(CLOCK_MONOTONIC, &to);
+		cs->waited_out_ns += (to.tv_sec - from.tv_sec) * 1000000000LL + (to.tv_nsec - from.tv_nsec);
+	}
 	return 1;
+}
+
+int64_t sqlitedbg_waited_out_ms(sqlite3 *db) {
+	conn_state *cs = find_connection(db);
+	return cs ? cs->waited_out_ns / 1000000 : 0;
 }
 
 static int exec_own(conn_state *cs, const char *sql) {

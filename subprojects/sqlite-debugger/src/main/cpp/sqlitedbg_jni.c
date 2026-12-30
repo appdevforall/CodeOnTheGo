@@ -217,6 +217,12 @@ static void bridge_wait_out_pauses(JNIEnv *env, jclass cls, jlong sqlite, jboole
 	if (rc != SQLITE_OK) throw_engine(env, rc, "could not set how the connection waits for a lock");
 }
 
+static jlong bridge_waited_out_ms(JNIEnv *env, jclass cls, jlong sqlite) {
+	(void)env;
+	(void)cls;
+	return sqlitedbg_waited_out_ms((sqlite3 *)(intptr_t)sqlite);
+}
+
 static void bridge_abort_transaction(JNIEnv *env, jclass cls, jlong sqlite) {
 	(void)cls;
 	int rc = sqlitedbg_abort_transaction((sqlite3 *)(intptr_t)sqlite);
@@ -1512,6 +1518,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"transaction", "(J)I", (void *)bridge_transaction},
 	    {"pauseWithLocks", "(Z)V", (void *)bridge_pause_with_locks},
 	    {"waitOutPauses", "(JZ)V", (void *)bridge_wait_out_pauses},
+	    {"waitedOutMs", "(J)J", (void *)bridge_waited_out_ms},
 	    {"abortTransaction", "(J)V", (void *)bridge_abort_transaction},
 	    {"endAbortedTransaction", "(J)V", (void *)bridge_end_aborted_transaction},
 	    {"interrupt", "(J)Z", (void *)bridge_interrupt},

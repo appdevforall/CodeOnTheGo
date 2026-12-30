@@ -59,7 +59,7 @@ class BreakpointTools(
 				"set_breakpoint",
 				"Set an SQL breakpoint",
 				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, column_pattern, " +
-					"table_verbs; at least one), before the statement runs, until " +
+					"table_verbs, slower_than_ms; at least one), before the statement runs, or after it with slower_than_ms, until " +
 					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, " +
 					"and Android can end the app unless it is chosen under Select debug app in the phone's Developer options. " +
 					"While a statement waits, other statements that need its connection wait too. One paused inside a " +
@@ -115,6 +115,16 @@ class BreakpointTools(
 											"Without table_pattern: to any table. Default: all, or read and update with column_pattern.",
 									),
 							).put(
+								"slower_than_ms",
+								prop(
+									"integer",
+									"Pause only a statement that took longer than this many milliseconds (1 to " +
+										"${BreakpointJson.MAX_SLOWER_THAN_MS}), and only after it has run, before the app gets the " +
+										"result; outcome in list_breakpoints has ran_ms. What it changed is already done. For a query it " +
+										"is the time to count its rows. Waiting for a lock counts, except while a " +
+										"statement the debugger has paused holds one, in any database. Default: pause before the statement runs, whatever it takes.",
+								),
+							).put(
 								"auto_resume_seconds",
 								prop(
 									"integer",
@@ -148,9 +158,10 @@ class BreakpointTools(
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS. " +
 					"arg_columns has, for each of args, the table.column it is stored in or compared with, or null; arg_sql then has the " +
 					"SQL around it, such as LIMIT ?, with ?2 for the second of several. edited_args (indexes into args) are the values " +
-					"set_statement_args changed. outcome is null until the statement has run; after resume_statement with stop_after " +
-					"it has ran_ms, error (the exception the app is about to get, or null) and, if the statement gave a number, one " +
-					"of changed_rows, inserted_row_id (-1: none), rows (how many a query has; not when its cursor goes back to its " +
+					"set_statement_args changed. outcome is null until the statement has run; after resume_statement with stop_after, or " +
+					"at a breakpoint with slower_than_ms, it has ran_ms, error (the exception the app is about to get, or null) " +
+					"and, if the statement gave a number, one of changed_rows, inserted_row_id (-1: none), " +
+					"rows (how many a query has; not when its cursor goes back to its " +
 					"start) or value (what a query for one number returned). " +
 					"pragma_warning, if not null, says that a paused PRAGMA has already changed its setting.",
 				readOnly = true,
@@ -185,7 +196,8 @@ class BreakpointTools(
 					"tree is SQLite's parse tree as text: how AND, OR and NOT group and what each clause holds. VARIABLE(?,2) is the " +
 					"second bound value, index 1 in args. Unlike explain_query_plan, this works while the statement keeps the " +
 					"database locked, and with temporary tables and the app's own SQL functions. " +
-					"error, if not null, is why SQLite cannot compile the statement, which the app gets when it resumes, or why the tree " +
+					"error, if not null, is why SQLite cannot compile the statement, which the app gets when it resumes " +
+					"unless the statement has already run (outcome is not null), or why the tree " +
 					"or the plan is missing. Only SELECT, INSERT, UPDATE, DELETE and CREATE TABLE ... AS can be explained.",
 				idSchema("The paused statement's id, from list_breakpoints."),
 				readOnly = true,
@@ -361,6 +373,7 @@ class BreakpointTools(
 					condition.autoResumeMs,
 					condition.includeLibraryDatabases,
 					condition.recordIfWriteLocked,
+					condition.slowerThanMs,
 				)
 			}
 		return changed(breakpoint, warning)

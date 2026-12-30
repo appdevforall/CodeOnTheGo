@@ -77,6 +77,8 @@ class BreakpointToolsTest {
 				on: Boolean,
 			) = Unit
 
+			override fun waitedOutMs(sqlite3: Long) = 0L
+
 			override fun abortTransaction(sqlite3: Long) {
 				transaction = TransactionState(open = true)
 			}
@@ -115,6 +117,7 @@ class BreakpointToolsTest {
 		val app =
 			thread(isDaemon = true, name = "app") {
 				ranWith = callback!!.before("/data/a.db", sql, arrayOf(*args), 1L)
+				Thread.sleep(runMs)
 				callback?.after(1L, outcome)
 			}
 		while (breakpoints.paused().size == before && app.isAlive) Thread.sleep(2)
@@ -122,6 +125,8 @@ class BreakpointToolsTest {
 	}
 
 	@Volatile private var ranWith: Array<Any?>? = null
+
+	@Volatile private var runMs = 0L
 
 	@Volatile private var outcome = StatementOutcome(null, 0, null)
 
@@ -165,6 +170,23 @@ class BreakpointToolsTest {
 			val recorded = call("get_recorded_statements", "clear" to true).getJSONArray("recorded").getJSONObject(0)
 			assertThat(recorded.getJSONObject("outcome").getLong(key)).isEqualTo(5_000_000_000)
 		}
+	}
+
+	@Test
+	fun aTimeLimitAloneStopsASlowStatementAfterItRan() {
+		val set = call("set_breakpoint", "slower_than_ms" to 20)
+		assertThat(set.getInt("slower_than_ms")).isEqualTo(20)
+		assertThat(set.isNull("sql_pattern")).isTrue()
+		runMs = 40
+		val app = pauseApp("SELECT 1")
+		val outcome = paused().getJSONObject(0).getJSONObject("outcome")
+		assertThat(outcome.getLong("ran_ms")).isAtLeast(40)
+		call("resume_statement")
+		app.join(10_000)
+		assertThat(app.isAlive).isFalse()
+
+		assertThat(error("set_breakpoint", "sql_pattern" to "x", "slower_than_ms" to 0)).contains("slower_than_ms")
+		assertThat(error("set_breakpoint")).contains("slower_than_ms")
 	}
 
 	@Test

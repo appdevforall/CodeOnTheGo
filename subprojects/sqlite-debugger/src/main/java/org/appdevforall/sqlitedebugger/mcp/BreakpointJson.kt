@@ -12,6 +12,8 @@ import java.util.regex.PatternSyntaxException
 internal object BreakpointJson {
 	const val MAX_AUTO_RESUME_SECONDS = 3600L
 
+	const val MAX_SLOWER_THAN_MS = 3_600_000L
+
 	/** The values of if_write_locked. */
 	const val PAUSE = "pause"
 	const val RECORD = "record"
@@ -27,6 +29,7 @@ internal object BreakpointJson {
 		val autoResumeMs: Long?,
 		val includeLibraryDatabases: Boolean,
 		val recordIfWriteLocked: Boolean,
+		val slowerThanMs: Long?,
 	)
 
 	/** @throws McpToolError if [args] are not what set_breakpoint takes. */
@@ -35,8 +38,12 @@ internal object BreakpointJson {
 		val tableName = patternArg(args, "table_pattern")
 		val column = patternArg(args, "column_pattern")
 		val verbs = verbsArg(args)
-		if (sql == null && tableName == null && column == null && verbs == null) {
-			throw McpToolError("Give a sql_pattern, table_pattern, column_pattern or table_verbs; sql_pattern .* matches everything.")
+		// 0, below the least allowed, stands for none given. The same for the seconds.
+		val slowerThanMs = intArg(args, "slower_than_ms", 0, 1, MAX_SLOWER_THAN_MS)
+		if (sql == null && tableName == null && column == null && verbs == null && slowerThanMs == 0L) {
+			throw McpToolError(
+				"Give a sql_pattern, table_pattern, column_pattern, table_verbs or slower_than_ms; sql_pattern .* matches everything.",
+			)
 		}
 		if (column != null && verbs != null && !TableCondition.COLUMN_VERBS.containsAll(verbs)) {
 			throw McpToolError("column_pattern works only with the verbs read and update: the others concern whole rows or the table.")
@@ -44,7 +51,6 @@ internal object BreakpointJson {
 		val allVerbs = if (column == null) TableVerb.entries.toSet() else TableCondition.COLUMN_VERBS
 		val table =
 			if (tableName == null && column == null && verbs == null) null else TableCondition(tableName, verbs ?: allVerbs, column)
-		// 0, below the least allowed, stands for none given.
 		val seconds = intArg(args, "auto_resume_seconds", 0, 1, MAX_AUTO_RESUME_SECONDS)
 		val includeLibraries = booleanArg(args, "include_library_databases")
 		val record =
@@ -53,7 +59,14 @@ internal object BreakpointJson {
 				RECORD -> true
 				else -> throw McpToolError("if_write_locked cannot be $choice; use $PAUSE or $RECORD.")
 			}
-		return Condition(sql, table, if (seconds == 0L) null else seconds * 1000, includeLibraries, record)
+		return Condition(
+			sql,
+			table,
+			if (seconds == 0L) null else seconds * 1000,
+			includeLibraries,
+			record,
+			if (slowerThanMs == 0L) null else slowerThanMs,
+		)
 	}
 
 	fun encodeList(breakpoints: List<Breakpoint>): String {
@@ -78,6 +91,7 @@ internal object BreakpointJson {
 				c.includeLibraryDatabases,
 				c.recordIfWriteLocked,
 				entry.getBoolean("enabled"),
+				slowerThanMs = c.slowerThanMs,
 			)
 		}
 	}
@@ -89,6 +103,7 @@ internal object BreakpointJson {
 			.put("table_pattern", b.table?.name?.pattern ?: JSONObject.NULL)
 			.put("column_pattern", b.table?.column?.pattern ?: JSONObject.NULL)
 			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
+			.put("slower_than_ms", b.slowerThanMs ?: JSONObject.NULL)
 			.put("auto_resume_seconds", b.autoResumeMs?.let { it / 1000 } ?: JSONObject.NULL)
 			.put("include_library_databases", b.includeLibraryDatabases)
 			.put("if_write_locked", if (b.recordIfWriteLocked) RECORD else PAUSE)

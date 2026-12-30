@@ -269,6 +269,9 @@ void sqlitedbg_pause_with_locks(int begins);
 // Returns SQLITE_NOTFOUND if the extension does not know db, or what SQLite returned.
 int sqlitedbg_wait_out_pauses(sqlite3 *db, int on);
 
+// How long db has waited for locks in all because of such pauses, in milliseconds; 0 if the extension does not know db.
+int64_t sqlitedbg_waited_out_ms(sqlite3 *db);
+
 // Between on 1 and on 0, what runs on the app's connection db is the debugger's and makes no events.
 void sqlitedbg_own_statement(sqlite3 *db, int on);
 

@@ -2907,6 +2907,7 @@ static void test_pauses_and_locks(void) {
 	write_once(&w);
 	CHECK_EQ(w.rc, SQLITE_BUSY);
 	CHECK(w.waited_ms >= 190 && w.waited_ms < 2000);
+	CHECK_EQ(sqlitedbg_waited_out_ms(b), 0);
 
 	// in a pause it waits on, and has the whole timeout left after it
 	sqlitedbg_pause_with_locks(1);
@@ -2921,6 +2922,10 @@ static void test_pauses_and_locks(void) {
 	pthread_join(t, NULL);
 	CHECK_EQ(w.rc, SQLITE_OK);
 	CHECK(w.waited_ms >= 900);
+	// only the pause counts, not the wait after it
+	int64_t waited_out = sqlitedbg_waited_out_ms(b);
+	CHECK(waited_out >= 800 && waited_out <= w.waited_ms - 40);
+	CHECK_EQ(sqlitedbg_waited_out_ms(a), 0);
 
 	// the app's timeout comes back, also one it changed meanwhile
 	CHECK_EQ(sqlitedbg_wait_out_pauses(b, 0), SQLITE_OK);

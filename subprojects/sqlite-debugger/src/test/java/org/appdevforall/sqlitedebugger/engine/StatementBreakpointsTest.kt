@@ -27,8 +27,12 @@ class StatementBreakpointsTest {
 			val own = arrayOf(*args)
 			appArgs = own
 			ranWith = callback?.before(database, sql, own, SQLITE3) ?: own
+			running()
 			callback?.after(SQLITE3, outcome)
 		}
+
+		/** What happens while a statement runs. */
+		@Volatile var running: () -> Unit = {}
 
 		/** What a statement that ran ends with. */
 		@Volatile var outcome = StatementOutcome(null, 0, null)
@@ -63,6 +67,10 @@ class StatementBreakpointsTest {
 			check(sqlite3 == SQLITE3)
 			calls += "wait $on"
 		}
+
+		@Volatile var waitedOut = 0L
+
+		override fun waitedOutMs(sqlite3: Long) = waitedOut
 
 		override fun abortTransaction(sqlite3: Long) {
 			calls += "abort"
@@ -710,6 +718,177 @@ class StatementBreakpointsTest {
 		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
 		assertThat(app.finishes()).isTrue()
 		assertThat(stranded).isEmpty()
+	}
+
+	private val slow = { Thread.sleep(80) }
+
+	@Test
+	fun aSlowStatementStopsOnlyAfterItRan() {
+		val breakpoint = breakpoints.add(regex("update"), slowerThanMs = 50)
+		hook.outcome = StatementOutcome(ResultKind.CHANGED_ROWS, 3, null)
+		var pausedBefore: Int? = null
+		hook.running = {
+			pausedBefore = breakpoints.paused().size
+			// Nothing is compiled for a statement that may turn out to be fast.
+			assertThat(explained).isEmpty()
+			locks.state = WRITING
+			slow()
+		}
+		parameterColumns = { listOf(ParameterColumn("bar", "name")) }
+		val app = onAppThread { hook.run(update, 1L) }
+
+		val statement = awaitPaused().single()
+		assertThat(pausedBefore).isEqualTo(0)
+		assertThat(statement.id).isEqualTo(1)
+		assertThat(statement.breakpointId).isEqualTo(breakpoint.id)
+		assertThat(statement.sql).isEqualTo(update)
+		assertThat(statement.database).isEqualTo("/data/a.db")
+		assertThat(statement.args).containsExactly(1L)
+		assertThat(statement.argColumns).containsExactly(ParameterColumn("bar", "name"))
+		assertThat(statement.explanation?.plan).isEqualTo(PLAN)
+		assertThat(statement.outcome).isEqualTo(hook.outcome)
+		assertThat(statement.ranMs).isAtLeast(80)
+		assertThat(statement.transaction).isEqualTo(WRITING)
+		assertThat(statement.pausedAtMs).isEqualTo(7)
+		breakpoints.resume(statement.id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aFastStatementOrAnotherOneDoesNotStop() {
+		breakpoints.add(regex("update"), slowerThanMs = 5_000)
+		breakpoints.add(regex("delete"), slowerThanMs = 1)
+		hook.running = slow
+		assertThat(onAppThread { hook.run(update) }.finishes()).isTrue()
+		assertThat(explained).isEmpty()
+	}
+
+	@Test
+	fun aWaitForThePauseOfAnotherStatementDoesNotCount() {
+		breakpoints.add(slowerThanMs = 50)
+		locks.waitedOut = 1_000
+		hook.running = {
+			slow()
+			locks.waitedOut += 10_000
+		}
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+	}
+
+	@Test
+	fun theTimeAStatementPausedBeforeDoesNotCountAndItsSlowRunStopsItAgain() {
+		breakpoints.add(regex("select"))
+		val timed = breakpoints.add(slowerThanMs = 50)
+		var app = onAppThread { hook.run("SELECT 1", 1L) }
+		awaitPaused()
+		Thread.sleep(80)
+		breakpoints.resume(breakpoints.paused().single().id)
+		assertThat(app.finishes()).isTrue()
+
+		hook.running = slow
+		app = onAppThread { hook.run("SELECT 1", 1L) }
+		val before = awaitPaused().single()
+		breakpoints.edit(before.id, mapOf(0 to 2L))
+		breakpoints.resume(before.id)
+		val after = awaitOutcome()
+		assertThat(after.id).isEqualTo(before.id)
+		assertThat(after.breakpointId).isEqualTo(timed.id)
+		assertThat(after.args).containsExactly(2L)
+		assertThat(after.editedArgs).containsExactly(0)
+		assertThat(explained).hasSize(2)
+		breakpoints.resume(after.id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun theTablesOfASlowStatementAreAskedBeforeItRunsAsItCanDropThem() {
+		breakpoints.add(table = TableCondition(regex("bar"), setOf(TableVerb.INSERT)), slowerThanMs = 50)
+		hook.running = {
+			check(asked.size == 1)
+			slow()
+		}
+		val app = onAppThread { hook.run(copy) }
+		assertThat(awaitPaused().single().access).isEqualTo(TableAccess(TableVerb.INSERT, "bar", null, null))
+		assertThat(asked).hasSize(1)
+		breakpoints.resumeAll()
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aTimedBreakpointRemovedWhileItsStatementRunsDoesNotStopIt() {
+		val breakpoint = breakpoints.add(slowerThanMs = 50)
+		// Keeps the hook
+		breakpoints.add(regex("delete"))
+		hook.running = {
+			breakpoints.remove(breakpoint.id)
+			slow()
+		}
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+	}
+
+	@Test
+	fun anotherTimeLimitStopsAStatementIfTheFirstWasRemovedWhileItRan() {
+		val removed = breakpoints.add(slowerThanMs = 50)
+		val left = breakpoints.add(slowerThanMs = 60)
+		hook.running = {
+			breakpoints.remove(removed.id)
+			slow()
+		}
+		val app = onAppThread { hook.run("SELECT 1") }
+		val paused = awaitPaused().single()
+		assertThat(paused.breakpointId).isEqualTo(left.id)
+		breakpoints.resume(paused.id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aRestoredTimeLimitTurnedOnWhileItsStatementRunsStillStopsIt() {
+		val saved = breakpoints.add(slowerThanMs = 50)
+		breakpoints.remove(saved.id)
+		breakpoints.restore(listOf(saved))
+		breakpoints.clientSeen()
+		hook.running = {
+			breakpoints.setEnabled(saved.id, true)
+			slow()
+		}
+		val app = onAppThread { hook.run("SELECT 1") }
+		breakpoints.resume(awaitPaused().single().id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun resumingAllDoesNotTurnATimeLimitOff() {
+		breakpoints.add(slowerThanMs = 50)
+		hook.running = {
+			breakpoints.resumeAll()
+			slow()
+		}
+		val app = onAppThread { hook.run("SELECT 1") }
+		breakpoints.resume(awaitPaused().single().id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aSlowStatementIsRecordedInsteadIfItsTransactionStillHoldsTheWriteLock() {
+		breakpoints.add(slowerThanMs = 50, recordIfWriteLocked = true)
+		locks.state = WRITING
+		hook.running = slow
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+		assertThat(
+			breakpoints
+				.recorded()
+				.statements
+				.single()
+				.outcome,
+		).isEqualTo(hook.outcome)
+
+		// A commit no longer holds it when it ends.
+		hook.running = {
+			slow()
+			locks.state = TransactionState()
+		}
+		val app = onAppThread { hook.run("COMMIT;") }
+		breakpoints.resume(awaitPaused().single().id)
+		assertThat(app.finishes()).isTrue()
 	}
 
 	@Test

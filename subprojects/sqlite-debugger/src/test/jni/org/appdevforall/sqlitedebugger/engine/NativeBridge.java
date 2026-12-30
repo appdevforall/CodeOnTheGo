@@ -45,6 +45,8 @@ public final class NativeBridge {
 
 	public static native int transaction(long sqlite3);
 
+	public static native long waitedOutMs(long sqlite3);
+
 	public static native void waitOutPauses(long sqlite3, boolean on) throws DebugEngineException;
 
 	private NativeBridge() {}

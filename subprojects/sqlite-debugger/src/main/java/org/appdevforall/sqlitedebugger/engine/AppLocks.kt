@@ -29,6 +29,9 @@ interface AppLocks {
 		on: Boolean,
 	)
 
+	/** How long [sqlite3] has waited in all because of such pauses. */
+	fun waitedOutMs(sqlite3: Long): Long
+
 	/** Rolls the open transaction back and leaves an empty one, without a lock, for the app to end. */
 	fun abortTransaction(sqlite3: Long)
 
@@ -53,6 +56,8 @@ object NativeAppLocks : AppLocks {
 		sqlite3: Long,
 		on: Boolean,
 	) = NativeBridge.waitOutPauses(sqlite3, on)
+
+	override fun waitedOutMs(sqlite3: Long) = NativeBridge.waitedOutMs(sqlite3)
 
 	override fun abortTransaction(sqlite3: Long) = NativeBridge.abortTransaction(sqlite3)
 

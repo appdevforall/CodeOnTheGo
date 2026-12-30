@@ -1487,6 +1487,8 @@ public class JniQueryTest {
 		NativeBridge.abortTransaction(a);
 		writer.join(10000);
 		eq(rc[0], 0, "locks: and writes once a's transaction is aborted");
+		check(NativeBridge.waitedOutMs(b) >= 400, "locks: b's wait for the pause is counted");
+		eq(NativeBridge.waitedOutMs(a), 0L, "locks: a had none");
 		NativeBridge.pauseWithLocks(false);
 		eq(NativeBridge.transaction(a), 1, "locks: a still has one to end");
 		eq(Helper.exec(a, "ROLLBACK"), 0, "locks: and ends it");
