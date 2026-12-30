@@ -209,6 +209,10 @@ data class PausedStatement(
 	val outcome: StatementOutcome? = null,
 	/** How long it ran; 0 without an [outcome]. */
 	val ranMs: Long = 0,
+	/** It has changed something that the user can still undo. */
+	val canUndo: Boolean = false,
+	/** The user undid it as it was recorded. */
+	val undone: Boolean = false,
 ) {
 	/** With [edits], by index, in place of the app's values [appArgs]. */
 	fun withEdits(
@@ -246,6 +250,7 @@ data class PausedStatement(
 			argColumns = argColumns.take(MAX_RECORDED_ARGS),
 			editedArgs = editedArgs.filterTo(mutableSetOf()) { it < MAX_RECORDED_ARGS },
 			explanation = null,
+			canUndo = false,
 			outcome = outcome?.copy(error = outcome.error?.take(MAX_RECORDED_CHARS)),
 		)
 	}
@@ -318,6 +323,9 @@ class StatementBreakpoints(
 
 		/** Roll the transaction back first. */
 		var aborts = false
+
+		/** Take back what the statement changed, if it can be ([PausedStatement.canUndo]). */
+		var undoes = false
 	}
 
 	private class Run(
@@ -339,7 +347,11 @@ class StatementBreakpoints(
 		val later: List<Match>,
 		/** [AppLocks.waitedOutMs] then. */
 		val waitedOutMs: Long,
+		/** [AppLocks.beginUndo] has worked for it, or may yet, so its end must not be missed. */
+		@Volatile var undo: Boolean,
 	) {
+		/** How many statements run now inside this one, as from an SQL function of the app's. Used only on its thread. */
+		var nested = 0
 		val ns = System.nanoTime()
 	}
 
@@ -497,10 +509,11 @@ class StatementBreakpoints(
 
 	/**
 	 * Call with [lock] held. Without a breakpoint the hook is still needed to fail the statements of an aborted
-	 * transaction, and to stop after one that runs.
+	 * transaction, to stop after one that runs, and to end [AppLocks.beginUndo].
 	 */
 	private fun removeUnusedHook() {
 		if (!hookInstalled || aborted.isNotEmpty() || running.isNotEmpty() || breakpoints.any { it.active }) return
+		if (started.values.any { it.undo }) return
 		hook.install(null)
 		hookInstalled = false
 		// Nobody is told any more that they end.
@@ -529,15 +542,18 @@ class StatementBreakpoints(
 	/**
 	 * Returns false if no such statement is paused. With [record] it is also kept in the record. With [stopAfter] it
 	 * pauses again when it has run, with the same id and its [PausedStatement.outcome], before the app gets that; no
-	 * effect on one that has.
+	 * effect on one that has. With [undo] what it changed is taken back, though the app gets its outcome; no effect on one
+	 * without [PausedStatement.canUndo].
 	 */
 	fun resume(
 		id: Long,
 		record: Boolean = false,
 		stopAfter: Boolean = false,
+		undo: Boolean = false,
 	): Boolean =
 		release(id) {
-			if (record) record(it.statement)
+			it.undoes = undo
+			if (record) record(it.statement.copy(undone = undo && it.statement.canUndo))
 			if (stopAfter && it.statement.outcome == null) {
 				// Here and not on the app's thread, or a resumeAll before that wakes up would miss it.
 				running = running + (it.sqlite3 to Run(it.statement, it.autoResumeMs))
@@ -569,13 +585,18 @@ class StatementBreakpoints(
 
 	/**
 	 * Ends the pause with an exception in the app; the statement does not run, or if it has, the app gets this in place of
-	 * its outcome and what it changed stays. [failure] is called on the app's thread, so that the exception has its stack
-	 * trace. Returns false if no such statement is paused.
+	 * its outcome, and what it changed stays unless [undo] and [PausedStatement.canUndo]. [failure] is called on the app's
+	 * thread, so that the exception has its stack trace. Returns false if no such statement is paused.
 	 */
 	fun fail(
 		id: Long,
+		undo: Boolean = true,
 		failure: () -> RuntimeException,
-	): Boolean = release(id) { it.failure = failure }
+	): Boolean =
+		release(id) {
+			it.undoes = undo
+			it.failure = failure
+		}
 
 	/**
 	 * Ends the pause of a statement inside a transaction and rolls that back, which frees its locks. The statement does not
@@ -648,6 +669,8 @@ class StatementBreakpoints(
 	/** A client other than Code on the Go's process, or before it has said so, used the breakpoints: it can resume a statement. */
 	fun clientSeen() = clientKnown.countDown()
 
+	private fun awaitsClient() = clientDeadline != null && clientKnown.count > 0
+
 	/** False if nobody has been heard from in time, so that nobody could resume a statement. */
 	private fun hasClient(): Boolean {
 		val deadline = clientDeadline ?: return true
@@ -695,9 +718,12 @@ class StatementBreakpoints(
 		args: Array<Any?>?,
 		sqlite3: Long,
 	): Array<Any?>? {
-		// The one before it ended in an Error, which the hook is not told of.
-		started.remove(sqlite3)
-		if (sqlite3 in running) synchronized(lock) { forgetRun(sqlite3) }
+		val outer = started[sqlite3]?.takeIf { isRunning(sqlite3) }
+		if (outer == null) {
+			// The one before it ended in an Error, which the hook is not told of.
+			started.remove(sqlite3)?.let { keepQuietly(it, sqlite3) }
+			if (sqlite3 in running) synchronized(lock) { forgetRun(sqlite3) }
+		}
 		val abortedThread = aborted[sqlite3]
 		if (abortedThread != null && isAborted(sqlite3, sql, abortedThread)) {
 			if (sql == ROLLBACK || sql == COMMIT) forgetAborted(sqlite3)
@@ -713,12 +739,16 @@ class StatementBreakpoints(
 		val first = now.firstNotNullOfOrNull { if (it.stopsAfterwards) null else match(it, database, sql, tables) }
 		val later = now.mapNotNull { if (it.stopsAfterwards) match(it, database, sql, tables) else null }
 		val pause = first?.let { pauseBefore(it, database, sql, args, sqlite3) }
-		if (later.isNotEmpty() || sqlite3 in running) {
+		// Nothing changes an edit once the pause is over.
+		val edits = pause?.edits.orEmpty()
+		val ranWith = if (args == null || edits.isEmpty()) args else Array(args.size) { i -> if (i in edits) edits[i] else args[i] }
+		// Last, so that nothing can throw between AppLocks.beginUndo and the statement.
+		if (outer != null) {
+			outer.nested++
+		} else if (later.isNotEmpty() || sqlite3 in running) {
 			start(pause?.statement ?: statement(database, sql, args), later, sqlite3)
 		}
-		// Nothing changes an edit once the pause is over.
-		if (args == null || pause == null || pause.edits.isEmpty()) return args
-		return Array(args.size) { i -> if (i in pause.edits) pause.edits[i] else args[i] }
+		return ranWith
 	}
 
 	/** One that has not paused, so without an id. */
@@ -794,27 +824,99 @@ class StatementBreakpoints(
 		later: List<Match>,
 		sqlite3: Long,
 	) {
-		val waitedOutMs = waitedOutMs(sqlite3)
+		val start = Started(statement, later, waitedOutMs(sqlite3), undo = wantsUndo(later, sqlite3))
 		synchronized(lock) {
-			if (hookInstalled) started[sqlite3] = Started(statement, later, waitedOutMs)
+			if (!hookInstalled) return
+			started[sqlite3] = start
 		}
+		if (!start.undo) return
+		var began = false
+		guarded { began = locks.beginUndo(sqlite3, statement.sql) }
+		if (began) return
+		synchronized(lock) {
+			start.undo = false
+			removeUnusedHook()
+		}
+	}
+
+	/** Whether the statement about to run should be one the user can undo, if it stops when it ends. */
+	private fun wantsUndo(
+		later: List<Match>,
+		sqlite3: Long,
+	): Boolean {
+		if (sqlite3 in running) return true
+		// One that failed has undone itself.
+		val stopping = later.map { it.breakpoint }.filterNot { it.onlyIfFailed }
+		if (stopping.isEmpty()) return false
+		if (transactionOf(sqlite3).open) return true
+		// The statement would keep the write lock, also while it waits for a client, and the time to save it would not count.
+		return !awaitsClient() && stopping.none { it.slowerThanMs != null || it.recordIfWriteLocked }
 	}
 
 	private fun afterStatement(
 		sqlite3: Long,
 		reported: StatementOutcome,
 	) {
-		val start = started.remove(sqlite3) ?: return
+		val start = started[sqlite3] ?: return
+		if (start.nested > 0) {
+			start.nested--
+			return
+		}
+		started.remove(sqlite3)
+		if (start.undo) synchronized(lock) { removeUnusedHook() }
 		val tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start.ns)
 		// A wait that the user's own pause of another statement caused says nothing about this one.
 		val ranMs = (tookMs - (waitedOutMs(sqlite3) - start.waitedOutMs).coerceAtLeast(0)).coerceAtLeast(0)
 		val outcome = if (reported.error == null) reported.copy(changedRows = changedRowsOf(start.statement.sql, sqlite3)) else reported
+		// SQLite has undone it by itself.
+		if (outcome.error != null) keepQuietly(start, sqlite3)
+		var pause: Pause? = null
+		try {
+			pause = stopIfWanted(start, outcome, ranMs, sqlite3)
+			pause?.let(::waitFor)
+		} finally {
+			// Aborting the transaction has ended it too.
+			if (start.undo && pause?.aborts != true) endUndo(sqlite3, pause?.undoes == true)
+		}
+	}
+
+	/** Returns the pause to wait for, or null if the statement does not stop. */
+	private fun stopIfWanted(
+		start: Started,
+		outcome: StatementOutcome,
+		ranMs: Long,
+		sqlite3: Long,
+	): Pause? {
 		val run = running[sqlite3]
 		val match = if (run == null) start.later.firstOrNull { it.breakpoint.accepts(outcome, ranMs) && isOn(it) } else null
-		if (run == null && match == null) return
-		val ended = (run?.statement ?: start.statement).copy(transaction = transactionOf(sqlite3), outcome = outcome, ranMs = ranMs)
-		val pause = if (match != null) stopAfterwards(ended, match, sqlite3) else stopAsAsked(ended, run!!, sqlite3)
-		pause?.let(::waitFor)
+		if (run == null && match == null) return null
+		val ended =
+			(run?.statement ?: start.statement).copy(
+				transaction = transactionOf(sqlite3),
+				outcome = outcome,
+				ranMs = ranMs,
+				canUndo = start.undo,
+			)
+		return if (match != null) stopAfterwards(ended, match, sqlite3) else stopAsAsked(ended, run!!, sqlite3)
+	}
+
+	/** Throws what the app gets if SQLite cannot save the statement, as when it saves it by itself. */
+	private fun endUndo(
+		sqlite3: Long,
+		undo: Boolean,
+	) = try {
+		locks.endUndo(sqlite3, undo)
+	} catch (e: DebugEngineException) {
+		throw StatementError.exception(e.sqliteCode, e.message.orEmpty())
+	}
+
+	/** For a statement that failed, or whose end was not reported. */
+	private fun keepQuietly(
+		start: Started,
+		sqlite3: Long,
+	) {
+		if (start.undo) guarded { locks.endUndo(sqlite3, false) }
+		start.undo = false
 	}
 
 	/** Breakpoints that stop a statement before it runs do not see it: it never does. Nor do those on a table, as SQLite names none. */
@@ -935,6 +1037,12 @@ class StatementBreakpoints(
 		var state = TransactionState()
 		guarded { state = locks.transaction(sqlite3) }
 		return state
+	}
+
+	private fun isRunning(sqlite3: Long): Boolean {
+		var runs = false
+		guarded { runs = locks.running(sqlite3) }
+		return runs
 	}
 
 	private fun waitedOutMs(sqlite3: Long): Long {

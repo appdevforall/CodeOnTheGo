@@ -2991,6 +2991,154 @@ static void test_pauses_and_locks(void) {
 	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_NOTFOUND);
 }
 
+static int64_t int_of(sqlite3 *db, const char *sql) {
+	sqlite3_stmt *st;
+	CHECK_EQ(sqlite3_prepare_v2(db, sql, -1, &st, NULL), SQLITE_OK);
+	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
+	int64_t v = sqlite3_column_int64(st, 0);
+	sqlite3_finalize(st);
+	return v;
+}
+
+// Runs sql as a statement that can be undone; returns what ending that does.
+static int run_undoable(sqlite3 *db, const char *sql, int undo) {
+	CHECK_EQ(sqlitedbg_begin_undo(db, sql), 1);
+	exec_ok(db, sql);
+	return sqlitedbg_end_undo(db, undo, NULL, 0);
+}
+
+static void running_fn(sqlite3_context *ctx, int n, sqlite3_value **v) {
+	(void)n;
+	(void)v;
+	sqlite3_result_int(ctx, sqlitedbg_running(sqlite3_context_db_handle(ctx)));
+}
+
+// ADFA-7872: a savepoint around one statement of the app's, to keep or undo it.
+static void test_undo(void) {
+	char path[512];
+	snprintf(path, sizeof path, "%s/undo.db", g_dir);
+	sqlite3 *a, *b;
+	CHECK_EQ(sqlite3_open(path, &a), SQLITE_OK);
+	CHECK_EQ(sqlite3_open(path, &b), SQLITE_OK);
+	exec_ok(a, "PRAGMA foreign_keys = 1; CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE u(x UNIQUE);"
+	           "CREATE TABLE c(p REFERENCES p DEFERRABLE INITIALLY DEFERRED)");
+
+	batch events;
+	uint64_t cursor = 0;
+	size_t read;
+	do {
+		read_all(cursor, &events);
+		cursor = events.next;
+		read = events.count;
+		batch_free(&events);
+	} while (read > 0);
+
+	// outside a transaction: not saved until kept, though the app is said to have none open
+	CHECK_EQ(sqlitedbg_begin_undo(a, "INSERT INTO u VALUES(1), (2)"), 1);
+	CHECK_EQ(sqlitedbg_begin_undo(a, "INSERT INTO u VALUES(1), (2)"), 0);
+	exec_ok(a, "INSERT INTO u VALUES(1), (2)");
+	CHECK_EQ(sqlitedbg_transaction(a), SQLITEDBG_TRANSACTION_LOCKS | SQLITEDBG_TRANSACTION_WRITES);
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM u"), 0);
+	CHECK_EQ(sqlite3_exec(b, "DELETE FROM u", NULL, NULL, NULL), SQLITE_BUSY);
+	CHECK_EQ(sqlitedbg_end_undo(a, 0, NULL, 0), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM u"), 2);
+	// what the app asks its connection next is as without it
+	CHECK_EQ(sqlite3_changes64(a), 2);
+	CHECK_EQ(sqlite3_last_insert_rowid(a), 2);
+	CHECK_EQ(run_undoable(a, "DELETE FROM u", 1), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM u"), 2);
+
+	// in the app's transaction and its savepoint of the same name, only this statement
+	exec_ok(a, "BEGIN; INSERT INTO u VALUES(3); SAVEPOINT sqlitedbg_undo; INSERT INTO u VALUES(4)");
+	CHECK_EQ(run_undoable(a, "UPDATE u SET x = x + 10", 1), SQLITE_OK);
+	CHECK_EQ(int_of(a, "SELECT sum(x) FROM u"), 10);
+	CHECK_EQ(run_undoable(a, "INSERT INTO u VALUES(5)", 0), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), 7);
+	exec_ok(a, "ROLLBACK TO sqlitedbg_undo; RELEASE sqlitedbg_undo; COMMIT");
+	CHECK_EQ(int_of(b, "SELECT sum(x) FROM u"), 6);
+
+	// the schema too
+	CHECK_EQ(run_undoable(a, "/* x */ DROP TABLE u", 1), SQLITE_OK);
+	CHECK_EQ(run_undoable(a, "create table v(y)", 1), SQLITE_OK);
+	CHECK_EQ(int_of(a, "SELECT count(*) FROM sqlite_master WHERE type = 'table'"), 3);
+	CHECK_EQ(run_undoable(a, "ALTER TABLE u ADD COLUMN z", 0), SQLITE_OK);
+	CHECK_EQ(int_of(b, "SELECT count(z) FROM u"), 0);
+
+	// a statement that fails, by itself or with the transaction
+	CHECK_EQ(sqlitedbg_begin_undo(a, "INSERT INTO u(x) VALUES(9), (1)"), 1);
+	CHECK_EQ(sqlite3_exec(a, "INSERT INTO u(x) VALUES(9), (1)", NULL, NULL, NULL), SQLITE_CONSTRAINT);
+	CHECK_EQ(sqlitedbg_end_undo(a, 0, NULL, 0), SQLITE_OK);
+	exec_ok(a, "BEGIN; INSERT INTO u(x) VALUES(9)");
+	CHECK_EQ(sqlitedbg_begin_undo(a, "INSERT OR ROLLBACK INTO u(x) VALUES(1)"), 1);
+	CHECK_EQ(sqlite3_exec(a, "INSERT OR ROLLBACK INTO u(x) VALUES(1)", NULL, NULL, NULL), SQLITE_CONSTRAINT);
+	CHECK_EQ(sqlitedbg_end_undo(a, 0, NULL, 0), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM u"), 3);
+
+	// one that cannot be saved is undone and says why, as without this
+	char message[64] = "";
+	CHECK_EQ(sqlitedbg_begin_undo(a, "INSERT INTO c VALUES(1)"), 1);
+	exec_ok(a, "INSERT INTO c VALUES(1)");
+	CHECK_EQ(sqlitedbg_end_undo(a, 0, message, sizeof message), SQLITE_CONSTRAINT_FOREIGNKEY);
+	CHECK(strcmp(message, "FOREIGN KEY constraint failed") == 0);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	CHECK_EQ(int_of(a, "SELECT count(*) FROM c"), 0);
+	exec_ok(b, "BEGIN; SELECT * FROM u");
+	CHECK_EQ(run_undoable(a, "DELETE FROM u", 0), SQLITE_BUSY);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	exec_ok(b, "COMMIT");
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM u"), 3);
+
+	// aborting: there is a transaction to leave to the app only if it began one
+	CHECK_EQ(sqlitedbg_begin_undo(a, "DELETE FROM u"), 1);
+	exec_ok(a, "DELETE FROM u");
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), 0);
+	exec_ok(a, "BEGIN");
+	CHECK_EQ(sqlitedbg_begin_undo(a, "DELETE FROM u"), 1);
+	exec_ok(a, "DELETE FROM u");
+	CHECK_EQ(sqlitedbg_abort_transaction(a), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_transaction(a), SQLITEDBG_TRANSACTION_OPEN);
+	CHECK_EQ(sqlitedbg_end_undo(a, 0, NULL, 0), SQLITE_OK);
+	exec_ok(a, "ROLLBACK");
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM u"), 3);
+
+	// the app's events have its own statements of that name, and none of the debugger's
+	read_all(cursor, &events);
+	size_t own = 0;
+	for (size_t k = 0; k < events.count; k++)
+		own += events.events[k].kind == SQLITEDBG_EVENT_STATEMENT && strstr(events.events[k].sql, "sqlitedbg_undo") != NULL;
+	CHECK_EQ(own, 3);
+	batch_free(&events);
+
+	CHECK_EQ(sqlite3_create_function(a, "running", 0, SQLITE_UTF8, NULL, running_fn, NULL, NULL), SQLITE_OK);
+	CHECK_EQ(int_of(a, "SELECT running()"), 1);
+	CHECK_EQ(sqlitedbg_running(a), 0);
+
+	// SQLite cannot undo anything without a journal
+	exec_ok(a, "PRAGMA journal_mode = OFF");
+	CHECK_EQ(sqlitedbg_begin_undo(a, "DELETE FROM u"), 0);
+	exec_ok(a, "PRAGMA journal_mode = DELETE");
+
+	static const char *const refused[] = {"BEGIN", "COMMIT;", "ROLLBACK;", "SAVEPOINT s", "RELEASE s", "VACUUM", "SELECT 1", "",
+	                                      "PRAGMA journal_mode = WAL", "EXPLAIN DELETE FROM u", "WITH w AS (SELECT 1) SELECT * FROM w",
+	                                      "ATTACH 'x' AS y", "REINDEX", "CREATED"};
+	for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+		CHECK_EQ(sqlitedbg_begin_undo(a, refused[i]), 0);
+		CHECK_EQ(sqlite3_get_autocommit(a), 1);
+	}
+	exec_ok(a, "PRAGMA journal_mode = WAL");
+	CHECK_EQ(run_undoable(a, "DELETE FROM u", 1), SQLITE_OK);
+	CHECK_EQ(int_of(b, "SELECT count(*) FROM u"), 3);
+	CHECK_EQ(run_undoable(a, "WITH w AS (SELECT 8) INSERT INTO u(x) SELECT * FROM w", 1), SQLITE_OK);
+	CHECK_EQ(sqlite3_close(b), SQLITE_OK);
+	CHECK_EQ(sqlite3_close(a), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_begin_undo(a, "DELETE FROM u"), 0);
+	CHECK_EQ(sqlitedbg_end_undo(a, 0, NULL, 0), SQLITE_OK);
+}
+
 int main(int argc, char **argv) {
 	snprintf(g_dir, sizeof g_dir, "/tmp/sqlitedbg-test-XXXXXX");
 	if (!mkdtemp(g_dir)) {
@@ -3044,6 +3192,7 @@ int main(int argc, char **argv) {
 		test_table_access();
 		printf("# pauses and locks\n");
 		test_pauses_and_locks();
+		test_undo();
 		printf("# expert\n");
 		test_expert();
 		test_expert_upstream_fixes();

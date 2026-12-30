@@ -17,6 +17,9 @@ data class TransactionState(
 interface AppLocks {
 	fun transaction(sqlite3: Long): TransactionState
 
+	/** Whether a statement on [sqlite3] has started and not ended, as while an SQL function of the app's runs in it. */
+	fun running(sqlite3: Long): Boolean
+
 	/** Reports that a pause begins or ends while its transaction holds a lock. Call it in pairs. */
 	fun pauseWithLocks(begins: Boolean)
 
@@ -37,6 +40,25 @@ interface AppLocks {
 
 	/** Ends that empty transaction for an app that has none left to end. */
 	fun endAbortedTransaction(sqlite3: Long)
+
+	/**
+	 * Lets [endUndo] undo [sql] alone, which [sqlite3] runs next. Outside a transaction it is not saved until then, and keeps its write
+	 * lock; [transaction] says that none is open. Returns false for a statement that is no write, or cannot be undone.
+	 */
+	fun beginUndo(
+		sqlite3: Long,
+		sql: String,
+	): Boolean
+
+	/**
+	 * With [undo] takes back what the statement changed, else keeps it. Does nothing if an error has already rolled it back.
+	 *
+	 * @throws DebugEngineException if SQLite could not save it; then it is undone.
+	 */
+	fun endUndo(
+		sqlite3: Long,
+		undo: Boolean,
+	)
 }
 
 object NativeAppLocks : AppLocks {
@@ -50,6 +72,8 @@ object NativeAppLocks : AppLocks {
 		return TransactionState(bits and OPEN != 0, bits and LOCKS != 0, bits and WRITES != 0)
 	}
 
+	override fun running(sqlite3: Long) = NativeBridge.running(sqlite3)
+
 	override fun pauseWithLocks(begins: Boolean) = NativeBridge.pauseWithLocks(begins)
 
 	override fun waitOutPauses(
@@ -62,4 +86,14 @@ object NativeAppLocks : AppLocks {
 	override fun abortTransaction(sqlite3: Long) = NativeBridge.abortTransaction(sqlite3)
 
 	override fun endAbortedTransaction(sqlite3: Long) = NativeBridge.endAbortedTransaction(sqlite3)
+
+	override fun beginUndo(
+		sqlite3: Long,
+		sql: String,
+	) = NativeBridge.beginUndo(sqlite3, sql.toByteArray(Charsets.UTF_8))
+
+	override fun endUndo(
+		sqlite3: Long,
+		undo: Boolean,
+	) = NativeBridge.endUndo(sqlite3, undo)
 }

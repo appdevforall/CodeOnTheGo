@@ -93,6 +93,8 @@ typedef struct conn_state {
 	int busy_naps, busy_slept_ms;
 	int64_t waited_out_ns;  // slept so far because of a pause
 	int own_statement;  // the extension's, on the app's connection: not an event
+	// sqlitedbg_begin_undo's savepoint: none, one in the app's transaction, or one that began a transaction itself.
+	enum { UNDO_NONE, UNDO_NESTED, UNDO_ALONE } undo;
 } conn_state;
 
 // Taken only for the fields below; never while SQLite runs.
@@ -334,12 +336,9 @@ static int record_row(conn_state *cs, sqlite3_stmt *stmt, int64_t number, uint64
 	return 1;
 }
 
-// Whether sql starts with INSERT, UPDATE, DELETE or REPLACE (a leading WITH counts), after whitespace and
-// comments: the statements that set sqlite3_changes64. with, if not NULL, is set to whether it is WITH, which can also be a
-// SELECT's.
-static int is_dml_sql(const char *sql, int *with) {
-	if (with) *with = 0;
-	if (!sql) return 0;
+// The index in words of the word sql starts with, ignoring case, after whitespace and comments; n if it is none of them.
+static size_t first_word(const char *sql, const char *const *words, size_t n) {
+	if (!sql) return n;
 	for (;;) {
 		while (*sql == ' ' || *sql == '\t' || *sql == '\n' || *sql == '\r' || *sql == '\f') sql++;
 		if (sql[0] == '-' && sql[1] == '-') {
@@ -352,15 +351,21 @@ static int is_dml_sql(const char *sql, int *with) {
 			break;
 		}
 	}
-	static const char *const words[] = {"INSERT", "UPDATE", "DELETE", "REPLACE", "WITH"};
-	for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
-		size_t n = strlen(words[i]);
-		if (!strncasecmp(sql, words[i], n) && !isalnum((unsigned char)sql[n]) && sql[n] != '_') {
-			if (with) *with = i == sizeof words / sizeof words[0] - 1;
-			return 1;
-		}
+	for (size_t i = 0; i < n; i++) {
+		size_t len = strlen(words[i]);
+		if (!strncasecmp(sql, words[i], len) && !isalnum((unsigned char)sql[len]) && sql[len] != '_') return i;
 	}
-	return 0;
+	return n;
+}
+
+// Whether sql starts with INSERT, UPDATE, DELETE or REPLACE (a leading WITH counts): the statements that set
+// sqlite3_changes64. with, if not NULL, is set to whether it is WITH, which can also be a SELECT's.
+static int is_dml_sql(const char *sql, int *with) {
+	static const char *const words[] = {"INSERT", "UPDATE", "DELETE", "REPLACE", "WITH"};
+	const size_t n = sizeof words / sizeof words[0];
+	size_t i = first_word(sql, words, n);
+	if (with) *with = i == n - 1;
+	return i < n;
 }
 
 // sqlite3_trace_v2 callback. C is the connection's conn_state, which lives until SQLite frees the
@@ -790,9 +795,10 @@ int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_ac
 }
 
 int sqlitedbg_transaction(sqlite3 *db) {
-	if (!find_connection(db)) return 0;
+	conn_state *cs = find_connection(db);
+	if (!cs) return 0;
 	int state = sqlite3_txn_state(db, NULL);
-	return (sqlite3_get_autocommit(db) ? 0 : SQLITEDBG_TRANSACTION_OPEN) |
+	return (sqlite3_get_autocommit(db) || cs->undo == UNDO_ALONE ? 0 : SQLITEDBG_TRANSACTION_OPEN) |
 	       (state == SQLITE_TXN_NONE ? 0 : SQLITEDBG_TRANSACTION_LOCKS) |
 	       (state == SQLITE_TXN_WRITE ? SQLITEDBG_TRANSACTION_WRITES : 0);
 }
@@ -827,15 +833,17 @@ static int wait_out_pauses(void *p, int count) {
 	return 1;
 }
 
+// Compiles sql to tell a WITH that writes from a SELECT's.
+static int writes_with(sqlite3 *db, const char *sql) {
+	sqlite3_stmt *stmt = NULL;
+	int writes = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK && !sqlite3_stmt_readonly(stmt);
+	sqlite3_finalize(stmt);
+	return writes;
+}
+
 int64_t sqlitedbg_changed_rows(sqlite3 *db, const char *sql) {
 	int with;
-	if (!find_connection(db) || !is_dml_sql(sql, &with)) return -1;
-	if (with) {
-		sqlite3_stmt *stmt = NULL;
-		int writes = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK && !sqlite3_stmt_readonly(stmt);
-		sqlite3_finalize(stmt);
-		if (!writes) return -1;
-	}
+	if (!find_connection(db) || !is_dml_sql(sql, &with) || (with && !writes_with(db, sql))) return -1;
 	return sqlite3_changes64(db);
 }
 
@@ -889,8 +897,61 @@ int sqlitedbg_wait_out_pauses(sqlite3 *db, int on) {
 int sqlitedbg_abort_transaction(sqlite3 *db) {
 	conn_state *cs = find_connection(db);
 	if (!cs) return SQLITE_NOTFOUND;
+	// The app has none to end then.
+	if (cs->undo == UNDO_ALONE) return sqlitedbg_end_undo(db, 1, NULL, 0);
+	cs->undo = UNDO_NONE;
 	int rc = sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
 	return rc == SQLITE_OK ? exec_own(cs, "BEGIN") : rc;
+}
+
+int sqlitedbg_running(sqlite3 *db) {
+	if (!find_connection(db)) return 0;
+	for (sqlite3_stmt *s = sqlite3_next_stmt(db, NULL); s; s = sqlite3_next_stmt(db, s))
+		if (sqlite3_stmt_busy(s)) return 1;
+	return 0;
+}
+
+static int has_journal(conn_state *cs) {
+	sqlite3_stmt *stmt = NULL;
+	int has = 0;
+	cs->own_statement = 1;
+	if (sqlite3_prepare_v2(cs->db, "PRAGMA main.journal_mode", -1, &stmt, NULL) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW)
+		has = sqlite3_stricmp((const char *)sqlite3_column_text(stmt, 0), "off") != 0;
+	sqlite3_finalize(stmt);
+	cs->own_statement = 0;
+	return has;
+}
+
+int sqlitedbg_begin_undo(sqlite3 *db, const char *sql) {
+	static const char *const schema_words[] = {"CREATE", "DROP", "ALTER"};
+	const size_t n = sizeof schema_words / sizeof schema_words[0];
+	conn_state *cs = find_connection(db);
+	int with;
+	if (!cs || cs->undo) return 0;
+	if (is_dml_sql(sql, &with) ? with && !writes_with(db, sql) : first_word(sql, schema_words, n) == n) return 0;
+	// SQLite would report that it undid the statement, and leave the change.
+	if (!has_journal(cs)) return 0;
+	int alone = sqlite3_get_autocommit(db);
+	if (exec_own(cs, "SAVEPOINT sqlitedbg_undo") != SQLITE_OK) return 0;
+	cs->undo = alone ? UNDO_ALONE : UNDO_NESTED;
+	return 1;
+}
+
+int sqlitedbg_end_undo(sqlite3 *db, int undo, char *message, size_t message_bytes) {
+	conn_state *cs = find_connection(db);
+	if (!cs || !cs->undo) return SQLITE_OK;
+	int alone = cs->undo == UNDO_ALONE;
+	cs->undo = UNDO_NONE;
+	// An error such as a full disk has rolled everything back, the savepoint too.
+	if (sqlite3_get_autocommit(db)) return SQLITE_OK;
+	const char *undoes = alone ? "ROLLBACK" : "ROLLBACK TO sqlitedbg_undo; RELEASE sqlitedbg_undo";
+	int rc = exec_own(cs, undo ? undoes : "RELEASE sqlitedbg_undo");
+	if (rc == SQLITE_OK) return SQLITE_OK;
+	rc = sqlite3_extended_errcode(db);
+	if (message_bytes) sqlite3_snprintf((int)message_bytes, message, "%s", sqlite3_errmsg(db));
+	// A failed save undoes the statement, as when SQLite saves it by itself.
+	if (!sqlite3_get_autocommit(db)) exec_own(cs, undoes);
+	return rc;
 }
 
 int sqlitedbg_end_aborted_transaction(sqlite3 *db) {

@@ -54,6 +54,17 @@ enum class StatementError(
 	fun exception(text: String = this.text): SQLiteException = create("$text (code $code)")
 
 	companion object {
+		/** What requery throws for SQLite's [code], which can be an extended one, with its text [message]. */
+		fun exception(
+			code: Int,
+			message: String,
+		): SQLiteException =
+			(
+				entries.find {
+					it.code == code
+				} ?: entries.find { it.code == code and 0xff } ?: ERROR
+			).create("$message (code $code)")
+
 		/**
 		 * Whether SQLite rolls the open transaction back with this error (`sqlite3VdbeHalt`). For `full` and `nomem` it
 		 * undoes only the statement if that keeps a statement journal, as some that change several rows do; here it is

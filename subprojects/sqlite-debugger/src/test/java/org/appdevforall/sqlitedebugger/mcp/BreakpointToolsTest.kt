@@ -31,6 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -66,6 +67,8 @@ class BreakpointToolsTest {
 		}).apply { appConnections += AppConnection(1, "/data/a.db", false, false, 0, 0) }
 	private var now = 1000L
 	private var transaction = TransactionState()
+	private var undoable = false
+	private val ended = CopyOnWriteArrayList<Boolean>()
 	private val locks =
 		object : AppLocks {
 			override fun transaction(sqlite3: Long) = transaction
@@ -84,6 +87,20 @@ class BreakpointToolsTest {
 			}
 
 			override fun endAbortedTransaction(sqlite3: Long) = Unit
+
+			override fun running(sqlite3: Long) = false
+
+			override fun beginUndo(
+				sqlite3: Long,
+				sql: String,
+			) = undoable
+
+			override fun endUndo(
+				sqlite3: Long,
+				undo: Boolean,
+			) {
+				ended += undo
+			}
 		}
 	private val breakpoints =
 		StatementBreakpoints(hook, { _, _ ->
@@ -173,6 +190,48 @@ class BreakpointToolsTest {
 			val recorded = call("get_recorded_statements", "clear" to true).getJSONArray("recorded").getJSONObject(0)
 			assertThat(recorded.getJSONObject("outcome").getLong(key)).isEqualTo(5_000_000_000)
 		}
+	}
+
+	@Test
+	fun aWriteThatStoppedAfterItRanIsUndoneOnRequestOrWithAnError() {
+		undoable = true
+		changedRows = 2
+		call("set_breakpoint", "min_rows" to 1)
+		transaction = TransactionState(locks = true, writes = true)
+		var app = pauseApp("DELETE FROM foo")
+		var s = paused().getJSONObject(0)
+		assertThat(s.getBoolean("can_undo")).isTrue()
+		assertThat(s.getBoolean("in_transaction")).isFalse()
+		assertThat(s.getString("lock_warning")).contains("undo_statement")
+		assertThat(call("undo_statement", "id" to s.getLong("id"), "record" to true).getLong("undone")).isEqualTo(s.getLong("id"))
+		app.join(10_000)
+		assertThat(ended).containsExactly(true)
+		val recorded = call("get_recorded_statements", "clear" to true).getJSONArray("recorded").getJSONObject(0)
+		assertThat(recorded.getBoolean("undone")).isTrue()
+
+		for ((undo, expected) in mapOf(null to true, true to true, false to false)) {
+			ended.clear()
+			val thrown =
+				failWith(*listOfNotNull("error" to "constraint", undo?.let { "undo" to it }).toTypedArray(), sql = "DELETE FROM foo")
+			assertThat(thrown).isInstanceOf(SQLiteConstraintException::class.java)
+			assertThat(ended).containsExactly(expected)
+		}
+
+		undoable = false
+		for ((state, why) in mapOf(TransactionState() to "already saved", TransactionState(open = true) to "abort_transaction")) {
+			transaction = state
+			app = pauseApp("DELETE FROM foo")
+			s = paused().getJSONObject(0)
+			assertThat(s.getBoolean("can_undo")).isFalse()
+			val id = s.getLong("id")
+			assertThat(error("undo_statement", "id" to id)).contains(why)
+			assertThat(error("fail_statement", "id" to id, "error" to "constraint", "undo" to true)).contains(why)
+			call("resume_statement")
+			app.join(10_000)
+		}
+		call("set_breakpoint", "sql_pattern" to "delete")
+		app = pauseApp("DELETE FROM foo")
+		assertThat(error("undo_statement", "id" to paused().getJSONObject(0).getLong("id"))).contains("has not run yet")
 	}
 
 	@Test
@@ -540,9 +599,19 @@ class BreakpointToolsTest {
 		assertThat(set.getJSONArray("table_verbs").toString()).isEqualTo("""["update"]""")
 	}
 
-	private fun failWith(vararg args: Pair<String, Any?>): Throwable {
+	private fun failWith(
+		vararg args: Pair<String, Any?>,
+		sql: String = "INSERT",
+	): Throwable {
 		var thrown: Throwable? = null
-		val app = thread(isDaemon = true) { thrown = runCatching { callback!!.before("/data/a.db", "INSERT", null, 1L) }.exceptionOrNull() }
+		val app =
+			thread(isDaemon = true) {
+				thrown =
+					runCatching {
+						callback!!.before("/data/a.db", sql, null, 1L)
+						callback!!.after(1L, outcome)
+					}.exceptionOrNull()
+			}
 		while (breakpoints.paused().isEmpty()) Thread.sleep(2)
 		val id = breakpoints.paused().single().id
 		assertThat(call("fail_statement", "id" to id, *args).getLong("failed")).isEqualTo(id)
@@ -645,7 +714,9 @@ class BreakpointToolsTest {
 	fun onlyListingAndExplainingAreReadOnlyAndFailingAbortingAndEditingAreDestructive() {
 		for (tool in tools.values) {
 			assertThat(tool.readOnly).isEqualTo(tool.name in listOf("list_breakpoints", "explain_statement"))
-			assertThat(tool.destructive).isEqualTo(tool.name in listOf("fail_statement", "abort_transaction", "set_statement_args"))
+			assertThat(
+				tool.destructive,
+			).isEqualTo(tool.name in listOf("fail_statement", "abort_transaction", "set_statement_args", "undo_statement"))
 		}
 	}
 

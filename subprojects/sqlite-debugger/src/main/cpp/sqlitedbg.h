@@ -252,7 +252,7 @@ int sqlitedbg_table_access(sqlite3 *db, const void *sql, int bytes, sqlitedbg_ac
 
 // Pauses and locks (ADFA-7872). Those that take db: call them as sqlitedbg_table_access.
 
-#define SQLITEDBG_TRANSACTION_OPEN 1    // the app began one
+#define SQLITEDBG_TRANSACTION_OPEN 1    // the app began one: not sqlitedbg_begin_undo
 #define SQLITEDBG_TRANSACTION_LOCKS 2   // it holds a read or a write lock
 #define SQLITEDBG_TRANSACTION_WRITES 4  // a write lock: no other connection can write
 
@@ -286,6 +286,20 @@ int sqlitedbg_abort_transaction(sqlite3 *db);
 
 // Ends that empty transaction for an app that has none left to end. Returns likewise.
 int sqlitedbg_end_aborted_transaction(sqlite3 *db);
+
+// Opens a savepoint, so that sql (UTF-8, ending in 0), which db is about to run, can be undone alone. Outside a
+// transaction what sql writes is then not saved, and its write lock stays, until sqlitedbg_end_undo. Returns whether it did: only
+// for an INSERT, UPDATE, DELETE, REPLACE, CREATE, DROP or ALTER, as others, such as COMMIT and VACUUM, cannot run in one or
+// would end it, and not with journal_mode OFF, where SQLite can undo nothing. Call sqlitedbg_end_undo before db runs anything else.
+int sqlitedbg_begin_undo(sqlite3 *db, const char *sql);
+
+// Whether a statement on db has started and not ended, as while an SQL function of the app's runs in it.
+int sqlitedbg_running(sqlite3 *db);
+
+// Undoes what db has run since, or keeps it, and ends the savepoint; nothing if there is none. Outside a transaction keeping
+// it saves it, which can fail, as with a deferred foreign key: then it is undone, message gets the error (at most
+// message_bytes, 0 for none), and its extended code is returned.
+int sqlitedbg_end_undo(sqlite3 *db, int undo, char *message, size_t message_bytes);
 
 // Server connections
 

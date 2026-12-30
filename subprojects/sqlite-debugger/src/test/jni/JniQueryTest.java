@@ -604,6 +604,7 @@ public class JniQueryTest {
 		utf16Keys(dir);
 		tableAccess(dir);
 		changedRows(dir);
+		undo(dir);
 		pausesAndLocks(dir);
 		nonWalCap(dir, path);
 		interruptStopsARunningQuery(dir);
@@ -1960,6 +1961,30 @@ public class JniQueryTest {
 			eq(e.sqliteCode, 12, "access: an unknown connection is refused, not used");
 		}
 		eq(Helper.close(a), 0, "access: close, so no statement was left open");
+	}
+
+	/** The savepoint around one statement, as resume, undo_statement and fail_statement end it (ADFA-7872). */
+	static void undo(Path dir) throws Exception {
+		long a = Helper.open(dir.resolve("undo.db").toString());
+		eq(Helper.exec(a, "PRAGMA foreign_keys = 1; CREATE TABLE p(id INTEGER PRIMARY KEY);"
+				+ "CREATE TABLE c(p REFERENCES p DEFERRABLE INITIALLY DEFERRED)"), 0, "undo: schema");
+		byte[] insert = "INSERT INTO c VALUES(1)".getBytes(StandardCharsets.UTF_8);
+		check(NativeBridge.beginUndo(a, insert), "undo: an INSERT");
+		eq(Helper.exec(a, "INSERT INTO c VALUES(1)"), 0, "undo: run it");
+		NativeBridge.endUndo(a, true);
+		eq(NativeBridge.transaction(a), 0, "undo: undone");
+		check(NativeBridge.beginUndo(a, insert), "undo: again");
+		eq(Helper.exec(a, "INSERT INTO c VALUES(1)"), 0, "undo: run it again");
+		try {
+			NativeBridge.endUndo(a, false);
+			check(false, "undo: a row without its parent is not saved");
+		} catch (DebugEngineException e) {
+			eq(e.sqliteCode, 787, "undo: the error of the save");
+			eq(e.getMessage(), "FOREIGN KEY constraint failed", "undo: its text");
+		}
+		check(!NativeBridge.beginUndo(a, "SELECT 1".getBytes(StandardCharsets.UTF_8)), "undo: not a SELECT");
+		check(!NativeBridge.running(a), "undo: nothing runs");
+		eq(Helper.close(a), 0, "undo: close");
 	}
 
 	/**

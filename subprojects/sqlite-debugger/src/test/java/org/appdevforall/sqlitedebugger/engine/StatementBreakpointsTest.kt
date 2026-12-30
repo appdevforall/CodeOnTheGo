@@ -1,6 +1,7 @@
 package org.appdevforall.sqlitedebugger.engine
 
 import android.database.sqlite.SQLiteAbortException
+import android.database.sqlite.SQLiteConstraintException
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
 import org.junit.Assert.assertThrows
@@ -80,6 +81,30 @@ class StatementBreakpointsTest {
 		override fun endAbortedTransaction(sqlite3: Long) {
 			calls += "end"
 			state = TransactionState()
+		}
+
+		@Volatile var running = false
+
+		override fun running(sqlite3: Long) = running
+
+		@Volatile var undoable = true
+
+		@Volatile var saveError: DebugEngineException? = null
+
+		override fun beginUndo(
+			sqlite3: Long,
+			sql: String,
+		): Boolean {
+			calls += "undo begins"
+			return undoable
+		}
+
+		override fun endUndo(
+			sqlite3: Long,
+			undo: Boolean,
+		) {
+			calls += if (undo) "undone" else "kept"
+			saveError?.let { throw it }
 		}
 	}
 
@@ -657,6 +682,7 @@ class StatementBreakpointsTest {
 
 	@Test
 	fun resumingAllEndsTheStopsToComeAndTheirHook() {
+		locks.undoable = false
 		val breakpoint = breakpoints.add(regex("select"))
 		var ends: (() -> Unit)? = null
 		val app =
@@ -944,6 +970,172 @@ class StatementBreakpointsTest {
 		assertThat(after.breakpointId).isEqualTo(later.id)
 		breakpoints.resume(after.id)
 		assertThat(app.finishes()).isTrue()
+	}
+
+	private fun undoCalls() = locks.calls.filter { it == "undo begins" || it == "undone" || it == "kept" }
+
+	/** Stops [update] after it ran, has [end] end that, and returns what the app gets. */
+	private fun stopAfterRunning(end: (PausedStatement) -> Any): Throwable? {
+		var thrown: Throwable? = null
+		val app = onAppThread { thrown = runCatching { hook.run(update) }.exceptionOrNull() }
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		val statement = awaitOutcome()
+		assertThat(undoCalls()).containsExactly("undo begins")
+		end(statement)
+		assertThat(app.finishes()).isTrue()
+		return thrown
+	}
+
+	@Test
+	fun whatAStatementChangedIsKeptOrUndoneAsAsked() {
+		breakpoints.add(regex("update"))
+		val ends =
+			listOf<Pair<(PausedStatement) -> Any, String>>(
+				{ s: PausedStatement -> breakpoints.resume(s.id) } to "kept",
+				{ s: PausedStatement -> breakpoints.resume(s.id, record = true, undo = true) } to "undone",
+				{ s: PausedStatement -> breakpoints.fail(s.id) { IllegalStateException() } } to "undone",
+				{ s: PausedStatement -> breakpoints.fail(s.id, undo = false) { IllegalStateException() } } to "kept",
+				{ _: PausedStatement -> breakpoints.resumeAll() } to "kept",
+			)
+		for ((end, expected) in ends) {
+			locks.calls.clear()
+			stopAfterRunning {
+				assertThat(it.canUndo).isTrue()
+				end(it)
+			}
+			assertThat(undoCalls()).containsExactly("undo begins", expected).inOrder()
+		}
+		assertThat(
+			breakpoints
+				.recorded()
+				.statements
+				.single()
+				.undone,
+		).isTrue()
+	}
+
+	@Test
+	fun abortingTheTransactionLeavesNothingToKeep() {
+		breakpoints.add(regex("update"))
+		locks.state = WRITING
+		stopAfterRunning { breakpoints.abortTransaction(it.id) }
+		assertThat(undoCalls()).containsExactly("undo begins")
+	}
+
+	@Test
+	fun theAppGetsTheErrorOfAChangeThatCannotBeSaved() {
+		breakpoints.add(regex("update"))
+		locks.saveError = DebugEngineException(787, "FOREIGN KEY constraint failed")
+		val thrown = stopAfterRunning { breakpoints.resume(it.id) }
+		assertThat(thrown).isInstanceOf(SQLiteConstraintException::class.java)
+	}
+
+	@Test
+	fun aStatementThatFailedOrIsNoWriteCannotBeUndone() {
+		breakpoints.add(regex("update"))
+		hook.outcome = failed
+		var app = onAppThread { hook.run(update) }
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		assertThat(awaitOutcome().canUndo).isFalse()
+		// Before the pause, which would else keep the lock.
+		assertThat(undoCalls()).containsExactly("undo begins", "kept").inOrder()
+		breakpoints.resumeAll()
+		assertThat(app.finishes()).isTrue()
+
+		locks.undoable = false
+		locks.calls.clear()
+		hook.outcome = StatementOutcome(null, 0, null)
+		app = onAppThread { hook.run(update) }
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		val statement = awaitOutcome()
+		assertThat(statement.canUndo).isFalse()
+		breakpoints.resume(statement.id, undo = true)
+		assertThat(app.finishes()).isTrue()
+		assertThat(undoCalls()).containsExactly("undo begins")
+	}
+
+	/** What a statement that does not stop calls. */
+	private fun undoCallsOf(
+		open: Boolean,
+		set: () -> Breakpoint,
+	): List<String> {
+		locks.calls.clear()
+		locks.state = TransactionState(open = open)
+		val breakpoint = set()
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+		breakpoints.remove(breakpoint.id)
+		return undoCalls()
+	}
+
+	@Test
+	fun onlyAStatementThatTheUserMayWantToUndoCanBe() {
+		val both = listOf("undo begins", "kept")
+		for (open in listOf(true, false)) {
+			assertThat(undoCallsOf(open) { breakpoints.add(rows = 5L..5L) }).isEqualTo(both)
+			assertThat(undoCallsOf(open) { breakpoints.add(onlyIfFailed = true) }).isEmpty()
+			assertThat(undoCallsOf(open) { breakpoints.add(slowerThanMs = 5000) }).isEqualTo(if (open) both else emptyList<String>())
+			assertThat(undoCallsOf(open) { breakpoints.add(rows = 5L..5L, recordIfWriteLocked = true) })
+				.isEqualTo(if (open) both else emptyList<String>())
+			assertThat(undoCallsOf(open) { breakpoints.add(rows = 5L..5L, slowerThanMs = 5000) })
+				.isEqualTo(if (open) both else emptyList<String>())
+		}
+	}
+
+	@Test
+	fun aBreakpointRemovedWhileItsStatementRunsStillEndsTheUndo() {
+		val breakpoint = breakpoints.add(rows = 5L..5L)
+		hook.running = {
+			breakpoints.remove(breakpoint.id)
+			breakpoints.resumeAll()
+		}
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+		assertThat(undoCalls()).containsExactly("undo begins", "kept").inOrder()
+		assertThat(hook.callback).isNull()
+	}
+
+	@Test
+	fun aStatementThatRunsInsideAnotherLeavesItsUndoAlone() {
+		breakpoints.add(rows = 5L..5L)
+		hook.outcome = query(5)
+		var ran: List<String>? = null
+		hook.running = {
+			hook.running = {}
+			locks.running = true
+			hook.run("SELECT 2")
+			hook.run("SELECT 3")
+			locks.running = false
+			ran = undoCalls()
+		}
+		val app = onAppThread { hook.run("SELECT 1") }
+		val statement = awaitPaused().single()
+		assertThat(ran).containsExactly("undo begins")
+		assertThat(statement.sql).isEqualTo("SELECT 1")
+		assertThat(statement.canUndo).isTrue()
+		breakpoints.resume(statement.id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(undoCalls()).containsExactly("undo begins", "kept").inOrder()
+	}
+
+	@Test
+	fun aSavedBreakpointTakesNoLockWhileItWaitsForAClient() {
+		breakpoints.restore(listOf(Breakpoint(1, null, null, null, false, rows = 5L..5L)))
+		hook.outcome = query(5)
+		val app = onAppThread { hook.run("SELECT 1") }
+		Thread.sleep(20)
+		breakpoints.clientSeen()
+		assertThat(awaitPaused().single().canUndo).isFalse()
+		assertThat(undoCalls()).isEmpty()
+		breakpoints.resumeAll()
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aStatementWhoseEndWasNotReportedIsKeptBeforeTheNextOne() {
+		breakpoints.add(rows = 5L..5L)
+		hook.callback!!.before("/data/a.db", "SELECT 1", null, SQLITE3)
+		assertThat(undoCalls()).containsExactly("undo begins")
+		hook.run("SELECT 1")
+		assertThat(undoCalls()).containsExactly("undo begins", "kept", "undo begins", "kept").inOrder()
 	}
 
 	/** Whether a statement that ends with [outcome] stops after it ran. */

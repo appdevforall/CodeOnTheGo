@@ -47,6 +47,11 @@ class BreakpointTools(
 				"statement waits: the app's other writers wait too, and another process can get \"database is locked\". " +
 				"resume_statement lets it go on (record true keeps a copy), abort_transaction rolls it back."
 
+		private const val UNSAVED_WARNING =
+			"This statement has run but is not saved yet, so that it can be undone. Until it goes on, nothing else can write to that " +
+				"database: the app's other writers wait, and another process can get \"database is locked\". " +
+				"resume_statement saves it, undo_statement takes back what it changed."
+
 		/** The longest text for an error, in characters. */
 		const val MAX_MESSAGE = 1000
 
@@ -121,7 +126,9 @@ class BreakpointTools(
 									"integer",
 									"Pause only a statement that took longer than this many milliseconds (1 to " +
 										"${BreakpointJson.MAX_SLOWER_THAN_MS}), and only after it has run, before the app gets the " +
-										"result; outcome in list_breakpoints has ran_ms. What it changed is already done. For a query it " +
+										"result; outcome in list_breakpoints has ran_ms. can_undo there says whether what " +
+										"it changed can be undone: " +
+										"only in a transaction. For a query it " +
 										"is the time to count its rows. Waiting for a lock counts, except while a " +
 										"statement the debugger has paused holds one, in any database. Default: pause before the statement runs, whatever it takes.",
 								),
@@ -141,7 +148,8 @@ class BreakpointTools(
 									"integer",
 									"Pause only a statement that inserted, updated or deleted at least this many rows, or a query that " +
 										"has at least as many, and only after it has run, before the app gets the result; outcome in " +
-										"list_breakpoints has the number. What it changed is already done. Rows that triggers and " +
+										"list_breakpoints has the number. What it changed can still be undone if can_undo " +
+										"there is true. Rows that triggers and " +
 										"foreign keys change do not count. A query is counted when the app first uses its cursor. Not " +
 										"counted, so never paused: a query for a single value, as DatabaseUtils.queryNumEntries, and " +
 										"statements such as CREATE TABLE, except through rawQuery, where they have 0. " +
@@ -195,6 +203,9 @@ class BreakpointTools(
 					"and, if the app asked for it, one of inserted_row_id (-1: none), " +
 					"rows (how many a query has; not when its cursor goes back to its " +
 					"start) or value (what a query for one number returned). " +
+					"can_undo true: the statement has changed the database, or its schema, and undo_statement or " +
+					"fail_statement can still " +
+					"undo that. No other connection, so neither query nor execute, sees the change until the statement goes on. " +
 					"pragma_warning, if not null, says that a paused PRAGMA has already changed its setting.",
 				readOnly = true,
 			) { listBreakpoints() },
@@ -251,9 +262,22 @@ class BreakpointTools(
 				"Lets a paused statement run, with the values from set_statement_args if any. With stop_after it pauses again " +
 					"once it has run, before the app gets the result: list_breakpoints then shows it with the same id and its " +
 					"outcome, and resume_statement gives the app that outcome, fail_statement an error in its place. " +
+					"What a statement changed outside a transaction, while can_undo is true, is saved only when it resumes; if that " +
+					"fails, as for a deferred foreign key, the app gets the error. " +
 					"Without id, resumes every paused statement. The breakpoint stays, so the next statement that matches pauses again.",
 				resumeSchema(),
 			) { resumeStatement(it) },
+			tool(
+				"undo_statement",
+				"Undo what a paused statement changed",
+				"For a statement that stopped after it ran, with can_undo true in list_breakpoints: takes back what this one statement " +
+					"changed, with its triggers, not the rest of its transaction, and resumes it. The app still gets the outcome, so " +
+					"it believes the change was made; fail_statement undoes it and gives the app an error. " +
+					"To have a statement stop there, use resume_statement with stop_after, or a breakpoint with min_rows or max_rows, " +
+					"or in a transaction slower_than_ms.",
+				undoSchema(),
+				destructive = true,
+			) { undoStatement(it) },
 			tool(
 				"fail_statement",
 				"Make a paused statement fail",
@@ -264,9 +288,10 @@ class BreakpointTools(
 					"transaction stays open, except that full, ioerr and nomem roll it back, as in SQLite: the app loses its changes " +
 					"so far, and what it writes next is saved at once. A COMMIT; that fails rolls back too, with any error. " +
 					"A ROLLBACK; still rolls back. The breakpoint stays, so a retry pauses again. " +
-					"A statement that stopped after it ran (outcome in list_breakpoints) has done its work: the app gets the error, but " +
-					"what it changed stays, in the open transaction or, outside one, saved. abort_transaction undoes it in a " +
-					"transaction. After a BEGIN; the new transaction is rolled back. After a COMMIT; the data stays saved, though " +
+					"For a statement that stopped after it ran (outcome in list_breakpoints), what it changed is undone if can_undo is " +
+					"true, as SQLite does for a statement that fails, unless undo is false. Else the change stays, in the open " +
+					"transaction or, outside one, saved; abort_transaction undoes it in a transaction. After a BEGIN; the new " +
+					"transaction is rolled back. After a COMMIT; the data stays saved, though " +
 					"the app gets the error.",
 				failSchema(),
 				destructive = true,
@@ -292,7 +317,7 @@ class BreakpointTools(
 					"Each has the fields of a paused statement in list_breakpoints, with ms_ago " +
 					"in place of paused_ms, and at most " +
 					"${PausedStatement.MAX_RECORDED_CHARS} characters and bytes of its values together. outcome is there only for " +
-					"one recorded after it ran.",
+					"one recorded after it ran; undone says that undo_statement then took back what it changed.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)
@@ -321,6 +346,12 @@ class BreakpointTools(
 							"string",
 							"The error's text, such as UNIQUE constraint failed: t.a. The code is added to it. " +
 								"Default: SQLite's text for the error, without a table or column.",
+						),
+					).put(
+						"undo",
+						prop(
+							"boolean",
+							"For a statement that has run: also take back what it changed. Default: true if can_undo is.",
 						),
 					),
 			).put("required", JSONArray(listOf("id", "error")))
@@ -364,6 +395,12 @@ class BreakpointTools(
 			.getJSONObject("properties")
 			.put("record", prop("boolean", "Also keep a copy for get_recorded_statements. Default false."))
 			.put("stop_after", prop("boolean", "Pause again when the statement has run. Needs id. Default false."))
+		return schema
+	}
+
+	private fun undoSchema(): JSONObject {
+		val schema = idSchema("The paused statement's id, from list_breakpoints.")
+		schema.getJSONObject("properties").put("record", prop("boolean", "Also keep a copy for get_recorded_statements. Default false."))
 		return schema
 	}
 
@@ -492,6 +529,28 @@ class BreakpointTools(
 		return JSONObject().put("resumed", 1)
 	}
 
+	private fun undoStatement(args: JSONObject): JSONObject {
+		val id = requiredId(args)
+		val record = booleanArg(args, "record")
+		requireUndoable(id)
+		if (!breakpoints.resume(id, record, undo = true)) throw notPaused(id)
+		return JSONObject().put("undone", id)
+	}
+
+	private fun requireUndoable(id: Long) {
+		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
+		if (statement.canUndo) return
+		throw McpToolError(
+			when {
+				statement.outcome == null -> "Statement $id has not run yet, so nothing can be undone; use stop_after."
+				statement.outcome.error != null -> "Statement $id failed, so there is nothing to undo."
+				statement.outcome.changedRows == null -> "Statement $id cannot be undone: it is no write, or is already saved."
+				statement.transaction.open -> "What statement $id changed cannot be undone alone; abort_transaction undoes the transaction."
+				else -> "What statement $id changed is already saved. With stop_after a statement stops before that."
+			},
+		)
+	}
+
 	private fun explainStatement(args: JSONObject): JSONObject {
 		val id = requiredId(args)
 		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
@@ -555,8 +614,10 @@ class BreakpointTools(
 	private fun recordedStatements(args: JSONObject): JSONObject {
 		val record = breakpoints.recorded(booleanArg(args, "clear"))
 		return JSONObject()
-			.put("recorded", JSONArray(record.statements.map { encode(it).put("ms_ago", clock() - it.pausedAtMs) }))
-			.put("dropped", record.dropped)
+			.put(
+				"recorded",
+				JSONArray(record.statements.map { encode(it).put("undone", it.undone).put("ms_ago", clock() - it.pausedAtMs) }),
+			).put("dropped", record.dropped)
 	}
 
 	private fun failStatement(args: JSONObject): JSONObject {
@@ -565,7 +626,9 @@ class BreakpointTools(
 		val error = ERRORS[name] ?: throw McpToolError("There is no error $name; use one of ${ERRORS.keys.joinToString()}.")
 		val text = if (args.isNull("message")) error.text else stringArg(args, "message")
 		if (text.length > MAX_MESSAGE) throw McpToolError("message is longer than $MAX_MESSAGE characters.")
-		if (!breakpoints.fail(id) { error.exception(text) }) throw notPaused(id)
+		val undo = args.isNull("undo") || booleanArg(args, "undo")
+		if (undo && !args.isNull("undo")) requireUndoable(id)
+		if (!breakpoints.fail(id, undo) { error.exception(text) }) throw notPaused(id)
 		return JSONObject().put("failed", id).put("code", error.code)
 	}
 
@@ -620,7 +683,10 @@ class BreakpointTools(
 				"SQLite carries out PRAGMA $it while it compiles it, before this pause, so the setting has already changed. " +
 					"fail_statement gives the app an error but does not change it back."
 			}
-		return encode(s).put("paused_ms", clock() - s.pausedAtMs).put("pragma_warning", warning ?: JSONObject.NULL)
+		return encode(s)
+			.put("can_undo", s.canUndo)
+			.put("paused_ms", clock() - s.pausedAtMs)
+			.put("pragma_warning", warning ?: JSONObject.NULL)
 	}
 
 	private fun encode(s: PausedStatement): JSONObject {
@@ -664,9 +730,16 @@ class BreakpointTools(
 			.put("main_thread", s.onMainThread)
 			.put("in_transaction", s.transaction.open)
 			.put("holds_write_lock", s.transaction.writes)
-			.put("lock_warning", if (s.transaction.writes) LOCK_WARNING else JSONObject.NULL)
+			.put("lock_warning", lockWarning(s) ?: JSONObject.NULL)
 			.put("outcome", s.outcome?.let { encode(it, s.ranMs) } ?: JSONObject.NULL)
 	}
+
+	private fun lockWarning(s: PausedStatement) =
+		when {
+			!s.transaction.writes -> null
+			s.transaction.open -> LOCK_WARNING
+			else -> UNSAVED_WARNING
+		}
 
 	/** The value requery binds for [arg] (`SQLiteConnection.bindArguments`): it takes any object. */
 	private fun sqliteValue(arg: Any?): Any? =

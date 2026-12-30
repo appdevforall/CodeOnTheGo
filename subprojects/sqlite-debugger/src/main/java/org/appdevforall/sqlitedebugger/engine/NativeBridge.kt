@@ -148,9 +148,26 @@ internal object NativeBridge {
 		sqlUtf8: ByteArray,
 	): Long
 
-	/** The transaction open on [sqlite3], as `SQLITEDBG_TRANSACTION_` bits. This and the next four: [AppLocks]. */
+	/** Whether it opened a savepoint for [sqlUtf8] (`sqlitedbg_begin_undo`): [AppLocks.beginUndo]. Call it as [tableAccess]. */
+	@JvmStatic
+	external fun beginUndo(
+		sqlite3: Long,
+		sqlUtf8: ByteArray,
+	): Boolean
+
+	/** Throws [DebugEngineException] if what the statement wrote could not be saved: [AppLocks.endUndo]. */
+	@JvmStatic
+	external fun endUndo(
+		sqlite3: Long,
+		undo: Boolean,
+	)
+
+	/** The transaction open on [sqlite3], as `SQLITEDBG_TRANSACTION_` bits. This and the next six: [AppLocks]. */
 	@JvmStatic
 	external fun transaction(sqlite3: Long): Int
+
+	@JvmStatic
+	external fun running(sqlite3: Long): Boolean
 
 	@JvmStatic
 	external fun pauseWithLocks(begins: Boolean)

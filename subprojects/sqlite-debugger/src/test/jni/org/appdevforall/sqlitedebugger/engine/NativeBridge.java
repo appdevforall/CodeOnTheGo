@@ -6,6 +6,8 @@ package org.appdevforall.sqlitedebugger.engine;
 public final class NativeBridge {
 	public static native void abortTransaction(long sqlite3) throws DebugEngineException;
 
+	public static native boolean beginUndo(long sqlite3, byte[] sqlUtf8) throws DebugEngineException;
+
 	public static native long changedRows(long sqlite3, byte[] sqlUtf8) throws DebugEngineException;
 
 	public static native void close(long handle);
@@ -13,6 +15,8 @@ public final class NativeBridge {
 	public static native Object[] connections();
 
 	public static native void endAbortedTransaction(long sqlite3) throws DebugEngineException;
+
+	public static native void endUndo(long sqlite3, boolean undo) throws DebugEngineException;
 
 	public static native Object[] execute(long handle, String sql, Object[] args, byte[][] names, int maxRows, int maxTextBytes,
 			int maxBlobBytes, int maxTotalBytes, long deadlineMillis) throws DebugEngineException;
@@ -36,6 +40,8 @@ public final class NativeBridge {
 			throws DebugEngineException;
 
 	public static native void readEvents(long after, byte[] buf, long[] out);
+
+	public static native boolean running(long sqlite3);
 
 	public static native void setClientConnected(boolean connected);
 

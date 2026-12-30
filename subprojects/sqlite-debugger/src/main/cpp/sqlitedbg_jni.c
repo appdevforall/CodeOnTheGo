@@ -223,19 +223,48 @@ static jlong bridge_waited_out_ms(JNIEnv *env, jclass cls, jlong sqlite) {
 	return sqlitedbg_waited_out_ms((sqlite3 *)(intptr_t)sqlite);
 }
 
+// To free, or NULL with an exception pending.
+static char *utf8_copy(JNIEnv *env, jbyteArray utf8) {
+	jsize len = (*env)->GetArrayLength(env, utf8);
+	char *s = malloc((size_t)len + 1);
+	if (!s) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		return NULL;
+	}
+	(*env)->GetByteArrayRegion(env, utf8, 0, len, (jbyte *)s);
+	s[len] = 0;
+	return s;
+}
+
 static jlong bridge_changed_rows(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray sql_utf8) {
 	(void)cls;
-	jsize len = (*env)->GetArrayLength(env, sql_utf8);
-	char *sql = malloc((size_t)len + 1);
-	if (!sql) {
-		throw_engine(env, SQLITE_NOMEM, "out of memory");
-		return -1;
-	}
-	(*env)->GetByteArrayRegion(env, sql_utf8, 0, len, (jbyte *)sql);
-	sql[len] = 0;
+	char *sql = utf8_copy(env, sql_utf8);
+	if (!sql) return -1;
 	jlong rows = sqlitedbg_changed_rows((sqlite3 *)(intptr_t)sqlite, sql);
 	free(sql);
 	return rows;
+}
+
+static jboolean bridge_begin_undo(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray sql_utf8) {
+	(void)cls;
+	char *sql = utf8_copy(env, sql_utf8);
+	if (!sql) return JNI_FALSE;
+	int began = sqlitedbg_begin_undo((sqlite3 *)(intptr_t)sqlite, sql);
+	free(sql);
+	return began ? JNI_TRUE : JNI_FALSE;
+}
+
+static jboolean bridge_running(JNIEnv *env, jclass cls, jlong sqlite) {
+	(void)env;
+	(void)cls;
+	return sqlitedbg_running((sqlite3 *)(intptr_t)sqlite) ? JNI_TRUE : JNI_FALSE;
+}
+
+static void bridge_end_undo(JNIEnv *env, jclass cls, jlong sqlite, jboolean undo) {
+	(void)cls;
+	char message[512] = "";
+	int rc = sqlitedbg_end_undo((sqlite3 *)(intptr_t)sqlite, undo, message, sizeof message);
+	if (rc != SQLITE_OK) throw_engine(env, rc, message);
 }
 
 static void bridge_abort_transaction(JNIEnv *env, jclass cls, jlong sqlite) {
@@ -1535,6 +1564,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"waitOutPauses", "(JZ)V", (void *)bridge_wait_out_pauses},
 	    {"waitedOutMs", "(J)J", (void *)bridge_waited_out_ms},
 	    {"changedRows", "(J[B)J", (void *)bridge_changed_rows},
+	    {"beginUndo", "(J[B)Z", (void *)bridge_begin_undo},
+	    {"endUndo", "(JZ)V", (void *)bridge_end_undo},
+	    {"running", "(J)Z", (void *)bridge_running},
 	    {"abortTransaction", "(J)V", (void *)bridge_abort_transaction},
 	    {"endAbortedTransaction", "(J)V", (void *)bridge_end_aborted_transaction},
 	    {"interrupt", "(J)Z", (void *)bridge_interrupt},
