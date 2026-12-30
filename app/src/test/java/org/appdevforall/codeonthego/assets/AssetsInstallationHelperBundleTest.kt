@@ -20,6 +20,7 @@ import org.appdevforall.codeonthego.assets.addons.BundledAddonsRecord
 import org.appdevforall.codeonthego.assets.addons.BundledAddonsState
 import org.appdevforall.codeonthego.assets.addons.BundledEntry
 import org.appdevforall.codeonthego.assets.addons.InstalledAddon
+import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -40,6 +41,7 @@ class AssetsInstallationHelperBundleTest {
 	private val ctx: Context = mockk(relaxed = true)
 	private val helper = AssetsInstallationHelper
 	private lateinit var filesDir: File
+	private val previousRoot = Environment.ROOT
 
 	@Before
 	fun setUp() {
@@ -54,10 +56,12 @@ class AssetsInstallationHelperBundleTest {
 
 		filesDir = tempFolder.newFolder("files")
 		every { ctx.filesDir } returns filesDir
+		// Where the unfinished-setup marker goes.
+		Environment.ROOT = tempFolder.root
 
 		mockkObject(helper)
 		every {
-			helper["checkStorageAccessibility"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			helper["checkStorageAccessibility"](any<Context>())
 		} returns null
 
 		mockkObject(IDEBuildConfigProvider.Companion)
@@ -74,6 +78,7 @@ class AssetsInstallationHelperBundleTest {
 
 	@After
 	fun tearDown() {
+		Environment.ROOT = previousRoot
 		unmockkAll()
 	}
 
@@ -100,7 +105,7 @@ class AssetsInstallationHelperBundleTest {
 					.newKeySet<String>()
 			every { SplitAssetsInstaller.listBundledAddons(any()) } returns bundle
 			every { SplitAssetsInstaller.installedAddons() } returns bundle.map { installed(it.fileName) }
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers {
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers {
 				assertThat(record.read()).isNull()
 				seen += arg<String>(3)
 			}
@@ -127,7 +132,7 @@ class AssetsInstallationHelperBundleTest {
 					.newKeySet<String>()
 			every { SplitAssetsInstaller.listBundledAddons(any()) } returns emptyList()
 			every { SplitAssetsInstaller.installedAddons() } returns emptyList()
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers { seen += arg<String>(3) }
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers { seen += arg<String>(3) }
 
 			helper.install(ctx)
 
@@ -141,7 +146,7 @@ class AssetsInstallationHelperBundleTest {
 		runBlocking {
 			every { SplitAssetsInstaller.listBundledAddons(any()) } returns bundle
 			every { SplitAssetsInstaller.installedAddons() } returns bundle.map { installed(it.fileName) }
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers {
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers {
 				if (arg<String>(3) == "plugins/b.cgp") throw IOException("disk full")
 			}
 
@@ -157,7 +162,7 @@ class AssetsInstallationHelperBundleTest {
 		runBlocking {
 			every { SplitAssetsInstaller.listBundledAddons(any()) } returns bundle
 			every { SplitAssetsInstaller.installedAddons() } returns bundle.map { installed(it.fileName) }
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers {
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers {
 				if (arg<String>(3) == "bootstrap.zip") throw IOException("disk full")
 			}
 

@@ -199,7 +199,7 @@ internal class IndexWorker(
 
 							val ktFile = diskCopy(cmd.vf) ?: continue
 
-							val newFile = ktFile.toMetadata(project, isIndexed = false)
+							val newFile = ktFile.toMetadataOrNull(project, isIndexed = false) ?: continue
 							val existingFile = fileIndex.get(newFile.filePath)
 							if (KtFileMetadata.shouldBeSkipped(existingFile, newFile)) {
 								continue

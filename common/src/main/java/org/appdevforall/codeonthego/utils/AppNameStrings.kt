@@ -49,5 +49,6 @@ internal val APP_NAME_STRINGS: Set<Int> =
 		R.string.quick_build_reinstall_tap_again,
 		R.string.quick_build_reload_crashed,
 		R.string.quick_build_switch_unknown_app_message,
+		R.string.setup_title,
 		R.string.title_gradle_service_notification_channel,
 	)
