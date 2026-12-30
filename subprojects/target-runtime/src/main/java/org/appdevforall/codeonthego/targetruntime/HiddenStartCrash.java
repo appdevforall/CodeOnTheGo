@@ -6,6 +6,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * Keeps a crash in the hidden start from reaching the user (ADFA-7162). CoGo's arm call starts an app that is not running, in the background, so its {@code Application.onCreate} runs there. An app that starts a foreground service in it can crash there, though not when the user opens it: Android 12 and later can refuse such a start from the background. The crashed thread waits here instead, while CoGo arms the app on a binder thread and ends the process. The start after that is a normal one, and shows a crash that is the app's own.
  *
+ * A crash in another provider of the app is not held: Android lets CoGo's call in only once all of them were created.
+ *
  * Only CoGo's call tells the two starts apart: Android's own record of why it started a process (ApplicationStartInfo) does not have the current one yet.
  */
 final class HiddenStartCrash implements Thread.UncaughtExceptionHandler {

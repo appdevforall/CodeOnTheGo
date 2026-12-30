@@ -125,6 +125,23 @@ public class ProviderCallsTest {
 	}
 
 	@Test
+	public void onlyADebuggableAppHoldsCrashes() {
+		Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
+		ApplicationInfo app = RuntimeEnvironment.getApplication().getApplicationInfo();
+		try {
+			app.flags &= ~ApplicationInfo.FLAG_DEBUGGABLE;
+			Robolectric.setupContentProvider(TargetRuntimeInstaller.class);
+			assertThat(Thread.getDefaultUncaughtExceptionHandler()).isSameInstanceAs(before);
+
+			app.flags |= ApplicationInfo.FLAG_DEBUGGABLE;
+			Robolectric.setupContentProvider(TargetRuntimeInstaller.class);
+			assertThat(Thread.getDefaultUncaughtExceptionHandler()).isInstanceOf(HiddenStartCrash.class);
+		} finally {
+			Thread.setDefaultUncaughtExceptionHandler(before);
+		}
+	}
+
+	@Test
 	public void providerWithNoBakedCertificateRefusesItsCaller() {
 		// The real wiring: Binder.getCallingUid(), PackageManager and the provider's own meta-data,
 		// which this test build does not carry, so nobody is trusted.

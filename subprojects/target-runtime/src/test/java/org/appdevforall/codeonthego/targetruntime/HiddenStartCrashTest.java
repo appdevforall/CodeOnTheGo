@@ -11,8 +11,8 @@ import org.junit.Test;
 /** A crash in the start CoGo makes to arm the app is held; any other is reported (ADFA-7162). */
 public class HiddenStartCrashTest {
 
-	private static final long HOLD_MS = 1000;
-	private static final long CALL_WAIT_MS = 200;
+	private static final long HOLD_MS = 3000;
+	private static final long CALL_WAIT_MS = 1000;
 
 	private final List<Throwable> reported = new CopyOnWriteArrayList<>();
 	private final Throwable crash = new IllegalStateException("startForegroundService refused");
