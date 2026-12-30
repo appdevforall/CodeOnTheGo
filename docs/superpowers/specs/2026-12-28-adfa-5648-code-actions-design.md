@@ -75,19 +75,41 @@ Actions run through the plugin's `IdeCommandService`, which requires `system.com
 1. **Read.** `PluginLoader` reads the file from the `.cgp`, and a new `CodeActionsParser` parses and validates it. Not through `PluginManifest`, so both manifest paths behave alike.
 2. **Register.** A new `PluginCodeActionManager`, modelled on `PluginBuildActionManager`, holds each plugin's actions. `PluginManager.activateLoadedPlugin` fills it, so disabled plugins contribute nothing.
 3. **Show.** Items are added as children of `CodeActionsMenu`, as `LSPEditorActions` does for the language servers. Registering them with `ActionsRegistry` is not enough: the menu shows only its children. `prepare()` hides an item when `file_extensions` excludes the current file.
-4. **Save.** Before running, save every open file with `saveAllResult()`, since a Gradle task may read any of them. If `hasUnsavedFiles()` is still true, a write failed: don't run, and say so.
+4. **Save.** Before running, save every open file with `saveAllResult()`, since a Gradle task may read any of them. A failed write throws an `IOException` out of it: catch that, and rethrow `CancellationException`. If it threw, or `hasFilesThatFailedToSave()` is true, don't run, and say which file or error stopped it. Then record a baseline for each open file, below.
 5. **Run.** Same as `PluginBuildActionItem`: output goes to the Build Output pane, and the item cancels the action while it runs. Extract the shared code instead of copying it.
-6. **Reload.** When the command ends, whether it succeeded, failed or was cancelled, call `checkForExternalFileChanges()` without `force`. It reloads changed files and leaves alone any the user edited meanwhile. It does nothing while `fileTimestamps` is empty, which it can be if nothing has been saved or paused yet, so record the open files' timestamps just before step 5.
+6. **Reload.** When the command ends, whether it succeeded, failed or was cancelled, check every open file as described in [Reloading](#reloading). A Gradle task that is cancelled or times out is reported as ended after 15 s even if Gradle hasn't stopped (`GradleTaskExecution`). If the build is still in progress then, keep the baselines and check again when `EditorBuildEventListener` reports that it finished.
 7. **Remove.** Both cleanup paths, `PluginManager`'s unload and `cleanupPluginContributions` (disable), must clear the manager **and** remove the items from `CodeActionsMenu`. That menu is a singleton that `EditorActivityActions.clear()` never touches, so anything left stays until the app restarts.
 
-**Tests:** the parser (each error above), slugs and duplicates, extension matching, `${file}` (whole, embedded, with spaces, unknown placeholder, no file), a missing permission, a failed save blocking the run, a reload that keeps newer edits, and that disabling, unloading and re-enabling a plugin leaves no stale or duplicate items.
+### Reloading
+
+`checkForExternalFileChanges()` can't be used as it is. It reloads only when a file's timestamp has increased, so it misses a command that keeps the old one. `onPause()` also overwrites those timestamps, so it misses changes made before the app went to the background. And it protects only unsaved edits, not ones the user saved during the run.
+
+Compare text instead. The **baseline** is a `ContentSnapshot` of the text the editor last took from disk or saved in step 4. It is set again by every reload, and when a file is opened during the run, but not when the user saves. Baselines are per file, shared by all running actions, and kept in the view model so that recreating the activity doesn't lose them.
+
+Check in this order; the first row that fits applies:
+
+| State | Do |
+|---|---|
+| The disk has the editor's text | Nothing |
+| The editor still has the baseline text | Reload: only the command changed the file |
+| The disk has the baseline text, and the editor has unsaved edits | Nothing: only the user changed the file |
+| Anything else | **Conflict.** Keep the user's text, mark the file modified, and name it in a message |
+
+The last row includes a command that puts the baseline text back over an edit the user saved during the run.
+
+- **Marking it modified** needs `IDEEditor.markSaved(diskContent, diskContent.snapshot())`, not `markModified()`. Otherwise an undo could make the file look saved, and the next check would replace the user's text.
+- **`onResume()`** must use the same rule while an action is running, or it would reload over an edit the user had saved. A forced reload, after a Git operation, works as today.
+- **Archives and files too large for the editor** are handled as `checkForExternalFileChanges()` handles them now. Share that code.
+
+**Tests:** the parser (each error above), slugs and duplicates, extension matching, `${file}` (whole, embedded, with spaces, unknown placeholder, no file), a missing permission, a failed save blocking the run (a write that throws, and a file left modified), each row of the reload table, a changed file whose timestamp did not increase, a pause during the run, an edit saved during the run and then overwritten, including with the baseline text, a Gradle task that stops after its result, and that disabling, unloading and re-enabling a plugin leaves no stale or duplicate items.
 
 **Docs:** add the format to `docs/PLUGIN_AUTHORING.md` when the code ships, not before, so authors don't rely on something that isn't there.
 
 ## Limitations
 
 - **Undo.** A reload replaces the editor's text with `setText`, as it does today for files changed outside the app. Whether undo can cross it is untested.
-- **Edits made while a command runs** win over the command's changes to that file: the file is not reloaded, and the next save overwrites them.
+- **Edits made while a command runs** are kept, not merged. After a conflict, saving the file replaces the command's version; closing it without saving and reopening it shows the command's version.
+- **A user's save can replace the command's output unnoticed,** if the command has already written that file. The disk and the editor then match, so there is nothing to detect.
 
 ## Not covered
 
