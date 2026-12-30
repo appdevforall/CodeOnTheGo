@@ -1,5 +1,7 @@
 package org.appdevforall.codeonthego.lsp.kotlin.compiler.modules
 
+import io.sentry.Sentry
+import org.appdevforall.codeonthego.lsp.kotlin.compiler.index.isMissingClasspathFile
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.read
 import org.appdevforall.codeonthego.lsp.kotlin.compiler.services.ProjectStructureProvider
 import org.jetbrains.kotlin.com.intellij.openapi.module.Module
@@ -7,9 +9,75 @@ import org.jetbrains.kotlin.com.intellij.openapi.project.Project
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFile
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VirtualFileManager
 import org.jetbrains.kotlin.com.intellij.psi.search.GlobalSearchScope
+import org.slf4j.LoggerFactory
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.NotDirectoryException
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
-import kotlin.io.path.walk
+
+private val logger = LoggerFactory.getLogger(AbstractSourceModule::class.java)
+
+/**
+ * The `.kt` and `.java` files under [root], not following symlinked folders. A build or a delete can
+ * remove a folder while it is being walked; `Path.walk` throws there, and the indexer's scope has no
+ * exception handler, so this skips what cannot be read and goes on.
+ */
+internal fun sourceFilesUnder(
+	root: Path,
+	onSourceFile: (Path) -> Unit = {},
+): List<Path> {
+	val files = mutableListOf<Path>()
+	Files.walkFileTree(
+		root,
+		object : SimpleFileVisitor<Path>() {
+			override fun visitFile(
+				file: Path,
+				attrs: BasicFileAttributes,
+			): FileVisitResult {
+				// A symlink to a folder arrives here too.
+				if ((file.extension == "kt" || file.extension == "java") && !file.isDirectory()) {
+					files.add(file)
+					onSourceFile(file)
+				}
+				return FileVisitResult.CONTINUE
+			}
+
+			override fun visitFileFailed(
+				file: Path,
+				exc: IOException,
+			): FileVisitResult {
+				skipped(file, exc)
+				return FileVisitResult.CONTINUE
+			}
+
+			override fun postVisitDirectory(
+				dir: Path,
+				exc: IOException?,
+			): FileVisitResult {
+				if (exc != null) skipped(dir, exc)
+				return FileVisitResult.CONTINUE
+			}
+		},
+	)
+	return files
+}
+
+private fun skipped(
+	path: Path,
+	error: IOException,
+) {
+	if (error.isMissingClasspathFile() || error is NotDirectoryException) {
+		logger.debug("Skipping {}: it is gone", path, error)
+	} else {
+		logger.error("Failed to walk {}", path, error)
+		Sentry.captureException(error)
+	}
+}
 
 internal abstract class AbstractSourceModule(
 	project: Project,
@@ -18,8 +86,7 @@ internal abstract class AbstractSourceModule(
 	override fun computeFiles(extended: Boolean): Sequence<VirtualFile> =
 		contentRoots
 			.asSequence()
-			.flatMap { it.walk() }
-			.filter { !it.isDirectory() && (it.extension == "kt" || it.extension == "java") }
+			.flatMap { sourceFilesUnder(it) }
 			.mapNotNull {
 				project.read {
 					VirtualFileManager.getInstance().findFileByNioPath(it)
