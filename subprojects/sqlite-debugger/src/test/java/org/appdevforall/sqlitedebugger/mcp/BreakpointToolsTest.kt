@@ -10,9 +10,11 @@ import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
+import org.appdevforall.sqlitedebugger.engine.PlanStep
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementCallback
+import org.appdevforall.sqlitedebugger.engine.StatementExplanation
 import org.appdevforall.sqlitedebugger.engine.StatementHook
 import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
@@ -80,10 +82,11 @@ class BreakpointToolsTest {
 			override fun endAbortedTransaction(sqlite3: Long) = Unit
 		}
 	private val breakpoints =
-		StatementBreakpoints(hook, { _, _ -> accesses }, { _, _, _ -> columns }, onMainThread = {
+		StatementBreakpoints(hook, { _, _ -> accesses }, { _, _, _ -> columns }, { _, _ -> explanation }, onMainThread = {
 			true
 		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks)
 	private var columns = emptyList<ParameterColumn?>()
+	private var explanation = StatementExplanation("SELECT", listOf(PlanStep(2, 0, "SCAN foo")), null)
 	private val log = mutableListOf<String>()
 	private val tools = BreakpointTools(breakpoints, TableConditionCheck(engine), { now }, { log += it }).tools().associateBy { it.name }
 
@@ -132,6 +135,37 @@ class BreakpointToolsTest {
 		s = paused().getJSONObject(0)
 		assertThat(s.getJSONArray("arg_columns").toString()).isEqualTo("[null]")
 		assertThat(s.getJSONArray("arg_sql").toString()).isEqualTo("""["id = ?"]""")
+	}
+
+	@Test
+	fun thePausedStatementsPlanAndTreeAreShownWithSqlitesError() {
+		call("set_breakpoint", "sql_pattern" to "select")
+		pauseApp("SELECT 1")
+		var id = paused().getJSONObject(0).getLong("id")
+		assertThat(call("explain_statement", "id" to id).toString())
+			.isEqualTo("""{"id":$id,"plan":[{"id":2,"parent":0,"detail":"SCAN foo"}],"tree":"SELECT","error":null}""")
+		assertThat(paused().length()).isEqualTo(1)
+		call("resume_statement")
+		assertThat(error("explain_statement", "id" to id)).contains("is not paused")
+
+		for (partly in listOf(
+			StatementExplanation("SELECT", emptyList(), "no such column: a"),
+			explanation.copy(tree = null, error = "too long"),
+		)) {
+			explanation = partly
+			pauseApp("SELECT a")
+			id = paused().getJSONObject(0).getLong("id")
+			assertThat(call("explain_statement", "id" to id).getString("error")).isEqualTo(partly.error)
+			call("resume_statement")
+		}
+
+		for ((error, why) in listOf(null to DatabaseTools.TREELESS, "syntax error" to "syntax error")) {
+			explanation = StatementExplanation(null, emptyList(), error)
+			pauseApp("SELECT 2")
+			id = paused().getJSONObject(0).getLong("id")
+			assertThat(error("explain_statement", "id" to id)).isEqualTo("Statement $id cannot be explained: $why")
+			call("resume_statement")
+		}
 	}
 
 	private fun edits(json: String) = "edits" to JSONArray(json)
@@ -436,9 +470,9 @@ class BreakpointToolsTest {
 	}
 
 	@Test
-	fun onlyListingIsReadOnlyAndFailingAbortingAndEditingAreDestructive() {
+	fun onlyListingAndExplainingAreReadOnlyAndFailingAbortingAndEditingAreDestructive() {
 		for (tool in tools.values) {
-			assertThat(tool.readOnly).isEqualTo(tool.name == "list_breakpoints")
+			assertThat(tool.readOnly).isEqualTo(tool.name in listOf("list_breakpoints", "explain_statement"))
 			assertThat(tool.destructive).isEqualTo(tool.name in listOf("fail_statement", "abort_transaction", "set_statement_args"))
 		}
 	}

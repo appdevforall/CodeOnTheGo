@@ -111,6 +111,7 @@ The text comes from SQLite's own printer, which it otherwise compiles only with 
 - The rowid goes by its INTEGER PRIMARY KEY's name, or `rowid` without one. The table is NULL for a column of a subquery or a WITH name.
 - Not reported: a parameter in a table function's arguments, after a `*` in the SELECT of an INSERT, or in `CASE column WHEN ?`.
 - A PRAGMA is not compiled, as for the parse tree.
+- `cogo_sqlite3_set_changes(db, n)` is in the same patch: it makes `changes()` n again. The database debugger runs EXPLAIN QUERY PLAN on the app's connection, which for an INSERT, UPDATE or DELETE sets it to 0, and the paused statement can depend on it, as `INSERT ... WHERE changes() = 0` does.
 - It is compiled under `COGO_PARAMETER_COLUMNS`, and adds 3.5 KB to `libsqlite3x.so`. An app that never asks pays a few NULL checks for each statement compiled.
 
 ## Statement hook

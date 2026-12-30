@@ -149863,6 +149863,16 @@ SQLITE_API int cogo_sqlite3_parameter_columns(
   sqlite3_finalize(pStmt);
   return rc;
 }
+
+/*
+** Code on the Go: make changes() n again, as it was before an EXPLAIN QUERY PLAN of an INSERT, UPDATE or
+** DELETE, which sets it to 0. total_changes() stays.
+*/
+SQLITE_API void cogo_sqlite3_set_changes(sqlite3 *db, sqlite3_int64 n){
+  sqlite3_mutex_enter(db->mutex);
+  db->nChange = n;
+  sqlite3_mutex_leave(db->mutex);
+}
 #endif
 
 #endif /* SQLITE_OMIT_UTF16 */

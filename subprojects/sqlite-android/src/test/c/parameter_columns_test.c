@@ -4,6 +4,7 @@
 
 #include "sqlite3.h"
 
+void cogo_sqlite3_set_changes(sqlite3 *db, sqlite3_int64 n);
 int cogo_sqlite3_parameter_columns(sqlite3 *db, const void *zSql, int nBytes, void (*xParam)(void *, int, const char *, const char *),
                                    void *pCtx);
 
@@ -151,6 +152,16 @@ static void test_depth(sqlite3 *db) {
 	CHECK(!strcmp(c.text[1], "foo.id") && !strcmp(c.text[2], "foo.bar"), "both ends of a chain of 1,000 ORs");
 }
 
+// EXPLAIN QUERY PLAN of a write sets changes() to 0, which cogo_sqlite3_set_changes undoes
+static void test_set_changes(sqlite3 *db) {
+	CHECK(sqlite3_exec(db, "CREATE TEMP TABLE c(x); INSERT INTO c VALUES(1), (2), (3)", NULL, NULL, NULL) == SQLITE_OK, "three rows");
+	sqlite3_int64 total = sqlite3_total_changes64(db);
+	CHECK(sqlite3_exec(db, "EXPLAIN QUERY PLAN DELETE FROM c WHERE x = 1", NULL, NULL, NULL) == SQLITE_OK, "a plan");
+	CHECK(sqlite3_changes64(db) == 0, "SQLite keeps changes() now: cogo_sqlite3_set_changes is not needed");
+	cogo_sqlite3_set_changes(db, 3);
+	CHECK(sqlite3_changes64(db) == 3 && sqlite3_total_changes64(db) == total, "changes() is back");
+}
+
 int main(int argc, char **argv) {
 	(void)argc;
 	(void)argv;
@@ -160,6 +171,7 @@ int main(int argc, char **argv) {
 	test_cases(db);
 	test_errors(db);
 	test_depth(db);
+	test_set_changes(db);
 	CHECK(sqlite3_close(db) == SQLITE_OK, "close");
 	printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures != 0;

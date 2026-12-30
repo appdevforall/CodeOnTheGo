@@ -50,6 +50,29 @@ data class ParameterColumn(
 	val column: String,
 )
 
+/** A step of a query plan, as a row of EXPLAIN QUERY PLAN. */
+data class PlanStep(
+	val id: Int,
+	/** The [id] of the step this one is part of; 0 for none. */
+	val parent: Int,
+	val detail: String,
+)
+
+/** How SQLite parsed a statement and how it will run it. */
+data class StatementExplanation(
+	/** Null for a statement that has none, such as a PRAGMA, and with some [error]s. */
+	val tree: String?,
+	/** Empty too if there is nothing to choose, as for an INSERT of values. */
+	val plan: List<PlanStep>,
+	/** Why SQLite cannot compile the statement, which the app is about to be told too, or why the tree or the plan is missing. */
+	val error: String?,
+) {
+	companion object {
+		/** A statement of a few lines has 1 to 5 KiB. */
+		const val MAX_TREE_BYTES = 64 * 1024
+	}
+}
+
 /** True of a statement if one of the tables it uses meets every part. */
 data class TableCondition(
 	/** Must match the table's whole name; null for any table. */
@@ -113,6 +136,8 @@ class PausedStatement(
 	val argColumns: List<ParameterColumn?> = emptyList(),
 	/** The indexes of the [args] that are the user's and not the app's. */
 	val editedArgs: Set<Int> = emptySet(),
+	/** Null if it was recorded. */
+	val explanation: StatementExplanation? = null,
 ) {
 	/** With [edits], by index, in place of the app's values [appArgs]. */
 	fun withEdits(
@@ -133,6 +158,7 @@ class PausedStatement(
 		cutArgs,
 		argColumns,
 		edits.keys,
+		explanation,
 	)
 
 	/** A copy to keep, without the app's own objects and at most [MAX_RECORDED_CHARS] of the text and of the values. */
@@ -211,6 +237,11 @@ class StatementBreakpoints(
 	private val tableAccess: (sqlite3: Long, sql: String) -> List<TableAccess>,
 	/** The columns of a statement's first parameters, asked the same way ([PausedStatement.argColumns]). */
 	private val parameterColumns: (sqlite3: Long, sql: String, count: Int) -> List<ParameterColumn?> = { _, _, _ -> emptyList() },
+	/** How SQLite parses and would run a statement, asked the same way. */
+	private val explainStatement: (
+		sqlite3: Long,
+		sql: String,
+	) -> StatementExplanation = { _, _ -> StatementExplanation(null, emptyList(), null) },
 	private val onMainThread: () -> Boolean = { false },
 	private val clock: () -> Long = System::currentTimeMillis,
 	private val log: (String, Throwable?) -> Unit = { _, _ -> },
@@ -533,6 +564,8 @@ class StatementBreakpoints(
 		val records = breakpoint.recordIfWriteLocked && transaction.writes
 		if (!records && !hasClient()) return args
 		val columns = columnsOf(sql, sqlite3, args?.size ?: 0)
+		// Now and not when it is asked for: only this thread can use the connection, and another one could find the database locked.
+		val explanation = if (records) null else explain(sql, sqlite3)
 		val main = onMainThread()
 		val pause =
 			synchronized(lock) {
@@ -552,6 +585,7 @@ class StatementBreakpoints(
 						clock(),
 						transaction,
 						argColumns = columns,
+						explanation = explanation,
 					)
 				if (records) {
 					record(statement)
@@ -660,6 +694,16 @@ class StatementBreakpoints(
 			if (!tablesFailed) log("no breakpoint on a table can match a statement, as its tables are not known; logged once", t)
 			tablesFailed = true
 			emptyList()
+		}
+
+	private fun explain(
+		sql: String,
+		sqlite3: Long,
+	): StatementExplanation =
+		try {
+			explainStatement(sqlite3, sql)
+		} catch (t: Throwable) {
+			StatementExplanation(null, emptyList(), t.message ?: t.toString())
 		}
 
 	private fun columnsOf(

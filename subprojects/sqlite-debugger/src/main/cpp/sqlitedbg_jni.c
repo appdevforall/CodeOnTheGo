@@ -37,10 +37,14 @@ static jstring g_utf8_name;
 // libsqlite3x.so is a build without it, such as requery's own.
 typedef char *(*parse_tree_fn)(sqlite3 *db, const char *sql, int max_bytes, int *rc);
 static parse_tree_fn g_parse_tree;
+#define NO_TREE_PRINTER "the app's SQLite library has no parse tree printer"
+#define TREE_TOO_BIG "the parse tree is too long or too deep to print"
 // The same for the column each parameter goes with (ADFA-7872)
 typedef int (*parameter_columns_fn)(sqlite3 *db, const void *sql, int bytes,
                                     void (*fn)(void *context, int parameter, const char *table, const char *column), void *context);
 static parameter_columns_fn g_parameter_columns;
+// From the same patch: puts back what changes() returns
+static void (*g_set_changes)(sqlite3 *db, sqlite3_int64 n);
 
 static jclass global_class(JNIEnv *env, const char *name) {
 	jclass local = (*env)->FindClass(env, name);
@@ -87,6 +91,7 @@ static jint bridge_install(JNIEnv *env, jclass cls) {
 	sqlitedbg_auto_extension_fn auto_extension = (sqlitedbg_auto_extension_fn)dlsym(lib, "sqlite3_auto_extension");
 	g_parse_tree = (parse_tree_fn)dlsym(lib, "cogo_sqlite3_parse_tree");
 	g_parameter_columns = (parameter_columns_fn)dlsym(lib, "cogo_sqlite3_parameter_columns");
+	g_set_changes = (void (*)(sqlite3 *, sqlite3_int64))dlsym(lib, "cogo_sqlite3_set_changes");
 	int rc = auto_extension ? sqlitedbg_install(auto_extension, NULL) : -1;
 	dlclose(lib);
 	return rc;
@@ -1364,7 +1369,7 @@ static jstring bridge_parse_tree(JNIEnv *env, jclass cls, jlong handle, jstring 
 	(void)cls;
 	sqlite3 *db = (sqlite3 *)(intptr_t)handle;
 	if (!g_parse_tree) {
-		throw_engine(env, SQLITE_ERROR, "the app's SQLite library has no parse tree printer");
+		throw_engine(env, SQLITE_ERROR, NO_TREE_PRINTER);
 		return NULL;
 	}
 	jsize len = (*env)->GetStringLength(env, sql);
@@ -1379,7 +1384,7 @@ static jstring bridge_parse_tree(JNIEnv *env, jclass cls, jlong handle, jstring 
 	(*env)->ReleaseStringChars(env, sql, chars);
 	if (rc == SQLITE_OK) {
 		tree = g_parse_tree(db, sqlite3_sql(st), max_bytes, &rc);
-		if (rc == SQLITE_TOOBIG) message = "the parse tree is too long or too deep to print";
+		if (rc == SQLITE_TOOBIG) message = TREE_TOO_BIG;
 	}
 	if (rc != SQLITE_OK) throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
 	sqlite3_finalize(st);
@@ -1388,6 +1393,74 @@ static jstring bridge_parse_tree(JNIEnv *env, jclass cls, jlong handle, jstring 
 	jstring result = tree && !(*env)->ExceptionCheck(env) ? utf8_string(env, tree, (int)strlen(tree)) : NULL;
 	sqlite3_free(tree);
 	return result;
+}
+
+// Sets element i to text, if not NULL. Returns 0 with an exception pending.
+static int set_utf8(JNIEnv *env, jobjectArray array, jsize i, const char *text) {
+	if (!text) return 1;
+	jstring s = utf8_string(env, text, (int)strlen(text));
+	if (!s) return 0;
+	(*env)->SetObjectArrayElement(env, array, i, s);
+	(*env)->DeleteLocalRef(env, s);
+	return 1;
+}
+
+// {tree, error, and an id, a parent and a detail for each step of the plan} of the first statement in sql_utf8, on a
+// connection of the app that this thread is using. Not through prepare_one: that compiles a PRAGMA, which SQLite can
+// carry out there and then, also after EXPLAIN. So only a statement with a tree gets a plan.
+static jobjectArray bridge_explain_statement(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray sql_utf8, jint max_bytes) {
+	(void)cls;
+	static const char explain[] = "EXPLAIN QUERY PLAN ";
+	const size_t prefix = sizeof explain - 1;
+	sqlite3 *db = (sqlite3 *)(intptr_t)sqlite;
+	if (!g_parse_tree || !g_set_changes) {
+		throw_engine(env, SQLITE_ERROR, NO_TREE_PRINTER);
+		return NULL;
+	}
+	jsize len = (*env)->GetArrayLength(env, sql_utf8);
+	char *text = malloc(prefix + (size_t)len + 1);
+	if (!text) {
+		throw_engine(env, SQLITE_NOMEM, "out of memory");
+		return NULL;
+	}
+	memcpy(text, explain, prefix);
+	(*env)->GetByteArrayRegion(env, sql_utf8, 0, len, (jbyte *)text + prefix);
+	text[prefix + (size_t)len] = 0;
+
+	sqlitedbg_own_statement(db, 1);
+	int rc = SQLITE_OK;
+	char *tree = g_parse_tree(db, text + prefix, max_bytes, &rc);
+	// Copied, as the plan's own calls replace it
+	char *error = rc == SQLITE_OK ? NULL : sqlite3_mprintf("%s", rc == SQLITE_TOOBIG ? TREE_TOO_BIG : sqlite3_errmsg(db));
+	sqlite3_stmt *plan = NULL;
+	jsize steps = 0;
+	// The app's statement can depend on it: INSERT ... SELECT ... WHERE changes() = 0
+	const sqlite3_int64 changes = sqlite3_changes64(db);
+	if (rc == SQLITE_TOOBIG || (rc == SQLITE_OK && tree)) {
+		rc = sqlite3_prepare_v2(db, text, -1, &plan, NULL);
+		if (rc == SQLITE_OK) {
+			while ((rc = sqlite3_step(plan)) == SQLITE_ROW) steps++;
+			if (rc == SQLITE_DONE) rc = sqlite3_reset(plan);
+		}
+		if (rc != SQLITE_OK) {
+			steps = 0;
+			if (!error) error = sqlite3_mprintf("no query plan: %s", sqlite3_errmsg(db));
+		}
+	}
+	free(text);
+
+	jobjectArray result = (*env)->NewObjectArray(env, 2 + steps * 3, g_string, NULL);
+	int ok = result && set_utf8(env, result, 0, tree) && set_utf8(env, result, 1, error);
+	for (jsize i = 0; ok && i < steps && sqlite3_step(plan) == SQLITE_ROW; i++) {
+		static const int columns[] = {0, 1, 3};  // id, parent and detail; 2 is not used
+		for (int c = 0; ok && c < 3; c++) ok = set_utf8(env, result, 2 + i * 3 + c, (const char *)sqlite3_column_text(plan, columns[c]));
+	}
+	sqlite3_finalize(plan);
+	g_set_changes(db, changes);
+	sqlitedbg_own_statement(db, 0);
+	sqlite3_free(error);
+	sqlite3_free(tree);
+	return ok ? result : NULL;
 }
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
@@ -1433,6 +1506,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"suggestIndexes", "(J[BIJ)[Ljava/lang/String;", (void *)bridge_suggest_indexes},
 	    {"execute", "(JLjava/lang/String;[Ljava/lang/Object;[[BIIIIJ)[Ljava/lang/Object;", (void *)bridge_execute},
 	    {"parseTree", "(JLjava/lang/String;I)Ljava/lang/String;", (void *)bridge_parse_tree},
+	    {"explainStatement", "(J[BI)[Ljava/lang/String;", (void *)bridge_explain_statement},
 	    {"tableAccess", "(JLjava/lang/String;)[Ljava/lang/Object;", (void *)bridge_table_access},
 	    {"parameterColumns", "(JLjava/lang/String;I)[Ljava/lang/String;", (void *)bridge_parameter_columns},
 	    {"transaction", "(J)I", (void *)bridge_transaction},

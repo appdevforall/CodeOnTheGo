@@ -821,6 +821,11 @@ static int exec_own(conn_state *cs, const char *sql) {
 	return rc;
 }
 
+void sqlitedbg_own_statement(sqlite3 *db, int on) {
+	conn_state *cs = find_connection(db);
+	if (cs) cs->own_statement = on;
+}
+
 // 0 for none, also while a handler is set.
 static int read_busy_timeout(conn_state *cs, int *ms) {
 	sqlite3_stmt *stmt = NULL;

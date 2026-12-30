@@ -74,6 +74,7 @@ class StatementBreakpointsTest {
 	private companion object {
 		const val SQLITE3 = 42L
 		val WRITING = TransactionState(open = true, locks = true, writes = true)
+		val PLAN = listOf(PlanStep(2, 0, "SCAN foo"))
 	}
 
 	private val locks = FakeLocks()
@@ -118,6 +119,11 @@ class StatementBreakpointsTest {
 				columnsAsked += sql to count
 				parameterColumns()
 			},
+			explainStatement = { sqlite3, sql ->
+				check(sqlite3 == 42L)
+				explained += sql to Thread.currentThread().name
+				explainStatement()
+			},
 			onMainThread = { false },
 			clock = { 7 },
 			log = { _, t -> logged += t },
@@ -131,6 +137,8 @@ class StatementBreakpointsTest {
 		)
 	private val columnsAsked = CopyOnWriteArrayList<Pair<String, Int>>()
 	private var parameterColumns: () -> List<ParameterColumn?> = { emptyList() }
+	private val explained = CopyOnWriteArrayList<Pair<String, String>>()
+	private var explainStatement: () -> StatementExplanation = { StatementExplanation("tree", PLAN, null) }
 	private var diskFull = false
 	private val saves = mutableListOf<List<Breakpoint>>()
 
@@ -267,6 +275,40 @@ class StatementBreakpointsTest {
 			breakpoints.resumeAll()
 		}
 		assertThat(logged).hasSize(1)
+	}
+
+	@Test
+	fun onlyAStatementThatPausesIsExplainedOnTheAppsThread() {
+		breakpoints.add(regex("limit"), recordIfWriteLocked = true)
+		hook.run("SELECT * FROM foo")
+		locks.state = WRITING
+		hook.run("SELECT 1 LIMIT 1")
+		assertThat(explained).isEmpty()
+		assertThat(
+			breakpoints
+				.recorded()
+				.statements
+				.single()
+				.explanation,
+		).isNull()
+
+		locks.state = TransactionState()
+		onAppThread { hook.run("SELECT 2 LIMIT ?", 1L) }
+		val statement = awaitPaused().single()
+		assertThat(statement.explanation).isEqualTo(StatementExplanation("tree", PLAN, null))
+		assertThat(explained).containsExactly("SELECT 2 LIMIT ?" to "app")
+		assertThat(breakpoints.edit(statement.id, mapOf(0 to 2L))!!.explanation).isEqualTo(statement.explanation)
+	}
+
+	@Test
+	fun aStatementThatCannotBeExplainedStillPausesAndSaysWhy() {
+		breakpoints.add(regex("select"))
+		for (failure in listOf(DebugEngineException(1, "no printer"), UnsatisfiedLinkError("no printer"))) {
+			explainStatement = { throw failure }
+			onAppThread { hook.run("SELECT 1") }
+			assertThat(awaitPaused().single().explanation).isEqualTo(StatementExplanation(null, emptyList(), "no printer"))
+			breakpoints.resumeAll()
+		}
 	}
 
 	/** Runs [sql] as the app does, and returns what the hook threw. */

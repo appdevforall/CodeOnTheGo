@@ -10,6 +10,7 @@ import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.ServerConnection
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementCounters
+import org.appdevforall.sqlitedebugger.engine.StatementExplanation
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -75,8 +76,8 @@ class DatabaseTools internal constructor(
 		/** get_schema's limit on a CREATE statement, well above [MAX_TEXT_BYTES]. */
 		const val MAX_SCHEMA_SQL_BYTES = 65536
 
-		/** explain_query_plan's limit on a parse tree; a statement of a few lines has 1 to 5 KiB. */
-		const val MAX_TREE_BYTES = 65536
+		/** Why a statement that compiles has no parse tree. */
+		const val TREELESS = "SQLite has a parse tree only for SELECT, INSERT, UPDATE, DELETE and CREATE TABLE ... AS."
 
 		/**
 		 * The most cell bytes one tool result holds (the engine's `maxTotalBytes`); the rest is paged. The first
@@ -1029,8 +1030,8 @@ class DatabaseTools internal constructor(
 		val sql = stringArg(args, "sql")
 		val path = checkedPath(call, args)
 		val tree =
-			withConnection(call, path, writable = false) { it.parseTree(sql, MAX_TREE_BYTES) }
-				?: throw McpToolError("SQLite has a parse tree only for SELECT, INSERT, UPDATE, DELETE and CREATE TABLE ... AS.")
+			withConnection(call, path, writable = false) { it.parseTree(sql, StatementExplanation.MAX_TREE_BYTES) }
+				?: throw McpToolError(TREELESS)
 		return JSONObject().put("tree", tree)
 	}
 

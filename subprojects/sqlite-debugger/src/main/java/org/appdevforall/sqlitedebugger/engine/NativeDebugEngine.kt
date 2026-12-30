@@ -91,6 +91,19 @@ class NativeDebugEngine : DebugEngine {
 		return List(count) { i -> names[i * 2 + 1]?.let { ParameterColumn(names[i * 2], it) } }
 	}
 
+	/** For [StatementBreakpoints], as [tableAccess]. */
+	fun explainStatement(
+		sqlite3: Long,
+		sql: String,
+	): StatementExplanation {
+		val parts = NativeBridge.explainStatement(sqlite3, sql.toByteArray(Charsets.UTF_8), StatementExplanation.MAX_TREE_BYTES)
+		val plan =
+			parts.drop(2).chunked(3) { (id, parent, detail) ->
+				PlanStep(id?.toIntOrNull() ?: 0, parent?.toIntOrNull() ?: 0, detail.orEmpty())
+			}
+		return StatementExplanation(parts[0], plan, parts[1])
+	}
+
 	override fun setClientConnected(connected: Boolean) = NativeBridge.setClientConnected(connected)
 
 	override fun setRowCapture(

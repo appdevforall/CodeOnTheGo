@@ -127,6 +127,17 @@ internal object NativeBridge {
 		count: Int,
 	): Array<String?>?
 
+	/**
+	 * `[tree, error]` of [sqlUtf8]'s first statement and then `id, parent, detail` for each step of its query plan
+	 * ([StatementExplanation]). The statement is compiled but never run. Call it as [tableAccess]. Throws [DebugEngineException] if the app's SQLite cannot print a tree.
+	 */
+	@JvmStatic
+	external fun explainStatement(
+		sqlite3: Long,
+		sqlUtf8: ByteArray,
+		maxBytes: Int,
+	): Array<String?>
+
 	/** The transaction open on [sqlite3], as `SQLITEDBG_TRANSACTION_` bits. This and the next four: [AppLocks]. */
 	@JvmStatic
 	external fun transaction(sqlite3: Long): Int

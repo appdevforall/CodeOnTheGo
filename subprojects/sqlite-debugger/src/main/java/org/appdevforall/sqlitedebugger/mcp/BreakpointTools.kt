@@ -170,6 +170,20 @@ class BreakpointTools(
 				idSchema("The breakpoint's id, from set_breakpoint or list_breakpoints."),
 			) { removeBreakpoint(it) },
 			tool(
+				"explain_statement",
+				"Explain a paused statement",
+				"Returns how SQLite parsed a paused statement and how it will run it; the statement stays paused. " +
+					"plan is its query plan, as explain_query_plan returns it: SCAN reads a whole table, SEARCH uses an index or the " +
+					"rowid. It is empty if there is nothing to choose, as for INSERT ... VALUES. " +
+					"tree is SQLite's parse tree as text: how AND, OR and NOT group and what each clause holds. VARIABLE(?,2) is the " +
+					"second bound value, index 1 in args. Unlike explain_query_plan, this works while the statement keeps the " +
+					"database locked, and with temporary tables and the app's own SQL functions. " +
+					"error, if not null, is why SQLite cannot compile the statement, which the app gets when it resumes, or why the tree " +
+					"or the plan is missing. Only SELECT, INSERT, UPDATE, DELETE and CREATE TABLE ... AS can be explained.",
+				idSchema("The paused statement's id, from list_breakpoints."),
+				readOnly = true,
+			) { explainStatement(it) },
+			tool(
 				"set_statement_args",
 				"Change a paused statement's values",
 				"Changes bound values of a paused statement, which it runs with when it resumes; it stays paused. Only this run " +
@@ -403,6 +417,21 @@ class BreakpointTools(
 		val id = requiredId(args)
 		if (!breakpoints.resume(id, record)) throw notPaused(id)
 		return JSONObject().put("resumed", 1)
+	}
+
+	private fun explainStatement(args: JSONObject): JSONObject {
+		val id = requiredId(args)
+		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
+		val explanation = statement.explanation
+		if (explanation == null || (explanation.tree == null && explanation.plan.isEmpty())) {
+			throw McpToolError("Statement $id cannot be explained: ${explanation?.error ?: DatabaseTools.TREELESS}")
+		}
+		val plan = explanation.plan.map { JSONObject().put("id", it.id).put("parent", it.parent).put("detail", it.detail) }
+		return JSONObject()
+			.put("id", id)
+			.put("plan", JSONArray(plan))
+			.put("tree", explanation.tree ?: JSONObject.NULL)
+			.put("error", explanation.error ?: JSONObject.NULL)
 	}
 
 	private fun setStatementArgs(args: JSONObject): JSONObject {

@@ -5,7 +5,7 @@ import org.appdevforall.sqlitedebugger.engine.DebugEngineException;
 import org.appdevforall.sqlitedebugger.engine.NativeBridge;
 
 /**
- * NativeBridge.parseTree (ADFA-7867) and parameterColumns (ADFA-7872). With the argument "none", against a SQLite without them; else against ../sqlite-android's.
+ * NativeBridge.parseTree (ADFA-7867) with parameterColumns and explainStatement (ADFA-7872). With the argument "none", against a SQLite without them; else against ../sqlite-android's.
  */
 public class ParseTreeTest {
 	static int failures, checks;
@@ -23,6 +23,12 @@ public class ParseTreeTest {
 		if (a.length > 0) {
 			String e = error(srv, "SELECT 1", 65536);
 			check(e.contains("has no parse tree printer"), "a SQLite without the printer: " + e);
+			try {
+				tree(app, "SELECT 1", 65536);
+				check(false, "a statement's tree without the printer");
+			} catch (DebugEngineException missing) {
+				check(missing.getMessage().contains("has no parse tree printer"), "a statement's tree without the printer: " + missing.getMessage());
+			}
 			check(NativeBridge.parameterColumns(app, "SELECT * FROM t WHERE id = ?", 1) == null, "a SQLite that cannot tell the columns");
 		} else {
 			holds(srv, "SELECT s FROM t WHERE id > ? AND s = 'h\u00e9llo \ud83d\ude00'", "SELECT", "ID \"s\"", "AND", "VARIABLE(?,1)",
@@ -58,6 +64,8 @@ public class ParseTreeTest {
 			Object[] row = (Object[]) ((java.util.List<?>) r[1]).get(0);
 			check(row[0].equals(1L) && row[1].equals("one"), "no write was run: " + row[0] + ", " + row[1]);
 
+			statementTrees(app, srv);
+			statementPlans(app, srv);
 			check(NativeBridge.parseTree(srv, "PRAGMA user_version", 65536) == null, "a PRAGMA has no tree");
 			String e = error(srv, "SELECT nope FROM t", 65536);
 			check(e.equals("1 no such column: nope"), "a name that does not exist: " + e);
@@ -104,9 +112,95 @@ public class ParseTreeTest {
 		}
 	}
 
+	/** Whether condition is true on the app's connection: json() of an x is an error, which 1 / 0 is not. */
+	static boolean holds(long app, String condition) {
+		return Helper.exec(app, "SELECT json(iif(" + condition + ", '1', 'x'))") == 0;
+	}
+
 	static void holds(long h, String sql, String... words) throws DebugEngineException {
 		String tree = NativeBridge.parseTree(h, sql, 65536);
 		for (String w : words)
 			check(tree != null && tree.contains(w), "no " + w + " in the tree of " + sql + ": " + tree);
+	}
+
+	/** The number of events made so far. */
+	static long lastEvent() {
+		byte[] buf = new byte[1 << 20];
+		long[] out = new long[4];
+		NativeBridge.readEvents(0, buf, out);
+		java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		long seq = 0;
+		for (int at = 0; at < out[2]; at += b.getInt(at))
+			seq = b.getLong(at + 8);
+		return seq;
+	}
+
+	/** Checks that the plan of sql starts with first, or is empty without it. */
+	static void plan(long app, String sql, String... first) throws DebugEngineException {
+		String[] r = tree(app, sql, 65536);
+		check(r[0] != null && r[1] == null, "no tree or an error for " + sql + ": " + r[1]);
+		check(first.length == 0 ? r.length == 2 : r.length > 4 && r[4].equals(first[0]), "the plan of " + sql + ": " + String.join(", ", r));
+	}
+
+	/** The plan is made there too, and leaves nothing behind that the app or get_events could see. */
+	static void statementPlans(long app, long srv) throws DebugEngineException {
+		check(Helper.exec(app, "CREATE TABLE u(a, b); CREATE INDEX u_a ON u(a); INSERT INTO u VALUES(1, 1), (2, 2), (3, 3)") == 0, "u");
+		long before = lastEvent();
+		plan(app, "SELECT * FROM u WHERE a = ?", "SEARCH u USING INDEX u_a (a=?)");
+		plan(app, "-- why\nUPDATE u SET b = 0 WHERE b = ?; DELETE FROM u", "SCAN u");
+		plan(app, "INSERT INTO u VALUES(4, 4)");
+		check(lastEvent() == before, "explaining made events");
+		check(!holds(app, "1 = 2"), "a condition that does not hold");
+		check(holds(app, "changes() = 3"), "changes() is still that of the app's INSERT");
+		check(holds(app, "(SELECT count(*) = 3 AND sum(b) = 6 FROM u)"), "nothing was run");
+		check(lastEvent() > before, "the app's own statements still make events");
+
+		String[] r = tree(app, "SELECT * FROM u, u AS v ORDER BY u.b", 65536);
+		check(r.length == 2 + 3 * 3 && r[3].equals("0") && r[4].equals("SCAN u") && r[7].equals("SCAN v"), "three steps: " + String.join(", ", r));
+		r = tree(app, "SELECT * FROM u", 5);
+		check(r[0] == null && r[1] != null && r.length == 5 && r[4].equals("SCAN u"), "a plan without its tree");
+		r = tree(app, "SELECT nope FROM u", 65536);
+		check(r.length == 2, "no plan of what does not compile");
+		r = tree(app, "PRAGMA table_info(u)", 65536);
+		check(r.length == 2 && r[1] == null, "no plan of a PRAGMA");
+
+		check(Helper.exec(app, "BEGIN EXCLUSIVE; CREATE TEMP TABLE own(x); CREATE TABLE fresh(y)") == 0, "begin");
+		plan(app, "SELECT * FROM own WHERE x IN (SELECT y FROM fresh)", "SCAN own");
+		check(Helper.autocommit(app) == 0, "the transaction is still open");
+		check(Helper.exec(app, "ROLLBACK; DROP TABLE u") == 0, "the end");
+	}
+
+	/** On the app's own connection, as it is while a statement waits. */
+	static void statementTrees(long app, long srv) throws DebugEngineException {
+		String[] r = tree(app, "SELECT s FROM t WHERE s = 'h\u00e9llo \ud83d\ude00' AND id = ?", 65536);
+		check(r[0].contains("VARIABLE(?,1)") && r[0].contains("h\u00e9llo \ud83d\ude00") && r[1] == null, "a tree: " + r[0] + r[1]);
+		// what a connection of the debugger's own cannot do: a locked database, and a temporary table
+		check(Helper.exec(app, "BEGIN EXCLUSIVE; CREATE TEMP TABLE mine(x); INSERT INTO t VALUES(2, 'two')") == 0, "begin");
+		String e = error(srv, "SELECT x FROM mine", 65536);
+		check(!e.equals("none"), "the debugger's connection sees the temporary table");
+		r = tree(app, "INSERT INTO t SELECT x, 'n' FROM mine", 65536);
+		check(r[0].contains("INSERT") && r[1] == null, "a tree in a transaction: " + r[0] + r[1]);
+		check(Helper.autocommit(app) == 0, "the transaction is still open");
+		// neither compiled nor run: this one would work as it is compiled
+		check(Helper.exec(app, "ROLLBACK; PRAGMA foreign_keys = 0; CREATE TABLE p(id PRIMARY KEY); CREATE TABLE c(p REFERENCES p)") == 0, "tables");
+		r = tree(app, "PRAGMA foreign_keys = 1", 65536);
+		check(r[0] == null && r[1] == null, "a PRAGMA: " + r[0] + r[1]);
+		check(Helper.exec(app, "INSERT INTO c VALUES(1)") == 0, "the PRAGMA was carried out");
+		r = tree(app, "BEGIN EXCLUSIVE;", 65536);
+		check(r[0] == null && r[1] == null && Helper.autocommit(app) == 1, "BEGIN: " + r[0] + r[1]);
+		r = tree(app, "DELETE FROM c", 65536);
+		check(r[0].contains("DELETE") && r[1] == null, "a DELETE: " + r[0] + r[1]);
+		check(holds(app, "(SELECT count(*) FROM c) = 1"), "the DELETE compiles only");
+		r = tree(app, "SELECT nope FROM t", 65536);
+		check(r[0] != null && r[0].contains("nope") && "no such column: nope".equals(r[1]), "a tree with an error: " + r[0] + r[1]);
+		r = tree(app, "SELECT FROM", 65536);
+		check(r[0] == null && r[1].contains("syntax error"), "a syntax error: " + r[0] + r[1]);
+		r = tree(app, "SELECT s, id FROM t", 50);
+		check(r[0] == null && r[1].equals("the parse tree is too long or too deep to print"), "over the limit: " + r[0] + r[1]);
+		check(Helper.exec(app, "DROP TABLE c; DROP TABLE p") == 0, "drop");
+	}
+
+	static String[] tree(long app, String sql, int max) throws DebugEngineException {
+		return NativeBridge.explainStatement(app, sql.getBytes(StandardCharsets.UTF_8), max);
 	}
 }
