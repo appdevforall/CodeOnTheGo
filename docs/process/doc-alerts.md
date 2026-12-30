@@ -11,7 +11,7 @@ Two GitHub Actions workflows tell the documentation team in Slack `#documentatio
 
 The job reads ADFA tickets with a key above the watermark that are at least 10 minutes old and have no security level, oldest first, at most 50 a run. The ticket review skips a ticket with a security level, so the text of a restricted ticket never goes to Slack or to the public Actions log. ADFA has no security levels today. The wait lets the author write the description, and keeps the watermark from passing a ticket that the search index does not show yet.
 
-For each ticket, Claude returns `{needs_docs, types, reason}`, where `types` is any of `user_docs`, `release_notes`, `web_marketing` and `internal_dev`. When `needs_docs` is true, the job posts the ticket link, the types and the reason. When it is false, the job posts nothing and does not change the ticket.
+For each ticket, Claude returns `{needs_docs, types, reason}`, where `types` is any of `user_docs`, `release_notes`, `web_marketing` and `internal_dev`. When `needs_docs` is true, the job posts a heads-up: a lead line that says no action is needed and the documentation team can join in early, then the ticket link, the types and the reason. When it is false, the job posts nothing and does not change the ticket.
 
 The documentation team owns the review criteria in [`docs/doc-alerts/ticket-review-criteria.md`](../doc-alerts/ticket-review-criteria.md). The file is plain Markdown: the job sends it to Claude as written, without the editor notes in its `<!-- -->` comment. A pull request that changes it runs the review on the five newest tickets as a dry run. A unit test fails if the file loses one of the four type names.
 
