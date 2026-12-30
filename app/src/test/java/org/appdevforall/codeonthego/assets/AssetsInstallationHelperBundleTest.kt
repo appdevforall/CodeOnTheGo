@@ -43,6 +43,7 @@ class AssetsInstallationHelperBundleTest {
 	private lateinit var filesDir: File
 	private val previousDists: File? = Environment.GRADLE_DISTS
 	private val previousMaven: File? = Environment.LOCAL_MAVEN_DIR
+	private val previousRoot = Environment.ROOT
 
 	@Before
 	fun setUp() {
@@ -59,10 +60,12 @@ class AssetsInstallationHelperBundleTest {
 		every { ctx.filesDir } returns filesDir
 		Environment.GRADLE_DISTS = tempFolder.newFolder("gradle-dists")
 		Environment.LOCAL_MAVEN_DIR = tempFolder.newFolder("maven")
+		// Where the unfinished-setup marker goes.
+		Environment.ROOT = tempFolder.root
 
 		mockkObject(helper)
 		every {
-			helper["checkStorageAccessibility"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			helper["checkStorageAccessibility"](any<Context>())
 		} returns null
 
 		mockkObject(IDEBuildConfigProvider.Companion)
@@ -79,6 +82,7 @@ class AssetsInstallationHelperBundleTest {
 
 	@After
 	fun tearDown() {
+		Environment.ROOT = previousRoot
 		unmockkAll()
 		Environment.GRADLE_DISTS = previousDists
 		Environment.LOCAL_MAVEN_DIR = previousMaven
@@ -107,7 +111,7 @@ class AssetsInstallationHelperBundleTest {
 					.newKeySet<String>()
 			every { SplitAssetsInstaller.listBundledAddons(any()) } returns bundle
 			every { SplitAssetsInstaller.installedAddons() } returns bundle.map { installed(it.fileName) }
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers {
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers {
 				assertThat(record.read()).isNull()
 				seen += arg<String>(3)
 			}
@@ -134,7 +138,7 @@ class AssetsInstallationHelperBundleTest {
 					.newKeySet<String>()
 			every { SplitAssetsInstaller.listBundledAddons(any()) } returns emptyList()
 			every { SplitAssetsInstaller.installedAddons() } returns emptyList()
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers { seen += arg<String>(3) }
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers { seen += arg<String>(3) }
 
 			helper.install(ctx)
 
@@ -148,7 +152,7 @@ class AssetsInstallationHelperBundleTest {
 		runBlocking {
 			every { SplitAssetsInstaller.listBundledAddons(any()) } returns bundle
 			every { SplitAssetsInstaller.installedAddons() } returns bundle.map { installed(it.fileName) }
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers {
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers {
 				if (arg<String>(3) == "plugins/b.cgp") throw IOException("disk full")
 			}
 
@@ -164,7 +168,7 @@ class AssetsInstallationHelperBundleTest {
 		runBlocking {
 			every { SplitAssetsInstaller.listBundledAddons(any()) } returns bundle
 			every { SplitAssetsInstaller.installedAddons() } returns bundle.map { installed(it.fileName) }
-			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } coAnswers {
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers {
 				if (arg<String>(3) == "bootstrap.zip") throw IOException("disk full")
 			}
 

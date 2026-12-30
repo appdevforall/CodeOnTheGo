@@ -48,12 +48,15 @@ interface ITemplateWidgetViewProvider {
 	 *
 	 * @param context The context used to create the views.
 	 * @param widget The widget to create the view for.
+	 * @param showTooltip Called with the widget's tooltip tag when the view, or an item of a spinner's
+	 *   list, is long-pressed. Only the created view keeps it: the provider is shared by the whole
+	 *   process, so a callback it kept would keep the screen's views and activity alive after the
+	 *   screen is gone.
 	 * @return The view.
 	 */
 	fun <T> createView(
 		context: Context,
 		widget: Widget<T>,
+		showTooltip: (tooltipTag: String) -> Unit,
 	): View
-
-	fun applyCallTooltip(callTooltip: (String) -> Unit)
 }

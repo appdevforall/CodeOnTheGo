@@ -13,8 +13,14 @@ import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.adfa.constants.GRADLE_DISTRIBUTION_ARCHIVE_NAME
 import org.adfa.constants.GRADLE_DISTRIBUTION_NAME
 import org.adfa.constants.GRADLE_LINKED_JARS_FILE
@@ -49,8 +55,11 @@ import java.util.zip.ZipOutputStream
 
 class AssetsInstallationHelperTest {
 	@get:Rule
-	val temp = TemporaryFolder()
+	val tempFolder = TemporaryFolder()
 
+	private val previousRoot = Environment.ROOT
+	private val previousDists: File? = Environment.GRADLE_DISTS
+	private val previousMaven: File? = Environment.LOCAL_MAVEN_DIR
 	private val ctx: Context = mockk(relaxed = true)
 	private val helper = AssetsInstallationHelper
 
@@ -69,15 +78,129 @@ class AssetsInstallationHelperTest {
 			println("brotli native unavailable on this host, continuing: ${e.message}")
 		}
 
+		Environment.ROOT = tempFolder.root
+		Environment.GRADLE_DISTS = File(tempFolder.root, "gradle-dists")
+		Environment.LOCAL_MAVEN_DIR = File(tempFolder.root, "localMvnRepository")
+
 		mockkObject(helper)
 		every {
-			helper["checkStorageAccessibility"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			helper["checkStorageAccessibility"](any<Context>())
 		} returns null
 	}
 
 	@After
 	fun tearDown() {
 		unmockkAll()
+		Environment.ROOT = previousRoot
+		Environment.GRADLE_DISTS = previousDists
+		Environment.LOCAL_MAVEN_DIR = previousMaven
+	}
+
+	@Test
+	fun `the setup marker exists while setup runs and is gone once it succeeds`() =
+		runBlocking {
+			var markedWhileRunning = false
+			stubInstaller()
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } coAnswers {
+				markedWhileRunning = SetupMarker.exists()
+			}
+
+			assertEquals(AssetsInstallationHelper.Result.Success, helper.install(ctx))
+
+			assertTrue("Expected the marker while setup runs", markedWhileRunning)
+			assertFalse("Expected no marker after setup succeeded", SetupMarker.exists())
+		}
+
+	@Test
+	fun `the setup marker stays after setup failed`() =
+		runBlocking {
+			stubInstaller()
+			coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } throws IOException("failed")
+
+			assertTrue(helper.install(ctx) is Failure)
+
+			assertTrue(SetupMarker.exists())
+		}
+
+	@Test
+	fun `a run that waited for a successful one does not install again`() =
+		runBlocking {
+			val firstStarted = CompletableDeferred<Unit>()
+			val firstMayEnd = CompletableDeferred<Unit>()
+			var runs = 0
+			coEvery {
+				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			} coAnswers {
+				runs++
+				firstStarted.complete(Unit)
+				firstMayEnd.await()
+			}
+
+			val first = async { helper.install(ctx) }
+			firstStarted.await()
+			// Undispatched, so that it is waiting for the first run before that one ends.
+			val second = async(start = CoroutineStart.UNDISPATCHED) { helper.install(ctx) }
+			firstMayEnd.complete(Unit)
+
+			assertEquals(AssetsInstallationHelper.Result.Success, first.await())
+			assertEquals(AssetsInstallationHelper.Result.Success, second.await())
+			assertEquals(1, runs)
+
+			// Only a run that waited is skipped.
+			helper.install(ctx)
+			assertEquals(2, runs)
+		}
+
+	@Test
+	fun `a new run waits until a cancelled one has stopped writing`() =
+		runBlocking {
+			val firstStarted = CompletableDeferred<Unit>()
+			val firstMayEnd = CompletableDeferred<Unit>()
+			val events = mutableListOf<String>()
+			coEvery {
+				helper["doInstall"](any<Context>(), any<AssetsInstallerProgressConsumer>())
+			} coAnswers {
+				if (firstStarted.complete(Unit)) {
+					// Like an extraction, which does not notice that it was cancelled.
+					withContext(NonCancellable) { firstMayEnd.await() }
+					events += "first ended"
+				} else {
+					events += "second started"
+				}
+			}
+
+			val first = launch { helper.install(ctx) }
+			firstStarted.await()
+			first.cancel()
+			val second = async { helper.install(ctx) }
+			// Long enough for an unguarded second run to start.
+			delay(200)
+			firstMayEnd.complete(Unit)
+
+			assertEquals(AssetsInstallationHelper.Result.Success, second.await())
+			assertEquals(listOf("first ended", "second started"), events)
+		}
+
+	/** Lets the real doInstall() run, with everything it needs from a device stubbed. */
+	private fun stubInstaller() {
+		mockkObject(IDEBuildConfigProvider.Companion)
+		mockkStatic(Brotli4jLoader::class)
+		mockkObject(SplitAssetsInstaller)
+		mockkObject(PrebuiltLibraries.Companion)
+
+		val buildConfigProvider = mockk<IDEBuildConfigProvider>(relaxed = true)
+		every { buildConfigProvider.cpuArch } returns CpuArch.AARCH64
+		every { IDEBuildConfigProvider.getInstance() } returns buildConfigProvider
+		every { Brotli4jLoader.ensureAvailability() } just Runs
+		every { PrebuiltLibraries.fromAssets(any()) } returns null
+
+		every { ctx.filesDir } returns tempFolder.root
+		every { SplitAssetsInstaller.listBundledAddons(any()) } returns emptyList()
+		every { SplitAssetsInstaller.installedAddons() } returns emptyList()
+
+		coEvery { SplitAssetsInstaller.preInstall(any(), any()) } just Runs
+		// The real one needs Environment.init().
+		coEvery { SplitAssetsInstaller.postInstall(any(), any()) } just Runs
 	}
 
 	private fun assertMissingAssetFailure(result: AssetsInstallationHelper.Result): Failure {
@@ -140,32 +263,12 @@ class AssetsInstallationHelperTest {
 			// Run via :app:testV8DebugUnitTest, which satisfies that -- a bare aggregate `test`
 			// task fanning out to other build variants would silently bypass this stub instead
 			// of exercising the intended code path.
-			mockkObject(IDEBuildConfigProvider.Companion)
-			mockkStatic(Brotli4jLoader::class)
-			mockkObject(SplitAssetsInstaller)
-
-			// doInstall() looks up the build's CpuArch before reaching preInstall; the
-			// real IDEBuildConfigProviderImpl needs a live BaseApplication instance to
-			// do that, which isn't available in this unit test, so stub it directly.
-			val buildConfigProvider = mockk<IDEBuildConfigProvider>(relaxed = true)
-			every { buildConfigProvider.cpuArch } returns CpuArch.AARCH64
-			every { IDEBuildConfigProvider.getInstance() } returns buildConfigProvider
-
-			// doInstall() also loads the Brotli native library before reaching
-			// preInstall; it isn't available in this unit test either.
-			every { Brotli4jLoader.ensureAvailability() } just Runs
+			stubInstaller()
 
 			val stagingDirSlot = slot<Path>()
 			coEvery {
 				SplitAssetsInstaller.preInstall(any(), capture(stagingDirSlot))
 			} throws FileNotFoundException("assets-arm64-v8a.zip")
-
-			// Stubbed (rather than left to call the real implementation) because the
-			// real postInstall() chmods paths under Environment.BUILD_TOOLS_DIR, which
-			// requires Environment.init() -- unrelated to what this test verifies.
-			coEvery {
-				SplitAssetsInstaller.postInstall(any(), any())
-			} just Runs
 
 			assertMissingAssetFailure(helper.install(ctx))
 
@@ -177,16 +280,15 @@ class AssetsInstallationHelperTest {
 				"Expected staging directory to be deleted even though preInstall failed",
 				Files.exists(stagingDirSlot.captured),
 			)
+			assertFalse("Nothing was changed, so the install must not be marked unfinished", SetupMarker.exists())
 		}
 
 	/**
 	 * Runs the real doInstall() on a Gradle that leaves out one jar. The library arrives last, so a link
 	 * step that does not wait for it fails.
 	 */
-	private fun installLinkedGradle(
-		root: File,
-		libraryHasJar: Boolean,
-	): AssetsInstallationHelper.Result {
+	private fun installLinkedGradle(libraryHasJar: Boolean): AssetsInstallationHelper.Result {
+		val root = tempFolder.root
 		mockkObject(IDEBuildConfigProvider.Companion)
 		mockkStatic(Brotli4jLoader::class)
 		mockkObject(SplitAssetsInstaller)
@@ -201,41 +303,34 @@ class AssetsInstallationHelperTest {
 		every { SplitAssetsInstaller.listBundledAddons(any()) } returns emptyList()
 		every { SplitAssetsInstaller.installedAddons() } returns emptyList()
 		every { ctx.filesDir } returns root
-		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any()) } just Runs
-		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), GRADLE_DISTRIBUTION_ARCHIVE_NAME) } answers {
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), any(), any()) } just Runs
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), GRADLE_DISTRIBUTION_ARCHIVE_NAME, any()) } answers {
 			File(root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME").mkdirs()
 			File(root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME/$GRADLE_LINKED_JARS_FILE")
 				.writeText("lib/asm.jar asm.jar ${"0".repeat(64)}")
 		}
-		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME) } coAnswers {
+		coEvery { SplitAssetsInstaller.doInstall(any(), any(), any(), LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME, any()) } coAnswers {
 			delay(100)
 			File(root, "localMvnRepository").mkdirs()
 			if (libraryHasJar) File(root, "localMvnRepository/asm.jar").writeText("asm")
 		}
 
-		val originalGradleDists: File? = Environment.GRADLE_DISTS
-		val originalLocalMavenDir: File? = Environment.LOCAL_MAVEN_DIR
-		Environment.GRADLE_DISTS = File(root, "gradle-dists")
-		Environment.LOCAL_MAVEN_DIR = File(root, "localMvnRepository")
-		try {
-			return runBlocking { helper.install(ctx) }
-		} finally {
-			Environment.GRADLE_DISTS = originalGradleDists
-			Environment.LOCAL_MAVEN_DIR = originalLocalMavenDir
-		}
+		return runBlocking { helper.install(ctx) }
 	}
 
 	@Test
 	fun `install links the Gradle jars once the library is there`() {
-		val result = installLinkedGradle(temp.root, libraryHasJar = true)
+		val result = installLinkedGradle(libraryHasJar = true)
 
 		assertEquals(AssetsInstallationHelper.Result.Success, result)
-		assertEquals("asm", File(temp.root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME/lib/asm.jar").readText())
+		assertFalse(SetupMarker.exists())
+		assertEquals("asm", File(tempFolder.root, "gradle-dists/$GRADLE_DISTRIBUTION_NAME/lib/asm.jar").readText())
 	}
 
 	@Test
 	fun `install fails when the library lacks a Gradle jar`() {
-		assertMissingAssetFailure(installLinkedGradle(temp.root, libraryHasJar = false))
+		assertMissingAssetFailure(installLinkedGradle(libraryHasJar = false))
+		assertTrue("The app must open setup again after a restart", SetupMarker.exists())
 	}
 
 	@Test
@@ -243,11 +338,13 @@ class AssetsInstallationHelperTest {
 		runBlocking {
 			mockkObject(PrebuiltLibraries.Companion)
 			every { PrebuiltLibraries.fromAssets(any()) } throws OutOfMemoryError("test")
-			val status = mutableMapOf<String, String>()
+			val progress = InstallProgressTracker(emptyMap())
+			progress.finish(LOCAL_MAVEN_REPO_ARCHIVE_ZIP_NAME)
 
-			helper.buildPrebuiltSymbolIndex(ctx, status)
+			helper.buildPrebuiltSymbolIndex(ctx, progress)
 
-			assertEquals("FINISHED", status[PrebuiltLibraries.ASSET_DIR])
+			val libraries = progress.snapshot().steps.single { it.step == SetupStep.LIBRARIES }
+			assertEquals(SetupStepStatus.DONE, libraries.status)
 		}
 
 	@Test

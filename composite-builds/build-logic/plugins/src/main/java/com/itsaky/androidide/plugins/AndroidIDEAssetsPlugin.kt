@@ -110,6 +110,9 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 				// Add sqlite-rewrite-runtime-release.aar
 				registerSqliteRewriteRuntimeAarCopierTask(variant, variantNameCapitalized)
 
+				// Add target-runtime-release.aar
+				registerTargetRuntimeAarCopierTask(variant, variantNameCapitalized)
+
 				// Plugin zips are skipped for split-assets variants (see registerAppZipCopierTask).
 				registerAppZipCopierTask(
 					variant = variant,
@@ -265,6 +268,21 @@ class AndroidIDEAssetsPlugin : Plugin<Project> {
 			projectTask = "assembleRelease",
 		) { project ->
 			project.layout.buildDirectory.file("outputs/aar/sqlite-rewrite-runtime-release.aar")
+		}
+	}
+
+	/** Java only, no v7/v8 flavors, like the SQLite rewrite runtime (ADFA-7162). */
+	private fun Project.registerTargetRuntimeAarCopierTask(
+		variant: Variant,
+		variantName: String,
+	) {
+		addProjectArtifactToAssets<AddFileToAssetsTask>(
+			variant = variant,
+			taskName = "copy${variantName}TargetRuntimeAar",
+			projectPath = ":subprojects:target-runtime",
+			projectTask = "assembleRelease",
+		) { project ->
+			project.layout.buildDirectory.file("outputs/aar/target-runtime-release.aar")
 		}
 	}
 

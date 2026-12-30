@@ -17,6 +17,7 @@
 package org.appdevforall.codeonthego.lsp.util
 
 import com.google.common.truth.Truth.assertThat
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion
 import org.appdevforall.codeonthego.lsp.models.DiagnosticItem
 import org.appdevforall.codeonthego.lsp.models.DiagnosticSeverity
 import org.appdevforall.codeonthego.models.Position
@@ -109,4 +110,41 @@ class DiagnosticUtilTest {
 		// Selection entirely before the diagnostic.
 		assertThat(DiagnosticUtil.findDiagnosticsInRange(diagnostics, range(0, 0, 1, 1))).isEmpty()
 	}
+
+	@Test
+	fun `an item without a mark does not get in the way of later errors`() {
+		// int value = count; -> "'value' is not used" comes before "cannot find symbol: count"
+		val diagnostics =
+			listOf(
+				marked(DiagnosticSeverity.INFO, 4, 9),
+				marked(DiagnosticSeverity.ERROR, 12, 17),
+				marked(DiagnosticSeverity.WARNING, 20, 25),
+				marked(DiagnosticSeverity.HINT, 30, 35),
+			)
+
+		val regions = DiagnosticUtil.toVisibleRegions(diagnostics)
+
+		assertThat(regions.map { it.startIndex to it.endIndex })
+			.containsExactly(12 to 17, 20 to 25, 30 to 35)
+			.inOrder()
+		assertThat(regions.map { it.severity })
+			.containsExactly(
+				DiagnosticRegion.SEVERITY_ERROR,
+				DiagnosticRegion.SEVERITY_WARNING,
+				DiagnosticRegion.SEVERITY_TYPO,
+			).inOrder()
+	}
+
+	private fun marked(
+		severity: DiagnosticSeverity,
+		start: Int,
+		end: Int,
+	): DiagnosticItem =
+		DiagnosticItem(
+			message = "",
+			code = "",
+			range = Range(Position(0, start, start), Position(0, end, end)),
+			source = "",
+			severity = severity,
+		)
 }
