@@ -223,6 +223,7 @@ class AppNameInStringsTest {
 				"permission_desc_notifications" to 1,
 				"permission_desc_accessibility" to 1,
 				"onboarding_subtitle_permissions" to 1,
+				"setup_title" to 1,
 				"ide_setup_complete" to 1,
 				"debugger_error_errno_eperm" to 1,
 				"debugger_error_errno_econnrefused" to 1,

@@ -1,0 +1,148 @@
+name: Doc ticket review
+
+# Every 30 minutes, asks Claude whether each new ADFA ticket needs documentation and
+# posts the ones that do to #documentation-request (ADFA-7285, docs/process/doc-alerts.md).
+# The logic is `doc_alerts.py ticket-review`; this file schedules it and keeps its state.
+#
+# The watermark, the last reviewed ADFA number, lives on its own branch, doc-alerts-state,
+# because stage takes changes only through the merge queue.
+#
+# A pull request that changes this pipeline runs it as a dry run on the 5 newest tickets:
+# the verdicts and each payload's size go to the log and the job summary, nothing is posted,
+# and the watermark is not read or written. The log is public, so it holds no Jira text.
+
+on:
+  # Off the top of the hour, when GitHub most often delays or drops scheduled runs.
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/doc-ticket-review.yml
+      - .github/workflows/doc-merge-post.yml
+      - scripts/doc_alerts.py
+      - scripts/test_doc_alerts.py
+      - docs/doc-alerts/*.md
+
+permissions:
+  contents: read
+
+# Two runs that move the watermark would race. Pull request dry runs touch no state.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'watermark' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  STATE_BRANCH: doc-alerts-state
+
+# Two jobs because token permissions are per job. setup-uv receives the job's token, so the
+# job that runs it stays read-only; only `save`, which runs no third-party action, can write.
+jobs:
+  review:
+    # Secrets do not reach pull requests from forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      last_reviewed: ${{ steps.watermark.outputs.last_reviewed }}
+    steps:
+      - name: Pre-flight checks
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.CLAUDE_ADFA7285_KEY }}
+          SLACK_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.DOCREQ_ADFA7285_WEBHOOK || '' }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: |
+          failed=0
+          # Pull request dry runs never post, so they do not get the webhook.
+          names="ANTHROPIC_API_KEY JIRA_EMAIL JIRA_API_TOKEN"
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || names="$names SLACK_WEBHOOK_URL"
+          for name in $names; do
+            [ -n "${!name}" ] || { echo "::error::$name is empty: check the repository secret behind it."; failed=1; }
+          done
+          exit "$failed"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            docs/doc-alerts
+
+      - name: Read the watermark
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          mkdir state
+          # Only "absent" (exit 2) means a first run. Any other failure must fail the run,
+          # or a network blip would reset the baseline and skip every ticket since.
+          status=0
+          git ls-remote --exit-code --heads origin "$STATE_BRANCH" > /dev/null || status=$?
+          case "$status" in
+            0) git fetch -q --depth=1 origin "$STATE_BRANCH"
+               git show FETCH_HEAD:last-reviewed > state/last-reviewed
+               echo "Last reviewed: ADFA-$(cat state/last-reviewed)" ;;
+            2) echo "No $STATE_BRANCH yet; this run records the baseline." ;;
+            *) echo "::error::Could not look up $STATE_BRANCH (git exit $status)."
+               exit 1 ;;
+          esac
+
+      # Install the newest uv whose checksum is bundled in this pinned setup-uv commit, and check
+      # the download against that checksum, not against one from the same source as the download.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+
+      - name: Review new tickets
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.CLAUDE_ADFA7285_KEY }}
+          SLACK_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.DOCREQ_ADFA7285_WEBHOOK || '' }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          DOC_ALERTS_DRY_RUN: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: uv run scripts/doc_alerts.py ticket-review --state state/last-reviewed
+
+      # Also after a failure: the script moves the watermark past each ticket only once that
+      # ticket is done, so the tickets before a failed one are not posted again.
+      - name: Hand the watermark to the save job
+        id: watermark
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        run: |
+          if [ -f state/last-reviewed ]; then
+            echo "last_reviewed=$(cat state/last-reviewed)" >> "$GITHUB_OUTPUT"
+          fi
+
+  save:
+    needs: review
+    if: ${{ !cancelled() && needs.review.outputs.last_reviewed != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Commit the watermark
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAST_REVIEWED: ${{ needs.review.outputs.last_reviewed }}
+        run: |
+          set -euo pipefail
+          git init -q state && cd state
+          # The repo is public: fetching needs no token.
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth=1 origin "$STATE_BRANCH"; then
+            git checkout -q -b "$STATE_BRANCH" FETCH_HEAD
+          else
+            git checkout -q --orphan "$STATE_BRANCH"
+          fi
+          echo "$LAST_REVIEWED" > last-reviewed
+          git add last-reviewed
+          if git diff --cached --quiet; then
+            echo "Watermark unchanged at ADFA-$LAST_REVIEWED."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -q -m "Reviewed up to ADFA-$LAST_REVIEWED"
+          # The token is masked in the log and never written to git config.
+          git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$STATE_BRANCH"
