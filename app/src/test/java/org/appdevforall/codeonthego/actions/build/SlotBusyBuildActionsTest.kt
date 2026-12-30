@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.actions.build
 import android.app.Activity
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
@@ -19,12 +20,14 @@ import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.quickbuild.FakeBuildService
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfoLong
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
 
 /**
  * Run tasks and Sync project while Quick Build's eager prebuild holds the one Gradle slot.
@@ -33,6 +36,8 @@ import org.robolectric.RobolectricTestRunner
  * greyed-out item gave no reason. A tap therefore reaches the action, and the service would refuse
  * a second build with a BUILD_IN_PROGRESS result, so the tap must flash the slot-busy message and
  * start nothing. Whether the flash is readable and the toolbar repaints is device-only.
+ *
+ * A tap whose save fails must do the same (ADFA-7011).
  */
 @RunWith(RobolectricTestRunner::class)
 class SlotBusyBuildActionsTest {
@@ -43,6 +48,7 @@ class SlotBusyBuildActionsTest {
 	fun stubFlash() {
 		mockkStatic(FLASHBAR_UTILS)
 		every { any<Activity>().flashInfoLong(any<String>()) } just runs
+		every { any<Activity>().flashError(any<Int>()) } just runs
 		every { activity.getString(R.string.msg_build_slot_busy) } returns BUSY_TEXT
 	}
 
@@ -116,6 +122,20 @@ class SlotBusyBuildActionsTest {
 		assertThat(result).isInstanceOf(RunTasksDialogFragment::class.java)
 		verify(exactly = 1) { activity.initializeProject(forceSync = true) }
 		verify(exactly = 0) { activity.flashInfoLong(any<String>()) }
+	}
+
+	@Test
+	fun `a failed save says so and neither opens the tasks dialog nor starts a sync`() {
+		slot(busy = false, userVisible = false)
+		coEvery { activity.saveAll(any(), any(), any(), any()) } throws IOException("a.txt is a folder")
+
+		val result =
+			runBlocking { RunTasksAction(ApplicationProvider.getApplicationContext(), 0).execAction(data) }
+		runBlocking { ProjectSyncAction(ApplicationProvider.getApplicationContext(), 0).execAction(data) }
+
+		assertThat(result).isNotInstanceOf(RunTasksDialogFragment::class.java)
+		verify(exactly = 0) { activity.initializeProject(any<Boolean>()) }
+		verify(exactly = 2) { activity.flashError(R.string.save_failed) }
 	}
 
 	private companion object {

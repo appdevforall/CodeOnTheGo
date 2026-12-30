@@ -99,7 +99,12 @@ interface IEditorHandler {
 	)
 
 	/**
-	 * Save all files and get the [SaveResult].
+	 * Save all files and get the [SaveResult]. Tries every file, then throws a
+	 * [SaveAllFailedException] if one failed, so a caller that needs every file on disk (a build)
+	 * stops. A tab without edits whose folder is gone does not count.
+	 *
+	 * Before it throws, it asks for a sync if it did write a Gradle file, also when [saveAll] was
+	 * called with `requestSync = false`: nothing else would ask for it. It starts no resource build.
 	 *
 	 * @param progressConsumer A function which consumes the progress of the save operation. The first
 	 * parameter of the function is the current save progress (saved file count) and the second parameter

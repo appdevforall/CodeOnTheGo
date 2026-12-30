@@ -23,6 +23,8 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.text.TextUtils
 import android.text.format.Formatter
 import android.util.Log
@@ -48,6 +50,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayout
 import com.google.gson.Gson
 import com.google.gson.JsonSyntaxException
+import io.sentry.Sentry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1657,17 +1660,44 @@ open class EditorHandlerActivity :
 			performFileSave {
 				val result = SaveResult()
 				var wrote = false
+				var failure: Exception? = null
+				var storageWasFull = false
 				// The views, not their indices or files: during the loop a tab can close, which shifts
 				// the indices after it, or its file can be renamed.
 				val editors =
 					withContext(Dispatchers.Main.immediate) { editorViewModel.getOpenedFiles().mapNotNull(::getEditorForFile) }
-				editors.forEachIndexed { i, editor ->
-					if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) wrote = true
+				for ((i, editor) in editors.withIndex()) {
+					// Read before the save: a tab that closes while it runs has no file any more.
+					val file = withContext(Dispatchers.Main.immediate) { editor.file }
+					try {
+						if (saveEditorInternal(editor, result) == FileSaveOutcome.WRITTEN) wrote = true
+					} catch (e: CancellationException) {
+						throw e
+					} catch (e: Exception) {
+						// One file that cannot be written must not leave the rest unsaved.
+						log.error("Failed to save {}", file?.name, e)
+						val storageFull = isStorageFull(e, file)
+						if (storageFull) storageWasFull = true
+						// A tab without edits has nothing to save when its file is gone with its folder.
+						val nothingToSave = !editor.isModified && file?.parentFile?.isDirectory == false
+						if (storageFull || !nothingToSave) {
+							Sentry.captureException(e)
+							failure = failure ?: e
+						}
+					}
 					progressConsumer?.invoke(i + 1, editors.size)
 				}
 				// Once per save-all, not per editor - see [notifyQuickBuildOfSave].
 				if (wrote) notifyQuickBuildOfSave()
 
+				failure?.let {
+					// The Gradle files that were saved are clean now, so no later save asks for their sync.
+					// If Gradle then reads the file that failed, it finds its old text, or reports an error.
+					if (result.gradleSaved) {
+						withContext(Dispatchers.Main.immediate) { editorViewModel.isSyncNeeded = true }
+					}
+					throw SaveAllFailedException(result, storageWasFull, it)
+				}
 				return@performFileSave result
 			}
 		}
@@ -1779,6 +1809,8 @@ open class EditorHandlerActivity :
 			// ContentReadWrite.writeTo reports a failed write by throwing; that must not escape
 			// into the plugin coroutine awaiting this call.
 			log.error("Failed to save {}", file.name, err)
+			// Off-main: the report writes a file.
+			withContext(Dispatchers.IO + NonCancellable) { Sentry.captureException(err) }
 			outcome.set(FileSaveOutcome.FAILED)
 			return false
 		}
@@ -3806,6 +3838,20 @@ open class EditorHandlerActivity :
 		return if (parsed == null || parsed <= 0) 0 to raw else (parsed - 1) to null
 	}
 }
+
+/** Whether [error] came from full storage. A folder that could not be made does not say why, so then look at [file]'s disk. */
+private fun isStorageFull(
+	error: Throwable,
+	file: File?,
+): Boolean =
+	generateSequence(error) { it.cause }
+		.any { it is ErrnoException && (it.errno == OsConstants.ENOSPC || it.errno == OsConstants.EDQUOT) } ||
+		(file?.parentFile?.exists() == false && file.nearestExisting()?.let { it.usableSpace < ONE_DISK_BLOCK } == true)
+
+/** This file, or the closest folder above it that exists. */
+private fun File.nearestExisting(): File? = generateSequence(this) { it.parentFile }.firstOrNull { it.exists() }
+
+private const val ONE_DISK_BLOCK = 4096L
 
 private fun dismissible(
 	showing: () -> Boolean,

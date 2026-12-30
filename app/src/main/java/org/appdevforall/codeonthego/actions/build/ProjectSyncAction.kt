@@ -51,7 +51,7 @@ class ProjectSyncAction(
 	override suspend fun execAction(data: ActionData) {
 		if (refuseWhileSlotBusy(data)) return
 		val activity = data.requireActivity()
-		activity.saveAll(requestSync = false)
+		if (!saveAllOrExplain(activity)) return
 		activity.initializeProject(forceSync = true)
 	}
 }

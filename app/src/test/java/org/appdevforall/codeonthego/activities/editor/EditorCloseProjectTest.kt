@@ -79,6 +79,10 @@ class EditorCloseProjectTest {
 
 	@Before
 	fun setUp() {
+		// The first use of this scope posts a job to the main thread. When a save uses it first, on a
+		// background thread, the test can end before the job runs. The job is then lost, and the next
+		// test waits for it.
+		ProcessLifecycleOwner.get().lifecycleScope
 		startedKoin = GlobalContext.getOrNull() == null
 		if (startedKoin) startKoin { modules(binds) } else GlobalContext.get().loadModules(listOf(binds), allowOverride = true)
 		activity = Robolectric.buildActivity(EditorHandlerActivity::class.java).get()

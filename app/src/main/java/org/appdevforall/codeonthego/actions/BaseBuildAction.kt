@@ -17,10 +17,14 @@
 
 package org.appdevforall.codeonthego.actions
 
+import kotlinx.coroutines.CancellationException
+import org.appdevforall.codeonthego.activities.editor.EditorHandlerActivity
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.projects.builder.BuildService
 import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashInfoLong
+import org.slf4j.LoggerFactory
 
 /**
  * Marker class for actions that execute build related tasks.
@@ -62,5 +66,26 @@ abstract class BaseBuildAction : EditorActivityAction() {
 		// the short duration.
 		data.getActivity()?.let { it.flashInfoLong(it.getString(R.string.msg_build_slot_busy)) }
 		return true
+	}
+
+	/**
+	 * Saves all files before Gradle reads them, and says so if that fails.
+	 *
+	 * @return false when a file could not be saved and the caller must start nothing.
+	 */
+	protected suspend fun saveAllOrExplain(activity: EditorHandlerActivity): Boolean =
+		try {
+			activity.saveAll(requestSync = false)
+			true
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			log.error("Action '{}' stopped: could not save all files", id, e)
+			activity.flashError(R.string.save_failed)
+			false
+		}
+
+	private companion object {
+		private val log = LoggerFactory.getLogger(BaseBuildAction::class.java)
 	}
 }

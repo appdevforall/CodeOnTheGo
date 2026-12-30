@@ -17,6 +17,8 @@ import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.plugins.manager.services.IdeEditorServiceImpl
 import org.appdevforall.codeonthego.plugins.services.CursorPosition
 import org.appdevforall.codeonthego.plugins.services.SelectionRange
+import org.appdevforall.codeonthego.resources.R
+import org.appdevforall.codeonthego.utils.flashError
 import org.greenrobot.eventbus.EventBus
 import org.greenrobot.eventbus.Subscribe
 import org.greenrobot.eventbus.ThreadMode
@@ -254,7 +256,12 @@ class EditorProviderImpl(
 		// before this, which leaves a small gap (ADFA-7856).
 		val file = getCurrentFile() ?: return false
 		val editor = activity.getEditorForFile(file)
-		activity.lifecycleScope.launch { activity.saveFileResult(file, editor = editor) }
+		activity.lifecycleScope.launch {
+			val outcome = AtomicReference(FileSaveOutcome.FAILED)
+			activity.saveFileResult(file, outcome, editor)
+			// Not the return value, which is also false for a tab closed meanwhile.
+			if (outcome.get() == FileSaveOutcome.FAILED) activity.flashError(R.string.save_failed)
+		}
 		return true
 	}
 
