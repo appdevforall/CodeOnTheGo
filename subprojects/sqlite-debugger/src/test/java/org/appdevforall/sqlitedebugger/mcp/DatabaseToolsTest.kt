@@ -6,6 +6,7 @@ import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.Event
 import org.appdevforall.sqlitedebugger.engine.EventDecoder
 import org.appdevforall.sqlitedebugger.engine.EventKind
+import org.appdevforall.sqlitedebugger.engine.ExecuteResult
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.QueryResult
@@ -78,7 +79,7 @@ class DatabaseToolsTest {
 		}
 	}
 
-	@Test fun everyToolIsReadOnly() {
+	@Test fun everyToolButExecuteIsReadOnly() {
 		val list = tools.tools()
 		assertEquals(
 			listOf(
@@ -86,10 +87,12 @@ class DatabaseToolsTest {
 				"list_connections",
 				"get_schema",
 				"query",
+				"execute",
 				"explain_query_plan",
 				"get_stats",
 				"integrity_check",
 				"suggest_indexes",
+				"get_template_variables",
 				"lint_foreign_keys",
 				"dump",
 				"export",
@@ -97,7 +100,11 @@ class DatabaseToolsTest {
 			),
 			list.map { it.name },
 		)
-		list.forEach { assertTrue(it.name, it.describe().getJSONObject("annotations").getBoolean("readOnlyHint")) }
+		for (tool in list) {
+			val annotations = tool.describe().getJSONObject("annotations")
+			assertEquals(tool.name, tool.name != "execute", annotations.getBoolean("readOnlyHint"))
+			assertEquals(tool.name, tool.name == "execute", annotations.getBoolean("destructiveHint"))
+		}
 	}
 
 	@Test fun everyToolThatRunsAStatementSaysAStatementOnANonWalDatabaseStopsAfterOneAndAHalfSeconds() {
@@ -238,6 +245,7 @@ class DatabaseToolsTest {
 				"explain_query_plan" to JSONObject().put("sql", "select 1"),
 				"get_stats" to JSONObject(),
 				"integrity_check" to JSONObject(),
+				"execute" to JSONObject().put("sql", "delete from t"),
 			)
 		for ((name, extra) in cases) {
 			for (bad in listOf("/data/other.db", "", "/data/a.db-wal")) {
@@ -514,9 +522,9 @@ class DatabaseToolsTest {
 			slow.start()
 			assertTrue("the slow call never reached the engine", holding.await(10, TimeUnit.SECONDS))
 			queued.start()
-			// BLOCKED is a wait to enter a monitor; the slow call holds the tools' lock, and has already loaded every class on the path
+			// The slow call holds the tools' lock, and has already loaded every class on the path, so a wait is the lock's
 			val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-			while (queued.state != Thread.State.BLOCKED) {
+			while (!waitsForTheLock(queued)) {
 				assertTrue("the queued call never blocked on the lock: ${queued.state}", System.nanoTime() < giveUp)
 				Thread.sleep(5)
 			}
@@ -530,6 +538,9 @@ class DatabaseToolsTest {
 		assertFalse("the slow call did not finish", slow.isAlive)
 		return result!!
 	}
+
+	private fun waitsForTheLock(t: Thread) =
+		t.state == Thread.State.TIMED_WAITING || t.state == Thread.State.WAITING || t.state == Thread.State.BLOCKED
 
 	/**
 	 * [engine] with queries that each take [runMs] of the fake clock, as the native one stops a query at its deadline
@@ -1299,7 +1310,9 @@ class DatabaseToolsTest {
 			"first ${DatabaseTools.EVENT_ROWS_PER_STATEMENT} rows",
 			"${DatabaseTools.EVENT_VALUE_BYTES} bytes",
 			"${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
+			"room left in the row's ${DatabaseTools.EVENT_ROW_BYTES / 1024} KiB",
 			"include_rows false",
+			"the latest get_events call, from any client, sets it for all of them",
 			"changes",
 		)) {
 			assertTrue(text, description.contains(text))
@@ -1312,14 +1325,30 @@ class DatabaseToolsTest {
 		assertTrue("the fixture has row events", decoded.any { it.kind == EventKind.ROW })
 		assertTrue("and execution ids", decoded.any { it.kind == EventKind.ROW && it.executionId != null })
 		assertTrue("and a change count", decoded.any { it.changes != null })
-		decoded.forEach { e -> engine.addEvent { e.copy(seq = it) } }
+		// renumbered as the native buffer would number them, with each run's events keeping its STATEMENT's seq
+		decoded.forEach { engine.addEvent(it) }
+		val buffered = engine.readEvents(0, Int.MAX_VALUE).events
 		val events = ok("get_events").getJSONArray("events")
 		assertEquals(decoded.size, events.length())
+		// a native STATEMENT's execution_id is its own seq: the new seq of each, by its seq in the fixture, and its connection
+		val statementSeqs = HashMap<Long, Pair<Long, Long>>()
+		var linked = 0
 		decoded.forEachIndexed { i, e ->
 			val json = events.getJSONObject(i)
 			assertEquals(e.kind.name.lowercase(), json.getString("kind"))
 			assertTrue("execution_id is always present", json.has("execution_id"))
-			assertEquals(e.executionId, if (json.isNull("execution_id")) null else json.getLong("execution_id"))
+			val executionId = if (json.isNull("execution_id")) null else json.getLong("execution_id")
+			assertEquals(buffered[i].executionId, executionId)
+			if (e.kind == EventKind.STATEMENT && e.executionId == e.seq) statementSeqs[e.seq] = json.getLong("seq") to e.connectionId
+			if (e.kind == EventKind.ROW || e.kind == EventKind.PROFILE) {
+				// the run's own STATEMENT, the one the fixture's id named, renumbered; null when it is not among the earlier events
+				val named = e.executionId?.let { statementSeqs[it] }
+				assertEquals("execution_id of $json, fixture id ${e.executionId}", named?.first, executionId)
+				if (named != null) {
+					assertEquals("and that statement ran on the same connection: $json", e.connectionId, named.second)
+					linked++
+				}
+			}
 			when (e.kind) {
 				EventKind.ROW -> {
 					val row = e.row!!
@@ -1354,6 +1383,7 @@ class DatabaseToolsTest {
 				}
 			}
 		}
+		assertTrue("row and profile events link to their statements", linked > 0)
 	}
 
 	@Test fun hexIsLowercaseAndCoversEveryByte() {
@@ -1431,6 +1461,275 @@ class DatabaseToolsTest {
 		assertEquals(0, scheduler.pending.size)
 	}
 
+	@Test fun executeRunsOnAWritableConnectionApartFromTheReadOnlyOne() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val ran = mutableListOf<Pair<String, List<Any?>>>()
+		engine.executeAnswer = { _, sql, args ->
+			ran += sql to args
+			ExecuteResult(changes = 3, lastInsertRowid = null)
+		}
+		val t = tools
+		ok("query", db().put("sql", "select 1"), t)
+		val r = ok("execute", db().put("sql", "update t set a = ? where b = ?").put("args", JSONArray().put("x").put(2)), t)
+		assertEquals(3, r.getInt("changes"))
+		assertEquals(listOf("update t set a = ? where b = ?" to listOf<Any?>("x", 2L)), ran)
+		ok("execute", db().put("sql", "delete from t"), t)
+		ok("query", db().put("sql", "select 1"), t)
+		// one of each, each kept: a read never runs on the writable connection
+		assertEquals(listOf("/data/a.db" to false, "/data/a.db" to true), engine.openedServerConnections)
+	}
+
+	@Test fun executeBindsAnObjectByName() {
+		engine.appConnections += conn(1, "/data/a.db")
+		var got: List<Any?> = emptyList()
+		engine.executeAnswer = { _, _, args ->
+			got = args
+			ExecuteResult(changes = 1, lastInsertRowid = null)
+		}
+		ok("execute", db().put("sql", "update t set a = :a where b = @b").put("args", JSONObject().put("a", "x").put("@b", 2)))
+		assertEquals(mapOf("a" to "x", "@b" to 2L), engine.lastArgNames!!.zip(got).toMap())
+		ok("execute", db().put("sql", "update t set a = ?").put("args", JSONArray().put(1)))
+		assertEquals("an array binds by position", null, engine.lastArgNames)
+		val schema =
+			tools
+				.tools()
+				.single { it.name == "execute" }
+				.inputSchema
+				.getJSONObject("properties")
+				.getJSONObject("args")
+		assertEquals(listOf("array", "object"), schema.getJSONArray("type").let { a -> (0 until a.length()).map { a.getString(it) } })
+	}
+
+	@Test fun executeReturnsReturningRowsAsQueryDoes() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.executeAnswer = { _, _, _ ->
+			ExecuteResult(
+				changes = 50,
+				lastInsertRowid = null,
+				rows =
+					QueryResult(
+						listOf("id", "b"),
+						listOf(listOf(1L, byteArrayOf(1)), listOf(2L, null)),
+						1,
+						true,
+						setOf(1L),
+						listOf("INTEGER", "BLOB"),
+					),
+			)
+		}
+		val r = ok("execute", db().put("sql", "update t set v = 1 returning id, b").put("max_rows", 2))
+		assertEquals(50, r.getInt("changes"))
+		assertEquals(listOf("id", "b"), r.getJSONArray("columns").let { a -> (0 until a.length()).map { a.getString(it) } })
+		assertEquals("INTEGER", r.getJSONArray("column_types").getString(0))
+		assertEquals(2, r.getInt("row_count"))
+		assertEquals(
+			"01",
+			r
+				.getJSONArray("rows")
+				.getJSONArray(0)
+				.getJSONObject(1)
+				.getString("hex"),
+		)
+		assertEquals("ib", r.getJSONArray("storage_classes").getString(0))
+		assertTrue(r.getBoolean("has_more"))
+		assertEquals(1, r.getInt("truncated_cells"))
+		assertEquals(0, r.getJSONArray("truncated_cell_indexes").getJSONArray(0).getInt(0))
+		assertEquals(1, r.getJSONArray("truncated_cell_indexes").getJSONArray(0).getInt(1))
+		assertFalse("no paging: running the write again would write again", r.has("offset") || r.has("next_offset"))
+		assertEquals(2, engine.lastExecuteLimits!!.maxRows)
+		assertEquals(DatabaseTools.MAX_TOTAL_BYTES, engine.lastExecuteLimits!!.maxTotalBytes)
+
+		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1, lastInsertRowid = 9) }
+		val plain = ok("execute", db().put("sql", "insert into t values (1)"))
+		assertFalse("no RETURNING: no rows", plain.has("rows") || plain.has("columns"))
+		assertEquals(DatabaseTools.DEFAULT_MAX_ROWS, engine.lastExecuteLimits!!.maxRows)
+		assertTrue(runTool(tools, "execute", db().put("sql", "x").put("max_rows", 0)).getBoolean("isError"))
+		assertTrue(runTool(tools, "execute", db().put("sql", "x").put("max_rows", DatabaseTools.MAX_ROWS + 1)).getBoolean("isError"))
+	}
+
+	@Test fun executeReportsChangesPastTwoToTheFiftyThirdAsAString() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1L shl 60, lastInsertRowid = null) }
+		assertEquals((1L shl 60).toString(), ok("execute", db().put("sql", "delete from t")).getString("changes"))
+	}
+
+	@Test fun executeReportsLastInsertRowidAsANumberOrNull() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1, lastInsertRowid = 42) }
+		val inserted = ok("execute", db().put("sql", "insert into t values (1)"))
+		assertEquals(42, inserted.getInt("last_insert_rowid"))
+		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1, lastInsertRowid = 1L shl 60) }
+		assertEquals((1L shl 60).toString(), ok("execute", db().put("sql", "insert into t values (1)")).getString("last_insert_rowid"))
+		engine.executeAnswer = { _, _, _ -> ExecuteResult(changes = 1, lastInsertRowid = null) }
+		val updated = ok("execute", db().put("sql", "update t set a = 1"))
+		assertTrue(updated.has("last_insert_rowid"))
+		assertTrue(updated.isNull("last_insert_rowid"))
+	}
+
+	@Test fun executeErrorsCarryTheSqliteCode() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.executeAnswer = { _, _, _ -> throw DebugEngineException(DebugEngineException.SQLITE_AUTH, "not authorized") }
+		val r = runTool(tools, "execute", db().put("sql", "begin"))
+		assertTrue(r.getBoolean("isError"))
+		assertEquals(23, r.getJSONObject("structuredContent").getInt("sqlite_code"))
+	}
+
+	@Test fun executeChecksItsArgumentsBeforeTheEngine() {
+		engine.appConnections += conn(1, "/data/a.db")
+		assertTrue(runTool(tools, "execute", db()).getBoolean("isError"))
+		assertTrue(runTool(tools, "execute", db().put("sql", "x").put("args", "nope")).getBoolean("isError"))
+		assertTrue(runTool(tools, "execute", db().put("sql", "x").put("args", JSONArray().put(JSONObject()))).getBoolean("isError"))
+		assertEquals(0, engine.openAttempts)
+	}
+
+	@Test fun theWritableConnectionIsDroppedWhenTheAppRecreatesTheDatabaseAndClosedWhenTheServerStops() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val t = tools
+		ok("execute", db().put("sql", "delete from t"), t)
+		engine.appConnections.clear()
+		engine.appConnections += conn(2, "/data/a.db")
+		ok("execute", db().put("sql", "delete from t"), t)
+		// execute also opens the read-only connection, to look for Room (ADFA-7299): one of each, twice
+		assertEquals(listOf(false, true, false, true), engine.openedServerConnections.map { it.second })
+		assertEquals(2, engine.closedServerConnections)
+		t.onServerStopped()
+		assertEquals(4, engine.closedServerConnections)
+	}
+
+	@Test fun executeDescribesWhatItRefusesItsTimeLimitAndThatTheAppIsNotTold() {
+		val d = tools.tools().first { it.name == "execute" }.description
+		for (text in listOf(
+			"committed at once and cannot be undone",
+			"BEGIN, COMMIT, ROLLBACK and SAVEPOINT are refused",
+			"does not write is refused: use query",
+			"Rows the statement returns (from RETURNING, or an EXPLAIN of a write) come back as query returns them",
+			"truncated_cell_indexes lists each as [row, column]",
+			"or paged (that would write again)",
+			"A statement that fails returns no rows",
+			"FAIL conflict resolution (OR FAIL, ON CONFLICT FAIL, RAISE(FAIL)) keeps the rows",
+			"Rows written by triggers or foreign key actions may also be kept",
+			"check the data before retrying a failed write",
+			"stopped and rolled back after 1.5 s",
+			"the omitted rows cannot be recovered from this result",
+			"which it does not after a DELETE",
+			"Limits are best effort: a write cut at the row or size limit is committed in full",
+			"can leave it committed",
+			"in every journal mode",
+			"may stay stale",
+			"Functions the app adds to its own connections",
+		)) {
+			assertTrue("$text: $d", d.contains(text))
+		}
+		assertFalse("omitted rows are not recoverable with query: $d", d.contains("read them with query"))
+		assertTrue(
+			tools
+				.tools()
+				.first { it.name == "query" }
+				.description
+				.contains("Writes are refused: use execute."),
+		)
+	}
+
+	/** /data/room.db has room_master_table; /data/a.db does not. Records what execute ran. */
+	private fun roomSetup(): MutableList<String> {
+		engine.appConnections += listOf(conn(1, "/data/a.db"), conn(2, "/data/room.db"))
+		engine.answer = { path, _, sql, _ ->
+			seenSql += sql
+			val room = path == "/data/room.db" && sql.contains("room_master_table")
+			QueryResult(listOf("1"), if (room) listOf(listOf(1L)) else emptyList(), 0, false)
+		}
+		val ran = mutableListOf<String>()
+		engine.executeAnswer = { path, sql, _ ->
+			ran += "$path: $sql"
+			ExecuteResult(changes = 1, lastInsertRowid = null)
+		}
+		return ran
+	}
+
+	@Test fun aRoomDatabaseRefusesTheFirstWriteWithAWarningAndRunsNothing() {
+		val ran = roomSetup()
+		// one instance for both calls: `tools` builds a new one, which would remember no acknowledgement
+		val t = tools
+		val r = runTool(t, "execute", db("/data/room.db").put("sql", "delete from note"))
+		assertTrue(r.getBoolean("isError"))
+		val text = r.getJSONArray("content").getJSONObject(0).getString("text")
+		for (part in listOf("Nothing was run", "Room database", "stale data", "acknowledge_room true", "Tell the user")) {
+			assertTrue("$part: $text", text.contains(part))
+		}
+		val details = r.getJSONObject("structuredContent")
+		assertTrue(details.getBoolean("room"))
+		assertEquals("acknowledge_room", details.getString("acknowledge_with"))
+		assertTrue(ran.isEmpty())
+		// it looked on the read-only connection, and opened no writable one
+		assertEquals(listOf("/data/room.db" to false), engine.openedServerConnections)
+		// asked again without the flag, it refuses again: the refusal recorded no acknowledgement
+		assertTrue(runTool(t, "execute", db("/data/room.db").put("sql", "delete from note")).getBoolean("isError"))
+		assertTrue(ran.isEmpty())
+	}
+
+	@Test fun anAcknowledgedRoomWriteRunsAndLaterWritesRunWithoutAsking() {
+		val ran = roomSetup()
+		val t = tools
+		ok("execute", db("/data/room.db").put("sql", "delete from note where id = 1").put("acknowledge_room", true), t)
+		ok("execute", db("/data/room.db").put("sql", "delete from note where id = 2"), t)
+		ok("execute", db("/data/room.db").put("sql", "delete from note where id = 3").put("acknowledge_room", false), t)
+		assertEquals(
+			listOf(
+				"/data/room.db: delete from note where id = 1",
+				"/data/room.db: delete from note where id = 2",
+				"/data/room.db: delete from note where id = 3",
+			),
+			ran,
+		)
+		// once acknowledged, the database is not looked at again
+		assertEquals(1, seenSql.count { it.contains("room_master_table") })
+	}
+
+	@Test fun anAcknowledgementCoversOnlyItsOwnDatabaseAndOnlyThisServerProcess() {
+		engine.appConnections += conn(3, "/data/room2.db")
+		val ran = roomSetup()
+		engine.answer = { _, _, sql, _ ->
+			val room = sql.contains("room_master_table")
+			QueryResult(listOf("1"), if (room) listOf(listOf(1L)) else emptyList(), 0, false)
+		}
+		val t = tools
+		ok("execute", db("/data/room.db").put("sql", "delete from note").put("acknowledge_room", true), t)
+		assertTrue(runTool(t, "execute", db("/data/room2.db").put("sql", "delete from note")).getBoolean("isError"))
+		// a new DatabaseTools, as in a new app process, asks again
+		assertTrue(runTool(tools, "execute", db("/data/room.db").put("sql", "delete from note")).getBoolean("isError"))
+		assertEquals(listOf("/data/room.db: delete from note"), ran)
+	}
+
+	@Test fun aDatabaseWithoutRoomNeverAsks() {
+		val ran = roomSetup()
+		val t = tools
+		ok("execute", db("/data/a.db").put("sql", "delete from t"), t)
+		ok("execute", db("/data/a.db").put("sql", "delete from t").put("acknowledge_room", true), t)
+		assertEquals(listOf("/data/a.db: delete from t", "/data/a.db: delete from t"), ran)
+	}
+
+	@Test fun acknowledgeRoomMustBeABooleanAndIsCheckedBeforeTheEngine() {
+		roomSetup()
+		val r = runTool(tools, "execute", db("/data/room.db").put("sql", "delete from note").put("acknowledge_room", "yes"))
+		assertTrue(r.getBoolean("isError"))
+		assertEquals(0, engine.openAttempts)
+	}
+
+	@Test fun executeDescribesTheRoomAcknowledgement() {
+		val execute = tools.tools().first { it.name == "execute" }.describe()
+		assertTrue(execute.getString("description").contains("room_master_table"))
+		assertTrue(execute.getString("description").contains("acknowledge_room true"))
+		val prop = execute.getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("acknowledge_room")
+		assertEquals("boolean", prop.getString("type"))
+		assertFalse(
+			execute
+				.getJSONObject("inputSchema")
+				.getJSONArray("required")
+				.toString()
+				.contains("acknowledge_room"),
+		)
+	}
+
 	@Test fun stoppingTheServerClosesServerConnections() {
 		engine.appConnections += conn(1, "/data/a.db")
 		val t = tools
@@ -1440,5 +1739,376 @@ class DatabaseToolsTest {
 		t.onServerStopped()
 		ok("get_stats", db(), t)
 		assertEquals(2, engine.openedServerConnections.size)
+	}
+
+	private fun toolNamed(
+		t: DatabaseTools,
+		name: String,
+	) = t.tools().first { it.name == name }
+
+	/** Runs [block] on a thread; [result] holds what it returned or threw. */
+	private class Running(
+		block: () -> JSONObject,
+	) {
+		@Volatile var result: Any? = null
+		val thread = Thread { result = runCatching(block).let { it.getOrNull() ?: it.exceptionOrNull() } }.also { it.start() }
+
+		fun finishesWithin(ms: Long): Boolean {
+			thread.join(ms)
+			return !thread.isAlive
+		}
+	}
+
+	/** Starts a query that waits on [FakeDebugEngine.queryGate] until interrupted or the gate opens. */
+	private fun blockedQuery(
+		t: DatabaseTools,
+		cancel: McpCancel,
+	): Running {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.queryGate = CountDownLatch(1)
+		val running = Running { toolNamed(t, "query").run(db().put("sql", "slow"), null, cancel) }
+		assertTrue("the query never reached the engine", engine.queriesWaiting.tryAcquire(5, TimeUnit.SECONDS))
+		return running
+	}
+
+	@Test(timeout = 20_000)
+	fun aCancelledQueryIsInterruptedAndTheNextCallDoesNotWaitForIt() {
+		val t = tools
+		val cancel = McpCancel()
+		val gate: CountDownLatch
+		val first = blockedQuery(t, cancel)
+		gate = engine.queryGate!!
+		engine.queryGate = null
+		try {
+			val next = Running { toolNamed(t, "query").run(db().put("sql", "select 1"), null, McpCancel()) }
+			cancel.cancel("the client closed the connection")
+			assertTrue("the cancelled query did not stop within 1 s", first.finishesWithin(1_000))
+			assertTrue("the next query still waited after the cancel", next.finishesWithin(1_000))
+			val e = first.result as McpToolError
+			assertTrue(e.details.toString(), e.details!!.getBoolean("cancelled"))
+			assertEquals(1, engine.interrupts.get())
+			assertTrue(next.result.toString(), next.result is JSONObject)
+		} finally {
+			gate.countDown()
+		}
+	}
+
+	@Test(timeout = 20_000)
+	fun aCallWaitingForTheLockGivesUpWhenCancelledAndTheRunningOneIsNotInterrupted() {
+		val t = tools
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			val cancel = McpCancel()
+			val waiting = Running { toolNamed(t, "get_stats").run(db(), null, cancel) }
+			val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (!waitsForTheLock(waiting.thread)) {
+				assertTrue("the second call never waited", System.nanoTime() < giveUp)
+				Thread.sleep(5)
+			}
+			cancel.cancel("the client closed the connection")
+			assertTrue("the waiting call did not give up within 1 s", waiting.finishesWithin(1_000))
+			assertTrue((waiting.result as McpToolError).details!!.getBoolean("cancelled"))
+			assertEquals("the running query was not interrupted", 0, engine.interrupts.get())
+			assertTrue(first.thread.isAlive)
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(first.finishesWithin(5_000))
+		assertTrue(first.result.toString(), first.result is JSONObject)
+	}
+
+	@Test(timeout = 20_000)
+	fun aThreadInterruptWhileWaitingForTheLockIsACancelAndKeepsTheInterruptFlag() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val t = tools
+		// Thread.join below makes these writes visible here; @Volatile does not apply to locals.
+		var result: Any? = null
+		var flagKept = false
+		val thread =
+			Thread {
+				Thread.currentThread().interrupt()
+				result =
+					runCatching { toolNamed(t, "get_stats").run(db(), null, McpCancel()) }.let { it.getOrNull() ?: it.exceptionOrNull() }
+				flagKept = Thread.currentThread().isInterrupted
+			}
+		thread.start()
+		thread.join(5_000)
+		assertFalse("the call did not end", thread.isAlive)
+		val e = result
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+		assertTrue("the interrupt flag was dropped", flagKept)
+	}
+
+	@Test(timeout = 20_000)
+	fun aThreadInterruptWhileWaitingForTheLockIsACancelThatLogsItsWaitAndKeepsTheInterruptFlag() {
+		val time = AtomicLong(now)
+		val lines = mutableListOf<String>()
+		val t = DatabaseTools(engine, dir, time::get, log = { synchronized(lines) { lines += it } })
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		// Thread.join below makes these writes visible here; @Volatile does not apply to locals.
+		var result: Any? = null
+		var flagKept = false
+		val thread =
+			Thread {
+				result =
+					runCatching { toolNamed(t, "get_stats").run(db(), null, McpCancel()) }.let { it.getOrNull() ?: it.exceptionOrNull() }
+				flagKept = Thread.currentThread().isInterrupted
+			}
+		try {
+			thread.start()
+			val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (!waitsForTheLock(thread)) {
+				assertTrue("the second call never waited", System.nanoTime() < giveUp)
+				Thread.sleep(5)
+			}
+			time.addAndGet(5_000)
+			thread.interrupt()
+			thread.join(1_000)
+			assertFalse("the waiting call did not give up within 1 s", thread.isAlive)
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(first.finishesWithin(5_000))
+		val e = result
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+		assertTrue("the interrupt flag was dropped", flagKept)
+		val line = synchronized(lines) { lines.first { it.startsWith("get_stats") } }
+		assertTrue(line, line.startsWith("get_stats: waited 5000 ms for the lock") && line.endsWith(", cancelled"))
+	}
+
+	@Test(timeout = 20_000)
+	fun theToolsThatRunNoSqlAnswerWhileAQueryRuns() {
+		val t = tools
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			for (name in listOf("list_databases", "list_connections", "get_events")) {
+				val r = Running { toolNamed(t, name).run(JSONObject(), null, McpCancel()) }
+				assertTrue("$name waited for the running query", r.finishesWithin(1_000))
+				assertTrue("$name: ${r.result}", r.result is JSONObject)
+			}
+			assertTrue(engine.clientConnected)
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(first.finishesWithin(5_000))
+	}
+
+	@Test fun eachCallIsLoggedWithItsNameTimingsAndOutcomeButNotItsSqlOrArguments() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val lines = mutableListOf<String>()
+		val t = DatabaseTools(engine, dir, { now }, log = { lines += it })
+		ok("query", db().put("sql", "SELECT secret_column FROM t WHERE x = ?").put("args", JSONArray().put("hunter2")), t)
+		runTool(t, "query", db("/data/nope.db").put("sql", "SELECT secret_column"))
+		assertEquals(2, lines.size)
+		assertTrue(lines[0], lines[0].startsWith("query: waited 0 ms for the lock, ran 0 ms, ok"))
+		assertTrue(lines[1], lines[1].endsWith(", error"))
+		for (l in lines) assertFalse(l, l.contains("secret") || l.contains("hunter2") || l.contains("nope"))
+	}
+
+	@Test(timeout = 20_000)
+	fun stoppingTheServerInterruptsARunningQueryInsteadOfWaitingForIt() {
+		val t = tools
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			val stop = Thread { t.onServerStopped() }.also { it.start() }
+			stop.join(1_000)
+			assertFalse("onServerStopped waited for the query", stop.isAlive)
+			assertTrue(first.finishesWithin(1_000))
+			assertEquals(1, engine.interrupts.get())
+			val e = first.result as McpToolError
+			assertTrue("reported as the server stopping, not a time limit: ${e.details}", e.details!!.optBoolean("server_stopping"))
+		} finally {
+			gate.countDown()
+		}
+	}
+
+	/** [engine], running [hook] when a server connection is opened: inside the lock, before the query starts. */
+	private fun onOpen(hook: () -> Unit) =
+		object : DebugEngine by engine {
+			override fun openServerConnection(
+				path: String,
+				writable: Boolean,
+			): ServerConnection {
+				hook()
+				return engine.openServerConnection(path, writable)
+			}
+		}
+
+	@Test(timeout = 20_000)
+	fun aCancelThatComesAfterTheLockButBeforeTheQueryRegistersItsInterruptIsNotLost() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.queryGate = CountDownLatch(1)
+		val cancel = McpCancel()
+		val t = DatabaseTools(onOpen { cancel.cancel("the client closed the connection") }, dir, { now })
+		val gate = engine.queryGate!!
+		try {
+			val r = Running { toolNamed(t, "query").run(db().put("sql", "slow"), null, cancel) }
+			assertTrue("a cancel before the query started was lost: the query ran", r.finishesWithin(1_000))
+			assertTrue((r.result as McpToolError).details!!.getBoolean("cancelled"))
+		} finally {
+			gate.countDown()
+		}
+	}
+
+	/** Runs [name] with a cancel that fires as the engine starts the first query whose SQL is [at] (any query when null). */
+	private fun cancelledAt(
+		name: String,
+		args: JSONObject,
+		at: String?,
+	): Any? {
+		val cancel = McpCancel()
+		engine.beforeQuery = { if (at == null || engine.queries.last().first == at) cancel.cancel("the client closed the connection") }
+		try {
+			return runCatching { toolNamed(tools, name).run(args, null, cancel) }.let { it.getOrNull() ?: it.exceptionOrNull() }
+		} finally {
+			engine.beforeQuery = null
+		}
+	}
+
+	/** Reverting endsCall in get_stats' dbinfo part: the cancel became dbinfo_unavailable and the call went on as ok. */
+	@Test fun aCancelDuringGetStatsDbinfoEndsTheCall() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val e = cancelledAt("get_stats", db(), "PRAGMA schema_version")
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+	}
+
+	/** Reverting endsCall at get_stats' page-1 read: the cancel became header_unavailable and the call went on as ok. */
+	@Test fun aCancelDuringGetStatsPageOneReadEndsTheCall() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val e = cancelledAt("get_stats", db(), "SELECT data FROM sqlite_dbpage WHERE pgno = 1")
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+	}
+
+	/** Reverting endsCall in get_template_variables: each database's cancel became an entry of errors, and the call ok. */
+	@Test fun aCancelDuringGetTemplateVariablesEndsTheCall() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.appConnections += conn(2, "/data/b.db")
+		val e = cancelledAt("get_template_variables", JSONObject(), null)
+		assertTrue("expected a cancel, got $e", e is McpToolError)
+		assertTrue((e as McpToolError).details.toString(), e.details!!.getBoolean("cancelled"))
+	}
+
+	@Test(timeout = 20_000)
+	fun aCancelThatComesAsTheQueryStartsIsKeptByTheEngineAndNotLeftForTheNextQuery() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.queryGate = CountDownLatch(1)
+		val gate = engine.queryGate!!
+		val cancel = McpCancel()
+		engine.beforeQuery = { cancel.cancel("the client closed the connection") }
+		val t = tools
+		try {
+			val r = Running { toolNamed(t, "query").run(db().put("sql", "slow"), null, cancel) }
+			assertTrue("a cancel just before the engine's query was lost: the query ran", r.finishesWithin(1_000))
+			assertTrue((r.result as McpToolError).details!!.getBoolean("cancelled"))
+		} finally {
+			gate.countDown()
+		}
+		engine.beforeQuery = null
+		engine.queryGate = null
+		assertTrue("the next query on the connection ran", ok("query", db().put("sql", "select 1"), t).has("rows"))
+	}
+
+	@Test(timeout = 20_000)
+	fun aStopThatComesBeforeTheQueryStartsStopsItInsteadOfWaitingForIt() {
+		engine.appConnections += conn(1, "/data/a.db")
+		engine.queryGate = CountDownLatch(1)
+		val gate = engine.queryGate!!
+		var stop: Thread? = null
+		lateinit var t: DatabaseTools
+		t =
+			DatabaseTools(
+				onOpen {
+					// The stop begins while this call holds the lock and has not started its query.
+					stop = Thread { t.onServerStopped() }.also { it.start() }
+					val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+					while (!waitsForTheLock(stop!!)) {
+						assertTrue("the stop never waited for the lock", System.nanoTime() < giveUp)
+						Thread.sleep(5)
+					}
+				},
+				dir,
+				{ now },
+			)
+		try {
+			val r = Running { toolNamed(t, "query").run(db().put("sql", "slow"), null, McpCancel()) }
+			assertTrue("the query started although the server was stopping", r.finishesWithin(1_000))
+			assertTrue(r.result.toString(), (r.result as McpToolError).details!!.optBoolean("server_stopping"))
+			stop!!.join(1_000)
+			assertFalse(stop!!.isAlive)
+		} finally {
+			gate.countDown()
+		}
+	}
+
+	@Test(timeout = 20_000)
+	fun aCallCancelledWhileWaitingForTheLockLogsItsWait() {
+		val time = AtomicLong(now)
+		val lines = mutableListOf<String>()
+		val t = DatabaseTools(engine, dir, time::get, log = { synchronized(lines) { lines += it } })
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			val cancel = McpCancel()
+			val waiting = Running { toolNamed(t, "get_stats").run(db(), null, cancel) }
+			val giveUp = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+			while (!waitsForTheLock(waiting.thread)) {
+				assertTrue("the second call never waited", System.nanoTime() < giveUp)
+				Thread.sleep(5)
+			}
+			time.addAndGet(5_000)
+			cancel.cancel("the client closed the connection")
+			assertTrue(waiting.finishesWithin(1_000))
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(first.finishesWithin(5_000))
+		val line = synchronized(lines) { lines.first { it.startsWith("get_stats") } }
+		assertTrue(line, line.startsWith("get_stats: waited 5000 ms for the lock") && line.endsWith(", cancelled"))
+	}
+
+	@Test fun getStatsEndsWhenCancelledDuringATableCountInsteadOfReportingItAsTheCount() {
+		engine.appConnections += conn(1, "/data/a.db")
+		val cancel = McpCancel()
+		engine.answer = { _, _, sql, _ ->
+			when {
+				sql.startsWith("SELECT name FROM sqlite_master") -> {
+					QueryResult(listOf("name"), listOf(listOf("t")), 0, false)
+				}
+
+				sql.startsWith("SELECT COUNT(*)") -> {
+					cancel.cancel("the client closed the connection")
+					throw DebugEngineException(DebugEngineException.SQLITE_INTERRUPT, "the query was cancelled")
+				}
+
+				else -> {
+					QueryResult(listOf("x"), listOf(listOf(1L)), 0, false)
+				}
+			}
+		}
+		val outcome = runCatching { toolNamed(tools, "get_stats").run(db(), null, cancel) }
+		val e = outcome.exceptionOrNull()
+		assertTrue("a cancelled get_stats returned ${outcome.getOrNull()}", e is McpToolError && e.details!!.getBoolean("cancelled"))
+	}
+
+	@Test fun aStoppedQueryIsLoggedAsServerStopping() {
+		val lines = mutableListOf<String>()
+		val t = DatabaseTools(engine, dir, { now }, log = { synchronized(lines) { lines += it } })
+		val first = blockedQuery(t, McpCancel())
+		val gate = engine.queryGate!!
+		try {
+			t.onServerStopped()
+			assertTrue(first.finishesWithin(1_000))
+		} finally {
+			gate.countDown()
+		}
+		assertTrue(lines.toString(), synchronized(lines) { lines.single() }.endsWith(", server stopping"))
 	}
 }

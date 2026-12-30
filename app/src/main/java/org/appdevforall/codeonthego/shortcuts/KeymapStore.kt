@@ -2,6 +2,8 @@ package org.appdevforall.codeonthego.shortcuts
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * What a reload of the user keymap file found.
@@ -17,13 +19,13 @@ data class KeymapLoadReport(
  *
  * @param userFileProvider Supplies the user keymap file, or null while the IDE home directory is not
  * known yet. The file itself may not exist.
- * @param defaults The built-in bindings, the lowest layer.
- * @param parser Reads the contents of [userFile] into the top layer.
+ * @property defaults The built-in bindings, the lowest layer.
+ * @property parser Reads the contents of [userFile] into the top layer.
  */
 class KeymapStore(
 	private val userFileProvider: () -> File?,
-	private val defaults: KeymapLayer,
-	private val parser: KeymapFileParser,
+	val defaults: KeymapLayer,
+	val parser: KeymapFileParser,
 ) {
 	/** The keymap to dispatch with. Starts as the defaults alone until [reloadIfChanged] runs. */
 	@Volatile
@@ -70,6 +72,37 @@ class KeymapStore(
 				KeymapLoadReport(result.problems)
 			}
 		}
+	}
+
+	/**
+	 * Replaces the user keymap file with [text] and reloads it, so the change applies at once. The
+	 * write goes to a temporary file that is then moved over the old one, so a failed write never
+	 * leaves a half-written keymap. Does disk I/O on the calling thread.
+	 *
+	 * @return The report of the reload, or null when the file's location is not known yet.
+	 * @throws IOException if the file cannot be written
+	 */
+	@Synchronized
+	@Throws(IOException::class)
+	fun replaceUserFile(text: String): KeymapLoadReport? {
+		val userFile = userFileProvider() ?: return null
+		// The temporary file must share the keymap's directory, or the move cannot be atomic.
+		val directory = userFile.absoluteFile.parentFile ?: throw IOException("${userFile.name} has no parent directory")
+		directory.mkdirs()
+		val temporary = File.createTempFile(userFile.name, ".tmp", directory)
+		try {
+			temporary.writeText(text)
+			Files.move(
+				temporary.toPath(),
+				userFile.toPath(),
+				StandardCopyOption.REPLACE_EXISTING,
+				StandardCopyOption.ATOMIC_MOVE,
+			)
+		} finally {
+			temporary.delete()
+		}
+		// Null means the text equals what is loaded already, so the keymap in effect matches it.
+		return reloadIfChanged() ?: KeymapLoadReport(emptyList())
 	}
 }
 

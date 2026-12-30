@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -532,8 +533,13 @@ static void test_rows(void) {
 
 	batch b;
 	read_all(cur, &b);
-	// the statement, its first three rows, its profile
+	// the statement, its first three rows, its profile; with any other count the indexes below would read
+	// past the batch or parse a PROFILE as a row, so stop here
 	CHECK_EQ(b.count, 5);
+	if (b.count != 5) {
+		batch_free(&b);
+		return;
+	}
 	CHECK_EQ(b.events[0].kind, SQLITEDBG_EVENT_STATEMENT);
 	for (int k = 1; k <= 3; k++) {
 		const ev *e = &b.events[k];
@@ -545,7 +551,9 @@ static void test_rows(void) {
 		CHECK_EQ(e->tid, tid());
 		uint32_t columns = 0;
 		rv v[5];
-		CHECK_EQ(parse_row(e, &columns, v, 5), 5);
+		int parsed = parse_row(e, &columns, v, 5);
+		CHECK_EQ(parsed, 5);
+		if (parsed != 5) continue;  // the values below were not filled in
 		CHECK_EQ(columns, 5);
 		CHECK_EQ(v[0].type, SQLITE_INTEGER);
 		CHECK_EQ(rv_int(&v[0]), k);
@@ -573,7 +581,8 @@ static void test_rows(void) {
 			CHECK_EQ(v[3].cut, 0);
 		}
 	}
-	CHECK(memcmp(b.events[1].sql + 8 + 12 + 8 + 12 + 8 + 12 + 3 + 12, "\x01\x02", 2) == 0);
+	CHECK(b.events[1].data_bytes >= 8 + 12 + 8 + 12 + 8 + 12 + 3 + 12 + 2 &&
+	      memcmp(b.events[1].sql + 8 + 12 + 8 + 12 + 8 + 12 + 3 + 12, "\x01\x02", 2) == 0);
 	const ev *prof = &b.events[4];
 	CHECK_EQ(prof->kind, SQLITEDBG_EVENT_PROFILE);
 	// all five rows counted, two left unrecorded by the limit; a read changes nothing
@@ -808,22 +817,28 @@ static void test_row_limits(void) {
 	uint32_t columns;
 	rv v[2];
 	if (wide) {
-		CHECK_EQ(parse_row(wide, &columns, v, 2), 1);
-		CHECK_EQ(columns, 2);
-		CHECK_EQ(rv_int(&v[0]), 1);
+		int parsed = parse_row(wide, &columns, v, 2);
+		CHECK_EQ(parsed, 1);
 		CHECK(wide->flags & SQLITEDBG_EVENT_TRUNCATED);
 		CHECK(wide->data_bytes <= 40);
+		if (parsed == 1) {  // otherwise v was not filled in
+			CHECK_EQ(columns, 2);
+			CHECK_EQ(rv_int(&v[0]), 1);
+		}
 	}
 	if (cut) {
-		CHECK_EQ(parse_row(cut, &columns, v, 2), 2);
-		CHECK_EQ(v[0].type, SQLITE_TEXT);
-		CHECK_EQ(v[0].stored, 0);
-		CHECK_EQ(v[0].full, 2);
-		CHECK_EQ(v[1].type, SQLITE_BLOB);
-		CHECK_EQ(v[1].stored, 0);
-		CHECK_EQ(v[1].full, 2);
-		CHECK_EQ(v[1].cut, 1);
+		int parsed = parse_row(cut, &columns, v, 2);
+		CHECK_EQ(parsed, 2);
 		CHECK(cut->flags & SQLITEDBG_EVENT_TRUNCATED);
+		if (parsed == 2) {
+			CHECK_EQ(v[0].type, SQLITE_TEXT);
+			CHECK_EQ(v[0].stored, 0);
+			CHECK_EQ(v[0].full, 2);
+			CHECK_EQ(v[1].type, SQLITE_BLOB);
+			CHECK_EQ(v[1].stored, 0);
+			CHECK_EQ(v[1].full, 2);
+			CHECK_EQ(v[1].cut, 1);
+		}
 	}
 	CHECK(wide && cut);
 	batch_free(&b);
@@ -927,8 +942,10 @@ static void test_blob_over_limit(void) {
 	CHECK_EQ(count_kind(&b, SQLITEDBG_EVENT_ROW), 1);
 	for (size_t i = 0; i < b.count; i++) {
 		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
-		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
+		int parsed = parse_row(&b.events[i], &columns, v, 2);
+		CHECK_EQ(parsed, 1);
 		CHECK(b.events[i].flags & SQLITEDBG_EVENT_TRUNCATED);
+		if (parsed != 1) continue;  // v was not filled in
 		CHECK_EQ(v[0].type, SQLITE_BLOB);
 		CHECK_EQ(v[0].cut, 1);
 		CHECK_EQ(v[0].full, 204800u);
@@ -975,12 +992,15 @@ static void test_review_fixes(void) {
 	size_t k = 0;
 	for (size_t i = 0; i < b.count; i++) {
 		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
-		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
+		int parsed = parse_row(&b.events[i], &columns, v, 2);
+		CHECK_EQ(parsed, 1);
 		CHECK(b.events[i].flags & SQLITEDBG_EVENT_TRUNCATED);
-		CHECK_EQ(v[0].type, k == 0 ? SQLITE_BLOB : SQLITE_TEXT);
-		CHECK_EQ(v[0].cut, 1);
-		CHECK_EQ(v[0].full, k == 0 ? 200u << 20 : k == 1 ? 2000000u : 1048576u);
-		CHECK_EQ(v[0].stored, k == 2 ? 256 : 0);
+		if (parsed == 1) {  // otherwise v was not filled in
+			CHECK_EQ(v[0].type, k == 0 ? SQLITE_BLOB : SQLITE_TEXT);
+			CHECK_EQ(v[0].cut, 1);
+			CHECK_EQ(v[0].full, k == 0 ? 200u << 20 : k == 1 ? 2000000u : 1048576u);
+			CHECK_EQ(v[0].stored, k == 2 ? 256 : 0);
+		}
 		k++;
 	}
 	batch_free(&b);
@@ -1041,8 +1061,9 @@ static void test_review_fixes(void) {
 		if (b.events[i].kind != SQLITEDBG_EVENT_ROW) continue;
 		rows_seen++;
 		CHECK_EQ(b.events[i].rows, (int64_t)rows_seen);
-		CHECK_EQ(parse_row(&b.events[i], &columns, v, 2), 1);
-		CHECK_EQ(rv_int(&v[0]), (int64_t)rows_seen);
+		int parsed = parse_row(&b.events[i], &columns, v, 2);
+		CHECK_EQ(parsed, 1);
+		if (parsed == 1) CHECK_EQ(rv_int(&v[0]), (int64_t)rows_seen);
 	}
 	CHECK_EQ(rows_seen, 3);
 	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT a FROM bq");
@@ -1074,23 +1095,26 @@ static void test_review_fixes(void) {
 	batch_free(&b);
 }
 
-// A statement run by an app function, on the connection that called it.
-static sqlite3_stmt *g_inner;
+// The address of the statement an app function ran on the connection that called it, taken before it
+// was finalized.
+static uintptr_t g_inner;
 
 static void nested_fn(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
 	(void)argc;
 	(void)argv;
 	int n = 0;
-	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 100 UNION ALL SELECT 200 /* nested */", -1, &g_inner, NULL), SQLITE_OK);
-	while (sqlite3_step(g_inner) == SQLITE_ROW) n++;
-	sqlite3_finalize(g_inner);
+	sqlite3_stmt *inner;
+	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 100 UNION ALL SELECT 200 /* nested */", -1, &inner, NULL), SQLITE_OK);
+	while (sqlite3_step(inner) == SQLITE_ROW) n++;
+	g_inner = (uintptr_t)inner;  // saved while the statement is live: a freed pointer is not compared
+	sqlite3_finalize(inner);
 	sqlite3_result_int(ctx, n);
 }
 
 // Leaves a slot behind at the address of a finalized statement: a first step that returns SQLITE_BUSY
 // (rows 0, so the slot is kept) and a resumed run to the end, which fires no PROFILE. The address is
-// returned so a test can make another statement land on it.
-static sqlite3_stmt *leave_stale_slot(sqlite3 *other, const char *sql) {
+// returned, taken while the statement was live, so a test can make another statement land on it.
+static uintptr_t leave_stale_slot(sqlite3 *other, const char *sql) {
 	sqlite3_stmt *st;
 	exec_ok(other, "BEGIN EXCLUSIVE");
 	CHECK_EQ(sqlite3_prepare_v2(g_main, sql, -1, &st, NULL), SQLITE_OK);
@@ -1098,8 +1122,9 @@ static sqlite3_stmt *leave_stale_slot(sqlite3 *other, const char *sql) {
 	exec_ok(other, "COMMIT");
 	while (sqlite3_step(st) == SQLITE_ROW) {
 	}
+	uintptr_t addr = (uintptr_t)st;
 	sqlite3_finalize(st);
-	return st;
+	return addr;
 }
 
 static void test_execution_id(void) {
@@ -1217,7 +1242,7 @@ static void test_execution_id(void) {
 
 	// a statement run inside an app function, at the address of a stale slot
 	cur = cursor_now();
-	sqlite3_stmt *stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 1 */");
+	uintptr_t stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 1 */");
 	sqlite3_stmt *filler, *outerst;
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 0 /* filler */", -1, &filler, NULL), SQLITE_OK);
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT nested_fn()", -1, &outerst, NULL), SQLITE_OK);
@@ -1254,7 +1279,7 @@ static void test_execution_id(void) {
 	cur = cursor_now();
 	stale = leave_stale_slot(other, "SELECT a FROM xb /* stale 2 */");
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "EXPLAIN SELECT 1", -1, &st, NULL), SQLITE_OK);
-	CHECK(st == stale);  // else this checks nothing
+	CHECK((uintptr_t)st == stale);  // else this checks nothing
 	while (sqlite3_step(st) == SQLITE_ROW) {
 	}
 	sqlite3_finalize(st);
@@ -1460,6 +1485,7 @@ static void test_ended_slot(void) {
 	batch b;
 	uint64_t cur;
 	sqlite3_stmt *st, *zero;
+	uintptr_t ended;  // zero's address, saved before it is finalized
 	sqlitedbg_set_row_capture(10, 0, MAX_ROW_DATA);
 	sqlitedbg_set_client_connected(1);
 	exec_ok(g_main, "CREATE TABLE ez(a)");
@@ -1467,9 +1493,10 @@ static void test_ended_slot(void) {
 	cur = cursor_now();
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM ez /* ended 1 */", -1, &zero, NULL), SQLITE_OK);
 	step_to_done(zero);
+	ended = (uintptr_t)zero;
 	sqlite3_finalize(zero);
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "EXPLAIN SELECT 1", -1, &st, NULL), SQLITE_OK);
-	CHECK(st == zero);  // else this checks nothing
+	CHECK((uintptr_t)st == ended);  // else this checks nothing
 	step_to_done(st);
 	sqlite3_finalize(st);
 	read_all(cur, &b);
@@ -1489,6 +1516,7 @@ static void test_ended_slot(void) {
 	cur = cursor_now();
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT a FROM ez WHERE a < 0 /* ended 2 */", -1, &zero, NULL), SQLITE_OK);
 	step_to_done(zero);
+	ended = (uintptr_t)zero;
 	sqlite3_finalize(zero);
 	sqlite3_stmt *filler, *outerst;
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT 0 /* filler */", -1, &filler, NULL), SQLITE_OK);
@@ -1496,7 +1524,7 @@ static void test_ended_slot(void) {
 	sqlite3_finalize(filler);
 	step_to_done(outerst);
 	sqlite3_finalize(outerst);
-	CHECK(g_inner == zero);  // else this checks nothing
+	CHECK(g_inner == ended);  // else this checks nothing
 	read_all(cur, &b);
 	CHECK_EQ(b.dropped, 0);
 	e = find_event(&b, SQLITEDBG_EVENT_PROFILE, "SELECT 100 UNION ALL SELECT 200 /* nested */");
@@ -1807,6 +1835,18 @@ static void test_server(void) {
 	CHECK_EQ(sqlite3_db_readonly(srv, "main"), 0);
 	CHECK_EQ(step_all(srv, "INSERT INTO t VALUES(1234)"), SQLITE_DONE);
 	CHECK_EQ(list_conns(&l), before);
+	// ADFA-7298: ordinary writes and schema changes are allowed
+	CHECK_EQ(step_all(srv, "UPDATE t SET a=a WHERE a=1234"), SQLITE_DONE);
+	CHECK_EQ(step_all(srv, "CREATE TABLE w(a)"), SQLITE_DONE);
+	CHECK_EQ(step_all(srv, "CREATE INDEX wi ON w(a)"), SQLITE_DONE);
+	CHECK_EQ(step_all(srv, "DROP TABLE w"), SQLITE_DONE);
+	CHECK_EQ(step_all(srv, "PRAGMA user_version"), SQLITE_DONE);
+	CHECK_EQ(step_all(srv, "PRAGMA table_info(t)"), SQLITE_DONE);
+	CHECK_EQ(sqlite3_get_autocommit(srv), 1);
+	// not traced, as a read-only one
+	read_all(cur, &b);
+	CHECK_EQ(b.count, 0);
+	batch_free(&b);
 	CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
 	CHECK_EQ(sqlite3_prepare_v2(g_main, "SELECT count(*) FROM t WHERE a=1234", -1, &st, NULL), SQLITE_OK);
 	CHECK_EQ(sqlite3_step(st), SQLITE_ROW);
@@ -2081,18 +2121,28 @@ static void test_server_holds_no_locks(void) {
 		"PRAGMA soft_heap_limit=1000000000",
 		"PRAGMA soft_heap_limit",
 		"PRAGMA temp_store_directory='/tmp'",
+		// ADFA-7298: also refused on a writable connection, as they reach the app or its file format
+		"RELEASE s",
+		"ATTACH ':memory:' AS m",
+		"PRAGMA query_only=1",
+		"PRAGMA writable_schema=1",
+		"PRAGMA journal_mode=DELETE",
+		"PRAGMA schema_version=1",
 	};
-	for (size_t i = 0; i < sizeof denied / sizeof denied[0]; i++) {
+	// the same on a read-only and on a writable connection (ADFA-7298)
+	for (size_t i = 0; i < 2 * (sizeof denied / sizeof denied[0]); i++) {
+		int writable = i % 2;
+		const char *sql = denied[i / 2];
 		sqlite3 *srv = NULL;
-		CHECK_EQ(sqlitedbg_open_server(g_db_path, 0, &srv), SQLITE_OK);
-		int rc = step_all(srv, denied[i]);
-		if (rc != SQLITE_AUTH) fprintf(stderr, "not refused: %s (%d)\n", denied[i], rc);
+		CHECK_EQ(sqlitedbg_open_server(g_db_path, writable, &srv), SQLITE_OK);
+		int rc = step_all(srv, sql);
+		if (rc != SQLITE_AUTH) fprintf(stderr, "not refused (writable %d): %s (%d)\n", writable, sql, rc);
 		CHECK_EQ(rc, SQLITE_AUTH);
 		// a read on the same connection, then the app must still be able to write
 		CHECK_EQ(step_all(srv, "SELECT count(*) FROM t"), SQLITE_DONE);
 		char *err = NULL;
 		rc = sqlite3_exec(g_main, "INSERT INTO t VALUES(4242)", NULL, NULL, &err);
-		if (rc != SQLITE_OK) fprintf(stderr, "app write after \"%s\": %s\n", denied[i], err ? err : "?");
+		if (rc != SQLITE_OK) fprintf(stderr, "app write after \"%s\": %s\n", sql, err ? err : "?");
 		sqlite3_free(err);
 		CHECK_EQ(rc, SQLITE_OK);
 		exec_ok(g_main, "DELETE FROM t WHERE a=4242");
@@ -2107,6 +2157,139 @@ static void test_server_holds_no_locks(void) {
 	exec_ok(g_main, "INSERT INTO t VALUES(4243)");
 	exec_ok(g_main, "DELETE FROM t WHERE a=4243");
 	CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
+}
+
+// The first column of the first row of a statement, or -1.
+static long long first_int(sqlite3 *db, const char *sql) {
+	sqlite3_stmt *st;
+	long long v = -1;
+	if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) return -1;
+	if (sqlite3_step(st) == SQLITE_ROW) v = sqlite3_column_int64(st, 0);
+	sqlite3_finalize(st);
+	return v;
+}
+
+// ADFA-7298 review: SQLite applies a flag PRAGMA while it prepares the statement, so a PRAGMA with an
+// argument is refused unless it is a read of a table, an index or a check limit (or user_version on a
+// writable connection), and the setting is left as it was.
+static void test_server_pragma_allowlist(void) {
+	char path[320];
+	snprintf(path, sizeof path, "%s/pragmas.db", g_dir);
+	sqlite3 *app = open_app(path);
+	exec_ok(app, "CREATE TABLE pt(a INTEGER CHECK(a > 0))");
+	exec_ok(app, "CREATE INDEX pi ON pt(a)");
+	// settings whose value changes at prepare time, and others that only tune the connection
+	static const char *const settings[] = {
+		"PRAGMA foreign_keys = OFF",
+		"PRAGMA foreign_keys(0)",
+		"PRAGMA ignore_check_constraints = 1",
+		"PRAGMA recursive_triggers = 1",
+		"PRAGMA reverse_unordered_selects = 1",
+		"PRAGMA cache_size = 1",
+		"PRAGMA temp_store = 2",
+		"PRAGMA mmap_size = 0",
+		"PRAGMA application_id = 5",
+	};
+	static const char *const flags[] = {"foreign_keys", "ignore_check_constraints", "recursive_triggers",
+	                                    "reverse_unordered_selects", "cache_size", "temp_store", "mmap_size",
+	                                    "application_id"};
+	for (int writable = 0; writable < 2; writable++) {
+		sqlite3 *srv = NULL;
+		CHECK_EQ(sqlitedbg_open_server(path, writable, &srv), SQLITE_OK);
+		long long before[sizeof flags / sizeof flags[0]];
+		char sql[64];
+		for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
+			snprintf(sql, sizeof sql, "PRAGMA %s", flags[i]);
+			before[i] = first_int(srv, sql);
+		}
+		for (size_t i = 0; i < sizeof settings / sizeof settings[0]; i++) {
+			int rc = step_all(srv, settings[i]);
+			if (rc != SQLITE_AUTH) fprintf(stderr, "not refused (writable %d): %s (%d)\n", writable, settings[i], rc);
+			CHECK_EQ(rc, SQLITE_AUTH);
+		}
+		for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
+			snprintf(sql, sizeof sql, "PRAGMA %s", flags[i]);
+			long long now = first_int(srv, sql);
+			if (now != before[i]) fprintf(stderr, "changed (writable %d): %s\n", writable, flags[i]);
+			CHECK_EQ(now, before[i]);
+		}
+		if (writable) {
+			// ignore_check_constraints stayed off: a CHECK violation still fails
+			CHECK_EQ(step_all(srv, "INSERT INTO pt VALUES(-1)"), SQLITE_CONSTRAINT);
+			CHECK_EQ(step_all(srv, "INSERT INTO pt VALUES(1)"), SQLITE_DONE);
+			CHECK_EQ(step_all(srv, "DELETE FROM pt"), SQLITE_DONE);
+			// user_version is the one setting that runs
+			CHECK_EQ(step_all(srv, "PRAGMA user_version = 7"), SQLITE_DONE);
+			CHECK_EQ(first_int(srv, "PRAGMA user_version"), 7);
+			CHECK_EQ(step_all(srv, "PRAGMA user_version(0)"), SQLITE_DONE);
+		} else {
+			CHECK_EQ(step_all(srv, "PRAGMA user_version = 7"), SQLITE_AUTH);
+			CHECK_EQ(first_int(srv, "PRAGMA user_version"), 0);
+		}
+		// the reads a client needs to read a schema, with or without an argument
+		static const char *const reads[] = {
+			"PRAGMA table_info(pt)",
+			"PRAGMA table_xinfo(pt)",
+			"PRAGMA table_list(pt)",
+			"PRAGMA table_list",
+			"PRAGMA index_list(pt)",
+			"PRAGMA index_info(pi)",
+			"PRAGMA index_xinfo(pi)",
+			"PRAGMA foreign_key_list(pt)",
+			"PRAGMA foreign_key_check(pt)",
+			"PRAGMA foreign_key_check",
+			"PRAGMA quick_check",
+			"PRAGMA quick_check(5)",
+			"PRAGMA integrity_check(5)",
+			"PRAGMA main.table_info(pt)",
+			"PRAGMA foreign_keys",
+			"PRAGMA journal_mode",
+			"PRAGMA page_count",
+			"PRAGMA user_version",
+			"SELECT * FROM pragma_table_info('pt')",
+			"SELECT * FROM pragma_index_list('pt')",
+			"SELECT * FROM pragma_integrity_check",
+			"SELECT * FROM pragma_foreign_keys",
+		};
+		for (size_t i = 0; i < sizeof reads / sizeof reads[0]; i++) {
+			int rc = step_all(srv, reads[i]);
+			if (rc != SQLITE_DONE) fprintf(stderr, "read refused (writable %d): %s (%d)\n", writable, reads[i], rc);
+			CHECK_EQ(rc, SQLITE_DONE);
+		}
+		// a table-valued PRAGMA function is authorized as the PRAGMA it runs, so it cannot set one
+		CHECK(step_all(srv, "SELECT * FROM pragma_cache_size(1)") != SQLITE_DONE);
+		CHECK_EQ(first_int(srv, "PRAGMA cache_size"), before[4]);
+		CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
+	}
+	CHECK_EQ(sqlite3_close(app), SQLITE_OK);
+}
+
+// ADFA-7298 review: a writable server connection enforces foreign keys, whatever the app's connection does.
+static void test_server_foreign_keys(void) {
+	char path[320];
+	snprintf(path, sizeof path, "%s/fk.db", g_dir);
+	sqlite3 *app = open_app(path);
+	// SQLite's default here (no SQLITE_DEFAULT_FOREIGN_KEYS in the build): off
+	CHECK_EQ(first_int(app, "PRAGMA foreign_keys"), 0);
+	exec_ok(app, "CREATE TABLE parent(id INTEGER PRIMARY KEY)");
+	exec_ok(app, "CREATE TABLE child(id INTEGER PRIMARY KEY, p INTEGER REFERENCES parent(id) ON DELETE CASCADE)");
+	exec_ok(app, "INSERT INTO parent VALUES(1)");
+	exec_ok(app, "INSERT INTO child VALUES(10, 1)");
+
+	sqlite3 *srv = NULL;
+	CHECK_EQ(sqlitedbg_open_server(path, 1, &srv), SQLITE_OK);
+	CHECK_EQ(first_int(srv, "PRAGMA foreign_keys"), 1);
+	CHECK_EQ(step_all(srv, "INSERT INTO child VALUES(11, 99)"), SQLITE_CONSTRAINT);
+	CHECK_EQ(first_int(app, "SELECT count(*) FROM child WHERE id = 11"), 0);
+	CHECK_EQ(step_all(srv, "DELETE FROM parent WHERE id = 1"), SQLITE_DONE);
+	CHECK_EQ(first_int(app, "SELECT count(*) FROM child"), 0);
+	// the app's own connection is untouched, and a read-only server connection does not enforce
+	CHECK_EQ(first_int(app, "PRAGMA foreign_keys"), 0);
+	CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
+	CHECK_EQ(sqlitedbg_open_server(path, 0, &srv), SQLITE_OK);
+	CHECK_EQ(first_int(srv, "PRAGMA foreign_keys"), 0);
+	CHECK_EQ(sqlite3_close_v2(srv), SQLITE_OK);
+	CHECK_EQ(sqlite3_close(app), SQLITE_OK);
 }
 
 extern int (*const sqlitedbg_test_server_authorizer)(void *, int, const char *, const char *, const char *,
@@ -2599,6 +2782,8 @@ int main(int argc, char **argv) {
 		test_server();
 		printf("# server holds no locks\n");
 		test_server_holds_no_locks();
+		test_server_pragma_allowlist();
+		test_server_foreign_keys();
 		test_server_ends_transaction();
 		printf("# server waits for locks\n");
 		test_server_waits_for_locks();

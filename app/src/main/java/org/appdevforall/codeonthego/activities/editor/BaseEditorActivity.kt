@@ -151,6 +151,7 @@ import org.appdevforall.codeonthego.utils.dpToPx
 import org.appdevforall.codeonthego.utils.flashError
 import org.appdevforall.codeonthego.utils.flashMessage
 import org.appdevforall.codeonthego.utils.getOrStoreInitialPadding
+import org.appdevforall.codeonthego.utils.getStringWithAppName
 import org.appdevforall.codeonthego.utils.isAtLeastR
 import org.appdevforall.codeonthego.utils.isDeepLinkTargetOfOpenProject
 import org.appdevforall.codeonthego.viewmodel.ApkInstallationViewModel
@@ -816,7 +817,7 @@ abstract class BaseEditorActivity :
 	private fun showInstallConflictDialog(packageName: String) {
 		val builder = newMaterialDialogBuilder(this)
 		builder.setTitle(string.msg_install_conflict_title)
-		builder.setMessage(getString(string.msg_install_conflict_message, packageName))
+		builder.setMessage(getString(string.msg_install_conflict_message, packageName, getString(string.app_name)))
 		builder.setPositiveButton(string.action_uninstall) { dialog, _ ->
 			dialog.dismiss()
 			startActivity(InstallationResultHandler.createUninstallIntent(packageName))
@@ -1412,7 +1413,7 @@ abstract class BaseEditorActivity :
 				val fileIndex = getFileIndexForTabPosition(position)
 				if (fileIndex >= 0) {
 					val file = editorViewModel.getOpenedFile(fileIndex)
-					val editor = provideEditorAt(fileIndex)
+					val editor = getEditorAtIndex(fileIndex)
 					val pluginItems =
 						IDEApplication.getPluginManager()?.getFileTabMenuItems(file) ?: emptyList()
 					listOf(
@@ -1420,7 +1421,11 @@ abstract class BaseEditorActivity :
 							id = "ide.floating.undock",
 							title = getString(R.string.undock),
 							tooltipTag = TooltipTag.WINDOW_UNDOCK,
-						) { editor?.let { self.undockFileTab(self.findIndexOfEditor(it)) } },
+						) {
+							// Looked up on tap: the tab can have moved, or its file been renamed, since the
+							// menu opened.
+							editor?.let { self.undockFileTab(self.findIndexOfEditor(it)) }
+						},
 					) + pluginItems
 				} else {
 					emptyList()
@@ -1507,7 +1512,7 @@ abstract class BaseEditorActivity :
 		newMaterialDialogBuilder(this)
 			.setPositiveButton(android.R.string.ok, null)
 			.setTitle(string.title_first_build)
-			.setMessage(string.msg_first_build)
+			.setMessage(getString(string.msg_first_build, getString(string.app_name)))
 			.setCancelable(false)
 			.create()
 			.show()
@@ -1913,7 +1918,7 @@ abstract class BaseEditorActivity :
 		val indentChild = 140
 
 		fun appendHierarchicalText(textRes: Int) {
-			val text = getString(textRes)
+			val text = getStringWithAppName(textRes, getString(string.app_name))
 			text.split("\n").forEach { line ->
 				val trimmed = line.trimStart()
 

@@ -7,13 +7,16 @@ import android.widget.ViewFlipper
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.tabs.TabLayout
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.job
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.databinding.ActivityEditorBinding
 import org.appdevforall.codeonthego.databinding.ContentEditorBinding
 import org.appdevforall.codeonthego.ui.CodeEditorView
 import org.appdevforall.codeonthego.ui.EditorBottomSheet
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -22,6 +25,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * "Close others" keeps the shown file (ADFA-7141). The current file is set from the opened file
@@ -37,6 +41,25 @@ class CloseOthersTest {
 	private val a = File("/project/A.kt")
 	private val b = File("/project/B.kt")
 	private val t = File("/project/T.kt")
+
+	class TestActivity : EditorHandlerActivity() {
+		val updates get() = editorActivityScope.coroutineContext.job
+	}
+
+	private lateinit var activity: TestActivity
+
+	// Closing a tab starts updateTabs in the background. Left running, it fails or throws inside
+	// whichever test comes next, so wait for it here; an exception in it cancels the scope.
+	@After
+	fun tearDown() {
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (activity.updates.children.any()) {
+			check(System.nanoTime() < deadline) { "Timed out waiting for the tab updates" }
+			shadowOf(Looper.getMainLooper()).idle()
+			Thread.sleep(10)
+		}
+		assertWithMessage("tab updates finished without an exception").that(activity.updates.isActive).isTrue()
+	}
 
 	@Test
 	fun closeOthersKeepsAShownFileWhoseEditorHasNotLoaded() {
@@ -105,6 +128,13 @@ class CloseOthersTest {
 		assertThat(activity.editorViewModel.displayedFile()).isEqualTo(shown)
 	}
 
+	// updateTabs sets a listener on the tab's view, a public Java field that mockk leaves null.
+	private fun tabAt(index: Int): TabLayout.Tab {
+		val tab = mockk<TabLayout.Tab>(relaxed = true) { every { position } returns index }
+		TabLayout.Tab::class.java.getField("view").set(tab, mockk<TabLayout.TabView>(relaxed = true))
+		return tab
+	}
+
 	/**
 	 * An editor activity, built but not created as in the other activity tests here, whose tab
 	 * strip and editor container follow its opened files. Each pair is an opened file and the file
@@ -120,7 +150,7 @@ class CloseOthersTest {
 		events: MutableList<String>? = null,
 		onModifiedCheck: () -> Unit = {},
 	): EditorHandlerActivity {
-		val activity = Robolectric.buildActivity(EditorHandlerActivity::class.java, Intent()).get()
+		activity = Robolectric.buildActivity(TestActivity::class.java, Intent()).get()
 		var saved = false
 		val editors =
 			tabs
@@ -145,7 +175,7 @@ class CloseOthersTest {
 				every { selectedTabPosition } answers { selectedTab() }
 				every { getTabAt(any()) } answers {
 					val at = firstArg<Int>()
-					if (at in editors.indices) mockk<TabLayout.Tab>(relaxed = true) { every { position } returns at } else null
+					if (at in editors.indices) tabAt(at) else null
 				}
 				every { removeTabAt(any()) } answers {
 					val removed = firstArg<Int>()
