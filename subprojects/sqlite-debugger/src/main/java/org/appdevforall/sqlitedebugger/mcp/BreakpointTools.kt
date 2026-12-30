@@ -174,8 +174,8 @@ class BreakpointTools(
 				"Change a paused statement's values",
 				"Changes bound values of a paused statement, which it runs with when it resumes; it stays paused. Only this run " +
 					"changes: the app's own variables do not, and the app is not told. A query uses the new values for all of its " +
-					"rows. A value keeps the type given here, so \"5\" is TEXT and 5 INTEGER; storage_classes in list_breakpoints " +
-					"has the app's. Later calls add to earlier ones. The result is the statement as list_breakpoints lists it.",
+					"rows, also if its cursor is read again. A value keeps the type given here, so \"5\" is TEXT and 5 INTEGER; " +
+					"storage_classes in list_breakpoints has the present ones. Later calls add to earlier ones. The result is the statement as list_breakpoints lists it.",
 				editSchema(),
 				destructive = true,
 			) { setStatementArgs(it) },
