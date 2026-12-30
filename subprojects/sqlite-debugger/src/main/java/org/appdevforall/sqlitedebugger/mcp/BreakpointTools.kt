@@ -433,7 +433,7 @@ class BreakpointTools(
 		what: String,
 	): Any? {
 		// NULL has to be written out, so that a misspelt or forgotten value does not become one.
-		if (edit.has("value") == edit.has("hex")) throw McpToolError("$what needs either value or hex.")
+		if (edit.has("value") == edit.has("hex")) throw McpToolError("$what needs either value or hex, not both.")
 		if (edit.has("value")) return DatabaseTools.bindable(edit.opt("value"), "$what.value")
 		return (edit.opt("hex") as? String)?.let(DatabaseTools::unhex) ?: throw McpToolError("$what.hex must be pairs of hex digits.")
 	}
