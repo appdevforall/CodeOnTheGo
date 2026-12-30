@@ -387,8 +387,11 @@ def triage(issue):
 def ticket_payload(issue, verdict):
 	key, summary = issue["key"], issue["fields"]["summary"]
 	types = ", ".join(DOC_TYPES[t] for t in verdict.types) or "not given"
-	text = f"<{JIRA_BASE}/browse/{key}|{key}> {esc(summary)}\n*Documentation:* {types}\n*Why:* {esc(verdict.reason)}"
-	return slack_message(f"{key} may need documentation: {summary}", [section(text)])
+	text = (
+		f":eyes: *Heads-up, no action needed:* a new ticket may affect the docs. Join in early if you want to.\n"
+		f"<{JIRA_BASE}/browse/{key}|{key}> {esc(summary)}\n*Documentation:* {types}\n*Why:* {esc(verdict.reason)}"
+	)
+	return slack_message(f"Heads-up: {key} may need documentation: {summary}", [section(text)])
 
 
 def manual_review_payload(key, reason):
