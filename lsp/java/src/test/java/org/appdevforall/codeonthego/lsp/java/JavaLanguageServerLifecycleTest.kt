@@ -18,24 +18,23 @@
 package org.appdevforall.codeonthego.lsp.java
 
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
-import io.mockk.mockkStatic
 import io.mockk.unmockkObject
-import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.javac.services.fs.CacheFSInfoSingleton
 import org.appdevforall.codeonthego.javac.services.fs.CachingJarFileSystemProvider
 import org.appdevforall.codeonthego.lsp.api.IServerSettings
-import org.appdevforall.codeonthego.lsp.java.compiler.SourceFileManager
+import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSession
+import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSessionFactory
+import org.appdevforall.codeonthego.lsp.java.loader.JavaCompilerLoader
 import org.appdevforall.codeonthego.lsp.models.DiagnosticResult
 import org.appdevforall.codeonthego.projects.api.Workspace
-import org.appdevforall.codeonthego.utils.Environment
 import org.junit.After
-import org.junit.AfterClass
-import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -61,30 +60,6 @@ import kotlin.concurrent.thread
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.DEFAULT_VALUE_STRING)
 class JavaLanguageServerLifecycleTest {
-	companion object {
-		private var previousAndroidJar: File? = null
-
-		// JavaCompilerService's static initializer reads ANDROID_JAR, and these tests reach it. Unset,
-		// the initializer fails, and the class stays unusable for every later test class in this JVM
-		// (JavaLSPTest and the completion tests), which happens whenever this class runs first.
-		// Restoring it afterwards can't undo that initialization: if this class runs first,
-		// NO_MODULE_COMPILER keeps this placeholder's (empty) boot classpath for the whole JVM.
-		@JvmStatic
-		@BeforeClass
-		fun setUpEnvironment() {
-			previousAndroidJar = Environment.ANDROID_JAR
-			if (Environment.ANDROID_JAR == null) {
-				Environment.ANDROID_JAR = File("android.jar")
-			}
-		}
-
-		@JvmStatic
-		@AfterClass
-		fun tearDownEnvironment() {
-			Environment.ANDROID_JAR = previousAndroidJar
-		}
-	}
-
 	// Every server registers itself on the global EventBus and adds indexing services to the
 	// ProjectManagerImpl singleton in its init block, and Robolectric caches a sandbox per @Config --
 	// so a server left running here would keep receiving events posted by other test classes.
@@ -99,7 +74,21 @@ class JavaLanguageServerLifecycleTest {
 		servers.clear()
 	}
 
-	private fun newServer() = JavaLanguageServer().also { servers += it }
+	private fun newServer(session: IJavaCompilerSession = newSession()): JavaLanguageServer {
+		val factory =
+			object : IJavaCompilerSessionFactory {
+				override fun create() = session
+			}
+		return JavaLanguageServer(JavaCompilerLoader(mockk(relaxed = true), factory)).also { servers += it }
+	}
+
+	private fun newSession(fileManagersClosed: CompletableFuture<Void> = CompletableFuture.completedFuture(null)) =
+		mockk<IJavaCompilerSession>(relaxed = true) { every { close() } returns fileManagersClosed }
+
+	private fun JavaLanguageServer.editJavaFile(name: String = "A.java") {
+		val file = javaFile(name)
+		onContentChange(mockk<DocumentChangeEvent>(relaxed = true) { every { changedFile } returns file })
+	}
 
 	// The whole point of the deferral: nothing javac-related is built until a Java file is touched,
 	// so shutting down before that must be a no-op rather than a teardown of things never made.
@@ -146,65 +135,30 @@ class JavaLanguageServerLifecycleTest {
 	// it with a ClosedFileSystemException (moto g, a project closed during an analysis).
 	@Test
 	fun `shutdown closes the JAR file systems only once the file managers are closed`() {
-		val server = newServer()
+		val fileManagersClosed = CompletableFuture<Void>()
+		val server = newServer(newSession(fileManagersClosed))
 		server.setupWithProject(emptyWorkspace())
-		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
+		server.editJavaFile()
 		val jar = newJar()
 		val fileSystem = CachingJarFileSystemProvider.newFileSystem(jar)!!
-		val fileManagersClosed = CompletableFuture<Void>()
-		mockkStatic(SourceFileManager::class)
-		try {
-			every { SourceFileManager.clearCache() } returns fileManagersClosed
 
-			server.shutdown()
+		server.shutdown()
 
-			assertThat(fileSystem.isOpen).isTrue()
-			// The next project must not get the file system that is waiting to close.
-			assertThat(CachingJarFileSystemProvider.newFileSystem(jar)).isNotSameInstanceAs(fileSystem)
-			fileManagersClosed.complete(null)
-			assertThat(fileSystem.isOpen).isFalse()
-		} finally {
-			unmockkStatic(SourceFileManager::class)
-		}
-	}
-
-	// The re-sync reset drops R.jar's file system so completions see new resources, and closes it, with
-	// the retired ones, only once the file managers it cleared are closed: a compile still running on
-	// one of them reads class files through it.
-	@Test
-	fun `a re-sync closes R jar's file system only once the file managers are closed`() {
-		val server = newServer()
-		server.setupWithProject(emptyWorkspace())
-		val rJar = newJar("R.jar")
-		val lib = newJar()
-		val resources = CachingJarFileSystemProvider.newFileSystem(rJar)!!
-		val library = CachingJarFileSystemProvider.newFileSystem(lib)!!
-		val fileManagersClosed = CompletableFuture<Void>()
-		mockkStatic(SourceFileManager::class)
-		try {
-			every { SourceFileManager.clearCache() } returns fileManagersClosed
-
-			server.getCompiler(temporaryFolder.newFile("A.java").toPath())
-
-			assertThat(CachingJarFileSystemProvider.newFileSystem(rJar)).isNotSameInstanceAs(resources)
-			assertThat(resources.isOpen).isTrue()
-			assertThat(CachingJarFileSystemProvider.newFileSystem(lib)).isSameInstanceAs(library)
-			fileManagersClosed.complete(null)
-			assertThat(resources.isOpen).isFalse()
-			assertThat(library.isOpen).isTrue()
-		} finally {
-			unmockkStatic(SourceFileManager::class)
-		}
+		assertThat(fileSystem.isOpen).isTrue()
+		// The next project must not get the file system that is waiting to close.
+		assertThat(CachingJarFileSystemProvider.newFileSystem(jar)).isNotSameInstanceAs(fileSystem)
+		fileManagersClosed.complete(null)
+		assertThat(fileSystem.isOpen).isFalse()
 	}
 
 	// A re-sync sets the lifecycle back to PENDING while the last project's compilers are alive,
-	// so whether shutdown tears javac state down can't depend on INITIALIZED. The flag is set before
-	// the reset runs, so a reset that fails partway, and may have built compilers, counts too.
+	// so whether shutdown tears javac state down can't depend on INITIALIZED. A reset
+	// that fails partway, and may have built compilers, counts too: the session exists by then.
 	@Test
 	fun `a reset counts as javac use, even across a re-sync`() {
 		val server = newServer()
 		server.setupWithProject(emptyWorkspace())
-		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
+		server.editJavaFile()
 
 		server.setupWithProject(emptyWorkspace())
 
@@ -215,40 +169,30 @@ class JavaLanguageServerLifecycleTest {
 	// before it are still alive, so shutdown must tear them down.
 	@Test
 	fun `shutdown after Java use and a re-sync tears down javac state`() {
-		val server = newServer()
+		val session = newSession()
+		val server = newServer(session)
 		server.setupWithProject(emptyWorkspace())
-		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
+		server.editJavaFile()
 		server.setupWithProject(emptyWorkspace())
-		mockkStatic(SourceFileManager::class)
-		try {
-			every { SourceFileManager.clearCache() } returns CompletableFuture.completedFuture(null)
 
-			server.shutdown()
+		server.shutdown()
 
-			verify { SourceFileManager.clearCache() }
-		} finally {
-			unmockkStatic(SourceFileManager::class)
-		}
+		verify { session.unregisterCodeActions() }
+		verify { session.close() }
 	}
 
 	// analyzeSelected() launches analyze() with no exception handler, so a reset failure thrown from
 	// it would reach the app's crash handler.
 	@Test
 	fun `a failed reset during analysis returns no update instead of throwing`() {
-		val server = newServer()
+		val session = newSession()
+		every { session.resetProject(any()) } throws NoClassDefFoundError("SourceFileManager")
+		val server = newServer(session)
 		// Diagnostics on whatever the preferences say, so analysis reaches the reset.
 		server.applySettings(mockk<IServerSettings>(relaxed = true) { every { diagnosticsEnabled() } returns true })
 		server.setupWithProject(emptyWorkspace())
-		// Make the reset fail: with ANDROID_JAR set (see the companion), it succeeds otherwise.
-		mockkStatic(SourceFileManager::class)
-		val result =
-			try {
-				every { SourceFileManager.clearCache() } throws NoClassDefFoundError("SourceFileManager")
 
-				runBlocking { server.analyze(temporaryFolder.newFile("A.java").toPath()) }
-			} finally {
-				unmockkStatic(SourceFileManager::class)
-			}
+		val result = runBlocking { server.analyze(javaFile("A.java")) }
 
 		assertThat(result).isSameInstanceAs(DiagnosticResult.NO_UPDATE)
 		// The analysis reached the reset; NO_UPDATE is not from an earlier exit.
@@ -275,32 +219,90 @@ class JavaLanguageServerLifecycleTest {
 			zip.write(byteArrayOf(0))
 			zip.closeEntry()
 		}
-		val server = newServer()
+		val session = newSession()
+		every { session.close() } throws NoClassDefFoundError("SourceFileManager")
+		val server = newServer(session)
 		server.setupWithProject(emptyWorkspace())
-		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
+		server.editJavaFile()
 		val fileSystem = CachingJarFileSystemProvider.newFileSystem(jar.toPath())!!
-		mockkStatic(SourceFileManager::class)
-		try {
-			every { SourceFileManager.clearCache() } throws NoClassDefFoundError("SourceFileManager")
 
-			server.shutdown()
-		} finally {
-			unmockkStatic(SourceFileManager::class)
-		}
+		server.shutdown()
 
 		assertThat(server.isShutDown).isTrue()
 		assertThat(fileSystem.isOpen).isFalse()
 	}
 
 	// A Java file can be used after the project opens but before setupWithProject() reaches the
-	// server; the compiler built then must still be torn down.
+	// server. There is no project to compile for yet, so the carrier is not loaded.
 	@Test
-	fun `a compiler built before project setup counts as javac use`() {
+	fun `a Java file used before project setup loads no compiler`() {
 		val server = newServer()
 
-		runCatching { server.getCompiler(temporaryFolder.newFile("A.java").toPath()) }
+		server.editJavaFile()
 
-		assertThat(server.hasUsedJavac).isTrue()
+		assertThat(server.hasUsedJavac).isFalse()
+	}
+
+	// A project whose sync fails is never set up. Its Java files can still be formatted and completed.
+	@Test
+	fun `a Java file can be formatted and completed before project setup`() {
+		val session = newSession()
+		val server = newServer(session)
+		server.applySettings(mockk<IServerSettings>(relaxed = true) { every { completionsEnabled() } returns true })
+
+		server.formatCode(mockk(relaxed = true))
+		server.complete(mockk(relaxed = true) { every { file } returns javaFile("A.java") })
+
+		verify { session.formatCode(any()) }
+		verify { session.complete(any()) }
+		verify(exactly = 0) { session.resetProject(any()) }
+	}
+
+	@Test
+	fun `a Java file can be looked up in before project setup`() {
+		val session = newSession()
+		val server = newServer(session)
+		server.applySettings(
+			mockk<IServerSettings>(relaxed = true) {
+				every { signatureHelpEnabled() } returns true
+				every { definitionsEnabled() } returns true
+				every { referencesEnabled() } returns true
+			},
+		)
+		val javaFile = javaFile("A.java")
+
+		runBlocking {
+			server.signatureHelp(mockk(relaxed = true) { every { file } returns javaFile })
+			server.findDefinition(mockk(relaxed = true) { every { file } returns javaFile })
+			server.findReferences(mockk(relaxed = true) { every { file } returns javaFile })
+		}
+
+		coVerify { session.signatureHelp(any()) }
+		coVerify { session.findDefinition(any()) }
+		coVerify { session.findReferences(any()) }
+	}
+
+	@Test
+	fun `a session made before project setup is reset once the project is there`() {
+		val session = newSession()
+		val server = newServer(session)
+		server.formatCode(mockk(relaxed = true))
+
+		server.setupWithProject(emptyWorkspace())
+		server.editJavaFile()
+
+		verify(exactly = 1) { session.resetProject(any()) }
+		verify(exactly = 1) { session.registerCodeActions() }
+	}
+
+	@Test
+	fun `formatting after shutdown makes no session`() {
+		val server = newServer()
+		server.shutdown()
+
+		server.formatCode(mockk(relaxed = true))
+
+		assertThat(server.hasUsedJavac).isFalse()
 	}
 
 	// Project open fills the file-attribute cache whatever the project's language.
@@ -321,77 +323,67 @@ class JavaLanguageServerLifecycleTest {
 	// takes to start.
 	@Test
 	fun `shutdown does not wait for a reset in flight`() {
-		val server = newServer()
+		val session = newSession()
+		val server = newServer(session)
 		server.setupWithProject(emptyWorkspace())
 		val resetEntered = CountDownLatch(1)
 		val releaseReset = CountDownLatch(1)
-		mockkStatic(SourceFileManager::class)
-		try {
-			every { SourceFileManager.clearCache() } answers {
-				if (Thread.currentThread().name == "reset") {
-					resetEntered.countDown()
-					releaseReset.await()
-				}
-				CompletableFuture.completedFuture(null)
-			}
-			val reset = thread(name = "reset") { runCatching { server.getCompiler(javaFile("A.java")) } }
-			assertThat(resetEntered.await(5, TimeUnit.SECONDS)).isTrue()
-			try {
-				CompletableFuture.runAsync { server.shutdown() }.get(2, TimeUnit.SECONDS)
-
-				assertThat(server.isShutDown).isTrue()
-				assertThat(server.teardown!!.isDone).isFalse()
-			} finally {
-				releaseReset.countDown()
-				reset.join()
-			}
-			server.teardown!!.get(5, TimeUnit.SECONDS)
-			// Once by the reset, once by the deferred teardown.
-			verify(exactly = 2) { SourceFileManager.clearCache() }
-		} finally {
-			unmockkStatic(SourceFileManager::class)
+		every { session.resetProject(any()) } answers {
+			resetEntered.countDown()
+			releaseReset.await()
 		}
+		val reset = thread(name = "reset") { server.editJavaFile() }
+		assertThat(resetEntered.await(5, TimeUnit.SECONDS)).isTrue()
+		try {
+			CompletableFuture.runAsync { server.shutdown() }.get(2, TimeUnit.SECONDS)
+
+			assertThat(server.isShutDown).isTrue()
+			assertThat(server.teardown!!.isDone).isFalse()
+		} finally {
+			releaseReset.countDown()
+			reset.join()
+		}
+		server.teardown!!.get(5, TimeUnit.SECONDS)
+		verify(exactly = 1) { session.close() }
 	}
 
-	// The javac caches are static, so a deferred teardown that ran after the next project's reset
-	// would clear that project's state.
+	// The JAR and file-attribute caches are static, so a deferred teardown that ran after the next
+	// project's reset would clear that project's state.
 	@Test
 	fun `the next server's reset waits for a deferred teardown`() {
-		val first = newServer()
-		first.setupWithProject(emptyWorkspace())
 		val resetEntered = CountDownLatch(1)
 		val releaseReset = CountDownLatch(1)
-		val clears = CopyOnWriteArrayList<String>()
-		mockkStatic(SourceFileManager::class)
-		try {
-			every { SourceFileManager.clearCache() } answers {
-				val name = Thread.currentThread().name
-				clears += name
-				if (name == "first") {
-					resetEntered.countDown()
-					releaseReset.await()
-				}
-				CompletableFuture.completedFuture(null)
-			}
-			val firstReset = thread(name = "first") { runCatching { first.getCompiler(javaFile("A.java")) } }
-			assertThat(resetEntered.await(5, TimeUnit.SECONDS)).isTrue()
-			first.shutdown()
-			val second = newServer()
-			second.setupWithProject(emptyWorkspace())
-			val secondReset = thread(name = "second") { runCatching { second.getCompiler(javaFile("B.java")) } }
-			// Either parked behind the teardown or, without the wait, already through its reset.
-			val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-			while (secondReset.state != Thread.State.WAITING && "second" !in clears && System.nanoTime() < deadline) {
-				Thread.yield()
-			}
-			releaseReset.countDown()
-			firstReset.join()
-			secondReset.join()
-
-			assertThat(clears).containsExactly("first", "JavaLanguageServerShutdown", "second").inOrder()
-		} finally {
-			unmockkStatic(SourceFileManager::class)
+		val events = CopyOnWriteArrayList<String>()
+		val firstSession = newSession()
+		every { firstSession.resetProject(any()) } answers {
+			events += "first reset"
+			resetEntered.countDown()
+			releaseReset.await()
 		}
+		every { firstSession.close() } answers {
+			events += "first teardown"
+			CompletableFuture.completedFuture(null)
+		}
+		val secondSession = newSession()
+		every { secondSession.resetProject(any()) } answers { events += "second reset" }
+		val first = newServer(firstSession)
+		first.setupWithProject(emptyWorkspace())
+		val firstReset = thread(name = "first") { first.editJavaFile("A.java") }
+		assertThat(resetEntered.await(5, TimeUnit.SECONDS)).isTrue()
+		first.shutdown()
+		val second = newServer(secondSession)
+		second.setupWithProject(emptyWorkspace())
+		val secondReset = thread(name = "second") { second.editJavaFile("B.java") }
+		// Either parked behind the teardown or, without the wait, already through its reset.
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+		while (secondReset.state != Thread.State.WAITING && "second reset" !in events && System.nanoTime() < deadline) {
+			Thread.yield()
+		}
+		releaseReset.countDown()
+		firstReset.join()
+		secondReset.join()
+
+		assertThat(events).containsExactly("first reset", "first teardown", "second reset").inOrder()
 	}
 
 	private fun javaFile(name: String): Path =

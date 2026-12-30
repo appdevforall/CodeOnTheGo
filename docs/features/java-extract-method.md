@@ -292,11 +292,11 @@ One PR, reviewable by commit, mechanical before behavioural:
 
 ## Verification
 
-Unit tests in `:lsp:java` and `:lsp:ui`, mirroring the extract-variable split so a failure localises to one layer:
+Unit tests in `:lsp:java-compiler-impl` and `:lsp:ui`, mirroring the extract-variable split so a failure localises to one layer:
 
 ```bash
 flox activate -d flox/local -- ./gradlew \
-  :lsp:java:testV7DebugUnitTest \
+  :lsp:java-compiler-impl:testV7DebugUnitTest \
     --tests "org.appdevforall.codeonthego.lsp.java.refactor.*" \
     --tests "org.appdevforall.codeonthego.lsp.java.actions.*" \
   :lsp:ui:testV7DebugUnitTest :lsp:refactor-core:testV7DebugUnitTest \
@@ -308,7 +308,7 @@ over every entry in `JavaCodeActionsMenu`, so a filter covering only `refactor` 
 menu entry this feature adds breaks the suite. `AddImportTest` in the same package boots the
 tooling API in `setup()` and fails on a machine without it; that failure is environmental.
 
-The `--tests` filter is not optional on `:lsp:java`: its unqualified suite includes the Robolectric `JavaLSPTest` harness, which boots the Gradle tooling API in a separate process and exceeds the task's 10-minute timeout on a developer machine. The refactor package needs none of it. `JavacFixture` already gives one hermetic attributed compile of a source string with no project model, and `compiles(source)` already answers whether a rewritten file still compiles.
+The `--tests` filter is not optional on `:lsp:java-compiler-impl`: its unqualified suite includes the Robolectric `JavaLSPTest` harness, which boots the Gradle tooling API in a separate process and exceeds the task's 10-minute timeout on a developer machine. The refactor package needs none of it. `JavacFixture` already gives one hermetic attributed compile of a source string with no project model, and `compiles(source)` already answers whether a rewritten file still compiles.
 
 - **`ExtractMethodRegionTest`** - parse-only: outward snapping to whole statements, the sibling-in-one-block rule, cross-block rejection, the expression path, and the two `hoisted = false` relaxations (R2).
 - **`ExtractMethodPlanTest`** - attribution-backed, one case per rule: the parameter set, order and types (R5), each call-site form (R6), the single output and the `void` case (R7), the tail return and the nested-declaration `return` that is not an exit (R8), `static` (R10), `throws` derivation **and** its subtraction by an inner `catch` (R10), the anonymous-class anchor and the field anchor (R4), and **one case per refusal reason** (R14).
@@ -319,7 +319,7 @@ Every plan test asserts the extracted file **actually compiles** via `compiles(.
 
 `JavacFixture` compiles against the SDK's `android.jar` with Java modules off, as `CompileBatch` does for an Android module; the test task passes the jar's path in the `cogo.test.androidJar` system property. The bundled javac reads class files only up to Java 17, so on the Java 21 test JVM it cannot read the JVM's own platform classes, and before ADFA-7727 every attributed case failed with "Unable to find package java.lang".
 
-The PR checks job in `.github/workflows/debug.yml` runs `:lsp:java:testV8DebugUnitTest` filtered to the `refactor` package and `JavaCodeActionTooltipTagTest`: not the whole `actions` package, because `AddImportTest` needs the tooling API.
+The PR checks job in `.github/workflows/debug.yml` runs `:lsp:java-compiler-impl:testV8DebugUnitTest` filtered to the `refactor` package and `JavaCodeActionTooltipTagTest`: not the whole `actions` package, because `AddImportTest` needs the tooling API.
 
 The sheet, `prepare()`/`ActionData`, the two-step undo and the new tooltip row are not unit-testable; they are covered by on-device QA from the acceptance criteria above, recorded in ADFA-5048's "Steps to QA" field, at font scale 1.0 and 2.0.
 

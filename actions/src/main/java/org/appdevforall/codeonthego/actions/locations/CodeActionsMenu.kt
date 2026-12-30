@@ -25,12 +25,20 @@ import org.appdevforall.codeonthego.actions.ActionItem
 import org.appdevforall.codeonthego.actions.ActionMenu
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.resources.R
+import java.util.concurrent.CopyOnWriteArraySet
 
 /** @author Akash Yadav */
 object CodeActionsMenu : ActionMenu {
 	const val ID = "ide.editor.code.actions"
 
-	override val children: MutableSet<ActionItem> = mutableSetOf()
+	// Registered/unregistered from LSP-dispatch threads (e.g. JavaCompilerSessionImpl's
+	// registerCodeActions()/unregisterCodeActions(), called from ensureProjectReset()/
+	// shutdown()) concurrently with the UI thread reading it every time the code-actions menu
+	// is rendered (ActionMenu.prepare()/isAtLeastOneChildVisible()) -- CopyOnWriteArraySet avoids
+	// both a ConcurrentModificationException on a plain set and needing external synchronization
+	// around every read, at the cost of a full backing-array copy per add/remove (cheap: this
+	// set is small and mutated only on session register/unregister, not per keystroke).
+	override val children: MutableSet<ActionItem> = CopyOnWriteArraySet()
 	override val id: String = ID
 
 	override var label: String = "Code actions"

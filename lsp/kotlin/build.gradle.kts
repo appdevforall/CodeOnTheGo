@@ -89,8 +89,12 @@ dependencies {
 		exclude(group = "net.java.dev.jna", module = "jna")
 		exclude(group = "org.ec4j.core", module = "ec4j-core")
 	}
-	implementation(libs.composite.googleJavaFormat)
-	implementation(libs.composite.javac)
+	// ktfmt lays code out with google-java-format's classes but never calls its Java parser, so the javac
+	// fork stays out of the app (docs/adr/0021).
+	implementation(libs.composite.googleJavaFormat) {
+		exclude(module = "jdk-compiler")
+	}
+	implementation(libs.composite.javaCompiler)
 	implementation(libs.google.guava)
 
 	compileOnly(projects.common)

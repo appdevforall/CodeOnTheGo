@@ -61,6 +61,15 @@ import java.net.URI
 /**
  * Reusable [Context] for [ReusableCompiler].
  *
+ * This class (isolated, carrier-dexed) extends [Context] (resident, per ADR 0021's leaf-class
+ * relocation) and accesses its `protected ht`/`key()` members below via implicit `this` --
+ * unlike the three same-package-*sibling* cross-classloader accesses ADR 0021 found and fixed
+ * (`CacheFSInfo.getAttributes`/`RelativeFile.forClass`/`RelativeDirectory.forPackage`), this is
+ * protected access via *inheritance*, governed by a different rule (JVMS 5.4.4's second
+ * `protected` bullet: access is allowed when made through a reference typed as the accessing
+ * subclass itself, with no runtime-package/classloader-identity condition attached at all) --
+ * so, unlike those three, this one doesn't need `Context.ht`/`key()` widened to `public`.
+ *
  * @author Akash Yadav
  */
 class ReusableContext(

@@ -41,6 +41,7 @@ import org.appdevforall.codeonthego.lsp.debug.model.ThreadInfoResult
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadListRequestParams
 import org.appdevforall.codeonthego.lsp.debug.model.ThreadListResponse
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
+import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSession
 import org.appdevforall.codeonthego.lsp.java.debug.spec.BreakpointSpec
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asDepthInt
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asJdiInt
@@ -122,6 +123,12 @@ internal class JavaDebugAdapter :
 				"Unable to get current instance of JavaDebugAdapter"
 			},
 		): JavaDebugAdapter = checkNotNull(currentInstance(), message)
+	}
+
+	/** The current javac session, or null if the carrier hasn't been loaded yet this session. */
+	private fun currentCompilerSession(): IJavaCompilerSession? {
+		val lsp = ILanguageServerRegistry.default.getServer(JavaLanguageServer.SERVER_ID)
+		return (lsp as? JavaLanguageServer?)?.currentCompilerSession()
 	}
 
 	private fun connVm(): VmConnection {
@@ -582,7 +589,7 @@ internal class JavaDebugAdapter :
 			event =
 				BreakpointHitEvent(
 					remoteClient = vm.client,
-					location = location.asLspLocation(),
+					location = location.asLspLocation(session = currentCompilerSession()),
 					threadId = thread.uniqueID().toString(),
 				),
 		)
@@ -604,7 +611,7 @@ internal class JavaDebugAdapter :
 			event =
 				LspStepEvent(
 					remoteClient = vm.client,
-					location = location.asLspLocation(),
+					location = location.asLspLocation(session = currentCompilerSession()),
 					threadId = thread.uniqueID().toString(),
 				),
 		)

@@ -77,7 +77,6 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lookup.Lookup
 import org.appdevforall.codeonthego.lsp.IDELanguageClientImpl
 import org.appdevforall.codeonthego.lsp.debug.DebugClientConnectionResult
-import org.appdevforall.codeonthego.lsp.java.utils.CancelChecker
 import org.appdevforall.codeonthego.memprof.Memprof
 import org.appdevforall.codeonthego.models.EditorIntentExtras
 import org.appdevforall.codeonthego.models.Position
@@ -288,6 +287,11 @@ abstract class ProjectHandlerActivity :
 		const val STATE_KEY_SHOULD_INITIALIZE = "ide.editor.isInitializing"
 
 		private const val PLUGIN_SEARCH_TIMEOUT_SECONDS = 10L
+
+		private fun isCancellation(err: Throwable?): Boolean {
+			err ?: return false
+			return err is CancellationException || isCancellation(err.cause)
+		}
 
 		// Pairs each editor's plugin open report with its close; see initializeProject.
 		private val pluginProjectLock = Any()
@@ -1770,7 +1774,7 @@ abstract class ProjectHandlerActivity :
 			releaseServerListener()
 
 			if (result == null || !result.isSuccessful || error != null) {
-				if (!CancelChecker.isCancelled(error)) {
+				if (!isCancellation(error)) {
 					log.error("An error occurred initializing the project with Tooling API", error)
 				}
 

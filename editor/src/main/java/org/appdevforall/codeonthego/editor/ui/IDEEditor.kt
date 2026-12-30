@@ -94,7 +94,6 @@ import org.appdevforall.codeonthego.eventbus.events.editor.DocumentSelectedEvent
 import org.appdevforall.codeonthego.flashbar.Flashbar
 import org.appdevforall.codeonthego.lsp.api.ILanguageClient
 import org.appdevforall.codeonthego.lsp.api.ILanguageServer
-import org.appdevforall.codeonthego.lsp.java.utils.CancelChecker
 import org.appdevforall.codeonthego.lsp.models.Command
 import org.appdevforall.codeonthego.lsp.models.DefinitionParams
 import org.appdevforall.codeonthego.lsp.models.DefinitionResult
@@ -1840,12 +1839,17 @@ open class IDEEditor
 				invokeOnCompletion { err -> logError(err, action) }
 			}
 
+		private fun isCancelled(err: Throwable?): Boolean {
+			err ?: return false
+			return err is CancellationException || isCancelled(err.cause)
+		}
+
 		private fun logError(
 			err: Throwable?,
 			action: String,
 		) {
 			err ?: return
-			if (CancelChecker.isCancelled(err)) {
+			if (isCancelled(err)) {
 				log.warn("{} has been cancelled", action)
 			} else {
 				log.error("{} failed", action)

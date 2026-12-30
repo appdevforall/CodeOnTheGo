@@ -16,7 +16,6 @@
  */
 
 import com.itsaky.androidide.build.config.BuildConfig
-import com.itsaky.androidide.plugins.util.SdkUtils.getAndroidJar
 
 plugins {
 	alias(libs.plugins.android.library)
@@ -33,32 +32,13 @@ kapt {
 	}
 }
 
-// The bundled javac reads class files only up to Java 17, so it cannot read the Java 21 test JVM's
-// own platform classes. The refactor tests' JavacFixture compiles against android.jar instead, as
-// CompileBatch does for an Android module (ADFA-7727).
-tasks.withType<Test>().configureEach {
-	jvmArgumentProviders.add(AndroidJarArgument(androidComponents.getAndroidJar()))
-}
-
-// The jar is an input by content: its absolute path differs between machines and would otherwise
-// enter the test task's build cache key as a system property value.
-class AndroidJarArgument(
-	@get:InputFile
-	@get:PathSensitive(PathSensitivity.NONE)
-	val jar: File,
-) : CommandLineArgumentProvider {
-	override fun asArguments() = listOf("-Dcogo.test.androidJar=${jar.absolutePath}")
-}
-
 dependencies {
 
 	kapt(projects.annotationProcessors)
 
 	implementation(libs.androidide.ts)
-	implementation(libs.androidide.ts.java)
 	implementation(platform(libs.sora.bom))
 	implementation(libs.common.editor)
-	implementation(libs.common.javaparser)
 	implementation(libs.androidx.annotation)
 	implementation(libs.google.guava)
 	implementation(libs.google.gson)
@@ -71,16 +51,14 @@ dependencies {
 	implementation(projects.editorApi)
 	implementation(projects.resources)
 	implementation(projects.lsp.api)
+	implementation(projects.lsp.javaApi)
+	// Used only by lsp:java-compiler-impl, which finds them in the app at run time.
 	implementation(projects.lsp.refactorCore)
 	implementation(projects.lsp.ui)
 	implementation(projects.lsp.jvmSymbolIndex)
 	implementation(projects.subprojects.libjdwp)
-	implementation(projects.subprojects.javacServices)
+	implementation(projects.subprojects.javacFs)
 	implementation(projects.idetooltips)
-
-	implementation(libs.composite.javac)
-	implementation(libs.composite.javapoet)
-	implementation(libs.composite.googleJavaFormat)
 
 	implementation(libs.androidx.core.ktx)
 	implementation(libs.common.kotlin)

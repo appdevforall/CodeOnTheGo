@@ -16,7 +16,6 @@
  */
 package org.appdevforall.codeonthego.lsp.java
 
-import androidx.annotation.RestrictTo
 import androidx.annotation.VisibleForTesting
 import com.itsaky.androidide.zipfs2.listing.JarListingCache
 import kotlinx.coroutines.CoroutineScope
@@ -40,30 +39,19 @@ import org.appdevforall.codeonthego.javac.services.fs.CacheFSInfoSingleton
 import org.appdevforall.codeonthego.javac.services.fs.CachedJarFileSystem
 import org.appdevforall.codeonthego.javac.services.fs.CachingJarFileSystemProvider.closeAll
 import org.appdevforall.codeonthego.javac.services.fs.CachingJarFileSystemProvider.detachAll
-import org.appdevforall.codeonthego.javac.services.fs.CachingJarFileSystemProvider.detachForPaths
 import org.appdevforall.codeonthego.lsp.api.ILanguageClient
 import org.appdevforall.codeonthego.lsp.api.ILanguageServer
 import org.appdevforall.codeonthego.lsp.api.IServerSettings
 import org.appdevforall.codeonthego.lsp.debug.DebugClientConnectionResult
 import org.appdevforall.codeonthego.lsp.debug.IDebugAdapter
 import org.appdevforall.codeonthego.lsp.debug.IDebugClient
-import org.appdevforall.codeonthego.lsp.internal.model.CachedCompletion
-import org.appdevforall.codeonthego.lsp.java.actions.JavaCodeActionsMenu
-import org.appdevforall.codeonthego.lsp.java.compiler.JavaCompilerService
-import org.appdevforall.codeonthego.lsp.java.compiler.SourceFileManager
+import org.appdevforall.codeonthego.lsp.java.api.IJavaCompilerSession
 import org.appdevforall.codeonthego.lsp.java.debug.JavaDebugAdapter
 import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
+import org.appdevforall.codeonthego.lsp.java.loader.JavaCompilerLoader
 import org.appdevforall.codeonthego.lsp.java.models.JavaServerSettings
-import org.appdevforall.codeonthego.lsp.java.providers.CodeFormatProvider
-import org.appdevforall.codeonthego.lsp.java.providers.CompletionProvider
-import org.appdevforall.codeonthego.lsp.java.providers.DefinitionProvider
-import org.appdevforall.codeonthego.lsp.java.providers.JavaDiagnosticProvider
-import org.appdevforall.codeonthego.lsp.java.providers.JavaSelectionProvider
-import org.appdevforall.codeonthego.lsp.java.providers.ReferenceProvider
-import org.appdevforall.codeonthego.lsp.java.providers.SignatureProvider
 import org.appdevforall.codeonthego.lsp.java.providers.snippet.JavaSnippetRepository
 import org.appdevforall.codeonthego.lsp.java.utils.AnalyzeTimer
-import org.appdevforall.codeonthego.lsp.java.utils.CancelChecker.Companion.isCancelled
 import org.appdevforall.codeonthego.lsp.models.CodeFormatResult
 import org.appdevforall.codeonthego.lsp.models.CompletionParams
 import org.appdevforall.codeonthego.lsp.models.CompletionResult
@@ -78,12 +66,9 @@ import org.appdevforall.codeonthego.lsp.models.ReferenceParams
 import org.appdevforall.codeonthego.lsp.models.ReferenceResult
 import org.appdevforall.codeonthego.lsp.models.SignatureHelp
 import org.appdevforall.codeonthego.lsp.models.SignatureHelpParams
-import org.appdevforall.codeonthego.lsp.util.LSPEditorActions
 import org.appdevforall.codeonthego.models.Range
 import org.appdevforall.codeonthego.projects.FileManager.getActiveDocumentCount
-import org.appdevforall.codeonthego.projects.IProjectManager.Companion.getInstance
 import org.appdevforall.codeonthego.projects.ProjectManagerImpl
-import org.appdevforall.codeonthego.projects.api.ModuleProject
 import org.appdevforall.codeonthego.projects.api.Workspace
 import org.appdevforall.codeonthego.utils.DocumentUtils
 import org.appdevforall.codeonthego.utils.VMUtils
@@ -94,15 +79,14 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 import kotlin.coroutines.cancellation.CancellationException
 
-class JavaLanguageServer : ILanguageServer {
-	private val completionProvider: CompletionProvider = CompletionProvider()
-	private val diagnosticProvider = JavaDiagnosticProvider()
+class JavaLanguageServer(
+	private val loader: JavaCompilerLoader = JavaCompilerLoader(BaseApplication.baseInstance),
+) : ILanguageServer {
 	override var client: ILanguageClient? = null
 		private set
 
@@ -110,21 +94,16 @@ class JavaLanguageServer : ILanguageServer {
 	private var selectedFile: Path? = null
 	private val timer = AnalyzeTimer { analyzeSelected() }
 
-	/**
-	 * The last completion result, guarded against a reset racing its own store. Read from
-	 * completion requests and reset from the indexing-state collector, so it crosses threads.
-	 */
-	private val completionCache = CompletionCacheGuard()
-
 	private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 	private var indexingStateCollectorJob: Job? = null
 
-	// Lifecycle of the javac-backed compiler state (NO_MODULE_COMPILER, SourceFileManager,
-	// JavaCompilerProvider), which setupWithProject() defers instead of building eagerly
-	// (ADFA-5052). All reads/writes of pendingWorkspace and compilerLifecycle go through
-	// compilerLifecycleLock, held for the *entire* reset/shutdown, not just the decision to
-	// run one -- otherwise a concurrent getCompiler()/onContentChange() could use a compiler
-	// mid-teardown, or shutdown() could destroy state a reset is still rebuilding.
+	// Lifecycle of the isolated javac session (extracted and loaded lazily via
+	// `loader`), which setupWithProject() defers instead of loading eagerly (ADFA-5052,
+	// extended by ADFA-5053 to also gate the carrier-APK load). All reads/writes of
+	// pendingWorkspace and compilerLifecycle go through compilerLifecycleLock, held for the
+	// *entire* reset/shutdown, not just the decision to run one -- otherwise a concurrent
+	// request could use a session mid-teardown, or shutdown() could destroy state a reset is
+	// still rebuilding.
 	private enum class CompilerLifecycle { PENDING, RESETTING, INITIALIZED, SHUTDOWN }
 
 	private val compilerLifecycleLock = ReentrantLock()
@@ -132,26 +111,22 @@ class JavaLanguageServer : ILanguageServer {
 	// Guarded by compilerLifecycleLock.
 	private var pendingWorkspace: Workspace? = null
 	private var compilerLifecycle = CompilerLifecycle.PENDING
-
-	// Guarded by compilerLifecycleLock. Whether javac state may exist: set when a reset starts and
-	// wherever a compiler can be built (getCompiler, onContentChange, analyze), since those can run
-	// before setupWithProject() queues a reset. Not the same as INITIALIZED: a re-sync sets the
-	// lifecycle back to PENDING while the previous project's compilers are still alive, and
-	// shutdown() must tear those down too.
-	private var javacUsed = false
+	private var codeActionsRegistered = false
 
 	/**
-	 * Whether javac state may exist, which is what decides [shutdown]'s javac teardown. Exposed for
-	 * the same reason as [isShutDown]: the teardown itself has no other visible effect.
+	 * Whether the javac session exists, which is what decides [shutdown]'s javac teardown: only the
+	 * session holds javac state. Not the same as INITIALIZED: a re-sync sets the lifecycle back to
+	 * PENDING while the previous project's session is still alive, and a reset that failed partway
+	 * may have built compilers. Exposed for the same reason as [isShutDown].
 	 */
 	@VisibleForTesting
 	internal val hasUsedJavac: Boolean
-		get() = compilerLifecycleLock.withLock { javacUsed }
+		get() = compilerLifecycleLock.withLock { loader.currentSession() != null }
 
 	/**
 	 * Whether [shutdown] has run. Exposed because the lifecycle is otherwise unobservable from
-	 * outside -- every path returns `NO_MODULE_COMPILER` for its own reasons, so a test cannot tell
-	 * "refused because shut down" from "no module for this file" without it.
+	 * outside -- every path returns an empty result for its own reasons, so a test cannot tell
+	 * "refused because shut down" from "no project yet" without it.
 	 */
 	@VisibleForTesting
 	internal val isShutDown: Boolean
@@ -183,8 +158,8 @@ class JavaLanguageServer : ILanguageServer {
 		const val SERVER_ID = "ide.lsp.java"
 		private val log = LoggerFactory.getLogger(JavaLanguageServer::class.java)
 
-		// The latest teardown that shutdown() deferred. The javac caches it clears are static, so the
-		// next server's reset waits for it rather than have its new state cleared.
+		// The latest teardown that shutdown() deferred. The JAR and file-attribute caches it clears are
+		// static, so the next server's reset waits for it rather than have its new state cleared.
 		@Volatile
 		private var lastTeardown: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
 	}
@@ -225,6 +200,8 @@ class JavaLanguageServer : ILanguageServer {
 				),
 		)
 
+		// Independent of javac -- reads its own snippet assets from lsp/java's (resident) assets,
+		// so this doesn't need to wait for the carrier.
 		JavaSnippetRepository.init()
 	}
 
@@ -257,9 +234,11 @@ class JavaLanguageServer : ILanguageServer {
 	// Guarded by compilerLifecycleLock. Never throws: every step goes through tearDown().
 	private fun tearDownJavacState() {
 		var fileManagersClosed: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
-		if (javacUsed) {
-			tearDown("javac compilers") { JavaCompilerProvider.getInstance().destroy() }
-			tearDown("source file managers") { fileManagersClosed = SourceFileManager.clearCache() }
+		loader.currentSession()?.let { session ->
+			// The session's action objects would otherwise stay in the shared, app-wide editor actions menu.
+			tearDown("code actions") { session.unregisterCodeActions() }
+			codeActionsRegistered = false
+			tearDown("javac session") { fileManagersClosed = loader.close() }
 		}
 		// Whatever the lifecycle: project open fills this file-attribute cache and reads the boot
 		// classpath through the cached JAR file systems (ModuleProject.indexClasspaths()) even when
@@ -275,7 +254,7 @@ class JavaLanguageServer : ILanguageServer {
 	/**
 	 * Closes JAR file systems already taken out of the cache once [fileManagersClosed] completes. A
 	 * file manager whose compile is still running closes only when that compile ends
-	 * (SourceFileManager.clearCache()), and until then the compile reads class files through these;
+	 * ([IJavaCompilerSession.close]), and until then the compile reads class files through these;
 	 * closing them at once failed it with a ClosedFileSystemException. The next project opens fresh
 	 * ones meanwhile.
 	 */
@@ -322,8 +301,6 @@ class JavaLanguageServer : ILanguageServer {
 	}
 
 	override fun setupWithProject(workspace: Workspace) {
-		LSPEditorActions.ensureActionsMenuRegistered(JavaCodeActionsMenu)
-
 		// A sync can change the modules and their dependencies; the generated scope follows builds instead.
 		val indexingServiceManager = ProjectManagerImpl.getInstance().indexingServiceManager
 		for (serviceId in listOf(JvmLibraryIndexingService.ID, JvmModuleOutputIndexingService.ID)) {
@@ -339,16 +316,15 @@ class JavaLanguageServer : ILanguageServer {
 		indexingStateCollectorJob =
 			serverScope.launch {
 				collectIndexingPassResets(indexingServiceManager.finishedPasses) {
-					completionCache.reset()
+					loader.currentSession()?.onIndexingFinished()
 				}
 			}
 
 		// Deferred to ensureProjectReset(), run on the first real .java-file interaction instead
 		// of here -- this method runs for every project open regardless of language
 		// (DefaultLanguageServerRegistry dispatches to all registered servers unconditionally),
-		// and JavaCompilerService.NO_MODULE_COMPILER / SourceFileManager.NO_MODULE eagerly
-		// construct real javac machinery plus a full android.jar scan at class-init, merely by
-		// being referenced (ADFA-5052, mirrors ADFA-5010's KotlinLanguageServer fix).
+		// and loading the javac carrier eagerly here would defeat the point of isolating it
+		// (ADFA-5052, extended by ADFA-5053).
 		compilerLifecycleLock.withLock {
 			// SHUTDOWN is terminal. A server whose javac state has been destroyed does not come
 			// back because a project happened to open afterwards; reviving it here would rebuild
@@ -376,58 +352,41 @@ class JavaLanguageServer : ILanguageServer {
 
 	/**
 	 * Runs the javac-specific project reset deferred by [setupWithProject], for the most
-	 * recently opened project, the first time a real Java file is actually interacted with.
-	 * No-ops if already up to date. Blocks concurrent callers (and [shutdown]) for the entire
-	 * reset, not just the decision to run one.
+	 * recently opened project, the first time a real Java file is actually interacted with --
+	 * extracting and loading the carrier APK if this is the first interaction
+	 * of the whole session. No-ops if already up to date. Blocks concurrent callers (and
+	 * [shutdown]'s teardown) for the entire reset, not just the decision to run one.
+	 *
+	 * @return The session to use, or null before a project is set up and once [shutdown] has run.
 	 */
-	private fun ensureProjectReset() {
+	private fun ensureProjectReset(): IJavaCompilerSession? =
 		compilerLifecycleLock.withLock {
-			// PENDING is the only state a reset starts from; SHUTDOWN in particular is terminal.
-			if (compilerLifecycle != CompilerLifecycle.PENDING || shutdownRequested) return
-			val workspace = pendingWorkspace ?: return
-			// Not our own, which waits for this lock: a shutdown() since the check above sets teardown
-			// before lastTeardown.
-			val priorTeardown = lastTeardown
-			if (priorTeardown !== teardown) priorTeardown.join()
+			// SHUTDOWN is terminal, and a deferred teardown may still be waiting for this lock.
+			if (shutdownRequested) return@withLock null
+			// PENDING is the only state a reset starts from.
+			if (compilerLifecycle != CompilerLifecycle.PENDING) return@withLock loader.currentSession()
+			val workspace = pendingWorkspace ?: return@withLock loader.currentSession()
+			awaitPriorTeardown()
 			pendingWorkspace = null
 			compilerLifecycle = CompilerLifecycle.RESETTING
-			// Set before the reset runs: a reset that fails partway may still have built compilers.
-			javacUsed = true
 
+			val session: IJavaCompilerSession
 			try {
-				// Once we have project initialized
-				// Destory the NO_MODULE_COMPILER instance
-				JavaCompilerService.NO_MODULE_COMPILER.destroy()
-
-				// Clear cached file managers
-				val fileManagersClosed = SourceFileManager.clearCache()
-
-				// Clear cached JAR file system for R.jar
-				// Using the cached instance will result in completions not being updated for updated resources
-				// TODO Clearing caches for JAR files ending with '/R.jar' is probably not a good idea
-				//    Maybe this could be improved by using data from the AndroidModule project model
-				// With them go the superseded file systems, which the managers closed above may hold.
-				closeOnceUnread(detachForPaths { path: String -> path.endsWith("/R.jar") }, fileManagersClosed)
-
-				// Clear cached module-specific compilers
-				JavaCompilerProvider.getInstance().destroy()
-
-				// Cache classpath locations
-				for (subModule in workspace.subProjects) {
-					if (subModule !is ModuleProject || subModule.path == workspace.rootProject.path) {
-						continue
-					}
-					SourceFileManager.forModule(subModule)
+				session = loader.getOrCreateSession()
+				session.resetProject(workspace)
+				if (!codeActionsRegistered) {
+					session.registerCodeActions()
+					codeActionsRegistered = true
 				}
 				// No re-arm here: setupWithProject() and onContentChange() arm the timer, and the analysis
 				// that usually runs this reset is the one a re-arm would schedule. Re-arming started a
 				// second analysis 400 ms into the first one's javac start, and the two raced on the
 				// module's shared JavacFileManager (ConcurrentModificationException, ADFA-5052).
 			} catch (e: Throwable) {
-				// Throwable, not Exception: the class-init this whole change defers is exactly what
-				// fails as an Error -- OutOfMemoryError, or ExceptionInInitializerError /
-				// NoClassDefFoundError out of the android.jar top-level scan. Catching only Exception
-				// left compilerLifecycle stuck at RESETTING with the workspace already discarded, so
+				// Throwable, not Exception: failures at the class loader boundary and in javac's
+				// class-init are Errors (IllegalAccessError, NoClassDefFoundError,
+				// ExceptionInInitializerError, OutOfMemoryError). Catching only Exception left
+				// compilerLifecycle stuck at RESETTING with the workspace already discarded, so
 				// every later reset returned early and Java support stayed dead for the session.
 				//
 				// Re-queue the workspace so the next real .java-file interaction retries the
@@ -448,66 +407,80 @@ class JavaLanguageServer : ILanguageServer {
 				} else {
 					CompilerLifecycle.INITIALIZED
 				}
+
+			session
 		}
+
+	/**
+	 * Like [ensureProjectReset], but gives a session also before a project is set up, which never happens
+	 * when a sync fails. A Java file can still be formatted, completed and looked up in then,
+	 * without the project's classes.
+	 */
+	private fun sessionEvenWithoutProject(): IJavaCompilerSession? =
+		compilerLifecycleLock.withLock {
+			ensureProjectReset()?.let { return@withLock it }
+			if (shutdownRequested) return@withLock null
+			awaitPriorTeardown()
+			loader.getOrCreateSession()
+		}
+
+	// Not our own, which waits for the lock that the caller holds: a shutdown() since the caller's check
+	// sets teardown before lastTeardown.
+	private fun awaitPriorTeardown() {
+		val priorTeardown = lastTeardown
+		if (priorTeardown !== teardown) priorTeardown.join()
 	}
 
+	// complete() and formatCode() aren't suspend (fixed by the ILanguageServer contract), so --
+	// like onContentChange() below -- they can hold compilerLifecycleLock across both
+	// ensureProjectReset() and the actual use of the session it returns: releasing the lock in
+	// between would let a concurrent reset destroy() the session's compilers right after this
+	// thread resolved it but before it's used.
 	override fun complete(params: CompletionParams?): CompletionResult {
-		val compiler = getCompiler(params!!.file)
-		if (!settings.completionsEnabled() || !completionProvider.canComplete(params.file) || isOutsideSelectedVariant(params.file)) {
+		if (params == null || !settings.completionsEnabled() || isOutsideSelectedVariant(params.file)) {
 			return CompletionResult.EMPTY
 		}
-
-		if (diagnosticProvider.isAnalyzing()) {
-			log.warn("Cancelling source code analysis due to completion request")
-			diagnosticProvider.cancel()
+		return compilerLifecycleLock.withLock {
+			sessionEvenWithoutProject()?.complete(params) ?: CompletionResult.EMPTY
 		}
-
-		val generationAtStart = completionCache.currentGeneration()
-		completionProvider.reset(
-			compiler,
-			settings,
-			completionCache.cachedCompletion,
-		) { candidate: CachedCompletion ->
-			completionCache.store(candidate, generationAtStart)
-		}
-
-		return completionProvider.complete(params)
 	}
 
+	// findReferences/findDefinition/expandSelection/signatureHelp/analyze are suspend (also
+	// fixed by the contract), so they can't use the same withLock pattern: the Kotlin compiler
+	// rejects a suspension point inside a Lock-based critical section outright (risk of blocking
+	// a thread pool while suspended), regardless of whether the call actually suspends. The
+	// residual window between ensureProjectReset() and use is narrower than it looks, though:
+	// JavaCompilerProvider.forModule()/destroy() (what getCompiler() and resetProject() actually
+	// touch) are already mutually `synchronized`, so a concurrent reset can't corrupt the
+	// provider map underneath a call started here -- it can only race the destruction of the one
+	// JavaCompilerService instance already in use, a narrower, pre-existing hazard (predates
+	// ADFA-5053) left as-is rather than papered over with a lock the compiler won't allow anyway.
 	override suspend fun findReferences(params: ReferenceParams): ReferenceResult {
-		val compiler = getCompiler(params.file)
-		return if (!settings.referencesEnabled() || isOutsideSelectedVariant(params.file)) {
-			ReferenceResult(emptyList())
-		} else {
-			ReferenceProvider(compiler, params.cancelChecker).findReferences(params)
+		if (!settings.referencesEnabled() || isOutsideSelectedVariant(params.file)) {
+			return ReferenceResult(emptyList())
 		}
+		return sessionEvenWithoutProject()?.findReferences(params) ?: ReferenceResult(emptyList())
 	}
 
 	override suspend fun findDefinition(params: DefinitionParams): DefinitionResult {
-		val compiler = getCompiler(params.file)
-		return if (!settings.definitionsEnabled() || isOutsideSelectedVariant(params.file)) {
-			DefinitionResult(emptyList())
-		} else {
-			DefinitionProvider(compiler, settings, params.cancelChecker).findDefinition(params)
+		if (!settings.definitionsEnabled() || isOutsideSelectedVariant(params.file)) {
+			return DefinitionResult(emptyList())
 		}
+		return sessionEvenWithoutProject()?.findDefinition(params) ?: DefinitionResult(emptyList())
 	}
 
 	override suspend fun expandSelection(params: ExpandSelectionParams): Range {
-		val compiler = getCompiler(params.file)
-		return if (!settings.smartSelectionsEnabled()) {
-			params.selection
-		} else {
-			JavaSelectionProvider(compiler).expandSelection(params)
+		if (!settings.smartSelectionsEnabled()) {
+			return params.selection
 		}
+		return sessionEvenWithoutProject()?.expandSelection(params) ?: params.selection
 	}
 
 	override suspend fun signatureHelp(params: SignatureHelpParams): SignatureHelp {
-		val compiler = getCompiler(params.file)
-		return if (!settings.signatureHelpEnabled() || isOutsideSelectedVariant(params.file)) {
-			SignatureHelp(emptyList(), -1, -1)
-		} else {
-			SignatureProvider(compiler, params.cancelChecker).signatureHelp(params)
+		if (!settings.signatureHelpEnabled() || isOutsideSelectedVariant(params.file)) {
+			return SignatureHelp(emptyList(), -1, -1)
 		}
+		return sessionEvenWithoutProject()?.signatureHelp(params) ?: SignatureHelp(emptyList(), -1, -1)
 	}
 
 	override suspend fun analyze(file: Path): DiagnosticResult {
@@ -515,85 +488,46 @@ class JavaLanguageServer : ILanguageServer {
 			return DiagnosticResult.NO_UPDATE
 		}
 
-		// The third javac entry point, and the one that was missing this: diagnosticProvider.analyze()
-		// constructs its own JavaCompilerService, so an analysis already in flight when shutdown()
-		// lands would rebuild everything shutdown just destroyed -- and SHUTDOWN is terminal, so
-		// nothing would ever tear it down again. Reachable: analyzeSelected() launches on
-		// Dispatchers.Default and the timer callback cannot be recalled once dispatched.
-		if (isShutDown) {
-			return DiagnosticResult.NO_UPDATE
-		}
-
-		// diagnosticProvider.analyze() builds its own JavaCompilerService directly (bypassing
-		// getCompiler()), and analysis is often the first real .java-file interaction in a
-		// session (auto-triggered on file open, ahead of any completion request) -- without this,
-		// the R.jar/file-manager caches this reset clears would never get cleared for this
-		// project, and diagnostics could resolve against a stale previous project's classpath.
-		try {
-			ensureProjectReset()
-		} catch (e: CancellationException) {
-			throw e
-		} catch (e: Throwable) {
-			// analyzeSelected() launches this with no exception handler, so a rethrow would reach the
-			// app's crash handler. ensureProjectReset() logged it and re-queued the workspace; the next
-			// .java interaction (an edit, a file open or a sync re-arms analysis) retries it.
-			log.warn("Project reset failed; skipping this analysis")
-			return DiagnosticResult.NO_UPDATE
-		}
+		// analyze() is often the first real .java-file interaction in a session (auto-triggered
+		// on file open, ahead of any completion request) -- without this gate, the javac carrier
+		// (and the R.jar/file-manager caches its reset clears) would never load for this project,
+		// and diagnostics could resolve against a stale previous project's classpath.
+		val session =
+			try {
+				ensureProjectReset() ?: return DiagnosticResult.NO_UPDATE
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Throwable) {
+				// analyzeSelected() launches this with no exception handler, so a rethrow would reach the
+				// app's crash handler. ensureProjectReset() logged it and re-queued the workspace; the next
+				// .java interaction (an edit, a file open or a sync re-arms analysis) retries it.
+				log.warn("Project reset failed; skipping this analysis")
+				return DiagnosticResult.NO_UPDATE
+			}
 
 		return if (!settings.codeAnalysisEnabled()) {
 			DiagnosticResult.NO_UPDATE
 		} else {
-			// diagnosticProvider builds its own JavaCompilerService, even with no project queued yet.
-			compilerLifecycleLock.withLock { javacUsed = true }
-			diagnosticProvider.analyze(file)
+			session.analyze(file)
 		}
 	}
 
-	override fun formatCode(params: FormatCodeParams?): CodeFormatResult = CodeFormatProvider(settings).format(params)
-
-	override fun handleFailure(failure: LSPFailure?): Boolean {
-		return when (failure!!.type) {
-			FailureType.COMPLETION -> {
-				if (isCancelled(failure.error)) {
-					return true
-				}
-				JavaCompilerProvider.getInstance().destroy()
-				true
-			}
+	override fun formatCode(params: FormatCodeParams?): CodeFormatResult =
+		compilerLifecycleLock.withLock {
+			sessionEvenWithoutProject()?.formatCode(params) ?: CodeFormatResult.NONE
 		}
-	}
+
+	override fun handleFailure(failure: LSPFailure?): Boolean =
+		when (failure!!.type) {
+			FailureType.COMPLETION -> loader.currentSession()?.handleCompletionFailure(failure.error) ?: true
+		}
+
+	/** For [JavaDebugAdapter]'s source-location resolution -- null if the carrier hasn't loaded yet. */
+	internal fun currentCompilerSession(): IJavaCompilerSession? = loader.currentSession()
 
 	/** Whether [file] is in a module but not compiled by its selected variant, so it gets no analysis. */
 	private fun isOutsideSelectedVariant(file: Path): Boolean =
 		ProjectManagerImpl.getInstance().workspace?.isOutsideSelectedVariant(file) == true
-
-	@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-	fun getCompiler(file: Path?): JavaCompilerService {
-		if (!DocumentUtils.isJavaFile(file)) {
-			return JavaCompilerService.NO_MODULE_COMPILER
-		}
-		// Held across ensureProjectReset() *and* the provider lookup (ReentrantLock is
-		// reentrant, so ensureProjectReset()'s own withLock nests fine): otherwise a concurrent
-		// reset for a newer project could destroy() the provider's compilers in the gap between
-		// this thread's reset finishing and its JavaCompilerProvider.get() call.
-		return compilerLifecycleLock.withLock {
-			// Nothing to hand out once the javac state is gone: NO_MODULE_COMPILER is the same
-			// answer this returns for a non-Java file, and it does not resurrect what shutdown()
-			// destroyed.
-			if (shutdownRequested) {
-				return@withLock JavaCompilerService.NO_MODULE_COMPILER
-			}
-			// Before the reset: with no project queued yet it returns at once, and a compiler is still
-			// built below.
-			javacUsed = true
-			ensureProjectReset()
-			val module =
-				ProjectManagerImpl.getInstance().findModuleForFile(file!!)
-					?: return@withLock JavaCompilerService.NO_MODULE_COMPILER
-			JavaCompilerProvider.get(module, file)
-		}
-	}
 
 	private fun startOrRestartAnalyzeTimer() {
 		if (VMUtils.isJvm) {
@@ -613,28 +547,16 @@ class JavaLanguageServer : ILanguageServer {
 			return
 		}
 
-		// See getCompiler(): held across the reset *and* the provider lookup/use so a concurrent
-		// reset can't destroy() these compilers in between.
+		// Held across the reset *and* the actual onContentChange call (ReentrantLock is
+		// reentrant, so ensureProjectReset()'s own withLock nests fine): otherwise a concurrent
+		// reset for a newer project could destroy() the session's compilers in the gap between
+		// this thread's reset finishing and its use.
 		compilerLifecycleLock.withLock {
-			// A document change after shutdown has no compiler to tell, and must not rebuild one.
+			// A document change after shutdown has no compiler to tell, and must not re-arm the timer.
 			if (shutdownRequested) {
 				return
 			}
-			// See getCompiler(): a compiler is built below even when no project is queued yet.
-			javacUsed = true
-			ensureProjectReset()
-
-			// TODO Find an alternative to efficiently update changeDelta in JavaCompilerService instance
-			JavaCompilerService.NO_MODULE_COMPILER.onDocumentChange(event)
-			val module =
-				getInstance()
-					.findModuleForFile(event.changedFile)
-			val changedScope = module?.artifactScopeOf(event.changedFile)
-			if (module != null && changedScope != null) {
-				JavaCompilerProvider.getInstance().forModule(module, changedScope).onDocumentChange(event)
-				// Scopes that compile against the changed one (tests against main or fixtures) are stale now.
-				JavaCompilerProvider.getInstance().invalidateScopesSeeing(module, changedScope)
-			}
+			ensureProjectReset()?.onContentChange(event)
 		}
 		startOrRestartAnalyzeTimer()
 	}
@@ -655,7 +577,7 @@ class JavaLanguageServer : ILanguageServer {
 	@Subscribe(threadMode = ThreadMode.ASYNC)
 	@Suppress("unused")
 	fun onFileClosed(event: DocumentCloseEvent) {
-		diagnosticProvider.clearTimestamp(event.closedFile)
+		loader.currentSession()?.onFileClosed(event.closedFile)
 
 		if (getActiveDocumentCount() == 0) {
 			selectedFile = null
@@ -697,47 +619,6 @@ internal suspend fun collectIndexingPassResets(
 		if (current != seen) {
 			seen = current
 			onIndexingFinished()
-		}
-	}
-}
-
-/**
- * A completion cache guarded by a generation counter, so a reset that happens while a completion
- * is in flight cannot be clobbered by that completion's own (now-stale) result.
- *
- * [reset] bumps the generation before clearing the cache. [store] only takes effect if the
- * generation captured by [currentGeneration] at the start of that completion is still current;
- * [reset] and [store] are mutually exclusive, so there is no window in which a [store] can read
- * the pre-reset generation and still land after [reset] has cleared the cache.
- */
-internal class CompletionCacheGuard {
-	private val generation = AtomicLong(0)
-	private val lock = Any()
-
-	@Volatile
-	var cachedCompletion: CachedCompletion = CachedCompletion.EMPTY
-		private set
-
-	/** The generation to capture at the start of a completion, for a later [store] call. */
-	fun currentGeneration(): Long = generation.get()
-
-	/** Caches [candidate], unless a [reset] has run since [capturedGeneration] was captured. */
-	fun store(
-		candidate: CachedCompletion,
-		capturedGeneration: Long,
-	) {
-		synchronized(lock) {
-			if (generation.get() == capturedGeneration) {
-				cachedCompletion = candidate
-			}
-		}
-	}
-
-	/** Bumps the generation and drops the cache, so no in-flight [store] can land after this. */
-	fun reset() {
-		synchronized(lock) {
-			generation.incrementAndGet()
-			cachedCompletion = CachedCompletion.EMPTY
 		}
 	}
 }

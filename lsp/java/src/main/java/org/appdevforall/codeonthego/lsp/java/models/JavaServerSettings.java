@@ -17,7 +17,6 @@
 package org.appdevforall.codeonthego.lsp.java.models;
 
 import androidx.annotation.NonNull;
-import com.google.googlejavaformat.java.JavaFormatterOptions;
 import org.appdevforall.codeonthego.lsp.util.PrefBasedServerSettings;
 import org.appdevforall.codeonthego.managers.PreferenceManager;
 import org.appdevforall.codeonthego.preferences.internal.JavaPreferences;
@@ -48,20 +47,10 @@ public class JavaServerSettings extends PrefBasedServerSettings {
 		return true;
 	}
 
-	public JavaFormatterOptions getFormatterOptions() {
-		return JavaFormatterOptions.builder().formatJavadoc(true).style(getStyle()).build();
-	}
-
-	public JavaFormatterOptions.Style getStyle() {
-		if (getCodeStyle() == JavaServerSettings.CODE_STYLE_AOSP) {
-
-			return JavaFormatterOptions.Style.AOSP;
-		}
-
-		return JavaFormatterOptions.Style.GOOGLE;
-	}
-
-	private int getCodeStyle() {
+	/**
+	 * {@link #CODE_STYLE_AOSP} or {@link #CODE_STYLE_GOOGLE}. Plain data rather than a google-java-format {@code JavaFormatterOptions}/{@code Style} value: this settings class stays resident, but google-java-format -- like javac -- is isolated in the class loader carrier (ADFA-5053), so the isolated {@code CodeFormatProvider} builds the real {@code JavaFormatterOptions} itself from this code.
+	 */
+	public int getCodeStyle() {
 		final PreferenceManager prefs = getPrefs();
 		if (prefs != null) {
 			if (prefs.getBoolean(KEY_JAVA_PREF_GOOGLE_CODE_STYLE, false)) {

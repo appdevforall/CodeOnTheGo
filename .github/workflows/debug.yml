@@ -271,7 +271,7 @@ jobs:
       #     (EventDecoder, McpProtocol, McpHttp, DatabaseTools). Its own workflow,
       #     test-sqlite-debugger.yml, runs only test.sh (the C and JNI tests) on ubuntu-latest. Like
       #     :plugin-api it has no product flavors.
-      #   :lsp:java:testV8DebugUnitTest            the Java refactoring tests (Extract Method, Extract
+      #   :lsp:java-compiler-impl:testV8DebugUnitTest   the Java refactoring tests (Extract Method, Extract
       #     Variable) and the code-action tooltip test. 56 of them failed on stage unseen from
       #     2026-12-11 (ADFA-7727), since no PR check ran them and the nightly analysis ignores test
       #     failures. The --tests filters are required: the rest of the suite includes the
@@ -290,7 +290,7 @@ jobs:
             :plugin-api:apiCheck \
             :plugin-api:testDebugUnitTest \
             :subprojects:sqlite-debugger:testDebugUnitTest \
-            :lsp:java:testV8DebugUnitTest \
+            :lsp:java-compiler-impl:testV8DebugUnitTest \
               --tests "org.appdevforall.codeonthego.lsp.java.refactor.*" \
               --tests "org.appdevforall.codeonthego.lsp.java.actions.JavaCodeActionTooltipTagTest" \
             :common:compileV8DebugKotlin spotlessCheck \
@@ -320,8 +320,8 @@ jobs:
               echo "::error::Task :subprojects:sqlite-debugger:testDebugUnitTest failed: see the failing tests in the Gradle output above."
               found=true
             fi
-            if failed ':lsp:java:testV8DebugUnitTest'; then
-              echo "::error::Task :lsp:java:testV8DebugUnitTest failed: see the failing tests in the Gradle output above."
+            if failed ':lsp:java-compiler-impl:testV8DebugUnitTest'; then
+              echo "::error::Task :lsp:java-compiler-impl:testV8DebugUnitTest failed: see the failing tests in the Gradle output above."
               found=true
             fi
             if failed ':common:compileV8DebugKotlin'; then
@@ -341,7 +341,7 @@ jobs:
             if [ -n "$others" ]; then
               while IFS= read -r task; do
                 case "$task" in
-                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :lsp:java:testV8DebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
+                  :plugin-api:apiCheck | :plugin-api:testDebugUnitTest | :subprojects:sqlite-debugger:testDebugUnitTest | :lsp:java-compiler-impl:testV8DebugUnitTest | :common:compileV8DebugKotlin | *spotless*) ;;
                   *)
                     echo "::error::Task '$task' failed. The Gradle output above says why."
                     found=true
