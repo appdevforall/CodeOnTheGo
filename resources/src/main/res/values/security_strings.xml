@@ -122,8 +122,8 @@
 	<string name="practice_hide_exit_instructions">Now the exit gesture: two three-finger taps in a row (a slow double tap) returns to the
 		IDE.</string>
 
-	<!-- Said when the user leaves a rehearsal before its gestures were recognized: the feature is then off. Some phones
-		keep three-finger gestures for themselves, and the taps never reach the app. -->
+	<!-- Said when the user leaves a rehearsal before its gestures were recognized: the feature is then off. A phone that
+		keeps the third finger for itself never lets the taps reach the app. -->
 	<string name="instant_hide_unfinished_title">Instant Hide is off</string>
 	<string name="instant_hide_unfinished_message">You did not finish the rehearsal, so we turned Instant Hide off. Without the
 		three-finger taps, you could not return from the puzzle game to the IDE.

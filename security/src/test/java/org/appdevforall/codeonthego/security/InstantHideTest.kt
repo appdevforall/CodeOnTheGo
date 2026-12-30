@@ -504,6 +504,24 @@ class InstantHideTest {
 	}
 
 	@Test
+	fun `a three-finger touch the phone takes away hides and does not click`() {
+		state.armed = true
+		val activity = twoButtons()
+		val at = activity.inside(activity.leftButton, 50f)
+		val window = activity.window.callback
+
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, listOf(at)))
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 8, listOf(at, at), actionIndex = 1))
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 12, listOf(at, at, at), actionIndex = 2))
+		assertThat(state.hidden).isFalse()
+		window.dispatchTouchEvent(event(MotionEvent.ACTION_CANCEL, 0, 16, listOf(at, at, at)))
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(state.hidden).isTrue()
+		assertThat(activity.clicks).isEqualTo(0)
+	}
+
+	@Test
 	fun `a two-finger gesture reaches an armed screen in full`() {
 		state.armed = true
 		val activity = twoButtons()

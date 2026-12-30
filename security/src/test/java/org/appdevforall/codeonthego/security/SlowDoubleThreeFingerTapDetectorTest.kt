@@ -31,10 +31,11 @@ import org.robolectric.annotation.Config
 class SlowDoubleThreeFingerTapDetectorTest {
 	private val context: Context = RuntimeEnvironment.getApplication()
 
-	/** A full three-finger tap whose up-event lands at [upTime] (start/down at [upTime] - 50ms). */
+	/** A full three-finger tap whose up-event, or cancel when [taken], lands at [upTime] (start/down at [upTime] - 50ms). */
 	private fun feedTap(
 		detector: GestureDetectorHelper.SlowDoubleThreeFingerTapDetector,
 		upTime: Long,
+		taken: Boolean = false,
 	) {
 		val down = upTime - 50
 		val p1 = 100f to 100f
@@ -43,7 +44,8 @@ class SlowDoubleThreeFingerTapDetectorTest {
 		detector.onTouchEvent(event(MotionEvent.ACTION_DOWN, down, down, listOf(p1)))
 		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, down, down + 5, listOf(p1, p2), actionIndex = 1))
 		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, down, down + 10, listOf(p1, p2, p3), actionIndex = 2))
-		detector.onTouchEvent(event(MotionEvent.ACTION_UP, down, upTime, listOf(p1)))
+		val end = if (taken) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
+		detector.onTouchEvent(event(end, down, upTime, if (taken) listOf(p1, p2, p3) else listOf(p1)))
 	}
 
 	@Test
@@ -53,6 +55,15 @@ class SlowDoubleThreeFingerTapDetectorTest {
 		feedTap(detector, upTime = 1_000)
 		feedTap(detector, upTime = 1_800) // gap 800ms, in [150, 1600]
 		assertThat(detected).isTrue()
+	}
+
+	@Test
+	fun `two taps the phone takes away are detected as an exit gesture`() {
+		var detections = 0
+		val detector = GestureDetectorHelper.SlowDoubleThreeFingerTapDetector(context) { detections++ }
+		feedTap(detector, upTime = 1_000, taken = true)
+		feedTap(detector, upTime = 1_800, taken = true)
+		assertThat(detections).isEqualTo(1)
 	}
 
 	@Test

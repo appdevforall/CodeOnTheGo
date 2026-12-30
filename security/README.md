@@ -86,9 +86,13 @@ The exit gesture is the only way out, and the game shows none, since that would 
 the switch does not turn on where the touchscreen can't report the gesture: `canReportThreeFingers`
 wants the platform's five-point feature, the only one above two points, or three fingers seen at once on
 any IDE screen since the app started, for a screen that tracks three or four points or under-declares.
-Even a touchscreen that reports it may not deliver it: some phones keep three-finger gestures for themselves (seen
-on an OPPO CPH2471, ColorOS, whose system takes every three-finger touch from the app). No API tells, so Instant Hide
-turns on only once the user has made both gestures in the rehearsal (Practice, below).
+Some phones have three-finger gestures of their own, such as a screenshot swipe or split screen, and take the touch
+away from the app as the third finger lands (seen on an OPPO CPH2471, ColorOS). The app gets a cancel and never sees
+the fingers lift, so the detector counts that cancel as the tap: hide, exit and the rehearsal work with the phone's
+gestures on. The price is that on such a phone the phone's own three-finger gesture, made over the IDE, hides too, and made
+twice in a row over the game, exits.
+A phone could also keep the third finger from the app altogether. No API tells, so Instant Hide turns on only once the
+user has made both gestures in the rehearsal (Practice, below).
 With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
 reader handles touches itself, so the app may not see the taps that hide and exit. One turned on after
 arming gets no such question; Settings always says to turn it off before using the taps or the circle
@@ -491,8 +495,8 @@ A wipe circle on a floating window has only to start on its content: Android sen
 stroke to the window, past its edges too. Started on the title bar of a window that is not maximized, it
 moves the window instead.
 
-A phone setting for three-finger gestures turned on after Instant Hide can still take the exit gesture from the
-game. Turning that setting off again gives the gesture back.
+A phone setting for three-finger gestures turned on after Instant Hide could still take the exit gesture from the
+game, if that phone keeps the third finger from the app altogether. Turning that setting off again gives the gesture back.
 
 The three-finger tap and the wipe circle are not seen on a popup menu, dropdown or completion list (see
 Three-finger tap above); a dialog, a bottom sheet included, no longer blocks them. The screen-off and

@@ -179,8 +179,12 @@ object GestureDetectorHelper {
 		context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
 
 	/**
-	 * Fires [onDetected] with the tap's up-event time when a single three-finger tap completes
-	 * within [MAX_TAP_DURATION_MS] and with no pointer drifting more than [MAX_TAP_DRIFT_DP].
+	 * Fires [onDetected] with the time a single three-finger tap ended, when it completes within
+	 * [MAX_TAP_DURATION_MS] and with no pointer drifting more than [MAX_TAP_DRIFT_DP].
+	 *
+	 * A phone with three-finger gestures of its own, such as a screenshot swipe, can take the touch away as
+	 * the third finger lands: the app gets a cancel and never sees the fingers lift. So a cancel ends a tap
+	 * as a lift does. The app can't tell the tap from the start of the phone's gesture, so that counts too.
 	 */
 	class ThreeFingerTapDetector(
 		private val context: Context,
@@ -223,19 +227,17 @@ object GestureDetectorHelper {
 					maxPointerCount = maxOf(maxPointerCount, event.pointerCount)
 				}
 
-				MotionEvent.ACTION_UP -> {
+				MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
 					val duration = event.eventTime - event.downTime
 					if (maxPointerCount >= REQUIRED_POINTER_COUNT &&
 						duration <= MAX_TAP_DURATION_MS &&
 						!driftExceeded
 					) {
+						// A cancel that came after the lift would belong to the tap just counted.
+						maxPointerCount = 0
 						onDetected(event.eventTime)
 						return true
 					}
-				}
-
-				MotionEvent.ACTION_CANCEL -> {
-					initialPositions.clear()
 				}
 			}
 			return false
@@ -243,7 +245,7 @@ object GestureDetectorHelper {
 	}
 
 	/**
-	 * Fires [onDetected] on two consecutive three-finger taps whose up-events are separated by a
+	 * Fires [onDetected] on two consecutive three-finger taps whose ends are separated by a
 	 * deliberate gap in [[MIN_DOUBLE_TAP_GAP_MS], [MAX_DOUBLE_TAP_GAP_MS]]. A tap outside that window
 	 * becomes the new first tap rather than being discarded, so a mistimed attempt can be retried.
 	 */

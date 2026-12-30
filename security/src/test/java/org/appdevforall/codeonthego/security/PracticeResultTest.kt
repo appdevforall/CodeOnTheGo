@@ -20,14 +20,15 @@ class PracticeResultTest {
 
 	private fun Activity.tap(
 		upTime: Long,
-		end: Int = MotionEvent.ACTION_UP,
+		taken: Boolean = false,
 	) {
 		val down = upTime - 50
 		val fingers = listOf(100f to 300f, 200f to 300f, 300f to 300f)
 		dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, down, down, fingers.take(1)))
 		dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, down, down + 5, fingers.take(2), actionIndex = 1))
 		dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, down, down + 10, fingers, actionIndex = 2))
-		dispatchTouchEvent(event(end, down, upTime, fingers.take(1)))
+		val end = if (taken) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
+		dispatchTouchEvent(event(end, down, upTime, if (taken) fingers else fingers.take(1)))
 	}
 
 	private fun Activity.result() = shadowOf(this).resultCode
@@ -47,10 +48,31 @@ class PracticeResultTest {
 	}
 
 	@Test
-	fun `the Instant Hide rehearsal fails when the phone takes the three-finger touches`() {
+	fun `the Instant Hide rehearsal succeeds on a phone that takes the three-finger touches away`() {
 		val screen = Robolectric.buildActivity(HidePracticeActivity::class.java).setup().get()
 
-		for (i in 1..4) screen.tap(i * 1_000L, end = MotionEvent.ACTION_CANCEL)
+		screen.tap(1_000, taken = true)
+		shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+		assertThat(screen.result()).isEqualTo(Activity.RESULT_CANCELED)
+
+		screen.tap(5_000, taken = true)
+		screen.tap(5_800, taken = true)
+		idle()
+		assertThat(screen.result()).isEqualTo(Activity.RESULT_OK)
+	}
+
+	@Test
+	fun `the Instant Hide rehearsal fails when the phone never passes on the third finger`() {
+		val screen = Robolectric.buildActivity(HidePracticeActivity::class.java).setup().get()
+		val fingers = listOf(100f to 300f, 200f to 300f)
+
+		for (i in 1..4) {
+			val down = i * 1_000L
+			screen.dispatchTouchEvent(event(MotionEvent.ACTION_DOWN, down, down, fingers.take(1)))
+			screen.dispatchTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, down, down + 5, fingers, actionIndex = 1))
+			screen.dispatchTouchEvent(event(MotionEvent.ACTION_CANCEL, down, down + 20, fingers))
+		}
+		shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
 		screen.finish()
 
 		assertThat(screen.result()).isEqualTo(Activity.RESULT_CANCELED)
