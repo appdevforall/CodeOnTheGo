@@ -226,6 +226,44 @@ public class StatementHookTest {
 		}
 	}
 
+	@Test
+	public void aStatementThatDoesNotCompileIsSeenAndTheHooksExceptionReplacesItsError() {
+		final boolean[] fails = {false};
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+				seen.add("before " + sql);
+				return bindArgs;
+			}
+
+			@Override
+			public boolean rollsBackTransaction(Throwable thrown) {
+				return thrown instanceof SQLiteFullException;
+			}
+
+			@Override
+			public void statementNotCompiled(String databasePath, String sql, long sqlite3, Throwable thrown) {
+				assertEquals(file.getPath(), databasePath);
+				assertNotEquals(0, sqlite3);
+				seen.add(sql + " " + thrown);
+				if (fails[0]) {
+					throw new SQLiteFullException("full");
+				}
+			}
+		});
+		SQLiteException e = assertThrows(SQLiteException.class, () -> db.execSQL("DELETE FROM missing"));
+		SQLiteException e2 = assertThrows(SQLiteException.class, () -> db.rawQuery("SELECT x FROM t", null));
+		assertEquals(Arrays.asList("DELETE FROM missing " + e, "SELECT x FROM t " + e2), seen);
+
+		db.beginTransaction();
+		db.execSQL("INSERT INTO t (n) VALUES (1)");
+		fails[0] = true;
+		assertThrows(SQLiteFullException.class, () -> db.execSQL("DELETE FROM missing"));
+		SQLiteStatementHook.install(null);
+		assertEquals(0, count());
+		assertThrows(SQLiteException.class, () -> db.endTransaction());
+	}
+
 	@After
 	public void close() {
 		SQLiteStatementHook.install(null);

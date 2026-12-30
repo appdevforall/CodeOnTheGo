@@ -59,7 +59,8 @@ class BreakpointTools(
 				"set_breakpoint",
 				"Set an SQL breakpoint",
 				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, column_pattern, " +
-					"table_verbs, slower_than_ms; at least one), before the statement runs, or after it with slower_than_ms, until " +
+					"table_verbs, slower_than_ms, only_if_failed; at least one), before the statement runs, or after it with " +
+					"slower_than_ms or only_if_failed, until " +
 					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, " +
 					"and Android can end the app unless it is chosen under Select debug app in the phone's Developer options. " +
 					"While a statement waits, other statements that need its connection wait too. One paused inside a " +
@@ -125,6 +126,16 @@ class BreakpointTools(
 										"statement the debugger has paused holds one, in any database. Default: pause before the statement runs, whatever it takes.",
 								),
 							).put(
+								"only_if_failed",
+								prop(
+									"boolean",
+									"Pause only a statement that failed, and only after that, before the app gets the exception; outcome " +
+										"in list_breakpoints has the error. This also finds errors the app hides: insert() catches them " +
+										"and returns -1. A statement SQLite cannot compile, as when a table is missing, pauses too, " +
+										"without its args, but not with table_pattern, column_pattern or table_verbs, as its tables are " +
+										"not known. With slower_than_ms the statement must have run and taken longer too. Default false.",
+								),
+							).put(
 								"auto_resume_seconds",
 								prop(
 									"integer",
@@ -158,8 +169,9 @@ class BreakpointTools(
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS. " +
 					"arg_columns has, for each of args, the table.column it is stored in or compared with, or null; arg_sql then has the " +
 					"SQL around it, such as LIMIT ?, with ?2 for the second of several. edited_args (indexes into args) are the values " +
-					"set_statement_args changed. outcome is null until the statement has run; after resume_statement with stop_after, or " +
-					"at a breakpoint with slower_than_ms, it has ran_ms, error (the exception the app is about to get, or null) " +
+					"set_statement_args changed. outcome is null until the statement has run or failed; after resume_statement with " +
+					"stop_after, or at a breakpoint with slower_than_ms or only_if_failed, it has ran_ms, " +
+					"error (the exception the app is about to get, or null) " +
 					"and, if the statement gave a number, one of changed_rows, inserted_row_id (-1: none), " +
 					"rows (how many a query has; not when its cursor goes back to its " +
 					"start) or value (what a query for one number returned). " +
@@ -197,7 +209,7 @@ class BreakpointTools(
 					"second bound value, index 1 in args. Unlike explain_query_plan, this works while the statement keeps the " +
 					"database locked, and with temporary tables and the app's own SQL functions. " +
 					"error, if not null, is why SQLite cannot compile the statement, which the app gets when it resumes " +
-					"unless the statement has already run (outcome is not null), or why the tree " +
+					"unless the statement has already run, or why the tree " +
 					"or the plan is missing. Only SELECT, INSERT, UPDATE, DELETE and CREATE TABLE ... AS can be explained.",
 				idSchema("The paused statement's id, from list_breakpoints."),
 				readOnly = true,
@@ -374,6 +386,7 @@ class BreakpointTools(
 					condition.includeLibraryDatabases,
 					condition.recordIfWriteLocked,
 					condition.slowerThanMs,
+					condition.onlyIfFailed,
 				)
 			}
 		return changed(breakpoint, warning)
@@ -452,7 +465,7 @@ class BreakpointTools(
 		}
 		val id = requiredId(args)
 		if (stopAfter && breakpoints.paused().any { it.id == id && it.outcome != null }) {
-			throw McpToolError("Statement $id has already run, so it cannot stop after it again.")
+			throw McpToolError("Statement $id has already run or failed, so it cannot stop after it again.")
 		}
 		if (!breakpoints.resume(id, record, stopAfter)) throw notPaused(id)
 		return JSONObject().put("resumed", 1)
@@ -493,7 +506,7 @@ class BreakpointTools(
 			} catch (e: IndexOutOfBoundsException) {
 				throw McpToolError("Statement $id has no value ${e.message}: indexes start at 0, and arg_count says how many there are.")
 			} catch (e: IllegalStateException) {
-				throw McpToolError("Statement $id has already run, so its values can no longer change.")
+				throw McpToolError("Statement $id has already run or failed, so its values can no longer change.")
 			}
 		return encodePaused(statement ?: throw notPaused(id))
 	}

@@ -42,6 +42,13 @@ object RequeryStatementHook : StatementHook {
 			thrown: Throwable?,
 		) = callback.after(sqlite3, StatementOutcome(KINDS[resultKind], result, thrown?.toString()))
 
+		override fun statementNotCompiled(
+			databasePath: String,
+			sql: String,
+			sqlite3: Long,
+			thrown: Throwable,
+		) = callback.notCompiled(databasePath, sql, sqlite3, thrown.toString())
+
 		override fun rollsBackTransaction(thrown: Throwable) = StatementError.rollsBackTransaction(thrown)
 	}
 }

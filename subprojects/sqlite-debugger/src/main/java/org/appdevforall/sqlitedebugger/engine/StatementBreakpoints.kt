@@ -20,6 +20,14 @@ interface StatementCallback {
 		sqlite3: Long,
 		outcome: StatementOutcome,
 	)
+
+	/** SQLite could not compile a statement, so [before] is not called for it. [error] is the exception the app gets, as text. */
+	fun notCompiled(
+		database: String,
+		sql: String,
+		sqlite3: Long,
+		error: String,
+	)
 }
 
 enum class ResultKind {
@@ -144,10 +152,21 @@ data class Breakpoint(
 	val offReason: String? = null,
 	/** Saved by an earlier process, so its names have not been checked in this one. */
 	val restored: Boolean = false,
-	/** Stop a statement only after it ran, and only if that took longer than this; null stops it before it runs. */
+	/** Stop a statement only after it ran, and only if that took longer than this. */
 	val slowerThanMs: Long? = null,
+	/** Stop a statement only after it failed, or could not be compiled. */
+	val onlyIfFailed: Boolean = false,
 ) {
 	val active get() = enabled && offReason == null
+
+	/** Whether how a statement ran decides if it stops; else it stops before it runs. */
+	val stopsAfterwards get() = slowerThanMs != null || onlyIfFailed
+
+	/** For one that [stopsAfterwards]. */
+	fun accepts(
+		outcome: StatementOutcome,
+		ranMs: Long,
+	) = (slowerThanMs == null || ranMs > slowerThanMs) && (!onlyIfFailed || outcome.error != null)
 }
 
 data class PausedStatement(
@@ -175,7 +194,7 @@ data class PausedStatement(
 	val editedArgs: Set<Int> = emptySet(),
 	/** Null if it was recorded. */
 	val explanation: StatementExplanation? = null,
-	/** Null if it has not run yet, or was recorded before it did. */
+	/** Null if it has not run yet, or was recorded before it did. Has an error if it could not be compiled. */
 	val outcome: StatementOutcome? = null,
 	/** How long it ran; 0 without an [outcome]. */
 	val ranMs: Long = 0,
@@ -239,7 +258,7 @@ interface StrandedListener {
  * Breakpoints on the app's statements, by their text and the tables they use (ADFA-7872). A statement that matches one waits, on the
  * app's own thread and before it starts, until it is resumed or made to fail. Resumed, the app sees only that time
  * has passed, unless the user changed the statement's values ([edit]). It can also stop once more after it ran ([resume]),
- * or stop only then, if it took long ([Breakpoint.slowerThanMs]).
+ * or stop only then, if it took long or failed ([Breakpoint.stopsAfterwards]).
  *
  * The hook is installed only while a breakpoint is on, so an app without one pays nothing.
  *
@@ -303,8 +322,8 @@ class StatementBreakpoints(
 	private class Started(
 		/** With id 0 if it did not pause before. */
 		val statement: PausedStatement,
-		/** Those with a [Breakpoint.slowerThanMs]. */
-		val timed: List<Match>,
+		/** Those that may stop it when it ends ([Breakpoint.stopsAfterwards]). */
+		val later: List<Match>,
 		/** [AppLocks.waitedOutMs] then. */
 		val waitedOutMs: Long,
 	) {
@@ -336,7 +355,7 @@ class StatementBreakpoints(
 	/** The statements that run now and stop when they end, by their connection. */
 	@Volatile private var running: Map<Long, Run> = emptyMap()
 
-	/** By their connection: the statements that run now and are in [running] or meet a breakpoint with a time limit. */
+	/** By their connection: the statements that run now and are in [running] or meet a breakpoint that [Breakpoint.stopsAfterwards]. */
 	private val started = ConcurrentHashMap<Long, Started>()
 	private val recorded = ArrayDeque<PausedStatement>()
 	private var recordedDropped = 0L
@@ -364,6 +383,7 @@ class StatementBreakpoints(
 		includeLibraryDatabases: Boolean = false,
 		recordIfWriteLocked: Boolean = false,
 		slowerThanMs: Long? = null,
+		onlyIfFailed: Boolean = false,
 	): Breakpoint =
 		synchronized(lock) {
 			val added =
@@ -375,6 +395,7 @@ class StatementBreakpoints(
 					includeLibraryDatabases,
 					recordIfWriteLocked,
 					slowerThanMs = slowerThanMs,
+					onlyIfFailed = onlyIfFailed,
 				)
 			replace(breakpoints + added)
 			nextBreakpointId++
@@ -557,7 +578,7 @@ class StatementBreakpoints(
 			true
 		}
 
-	/** Returns how many statements were paused. One that runs now no longer stops when it ends, unless a time limit does it. */
+	/** Returns how many statements were paused. One that runs now no longer stops when it ends, unless a breakpoint does it. */
 	fun resumeAll(record: Boolean = false): Int =
 		synchronized(lock) {
 			val count = pauses.size
@@ -641,6 +662,13 @@ class StatementBreakpoints(
 				sqlite3: Long,
 				outcome: StatementOutcome,
 			) = afterStatement(sqlite3, outcome)
+
+			override fun notCompiled(
+				database: String,
+				sql: String,
+				sqlite3: Long,
+				error: String,
+			) = statementNotCompiled(database, sql, sqlite3, error)
 		}
 
 	private fun beforeStatement(
@@ -664,11 +692,11 @@ class StatementBreakpoints(
 		var accesses: List<TableAccess>? = null
 		val tables = { accesses ?: tablesOf(sql, sqlite3).also { accesses = it } }
 		val now = breakpoints
-		val first = now.firstNotNullOfOrNull { if (it.slowerThanMs == null) match(it, database, sql, tables) else null }
-		val timed = now.mapNotNull { if (it.slowerThanMs == null) null else match(it, database, sql, tables) }
+		val first = now.firstNotNullOfOrNull { if (it.stopsAfterwards) null else match(it, database, sql, tables) }
+		val later = now.mapNotNull { if (it.stopsAfterwards) match(it, database, sql, tables) else null }
 		val pause = first?.let { pauseBefore(it, database, sql, args, sqlite3) }
-		if (timed.isNotEmpty() || sqlite3 in running) {
-			start(pause?.statement ?: statement(database, sql, args), timed, sqlite3)
+		if (later.isNotEmpty() || sqlite3 in running) {
+			start(pause?.statement ?: statement(database, sql, args), later, sqlite3)
 		}
 		// Nothing changes an edit once the pause is over.
 		if (args == null || pause == null || pause.edits.isEmpty()) return args
@@ -745,12 +773,12 @@ class StatementBreakpoints(
 
 	private fun start(
 		statement: PausedStatement,
-		timed: List<Match>,
+		later: List<Match>,
 		sqlite3: Long,
 	) {
 		val waitedOutMs = waitedOutMs(sqlite3)
 		synchronized(lock) {
-			if (hookInstalled) started[sqlite3] = Started(statement, timed, waitedOutMs)
+			if (hookInstalled) started[sqlite3] = Started(statement, later, waitedOutMs)
 		}
 	}
 
@@ -763,21 +791,37 @@ class StatementBreakpoints(
 		// A wait that the user's own pause of another statement caused says nothing about this one.
 		val ranMs = (tookMs - (waitedOutMs(sqlite3) - start.waitedOutMs).coerceAtLeast(0)).coerceAtLeast(0)
 		val run = running[sqlite3]
-		val slow = if (run == null) start.timed.firstOrNull { ranMs > it.breakpoint.slowerThanMs!! && isOn(it) } else null
-		if (run == null && slow == null) return
+		val match = if (run == null) start.later.firstOrNull { it.breakpoint.accepts(outcome, ranMs) && isOn(it) } else null
+		if (run == null && match == null) return
 		val ended = (run?.statement ?: start.statement).copy(transaction = transactionOf(sqlite3), outcome = outcome, ranMs = ranMs)
-		val pause = if (slow != null) stopSlow(ended, slow, sqlite3) else stopAsAsked(ended, run!!, sqlite3)
+		val pause = if (match != null) stopAfterwards(ended, match, sqlite3) else stopAsAsked(ended, run!!, sqlite3)
 		pause?.let(::waitFor)
 	}
 
-	private fun stopSlow(
+	/** Breakpoints that stop a statement before it runs do not see it: it never does. Nor do those on a table, as SQLite names none. */
+	private fun statementNotCompiled(
+		database: String,
+		sql: String,
+		sqlite3: Long,
+		error: String,
+	) {
+		val outcome = StatementOutcome(null, 0, error)
+		val match =
+			breakpoints.firstNotNullOfOrNull { b ->
+				if (b.stopsAfterwards && b.accepts(outcome, 0)) match(b, database, sql) { emptyList() } else null
+			} ?: return
+		val ended = statement(database, sql, null).copy(transaction = transactionOf(sqlite3), outcome = outcome)
+		stopAfterwards(ended, match, sqlite3)?.let(::waitFor)
+	}
+
+	private fun stopAfterwards(
 		ended: PausedStatement,
 		match: Match,
 		sqlite3: Long,
 	): Pause? {
 		val records = match.breakpoint.recordIfWriteLocked && ended.transaction.writes
 		if (!records && !hasClient()) return null
-		// Only now, so that a fast statement costs nothing. One that paused before it ran has them already.
+		// Only now, so that a statement that does not stop costs nothing. One that paused before it ran has them already.
 		val described =
 			if (ended.id != 0L) {
 				ended

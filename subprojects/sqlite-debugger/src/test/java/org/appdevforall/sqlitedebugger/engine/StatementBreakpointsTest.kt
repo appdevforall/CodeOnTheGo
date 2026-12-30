@@ -891,6 +891,98 @@ class StatementBreakpointsTest {
 		assertThat(app.finishes()).isTrue()
 	}
 
+	private val failed = StatementOutcome(ResultKind.CHANGED_ROWS, 0, "SQLiteConstraintException: no")
+
+	@Test
+	fun onlyAStatementThatFailedStopsAndOnlyAfterItRan() {
+		val breakpoint = breakpoints.add(regex("update"), onlyIfFailed = true)
+		assertThat(onAppThread { hook.run(update, 1L) }.finishes()).isTrue()
+		assertThat(explained).isEmpty()
+
+		hook.outcome = failed
+		assertThat(onAppThread { hook.run("DELETE FROM foo") }.finishes()).isTrue()
+		var pausedBefore: Int? = null
+		hook.running = { pausedBefore = breakpoints.paused().size }
+		val app = onAppThread { hook.run(update, 1L) }
+		val statement = awaitPaused().single()
+		assertThat(pausedBefore).isEqualTo(0)
+		assertThat(statement.breakpointId).isEqualTo(breakpoint.id)
+		assertThat(statement.args).containsExactly(1L)
+		assertThat(statement.outcome).isEqualTo(failed)
+		breakpoints.resume(statement.id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aFailureStopsAStatementWithATimeLimitOnlyIfItWasSlowToo() {
+		breakpoints.add(slowerThanMs = 50, onlyIfFailed = true)
+		hook.running = slow
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+		hook.outcome = failed
+		val app = onAppThread { hook.run("SELECT 1") }
+		breakpoints.resume(awaitPaused().single().id)
+		assertThat(app.finishes()).isTrue()
+		hook.running = {}
+		assertThat(onAppThread { hook.run("SELECT 1") }.finishes()).isTrue()
+	}
+
+	@Test
+	fun aStatementThatPausedBeforeItRanStopsAgainWithTheSameIdIfItFailed() {
+		breakpoints.add(regex("select"))
+		val later = breakpoints.add(onlyIfFailed = true)
+		hook.outcome = failed
+		val app = onAppThread { hook.run("SELECT 1") }
+		val before = awaitPaused().single()
+		breakpoints.resume(before.id)
+		val after = awaitOutcome()
+		assertThat(after.id).isEqualTo(before.id)
+		assertThat(after.breakpointId).isEqualTo(later.id)
+		breakpoints.resume(after.id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	private fun notCompiled(sql: String) = hook.callback!!.notCompiled("/data/a.db", sql, SQLITE3, "no such table: foo")
+
+	@Test
+	fun aStatementThatCannotBeCompiledStopsAsFailed() {
+		val breakpoint = breakpoints.add(regex("foo"), onlyIfFailed = true)
+		assertThat(onAppThread { notCompiled("SELECT 1") }.finishes()).isTrue()
+
+		locks.state = WRITING
+		var thrown: Throwable? = null
+		val app =
+			onAppThread {
+				thrown =
+					try {
+						notCompiled("SELECT * FROM foo")
+						null
+					} catch (t: Throwable) {
+						t
+					}
+			}
+		val statement = awaitPaused().single()
+		assertThat(statement.breakpointId).isEqualTo(breakpoint.id)
+		assertThat(statement.sql).isEqualTo("SELECT * FROM foo")
+		assertThat(statement.outcome).isEqualTo(StatementOutcome(null, 0, "no such table: foo"))
+		assertThat(statement.transaction).isEqualTo(WRITING)
+		assertThat(statement.explanation?.tree).isEqualTo("tree")
+		breakpoints.fail(statement.id) { IllegalStateException("mine") }
+		assertThat(app.finishes()).isTrue()
+		assertThat(thrown).hasMessageThat().isEqualTo("mine")
+	}
+
+	@Test
+	fun aStatementThatCannotBeCompiledStopsAtNoOtherBreakpoint() {
+		breakpoints.add(regex("foo"))
+		breakpoints.add(regex("foo"), slowerThanMs = 1)
+		breakpoints.add(regex("foo"), slowerThanMs = 1, onlyIfFailed = true)
+		// SQLite is not asked for its tables, which would fail and be logged as a fault.
+		breakpoints.add(table = TableCondition(regex("foo"), setOf(TableVerb.READ)), onlyIfFailed = true)
+		assertThat(onAppThread { notCompiled("SELECT * FROM foo") }.finishes()).isTrue()
+		assertThat(asked).isEmpty()
+		assertThat(logged).isEmpty()
+	}
+
 	@Test
 	fun aStatementThatDoesNotMatchRunsAtOnce() {
 		breakpoints.add(regex("limit [12][0-9];"))

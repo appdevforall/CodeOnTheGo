@@ -596,6 +596,9 @@ public final class SQLiteSession {
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
             mConnection.prepare(sql, outStatementInfo); // might throw
+        } catch (RuntimeException ex) {
+            SQLiteStatementHook.notCompiled(mConnection, sql, ex); // might throw
+            throw ex;
         } finally {
             releaseConnection(); // might throw
         }

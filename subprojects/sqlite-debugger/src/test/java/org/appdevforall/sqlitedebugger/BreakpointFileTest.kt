@@ -36,6 +36,7 @@ class BreakpointFileTest {
 			b.includeLibraryDatabases,
 			b.recordIfWriteLocked,
 			b.slowerThanMs,
+			b.onlyIfFailed,
 			b.enabled,
 			b.offReason,
 			b.restored,
@@ -56,6 +57,7 @@ class BreakpointFileTest {
 					recordIfWriteLocked = true,
 				),
 				Breakpoint(8, null, null, null, false, slowerThanMs = 10_000),
+				Breakpoint(9, null, null, null, false, onlyIfFailed = true),
 			)
 		file.save(all)
 

@@ -75,7 +75,17 @@
                  }
              } finally {
                  releaseConnection(); // might throw
-@@ -626,7 +626,14 @@
+@@ -596,6 +596,9 @@
+         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
+         try {
+             mConnection.prepare(sql, outStatementInfo); // might throw
++        } catch (RuntimeException ex) {
++            SQLiteStatementHook.notCompiled(mConnection, sql, ex); // might throw
++            throw ex;
+         } finally {
+             releaseConnection(); // might throw
+         }
+@@ -626,7 +629,14 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
@@ -91,7 +101,7 @@
          } finally {
              releaseConnection(); // might throw
          }
-@@ -659,7 +666,16 @@
+@@ -659,7 +669,16 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
@@ -109,7 +119,7 @@
          } finally {
              releaseConnection(); // might throw
          }
-@@ -692,7 +708,16 @@
+@@ -692,7 +711,16 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
@@ -127,7 +137,7 @@
          } finally {
              releaseConnection(); // might throw
          }
-@@ -727,8 +752,28 @@
+@@ -727,8 +755,28 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
@@ -158,7 +168,7 @@
          } finally {
              releaseConnection(); // might throw
          }
-@@ -761,8 +806,17 @@
+@@ -761,8 +809,17 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
@@ -178,7 +188,7 @@
          } finally {
              releaseConnection(); // might throw
          }
-@@ -795,8 +849,17 @@
+@@ -795,8 +852,17 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
@@ -198,7 +208,7 @@
          } finally {
              releaseConnection(); // might throw
          }
-@@ -845,9 +908,32 @@
+@@ -845,9 +911,32 @@
  
          acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
          try {
@@ -234,7 +244,7 @@
          } finally {
              releaseConnection(); // might throw
          }
-@@ -899,6 +985,29 @@
+@@ -899,6 +988,29 @@
          return false;
      }
  
@@ -266,7 +276,7 @@
          if (mConnection == null) {
 --- a/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteStatementHook.java
 +++ b/sqlite-android/src/main/java/io/requery/android/database/sqlite/SQLiteStatementHook.java
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,164 @@
 +package io.requery.android.database.sqlite;
 +
 +/**
@@ -339,6 +349,18 @@
 +            Throwable thrown) {
 +    }
 +
++    /**
++     * Called when SQLite could not compile a statement, as when it names a table that does not exist. The
++     * library compiles a statement before the app can run it, so {@link #beforeStatement} is not called for
++     * one that fails here. What this throws goes to the app in place of the error, as from
++     * {@link #afterStatement}.
++     *
++     * @param sqlite3 as in {@link #beforeStatement}.
++     * @param thrown what the app gets when this returns.
++     */
++    public void statementNotCompiled(String databasePath, String sql, long sqlite3, Throwable thrown) {
++    }
++
 +    static Object[] before(SQLiteConnection connection, String sql, Object[] bindArgs) {
 +        final SQLiteStatementHook hook = sInstalled;
 +        if (hook == null) {
@@ -370,6 +392,21 @@
 +        }
 +        if (thrown != null) {
 +            throw thrown;
++        }
++    }
++
++    static void notCompiled(SQLiteConnection connection, String sql, RuntimeException thrown) {
++        final SQLiteStatementHook hook = sInstalled;
++        if (hook == null) {
++            return;
++        }
++        try {
++            hook.statementNotCompiled(connection.getDatabasePath(), sql, connection.getSqlite3(), thrown);
++        } catch (Throwable ex) {
++            if (hook.rollsBackTransaction(ex)) {
++                rollBack(connection);
++            }
++            throw ex;
 +        }
 +    }
 +

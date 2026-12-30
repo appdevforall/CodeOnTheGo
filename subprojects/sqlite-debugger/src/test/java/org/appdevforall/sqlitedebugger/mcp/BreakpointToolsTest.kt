@@ -190,6 +190,27 @@ class BreakpointToolsTest {
 	}
 
 	@Test
+	fun aBreakpointOnFailureAloneStopsOnlyAStatementThatFailed() {
+		assertThat(call("set_breakpoint", "sql_pattern" to "bar").getBoolean("only_if_failed")).isFalse()
+		assertThat(call("set_breakpoint", "only_if_failed" to true).getBoolean("only_if_failed")).isTrue()
+		val worked = pauseApp("SELECT 1")
+		worked.join(10_000)
+		assertThat(worked.isAlive).isFalse()
+
+		outcome = StatementOutcome(null, 0, "SQLiteConstraintException: no")
+		val app = pauseApp("SELECT 1")
+		val statement = paused().getJSONObject(0)
+		assertThat(statement.getJSONObject("outcome").getString("error")).isEqualTo("SQLiteConstraintException: no")
+		assertThat(error("set_statement_args", "id" to statement.getLong("id"), "reset" to true)).contains("already run or failed")
+		call("resume_statement")
+		app.join(10_000)
+		assertThat(app.isAlive).isFalse()
+
+		assertThat(error("set_breakpoint", "only_if_failed" to false)).contains("only_if_failed")
+		assertThat(error("set_breakpoint", "only_if_failed" to "yes")).contains("only_if_failed")
+	}
+
+	@Test
 	fun aPragmaThatHasAlreadyTakenEffectIsWarnedAboutUntilItRan() {
 		call("set_breakpoint", "sql_pattern" to "pragma")
 		var app = pauseApp("PRAGMA cache_size = 1234")

@@ -70,6 +70,18 @@ public abstract class SQLiteStatementHook {
             Throwable thrown) {
     }
 
+    /**
+     * Called when SQLite could not compile a statement, as when it names a table that does not exist. The
+     * library compiles a statement before the app can run it, so {@link #beforeStatement} is not called for
+     * one that fails here. What this throws goes to the app in place of the error, as from
+     * {@link #afterStatement}.
+     *
+     * @param sqlite3 as in {@link #beforeStatement}.
+     * @param thrown what the app gets when this returns.
+     */
+    public void statementNotCompiled(String databasePath, String sql, long sqlite3, Throwable thrown) {
+    }
+
     static Object[] before(SQLiteConnection connection, String sql, Object[] bindArgs) {
         final SQLiteStatementHook hook = sInstalled;
         if (hook == null) {
@@ -101,6 +113,21 @@ public abstract class SQLiteStatementHook {
         }
         if (thrown != null) {
             throw thrown;
+        }
+    }
+
+    static void notCompiled(SQLiteConnection connection, String sql, RuntimeException thrown) {
+        final SQLiteStatementHook hook = sInstalled;
+        if (hook == null) {
+            return;
+        }
+        try {
+            hook.statementNotCompiled(connection.getDatabasePath(), sql, connection.getSqlite3(), thrown);
+        } catch (Throwable ex) {
+            if (hook.rollsBackTransaction(ex)) {
+                rollBack(connection);
+            }
+            throw ex;
         }
     }
 
