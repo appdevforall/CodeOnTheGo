@@ -19,6 +19,7 @@ on:
       - .github/workflows/doc-merge-post.yml
       - scripts/doc_alerts.py
       - scripts/test_doc_alerts.py
+      - docs/doc-alerts/ticket-review-criteria.md
 
 permissions:
   contents: read
@@ -56,7 +57,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: tree:0
-          sparse-checkout: scripts
+          sparse-checkout: |
+            scripts
+            docs/doc-alerts
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
 

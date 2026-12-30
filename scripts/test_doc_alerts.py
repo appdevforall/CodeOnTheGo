@@ -191,6 +191,16 @@ NEEDS_DOCS = answer(needs_docs=True, types=["user_docs"], reason="Secret reason 
 NO_DOCS = answer(needs_docs=False, types=[], reason="Secret reason from the model")
 
 
+class TriageCriteriaTest(unittest.TestCase):
+	def test_the_criteria_name_every_type_and_hide_the_editor_notes(self):
+		criteria = da.triage_criteria()
+		for name in da.DOC_TYPES:
+			self.assertIn(name, criteria)
+		self.assertNotIn("<!--", criteria)
+		self.assertNotIn("Notes for editors", criteria)
+		self.assertTrue(criteria.startswith("You review new Jira tickets"))
+
+
 class TicketReviewTest(unittest.TestCase):
 	"""ticket_review against fake Jira (ADFA-11 and ADFA-12), Claude (an answer per key) and Slack."""
 

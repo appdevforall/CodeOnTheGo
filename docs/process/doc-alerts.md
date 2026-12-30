@@ -13,6 +13,8 @@ The job reads ADFA tickets with a key above the watermark that are at least 10 m
 
 For each ticket, Claude returns `{needs_docs, types, reason}`, where `types` is any of `user_docs`, `release_notes`, `web_marketing` and `internal_dev`. When `needs_docs` is true, the job posts the ticket link, the types and the reason. When it is false, the job does nothing: no message, no Jira comment, no label.
 
+The documentation team owns the review criteria in [`docs/doc-alerts/ticket-review-criteria.md`](../doc-alerts/ticket-review-criteria.md). The file is plain Markdown: the job sends it to Claude as written, without the editor notes in its `<!-- -->` comment. A pull request that changes it runs the review on the five newest tickets as a dry run. A unit test fails if the file loses one of the four type names.
+
 The watermark, the last reviewed ADFA number, is the file `last-reviewed` on the `doc-alerts-state` branch. The job moves it past a ticket only after that ticket's post succeeds, so a failed run posts no ticket twice and skips none. The first run finds no watermark: it records the newest ticket and posts nothing.
 
 ## Merge post

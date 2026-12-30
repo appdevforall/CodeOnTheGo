@@ -61,6 +61,7 @@ SECTION_CHARS = 3000  # Slack's limit for a section block's text
 TEXT_LIMITS = {"header": 150, "section": SECTION_CHARS}
 MAX_BLOCKS = 50
 
+TRIAGE_CRITERIA = Path(__file__).resolve().parent.parent / "docs/doc-alerts/ticket-review-criteria.md"
 DOC_TYPES = {
 	"user_docs": "User docs and tutorials",
 	"release_notes": "Release notes",
@@ -138,20 +139,6 @@ PROSE_SCHEMA = obj({
 	"tooltips": {"type": "array", "items": obj({"tag": STR, "tier1": STR, "tier2": STR})},
 })
 
-TRIAGE_SYSTEM = """You review new Jira tickets for Code on the Go (CoGo), an Android IDE that runs on the phone. Users write, build, and run Android apps on the device, offline. The documentation team must know early about work that changes what users or developers must read.
-
-Decide if the work in the ticket makes a documentation need, and of which types:
-- user_docs: user docs and tutorials. The work adds or changes a feature, screen, menu, setting, template, plugin capability, workflow, or message that users must understand.
-- release_notes: the work makes a change that users will notice and that a release announcement must tell them about.
-- web_marketing: website and marketing copy. The work adds a capability to promote, or changes the supported devices, the requirements, the distribution, or the product name.
-- internal_dev: internal and developer docs. The work adds or changes a module, a public API, the plugin API, the build or release process, or a team procedure that developers must learn from a document.
-
-Precision is more important than recall, because each alert interrupts a person. Set needs_docs to false when:
-- the work is a refactor, a test, CI, a dependency update, or a cleanup;
-- the work fixes a bug and no user or developer must read about the fix;
-- the ticket does not give enough information to show a documentation need.
-
-When needs_docs is false, types is empty. In reason, write one or two short sentences that a writer can act on: what changes, and where. Write plain text."""
 
 PROSE_SYSTEM = """You write for the documentation team of Code on the Go (CoGo), an Android IDE that runs on the phone. A change merged to the stage branch. The user message gives the facts that a script found (the commit, the Jira tickets, the new strings, and the new tooltip tags), the list of changed files, and the diff. The diff can be cut short.
 
@@ -365,11 +352,16 @@ def adf_text(node):
 	return text + "\n" if kind in ADF_BLOCKS else text
 
 
+def triage_criteria():
+	"""The ticket-review prompt. The doc team edits it as Markdown; their editing notes are HTML comments."""
+	return re.sub(r"<!--.*?-->", "", TRIAGE_CRITERIA.read_text(), flags=re.S).strip()
+
+
 def triage(issue):
 	f = issue["fields"]
 	description = adf_text(f.get("description"))[:20_000]
 	prompt = f"Key: {issue['key']}\nType: {f['issuetype']['name']}\nSummary: {f['summary']}\n\nDescription:\n{description}"
-	return parse_verdict(ask_claude(TRIAGE_MODEL, "low", 4000, TRIAGE_SYSTEM, prompt, VERDICT_SCHEMA))
+	return parse_verdict(ask_claude(TRIAGE_MODEL, "low", 4000, triage_criteria(), prompt, VERDICT_SCHEMA))
 
 
 def ticket_payload(issue, verdict):
