@@ -33,7 +33,28 @@ class JvmModuleOutputIndexingServiceTest {
 	@After
 	fun tearDown() {
 		runCatching { ProjectManagerImpl.getInstance().workspace = null }
-		context.deleteDatabase("jvm_module_output_symbol_index.db")
+		context.deleteDatabase(JvmModuleOutputIndexingService.DB_NAME)
+		context.deleteDatabase(ANDROID_SQLITE_DB_NAME)
+	}
+
+	@Test
+	fun `the file Android's SQLite wrote is deleted and the index opens under its new name`() {
+		// ADFA-7451: an earlier CoGo's index, with a write-ahead log beside it
+		val old = context.getDatabasePath(ANDROID_SQLITE_DB_NAME)
+		old.parentFile!!.mkdirs()
+		old.writeText("index")
+		File(old.path + "-wal").writeText("log")
+		fixtures.installWorkspace(fixtures.androidModule(":lib"))
+		val service = JvmModuleOutputIndexingService(context, IndexingProgressTracker())
+		try {
+			initializeAndAwait(service)
+
+			assertThat(old.exists()).isFalse()
+			assertThat(File(old.path + "-wal").exists()).isFalse()
+			assertThat(context.getDatabasePath(JvmModuleOutputIndexingService.DB_NAME).exists()).isTrue()
+		} finally {
+			service.close()
+		}
 	}
 
 	@Test
@@ -154,5 +175,6 @@ class JvmModuleOutputIndexingServiceTest {
 
 	private companion object {
 		const val MODIFIED_AT = 1_700_000_000_000L
+		const val ANDROID_SQLITE_DB_NAME = "jvm_module_output_symbol_index.db"
 	}
 }

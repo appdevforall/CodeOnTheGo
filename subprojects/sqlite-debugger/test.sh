@@ -8,6 +8,7 @@
 #                     current record layout instead.
 # Then, if a JDK is on PATH (javac, java, jni.h), the JNI layer is built as on a device (no SQLITE_CORE,
 # against a requery-like libsqlite3x.so) and src/test/jni/JniQueryTest.java runs the real query path.
+# That java must not load another SQLite (the flox JDK does); if it does, the script stops (ADFA-7783).
 # Needs gcc, curl, tar and sha256sum.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -53,7 +54,7 @@ run_with () {
 	mkdir "$WORK/$name"
 	build gcc -O1 -g -w -fsanitize="$sanitize" "${DEFS[@]}" -I"$AMAL" -c "$AMAL/sqlite3.c" -o "$WORK/$name/sqlite3.o"
 	build gcc -O1 -g -Wall -Wextra -Werror -fsanitize="$sanitize" -fno-sanitize-recover=all "${DEFS[@]}" \
-		-DSQLITEDBG_TEST -I"$AMAL" -I"$CPP" "$CPP/sqlitedbg.c" "$HERE/src/test/c/sqlitedbg_test.c" "$WORK/$name/sqlite3.o" \
+		-DSQLITEDBG_TEST -I"$AMAL" -I"$CPP" "$CPP/sqlitedbg.c" "$CPP/sqlitedbg_expert.c" "$HERE/src/test/c/sqlitedbg_test.c" "$WORK/$name/sqlite3.o" \
 		-o "$WORK/$name/test" -lpthread -ldl -lm
 	TSAN_OPTIONS=halt_on_error=1 "$WORK/$name/test" ${3:+"${@:3}"}
 }
@@ -75,6 +76,23 @@ run_jni () {
 	local jdk
 	jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
 	[ -f "$jdk/include/jni.h" ] || { echo "# jni: skipped, no jni.h under $jdk"; return 0; }
+	# libsqlite3x.so exports every SQLite symbol, as requery's does, so it must be the only SQLite in
+	# the JVM's global symbol scope. A java whose launcher links another one (nixpkgs' OpenJDK, the
+	# flox JDK: libjli.so -> GTK 3 -> tinysparql -> libsqlite3.so) binds libsqlite3x.so's own calls to
+	# that copy, and the JVM crashes in sqlite3MutexAlloc (ADFA-7783). Without ldd, or when java is
+	# a script rather than the launcher itself, there is no check.
+	local java_bin other
+	java_bin=$(readlink -f "$(command -v java)")
+	other=$(ldd "$java_bin" 2>/dev/null | awk '!/not found/ {
+		for (i = 1; i <= NF; i++) if ($i ~ /(^|\/)libsqlite3\.so(\.[0-9]+)*$/) lib = $i
+	} END { if (lib) print lib }' || true)
+	if [ -n "$other" ]; then
+		echo "# jni: not run (the C tests above passed). $java_bin loads another SQLite at start, $other,"
+		echo "# whose symbols would bind ahead of the test's libsqlite3x.so and crash the JVM (ADFA-7783)."
+		echo "# Run test.sh outside flox with a JDK whose java does not link GTK, such as Ubuntu's"
+		echo "# openjdk-17-jdk-headless: PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:\$PATH $0"
+		exit 1
+	fi
 	echo "# jni"
 	local jni=$HERE/src/test/jni out=$WORK/jni
 	mkdir -p "$out/lib" "$out/classes"
@@ -83,17 +101,20 @@ run_jni () {
 	java_names=$(sed -n 's/.*static native .* \([A-Za-z]*\)(.*/\1/p' "$jni/org/appdevforall/sqlitedebugger/engine/NativeBridge.java" | sort | tr '\n' ' ')
 	[ "$kotlin_names" = "$java_names" ] || { echo "NativeBridge.kt has ($kotlin_names) but the test stub has ($java_names)"; exit 1; }
 	local jinc=(-I"$jdk/include" -I"$jdk/include/linux")
-	# as requery builds it: everything exported, so dlsym finds sqlite3_auto_extension
-	build gcc -O1 -w -shared -fPIC -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -I"$AMAL" \
+	# as requery builds it: everything exported, so dlsym finds sqlite3_auto_extension. FTS5 is on for the shadow
+	# tables of a virtual table (dump), which SQLite builds nothing else with.
+	build gcc -O1 -w -shared -fPIC -DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -I"$AMAL" \
 		"$AMAL/sqlite3.c" -o "$out/lib/libsqlite3x.so" -lpthread -ldl -lm
-	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -fvisibility=hidden -I"$AMAL" -I"$CPP" "${jinc[@]}" \
-		"$CPP/sqlitedbg.c" "$CPP/sqlitedbg_jni.c" -Wl,--version-script="$CPP/sqlitedbg.map" \
+	# SQLITEDBG_JNI_TEST: the test hook in bridge_query (a cancel just before the first step)
+	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -fvisibility=hidden -DSQLITEDBG_TEST -DSQLITEDBG_JNI_TEST -I"$AMAL" -I"$CPP" "${jinc[@]}" \
+		"$CPP/sqlitedbg.c" "$CPP/sqlitedbg_jni.c" "$CPP/sqlitedbg_expert.c" -Wl,--version-script="$CPP/sqlitedbg.map" \
 		-o "$out/lib/libsqlitedbg.so" -lpthread -ldl
 	build gcc -O1 -Wall -Wextra -Werror -shared -fPIC -I"$AMAL" "${jinc[@]}" "$jni/helper.c" \
 		-L"$out/lib" -lsqlite3x -Wl,-rpath,"$out/lib" -o "$out/lib/libhosthelper.so"
 	build javac -d "$out/classes" "$jni/org/appdevforall/sqlitedebugger/engine/NativeBridge.java" \
 		"$jni/org/appdevforall/sqlitedebugger/engine/DebugEngineException.java" "$jni/Helper.java" "$jni/JniQueryTest.java"
-	LD_LIBRARY_PATH="$out/lib" java -Djava.library.path="$out/lib" -cp "$out/classes" JniQueryTest
+	# JniQueryTest's temp directory (its databases, ~80 MB with the 6,000,000-row table) goes under $WORK, which the trap removes
+	LD_LIBRARY_PATH="$out/lib" java -Djava.io.tmpdir="$WORK" -Djava.library.path="$out/lib" -cp "$out/classes" JniQueryTest
 }
 
 if command -v javac >/dev/null && command -v java >/dev/null; then

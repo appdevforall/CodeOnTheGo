@@ -48,6 +48,7 @@ object TooltipTag {
 	const val PREFS_BUILD_RUN = "prefs.buildrun"
 	const val PREFS_TERMUX = "prefs.termux"
 	const val PREFS_GIT = "prefs.git"
+	const val PREFS_SECURITY = "prefs.security"
 	const val PREFS_PLUGIN_MANAGER = "prefs.pluginmanager"
 	const val PREFS_ABOUT = "prefs.about"
 	const val PREFS_DEVOPTIONS = "prefs.devoptions"
@@ -260,6 +261,7 @@ object TooltipTag {
 	const val PROJECT_RECENT_TOP = "project.recent.top"
 	const val PROJECT_INFO_TOOLTIP = "project.recent.info"
 	const val PROJECT_RECENT_RENAME = "project.recent.rename"
+	const val PROJECT_RECENT_DUPLICATE = "project.recent.duplicate"
 	const val PROJECT_OPEN_FOLDER = "project.open.folder"
 
 	const val PROJECT_ITEM_COPYPATH = "project.item.copypath"
@@ -272,6 +274,7 @@ object TooltipTag {
 	const val PROJECT_FOLDER_NEWXML = "project.folder.newxml"
 	const val PROJECT_ITEM_RENAME = "project.item.rename"
 	const val PROJECT_RENAME_DIALOG = "project.rename.dialog"
+	const val PROJECT_DUPLICATE_DIALOG = "project.duplicate.dialog"
 	const val PROJECT_NEW_FOLDER_DIALOG = "project.newfolder.dialog"
 	const val PROJECT_FOLDER_HELP = "project.folder.help"
 	const val PROJECT_FILE_OPENWITH = "project.file.openwith"
