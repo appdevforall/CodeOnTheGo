@@ -61,7 +61,7 @@ SECTION_CHARS = 3000  # Slack's limit for a section block's text
 TEXT_LIMITS = {"header": 150, "section": SECTION_CHARS}
 MAX_BLOCKS = 50
 
-TRIAGE_CRITERIA = Path(__file__).resolve().parent.parent / "docs/doc-alerts/ticket-review-criteria.md"
+DOC_TEAM_DIR = Path(__file__).resolve().parent.parent / "docs/doc-alerts"
 DOC_TYPES = {
 	"user_docs": "User docs and tutorials",
 	"release_notes": "Release notes",
@@ -140,25 +140,22 @@ PROSE_SCHEMA = obj({
 })
 
 
-PROSE_SYSTEM = """You write for the documentation team of Code on the Go (CoGo), an Android IDE that runs on the phone. A change merged to the stage branch. The user message gives the facts that a script found (the commit, the Jira tickets, the new strings, and the new tooltip tags), the list of changed files, and the diff. The diff can be cut short.
+PROSE_CONTRACT = """You write for the documentation team of Code on the Go (CoGo), an Android IDE that runs on the phone. A change merged to the stage branch. The user message gives the facts that a script found (the commit, the Jira tickets, the new strings, and the new tooltip tags), the list of changed files, and the diff. The diff can be cut short.
 
 Return:
-- user_visible: true when the change alters what a CoGo user sees or does: a screen, menu, dialog, message, setting, template, or behavior. False for refactors, tests, CI, build scripts, internal docs, and fixes with no visible effect.
-- description: when user_visible is true, tell how the change alters what users see and do, in at most 120 words. When user_visible is false, an empty string.
-- tooltips: one entry for each tag in tooltip_tags. tier1 is the short text that the tooltip shows first: one or two sentences, at most 25 words. tier2 is the longer text that the tooltip shows after "See more": what the control does, when to use it, and its limits, in at most 80 words.
+- user_visible: true or false, as the style guide below defines it.
+- description: when user_visible is true, the description that the style guide asks for. When user_visible is false, an empty string.
+- tooltips: one entry for each tag in tooltip_tags, with tier1 and tier2 text as the style guide defines them.
 
-Use only the facts and the diff. Do not invent controls, settings, labels, or behavior. Use the labels from the new strings exactly. Write plain text with no HTML and no Markdown, except "- " at the start of a list item. Do not mention people.
+The style guide from the documentation team follows.
 
-Write in ASD-STE100 Simplified Technical English:
-- Use one word for one meaning, and the same word for the same thing each time.
-- Use the active voice.
-- Use only the simple present tense and the simple past tense.
-- Write one instruction in each sentence.
-- Use at most 20 words in an instruction and at most 25 words in a descriptive sentence.
-- Use at most three nouns in a noun cluster.
-- Do not leave out articles, verbs, or the subject to make a sentence shorter.
-- Write about one topic in each paragraph, in at most six sentences.
-- Use a list for three or more steps."""
+{style}
+
+These rules apply always, and they override the style guide:
+- Use only the facts and the diff. Do not invent controls, settings, labels, or behavior.
+- Use the labels from the new strings exactly.
+- Write plain text with no HTML and no Markdown, except "- " at the start of a list item.
+- Do not mention people."""
 
 
 def request(method, url, body=None, headers=None, timeout=60):
@@ -352,9 +349,17 @@ def adf_text(node):
 	return text + "\n" if kind in ADF_BLOCKS else text
 
 
+def doc_team_text(name):
+	"""A prompt part that the doc team edits as Markdown in docs/doc-alerts; their editing notes are HTML comments."""
+	return re.sub(r"<!--.*?-->", "", (DOC_TEAM_DIR / name).read_text(), flags=re.S).strip()
+
+
 def triage_criteria():
-	"""The ticket-review prompt. The doc team edits it as Markdown; their editing notes are HTML comments."""
-	return re.sub(r"<!--.*?-->", "", TRIAGE_CRITERIA.read_text(), flags=re.S).strip()
+	return doc_team_text("ticket-review-criteria.md")
+
+
+def prose_system():
+	return PROSE_CONTRACT.format(style=doc_team_text("merge-post-style.md"))
 
 
 def triage(issue):
@@ -551,7 +556,7 @@ def write_prose(facts, base, head):
 	diff = git("diff", *DIFF_FLAGS, base, head, "--", *MODEL_PATHSPEC)
 	cut = f"\n[The diff stops here: {MAX_DIFF_CHARS} of {len(diff)} characters.]" if len(diff) > MAX_DIFF_CHARS else ""
 	prompt = f"Facts:\n{json.dumps(asdict(facts), indent=1)}\n\nChanged files:\n{stat}\nDiff, without tests and translations:\n{diff[:MAX_DIFF_CHARS]}{cut}"
-	return parse_prose(ask_claude(PROSE_MODEL, "medium", 16000, PROSE_SYSTEM, prompt, PROSE_SCHEMA))
+	return parse_prose(ask_claude(PROSE_MODEL, "medium", 16000, prose_system(), prompt, PROSE_SCHEMA))
 
 
 def tooltip_table(tags, drafts):

@@ -19,7 +19,7 @@ on:
       - .github/workflows/doc-merge-post.yml
       - scripts/doc_alerts.py
       - scripts/test_doc_alerts.py
-      - docs/doc-alerts/ticket-review-criteria.md
+      - docs/doc-alerts/*.md
 
 permissions:
   contents: read

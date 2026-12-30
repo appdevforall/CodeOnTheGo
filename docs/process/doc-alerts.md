@@ -25,7 +25,7 @@ The script reads the pushed range (`before..after`) and finds:
 - New strings: `<string>`, `<plurals>` and `<string-array>` with a valid resource name, added to a `res/values/*.xml`, with file and line. Translations (`values-xx/`), tests and fixtures are left out, and so is a name that the push also removes, because that string moved or changed.
 - New tooltip tags: `const val` lines added to `TooltipTag.kt`, and `tooltipTag = "..."` literals added elsewhere, with file and line.
 
-Claude gets these facts, the list of changed files and the diff without tests and translations, cut at 150,000 characters. It returns whether users see a change, a description in ASD-STE100 Simplified Technical English, and Tier 1 and Tier 2 text for each new tooltip tag. The message shows the tooltips as a monospace table, because no Slack document says that an incoming webhook takes a `table` block.
+Claude gets these facts, the list of changed files and the diff without tests and translations, cut at 150,000 characters. It returns whether users see a change, a description in ASD-STE100 Simplified Technical English, and Tier 1 and Tier 2 text for each new tooltip tag. The documentation team owns the writing guidance (what counts as user-visible, the description, the Tier 1 and Tier 2 lengths, and the ASD-STE100 rules) in [`docs/doc-alerts/merge-post-style.md`](../doc-alerts/merge-post-style.md). The script puts that file inside `PROSE_CONTRACT`, whose fixed rules (plain text, only the facts, the exact string labels) override it, because the Slack message depends on them. The message shows the tooltips as a monospace table, because no Slack document says that an incoming webhook takes a `table` block.
 
 ## Models
 

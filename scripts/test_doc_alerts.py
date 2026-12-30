@@ -201,6 +201,16 @@ class TriageCriteriaTest(unittest.TestCase):
 		self.assertTrue(criteria.startswith("You review new Jira tickets"))
 
 
+	def test_the_merge_prompt_wraps_the_style_guide_in_the_fixed_rules(self):
+		prompt = da.prose_system()
+		self.assertNotIn("<!--", prompt)
+		self.assertNotIn("Notes for editors", prompt)
+		self.assertNotIn("{style}", prompt)
+		style = prompt.index("## What counts as user-visible")
+		self.assertLess(prompt.index("Return:"), style)
+		self.assertLess(style, prompt.index("override the style guide"))
+
+
 class TicketReviewTest(unittest.TestCase):
 	"""ticket_review against fake Jira (ADFA-11 and ADFA-12), Claude (an answer per key) and Slack."""
 
