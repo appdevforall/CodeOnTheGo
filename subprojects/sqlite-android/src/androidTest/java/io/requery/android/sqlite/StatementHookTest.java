@@ -54,6 +54,62 @@ public class StatementHookTest {
 	}
 
 	@Test
+	public void anExceptionAfterABeginOrCommitLeavesNoTransactionOpen() {
+		failAfter("BEGIN EXCLUSIVE;");
+		assertThrows(IllegalStateException.class, () -> db.beginTransaction());
+		SQLiteStatementHook.install(null);
+		assertFalse(db.inTransaction());
+
+		db.beginTransaction();
+		db.execSQL("INSERT INTO t (n) VALUES (1)");
+		db.setTransactionSuccessful();
+		failAfter("COMMIT;");
+		assertThrows(IllegalStateException.class, () -> db.endTransaction());
+		SQLiteStatementHook.install(null);
+		// It was committed all the same
+		assertEquals(1, count());
+		db.beginTransaction();
+		db.endTransaction();
+	}
+
+	@Test
+	public void anExceptionAfterAStatementReachesTheAppAndUndoesNothing() {
+		db.beginTransaction();
+		failAfter("INSERT INTO t (n) VALUES (1)");
+		assertThrows(IllegalStateException.class, () -> db.execSQL("INSERT INTO t (n) VALUES (1)"));
+		SQLiteStatementHook.install(null);
+		assertEquals(1, count());
+		db.setTransactionSuccessful();
+		db.endTransaction();
+		assertEquals(1, count());
+	}
+
+	@Test
+	public void anExceptionAfterAStatementThatRollsBackEndsTheTransaction() {
+		db.beginTransaction();
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public void afterStatement(String databasePath, String sql, long sqlite3, int resultKind, long result, Throwable thrown) {
+				throw new SQLiteFullException("full");
+			}
+
+			@Override
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+				return bindArgs;
+			}
+
+			@Override
+			public boolean rollsBackTransaction(Throwable thrown) {
+				return thrown instanceof SQLiteFullException;
+			}
+		});
+		assertThrows(SQLiteFullException.class, () -> db.execSQL("INSERT INTO t (n) VALUES (1)"));
+		SQLiteStatementHook.install(null);
+		assertEquals(0, count());
+		assertThrows(SQLiteException.class, () -> db.endTransaction());
+	}
+
+	@Test
 	public void anExceptionInPlaceOfACommitOrRollbackEndsTheTransactionWithoutSavingIt() throws Exception {
 		for (boolean commit : new boolean[]{true, false}) {
 			db.beginTransaction();
@@ -178,6 +234,48 @@ public class StatementHookTest {
 	}
 
 	@Test
+	public void everyKindOfStatementGivesItsResultAfterItRan() {
+		recordAfter();
+		db.execSQL("DELETE FROM t");
+		try (SQLiteStatement s = db.compileStatement("INSERT INTO t (n) VALUES (2)")) {
+			assertEquals(1, s.executeInsert());
+		}
+		try (SQLiteStatement s = db.compileStatement("INSERT INTO t (n) VALUES (3), (4)")) {
+			s.execute();
+		}
+		try (SQLiteStatement s = db.compileStatement("UPDATE t SET n = n + 1")) {
+			assertEquals(3, s.executeUpdateDelete());
+		}
+		try (SQLiteStatement s = db.compileStatement("SELECT 5000000000")) {
+			assertEquals(5000000000L, s.simpleQueryForLong());
+		}
+		try (SQLiteStatement s = db.compileStatement("SELECT 'x'")) {
+			assertEquals("x", s.simpleQueryForString());
+		}
+		assertEquals(Arrays.asList("DELETE FROM t 2 0 null", "INSERT INTO t (n) VALUES (2) 3 1 null",
+				"INSERT INTO t (n) VALUES (3), (4) 0 0 null", "UPDATE t SET n = n + 1 2 3 null", "SELECT 5000000000 1 5000000000 null",
+				"SELECT 'x' 0 0 null"), seen);
+		db.execSQL("WITH RECURSIVE s(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM s WHERE n < 3999)"
+				+ " INSERT INTO t SELECT n, zeroblob(1024) FROM s");
+		seen.clear();
+		// Once, though it reads several windows, and with all of its rows
+		try (Cursor c = db.rawQuery("SELECT n, b FROM t", null)) {
+			while (c.moveToNext()) {
+				c.getInt(0);
+			}
+			assertEquals(Collections.singletonList("SELECT n, b FROM t " + SQLiteStatementHook.RESULT_ROWS + " 4003 null"), seen);
+			seen.clear();
+			// Back at the start its rows are not counted again
+			assertTrue(c.moveToFirst());
+			assertEquals(Collections.singletonList("SELECT n, b FROM t 0 0 null"), seen);
+		}
+		seen.clear();
+		SQLiteException e = assertThrows(SQLiteException.class, () -> db.execSQL("INSERT INTO t SELECT abs(-9223372036854775807 - 1), 1"));
+		assertEquals(1, seen.size());
+		assertTrue(seen.get(0), seen.get(0).endsWith(" 0 " + e));
+	}
+
+	@Test
 	public void everyKindOfStatementIsSeenBeforeItRuns() {
 		record();
 		db.execSQL("INSERT INTO t (n) VALUES (?)", new Object[]{1});
@@ -280,6 +378,28 @@ public class StatementHookTest {
 		assertEquals(Arrays.asList("BEGIN EXCLUSIVE;", "COMMIT;", "BEGIN IMMEDIATE;", "ROLLBACK;"), seen);
 	}
 
+	private long count() {
+		try (SQLiteStatement s = db.compileStatement("SELECT count(*) FROM t")) {
+			return s.simpleQueryForLong();
+		}
+	}
+
+	private void failAfter(String failing) {
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public void afterStatement(String databasePath, String sql, long sqlite3, int resultKind, long result, Throwable thrown) {
+				if (sql.equals(failing)) {
+					throw new IllegalStateException(sql);
+				}
+			}
+
+			@Override
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
+				return bindArgs;
+			}
+		});
+	}
+
 	private void record() {
 		SQLiteStatementHook.install(new SQLiteStatementHook() {
 			@Override
@@ -287,6 +407,21 @@ public class StatementHookTest {
 				assertEquals(file.getPath(), databasePath);
 				assertNotEquals(0, sqlite3);
 				seen.add(sql + (bindArgs == null || bindArgs.length == 0 ? "" : " " + Arrays.toString(bindArgs)));
+				return bindArgs;
+			}
+		});
+	}
+
+	private void recordAfter() {
+		SQLiteStatementHook.install(new SQLiteStatementHook() {
+			@Override
+			public void afterStatement(String databasePath, String sql, long sqlite3, int resultKind, long result, Throwable thrown) {
+				assertNotEquals(0, sqlite3);
+				seen.add(sql + " " + resultKind + " " + result + " " + thrown);
+			}
+
+			@Override
+			public Object[] beforeStatement(String databasePath, String sql, Object[] bindArgs, long sqlite3) {
 				return bindArgs;
 			}
 		});

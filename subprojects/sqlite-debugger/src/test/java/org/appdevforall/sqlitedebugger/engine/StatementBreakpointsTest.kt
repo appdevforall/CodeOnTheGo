@@ -26,8 +26,12 @@ class StatementBreakpointsTest {
 		) {
 			val own = arrayOf(*args)
 			appArgs = own
-			ranWith = callback?.invoke(database, sql, own, SQLITE3) ?: own
+			ranWith = callback?.before(database, sql, own, SQLITE3) ?: own
+			callback?.after(SQLITE3, outcome)
 		}
+
+		/** What a statement that ran ends with. */
+		@Volatile var outcome = StatementOutcome(null, 0, null)
 
 		/** The values of the last statement that ran. */
 		@Volatile var ranWith: Array<out Any?>? = null
@@ -532,6 +536,180 @@ class StatementBreakpointsTest {
 
 		assertThat(apps.all { it.finishes() }).isTrue()
 		assertThat(thrown).containsExactly("SELECT 2")
+	}
+
+	@Test
+	fun aStatementCanStopOnceMoreWithItsOutcomeAfterItRan() {
+		breakpoints.add(regex("update"))
+		hook.outcome = StatementOutcome(ResultKind.CHANGED_ROWS, 3, null)
+		val app = onAppThread { hook.run("UPDATE foo SET a = ?", 1L) }
+		val before = awaitPaused().single()
+		assertThat(before.outcome).isNull()
+		breakpoints.edit(before.id, mapOf(0 to 2L))
+		// Its breakpoint going, and the hook with it, does not lose the stop.
+		breakpoints.remove(before.breakpointId)
+		hook.ranWith = null
+		locks.state = WRITING
+
+		breakpoints.resume(before.id, stopAfter = true)
+
+		val after = awaitOutcome()
+		assertThat(after.id).isEqualTo(before.id)
+		assertThat(after.outcome).isEqualTo(hook.outcome)
+		assertThat(after.args).containsExactly(2L)
+		assertThat(after.transaction).isEqualTo(WRITING)
+		assertThat(hook.ranWith).asList().containsExactly(2L)
+		app.join(50)
+		assertThat(app.isAlive).isTrue()
+		assertThrows(IllegalStateException::class.java) { breakpoints.edit(after.id, mapOf(0 to 4L)) }
+
+		// There is no third stop.
+		breakpoints.resume(after.id, stopAfter = true)
+		assertThat(app.finishes()).isTrue()
+		assertThat(hook.callback).isNull()
+	}
+
+	private fun awaitOutcome(): PausedStatement {
+		val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (true) {
+			breakpoints.paused().find { it.outcome != null }?.let { return it }
+			check(System.nanoTime() < end) { "no statement stopped after it ran" }
+			Thread.sleep(2)
+		}
+	}
+
+	@Test
+	fun aStatementStopsAfterOnlyIfAsked() {
+		breakpoints.add(regex("select"))
+		val app = onAppThread { hook.run("SELECT 1") }
+		breakpoints.resume(awaitPaused().single().id)
+		assertThat(app.finishes()).isTrue()
+	}
+
+	@Test
+	fun aStatementThatRanCanStillFailOrHaveItsTransactionAborted() {
+		breakpoints.add(regex("insert"))
+		var thrown: Throwable? = null
+		val sql = "INSERT INTO foo VALUES (1)"
+		var app = onAppThread { thrown = thrownBy(sql) }
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		breakpoints.fail(awaitOutcome().id) { IllegalArgumentException("chosen") }
+		assertThat(app.finishes()).isTrue()
+		assertThat(thrown).isInstanceOf(IllegalArgumentException::class.java)
+
+		locks.state = WRITING
+		app = onAppThread { thrown = thrownBy(sql) ?: return@onAppThread }
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		breakpoints.abortTransaction(awaitOutcome().id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(thrown).isInstanceOf(SQLiteAbortException::class.java)
+		assertThat(locks.calls).contains("abort")
+	}
+
+	@Test
+	fun aBeginThatIsAbortedAfterItRanLeavesNothingToFail() {
+		breakpoints.add(regex("begin"))
+		var thrown: Throwable? = null
+		var next: Throwable? = null
+		val app =
+			onAppThread {
+				thrown = thrownBy("BEGIN EXCLUSIVE;")
+				next = thrownBy("SELECT 1")
+			}
+		val id = awaitPaused().single().id
+		locks.state = WRITING
+		breakpoints.resume(id, stopAfter = true)
+		breakpoints.abortTransaction(awaitOutcome().id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(thrown).isInstanceOf(SQLiteAbortException::class.java)
+		// The session rolls back what is left, so the app's next statement is its own again.
+		assertThat(next).isNull()
+	}
+
+	@Test
+	fun aBeginAbortedBeforeItRanLeavesASavepointsTransactionToFail() {
+		breakpoints.add(regex("begin"))
+		var next: Throwable? = null
+		val app =
+			onAppThread {
+				thrownBy("BEGIN EXCLUSIVE;")
+				next = thrownBy("SELECT 1")
+			}
+		val id = awaitPaused().single().id
+		locks.state = WRITING
+		breakpoints.abortTransaction(id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(next).isInstanceOf(SQLiteAbortException::class.java)
+	}
+
+	@Test
+	fun resumingAllEndsTheStopsToComeAndTheirHook() {
+		val breakpoint = breakpoints.add(regex("select"))
+		var ends: (() -> Unit)? = null
+		val app =
+			onAppThread {
+				val callback = hook.callback!!
+				callback.before("/data/a.db", "SELECT 1", null, SQLITE3)
+				ends = { callback.after(SQLITE3, hook.outcome) }
+			}
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		assertThat(app.finishes()).isTrue()
+		breakpoints.remove(breakpoint.id)
+		assertThat(hook.callback).isNotNull()
+
+		breakpoints.resumeAll()
+
+		assertThat(hook.callback).isNull()
+		assertThat(onAppThread { ends!!() }.finishes()).isTrue()
+	}
+
+	@Test
+	fun resumingAllAtOnceAlsoEndsAStopJustAskedFor() {
+		breakpoints.add(regex("select"))
+		// The gap is short, so more than once
+		repeat(200) {
+			val app = onAppThread { hook.run("SELECT 1") }
+			breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+			breakpoints.resumeAll()
+			// It can have stopped before resumeAll, which then ended the pause itself.
+			assertThat(app.finishes()).isTrue()
+		}
+	}
+
+	@Test
+	fun theStopAfterItRanEndsByItselfToo() {
+		breakpoints.add(regex("select"), autoResumeMs = 500)
+		val app = onAppThread { hook.run("SELECT 1") }
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		awaitOutcome()
+		assertThat(app.finishes()).isTrue()
+		assertThat(breakpoints.paused()).isEmpty()
+	}
+
+	@Test
+	fun aStatementThatEndedUnseenIsForgottenAtTheConnectionsNextOne() {
+		breakpoints.add(regex("select"))
+		val app = onAppThread { hook.callback!!.before("/data/a.db", "SELECT 1", null, SQLITE3) }
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		assertThat(app.finishes()).isTrue()
+
+		val next = onAppThread { hook.run("DELETE FROM foo") }
+		assertThat(next.finishes()).isTrue()
+	}
+
+	@Test
+	fun withoutCodeOnTheGoNothingStopsAfterItRan() {
+		breakpoints.add(regex("select"))
+		val app =
+			onAppThread {
+				val callback = hook.callback!!
+				callback.before("/data/a.db", "SELECT 1", null, SQLITE3)
+				breakpoints.setClientLost(true)
+				callback.after(SQLITE3, hook.outcome)
+			}
+		breakpoints.resume(awaitPaused().single().id, stopAfter = true)
+		assertThat(app.finishes()).isTrue()
+		assertThat(stranded).isEmpty()
 	}
 
 	@Test

@@ -5,8 +5,10 @@ import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.ParameterFragments
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
+import org.appdevforall.sqlitedebugger.engine.ResultKind
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementError
+import org.appdevforall.sqlitedebugger.engine.StatementOutcome
 import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
@@ -145,7 +147,10 @@ class BreakpointTools(
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS. " +
 					"arg_columns has, for each of args, the table.column it is stored in or compared with, or null; arg_sql then has the " +
 					"SQL around it, such as LIMIT ?, with ?2 for the second of several. edited_args (indexes into args) are the values " +
-					"set_statement_args changed.",
+					"set_statement_args changed. outcome is null until the statement has run; after resume_statement with stop_after " +
+					"it has ran_ms, error (the exception the app is about to get, or null) and, if the statement gave a number, one " +
+					"of changed_rows, inserted_row_id (-1: none), rows (how many a query has; not when its cursor goes back to its " +
+					"start) or value (what a query for one number returned).",
 				readOnly = true,
 			) { listBreakpoints() },
 			tool(
@@ -189,14 +194,17 @@ class BreakpointTools(
 				"Changes bound values of a paused statement, which it runs with when it resumes; it stays paused. Only this run " +
 					"changes: the app's own variables do not, and the app is not told. A query uses the new values for all of its " +
 					"rows, also if its cursor is read again. A value keeps the type given here, so \"5\" is TEXT and 5 INTEGER; " +
-					"storage_classes in list_breakpoints has the present ones. Later calls add to earlier ones. The result is the statement as list_breakpoints lists it.",
+					"storage_classes in list_breakpoints has the present ones. Later calls add to earlier ones. " +
+					"The result is the statement as list_breakpoints lists it.",
 				editSchema(),
 				destructive = true,
 			) { setStatementArgs(it) },
 			tool(
 				"resume_statement",
 				"Resume a paused statement",
-				"Lets a paused statement run, with the values from set_statement_args if any. " +
+				"Lets a paused statement run, with the values from set_statement_args if any. With stop_after it pauses again " +
+					"once it has run, before the app gets the result: list_breakpoints then shows it with the same id and its " +
+					"outcome, and resume_statement gives the app that outcome, fail_statement an error in its place. " +
 					"Without id, resumes every paused statement. The breakpoint stays, so the next statement that matches pauses again.",
 				resumeSchema(),
 			) { resumeStatement(it) },
@@ -208,7 +216,11 @@ class BreakpointTools(
 					"SQLiteDatabase.insert() and replace() catch it themselves and return -1. An open " +
 					"transaction stays open, except that full, ioerr and nomem roll it back, as in SQLite: the app loses its changes " +
 					"so far, and what it writes next is saved at once. A COMMIT; that fails rolls back too, with any error. " +
-					"A ROLLBACK; still rolls back. The breakpoint stays, so a retry pauses again.",
+					"A ROLLBACK; still rolls back. The breakpoint stays, so a retry pauses again. " +
+					"A statement that stopped after it ran (outcome in list_breakpoints) has done its work: the app gets the error, but " +
+					"what it changed stays, in the open transaction or, outside one, saved. abort_transaction undoes it in a " +
+					"transaction. After a BEGIN; the new transaction is rolled back. After a COMMIT; the data stays saved, though " +
+					"the app gets the error.",
 				failSchema(),
 				destructive = true,
 			) { failStatement(it) },
@@ -216,7 +228,8 @@ class BreakpointTools(
 				"abort_transaction",
 				"Abort a paused statement's transaction",
 				"For a statement paused inside a transaction: rolls the transaction back at once, which frees the database's lock. The " +
-					"app loses the transaction's changes so far. The statement does not run. It and every later statement of that " +
+					"app loses the transaction's changes so far, also those of a statement that stopped after it ran. One that has not " +
+					"run does not. It and every later statement of that " +
 					"transaction, a commit too, fail with SQLiteAbortException, so an app that carries on saves nothing " +
 					"of it. That ends when the app ends the transaction. An app that does not catch the exception crashes. Outside a " +
 					"transaction, use fail_statement.",
@@ -231,8 +244,8 @@ class BreakpointTools(
 					"the latest ${StatementBreakpoints.MAX_RECORDED} since the app started. dropped counts older ones. " +
 					"Each has the fields of a paused statement in list_breakpoints, with ms_ago " +
 					"in place of paused_ms, and at most " +
-					"${PausedStatement.MAX_RECORDED_CHARS} characters and bytes of its values together. It does not say " +
-					"whether the statement worked.",
+					"${PausedStatement.MAX_RECORDED_CHARS} characters and bytes of its values together. outcome is there only for " +
+					"one recorded after it ran.",
 				JSONObject()
 					.put("type", "object")
 					.put("additionalProperties", false)
@@ -300,7 +313,10 @@ class BreakpointTools(
 
 	private fun resumeSchema(): JSONObject {
 		val schema = idSchema("The paused statement's id, from list_breakpoints. Default: all of them.", required = false)
-		schema.getJSONObject("properties").put("record", prop("boolean", "Also keep a copy for get_recorded_statements. Default false."))
+		schema
+			.getJSONObject("properties")
+			.put("record", prop("boolean", "Also keep a copy for get_recorded_statements. Default false."))
+			.put("stop_after", prop("boolean", "Pause again when the statement has run. Needs id. Default false."))
 		return schema
 	}
 
@@ -413,9 +429,16 @@ class BreakpointTools(
 
 	private fun resumeStatement(args: JSONObject): JSONObject {
 		val record = booleanArg(args, "record")
-		if (args.isNull("id")) return JSONObject().put("resumed", breakpoints.resumeAll(record))
+		val stopAfter = booleanArg(args, "stop_after")
+		if (args.isNull("id")) {
+			if (stopAfter) throw McpToolError("stop_after needs the id of one statement.")
+			return JSONObject().put("resumed", breakpoints.resumeAll(record))
+		}
 		val id = requiredId(args)
-		if (!breakpoints.resume(id, record)) throw notPaused(id)
+		if (stopAfter && breakpoints.paused().any { it.id == id && it.outcome != null }) {
+			throw McpToolError("Statement $id has already run, so it cannot stop after it again.")
+		}
+		if (!breakpoints.resume(id, record, stopAfter)) throw notPaused(id)
 		return JSONObject().put("resumed", 1)
 	}
 
@@ -453,6 +476,8 @@ class BreakpointTools(
 				breakpoints.edit(id, edits, reset)
 			} catch (e: IndexOutOfBoundsException) {
 				throw McpToolError("Statement $id has no value ${e.message}: indexes start at 0, and arg_count says how many there are.")
+			} catch (e: IllegalStateException) {
+				throw McpToolError("Statement $id has already run, so its values can no longer change.")
 			}
 		return encode(statement ?: throw notPaused(id)).put("paused_ms", clock() - statement.pausedAtMs)
 	}
@@ -519,6 +544,25 @@ class BreakpointTools(
 			.put("verb", BreakpointJson.name(a.verb))
 			.put("within", a.within ?: JSONObject.NULL)
 
+	private fun encode(
+		o: StatementOutcome,
+		ranMs: Long,
+	): JSONObject {
+		val outcome =
+			JSONObject()
+				.put("ran_ms", ranMs)
+				.put("error", o.error?.take(DatabaseTools.MAX_TEXT_BYTES) ?: JSONObject.NULL)
+		val key =
+			when (o.kind) {
+				ResultKind.VALUE -> "value"
+				ResultKind.CHANGED_ROWS -> "changed_rows"
+				ResultKind.INSERTED_ROW_ID -> "inserted_row_id"
+				ResultKind.ROWS -> "rows"
+				null -> null
+			}
+		return if (key == null || o.error != null) outcome else outcome.put(key, o.result)
+	}
+
 	private fun encode(s: PausedStatement): JSONObject {
 		val args = s.args.take(MAX_ARGS).map(::sqliteValue)
 		val cut = JSONArray()
@@ -561,6 +605,7 @@ class BreakpointTools(
 			.put("in_transaction", s.transaction.open)
 			.put("holds_write_lock", s.transaction.writes)
 			.put("lock_warning", if (s.transaction.writes) LOCK_WARNING else JSONObject.NULL)
+			.put("outcome", s.outcome?.let { encode(it, s.ranMs) } ?: JSONObject.NULL)
 	}
 
 	/** The value requery binds for [arg] (`SQLiteConnection.bindArguments`): it takes any object. */

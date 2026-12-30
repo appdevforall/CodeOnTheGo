@@ -29,6 +29,8 @@ import androidx.core.os.CancellationSignal;
 import androidx.core.os.OperationCanceledException;
 import io.requery.android.database.CursorWindow;
 
+import java.io.IOException;
+
 /**
  * Provides a single client the ability to use a database.
  *
@@ -625,7 +627,13 @@ public final class SQLiteSession {
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
             bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
-            mConnection.execute(sql, bindArgs, cancellationSignal); // might throw
+            RuntimeException thrown = null;
+            try {
+                mConnection.execute(sql, bindArgs, cancellationSignal); // might throw
+            } catch (RuntimeException ex) {
+                thrown = ex;
+            }
+            SQLiteStatementHook.after(mConnection, sql, SQLiteStatementHook.RESULT_NONE, 0, thrown); // might throw
         } finally {
             releaseConnection(); // might throw
         }
@@ -659,7 +667,15 @@ public final class SQLiteSession {
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
             bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
-            return mConnection.executeForLong(sql, bindArgs, cancellationSignal); // might throw
+            long result = 0;
+            RuntimeException thrown = null;
+            try {
+                result = mConnection.executeForLong(sql, bindArgs, cancellationSignal); // might throw
+            } catch (RuntimeException ex) {
+                thrown = ex;
+            }
+            SQLiteStatementHook.after(mConnection, sql, SQLiteStatementHook.RESULT_VALUE, result, thrown); // might throw
+            return result;
         } finally {
             releaseConnection(); // might throw
         }
@@ -693,7 +709,15 @@ public final class SQLiteSession {
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
             bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
-            return mConnection.executeForString(sql, bindArgs, cancellationSignal); // might throw
+            String result = null;
+            RuntimeException thrown = null;
+            try {
+                result = mConnection.executeForString(sql, bindArgs, cancellationSignal); // might throw
+            } catch (RuntimeException ex) {
+                thrown = ex;
+            }
+            SQLiteStatementHook.after(mConnection, sql, SQLiteStatementHook.RESULT_NONE, 0, thrown); // might throw
+            return result;
         } finally {
             releaseConnection(); // might throw
         }
@@ -729,8 +753,27 @@ public final class SQLiteSession {
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
             bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
-            return mConnection.executeForBlobFileDescriptor(sql, bindArgs,
-                    cancellationSignal); // might throw
+            ParcelFileDescriptor result = null;
+            RuntimeException thrown = null;
+            try {
+                result = mConnection.executeForBlobFileDescriptor(sql, bindArgs,
+                        cancellationSignal); // might throw
+            } catch (RuntimeException ex) {
+                thrown = ex;
+            }
+            try {
+                SQLiteStatementHook.after(mConnection, sql, SQLiteStatementHook.RESULT_NONE, 0, thrown); // might throw
+            } catch (Throwable ex) {
+                if (result != null) {
+                    try {
+                        result.close();
+                    } catch (IOException closeEx) {
+                        ex.addSuppressed(closeEx);
+                    }
+                }
+                throw ex;
+            }
+            return result;
         } finally {
             releaseConnection(); // might throw
         }
@@ -764,8 +807,16 @@ public final class SQLiteSession {
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
             bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
-            return mConnection.executeForChangedRowCount(sql, bindArgs,
-                    cancellationSignal); // might throw
+            int result = 0;
+            RuntimeException thrown = null;
+            try {
+                result = mConnection.executeForChangedRowCount(sql, bindArgs,
+                        cancellationSignal); // might throw
+            } catch (RuntimeException ex) {
+                thrown = ex;
+            }
+            SQLiteStatementHook.after(mConnection, sql, SQLiteStatementHook.RESULT_CHANGED_ROWS, result, thrown); // might throw
+            return result;
         } finally {
             releaseConnection(); // might throw
         }
@@ -799,8 +850,16 @@ public final class SQLiteSession {
         acquireConnection(sql, connectionFlags, cancellationSignal); // might throw
         try {
             bindArgs = SQLiteStatementHook.before(mConnection, sql, bindArgs);
-            return mConnection.executeForLastInsertedRowId(sql, bindArgs,
-                    cancellationSignal); // might throw
+            long result = 0;
+            RuntimeException thrown = null;
+            try {
+                result = mConnection.executeForLastInsertedRowId(sql, bindArgs,
+                        cancellationSignal); // might throw
+            } catch (RuntimeException ex) {
+                thrown = ex;
+            }
+            SQLiteStatementHook.after(mConnection, sql, SQLiteStatementHook.RESULT_INSERTED_ROW_ID, result, thrown); // might throw
+            return result;
         } finally {
             releaseConnection(); // might throw
         }
@@ -856,9 +915,25 @@ public final class SQLiteSession {
                     System.arraycopy(hookArgs, 0, bindArgs, 0, bindArgs.length);
                 }
             }
-            return mConnection.executeForCursorWindow(sql, bindArgs,
-                    window, startPos, requiredPos, countAllRows,
-                    cancellationSignal); // might throw
+            int result = 0;
+            RuntimeException thrown = null;
+            try {
+                result = mConnection.executeForCursorWindow(sql, bindArgs,
+                        window, startPos, requiredPos, countAllRows,
+                        cancellationSignal); // might throw
+            } catch (RuntimeException ex) {
+                if (startPos != 0) {
+                    throw ex;
+                }
+                thrown = ex;
+            }
+            if (startPos == 0) {
+                // Without countAllRows the result is only the rows read so far.
+                SQLiteStatementHook.after(mConnection, sql,
+                        countAllRows ? SQLiteStatementHook.RESULT_ROWS : SQLiteStatementHook.RESULT_NONE,
+                        countAllRows ? result : 0, thrown); // might throw
+            }
+            return result;
         } finally {
             releaseConnection(); // might throw
         }
@@ -924,7 +999,13 @@ public final class SQLiteSession {
             }
             throw ex;
         }
-        mConnection.execute(sql, null, cancellationSignal); // might throw
+        RuntimeException thrown = null;
+        try {
+            mConnection.execute(sql, null, cancellationSignal); // might throw
+        } catch (RuntimeException ex) {
+            thrown = ex;
+        }
+        SQLiteStatementHook.afterTransactionStatement(mConnection, sql, thrown); // might throw
     }
 
     private void acquireConnection(String sql, int connectionFlags,

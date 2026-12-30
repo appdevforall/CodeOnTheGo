@@ -15,6 +15,14 @@ object RequeryStatementHook : StatementHook {
 		}
 	}
 
+	private val KINDS =
+		mapOf(
+			SQLiteStatementHook.RESULT_VALUE to ResultKind.VALUE,
+			SQLiteStatementHook.RESULT_CHANGED_ROWS to ResultKind.CHANGED_ROWS,
+			SQLiteStatementHook.RESULT_INSERTED_ROW_ID to ResultKind.INSERTED_ROW_ID,
+			SQLiteStatementHook.RESULT_ROWS to ResultKind.ROWS,
+		)
+
 	private class Hook(
 		private val callback: StatementCallback,
 	) : SQLiteStatementHook() {
@@ -23,7 +31,16 @@ object RequeryStatementHook : StatementHook {
 			sql: String,
 			bindArgs: Array<Any?>?,
 			sqlite3: Long,
-		) = callback(databasePath, sql, bindArgs, sqlite3)
+		) = callback.before(databasePath, sql, bindArgs, sqlite3)
+
+		override fun afterStatement(
+			databasePath: String,
+			sql: String,
+			sqlite3: Long,
+			resultKind: Int,
+			result: Long,
+			thrown: Throwable?,
+		) = callback.after(sqlite3, StatementOutcome(KINDS[resultKind], result, thrown?.toString()))
 
 		override fun rollsBackTransaction(thrown: Throwable) = StatementError.rollsBackTransaction(thrown)
 	}

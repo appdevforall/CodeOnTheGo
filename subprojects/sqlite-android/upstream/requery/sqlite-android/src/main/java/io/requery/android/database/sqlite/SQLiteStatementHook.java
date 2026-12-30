@@ -8,6 +8,17 @@ package io.requery.android.database.sqlite;
  * <p>A class, not an interface, so a method added here later does not break a debugger built before it.
  */
 public abstract class SQLiteStatementHook {
+    /** What {@link #afterStatement}'s result is: nothing, as the statement gave no number. */
+    public static final int RESULT_NONE = 0;
+    /** The number the app asked the statement for. */
+    public static final int RESULT_VALUE = 1;
+    /** How many rows it changed. */
+    public static final int RESULT_CHANGED_ROWS = 2;
+    /** The rowid of the row it inserted, or -1. */
+    public static final int RESULT_INSERTED_ROW_ID = 3;
+    /** How many rows the query has. Not given when its cursor goes back to the start, which counts none. */
+    public static final int RESULT_ROWS = 4;
+
     private static volatile SQLiteStatementHook sInstalled;
 
     /** Installs the one hook of the process, in place of any earlier one; null removes it. */
@@ -43,6 +54,22 @@ public abstract class SQLiteStatementHook {
         return false;
     }
 
+    /**
+     * Called once a statement that {@link #beforeStatement} let run has ended, still with its connection
+     * and in its transaction. For a query that is when its first window of rows is read and its rows are
+     * counted. An exception thrown here goes to the app in place of the result or of the statement's own
+     * error; it undoes nothing the statement did, except that one thrown for a BEGIN, COMMIT or ROLLBACK
+     * rolls back what is still open, and {@link #rollsBackTransaction} is asked for any other.
+     *
+     * @param sqlite3 as in {@link #beforeStatement}.
+     * @param resultKind one of the RESULT_ constants.
+     * @param result what resultKind says; 0 if the statement failed.
+     * @param thrown what the app gets when this returns, or null if the statement worked.
+     */
+    public void afterStatement(String databasePath, String sql, long sqlite3, int resultKind, long result,
+            Throwable thrown) {
+    }
+
     static Object[] before(SQLiteConnection connection, String sql, Object[] bindArgs) {
         final SQLiteStatementHook hook = sInstalled;
         if (hook == null) {
@@ -52,13 +79,28 @@ public abstract class SQLiteStatementHook {
             return hook.beforeStatement(connection.getDatabasePath(), sql, bindArgs, connection.getSqlite3());
         } catch (Throwable ex) {
             if (hook.rollsBackTransaction(ex)) {
-                try {
-                    connection.execute("ROLLBACK;", null, null);
-                } catch (RuntimeException ignored) {
-                    // No transaction was open.
-                }
+                rollBack(connection);
             }
             throw ex;
+        }
+    }
+
+    /** Throws the statement's own error, if any, unless the hook throws another. */
+    static void after(SQLiteConnection connection, String sql, int resultKind, long result,
+            RuntimeException thrown) {
+        final SQLiteStatementHook hook = sInstalled;
+        if (hook != null) {
+            try {
+                hook.afterStatement(connection.getDatabasePath(), sql, connection.getSqlite3(), resultKind, result, thrown);
+            } catch (Throwable ex) {
+                if (hook.rollsBackTransaction(ex)) {
+                    rollBack(connection);
+                }
+                throw ex;
+            }
+        }
+        if (thrown != null) {
+            throw thrown;
         }
     }
 
@@ -66,6 +108,30 @@ public abstract class SQLiteStatementHook {
         final SQLiteStatementHook hook = sInstalled;
         if (hook != null) {
             hook.beforeStatement(connection.getDatabasePath(), sql, null, connection.getSqlite3());
+        }
+    }
+
+    static void afterTransactionStatement(SQLiteConnection connection, String sql, RuntimeException thrown) {
+        final SQLiteStatementHook hook = sInstalled;
+        if (hook != null) {
+            try {
+                hook.afterStatement(connection.getDatabasePath(), sql, connection.getSqlite3(), RESULT_NONE, 0, thrown);
+            } catch (Throwable ex) {
+                // After a BEGIN the caller takes the exception to mean that no transaction is open.
+                rollBack(connection);
+                throw ex;
+            }
+        }
+        if (thrown != null) {
+            throw thrown;
+        }
+    }
+
+    private static void rollBack(SQLiteConnection connection) {
+        try {
+            connection.execute("ROLLBACK;", null, null);
+        } catch (RuntimeException ignored) {
+            // No transaction was open.
         }
     }
 }

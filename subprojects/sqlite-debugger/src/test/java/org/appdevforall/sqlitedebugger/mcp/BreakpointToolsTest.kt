@@ -12,10 +12,12 @@ import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.PlanStep
 import org.appdevforall.sqlitedebugger.engine.QueryResult
+import org.appdevforall.sqlitedebugger.engine.ResultKind
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementCallback
 import org.appdevforall.sqlitedebugger.engine.StatementExplanation
 import org.appdevforall.sqlitedebugger.engine.StatementHook
+import org.appdevforall.sqlitedebugger.engine.StatementOutcome
 import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
@@ -110,14 +112,72 @@ class BreakpointToolsTest {
 		vararg args: Any?,
 	): Thread {
 		val before = breakpoints.paused().size
-		val app = thread(isDaemon = true, name = "app") { ranWith = callback!!("/data/a.db", sql, arrayOf(*args), 1L) }
+		val app =
+			thread(isDaemon = true, name = "app") {
+				ranWith = callback!!.before("/data/a.db", sql, arrayOf(*args), 1L)
+				callback?.after(1L, outcome)
+			}
 		while (breakpoints.paused().size == before && app.isAlive) Thread.sleep(2)
 		return app
 	}
 
 	@Volatile private var ranWith: Array<Any?>? = null
 
+	@Volatile private var outcome = StatementOutcome(null, 0, null)
+
 	private fun paused(): JSONArray = call("list_breakpoints").getJSONArray("paused")
+
+	private fun awaitOutcome(): JSONObject {
+		while (true) {
+			val s = paused().optJSONObject(0)
+			if (s != null && !s.isNull("outcome")) return s
+			Thread.sleep(2)
+		}
+	}
+
+	@Test
+	fun aStatementStopsAfterItRanWithItsOutcome() {
+		call("set_breakpoint", "sql_pattern" to "foo")
+		for ((kind, key) in mapOf(
+			ResultKind.VALUE to "value",
+			ResultKind.CHANGED_ROWS to "changed_rows",
+			ResultKind.INSERTED_ROW_ID to "inserted_row_id",
+			ResultKind.ROWS to "rows",
+		)) {
+			outcome = StatementOutcome(kind, 5_000_000_000, null)
+			val app = pauseApp("DELETE FROM foo WHERE id = ?", 1L)
+			val first = paused().getJSONObject(0)
+			assertThat(first.isNull("outcome")).isTrue()
+			call("resume_statement", "id" to first.getLong("id"), "stop_after" to true)
+
+			val s = awaitOutcome()
+			assertThat(s.getLong("id")).isEqualTo(first.getLong("id"))
+			val shown = s.getJSONObject("outcome")
+			assertThat(shown.keys().asSequence().toSet()).containsExactly("ran_ms", "error", key)
+			assertThat(shown.getLong(key)).isEqualTo(5_000_000_000)
+			assertThat(shown.isNull("error")).isTrue()
+			val id = s.getLong("id")
+			assertThat(error("resume_statement", "id" to id, "stop_after" to true)).contains("already run")
+			assertThat(error("set_statement_args", "id" to id, "reset" to true)).contains("already run")
+			call("resume_statement", "id" to id, "record" to true)
+			app.join(10_000)
+			assertThat(app.isAlive).isFalse()
+			val recorded = call("get_recorded_statements", "clear" to true).getJSONArray("recorded").getJSONObject(0)
+			assertThat(recorded.getJSONObject("outcome").getLong(key)).isEqualTo(5_000_000_000)
+		}
+	}
+
+	@Test
+	fun aStatementThatFailedShowsItsErrorAndNoResult() {
+		call("set_breakpoint", "sql_pattern" to "foo")
+		outcome = StatementOutcome(ResultKind.CHANGED_ROWS, 0, "SQLiteConstraintException: no")
+		pauseApp("DELETE FROM foo")
+		assertThat(error("resume_statement", "stop_after" to true)).contains("id")
+		call("resume_statement", "id" to paused().getJSONObject(0).getLong("id"), "stop_after" to true)
+		val shown = awaitOutcome().getJSONObject("outcome")
+		assertThat(shown.getString("error")).isEqualTo("SQLiteConstraintException: no")
+		assertThat(shown.has("changed_rows")).isFalse()
+	}
 
 	@Test
 	fun eachBoundValueHasItsColumnOrTheSqlAroundIt() {
@@ -236,7 +296,7 @@ class BreakpointToolsTest {
 		var thrown: Throwable? = null
 		app =
 			thread(isDaemon = true) {
-				thrown = runCatching { callback!!("/data/a.db", "insert into t values (2)", null, 1L) }.exceptionOrNull()
+				thrown = runCatching { callback!!.before("/data/a.db", "insert into t values (2)", null, 1L) }.exceptionOrNull()
 			}
 		while (paused().length() == 0) Thread.sleep(2)
 		s = paused().getJSONObject(0)
@@ -257,7 +317,7 @@ class BreakpointToolsTest {
 		assertThat(error("set_breakpoint", "sql_pattern" to "x", "if_write_locked" to "skip")).contains("use pause or record")
 
 		transaction = TransactionState(open = true, locks = true, writes = true)
-		callback!!("/data/a.db", "insert into t values (?, ?)", arrayOf(7, "x".repeat(9000)), 1L)
+		callback!!.before("/data/a.db", "insert into t values (?, ?)", arrayOf(7, "x".repeat(9000)), 1L)
 		now += 40
 		val listed = call("get_recorded_statements", "clear" to true)
 		assertThat(listed.getLong("dropped")).isEqualTo(0)
@@ -370,7 +430,7 @@ class BreakpointToolsTest {
 
 	private fun failWith(vararg args: Pair<String, Any?>): Throwable {
 		var thrown: Throwable? = null
-		val app = thread(isDaemon = true) { thrown = runCatching { callback!!("/data/a.db", "INSERT", null, 1L) }.exceptionOrNull() }
+		val app = thread(isDaemon = true) { thrown = runCatching { callback!!.before("/data/a.db", "INSERT", null, 1L) }.exceptionOrNull() }
 		while (breakpoints.paused().isEmpty()) Thread.sleep(2)
 		val id = breakpoints.paused().single().id
 		assertThat(call("fail_statement", "id" to id, *args).getLong("failed")).isEqualTo(id)
