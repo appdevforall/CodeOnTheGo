@@ -279,8 +279,9 @@ class PermissionsFragment :
 		recyclerView?.adapter = createAdapter()
 		handlePostOverlayPermissionState()
 		// The startup read fails with EACCES until storage access is granted, so read the flags again.
+		// App scope: leaving onboarding must not cancel the read.
 		if (PermissionsHelper.isStoragePermissionGranted(requireContext())) {
-			viewLifecycleScope.launch { FeatureFlags.refresh() }
+			IDEApplication.instance.coroutineScope.launch { FeatureFlags.refresh() }
 		}
 
 		val allGranted = PermissionsHelper.areAllPermissionsGranted(requireContext())
