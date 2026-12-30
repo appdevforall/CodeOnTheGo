@@ -31,6 +31,8 @@ Anything not set to `"on"` is off, so an empty or malformed file turns on the ov
 adb shell 'echo "{\"CRASH_ON_ICON_LONG_PRESS\": \"on\"}" > /storage/emulated/0/Download/CodeOnTheGo.exp'
 ```
 
+CoGo can read the file only once it has storage access. On a fresh install, experiments stay off until onboarding grants it, so `CRASH_ON_ICON_LONG_PRESS` does nothing on the first onboarding screen.
+
 ## The list: `Experiment`
 
 [`Experiment.kt`](common/src/main/java/org/appdevforall/codeonthego/utils/Experiment.kt) holds one entry per experimental feature. That enum is the complete list. An entry's name is its key in the file, so renaming one turns it off for everyone who had it on.
