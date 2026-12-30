@@ -44,7 +44,7 @@ A failed Jira, Claude or Slack call fails the job, and no partial message goes o
 
 ## Dry run
 
-A pull request that changes either workflow or the script runs both as dry runs with the real secrets: the unit tests, the 5 newest tickets, and the fixed ADFA-3517 merge `a63d9c5a38`. The payloads go to the job log and summary. Nothing goes to Slack, and the watermark is not read or written.
+A pull request that changes either workflow or the script runs both as dry runs with the real secrets: the unit tests, the 5 newest tickets, and the fixed ADFA-3517 merge `a63d9c5a38`. The payloads go to the job log and summary. Nothing goes to Slack, and the watermark is not read or written. That log is public, like this repository, so these payloads show the 5 tickets' summaries to anyone. Scheduled runs log only ticket keys and verdicts, never Jira text.
 
 Locally, `DOC_ALERTS_DRY_RUN=1` prints the payload instead of posting it. `DOC_ALERTS_FAKE_MODEL` replaces every Claude answer with the JSON it holds, so no API key is needed:
 

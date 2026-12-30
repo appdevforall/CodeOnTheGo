@@ -348,7 +348,8 @@ def ticket_review(state, recent):
 	print(f"{len(issues)} ticket(s) to review.")
 	for issue in sorted(issues, key=lambda i: key_number(i["key"])):
 		verdict = triage(issue)
-		print(f"{issue['key']}: {asdict(verdict)}")
+		# The Actions log of this public repository is public; Jira is not, so no ticket text goes there.
+		print(f"{issue['key']}: needs_docs={verdict.needs_docs} types={verdict.types}")
 		if verdict.needs_docs:
 			post(ticket_payload(issue, verdict))
 		if not DRY_RUN:
@@ -531,7 +532,8 @@ def merge_payload(facts, prose, repo):
 def merge_post(base, head, repo):
 	base, head = (git("rev-parse", "--verify", f"{r}^{{commit}}").strip() for r in (base, head))
 	facts = merge_facts(base, head, repo)
-	print(json.dumps(asdict(facts), indent=2))
+	# Jira summaries stay out of the public Actions log.
+	print(json.dumps({**asdict(facts), "jira": [j.key for j in facts.jira]}, indent=2))
 	prose = write_prose(facts, base, head)
 	print(json.dumps(asdict(prose), indent=2))
 	if not (facts.strings or facts.tooltip_tags or prose.user_visible):
