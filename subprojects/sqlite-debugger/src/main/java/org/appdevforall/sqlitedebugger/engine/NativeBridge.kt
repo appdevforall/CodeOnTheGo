@@ -63,6 +63,24 @@ internal object NativeBridge {
 	): Array<Any?>
 
 	/**
+	 * One statement that writes (see [ServerConnection.execute]): its RETURNING rows as [query] returns
+	 * them, then `{changes, last_insert_rowid}`; the rowid is [Long.MIN_VALUE] when the statement inserted
+	 * no row into a rowid table. [names] binds [args] as in [query]. Throws [DebugEngineException].
+	 */
+	@JvmStatic
+	external fun execute(
+		handle: Long,
+		sql: String,
+		args: Array<Any?>,
+		names: Array<ByteArray>?,
+		maxRows: Int,
+		maxTextBytes: Int,
+		maxBlobBytes: Int,
+		maxTotalBytes: Int,
+		deadlineMillis: Long,
+	): Array<Any?>
+
+	/**
 	 * Index suggestions from SQLite's ext/expert for [sqlUtf8] (one or more statements, UTF-8), which is
 	 * prepared but never run, reading [sample] percent of the rows for its estimates:
 	 * `[candidates, then sql, indexes and plan for each statement]`. Throws [DebugEngineException].
@@ -74,6 +92,13 @@ internal object NativeBridge {
 		sample: Int,
 		deadlineMillis: Long,
 	): Array<String?>
+
+	/**
+	 * Interrupts the [query] or [suggestIndexes] running on [handle] from another thread. Returns false, doing
+	 * nothing, when neither is running on it (also before it has registered its call). [execute] is not reached.
+	 */
+	@JvmStatic
+	external fun interrupt(handle: Long): Boolean
 
 	@JvmStatic
 	external fun close(handle: Long)

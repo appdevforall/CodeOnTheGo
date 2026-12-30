@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher shortcut icon. Fixed colors, not theme attributes: the launcher draws it, outside the app's theme, so an attribute
+	such as colorControlNormal has nothing to resolve against and the icon comes out blank (ADFA-3010). -->
+<vector
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:width="48dp"
+	android:height="48dp"
+	android:viewportWidth="48"
+	android:viewportHeight="48">
+	<path
+		android:fillColor="#00BE00"
+		android:pathData="M24,24m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0" />
+	<path
+		android:fillColor="#FFFFFF"
+		android:pathData="M36,26h-10v10h-4V26H12v-4h10V12h4v10h10z" />
+</vector>

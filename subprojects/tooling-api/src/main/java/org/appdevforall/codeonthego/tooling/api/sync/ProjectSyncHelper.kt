@@ -5,6 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import org.appdevforall.codeonthego.project.AndroidModels
+import org.appdevforall.codeonthego.project.Common
 import org.appdevforall.codeonthego.project.FileInfo
 import org.appdevforall.codeonthego.project.GradleModels
 import org.appdevforall.codeonthego.project.SyncMeta
@@ -44,6 +46,15 @@ import kotlin.io.path.pathString
  * @author Akash Yadav
  */
 object ProjectSyncHelper {
+	/** Why [checkSyncNeeded] asks for a sync. */
+	enum class SyncReason {
+		/** The saved model is missing, or no longer describes the project. */
+		SAVED_MODEL_UNUSABLE,
+
+		/** The saved model still describes the project, but names library JARs that are gone. */
+		MISSING_LIBRARY_JARS,
+	}
+
 	/**
 	 * Version of the on-disk project sync files.
 	 *
@@ -308,6 +319,27 @@ object ProjectSyncHelper {
 		}
 
 	/**
+	 * The build variant each Android module was last synced with, by project path, so a sync can keep
+	 * them. Empty when there is no saved model this schema version can read. A variant the build no
+	 * longer has is safe to pass on: the sync falls back to the module's first variant.
+	 *
+	 * @param projectDir The project directory.
+	 */
+	suspend fun savedVariantSelections(projectDir: File): Map<String, String> =
+		withContext(Dispatchers.IO) {
+			if (!areSyncFilesReadable(projectDir) || !isSyncMetaVersionCurrent(syncMetaFileForProject(projectDir))) {
+				return@withContext emptyMap()
+			}
+
+			readGradleBuild(cacheFileForProject(projectDir))
+				.getOrNull()
+				?.subProjectList
+				.orEmpty()
+				.filter { it.hasAndroidProject() && it.androidProject.hasConfiguredVariantName() }
+				.associate { it.path to it.androidProject.configuredVariantName }
+		}
+
+	/**
 	 * Write the Gradle build model. The model files will be written to the root project's
 	 * directory of the provided [org.appdevforall.codeonthego.project.GradleModels.GradleBuild].
 	 *
@@ -483,11 +515,11 @@ object ProjectSyncHelper {
 	 * practice it is the one-time window after a schema bump.
 	 *
 	 * @param projectDir The project directory.
-	 * @return `true` if a sync is needed, `false` otherwise.
+	 * @return why a sync is needed, or `null` if it is not.
 	 */
-	suspend fun checkSyncNeeded(projectDir: File): Boolean {
-		// @devs: add a log statement whenever this function returns `true`
-		// describing why it returns `true`
+	suspend fun checkSyncNeeded(projectDir: File): SyncReason? {
+		// @devs: add a log statement whenever this function returns a reason
+		// describing why
 
 		val syncMetaFile = syncMetaFileForProject(projectDir)
 		val projectCacheFile = cacheFileForProject(projectDir)
@@ -500,7 +532,7 @@ object ProjectSyncHelper {
 				syncMetaFile,
 				projectCacheFile,
 			)
-			return true
+			return SyncReason.SAVED_MODEL_UNUSABLE
 		}
 
 		val stored =
@@ -510,13 +542,13 @@ object ProjectSyncHelper {
 				// sync meta is not available, require sync
 				logger.debug("NEED_SYNC: sync meta file not found")
 				discardSyncFiles(projectDir)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			} catch (err: CancellationException) {
 				throw err
 			} catch (err: Throwable) {
 				logger.warn("NEED_SYNC: failed to read sync metadata file", err)
 				discardSyncFiles(projectDir)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			}
 
 		if (stored.metaVersion != SYNC_META_VERSION) {
@@ -532,7 +564,7 @@ object ProjectSyncHelper {
 				stored.metaVersion,
 			)
 			discardSyncFiles(projectDir)
-			return true
+			return SyncReason.SAVED_MODEL_UNUSABLE
 		}
 
 		// Built only once the cheap version gate has passed: it walks every watched file.
@@ -543,7 +575,7 @@ object ProjectSyncHelper {
 		if (draftFilePaths != storedFilePaths) {
 			// watched files changed, sync required
 			logger.debug("NEED_SYNC: watched files list changed")
-			return true
+			return SyncReason.SAVED_MODEL_UNUSABLE
 		}
 
 		val storedMap = stored.watchedFilesList.associateBy { it.relativePath }
@@ -563,7 +595,7 @@ object ProjectSyncHelper {
 					stored.canonicalPath,
 					draft.canonicalPath,
 				)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			}
 
 			if (draft.size == stored.size && draft.mtime == stored.mtime) {
@@ -586,7 +618,7 @@ object ProjectSyncHelper {
 					"NEED_SYNC: watched file '{}' doesn't have stored checksum",
 					stored.canonicalPath,
 				)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			}
 
 			if (!computedSha.equals(other = stored.sha256, ignoreCase = true)) {
@@ -598,12 +630,149 @@ object ProjectSyncHelper {
 					stored.sha256,
 					computedSha,
 				)
-				return true
+				return SyncReason.SAVED_MODEL_UNUSABLE
 			}
 		}
 
-		return false
+		// Last, because it parses the whole project cache: only a project that would otherwise
+		// reuse its saved model pays for it.
+		val missingJar = findMissingLibraryJar(projectCacheFile)
+		if (missingJar != null) {
+			logger.debug("NEED_SYNC: library JAR named by the saved project model is missing: {}", missingJar)
+			return SyncReason.MISSING_LIBRARY_JARS
+		}
+
+		return null
 	}
+
+	/**
+	 * Find a library JAR the saved project model names that no longer exists but that a sync can
+	 * rebuild offline, for example because Gradle pruned its transforms cache. Reusing such a model
+	 * leaves those libraries out of the symbol index with nothing to say why, so the caller syncs
+	 * instead.
+	 *
+	 * Only a sync that can succeed is worth starting: a failed one delays the open, which then
+	 * falls back to this same model. So only Gradle's transform outputs count (see
+	 * [rebuildableLibraryJarsOf]), which a sync rebuilds from files still on the device.
+	 *
+	 * An unreadable cache yields `null`: [checkSyncNeeded] already ends in a sync or a cache read
+	 * error for it, and a second policy here would only hide which one applies.
+	 *
+	 * @param cacheFile The project cache file.
+	 * @return The first missing JAR in model order, or `null` if none is missing.
+	 */
+	suspend fun findMissingLibraryJar(cacheFile: File): File? =
+		withContext(Dispatchers.IO) {
+			readGradleBuild(cacheFile)
+				.getOrNull()
+				?.let { build -> rebuildableLibraryJarsOf(build).firstOrNull { !it.exists() } }
+		}
+
+	/**
+	 * The library JARs in every module's selected-variant dependencies (Android) or dependencies
+	 * (Java) that a sync rebuilds without the network: files under Gradle's transforms cache
+	 * (`caches/<version>/transforms` or `caches/transforms-N`).
+	 *
+	 * Not counted, because a sync can't create them or needs the network, so every open would
+	 * sync or fail:
+	 * - anything outside the transforms cache: a pruned `modules-2` download, a local
+	 *   `files(...)` JAR, a JAR another task builds, the SDK's boot classpath, a module's own
+	 *   build output;
+	 * - an AAR's compile JARs while its extracted directory is still there (its manifest exists;
+	 *   the JAR may be one the AAR never had), or once the `.aar` itself is gone (rebuilding them
+	 *   would need the download);
+	 * - an external JAR (Android or Java module) whose download is gone from `modules-2` too, or
+	 *   that has no Maven coordinates to find it by (see [hasDownloadedJar]).
+	 *   Gradle prunes unused transform outputs after 7 days and unused downloads after 30, so a
+	 *   project left unopened for a month can lose both.
+	 */
+	private fun rebuildableLibraryJarsOf(build: GradleModels.GradleBuild): Sequence<File> =
+		sequence {
+			for (project in listOf(build.rootProject) + build.subProjectList) {
+				if (project.hasAndroidProject()) {
+					for (library in project.androidProject.variantDependencies.librariesMap.values) {
+						when (library.type) {
+							AndroidModels.LibraryType.ExternalJavaLibrary -> {
+								val jar = File(library.artifactPath)
+								val coordinates = if (library.hasLibraryInfo()) library.libraryInfo else null
+								if (library.hasArtifactPath() && (jar.exists() || hasDownloadedJar(coordinates, jar))) yield(jar)
+							}
+
+							AndroidModels.LibraryType.ExternalAndroidLibrary -> {
+								val data = library.androidLibraryData
+								if (library.hasAndroidLibraryData() &&
+									library.hasArtifactPath() &&
+									File(library.artifactPath).exists() &&
+									!File(data.manifestFilePath).exists()
+								) {
+									data.compileJarFilePathsList.forEach { yield(File(it)) }
+								}
+							}
+
+							else -> {}
+						}
+					}
+				} else if (project.hasJavaProject()) {
+					for (dependency in project.javaProject.dependencyList) {
+						val jar = File(dependency.jarFilePath)
+						val external = dependency.externalLibrary
+						val coordinates =
+							if (dependency.hasExternalLibrary() && external.hasLibraryInfo()) external.libraryInfo else null
+						if (dependency.hasJarFilePath() && (jar.exists() || hasDownloadedJar(coordinates, jar))) yield(jar)
+					}
+				}
+			}
+		}.filter { file ->
+			// Case-insensitive, as the library index matches extensions.
+			val extension = file.extension.lowercase()
+			(extension == "jar" || extension == "aar") && isGradleTransformOutput(file)
+		}
+
+	private val TRANSFORMS_DIR = Regex("""[/\\]caches[/\\](?:transforms-\d+|[^/\\]+[/\\]transforms)[/\\]""")
+
+	/** Whether [file] is under Gradle's transforms cache, which a sync rebuilds offline. */
+	private fun isGradleTransformOutput(file: File): Boolean = TRANSFORMS_DIR.containsMatchIn(file.path)
+
+	/**
+	 * Whether the download that Gradle transformed into [transformed] is still in `modules-2`, so a
+	 * sync can rebuild [transformed] offline. Looked up by the library's Maven [coordinates] under
+	 * the same Gradle user home as [transformed], as the file the transform read:
+	 * `caches/modules-2/files-2.1/<group>/<name>/<version>/<hash>/<input>`.
+	 *
+	 * The saved model records no classifier, so the input's file name comes from [transformed]'s
+	 * own: a transform keeps its input's name, behind a prefix for some (see [transformInputName]).
+	 * That makes a classified (`-jdk8`) or SNAPSHOT (timestamped) input count only when that exact
+	 * file is there, not when the plain `<name>-<version>.jar` or a `-sources` JAR is left beside
+	 * it. A sync would still need the network for a missing input, so anything else doesn't count:
+	 * no coordinates, no file of that name, or a JAR outside the transforms cache. Callers look
+	 * only when [transformed] is missing, so a normal open lists no download directories.
+	 */
+	private fun hasDownloadedJar(
+		coordinates: Common.LibraryInfo?,
+		transformed: File,
+	): Boolean {
+		val match = TRANSFORMS_DIR.find(transformed.path) ?: return false
+		val info = coordinates ?: return false
+		val versionDir =
+			File(transformed.path.substring(0, match.range.first), "caches/modules-2/files-2.1")
+				.resolve(info.group)
+				.resolve(info.name)
+				.resolve(info.version)
+		val inputName = transformInputName(transformed.name)
+		return versionDir.listFiles().orEmpty().any { hashDir -> File(hashDir, inputName).isFile }
+	}
+
+	/**
+	 * Prefixes some transforms put before their input's file name; the rest keep it as is. Jetifier
+	 * writes `jetified-`; `instrumented-` is defensive, since only Gradle's own build-script JARs carry
+	 * it on the J7 and this check never reads those. A name that doesn't match fails safe: no file of
+	 * that name, so no sync.
+	 */
+	private val TRANSFORM_PREFIXES = listOf("jetified-", "instrumented-")
+
+	/** The file name a transform read, given the name of what it wrote. */
+	private fun transformInputName(outputName: String): String =
+		TRANSFORM_PREFIXES.firstOrNull { outputName.startsWith(it) }?.let { outputName.removePrefix(it) } ?: outputName
 
 	/**
 	 * Delete the sync metadata and project model cache files for the given project directory.
@@ -641,7 +810,7 @@ object ProjectSyncHelper {
 				/*
 				 * Creating or opening the lock file fails on a read-only volume, and the re-read
 				 * under the lock can fail on a corrupt file. Callers treat checkSyncNeeded as a
-				 * boolean query and rethrow anything else, so letting either escape would crash
+				 * query and rethrow anything else, so letting either escape would crash
 				 * the project open instead of resyncing it.
 				 */
 				logger.warn("Failed to discard the stale sync files", err)
