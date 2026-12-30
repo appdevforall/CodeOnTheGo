@@ -40,7 +40,7 @@ Claude gets these facts, the list of changed files and the diff without tests an
 | `DOCREQ_ADFA7285_WEBHOOK` | Slack incoming webhook for `#documentation-request` |
 | `JIRA_EMAIL`, `JIRA_API_TOKEN` | Jira, as in `debug.yml` and `stale-experiments.yml` |
 
-Pull request dry runs do not get the webhook, because they never post. The script posts only to a `https://hooks.slack.com/services/` URL, and its error names the variable without its value. It does not follow HTTP redirects, because `urllib` would send the API key and the Jira credentials to the new host. Both workflows pin `actions/checkout` by SHA and `uv` to 0.8.20, the newest version that setup-uv v6.8.0 has a checksum for, because those programs run in the jobs that hold the secrets.
+Pull request dry runs do not get the webhook, because they never post. The script posts only to a `https://hooks.slack.com/services/` URL, and its error names the variable without its value. It does not follow HTTP redirects, because `urllib` would send the API key and the Jira credentials to the new host. Both workflows pin `actions/checkout` and `astral-sh/setup-uv` by SHA, because they run in the jobs that hold the secrets. setup-uv v10 installs the newest `uv` it has a checksum for, verifies the download, and fails the job when it has no checksum.
 
 ## Failures
 
