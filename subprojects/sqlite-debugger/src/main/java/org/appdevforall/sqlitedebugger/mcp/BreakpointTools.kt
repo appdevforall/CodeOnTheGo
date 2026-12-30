@@ -3,6 +3,7 @@ package org.appdevforall.sqlitedebugger.mcp
 import org.appdevforall.sqlitedebugger.StrandedCountdown
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
+import org.appdevforall.sqlitedebugger.engine.EarlyPragmas
 import org.appdevforall.sqlitedebugger.engine.ParameterFragments
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.ResultKind
@@ -150,7 +151,8 @@ class BreakpointTools(
 					"set_statement_args changed. outcome is null until the statement has run; after resume_statement with stop_after " +
 					"it has ran_ms, error (the exception the app is about to get, or null) and, if the statement gave a number, one " +
 					"of changed_rows, inserted_row_id (-1: none), rows (how many a query has; not when its cursor goes back to its " +
-					"start) or value (what a query for one number returned).",
+					"start) or value (what a query for one number returned). " +
+					"pragma_warning, if not null, says that a paused PRAGMA has already changed its setting.",
 				readOnly = true,
 			) { listBreakpoints() },
 			tool(
@@ -211,8 +213,8 @@ class BreakpointTools(
 			tool(
 				"fail_statement",
 				"Make a paused statement fail",
-				"Ends a statement's pause with an error: the statement does not run (but a PRAGMA that sets a flag or a cache size " +
-					"already has), and the app gets the exception Android throws " +
+				"Ends a statement's pause with an error: the statement does not run (but some PRAGMAs already have: see " +
+					"pragma_warning in list_breakpoints), and the app gets the exception Android throws " +
 					"for that SQLite error, with the app's own stack trace. An app that does not catch it crashes; " +
 					"SQLiteDatabase.insert() and replace() catch it themselves and return -1. An open " +
 					"transaction stays open, except that full, ioerr and nomem roll it back, as in SQLite: the app loses its changes " +
@@ -419,7 +421,7 @@ class BreakpointTools(
 		checkRestored()
 		return JSONObject()
 			.put("breakpoints", JSONArray(breakpoints.list().map { encode(it, if (it.restored) restoredChecks[it.id]?.warning else null) }))
-			.put("paused", JSONArray(breakpoints.paused().map { encode(it).put("paused_ms", clock() - it.pausedAtMs) }))
+			.put("paused", JSONArray(breakpoints.paused().map(::encodePaused)))
 	}
 
 	private fun removeBreakpoint(args: JSONObject): JSONObject {
@@ -480,7 +482,7 @@ class BreakpointTools(
 			} catch (e: IllegalStateException) {
 				throw McpToolError("Statement $id has already run, so its values can no longer change.")
 			}
-		return encode(statement ?: throw notPaused(id)).put("paused_ms", clock() - statement.pausedAtMs)
+		return encodePaused(statement ?: throw notPaused(id))
 	}
 
 	private fun editedValue(
@@ -562,6 +564,16 @@ class BreakpointTools(
 				null -> null
 			}
 		return if (key == null || o.error != null) outcome else outcome.put(key, o.result)
+	}
+
+	private fun encodePaused(s: PausedStatement): JSONObject {
+		val setting = if (s.outcome == null) EarlyPragmas.changedBy(s.sql) else null
+		val warning =
+			setting?.let {
+				"SQLite carries out PRAGMA $it while it compiles it, before this pause, so the setting has already changed. " +
+					"fail_statement gives the app an error but does not change it back."
+			}
+		return encode(s).put("paused_ms", clock() - s.pausedAtMs).put("pragma_warning", warning ?: JSONObject.NULL)
 	}
 
 	private fun encode(s: PausedStatement): JSONObject {

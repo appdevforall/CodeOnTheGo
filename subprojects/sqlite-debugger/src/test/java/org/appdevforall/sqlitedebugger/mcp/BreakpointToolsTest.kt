@@ -168,6 +168,25 @@ class BreakpointToolsTest {
 	}
 
 	@Test
+	fun aPragmaThatHasAlreadyTakenEffectIsWarnedAboutUntilItRan() {
+		call("set_breakpoint", "sql_pattern" to "pragma")
+		var app = pauseApp("PRAGMA cache_size = 1234")
+		var statement = paused().getJSONObject(0)
+		assertThat(statement.getString("pragma_warning")).contains("PRAGMA cache_size")
+		call("resume_statement", "id" to statement.getLong("id"), "stop_after" to true)
+		assertThat(awaitOutcome().isNull("pragma_warning")).isTrue()
+		call("resume_statement")
+		app.join(10_000)
+
+		app = pauseApp("PRAGMA user_version = 3")
+		statement = paused().getJSONObject(0)
+		assertThat(statement.has("pragma_warning")).isTrue()
+		assertThat(statement.isNull("pragma_warning")).isTrue()
+		call("resume_statement")
+		app.join(10_000)
+	}
+
+	@Test
 	fun aStatementThatFailedShowsItsErrorAndNoResult() {
 		call("set_breakpoint", "sql_pattern" to "foo")
 		outcome = StatementOutcome(ResultKind.CHANGED_ROWS, 0, "SQLiteConstraintException: no")
