@@ -67,4 +67,20 @@ class AnalyticsManagerConsentTest {
 
 		verify { firebaseAnalytics.setAnalyticsCollectionEnabled(true) }
 	}
+
+	// As in a process that Android restarted: seen on a phone after Instant Hide's exit gesture.
+	@Test
+	fun `no call crashes where Firebase never started`() {
+		every { Firebase.analytics } throws IllegalStateException("Default FirebaseApp is not initialized in this process")
+
+		AnalyticsManager().apply {
+			initialize()
+			trackProjectOpened("/sdcard/project")
+			trackFeatureUsed("editor")
+			trackError("type", "message")
+			setUserProperty("key", "value")
+			trackScreenView("editor")
+			endSession()
+		}
+	}
 }
