@@ -46,7 +46,8 @@ internal fun PopupWindow.watchTouches(
 ) {
 	// Without knowing the popup's own interceptor, setting one could replace it.
 	val current = touchInterceptor().getOrElse { return }
-	setTouchInterceptor(PopupTouches((current as? PopupTouches)?.own ?: current, filter))
+	// Replaces the one from an earlier showing: two would count each finger twice.
+	setTouchInterceptor(PopupTouches(if (current is PopupTouches) current.own else current, filter))
 	// The property for the popup's later updates, the flag for the window about to be added.
 	isSplitTouchEnabled = false
 	getEveryFinger(rootView)

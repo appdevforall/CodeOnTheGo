@@ -237,6 +237,23 @@ class PopupTouchesTest {
 	}
 
 	@Test
+	fun `each finger counts once on a popup shown again, so two do not hide`() {
+		val screen = screen<Activity>()
+		val popup = popup(screen)
+		popup.show(screen)
+		popup.dismiss()
+		val root = popup.show(screen)
+
+		touch(root, MotionEvent.ACTION_DOWN, 0, INSIDE to 50f)
+		touch(root, MotionEvent.ACTION_POINTER_DOWN, 5, INSIDE to 50f, INSIDE + 40f to 50f)
+		touch(root, MotionEvent.ACTION_POINTER_UP, 50, INSIDE to 50f, INSIDE + 40f to 50f)
+		touch(root, MotionEvent.ACTION_UP, 55, INSIDE to 50f)
+		idle()
+
+		assertThat(hides).isEqualTo(0)
+	}
+
+	@Test
 	fun `a popup does not share its fingers with the window behind`() {
 		val screen = screen<Activity>()
 		val popup = popup(screen)
