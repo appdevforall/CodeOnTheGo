@@ -344,7 +344,10 @@ class IDEDebugClientImpl(
 
 	override fun onStrangerCutOff(port: Int) = DebugLauncher.onStrangerCutOff(port)
 
-	override fun onCommand() = TargetRuntimeMessages.wakeApp()
+	// Only while the app is held: Android ends an app that it froze itself and that then gets a call.
+	override fun onCommand() {
+		if (DebugLauncher.current?.isHeld == true) TargetRuntimeMessages.wakeApp()
+	}
 
 	override fun onAttach(client: RemoteClient) = synchronized(attachLock) { attach(client) }
 
@@ -411,7 +414,14 @@ class IDEDebugClientImpl(
 
 	private fun disconnect(client: RemoteClient) {
 		logger.debug("onDisconnect: client={}", client)
-		if (client !in clients) return
+		if (client !in clients) {
+			// The VM of an editor that Android has destroyed: its stops came to this one, so its end does too.
+			if (clients.isEmpty() && connectionState != DebuggerConnectionState.DETACHED) {
+				breakpoints.unhighlightHighlightedLocation()
+				connectionState = DebuggerConnectionState.DETACHED
+			}
+			return
+		}
 		session?.onVmDisconnected()
 		if (session === DebugLauncher.current) TargetRuntimeMessages.forgetApp()
 		breakpoints.unhighlightHighlightedLocation()

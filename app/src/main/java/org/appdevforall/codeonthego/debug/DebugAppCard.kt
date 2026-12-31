@@ -23,6 +23,7 @@ object DebugAppCard {
 
 	// Not from 0: a card that Android restored in a new process still has the id of the old one.
 	private var pendingId = Random.nextInt()
+	private var dismissedId: Int? = null
 
 	fun state(
 		context: Context,
@@ -86,12 +87,16 @@ object DebugAppCard {
 		return answer.await()
 	}
 
-	/** Answers a waiting card with no, so that its launch ends. The card itself then only closes. */
+	/** Answers a waiting card with no, so that its launch ends. The card closes when it comes to the front again. */
 	suspend fun dismiss() =
 		withContext(Dispatchers.Main.immediate) {
+			if (pending != null) dismissedId = pendingId
 			pending?.complete(false)
 			pending = null
 		}
+
+	/** Whether another launch has taken the place of the one that opened the card. */
+	internal fun isDismissed(request: Int) = request == dismissedId
 
 	/** Called by the card. Returns false when no launch waits, as after CoGo was killed while Settings was in front. */
 	internal fun answer(

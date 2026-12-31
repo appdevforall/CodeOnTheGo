@@ -54,11 +54,12 @@ class DebugAppCardLaunchTest {
 
 	@After
 	fun tearDown() {
-		unmockkAll()
 		runBlocking { DebugAppCard.dismiss() }
 		scope.cancel()
-		// The launcher outlives this test: a launch left here would refuse the app of a later test.
+		// The launcher outlives this test: a launch left here would refuse the app or the launch of a later test.
+		assertThat(await { !DebugLauncher.isLaunching }).isTrue()
 		current.set(null, null)
+		unmockkAll()
 	}
 
 	@Test
@@ -77,6 +78,25 @@ class DebugAppCardLaunchTest {
 
 		assertThat(finishing).isTrue()
 		controller.destroy()
+	}
+
+	@Test
+	fun `a card closes when another launch went on without it, but not when that launch asks again`() {
+		for (askAgain in listOf(true, false)) {
+			scope.launch { DebugAppCard.ask(context, "com.example") }
+			val controller = Robolectric.buildActivity(DebugAppActivity::class.java, nextCard()).setup()
+			runBlocking { DebugAppCard.dismiss() }
+
+			controller.pause()
+			if (askAgain) {
+				scope.launch { DebugAppCard.ask(context, "com.example") }
+				controller.newIntent(nextCard())
+			}
+			controller.resume()
+
+			assertThat(controller.get().isFinishing).isEqualTo(!askAgain)
+			controller.pause().stop().destroy()
+		}
 	}
 
 	@Test

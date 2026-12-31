@@ -121,15 +121,9 @@ internal abstract class EventRequestSpec(
 		logger.debug("matching ref types: {}", matchingRefTypes)
 		val resolved = resolveAgainstClasses(vm, matchingRefTypes)
 
-		// we don't traverse over all classes if resolved == null
-		// this is because when we use WADB with system's libjdwp.so, the debugger agent
-		// is attached even before the application classes are loaded. As a result,
-		// a breakpoint spec that was added to the classes which are loaded in the very
-		// early stages of the app launch, resolved will always be null and we'll
-		// always have to traverse over all classes to resolve the breakpoint. That
-		// would be a problem because depending the size of the application,
-		// there could be thousands of classes, which in turn may result in
-		// longer app launch times when launched in debug mode.
+		// We don't look through all classes if resolved == null. At the start of the app only its
+		// Application, and what that has used so far, are loaded, so most breakpoints find nothing here,
+		// and there can be thousands of classes: that would make each debug launch slower.
 
 		// also, if we can't resolve the class at this point, then it's probably
 		// not loaded, so it's better to lazily create the breakpoint in the VM
@@ -142,26 +136,20 @@ internal abstract class EventRequestSpec(
 		vm: VirtualMachine,
 		classes: List<ReferenceType>,
 	): EventRequest? {
-		var sourceMatchedWithoutLine = false
+		val withoutLine = mutableListOf<ReferenceType>()
+		resolved = classes.firstNotNullOfOrNull { resolveIn(vm, it, withoutLine) }
 
-		classes.firstOrNull { refType ->
-			if (refSpec.matches(vm, refType)) {
-				resolved =
-					try {
-						resolveEventRequest(vm, refType)
-					} catch (err: LineNotFoundException) {
-						// Another class from the same file may still carry the line: a Kotlin file
-						// compiles to many, and its lambdas load lazily. Only the deferred path can
-						// tell "not yet" from "never".
-						sourceMatchedWithoutLine = true
-						null
-					}
-			}
-
-			resolved != null
+		if (resolved == null && withoutLine.isNotEmpty()) {
+			// A class inside one of these can have the line and be loaded already, such as a callback that
+			// the Application's constructor made before the debugger attached. No prepare event comes for it.
+			resolved =
+				withoutLine
+					.flatMap { it.nestedTypes() }
+					.filter { it.isPrepared }
+					.firstNotNullOfOrNull { resolveIn(vm, it, mutableListOf()) }
 		}
 
-		if (resolved == null && sourceMatchedWithoutLine) {
+		if (resolved == null && withoutLine.isNotEmpty()) {
 			logger.warn(
 				"no prepared class from {} carries this line; waiting for one that does",
 				refSpec,
@@ -169,6 +157,23 @@ internal abstract class EventRequestSpec(
 		}
 
 		return resolved
+	}
+
+	/** Null for a class of another file, and for one without the line, which is added to [withoutLine]. */
+	private fun resolveIn(
+		vm: VirtualMachine,
+		refType: ReferenceType,
+		withoutLine: MutableList<ReferenceType>,
+	): EventRequest? {
+		if (!refSpec.matches(vm, refType)) return null
+		return try {
+			resolveEventRequest(vm, refType)
+		} catch (err: LineNotFoundException) {
+			// Another class from the same file may still carry the line: a Kotlin file compiles to many,
+			// and its lambdas load lazily. Only the deferred path can tell "not yet" from "never".
+			withoutLine += refType
+			null
+		}
 	}
 
 	@Synchronized

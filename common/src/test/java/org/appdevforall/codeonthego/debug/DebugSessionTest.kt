@@ -258,10 +258,12 @@ class DebugSessionTest {
 		val session = session(app)
 
 		launch(session)
-		waitFor { app.holds.firstOrNull() }
+		assertThat(session.isHeld).isFalse()
+		waitFor { true.takeIf { session.isHeld } }
 		assertThat(hold.closed).isEqualTo(0)
 
 		session.onVmDisconnected()
+		assertThat(session.isHeld).isFalse()
 
 		// The keep-alive thread may still be storing it; it then closes it itself.
 		waitFor { hold.closed.takeIf { it > 0 } }
