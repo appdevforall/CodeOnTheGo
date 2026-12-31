@@ -923,8 +923,6 @@
 
 	<!-- Connected to <VM-name> (<VM-version>) -->
 	<string name="debugger_state_connected">Tersambung ke %1$s (%2$s)</string>
-	<string name="debugger_state_not_paired">Aplikasi belum diinstal. Ketuk tombol debugger untuk memulai penyambungan ADB nirkabel.</string>
-	<string name="debugger_state_not_connected">Aplikasi berhasil diinstal. Ketuk tombol debugger untuk mem-build dan menginstal versi debug.</string>
 
 	<string name="debugger_value_unavailable">&lt;tidak tersedia&gt;</string>
 	<string name="debugger_value_error">&lt;ada kesalahan&gt;</string>
@@ -1355,7 +1353,6 @@
 
 	<!-- Error message displayed when the debugger feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
-	<string name="err_debugger_requires_a11">Debugger memerlukan Android 11 atau versi yang lebih baru agar dapat berfungsi.</string>
 
 	<!-- Error message displayed when the profiler feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->

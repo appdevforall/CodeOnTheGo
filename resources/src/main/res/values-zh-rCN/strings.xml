@@ -799,8 +799,6 @@
 
 	<!-- Connected to <VM-name> (<VM-version>) -->
 	<string name="debugger_state_connected">已连接到 %1$s（%2$s）</string>
-	<string name="debugger_state_not_paired">应用未配对 点击调试器按钮开始无线 ADB 配对 </string>
-	<string name="debugger_state_not_connected">应用已成功配对 点击调试器按钮构建并安装可调试版本 </string>
 
 	<string name="debugger_value_unavailable">&lt;不可用&gt;</string>
 	<string name="debugger_value_error">&lt;错误&gt;</string>
@@ -1140,7 +1138,6 @@
 
 	<!-- Error message displayed when the debugger feature is accessed on a device running an Android version older than
 		11, as it's a requirement. -->
-	<string name="err_debugger_requires_a11">调试器需要 Android 11 或更高版本才能运行 </string>
 	<string name="err_profiler_requires_a11">分析器需要 Android 11 或更高版本才能运行</string>
 
 	<!-- Title of the dialog shown to ask the user to complete the pairing process -->
