@@ -33,6 +33,11 @@ object DebugLauncher {
 	var current: DebugSession? = null
 		private set
 
+	/** The app of [current]. Outlives the editor that launched it. */
+	@Volatile
+	var currentPackage: String? = null
+		private set
+
 	private val launching = Mutex()
 	private val strangerReported = AtomicBoolean()
 
@@ -112,6 +117,7 @@ object DebugLauncher {
 				listenPort = JdwpOptions::activeJdwpPort,
 				replacePrevious = {
 					current?.end()
+					currentPackage = packageName
 					current = session
 				},
 				wakeForMessages = { IDEDebugClientImpl.getInstance()?.wakeForMessages() },

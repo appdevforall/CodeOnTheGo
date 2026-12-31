@@ -107,7 +107,13 @@ class DebugSession(
 
 	private val lock = Any()
 	private val attached = CompletableDeferred<Unit>()
+
+	@Volatile
 	private var keepAlive: AutoCloseable? = null
+
+	/** Whether CoGo holds the app's process, so that Android does not freeze it. */
+	val isHeld: Boolean
+		get() = keepAlive != null
 
 	suspend fun launch(): Result {
 		val failure =

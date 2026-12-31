@@ -52,7 +52,7 @@ internal class JDWPListenerThread(
 				}
 			if (!slots.tryAcquire()) {
 				logger.warn("Too many connections; closed the one from port {}", socket.port)
-				socket.close()
+				close(socket)
 				continue
 			}
 			thread(name = "JDWPConnection-${socket.port}", isDaemon = true) {
@@ -72,7 +72,7 @@ internal class JDWPListenerThread(
 		val cutOff =
 			watch.schedule(limit.inWholeMilliseconds) {
 				silent.set(true)
-				socket.close()
+				close(socket)
 			}
 		val accepted = AtomicBoolean()
 		try {
@@ -84,11 +84,20 @@ internal class JDWPListenerThread(
 			logger.warn("The connection from port {} is not an app to debug, or failed", socket.port, e)
 		} finally {
 			cutOff.cancel()
-			if (!accepted.get()) socket.close()
+			if (!accepted.get()) close(socket)
 			if (silent.get()) {
 				logger.warn("Cut off the connection from port {}: it stayed silent for {}", socket.port, limit)
 				onSilent(socket.port)
 			}
+		}
+	}
+
+	// An exception would end the timer or this listener, and with it the port for every later app.
+	private fun close(socket: Socket) {
+		try {
+			socket.close()
+		} catch (e: IOException) {
+			logger.warn("Closing the connection from port {} failed", socket.port, e)
 		}
 	}
 

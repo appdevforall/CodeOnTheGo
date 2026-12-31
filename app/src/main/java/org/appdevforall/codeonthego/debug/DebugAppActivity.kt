@@ -94,6 +94,11 @@ class DebugAppActivity : IDEActivity() {
 	override fun onResume() {
 		super.onResume()
 		if (!::targetPackage.isInitialized) return
+		// Here and not in onStart: a new request for this card comes in between.
+		if (DebugAppCard.isDismissed(request)) {
+			finish()
+			return
+		}
 		render(DebugAppCard.state(this, targetPackage))
 		loadLabel(targetPackage)
 	}

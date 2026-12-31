@@ -89,6 +89,29 @@ class IDEDebugClientEndTest {
 		}
 	}
 
+	@Test
+	fun `the end of an app that an editor before this one attached is shown`() {
+		// Its stops came to this editor.
+		state.value = DebuggerConnectionState.AWAITING_BREAKPOINT
+
+		client.onDisconnect(session())
+
+		assertThat(state.value).isEqualTo(DebuggerConnectionState.DETACHED)
+	}
+
+	@Test
+	fun `a command wakes the app only while CoGo holds it`() {
+		var held = false
+		every { DebugLauncher.current } returns mockk { every { isHeld } answers { held } }
+
+		client.onCommand()
+		verify(exactly = 0) { TargetRuntimeMessages.wakeApp() }
+
+		held = true
+		client.onCommand()
+		verify(exactly = 1) { TargetRuntimeMessages.wakeApp() }
+	}
+
 	/** Two sessions of one app have the same values. */
 	private fun session() = RemoteClient("app", "1", RemoteClientCapabilities(true, true, true, true, true, true), adapter)
 }

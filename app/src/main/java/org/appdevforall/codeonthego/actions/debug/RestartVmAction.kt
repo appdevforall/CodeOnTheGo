@@ -34,6 +34,7 @@ class RestartVmAction(
 			}
 			return
 		}
-		DebugLauncher.launch(context, client.debugeePackage)
+		// Not the editor's package first: that is already the next one when its launch was cancelled.
+		DebugLauncher.launch(context, DebugLauncher.currentPackage ?: client.debugeePackage)
 	}
 }

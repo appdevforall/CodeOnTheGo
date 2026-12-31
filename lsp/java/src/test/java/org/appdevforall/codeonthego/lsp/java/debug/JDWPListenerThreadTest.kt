@@ -14,8 +14,11 @@ import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.net.Socket
 import java.net.SocketException
 import java.nio.ByteBuffer
@@ -80,6 +83,31 @@ class JDWPListenerThreadTest {
 		greeting.assertClosed()
 
 		startApp()
+		assertThat(vms.poll(30, SECONDS)).isNotNull()
+	}
+
+	@Test
+	fun `an error while a silent stranger is cut off does not keep the app out`() {
+		// Connected at both ends, so that a read waits.
+		val nothing = PipedInputStream(PipedOutputStream())
+		val broken =
+			object : Socket() {
+				override fun getInputStream() = nothing
+
+				override fun getOutputStream() = ByteArrayOutputStream()
+
+				override fun close(): Unit = throw IOException("broken")
+			}
+		val listener =
+			mockk<ListenerState> {
+				every { isListening } answers { state.isListening }
+				every { accept() } returns broken andThenAnswer { state.accept() }
+			}
+		listen(limit = 1.seconds, listener = listener)
+		Thread.sleep(2_000)
+
+		startApp()
+
 		assertThat(vms.poll(30, SECONDS)).isNotNull()
 	}
 
@@ -201,10 +229,11 @@ class JDWPListenerThreadTest {
 
 	private fun listen(
 		limit: Duration,
+		listener: ListenerState = state,
 		attach: () -> Unit = {},
 		accept: () -> Boolean = { true },
 	) = JDWPListenerThread(
-		listener = state,
+		listener = listener,
 		createVm = Bootstrap.virtualMachineManager()::createVirtualMachine,
 		onConnect = { vm, _, accepted ->
 			if (accept() && accepted()) {
