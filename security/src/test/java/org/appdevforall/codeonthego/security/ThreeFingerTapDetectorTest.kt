@@ -18,8 +18,11 @@
 package org.appdevforall.codeonthego.security
 
 import android.content.Context
+import android.os.Build
 import android.view.MotionEvent
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -200,6 +203,50 @@ class ThreeFingerTapDetectorTest {
 		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 40, landed, actionIndex = 3))
 		detector.onTouchEvent(event(MotionEvent.ACTION_UP, 0, 250, landed.take(1)))
 		assertThat(detections).isEqualTo(1)
+	}
+
+	/**
+	 * Fingers [ids] of a tap in an app window that the phone draws at two thirds of its size, as a floating
+	 * window on an OPPO CPH2471 is: a view coordinate counts 1.5 for each pixel of the screen, and a raw one 1.
+	 * Mocked, because Robolectric scales the raw ones too.
+	 */
+	private fun inScaledWindow(
+		action: Int,
+		time: Long,
+		ids: List<Int>,
+		index: Int = 0,
+	): MotionEvent =
+		mockk {
+			val onScreen = listOf(220f, 420f, 620f)
+			every { actionMasked } returns action
+			every { actionIndex } returns index
+			every { pointerCount } returns ids.size
+			every { downTime } returns 0
+			every { eventTime } returns time
+			every { getPointerId(any()) } answers { ids[firstArg()] }
+			every { getX(any()) } answers { 1.5f * (onScreen[ids[firstArg()]] - 120f) }
+			every { getRawX(any()) } answers { onScreen[ids[firstArg()]] }
+			every { x } returns 1.5f * (onScreen[ids[0]] - 120f)
+			every { rawX } returns onScreen[ids[0]]
+			every { getY(any()) } returns 600f
+			every { getRawY(any()) } returns 938f
+			every { y } returns 600f
+			every { rawY } returns 938f
+		}
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.Q])
+	fun `in a window drawn smaller, a tap counts though the first finger lifts first`() {
+		var detected = false
+		val detector = GestureDetectorHelper.ThreeFingerTapDetector(context) { detected = true }
+		detector.onTouchEvent(inScaledWindow(MotionEvent.ACTION_DOWN, 0, listOf(0)))
+		detector.onTouchEvent(inScaledWindow(MotionEvent.ACTION_POINTER_DOWN, 5, listOf(0, 1), index = 1))
+		detector.onTouchEvent(inScaledWindow(MotionEvent.ACTION_POINTER_DOWN, 10, listOf(0, 1, 2), index = 2))
+		detector.onTouchEvent(inScaledWindow(MotionEvent.ACTION_POINTER_UP, 100, listOf(0, 1, 2)))
+		detector.onTouchEvent(inScaledWindow(MotionEvent.ACTION_MOVE, 110, listOf(1, 2)))
+		detector.onTouchEvent(inScaledWindow(MotionEvent.ACTION_POINTER_UP, 120, listOf(1, 2)))
+		detector.onTouchEvent(inScaledWindow(MotionEvent.ACTION_UP, 130, listOf(2)))
+		assertThat(detected).isTrue()
 	}
 
 	@Test

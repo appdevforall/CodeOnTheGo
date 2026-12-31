@@ -90,9 +90,9 @@ Some phones have three-finger gestures of their own, such as a screenshot swipe 
 away from the app as the third finger lands (seen on an OPPO CPH2471, ColorOS). The app gets a cancel and never sees
 the fingers lift, so the detector counts that cancel as the tap: hide, exit and the rehearsal work with the phone's
 gestures on. It counts only while all three fingers are still down within 16 dp of where they landed, so a phone that
-waits for the swipe before it takes the touch does not hide by it, and neither does a palm. The price is that on a
-phone that takes the touch at once, the phone's own three-finger gesture, made over the IDE, hides too, and made twice
-in a row over the game, exits.
+takes the touch later in the swipe does not hide by it. The price is that on a phone that takes the touch sooner, the
+phone's own three-finger gesture, made over the IDE, hides too, and made twice in a row over the game, exits. A palm
+that the phone rejects while three parts of it rest on the screen hides as well.
 A phone could also keep the third finger from the app altogether. No API tells, so Instant Hide turns on only once the
 user has made both gestures in the rehearsal (Practice, below).
 With touch exploration on (`isTouchExplorationOn`), as with TalkBack, the switch asks first: the screen
