@@ -102,7 +102,7 @@ typedef struct conn_state {
 	int own_statement;  // the extension's, on the app's connection: not an event
 	// sqlitedbg_begin_undo's savepoint: none, one in the app's transaction, or one that began a transaction itself.
 	enum { UNDO_NONE, UNDO_NESTED, UNDO_ALONE } undo;
-	enum { GUEST_NONE, GUEST_READS, GUEST_WRITES } guest;  // sqlitedbg_begin_guest
+	enum { GUEST_NONE, GUEST_READS, GUEST_WRITES, GUEST_EVALUATES } guest;  // sqlitedbg_begin_guest, sqlitedbg_begin_expression
 	int guest_in_transaction;     // when it began
 	int guest_ended_transaction;  // until sqlitedbg_abort_transaction
 	int tracks_changes, has_changes_table;
@@ -750,6 +750,7 @@ static const int k_writable = 1;
 // On an app connection. It lets everything through, except while sqlitedbg_table_access prepares or a guest runs.
 static int access_authorizer(void *p, int action, const char *a1, const char *a2, const char *db, const char *within) {
 	conn_state *cs = (conn_state *)p;
+	if (cs->guest == GUEST_EVALUATES) return action == SQLITE_SELECT || action == SQLITE_FUNCTION ? SQLITE_OK : SQLITE_DENY;
 	if (cs->guest) return server_authorizer(cs->guest == GUEST_WRITES ? (void *)&k_writable : NULL, action, a1, a2, db, within);
 	if (!cs->access_fn) return SQLITE_OK;
 	int verb;
@@ -1177,6 +1178,17 @@ int sqlitedbg_begin_guest(sqlite3 *db, int writes) {
 	}
 	cs->guest_in_transaction = !sqlite3_get_autocommit(db) && cs->undo != UNDO_ALONE;
 	cs->guest = writes ? GUEST_WRITES : GUEST_READS;
+	cs->own_statement = 1;
+	return SQLITE_OK;
+}
+
+int sqlitedbg_begin_expression(sqlite3 *db) {
+	conn_state *cs = find_connection(db);
+	if (!cs) return SQLITE_NOTFOUND;
+	int rc = need_authorizer(cs);
+	if (rc != SQLITE_OK) return rc;
+	cs->guest_in_transaction = 0;
+	cs->guest = GUEST_EVALUATES;
 	cs->own_statement = 1;
 	return SQLITE_OK;
 }

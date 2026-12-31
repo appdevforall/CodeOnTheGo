@@ -156,6 +156,30 @@ class StatementBreakpointsTest {
 		val PLAN = listOf(PlanStep(2, 0, "SCAN foo"))
 	}
 
+	private class FakeExpressionSql : ExpressionSql {
+		val calls = CopyOnWriteArrayList<List<Any?>>()
+
+		/** Of the values. */
+		@Volatile var answer: (List<Any?>) -> Boolean = { true }
+
+		override fun evaluate(
+			sqlite3: Long,
+			sql: String,
+			args: List<Any?>,
+		): Boolean {
+			check(sqlite3 == SQLITE3)
+			calls += args
+			return answer(args)
+		}
+
+		override fun columnType(
+			sqlite3: Long,
+			table: String,
+			column: String,
+		) = if (table == "bar" && column == "price") "REAL" else null
+	}
+
+	private val expressions = FakeExpressionSql()
 	private val locks = FakeLocks()
 	private val transactionSql = FakeTransactionSql()
 	private val hook = FakeHook()
@@ -220,6 +244,7 @@ class StatementBreakpointsTest {
 			clientWaitMs = 200,
 			locks = locks,
 			transactionSql = transactionSql,
+			expressions = expressions,
 		)
 	private val columnsAsked = CopyOnWriteArrayList<Pair<String, Int>>()
 	private var parameterColumns: () -> List<ParameterColumn?> = { emptyList() }
@@ -271,6 +296,115 @@ class StatementBreakpointsTest {
 		assertThat(app.finishes()).isTrue()
 		assertThat(breakpoints.paused()).isEmpty()
 		assertThat(breakpoints.resume(paused.id)).isFalse()
+	}
+
+	@Test
+	fun anExpressionDecidesWhichValuesPause() {
+		parameterColumns = { listOf(ParameterColumn("bar", "id"), ParameterColumn("bar", "price")) }
+		expressions.answer = { (it[0] as Double) > 100 }
+		val breakpoint = breakpoints.add(regex("insert"), expression = StatementExpression.parse(":PRICE > 100"))
+		val app =
+			onAppThread {
+				hook.run("SELECT 1", 1L, "150.0")
+				hook.run(copy, 1L, "99.5")
+				hook.run(copy, 1L, "100.5")
+			}
+
+		val paused = awaitPaused().single()
+		assertThat(paused.args).containsExactly(1L, "100.5").inOrder()
+		assertThat(paused.breakpointId).isEqualTo(breakpoint.id)
+		assertThat(paused.access).isNull()
+		// The other conditions come first.
+		assertThat(expressions.calls).containsExactly(listOf(99.5), listOf(100.5)).inOrder()
+		breakpoints.resume(paused.id)
+		assertThat(app.finishes()).isTrue()
+		assertThat(breakpoints.expressionError(breakpoint.id)).isNull()
+	}
+
+	@Test
+	fun aStatementWithoutTheValueOfAnExpressionDoesNotPause() {
+		parameterColumns = { listOf(ParameterColumn("bar", "id")) }
+		breakpoints.add(expression = StatementExpression.parse(":price IS NULL"))
+		breakpoints.add(expression = StatementExpression.parse("?2 IS NULL"))
+		breakpoints.add(onlyIfFailed = true, expression = StatementExpression.parse("1"))
+
+		val app =
+			onAppThread {
+				hook.run(copy, 1L)
+				hook.run(copy)
+				// SQLite could not compile it, so its values are not known.
+				hook.callback!!.notCompiled("/data/a.db", copy, SQLITE3, "no such table: bar")
+			}
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(expressions.calls).containsExactly(emptyList<Any?>(), emptyList<Any?>())
+		assertThat(breakpoints.expressionError(1)).isNull()
+	}
+
+	@Test
+	fun anExpressionThatFailsPausesNothingAndSaysWhy() {
+		expressions.answer = { throw DebugEngineException(1, "no such function: f") }
+		val id = breakpoints.add(expression = StatementExpression.parse("f(?1)")).id
+		val byColumn = breakpoints.add(expression = StatementExpression.parse(":price > 1")).id
+
+		val app = onAppThread { repeat(3) { hook.run(copy, 1L) } }
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(breakpoints.expressionError(id)).isEqualTo("no such function: f")
+		// An older SQLite cannot name the columns.
+		assertThat(breakpoints.expressionError(byColumn)).contains("not known")
+		assertThat(logged).hasSize(2)
+		breakpoints.setEnabled(id, true)
+		assertThat(breakpoints.expressionError(id)).isNull()
+		breakpoints.remove(byColumn)
+		assertThat(breakpoints.expressionError(byColumn)).isNull()
+	}
+
+	@Test
+	fun aStatementThatAnExpressionRunsInTheAppsFunctionDoesNotPause() {
+		breakpoints.add(regex("insert"), expression = StatementExpression.parse("f(?1)"))
+		expressions.answer = {
+			hook.run(copy, 2L)
+			false
+		}
+
+		val app = onAppThread { hook.run(copy, 1L) }
+
+		assertThat(app.finishes()).isTrue()
+		assertThat(expressions.calls).hasSize(1)
+	}
+
+	@Test
+	fun anExpressionGoesWithStoppingAfterwardsAndAtCommit() {
+		expressions.answer = { it[0] == 5L }
+		breakpoints.add(rows = 1L..9L, expression = StatementExpression.parse("?1 = 5"))
+		hook.outcome = StatementOutcome(ResultKind.ROWS, 3, null)
+		val app =
+			onAppThread {
+				hook.run("SELECT 1", 4L)
+				hook.run("SELECT 1", 5L)
+			}
+		val paused = awaitPaused().single()
+		assertThat(paused.args).containsExactly(5L)
+		assertThat(paused.outcome).isNotNull()
+		breakpoints.resume(paused.id)
+		assertThat(app.finishes()).isTrue()
+		breakpoints.list().forEach { breakpoints.remove(it.id) }
+
+		breakpoints.add(regex("insert"), atCommit = true, expression = StatementExpression.parse("?1 = 5"))
+		val stores =
+			onAppThread {
+				for (value in listOf(4L, 5L)) {
+					hook.run("BEGIN EXCLUSIVE;")
+					locks.state = WRITING
+					hook.run(copy, value)
+					hook.run("COMMIT;", database = "/data/$value.db")
+					locks.state = TransactionState()
+				}
+			}
+		assertThat(awaitPaused().single().database).isEqualTo("/data/5.db")
+		breakpoints.resumeAll()
+		assertThat(stores.finishes()).isTrue()
 	}
 
 	private fun runSql(

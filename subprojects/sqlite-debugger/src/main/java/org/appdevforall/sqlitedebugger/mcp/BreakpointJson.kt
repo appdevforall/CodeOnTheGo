@@ -1,6 +1,7 @@
 package org.appdevforall.sqlitedebugger.mcp
 
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
+import org.appdevforall.sqlitedebugger.engine.StatementExpression
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableVerb
 import org.json.JSONArray
@@ -33,6 +34,7 @@ internal object BreakpointJson {
 		val onlyIfFailed: Boolean,
 		val rows: LongRange?,
 		val atCommit: Boolean,
+		val expression: StatementExpression?,
 	)
 
 	/** @throws McpToolError if [args] are not what set_breakpoint takes. */
@@ -54,10 +56,12 @@ internal object BreakpointJson {
 				"at_commit cannot go with slower_than_ms, only_if_failed, min_rows or max_rows, which stop right after a statement.",
 			)
 		}
-		if (sql == null && tableName == null && column == null && verbs == null && slowerThanMs == 0L && !onlyIfFailed && rows == null) {
+		val expression = expressionArg(args)
+		val anyPattern = sql != null || tableName != null || column != null || verbs != null || expression != null
+		if (!anyPattern && slowerThanMs == 0L && !onlyIfFailed && rows == null) {
 			throw McpToolError(
-				"Give a sql_pattern, table_pattern, column_pattern, table_verbs, slower_than_ms, only_if_failed, min_rows or max_rows; " +
-					"sql_pattern .* matches everything.",
+				"Give a sql_pattern, table_pattern, column_pattern, table_verbs, expression, slower_than_ms, only_if_failed, " +
+					"min_rows or max_rows; sql_pattern .* matches everything.",
 			)
 		}
 		if (column != null && verbs != null && !TableCondition.COLUMN_VERBS.containsAll(verbs)) {
@@ -85,6 +89,7 @@ internal object BreakpointJson {
 			onlyIfFailed,
 			rows,
 			atCommit,
+			expression,
 		)
 	}
 
@@ -114,6 +119,7 @@ internal object BreakpointJson {
 				onlyIfFailed = c.onlyIfFailed,
 				rows = c.rows,
 				atCommit = c.atCommit,
+				expression = c.expression,
 			)
 		}
 	}
@@ -125,6 +131,7 @@ internal object BreakpointJson {
 			.put("table_pattern", b.table?.name?.pattern ?: JSONObject.NULL)
 			.put("column_pattern", b.table?.column?.pattern ?: JSONObject.NULL)
 			.put("table_verbs", b.table?.let { JSONArray(it.verbs.map(::name)) } ?: JSONObject.NULL)
+			.put("expression", b.expression?.text ?: JSONObject.NULL)
 			.put("slower_than_ms", b.slowerThanMs ?: JSONObject.NULL)
 			.put("only_if_failed", b.onlyIfFailed)
 			.put("min_rows", b.rows?.first ?: JSONObject.NULL)
@@ -147,6 +154,15 @@ internal object BreakpointJson {
 			Regex(text, RegexOption.IGNORE_CASE)
 		} catch (e: PatternSyntaxException) {
 			throw McpToolError("$name is not a valid regular expression: ${e.description} near index ${e.index}.")
+		}
+	}
+
+	private fun expressionArg(args: JSONObject): StatementExpression? {
+		if (args.isNull("expression")) return null
+		return try {
+			StatementExpression.parse(stringArg(args, "expression"))
+		} catch (e: IllegalArgumentException) {
+			throw McpToolError("expression ${e.message}")
 		}
 	}
 

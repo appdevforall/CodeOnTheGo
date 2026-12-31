@@ -6,6 +6,7 @@ import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.EarlyPragmas
 import org.appdevforall.sqlitedebugger.engine.ExecuteResult
+import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
 import org.appdevforall.sqlitedebugger.engine.ParameterFragments
 import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
@@ -15,10 +16,12 @@ import org.appdevforall.sqlitedebugger.engine.StatementArrayEditor
 import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementError
+import org.appdevforall.sqlitedebugger.engine.StatementExpression
 import org.appdevforall.sqlitedebugger.engine.StatementOutcome
 import org.appdevforall.sqlitedebugger.engine.TableAccess
 import org.appdevforall.sqlitedebugger.engine.TableCondition
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
+import org.appdevforall.sqlitedebugger.engine.TableVerb
 import org.appdevforall.sqlitedebugger.engine.TransactionResult
 import org.json.JSONArray
 import org.json.JSONObject
@@ -34,6 +37,7 @@ class BreakpointTools(
 	private val tableCheck: TableConditionCheck,
 	private val arrayQuery: StatementArrayQuery,
 	private val arrayEditor: StatementArrayEditor,
+	private val expressionCheck: ExpressionCheck,
 	private val clock: () -> Long = System::currentTimeMillis,
 	/** One line per tool call: its name and outcome. Never given SQL or arguments. */
 	private val log: (String) -> Unit = {},
@@ -73,8 +77,8 @@ class BreakpointTools(
 				"set_breakpoint",
 				"Set an SQL breakpoint",
 				"Pauses the app at each SQL statement that meets every condition given (sql_pattern, table_pattern, column_pattern, " +
-					"table_verbs, slower_than_ms, only_if_failed, min_rows, max_rows; at least one), before the statement runs, or " +
-					"after it with any of the last four, or at its transaction's COMMIT with at_commit, until " +
+					"table_verbs, expression, slower_than_ms, only_if_failed, min_rows, max_rows; at least one), before the statement " +
+					"runs, or after it with any of the last four, or at its transaction's COMMIT with at_commit, until " +
 					"resume_statement or fail_statement. The app's thread waits: on the main thread the screen freezes, " +
 					"and Android can end the app unless it is chosen under Select debug app in the phone's Developer options. " +
 					"While a statement waits, other statements that need its connection wait too. One paused inside a " +
@@ -129,6 +133,22 @@ class BreakpointTools(
 											"replacing a row is insert. " +
 											"Without table_pattern: to any table. Default: all, or read and update with column_pattern.",
 									),
+							).put(
+								"expression",
+								prop(
+									"string",
+									"An SQL expression that must be true for the values the statement binds: :price > 100 AND " +
+										"length(:name) < 3. :price is the first value that is stored in or compared with a column named " +
+										"price, with that column's type; ?1 is the first value, ?2 the second. " +
+										"arg_columns in list_breakpoints shows both. query() and rawQuery() bind numbers as text, " +
+										"so write CAST(?1 AS REAL) > 100. A statement without such a value does not pause, " +
+										"nor does one with the value written in its text. SQLite's functions " +
+										"work, such as abs, lower, sqrt, sin and strftime, and those that the app registers on its " +
+										"connection. No tables or subqueries. Example that pauses about every tenth statement: " +
+										"random() % 10 = 0. It is evaluated before the statement runs, with the app's own values, " +
+										"also with slower_than_ms and the like. expression_error in list_breakpoints says if it " +
+										"failed for a statement, which then did not pause.",
+								),
 							).put(
 								"slower_than_ms",
 								prop(
@@ -211,6 +231,8 @@ class BreakpointTools(
 				"List SQL breakpoints",
 				"Lists the SQL breakpoints, on or off, and the statements paused now. off_reason says why the debugger turned a saved " +
 					"breakpoint off, as when its column is gone; enable_breakpoint turns it on. " +
+					"expression_error, if not null, is why a breakpoint's expression could not be " +
+					"evaluated for a statement, which then did not pause (the last such). " +
 					"Paused statements are listed oldest first, each with its database, sql, bound args, " +
 					"matched_table (what met the breakpoint's table conditions; column only with column_pattern; within is " +
 					"the view, trigger or WITH name that uses it), " +
@@ -614,7 +636,7 @@ class BreakpointTools(
 
 	private fun setBreakpoint(args: JSONObject): JSONObject {
 		val condition = BreakpointJson.condition(args)
-		val warning = checkNames(condition.table, condition.includeLibraryDatabases)
+		val warning = check(condition.table, condition.expression, condition.includeLibraryDatabases)
 		val breakpoint =
 			hooked {
 				breakpoints.add(
@@ -627,6 +649,7 @@ class BreakpointTools(
 					condition.onlyIfFailed,
 					condition.rows,
 					condition.atCommit,
+					condition.expression,
 				)
 			}
 		return changed(breakpoint, warning)
@@ -636,8 +659,30 @@ class BreakpointTools(
 		val id = requiredId(args)
 		val enabled = args.isNull("enabled") || booleanArg(args, "enabled")
 		val breakpoint = breakpoints.list().find { it.id == id } ?: throw noBreakpoint(id)
-		val warning = if (enabled) checkNames(breakpoint.table, breakpoint.includeLibraryDatabases) else null
+		val warning = if (enabled) check(breakpoint.table, breakpoint.expression, breakpoint.includeLibraryDatabases) else null
 		return changed(hooked { breakpoints.setEnabled(id, enabled) } ?: throw noBreakpoint(id), warning)
+	}
+
+	/** Returns a warning, or null. */
+	private fun check(
+		table: TableCondition?,
+		expression: StatementExpression?,
+		includeLibraryDatabases: Boolean,
+	): String? {
+		val result = expression?.let(expressionCheck::check)
+		result?.error?.let { throw McpToolError(it) }
+		val warnings = mutableListOf(checkNames(table, includeLibraryDatabases), result?.warning)
+		// Only warnings, since the value can be of another table than table_pattern's.
+		expression?.columns?.mapTo(warnings) { name ->
+			val column = if (name.all { it.isLetterOrDigit() || it == '_' }) name else Regex.escape(name)
+			val anywhere = TableCondition(null, setOf(TableVerb.READ), Regex(column, RegexOption.IGNORE_CASE))
+			tableCheck.check(anywhere, includeLibraryDatabases).warning
+		}
+		return warnings
+			.filterNotNull()
+			.distinct()
+			.joinToString(" ")
+			.ifEmpty { null }
 	}
 
 	/** Returns a warning, or null. */
@@ -1022,6 +1067,7 @@ class BreakpointTools(
 		.put("enabled", b.active)
 		.put("off_reason", b.offReason ?: JSONObject.NULL)
 		.put("warning", warning ?: JSONObject.NULL)
+		.put("expression_error", breakpoints.expressionError(b.id) ?: JSONObject.NULL)
 
 	private fun encode(a: TableAccess) =
 		JSONObject()

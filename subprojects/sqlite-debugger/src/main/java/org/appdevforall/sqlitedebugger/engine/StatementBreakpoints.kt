@@ -173,6 +173,8 @@ data class Breakpoint(
 	val rows: LongRange? = null,
 	/** Let a statement run, and stop at the COMMIT of its transaction instead. */
 	val atCommit: Boolean = false,
+	/** Must be true for the values the app binds. */
+	val expression: StatementExpression? = null,
 ) {
 	val active get() = enabled && offReason == null
 
@@ -327,6 +329,7 @@ class StatementBreakpoints(
 	/** The array that the statement about to pause stores an item of, asked on the app's thread. Can run the app's own code. */
 	private val statementArray: (sql: String) -> StatementArray? = { RoomArrayReader.current(it) ?: ContentArrayReader.current() },
 	private val transactionSql: TransactionSql = NativeTransactionSql,
+	private val expressions: ExpressionSql = NativeExpressionSql,
 ) {
 	private class Pause(
 		var statement: PausedStatement,
@@ -392,6 +395,16 @@ class StatementBreakpoints(
 		cause: Throwable?,
 	) : Exception(cause?.message, cause)
 
+	/** What breakpoints can ask about a statement, each asked for at most once, and only if one gets as far as that condition. */
+	private inner class Facts(
+		val sql: String,
+		val args: List<Any?>,
+		val sqlite3: Long,
+	) {
+		val accesses by lazy(LazyThreadSafetyMode.NONE) { tablesOf(sql, sqlite3) }
+		val columns by lazy(LazyThreadSafetyMode.NONE) { columnsOf(sql, sqlite3, args.size) }
+	}
+
 	/** A statement as it starts to run, for [afterStatement]. */
 	private class Started(
 		/** With id 0 if it did not pause before. */
@@ -423,6 +436,9 @@ class StatementBreakpoints(
 	/** The same for [AppLocks]. */
 	@Volatile private var locksFailed = false
 
+	/** By breakpoint: why its expression could not be evaluated for a statement, the last time that happened. */
+	private val expressionErrors = ConcurrentHashMap<Long, String>()
+
 	/** Guards every change below. The app's threads read [breakpoints] without it. */
 	private val lock = Any()
 
@@ -451,7 +467,7 @@ class StatementBreakpoints(
 	private var recordedDropped = 0L
 
 	/**
-	 * True on a thread while [statementArray] or [transactionSql] runs: a statement of the app's type converters or SQL functions
+	 * True on a thread while [statementArray], [transactionSql] or [expressions] runs: a statement of the app's type converters or SQL functions
 	 * then runs as without breakpoints.
 	 */
 	private val debuggerWorks = ThreadLocal<Boolean>()
@@ -482,6 +498,7 @@ class StatementBreakpoints(
 		onlyIfFailed: Boolean = false,
 		rows: LongRange? = null,
 		atCommit: Boolean = false,
+		expression: StatementExpression? = null,
 	): Breakpoint =
 		synchronized(lock) {
 			val added =
@@ -496,6 +513,7 @@ class StatementBreakpoints(
 					onlyIfFailed = onlyIfFailed,
 					rows = rows,
 					atCommit = atCommit,
+					expression = expression,
 				)
 			replace(breakpoints + added)
 			nextBreakpointId++
@@ -509,6 +527,7 @@ class StatementBreakpoints(
 			if (left.size == breakpoints.size) return false
 			replace(left)
 		}
+		expressionErrors.remove(id)
 		save()
 		return true
 	}
@@ -522,7 +541,17 @@ class StatementBreakpoints(
 	fun setEnabled(
 		id: Long,
 		enabled: Boolean,
-	): Breakpoint? = change(id) { it.copy(enabled = enabled, offReason = null, restored = false) }?.also { save() }
+	): Breakpoint? =
+		change(id) { it.copy(enabled = enabled, offReason = null, restored = false) }?.also {
+			expressionErrors.remove(id)
+			save()
+		}
+
+	/**
+	 * Why a breakpoint's [Breakpoint.expression] could not be evaluated for a statement, which then ran without a pause; null if that has not
+	 * happened. Another connection can lack a function that the app registered on this one.
+	 */
+	fun expressionError(id: Long): String? = expressionErrors[id]
 
 	/** Turns a [Breakpoint.restored] breakpoint off for this process, or with null back on. Anything else is left alone. */
 	fun setOffReason(
@@ -935,13 +964,11 @@ class StatementBreakpoints(
 		}
 		// One about the timeout itself must see the app's own.
 		guarded { locks.waitOutPauses(sqlite3, on = !sql.contains("busy_timeout", ignoreCase = true)) }
-		// Asked for at most once a statement, and only if a breakpoint gets as far as its table condition.
-		var accesses: List<TableAccess>? = null
-		val tables = { accesses ?: tablesOf(sql, sqlite3).also { accesses = it } }
+		val facts = Facts(sql, args?.asList().orEmpty(), sqlite3)
 		val now = breakpoints
-		val atCommit = matchAtCommit(now, database, sql, tables, sqlite3)
-		val first = now.firstNotNullOfOrNull { if (it.stopsBefore) match(it, database, sql, tables) else null } ?: atCommit
-		val later = now.mapNotNull { if (it.stopsAfterwards) match(it, database, sql, tables) else null }
+		val atCommit = matchAtCommit(now, database, facts)
+		val first = now.firstNotNullOfOrNull { if (it.stopsBefore) match(it, database, sql, facts) else null } ?: atCommit
+		val later = now.mapNotNull { if (it.stopsAfterwards) match(it, database, sql, facts) else null }
 		val pause = first?.let { pauseBefore(it, database, sql, args, sqlite3) }
 		// Nothing changes an edit once the pause is over.
 		val edits = pause?.edits.orEmpty()
@@ -962,10 +989,10 @@ class StatementBreakpoints(
 	private fun matchAtCommit(
 		now: List<Breakpoint>,
 		database: String,
-		sql: String,
-		tables: () -> List<TableAccess>,
-		sqlite3: Long,
+		facts: Facts,
 	): Match? {
+		val sql = facts.sql
+		val sqlite3 = facts.sqlite3
 		val begins = sql.startsWith("BEGIN")
 		// Not for other breakpoints: it takes the place of a hook of the app's.
 		if (begins && now.any { it.atCommit && it.active }) {
@@ -983,7 +1010,7 @@ class StatementBreakpoints(
 		if (sql == ROLLBACK) return null
 		for (b in now) {
 			if (!b.atCommit || known.matches.any { it.breakpoint.id == b.id }) continue
-			match(b, database, sql, tables)?.let { known.matches += it }
+			match(b, database, sql, facts)?.let { known.matches += it }
 		}
 		return null
 	}
@@ -1195,7 +1222,7 @@ class StatementBreakpoints(
 		val outcome = StatementOutcome(null, 0, error)
 		val match =
 			breakpoints.firstNotNullOfOrNull { b ->
-				if (b.stopsAfterwards && b.accepts(outcome, 0)) match(b, database, sql) { emptyList() } else null
+				if (b.stopsAfterwards && b.accepts(outcome, 0)) match(b, database, sql, null) else null
 			} ?: return
 		val ended = statement(database, sql, null).copy(transaction = transactionOf(sqlite3), outcome = outcome)
 		stopAfterwards(ended, match, sqlite3)?.let(::waitFor)
@@ -1352,22 +1379,54 @@ class StatementBreakpoints(
 		breakpoint: Breakpoint,
 		database: String,
 		sql: String,
-		tables: () -> List<TableAccess>,
+		/** Null if SQLite could not compile the statement: then it meets no condition on tables or values. */
+		facts: Facts?,
 	): Match? {
 		if (!breakpoint.active) return null
 		if (!breakpoint.includeLibraryDatabases && File(database).name in LIBRARY_DATABASES) return null
 		return try {
 			if (breakpoint.sqlPattern?.containsMatchIn(sql) == false) return null
-			val table = breakpoint.table ?: return Match(breakpoint, null)
-			val accepted = tables().filter(table::accepts)
-			// An UPDATE that also reads the table is shown as the update.
-			val access = accepted.firstOrNull { it.verb != TableVerb.READ } ?: accepted.firstOrNull() ?: return null
+			val table = breakpoint.table
+			val access =
+				if (table == null) {
+					null
+				} else {
+					val accepted = facts?.accesses.orEmpty().filter(table::accepts)
+					// An UPDATE that also reads the table is shown as the update.
+					accepted.firstOrNull { it.verb != TableVerb.READ } ?: accepted.firstOrNull() ?: return null
+				}
+			// Last, as it costs the most.
+			if (breakpoint.expression != null && (facts == null || !isTrue(breakpoint.expression, breakpoint.id, facts))) return null
 			// Without a column condition it is only the first of several.
-			Match(breakpoint, if (table.column == null) access.copy(column = null) else access)
+			Match(breakpoint, if (table?.column == null) access?.copy(column = null) else access)
 		} catch (t: Throwable) {
 			// Throwable: a pattern that backtracks too deep ends in a StackOverflowError, which must not reach the app.
 			log("breakpoint ${breakpoint.id}'s pattern failed on a statement, which it did not pause", t)
 			null
+		}
+	}
+
+	/** For the values the app binds, not those the user changed. */
+	private fun isTrue(
+		expression: StatementExpression,
+		breakpointId: Long,
+		facts: Facts,
+	): Boolean {
+		// The app's functions can run statements.
+		debuggerWorks.set(true)
+		return try {
+			if (expression.columns.isNotEmpty() && facts.args.isNotEmpty() && facts.columns.isEmpty()) {
+				throw IllegalStateException("the columns of this statement's values are not known; use ?1 and so on")
+			}
+			val values =
+				expression.bind(facts.args, facts::columns) { c -> c.table?.let { expressions.columnType(facts.sqlite3, it, c.column) } }
+			values != null && expressions.evaluate(facts.sqlite3, expression.sql, values)
+		} catch (t: Throwable) {
+			val known = expressionErrors.put(breakpointId, t.message ?: t.toString())
+			if (known == null) log("breakpoint $breakpointId's expression failed on a statement, which it did not pause; logged once", t)
+			false
+		} finally {
+			debuggerWorks.set(false)
 		}
 	}
 

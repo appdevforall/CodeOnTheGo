@@ -321,6 +321,11 @@ int64_t sqlitedbg_changes_left_out(sqlite3 *db);
 // or SQLITE_MISUSE for writes without a transaction.
 int sqlitedbg_begin_guest(sqlite3 *db, int writes);
 
+// Until sqlitedbg_end_guest what db prepares is a condition of the user's: a SELECT that may call functions but use no table, so it
+// takes no lock and changes nothing, unless a function of the app's does. End it before running that. It makes no events. A statement of the app's can be running, as one that calls a function
+// of the app's. Returns as sqlitedbg_wait_out_pauses.
+int sqlitedbg_begin_expression(sqlite3 *db);
+
 // Ends that, and with keep 0 undoes what they wrote. SQLite rolls the whole transaction back when a write is interrupted or, for
 // a query too, the disk is full: sqlite3_get_autocommit tells. sqlitedbg_abort_transaction must follow then, as the app does not
 // know.

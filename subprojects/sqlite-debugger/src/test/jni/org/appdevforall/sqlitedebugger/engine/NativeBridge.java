@@ -12,11 +12,15 @@ public final class NativeBridge {
 
 	public static native void close(long handle);
 
+	public static native String columnType(long sqlite3, byte[] table, byte[] column);
+
 	public static native Object[] connections();
 
 	public static native void endAbortedTransaction(long sqlite3) throws DebugEngineException;
 
 	public static native void endUndo(long sqlite3, boolean undo) throws DebugEngineException;
+
+	public static native boolean evaluate(long sqlite3, String sql, Object[] args) throws DebugEngineException;
 
 	public static native Object[] execute(long handle, String sql, Object[] args, byte[][] names, int maxRows, int maxTextBytes,
 			int maxBlobBytes, int maxTotalBytes, long deadlineMillis) throws DebugEngineException;

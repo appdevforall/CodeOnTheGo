@@ -604,6 +604,7 @@ public class JniQueryTest {
 		utf16Keys(dir);
 		tableAccess(dir);
 		changedRows(dir);
+		expressions(dir);
 		undo(dir);
 		pausesAndLocks(dir);
 		nonWalCap(dir, path);
@@ -751,6 +752,10 @@ public class JniQueryTest {
 		return access(app, sql, true);
 	}
 
+	static String columnType(long app, String table, String column) {
+		return NativeBridge.columnType(app, table.getBytes(StandardCharsets.UTF_8), column.getBytes(StandardCharsets.UTF_8));
+	}
+
 	static long[] counts(Object[] r) {
 		return (long[]) r[4];
 	}
@@ -764,6 +769,14 @@ public class JniQueryTest {
 
 	static void eq(Object a, Object b, String what) {
 		check(Objects.equals(a, b), what + ": " + show(a) + " vs " + show(b));
+	}
+
+	static String evaluate(long app, String expression, Object... args) {
+		try {
+			return String.valueOf(NativeBridge.evaluate(app, "SELECT (" + expression + "\n) IS TRUE", args));
+		} catch (DebugEngineException e) {
+			return e.sqliteCode + " " + e.getMessage();
+		}
 	}
 
 	static long exec(long h, String sql, Object... args) throws DebugEngineException {
@@ -992,6 +1005,55 @@ public class JniQueryTest {
 		});
 		th.start();
 		return th;
+	}
+
+	static String explain(long empty, String expression) {
+		String sql = "EXPLAIN SELECT (" + expression + "\n) IS TRUE";
+		try {
+			NativeBridge.query(empty, sql, expression.contains("?1") ? new Object[1] : new Object[0], null, 0, 1, 16, 0, 1024,
+					System.currentTimeMillis() + 5000);
+			return "none";
+		} catch (DebugEngineException e) {
+			return e.getMessage();
+		}
+	}
+
+	/** A breakpoint's condition on the values of a statement, on the app's own connection (ADFA-7872). */
+	static void expressions(Path dir) throws Exception {
+		long a = Helper.open(dir.resolve("expressions.db").toString());
+		eq(Helper.exec(a, "CREATE TABLE foo(id INTEGER PRIMARY KEY, \"h\u00e9 llo\" VARCHAR(9), c); CREATE VIEW v AS SELECT id FROM foo;"
+				+ "INSERT INTO foo VALUES(3, 'x', 4), (5, 'y', 6)"), 0, "expression: schema");
+		eq(evaluate(a, "?1 > 100 AND ?2 = 'h\u00e9' AND ?3 IS NULL AND length(?4) = 2", 101L, "h\u00e9", null, new byte[2]), "true",
+				"expression: every type");
+		eq(evaluate(a, "?1 > 100", 100L), "false", "expression: false");
+		eq(evaluate(a, "?1 > 100", new Object[]{null}), "false", "expression: NULL is not true");
+		eq(evaluate(a, "?1", 0.5), "true", "expression: a fraction is true");
+		eq(evaluate(a, "changes() = 2 AND last_insert_rowid() = 5"), "true", "expression: the app's counts");
+		eq(evaluate(a, "'index_' = ?1", "index_"), "true", "expression: a word that makes other calls read the schema");
+		eq(evaluate(a, "?1 IN foo", 3L).startsWith("23 "), true, "expression: no table");
+		eq(evaluate(a, "nope(?1)", 3L), "1 no such function: nope", "expression: a function the app lacks");
+		eq(evaluate(a, "abs(-9223372036854775808)"), "1 integer overflow", "expression: an error as it runs");
+		eq(evaluate(a, "?1 = 1", 1L, 2L).contains("1 parameter(s) but 2"), true, "expression: a value too many");
+		eq(evaluate(12345, "1").startsWith("12 "), true, "expression: an unknown connection");
+		eq(Helper.exec(a, "BEGIN; INSERT INTO foo VALUES(7, 'z', 8)"), 0, "expression: the app can write again");
+		eq(Helper.exec(a, "COMMIT"), 0, "expression: and commit");
+		eq(columnType(a, "foo", "ID"), "INTEGER", "column type");
+		eq(columnType(a, "foo", "h\u00e9 llo"), "VARCHAR(9)", "column type: other letters");
+		eq(columnType(a, "foo", "c"), null, "column type: none");
+		eq(columnType(a, "foo", "d"), null, "column type: no such column");
+		eq(columnType(a, "v", "id"), null, "column type: a view's");
+		eq(Helper.close(a), 0, "expression: close, so no statement was left open");
+
+		// What set_breakpoint's check (ExpressionCheck) is told, in an empty database.
+		long empty = NativeBridge.openServer(":memory:".getBytes(StandardCharsets.UTF_8), true);
+		eq(explain(empty, "?1 > 100 AND abs(?1) % 10 = 0"), "none", "expression check: a good one");
+		eq(explain(empty, "price > ?1"), "no such column: price", "expression check: a column");
+		eq(explain(empty, "?1 IN foo"), "no such table: foo", "expression check: a table");
+		eq(explain(empty, "nope(?1)"), "no such function: nope", "expression check: a function");
+		eq(explain(empty, "?1 = 'a' COLLATE nope"), "no such collation sequence: nope", "expression check: a collation");
+		eq(explain(empty, "?1 = 'a").startsWith("unrecognized token"), true, "expression check: an open quote");
+		eq(explain(empty, "?1 = /* a").equals("none"), false, "expression check: an open comment");
+		NativeBridge.close(empty);
 	}
 
 	static String insertRows(String table, long n) {

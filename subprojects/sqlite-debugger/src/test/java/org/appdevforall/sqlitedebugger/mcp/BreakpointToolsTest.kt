@@ -11,6 +11,8 @@ import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.DebugEngineException
 import org.appdevforall.sqlitedebugger.engine.ExecuteResult
+import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
+import org.appdevforall.sqlitedebugger.engine.ExpressionSql
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.PlanStep
@@ -141,6 +143,20 @@ class BreakpointToolsTest {
 
 			override fun interrupt(sqlite3: Long) = true
 		}
+	private val expressions =
+		object : ExpressionSql {
+			override fun evaluate(
+				sqlite3: Long,
+				sql: String,
+				args: List<Any?>,
+			) = evaluate(args)
+
+			override fun columnType(
+				sqlite3: Long,
+				table: String,
+				column: String,
+			) = null
+		}
 	private val breakpoints =
 		StatementBreakpoints(hook, { _, _ ->
 			accesses
@@ -148,7 +164,8 @@ class BreakpointToolsTest {
 			true
 		}, clock = { now }, save = { if (diskFull) throw IOException("full") }, locks = locks, statementArray = {
 			array
-		}, transactionSql = transactionSql)
+		}, transactionSql = transactionSql, expressions = expressions)
+	private var evaluate: (List<Any?>) -> Boolean = { true }
 	private var columns = emptyList<ParameterColumn?>()
 	private var array: StatementArray? = null
 
@@ -156,9 +173,19 @@ class BreakpointToolsTest {
 	private var explanation = StatementExplanation("SELECT", listOf(PlanStep(2, 0, "SCAN foo")), null)
 	private val log = mutableListOf<String>()
 	private val tools =
-		BreakpointTools(breakpoints, TableConditionCheck(engine), StatementArrayQuery(engine), StatementArrayEditor(engine), {
-			now
-		}, { log += it }).tools().associateBy { it.name }
+		BreakpointTools(
+			breakpoints,
+			TableConditionCheck(
+				engine,
+			),
+			StatementArrayQuery(engine),
+			StatementArrayEditor(engine),
+			ExpressionCheck(engine),
+			{
+				now
+			},
+			{ log += it },
+		).tools().associateBy { it.name }
 
 	@After
 	fun resumeLeftovers() {
@@ -247,6 +274,54 @@ class BreakpointToolsTest {
 		call("resume_statement", "id" to id, "record" to true)
 		val recorded = call("get_recorded_statements").getJSONArray("recorded").getJSONObject(0)
 		assertThat(recorded.has("array")).isFalse()
+	}
+
+	@Test
+	fun anExpressionIsCheckedWhenItIsSet() {
+		val answer = engine.answer
+		var refusal: String? = null
+		var code = 1
+		val checked = mutableListOf<String>()
+		engine.answer = { path, writable, sql, args ->
+			if (path == ":memory:") {
+				checked += sql
+				refusal?.let { throw DebugEngineException(code, it) }
+			}
+			answer(path, writable, sql, args)
+		}
+		val b = call("set_breakpoint", "expression" to ":name = 'a' AND ?1 > 5")
+		assertThat(checked).containsExactly("EXPLAIN SELECT (?1 = 'a' AND ?2 > 5\n) IS TRUE")
+		assertThat(b.getString("expression")).isEqualTo(":name = 'a' AND ?1 > 5")
+		assertThat(b.isNull("warning")).isTrue()
+		assertThat(b.isNull("expression_error")).isTrue()
+
+		assertThat(call("set_breakpoint", "expression" to ":nam = 'a'").getString("warning")).contains("Did you mean name?")
+		refusal = "no such function: f"
+		assertThat(call("set_breakpoint", "expression" to "f(?1)").getString("warning")).contains("no such function: f")
+		refusal = "no such column: price"
+		val count = breakpoints.list().size
+		assertThat(error("set_breakpoint", "expression" to "price > 5")).contains("no such column: price. Write :name")
+		refusal = "near \"AND\": syntax error"
+		assertThat(error("set_breakpoint", "expression" to "?1 AND AND 2")).contains("syntax error")
+		assertThat(error("enable_breakpoint", "id" to b.getLong("id"))).contains("syntax error")
+		assertThat(error("set_breakpoint", "expression" to "?1 IN (SELECT id FROM user)")).contains("subquery")
+		assertThat(error("set_breakpoint", "expression" to " ")).isEqualTo("expression is blank.")
+		assertThat(breakpoints.list()).hasSize(count)
+
+		code = 21
+		refusal = "no app connection has opened yet"
+		assertThat(call("set_breakpoint", "expression" to "?1 > 5").getString("warning")).contains("no app connection has opened yet")
+	}
+
+	@Test
+	fun anExpressionThatFailedShowsInTheList() {
+		val id = call("set_breakpoint", "expression" to "f(?1)").getLong("id")
+		evaluate = { throw DebugEngineException(1, "no such function: f") }
+		pauseApp("INSERT INTO foo VALUES(?)", 2L).join(10_000)
+		val listed = call("list_breakpoints").getJSONArray("breakpoints").getJSONObject(0)
+		assertThat(listed.getLong("id")).isEqualTo(id)
+		assertThat(listed.getString("expression_error")).isEqualTo("no such function: f")
+		assertThat(paused().length()).isEqualTo(0)
 	}
 
 	@Test

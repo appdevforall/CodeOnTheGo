@@ -178,6 +178,25 @@ internal object NativeBridge {
 		writes: Boolean,
 	): Array<Any?>
 
+	/**
+	 * Whether [sql] is true: a SELECT of one value, without a table, with [args] for its parameters ([ExpressionSql.evaluate]).
+	 * Call it as [tableAccess].
+	 */
+	@JvmStatic
+	external fun evaluate(
+		sqlite3: Long,
+		sql: String,
+		args: Array<Any?>,
+	): Boolean
+
+	/** [ExpressionSql.columnType], of names in UTF-8. Call it as [tableAccess]. */
+	@JvmStatic
+	external fun columnType(
+		sqlite3: Long,
+		table: ByteArray,
+		column: ByteArray,
+	): String?
+
 	/** Whether it opened a savepoint for [sqlUtf8] (`sqlitedbg_begin_undo`): [AppLocks.beginUndo]. Call it as [tableAccess]. */
 	@JvmStatic
 	external fun beginUndo(

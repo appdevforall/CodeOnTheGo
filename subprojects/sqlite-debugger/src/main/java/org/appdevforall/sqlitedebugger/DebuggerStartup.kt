@@ -13,6 +13,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import org.appdevforall.sqlitedebugger.engine.ExpressionCheck
 import org.appdevforall.sqlitedebugger.engine.NativeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.RequeryStatementHook
 import org.appdevforall.sqlitedebugger.engine.StatementArrayEditor
@@ -115,6 +116,7 @@ class DebuggerStartup : ContentProvider() {
 				TableConditionCheck(engine),
 				StatementArrayQuery(engine),
 				StatementArrayEditor(engine),
+				ExpressionCheck(engine),
 				log = { Log.i(TAG, it) },
 			)
 		val token = McpHttp.newToken()

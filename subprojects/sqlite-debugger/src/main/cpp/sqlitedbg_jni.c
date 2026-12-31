@@ -1346,6 +1346,52 @@ static void bridge_track_changes(JNIEnv *env, jclass cls, jlong sqlite, jboolean
 	if (rc != SQLITE_OK) throw_engine(env, rc, "cannot list the rows a transaction changes");
 }
 
+// Runs sql, a SELECT of one value without a table, on the app's connection sqlite, which this thread is using, and returns whether
+// the value is true. No time limit: without tables and recursion, which the authorizer refuses, there is nothing to loop over.
+static jboolean bridge_evaluate(JNIEnv *env, jclass cls, jlong sqlite, jstring sql, jobjectArray args) {
+	(void)cls;
+	sqlite3 *db = (sqlite3 *)(intptr_t)sqlite;
+	sqlite3_stmt *st = NULL;
+	const char *message = NULL;
+	jboolean met = JNI_FALSE;
+	jsize len = (*env)->GetStringLength(env, sql);
+	const jchar *chars = (*env)->GetStringChars(env, sql, NULL);
+	if (!chars) return JNI_FALSE;
+	int rc = sqlitedbg_begin_expression(db);
+	if (rc != SQLITE_OK) {
+		(*env)->ReleaseStringChars(env, sql, chars);
+		throw_engine(env, rc, sqlite3_errstr(rc));
+		return JNI_FALSE;
+	}
+	// Not prepare_bound, which can read the schema.
+	rc = prepare_one(db, chars, len, &st, &message);
+	(*env)->ReleaseStringChars(env, sql, chars);
+	// The app's functions may use tables.
+	sqlitedbg_end_guest(db, 1);
+	sqlitedbg_own_statement(db, 1);
+	if (rc == SQLITE_OK) rc = bind_positional(env, db, st, args, &message);
+	if (rc == SQLITE_OK) {
+		rc = sqlite3_step(st);
+		met = rc == SQLITE_ROW && sqlite3_column_int(st, 0) != 0;
+		if (rc == SQLITE_ROW || rc == SQLITE_DONE) rc = SQLITE_OK;
+	}
+	if (rc != SQLITE_OK && !(*env)->ExceptionCheck(env)) throw_engine(env, rc, message ? message : sqlite3_errmsg(db));
+	sqlite3_finalize(st);
+	sqlitedbg_own_statement(db, 0);
+	return met;
+}
+
+// The type a table's column was declared with, or NULL if there is none or no such column, as in a view.
+static jstring bridge_column_type(JNIEnv *env, jclass cls, jlong sqlite, jbyteArray table, jbyteArray column) {
+	(void)cls;
+	const char *type = NULL;
+	char *t = utf8_copy(env, table), *c = t ? utf8_copy(env, column) : NULL;
+	int rc = c ? sqlite3_table_column_metadata((sqlite3 *)(intptr_t)sqlite, NULL, t, c, &type, NULL, NULL, NULL, NULL) : SQLITE_NOMEM;
+	free(t);
+	free(c);
+	return rc == SQLITE_OK && type ? utf8_string(env, type, (int)strlen(type)) : NULL;
+}
+
 // Runs one statement of the user's on the app's connection sqlite, which this thread is using and which runs none: a query, or with
 // writes an INSERT, UPDATE, DELETE or REPLACE inside the app's transaction. Returns what bridge_execute does, with a third
 // count, of sqlitedbg_changes_left_out. The app's changes() and last_insert_rowid() stay. A write that fails changes nothing;
@@ -1657,6 +1703,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	    {"changedRows", "(J[B)J", (void *)bridge_changed_rows},
 	    {"trackChanges", "(JZ)V", (void *)bridge_track_changes},
 	    {"runAsGuest", "(JLjava/lang/String;[B[Ljava/lang/Object;[[BJIIIIJZ)[Ljava/lang/Object;", (void *)bridge_run_as_guest},
+	    {"evaluate", "(JLjava/lang/String;[Ljava/lang/Object;)Z", (void *)bridge_evaluate},
+	    {"columnType", "(J[B[B)Ljava/lang/String;", (void *)bridge_column_type},
 	    {"beginUndo", "(J[B)Z", (void *)bridge_begin_undo},
 	    {"endUndo", "(JZ)V", (void *)bridge_end_undo},
 	    {"running", "(J)Z", (void *)bridge_running},

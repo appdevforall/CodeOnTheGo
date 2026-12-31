@@ -3030,6 +3030,25 @@ static int guest_int(sqlite3 *db, const char *sql) {
 	return n;
 }
 
+static void rows_fn(sqlite3_context *ctx, int n, sqlite3_value **v) {
+	(void)n;
+	(void)v;
+	sqlite3_result_int(ctx, int_of(sqlite3_context_db_handle(ctx), "SELECT count(*) FROM t"));
+}
+
+// Evaluates a condition on db; returns its error, or its value as 1000 and up.
+static int run_expression(sqlite3 *db, const char *sql) {
+	CHECK_EQ(sqlitedbg_begin_expression(db), SQLITE_OK);
+	sqlite3_stmt *st = NULL;
+	int rc = sqlite3_prepare_v2(db, sql, -1, &st, NULL);
+	CHECK_EQ(sqlitedbg_end_guest(db, 1), SQLITE_OK);
+	sqlitedbg_own_statement(db, 1);
+	if (rc == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW) rc = 1000 + sqlite3_column_int(st, 0);
+	sqlite3_finalize(st);
+	sqlitedbg_own_statement(db, 0);
+	return rc;
+}
+
 // ADFA-7872: the user's SQL inside the app's open transaction, and the rows that changed.
 static void test_guest(void) {
 	char path[512];
@@ -3061,6 +3080,18 @@ static void test_guest(void) {
 	CHECK_EQ(guest_int(a, "SELECT count(*) FROM changed_rows c JOIN changed_rows d ON c.row_id = d.row_id"), 3);
 	// only data, and a query changes none
 	CHECK_EQ(run_guest(a, "DELETE FROM t", 0), SQLITE_AUTH);
+
+	// a condition: functions, but no table, whether it reads a column or not, and nothing that loops or writes
+	CHECK_EQ(run_expression(a, "SELECT (abs(-3) IN (3, 4)) IS TRUE"), 1001);
+	CHECK_EQ(run_expression(a, "SELECT changes()"), 1001);
+	CHECK_EQ(sqlite3_create_function(a, "rows_of_t", 0, SQLITE_UTF8, NULL, rows_fn, NULL, NULL), SQLITE_OK);
+	CHECK_EQ(run_expression(a, "SELECT rows_of_t()"), 1002);
+	static const char *const tables[] = {"SELECT x FROM t", "SELECT 1 FROM t", "SELECT count(*) FROM t", "SELECT 1 IN log",
+	                                     "SELECT count(*) FROM changed_rows", "SELECT name FROM sqlite_master",
+	                                     "WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT max(i) FROM n",
+	                                     "DELETE FROM t", "COMMIT", "SAVEPOINT s", "PRAGMA user_version", "ATTACH ':memory:' AS x"};
+	for (size_t i = 0; i < sizeof tables / sizeof tables[0]; i++) CHECK_EQ(run_expression(a, tables[i]), SQLITE_AUTH);
+	CHECK_EQ(sqlite3_get_autocommit(a), 0);
 	static const char *const refused[] = {"COMMIT", "ROLLBACK", "SAVEPOINT s", "RELEASE sqlitedbg_guest", "PRAGMA foreign_keys = 1",
 	                                      "ATTACH ':memory:' AS m"};
 	for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) CHECK_EQ(run_guest(a, refused[i], 1), SQLITE_AUTH);

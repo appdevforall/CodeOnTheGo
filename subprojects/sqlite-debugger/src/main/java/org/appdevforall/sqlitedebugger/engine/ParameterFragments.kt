@@ -57,6 +57,13 @@ internal object ParameterFragments {
 		return pieces
 	}
 
+	/** Where [sql] has parameters, in order, named and numbered ones alike. */
+	fun places(sql: String): List<IntRange> =
+		tokens(sql).filter { sql[it.start] in "?:@$#" && it.text.isEmpty() }.map { it.start until it.end }
+
+	/** The keywords and unquoted names in [sql], in upper case, with each operator's characters one by one. */
+	fun words(sql: String): Set<String> = tokens(sql).mapTo(HashSet()) { it.text }
+
 	private fun piece(
 		sql: String,
 		tokens: List<Token>,
