@@ -104,8 +104,10 @@ class DebugAppActivity : IDEActivity() {
 
 	private fun answer(debug: Boolean) {
 		answered = true
-		DebugAppCard.answer(request, debug)
+		// Before the answer, which can run the launch up to its first failure: a dialog shown on this
+		// screen would close with it. DebugLauncher shows none on a finishing screen.
 		finish()
+		DebugAppCard.answer(request, debug)
 	}
 
 	private fun render(state: DebugAppState) {

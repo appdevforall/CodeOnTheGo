@@ -1,0 +1,102 @@
+package org.appdevforall.codeonthego.debug
+
+import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Looper
+import android.view.View
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.appdevforall.codeonthego.R
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+
+/** The Debug app card and the launch that waits for it (ADFA-7162). */
+@RunWith(RobolectricTestRunner::class)
+class DebugAppCardLaunchTest {
+	private val app = ApplicationProvider.getApplicationContext<Application>()
+	private val scope = CoroutineScope(Dispatchers.Main.immediate)
+	private val packages =
+		mockk<PackageManager>(relaxed = true) {
+			every { getLaunchIntentForPackage(any()) } returns Intent(Intent.ACTION_MAIN)
+		}
+	private val context =
+		object : ContextWrapper(app) {
+			override fun getPackageManager() = packages
+
+			override fun getApplicationContext(): Context = app
+		}
+
+	@After
+	fun tearDown() {
+		runBlocking { DebugAppCard.dismiss() }
+		scope.cancel()
+	}
+
+	@Test
+	fun `the card is finishing by the time its launch goes on`() {
+		var finishing: Boolean? = null
+		var card: DebugAppActivity? = null
+		scope.launch {
+			DebugAppCard.ask(context, "com.example")
+			finishing = card?.isFinishing
+		}
+		val controller = Robolectric.buildActivity(DebugAppActivity::class.java, nextCard()).setup()
+		card = controller.get()
+
+		card.findViewById<View>(R.id.debugNow).performClick()
+		shadowOf(Looper.getMainLooper()).idle()
+
+		assertThat(finishing).isTrue()
+		controller.destroy()
+	}
+
+	@Test
+	fun `a launch whose card nobody answers does not block the next one`() {
+		val first = launchUntilCard()
+		assertThat(DebugLauncher.isLaunching).isFalse()
+
+		val second = launchUntilCard()
+
+		assertThat(await { first.isCompleted }).isTrue()
+		assertThat(runBlocking { first.await() }).isFalse()
+		assertThat(second.isCompleted).isFalse()
+	}
+
+	private fun launchUntilCard(): Deferred<Boolean> {
+		val launch = scope.async { DebugLauncher.launch(context, "com.example") }
+		assertThat(await { shadowOf(app).peekNextStartedActivity() != null }).isTrue()
+		nextCard()
+		return launch
+	}
+
+	private fun nextCard(): Intent {
+		val intent = shadowOf(app).nextStartedActivity
+		assertThat(intent.component?.className).isEqualTo(DebugAppActivity::class.java.name)
+		return intent
+	}
+
+	private fun await(condition: () -> Boolean): Boolean {
+		val deadline = System.nanoTime() + 5_000_000_000
+		while (!condition() && System.nanoTime() < deadline) {
+			shadowOf(Looper.getMainLooper()).idle()
+			Thread.sleep(10)
+		}
+		return condition()
+	}
+}

@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.handleMissingOverlayPermission
 import org.appdevforall.codeonthego.actions.showDebuggerNotReadyMessage
+import org.appdevforall.codeonthego.debug.DebugAppCard
 import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
@@ -80,6 +81,8 @@ class DebugAction(
 			return false
 		}
 
+		// A waiting card's Debug now would launch the app that this build is about to replace.
+		DebugAppCard.dismiss()
 		return true
 	}
 }
