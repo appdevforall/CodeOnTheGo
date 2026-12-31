@@ -92,7 +92,7 @@ object InstantHide {
 	private var onConceal: (context: Context, quiet: Boolean) -> Unit = { _, _ -> }
 	private var onReveal: (Context) -> Unit = {}
 
-	private var dialogsWatched = false
+	private var windowsWatched = false
 	private val watchedWindows: MutableSet<Window> = Collections.newSetFromMap(WeakHashMap())
 
 	/** Null until [register]. */
@@ -165,8 +165,8 @@ object InstantHide {
 		this.onHide = onHide
 		this.application = application
 		application.registerActivityLifecycleCallbacks(Callbacks)
-		if (!dialogsWatched) {
-			dialogsWatched = true
+		if (!windowsWatched) {
+			windowsWatched = true
 			Curtains.onRootViewsChangedListeners += OnRootViewAddedListener(::watchWindow)
 		}
 		refresh()
@@ -177,13 +177,10 @@ object InstantHide {
 	 * [InputWatcher] does for the activity's own window, so a three-finger tap on a dialog hides: a dialog
 	 * is a window of its own, whose touches the activity never sees (ADFA-7657). Android has no public
 	 * way to see every window an app adds, so Curtains, which LeakCanary also uses, reports each one
-	 * through hidden APIs.
-	 *
-	 * A popup window (a menu, a dropdown, the completion list) has no Window to hook, so a tap on it
-	 * stays unseen.
+	 * through hidden APIs. A popup has no Window, so [watchPopup] does the same for one.
 	 */
 	internal fun watchWindow(rootView: View) {
-		val window = rootView.phoneWindow ?: return
+		val window = rootView.phoneWindow ?: return watchPopup(rootView)
 		val activity = window.context.activity() ?: return
 		if (window === activity.window || !watchedWindows.add(window)) return
 		// Looked up at each event: the dialog outlives neither its activity nor that activity's controller.
@@ -192,35 +189,27 @@ object InstantHide {
 				noteFingers(it)
 				controllers[activity]?.onTouchEvent(it)
 			}
-		var heldDown: MotionEvent? = null
+		val held = HeldTouch<DispatchState>(DispatchState.Consumed) { Build.VERSION.SDK_INT == Build.VERSION_CODES.P && eitherArmed }
 		window.touchEventInterceptors +=
 			TouchEventInterceptor { event, dispatch ->
-				filter.pass<DispatchState>(event, withheld = DispatchState.Consumed) { passed ->
-					if (passed.actionMasked == MotionEvent.ACTION_DOWN) {
-						heldDown = if (closesTooSoon(rootView, passed)) MotionEvent.obtain(passed) else null
-					}
-					val down = heldDown ?: return@pass dispatch(passed)
-					// The filter's cancel ends here too: the dialog never got the touch it would cancel.
-					if (passed.actionMasked != MotionEvent.ACTION_UP) return@pass DispatchState.Consumed
-					heldDown = null
-					dispatch(down)
-					dispatch(passed)
-				}
+				filter.pass<DispatchState>(event, withheld = DispatchState.Consumed) { held.pass(rootView, it, dispatch) }
 			}
 	}
 
+	private val eitherArmed: Boolean get() = armed || wipeArmed
+
 	/**
-	 * Android 9 closes a dialog as the first finger lands outside it, before a three-finger tap's other
-	 * fingers do, or a wipe circle's stroke. While either feature is armed, that touch waits for the last
-	 * finger to lift, when Android 10+ closes one.
+	 * Watches a popup window: a menu, a dropdown, the editor's completion list, a help tooltip (ADFA-7797).
+	 * One can belong to a floating window as well as to a screen, so it follows a floating window's rules.
+	 * With neither feature on, it is left as Android made it.
 	 */
-	private fun closesTooSoon(
-		dialogView: View,
-		down: MotionEvent,
-	): Boolean =
-		Build.VERSION.SDK_INT == Build.VERSION_CODES.P &&
-			(armed || wipeArmed) &&
-			!(down.x >= 0 && down.x < dialogView.width && down.y >= 0 && down.y < dialogView.height)
+	private fun watchPopup(rootView: View) {
+		if (!eitherArmed) return
+		val popup = popupWindowOf(rootView) ?: return
+		val filter = floatingTouchFilter(rootView.context)
+		val held = HeldTouch(consumed = true) { eitherArmed }
+		popup.watchTouches(rootView) { event, dispatch -> filter(event) { held.pass(rootView, it, dispatch) } }
+	}
 
 	private fun noteFingers(event: MotionEvent) {
 		if (event.pointerCount >= GestureDetectorHelper.REQUIRED_POINTER_COUNT) GestureDetectorHelper.threeFingersSeen = true
@@ -249,9 +238,9 @@ object InstantHide {
 	}
 
 	/**
-	 * Makes the filter for one floating window's touches, so a three-finger tap on it hides as one on a screen
-	 * does ([HideTouchFilter]), and a circle wipes (ADFA-6510). The filter takes a touch and what passes one on
-	 * to the window's content.
+	 * Makes the filter for the touches of one floating window or popup, so a three-finger tap on it hides as
+	 * one on a screen does ([HideTouchFilter]), and a circle wipes (ADFA-6510). The filter takes a touch and
+	 * what passes one on to the window's content.
 	 */
 	fun floatingTouchFilter(windowContext: Context): (MotionEvent, (MotionEvent) -> Boolean) -> Boolean {
 		val detector = GestureDetectorHelper.ThreeFingerTapDetector(windowContext) { hideFrom(resumedScreens()) }
