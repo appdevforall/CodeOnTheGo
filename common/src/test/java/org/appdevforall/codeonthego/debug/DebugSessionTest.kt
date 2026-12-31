@@ -1,13 +1,12 @@
 package org.appdevforall.codeonthego.debug
 
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
-import org.appdevforall.codeonthego.debug.DebugSession.ArmReply
-import org.appdevforall.codeonthego.debug.DebugSession.ExitReply
+import org.appdevforall.codeonthego.debug.DebugSession.EndReply
 import org.appdevforall.codeonthego.debug.DebugSession.Failure
 import org.appdevforall.codeonthego.debug.DebugSession.Result
+import org.appdevforall.codeonthego.debug.DebugSession.State
 import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -18,59 +17,52 @@ import kotlin.time.Duration.Companion.seconds
 class DebugSessionTest {
 	private val events = Collections.synchronizedList(mutableListOf<String>())
 
-	private inner class FakeClient(
-		private val armReply: () -> ArmReply,
-		private val exitReply: () -> ExitReply = { ExitReply.DIED },
-	) : DebugSession.Client {
+	private class FakeHold : AutoCloseable {
 		@Volatile
-		var released = 0
+		var closed = 0
 
-		override fun arm(port: Int): ArmReply {
-			events += "arm:$port"
-			return armReply()
-		}
-
-		override fun exit(): ExitReply {
-			events += "exit"
-			return exitReply()
-		}
-
-		override fun release() {
-			released++
+		override fun close() {
+			closed++
 		}
 	}
 
-	private inner class FakeRuntime(
-		vararg clients: () -> DebugSession.Client?,
-		private val declared: Boolean = true,
-	) : DebugSession.Runtime {
-		private val queue = ArrayDeque(clients.toList())
-		val handed = Collections.synchronizedList(mutableListOf<DebugSession.Client>())
+	private inner class FakeApp(
+		private val uid: Int? = APP_UID,
+		private val end: suspend () -> EndReply = { EndReply.GONE },
+		private val hold: () -> AutoCloseable? = { FakeHold() },
+	) : DebugSession.App {
+		val holds = Collections.synchronizedList(mutableListOf<AutoCloseable>())
 
-		override fun acquire(): DebugSession.Client? {
-			events += "acquire"
-			val next = if (queue.size > 1) queue.removeFirst() else queue.first()
-			return next()?.also { handed += it }
+		override fun uid() = uid
+
+		override suspend fun end(): EndReply {
+			events += "end"
+			return end.invoke()
 		}
 
-		override fun isDeclared() = declared
+		override fun hold(): AutoCloseable? = hold.invoke()?.also { holds += it }
 	}
 
-	private val fast =
-		DebugSession.Timeouts(arm = 300.milliseconds, exit = 300.milliseconds, connect = 300.milliseconds)
+	private val fast = DebugSession.Timeouts(dispose = 300.milliseconds, end = 300.milliseconds, connect = 300.milliseconds)
+
+	/** The app of a normal launch: it asks for the port as it starts, and its VM connects. */
+	private fun asksAndConnects(session: DebugSession) {
+		events += "port:${session.portFor(APP_UID)}"
+		session.onVmAttached()
+	}
 
 	private fun session(
-		runtime: DebugSession.Runtime,
+		app: DebugSession.App = FakeApp(),
+		port: Int = PORT,
 		started: Boolean = true,
 		dispose: () -> Unit = {},
-		onStart: (DebugSession) -> Unit = { it.onVmAttached() },
-		abandoned: DebugSession.AbandonedCall = DebugSession.AbandonedCall(),
+		onStart: (DebugSession) -> Unit = ::asksAndConnects,
 	): DebugSession {
 		lateinit var session: DebugSession
 		session =
 			DebugSession(
-				runtime = runtime,
-				listenPort = { 4711 },
+				app = app,
+				listenPort = { port },
 				disposeVm = {
 					events += "dispose"
 					dispose()
@@ -81,207 +73,166 @@ class DebugSessionTest {
 					started
 				},
 				timeouts = fast,
-				abandoned = abandoned,
 			)
 		return session
 	}
 
-	private fun armed() = FakeClient({ ArmReply.ARMED })
+	private fun launch(session: DebugSession) = runBlocking { session.launch() }
 
 	@Test
-	fun `an armed app that exits and connects is attached, disposing the old VM before the arm`() {
-		val runtime = FakeRuntime({ armed() })
-		val session = session(runtime)
+	fun `a launch disposes the old VM, ends the app, starts it once and tells it the port`() {
+		val session = session()
 
-		val result = runBlocking { session.launch() }
-
-		assertThat(result).isEqualTo(Result.Attached)
-		assertThat(events.take(5)).containsExactly("dispose", "acquire", "arm:4711", "exit", "start").inOrder()
-		assertThat(session.state).isEqualTo(DebugSession.State.ATTACHED)
+		assertThat(launch(session)).isEqualTo(Result.Attached)
+		assertThat(events).containsExactly("dispose", "end", "start", "port:$PORT").inOrder()
+		assertThat(session.state).isEqualTo(State.ATTACHED)
 	}
 
 	@Test
-	fun `a dispose that hangs does not stop the arm, nor the next launch`() {
-		val gate = CountDownLatch(1)
-		val session = session(FakeRuntime({ armed() }), dispose = { gate.await(5, TimeUnit.SECONDS) })
+	fun `nobody gets the port, and no VM is accepted, before the old process is gone`() {
+		lateinit var session: DebugSession
+		var port: Int? = null
+		var accepted: Boolean? = null
+		val app =
+			FakeApp(end = {
+				port = session.portFor(APP_UID)
+				accepted = session.onVmAttached()
+				EndReply.GONE
+			})
+		session = session(app)
 
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Attached)
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Attached)
+		assertThat(launch(session)).isEqualTo(Result.Attached)
+		assertThat(port).isEqualTo(0)
+		assertThat(accepted).isFalse()
+	}
+
+	@Test
+	fun `only the launched app gets the port, and only until its VM is attached`() {
+		val answers = mutableListOf<Int>()
+		val session =
+			session(onStart = {
+				answers += it.portFor(APP_UID + 1)
+				answers += it.portFor(-1)
+				answers += it.portFor(APP_UID)
+				it.onVmAttached()
+				answers += it.portFor(APP_UID)
+			})
+
+		launch(session)
+		session.onVmDisconnected()
+		answers += session.portFor(APP_UID)
+
+		assertThat(answers).containsExactly(0, 0, PORT, 0, 0).inOrder()
+	}
+
+	@Test
+	fun `an app without the runtime cannot be reached and nothing is touched`() {
+		val session = session(FakeApp(uid = null))
+
+		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.COULD_NOT_REACH))
+		assertThat(events).isEmpty()
+	}
+
+	@Test
+	fun `without a listener nothing is touched`() {
+		val session = session(port = -1)
+
+		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.COULD_NOT_REACH))
+		assertThat(events).isEmpty()
+	}
+
+	@Test
+	fun `a dispose that hangs or fails does not stop the launch`() {
+		val gate = CountDownLatch(1)
+
+		assertThat(launch(session(dispose = { gate.await(5, TimeUnit.SECONDS) }))).isEqualTo(Result.Attached)
+		assertThat(launch(session(dispose = { error("dead VM") }))).isEqualTo(Result.Attached)
 		gate.countDown()
 	}
 
 	@Test
-	fun `a refused arm cannot reach the app and starts nothing`() {
-		val session = session(FakeRuntime({ FakeClient({ ArmReply.REFUSED }) }))
+	fun `an app that does not end is not started again`() {
+		val session = session(FakeApp(end = { awaitCancellation() }))
 
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.COULD_NOT_REACH))
+		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
 		assertThat(events).doesNotContain("start")
+		assertThat(session.portFor(APP_UID)).isEqualTo(0)
 	}
 
 	@Test
-	fun `an arm that did not write the marker cannot reach the app`() {
-		val session = session(FakeRuntime({ FakeClient({ ArmReply.NOT_ARMED }) }))
+	fun `an app built by another CoGo cannot be reached`() {
+		val session = session(FakeApp(end = { EndReply.REFUSED }))
 
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.COULD_NOT_REACH))
-	}
-
-	@Test
-	fun `an app without the provider cannot be reached`() {
-		val session = session(FakeRuntime({ null }, declared = false))
-
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.COULD_NOT_REACH))
-	}
-
-	@Test
-	fun `a provider that does not publish twice stopped while starting`() {
-		val session = session(FakeRuntime({ null }))
-
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.STOPPED_WHILE_STARTING))
-		assertThat(events.count { it == "acquire" }).isEqualTo(2)
-	}
-
-	@Test
-	fun `a provider that does not publish once is armed again`() {
-		val session = session(FakeRuntime({ null }, { armed() }))
-
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Attached)
-	}
-
-	@Test
-	fun `a process that dies under the arm twice stopped while starting`() {
-		val session = session(FakeRuntime({ FakeClient({ ArmReply.DIED }) }))
-
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.STOPPED_WHILE_STARTING))
-		assertThat(events.count { it.startsWith("arm") }).isEqualTo(2)
-	}
-
-	@Test
-	fun `a process that dies under the arm once is armed again with a new client`() {
-		val runtime = FakeRuntime({ FakeClient({ ArmReply.DIED }) }, { armed() })
-		val session = session(runtime)
-
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Attached)
-		assertThat((runtime.handed[0] as FakeClient).released).isEqualTo(1)
-	}
-
-	@Test
-	fun `an exit that replies instead of dying did not stop the app`() {
-		val session = session(FakeRuntime({ FakeClient({ ArmReply.ARMED }, { ExitReply.OTHER }) }))
-
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
+		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.COULD_NOT_REACH))
 		assertThat(events).doesNotContain("start")
 	}
 
 	@Test
 	fun `a failed activity start ends the launch`() {
-		val session = session(FakeRuntime({ armed() }), started = false)
+		val session = session(started = false)
 
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.START_FAILED))
+		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.START_FAILED))
+		assertThat(session.portFor(APP_UID)).isEqualTo(0)
 	}
 
 	@Test
-	fun `no connect in time is not connected`() {
-		val session = session(FakeRuntime({ armed() }), onStart = {})
+	fun `no connect in time is not connected, and a VM that comes later is refused and not held`() {
+		val app = FakeApp()
+		val session = session(app, onStart = {})
 
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.NOT_CONNECTED))
-		assertThat(session.state).isEqualTo(DebugSession.State.ENDED)
-	}
-
-	@Test
-	fun `a VM that connects after the launch failed is refused and not held`() {
-		val session = session(FakeRuntime({ armed() }), onStart = {})
-		assertThat(runBlocking { session.launch() }).isEqualTo(Result.Failed(Failure.NOT_CONNECTED))
-		val acquiresBefore = events.count { it == "acquire" }
-
+		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.NOT_CONNECTED))
+		assertThat(session.state).isEqualTo(State.ENDED)
+		assertThat(session.portFor(APP_UID)).isEqualTo(0)
 		assertThat(session.onVmAttached()).isFalse()
 		Thread.sleep(100)
-		assertThat(events.count { it == "acquire" }).isEqualTo(acquiresBefore)
+		assertThat(app.holds).isEmpty()
 	}
 
 	@Test
-	fun `a VM that connects while arming is refused, one that connects after the start is kept`() {
-		lateinit var session: DebugSession
-		var duringArm: Boolean? = null
-		val runtime =
-			FakeRuntime({
-				FakeClient({
-					duringArm = session.onVmAttached()
-					ArmReply.ARMED
-				})
-			})
-		session = session(runtime)
+	fun `a second VM is refused`() {
+		val session = session()
+		launch(session)
 
-		val result = runBlocking { session.launch() }
-
-		assertThat(duringArm).isFalse()
-		assertThat(result).isEqualTo(Result.Attached)
+		assertThat(session.onVmAttached()).isFalse()
+		assertThat(session.state).isEqualTo(State.ATTACHED)
 	}
 
 	@Test
-	fun `an arm that hangs did not stop the app, and the next launch waits for it`() {
-		val gate = CountDownLatch(1)
-		val runtime =
-			FakeRuntime({
-				FakeClient({
-					gate.await(5, TimeUnit.SECONDS)
-					ArmReply.ARMED
-				})
-			})
-		// Each launch builds a new session, as DebugLauncher does; only the abandoned call is shared.
-		val abandoned = DebugSession.AbandonedCall()
+	fun `the process is held while attached and let go when the VM disconnects`() {
+		val hold = FakeHold()
+		val app = FakeApp(hold = { hold })
+		val session = session(app)
 
-		assertThat(runBlocking { session(runtime, abandoned = abandoned).launch() }).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
-
-		// Still hanging: the next launch makes no call and gives up after the arm timeout.
-		val armsBefore = events.count { it.startsWith("arm") }
-		assertThat(runBlocking { session(runtime, abandoned = abandoned).launch() }).isEqualTo(Result.Failed(Failure.DID_NOT_STOP))
-		assertThat(events.count { it.startsWith("arm") }).isEqualTo(armsBefore)
-
-		// Once it returns, the next launch goes ahead.
-		val next =
-			runBlocking {
-				val launch = async { session(runtime, abandoned = abandoned).launch() }
-				delay(50)
-				gate.countDown()
-				launch.await()
-			}
-		assertThat(next).isEqualTo(Result.Attached)
-	}
-
-	@Test
-	fun `the keep-alive is held while attached and released when the VM disconnects`() {
-		val runtime = FakeRuntime({ armed() })
-		val session = session(runtime)
-
-		runBlocking { session.launch() }
-		val keepAlive = waitFor { runtime.handed.getOrNull(1) as FakeClient? }
-		assertThat(keepAlive.released).isEqualTo(0)
+		launch(session)
+		waitFor { app.holds.firstOrNull() }
+		assertThat(hold.closed).isEqualTo(0)
 
 		session.onVmDisconnected()
 
-		// The keep-alive thread may still be storing the client; it then releases it itself.
-		waitFor { keepAlive.released.takeIf { it > 0 } }
-		assertThat(keepAlive.released).isEqualTo(1)
-		assertThat(session.state).isEqualTo(DebugSession.State.ENDED)
+		// The keep-alive thread may still be storing it; it then closes it itself.
+		waitFor { hold.closed.takeIf { it > 0 } }
+		assertThat(hold.closed).isEqualTo(1)
+		assertThat(session.state).isEqualTo(State.ENDED)
 	}
 
 	@Test
-	fun `a keep-alive acquired after the session ended is released at once`() {
+	fun `a hold that comes after the session ended is let go at once`() {
 		val gate = CountDownLatch(1)
-		val late = armed()
-		val runtime =
-			FakeRuntime({ armed() }, {
-				gate.await(5, TimeUnit.SECONDS)
-				late
-			})
-		val session = session(runtime)
+		val hold = FakeHold()
+		val session =
+			session(
+				FakeApp(hold = {
+					gate.await(5, TimeUnit.SECONDS)
+					hold
+				}),
+			)
 
-		runBlocking { session.launch() }
+		launch(session)
 		session.end()
 		gate.countDown()
 
-		waitFor { late.released.takeIf { it > 0 } }
-		assertThat(late.released).isEqualTo(1)
+		waitFor { hold.closed.takeIf { it > 0 } }
+		assertThat(hold.closed).isEqualTo(1)
 	}
 
 	private fun <T : Any> waitFor(read: () -> T?): T {
@@ -291,5 +242,10 @@ class DebugSessionTest {
 			Thread.sleep(10)
 		}
 		error("timed out")
+	}
+
+	private companion object {
+		const val APP_UID = 10123
+		const val PORT = 4711
 	}
 }

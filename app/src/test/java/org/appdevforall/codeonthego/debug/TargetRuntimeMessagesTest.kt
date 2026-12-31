@@ -1,0 +1,135 @@
+package org.appdevforall.codeonthego.debug
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PermissionInfo
+import android.os.IBinder
+import android.os.Looper
+import android.os.Parcel
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowBinder
+
+/** Who gets the debugger's port, and who may end an app (ADFA-7720). */
+@RunWith(RobolectricTestRunner::class)
+class TargetRuntimeMessagesTest {
+	private val app = ApplicationProvider.getApplicationContext<Application>()
+	private val scope = CoroutineScope(Dispatchers.Default)
+
+	@After
+	fun tearDown() {
+		ShadowBinder.reset()
+		scope.cancel()
+	}
+
+	@Test
+	fun `the port goes to the uid that calls, as Android names it`() {
+		val done = CompletableDeferred<Unit>()
+		scope.launch {
+			TargetRuntimeMessages.answeringPort(app, { uid -> if (uid == LAUNCHED_UID) 4711 else 0 }) { done.await() }
+		}
+		await { hasReceiver() }
+
+		val ide = checkNotNull(ask())
+		assertThat(portFrom(ide, LAUNCHED_UID)).isEqualTo(4711)
+		assertThat(portFrom(ide, LAUNCHED_UID + 1)).isEqualTo(0)
+
+		done.complete(Unit)
+		await { !hasReceiver() }
+		assertThat(ask()).isNull()
+	}
+
+	@Test
+	fun `the exit goes to the app only, and its refusal is told apart`() {
+		assertThat(exit()).isEqualTo(DebugSession.EndReply.GONE)
+		val sent = shadowOf(app).broadcastIntents.last()
+		assertThat(sent.`package`).isEqualTo(PACKAGE)
+		assertThat(sent.flags and Intent.FLAG_RECEIVER_FOREGROUND).isNotEqualTo(0)
+
+		val refuses =
+			object : BroadcastReceiver() {
+				override fun onReceive(
+					context: Context,
+					intent: Intent,
+				) {
+					resultCode = 1
+				}
+			}
+		app.registerReceiver(refuses, IntentFilter(sent.action))
+		assertThat(exit()).isEqualTo(DebugSession.EndReply.REFUSED)
+	}
+
+	@Test
+	fun `only apps signed like CoGo can hold the permission to end an app`() {
+		val permission = app.packageManager.getPermissionInfo("org.appdevforall.codeonthego.permission.DEBUG_APPS", 0)
+
+		@Suppress("DEPRECATION")
+		assertThat(permission.protectionLevel).isEqualTo(PermissionInfo.PROTECTION_SIGNATURE)
+	}
+
+	private fun hasReceiver() = shadowOf(app).hasReceiverForIntent(Intent(ACTION_DEBUG_PORT))
+
+	/** Asks as the runtime does; the answer's Binder, or null when CoGo does not wait for an app. */
+	private fun ask(): IBinder? {
+		val answer = CompletableDeferred<IBinder?>()
+		val result =
+			object : BroadcastReceiver() {
+				override fun onReceive(
+					context: Context,
+					intent: Intent,
+				) {
+					answer.complete(getResultExtras(false)?.getBinder("ide"))
+				}
+			}
+		app.sendOrderedBroadcast(Intent(ACTION_DEBUG_PORT), null, result, null, 0, null, null)
+		await { answer.isCompleted }
+		return runBlocking { answer.await() }
+	}
+
+	private fun portFrom(
+		ide: IBinder,
+		uid: Int,
+	): Int {
+		val request = Parcel.obtain()
+		val reply = Parcel.obtain()
+		ShadowBinder.setCallingUid(uid)
+		ide.transact(IBinder.FIRST_CALL_TRANSACTION, request, reply, 0)
+		return reply.readInt()
+	}
+
+	private fun exit(): DebugSession.EndReply {
+		val reply = scope.async { TargetRuntimeMessages.exitApp(app, PACKAGE) }
+		await { reply.isCompleted }
+		return runBlocking { reply.await() }
+	}
+
+	private fun await(condition: () -> Boolean) {
+		val deadline = System.nanoTime() + 5_000_000_000
+		while (!condition()) {
+			check(System.nanoTime() < deadline) { "timed out" }
+			shadowOf(Looper.getMainLooper()).idle()
+			Thread.sleep(10)
+		}
+	}
+
+	private companion object {
+		const val ACTION_DEBUG_PORT = "org.appdevforall.codeonthego.action.DEBUG_PORT"
+		const val PACKAGE = "com.example.app"
+		const val LAUNCHED_UID = 10123
+	}
+}

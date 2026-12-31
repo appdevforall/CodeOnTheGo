@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-	<!-- The caller check looks up CoGo's package on Android 11+. -->
+	<!-- The question to CoGo and the check of its certificate need to see its package on Android 11+. -->
 	<queries>
 		<package android:name="org.appdevforall.codeonthego" />
 	</queries>
@@ -9,9 +9,9 @@
 	<application>
 		<!-- initOrder: Integer.MAX_VALUE, so the debugger attaches before the app's own providers
 			and Application.onCreate run.
-			Exported so CoGo can arm the debugger through call(): every method checks that the caller
-			owns CoGo's package and is signed with the certificate TargetRuntimePlugin bakes into
-			the meta-data below from cotg.ide.cert. The prefix keeps aapt2 from reading it as a number. -->
+			Exported so CoGo can hold a client of it while the app is debugged; it serves no data.
+			TargetRuntimePlugin bakes CoGo's certificate into the meta-data below from cotg.ide.cert:
+			the runtime obeys no other CoGo. The prefix keeps aapt2 from reading it as a number. -->
 		<provider
 			android:name="org.appdevforall.codeonthego.targetruntime.TargetRuntimeInstaller"
 			android:authorities="${applicationId}.cotg-target-runtime"

@@ -142,7 +142,7 @@ internal class JavaDebugAdapter :
 
 	override suspend fun connectDebugClient(client: IDebugClient): DebugClientConnectionResult {
 		// A recreated editor connects a new client. A new listener would get a new port, and an app
-		// already armed with the old one could not connect, so hand the open listener over instead.
+		// already told the old one could not connect, so hand the open listener over instead.
 		val open = _listenerState
 		if (open != null && isReady) {
 			logger.debug("Reusing the JDWP listener at {} for a new client", open.listenAddress)

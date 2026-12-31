@@ -301,8 +301,8 @@ class IDEDebugClientImpl(
 		logger.debug("onAttach: client={}", client)
 
 		if (client in clients || DebugLauncher.current?.onVmAttached() == false) {
-			// A second VM, or a throwaway start reading an old marker while CoGo arms the app
-			// (ADFA-7162): let it go on and detach. Never leave an app waiting at the start gate.
+			// Not the VM that a launch waits for (it came too late, or is a second one): let it go on
+			// and detach. Never leave an app waiting at the start gate.
 			logger.info("Not debugging VM '{}'", client.name)
 			client.adapter.releaseStart(client)
 			clientScope.launch(Dispatchers.IO) { client.adapter.disposeClient(client) }
