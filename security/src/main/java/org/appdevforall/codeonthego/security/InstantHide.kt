@@ -182,7 +182,9 @@ object InstantHide {
 	internal fun watchWindow(rootView: View) {
 		val window = rootView.phoneWindow ?: return watchPopup(rootView)
 		val activity = window.context.activity() ?: return
-		if (window === activity.window || !watchedWindows.add(window)) return
+		if (window === activity.window) return
+		if (armed) getEveryFinger(rootView)
+		if (!watchedWindows.add(window)) return
 		// Looked up at each event: the dialog outlives neither its activity nor that activity's controller.
 		val filter =
 			HideTouchFilter(activity, { controllers[activity]?.triggersOn == true }) {
@@ -440,7 +442,7 @@ object InstantHide {
 	}
 
 	/**
-	 * Re-applies FLAG_SECURE and starts or stops the triggers, on every activity that has a controller and
+	 * Re-applies the window flags and starts or stops the triggers, on every activity that has a controller and
 	 * outside them, at once, for a caller that has just armed or disarmed: another window can stay resumed
 	 * beside the caller's, and would otherwise wait for its next resume. Call on the main thread.
 	 */

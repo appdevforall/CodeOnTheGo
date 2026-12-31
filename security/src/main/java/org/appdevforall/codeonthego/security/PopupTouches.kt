@@ -38,20 +38,26 @@ internal fun popupWindowOf(rootView: View): PopupWindow? =
 
 /**
  * Passes every touch on this popup through [filter] on its way to the content and to the popup itself. Call
- * each time the popup is shown, as [rootView] is new each time.
- *
- * The popup also stops sharing a gesture with other windows. Android otherwise gives each window the fingers
- * that land on it, so with one finger on the completion list and two on the code beside it, no window sees
- * three. Now the window under the first finger gets them all.
+ * each time the popup is shown, as [rootView] is new each time. The popup also gets every finger ([getEveryFinger]).
  */
 internal fun PopupWindow.watchTouches(
 	rootView: View,
 	filter: (MotionEvent, (MotionEvent) -> Boolean) -> Boolean,
 ) {
-	val current = touchInterceptor()
+	// Without knowing the popup's own interceptor, setting one could replace it.
+	val current = touchInterceptor().getOrElse { return }
 	setTouchInterceptor(PopupTouches((current as? PopupTouches)?.own ?: current, filter))
 	// The property for the popup's later updates, the flag for the window about to be added.
 	isSplitTouchEnabled = false
+	getEveryFinger(rootView)
+}
+
+/**
+ * Gives the window of [rootView], which is about to be added, every finger of a gesture that starts on it.
+ * Android otherwise gives each window the fingers that land on it, so with one finger on the completion list
+ * and two on the code beside it, no window sees three. [SecurityController] does the same for a screen.
+ */
+internal fun getEveryFinger(rootView: View) {
 	(rootView.layoutParams as? WindowManager.LayoutParams)?.apply {
 		flags = flags and WindowManager.LayoutParams.FLAG_SPLIT_TOUCH.inv()
 	}
@@ -59,12 +65,12 @@ internal fun PopupWindow.watchTouches(
 
 /** The interceptor the popup has now: a dropdown list has one of its own, which must still run. */
 @SuppressLint("DiscouragedPrivateApi")
-private fun PopupWindow.touchInterceptor(): View.OnTouchListener? =
+private fun PopupWindow.touchInterceptor(): Result<View.OnTouchListener?> =
 	runCatching {
 		val field = PopupWindow::class.java.getDeclaredField("mTouchInterceptor")
 		field.isAccessible = true
-		field.get(this) as? View.OnTouchListener
-	}.getOrNull()
+		field.get(this) as View.OnTouchListener?
+	}
 
 private class PopupTouches(
 	val own: View.OnTouchListener?,

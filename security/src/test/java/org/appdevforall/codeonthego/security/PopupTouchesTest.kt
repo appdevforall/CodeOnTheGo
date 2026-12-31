@@ -18,11 +18,13 @@
 package org.appdevforall.codeonthego.security
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.Context
 import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.PopupWindow
@@ -243,6 +245,27 @@ class PopupTouchesTest {
 		val flags = (root.layoutParams as WindowManager.LayoutParams).flags
 		assertThat(flags and WindowManager.LayoutParams.FLAG_SPLIT_TOUCH).isEqualTo(0)
 		assertThat(popup.isSplitTouchEnabled).isFalse()
+	}
+
+	@Test
+	fun `with Instant Hide on, a screen and its dialogs do not share their fingers with the window in front`() {
+		fun splits(params: ViewGroup.LayoutParams) =
+			(params as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_SPLIT_TOUCH != 0
+
+		fun dialogSplits(screen: Activity): Boolean {
+			val dialog = Dialog(screen)
+			dialog.window!!.decorView.layoutParams = dialog.window!!.attributes
+			Curtains.onRootViewsChangedListeners.forEach { it.onRootViewsChanged(dialog.window!!.decorView, true) }
+			return splits(dialog.window!!.attributes)
+		}
+		val screen = screen<Activity>()
+		assertThat(splits(screen.window.attributes)).isFalse()
+		assertThat(dialogSplits(screen)).isFalse()
+
+		state.armed = false
+		InstantHide.armedChanged()
+		assertThat(splits(screen.window.attributes)).isTrue()
+		assertThat(dialogSplits(screen)).isTrue()
 	}
 
 	@Test

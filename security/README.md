@@ -32,9 +32,9 @@ large screen included.
   the activity's detector (ADFA-7657). A popup window (a popup menu, a dropdown, the editor's
   completion list, a help tooltip) has no `Window` to hook, so `InstantHide` takes the popup itself from its
   root view, a hidden API too, and sets a touch interceptor on it, which sees each touch first (`PopupTouches`,
-  ADFA-7797). It follows a floating window's rules, as it can belong to one. While either feature is armed, a
-  popup also stops splitting a gesture with the window behind it, so three fingers count with one on the popup and
-  two beside it. The two menus of the Add-ons Manager are Compose popups, which take no interceptor, so a tap on
+  ADFA-7797). It follows a floating window's rules, as it can belong to one. While Instant Hide is armed, a screen,
+  a dialog and a popup also stop splitting a gesture with other windows (`FLAG_SPLIT_TOUCH`), so three fingers count
+  with one on the code and two on the completion list, or the other way round. The two menus of the Add-ons Manager are Compose popups, which take no interceptor, so a tap on
   one does nothing; the Security page warns in bold red that an open menu may block the hide (`DialogsWarning`).
   The editor's error box and its parameter hints are views in the editor's own window (`BaseEditorWindow`), so both
   gestures work on them. The name badge of a peer in shared editing (`PeerCursorWindow`) takes no touches, so they
@@ -43,7 +43,8 @@ large screen included.
   Android closes a popup, and Android 9 a dialog too, as the first finger lands outside it, before the others
   land or the wipe circle is drawn. So while Instant Hide or Instant Wipe is armed, such a touch reaches it
   only as the last finger lifts, which is when later versions close a dialog, and not at all once a third
-  finger lands with Instant Hide armed (`HeldTouch`).
+  finger lands with Instant Hide armed (`HeldTouch`). A popup open since before either was armed is watched
+  from the next time it opens.
   Android gives each finger's touches to the view under it, so a finger on a button that lifts first would
   click it before the tap is complete. Once a third finger lands, the window therefore gets a cancel and
   nothing more of that gesture, whether it turns out to hide or not (`HideTouchFilter`): while armed, no
@@ -521,7 +522,9 @@ Compose popups, nor on the on-screen keyboard, which is another app's window (se
 screen-off and face-down triggers still hide over them; nothing else wipes. The Security page tells the user in
 bold red to close a menu or a list first with Back, or to turn the phone face down to hide (`DialogsWarning`).
 
-While either feature is armed, a tap beside an open popup closes the popup as the finger lifts, not as it lands.
+While either feature is armed, a tap beside an open popup closes the popup as the finger lifts, not as it lands. A
+popup that leaves the touches beside it to the window behind, such as the completion list, still closes as the finger
+lands, and that window sees the tap.
 
 ## Pieces
 
