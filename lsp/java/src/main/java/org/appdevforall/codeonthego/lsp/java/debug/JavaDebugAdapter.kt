@@ -1,7 +1,5 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
-import android.system.ErrnoException
-import android.system.OsConstants
 import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import com.sun.jdi.Bootstrap
@@ -11,13 +9,11 @@ import com.sun.jdi.ObjectCollectedException
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
-import com.sun.jdi.connect.TransportTimeoutException
 import com.sun.jdi.event.BreakpointEvent
 import com.sun.jdi.event.StepEvent
 import com.sun.jdi.event.VMDisconnectEvent
 import com.sun.jdi.request.EventRequest
 import com.sun.jdi.request.StepRequest
-import com.sun.tools.jdi.SocketListeningConnector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +52,6 @@ import org.appdevforall.codeonthego.projects.ProjectManagerImpl
 import org.appdevforall.codeonthego.projects.api.ModuleProject
 import org.appdevforall.codeonthego.utils.withStopWatch
 import org.slf4j.LoggerFactory
-import java.net.SocketException
 import java.nio.file.Paths
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration.Companion.seconds
@@ -158,47 +153,14 @@ internal class JavaDebugAdapter :
 		// already told the old one could not connect, so hand the open listener over instead.
 		val open = _listenerState
 		if (open != null && isReady) {
-			logger.debug("Reusing the JDWP listener at {} for a new client", open.listenAddress)
+			logger.debug("Reusing the JDWP listener at port {} for a new client", open.port)
 			takeOver(open, client)
 			return DebugClientConnectionResult.Success
 		}
 
-		val listeningConnectors = vmm.listeningConnectors()
-		listeningConnectors.forEach { conn ->
-			logger.info("Listening connector: {}", conn.javaClass.canonicalName)
-		}
-
-		val connector =
-			vmm.listeningConnectors().filterIsInstance<SocketListeningConnector>().firstOrNull()
-		if (connector == null) {
-			logger.error("No listening connectors found, or the connector is not a SocketListeningConnector")
-			return DebugClientConnectionResult.Failure()
-		}
-
-		val args = connector.defaultArguments()
-		args[JdwpOptions.CONNECTOR_PORT]!!.setValue(JdwpOptions.DEFAULT_JDWP_PORT.toString())
-		args[JdwpOptions.CONNECTOR_TIMEOUT]!!.setValue(JdwpOptions.DEFAULT_JDWP_TIMEOUT.inWholeMilliseconds.toString())
-		try {
-			JdwpOptions.listenOnLoopback(args)
-		} catch (e: IllegalStateException) {
-			logger.error("Refusing to listen for JDWP connections off loopback", e)
-			return DebugClientConnectionResult.Failure(cause = e)
-		}
-
-		logger.debug(
-			"Starting JDWP listener. Arguments: {}",
-			args.map { (_, value) -> "$value" }.joinToString(),
-		)
-
-		_listenerState?.invalidate()
+		_listenerState?.close()
 		listenerThread?.interrupt()
-
-		_listenerState =
-			ListenerState(
-				client = client,
-				connector = connector,
-				args = args,
-			)
+		_listenerState = ListenerState(client)
 
 		val failure =
 			withContext(Dispatchers.IO) {
@@ -221,8 +183,10 @@ internal class JavaDebugAdapter :
 
 		listenerThread =
 			JDWPListenerThread(
-				_listenerState!!,
-				this::onConnectedToVm,
+				listener = _listenerState!!,
+				createVm = vmm::createVirtualMachine,
+				onConnect = this::onConnectedToVm,
+				onSilent = { port -> _listenerState?.client?.onStrangerCutOff(port) },
 			).also { thread -> thread.start() }
 		return DebugClientConnectionResult.Success
 	}
@@ -249,10 +213,15 @@ internal class JavaDebugAdapter :
 			listenerState.client
 		}
 
+	/** [codes] are the start codes in [vm]. [accepted] is called before [vm] is attached, not for one that is let go. */
 	@WorkerThread
 	@Synchronized
 	@VisibleForTesting
-	internal fun onConnectedToVm(vm: VirtualMachine) {
+	internal fun onConnectedToVm(
+		vm: VirtualMachine,
+		codes: Set<Long> = StartGateRelease.codes(vm),
+		accepted: () -> Unit = {},
+	) {
 		if (vms.isNotEmpty()) {
 			// Only one VM is debugged at a time.
 			logger.warn("Rejecting VM '{}': another VM is already attached", vm)
@@ -261,11 +230,12 @@ internal class JavaDebugAdapter :
 		}
 
 		// Before the VM is listed: a stranger must not make the app's own VM be refused as a second one.
-		if (!listenerState.client.expectsVm(StartGateRelease.codes(vm))) {
+		if (!listenerState.client.expectsVm(codes)) {
 			logger.warn("Rejecting VM '{}': no launch waits for it", vm)
 			reject(vm)
 			return
 		}
+		accepted()
 
 		val client =
 			RemoteClient(
@@ -886,7 +856,7 @@ internal class JavaDebugAdapter :
 	override fun close() {
 		logger.debug("close")
 		try {
-			_listenerState?.invalidate()
+			_listenerState?.close()
 			listenerThread?.interrupt()
 		} catch (err: Throwable) {
 			logger.error("Unable to stop VM connection listener", err)
@@ -918,49 +888,5 @@ internal class JavaDebugAdapter :
 		check(this == connVm().vm) {
 			"Received event from VM that is not connected to this adapter"
 		}
-	}
-}
-
-internal class JDWPListenerThread(
-	private val listenerState: ListenerState,
-	private val onConnect: (VirtualMachine) -> Unit,
-) : Thread("JDWPListenerThread") {
-	companion object {
-		private val logger = LoggerFactory.getLogger(JDWPListenerThread::class.java)
-	}
-
-	override fun run() {
-		logger.debug("run::start")
-		if (!listenerState.isListening && !listenerState.isInvalidated) {
-			logger.warn(
-				"Listener should've been listening at this point, but it's not. " +
-					"Trying to start listening...",
-			)
-			listenerState.startListening()
-		}
-
-		while (isAlive && !isInterrupted) {
-			try {
-				logger.debug("Waiting for VM connection")
-				val client = listenerState.accept()
-				logger.debug("client: {}", client)
-
-				onConnect(client)
-			} catch (_: TransportTimeoutException) {
-				logger.warn("Timeout waiting for VM connection")
-			} catch (e: SocketException) {
-				val cause = e.cause
-				if (cause is ErrnoException && cause.errno == OsConstants.EINVAL) {
-					logger.warn("JDWP socket closed. Aborting listener.")
-					break
-				} else {
-					logger.error("An error occurred while listening for VM connections", e)
-				}
-			} catch (err: Throwable) {
-				logger.error("An error occurred while listening for VM connections", err)
-			}
-		}
-
-		logger.debug("run::end")
 	}
 }

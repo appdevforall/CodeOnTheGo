@@ -841,6 +841,7 @@
 	<string name="debug_try_again">Try again</string>
 	<string name="debug_err_editor_closed">%1$s closed its editor to save memory. Open %1$s and tap Debug&#160;^1.</string>
 	<string name="debug_err_release_variant">Debug needs a debuggable build variant, and \"%1$s\" is a release variant. Open Build Variants in the sidebar and select a debug variant.</string>
+	<string name="debug_stranger">Something on this phone connected to the debugger from port %2$d and then stopped answering. %1$s closed that connection, and debugging goes on as usual.\n\nAndroid does not say which app it was. If you see this often, look at the apps you installed lately.</string>
 	<string name="debug_err_launch_running">A debug launch is already running.</string>
 	<string name="debug_app_title">Before you debug</string>
 	<string name="debug_app_intro">Android closes an app that stays paused too long. To stop that:</string>

@@ -1,0 +1,71 @@
+package org.appdevforall.codeonthego.lsp.java.debug
+
+import com.sun.jdi.connect.spi.ClosedConnectionException
+import com.sun.jdi.connect.spi.Connection
+import java.io.DataInputStream
+import java.io.EOFException
+import java.io.IOException
+import java.net.Socket
+
+/** One JDWP connection, for JDI. Another thread may [close] it, which ends a read or write that hangs. */
+internal class JdwpConnection(
+	private val socket: Socket,
+) : Connection() {
+	private val input = DataInputStream(socket.getInputStream().buffered())
+	private val output = socket.getOutputStream()
+	private val writeLock = Any()
+
+	init {
+		socket.tcpNoDelay = true
+	}
+
+	/** Exchanges the greeting that starts JDWP. Waits as long as the other side takes. */
+	fun handshake() {
+		output.write(GREETING)
+		val answer = ByteArray(GREETING.size).also(input::readFully)
+		if (!answer.contentEquals(GREETING)) throw IOException("The other side does not speak JDWP")
+	}
+
+	/** The next packet, its length included; empty when the other side has closed the connection. */
+	override fun readPacket(): ByteArray {
+		orClosed {
+			synchronized(input) {
+				val length =
+					try {
+						input.readInt()
+					} catch (e: EOFException) {
+						return ByteArray(0)
+					}
+				if (length !in HEADER_SIZE..MAX_PACKET_SIZE) throw IOException("Not a JDWP packet: $length bytes")
+				val packet = ByteArray(length)
+				repeat(Int.SIZE_BYTES) { packet[it] = (length ushr (24 - 8 * it)).toByte() }
+				input.readFully(packet, Int.SIZE_BYTES, length - Int.SIZE_BYTES)
+				return packet
+			}
+		}
+	}
+
+	override fun writePacket(packet: ByteArray) = orClosed { synchronized(writeLock) { output.write(packet) } }
+
+	override fun close() = socket.close()
+
+	override fun isOpen() = !socket.isClosed
+
+	// JDI tells a connection that this side closed from one that failed.
+	private inline fun <T> orClosed(io: () -> T): T {
+		if (!isOpen) throw ClosedConnectionException()
+		try {
+			return io()
+		} catch (e: IOException) {
+			throw if (isOpen) e else ClosedConnectionException()
+		}
+	}
+
+	private companion object {
+		val GREETING = "JDWP-Handshake".toByteArray(Charsets.US_ASCII)
+		const val HEADER_SIZE = 11
+
+		// The largest reply seen, a list of all classes, had 2.1 MB. The length comes from the other side.
+		const val MAX_PACKET_SIZE = 64 * 1024 * 1024
+	}
+}

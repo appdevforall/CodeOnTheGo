@@ -337,6 +337,8 @@ class IDEDebugClientImpl(
 
 	override fun expectsVm(startCodes: Set<Long>) = DebugLauncher.current?.expects(startCodes) == true
 
+	override fun onStrangerCutOff(port: Int) = DebugLauncher.onStrangerCutOff(port)
+
 	override fun onAttach(client: RemoteClient) = synchronized(attachLock) { attach(client) }
 
 	private fun attach(client: RemoteClient) {

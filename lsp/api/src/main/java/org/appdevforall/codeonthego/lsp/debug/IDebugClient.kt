@@ -16,6 +16,12 @@ interface IDebugClient : IDebugEventHandler {
 	fun expectsVm(startCodes: Set<Long>): Boolean = true
 
 	/**
+	 * Called when something connected to the debugger, stopped answering, and was cut off. Debugging is
+	 * not affected. [port] is its own port, which is all that Android tells about it.
+	 */
+	fun onStrangerCutOff(port: Int) {}
+
+	/**
 	 * Called when the application being debugged has been attached to the client.
 	 *
 	 * @param client The client being debugged.

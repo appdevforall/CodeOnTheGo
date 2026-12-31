@@ -18,6 +18,7 @@ import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Starts an app built with Run or Debug so that its VM connects to CoGo's debugger (ADFA-7720). One
@@ -37,6 +38,7 @@ object DebugLauncher {
 		private set
 
 	private val launching = Mutex()
+	private val strangerReported = AtomicBoolean()
 
 	/** Whether an app is being launched; not while the card waits. Debug checks this before it builds. */
 	val isLaunching: Boolean
@@ -142,8 +144,26 @@ object DebugLauncher {
 		context: Context,
 		packageName: String,
 		message: String,
-	) = withContext(Dispatchers.Main.immediate) {
+	) {
 		log.info("Debug launch of {} failed: {}", packageName, message)
+		val appContext = context.applicationContext
+		show(context, message, retry = { launch(appContext, packageName) })
+	}
+
+	/** Tells the user that something else on the phone connected to the debugger; once, as the log has every case. */
+	fun onStrangerCutOff(port: Int) {
+		if (!strangerReported.compareAndSet(false, true)) return
+		val app = IDEApplication.instance
+		app.coroutineScope.launch {
+			show(app, app.getString(R.string.debug_stranger, app.getString(R.string.app_name), port), retry = null)
+		}
+	}
+
+	private suspend fun show(
+		context: Context,
+		message: String,
+		retry: (suspend () -> Unit)?,
+	) = withContext(Dispatchers.Main.immediate) {
 		// The screen in front, not the one that asked: that one may have been recreated meanwhile.
 		// foregroundActivity keeps a stopped screen, so a dialog there is unseen (Restart from the overlay).
 		val inFront =
@@ -154,19 +174,20 @@ object DebugLauncher {
 		val activity =
 			(IDEApplication.instance.foregroundActivity ?: context as? Activity)
 				?.takeUnless { !inFront || it.isFinishing || it.isDestroyed }
-		val appContext = context.applicationContext
 		try {
 			checkNotNull(activity) { "No activity in front" }
-			newMaterialDialogBuilder(activity)
-				.setMessage(message)
-				.setPositiveButton(R.string.debug_try_again) { _, _ ->
-					IDEApplication.instance.coroutineScope.launch { launch(appContext, packageName) }
-				}.setNegativeButton(android.R.string.cancel, null)
-				.show()
+			val dialog = newMaterialDialogBuilder(activity).setMessage(message)
+			if (retry == null) {
+				dialog.setPositiveButton(android.R.string.ok, null)
+			} else {
+				dialog.setPositiveButton(R.string.debug_try_again) { _, _ -> IDEApplication.instance.coroutineScope.launch { retry() } }
+				dialog.setNegativeButton(android.R.string.cancel, null)
+			}
+			dialog.show()
 		} catch (e: RuntimeException) {
 			// CoGo is not in front (Restart from the overlay), or the activity is going away.
-			log.warn("Cannot show the debug launch failure", e)
-			Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+			log.warn("Cannot show a dialog", e)
+			Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
 		}
 	}
 }
