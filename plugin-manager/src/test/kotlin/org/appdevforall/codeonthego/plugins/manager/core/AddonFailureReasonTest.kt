@@ -13,6 +13,8 @@ class AddonFailureReasonTest {
 		object : AddonFailureTexts {
 			override fun missingAppClass(name: String) = "may need a newer app: $name"
 
+			override fun missingOldAppClass(name: String) = "needs an update: $name"
+
 			override fun missingClass(name: String) = "missing: $name"
 		}
 
@@ -67,6 +69,80 @@ class AddonFailureReasonTest {
 			reason(NoClassDefFoundError("Failed resolution of: Lorg/appdevforall/codeonthego/eventbus/events/NewEvent;"))
 
 		assertThat(reason).isEqualTo("may need a newer app: org.appdevforall.codeonthego.eventbus.events.NewEvent")
+	}
+
+	// As Android's class loader reports a class it found but could not link: not found, with the reason
+	// attached as a suppressed error.
+	private fun notLinked(
+		name: String,
+		missing: String,
+	) = ClassNotFoundException("Didn't find class \"$name\" on path: DexPathList[[zip file \"/data/x.cgp\"]]").apply {
+		addSuppressed(
+			NoClassDefFoundError("Failed resolution of: L${missing.replace('.', '/')};").apply {
+				initCause(ClassNotFoundException("Didn't find class \"$missing\" on path: DexPathList[[zip file \"/data/x.cgp\"]]"))
+			},
+		)
+	}
+
+	@Test
+	fun `a plugin built for the old plugin API needs an update`() {
+		val reason = reason(notLinked("com.example.BuildAnimationPlugin", "com.itsaky.androidide.plugins.IPlugin"))
+
+		assertThat(reason).isEqualTo("needs an update: com.itsaky.androidide.plugins.IPlugin")
+	}
+
+	@Test
+	fun `the class that could not be linked is found through the errors that wrap it`() {
+		val error = notLinked("com.example.Main", "com.itsaky.androidide.plugins.extensions.UIExtension")
+
+		assertThat(reason(RuntimeException("Failed to load", error)))
+			.isEqualTo("needs an update: com.itsaky.androidide.plugins.extensions.UIExtension")
+	}
+
+	@Test
+	fun `a plugin built for an old class outside the plugin API needs an update`() {
+		assertThat(reason(ClassNotFoundException("com.itsaky.androidide.eventbus.events.Event")))
+			.isEqualTo("needs an update: com.itsaky.androidide.eventbus.events.Event")
+	}
+
+	@Test
+	fun `a class in a package that kept the old name does not mean the plugin is old`() {
+		assertThat(reason(ClassNotFoundException("com.itsaky.androidide.treesitter.NewThing")))
+			.isEqualTo("missing: com.itsaky.androidide.treesitter.NewThing")
+	}
+
+	@Test
+	fun `an old first-party plugin's own class is not an old app class`() {
+		assertThat(reason(ClassNotFoundException("com.itsaky.androidide.plugins.aicore.Main")))
+			.isEqualTo("missing: com.itsaky.androidide.plugins.aicore.Main")
+	}
+
+	@Test
+	fun `a class that could not be linked for want of a newer API class may need a newer app`() {
+		val reason = reason(notLinked("com.example.Main", "org.appdevforall.codeonthego.plugins.extensions.NewThing"))
+
+		assertThat(reason).isEqualTo("may need a newer app: org.appdevforall.codeonthego.plugins.extensions.NewThing")
+	}
+
+	@Test
+	fun `a suppressed error that names the same class changes nothing`() {
+		assertThat(reason(notLinked("com.example.Main", "com.example.Main"))).isEqualTo("missing: com.example.Main")
+	}
+
+	@Test
+	fun `a suppressed missing class does not replace an unrelated error`() {
+		val error = java.io.IOException("open failed: ENOSPC").apply { addSuppressed(ClassNotFoundException("com.example.Main")) }
+
+		assertThat(reason(error)).isEqualTo("open failed: ENOSPC")
+	}
+
+	@Test
+	fun `errors that are each other's cause do not loop`() {
+		val first = ClassNotFoundException("com.example.A")
+		val second = RuntimeException("wrapped", first)
+		first.addSuppressed(second)
+
+		assertThat(reason(second)).isEqualTo("missing: com.example.A")
 	}
 
 	@Test
@@ -125,6 +201,8 @@ class AddonFailureReasonTest {
 		val spanish =
 			object : AddonFailureTexts {
 				override fun missingAppClass(name: String) = "puede necesitar una app nueva: $name"
+
+				override fun missingOldAppClass(name: String) = "necesita una actualización: $name"
 
 				override fun missingClass(name: String) = "falta: $name"
 			}

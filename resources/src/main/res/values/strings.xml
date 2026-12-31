@@ -114,6 +114,8 @@
 	<string name="msg_addons_failed">Some plugins or templates could not be installed or started:\n%1$s</string>
 	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: the plugin uses a class of the app that this version lacks. %1$s is the class name, such as org.appdevforall.codeonthego.plugins.extensions.NewThing. -->
 	<string name="msg_addon_may_need_newer_app">It may need a newer %2$s: class %1$s is missing.</string>
+	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: the plugin uses a class that only older versions of the app had. %1$s is the class name, such as com.itsaky.androidide.plugins.IPlugin, %2$s the app name. -->
+	<string name="msg_addon_needs_update">It was made for an older %2$s and needs an update: class %1$s is missing.</string>
 	<!-- One add-on's reason in msg_addons_failed, also shown in the Add-ons Manager: a class of the plugin's own, or of a library, could not be found. %1$s is the class name. -->
 	<string name="msg_addon_class_missing">Its code could not be loaded: class %1$s is missing.</string>
 	<string name="msg_updating_bundled_addons">Updating the plugins and templates that came with the app…</string>
@@ -969,7 +971,9 @@
 	<string name="msg_export_apk_quick_build">The latest APK is Quick Build\'s live-reload app. Run the app once to build a regular APK, then export it.</string>
 	<string name="msg_export_build_running">A build is running. Export when it finishes.</string>
 	<string name="title_experiment_flavor">Experimental</string>
-	<string name="title_experiments_on">Experiments on</string>
+	<string name="title_experiments">Experiments</string>
+	<string name="msg_experiments_saved">Experiments saved. Force-stop and reopen %1$s to apply them.</string>
+	<string name="msg_experiments_save_failed">Could not save experiments. Check that %1$s can access the Download folder.</string>
 	<string name="msg_experimental_flavor">You are using %1$s variant of %3$s on a %2$s device. This configuration may work, but it\'ll result in reduced performance and possible security vulnerabilities. Please avoid using this configuration whenever possible.</string>
 	<string name="idepref_editor_pinLineNumbers_title">Pin line numbers</string>
 	<string name="idepref_editor_pinLineNumbers_summary">Locks line numbers in view so they stay visible when scrolling horizontally.</string>
