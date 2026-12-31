@@ -20,7 +20,8 @@ import kotlin.concurrent.thread
 /**
  * CoGo's side of the two messages between it and the target runtime in an app that it built
  * (ADFA-7720). Both are ordered broadcasts to the other's package, and neither starts an app. The
- * names and values must match the runtime's `PortQuestion` and `ExitReceiver`.
+ * names and values must match the runtime's `PortQuestion` and `ExitReceiver`. With the first one CoGo
+ * also gets a Binder of the app, to wake it.
  */
 internal object TargetRuntimeMessages {
 	private const val ACTION_DEBUG_PORT = "org.appdevforall.codeonthego.action.DEBUG_PORT"
@@ -30,20 +31,14 @@ internal object TargetRuntimeMessages {
 	private const val ACTION_EXIT_APP = "org.appdevforall.codeonthego.action.EXIT_APP"
 	private const val EXIT_REFUSED = 1
 
-	private const val PING_INTERVAL_MS = 500
-
 	private val log = LoggerFactory.getLogger(TargetRuntimeMessages::class.java)
 
 	// Not the main thread: the app waits only 500 ms for its answer, and CoGo may be busy.
 	private val handler by lazy { Handler(HandlerThread("cotg-debug-messages").apply { start() }.looper) }
 
-	/** Lives in the process of the app that was told the port last. */
+	/** The app that was told the port last, while it is debugged. */
 	@Volatile
-	private var appProcess: IBinder? = null
-
-	@Volatile
-	private var pingedAt = 0L
-	private val pinging = AtomicBoolean()
+	private var debugged: AppProcess? = null
 
 	/**
 	 * Wakes the debugged app if the phone froze it. Returns at once.
@@ -53,17 +48,12 @@ internal object TargetRuntimeMessages {
 	 * into the app wakes it, and a ping is answered by Android's own code there, paused or not.
 	 */
 	fun wakeApp() {
-		val process = appProcess ?: return
-		// JDI sends many commands in a row, and one ping is enough for them.
-		if (SystemClock.elapsedRealtime() - pingedAt < PING_INTERVAL_MS || !pinging.compareAndSet(false, true)) return
-		pingedAt = SystemClock.elapsedRealtime()
-		thread(isDaemon = true, name = "cotg-debug-wake") {
-			try {
-				process.pingBinder()
-			} finally {
-				pinging.set(false)
-			}
-		}
+		debugged?.ping()
+	}
+
+	/** Called when the app is no longer debugged. Android may freeze it then, and it ends a frozen app that is called. */
+	fun forgetApp() {
+		debugged = null
 	}
 
 	/**
@@ -131,12 +121,39 @@ internal object TargetRuntimeMessages {
 			val uid = getCallingUid()
 			val answer = answerFor(uid)
 			// Null from an app that was built before the runtime sent it.
-			if (answer != null) appProcess = data.readStrongBinder()
+			if (answer != null) debugged = data.readStrongBinder()?.let(::AppProcess)
 			log.info("The app with uid {} asked for the debugger's port: {}", uid, if (answer != null) "told it" else "none")
 			reply?.writeInt(answer?.port ?: 0)
 			reply?.writeLong(answer?.code ?: 0)
 			return true
 		}
+	}
+}
+
+/** A Binder that lives in the app's process. */
+private class AppProcess(
+	private val binder: IBinder,
+) {
+	@Volatile
+	private var pingedAt = 0L
+	private val pinging = AtomicBoolean()
+
+	/** Returns at once, also when the app does not answer. */
+	fun ping() {
+		// JDI sends many commands in a row, and one ping is enough for them.
+		if (SystemClock.elapsedRealtime() - pingedAt < INTERVAL_MS || !pinging.compareAndSet(false, true)) return
+		pingedAt = SystemClock.elapsedRealtime()
+		thread(isDaemon = true, name = "cotg-debug-wake") {
+			try {
+				binder.pingBinder()
+			} finally {
+				pinging.set(false)
+			}
+		}
+	}
+
+	private companion object {
+		const val INTERVAL_MS = 500
 	}
 }
 

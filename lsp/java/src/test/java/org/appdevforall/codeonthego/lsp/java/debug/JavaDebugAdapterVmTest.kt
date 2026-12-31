@@ -411,6 +411,9 @@ class JavaDebugAdapterVmTest {
 
 		assertThat(adapter.vms.map { it.vm }).containsExactly(next.proxy)
 		verify(exactly = 0) { client.onDisconnect(any()) }
+		val deadline = System.nanoTime() + 5_000_000_000
+		while (vm.count("dispose") == 0 && System.nanoTime() < deadline) Thread.sleep(10)
+		assertThat(vm.count("dispose")).isEqualTo(1)
 	}
 
 	@Test

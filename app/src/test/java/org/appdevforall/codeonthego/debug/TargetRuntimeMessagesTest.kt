@@ -74,12 +74,26 @@ class TargetRuntimeMessagesTest {
 		answerFrom(ide, LAUNCHED_UID + 1, stranger)
 		SystemClock.sleep(1_000)
 
-		// One ping is enough for commands that come together.
-		repeat(100) { TargetRuntimeMessages.wakeApp() }
+		TargetRuntimeMessages.wakeApp()
+		await { launched.pings.get() == 1 }
 
-		await { launched.pings.get() > 0 }
+		// One ping is enough for commands that come together.
+		repeat(20) {
+			TargetRuntimeMessages.wakeApp()
+			Thread.sleep(5)
+		}
 		assertThat(launched.pings.get()).isEqualTo(1)
+
+		SystemClock.sleep(1_000)
+		TargetRuntimeMessages.wakeApp()
+		await { launched.pings.get() == 2 }
 		assertThat(stranger.pings.get()).isEqualTo(0)
+
+		SystemClock.sleep(1_000)
+		TargetRuntimeMessages.forgetApp()
+		TargetRuntimeMessages.wakeApp()
+		Thread.sleep(200)
+		assertThat(launched.pings.get()).isEqualTo(2)
 		done.complete(Unit)
 	}
 
@@ -173,7 +187,8 @@ class TargetRuntimeMessagesTest {
 		uid: Int,
 		process: IBinder? = null,
 	): DebugSession.Answer {
-		val request = Parcel.obtain().apply { writeStrongBinder(process) }
+		// An app that was built before the runtime sent its Binder sends nothing.
+		val request = Parcel.obtain().apply { process?.let(::writeStrongBinder) }
 		val reply = Parcel.obtain()
 		ShadowBinder.setCallingUid(uid)
 		ide.transact(IBinder.FIRST_CALL_TRANSACTION, request, reply, 0)

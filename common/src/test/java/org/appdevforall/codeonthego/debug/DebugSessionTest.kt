@@ -7,6 +7,7 @@ import org.appdevforall.codeonthego.debug.DebugSession.EndReply
 import org.appdevforall.codeonthego.debug.DebugSession.Failure
 import org.appdevforall.codeonthego.debug.DebugSession.Result
 import org.appdevforall.codeonthego.debug.DebugSession.State
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -215,6 +216,16 @@ class DebugSessionTest {
 
 		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.START_FAILED))
 		assertThat(session.answerFor(APP_UID)).isNull()
+	}
+
+	@Test
+	fun `a launch that breaks lets no VM attach later`() {
+		val session = session(app = FakeApp(end = { throw IllegalStateException("broken") }))
+
+		assertThrows(IllegalStateException::class.java) { runBlocking { session.launch() } }
+
+		assertThat(session.state).isEqualTo(State.ENDED)
+		assertThat(session.onVmAttached()).isFalse()
 	}
 
 	@Test

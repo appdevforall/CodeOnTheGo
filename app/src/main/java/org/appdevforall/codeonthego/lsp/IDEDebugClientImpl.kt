@@ -407,6 +407,7 @@ class IDEDebugClientImpl(
 		logger.debug("onDisconnect: client={}", client)
 		if (client !in clients) return
 		DebugLauncher.current?.onVmDisconnected()
+		TargetRuntimeMessages.forgetApp()
 		breakpoints.unhighlightHighlightedLocation()
 		clients -= client
 		connectionState = DebuggerConnectionState.DETACHED

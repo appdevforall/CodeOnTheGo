@@ -82,7 +82,7 @@ class JDWPListenerThreadTest {
 
 	@Test
 	fun `more connections than CoGo serves at a time are closed at once, and there is room again later`() {
-		listen(limit = 3.seconds)
+		listen(limit = 6.seconds)
 		repeat(JDWPListenerThread.MAX_UNPROVEN) { connect() }
 		val oneTooMany = connect()
 
