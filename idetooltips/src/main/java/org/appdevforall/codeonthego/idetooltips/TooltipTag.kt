@@ -316,6 +316,13 @@ object TooltipTag {
 	const val DEBUGGER_ACTION_KILL = "debug.toolbar.kill"
 	const val DEBUGGER_ACTION_RESTART = "debug.toolbar.restart"
 
+	// "Before you debug" card
+	const val DEBUG_APP_CARD = "debug.app.card"
+	const val DEBUG_APP_DONT_ASK = "debug.app.dontask"
+	const val DEBUG_APP_OPEN_SETTINGS = "debug.app.opensettings"
+	const val DEBUG_APP_DEBUG_NOW = "debug.app.debugnow"
+	const val DEBUG_APP_CANCEL = "debug.app.cancel"
+
 	const val PROJECT_PLUGIN_TAB = "project.plugin.tab"
 
 	// Git
