@@ -8,6 +8,7 @@
 #                     current record layout instead.
 # Then, if a JDK is on PATH (javac, java, jni.h), the JNI layer is built as on a device (no SQLITE_CORE,
 # against a requery-like libsqlite3x.so) and src/test/jni/JniQueryTest.java runs the real query path.
+# That java must not load another SQLite (the flox JDK does); if it does, the script stops (ADFA-7783).
 # Needs gcc, curl, tar and sha256sum.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -75,6 +76,23 @@ run_jni () {
 	local jdk
 	jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
 	[ -f "$jdk/include/jni.h" ] || { echo "# jni: skipped, no jni.h under $jdk"; return 0; }
+	# libsqlite3x.so exports every SQLite symbol, as requery's does, so it must be the only SQLite in
+	# the JVM's global symbol scope. A java whose launcher links another one (nixpkgs' OpenJDK, the
+	# flox JDK: libjli.so -> GTK 3 -> tinysparql -> libsqlite3.so) binds libsqlite3x.so's own calls to
+	# that copy, and the JVM crashes in sqlite3MutexAlloc (ADFA-7783). Without ldd, or when java is
+	# a script rather than the launcher itself, there is no check.
+	local java_bin other
+	java_bin=$(readlink -f "$(command -v java)")
+	other=$(ldd "$java_bin" 2>/dev/null | awk '!/not found/ {
+		for (i = 1; i <= NF; i++) if ($i ~ /(^|\/)libsqlite3\.so(\.[0-9]+)*$/) lib = $i
+	} END { if (lib) print lib }' || true)
+	if [ -n "$other" ]; then
+		echo "# jni: not run (the C tests above passed). $java_bin loads another SQLite at start, $other,"
+		echo "# whose symbols would bind ahead of the test's libsqlite3x.so and crash the JVM (ADFA-7783)."
+		echo "# Run test.sh outside flox with a JDK whose java does not link GTK, such as Ubuntu's"
+		echo "# openjdk-17-jdk-headless: PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:\$PATH $0"
+		exit 1
+	fi
 	echo "# jni"
 	local jni=$HERE/src/test/jni out=$WORK/jni
 	mkdir -p "$out/lib" "$out/classes"

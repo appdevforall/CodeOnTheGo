@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.utils
 
 import com.google.common.truth.Truth.assertThat
+import org.appdevforall.codeonthego.R
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -8,6 +9,8 @@ import java.io.File
 import java.io.IOException
 
 class BuildExportTest {
+	private val off = { false }
+
 	@get:Rule
 	val tmp = TemporaryFolder()
 
@@ -177,5 +180,25 @@ class BuildExportTest {
 
 		assertThat(BuildExport.copyTo(bundle, download, "MyApp-release", "aab").name).isEqualTo("MyApp-release.aab")
 		assertThat(BuildExport.copyTo(bundle, download, "MyApp-release", "aab").name).isEqualTo("MyApp-release (2).aab")
+	}
+
+	@Test
+	fun `a copy to the Download folder warns first while Instant Hide or Instant Wipe is on, and when a check fails`() {
+		val on = { true }
+		val unreadable = { error("unreadable") }
+
+		assertThat(BuildExport.copyOutWarning(hideOn = on, wipeOn = off)).isEqualTo(R.string.instant_hide_copy_out)
+		assertThat(BuildExport.copyOutWarning(hideOn = unreadable, wipeOn = off)).isEqualTo(R.string.instant_hide_copy_out)
+		assertThat(BuildExport.copyOutWarning(hideOn = off, wipeOn = on)).isEqualTo(R.string.instant_wipe_copy_out)
+		assertThat(BuildExport.copyOutWarning(hideOn = off, wipeOn = unreadable)).isEqualTo(R.string.instant_wipe_copy_out)
+		assertThat(BuildExport.copyOutWarning(hideOn = on, wipeOn = on)).isEqualTo(R.string.instant_security_copy_out_both)
+		assertThat(BuildExport.copyOutWarning(hideOn = off, wipeOn = off)).isNull()
+	}
+
+	@Test
+	fun `a copy is made while Instant Wipe is on, once the user has chosen it`() {
+		val apk = tmp.newFile("app-debug.apk").apply { writeText("an apk") }
+
+		assertThat(BuildExport.copyTo(apk, tmp.newFolder("Download"), "app-debug", "apk").readText()).isEqualTo("an apk")
 	}
 }

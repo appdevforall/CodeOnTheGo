@@ -13,7 +13,7 @@ requery's latest release, 3.49.0, ships SQLite 3.49.0, and requery has released 
 - `upstream/sqlite/`: `sqlite3.c`, `sqlite3.h` and `sqlite3ext.h` from the SQLite 3.54.1 amalgamation. SQLite is in the public domain.
 - `patches/`: our changes to requery's files, which `vendor.sh` applies in order. `0001-default-page-size-4096.patch` makes new databases use 4096-byte pages instead of 1024; see Page size. `0002-register-android-functions.patch` turns on, in requery's `nativeOpen`, the call that registers Android's own SQL functions on each connection, which requery left disabled, and points it at ours. `0003-load-extension-c-api-only.patch` makes loading an extension from Java (`customExtensions`) turn on only SQLite's C function for it, not also the SQL function `load_extension()`, which in requery stayed on afterwards and let any SQL run on that database load native code.
 - `src/main/cpp/cogo_android.cpp`: Android's own SQL functions, ported from AOSP's `sqlite3_android.cpp`. See Android's SQL functions.
-- `src/main/cpp/CMakeLists.txt`: the build of `libsqlite3x.so`, with requery's compile options (from its `jni/sqlite/Android.mk`), eight sets of SQLite functions no Android SQLite has, four of Android's own options, and what building with CMake instead of ndk-build needs. See Compile options.
+- `src/main/cpp/CMakeLists.txt`: the build of `libsqlite3x.so`, with requery's compile options (from its `jni/sqlite/Android.mk`) except one, eight sets of SQLite functions no Android SQLite has, four of Android's own options, and what building with CMake instead of ndk-build needs. See Compile options.
 - `src/main/resources/META-INF/`: requery's license (it has no NOTICE file), AOSP's `external/sqlite` NOTICE and SQLite's public-domain notice, which `vendor.sh` writes and which go into every app that uses the AAR.
 
 The AAR has `libsqlite3x.so` for arm64-v8a and armeabi-v7a, the ABIs of the phones CoGo and the apps it builds run on, in one artifact, so this module has no v7/v8 flavors. Its minSdk is requery's, 21, and it does not need core-library desugaring (see `AndroidModuleConf`). The library and the classes keep requery's names, so code written for requery's AAR works unchanged.
@@ -26,7 +26,7 @@ It applies only to databases created after the change: the page size of an exist
 
 ## Compile options
 
-requery's, plus some that requery's build doesn't set.
+requery's, except one, plus some that requery's build doesn't set.
 
 Ours: SQLite functions that no Android SQLite has, so SQL that uses them works only on this one.
 
@@ -48,12 +48,14 @@ Android's: matching what Android's own SQLite has.
 - `SQLITE_DEFAULT_LEGACY_ALTER_TABLE`: `ALTER TABLE ... RENAME` behaves as it did before SQLite 3.24.0 (the compatibility notice in SQLite's `ALTER TABLE` documentation says how), as on Android 13 and later. Android 9's SQLite 3.22.0 always worked this way.
 - `SQLITE_ALLOW_ROWID_IN_VIEW`: `SELECT rowid FROM` a view works, as on Android 14 and later. Android 9's SQLite 3.22.0 always allowed it.
 
+Not requery's `SQLITE_ENABLE_FTS3_PARENTHESIS` (ADFA-7905), which selects the enhanced query syntax of FTS3 and FTS4. Android's SQLite uses the standard syntax, and the same `MATCH` finds different rows in each: `apple -banana` leaves out rows with "banana" only in the standard syntax, while `apple AND banana` and `apple NOT banana` are operators only in the enhanced one, and search for the words "and" and "not" in the standard one. An app that used the enhanced syntax with an earlier AAR must rewrite those searches: a space instead of `AND`, `-word` instead of `NOT word`. FTS5 has its own syntax and does not change.
+
 These of requery's matter to anyone moving a database from the phone's SQLite to this one:
 
 - `SQLITE_DEFAULT_AUTOVACUUM=1`: new databases use full auto-vacuum, so pages freed by a delete go back to the file system at each commit. The phone's SQLite did the same on the Galaxy J7 and the Note 20 (ADFA-7433).
 - `SQLITE_DEFAULT_JOURNAL_SIZE_LIMIT=1048576`: a journal or write-ahead log is cut back to 1 MiB when it is reset. requery's Java then sets 512 KiB on each connection, as Android does.
 - `SQLITE_TEMP_STORE=3`: temporary tables and indexes are always in memory.
-- requery's Java sets a checkpoint every 1,000 write-ahead log pages, against Android's 100, and synchronous NORMAL in WAL mode, as Android does.
+- requery's Java sets synchronous NORMAL in WAL mode, as Android does, but a checkpoint every 1,000 write-ahead log pages, against Android's 100. See Write-ahead log checkpoints.
 
 The rest: thread-safe for one connection per thread (`SQLITE_THREADSAFE=2`, as Android's connection pool uses it), FTS3, FTS4, FTS5, R*Tree and JSON (built in since 3.38, so `SQLITE_ENABLE_JSON1` no longer changes anything), batch atomic writes where the file system supports them, no memory statistics, no expression depth limit, new files readable only by the app (0600), and no compile-option diagnostics.
 
@@ -61,6 +63,23 @@ What the move from requery's ndk-build to CMake needs, none of which changes SQL
 
 - C++ without exceptions or RTTI, as ndk-build compiles by default and the NDK's CMake toolchain does not, and without sized deallocation. There is no C++ runtime (`ANDROID_STL=none`): requery's `JNIHelp.cpp` defines only the plain `operator new` and `delete`.
 - On Linux and macOS the compiler runs without `CPATH`. flox points it at the desktop JDK's headers, which the compiler would search before the NDK's, and that JDK's `jni.h` lacks the `C_JNIEnv` that requery's `JNIHelp.h` uses.
+
+## Write-ahead log checkpoints
+
+In WAL mode, a checkpoint copies committed changes from the write-ahead log (the `-wal` file) into the database file. We keep requery's interval, which is also SQLite's default, so it differs from Android's on purpose:
+
+| | This library | Android |
+|---|---|---|
+| `PRAGMA wal_autocheckpoint` | 1,000 pages | 100 pages (AOSP's `db_wal_autocheckpoint`; a phone maker can change it) |
+| Log size that starts a checkpoint, with 4 KiB pages | about 4 MB | about 400 KB |
+
+Query results and what a transaction guarantees are the same. What can differ:
+
+- The `-wal` file can grow about ten times larger between checkpoints. On both, it is cut back to 512 KiB when the log is reset, and it can grow past the interval while a long read holds a checkpoint back.
+- Checkpoints are rarer, but each can have more to copy, so the commit that triggers one can take longer.
+- More recent commits can be in the `-wal` file only. Code that copies a database must copy the `-wal` file with it, or run `PRAGMA wal_checkpoint(TRUNCATE)` first and check that it was not busy. That is true on Android too, but a copy that leaves the log out can lose more here.
+
+An app that wants Android's interval runs `PRAGMA wal_autocheckpoint=100` with `rawQuery` inside a transaction, and reads the row it returns. In WAL mode a `rawQuery` outside a transaction can run on a read connection, and the interval that counts is the one of the connection that commits. The setting is not stored in the file, so set it each time the database is opened. We have not measured the speed of the two intervals.
 
 ## Android's SQL functions
 
@@ -75,6 +94,13 @@ So code that calls only these works here as it does on the phone's SQLite. The r
 - There is no ICU: `upper()`, `lower()` and `LIKE` change or ignore case only for ASCII letters, and `REGEXP` has no implementation.
 - `_DELETE_FILE(path)`, which Android's MediaProvider called from triggers, is left out on purpose: SQL stored in a database file from elsewhere, in a view, a trigger or a column's default, could delete the user's files with it.
 - `_TOKENIZE`, which Android compiled out from Android 10, and `_LOG`, compiled out on every version.
+
+## Other things Android's SQLite has and this one doesn't
+
+- **`fts1` and `fts2` (ADFA-7905).** Android has only the FTS3 and FTS4 code, but AOSP's patch to SQLite also registers the names `fts1` and `fts2` for the FTS3 code. So `CREATE VIRTUAL TABLE t USING fts2(body)` works on the phone's SQLite and makes an FTS3 table. Here it fails with "no such module: fts2", and so does any read of such a table in a database the phone's SQLite made. The database's other tables still work. Write `fts3`, `fts4` or `fts5` instead. We leave the names out because adding them means patching the amalgamation again at every SQLite update. `SQLITE_ENABLE_FTS3_BACKWARDS`, which Android sets for this, does nothing without that patch.
+- **`SQLiteDatabase.createRawStatement` and `SQLiteRawStatement` (ADFA-7905).** Android 15 added them: a prepared statement that the caller binds, steps and reads column by column. The requery classes don't have them. For a statement that returns no rows, or one value, use `compileStatement`; for rows, use `rawQuery` or `query`. In an app that turns on the SQLite debugger, the Gradle plugin fails the build at a call to `createRawStatement` and names it, even behind a check of the Android version.
+
+The full-text search versions of each: Android's SQLite has FTS3 and FTS4, and this one has FTS3, FTS4 and FTS5. A database with an FTS5 table can't be searched with the phone's SQLite.
 
 ## Testing
 
