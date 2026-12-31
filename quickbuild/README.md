@@ -277,7 +277,7 @@ Build and install `:app:assembleV8Debug` from this branch - Quick Build has not 
 
 | Flag file              | Effect                                                       |
 | ---------------------- | ------------------------------------------------------------ |
-| `CodeOnTheGo.exp`      | the experiments file; required, with Quick Build checked - without it the lightning-bolt button does not appear. Create it, restart, tap the homepage title, check Quick Build and restart again ([EXPERIMENTS.md](../EXPERIMENTS.md)) |
+| `CodeOnTheGo.exp`      | the experiments file; required, with Quick Build not turned off - without it the lightning-bolt button does not appear. Create it and restart; an empty file turns every experiment on ([EXPERIMENTS.md](../EXPERIMENTS.md)) |
 | `CodeOnTheGo.qbbench`  | adds the adb entry point and the `bench-events.jsonl` event log; **debug builds only** - the benchmark code lives in `app/src/debug/` and is absent from a release APK |
 | `CodeOnTheGo.qbnoseed` | suppresses the post-provisioning warm compile so an A/B runs against the same installed build; inert without `.qbbench`, never on in a shipping build |
 
