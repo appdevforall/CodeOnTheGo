@@ -27,6 +27,8 @@ internal val APP_NAME_STRINGS: Set<Int> =
 		R.string.idepref_general_themeSelector_summary,
 		R.string.msg_confirm_project_open,
 		R.string.msg_deeplink_setup_incomplete,
+		R.string.msg_experiments_save_failed,
+		R.string.msg_experiments_saved,
 		R.string.msg_first_build,
 		R.string.msg_help_hint,
 		R.string.msg_ide_crashed,
@@ -49,5 +51,6 @@ internal val APP_NAME_STRINGS: Set<Int> =
 		R.string.quick_build_reinstall_tap_again,
 		R.string.quick_build_reload_crashed,
 		R.string.quick_build_switch_unknown_app_message,
+		R.string.setup_title,
 		R.string.title_gradle_service_notification_channel,
 	)

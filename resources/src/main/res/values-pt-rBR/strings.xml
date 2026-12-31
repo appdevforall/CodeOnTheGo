@@ -784,7 +784,7 @@
   <string name="msg_launch_failure_no_app_module">Não é possível executar o aplicativo. Nenhum módulo de aplicativo encontrado no projeto.</string>
   <string name="title_launch_app">Iniciar aplicativo</string>
   <string name="title_experiment_flavor">Experimental</string>
-  <string name="title_experiments_on">Experimentos ativados</string>
+  <string name="title_experiments">Experimentos</string>
   <string name="msg_experimental_flavor">Você está usando a variante %1$s do %3$s em um dispositivo %2$s. Esta configuração pode funcionar, mas resultará em desempenho reduzido e possíveis vulnerabilidades de segurança. Por favor, evite usar essa configuração sempre que possível.</string>
   <string name="idepref_editor_pinLineNumbers_title">Fixar números de linha</string>
   <string name="idepref_editor_pinLineNumbers_summary">Mantém os números de linha fixos na visualização para que permaneçam visíveis ao rolar horizontalmente.</string>
@@ -849,7 +849,6 @@
   <string name="summary_open_source_licenses">Ver licenças de código aberto.</string>
   <string name="idepref_jdkVersion_title">Versão do JDK</string>
   <string name="idepref_jdkVersion_summary">Selecionada atualmente: %1$s (requer reinicialização se for alterada)</string>
-  <string name="ide_setup_in_progress">A configuração está em andamento</string>
   <string name="ide_setup_complete">Configuração do %1$s concluída.</string>
   <string name="msg_complete_ide_setup">Conclua a configuração da IDE para continuar.</string>
   <string name="debugger_title">Depurador</string>

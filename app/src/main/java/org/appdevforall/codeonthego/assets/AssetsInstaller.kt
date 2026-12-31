@@ -52,6 +52,7 @@ sealed interface AssetsInstaller {
 	 * @param stagingDir The staging directory for the assets.
 	 * @param cpuArch The CPU architecture of the device.
 	 * @param entryName The name of the entry to install.
+	 * @param progress Told how far the entry's installation has come.
 	 */
 	@WorkerThread
 	suspend fun doInstall(
@@ -59,6 +60,7 @@ sealed interface AssetsInstaller {
 		stagingDir: Path,
 		cpuArch: CpuArch,
 		entryName: String,
+		progress: InstallProgressTracker,
 	)
 
 	/**

@@ -71,9 +71,11 @@ class UndockDuringInstantHideTest {
 		every { activity.getSystemService(any<String>()) } answers { real.getSystemService(firstArg<String>()) }
 		panel = mockk(relaxed = true)
 		every { panel.file } returns File("/tmp/adfa40/Main.kt")
-		every { panel.isModified } returns true
+		every { panel.isModified } returns false
 		every { activity.getEditorAtIndex(0) } returns panel
 		every { activity.closeFile(any(), any()) } returns Unit
+		// Injected by Koin, which this test does not start.
+		every { activity.recentProjectRepository } returns mockk(relaxed = true)
 	}
 
 	@After
@@ -85,7 +87,7 @@ class UndockDuringInstantHideTest {
 
 	@Test
 	fun `a file whose save finishes after Instant Hide started is not floated`() {
-		coEvery { panel.save() } answers {
+		coEvery { activity.saveFileResult(any(), any()) } answers {
 			// The hide starts while the save is in progress.
 			SecurityPreferences.isHiddenStateActive = true
 			true
@@ -101,7 +103,7 @@ class UndockDuringInstantHideTest {
 
 	@Test
 	fun `a file whose save finishes after Instant Wipe started is not floated`() {
-		coEvery { panel.save() } answers {
+		coEvery { activity.saveFileResult(any(), any()) } answers {
 			// The wipe starts while the save is in progress; its last step clears the hidden flag with the
 			// other settings.
 			Neutralization.markNeutralized(activity)
@@ -118,7 +120,7 @@ class UndockDuringInstantHideTest {
 
 	@Test
 	fun `a file saved while the IDE shows is floated`() {
-		coEvery { panel.save() } returns true
+		coEvery { activity.saveFileResult(any(), any()) } returns true
 
 		IdeFloatingTabController(activity).undock(0)
 		shadowOf(Looper.getMainLooper()).idle()

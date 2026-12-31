@@ -51,7 +51,7 @@ class TrackedFlashbarTest {
 	}
 
 	private fun experiments(on: Boolean) {
-		if (on) tempFolder.newFile("CodeOnTheGo.exp")
+		if (on) tempFolder.newFile("CodeOnTheGo.exp").writeText("""{"ERROR_BAR_TOUCH_DISMISS": "on"}""")
 		runBlocking { FeatureFlags.initialize() }
 		assertThat(Experiments.isOn(Experiment.ERROR_BAR_TOUCH_DISMISS)).isEqualTo(on)
 	}
