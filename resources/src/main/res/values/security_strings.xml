@@ -205,9 +205,11 @@
 		off \"Slide down with three fingers\".</string>
 	<string name="phone_gestures_steps_xiaomi">Open the phone\'s settings. Tap \"Additional settings\", then \"Gesture shortcuts\", then
 		\"Take a screenshot\". Turn off the three-finger gesture.</string>
-	<string name="phone_gestures_steps_untested">We did not try these steps on a %1$s phone, and the names can be different on your
-		phone. If you cannot find a setting, search the phone\'s settings for \"three\" or \"3-finger\". Then do the check
+	<string name="phone_gestures_steps_untested">We did not try these steps on phones made by %1$s, and the names can be different on
+		your phone. If you cannot find a setting, search the phone\'s settings for \"three\" or \"3-finger\". Then do the check
 		again.</string>
+	<string name="phone_gestures_steps_untested_others">We tried only the steps for OPPO and OnePlus. On other phones the names can
+		be different. If you cannot find a setting, search the phone\'s settings for \"three\" or \"3-finger\".</string>
 	<string name="phone_gestures_steps_other">If the check finds the problem, open the phone\'s settings and search for \"three\" or
 		\"3-finger\". Turn off each three-finger gesture. Then do the check again.</string>
 	<string name="phone_gestures_open_settings">Open the phone\'s settings</string>

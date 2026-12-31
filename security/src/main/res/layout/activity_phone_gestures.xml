@@ -29,14 +29,14 @@
 				android:text="@string/phone_gestures_title" />
 
 			<TextView
+				style="@style/PhoneGesturesText"
+				android:text="@string/phone_gestures_problem" />
+
+			<TextView
 				android:id="@+id/status"
 				style="@style/PhoneGesturesText"
 				android:textColor="@color/security_warning"
 				android:textStyle="bold" />
-
-			<TextView
-				style="@style/PhoneGesturesText"
-				android:text="@string/phone_gestures_problem" />
 
 			<TextView
 				style="@style/PhoneGesturesHeading"
