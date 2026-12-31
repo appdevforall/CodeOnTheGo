@@ -66,6 +66,7 @@ import org.appdevforall.codeonthego.flashbar.Flashbar
 import org.appdevforall.codeonthego.preferences.internal.StatPreferences
 import org.appdevforall.codeonthego.preferences.internal.TelemetryConsent
 import org.appdevforall.codeonthego.utils.DialogUtils
+import org.appdevforall.codeonthego.utils.FeatureFlags
 import org.appdevforall.codeonthego.utils.OverlayPermissionGuide
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.appdevforall.codeonthego.utils.flashError
@@ -277,6 +278,11 @@ class PermissionsFragment :
 		permissions.forEach { it.isGranted = PermissionsHelper.isPermissionGranted(requireContext(), it.permission) }
 		recyclerView?.adapter = createAdapter()
 		handlePostOverlayPermissionState()
+		// The startup read fails with EACCES until storage access is granted, so read the flags again.
+		// App scope: leaving onboarding must not cancel the read.
+		if (PermissionsHelper.isStoragePermissionGranted(requireContext())) {
+			IDEApplication.instance.coroutineScope.launch { FeatureFlags.refresh() }
+		}
 
 		val allGranted = PermissionsHelper.areAllPermissionsGranted(requireContext())
 		viewModel.onPermissionsUpdated(allGranted)
