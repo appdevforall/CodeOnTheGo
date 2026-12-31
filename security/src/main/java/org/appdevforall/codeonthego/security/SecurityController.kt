@@ -68,7 +68,7 @@ internal class SecurityController(
 	/** Applies the window flags for whether Instant Hide is armed. Safe to call on any activity; call on every resume. */
 	fun applyScreenSecurity() {
 		// While armed, the fingers beside the one that landed here first come here too: on the completion list
-		// or the keyboard they would go to that window, and none would see three.
+		// or the keyboard they would go to that window, and none would see three. Android 16 ignores this: SharedTap.
 		val split = WindowManager.LayoutParams.FLAG_SPLIT_TOUCH
 		activity.window.setFlags(if (enabled) 0 else split, split)
 		val overridden = SecurityOverride.isScreenshotBlockingDisabled()

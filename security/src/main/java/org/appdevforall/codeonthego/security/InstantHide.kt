@@ -198,6 +198,9 @@ object InstantHide {
 			}
 	}
 
+	/** The three-finger tap over more than one window. Each window's [HideTouchFilter] feeds it. */
+	internal val sharedTap = SharedTap { hideFrom(resumedScreens()) }
+
 	private val eitherArmed: Boolean get() = armed || wipeArmed
 
 	/**

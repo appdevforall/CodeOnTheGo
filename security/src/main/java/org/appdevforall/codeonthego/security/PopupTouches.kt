@@ -56,6 +56,7 @@ internal fun PopupWindow.watchTouches(
  * Gives the window of [rootView], which is about to be added, every finger of a gesture that starts on it.
  * Android otherwise gives each window the fingers that land on it, so with one finger on the completion list
  * and two on the code beside it, no window sees three. [SecurityController] does the same for a screen.
+ * Android 16 ignores this, so [SharedTap] counts the fingers of all windows.
  */
 internal fun getEveryFinger(rootView: View) {
 	(rootView.layoutParams as? WindowManager.LayoutParams)?.apply {

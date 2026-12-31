@@ -268,6 +268,131 @@ class PopupTouchesTest {
 		assertThat(dialogSplits(screen)).isTrue()
 	}
 
+	/** One finger on [first], then two on [second], [apart] px between the places where a finger lands and lifts. */
+	private fun tapAcross(
+		first: View,
+		second: View,
+		secondLifts: Boolean = true,
+		apart: Float = 0f,
+		downTime: Long = 0,
+		upTime: Long = downTime + 200,
+		firstAt: Float = OUTSIDE,
+	) {
+		touch(first, MotionEvent.ACTION_DOWN, downTime, firstAt to 50f)
+		touch(second, MotionEvent.ACTION_DOWN, downTime + 5, INSIDE to 50f)
+		touch(second, MotionEvent.ACTION_POINTER_DOWN, downTime + 10, INSIDE to 50f, INSIDE + 40f to 50f)
+		if (apart > 0) touch(second, MotionEvent.ACTION_MOVE, downTime + 100, INSIDE to 50f + apart, INSIDE + 40f to 50f + apart)
+		if (secondLifts) {
+			touch(second, MotionEvent.ACTION_POINTER_UP, upTime, INSIDE to 50f + apart, INSIDE + 40f to 50f + apart)
+			touch(second, MotionEvent.ACTION_UP, upTime + 5, INSIDE to 50f + apart)
+		}
+		touch(first, MotionEvent.ACTION_UP, upTime + 10, firstAt to 50f)
+		idle()
+	}
+
+	// As Android 16 always does, and older versions unless told otherwise: each window gets its own fingers.
+	@Test
+	fun `one finger on the screen and two on a popup hide once, and click nothing in the popup`() {
+		val screen = screen<Activity>()
+
+		tapAcross(screen.window.decorView, popup(screen).show(screen))
+
+		assertThat(hides).isEqualTo(1)
+		assertThat(clicks).isEqualTo(0)
+	}
+
+	@Test
+	fun `one finger on a popup and two on the screen hide once, and click nothing in the popup`() {
+		val screen = screen<Activity>()
+		val root = popup(screen).show(screen)
+
+		tapAcross(root, screen.window.decorView, firstAt = INSIDE)
+
+		assertThat(hides).isEqualTo(1)
+		assertThat(clicks).isEqualTo(0)
+	}
+
+	@Test
+	fun `a popup that closes under two of the three fingers does not stop the hide`() {
+		val screen = screen<Activity>()
+
+		tapAcross(screen.window.decorView, popup(screen).show(screen), secondLifts = false)
+
+		assertThat(hides).isEqualTo(1)
+	}
+
+	@Test
+	fun `a touch that the phone takes from both windows hides`() {
+		val screen = screen<Activity>()
+		val root = popup(screen).show(screen)
+		val behind = screen.window.decorView
+
+		touch(behind, MotionEvent.ACTION_DOWN, 0, OUTSIDE to 50f)
+		touch(root, MotionEvent.ACTION_DOWN, 5, INSIDE to 50f)
+		touch(root, MotionEvent.ACTION_POINTER_DOWN, 10, INSIDE to 50f, INSIDE + 40f to 50f)
+		touch(root, MotionEvent.ACTION_CANCEL, 20, INSIDE to 50f, INSIDE + 40f to 50f)
+		touch(behind, MotionEvent.ACTION_CANCEL, 20, OUTSIDE to 50f)
+		idle()
+
+		assertThat(hides).isEqualTo(1)
+	}
+
+	@Test
+	fun `a swipe and a long press of three fingers over two windows do not hide, nor click, and two fingers do not hide`() {
+		val screen = screen<Activity>()
+		val root = popup(screen).show(screen)
+		val behind = screen.window.decorView
+		val density = app.resources.displayMetrics.density
+
+		tapAcross(behind, root, apart = (GestureDetectorHelper.MAX_TAP_DRIFT_DP + 1) * density)
+		tapAcross(behind, root, upTime = GestureDetectorHelper.MAX_TAP_DURATION_MS + 1)
+		assertThat(clicks).isEqualTo(0)
+		touch(behind, MotionEvent.ACTION_DOWN, 0, OUTSIDE to 50f)
+		tap(root, INSIDE)
+		touch(behind, MotionEvent.ACTION_UP, 60, OUTSIDE to 50f)
+		idle()
+
+		assertThat(hides).isEqualTo(0)
+	}
+
+	// The button's window gets no event between the third finger's landing and its own finger's lift.
+	@Test
+	fun `a long press of three fingers clicks no button on the screen behind the popup`() {
+		val screen = screen<Activity>()
+		var screenClicks = 0
+		// In front of the action bar, where these touches land.
+		(screen.window.decorView as ViewGroup).addView(Button(screen).apply { setOnClickListener { screenClicks++ } })
+		idle()
+		val root = popup(screen).show(screen)
+		tap(screen.window.decorView, INSIDE)
+		check(screenClicks == 1) { "the button is not under the finger" }
+
+		val tooLate = 1_001 + GestureDetectorHelper.MAX_TAP_DURATION_MS
+		tapAcross(screen.window.decorView, root, downTime = 1_000, upTime = tooLate, firstAt = INSIDE)
+
+		assertThat(screenClicks).isEqualTo(1)
+		assertThat(hides).isEqualTo(0)
+	}
+
+	// The popup's two fingers never lift, so only their age tells that they are gone.
+	@Test
+	fun `fingers lost with a popup do not make a later touch a tap, nor stop a later tap`() {
+		val screen = screen<Activity>()
+		val root = popup(screen).show(screen)
+		val behind = screen.window.decorView
+		touch(root, MotionEvent.ACTION_DOWN, 0, INSIDE to 50f)
+		touch(root, MotionEvent.ACTION_POINTER_DOWN, 5, INSIDE to 50f, INSIDE + 40f to 50f)
+
+		touch(behind, MotionEvent.ACTION_DOWN, 700, OUTSIDE to 50f)
+		touch(behind, MotionEvent.ACTION_UP, 750, OUTSIDE to 50f)
+		idle()
+		assertThat(hides).isEqualTo(0)
+
+		touch(root, MotionEvent.ACTION_DOWN, 1_000, INSIDE to 50f)
+		tapAcross(behind, popup(screen).show(screen), downTime = 2_000)
+		assertThat(hides).isEqualTo(1)
+	}
+
 	@Test
 	fun `a circle that starts on a popup wipes once, with Instant Hide on or off`() {
 		for (hideArmed in listOf(false, true)) {
