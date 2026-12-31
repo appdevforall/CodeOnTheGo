@@ -46,6 +46,9 @@ object GestureDetectorHelper {
 	const val MAX_TAP_DURATION_MS = 600L
 	const val MAX_TAP_DRIFT_DP = 50f
 
+	// A tap that the phone takes away: twice Android's own touch slop, so a swipe that has begun is no tap.
+	const val MAX_TAKEN_TAP_DRIFT_DP = 16f
+
 	// Slow double three-finger tap (exit disguise): the gap between the two taps.
 	const val MIN_DOUBLE_TAP_GAP_MS = 150L
 	const val MAX_DOUBLE_TAP_GAP_MS = 1600L
@@ -184,7 +187,9 @@ object GestureDetectorHelper {
 	 *
 	 * A phone with three-finger gestures of its own, such as a screenshot swipe, can take the touch away as
 	 * the third finger lands: the app gets a cancel and never sees the fingers lift. So a cancel ends a tap
-	 * as a lift does. The app can't tell the tap from the start of the phone's gesture, so that counts too.
+	 * too, while all three fingers are still down within [MAX_TAKEN_TAP_DRIFT_DP] of where they landed. The
+	 * app can't tell such a tap from the start of the phone's gesture, so that counts too. A cancel after a
+	 * swipe has begun does not count, and neither does one with fewer fingers, as when a palm is rejected.
 	 */
 	class ThreeFingerTapDetector(
 		private val context: Context,
@@ -194,54 +199,77 @@ object GestureDetectorHelper {
 		private val initialPositions = mutableMapOf<Int, PointF>()
 		private var driftExceeded = false
 
-		// Read on use: an activity that handles a display size change itself keeps this detector across it.
-		private val maxDriftPx: Float get() = MAX_TAP_DRIFT_DP * context.resources.displayMetrics.density
+		// One touch is one tap, whatever a phone that rewrites the events sends after the one that counted.
+		private var counted = false
 
 		fun onTouchEvent(event: MotionEvent): Boolean {
 			when (event.actionMasked) {
 				MotionEvent.ACTION_DOWN -> {
 					maxPointerCount = 1
 					driftExceeded = false
+					counted = false
 					initialPositions.clear()
-					initialPositions[event.getPointerId(0)] = PointF(event.getX(0), event.getY(0))
+					initialPositions[event.getPointerId(0)] = screenPoint(event, 0)
 				}
 
 				MotionEvent.ACTION_POINTER_DOWN -> {
 					maxPointerCount = maxOf(maxPointerCount, event.pointerCount)
 					val idx = event.actionIndex
-					initialPositions[event.getPointerId(idx)] = PointF(event.getX(idx), event.getY(idx))
+					initialPositions[event.getPointerId(idx)] = screenPoint(event, idx)
 				}
 
 				MotionEvent.ACTION_MOVE -> {
-					for (i in 0 until event.pointerCount) {
-						val init = initialPositions[event.getPointerId(i)] ?: continue
-						val dx = event.getX(i) - init.x
-						val dy = event.getY(i) - init.y
-						if (sqrt(dx * dx + dy * dy) > maxDriftPx) {
-							driftExceeded = true
-						}
-					}
+					if (hasDrifted(event, MAX_TAP_DRIFT_DP)) driftExceeded = true
 				}
 
 				MotionEvent.ACTION_POINTER_UP -> {
 					maxPointerCount = maxOf(maxPointerCount, event.pointerCount)
 				}
 
-				MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-					val duration = event.eventTime - event.downTime
-					if (maxPointerCount >= REQUIRED_POINTER_COUNT &&
-						duration <= MAX_TAP_DURATION_MS &&
-						!driftExceeded
-					) {
-						// A cancel that came after the lift would belong to the tap just counted.
-						maxPointerCount = 0
-						onDetected(event.eventTime)
-						return true
+				MotionEvent.ACTION_UP -> {
+					if (maxPointerCount >= REQUIRED_POINTER_COUNT) return end(event)
+				}
+
+				// Its own count and positions: Android drops the moves that waited behind a cancel, and a phone
+				// can turn the third finger's landing itself into the cancel.
+				MotionEvent.ACTION_CANCEL -> {
+					if (event.pointerCount >= REQUIRED_POINTER_COUNT && !hasDrifted(event, MAX_TAKEN_TAP_DRIFT_DP)) {
+						return end(event)
 					}
 				}
 			}
 			return false
 		}
+
+		private fun end(event: MotionEvent): Boolean {
+			if (counted || driftExceeded || event.eventTime - event.downTime > MAX_TAP_DURATION_MS) return false
+			counted = true
+			onDetected(event.eventTime)
+			return true
+		}
+
+		/** Whether a finger in [event] is more than [limitDp] from where it landed. */
+		private fun hasDrifted(
+			event: MotionEvent,
+			limitDp: Float,
+		): Boolean {
+			// Read on use: an activity that handles a display size change itself keeps this detector across it.
+			val limitPx = limitDp * context.resources.displayMetrics.density
+			return (0 until event.pointerCount).any { i ->
+				val landed = initialPositions[event.getPointerId(i)] ?: return@any false
+				val now = screenPoint(event, i)
+				hypot(now.x - landed.x, now.y - landed.y) > limitPx
+			}
+		}
+
+		/**
+		 * Where a finger is on the screen, not in the view: up to Android 15, ViewGroup shifts every event into
+		 * the child's coordinates but a cancel. The rehearsal's view is below a title bar.
+		 */
+		private fun screenPoint(
+			event: MotionEvent,
+			index: Int,
+		) = PointF(event.getX(index) + event.rawX - event.x, event.getY(index) + event.rawY - event.y)
 	}
 
 	/**

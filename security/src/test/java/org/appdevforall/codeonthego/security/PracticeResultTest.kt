@@ -1,14 +1,18 @@
 package org.appdevforall.codeonthego.security
 
 import android.app.Activity
+import android.os.Build
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -55,6 +59,28 @@ class PracticeResultTest {
 		shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
 		assertThat(screen.result()).isEqualTo(Activity.RESULT_CANCELED)
 
+		screen.tap(5_000, taken = true)
+		screen.tap(5_800, taken = true)
+		idle()
+		assertThat(screen.result()).isEqualTo(Activity.RESULT_OK)
+	}
+
+	@Test
+	@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+	fun `a touch taken away counts in a rehearsal that is not at the top of the screen`() {
+		val screen = Robolectric.buildActivity(HidePracticeActivity::class.java).setup().get()
+		// Below a title bar, as on a phone. Up to Android 15 a cancel is not shifted into the view's coordinates.
+		val content = screen.findViewById<ViewGroup>(android.R.id.content)
+		content.setPadding(0, 150, 0, 0)
+		content.measure(
+			View.MeasureSpec.makeMeasureSpec(content.width, View.MeasureSpec.EXACTLY),
+			View.MeasureSpec.makeMeasureSpec(content.height, View.MeasureSpec.EXACTLY),
+		)
+		content.layout(content.left, content.top, content.right, content.bottom)
+		assertThat(content.getChildAt(0).top).isEqualTo(150)
+
+		screen.tap(1_000, taken = true)
+		shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
 		screen.tap(5_000, taken = true)
 		screen.tap(5_800, taken = true)
 		idle()

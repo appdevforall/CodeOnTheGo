@@ -55,6 +55,16 @@ class ThreeFingerTapDetectorTest {
 		detector.onTouchEvent(event(end, downTime, upTime, if (taken) listOf(p1, p2, p3) else listOf(p1)))
 	}
 
+	private fun landThreeFingers(
+		detector: GestureDetectorHelper.ThreeFingerTapDetector,
+		downTime: Long,
+		at: List<Pair<Float, Float>>,
+	) {
+		detector.onTouchEvent(event(MotionEvent.ACTION_DOWN, downTime, downTime, at.take(1)))
+		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, downTime, downTime + 5, at.take(2), actionIndex = 1))
+		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, downTime, downTime + 10, at, actionIndex = 2))
+	}
+
 	@Test
 	fun `three-finger tap within duration and drift bounds is detected`() {
 		var detectedAt = -1L
@@ -132,6 +142,64 @@ class ThreeFingerTapDetectorTest {
 		val driftedX = 100f + GestureDetectorHelper.MAX_TAP_DRIFT_DP + 10f
 		feedThreeFingerTap(detector, downTime = 5_000, upTime = 5_300, moveToForFirstPointer = driftedX to 100f, taken = true)
 		assertThat(detected).isFalse()
+	}
+
+	@Test
+	fun `a touch taken away after a swipe began is rejected, even when its moves never arrived`() {
+		var detections = 0
+		val detector = GestureDetectorHelper.ThreeFingerTapDetector(context) { detections++ }
+		val landed = listOf(100f to 100f, 200f to 100f, 300f to 100f)
+
+		// density is 1.0 under Robolectric. The cancel carries the last positions; no move came before it.
+		fun takenAfter(
+			downTime: Long,
+			drift: Float,
+		) {
+			landThreeFingers(detector, downTime, landed)
+			detector.onTouchEvent(event(MotionEvent.ACTION_CANCEL, downTime, downTime + 60, landed.map { (x, y) -> x to y + drift }))
+		}
+
+		takenAfter(downTime = 0, drift = GestureDetectorHelper.MAX_TAKEN_TAP_DRIFT_DP + 1f)
+		takenAfter(downTime = 1_000, drift = 200f)
+		assertThat(detections).isEqualTo(0)
+
+		takenAfter(downTime = 2_000, drift = GestureDetectorHelper.MAX_TAKEN_TAP_DRIFT_DP - 1f)
+		assertThat(detections).isEqualTo(1)
+	}
+
+	@Test
+	fun `a cancel that comes after a finger has lifted is rejected, as when a palm is`() {
+		var detected = false
+		val detector = GestureDetectorHelper.ThreeFingerTapDetector(context) { detected = true }
+		val landed = listOf(100f to 100f, 200f to 100f, 300f to 100f)
+		landThreeFingers(detector, 0, landed)
+		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_UP, 0, 100, landed, actionIndex = 2))
+		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_UP, 0, 100, landed.take(2), actionIndex = 1))
+		detector.onTouchEvent(event(MotionEvent.ACTION_CANCEL, 0, 100, landed.take(1)))
+		assertThat(detected).isFalse()
+	}
+
+	@Test
+	fun `a third finger whose landing arrives as the cancel is detected`() {
+		var detected = false
+		val detector = GestureDetectorHelper.ThreeFingerTapDetector(context) { detected = true }
+		val landed = listOf(100f to 100f, 200f to 100f, 300f to 100f)
+		detector.onTouchEvent(event(MotionEvent.ACTION_DOWN, 0, 0, landed.take(1)))
+		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 5, landed.take(2), actionIndex = 1))
+		detector.onTouchEvent(event(MotionEvent.ACTION_CANCEL, 0, 10, landed))
+		assertThat(detected).isTrue()
+	}
+
+	@Test
+	fun `one touch counts once, whatever follows the cancel that counted`() {
+		var detections = 0
+		val detector = GestureDetectorHelper.ThreeFingerTapDetector(context) { detections++ }
+		val landed = listOf(100f to 100f, 200f to 100f, 300f to 100f, 400f to 100f)
+		landThreeFingers(detector, 0, landed.take(3))
+		detector.onTouchEvent(event(MotionEvent.ACTION_CANCEL, 0, 20, landed.take(3)))
+		detector.onTouchEvent(event(MotionEvent.ACTION_POINTER_DOWN, 0, 40, landed, actionIndex = 3))
+		detector.onTouchEvent(event(MotionEvent.ACTION_UP, 0, 250, landed.take(1)))
+		assertThat(detections).isEqualTo(1)
 	}
 
 	@Test
