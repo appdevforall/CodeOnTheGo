@@ -2,6 +2,11 @@ package org.appdevforall.codeonthego.lsp.kotlin.completion
 
 import com.google.common.truth.Truth.assertThat
 import org.appdevforall.codeonthego.lsp.kotlin.fixtures.KtLspTest
+import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
+import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.scopes.KaScope
+import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.markers.KaDeclarationContainerSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.receiverType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtFile
@@ -42,6 +47,31 @@ class MemberExtensionCandidatesTest : KtLspTest() {
 		val names = analyzeMaybeDanglingForTest(file) { memberExtensionNames(file.scopeContext(selector)) }
 
 		assertThat(names.map { it.asString() }).containsExactly("own")
+	}
+
+	@OptIn(KaImplementationDetail::class)
+	@Test
+	fun `a class whose members cannot be read costs only its own extension names`() {
+		createSourceFile("test/Declarations.kt", declarations)
+		val file: KtFile = createSourceFile("test/Use.kt", "package test\n\nfun Builder.build() {\n    \"x\".length\n}\n")
+		val selector =
+			PsiTreeUtil.findChildrenOfType(file, KtQualifiedExpression::class.java).single().selectorExpression!!
+
+		val names =
+			analyzeMaybeDanglingForTest(file) {
+				val real = this
+				val failsForBuilder =
+					object : KaSession by real {
+						override val KaDeclarationContainerSymbol.declaredMemberScope: KaScope
+							get() {
+								check((this as? KaNamedClassSymbol)?.name?.asString() != "Builder") { "cannot read the class" }
+								return with(real) { this@declaredMemberScope.declaredMemberScope }
+							}
+					}
+				failsForBuilder.memberExtensionNames(file.scopeContext(selector))
+			}
+
+		assertThat(names.map { it.asString() }).containsExactly("inherited")
 	}
 
 	private class Lookup(

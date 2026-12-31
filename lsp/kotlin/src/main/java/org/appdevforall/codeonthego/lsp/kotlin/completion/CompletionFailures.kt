@@ -15,7 +15,8 @@ private const val MAX_CAUSE_DEPTH = 32
 
 /**
  * Runs [block] and returns its result, or null when it fails, so one bad source or symbol costs only
- * its own suggestions. Items [block] already added to a list stay there. Cancellation is rethrown.
+ * its own suggestions. Items [block] already added to a list stay there. Cancellation is rethrown, and
+ * so is [OutOfMemoryError]: carrying on with the other sources would only allocate more.
  *
  * @param source What [block] collects, for the log and the report.
  */
@@ -26,7 +27,7 @@ internal inline fun <R> isolateFailure(
 	try {
 		block()
 	} catch (e: Throwable) {
-		if (e.isCancellation()) throw e
+		if (e.isCancellation() || e is OutOfMemoryError) throw e
 		// A cancelled request can also fail with another type, e.g. on interrupted I/O.
 		abortIfCancelled()
 		CompletionFailures.record(source, e)
@@ -45,7 +46,8 @@ internal object CompletionFailures {
 		error: Throwable,
 	) {
 		if (known.size >= MAX_KNOWN_FAILURES || !known.add(keyOf(source, error))) {
-			logger.debug("Completion source '{}' failed again", source, error)
+			// Without the throwable: the IDE logger formats its whole stack trace, on every keystroke.
+			logger.debug("Completion source '{}' failed again: {}", source, error.javaClass.name)
 			return
 		}
 

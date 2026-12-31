@@ -27,6 +27,8 @@ import org.jetbrains.kotlin.name.Name
  * an Android class they hold every member of its whole framework hierarchy, all materialized just to
  * keep the few member extensions. The remaining scopes - local, type parameter, static member and
  * script - are small and the index never sees them, so they are enumerated.
+ *
+ * An extension whose receiver cannot be read is left out, as are names that cannot be looked up.
  */
 internal fun KaSession.extensionCallableCandidates(
 	receiverType: KaType,
@@ -36,13 +38,18 @@ internal fun KaSession.extensionCallableCandidates(
 ): Sequence<KaCallableSymbol> {
 	val enumerated = scopeContext.compositeScope { it.isEnumerated() }.callables(nameFilter)
 	val members = callablesNamed(scopeContext, memberExtensionNames(scopeContext).filter(nameFilter)) { it is KaScopeKind.TypeScope }
-	val indexedNames = indexedExtensionNames(receiverTypeIndexNames(receiverType)).filter(nameFilter)
+	val indexedNames =
+		isolateFailure("extension index names") {
+			indexedExtensionNames(receiverTypeIndexNames(receiverType)).filter(nameFilter)
+		}.orEmpty()
 	val indexed = callablesNamed(scopeContext, indexedNames) { !it.isEnumerated() && it !is KaScopeKind.TypeScope }
 	return (enumerated + members + indexed).filter { symbol ->
-		if (!symbol.isExtension) return@filter false
+		isolateFailure("extension receiver") {
+			if (!symbol.isExtension) return@filter false
 
-		val extReceiverType = symbol.receiverType ?: return@filter false
-		receiverType.isSubtypeOf(extReceiverType)
+			val extReceiverType = symbol.receiverType ?: return@filter false
+			receiverType.isSubtypeOf(extReceiverType)
+		} ?: false
 	}
 }
 
@@ -64,23 +71,34 @@ internal fun extensionIndexReceiverNames(classId: ClassId): Set<String> {
 /**
  * Names of the extensions declared as members of the implicit receivers' classes or their
  * supertypes, read from declared members only. Java classes are skipped: they cannot declare member
- * extensions, and in an Android class they are nearly the whole hierarchy.
+ * extensions, and in an Android class they are nearly the whole hierarchy. A class that cannot be read
+ * costs only its own names.
  */
 internal fun KaSession.memberExtensionNames(scopeContext: KaScopeContext): Set<Name> {
 	val names = mutableSetOf<Name>()
 	val visited = mutableSetOf<KaClassSymbol>()
 	for (receiver in scopeContext.implicitReceivers) {
-		for (type in sequenceOf(receiver.type) + receiver.type.allSupertypes) {
-			val classSymbol = (type.lowerBoundIfFlexible() as? KaClassType)?.symbol as? KaClassSymbol ?: continue
-			if (classSymbol.origin == KaSymbolOrigin.JAVA_SOURCE || classSymbol.origin == KaSymbolOrigin.JAVA_LIBRARY) continue
-			if (!visited.add(classSymbol)) continue
-			classSymbol.declaredMemberScope
-				.callables { true }
-				.filter { it.isExtension }
-				.mapNotNullTo(names) { it.callableId?.callableName }
+		isolateFailure("implicit receiver supertypes") {
+			for (type in sequenceOf(receiver.type) + receiver.type.allSupertypes) {
+				isolateFailure("member extension names") { addMemberExtensionNames(type, visited, names) }
+			}
 		}
 	}
 	return names
+}
+
+private fun KaSession.addMemberExtensionNames(
+	type: KaType,
+	visited: MutableSet<KaClassSymbol>,
+	names: MutableSet<Name>,
+) {
+	val classSymbol = (type.lowerBoundIfFlexible() as? KaClassType)?.symbol as? KaClassSymbol ?: return
+	if (classSymbol.origin == KaSymbolOrigin.JAVA_SOURCE || classSymbol.origin == KaSymbolOrigin.JAVA_LIBRARY) return
+	if (!visited.add(classSymbol)) return
+	classSymbol.declaredMemberScope
+		.callables { true }
+		.filter { it.isExtension }
+		.mapNotNullTo(names) { it.callableId?.callableName }
 }
 
 private fun KaSession.callablesNamed(

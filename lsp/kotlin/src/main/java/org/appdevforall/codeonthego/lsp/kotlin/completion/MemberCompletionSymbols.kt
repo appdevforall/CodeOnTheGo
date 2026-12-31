@@ -70,15 +70,14 @@ private fun KaSession.classQualifierSymbols(
 	classSymbol: KaClassSymbol,
 	nameFilter: (Name) -> Boolean,
 ): MemberCompletionSymbols {
-	val staticScope = classSymbol.staticMemberScope
 	val members = mutableListOf<KaSymbol>()
-	isolateFailure("static callables") { members += staticScope.callables(nameFilter) }
-	isolateFailure("static classifiers") { members += staticScope.classifiers(nameFilter) }
+	isolateFailure("static callables") { members += classSymbol.staticMemberScope.callables(nameFilter) }
+	isolateFailure("static classifiers") { members += classSymbol.staticMemberScope.classifiers(nameFilter) }
 
-	val companion =
-		(classSymbol as? KaNamedClassSymbol)?.companionObject
-			?: return MemberCompletionSymbols(members, extensionReceiverType = null)
-	val companionType = buildClassType(companion)
+	val companionType =
+		isolateFailure("companion type") {
+			(classSymbol as? KaNamedClassSymbol)?.companionObject?.let { buildClassType(it) }
+		} ?: return MemberCompletionSymbols(members, extensionReceiverType = null)
 	isolateFailure("companion members") { addTypeMembers(companionType, nameFilter, members) }
 	return MemberCompletionSymbols(members, extensionReceiverType = companionType)
 }

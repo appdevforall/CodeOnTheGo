@@ -403,14 +403,17 @@ private fun KaSession.collectScopeCompletions(to: MutableList<CompletionItem>) {
 
 					abortIfCancelled()
 
-					// always include non-extension functions
-					if (!symbol.isExtension) return@filter true
+					// An exception out of this filter would end the sequence and lose every later callable.
+					isolateFailure("scope extension receiver") {
+						// always include non-extension functions
+						if (!symbol.isExtension) return@filter true
 
-					// include extension functions with matching implicit receivers
-					val extReceiverType = symbol.receiverType ?: return@filter true
-					scopeContext.implicitReceivers.any { receiver ->
-						receiver.type.isSubtypeOf(extReceiverType)
-					}
+						// include extension functions with matching implicit receivers
+						val extReceiverType = symbol.receiverType ?: return@filter true
+						scopeContext.implicitReceivers.any { receiver ->
+							receiver.type.isSubtypeOf(extReceiverType)
+						}
+					} ?: false
 				}
 		to += toCompletionItems(callables)
 	}
