@@ -165,7 +165,7 @@ class JDWPListenerThreadTest {
 		assertThrows(IOException::class.java) { connection.handshake() }
 	}
 
-	@Test
+	@Test(timeout = 10_000)
 	fun `a length that is no packet's is refused before memory is taken for it`() {
 		val stranger = connect()
 		val connection = JdwpConnection(state.accept().also { sockets += it })
@@ -174,7 +174,7 @@ class JDWPListenerThreadTest {
 		assertThrows(IOException::class.java) { connection.readPacket() }
 	}
 
-	@Test
+	@Test(timeout = 10_000)
 	fun `only the accepted app may send a large packet`() {
 		val peer = connect()
 		var accepted = false
