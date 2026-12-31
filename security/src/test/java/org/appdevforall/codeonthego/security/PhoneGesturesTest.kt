@@ -26,6 +26,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import com.google.common.truth.Truth.assertThat
@@ -165,14 +166,19 @@ class PhoneGesturesTest {
 		val page = page()
 		assertThat(page.findViewById<View>(R.id.check_result).isVisible).isFalse()
 		assertThat(page.text(R.id.status)).isEqualTo(context.getString(ResR.string.phone_gestures_status_unknown))
+		val red = ContextCompat.getColor(context, ResR.color.security_warning)
+		val statusColor = { page.findViewById<TextView>(R.id.status).currentTextColor }
+		assertThat(statusColor()).isEqualTo(red)
 
 		page.tap(taken = true)
 		assertThat(page.text(R.id.check_result)).isEqualTo(context.getString(ResR.string.phone_gestures_check_taken))
 		assertThat(page.text(R.id.status)).isEqualTo(context.getString(ResR.string.phone_gestures_status_takes))
+		assertThat(statusColor()).isEqualTo(red)
 
 		page.tap(taken = false, upTime = 3_000)
 		assertThat(page.text(R.id.check_result)).isEqualTo(context.getString(ResR.string.phone_gestures_check_left))
 		assertThat(page.text(R.id.status)).isEqualTo(context.getString(ResR.string.phone_gestures_status_leaves))
+		assertThat(statusColor()).isEqualTo(ContextCompat.getColor(context, R.color.success_green))
 	}
 
 	@Test

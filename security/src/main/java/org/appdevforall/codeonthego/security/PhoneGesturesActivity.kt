@@ -109,8 +109,12 @@ class PhoneGesturesActivity :
 	}
 
 	private fun showStatus() {
+		val found = PhoneGestures.status(this)
+		status.setTextColor(
+			ContextCompat.getColor(this, if (found == PhoneGestures.Status.LEAVES) R.color.success_green else ResR.color.security_warning),
+		)
 		status.text =
-			when (PhoneGestures.status(this)) {
+			when (found) {
 				PhoneGestures.Status.TAKES -> getString(ResR.string.phone_gestures_status_takes)
 				PhoneGestures.Status.MAY_TAKE -> getString(ResR.string.phone_gestures_status_may, maker?.label.orEmpty())
 				PhoneGestures.Status.LEAVES -> getString(ResR.string.phone_gestures_status_leaves)
