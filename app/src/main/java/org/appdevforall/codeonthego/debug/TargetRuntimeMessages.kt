@@ -10,9 +10,12 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Parcel
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * CoGo's side of the two messages between it and the target runtime in an app that it built
@@ -27,10 +30,41 @@ internal object TargetRuntimeMessages {
 	private const val ACTION_EXIT_APP = "org.appdevforall.codeonthego.action.EXIT_APP"
 	private const val EXIT_REFUSED = 1
 
+	private const val PING_INTERVAL_MS = 500
+
 	private val log = LoggerFactory.getLogger(TargetRuntimeMessages::class.java)
 
 	// Not the main thread: the app waits only 500 ms for its answer, and CoGo may be busy.
 	private val handler by lazy { Handler(HandlerThread("cotg-debug-messages").apply { start() }.looper) }
+
+	/** Lives in the process of the app that was told the port last. */
+	@Volatile
+	private var appProcess: IBinder? = null
+
+	@Volatile
+	private var pingedAt = 0L
+	private val pinging = AtomicBoolean()
+
+	/**
+	 * Wakes the debugged app if the phone froze it. Returns at once.
+	 *
+	 * Phones of itel, TECNO and Infinix freeze an app 27 s after it leaves the front, also one that is
+	 * paused at a breakpoint, and then it answers no debugger command until it is in front again. A call
+	 * into the app wakes it, and a ping is answered by Android's own code there, paused or not.
+	 */
+	fun wakeApp() {
+		val process = appProcess ?: return
+		// JDI sends many commands in a row, and one ping is enough for them.
+		if (SystemClock.elapsedRealtime() - pingedAt < PING_INTERVAL_MS || !pinging.compareAndSet(false, true)) return
+		pingedAt = SystemClock.elapsedRealtime()
+		thread(isDaemon = true, name = "cotg-debug-wake") {
+			try {
+				process.pingBinder()
+			} finally {
+				pinging.set(false)
+			}
+		}
+	}
 
 	/**
 	 * Runs [block], and meanwhile answers each app that asks for the debugger's port with [answerFor]
@@ -83,7 +117,7 @@ internal object TargetRuntimeMessages {
 		return if (code.await() == EXIT_REFUSED) DebugSession.EndReply.REFUSED else DebugSession.EndReply.GONE
 	}
 
-	/** Its first transaction takes nothing and returns the port and the code, or zeros. An app may keep it and call it any time. */
+	/** Its first transaction takes a Binder of the app and returns the port and the code, or zeros. An app may keep it and call it any time. */
 	private class PortBinder(
 		private val answerFor: (uid: Int) -> DebugSession.Answer?,
 	) : Binder() {
@@ -96,6 +130,8 @@ internal object TargetRuntimeMessages {
 			if (code != IBinder.FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
 			val uid = getCallingUid()
 			val answer = answerFor(uid)
+			// Null from an app that was built before the runtime sent it.
+			if (answer != null) appProcess = data.readStrongBinder()
 			log.info("The app with uid {} asked for the debugger's port: {}", uid, if (answer != null) "told it" else "none")
 			reply?.writeInt(answer?.port ?: 0)
 			reply?.writeLong(answer?.code ?: 0)

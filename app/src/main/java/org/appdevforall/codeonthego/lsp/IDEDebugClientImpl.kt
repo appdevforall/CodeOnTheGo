@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.newFixedThreadPoolContext
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.debug.DebugLauncher
+import org.appdevforall.codeonthego.debug.TargetRuntimeMessages
 import org.appdevforall.codeonthego.eventbus.events.EventReceiver
 import org.appdevforall.codeonthego.eventbus.events.editor.DocumentChangeEvent
 import org.appdevforall.codeonthego.lookup.Lookup
@@ -309,6 +310,8 @@ class IDEDebugClientImpl(
 	override fun expectsVm(startCodes: Set<Long>) = DebugLauncher.current?.expects(startCodes) == true
 
 	override fun onStrangerCutOff(port: Int) = DebugLauncher.onStrangerCutOff(port)
+
+	override fun onCommand() = TargetRuntimeMessages.wakeApp()
 
 	override fun onAttach(client: RemoteClient) = synchronized(attachLock) { attach(client) }
 

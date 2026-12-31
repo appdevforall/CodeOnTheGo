@@ -21,6 +21,9 @@ interface IDebugClient : IDebugEventHandler {
 	 */
 	fun onStrangerCutOff(port: Int) {}
 
+	/** Called whenever a command goes to the debugged application, very often and on any thread. Must not block. */
+	fun onCommand() {}
+
 	/**
 	 * Called when the application being debugged has been attached to the client.
 	 *

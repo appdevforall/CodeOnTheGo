@@ -21,6 +21,7 @@ import java.net.SocketException
 import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -31,6 +32,7 @@ class JDWPListenerThreadTest {
 	private val cutOff = LinkedBlockingQueue<Int>()
 	private val processes = mutableListOf<Process>()
 	private val sockets = mutableListOf<Socket>()
+	private val commands = AtomicInteger()
 
 	@Before
 	fun openPort() {
@@ -54,8 +56,13 @@ class JDWPListenerThreadTest {
 		listen(limit = 60.seconds)
 		startApp()
 
-		assertThat(vms.poll(30, SECONDS)).isNotNull()
+		val app = checkNotNull(vms.poll(30, SECONDS))
 		assertThat(cutOff).isEmpty()
+
+		// Each command is announced, so that a frozen app can be woken for it.
+		val before = commands.get()
+		app.allThreads()
+		assertThat(commands.get()).isGreaterThan(before)
 	}
 
 	@Test
@@ -178,6 +185,7 @@ class JDWPListenerThreadTest {
 			}
 		},
 		onSilent = { cutOff += it },
+		onCommand = { commands.incrementAndGet() },
 		limit = limit,
 	).also { it.start() }
 

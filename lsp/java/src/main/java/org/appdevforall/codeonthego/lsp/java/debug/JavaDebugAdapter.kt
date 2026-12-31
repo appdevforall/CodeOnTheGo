@@ -181,6 +181,7 @@ internal class JavaDebugAdapter :
 				createVm = vmm::createVirtualMachine,
 				onConnect = this::onConnectedToVm,
 				onSilent = { port -> _listenerState?.client?.onStrangerCutOff(port) },
+				onCommand = { _listenerState?.client?.onCommand() },
 			).also { thread -> thread.start() }
 		return DebugClientConnectionResult.Success
 	}

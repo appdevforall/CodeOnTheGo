@@ -9,9 +9,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PermissionInfo
 import android.content.pm.ProviderInfo
+import android.os.Binder
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CompletableDeferred
@@ -27,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowBinder
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Who gets the debugger's port, and who may end an app (ADFA-7720). */
 @RunWith(RobolectricTestRunner::class)
@@ -55,6 +58,29 @@ class TargetRuntimeMessagesTest {
 		done.complete(Unit)
 		await { !hasReceiver() }
 		assertThat(ask()).isNull()
+	}
+
+	@Test
+	fun `the app that was told the port is pinged, one that was not told is not`() {
+		val done = CompletableDeferred<Unit>()
+		scope.launch {
+			TargetRuntimeMessages.answeringPort(app, { uid -> ANSWER.takeIf { uid == LAUNCHED_UID } }) { done.await() }
+		}
+		await { hasReceiver() }
+		val ide = checkNotNull(ask())
+		val launched = Process()
+		val stranger = Process()
+		answerFrom(ide, LAUNCHED_UID, launched)
+		answerFrom(ide, LAUNCHED_UID + 1, stranger)
+		SystemClock.sleep(1_000)
+
+		// One ping is enough for commands that come together.
+		repeat(100) { TargetRuntimeMessages.wakeApp() }
+
+		await { launched.pings.get() > 0 }
+		assertThat(launched.pings.get()).isEqualTo(1)
+		assertThat(stranger.pings.get()).isEqualTo(0)
+		done.complete(Unit)
 	}
 
 	@Test
@@ -145,8 +171,9 @@ class TargetRuntimeMessagesTest {
 	private fun answerFrom(
 		ide: IBinder,
 		uid: Int,
+		process: IBinder? = null,
 	): DebugSession.Answer {
-		val request = Parcel.obtain()
+		val request = Parcel.obtain().apply { writeStrongBinder(process) }
 		val reply = Parcel.obtain()
 		ShadowBinder.setCallingUid(uid)
 		ide.transact(IBinder.FIRST_CALL_TRANSACTION, request, reply, 0)
@@ -165,6 +192,15 @@ class TargetRuntimeMessagesTest {
 			check(System.nanoTime() < deadline) { "timed out" }
 			shadowOf(Looper.getMainLooper()).idle()
 			Thread.sleep(10)
+		}
+	}
+
+	private class Process : Binder() {
+		val pings = AtomicInteger()
+
+		override fun pingBinder(): Boolean {
+			pings.incrementAndGet()
+			return true
 		}
 	}
 

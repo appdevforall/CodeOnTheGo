@@ -7,9 +7,14 @@ import java.io.EOFException
 import java.io.IOException
 import java.net.Socket
 
-/** One JDWP connection, for JDI. Another thread may [close] it, which ends a read or write that hangs. */
+/**
+ * One JDWP connection, for JDI. Another thread may [close] it, which ends a read or write that hangs.
+ *
+ * @param onCommand is called for each command that is sent.
+ */
 internal class JdwpConnection(
 	private val socket: Socket,
+	private val onCommand: () -> Unit = {},
 ) : Connection() {
 	private val input = DataInputStream(socket.getInputStream().buffered())
 	private val output = socket.getOutputStream()
@@ -51,7 +56,10 @@ internal class JdwpConnection(
 		}
 	}
 
-	override fun writePacket(packet: ByteArray) = orClosed { synchronized(writeLock) { output.write(packet) } }
+	override fun writePacket(packet: ByteArray) {
+		onCommand()
+		orClosed { synchronized(writeLock) { output.write(packet) } }
+	}
 
 	override fun close() = socket.close()
 
