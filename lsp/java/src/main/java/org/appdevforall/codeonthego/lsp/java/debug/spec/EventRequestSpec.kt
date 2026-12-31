@@ -1,5 +1,6 @@
 package org.appdevforall.codeonthego.lsp.java.debug.spec
 
+import com.sun.jdi.AbsentInformationException
 import com.sun.jdi.ReferenceType
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.event.ClassPrepareEvent
@@ -146,7 +147,14 @@ internal abstract class EventRequestSpec(
 				withoutLine
 					.flatMap { it.nestedTypes() }
 					.filter { it.isPrepared }
-					.firstNotNullOfOrNull { resolveIn(vm, it, mutableListOf()) }
+					.firstNotNullOfOrNull { nested ->
+						try {
+							resolveIn(vm, nested, mutableListOf())
+						} catch (err: AbsentInformationException) {
+							// Made by the compiler: the next one can still have the line.
+							null
+						}
+					}
 		}
 
 		if (resolved == null && withoutLine.isNotEmpty()) {
