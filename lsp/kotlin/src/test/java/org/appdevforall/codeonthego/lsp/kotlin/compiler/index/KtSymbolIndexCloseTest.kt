@@ -2,7 +2,7 @@ package org.appdevforall.codeonthego.lsp.kotlin.compiler.index
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -101,6 +101,7 @@ class KtSymbolIndexCloseTest : KtLspTest() {
 				assertThat(fileIndexReads.get()).isLessThan(QUEUED_FILES)
 			} finally {
 				releaseScanner.countDown()
+				withTimeoutOrNull(CLEANUP_TIMEOUT_MILLIS) { index.close() }
 			}
 		}
 
@@ -151,6 +152,7 @@ class KtSymbolIndexCloseTest : KtLspTest() {
 			running.forEach { it.get(5, TimeUnit.SECONDS) }
 		} finally {
 			release.countDown()
+			runBlocking { withTimeoutOrNull(CLEANUP_TIMEOUT_MILLIS) { index.close() } }
 			callers.shutdownNow()
 			paths.forEach { FileManager.onDocumentClose(DocumentCloseEvent(it)) }
 		}
@@ -202,15 +204,18 @@ class KtSymbolIndexCloseTest : KtLspTest() {
 				parsing.countDown()
 				release.await()
 			}
+			val anyFile = createSourceFile("Other.kt", "fun bar() = 1")
 			val path = openDocument("A.kt")
 			try {
-				// Cancelling a coroutine in await() cancels the shared future itself.
-				val waiter = launch(Dispatchers.Default) { index.refreshCurrentKtFile(path) }
+				// Undispatched, so launch() returns once the waiter has suspended in await(); cancelling it
+				// there cancels the shared future itself.
+				val waiter = launch(start = CoroutineStart.UNDISPATCHED) { index.refreshCurrentKtFile(path) }
 				assertThat(parsing.await(5, TimeUnit.SECONDS)).isTrue()
-				// The parse can start before the waiter suspends in await().
-				delay(READ_DELAY_MILLIS * 5)
 				waiter.cancelAndJoin()
 
+				// A refresh still pending would not throw here, and would make the null below prove nothing.
+				val failure = runCatching { index.resolvesTo(path, anyFile) }.exceptionOrNull()
+				assertThat(failure).hasMessageThat().contains("refresh of $path failed")
 				assertThat(index.peekLiveKtFile(path)).isNull()
 			} finally {
 				release.countDown()
@@ -246,5 +251,6 @@ class KtSymbolIndexCloseTest : KtLspTest() {
 	private companion object {
 		const val QUEUED_FILES = 30
 		const val READ_DELAY_MILLIS = 20L
+		const val CLEANUP_TIMEOUT_MILLIS = 5_000L
 	}
 }
