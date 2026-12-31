@@ -12,6 +12,8 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +48,7 @@ class DebugAppCardLaunchTest {
 
 	@After
 	fun tearDown() {
+		unmockkAll()
 		runBlocking { DebugAppCard.dismiss() }
 		scope.cancel()
 	}
@@ -78,6 +81,34 @@ class DebugAppCardLaunchTest {
 		assertThat(await { first.isCompleted }).isTrue()
 		assertThat(runBlocking { first.await() }).isFalse()
 		assertThat(second.isCompleted).isFalse()
+	}
+
+	@Test
+	fun `a launch that breaks says so, and the next one can run`() {
+		val broken =
+			object : ContextWrapper(app) {
+				override fun getSystemService(name: String): Any? {
+					check(name != ACTIVITY_SERVICE) { "broken" }
+					return super.getSystemService(name)
+				}
+
+				override fun getApplicationContext(): Context = this
+			}
+		val caller =
+			object : ContextWrapper(app) {
+				override fun getPackageManager() = packages
+
+				override fun getApplicationContext(): Context = broken
+			}
+		mockkObject(DebugAppCard)
+		every { DebugAppCard.shouldShow(any(), any()) } returns false
+
+		val launch = scope.async { DebugLauncher.launch(caller, "com.example") }
+
+		assertThat(await { launch.isCompleted }).isTrue()
+		assertThat(runBlocking { launch.await() }).isFalse()
+		assertThat(ShadowToast.getTextOfLatestToast()).isEqualTo(app.getString(R.string.msg_app_launch_failed))
+		assertThat(DebugLauncher.isLaunching).isFalse()
 	}
 
 	@Test

@@ -54,6 +54,7 @@ import org.appdevforall.codeonthego.utils.withStopWatch
 import org.slf4j.LoggerFactory
 import java.nio.file.Paths
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 import org.appdevforall.codeonthego.lsp.debug.events.StepEvent as LspStepEvent
 
@@ -213,14 +214,14 @@ internal class JavaDebugAdapter :
 			listenerState.client
 		}
 
-	/** [codes] are the start codes in [vm]. [accepted] is called before [vm] is attached, not for one that is let go. */
+	/** [codes] are the start codes in [vm]. [accepted] is asked before [vm] is attached, not for one that is let go. */
 	@WorkerThread
 	@Synchronized
 	@VisibleForTesting
 	internal fun onConnectedToVm(
 		vm: VirtualMachine,
 		codes: Set<Long> = StartGateRelease.codes(vm),
-		accepted: () -> Unit = {},
+		accepted: () -> Boolean = { true },
 	) {
 		if (vms.isNotEmpty()) {
 			// Only one VM is debugged at a time.
@@ -235,7 +236,11 @@ internal class JavaDebugAdapter :
 			reject(vm)
 			return
 		}
-		accepted()
+		if (!accepted()) {
+			logger.warn("Rejecting VM '{}': its connection was cut off meanwhile", vm)
+			reject(vm)
+			return
+		}
 
 		val client =
 			RemoteClient(
@@ -363,10 +368,13 @@ internal class JavaDebugAdapter :
 
 	override fun endClient(client: RemoteClient) {
 		val vm = vms.firstOrNull { it.client === client } ?: return
-		try {
-			vm.vm.exit(1)
-		} catch (e: VMDisconnectedException) {
-			logger.debug("VM '{}' already disconnected", client.name, e)
+		// On a thread of its own: a process that no longer answers would keep the next VM out.
+		thread(isDaemon = true, name = "JDWPExit") {
+			try {
+				vm.vm.exit(1)
+			} catch (e: Exception) {
+				logger.debug("VM '{}' already disconnected", client.name, e)
+			}
 		}
 		// Its disconnect event unlists it, and the next VM is refused until then.
 		val deadline = System.nanoTime() + UNLIST_TIMEOUT.inWholeNanoseconds
@@ -821,28 +829,16 @@ internal class JavaDebugAdapter :
 
 	override fun vmDisconnectEvent(e: VMDisconnectEvent) {
 		logger.debug("vmDisconnectedEvent: {}", e)
-		if (!isConnected()) {
-			logger.warn("Got VM disconnect event when not connected")
+		val vm = vms.firstOrNull { it.vm == e.virtualMachine() }
+		if (vm == null) {
+			// Ended by endClient, which did not wait for this. A newer VM may be attached by now.
+			logger.debug("The VM was unlisted before it disconnected")
 			return
 		}
 
-		e.virtualMachine().checkIsCurrentVm()
-		val vm = connVm()
-
 		// Unlisted before the client hears of it: a Restart waits for the client to be detached and
 		// starts the next VM at once, and that one is refused while this one is still listed.
-		val owner =
-			synchronized(ownerLock) {
-				vms.remove(vm)
-				_listenerState?.client
-			}
-
-		try {
-			// notify client that the VM has disconnected
-			owner?.onDisconnect(vm.client)
-		} catch (err: Throwable) {
-			logger.error("Failed to notify client of VM disconnect", err)
-		}
+		unlist(vm)
 
 		try {
 			vm.close()
@@ -870,9 +866,24 @@ internal class JavaDebugAdapter :
 				} catch (err: Throwable) {
 					logger.error("Failed to disconnect from VM '{}'", vm.client.name, err)
 				} finally {
-					vms.remove(vm)
+					// No event follows a close, and the client still holds the app's process.
+					unlist(vm)
 				}
 			}
+		}
+	}
+
+	/** Takes [vm] off the list and tells its client, so that a [takeOver] comes before both or after both. */
+	private fun unlist(vm: VmConnection) {
+		val owner =
+			synchronized(ownerLock) {
+				vms.remove(vm)
+				_listenerState?.client
+			}
+		try {
+			owner?.onDisconnect(vm.client)
+		} catch (err: Throwable) {
+			logger.error("Failed to notify client of VM disconnect", err)
 		}
 	}
 

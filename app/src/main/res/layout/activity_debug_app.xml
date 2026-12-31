@@ -60,7 +60,7 @@
 			android:layout_height="wrap_content"
 			android:layout_gravity="center_horizontal"
 			android:layout_marginTop="8dp"
-			android:contentDescription="@string/debug_app_drawing_picker"
+			android:contentDescription="@string/cd_debug_app_picker"
 			android:src="@drawable/debug_app_picker" />
 
 		<TextView

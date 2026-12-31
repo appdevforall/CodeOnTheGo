@@ -37,7 +37,13 @@ internal class JdwpConnection(
 						return ByteArray(0)
 					}
 				if (length !in HEADER_SIZE..MAX_PACKET_SIZE) throw IOException("Not a JDWP packet: $length bytes")
-				val packet = ByteArray(length)
+				val packet =
+					try {
+						ByteArray(length)
+					} catch (e: OutOfMemoryError) {
+						// Costs the debugged app its connection, not CoGo its process.
+						throw IOException("No memory for a packet of $length bytes", e)
+					}
 				repeat(Int.SIZE_BYTES) { packet[it] = (length ushr (24 - 8 * it)).toByte() }
 				input.readFully(packet, Int.SIZE_BYTES, length - Int.SIZE_BYTES)
 				return packet

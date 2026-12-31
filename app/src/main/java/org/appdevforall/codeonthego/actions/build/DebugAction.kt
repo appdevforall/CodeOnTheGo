@@ -7,7 +7,6 @@ import org.appdevforall.codeonthego.actions.ActionData
 import org.appdevforall.codeonthego.actions.handleMissingOverlayPermission
 import org.appdevforall.codeonthego.actions.showDebuggerNotReadyMessage
 import org.appdevforall.codeonthego.debug.DebugAppCard
-import org.appdevforall.codeonthego.debug.DebugLauncher
 import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
@@ -66,13 +65,8 @@ class DebugAction(
 	}
 
 	override suspend fun preExec(data: ActionData): Boolean {
+		if (!super.preExec(data)) return false
 		val activity = data.requireActivity()
-
-		// Building now would reinstall over the app that launch is starting.
-		if (DebugLauncher.isLaunching) {
-			withContext(Dispatchers.Main.immediate) { activity.flashError(R.string.debug_err_launch_running) }
-			return false
-		}
 
 		val javaLsp =
 			ILanguageServerRegistry.default
