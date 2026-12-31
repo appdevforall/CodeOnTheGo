@@ -17,7 +17,7 @@ Cases are organized in the following groups:
   2. Stay-awake while charging. 
   3. ARM processor (Quick Build is ARM only for now)
 2. Flags in the device `Download/` folder:
-  1. `CodeOnTheGo.exp` - required, with `QUICK_BUILD` not set to `"off"`. Without it, no lightning button. An empty file is enough ([EXPERIMENTS.md](../../EXPERIMENTS.md)).
+  1. `CodeOnTheGo.exp` - required. Leave it empty, or use a valid JSON object where `QUICK_BUILD` is absent or `"on"`. Otherwise, no lightning button ([EXPERIMENTS.md](../../EXPERIMENTS.md)).
   2. `CodeOnTheGo.qbbench` - optional; adds the `bench-events.jsonl` session event log.
   3. Flags are read once per process. After creating, changing or deleting any flag file, force-stop CoGo and reopen it.
 3. CoGo asks for the install permission during onboarding. If you skipped it, the first provisioning bounces you to a Settings screen and the session quietly reverts to idle. An automated run that cannot tap that Settings toggle can pre-grant it: `adb shell cmd appops set org.appdevforall.codeonthego REQUEST_INSTALL_PACKAGES allow`
