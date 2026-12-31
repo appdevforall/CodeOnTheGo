@@ -3,6 +3,7 @@ package org.appdevforall.codeonthego.debug
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.edit
 import kotlinx.coroutines.CompletableDeferred
@@ -29,7 +30,11 @@ object DebugAppCard {
 	): DebugAppState {
 		val resolver = context.contentResolver
 		return DebugAppState.of(
-			developmentSettingsEnabled = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0),
+			developerOptions =
+				DebugAppState.developerOptions(
+					enabled = Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0),
+					sdk = Build.VERSION.SDK_INT,
+				),
 			debugApp = Settings.Global.getString(resolver, Settings.Global.DEBUG_APP),
 			waitForDebugger = Settings.Global.getInt(resolver, Settings.Global.WAIT_FOR_DEBUGGER, 0),
 			packageName = packageName,

@@ -149,9 +149,10 @@ class DebugAppActivity : IDEActivity() {
 				b.openSettings.setup(R.string.debug_app_open_about, Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
 			}
 
-			DebugAppState.NOT_SELECTED -> {
+			DebugAppState.NOT_SELECTED, DebugAppState.NOT_SELECTED_OPTIONS_UNKNOWN -> {
+				val optionsUnknown = state == DebugAppState.NOT_SELECTED_OPTIONS_UNKNOWN
 				b.intro.html(R.string.debug_app_intro)
-				b.step1.html(R.string.debug_app_step_open_dev)
+				b.step1.html(if (optionsUnknown) R.string.debug_app_step_open_dev_unknown else R.string.debug_app_step_open_dev)
 				b.step2.html(R.string.debug_app_step_select)
 				b.drawing1.setImageResource(R.drawable.debug_app_dev_options)
 				b.drawing1.contentDescription = getString(R.string.debug_app_drawing_dev_options)
