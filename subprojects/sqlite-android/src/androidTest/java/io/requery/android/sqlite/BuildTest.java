@@ -123,20 +123,6 @@ public class BuildTest {
 	}
 
 	@Test
-	public void mathFunctionsAreBuiltIn() {
-		SQLiteDatabase db = SQLiteDatabase.create(null);
-		try (Cursor c = db.rawQuery("SELECT sqrt(4), pi(), pow(2, 10), ln(1)", null)) {
-			c.moveToFirst();
-			assertEquals(2.0, c.getDouble(0), 0.0);
-			assertEquals(Math.PI, c.getDouble(1), 1e-15);
-			assertEquals(1024.0, c.getDouble(2), 0.0);
-			assertEquals(0.0, c.getDouble(3), 0.0);
-		} finally {
-			db.close();
-		}
-	}
-
-	@Test
 	public void fts4UsesAndroidsQuerySyntax() {
 		// Without requery's SQLITE_ENABLE_FTS3_PARENTHESIS, as in Android's SQLite: -word excludes, and AND and
 		// NOT are words to search for
@@ -148,6 +134,20 @@ public class BuildTest {
 			assertEquals("apple", queryString(db, matches + "'apple -banana'"));
 			assertEquals("apple not banana", queryString(db, matches + "'apple NOT banana'"));
 			assertEquals("0", queryString(db, "SELECT count(*) FROM t WHERE t MATCH 'apple AND banana'"));
+		} finally {
+			db.close();
+		}
+	}
+
+	@Test
+	public void mathFunctionsAreBuiltIn() {
+		SQLiteDatabase db = SQLiteDatabase.create(null);
+		try (Cursor c = db.rawQuery("SELECT sqrt(4), pi(), pow(2, 10), ln(1)", null)) {
+			c.moveToFirst();
+			assertEquals(2.0, c.getDouble(0), 0.0);
+			assertEquals(Math.PI, c.getDouble(1), 1e-15);
+			assertEquals(1024.0, c.getDouble(2), 0.0);
+			assertEquals(0.0, c.getDouble(3), 0.0);
 		} finally {
 			db.close();
 		}
