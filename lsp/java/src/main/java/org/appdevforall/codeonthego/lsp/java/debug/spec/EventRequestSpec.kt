@@ -152,6 +152,7 @@ internal abstract class EventRequestSpec(
 							resolveIn(vm, nested, mutableListOf())
 						} catch (err: AbsentInformationException) {
 							// Made by the compiler: the next one can still have the line.
+							logger.debug("{} has no line information", nested, err)
 							null
 						}
 					}

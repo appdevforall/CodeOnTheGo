@@ -14,10 +14,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.appdevforall.codeonthego.app.IDEApplication
+import org.appdevforall.codeonthego.idetooltips.TooltipManager
+import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.IDEDebugClientImpl
 import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.DialogUtils.newMaterialDialogBuilder
+import org.appdevforall.codeonthego.utils.onLongPress
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -196,7 +199,10 @@ object DebugLauncher {
 				dialog.setPositiveButton(R.string.debug_try_again) { _, _ -> IDEApplication.instance.coroutineScope.launch { retry() } }
 				dialog.setNegativeButton(android.R.string.cancel, null)
 			}
-			dialog.show()
+			dialog.show().onLongPress { view ->
+				TooltipManager.showIdeCategoryTooltip(context = activity, anchorView = view, tag = TooltipTag.EDITOR_TOOLBAR_DEBUG)
+				true
+			}
 		} catch (e: RuntimeException) {
 			// CoGo is not in front (Restart from the overlay), or the activity is going away.
 			log.warn("Cannot show a dialog", e)

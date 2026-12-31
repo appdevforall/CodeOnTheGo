@@ -110,6 +110,26 @@ class IDEDebugClientEndTest {
 		assertThat(client.clientOrNull).isNotNull()
 	}
 
+	@Test
+	fun `a command wakes the app, also one that Restart has just let go of, but not one that could not be held`() {
+		var failed = false
+		every { DebugLauncher.current } returns
+			mockk(relaxed = true) {
+				every { onVmAttached() } returns true
+				every { holdFailed } answers { failed }
+			}
+		client.onAttach(session())
+		// Restart puts the next launch in place before it wakes the old app.
+		every { DebugLauncher.current } returns mockk(relaxed = true)
+
+		client.onCommand()
+		verify(exactly = 1) { TargetRuntimeMessages.wakeApp() }
+
+		failed = true
+		client.onCommand()
+		verify(exactly = 1) { TargetRuntimeMessages.wakeApp() }
+	}
+
 	/** Two sessions of one app have the same values. */
 	private fun session() = RemoteClient("app", "1", RemoteClientCapabilities(true, true, true, true, true, true), adapter)
 }

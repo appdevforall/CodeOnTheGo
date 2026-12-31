@@ -109,6 +109,11 @@ class DebugSession(
 	private val attached = CompletableDeferred<Unit>()
 	private var keepAlive: AutoCloseable? = null
 
+	/** Whether CoGo could not hold the app's process, so that Android can freeze it while it is paused. */
+	@Volatile
+	var holdFailed = false
+		private set
+
 	suspend fun launch(): Result {
 		val failure =
 			withContext(NonCancellable) {
@@ -236,7 +241,11 @@ class DebugSession(
 			val hold =
 				runCatching { checkNotNull(app.hold()) { "No provider client" } }
 					.onFailure { log.warn("Cannot hold the app's process; Android may freeze it while it is paused", it) }
-					.getOrNull() ?: return@thread
+					.getOrNull()
+			if (hold == null) {
+				holdFailed = true
+				return@thread
+			}
 			val keep =
 				synchronized(lock) {
 					(state == State.ATTACHED).also { if (it) keepAlive = hold }

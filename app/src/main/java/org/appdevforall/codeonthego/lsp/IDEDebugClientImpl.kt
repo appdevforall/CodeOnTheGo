@@ -61,6 +61,7 @@ class IDEDebugClientImpl(
 	private val clients = CopyOnWriteArraySet<RemoteClient>()
 
 	/** The launch of the app debugged here. An app that hangs can go long after the next one was launched. */
+	@Volatile
 	private var session: DebugSession? = null
 	val breakpoints = BreakpointHandler()
 	private val threadInfoJob = AtomicReference<Job?>(null)
@@ -344,7 +345,10 @@ class IDEDebugClientImpl(
 
 	override fun onStrangerCutOff(port: Int) = DebugLauncher.onStrangerCutOff(port)
 
-	override fun onCommand() = TargetRuntimeMessages.wakeApp()
+	// Not if CoGo could not hold the app: Android ends an app that it froze itself and that then gets a call.
+	override fun onCommand() {
+		if (session?.holdFailed != true) TargetRuntimeMessages.wakeApp()
+	}
 
 	override fun onAttach(client: RemoteClient) = synchronized(attachLock) { attach(client) }
 
