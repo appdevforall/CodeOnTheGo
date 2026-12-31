@@ -845,6 +845,7 @@
 	<string name="debug_app_title">Before you debug</string>
 	<string name="debug_app_intro">Android closes an app that stays paused too long. To stop that:</string>
 	<string name="debug_app_step_open_dev">1. Tap &lt;b>Open Developer options&lt;/b>.</string>
+	<string name="debug_app_step_open_dev_unknown">1. Tap &lt;b>Open Developer options&lt;/b>. If it does not open, turn it on first: in Settings, open About phone and tap Build number seven times.</string>
 	<string name="debug_app_step_select">2. Tap &lt;b>Select debug app&lt;/b>.</string>
 	<string name="debug_app_step_pick">3. Tap &lt;b>%1$s&lt;/b> (%2$s).</string>
 	<string name="debug_app_step_back_4">4. Come back here.</string>
