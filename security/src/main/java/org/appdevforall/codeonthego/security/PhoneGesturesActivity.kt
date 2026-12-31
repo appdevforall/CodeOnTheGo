@@ -18,6 +18,7 @@
 package org.appdevforall.codeonthego.security
 
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Bundle
 import android.provider.Settings
 import android.view.LayoutInflater
@@ -124,6 +125,8 @@ class PhoneGesturesActivity :
 		result.setText(text)
 		result.setTextColor(ContextCompat.getColor(this, color))
 		result.isVisible = true
+		// Below the box, which can fill the rest of the screen. After the layout that makes room for it.
+		result.post { result.requestRectangleOnScreen(Rect(0, 0, result.width, result.height)) }
 	}
 
 	private fun showSteps() {
