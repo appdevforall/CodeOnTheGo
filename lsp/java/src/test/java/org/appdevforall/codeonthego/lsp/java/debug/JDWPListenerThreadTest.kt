@@ -83,16 +83,15 @@ class JDWPListenerThreadTest {
 	}
 
 	@Test
-	fun `the app stays connected after the limit, and one that is let go is closed`() {
+	fun `the app stays connected, also when attaching it takes longer than the limit, and one that is let go is closed`() {
 		var accept = true
-		listen(limit = 3.seconds) { accept }
+		listen(limit = 3.seconds, attach = { Thread.sleep(3_500) }) { accept }
 		startApp()
 		val app = checkNotNull(vms.poll(20, SECONDS))
 		accept = false
 		val late = startApp()
 
 		assertThat(late.waitFor(20, SECONDS)).isTrue()
-		Thread.sleep(3_500)
 		assertThat(app.allThreads()).isNotEmpty()
 		assertThat(cutOff).isEmpty()
 	}
@@ -114,6 +113,15 @@ class JDWPListenerThreadTest {
 	}
 
 	@Test
+	fun `another greeting is refused`() {
+		val stranger = connect()
+		val connection = JdwpConnection(state.accept().also { sockets += it })
+		stranger.getOutputStream().write("JDWP-handshake".toByteArray())
+
+		assertThrows(IOException::class.java) { connection.handshake() }
+	}
+
+	@Test
 	fun `a length that is no packet's is refused before memory is taken for it`() {
 		val stranger = connect()
 		val connection = JdwpConnection(state.accept().also { sockets += it })
@@ -124,6 +132,7 @@ class JDWPListenerThreadTest {
 
 	private fun listen(
 		limit: Duration,
+		attach: () -> Unit = {},
 		accept: () -> Boolean = { true },
 	) = JDWPListenerThread(
 		listener = state,
@@ -131,6 +140,7 @@ class JDWPListenerThreadTest {
 		onConnect = { vm, _, accepted ->
 			if (accept()) {
 				accepted()
+				attach()
 				vms += vm
 			} else {
 				vm.dispose()
