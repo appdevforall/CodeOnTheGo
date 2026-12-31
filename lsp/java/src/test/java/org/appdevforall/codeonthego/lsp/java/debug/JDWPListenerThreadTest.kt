@@ -73,6 +73,8 @@ class JDWPListenerThreadTest {
 
 		val ports = listOf(cutOff.poll(20, SECONDS), cutOff.poll(20, SECONDS))
 		assertThat(ports).containsExactly(silent.localPort, greeting.localPort)
+		// JDI has sent the second one commands, but it is not the app.
+		assertThat(commands.get()).isEqualTo(0)
 		silent.assertClosed()
 		greeting.assertClosed()
 

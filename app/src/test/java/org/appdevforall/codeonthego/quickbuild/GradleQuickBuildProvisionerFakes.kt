@@ -48,6 +48,9 @@ internal class FakeBuildService(
 	var busyReads = 0
 		private set
 
+	var cancels = 0
+		private set
+
 	/** The task paths of the last `executeTasks`, or null when no build was ever started. */
 	var executedTasks: List<String>? = null
 		private set
@@ -77,7 +80,10 @@ internal class FakeBuildService(
 		return CompletableFuture.completedFuture(result)
 	}
 
-	override fun cancelCurrentBuild(): CompletableFuture<BuildCancellationRequestResult> = CompletableFuture()
+	override fun cancelCurrentBuild(): CompletableFuture<BuildCancellationRequestResult> {
+		cancels++
+		return CompletableFuture()
+	}
 }
 
 /**

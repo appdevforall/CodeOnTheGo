@@ -10,6 +10,7 @@ import com.sun.jdi.ThreadReference
 import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
 import com.sun.jdi.event.BreakpointEvent
+import com.sun.jdi.event.Event
 import com.sun.jdi.event.StepEvent
 import com.sun.jdi.event.VMDisconnectEvent
 import com.sun.jdi.request.EventRequest
@@ -361,7 +362,8 @@ internal class JavaDebugAdapter :
 
 	// Android delivers a message on a Binder thread, which hands it to the target runtime's own thread
 	// (the name is a contract with its TargetRuntimeInstaller). A Binder thread that has frames is in a
-	// call, maybe one to the app's own service or provider, and that code must not go on.
+	// call, maybe one to the app's own service or provider, and that code must not go on. After a
+	// step the message can wait behind such a call; DebugSession then gives up and ends the VM over JDWP.
 	private fun receivesMessages(thread: ThreadReference): Boolean {
 		val name = thread.name()
 		return name == "cotg-debug" || (name.startsWith("binder:", ignoreCase = true) && thread.frameCount() == 0)
@@ -723,9 +725,7 @@ internal class JavaDebugAdapter :
 	}
 
 	override fun breakpointEvent(e: BreakpointEvent) {
-		e.virtualMachine().checkIsCurrentVm()
-
-		val vm = connVm()
+		val vm = senderOf(e) ?: return
 		val location = e.location()
 		val thread = e.thread()
 
@@ -749,9 +749,7 @@ internal class JavaDebugAdapter :
 
 	override fun stepEvent(e: StepEvent): Boolean {
 		logger.debug("stepEvent: {}", e)
-		e.virtualMachine().checkIsCurrentVm()
-
-		val vm = connVm()
+		val vm = senderOf(e) ?: return true
 		val location = e.location()
 		val thread = e.thread()
 
@@ -834,12 +832,7 @@ internal class JavaDebugAdapter :
 
 	override fun vmDisconnectEvent(e: VMDisconnectEvent) {
 		logger.debug("vmDisconnectedEvent: {}", e)
-		val vm = vms.firstOrNull { it.vm == e.virtualMachine() }
-		if (vm == null) {
-			// Ended by endClient, which did not wait for this. A newer VM may be attached by now.
-			logger.debug("The VM was unlisted before it disconnected")
-			return
-		}
+		val vm = senderOf(e) ?: return
 
 		// Unlisted before the client hears of it: a Restart waits for the client to be detached and
 		// starts the next VM at once, and that one is refused while this one is still listed.
@@ -899,10 +892,9 @@ internal class JavaDebugAdapter :
 			"No connected VMs"
 		}
 
-	private fun VirtualMachine.checkIsCurrentVm() {
-		checkIsConnected()
-		check(this == connVm().vm) {
-			"Received event from VM that is not connected to this adapter"
+	/** The VM that sent [e], or null if [endClient] has given it up. A newer VM may be attached by now. */
+	private fun senderOf(e: Event): VmConnection? =
+		vms.firstOrNull { it.vm == e.virtualMachine() }.also {
+			if (it == null) logger.debug("Ignored an event of a VM that is no longer listed: {}", e)
 		}
-	}
 }
