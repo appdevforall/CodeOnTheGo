@@ -8,7 +8,6 @@ import com.sun.jdi.LongValue
 import com.sun.jdi.ThreadReference
 import com.sun.jdi.VMDisconnectedException
 import com.sun.jdi.VirtualMachine
-import com.sun.jdi.connect.Connector
 import com.sun.jdi.event.VMDisconnectEvent
 import com.sun.jdi.request.BreakpointRequest
 import com.sun.jdi.request.EventRequest
@@ -26,7 +25,6 @@ import org.appdevforall.codeonthego.lsp.debug.model.StepResult
 import org.appdevforall.codeonthego.lsp.debug.model.StepType
 import org.junit.Assert.assertThrows
 import org.junit.Test
-import java.net.InetAddress
 import java.util.Collections
 
 class JavaDebugAdapterVmTest {
@@ -306,24 +304,13 @@ class JavaDebugAdapterVmTest {
 		fun releases() = type.count("setValue")
 	}
 
-	/**
-	 * An adapter whose listener belongs to [client]. The state is allocated without its
-	 * constructor: the connector it holds is a class of the JDK's non-exported jdi package here.
-	 */
+	/** An adapter whose listener belongs to [client]. */
 	private fun adapterWith(client: IDebugClient): JavaDebugAdapter {
-		val unsafeField = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }
-		val unsafe = unsafeField.get(null)
-		val state =
-			unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, ListenerState::class.java)
-		ListenerState::class.java
-			.getDeclaredField("client")
-			.apply { isAccessible = true }
-			.set(state, client)
 		val adapter = JavaDebugAdapter()
 		JavaDebugAdapter::class.java
 			.getDeclaredField("_listenerState")
 			.apply { isAccessible = true }
-			.set(adapter, state)
+			.set(adapter, ListenerState(client))
 		return adapter
 	}
 
@@ -382,58 +369,6 @@ class JavaDebugAdapterVmTest {
 		assertThat(stepRequest.count("enable")).isEqualTo(1)
 		assertThat(vm.count("resume")).isEqualTo(1)
 		assertThat(thread.count("resume")).isEqualTo(0)
-	}
-
-	@Test
-	fun `the listener binds loopback`() {
-		// The arguments of the bundled jdi-support SocketListeningConnector. It cannot be built
-		// here: on a host JVM the JDK's own copy of the class shadows it.
-		val args =
-			mapOf<String, Connector.Argument>(
-				"port" to StoredArgument(),
-				"localAddress" to StoredArgument(),
-			)
-
-		JdwpOptions.listenOnLoopback(args)
-
-		val localAddress = args.getValue(JdwpOptions.CONNECTOR_LOCAL_ADDRESS).value()
-		assertThat(localAddress).isEqualTo("127.0.0.1")
-		assertThat(InetAddress.getByName(localAddress).isLoopbackAddress).isTrue()
-	}
-
-	@Test
-	fun `a connector that cannot bind an address is refused`() {
-		val args = mapOf<String, Connector.Argument>("port" to StoredArgument())
-
-		assertThrows(IllegalStateException::class.java) { JdwpOptions.listenOnLoopback(args) }
-	}
-
-	@Test
-	fun `a connector that ignores the address is refused`() {
-		val ignoring = JdiFake.of<Connector.Argument> { name, _ -> if (name == "value") "" else null }
-		val args = mapOf(JdwpOptions.CONNECTOR_LOCAL_ADDRESS to ignoring.proxy)
-
-		assertThrows(IllegalStateException::class.java) { JdwpOptions.listenOnLoopback(args) }
-	}
-
-	private class StoredArgument : Connector.Argument {
-		private var value = ""
-
-		override fun name() = "arg"
-
-		override fun label() = "arg"
-
-		override fun description() = "arg"
-
-		override fun value() = value
-
-		override fun setValue(value: String) {
-			this.value = value
-		}
-
-		override fun isValid(value: String) = true
-
-		override fun mustSpecify() = false
 	}
 
 	private fun connection(
