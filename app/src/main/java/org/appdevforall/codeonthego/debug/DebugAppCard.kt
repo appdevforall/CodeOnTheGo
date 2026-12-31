@@ -78,6 +78,13 @@ object DebugAppCard {
 		return answer.await()
 	}
 
+	/** Answers a waiting card with no, so that its launch ends. The card itself then only closes. */
+	suspend fun dismiss() =
+		withContext(Dispatchers.Main.immediate) {
+			pending?.complete(false)
+			pending = null
+		}
+
 	/** Called by the card. A no-op when nothing waits, as after CoGo was killed while Settings was in front. */
 	internal fun answer(
 		request: Int,

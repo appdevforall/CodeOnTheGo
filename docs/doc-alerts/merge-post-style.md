@@ -52,3 +52,5 @@ Write in ASD-STE100 Simplified Technical English:
 - Do not leave out articles, verbs, or the subject to make a sentence shorter.
 - Write about one topic in each paragraph, in at most six sentences.
 - Use a list for three or more steps.
+- Avoid Euphemisms, Idioms, and Gendered speech
+- Strongly prefer accuracy over consideration of human feelings or politeness.

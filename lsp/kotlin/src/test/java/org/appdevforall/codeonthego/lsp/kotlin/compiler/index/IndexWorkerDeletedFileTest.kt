@@ -59,6 +59,7 @@ internal class IndexWorkerDeletedFileTest : KtLspTest() {
 					sourceIndex = sourceIndex,
 					scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
 					resolvesTo = env.ktSymbolIndex::resolvesTo,
+					diskCopy = env.ktSymbolIndex::diskCopyForIndexing,
 				)
 			files.forEach { worker.submitCommand(command(it)) }
 			worker.submitCommand(IndexCommand.Stop)

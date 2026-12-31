@@ -45,7 +45,7 @@ object DebugLauncher {
 
 	private val launching = Mutex()
 
-	/** Whether a launch is running, card included. Debug checks this before it builds. */
+	/** Whether an app is being launched; not while the card waits. Debug checks this before it builds. */
 	val isLaunching: Boolean
 		get() = launching.isLocked
 
@@ -62,23 +62,29 @@ object DebugLauncher {
 			showFailure(context, packageName, context.getString(R.string.msg_app_launch_failed))
 			return false
 		}
-		// One launch at a time, card included: a second Restart or Debug tap would race this one.
-		if (!launching.tryLock()) {
-			log.info("A debug launch of {} is already running", packageName)
-			withContext(Dispatchers.Main.immediate) {
-				Toast.makeText(context.applicationContext, R.string.debug_err_launch_running, Toast.LENGTH_SHORT).show()
-			}
-			return false
-		}
+		if (launching.isLocked) return refuseSecondLaunch(context)
+		// The card waits outside the lock, and a newer launch replaces it: Android can destroy a stopped
+		// card that nobody then answers, which would hold the lock until CoGo's process ends.
+		DebugAppCard.dismiss()
+		// After the install and before the memory check; Run never comes here. On IO: the first
+		// read of the card's preferences reads a file.
+		val showCard = withContext(Dispatchers.IO) { DebugAppCard.shouldShow(context, packageName) }
+		if (showCard && !DebugAppCard.ask(context, packageName)) return false
+		// One launch at a time: a second Restart or Debug tap would race this one.
+		if (!launching.tryLock()) return refuseSecondLaunch(context)
 		try {
-			// After the install and before the memory check; Run never comes here. On IO: the first
-			// read of the card's preferences reads a file.
-			val showCard = withContext(Dispatchers.IO) { DebugAppCard.shouldShow(context, packageName) }
-			if (showCard && !DebugAppCard.ask(context, packageName)) return false
 			return launchSession(context.applicationContext, packageName, launchIntent)
 		} finally {
 			launching.unlock()
 		}
+	}
+
+	private suspend fun refuseSecondLaunch(context: Context): Boolean {
+		log.info("A debug launch is already running")
+		withContext(Dispatchers.Main.immediate) {
+			Toast.makeText(context.applicationContext, R.string.debug_err_launch_running, Toast.LENGTH_SHORT).show()
+		}
+		return false
 	}
 
 	private fun isLowMemory(context: Context): Boolean {
