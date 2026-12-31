@@ -54,7 +54,7 @@ class BreakpointToolsTest {
 				this@BreakpointToolsTest.callback = callback
 			}
 		}
-	private val accesses =
+	private var accesses =
 		listOf(
 			TableAccess(TableVerb.INSERT, "log", null, "on_delete"),
 			TableAccess(TableVerb.DELETE, "user", null, null),
@@ -944,10 +944,11 @@ class BreakpointToolsTest {
 
 	@Test
 	fun aSavedBreakpointIsCheckedOnceForTheSameDatabasesAndNotWhileAStatementWaits() {
-		restore("name", table = "usr")
-		assertThat(listed().getString("warning")).contains("Did you mean user?")
+		restore("name")
+		assertThat(listed().isNull("warning")).isTrue()
 		val reads = queries
-		assertThat(listed().getString("warning")).contains("Did you mean user?")
+		assertThat(reads).isGreaterThan(0)
+		listed()
 		assertThat(queries).isEqualTo(reads)
 
 		call("set_breakpoint", "sql_pattern" to "delete")
@@ -955,6 +956,26 @@ class BreakpointToolsTest {
 		engine.appConnections += AppConnection(2, "/data/b.db", false, false, 0, 0)
 		listed()
 		assertThat(queries).isEqualTo(reads)
+	}
+
+	@Test
+	fun theWarningOfASavedBreakpointEndsOnceItsTableHasTheColumn() {
+		restore("nam", table = "user.*")
+		assertThat(listed().getString("warning")).contains("Did you mean name?")
+
+		userColumns = listOf("id", "nam")
+		assertThat(listed().isNull("warning")).isTrue()
+	}
+
+	@Test
+	fun theWarningOfASavedBreakpointEndsWhenItPauses() {
+		restore("name", table = "usr")
+		assertThat(listed().getString("warning")).contains("Did you mean user?")
+
+		accesses = listOf(TableAccess(TableVerb.UPDATE, "usr", "name", null))
+		pauseApp("UPDATE usr SET name = 1")
+		assertThat(paused().length()).isEqualTo(1)
+		assertThat(listed().isNull("warning")).isTrue()
 	}
 
 	@Test
@@ -1060,6 +1081,12 @@ class BreakpointToolsTest {
 		pauseApp("INSERT INTO foo VALUES(?)", 1L)
 		val next = paused().getJSONObject(0).getLong("id")
 		assertThat(error("edit_statement_array", "id" to next, "sql" to "DELETE")).contains("is not known")
+
+		call("resume_statement", "id" to next)
+		call("set_breakpoint", "sql_pattern" to "commit")
+		pauseApp("COMMIT;")
+		val commit = paused().getJSONObject(0).getLong("id")
+		assertThat(error("edit_statement_array", "id" to commit, "sql" to "DELETE")).contains("edit_transaction changes the stored rows")
 	}
 
 	@Test

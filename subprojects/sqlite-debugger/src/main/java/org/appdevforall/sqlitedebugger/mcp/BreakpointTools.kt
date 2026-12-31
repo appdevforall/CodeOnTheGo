@@ -670,13 +670,22 @@ class BreakpointTools(
 	 * breakpoints were restored. Turns off one whose column is gone, and back on when it is there again.
 	 */
 	private fun checkRestored() {
+		// It has found its table, whatever the last check said.
+		val pausing = breakpoints.paused().mapTo(HashSet()) { it.breakpointId }
+		for (b in breakpoints.list()) {
+			if (b.restored && b.id in pausing) {
+				restoredChecks[b.id] = RestoredCheck(tableCheck.databases(b.includeLibraryDatabases), null)
+			}
+		}
 		for (b in breakpoints.list()) {
 			val table = b.table
 			if (!b.restored || !b.enabled || table == null) continue
 			// A paused statement can lock the database, and list_breakpoints is how the user finds it.
 			if (breakpoints.paused().isNotEmpty()) return
 			val databases = tableCheck.databases(b.includeLibraryDatabases)
-			if (databases.isEmpty() || restoredChecks[b.id]?.databases == databases) continue
+			val last = restoredChecks[b.id]
+			// After a warning, look again: the app can create the table in a database that is open already.
+			if (databases.isEmpty() || (last?.databases == databases && last.warning == null)) continue
 			val names = tableCheck.check(table, b.includeLibraryDatabases)
 			restoredChecks[b.id] = RestoredCheck(databases, names.warning)
 			breakpoints.setOffReason(b.id, names.error)
@@ -897,6 +906,12 @@ class BreakpointTools(
 		if (statement.arrayEditable) return
 		if (statement.outcome?.error != null && array.editable) {
 			throw McpToolError("Statement $id failed, so the app stores no more of its array.")
+		}
+		if (statement.sql.startsWith("COMMIT", ignoreCase = true)) {
+			throw McpToolError(
+				"The array of statement $id cannot be edited: its items are stored already, and this statement saves them. " +
+					"edit_transaction changes the stored rows.",
+			)
 		}
 		if (array.origin.columns != null) {
 			throw McpToolError(
