@@ -18,6 +18,8 @@ import kotlin.time.Duration.Companion.seconds
  * The app asks for the port on every start, whoever started it. Only a process that starts after the
  * old one is gone, and before a VM is attached, gets it: see [answerFor].
  *
+ * @param replacePrevious called when this launch can go ahead: the session before it is over. A launch
+ *   that is refused earlier leaves that session attached and held.
  * @param wakeForMessages lets the app of the attached VM, if it is paused, receive [App.end], and none
  *   of its own code go on. Blocks.
  * @param endVm ends the process of the attached VM, if it is still there, through the debugger. That
@@ -26,6 +28,7 @@ import kotlin.time.Duration.Companion.seconds
 class DebugSession(
 	private val app: App,
 	private val listenPort: () -> Int,
+	private val replacePrevious: () -> Unit,
 	private val wakeForMessages: () -> Unit,
 	private val endVm: () -> Unit,
 	private val startActivity: suspend () -> Boolean,
@@ -160,6 +163,7 @@ class DebugSession(
 		state = State.PREPARING
 		uid = app.uid() ?: return Failure.COULD_NOT_REACH
 		if (listenPort() <= 0) return Failure.COULD_NOT_REACH
+		replacePrevious()
 
 		// Nothing here resumes a paused app: its code would run on past the breakpoint until it is gone.
 		bounded("Waking the previous VM", wakeForMessages)
@@ -213,7 +217,10 @@ class DebugSession(
 	// thread: it blocks.
 	private fun holdProcess() {
 		thread(isDaemon = true, name = "cotg-debug-keepalive") {
-			val hold = runCatching { app.hold() }.getOrNull() ?: return@thread
+			val hold =
+				runCatching { checkNotNull(app.hold()) { "No provider client" } }
+					.onFailure { log.warn("Cannot hold the app's process; Android may freeze it while it is paused", it) }
+					.getOrNull() ?: return@thread
 			val keep =
 				synchronized(lock) {
 					(state == State.ATTACHED).also { if (it) keepAlive = hold }

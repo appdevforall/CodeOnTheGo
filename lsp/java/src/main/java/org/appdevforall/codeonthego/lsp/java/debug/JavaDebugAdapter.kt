@@ -353,7 +353,6 @@ internal class JavaDebugAdapter :
 		}
 	}
 
-	// RemoteClient is a data class: two sessions of one app compare equal, so match the instance.
 	override fun releaseStart(client: RemoteClient) {
 		vms.firstOrNull { it.client === client }?.let { StartGateRelease.release(it.vm) }
 	}
@@ -377,9 +376,11 @@ internal class JavaDebugAdapter :
 			val stops = thread.suspendCount()
 			(stops > 0 && receivesMessages(thread)).also { if (it) repeat(stops) { thread.resume() } }
 		} catch (e: ObjectCollectedException) {
-			false // It ended meanwhile.
+			logger.debug("A thread ended before it could be woken", e)
+			false
 		} catch (e: IncompatibleThreadStateException) {
-			false // Somebody resumed it meanwhile.
+			logger.debug("A thread went on before it could be woken", e)
+			false
 		}
 
 	// Android delivers a message on a Binder thread, which hands it to the target runtime's own thread
@@ -400,6 +401,8 @@ internal class JavaDebugAdapter :
 		// Its disconnect event unlists it, and the next VM is refused until then.
 		val deadline = System.nanoTime() + UNLIST_TIMEOUT.inWholeNanoseconds
 		while (vms.any { it === vm } && System.nanoTime() < deadline) Thread.sleep(10)
+		// No event comes for a VM that was gone before it was listed, and left there it blocks every later one.
+		if (vms.remove(vm)) logger.warn("VM '{}' was still listed after its end", client.name)
 	}
 
 	override fun disposeClient(client: RemoteClient) {

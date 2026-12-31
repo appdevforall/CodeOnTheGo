@@ -8,6 +8,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 /**
  * The Debug app card (ADFA-7162, D8): before a debug launch, guides the user to Developer options
@@ -18,7 +19,9 @@ object DebugAppCard {
 
 	// Main thread only. The id lets a closing card answer only the request that opened it.
 	private var pending: CompletableDeferred<Boolean>? = null
-	private var pendingId = 0
+
+	// Not from 0: a card that Android restored in a new process still has the id of the old one.
+	private var pendingId = Random.nextInt()
 
 	fun state(
 		context: Context,
@@ -85,14 +88,16 @@ object DebugAppCard {
 			pending = null
 		}
 
-	/** Called by the card. A no-op when nothing waits, as after CoGo was killed while Settings was in front. */
+	/** Called by the card. Returns false when no launch waits, as after CoGo was killed while Settings was in front. */
 	internal fun answer(
 		request: Int,
 		debug: Boolean,
-	) {
-		if (request != pendingId) return
-		pending?.complete(debug)
+	): Boolean {
+		val waiting = pending?.takeIf { request == pendingId } ?: return false
+		// Before the answer, which can run the launch on, up to the next card.
 		pending = null
+		waiting.complete(debug)
+		return true
 	}
 
 	private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

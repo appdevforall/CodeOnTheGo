@@ -43,7 +43,15 @@ fun CoroutineScope.launchStartBreakpoints(
 				// child would keep this job, and so the release below, waiting for it.
 				val request =
 					CoroutineScope(coroutineContext.minusKey(Job)).async {
-						client.adapter.setBreakpoints(BreakpointRequest(client, breakpoints()))
+						try {
+							client.adapter.setBreakpoints(BreakpointRequest(client, breakpoints()))
+						} catch (e: CancellationException) {
+							throw e
+						} catch (e: Exception) {
+							// Here, since nobody awaits it any more after the timeout.
+							logger.error("Failed to set breakpoints in '{}'", client.name, e)
+							throw e
+						}
 					}
 				val response = withTimeout(timeout) { request.await() }
 				logger.debug("start breakpoints: {}", response.results)
@@ -52,7 +60,7 @@ fun CoroutineScope.launchStartBreakpoints(
 			} catch (e: CancellationException) {
 				throw e
 			} catch (e: Exception) {
-				logger.error("Failed to set breakpoints in '{}'", client.name, e)
+				// Logged where it failed.
 			}
 		}
 

@@ -192,6 +192,8 @@ class IDEDebugClientImpl(
 	fun endVm() {
 		val client = clientOrNull ?: return
 		client.adapter.endClient(client)
+		// A no-op after the VM's disconnect event. Left attached, a client keeps the next one out.
+		onDisconnect(client)
 	}
 
 	fun killVm() =

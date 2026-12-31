@@ -373,6 +373,10 @@ class DebuggerFragment : EmptyStateFragment<FragmentDebuggerBinding>(FragmentDeb
 		}
 
 		viewModel.currentView = newView
+		// An attach since the check above found the debugger's view, and changed nothing.
+		if (newView != VIEW_DEBUGGER && viewModel.connectionState.value >= DebuggerConnectionState.ATTACHED) {
+			viewModel.currentView = VIEW_DEBUGGER
+		}
 		emptyStateViewModel.setEmptyMessage(getEmptyStateMessage())
 	}
 }

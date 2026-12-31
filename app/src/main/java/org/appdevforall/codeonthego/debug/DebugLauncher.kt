@@ -97,11 +97,16 @@ object DebugLauncher {
 			showFailure(context, packageName, context.getString(R.string.debug_err_low_memory))
 			return false
 		}
-		current?.end()
-		val session =
+		lateinit var session: DebugSession
+		session =
 			DebugSession(
 				app = InstalledApp(context, packageName),
 				listenPort = JdwpOptions::activeJdwpPort,
+				replacePrevious = {
+					current?.end()
+					currentPackage = packageName
+					current = session
+				},
 				wakeForMessages = { IDEDebugClientImpl.getInstance()?.wakeForMessages() },
 				endVm = { IDEDebugClientImpl.getInstance()?.endVm() },
 				startActivity = {
@@ -111,8 +116,6 @@ object DebugLauncher {
 					true
 				},
 			)
-		currentPackage = packageName
-		current = session
 
 		val result =
 			withContext(Dispatchers.IO) {
@@ -151,18 +154,19 @@ object DebugLauncher {
 		val activity =
 			(IDEApplication.instance.foregroundActivity ?: context as? Activity)
 				?.takeUnless { !inFront || it.isFinishing || it.isDestroyed }
+		val appContext = context.applicationContext
 		try {
 			checkNotNull(activity) { "No activity in front" }
 			newMaterialDialogBuilder(activity)
 				.setMessage(message)
 				.setPositiveButton(R.string.debug_try_again) { _, _ ->
-					IDEApplication.instance.coroutineScope.launch { launch(activity, packageName) }
+					IDEApplication.instance.coroutineScope.launch { launch(appContext, packageName) }
 				}.setNegativeButton(android.R.string.cancel, null)
 				.show()
 		} catch (e: RuntimeException) {
 			// CoGo is not in front (Restart from the overlay), or the activity is going away.
 			log.warn("Cannot show the debug launch failure", e)
-			Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
+			Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
 		}
 	}
 }

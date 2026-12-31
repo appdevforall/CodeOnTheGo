@@ -67,6 +67,7 @@ class DebugSessionTest {
 			DebugSession(
 				app = app,
 				listenPort = { port },
+				replacePrevious = { events += "replace" },
 				wakeForMessages = {
 					events += "wake"
 					wake()
@@ -92,7 +93,7 @@ class DebugSessionTest {
 		val session = session()
 
 		assertThat(launch(session)).isEqualTo(Result.Attached)
-		assertThat(events).containsExactly("wake", "end", "endVm", "start", "port:$PORT").inOrder()
+		assertThat(events).containsExactly("replace", "wake", "end", "endVm", "start", "port:$PORT").inOrder()
 		assertThat(session.state).isEqualTo(State.ATTACHED)
 	}
 
@@ -164,7 +165,7 @@ class DebugSessionTest {
 	}
 
 	@Test
-	fun `without a listener nothing is touched`() {
+	fun `without a listener nothing is touched, and the session before goes on`() {
 		val session = session(port = -1)
 
 		assertThat(launch(session)).isEqualTo(Result.Failed(Failure.COULD_NOT_REACH))
@@ -188,7 +189,7 @@ class DebugSessionTest {
 		val app = FakeApp(end = { if (ended.get()) EndReply.GONE else awaitCancellation() })
 
 		assertThat(launch(session(app, endVm = { ended.set(true) }))).isEqualTo(Result.Attached)
-		assertThat(events).containsExactly("wake", "end", "endVm", "end", "start", "port:$PORT").inOrder()
+		assertThat(events).containsExactly("replace", "wake", "end", "endVm", "end", "start", "port:$PORT").inOrder()
 	}
 
 	@Test

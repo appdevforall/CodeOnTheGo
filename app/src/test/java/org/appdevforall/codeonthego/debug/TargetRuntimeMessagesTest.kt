@@ -74,7 +74,11 @@ class TargetRuntimeMessagesTest {
 				}
 			}
 		app.registerReceiver(refuses, IntentFilter(sent.action))
-		assertThat(exit()).isEqualTo(DebugSession.EndReply.REFUSED)
+		try {
+			assertThat(exit()).isEqualTo(DebugSession.EndReply.REFUSED)
+		} finally {
+			app.unregisterReceiver(refuses)
+		}
 	}
 
 	@Test
