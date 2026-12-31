@@ -15,15 +15,17 @@ mark() {
 
 # Deletes whatever files of this command are left. By id rather than by name, so a file AgentRunner
 # adds later goes too; only for an id like AgentRunner's, so the pattern cannot reach other files;
-# and with globbing on, should a BASH_ENV have turned it off.
-leftovers() {
-	case $id in '' | *[!A-Za-z0-9_-]*) return ;; esac
-	local -
-	set +f
+# and in a subshell with the shell's defaults for globbing and unset variables, should a BASH_ENV
+# have changed them: with failglob, or nullglob and -u, a pattern matching nothing would stop the
+# EXIT trap before it reports the exit code.
+leftovers() (
+	case $id in '' | *[!A-Za-z0-9_-]*) exit 0 ;; esac
+	set +fu
+	shopt -u failglob nullglob nocaseglob
 	set -- "$dir/$id".*
-	[ -e "$1" ] || return 0
+	[ -e "$1" ] || exit 0
 	rm -f -- "$@"
-}
+)
 
 # Set first, so every way out reports an exit code and leaves no files behind, a Ctrl-C before
 # the command starts included. INT is ignored while it cleans up, so a second Ctrl-C cannot stop it

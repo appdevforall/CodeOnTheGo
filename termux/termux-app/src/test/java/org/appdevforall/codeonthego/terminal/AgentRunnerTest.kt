@@ -33,17 +33,19 @@ class AgentRunnerTest {
 
 	/**
 	 * What the runner writes to the terminal for command [id], before the terminal reads it, with
-	 * [firstOnPath] searched for programs first.
+	 * [firstOnPath] searched for programs first and [bashEnv] as BASH_ENV.
 	 */
 	private fun rawOutput(
 		id: String,
 		firstOnPath: File? = null,
+		bashEnv: File? = null,
 	): String {
 		val process =
 			ProcessBuilder(BASH, File(tmp.root, "agent-run").path, id)
 				.apply {
 					environment()["HOME"] = tmp.root.path
 					firstOnPath?.let { environment()["PATH"] = "${it.path}:${environment()["PATH"]}" }
+					bashEnv?.let { environment()["BASH_ENV"] = it.path }
 				}.redirectErrorStream(true)
 				.start()
 		val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
@@ -51,13 +53,14 @@ class AgentRunnerTest {
 		return output
 	}
 
-	/** Runs command [id] as a session would, with [firstOnPath] searched for programs first. */
+	/** Runs command [id] as a session would, with [firstOnPath] searched for programs first and [bashEnv] as BASH_ENV. */
 	private fun run(
 		id: String,
 		firstOnPath: File? = null,
+		bashEnv: File? = null,
 	): Run {
 		// A pty turns \n into \r\n on the way out; the pipe here does not.
-		val bytes = rawOutput(id, firstOnPath).replace("\n", "\r\n").toByteArray()
+		val bytes = rawOutput(id, firstOnPath, bashEnv).replace("\n", "\r\n").toByteArray()
 
 		val marks = mutableListOf<ShellIntegrationMark>()
 		lateinit var terminal: TerminalEmulator
@@ -220,6 +223,30 @@ class AgentRunnerTest {
 
 		assertThat(run.marks.last().kind).isEqualTo(ShellIntegrationMark.Kind.COMMAND_FINISHED)
 		assertThat(run.marks.last().exitCode).isEqualTo(6)
+	}
+
+	@Test
+	fun failglobFromBashEnvStillReportsTheEnd() = shellOptionsFromBashEnvStillReportTheEnd("shopt -s failglob")
+
+	@Test
+	fun nullglobAndNounsetFromBashEnvStillReportTheEnd() = shellOptionsFromBashEnvStillReportTheEnd("shopt -s nullglob; set -u")
+
+	/**
+	 * A BASH_ENV turning on [options] runs in the runner itself. By the end, the cleanup's pattern
+	 * matches nothing, which these options turn into an error.
+	 */
+	private fun shellOptionsFromBashEnvStillReportTheEnd(options: String) {
+		val bashEnv = tmp.newFile("bash-env").apply { writeText("$options\n") }
+		val id = runner.prepare("exit 3", null)
+
+		val run = run(id, bashEnv = bashEnv)
+
+		assertThat(run.marks.map { it.kind })
+			.containsExactly(ShellIntegrationMark.Kind.OUTPUT_START, ShellIntegrationMark.Kind.COMMAND_FINISHED)
+			.inOrder()
+		assertThat(run.marks.last().exitCode).isEqualTo(3)
+		assertThat(run.output).isEqualTo("\$ exit 3")
+		assertThat(tmp.root.list()).asList().containsExactly("agent-run", "bash-env")
 	}
 
 	@Test
