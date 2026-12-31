@@ -10,6 +10,7 @@ import org.appdevforall.sqlitedebugger.engine.PausedStatement
 import org.appdevforall.sqlitedebugger.engine.QueryLimits
 import org.appdevforall.sqlitedebugger.engine.ResultKind
 import org.appdevforall.sqlitedebugger.engine.StatementArray
+import org.appdevforall.sqlitedebugger.engine.StatementArrayEditor
 import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementError
@@ -30,6 +31,7 @@ class BreakpointTools(
 	private val breakpoints: StatementBreakpoints,
 	private val tableCheck: TableConditionCheck,
 	private val arrayQuery: StatementArrayQuery,
+	private val arrayEditor: StatementArrayEditor,
 	private val clock: () -> Long = System::currentTimeMillis,
 	/** One line per tool call: its name and outcome. Never given SQL or arguments. */
 	private val log: (String) -> Unit = {},
@@ -203,8 +205,10 @@ class BreakpointTools(
 					"SQL around it, such as LIMIT ?, with ?2 for the second of several. edited_args (indexes into args) are the values " +
 					"set_statement_args changed. array, if not null, says that the app gave Room an array or list, of which this " +
 					"statement stores one item: size, index (from 0; null if not known), columns, and rows, how many of its items " +
-					"query_statement_array can read, up to ${StatementArray.MAX_ROWS} and about " +
-					"${StatementArray.MAX_BYTES / (1024 * 1024)} MiB. " +
+					"query_statement_array shows, up to ${StatementArray.MAX_ROWS} and about " +
+					"${StatementArray.MAX_BYTES / (1024 * 1024)} MiB. If editable is true, edit_statement_array can change the items not " +
+					"stored yet; edited says that it has, and an index of null then that no item is left, so that the statement " +
+					"does not run. " +
 					"outcome is null until the statement has run or failed; after resume_statement with " +
 					"stop_after, or at a breakpoint with slower_than_ms, only_if_failed, min_rows or max_rows, it has ran_ms, " +
 					"error (the exception the app is about to get, or null) " +
@@ -261,8 +265,8 @@ class BreakpointTools(
 					"statement stores one of them: list_breakpoints then shows array. Room runs one statement for each item, in " +
 					"order: the items before array.index have run already. sql is one SELECT on the table " +
 					"${StatementArrayQuery.TABLE}, which has a row for each item: ${StatementArrayQuery.INDEX}, its place from 0, " +
-					"then array.columns, the values its statement binds, as the app has them: an edit made with " +
-					"set_statement_args does not show. Example: SELECT * FROM ${StatementArrayQuery.TABLE} WHERE price > 10. " +
+					"then array.columns, the values its statement binds. Edits show, except one that set_statement_args made at an " +
+					"earlier item. Example: SELECT * FROM ${StatementArrayQuery.TABLE} WHERE price > 10. " +
 					"The table is in a temporary in-memory database, without the app's tables, column types or collations, so " +
 					"text compares by case. Works while the database is locked. " +
 					"The result is as that of query: at most max_rows rows. ${DatabaseTools.PAGING_NOTE} ${DatabaseTools.VALUES_NOTE} " +
@@ -271,6 +275,29 @@ class BreakpointTools(
 				arraySchema(),
 				readOnly = true,
 			) { args, deadline, cancel -> queryArray(args, deadline, cancel) },
+			tool(
+				"edit_statement_array",
+				"Edit the array a paused statement is part of",
+				"Changes, adds, removes, copies or reorders the items that the app has not stored yet, the paused statement's own " +
+					"included unless it has run, if array.editable is true in list_breakpoints; the statement stays paused. sql is " +
+					"one INSERT, UPDATE or DELETE on the table ${StatementArrayQuery.TABLE}, which has the columns that " +
+					"query_statement_array shows but only those items. Afterwards the app stores its rows sorted by " +
+					"${StatementArrayQuery.INDEX}, which can be any number, such as 2.5 to put a row between items 2 and 3; rows with " +
+					"the same one stay in order, new ones last, and those without one go to the end. Then they are numbered again. " +
+					"Examples: UPDATE array SET price = NULL WHERE price > 10; DELETE FROM array WHERE name LIKE 'a%'; " +
+					"INSERT INTO array SELECT * FROM array WHERE id = 5 (a copy); " +
+					"UPDATE array SET array_index = -array_index (the reverse order). " +
+					"The paused statement takes the values of the row that is now first, or does not run if none is left. " +
+					"All rows are stored one after the other when it resumes, each pausing at a breakpoint it meets. " +
+					"The app's own objects do not change. It gets the new row IDs and counts of its own items: -1 and 0 for a deleted " +
+					"one, and nothing of an added one. If a row fails, the app gets the error, as for its own items, and the rest are " +
+					"not stored. Later calls add to earlier ones. Not for @Upsert, which chooses for each item between two " +
+					"statements: use set_statement_args at each. " +
+					"The result is the statement as list_breakpoints lists it, with changed_items, how many rows sql changed.",
+				arrayEditSchema(),
+				readOnly = false,
+				destructive = true,
+			) { args, deadline, _ -> editArray(args, deadline) },
 			tool(
 				"set_statement_args",
 				"Change a paused statement's values",
@@ -412,7 +439,7 @@ class BreakpointTools(
 											).put("hex", prop("string", "In place of value: a BLOB's bytes as hex digits, such as 00ff.")),
 									).put("required", JSONArray(listOf("index"))),
 							),
-					).put("reset", prop("boolean", "First put the app's own values back. Default false.")),
+					).put("reset", prop("boolean", "First put the app's own values, and its array's items, back. Default false.")),
 			).put("required", JSONArray(listOf("id")))
 
 	private fun resumeSchema(): JSONObject {
@@ -439,6 +466,18 @@ class BreakpointTools(
 			.put(
 				"max_rows",
 				prop("integer", "Rows to return. Default ${DatabaseTools.DEFAULT_MAX_ROWS}, at most ${DatabaseTools.MAX_ROWS}."),
+			)
+		return schema
+	}
+
+	private fun arrayEditSchema(): JSONObject {
+		val schema = idSchema("The paused statement's id, from list_breakpoints.")
+		schema
+			.getJSONObject("properties")
+			.put("sql", prop("string", "The statement that edits the table. May be left out with reset."))
+			.put(
+				"reset",
+				prop("boolean", "First put the items, and the statement's values, back as they were when it paused. Default false."),
 			)
 		return schema
 	}
@@ -574,6 +613,9 @@ class BreakpointTools(
 		if (stopAfter && breakpoints.paused().any { it.id == id && it.outcome != null }) {
 			throw McpToolError("Statement $id has already run or failed, so it cannot stop after it again.")
 		}
+		if (stopAfter && breakpoints.paused().any { it.id == id && it.array?.skips == true }) {
+			throw McpToolError("No item is left for statement $id, so it does not run and cannot stop after it.")
+		}
 		if (!breakpoints.resume(id, record, stopAfter)) throw notPaused(id)
 		return JSONObject().put("resumed", 1)
 	}
@@ -624,13 +666,7 @@ class BreakpointTools(
 		val sql = if (args.isNull("sql")) "SELECT * FROM ${StatementArrayQuery.TABLE}" else stringArg(args, "sql")
 		val offset = intArg(args, "offset", 0, 0, Long.MAX_VALUE)
 		val maxRows = intArg(args, "max_rows", DatabaseTools.DEFAULT_MAX_ROWS.toLong(), 1, DatabaseTools.MAX_ROWS.toLong()).toInt()
-		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
-		val array =
-			statement.array
-				?: throw McpToolError("Statement $id is part of no array that Room was given, so there is nothing to query.")
-		if (statement.argCount > StatementArrayQuery.MAX_COLUMNS) {
-			throw McpToolError("The items of statement $id have more than ${StatementArrayQuery.MAX_COLUMNS} values, too many for a table.")
-		}
+		val (statement, array) = pausedArray(id)
 		val limits =
 			QueryLimits(maxRows, DatabaseTools.MAX_TEXT_BYTES, DatabaseTools.MAX_BLOB_BYTES, DatabaseTools.MAX_TOTAL_BYTES)
 		val result =
@@ -647,8 +683,69 @@ class BreakpointTools(
 				throw McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", JSONObject().put("sqlite_code", e.sqliteCode))
 			}
 		// The connection can write, but what it changes is gone with the table.
-		if (result.columns.isEmpty()) throw McpToolError("sql must be a query, such as a SELECT. The array cannot be changed here.")
+		if (result.columns.isEmpty()) throw McpToolError("sql must be a query, such as a SELECT. edit_statement_array changes the array.")
 		return DatabaseTools.encodeResult(result, offset)
+	}
+
+	private fun pausedArray(id: Long): Pair<PausedStatement, StatementArray> {
+		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
+		val array = statement.array ?: throw McpToolError("Statement $id is part of no array that Room was given.")
+		if (statement.argCount > StatementArrayQuery.MAX_COLUMNS) {
+			throw McpToolError("The items of statement $id have more than ${StatementArrayQuery.MAX_COLUMNS} values, too many for a table.")
+		}
+		return statement to array
+	}
+
+	private fun editArray(
+		args: JSONObject,
+		deadline: Long?,
+	): JSONObject {
+		val id = requiredId(args)
+		val reset = booleanArg(args, "reset")
+		val sql = if (args.isNull("sql")) null else stringArg(args, "sql")
+		if (sql == null && !reset) throw McpToolError("Give sql, reset, or both.")
+		requireEditable(id, pausedArray(id))
+		if (reset) breakpoints.resetArray(id) ?: throw notPaused(id)
+		val (statement, array) = pausedArray(id)
+		if (sql == null) return encodePaused(statement).put("changed_items", 0)
+		val edit =
+			try {
+				arrayEditor.edit(
+					array.remaining(ran = statement.outcome != null),
+					StatementArrayQuery.columnsOf(statement),
+					sql,
+					deadline ?: (clock() + DatabaseTools.DEADLINE_MS),
+				)
+			} catch (e: DebugEngineException) {
+				throw McpToolError(e.message ?: "SQLite error ${e.sqliteCode}", JSONObject().put("sqlite_code", e.sqliteCode))
+			} catch (e: StatementArrayEditor.TooLargeException) {
+				throw McpToolError(
+					"The array would be too large: at most ${StatementArray.MAX_ROWS} items not stored yet, and about " +
+						"${2 * StatementArray.MAX_BYTES / (1024 * 1024)} MiB. Nothing was changed.",
+				)
+			}
+		val edited =
+			breakpoints.editArray(id, array, edit.rows)
+				?: throw McpToolError("Statement $id was resumed or edited in the meantime, so nothing was changed.")
+		return encodePaused(edited).put("changed_items", edit.changes)
+	}
+
+	private fun requireEditable(
+		id: Long,
+		paused: Pair<PausedStatement, StatementArray>,
+	) {
+		val (statement, array) = paused
+		if (statement.outcome?.error != null) {
+			throw McpToolError("Statement $id failed, so the app stores no more of its array.")
+		}
+		if (!array.editable) {
+			throw McpToolError(
+				"The array of statement $id cannot be edited: it is one of @Upsert, or this item is past the " +
+					"${StatementArray.MAX_ROWS} items or ${StatementArray.MAX_BYTES / (1024 * 1024)} MiB that can be read, " +
+					"or a type converter used Room too. " +
+					"set_statement_args changes this item.",
+			)
+		}
 	}
 
 	private fun encodeArray(
@@ -658,6 +755,8 @@ class BreakpointTools(
 		.put("size", array.size)
 		.put("index", array.index ?: JSONObject.NULL)
 		.put("rows", array.rows.size)
+		.put("editable", array.editable && statement.outcome?.error == null)
+		.put("edited", array.edited)
 		.put("columns", JSONArray(StatementArrayQuery.columnsOf(statement).take(MAX_ARGS)))
 
 	private fun setStatementArgs(args: JSONObject): JSONObject {

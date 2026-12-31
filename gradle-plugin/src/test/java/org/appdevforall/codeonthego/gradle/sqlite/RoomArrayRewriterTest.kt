@@ -13,7 +13,7 @@ import java.net.URLClassLoader
 import java.util.zip.ZipFile
 
 /**
- * Rewrites the adapters of the real Room and runs them, with the real `RoomArrays` of the debugger, which says after each
+ * Rewrites the adapters of the real Room and runs them, with the real `RoomArrays` and `RoomArrayPlan` of the debugger, which says after each
  * statement what it knows. The JVM verifies the rewritten classes as it loads them.
  */
 class RoomArrayRewriterTest {
@@ -81,10 +81,37 @@ class RoomArrayRewriterTest {
 					if (sql.equals("insert") && String.valueOf(RoomArrays.state().item).equals(conflict))
 						throw new android.database.sqlite.SQLiteConstraintException("UNIQUE constraint failed (code 2067)");
 				}
+				public static List<String> stored = new ArrayList<>();
+				public static String editAt = "";
+				/** Values, each with the number of its item. */
+				public static Object[][] rows = {};
+				public static Set<Integer> covered = new HashSet<>();
+				public static int resets;
+				static long lastId;
+				public static void arm(boolean on) { RoomArrays.armed = on; }
+				/** A row's ID is its first letter. Does what a breakpoint and the user's edit do. */
+				static void store(String sql, Object[] bound) {
+					if (sql.startsWith("SELECT")) return;
+					RoomArrays.State s = RoomArrays.state();
+					Object value = bound[0];
+					if (s.running != null && s.plan == null && value.equals(editAt)) {
+						s.plan = new RoomArrayPlan(s.adapter, s.running, s.bound, 0, covered);
+						for (Object[] r : rows) s.plan.rows.add(new RoomArrayPlan.Row(Arrays.asList(r[0]), (Integer) r[1]));
+						if (rows.length == 0) throw new RoomArrayPlan.Skipped();
+						value = rows[0][0];
+					}
+					if (value.equals("fail")) throw new android.database.sqlite.SQLiteConstraintException("no");
+					stored.add(value.toString());
+					lastId = value.toString().charAt(0);
+				}
 				static final SQLiteConnection connection = new SQLiteConnection() {
 					public SQLiteStatement prepare(String sql) {
+						Object[] bound = new Object[1];
 						return (SQLiteStatement) Proxy.newProxyInstance(Harness.class.getClassLoader(), new Class<?>[] {SQLiteStatement.class}, (p, m, a) -> {
-							if (m.getName().equals("step")) { step(sql); return true; }
+							if (m.getName().equals("step")) { step(sql); store(sql, bound); return true; }
+							if (m.getName().equals("reset")) resets++;
+							if (m.getName().equals("bindText")) bound[0] = a[1];
+							if (m.getName().equals("getLong")) return sql.contains("changes") ? 1L : lastId;
 							return value(m.getReturnType());
 						});
 					}
@@ -104,8 +131,10 @@ class RoomArrayRewriterTest {
 					public void clearAllTables() {}
 				}
 				static SupportSQLiteStatement old(String sql) {
+					Object[] bound = new Object[1];
 					return (SupportSQLiteStatement) Proxy.newProxyInstance(Harness.class.getClassLoader(), new Class<?>[] {SupportSQLiteStatement.class}, (p, m, a) -> {
-						if (m.getName().startsWith("execute")) step(sql);
+						if (m.getName().equals("bindString")) bound[0] = a[1];
+						if (m.getName().startsWith("execute")) { step(sql); store(sql, bound); return m.getReturnType() == int.class ? (Object) 1 : (Object) lastId; }
 						return value(m.getReturnType());
 					});
 				}
@@ -130,7 +159,7 @@ class RoomArrayRewriterTest {
 				}
 				public static String now() {
 					RoomArrays.State s = RoomArrays.state();
-					return "" + s.adapter + s.items + s.item + s.bound + s.upsertItems + s.upsertItem + s.upserted;
+					return "" + s.adapter + s.items + s.item + s.bound + s.upsertItems + s.upsertItem + s.upserted + s.running + s.plan + s.result;
 				}
 			}
 			""".trimIndent(),
@@ -140,11 +169,9 @@ class RoomArrayRewriterTest {
 		val room = aars.map(::classes).reduce { a, b -> a + b }
 		val rewritten = room.mapValues { (name, bytes) -> if (RoomArrayRewriter.handles(name)) rewrite(bytes) else bytes }
 		assertThat(rewritten.count { (name, bytes) -> !bytes.contentEquals(room[name]!!) }).isEqualTo(6)
-		val roomArrays =
-			FileProvider
-				.projectRoot()
-				.resolve("subprojects/sqlite-debugger/src/main/java/org/appdevforall/sqlitedebugger/engine/RoomArrays.java")
-				.toFile()
+		val engine = "org.appdevforall.sqlitedebugger.engine"
+		val sources = FileProvider.projectRoot().resolve("subprojects/sqlite-debugger/src/main/java/${engine.replace('.', '/')}").toFile()
+		val roomArrays = listOf("RoomArrays", "RoomArrayPlan").map { JavaSource("$engine.$it", sources.resolve("$it.java").readText()) }
 		val jars = aars.map { aar -> jarOf(classes(aar)) }
 		val stdlib =
 			File(
@@ -153,7 +180,7 @@ class RoomArrayRewriterTest {
 			)
 		val compiled =
 			Compiler.compile(
-				listOf(JavaSource("org.appdevforall.sqlitedebugger.engine.RoomArrays", roomArrays.readText()), harness) + exceptions,
+				roomArrays + harness + exceptions,
 				jars + TestJars.androidJar + stdlib,
 			)
 		val all = rewritten + compiled
@@ -187,7 +214,13 @@ class RoomArrayRewriterTest {
 	private fun runs(
 		adapter: Any,
 		items: List<String?>,
-	): Map<Method, List<String>> =
+	): Map<Method, List<String>> = calls(adapter, items).mapValues { it.value.first }
+
+	/** As [runs], with what each method returned. */
+	private fun calls(
+		adapter: Any,
+		items: List<String?>,
+	): Map<Method, Pair<List<String>, Any?>> =
 		adapter.javaClass.superclassOrSelf().declaredMethods.filter { it.isStore() }.associateWith { method ->
 			log.clear()
 			val item =
@@ -198,10 +231,144 @@ class RoomArrayRewriterTest {
 				}
 			val connection = harnessClass.getMethod("connection").invoke(null)
 			val args = if (method.parameterTypes.size == 2) arrayOf(connection, item) else arrayOf(item)
-			method.invoke(adapter, *args)
-			assertWithMessage("$method leaves nothing behind").that(now()).isEqualTo("nullnullnull0nullnull0")
-			log.toList()
+			val returned = method.invoke(adapter, *args)
+			assertWithMessage("$method leaves nothing behind").that(now()).isEqualTo("nullnullnull0nullnull0nullnullnull")
+			log.toList() to returned
 		}
+
+	private fun set(
+		field: String,
+		value: Any,
+	) = harnessClass.getField(field).set(null, value)
+
+	private fun arm(on: Boolean = true) = harnessClass.getMethod("arm", Boolean::class.java).invoke(null, on)
+
+	@Suppress("UNCHECKED_CAST")
+	private val stored get() = harnessClass.getField("stored").get(null) as MutableList<String>
+
+	/** Has the item [at] stored as [rows], in place of it and of the items with the numbers in [covered]. */
+	private fun edit(
+		at: String,
+		covered: Set<Int>,
+		vararg rows: Pair<String, Int>,
+	) {
+		arm()
+		set("editAt", at)
+		set("covered", covered)
+		set("rows", rows.map { arrayOf<Any>(it.first, it.second) }.toTypedArray())
+	}
+
+	/** The methods for an array of the adapters that insert, update or delete, with the items as [calls] passes them. */
+	private fun forEachArrayMethod(
+		items: List<String>,
+		check: (name: String, returned: Any?, stored: List<String>) -> Unit,
+	) {
+		var methods = 0
+		for (adapter in adapters().filterNot { "Upsert" in it!!.javaClass.simpleName }) {
+			// Only the adapters since 2.7 skip null
+			val withNull = if (adapter!!.javaClass.simpleName in setOf("Insert", "Update")) items.take(1) + null + items.drop(1) else items
+			for (method in adapter.javaClass.superclass.declaredMethods) {
+				if (!method.isStore() || method.parameterTypes.last() == Any::class.java) continue
+				stored.clear()
+				val item = if (method.parameterTypes.last() == Array<Any>::class.java) withNull.toTypedArray<Any?>() else withNull
+				val connection = harnessClass.getMethod("connection").invoke(null)
+				val args = if (method.parameterTypes.size == 2) arrayOf(connection, item) else arrayOf(item)
+				val returned = runCatching { method.invoke(adapter, *args) }.getOrElse { (it as InvocationTargetException).cause }
+				if (returned !is Throwable) {
+					assertWithMessage(
+						"$method leaves nothing behind",
+					).that(now()).isEqualTo("nullnullnull0nullnull0nullnullnull")
+				}
+				// The null one's place
+				check("$method", if (withNull.size > items.size) returned.without(1) else returned, stored.toList())
+				methods++
+			}
+		}
+		assertThat(methods).isEqualTo(20)
+	}
+
+	/** The IDs as a list, or the number of changed rows. */
+	private fun Any?.without(place: Int?): Any? {
+		val ids =
+			when (this) {
+				is LongArray -> toList()
+				is Array<*> -> toList()
+				is List<*> -> this
+				else -> return this
+			}
+		if (place != null && ids.size == 5) assertThat(ids[place]).isEqualTo(-1L)
+		return if (place == null) ids else ids.filterIndexed { i, _ -> i != place }
+	}
+
+	private fun assertReturned(
+		name: String,
+		returned: Any?,
+		changed: Int,
+		vararg ids: Long,
+	) = when (returned) {
+		null -> assertThat(name).contains("void")
+		is Int -> assertWithMessage(name).that(returned).isEqualTo(changed)
+		else -> assertWithMessage(name).that(returned.without(null)).isEqualTo(ids.toList())
+	}
+
+	@Test
+	fun `the rows of an edited array are stored in place of its items, whose results Room returns`() {
+		// One moved, one added, one changed and c deleted
+		edit("b", setOf(2, 3, 4), "d" to 4, "x" to 0, "B" to 2)
+		forEachArrayMethod(listOf("a", "b", "c", "d")) { name, returned, stored ->
+			assertWithMessage(name).that(stored).containsExactly("a", "d", "x", "B").inOrder()
+			assertReturned(name, returned, changed = 3, 'a'.code.toLong(), 'B'.code.toLong(), -1, 'd'.code.toLong())
+		}
+	}
+
+	@Test
+	fun `an array can lose all items that are left, or grow`() {
+		edit("a", setOf(1, 2))
+		forEachArrayMethod(listOf("a", "b")) { name, returned, stored ->
+			assertWithMessage(name).that(stored).isEmpty()
+			assertReturned(name, returned, changed = 0, -1, -1)
+		}
+		edit("b", setOf(2), "b" to 2, "y" to 0, "z" to 0)
+		forEachArrayMethod(listOf("a", "b")) { name, returned, stored ->
+			assertWithMessage(name).that(stored).containsExactly("a", "b", "y", "z").inOrder()
+			assertReturned(name, returned, changed = 2, 'a'.code.toLong(), 'b'.code.toLong())
+		}
+	}
+
+	@Test
+	fun `an item that could not be read is stored as the app has it`() {
+		edit("a", setOf(1, 3), "c" to 3, "A" to 1)
+		forEachArrayMethod(listOf("a", "b", "c")) { name, returned, stored ->
+			assertWithMessage(name).that(stored).containsExactly("c", "A", "b").inOrder()
+			assertReturned(name, returned, changed = 3, 'A'.code.toLong(), 'b'.code.toLong(), 'c'.code.toLong())
+		}
+	}
+
+	@Test
+	fun `a row that fails ends the call with its own exception, and the next call is as without edits`() {
+		edit("a", setOf(1, 2), "a" to 1, "fail" to 0, "b" to 2)
+		forEachArrayMethod(listOf("a", "b")) { name, returned, stored ->
+			assertWithMessage(name).that(returned!!.javaClass.simpleName).isEqualTo("SQLiteConstraintException")
+			assertWithMessage(name).that(stored).containsExactly("a")
+			assertWithMessage(name).that(now().toString()).endsWith("nullnullnull")
+		}
+		arm(false)
+		set("editAt", "")
+		forEachArrayMethod(listOf("a", "b")) { name, returned, stored ->
+			assertWithMessage(name).that(stored).containsExactly("a", "b").inOrder()
+			assertReturned(name, returned, changed = 2, 'a'.code.toLong(), 'b'.code.toLong())
+		}
+	}
+
+	@Test
+	fun `with breakpoints but no edit Room's results stay`() {
+		arm()
+		forEachArrayMethod(listOf("a", "b")) { name, returned, stored ->
+			assertWithMessage(name).that(stored).containsExactly("a", "b").inOrder()
+			assertReturned(name, returned, changed = 2, 'a'.code.toLong(), 'b'.code.toLong())
+		}
+		`each statement for an item of an array knows the array and its place`()
+	}
 
 	private fun Class<*>.superclassOrSelf() = if (name.startsWith("androidx.room.")) this else superclass
 

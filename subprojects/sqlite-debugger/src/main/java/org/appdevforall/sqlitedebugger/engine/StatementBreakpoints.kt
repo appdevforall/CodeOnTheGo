@@ -319,6 +319,7 @@ class StatementBreakpoints(
 	) {
 		val resumed = CountDownLatch(1)
 		val appArgs = statement.args
+		val appArray = statement.array
 
 		/** Values to use in place of [appArgs], by index. */
 		var edits: Map<Int, Any?> = emptyMap()
@@ -564,8 +565,9 @@ class StatementBreakpoints(
 	): Boolean =
 		release(id) {
 			it.undoes = undo
-			if (record) record(it.statement.copy(undone = undo && it.statement.canUndo))
-			if (stopAfter && it.statement.outcome == null) {
+			val runs = it.statement.array?.skips != true
+			if (record && runs) record(it.statement.copy(undone = undo && it.statement.canUndo))
+			if (stopAfter && runs && it.statement.outcome == null) {
 				// Here and not on the app's thread, or a resumeAll before that wakes up would miss it.
 				running = running + (it.sqlite3 to Run(it.statement, it.autoResumeMs))
 				// Its breakpoint can have been removed meanwhile, and the hook with it.
@@ -591,7 +593,48 @@ class StatementBreakpoints(
 			check(pause.statement.outcome == null)
 			edits.keys.find { it !in pause.appArgs.indices }?.let { throw IndexOutOfBoundsException("$it") }
 			pause.edits = if (reset) edits.toMap() else pause.edits + edits
-			pause.statement.withEdits(pause.appArgs, pause.edits).also { pause.statement = it }
+			val edited = pause.statement.withEdits(pause.appArgs, pause.edits)
+			val array = if (reset) pause.appArray else edited.array
+			edited.copy(array = array?.withArgs(edited.args)).also { pause.statement = it }
+		}
+
+	/**
+	 * Has the app store [rows] in place of those of a paused statement's array that it has not stored yet
+	 * ([StatementArray.remaining]). The statement runs with the values of the first; without any it does not run. Returns the
+	 * statement as [edit] does, or null if it is no longer paused with this [array].
+	 *
+	 * @throws IllegalStateException if the array cannot be edited; then nothing changes.
+	 */
+	fun editArray(
+		id: Long,
+		array: StatementArray,
+		rows: List<StatementArray.Row>,
+	): PausedStatement? =
+		synchronized(lock) {
+			val pause = pauses[id] ?: return null
+			val statement = pause.statement
+			if (statement.array !== array) return null
+			check(array.editable && statement.outcome?.error == null)
+			val ran = statement.outcome != null
+			val values = if (ran) null else rows.firstOrNull()?.values
+			if (values != null) {
+				pause.edits =
+					values.indices
+						.filterNot { StatementArray.same(values[it], pause.appArgs[it]) }
+						.associateWith { values[it] }
+			}
+			statement
+				.withEdits(pause.appArgs, pause.edits)
+				.copy(array = array.withRemaining(ran, rows))
+				.also { pause.statement = it }
+		}
+
+	/** Puts an array's edits back: for a statement that has run, which [edit] refuses. Returns null if it is not paused. */
+	fun resetArray(id: Long): PausedStatement? =
+		synchronized(lock) {
+			val pause = pauses[id] ?: return null
+			if (pause.statement.outcome == null) return edit(id, emptyMap(), reset = true)
+			pause.statement.copy(array = pause.appArray).also { pause.statement = it }
 		}
 
 	/**
@@ -632,7 +675,7 @@ class StatementBreakpoints(
 	fun resumeAll(record: Boolean = false): Int =
 		synchronized(lock) {
 			val count = pauses.size
-			if (record) pauses.values.forEach { record(it.statement) }
+			if (record) pauses.values.forEach { if (it.statement.array?.skips != true) record(it.statement) }
 			pauses.values.forEach { it.resumed.countDown() }
 			pauses.clear()
 			running = emptyMap()
@@ -800,7 +843,23 @@ class StatementBreakpoints(
 				array = if (records) null else arrayFor(sql),
 				transaction = transaction,
 			)
-		return stop(described, match, records, sqlite3)?.also(::waitFor)
+		return stop(described, match, records, sqlite3)?.also {
+			waitFor(it)
+			if (applyArray(it) && it.statement.array?.skips == true) throw RoomArrayPlan.Skipped()
+		}
+	}
+
+	/** Returns whether the user edited the array and the app will store it so. */
+	private fun applyArray(pause: Pause): Boolean {
+		val array = pause.statement.array ?: return false
+		if (!array.edited || array === pause.appArray) return false
+		return try {
+			array.apply(ran = pause.statement.outcome != null)
+			true
+		} catch (t: Throwable) {
+			log("could not store an array as the user edited it", t)
+			false
+		}
 	}
 
 	/** By id: the breakpoint can have changed since, as when the user turns on a restored one. */
@@ -894,6 +953,7 @@ class StatementBreakpoints(
 		try {
 			pause = stopIfWanted(start, outcome, ranMs, sqlite3)
 			pause?.let(::waitFor)
+			pause?.let(::applyArray)
 		} finally {
 			// Aborting the transaction has ended it too.
 			if (start.undo && pause?.aborts != true) endUndo(sqlite3, pause?.undoes == true)

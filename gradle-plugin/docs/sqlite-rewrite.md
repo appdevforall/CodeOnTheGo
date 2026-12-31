@@ -186,7 +186,10 @@ this package, so the build does not report it.
 In debuggable variants, `SqliteDebuggerPlugin` registers a second transform (`RoomArrayVisitorFactory`) over Room's six
 adapter classes, those for insert, delete or update, and upsert, of Room up to 2.6 and since 2.7. Before each item it
 stores, the adapter calls the debugger's `RoomArrays` with the item and its array, so that a paused statement can show
-the array (ADFA-7872, see the sqlite-debugger README). It adds only calls, no branches. Release variants keep Room as it is.
+the array (ADFA-7872, see the sqlite-debugger README). In the methods for an array it also passes the statement through
+`RoomArrays` before Room runs it, and since Room 2.7 the row ID or number of changes that Room asks for afterwards, so that
+the user can edit the array: with a breakpoint on, `RoomArrays` gives Room a proxy of the statement (`RoomArrayPlan`). It adds
+only calls, no branches. Release variants keep Room as it is.
 
 `RoomArrayRewriterTest` rewrites Room 2.8.4 and runs it. The same test passed with 2.4.3, 2.5.2, 2.6.1 and 2.7.2, by
 hand on 2026-12-31. A later Room that stores items in another way shows no array; nothing else changes.

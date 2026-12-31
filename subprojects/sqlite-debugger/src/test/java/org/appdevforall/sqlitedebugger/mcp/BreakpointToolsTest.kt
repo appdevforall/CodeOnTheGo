@@ -4,17 +4,20 @@ import android.database.sqlite.SQLiteAbortException
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabaseLockedException
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.appdevforall.sqlitedebugger.engine.AppConnection
 import org.appdevforall.sqlitedebugger.engine.AppLocks
 import org.appdevforall.sqlitedebugger.engine.Breakpoint
 import org.appdevforall.sqlitedebugger.engine.BreakpointsUnavailableException
 import org.appdevforall.sqlitedebugger.engine.DebugEngineException
+import org.appdevforall.sqlitedebugger.engine.ExecuteResult
 import org.appdevforall.sqlitedebugger.engine.FakeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.ParameterColumn
 import org.appdevforall.sqlitedebugger.engine.PlanStep
 import org.appdevforall.sqlitedebugger.engine.QueryResult
 import org.appdevforall.sqlitedebugger.engine.ResultKind
 import org.appdevforall.sqlitedebugger.engine.StatementArray
+import org.appdevforall.sqlitedebugger.engine.StatementArrayEditor
 import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.StatementCallback
@@ -118,7 +121,7 @@ class BreakpointToolsTest {
 	private var explanation = StatementExplanation("SELECT", listOf(PlanStep(2, 0, "SCAN foo")), null)
 	private val log = mutableListOf<String>()
 	private val tools =
-		BreakpointTools(breakpoints, TableConditionCheck(engine), StatementArrayQuery(engine), {
+		BreakpointTools(breakpoints, TableConditionCheck(engine), StatementArrayQuery(engine), StatementArrayEditor(engine), {
 			now
 		}, { log += it }).tools().associateBy { it.name }
 
@@ -175,7 +178,8 @@ class BreakpointToolsTest {
 		call("set_breakpoint", "sql_pattern" to "foo")
 		pauseApp("INSERT INTO foo VALUES(?, ?)", 2L, "b")
 		val s = paused().getJSONObject(0)
-		assertThat(s.getJSONObject("array").toString()).isEqualTo("""{"size":3,"index":1,"rows":2,"columns":["id","arg_1"]}""")
+		assertThat(s.getJSONObject("array").toString())
+			.isEqualTo("""{"size":3,"index":1,"rows":2,"editable":false,"edited":false,"columns":["id","arg_1"]}""")
 		val id = s.getLong("id")
 
 		val result = QueryResult(listOf("array_index", "id"), listOf(listOf(0L, 1L), listOf(1L, 2L), listOf(2L, 3L)), 0, false)
@@ -780,11 +784,12 @@ class BreakpointToolsTest {
 
 	@Test
 	fun onlyListingAndExplainingAreReadOnlyAndFailingAbortingAndEditingAreDestructive() {
+		val destructive = listOf("fail_statement", "abort_transaction", "edit_statement_array", "set_statement_args", "undo_statement")
 		for (tool in tools.values) {
 			assertThat(tool.readOnly).isEqualTo(tool.name in listOf("list_breakpoints", "explain_statement", "query_statement_array"))
 			assertThat(
 				tool.destructive,
-			).isEqualTo(tool.name in listOf("fail_statement", "abort_transaction", "set_statement_args", "undo_statement"))
+			).isEqualTo(tool.name in destructive)
 		}
 	}
 
@@ -868,5 +873,52 @@ class BreakpointToolsTest {
 		assertThat(call("set_breakpoint", "sql_pattern" to "a").getBoolean("saved")).isTrue()
 		diskFull = true
 		assertThat(call("set_breakpoint", "sql_pattern" to "b").getBoolean("saved")).isFalse()
+	}
+
+	@Test
+	fun theItemsLeftOfAnArrayCanBeEdited() {
+		val rows = List(3) { StatementArray.Row(it, listOf(it.toLong()), it + 1) }
+		array = StatementArray(3, 1, rows, store = { _, _ -> })
+		columns = listOf(ParameterColumn("foo", "id"))
+		call("set_breakpoint", "sql_pattern" to "foo")
+		pauseApp("INSERT INTO foo VALUES(?)", 1L)
+		val id = paused().getJSONObject(0).getLong("id")
+		assertThat(error("edit_statement_array", "id" to id)).contains("Give sql")
+		val filled = mutableListOf<Any?>()
+		engine.executeAnswer = { _, sql, args ->
+			if (sql.startsWith("INSERT INTO array")) filled.addAll(args)
+			ExecuteResult(if (sql == "DELETE") 1 else 0, null)
+		}
+		engine.answer = { _, _, _, _ -> QueryResult(listOf("i", "id"), listOf(listOf(2L, 20L)), 0, false) }
+		val edited = call("edit_statement_array", "id" to id, "sql" to "DELETE")
+		assertWithMessage("only those not stored yet").that(filled).containsExactly(1L, 1L, 2L, 2L).inOrder()
+		assertThat(edited.getLong("changed_items")).isEqualTo(1)
+		assertThat(edited.getJSONArray("args").toString()).isEqualTo("[20]")
+		assertThat(edited.getJSONObject("array").toString())
+			.isEqualTo("""{"size":2,"index":1,"rows":2,"editable":true,"edited":true,"columns":["id"]}""")
+
+		engine.answer = { _, _, _, _ -> QueryResult(listOf("i", "id"), emptyList(), 0, false) }
+		val none = call("edit_statement_array", "id" to id, "sql" to "DELETE").getJSONObject("array")
+		assertThat(none.isNull("index")).isTrue()
+		assertThat(none.getBoolean("editable")).isTrue()
+		assertThat(error("resume_statement", "id" to id, "stop_after" to true)).contains("No item is left")
+
+		engine.answer = { _, _, _, _ -> QueryResult(listOf("i"), List(StatementArray.MAX_ROWS + 1) { listOf(0L) }, 0, false) }
+		assertThat(error("edit_statement_array", "id" to id, "sql" to "INSERT")).contains("too large")
+		engine.executeAnswer = { _, _, _ -> throw DebugEngineException(1, "no such column: x") }
+		assertThat(error("edit_statement_array", "id" to id, "sql" to "INSERT")).isEqualTo("no such column: x")
+		val reset = call("edit_statement_array", "id" to id, "reset" to true)
+		assertThat(reset.getJSONObject("array").getBoolean("edited")).isFalse()
+		assertThat(reset.getJSONArray("args").toString()).isEqualTo("[1]")
+	}
+
+	@Test
+	fun anArrayThatCannotBeEditedSaysWhy() {
+		array = StatementArray(1, 0, listOf(StatementArray.Row(0, listOf(1L))))
+		call("set_breakpoint", "sql_pattern" to "foo")
+		pauseApp("INSERT INTO foo VALUES(?)", 1L)
+		val id = paused().getJSONObject(0).getLong("id")
+		assertThat(error("edit_statement_array", "id" to id, "sql" to "DELETE FROM array")).contains("@Upsert")
+		assertThat(error("edit_statement_array", "id" to 99, "sql" to "DELETE FROM array")).contains("not paused")
 	}
 }

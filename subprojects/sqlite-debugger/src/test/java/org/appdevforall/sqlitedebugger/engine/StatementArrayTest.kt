@@ -1,6 +1,7 @@
 package org.appdevforall.sqlitedebugger.engine
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -74,5 +75,53 @@ class StatementArrayTest {
 			})
 		StatementArrayQuery(engine).query(StatementArray(2, null, emptyList()), listOf("a"), "SELECT 1", 0, QueryLimits(1, 1, 1, 1), 5)
 		assertThat(filled).hasSize(1)
+	}
+
+	@Test
+	fun anEditReadsTheRowsBackWithTheItemsTheyWere() {
+		val ran = mutableListOf<Pair<String, List<Any?>>>()
+		var asked = ""
+		var answer = QueryResult(listOf("i", "a"), listOf(listOf(2L, "y"), listOf(0L, "new"), listOf(1L, "x")), 0, false)
+		val engine =
+			FakeDebugEngine({ path, _, sql, _ ->
+				assertThat(path).isEqualTo(":memory:")
+				asked = sql
+				answer
+			}, { _, sql, args ->
+				ran += sql to args
+				ExecuteResult(if (sql == "EDIT") 4 else 0, null)
+			})
+		val rows = listOf(StatementArray.Row(5, listOf("x"), 6), StatementArray.Row(6, listOf("y"), 0))
+		val editor = StatementArrayEditor(engine)
+		val result = editor.edit(rows, listOf("RowId"), "EDIT", 5)
+		assertThat(result.changes).isEqualTo(4)
+		assertThat(result.rows.map { it.values.single() to it.item }).containsExactly("y" to 0, "new" to 0, "x" to 6).inOrder()
+		assertThat(ran.map { it.first })
+			.containsExactly(
+				"CREATE TABLE array(array_index, \"RowId\")",
+				"INSERT INTO array VALUES(?,?),(?,?)",
+				"CREATE TABLE deleted_rows(id)",
+				"CREATE TRIGGER on_delete AFTER DELETE ON array BEGIN INSERT INTO deleted_rows VALUES(old._rowid_); END",
+				"EDIT",
+			).inOrder()
+		assertThat(ran[1].second).containsExactly(5L, "x", 6L, "y").inOrder()
+		assertWithMessage("as ParseTreeTest runs it").that(asked).isEqualTo(
+			"SELECT CASE WHEN _rowid_ BETWEEN 1 AND 2 AND _rowid_ NOT IN (SELECT id FROM deleted_rows) THEN _rowid_ ELSE 0 END, " +
+				"\"RowId\" FROM array ORDER BY array_index IS NULL, array_index, _rowid_",
+		)
+		assertThat(engine.closedServerConnections).isEqualTo(1)
+
+		for (large in listOf(answer.copy(rows = List(StatementArray.MAX_ROWS + 1) { listOf(0L, null) }), answer.copy(truncatedCells = 1))) {
+			answer = large
+			assertThrows(StatementArrayEditor.TooLargeException::class.java) { editor.edit(rows, listOf("a"), "EDIT", 5) }
+		}
+	}
+
+	@Test
+	fun theSameValueIsWhatSqliteStoresTheSame() {
+		assertThat(StatementArray.same(1L, true)).isTrue()
+		assertThat(StatementArray.same(byteArrayOf(1), byteArrayOf(1))).isTrue()
+		assertThat(StatementArray.same(1L, 1.0)).isFalse()
+		assertThat(StatementArray.same(null, 0L)).isFalse()
 	}
 }

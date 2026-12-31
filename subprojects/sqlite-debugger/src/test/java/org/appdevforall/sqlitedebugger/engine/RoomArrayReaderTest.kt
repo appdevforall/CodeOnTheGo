@@ -65,14 +65,14 @@ class RoomArrayReaderTest {
 			items: Any,
 			stored: (T) -> Unit,
 		) {
-			RoomArrays.clear()
+			RoomArrays.clear(this)
 			@Suppress("UNCHECKED_CAST")
 			for (item in (if (items is Array<*>) items.asList() else items as Iterable<*>) as Iterable<T?>) {
 				if (item == null) continue
 				RoomArrays.binding(item, this, items)
 				stored(item)
 			}
-			RoomArrays.clear()
+			RoomArrays.clear(this)
 		}
 	}
 
@@ -104,7 +104,8 @@ class RoomArrayReaderTest {
 
 	@After
 	fun clear() {
-		RoomArrays.clear()
+		RoomArrays.state().plan = null
+		RoomArrays.clear(null)
 		RoomArrays.clearUpsert()
 	}
 
@@ -141,7 +142,7 @@ class RoomArrayReaderTest {
 			}
 		UserAdapter().store(once) { assertThat(current()).isNull() }
 		assertThat(passes).isEqualTo(1)
-		RoomArrays.clear()
+		RoomArrays.clear(null)
 		RoomArrays.binding(User(1, "a"), UserAdapter(), null)
 		assertThat(current()).isNull()
 	}
@@ -153,14 +154,14 @@ class RoomArrayReaderTest {
 		for (item in items) {
 			RoomArrays.upserting(item, items)
 			repeat(2) {
-				RoomArrays.clear()
+				RoomArrays.clear(null)
 				RoomArrays.binding(item, UserAdapter(), null)
 				seen += current()!!.index
-				RoomArrays.clear()
+				RoomArrays.clear(null)
 			}
 		}
 		assertThat(seen).containsExactly(0, 0, 1, 1, 2, 2).inOrder()
-		RoomArrays.clear()
+		RoomArrays.clear(null)
 		RoomArrays.binding(User(9, "z"), UserAdapter(), null)
 		assertThat(current()).isNull()
 	}
@@ -172,7 +173,7 @@ class RoomArrayReaderTest {
 		val seen = mutableListOf<Int?>()
 		for (item in items) {
 			RoomArrays.upserting(item, items)
-			RoomArrays.clear()
+			RoomArrays.clear(null)
 			// As Room's insert adapter
 			if (item == null) continue
 			RoomArrays.binding(item, UserAdapter(), null)
@@ -230,7 +231,7 @@ class RoomArrayReaderTest {
 	fun theCountIsNotTrustedIfAConverterUsedRoomToo() {
 		val items = listOf(User(1, "a"), User(2, "b"))
 		RoomArrays.binding(items[0], UserAdapter(), items)
-		RoomArrays.clear()
+		RoomArrays.clear(null)
 		RoomArrays.binding(items[1], UserAdapter(), items)
 		assertThat(current()!!.index).isEqualTo(1)
 	}
@@ -242,11 +243,115 @@ class RoomArrayReaderTest {
 		assertThat(current()!!.size).isEqualTo(many.size)
 		assertThat(current()!!.rows).hasSize(StatementArray.MAX_ROWS)
 
-		RoomArrays.clear()
+		RoomArrays.clear(null)
 		val large = "x".repeat((StatementArray.MAX_BYTES / 4).toInt() - 100)
 		val few = List(5) { User(it.toLong(), large) }
 		RoomArrays.binding(few[4], UserAdapter(), few)
 		assertThat(current()!!.rows).hasSize(2)
 		assertThat(current()!!.index).isEqualTo(4)
+	}
+
+	/** As the plan's store does around the statement of an item whose array can be edited. */
+	private fun running(
+		statement: Any,
+		block: () -> Unit,
+	) {
+		RoomArrays.state().running = statement
+		block()
+		RoomArrays.state().running = null
+	}
+
+	private fun plan() =
+		RoomArrays
+			.state()
+			.plan.rows
+			.map { it.values to it.item }
+
+	private fun row(
+		item: Int,
+		vararg values: Any?,
+	) = StatementArray.Row(0, values.toList(), item)
+
+	@Test
+	fun anArrayIsEditedAtAnItemAndAgainLater() {
+		val items = listOf(User(1, "a"), null, User(2, "b"), User(3, "c"))
+		val adapter = UserAdapter()
+		RoomArrays.binding(items[0], adapter, items)
+		assertThat(current()!!.editable).isFalse()
+		RoomArrays.binding(items[2], adapter, items)
+		running("statement") {
+			val array = current()!!
+			assertThat(array.editable).isTrue()
+			assertThat(array.remaining(ran = false).map { it.item }).containsExactly(2, 3).inOrder()
+			assertThat(array.remaining(ran = true).map { it.item }).containsExactly(3)
+			val edited = array.withRemaining(ran = false, listOf(row(3, 3L, "C"), row(0, 9L, "x"), row(2, 2L, "b")))
+			assertThat(RoomArrays.state().plan).isNull()
+			edited.apply(ran = false)
+			val plan = RoomArrays.state().plan
+			assertThat(plan()).containsExactly(listOf(3L, "C") to 3, listOf(9L, "x") to 0, listOf(2L, "b") to 2).inOrder()
+
+			// The app's second statement of it, for the row the user added
+			plan.position = 1
+			val second = current()!!
+			assertThat(second.index).isEqualTo(3)
+			assertThat(second.size).isEqualTo(5)
+			assertThat(second.edited).isTrue()
+			assertThat(rowsOf(second))
+				.containsExactly(listOf(0, 1L, "a"), listOf(2, 3L, "C"), listOf(3, 9L, "x"), listOf(4, 2L, "b"))
+				.inOrder()
+			assertThat(RoomArrayReader.current("SELECT changes()")).isNull()
+			second.withRemaining(ran = true, emptyList()).also { assertThat(it.skips).isFalse() }.apply(ran = true)
+			assertThat(plan().map { it.second }).containsExactly(3, 0).inOrder()
+			assertThat(current()!!.size).isEqualTo(4)
+			second.withRemaining(ran = false, emptyList()).also { assertThat(it.skips).isTrue() }.apply(ran = false)
+			assertThat(plan().map { it.second }).containsExactly(3)
+		}
+	}
+
+	@Test
+	fun anEditAfterTheItemRanLeavesItsRow() {
+		val items = listOf(User(1, "a"), User(2, "b"))
+		RoomArrays.binding(items[0], UserAdapter(), items)
+		running("statement") {
+			current()!!.withRemaining(ran = true, listOf(row(0, 7L, "n"), row(2, 2L, "b"))).apply(ran = true)
+			assertThat(plan().map { it.second }).containsExactly(1, 0, 2).inOrder()
+			assertThat(rowsOf(current())).containsExactly(listOf(0, 1L, "a"), listOf(1, 7L, "n"), listOf(2, 2L, "b")).inOrder()
+		}
+	}
+
+	@Test
+	fun whatCannotBeEditedSaysSo() {
+		val many = List(StatementArray.MAX_ROWS + 5) { User(it.toLong(), null) }
+		val adapter = UserAdapter()
+		running("statement") {
+			RoomArrays.binding(many[0], adapter, many)
+			val array = current()!!
+			assertThat(array.editable).isTrue()
+			// Those past the limit follow, as the app has them
+			assertThat(array.withRemaining(ran = false, listOf(row(1, 0L, null))).size).isEqualTo(6)
+			many.drop(1).forEach { RoomArrays.binding(it, adapter, many) }
+			assertThat(current()!!.index).isEqualTo(many.lastIndex)
+			assertThat(current()!!.editable).isFalse()
+
+			RoomArrays.clear(adapter)
+			val two = listOf(User(1, "a"), User(2, "b"))
+			// A type converter used Room too, so the count is wrong.
+			RoomArrays.binding(two[1], adapter, two)
+			assertThat(current()!!.index).isEqualTo(1)
+			assertThat(current()!!.editable).isFalse()
+		}
+	}
+
+	@Test
+	fun aPlanStaysWhileAnotherAdapterIsUsed() {
+		val adapter = UserAdapter()
+		RoomArrays.state().plan = RoomArrayPlan(adapter, "statement", 1, 0, emptySet())
+		RoomArrays.clear(UserAdapter())
+		assertThat(RoomArrays.state().plan).isNotNull()
+		val items = listOf(User(1, "a"))
+		RoomArrays.binding(items[0], UserAdapter(), items)
+		running("another") { assertThat(current()!!.editable).isFalse() }
+		RoomArrays.clear(adapter)
+		assertThat(RoomArrays.state().plan).isNull()
 	}
 }

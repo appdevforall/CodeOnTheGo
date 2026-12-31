@@ -3,6 +3,7 @@ package org.appdevforall.sqlitedebugger.engine
 import android.database.sqlite.SQLiteAbortException
 import android.database.sqlite.SQLiteConstraintException
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -1737,5 +1738,126 @@ class StatementBreakpointsTest {
 			app.join()
 		}
 		assertThat(logged).hasSize(1)
+	}
+
+	private val applied = CopyOnWriteArrayList<Pair<List<Any?>, Boolean>>()
+
+	private fun editable(vararg values: String) =
+		StatementArray(values.size, 0, values.mapIndexed { i, v -> StatementArray.Row(i, listOf(v), i + 1) }, store = { array, ran ->
+			applied += array.remaining(ran).map { it.values.single() } to ran
+		})
+
+	private fun rows(vararg values: String) = values.map { StatementArray.Row(0, listOf(it)) }
+
+	private fun StatementBreakpoints.awaitPause(): PausedStatement {
+		while (paused().isEmpty()) Thread.sleep(2)
+		return paused().single()
+	}
+
+	@Test(timeout = 20_000)
+	fun anEditedArrayGivesTheStatementItsFirstRow() {
+		val array = editable("a", "b")
+		val breakpoints = StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, statementArray = { array })
+		breakpoints.add(Regex("foo"))
+		var app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
+		val id = breakpoints.awaitPause().id
+		val edited = breakpoints.editArray(id, array, rows("b", "x"))!!
+		assertThat(edited.args).containsExactly("b")
+		assertThat(edited.editedArgs).containsExactly(0)
+		assertThat(edited.array!!.edited).isTrue()
+		assertWithMessage("of an array that has changed").that(breakpoints.editArray(id, array, rows("z"))).isNull()
+
+		// The row and the statement stay the same
+		assertThat(
+			breakpoints
+				.edit(id, mapOf(0 to "c"))!!
+				.array!!
+				.remaining(false)
+				.map { it.values.single() },
+		).containsExactly("c", "x").inOrder()
+		val reset = breakpoints.edit(id, emptyMap(), reset = true)!!
+		assertThat(reset.args).containsExactly("a")
+		assertThat(reset.array!!.edited).isFalse()
+
+		breakpoints.editArray(id, reset.array, rows("a", "y"))
+		assertThat(breakpoints.paused().single().editedArgs).isEmpty()
+		breakpoints.resume(id, stopAfter = true)
+		breakpoints.awaitPause()
+		assertThat(hook.ranWith).asList().containsExactly("a")
+		assertThat(applied).containsExactly(listOf("a", "y") to false)
+
+		// Once more, now that it has run
+		val ended = breakpoints.paused().single()
+		breakpoints.editArray(id, ended.array!!, rows("q"))
+		assertThat(breakpoints.resetArray(id)!!.array).isSameInstanceAs(ended.array)
+		breakpoints.editArray(id, ended.array, rows("z"))
+		assertThat(breakpoints.paused().single().args).containsExactly("a")
+		breakpoints.resume(id)
+		app.join()
+		assertThat(applied).containsExactly(listOf("a", "y") to false, listOf("z") to true).inOrder()
+
+		// Without an edit nothing is stored
+		applied.clear()
+		app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
+		breakpoints.awaitPause()
+		breakpoints.resumeAll()
+		app.join()
+		assertThat(applied).isEmpty()
+	}
+
+	@Test(timeout = 20_000)
+	fun aStatementWithoutARowLeftDoesNotRun() {
+		val array = editable("a")
+		val breakpoints = StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, statementArray = { array })
+		breakpoints.add(Regex("foo"))
+		var thrown: Throwable? = null
+		val app = thread(isDaemon = true) { thrown = runCatching { hook.run("INSERT INTO foo VALUES(?)", "a") }.exceptionOrNull() }
+		val id = breakpoints.awaitPause().id
+		breakpoints.editArray(id, array, emptyList())
+		breakpoints.resume(id, record = true, stopAfter = true)
+		app.join()
+		assertThat(thrown).isInstanceOf(RoomArrayPlan.Skipped::class.java)
+		assertThat(applied).containsExactly(emptyList<Any?>() to false)
+		assertThat(hook.ranWith).isNull()
+		assertThat(breakpoints.recorded().statements).isEmpty()
+	}
+
+	@Test(timeout = 20_000)
+	fun anArrayThatCannotBeStoredLeavesTheAppItsOwn() {
+		val logged = CopyOnWriteArrayList<String>()
+		val array = StatementArray(1, 0, listOf(StatementArray.Row(0, listOf("a"), 1)), store = { _, _ -> error("no") })
+		val breakpoints =
+			StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, log = { m, _ -> logged += m }, statementArray = { array })
+		breakpoints.add(Regex("foo"))
+		val app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
+		val id = breakpoints.awaitPause().id
+		breakpoints.editArray(id, array, emptyList())
+		breakpoints.resume(id)
+		app.join()
+		assertThat(hook.ranWith).asList().containsExactly("a")
+		assertThat(logged).hasSize(1)
+	}
+
+	@Test(timeout = 20_000)
+	fun anArrayIsNotEditedOnceItsStatementFailedOrIfItCannotBe() {
+		var array = editable("a", "b")
+		val breakpoints = StatementBreakpoints(hook, { _, _ -> emptyList() }, locks = locks, statementArray = { array })
+		breakpoints.add(Regex("foo"), onlyIfFailed = true)
+		hook.outcome = StatementOutcome(null, 0, "constraint")
+		var app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
+		var id = breakpoints.awaitPause().id
+		assertThrows(IllegalStateException::class.java) { breakpoints.editArray(id, array, rows("b")) }
+		breakpoints.resumeAll()
+		app.join()
+
+		hook.outcome = StatementOutcome(null, 0, null)
+		array = StatementArray(1, 0, listOf(StatementArray.Row(0, listOf("a"))))
+		breakpoints.add(Regex("foo"))
+		app = thread(isDaemon = true) { hook.run("INSERT INTO foo VALUES(?)", "a") }
+		id = breakpoints.awaitPause().id
+		assertThrows(IllegalStateException::class.java) { breakpoints.editArray(id, array, rows("b")) }
+		breakpoints.resumeAll()
+		app.join()
+		assertThat(applied).isEmpty()
 	}
 }

@@ -13,6 +13,7 @@ object RequeryStatementHook : StatementHook {
 		} catch (e: LinkageError) {
 			throw BreakpointsUnavailableException("the app's sqlite-android.aar has no statement hook", e)
 		}
+		RoomArrays.armed = callback != null
 	}
 
 	private val KINDS =

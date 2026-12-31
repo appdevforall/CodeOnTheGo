@@ -65,6 +65,7 @@ public class ParseTreeTest {
 			check(row[0].equals(1L) && row[1].equals("one"), "no write was run: " + row[0] + ", " + row[1]);
 
 			arrayInMemory(app);
+			editArrayInMemory();
 			statementTrees(app, srv);
 			statementPlans(app, srv);
 			check(NativeBridge.parseTree(srv, "PRAGMA user_version", 65536) == null, "a PRAGMA has no tree");
@@ -142,6 +143,52 @@ public class ParseTreeTest {
 	static void columns(long app, String sql, int count, String... want) throws DebugEngineException {
 		String[] got = NativeBridge.parameterColumns(app, sql, count);
 		check(Arrays.equals(got, want), "the columns of " + sql + ": " + Arrays.toString(got));
+	}
+
+	static void editArray(String edits, String expected) throws DebugEngineException {
+		long later = System.currentTimeMillis() + 50_000;
+		long h = NativeBridge.openServer(":memory:".getBytes(StandardCharsets.UTF_8), true);
+		try {
+			NativeBridge.execute(h, "CREATE TABLE array(array_index, \"v\")", new Object[0], null, 1, 0, 0, 1, later);
+			NativeBridge.execute(h, "INSERT INTO array VALUES(?,?),(?,?),(?,?)", new Object[]{5L, "a", 6L, "b", 7L, "c"}, null, 1, 0, 0, 1, later);
+			NativeBridge.execute(h, "CREATE TABLE deleted_rows(id)", new Object[0], null, 1, 0, 0, 1, later);
+			NativeBridge.execute(h, "CREATE TRIGGER on_delete AFTER DELETE ON array BEGIN INSERT INTO deleted_rows VALUES(old.rowid); END", new Object[0], null, 1,
+					0, 0, 1, later);
+			for (String sql : edits.split("\\|"))
+				NativeBridge.execute(h, sql, new Object[0], null, 1, 0, 0, 1, later);
+			Object[] r = NativeBridge.query(h,
+					"SELECT CASE WHEN rowid BETWEEN 1 AND 3 AND rowid NOT IN (SELECT id FROM deleted_rows) THEN rowid ELSE 0 END, \"v\" FROM array"
+							+ " ORDER BY array_index IS NULL, array_index, rowid",
+					new Object[0], null, 0, 10, 100, 100, 1000, later);
+			StringBuilder got = new StringBuilder();
+			for (Object row : (java.util.List<?>) r[1])
+				got.append(' ').append(((Object[]) row)[0]).append(((Object[]) row)[1]);
+			check(got.toString().trim().equals(expected), edits + ": " + got);
+		} finally {
+			NativeBridge.close(h);
+		}
+	}
+
+	/** As StatementArrayEditor does it. */
+	static void editArrayInMemory() throws DebugEngineException {
+		// The first two items are a and b, and 3 is c; 0 is a new row
+		editArray("UPDATE array SET v = NULL WHERE v > 'a'", "1a 2null 3null");
+		editArray("UPDATE array SET array_index = -array_index", "3c 2b 1a");
+		editArray("DELETE FROM array", "");
+		editArray("DELETE FROM array WHERE v = 'c'; ", "1a 2b");
+		editArray("INSERT INTO array SELECT * FROM array WHERE v = 'a'", "1a 0a 2b 3c");
+		editArray("INSERT INTO array(v) VALUES('x'), ('y')", "1a 2b 3c 0x 0y");
+		editArray("INSERT INTO array VALUES(5.5, 'x')", "1a 0x 2b 3c");
+		// Its row takes the rowid of the last item
+		editArray("DELETE FROM array WHERE v = 'c'|INSERT INTO array VALUES(1, 'x')", "0x 1a 2b");
+		String[] refused = {"SELECT * FROM array", "DROP TABLE array", "ATTACH 'x.db' AS x", "UPDATE t SET s = 1"};
+		for (String sql : refused) {
+			try {
+				editArray(sql, "an error");
+			} catch (DebugEngineException e) {
+				check(true, "");
+			}
+		}
 	}
 
 	/** The error of sql's tree, as "code message", or "none". */

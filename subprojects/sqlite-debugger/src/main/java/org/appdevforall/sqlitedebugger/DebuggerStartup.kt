@@ -15,6 +15,7 @@ import android.os.Process
 import android.util.Log
 import org.appdevforall.sqlitedebugger.engine.NativeDebugEngine
 import org.appdevforall.sqlitedebugger.engine.RequeryStatementHook
+import org.appdevforall.sqlitedebugger.engine.StatementArrayEditor
 import org.appdevforall.sqlitedebugger.engine.StatementArrayQuery
 import org.appdevforall.sqlitedebugger.engine.StatementBreakpoints
 import org.appdevforall.sqlitedebugger.engine.TableConditionCheck
@@ -113,6 +114,7 @@ class DebuggerStartup : ContentProvider() {
 				breakpoints,
 				TableConditionCheck(engine),
 				StatementArrayQuery(engine),
+				StatementArrayEditor(engine),
 				log = { Log.i(TAG, it) },
 			)
 		val token = McpHttp.newToken()

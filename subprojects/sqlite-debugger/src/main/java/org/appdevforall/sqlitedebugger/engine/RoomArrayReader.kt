@@ -12,13 +12,14 @@ object RoomArrayReader {
 	 */
 	fun current(sql: String): StatementArray? {
 		val s = RoomArrays.state()
+		val running = s.running
+		s.plan?.takeIf { running != null && it.statement === running }?.let { return planned(it, sql) }
 		val adapter = s.adapter ?: return null
 		val source = s.items ?: return null
 		val current = s.item
 		val bound = s.bound
 		// Room asks for the row id or the number of changes in between.
-		val createQuery = method(adapter, "createQuery", 0) ?: return null
-		if ((createQuery.invoke(adapter) as? String)?.trim() != sql.trim()) return null
+		if (!runs(adapter, sql)) return null
 		val items =
 			when (source) {
 				is Array<*> -> source.asList()
@@ -44,10 +45,46 @@ object RoomArrayReader {
 			if (rows.size == StatementArray.MAX_ROWS || budget <= 0) return@forEachIndexed
 			val values = valuesOf(adapter, bind, item) ?: return@forEachIndexed
 			budget -= values.sumOf(::bytesOf)
-			if (budget >= 0) rows += StatementArray.Row(i, values)
+			if (budget >= 0) rows += StatementArray.Row(i, values, nonNull)
 		}
+		val isRead = rows.any { it.index == counted }
+		// A plan of the call around this one, which a type converter of the app's makes, must stay.
+		val store = if (running != null && s.plan == null && isRead) storeOf(adapter, running, bound, counted!!, rows) else null
 		// A type converter that uses Room itself disturbs the count.
-		return StatementArray(items.size, counted ?: found, rows)
+		return StatementArray(items.size, counted ?: found, rows, nonNull - bound - rows.count { it.item > bound }, store)
+	}
+
+	private fun runs(
+		adapter: Any,
+		sql: String,
+	) = (method(adapter, "createQuery", 0)?.invoke(adapter) as? String)?.trim() == sql.trim()
+
+	/** The array as the user edited it at an earlier item. */
+	private fun planned(
+		plan: RoomArrayPlan,
+		sql: String,
+	): StatementArray? {
+		if (!runs(plan.adapter, sql)) return null
+		return (plan.view as StatementArray).at(plan.place + plan.position)
+	}
+
+	/** For item number [current] of the app's, which [running] stores. */
+	private fun storeOf(
+		adapter: Any,
+		running: Any,
+		current: Int,
+		place: Int,
+		own: List<StatementArray.Row>,
+	) = { array: StatementArray, ran: Boolean ->
+		val s = RoomArrays.state()
+		val plan =
+			s.plan ?: RoomArrayPlan(adapter, running, current, place, own.mapTo(HashSet()) { it.item }.apply { removeAll { it < current } })
+		if (plan.rows.isEmpty()) plan.rows += RoomArrayPlan.Row(emptyList<Any?>(), current)
+		val from = plan.position + if (ran) 1 else 0
+		plan.rows.subList(from, plan.rows.size).clear()
+		array.remaining(ran).mapTo(plan.rows) { RoomArrayPlan.Row(it.values, it.item) }
+		plan.view = array
+		s.plan = plan
 	}
 
 	/** Null if the item cannot be bound, as when the app's type converter throws. */
