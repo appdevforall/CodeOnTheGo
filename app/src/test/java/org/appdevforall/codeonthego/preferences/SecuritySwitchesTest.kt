@@ -17,6 +17,7 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
 import androidx.preference.SwitchPreference
@@ -136,14 +137,42 @@ class SecuritySwitchesTest {
 	@Test
 	fun `the row about the phone's gestures says what the last check found, and opens the page`() {
 		val row = PhoneGesturesNotice().onCreateView(context)
+		row.onAttached()
 		assertThat(row.summary).isEqualTo(context.getString(R.string.phone_gestures_row_unknown))
 
 		SecurityPreferences.threeFingerTap = SecurityPreferences.TAP_LEFT
 		controller.pause().resume()
 		assertThat(row.summary).isEqualTo(context.getString(R.string.phone_gestures_row_leaves))
 
+		// Each visit to the Security page makes a new row: an old one must not stay with the activity.
+		row.onDetached()
+		SecurityPreferences.threeFingerTap = SecurityPreferences.TAP_TAKEN
+		controller.pause().resume()
+		assertThat(row.summary).isEqualTo(context.getString(R.string.phone_gestures_row_leaves))
+
 		row.performClick()
 		assertThat(shadowOf(screen).nextStartedActivity.component?.className).isEqualTo(PhoneGesturesActivity::class.java.name)
+	}
+
+	@Test
+	fun `the row about the phone's gestures is red until a check finds no problem, in the same view`() {
+		val view = LayoutInflater.from(context).inflate(androidx.preference.R.layout.preference_material, null)
+		val holder = PreferenceViewHolder.createInstanceForTests(view)
+		val texts = listOf(android.R.id.title, android.R.id.summary).map { view.findViewById<TextView>(it) }
+		val looks = { texts.map { it.currentTextColor to it.typeface } }
+		val plain = looks()
+		val red = ContextCompat.getColor(context, R.color.security_warning)
+		val row = PhoneGesturesNotice().onCreateView(context)
+		row.onAttached()
+
+		row.onBindViewHolder(holder)
+		assertThat(texts.map { it.isBoldIn(red) }).containsExactly(true, true)
+
+		SecurityPreferences.threeFingerTap = SecurityPreferences.TAP_LEFT
+		controller.pause().resume()
+		row.onBindViewHolder(holder)
+		assertThat(texts.map { it.isBoldIn(red) }).containsExactly(false, false)
+		assertThat(looks()).isEqualTo(plain)
 	}
 
 	// As on a phone that keeps three-finger gestures for itself: the rehearsal can only be left with Back.

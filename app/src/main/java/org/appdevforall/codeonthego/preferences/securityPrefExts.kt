@@ -20,7 +20,6 @@ package org.appdevforall.codeonthego.preferences
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutManager
-import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
@@ -29,6 +28,9 @@ import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import androidx.core.text.HtmlCompat
+import androidx.core.text.bold
+import androidx.core.text.buildSpannedString
+import androidx.core.text.color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.preference.Preference
@@ -133,15 +135,7 @@ class PhoneGesturesNotice(
 	override val key: String = "idepref_security_phoneGestures",
 	override val title: Int = R.string.phone_gestures_title,
 ) : SimplePreference() {
-	override fun onCreatePreference(context: Context): Preference {
-		val row = PhoneGesturesRow(context)
-		// Told again each time Settings comes back: the rehearsal or the check may have found out more.
-		activityOf(context)?.lifecycle?.addObserver(
-			LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) row.update() },
-		)
-		row.update()
-		return row
-	}
+	override fun onCreatePreference(context: Context): Preference = PhoneGesturesRow(context).apply { update() }
 
 	override fun onPreferenceClick(preference: Preference): Boolean {
 		preference.context.startActivity(Intent(preference.context, PhoneGesturesActivity::class.java))
@@ -153,6 +147,19 @@ private class PhoneGesturesRow(
 	context: Context,
 ) : Preference(context) {
 	private var status = PhoneGestures.Status.UNKNOWN
+
+	// Told again each time Settings comes back: the rehearsal or the check may have found out more.
+	private val onResume = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) update() }
+
+	override fun onAttached() {
+		super.onAttached()
+		activityOf(context)?.lifecycle?.addObserver(onResume)
+	}
+
+	override fun onDetached() {
+		activityOf(context)?.lifecycle?.removeObserver(onResume)
+		super.onDetached()
+	}
 
 	fun update() {
 		status = PhoneGestures.status(context)
@@ -182,12 +189,15 @@ private fun redNotice(context: Context): Preference =
 		}
 	}.apply { isSelectable = false }
 
+/** Styles the text and not its view: the list uses the view again, also for a row that is red no longer. */
 private fun showRed(holder: PreferenceViewHolder) {
 	for (id in listOf(android.R.id.title, android.R.id.summary)) {
-		val text = holder.findViewById(id) as? TextView ?: continue
-		text.setTextColor(ContextCompat.getColor(text.context, R.color.security_warning))
-		text.setTypeface(text.typeface, Typeface.BOLD)
-		text.maxLines = Int.MAX_VALUE
+		val view = holder.findViewById(id) as? TextView ?: continue
+		view.maxLines = Int.MAX_VALUE
+		view.text =
+			buildSpannedString {
+				color(ContextCompat.getColor(view.context, R.color.security_warning)) { bold { append(view.text) } }
+			}
 	}
 }
 
