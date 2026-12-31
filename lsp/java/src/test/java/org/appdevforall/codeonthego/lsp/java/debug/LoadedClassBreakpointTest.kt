@@ -1,6 +1,7 @@
 package org.appdevforall.codeonthego.lsp.java.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.sun.jdi.AbsentInformationException
 import com.sun.jdi.Location
 import com.sun.jdi.Method
 import com.sun.jdi.ReferenceType
@@ -41,7 +42,7 @@ class LoadedClassBreakpointTest {
 
 	@Test
 	fun `a breakpoint in a callback that the Application made is set at once`() {
-		application = loadedClass(nested = listOf(loadedClass(line = CALLBACK_LINE)))
+		application = loadedClass(nested = listOf(loadedClass(lines = { throw AbsentInformationException() }), loadedClass(CALLBACK_LINE)))
 		val spec = spec()
 
 		assertThat(spec.resolveEagerly(vm)).isSameInstanceAs(breakpoint)
@@ -50,7 +51,7 @@ class LoadedClassBreakpointTest {
 
 	@Test
 	fun `a breakpoint whose class is not loaded yet waits for it`() {
-		application = loadedClass(nested = listOf(loadedClass(line = CALLBACK_LINE + 1)))
+		application = loadedClass(nested = listOf(loadedClass(CALLBACK_LINE + 1)))
 		val spec = spec()
 
 		assertThat(spec.resolveEagerly(vm)).isNull()
@@ -65,21 +66,30 @@ class LoadedClassBreakpointTest {
 			null,
 		)
 
+	private fun loadedClass(line: Int) =
+		loadedClass(lines = {
+			if (it ==
+				line
+			) {
+				listOf(JdiFake.of<Location> { name, _ -> if (name == "method") JdiFake.of<Method>().proxy else null }.proxy)
+			} else {
+				emptyList()
+			}
+		})
+
 	private fun loadedClass(
-		line: Int? = null,
 		nested: List<ReferenceType> = emptyList(),
-	): ReferenceType {
-		val location = JdiFake.of<Location> { name, _ -> if (name == "method") JdiFake.of<Method>().proxy else null }.proxy
-		return JdiFake
+		lines: (Any?) -> List<Location> = { emptyList() },
+	): ReferenceType =
+		JdiFake
 			.of<ReferenceType> { name, args ->
 				when (name) {
 					"virtualMachine" -> vm
 					"sourcePaths" -> listOf("com/example/MyApp.java")
-					"locationsOfLine" -> if (args.last() == line) listOf(location) else emptyList<Location>()
+					"locationsOfLine" -> lines(args.last())
 					"nestedTypes" -> nested
 					"isPrepared" -> true
 					else -> null
 				}
 			}.proxy
-	}
 }

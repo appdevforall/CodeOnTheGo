@@ -100,16 +100,14 @@ class IDEDebugClientEndTest {
 	}
 
 	@Test
-	fun `a command wakes the app only while CoGo holds it`() {
-		var held = false
-		every { DebugLauncher.current } returns mockk { every { isHeld } answers { held } }
+	fun `the end of an app that is not debugged leaves the debugged one alone`() {
+		val refused = RemoteClient("other", "1", RemoteClientCapabilities(true, true, true, true, true, true), adapter)
+		client.onAttach(session())
 
-		client.onCommand()
-		verify(exactly = 0) { TargetRuntimeMessages.wakeApp() }
+		client.onDisconnect(refused)
 
-		held = true
-		client.onCommand()
-		verify(exactly = 1) { TargetRuntimeMessages.wakeApp() }
+		assertThat(state.value).isEqualTo(DebuggerConnectionState.ATTACHED)
+		assertThat(client.clientOrNull).isNotNull()
 	}
 
 	/** Two sessions of one app have the same values. */
