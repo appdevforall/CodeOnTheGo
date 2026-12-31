@@ -92,10 +92,10 @@ tasks.named<Test>("test") {
 	inputs.files(roomAar).withPropertyName("roomAar")
 	inputs
 		.files(
-			listOf("RoomArrays", "RoomArrayPlan").map {
+			listOf("RoomArrays", "RoomArrayPlan", "ContentArrays").map {
 				rootProject.file("subprojects/sqlite-debugger/src/main/java/org/appdevforall/sqlitedebugger/engine/$it.java")
 			},
-		).withPropertyName("roomArrays")
+		).withPropertyName("debuggerArrays")
 	jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dcogo.test.room=${roomAar.asPath}") })
 	// TargetRuntimePluginTest merges the runtime's real manifest
 	inputs.file(rootProject.file("subprojects/target-runtime/src/main/AndroidManifest.xml")).withPropertyName("targetRuntimeManifest")

@@ -179,7 +179,7 @@ class BreakpointToolsTest {
 		pauseApp("INSERT INTO foo VALUES(?, ?)", 2L, "b")
 		val s = paused().getJSONObject(0)
 		assertThat(s.getJSONObject("array").toString())
-			.isEqualTo("""{"size":3,"index":1,"rows":2,"editable":false,"edited":false,"columns":["id","arg_1"]}""")
+			.isEqualTo("""{"from":"Room","size":3,"index":1,"rows":2,"editable":false,"edited":false,"columns":["id","arg_1"]}""")
 		val id = s.getLong("id")
 
 		val result = QueryResult(listOf("array_index", "id"), listOf(listOf(0L, 1L), listOf(1L, 2L), listOf(2L, 3L)), 0, false)
@@ -895,7 +895,7 @@ class BreakpointToolsTest {
 		assertThat(edited.getLong("changed_items")).isEqualTo(1)
 		assertThat(edited.getJSONArray("args").toString()).isEqualTo("[20]")
 		assertThat(edited.getJSONObject("array").toString())
-			.isEqualTo("""{"size":2,"index":1,"rows":2,"editable":true,"edited":true,"columns":["id"]}""")
+			.isEqualTo("""{"from":"Room","size":2,"index":1,"rows":2,"editable":true,"edited":true,"columns":["id"]}""")
 
 		engine.answer = { _, _, _, _ -> QueryResult(listOf("i", "id"), emptyList(), 0, false) }
 		val none = call("edit_statement_array", "id" to id, "sql" to "DELETE").getJSONObject("array")
@@ -910,6 +910,45 @@ class BreakpointToolsTest {
 		val reset = call("edit_statement_array", "id" to id, "reset" to true)
 		assertThat(reset.getJSONObject("array").getBoolean("edited")).isFalse()
 		assertThat(reset.getJSONArray("args").toString()).isEqualTo("[1]")
+	}
+
+	@Test
+	fun theArrayOfAContentProviderHasItsOwnColumnsAndRules() {
+		val rows = List(3) { StatementArray.Row(it, listOf("insert", "content://a", "v$it"), it + 1) }
+		val origin = StatementArray.Origin("applyBatch", listOf("operation", "uri", "name"), StatementArray.Rules.VALUES)
+		array = StatementArray(3, 0, rows, store = { _, _ -> }, origin = origin)
+		call("set_breakpoint", "sql_pattern" to "foo")
+		pauseApp("INSERT INTO foo VALUES(?)", 1L)
+		val s = paused().getJSONObject(0)
+		assertThat(s.getJSONObject("array").toString()).isEqualTo(
+			"""{"from":"applyBatch","size":3,"index":0,"rows":3,"editable":true,"edited":false,"columns":["operation","uri","name"]}""",
+		)
+		val id = s.getLong("id")
+		val filled = mutableListOf<Any?>()
+		engine.executeAnswer = { _, sql, args ->
+			if (sql.startsWith("INSERT INTO array")) filled.addAll(args)
+			ExecuteResult(1, null)
+		}
+
+		fun becomes(vararg edited: List<Any?>) {
+			engine.answer = { _, _, _, _ -> QueryResult(listOf("i", "operation", "uri", "name"), edited.toList(), 0, false) }
+		}
+		becomes(listOf(1L, "insert", "content://a", "v1"))
+		assertThat(error("edit_statement_array", "id" to id, "sql" to "DELETE")).contains("cannot be added, removed or reordered")
+		assertWithMessage("not the paused one").that(filled.take(1)).containsExactly(1L)
+		becomes(listOf(1L, "insert", "content://a", "x"), listOf(2L, "insert", "content://a", "v2"))
+		val edited = call("edit_statement_array", "id" to id, "sql" to "UPDATE")
+		assertThat(edited.getJSONObject("array").getBoolean("edited")).isTrue()
+		assertThat(edited.getJSONObject("array").getInt("size")).isEqualTo(3)
+		assertWithMessage("the statement stays").that(edited.getJSONArray("args").toString()).isEqualTo("[1]")
+		call("set_statement_args", "id" to id, "edits" to JSONArray("""[{"index":0,"value":5}]"""))
+		assertThat(paused().getJSONObject(0).getJSONArray("args").toString()).isEqualTo("[5]")
+
+		call("resume_statement", "id" to id)
+		array = StatementArray(3, null, rows, origin = origin)
+		pauseApp("INSERT INTO foo VALUES(?)", 1L)
+		val next = paused().getJSONObject(0).getLong("id")
+		assertThat(error("edit_statement_array", "id" to next, "sql" to "DELETE")).contains("is not known")
 	}
 
 	@Test

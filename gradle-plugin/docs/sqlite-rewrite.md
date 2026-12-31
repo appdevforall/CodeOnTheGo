@@ -194,6 +194,18 @@ only calls, no branches. Release variants keep Room as it is.
 `RoomArrayRewriterTest` rewrites Room 2.8.4 and runs it. Copies of the test, cut down to the adapters
 each version has, passed with 2.4.3, 2.5.2, 2.6.1 and 2.7.2, by hand on 2026-12-31. A later Room that stores items in another way shows no array; nothing else changes.
 
+## Content providers' arrays
+
+A third transform (`ContentArrayVisitorFactory`), also for debuggable variants only, does the same for the `bulkInsert` and
+`applyBatch` of the classes below `android.content.ContentProvider`, except androidx's. Android's own versions of the two are
+loops in the framework. A class directly below `ContentProvider` that lacks one gets an override that calls the debugger's
+copy of the loop in `ContentArrays`, and a call of Android's own through `super` goes there too. A provider's own version calls
+`ContentArrays` as it begins and, from a handler for every exception, as it ends; a method with a `ContentValues[]` parameter
+also after it loads an element, and `ContentProviderOperation.apply` is called through it. The handler's frame has no locals, so
+it is valid in every method.
+
+`ContentArrayRewriterTest` rewrites providers and runs them, with stand-ins for the few classes of Android that take part.
+
 ## Checking a release APK
 
 `scripts/check-release-apk-no-sqlite-debugger.sh <apk>` fails when an APK carries the debugger (native library,

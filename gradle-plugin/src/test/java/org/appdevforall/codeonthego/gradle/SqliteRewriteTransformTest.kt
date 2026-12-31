@@ -106,6 +106,13 @@ class SqliteRewriteTransformTest {
 							"package androidx.room; public abstract class EntityInsertAdapter { protected abstract void bind(Object statement, Object item); " +
 								"public void insert(Object statement, Object[] items) { for (Object i : items) bind(statement, i); } }",
 						),
+						// It uses SQLite too, so both transforms rewrite it
+						JavaSource(
+							"x.lib.Provider",
+							"package x.lib; import android.content.*; import android.net.Uri; public abstract class Provider extends ContentProvider { " +
+								"android.database.sqlite.SQLiteDatabase db; public int bulkInsert(Uri u, ContentValues[] vs) { " +
+								"for (ContentValues v : vs) db.insert(\"t\", null, v); return vs.length; } }",
+						),
 					),
 				)
 				// left out of the AAR, as an optional class a library references and the app does not ship
@@ -215,6 +222,22 @@ class SqliteRewriteTransformTest {
 					.map { it.name }
 			}
 		assertThat(calls).contains(listOf("clear", "binding", "clear"))
+
+		val providers =
+			transformedJarsWith("x/lib/$daoName.class", read = "x/lib/Provider.class").map { bytes ->
+				ClassNode().also { ClassReader(bytes).accept(it, 0) }
+			}
+		val provider = providers.first { p -> p.methods.any { it.name == "applyBatch" } }
+		val bulkInsert = provider.methods.single { it.name == "bulkInsert" }.instructions
+		assertThat(bulkInsert.filterIsInstance<MethodInsnNode>().map { it.owner.substringAfterLast('/') + "." + it.name })
+			.containsExactly(
+				"ContentArrays.inserting",
+				"ContentArrays.loaded",
+				"SQLiteDatabase.insert",
+				"ContentArrays.leave",
+				"ContentArrays.leave",
+			).inOrder()
+		assertThat(bulkInsert.filterIsInstance<MethodInsnNode>().first { it.name == "insert" }.owner).startsWith("io/requery/")
 
 		// the injected helper AAR goes through the same transform: its class is rewritten to requery too
 		val helpers =

@@ -216,6 +216,9 @@ data class PausedStatement(
 	/** The array that this statement stores one item of; null if there is none, it is not known, or the statement was recorded. */
 	val array: StatementArray? = null,
 ) {
+	/** Room ends its call at the first statement that fails. A content provider can go on. */
+	val arrayEditable get() = array?.editable == true && (outcome?.error == null || array.hasGiven(ran = false))
+
 	/** With [edits], by index, in place of the app's values [appArgs]. */
 	fun withEdits(
 		appArgs: List<Any?>,
@@ -310,7 +313,7 @@ class StatementBreakpoints(
 	private val clientWaitMs: Long = CLIENT_WAIT_MS,
 	private val locks: AppLocks = NativeAppLocks,
 	/** The array that the statement about to pause stores an item of, asked on the app's thread. Can run the app's own code. */
-	private val statementArray: (sql: String) -> StatementArray? = RoomArrayReader::current,
+	private val statementArray: (sql: String) -> StatementArray? = { RoomArrayReader.current(it) ?: ContentArrayReader.current() },
 ) {
 	private class Pause(
 		var statement: PausedStatement,
@@ -600,7 +603,8 @@ class StatementBreakpoints(
 
 	/**
 	 * Has the app store [rows] in place of those of a paused statement's array that it has not stored yet
-	 * ([StatementArray.remaining]). The statement runs with the values of the first; without any it does not run. Returns the
+	 * ([StatementArray.remaining]). The statement runs with the values of the first; without any it does not run. That is unless
+	 * the app has its item already ([StatementArray.hasGiven]): then it stays as it is. Returns the
 	 * statement as [edit] does, or null if it is no longer paused with this [array], before or after it [ran].
 	 *
 	 * @throws IllegalStateException if the array cannot be edited; then nothing changes.
@@ -616,8 +620,8 @@ class StatementBreakpoints(
 			val statement = pause.statement
 			// It can have run meanwhile and paused again, and then rows would store its item once more.
 			if (statement.array !== array || ran != (statement.outcome != null)) return null
-			check(array.editable && statement.outcome?.error == null)
-			val values = if (ran) null else rows.firstOrNull()?.values
+			check(statement.arrayEditable && array.refusal(ran, rows) == null)
+			val values = if (array.hasGiven(ran)) null else rows.firstOrNull()?.values
 			if (values != null) {
 				pause.edits =
 					values.indices

@@ -44,7 +44,7 @@ object RoomArrayReader {
 			}
 			if (rows.size == StatementArray.MAX_ROWS || budget <= 0) return@forEachIndexed
 			val values = valuesOf(adapter, bind, item) ?: return@forEachIndexed
-			budget -= values.sumOf(::bytesOf)
+			budget -= values.sumOf(StatementArray::bytesOf)
 			if (budget >= 0) rows += StatementArray.Row(i, values, nonNull)
 		}
 		val isRead = rows.any { it.index == counted }
@@ -135,11 +135,4 @@ object RoomArrayReader {
 			.filter { it.name == name && it.parameterTypes.size == parameters }
 			.lastOrNull()
 			?.apply { isAccessible = true }
-
-	private fun bytesOf(value: Any?): Long =
-		when (value) {
-			is String -> value.length * 2L
-			is ByteArray -> value.size.toLong()
-			else -> 8L
-		}
 }

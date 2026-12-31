@@ -203,8 +203,9 @@ class BreakpointTools(
 					"cut_args (indexes into args) say so. arg_count is the number of bound values; args lists the first $MAX_ARGS. " +
 					"arg_columns has, for each of args, the table.column it is stored in or compared with, or null; arg_sql then has the " +
 					"SQL around it, such as LIMIT ?, with ?2 for the second of several. edited_args (indexes into args) are the values " +
-					"set_statement_args changed. array, if not null, says that the app gave Room an array or list, of which this " +
-					"statement stores one item: size, index (from 0; null if not known), columns, and rows, how many of its items " +
+					"set_statement_args changed. array, if not null, says that this statement is part of storing an array or list: from " +
+					"(Room, or the bulkInsert or applyBatch of a content provider of the app's), size, index of the item being stored " +
+					"(from 0; null if not known), columns, and rows, how many of its items " +
 					"query_statement_array shows, up to ${StatementArray.MAX_ROWS} and about " +
 					"${StatementArray.MAX_BYTES / (1024 * 1024)} MiB. If editable is true, edit_statement_array can change the items not " +
 					"stored yet; edited says that it has, and an index of null then that no item is left, so that the statement " +
@@ -261,12 +262,15 @@ class BreakpointTools(
 			tool(
 				"query_statement_array",
 				"Query the array a paused statement is part of",
-				"Lists or searches the items of the array that the app is storing with one call of Room, where a paused " +
-					"statement stores one of them: list_breakpoints then shows array. Room runs one statement for each item, in " +
+				"Lists or searches the items of the array that the app is storing with one call, where a paused " +
+					"statement stores one of them: list_breakpoints then shows array. The app runs a statement for each item, in " +
 					"order: the items before array.index have run already. sql is one SELECT on the table " +
 					"${StatementArrayQuery.TABLE}, which has a row for each item: ${StatementArrayQuery.INDEX}, its place from 0, " +
-					"then array.columns, the values its statement binds. Edits show, except one that set_statement_args made at an " +
-					"earlier item. Example: SELECT * FROM ${StatementArrayQuery.TABLE} WHERE price > 10. " +
+					"then array.columns. If array.from is Room, those are the values its statement binds, and edits show, except one " +
+					"that set_statement_args made at an earlier item. For bulkInsert they are the keys of the ContentValues, for " +
+					"applyBatch operation (insert, update, delete, assert or call), uri and then those keys; NULL can mean that the item " +
+					"lacks the key, <result of 0> stands for what operation 0 returns, and set_statement_args does not show. " +
+					"Example: SELECT * FROM ${StatementArrayQuery.TABLE} WHERE price > 10. " +
 					"The table is in a temporary in-memory database, without the app's tables, column types or collations, so " +
 					"text compares by case. Works while the database is locked. " +
 					"The result is as that of query: at most max_rows rows. ${DatabaseTools.PAGING_NOTE} ${DatabaseTools.VALUES_NOTE} " +
@@ -279,7 +283,8 @@ class BreakpointTools(
 				"edit_statement_array",
 				"Edit the array a paused statement is part of",
 				"Changes, adds, removes, copies or reorders the items that the app has not stored yet, the paused statement's own " +
-					"included unless it has run, if array.editable is true in list_breakpoints; the statement stays paused. sql is " +
+					"included unless it has run or array.from is not Room, if array.editable is true in list_breakpoints; the " +
+					"statement stays paused. sql is " +
 					"one INSERT, UPDATE or DELETE on the table ${StatementArrayQuery.TABLE}, which has the columns that " +
 					"query_statement_array shows but only those items. Afterwards the app stores its rows sorted by " +
 					"${StatementArrayQuery.INDEX}, which can be any number, such as 2.5 to put a row between items 2 and 3; rows with " +
@@ -293,6 +298,10 @@ class BreakpointTools(
 					"one, and nothing of an added one. If a row fails, the app gets the error, as for its own items, and the rest are " +
 					"not stored. Later calls add to earlier ones. Not for @Upsert, which chooses for each item between two " +
 					"statements: use set_statement_args at each. " +
+					"If array.from is bulkInsert or applyBatch, the content provider has the item at array.index already, so the table " +
+					"lacks it and the paused statement does not change: use set_statement_args. NULL in an added row leaves the key out. " +
+					"A provider with its own loop stores as many items as before, so they can only be changed and reordered; of " +
+					"applyBatch only the values of insert and update rows can change. " +
 					"The result is the statement as list_breakpoints lists it, with changed_items, how many rows sql changed.",
 				arrayEditSchema(),
 				readOnly = false,
@@ -692,8 +701,8 @@ class BreakpointTools(
 
 	private fun pausedArray(id: Long): Pair<PausedStatement, StatementArray> {
 		val statement = breakpoints.paused().find { it.id == id } ?: throw notPaused(id)
-		val array = statement.array ?: throw McpToolError("Statement $id is part of no array that Room was given.")
-		if (statement.argCount > StatementArrayQuery.MAX_COLUMNS) {
+		val array = statement.array ?: throw McpToolError("Statement $id is part of no array of Room, bulkInsert or applyBatch.")
+		if (StatementArrayQuery.columnsOf(statement).size > StatementArrayQuery.MAX_COLUMNS) {
 			throw McpToolError("The items of statement $id have more than ${StatementArrayQuery.MAX_COLUMNS} values, too many for a table.")
 		}
 		return statement to array
@@ -728,6 +737,7 @@ class BreakpointTools(
 						"${2 * StatementArray.MAX_BYTES / (1024 * 1024)} MiB. sql changed nothing.",
 				)
 			}
+		array.refusal(ran, edit.rows)?.let { throw McpToolError("$it sql changed nothing.") }
 		val edited =
 			breakpoints.editArray(id, array, ran, edit.rows)
 				?: throw McpToolError("Statement $id was resumed or edited in the meantime, so sql changed nothing.")
@@ -739,27 +749,33 @@ class BreakpointTools(
 		paused: Pair<PausedStatement, StatementArray>,
 	) {
 		val (statement, array) = paused
-		if (statement.outcome?.error != null) {
+		if (statement.arrayEditable) return
+		if (statement.outcome?.error != null && array.editable) {
 			throw McpToolError("Statement $id failed, so the app stores no more of its array.")
 		}
-		if (!array.editable) {
+		if (array.origin.columns != null) {
 			throw McpToolError(
-				"The array of statement $id cannot be edited: it is one of @Upsert, or this item is past the " +
-					"${StatementArray.MAX_ROWS} items or ${StatementArray.MAX_BYTES / (1024 * 1024)} MiB that can be read, " +
-					"or a type converter used Room too. " +
-					"set_statement_args changes this item.",
+				"The array of statement $id cannot be edited: which of its items the content provider is storing is not known. " +
+					"set_statement_args changes this statement.",
 			)
 		}
+		throw McpToolError(
+			"The array of statement $id cannot be edited: it is one of @Upsert, or this item is past the " +
+				"${StatementArray.MAX_ROWS} items or ${StatementArray.MAX_BYTES / (1024 * 1024)} MiB that can be read, " +
+				"or a type converter used Room too. " +
+				"set_statement_args changes this item.",
+		)
 	}
 
 	private fun encodeArray(
 		statement: PausedStatement,
 		array: StatementArray,
 	) = JSONObject()
+		.put("from", array.origin.source)
 		.put("size", array.size)
 		.put("index", array.index ?: JSONObject.NULL)
 		.put("rows", array.rows.size)
-		.put("editable", array.editable && statement.outcome?.error == null)
+		.put("editable", statement.arrayEditable)
 		.put("edited", array.edited)
 		.put("columns", JSONArray(StatementArrayQuery.columnsOf(statement).take(MAX_ARGS)))
 
