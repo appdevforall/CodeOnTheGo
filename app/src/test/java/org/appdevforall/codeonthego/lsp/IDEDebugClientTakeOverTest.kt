@@ -12,6 +12,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.appdevforall.codeonthego.app.BaseApplication
 import org.appdevforall.codeonthego.debug.DebugLauncher
+import org.appdevforall.codeonthego.debug.DebugSession
+import org.appdevforall.codeonthego.debug.TargetRuntimeMessages
 import org.appdevforall.codeonthego.lsp.debug.DebugStop
 import org.appdevforall.codeonthego.lsp.debug.IDebugAdapter
 import org.appdevforall.codeonthego.lsp.debug.RemoteClient
@@ -87,6 +89,21 @@ class IDEDebugClientTakeOverTest {
 		client.onTakeOver(app, null)
 
 		verify { viewModel.setConnectionState(DebuggerConnectionState.ATTACHED) }
+	}
+
+	@Test
+	fun givenAnAppTakenOver_whenItGoes_thenItsLaunchEnds() {
+		mockkObject(TargetRuntimeMessages)
+		val launch = mockk<DebugSession>(relaxed = true)
+		every { DebugLauncher.current } returns launch
+		client.onTakeOver(app, null)
+
+		client.onDisconnect(app)
+
+		verify(exactly = 1) {
+			launch.onVmDisconnected()
+			TargetRuntimeMessages.forgetApp()
+		}
 	}
 
 	@Test

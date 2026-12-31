@@ -60,7 +60,7 @@ class IDEDebugClientImpl(
 	private val clientScope = CoroutineScope(clientContext + SupervisorJob())
 	private val clients = CopyOnWriteArraySet<RemoteClient>()
 
-	/** The launch of the app that attached here. An app that hangs can go long after the next one was launched. */
+	/** The launch of the app debugged here. An app that hangs can go long after the next one was launched. */
 	private var session: DebugSession? = null
 	val breakpoints = BreakpointHandler()
 	private val threadInfoJob = AtomicReference<Job?>(null)
@@ -379,6 +379,7 @@ class IDEDebugClientImpl(
 
 		// Before the client: the stored breakpoints may load now, and the VM has them already.
 		takenOver = client
+		session = DebugLauncher.current
 		clients += client
 		restoreDebugeePackage()
 		when (stop) {
