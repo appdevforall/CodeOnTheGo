@@ -865,9 +865,9 @@
 	<string name="debug_app_open_about">Open About phone</string>
 	<string name="debug_app_debug_now">Debug now</string>
 	<string name="debug_app_dont_ask">Don\'t ask again for this app</string>
-	<string name="debug_app_drawing_dev_options">Drawing: the Developer options list, with Select debug app highlighted</string>
-	<string name="debug_app_drawing_picker">Drawing: the list of apps, with your app highlighted</string>
-	<string name="debug_app_drawing_about">Drawing: the About phone screen, with Build number tapped seven times</string>
+	<string name="cd_debug_app_dev_options">Drawing: the Developer options list, with Select debug app highlighted</string>
+	<string name="cd_debug_app_picker">Drawing: the list of apps, with your app highlighted</string>
+	<string name="cd_debug_app_about">Drawing: the About phone screen, with Build number tapped seven times</string>
 	<string name="msg_app_launch_failed">You must build and install the app before you can launch it.</string>
 	<string name="idepref_java_diagnosticEnabled_title">Diagnostics enabled</string>
 	<string name="idepref_java_diagnosticsEnabled_summary">(EXPERIMENTAL) Whether the Java source files should be analyzed for errors or not.</string>

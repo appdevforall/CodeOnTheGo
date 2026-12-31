@@ -140,7 +140,7 @@ class DebugAppActivity : IDEActivity() {
 				b.step1.html(R.string.debug_app_step_open_about)
 				b.step2.html(R.string.debug_app_step_build_number)
 				b.drawing1.setImageResource(R.drawable.debug_app_about)
-				b.drawing1.contentDescription = getString(R.string.debug_app_drawing_about)
+				b.drawing1.contentDescription = getString(R.string.cd_debug_app_about)
 				b.step3.html(R.string.debug_app_step_back_3)
 				b.drawing2.isVisible = false
 				b.step4.isVisible = false
@@ -155,7 +155,7 @@ class DebugAppActivity : IDEActivity() {
 				b.step1.html(if (optionsUnknown) R.string.debug_app_step_open_dev_unknown else R.string.debug_app_step_open_dev)
 				b.step2.html(R.string.debug_app_step_select)
 				b.drawing1.setImageResource(R.drawable.debug_app_dev_options)
-				b.drawing1.contentDescription = getString(R.string.debug_app_drawing_dev_options)
+				b.drawing1.contentDescription = getString(R.string.cd_debug_app_dev_options)
 				b.step3.html(R.string.debug_app_step_pick, label, targetPackage)
 				b.step4.html(R.string.debug_app_step_back_4)
 				b.note.html(R.string.debug_app_remember)
