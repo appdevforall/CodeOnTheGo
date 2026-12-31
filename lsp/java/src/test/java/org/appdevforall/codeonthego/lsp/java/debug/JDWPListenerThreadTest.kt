@@ -89,7 +89,8 @@ class JDWPListenerThreadTest {
 	@Test
 	fun `an error while a silent stranger is cut off does not keep the app out`() {
 		// Connected at both ends, so that a read waits.
-		val nothing = PipedInputStream(PipedOutputStream())
+		val silence = PipedOutputStream()
+		val nothing = PipedInputStream(silence)
 		val broken =
 			object : Socket() {
 				override fun getInputStream() = nothing
@@ -104,10 +105,11 @@ class JDWPListenerThreadTest {
 				every { accept() } returns broken andThenAnswer { state.accept() }
 			}
 		listen(limit = 1.seconds, listener = listener)
-		Thread.sleep(2_000)
+		connect()
 
+		// Both are cut off by the same timer, one after the other.
+		silence.use { assertThat(cutOff.poll(20, SECONDS)).isNotNull() }
 		startApp()
-
 		assertThat(vms.poll(30, SECONDS)).isNotNull()
 	}
 

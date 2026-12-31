@@ -79,8 +79,7 @@ internal fun kotlinBinaryNames(
  * Candidate binary names for the classes [file] compiles to: its file facade plus every classifier
  * the Kotlin source index recorded for it.
  *
- * Empty when the index has not seen the file yet, which is not an error - the deferred
- * `ClassPrepare` path binds the breakpoint without these.
+ * Empty when the index has not seen the file yet; [classNamesFromSource] is for that.
  */
 suspend fun kotlinBinaryNamesOf(file: Path): List<String> {
 	val metaIndex =

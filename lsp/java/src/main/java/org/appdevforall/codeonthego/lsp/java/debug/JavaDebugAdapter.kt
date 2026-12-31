@@ -45,6 +45,7 @@ import org.appdevforall.codeonthego.lsp.java.debug.spec.BreakpointSpec
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asDepthInt
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asJdiInt
 import org.appdevforall.codeonthego.lsp.java.debug.utils.asLspLocation
+import org.appdevforall.codeonthego.lsp.java.debug.utils.classNamesFromSource
 import org.appdevforall.codeonthego.lsp.java.debug.utils.inlineCallSiteLineOrNull
 import org.appdevforall.codeonthego.lsp.java.debug.utils.isKotlinSource
 import org.appdevforall.codeonthego.lsp.java.debug.utils.kotlinBinaryNamesOf
@@ -468,7 +469,7 @@ internal class JavaDebugAdapter :
 					logger.debug("add breakpoint {}", breakpoint)
 
 					val sourcePath = Paths.get(breakpoint.source.path)
-					val qualifiedNames =
+					val knownNames =
 						if (isKotlinSource(breakpoint.source.path)) {
 							kotlinBinaryNamesOf(sourcePath)
 						} else {
@@ -483,6 +484,7 @@ internal class JavaDebugAdapter :
 										?.qualifiedName
 								}?.let(::listOf) ?: emptyList()
 						}
+					val qualifiedNames = knownNames.ifEmpty { classNamesFromSource(sourcePath) }
 
 					logger.debug("qualified names: {}", qualifiedNames)
 

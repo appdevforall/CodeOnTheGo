@@ -270,6 +270,19 @@ class DebugSessionTest {
 	}
 
 	@Test
+	fun `a session knows that its app could not be held`() {
+		for ((hold, failed) in listOf(FakeHold() to false, null to true)) {
+			val app = FakeApp(hold = { hold })
+			val session = session(app)
+
+			launch(session)
+
+			if (hold == null) waitFor { true.takeIf { session.holdFailed } } else waitFor { app.holds.firstOrNull() }
+			assertThat(session.holdFailed).isEqualTo(failed)
+		}
+	}
+
+	@Test
 	fun `a hold that comes after the session ended is let go at once`() {
 		val asked = CountDownLatch(1)
 		val gate = CountDownLatch(1)
