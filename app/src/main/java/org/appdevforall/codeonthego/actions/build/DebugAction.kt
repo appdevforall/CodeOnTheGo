@@ -12,8 +12,11 @@ import org.appdevforall.codeonthego.idetooltips.TooltipTag
 import org.appdevforall.codeonthego.lsp.api.ILanguageServerRegistry
 import org.appdevforall.codeonthego.lsp.java.JavaLanguageServer
 import org.appdevforall.codeonthego.lsp.java.debug.JdwpOptions
+import org.appdevforall.codeonthego.project.AndroidModels
 import org.appdevforall.codeonthego.projects.IProjectManager
+import org.appdevforall.codeonthego.projects.api.AndroidModule
 import org.appdevforall.codeonthego.projects.isPluginProject
+import org.appdevforall.codeonthego.quickbuild.QuickBuildProjectSupport
 import org.appdevforall.codeonthego.resources.R
 import org.appdevforall.codeonthego.utils.PermissionsHelper
 import org.appdevforall.codeonthego.utils.flashError
@@ -48,6 +51,18 @@ class DebugAction(
 		}
 
 		enabled = JdwpOptions.JDWP_ENABLED && !data.getActivity().isBuildInProgress()
+	}
+
+	// Only debuggable variants get the target runtime, so a release build could never be reached.
+	public override fun resolveBuildVariant(
+		data: ActionData,
+		module: AndroidModule,
+		selectedVariant: AndroidModels.AndroidVariant,
+	): AndroidModels.AndroidVariant? {
+		if (!QuickBuildProjectSupport.isReleaseVariant(selectedVariant.name)) return selectedVariant
+		val activity = data.requireActivity()
+		activity.flashError(activity.getString(R.string.debug_err_release_variant, selectedVariant.name))
+		return null
 	}
 
 	override suspend fun preExec(data: ActionData): Boolean {

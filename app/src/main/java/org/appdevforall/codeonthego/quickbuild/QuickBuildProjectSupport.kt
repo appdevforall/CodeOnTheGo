@@ -62,11 +62,14 @@ object QuickBuildProjectSupport {
 	 */
 	@StringRes
 	fun nonDebuggableVariantMessage(variantName: String): Int? =
-		if (variantName == "release" || variantName.endsWith("Release")) {
+		if (isReleaseVariant(variantName)) {
 			R.string.quick_build_non_debuggable_variant
 		} else {
 			null
 		}
+
+	/** By name only, as [nonDebuggableVariantMessage] explains; Debug refuses these too. */
+	fun isReleaseVariant(variantName: String) = variantName == "release" || variantName.endsWith("Release")
 
 	/**
 	 * The directories whose `gradle.properties` Gradle's `findProperty` reads for the project at

@@ -841,6 +841,7 @@
 	<string name="debug_err_not_connected">The app did not connect to the debugger. If it crashes as it starts, see App Logs.</string>
 	<string name="debug_try_again">Try again</string>
 	<string name="debug_err_editor_closed">%1$s closed its editor to save memory. Open %1$s and tap Debug.</string>
+	<string name="debug_err_release_variant">Debug needs a debuggable build variant, and \"%1$s\" is a release variant. Open Build Variants in the sidebar and select a debug variant.</string>
 	<string name="debug_err_launch_running">A debug launch is already running.</string>
 	<string name="debug_app_title">Before you debug</string>
 	<string name="debug_app_intro">Android closes an app that stays paused too long. To stop that:</string>
