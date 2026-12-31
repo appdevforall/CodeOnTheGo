@@ -725,10 +725,11 @@ open class EditorHandlerActivity :
 	}
 
 	/**
-	 * Reloads disk content into an open editor only when the file changed on disk since the last
-	 * [onPause] snapshot **and** the in-memory buffer is still clean ([CodeEditorView.isModified] is
-	 * false). A clean buffer may still have undo history after [IDEEditor.markUnmodified] / save; we
-	 * reload anyway so external edits are not ignored. Never replaces buffers with unsaved edits.
+	 * Reloads disk content into an open editor only when the file changed on disk since it was opened, or
+	 * since the last [onPause] snapshot, **and** the in-memory buffer is still clean
+	 * ([CodeEditorView.isModified] is false). A clean buffer may still have undo history after
+	 * [IDEEditor.markUnmodified] / save; we reload anyway so external edits are not ignored. Never
+	 * replaces buffers with unsaved edits.
 	 *
 	 * A file that outgrew the editor's size limit is never read, because loading it can exhaust the
 	 * app's memory (ADFA-7479). Its tab is closed with a message, unless it has unsaved edits: those
@@ -1418,6 +1419,10 @@ open class EditorHandlerActivity :
 		if (tabPosition < 0) return -1
 
 		log.info("Opening file at file index {} tab position {} file:{}", fileIndex, tabPosition, file)
+
+		// Before the view below reads the file: with no time or an older one, the next onResume would load
+		// the same text again, which removes the file's breakpoints (ADFA-7940).
+		fileTimestamps[file.absolutePath] = file.lastModified()
 
 		// A copy, and a real Range rather than `!!`. CodeEditorView's async content-load pipeline calls
 		// selection.validate() and ideEditor.validateRange(selection), both of which clamp start/end in
