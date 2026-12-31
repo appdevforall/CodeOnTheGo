@@ -34,7 +34,11 @@ fun writeExperimentsFile(contents: String?) {
 /** Turns on exactly the experiments in [on]. With none, deletes the experiments file. */
 fun setExperimentsForTest(vararg on: Experiment) {
 	writeExperimentsFile(
-		if (on.isEmpty()) null else on.joinToString(prefix = "{", postfix = "}") { "\"${it.name}\": \"on\"" },
+		if (on.isEmpty()) {
+			null
+		} else {
+			Experiment.entries.joinToString(prefix = "{", postfix = "}") { "\"${it.name}\": \"${if (it in on) "on" else "off"}\"" }
+		},
 	)
 
 	assertEquals(

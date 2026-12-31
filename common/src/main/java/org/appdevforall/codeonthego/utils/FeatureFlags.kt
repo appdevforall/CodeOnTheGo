@@ -198,22 +198,27 @@ object FeatureFlags {
 		}
 
 	/**
-	 * Anything not explicitly "on" is off. An unreadable file only turns the experiments off: it
-	 * must not fail [load], which would drop every other flag with it.
+	 * An experiment the file does not list is on, so an empty file turns on all of them. A malformed
+	 * or unreadable file turns them all off, since it may have listed some as "off". It must not
+	 * fail [load], which would drop every other flag with it.
 	 */
 	private fun readExperimentsOn(): Set<Experiment> =
 		try {
 			val file = flagFileResolver(EXPERIMENTS_FILE_NAME)
 			val json = if (file.exists()) JsonParser.parseString(file.readText()) else null
 			when {
-				json == null || json.isJsonNull -> {
+				json == null -> {
 					emptySet()
+				}
+
+				json.isJsonNull -> {
+					Experiment.entries.toSet()
 				}
 
 				else -> {
 					Experiment.entries.filterTo(mutableSetOf()) { experiment ->
 						val value = json.asJsonObject.get(experiment.name)
-						value != null && value.isJsonPrimitive && value.asString == EXPERIMENT_ON
+						value == null || (value.isJsonPrimitive && value.asString == EXPERIMENT_ON)
 					}
 				}
 			}

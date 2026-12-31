@@ -1,13 +1,12 @@
 # Experiments
 
-Features that aren't ready for every user ship off. The file `CodeOnTheGo.exp` in the device's `Download/` folder is the overall switch, and it lists which experiments are on. Without it, CoGo behaves as released.
+Features that aren't ready for every user ship off. The file `CodeOnTheGo.exp` in the device's `Download/` folder is the overall switch, and it lists which experiments are on or off. Without it, CoGo behaves as released.
 
 ## Turning experiments on
 
 1. Create the file: `adb shell touch /storage/emulated/0/Download/CodeOnTheGo.exp`
-2. Force-stop and reopen CoGo. The homepage title now reads "Code on the Go." with a trailing dot.
-3. Tap the title, check the experiments you want, and tap OK.
-4. Force-stop and reopen CoGo again.
+2. Force-stop and reopen CoGo. Every experiment is now on, and the homepage title reads "Code on the Go." with a trailing dot.
+3. To turn some off, tap the title, uncheck them, and tap OK. Then force-stop and reopen CoGo again.
 
 Delete the file to turn everything off.
 
@@ -25,17 +24,19 @@ JSON, one key per `Experiment` entry, each value `"on"` or `"off"`:
 {"QUICK_BUILD": "on", "PROFILER": "off"}
 ```
 
-Anything not set to `"on"` is off, so an empty or malformed file turns on the overall switch and no experiments. Edit the file by hand for an experiment that runs before the homepage, such as `CRASH_ON_ICON_LONG_PRESS`:
+An experiment the file does not list is on, so an empty file turns on all of them, and a new experiment starts on for everyone who has the file. A listed value other than `"on"` is off. A malformed file turns on the overall switch and no experiments.
+
+Edit the file by hand for an experiment that runs before the homepage, such as `CRASH_ON_ICON_LONG_PRESS`:
 
 ```bash
-adb shell 'echo "{\"CRASH_ON_ICON_LONG_PRESS\": \"on\"}" > /storage/emulated/0/Download/CodeOnTheGo.exp'
+adb shell 'echo "{\"CRASH_ON_ICON_LONG_PRESS\": \"off\"}" > /storage/emulated/0/Download/CodeOnTheGo.exp'
 ```
 
 CoGo can read the file only once it has storage access. On a fresh install, experiments stay off until onboarding grants it, so `CRASH_ON_ICON_LONG_PRESS` does nothing on the first onboarding screen.
 
 ## The list: `Experiment`
 
-[`Experiment.kt`](common/src/main/java/org/appdevforall/codeonthego/utils/Experiment.kt) holds one entry per experimental feature. That enum is the complete list. An entry's name is its key in the file, so renaming one turns it off for everyone who had it on.
+[`Experiment.kt`](common/src/main/java/org/appdevforall/codeonthego/utils/Experiment.kt) holds one entry per experimental feature. That enum is the complete list. An entry's name is its key in the file, so renaming one turns it on for everyone who has the file, even if they had turned it off.
 
 | Field | Meaning |
 |---|---|
